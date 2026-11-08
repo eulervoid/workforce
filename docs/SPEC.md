@@ -194,7 +194,7 @@ Without a daemon the CLI opens the store itself and takes the actor from `WF_SES
 
 | Role | Can do |
 |---|---|
-| `owner` | everything, including policy and fork announcements |
+| `owner` | everything, including policy, the workforce's name and fork announcements |
 | `member` | items, comments, sessions, reviews, invites of their own devices |
 
 The founder (named in genesis) is the only owner. Membership comes from genesis seeds only; devices
@@ -202,8 +202,9 @@ are added by binding (section 14). Agents act for their principal with a member'
 **guards**, authoring checks against mistakes and shortcuts. Because the daemon decides the actor,
 they hold against an agent in its sandbox, though not against members. An agent cannot:
 
-* write authority or configuration: `Genesis`, `PolicySet`, `InviteCreated`, `DeviceBound`,
-  `ForkAnnounced`, `AgentDefined`, `AgentRemoved` (so it cannot raise its own autonomy);
+* write authority or configuration: `Genesis`, `PolicySet`, `WorkforceRenamed`, `InviteCreated`,
+  `DeviceBound`, `ForkAnnounced`, `AgentDefined`, `AgentRemoved` (so it cannot raise its own
+  autonomy);
 * start a session, end another session, or write `Merged`;
 * resolve a blocker its own session wrote;
 * lower the review level of an item its agent worked on (a supervisor may), or change a recovery
@@ -313,6 +314,7 @@ statement cannot be replayed into another workforce; an invite proof covers `wf/
 | 19 | `Merged` | `item`, `reviewed`, `commit`, `onto: Option<CommitId>`, the tip of the target it moved from (section 10); none for a merge found landed in the target, which moved nothing |
 | 20 | `TargetMoved` | `commit`, `onto`: the principal pushed the target from `onto` to `commit` (section 10) |
 | 21 | `MergeClaimed` | `item`, `commit`: the device that writes it makes the merge of the approved `commit` (section 10) |
+| 22 | `WorkforceRenamed` | `Signed<WorkforceRenamed>`: `name`, and the `hlc` of the event that carries it, as for `PolicySet`, so an old rename cannot roll the name back. The id, items, members and devices stay |
 
 * `Signed<T>` = `statement`, `signer: PrincipalKey`, `signature`.
 * `MemberSeed` = `principal`, `handle`, `devices`, `previous: Vec<PrincipalKey>` (keys the member
@@ -388,8 +390,8 @@ parent's and neither part at its maximum; the author is a bound device and the a
 principal (a `DeviceBound` as the author's first event, with its invite among its deps and a valid
 proof, binds it); an agent actor is a defined agent and its session belongs to that agent on that
 device; authority bodies carry a valid principal signature of the event's actor (an owner's for
-`PolicySet` and `ForkAnnounced`, a member's for `InviteCreated`); a `PolicySet` names the `hlc` of
-its own event; genesis is signed by its founder
+`PolicySet`, `WorkforceRenamed` and `ForkAnnounced`, a member's for `InviteCreated`); a `PolicySet`
+or `WorkforceRenamed` names the `hlc` of its own event, and a rename a name that is not blank; genesis is signed by its founder
 from a founder device, with unique principals, handles and devices; referenced items, sessions and
 agents exist; no item links to itself.
 
@@ -426,6 +428,8 @@ state its type no longer uses).
   in the log. Resolving is grow-only, so concurrent resolutions converge. `#refs` and `@mentions` are
   resolved at query time, since resolution depends on what is known.
 * Handles come from genesis seeds; a device bound twice resolves to its earliest `DeviceBound`.
+* The workforce's name is a last-writer-wins register: the latest by stamp, from the genesis or a
+  `WorkforceRenamed`, so concurrent renames converge.
 
 ### Planned: `seen` and compaction (M6)
 
@@ -468,7 +472,8 @@ A fork is a **new genesis that points at a frozen point of the parent's history*
   local clone of the parent's: its branches and every object, so the commits the history names are
   there whether a branch reaches them or not. The checkout they run in gets it as its remote `wf`.
 * What carries over: items, comments, links, the agents of kept members and the profiles of kept
-  devices. What does not: policy, invites, bindings, sessions, reviews and merges.
+  devices. What does not: policy, renames (the fork's genesis names it; `wf fork` defaults to the
+  current name and " (fork)"), invites, bindings, sessions, reviews and merges.
 * Excluded members and devices are absent from the new seeds, so their events are not admitted and
   their sync connections are refused once they name the fork. A lost machine is excluded as a device;
   the forker cannot exclude itself.
@@ -1862,6 +1867,7 @@ until then),
 ```
 wf [--item <item>]                                  # the dashboard at a terminal; piped, the help
 wf init | status [--refold] | stats | members | log [--follow] [--item] | export | import <file>
+wf rename <name>                                    # owners
 wf policy show | edit | apply <file>
 wf item add [--draft] | list [--sort priority|created|merged] [--group-by state|readiness|label|type|lane|priority] | search <word>... | show | edit | link | check | archive | unarchive | diff | checkout | path
 wf item open | draft | done <item>... | cancel <item>       # [--note]

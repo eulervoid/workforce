@@ -167,7 +167,12 @@ last diff it had, with its age. The answer is asked for when you look and is not
 wf device list                   # name, principal, hardware, sessions, last seen or gone, flags
 wf device edit --name desktop    # what this machine says about itself
 wf members                       # members with their roles and machines
+wf rename "acme labs"            # owners: give the workforce another name
 ```
+
+A rename keeps the workforce's id, items, members and devices; every machine shows the new name once
+it has synced. Only an owner renames, and not from inside an agent session. Of two renames made at
+the same time on different machines, the later one wins everywhere.
 
 ## The daemon
 
