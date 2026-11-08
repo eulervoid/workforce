@@ -271,6 +271,35 @@ fn the_demo_script_works_end_to_end() {
 }
 
 #[test]
+fn an_owner_renames_the_workforce_and_everything_shows_the_new_name() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["init", "--name", "demo"]);
+    let id = sandbox.json(&["status"])["id"].clone();
+
+    let renamed = sandbox.run(&["rename", "acme"]);
+    assert!(
+        renamed.contains("renamed the workforce to \"acme\""),
+        "{renamed}"
+    );
+    let status = sandbox.json(&["status"]);
+    assert_eq!(status["name"], "acme");
+    assert_eq!(status["id"], id);
+    assert!(sandbox.run(&["status"]).contains("acme"));
+    assert!(sandbox.run(&["log"]).contains("WorkforceRenamed"));
+    assert!(sandbox.fail(&["rename", "  "]).contains("needs a name"));
+
+    // Through the daemon, as the other writes.
+    let _daemon = sandbox.start_daemon();
+    sandbox.run(&["rename", "acme labs"]);
+    assert_eq!(sandbox.json(&["status"])["name"], "acme labs");
+    let unchanged = sandbox.run(&["rename", "acme labs"]);
+    assert!(unchanged.contains("already"), "{unchanged}");
+
+    let fork = sandbox.json(&["fork"]);
+    assert_eq!(fork["name"], "acme labs (fork)");
+}
+
+#[test]
 fn invalid_requests_fail_with_the_specific_reason() {
     let wf = Sandbox::new();
     wf.run(&["init", "--name", "demo"]);
@@ -1557,6 +1586,24 @@ mod work {
             .env("WF_SESSION", session)
             .output()
             .unwrap()
+    }
+
+    #[test]
+    fn an_agent_session_cannot_rename_the_workforce() {
+        let wf = Sandbox::new();
+        wf.run(&["init", "--name", "demo"]);
+        wf.run(&["agent", "add", "coder", "--harness", "opencode"]);
+        let task = wf.add(&["--title", "Build it"]);
+        let session = start_session(&wf, short(&task));
+
+        let output = as_session(&wf, &session, &["rename", "mine"]);
+        assert!(!output.status.success());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            error.contains("an agent session cannot rename the workforce"),
+            "{error}"
+        );
+        assert_eq!(wf.json(&["status"])["name"], "demo");
     }
 
     #[test]

@@ -65,6 +65,15 @@ pub struct PolicySet {
     pub hlc: Hlc,
 }
 
+/// Renames the workforce. Signed by an owner. The id, and everything in the workforce, stays.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkforceRenamed {
+    pub name: String,
+    /// The `hlc` of the event that carries the name, for the reason [`PolicySet::hlc`] gives: so
+    /// that an old signed rename cannot win again in a newer event.
+    pub hlc: Hlc,
+}
+
 /// Defines or redefines an agent of the acting principal. The name is the identity.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentDefined {
@@ -436,6 +445,7 @@ pub enum EventBody {
     Merged(Merged),
     TargetMoved(TargetMoved),
     MergeClaimed(MergeClaimed),
+    WorkforceRenamed(Signed<WorkforceRenamed>),
     /// A body from a newer peer. Stored and relayed, ignored by the fold.
     Unknown {
         tag: u16,
@@ -467,6 +477,7 @@ mod tag {
     pub const MERGED: u16 = 19;
     pub const TARGET_MOVED: u16 = 20;
     pub const MERGE_CLAIMED: u16 = 21;
+    pub const WORKFORCE_RENAMED: u16 = 22;
 }
 
 /// The wire form of a body: an explicit tag and a length-prefixed payload, so a peer can
@@ -501,7 +512,37 @@ impl EventBody {
             EventBody::Merged(_) => "Merged",
             EventBody::TargetMoved(_) => "TargetMoved",
             EventBody::MergeClaimed(_) => "MergeClaimed",
+            EventBody::WorkforceRenamed(_) => "WorkforceRenamed",
             EventBody::Unknown { .. } => "Unknown",
+        }
+    }
+
+    /// The `hlc` a signed statement in the body names for the event that carries it.
+    pub fn signed_hlc(&self) -> Option<Hlc> {
+        match self {
+            EventBody::PolicySet(signed) => Some(signed.statement.hlc),
+            EventBody::WorkforceRenamed(signed) => Some(signed.statement.hlc),
+            EventBody::Genesis(_)
+            | EventBody::AgentDefined(_)
+            | EventBody::AgentRemoved(_)
+            | EventBody::InviteCreated(_)
+            | EventBody::DeviceBound(_)
+            | EventBody::DeviceProfile(_)
+            | EventBody::ForkAnnounced(_)
+            | EventBody::ItemCreated(_)
+            | EventBody::ItemEdited(_)
+            | EventBody::ItemMoved(_)
+            | EventBody::ItemLinked(_)
+            | EventBody::ItemArchived(_)
+            | EventBody::ItemUnarchived(_)
+            | EventBody::Commented(_)
+            | EventBody::SessionStarted(_)
+            | EventBody::SessionEnded(_)
+            | EventBody::Reviewed(_)
+            | EventBody::Merged(_)
+            | EventBody::TargetMoved(_)
+            | EventBody::MergeClaimed(_)
+            | EventBody::Unknown { .. } => None,
         }
     }
 
@@ -533,6 +574,7 @@ impl EventBody {
             EventBody::Merged(body) => body.serialize(serializer),
             EventBody::TargetMoved(body) => body.serialize(serializer),
             EventBody::MergeClaimed(body) => body.serialize(serializer),
+            EventBody::WorkforceRenamed(body) => body.serialize(serializer),
             EventBody::Unknown { tag, payload } => (tag, payload).serialize(serializer),
         }
     }
@@ -560,6 +602,7 @@ impl EventBody {
             EventBody::Merged(body) => (tag::MERGED, encoding::encode(body)?),
             EventBody::TargetMoved(body) => (tag::TARGET_MOVED, encoding::encode(body)?),
             EventBody::MergeClaimed(body) => (tag::MERGE_CLAIMED, encoding::encode(body)?),
+            EventBody::WorkforceRenamed(body) => (tag::WORKFORCE_RENAMED, encoding::encode(body)?),
             EventBody::Unknown { tag, payload } => (*tag, payload.clone()),
         };
         Ok(TaggedBody { tag, payload })
@@ -589,6 +632,7 @@ impl EventBody {
             tag::MERGED => EventBody::Merged(encoding::decode(payload)?),
             tag::TARGET_MOVED => EventBody::TargetMoved(encoding::decode(payload)?),
             tag::MERGE_CLAIMED => EventBody::MergeClaimed(encoding::decode(payload)?),
+            tag::WORKFORCE_RENAMED => EventBody::WorkforceRenamed(encoding::decode(payload)?),
             tag => EventBody::Unknown {
                 tag,
                 payload: tagged.payload,

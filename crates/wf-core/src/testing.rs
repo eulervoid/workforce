@@ -9,6 +9,7 @@ use crate::event::{
     AgentDefined, Change, CommentKind, Commented, DeviceBound, DeviceProfile, Event, EventBody,
     EventBuilder, ForkAnnounced, ForkPoint, Genesis, InviteCreated, InviteKind, ItemCreated,
     ItemEdited, ItemLinked, ItemMoved, ItemRef, Link, PolicySet, SessionEnded, SessionStarted,
+    WorkforceRenamed,
 };
 use crate::id::{CommentId, EventId, ItemId, SessionId, WorkforceId};
 use crate::identity::{
@@ -263,6 +264,37 @@ impl Fixture {
                 state.workforce_id(),
                 PolicySet {
                     policy: source.into(),
+                    hlc,
+                },
+            )
+            .unwrap(),
+        )
+    }
+
+    /// A rename signed by `signer` for the event that `device` would write next on `state` at
+    /// `now_ms`, for the workforce of `state`.
+    pub fn rename(
+        &self,
+        state: &State,
+        device: usize,
+        now_ms: u64,
+        signer: &PrincipalSigner,
+        name: &str,
+    ) -> EventBody {
+        let hlc = state
+            .builder(
+                self.devices[device].key(),
+                Actor::Principal(signer.key()),
+                now_ms,
+            )
+            .expect("state has a genesis")
+            .hlc();
+        EventBody::WorkforceRenamed(
+            Signed::sign(
+                signer,
+                state.workforce_id(),
+                WorkforceRenamed {
+                    name: name.into(),
                     hlc,
                 },
             )

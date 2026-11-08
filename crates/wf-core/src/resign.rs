@@ -691,6 +691,7 @@ fn rename_body(body: &EventBody, rename: &impl Fn(EventId) -> EventId) -> EventB
     match body {
         EventBody::Genesis(_)
         | EventBody::PolicySet(_)
+        | EventBody::WorkforceRenamed(_)
         | EventBody::AgentDefined(_)
         | EventBody::AgentRemoved(_)
         | EventBody::InviteCreated(_)
@@ -852,6 +853,7 @@ impl Rewriter {
             }
             body @ (EventBody::Genesis(_)
             | EventBody::PolicySet(_)
+            | EventBody::WorkforceRenamed(_)
             | EventBody::AgentDefined(_)
             | EventBody::AgentRemoved(_)
             | EventBody::InviteCreated(_)

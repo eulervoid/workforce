@@ -246,6 +246,11 @@ mod actors {
             check(&fixture, &state, 0, session, &policy),
             Err(PolicyViolation::AgentCannotWrite("PolicySet"))
         );
+        let rename = fixture.rename(&state, 0, 3_002, &fixture.founder, "rogue");
+        assert_eq!(
+            check(&fixture, &state, 0, session, &rename),
+            Err(PolicyViolation::AgentCannotWrite("WorkforceRenamed"))
+        );
     }
 
     #[test]
