@@ -136,6 +136,7 @@ pub fn describe(body: &EventBody) -> String {
     match body {
         EventBody::Genesis(signed) => format!("workforce \"{}\"", signed.statement.name),
         EventBody::PolicySet(_) => "policy replaced".to_string(),
+        EventBody::WorkforceRenamed(signed) => format!("renamed to \"{}\"", signed.statement.name),
         EventBody::AgentDefined(defined) => format!("{} on {}", defined.name, defined.harness),
         EventBody::AgentRemoved(removed) => format!("{} removed", removed.name),
         EventBody::InviteCreated(_) => "device invite".to_string(),
@@ -267,6 +268,7 @@ pub fn event_view(
         }),
         EventBody::Genesis(_)
         | EventBody::PolicySet(_)
+        | EventBody::WorkforceRenamed(_)
         | EventBody::AgentDefined(_)
         | EventBody::AgentRemoved(_)
         | EventBody::InviteCreated(_)

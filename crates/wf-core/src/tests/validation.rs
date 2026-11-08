@@ -459,7 +459,7 @@ fn an_old_signed_policy_cannot_be_written_into_a_new_event() {
     let by_owner_device = fixture.author(&state, 1, 5_200, EventBody::PolicySet(signed.clone()));
     assert_eq!(
         receive(&mut state, by_owner_device),
-        Err(Invalid::PolicyNotForThisEvent)
+        Err(Invalid::SignedForAnotherEvent("policy"))
     );
 
     // A member's device cannot carry the owner's statement at all.
@@ -477,6 +477,85 @@ fn an_old_signed_policy_cannot_be_written_into_a_new_event() {
         Err(Invalid::ActorMismatch)
     );
     assert_eq!(state.policy().unwrap().source, newer_source);
+}
+
+#[test]
+fn an_owner_renames_the_workforce_and_the_id_stays() {
+    let fixture = Fixture::new(1);
+    let mut state = fixture.state();
+    let id = state.workforce_id();
+    assert_eq!(state.name(), Some("demo"));
+    let rename = fixture.rename(&state, 0, 5_000, &fixture.founder, "acme");
+    let event = fixture.author(&state, 0, 5_000, rename);
+    assert_eq!(receive(&mut state, event), Ok(Disposition::Applied));
+    assert_eq!(state.name(), Some("acme"));
+    assert_eq!(state.workforce_id(), id);
+
+    let empty = fixture.rename(&state, 0, 5_001, &fixture.founder, "  ");
+    let event = fixture.author(&state, 0, 5_001, empty);
+    assert_eq!(receive(&mut state, event), Err(Invalid::EmptyWorkforceName));
+}
+
+#[test]
+fn a_member_cannot_rename_the_workforce() {
+    let fixture = Fixture::new(1);
+    let mut state = fixture.state();
+    let rename = fixture.rename(&state, 0, 5_000, &fixture.member, "mine");
+    let event = state
+        .builder(
+            fixture.member_device.key(),
+            Actor::Principal(fixture.member.key()),
+            5_000,
+        )
+        .unwrap()
+        .sign(&fixture.member_device, rename)
+        .unwrap();
+    assert_eq!(
+        receive(&mut state, event),
+        Err(Invalid::NotOwner(fixture.member.key()))
+    );
+    assert_eq!(state.name(), Some("demo"));
+}
+
+#[test]
+fn an_old_signed_rename_cannot_be_written_into_a_new_event() {
+    let fixture = Fixture::new(2);
+    let mut state = fixture.state();
+    let old = fixture.rename(&state, 0, 5_000, &fixture.founder, "old");
+    let old_event = fixture.apply(&mut state, 0, 5_000, old);
+    let newer = fixture.rename(&state, 0, 5_100, &fixture.founder, "newer");
+    fixture.apply(&mut state, 0, 5_100, newer);
+    let EventBody::WorkforceRenamed(signed) = &old_event.content.body else {
+        panic!("a rename was written")
+    };
+
+    let replayed = fixture.author(
+        &state,
+        1,
+        5_200,
+        EventBody::WorkforceRenamed(signed.clone()),
+    );
+    assert_eq!(
+        receive(&mut state, replayed),
+        Err(Invalid::SignedForAnotherEvent("rename"))
+    );
+    assert_eq!(state.name(), Some("newer"));
+}
+
+#[test]
+fn concurrent_renames_converge_on_the_latest_by_stamp() {
+    let fixture = Fixture::new(2);
+    let genesis = fixture.state();
+    let mut first = genesis.clone();
+    let mut second = genesis.clone();
+    let earlier = fixture.rename(&first, 0, 5_000, &fixture.founder, "earlier");
+    let earlier = fixture.apply(&mut first, 0, 5_000, earlier);
+    let later = fixture.rename(&second, 1, 5_001, &fixture.founder, "later");
+    let later = fixture.apply(&mut second, 1, 5_001, later);
+    assert_eq!(receive(&mut first, later), Ok(Disposition::Applied));
+    assert_eq!(receive(&mut second, earlier), Ok(Disposition::Applied));
+    assert_eq!(first.name(), Some("later"));
+    assert_eq!(first, second);
 }
 
 /// A policy written by a newer version, with a recovery step this version does not know.

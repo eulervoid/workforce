@@ -354,6 +354,17 @@ impl Simulation {
             }
             (14, _) => match second % 3 {
                 0 => self.submit(device, define_agent("coder")),
+                1 if first % 5 == 4 => {
+                    #[allow(clippy::manual_div_ceil)]
+                    let body = self.fixture.rename(
+                        &self.replicas[device],
+                        device,
+                        (self.clock + 1) / 2,
+                        &self.fixture.founder,
+                        &format!("renamed by {device}"),
+                    );
+                    self.submit(device, body);
+                }
                 1 => {
                     let source = match first % 3 {
                         0 => CUSTOM_POLICY.to_string(),
@@ -483,6 +494,21 @@ impl Simulation {
 }
 
 /// Deterministic Fisher-Yates driven by xorshift, so the shuffle is reproducible from a seed.
+/// The name the latest rename by stamp gave the workforce.
+fn latest_name(events: &[Event]) -> String {
+    events
+        .iter()
+        .filter_map(|event| {
+            let EventBody::WorkforceRenamed(signed) = &event.content.body else {
+                return None;
+            };
+            Some(((event.content.hlc, event.id()), &signed.statement.name))
+        })
+        .max()
+        .map(|(_, name)| name.clone())
+        .expect("the history has renames")
+}
+
 fn shuffled<T: Clone>(items: &[T], mut seed: u64) -> Vec<T> {
     let mut result = items.to_vec();
     seed |= 1;
@@ -695,6 +721,12 @@ fn the_generator_exercises_real_histories() {
     assert!(
         state.target().is_some() && lost_moves > 0 && claims > 0,
         "{lost_moves} lost moves, {claims} merge claims"
+    );
+    let renames = count(|body| matches!(body, EventBody::WorkforceRenamed(_)));
+    assert!(renames > 1, "{renames} renames");
+    assert_eq!(
+        Some(latest_name(&simulation.authored).as_str()),
+        state.name()
     );
     let heads = count(|body| {
         matches!(

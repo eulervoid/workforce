@@ -18,7 +18,7 @@ pub const SNAPSHOT_INTERVAL: usize = 256;
 
 /// Bumped whenever the serialized shape of [`State`] changes. Snapshots are a cache: a mismatch
 /// discards the snapshot and refolds from the log.
-const SNAPSHOT_FORMAT: u32 = 19;
+const SNAPSHOT_FORMAT: u32 = 20;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ReceiveError {
@@ -34,8 +34,8 @@ pub enum AuthorError {
     Build(#[from] BuildError),
     #[error(transparent)]
     Policy(#[from] PolicyViolation),
-    #[error("the policy names an hlc too far ahead of this device's clock")]
-    PolicyHlcInFuture,
+    #[error("the signed statement names an hlc too far ahead of this device's clock")]
+    SignedHlcInFuture,
     #[error(
         "another event was written under this device's key; join the workforce again as a new device"
     )]
@@ -300,11 +300,10 @@ impl<S: EventStore> Replica<S> {
         if let EventBody::DeviceBound(bound) = &body {
             builder = builder.depending_on(bound.invite);
         }
-        // The signer chose the hlc of a policy before the event existed.
-        if let EventBody::PolicySet(signed) = &body {
-            let hlc = signed.statement.hlc;
+        // The signer chose the hlc of a policy or a rename before the event existed.
+        if let Some(hlc) = body.signed_hlc() {
             if hlc.wall_ms() > now_ms.saturating_add(HLC_TOLERANCE_MS) {
-                return Err(AuthorError::PolicyHlcInFuture);
+                return Err(AuthorError::SignedHlcInFuture);
             }
             builder = builder.with_hlc(hlc);
         }
@@ -452,8 +451,8 @@ mod tests {
     }
 
     const GOLDEN_SNAPSHOT: (u32, usize, &str) = (
-        19,
-        20907,
-        "zqoldf5lolqzf7cdaclbw7iq3umpinnxkixfd4p6e2vuj2idxnjq",
+        20,
+        20979,
+        "s4vut7n2sp4hge4swkptop44zvfzuadil4by2w5gi2y2wuueghla",
     );
 }

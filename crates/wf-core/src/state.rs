@@ -271,7 +271,8 @@ pub struct DeviceInfo<'a> {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Workforce {
     pub(crate) id: WorkforceId,
-    pub(crate) name: String,
+    /// The name as the genesis or the latest rename set it.
+    pub(crate) name: Lww<String>,
     pub(crate) founder: PrincipalKey,
     pub(crate) members: BTreeMap<PrincipalKey, Member>,
     pub(crate) devices: BTreeMap<DeviceKey, Binding>,
@@ -410,10 +411,11 @@ impl State {
         self.workforce.as_ref().map(|workforce| workforce.id)
     }
 
+    /// The name in effect: of the genesis, or of the latest rename.
     pub fn name(&self) -> Option<&str> {
         self.workforce
             .as_ref()
-            .map(|workforce| workforce.name.as_str())
+            .map(|workforce| workforce.name.value().as_str())
     }
 
     pub fn founder(&self) -> Option<PrincipalKey> {

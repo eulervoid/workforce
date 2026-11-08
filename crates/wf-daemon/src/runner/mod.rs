@@ -149,7 +149,7 @@ impl SessionError {
                 AuthorError::Receive(ReceiveError::Invalid(_))
                 | AuthorError::Build(_)
                 | AuthorError::Policy(_)
-                | AuthorError::PolicyHlcInFuture
+                | AuthorError::SignedHlcInFuture
                 | AuthorError::OwnFeedEquivocated
                 | AuthorError::Sign(_),
             )

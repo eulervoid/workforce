@@ -79,6 +79,7 @@ impl ActivityIndex {
             | EventBody::Genesis(_)
             | EventBody::TargetMoved(_)
             | EventBody::PolicySet(_)
+            | EventBody::WorkforceRenamed(_)
             | EventBody::AgentDefined(_)
             | EventBody::AgentRemoved(_)
             | EventBody::InviteCreated(_)

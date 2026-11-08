@@ -85,7 +85,7 @@ impl State {
             self.expected = None;
             self.workforce = Some(Workforce {
                 id: id.into(),
-                name: genesis.name.clone(),
+                name: Lww::new(genesis.name.clone(), stamp),
                 founder: genesis.founder.principal,
                 members,
                 devices,
@@ -180,6 +180,7 @@ impl State {
                 content.body,
                 EventBody::Genesis(_)
                     | EventBody::PolicySet(_)
+                    | EventBody::WorkforceRenamed(_)
                     | EventBody::InviteCreated(_)
                     | EventBody::DeviceBound(_)
                     | EventBody::ForkAnnounced(_)
@@ -262,6 +263,9 @@ impl State {
             }
             EventBody::PolicySet(signed) => {
                 workforce.set_policy(signed.statement.policy.clone(), stamp);
+            }
+            EventBody::WorkforceRenamed(signed) => {
+                workforce.name.set(signed.statement.name.clone(), stamp);
             }
             EventBody::AgentDefined(_) | EventBody::AgentRemoved(_)
                 if origin == Origin::History

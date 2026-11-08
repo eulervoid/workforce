@@ -100,8 +100,10 @@ pub enum Invalid {
     BadInviteProof,
     #[error("{0} is not an owner")]
     NotOwner(PrincipalKey),
-    #[error("the policy was signed for another event: its hlc is not the hlc of the event")]
-    PolicyNotForThisEvent,
+    #[error("the {0} was signed for another event: its hlc is not the hlc of the event")]
+    SignedForAnotherEvent(&'static str),
+    #[error("the workforce needs a name")]
+    EmptyWorkforceName,
     #[error("principal signature is invalid")]
     BadPrincipalSignature,
     #[error("unknown item {0}")]
@@ -481,6 +483,7 @@ impl State {
             EventBody::DeviceBound(_) => self.check_binding(event)?,
             EventBody::Genesis(_)
             | EventBody::PolicySet(_)
+            | EventBody::WorkforceRenamed(_)
             | EventBody::AgentDefined(_)
             | EventBody::AgentRemoved(_)
             | EventBody::InviteCreated(_)
@@ -645,10 +648,20 @@ impl State {
             EventBody::PolicySet(signed) => {
                 self.check_signed_by_actor(signed, event, trust, Role::Owner)?;
                 if signed.statement.hlc != event.content.hlc {
-                    return Err(Invalid::PolicyNotForThisEvent);
+                    return Err(Invalid::SignedForAnotherEvent("policy"));
                 }
                 // A policy this version cannot read is still admitted: a newer version may have
                 // written it. The workforce keeps running on the last policy it could read.
+                Ok(())
+            }
+            EventBody::WorkforceRenamed(signed) => {
+                self.check_signed_by_actor(signed, event, trust, Role::Owner)?;
+                if signed.statement.hlc != event.content.hlc {
+                    return Err(Invalid::SignedForAnotherEvent("rename"));
+                }
+                if signed.statement.name.trim().is_empty() {
+                    return Err(Invalid::EmptyWorkforceName);
+                }
                 Ok(())
             }
             EventBody::InviteCreated(signed) => {
@@ -886,6 +899,7 @@ impl State {
                 }
                 EventBody::Genesis(_)
                 | EventBody::PolicySet(_)
+                | EventBody::WorkforceRenamed(_)
                 | EventBody::AgentDefined(_)
                 | EventBody::AgentRemoved(_)
                 | EventBody::InviteCreated(_)
@@ -934,6 +948,7 @@ impl State {
         match body {
             EventBody::Genesis(_)
             | EventBody::PolicySet(_)
+            | EventBody::WorkforceRenamed(_)
             | EventBody::AgentDefined(_)
             | EventBody::AgentRemoved(_)
             | EventBody::InviteCreated(_)
@@ -1146,7 +1161,10 @@ impl State {
         };
 
         match body {
-            EventBody::Genesis(_) | EventBody::PolicySet(_) | EventBody::Unknown { .. } => Ok(()),
+            EventBody::Genesis(_)
+            | EventBody::PolicySet(_)
+            | EventBody::WorkforceRenamed(_)
+            | EventBody::Unknown { .. } => Ok(()),
             EventBody::Commented(comment) => {
                 if comment.text.trim().is_empty() && comment.resolves.is_empty() {
                     return Err(PolicyViolation::EmptyComment);
