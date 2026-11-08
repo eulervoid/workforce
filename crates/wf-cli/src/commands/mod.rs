@@ -7,7 +7,9 @@ mod init;
 mod item;
 mod log;
 mod policy;
+mod rename;
 mod review;
+mod signed;
 mod vcs;
 mod work;
 
@@ -39,6 +41,7 @@ use init::init;
 use item::item;
 use log::log;
 use policy::policy;
+use rename::rename;
 use wf_daemon::DataDir;
 use work::work;
 
@@ -202,6 +205,7 @@ pub fn run(cli: Cli, data: DataDir, cwd: &Path) -> anyhow::Result<()> {
             emit(json, &policy::preset(preset), |source| source.clone())
         }
         Command::Policy(command) => policy(json, command, &mut open(json, movable, data, cwd)?),
+        Command::Rename { name } => rename(json, &name, &mut open(json, movable, data, cwd)?),
         Command::Log(args) => log(json, mode, &mut open(json, movable, data, cwd)?, args),
         Command::Stats => {
             let workspace = open(json, movable, data, cwd)?;

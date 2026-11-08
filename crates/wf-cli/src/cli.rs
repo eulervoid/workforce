@@ -38,7 +38,8 @@ pub struct Cli {
 /// subcommands in one flat block.
 const COMMAND_GROUPS: &[&[&str]] = &[
     &[
-        "init", "status", "policy", "log", "stats", "export", "import", "members", "fork", "target",
+        "init", "status", "rename", "policy", "log", "stats", "export", "import", "members",
+        "fork", "target",
     ],
     &["item", "comment", "mentions", "review", "check", "inbox"],
     &["agent", "harness", "session", "work", "permissions"],
@@ -113,6 +114,14 @@ pub enum Command {
     Mentions {
         /// `@ada` or `@ada/coder`
         target: String,
+    },
+    /// Give the workforce another name. Only an owner can.
+    ///
+    /// The workforce keeps its id, items, members and devices; every device shows the new name
+    /// once it has synced. Of two renames made at once, the later one wins everywhere.
+    Rename {
+        /// The new name.
+        name: String,
     },
     /// Show or change the policy.
     #[command(subcommand)]
