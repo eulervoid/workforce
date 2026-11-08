@@ -355,6 +355,7 @@ impl Simulation {
             (14, _) => match second % 3 {
                 0 => self.submit(device, define_agent("coder")),
                 1 if first % 5 == 4 => {
+                    // The clock that `submit_event` will read after counting up.
                     #[allow(clippy::manual_div_ceil)]
                     let body = self.fixture.rename(
                         &self.replicas[device],
@@ -493,7 +494,6 @@ impl Simulation {
     }
 }
 
-/// Deterministic Fisher-Yates driven by xorshift, so the shuffle is reproducible from a seed.
 /// The name the latest rename by stamp gave the workforce.
 fn latest_name(events: &[Event]) -> String {
     events
@@ -509,6 +509,7 @@ fn latest_name(events: &[Event]) -> String {
         .expect("the history has renames")
 }
 
+/// Deterministic Fisher-Yates driven by xorshift, so the shuffle is reproducible from a seed.
 fn shuffled<T: Clone>(items: &[T], mut seed: u64) -> Vec<T> {
     let mut result = items.to_vec();
     seed |= 1;

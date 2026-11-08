@@ -391,9 +391,9 @@ principal (a `DeviceBound` as the author's first event, with its invite among it
 proof, binds it); an agent actor is a defined agent and its session belongs to that agent on that
 device; authority bodies carry a valid principal signature of the event's actor (an owner's for
 `PolicySet`, `WorkforceRenamed` and `ForkAnnounced`, a member's for `InviteCreated`); a `PolicySet`
-or `WorkforceRenamed` names the `hlc` of its own event, and a rename a name that is not blank; genesis is signed by its founder
-from a founder device, with unique principals, handles and devices; referenced items, sessions and
-agents exist; no item links to itself.
+or `WorkforceRenamed` names the `hlc` of its own event, and a `WorkforceRenamed` a name that is not
+blank; genesis is signed by its founder from a founder device, with unique principals, handles and
+devices; referenced items, sessions and agents exist; no item links to itself.
 
 * **Clock tolerance:** a peer's event whose `hlc.wall_ms` is more than one hour ahead of the
   receiving device's clock (`State::receive_at` takes `now_ms`; wf-core reads no clock) is
