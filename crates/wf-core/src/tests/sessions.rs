@@ -85,6 +85,89 @@ fn the_earliest_end_counts() {
 }
 
 #[test]
+fn the_latest_count_is_what_a_session_used() {
+    let (fixture, mut state, task) = with_task();
+    let session = session_id(&fixture.apply(&mut state, 0, 3_000, start_session("coder", task)));
+    fixture.apply(
+        &mut state,
+        0,
+        3_001,
+        end_session(session, EndReason::Released),
+    );
+    assert_eq!(state.session(session).unwrap().usage(), None);
+
+    let daemon = Actor::Daemon(fixture.founder.key());
+    let first = fixture.author_as(
+        &state,
+        0,
+        daemon.clone(),
+        3_002,
+        count_usage(session, usage(2, 10)),
+    );
+    state.receive(first, Trust::Untrusted).unwrap();
+    assert_eq!(state.session(session).unwrap().usage(), Some(&usage(2, 10)));
+    let recount = fixture.author_as(&state, 0, daemon, 3_003, count_usage(session, usage(2, 12)));
+    state.receive(recount, Trust::Untrusted).unwrap();
+    assert_eq!(state.session(session).unwrap().usage(), Some(&usage(2, 12)));
+}
+
+#[test]
+fn concurrent_counts_converge_on_the_latest_by_stamp() {
+    let (fixture, mut state, task) = with_task();
+    let session = session_id(&fixture.apply(&mut state, 0, 3_000, start_session("coder", task)));
+    let daemon = Actor::Daemon(fixture.founder.key());
+    let one = fixture.author_as(
+        &state,
+        0,
+        daemon.clone(),
+        3_001,
+        count_usage(session, usage(1, 1)),
+    );
+    let other = fixture.author_as(&state, 1, daemon, 3_001, count_usage(session, usage(1, 2)));
+    let mut forward = state.clone();
+    let mut backward = state;
+    for event in [&one, &other] {
+        forward.receive(event.clone(), Trust::Untrusted).unwrap();
+    }
+    for event in [&other, &one] {
+        backward.receive(event.clone(), Trust::Untrusted).unwrap();
+    }
+    assert_eq!(forward, backward);
+    let latest = if (one.content.hlc, one.id()) > (other.content.hlc, other.id()) {
+        usage(1, 1)
+    } else {
+        usage(1, 2)
+    };
+    assert_eq!(forward.session(session).unwrap().usage(), Some(&latest));
+}
+
+#[test]
+fn only_the_principal_of_a_session_counts_it() {
+    let (fixture, mut state, task) = with_task();
+    let session = session_id(&fixture.apply(&mut state, 0, 3_000, start_session("coder", task)));
+    let by_member = state
+        .builder(
+            fixture.member_device.key(),
+            Actor::Daemon(fixture.member.key()),
+            3_001,
+        )
+        .unwrap()
+        .sign(&fixture.member_device, count_usage(session, usage(1, 1)))
+        .unwrap();
+    assert_eq!(
+        state.receive(by_member, Trust::Untrusted).map(|_| ()),
+        Err(Invalid::SessionOfAnotherPrincipal(session))
+    );
+    let missing = SessionId::from(crate::id::EventId::of(b"missing"));
+    let unknown = fixture.author(&state, 0, 3_002, count_usage(missing, usage(1, 1)));
+    assert_eq!(
+        state.receive(unknown, Trust::Untrusted).map(|_| ()),
+        Err(Invalid::UnknownSession(missing))
+    );
+    assert_eq!(state.session(session).unwrap().usage(), None);
+}
+
+#[test]
 fn the_claim_belongs_to_the_earliest_live_work_session() {
     let (fixture, mut state, task) = with_task();
     let first = fixture.author(&state, 0, 3_000, start_session("coder", task));
@@ -250,6 +333,16 @@ mod actors {
         assert_eq!(
             check(&fixture, &state, 0, session, &rename),
             Err(PolicyViolation::AgentCannotWrite("WorkforceRenamed"))
+        );
+        assert_eq!(
+            check(
+                &fixture,
+                &state,
+                0,
+                session,
+                &count_usage(session, usage(1, 1))
+            ),
+            Err(PolicyViolation::AgentCannotWrite("SessionUsage"))
         );
     }
 

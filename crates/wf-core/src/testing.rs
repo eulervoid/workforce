@@ -9,7 +9,7 @@ use crate::event::{
     AgentDefined, Change, CommentKind, Commented, DeviceBound, DeviceProfile, Event, EventBody,
     EventBuilder, ForkAnnounced, ForkPoint, Genesis, InviteCreated, InviteKind, ItemCreated,
     ItemEdited, ItemLinked, ItemMoved, ItemRef, Link, PolicySet, SessionEnded, SessionStarted,
-    WorkforceRenamed,
+    SessionUsage, WorkforceRenamed,
 };
 use crate::id::{CommentId, EventId, ItemId, SessionId, WorkforceId};
 use crate::identity::{
@@ -21,6 +21,7 @@ use crate::name::{AgentName, Handle, HarnessName, LaneName, ReviewLevelName, Typ
 use crate::policy::{DEFAULT_POLICY_TOML, Policy};
 use crate::session::{CommitId, EndReason, SessionRole, Verdict};
 use crate::state::{State, Trust};
+use crate::usage::{Tokens, Usage};
 
 /// A workforce founded by `@ada` (an owner with several devices) plus a plain member `@grace`.
 pub struct Fixture {
@@ -432,6 +433,27 @@ pub fn end_session(session: SessionId, reason: EndReason) -> EventBody {
     })
 }
 
+/// What a session used: `turns` turns of `output` output tokens of one model.
+pub fn usage(turns: u32, output: u64) -> Usage {
+    let mut usage = Usage {
+        counting: 1,
+        turns,
+        ..Usage::default()
+    };
+    usage.add_tokens(
+        Some("model"),
+        Tokens {
+            output,
+            ..Tokens::default()
+        },
+    );
+    usage
+}
+
+pub fn count_usage(session: SessionId, usage: Usage) -> EventBody {
+    EventBody::SessionUsage(SessionUsage { session, usage })
+}
+
 /// A work session ends with `reason`, naming where its branch is.
 pub fn end_session_at(session: SessionId, reason: EndReason, head: CommitId) -> EventBody {
     EventBody::SessionEnded(SessionEnded {
@@ -688,6 +710,7 @@ pub fn golden_state() -> State {
         6_006,
         end_session(session, EndReason::Released),
     );
+    act(&mut state, 0, 6_007, count_usage(session, usage(2, 1_000)));
 
     let reviewed: ItemId = act(
         &mut state,
@@ -862,6 +885,12 @@ mod tests {
         );
         assert!(!workforce.sessions.is_empty());
         assert!(!workforce.sessions_by_item.is_empty());
+        assert!(
+            workforce
+                .sessions
+                .values()
+                .any(|session| session.usage().is_some())
+        );
         assert!(
             state
                 .review_status(

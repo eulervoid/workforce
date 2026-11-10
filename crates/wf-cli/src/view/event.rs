@@ -10,9 +10,11 @@ use wf_core::id::{CommentId, HashId, ItemId, SessionId};
 use wf_core::item::ItemEntry;
 use wf_core::session::{EndReason, Verdict};
 use wf_core::state::State;
+use wf_core::usage::Usage;
 
 use super::detail::{ActivityKind, ActivityView, activity_views};
 use super::timestamp;
+use crate::text;
 
 /// One line of `wf log --follow` and the event stream of the dashboard: what an event did, and to which item.
 #[derive(Serialize)]
@@ -197,6 +199,11 @@ pub fn describe(body: &EventBody) -> String {
             ended.session.short(),
             ended.reason.name()
         ),
+        EventBody::SessionUsage(counted) => format!(
+            "session {} used {}",
+            counted.session.short(),
+            describe_usage(&counted.usage)
+        ),
         EventBody::Reviewed(review) => {
             let verdict = match review.verdict {
                 Verdict::Approve => "approved",
@@ -230,6 +237,46 @@ pub fn describe(body: &EventBody) -> String {
             format!("unknown body {tag}")
         }
     }
+}
+
+/// `9 turns in 1h02m, 23.8M tokens, $14.42, 120 tool calls, 7 failed`, saying for how many turns
+/// tokens and cost are known when the harness left some out.
+fn describe_usage(usage: &Usage) -> String {
+    let known = |without: u32| match without {
+        0 => String::new(),
+        without => format!(
+            " of {} of {} turns",
+            usage.turns.saturating_sub(without),
+            usage.turns
+        ),
+    };
+    let tokens = usage.total_tokens();
+    let total =
+        tokens.input + tokens.output + tokens.thought + tokens.cache_read + tokens.cache_write;
+    let mut parts = vec![
+        format!(
+            "{} turns in {}",
+            usage.turns,
+            text::duration(usage.turn_time_ms)
+        ),
+        format!(
+            "{} tokens{}",
+            text::tokens(total),
+            known(usage.turns_without_tokens)
+        ),
+    ];
+    for (currency, micros) in &usage.cost {
+        parts.push(format!(
+            "{}{}",
+            text::cost(*micros as f64 / 1_000_000.0, currency),
+            known(usage.turns_without_cost)
+        ));
+    }
+    parts.push(format!("{} tool calls", usage.tool_calls));
+    if usage.failed_tool_calls > 0 {
+        parts.push(format!("{} failed", usage.failed_tool_calls));
+    }
+    parts.join(", ")
 }
 
 /// `comments` holds the text of the comments in the log, for the comment that says why.
@@ -286,6 +333,7 @@ pub fn event_view(
         | EventBody::Merged(_)
         | EventBody::TargetMoved(_)
         | EventBody::MergeClaimed(_)
+        | EventBody::SessionUsage(_)
         | EventBody::Unknown { .. } => None,
     };
     EventView {

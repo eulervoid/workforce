@@ -186,6 +186,7 @@ impl State {
                     | EventBody::ForkAnnounced(_)
                     | EventBody::SessionStarted(_)
                     | EventBody::SessionEnded(_)
+                    | EventBody::SessionUsage(_)
                     | EventBody::Reviewed(_)
                     | EventBody::Merged(_)
                     | EventBody::TargetMoved(_)
@@ -331,6 +332,7 @@ impl State {
                         started: stamp,
                         ended: None,
                         head: None,
+                        usage: None,
                     },
                 );
             }
@@ -347,6 +349,11 @@ impl State {
                     (ended.head, workforce.sessions.get_mut(&ended.session))
                 {
                     session.name_head(head, stamp);
+                }
+            }
+            EventBody::SessionUsage(counted) => {
+                if let Some(session) = workforce.sessions.get_mut(&counted.session) {
+                    session.count_usage(counted.usage.clone(), stamp);
                 }
             }
             EventBody::Reviewed(review) => {

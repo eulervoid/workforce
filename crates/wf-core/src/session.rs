@@ -6,10 +6,11 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::crdt::Stamp;
+use crate::crdt::{Lww, Stamp};
 use crate::id::{HashVisitor, ItemId, SessionId};
 use crate::identity::{Actor, AgentId, DeviceKey};
 use crate::name::ReviewStepName;
+use crate::usage::Usage;
 
 const GIT_OID_LEN: usize = 20;
 const SHORT_COMMIT_LEN: usize = 8;
@@ -362,6 +363,8 @@ pub struct Session {
     pub(crate) ended: Option<Ended>,
     /// The last head the log names for the session, by its comment or its end.
     pub(crate) head: Option<NamedHead>,
+    /// What the session used, by the latest count.
+    pub(crate) usage: Option<Lww<Usage>>,
 }
 
 /// A head as the log names it, and when.
@@ -427,6 +430,21 @@ impl Session {
 
     pub fn is_live(&self) -> bool {
         self.ended.is_none()
+    }
+
+    /// What the session used, as the latest count of its transcript has it; `None` until its
+    /// daemon counted it.
+    pub fn usage(&self) -> Option<&Usage> {
+        self.usage.as_ref().map(Lww::value)
+    }
+
+    pub(crate) fn count_usage(&mut self, usage: Usage, stamp: Stamp) {
+        match &mut self.usage {
+            Some(existing) => {
+                existing.set(usage, stamp);
+            }
+            None => self.usage = Some(Lww::new(usage, stamp)),
+        }
     }
 }
 

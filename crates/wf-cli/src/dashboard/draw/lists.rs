@@ -14,7 +14,7 @@ use crate::cli::{ItemGrouping, ItemOrder};
 use crate::dashboard::app::{AgentRow, App, ClickableList, FirstRow, NowRow, Spot, Target};
 use crate::dashboard::snapshot::{AgentInfo, InboxEntry, Place, SessionInfo};
 use crate::render;
-use crate::text::{duration, prefix_within};
+use crate::text::{self, duration, prefix_within};
 use crate::theme;
 use crate::transcript::{self, Now, Transcript, Usage};
 use crate::view::{AgentView, DevicePresence, DeviceStatus, ItemSummary, SessionStatus};
@@ -532,7 +532,7 @@ pub(super) fn with_context(app: &App, session: &SessionInfo, right: String) -> L
         line.push_span(Span::raw(" · ").themed(theme::text_dimmed()));
         line.push_span(context_span(
             usage,
-            format!("{}/{}", tokens(usage.used), tokens(usage.size)),
+            format!("{}/{}", text::tokens(usage.used), text::tokens(usage.size)),
         ));
     }
     line
@@ -551,16 +551,12 @@ pub(super) fn context_line(model: Option<&str>, usage: Option<&Usage>) -> Option
         }
         let mut text = format!(
             "{} of {} ({}%)",
-            tokens(usage.used),
-            tokens(usage.size),
+            text::tokens(usage.used),
+            text::tokens(usage.size),
             context_percent(usage)
         );
         if let Some(cost) = &usage.cost {
-            let amount = match cost.currency.as_str() {
-                "USD" => format!("${:.2}", cost.amount),
-                currency => format!("{:.2} {currency}", cost.amount),
-            };
-            text = format!("{text} · {amount}");
+            text = format!("{text} · {}", text::cost(cost.amount, &cost.currency));
         }
         spans.push(context_span(usage, text));
     }
@@ -581,19 +577,6 @@ pub(super) fn context_percent(usage: &Usage) -> u64 {
     (usage.used * 100 + usage.size / 2)
         .checked_div(usage.size)
         .unwrap_or(0)
-}
-
-/// A count of tokens, short: `850`, `69k`, `1M`, `1.5M`.
-pub(super) fn tokens(count: u64) -> String {
-    let thousands = (count + 500) / 1000;
-    if count < 1000 {
-        count.to_string()
-    } else if thousands < 1000 {
-        format!("{thousands}k")
-    } else {
-        let millions = format!("{:.1}", count as f64 / 1_000_000.0);
-        format!("{}M", millions.trim_end_matches(".0"))
-    }
 }
 
 /// The rows of the Now tab under their sections.
