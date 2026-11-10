@@ -768,20 +768,7 @@ pub(super) fn icon_style(item: &ItemSummary) -> anstyle::Style {
 /// `this week: 5 done · 3h05m start to done · 2 of 9 attempts failed · 0.5 change requests a
 /// merge`, leaving out what there is nothing to say about, wrapped between its parts to `width`.
 pub(super) fn stats_lines(stats: &ProjectStats, width: u16) -> Vec<Line<'static>> {
-    let mut parts = vec![format!("this week: {} done", stats.done_lately)];
-    if let Some(lead) = stats.median_lead_ms {
-        parts.push(format!("{} start to done", duration(lead)));
-    }
-    if stats.attempts > 0 {
-        parts.push(format!(
-            "{} of {} attempts failed",
-            stats.failed_attempts, stats.attempts
-        ));
-    }
-    if stats.merged > 0 {
-        let per_merge = stats.change_requests as f64 / stats.merged as f64;
-        parts.push(format!("{per_merge:.1} change requests a merge"));
-    }
+    let parts = render::this_week(stats);
     let room = usize::from(width).saturating_sub(2);
     let mut lines: Vec<String> = Vec::new();
     for part in parts {

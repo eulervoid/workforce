@@ -212,7 +212,7 @@ fn outcomes_in_the_log() {
         .map(|event| view::event_view(&state, event, true, &comments))
         .collect();
     insta::assert_json_snapshot!("log_outcomes", Envelope::new(&views));
-    insta::assert_json_snapshot!("item_stats", Envelope::new(view::item_stats_views(&state)));
+    insta::assert_json_snapshot!("stats", Envelope::new(view::stats_view(&state, 10_000)));
 }
 
 #[test]

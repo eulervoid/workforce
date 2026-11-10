@@ -5,9 +5,11 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 use wf_core::graph::{DependencyGraph, Readiness};
 use wf_core::id::ItemId;
+use wf_core::identity::AgentId;
 use wf_core::item::{Item, ItemEntry, ItemState, Priority};
+use wf_core::resolve::MentionTarget;
 use wf_core::state::State;
-use wf_core::stats::ItemStats;
+use wf_core::stats::{AgentStats, ItemStats, ProjectStats};
 
 use crate::cli::ItemGrouping;
 
@@ -66,6 +68,42 @@ pub fn item_ref_view(view: ItemEntry<'_>) -> ItemRefView {
         title: view.title().to_string(),
         state: view.state(),
         priority,
+    }
+}
+
+/// What `wf stats` shows: the workforce as a whole, each agent that had sessions, and each item
+/// that was worked on.
+#[derive(Serialize)]
+pub struct StatsView {
+    pub workforce: ProjectStats,
+    pub agents: Vec<AgentStatsView>,
+    pub items: Vec<ItemStatsView>,
+}
+
+/// One line of `wf stats` for an agent that had sessions, removed ones included.
+#[derive(Serialize)]
+pub struct AgentStatsView {
+    pub agent: String,
+    #[serde(flatten)]
+    pub stats: AgentStats,
+}
+
+/// The stats at `now_ms`: agents by their label.
+pub fn stats_view(state: &State, now_ms: u64) -> StatsView {
+    let agents: std::collections::BTreeSet<&AgentId> =
+        state.sessions().map(|session| session.agent()).collect();
+    let mut agents: Vec<AgentStatsView> = agents
+        .into_iter()
+        .map(|agent| AgentStatsView {
+            agent: super::mention_label(state, &MentionTarget::Agent(agent.clone())),
+            stats: state.agent_stats(agent),
+        })
+        .collect();
+    agents.sort_by(|left, right| left.agent.cmp(&right.agent));
+    StatsView {
+        workforce: state.project_stats(now_ms),
+        agents,
+        items: item_stats_views(state),
     }
 }
 

@@ -209,8 +209,8 @@ pub fn run(cli: Cli, data: DataDir, cwd: &Path) -> anyhow::Result<()> {
         Command::Log(args) => log(json, mode, &mut open(json, movable, data, cwd)?, args),
         Command::Stats => {
             let workspace = open(json, movable, data, cwd)?;
-            let views = view::item_stats_views(workspace.state());
-            emit_paged(json, mode, &views, |views| render::item_stats_list(views))
+            let view = view::stats_view(workspace.state(), wf_store::now_ms());
+            emit_paged(json, mode, &view, render::stats)
         }
         Command::Export => crate::export::export(&open(json, movable, data, cwd)?),
         Command::Device(command) => {

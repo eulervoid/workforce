@@ -1,10 +1,9 @@
 use comfy_table::presets::NOTHING;
 use comfy_table::{Attribute, Cell, ContentArrangement, Table};
 
-use super::item::{item_label, steps_label};
+use super::item::steps_label;
 use super::text::*;
 use crate::devices::{DeviceView, MemberView};
-use crate::theme;
 use crate::view::*;
 use wf_core::id::HashId;
 
@@ -28,40 +27,6 @@ fn written_in(source: &SourceView) -> &'static str {
         None => "body",
         Some(_) => "comment",
     }
-}
-
-pub fn item_stats_list(views: &[ItemStatsView]) -> String {
-    if views.is_empty() {
-        return "no items were worked on\n".to_string();
-    }
-    let mut table = table(&[
-        "ITEM",
-        "SESSIONS",
-        "SUBMISSIONS",
-        "CHANGE REQUESTS",
-        "TO DONE",
-        "TITLE",
-    ]);
-    for view in views {
-        let suffix = if view.archived { " · archived" } else { "" };
-        table.add_row([
-            item_label(
-                view.item.id,
-                &view.item.item_type,
-                view.item.state,
-                None,
-                suffix,
-            ),
-            view.stats.sessions.to_string(),
-            view.stats.submissions.to_string(),
-            view.stats.change_requests.to_string(),
-            view.stats
-                .lead_ms
-                .map_or_else(|| paint(theme::text_dimmed(), "-"), crate::text::duration),
-            view.item.title.clone(),
-        ]);
-    }
-    format!("{table}\n")
 }
 
 pub fn mentions(view: &MentionsView) -> String {

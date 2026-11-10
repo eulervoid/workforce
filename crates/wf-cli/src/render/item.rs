@@ -1,6 +1,7 @@
 use std::fmt::Write;
 
 use super::activity::*;
+use super::stats::item_stats;
 use super::table::table;
 use super::text::*;
 use crate::cli::ItemGrouping;
@@ -13,7 +14,6 @@ use wf_core::id::HashId;
 use wf_core::id::ItemId;
 use wf_core::inbox::InboxKind;
 use wf_core::item::ItemState;
-use wf_core::stats::{ItemStats, UsageStats};
 
 pub(crate) fn state_icon(state: ItemState) -> &'static str {
     match state {
@@ -581,76 +581,6 @@ pub fn flag_detail_for(flag: &Flag, width: Option<usize>) -> String {
     notice_box(vec![(theme::error(), flag.heading(), paragraphs)], width)
 }
 
-/// `3 sessions · 2 submissions · 4 change requests · 2d to done`, then what the sessions used as
-/// [`usage_stats`] says it.
-pub fn item_stats(stats: &ItemStats) -> String {
-    let mut parts = vec![
-        count(stats.sessions, "session", "sessions"),
-        count(stats.submissions, "submission", "submissions"),
-        count(stats.change_requests, "change request", "change requests"),
-    ];
-    if let Some(lead) = stats.lead_ms {
-        parts.push(format!("{} to done", crate::text::duration(lead)));
-    }
-    parts.extend(usage_stats(&stats.usage));
-    parts.join(" · ")
-}
-
-fn count(count: usize, one: &str, many: &str) -> String {
-    format!("{count} {}", if count == 1 { one } else { many })
-}
-
-/// `1.2M tokens`, `$4.12 estimated, 2 turns unreported`, `1h02m in turns`, `120 tool calls, 7
-/// failed` and `1 session not counted yet`: what is known of what sessions used, and what is not.
-/// Nothing for sessions that were neither counted nor started.
-pub fn usage_stats(usage: &UsageStats) -> Vec<String> {
-    let unreported = |turns: u64| match turns {
-        0 => String::new(),
-        1 => ", 1 turn unreported".to_string(),
-        turns => format!(", {turns} turns unreported"),
-    };
-    let mut parts = Vec::new();
-    if usage.counted > 0 {
-        parts.push(match usage.tokens.sum() {
-            0 if usage.turns_without_tokens > 0 => "tokens not reported".to_string(),
-            tokens => format!(
-                "{} tokens{}",
-                crate::text::tokens(tokens),
-                unreported(usage.turns_without_tokens)
-            ),
-        });
-        if usage.cost.is_empty() {
-            parts.push("cost not reported".to_string());
-        }
-        for (currency, micros) in &usage.cost {
-            parts.push(format!(
-                "{} estimated{}",
-                crate::text::cost(*micros as f64 / 1_000_000.0, currency),
-                unreported(usage.turns_without_cost)
-            ));
-        }
-        parts.push(format!(
-            "{} in turns",
-            crate::text::duration(usage.turn_time_ms)
-        ));
-        let mut tool_calls = match usage.tool_calls {
-            1 => "1 tool call".to_string(),
-            calls => format!("{calls} tool calls"),
-        };
-        if usage.failed_tool_calls > 0 {
-            tool_calls.push_str(&format!(", {} failed", usage.failed_tool_calls));
-        }
-        parts.push(tool_calls);
-    }
-    if usage.uncounted > 0 {
-        parts.push(format!(
-            "{} not counted yet",
-            count(usage.uncounted, "session", "sessions")
-        ));
-    }
-    parts
-}
-
 /// The body, indented by two columns, with each step's number before its text:
 /// `- [ ] 1. write parser`. Styled, the markdown is rendered and wrapped to `width` and a step's
 /// text continues under its text.
@@ -692,48 +622,6 @@ pub(super) fn body(parts: &[BodyPartView], width: Option<usize>, format: Format)
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_counts_say_what_the_sessions_used_and_what_is_not_known() {
-        let mut usage = UsageStats {
-            counted: 3,
-            uncounted: 1,
-            turns: 9,
-            turns_without_cost: 2,
-            turn_time_ms: 62 * 60_000,
-            tool_calls: 120,
-            failed_tool_calls: 7,
-            ..UsageStats::default()
-        };
-        usage.tokens.output = 1_200_000;
-        usage.cost.insert("USD".into(), 4_120_000);
-        usage.cost.insert("EUR".into(), 500_000);
-        let stats = ItemStats {
-            sessions: 4,
-            submissions: 2,
-            change_requests: 2,
-            lead_ms: Some(22 * 60_000),
-            usage,
-        };
-        assert_eq!(
-            item_stats(&stats),
-            "4 sessions · 2 submissions · 2 change requests · 22m to done · 1.2M tokens \
-             · 0.50 EUR estimated, 2 turns unreported · $4.12 estimated, 2 turns unreported \
-             · 1h02m in turns · 120 tool calls, 7 failed · 1 session not counted yet"
-        );
-        let uncounted = ItemStats {
-            sessions: 1,
-            usage: UsageStats {
-                uncounted: 1,
-                ..UsageStats::default()
-            },
-            ..ItemStats::default()
-        };
-        assert_eq!(
-            item_stats(&uncounted),
-            "1 session · 0 submissions · 0 change requests · 1 session not counted yet"
-        );
-    }
 
     #[test]
     fn an_item_that_references_this_one_several_times_is_listed_once() {
