@@ -15,7 +15,25 @@ expression: "Envelope::new(view::item_stats_views(&state))"
       "sessions": 1,
       "submissions": 0,
       "change_requests": 0,
-      "lead_ms": null
+      "lead_ms": null,
+      "usage": {
+        "counted": 0,
+        "uncounted": 1,
+        "tokens": {
+          "input": 0,
+          "output": 0,
+          "thought": 0,
+          "cache_read": 0,
+          "cache_write": 0
+        },
+        "cost": {},
+        "turns": 0,
+        "turns_without_tokens": 0,
+        "turns_without_cost": 0,
+        "turn_time_ms": 0,
+        "tool_calls": 0,
+        "failed_tool_calls": 0
+      }
     }
   ]
 }

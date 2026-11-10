@@ -40,7 +40,25 @@ expression: "Envelope::new(&detail)"
       "sessions": 0,
       "submissions": 0,
       "change_requests": 0,
-      "lead_ms": null
+      "lead_ms": null,
+      "usage": {
+        "counted": 0,
+        "uncounted": 0,
+        "tokens": {
+          "input": 0,
+          "output": 0,
+          "thought": 0,
+          "cache_read": 0,
+          "cache_write": 0
+        },
+        "cost": {},
+        "turns": 0,
+        "turns_without_tokens": 0,
+        "turns_without_cost": 0,
+        "turn_time_ms": 0,
+        "tool_calls": 0,
+        "failed_tool_calls": 0
+      }
     },
     "waiting": [],
     "requires": [],
@@ -74,7 +92,8 @@ expression: "Envelope::new(&detail)"
         "kind": "created",
         "summary": "created the task",
         "comment": null,
-        "text": null
+        "text": null,
+        "usage": null
       },
       {
         "at": "1970-01-01T00:00:05Z",
@@ -85,7 +104,8 @@ expression: "Envelope::new(&detail)"
         "kind": "referenced_in",
         "summary": "referenced in #2lbfps",
         "comment": null,
-        "text": null
+        "text": null,
+        "usage": null
       },
       {
         "at": "1970-01-01T00:00:08Z",
@@ -96,7 +116,8 @@ expression: "Envelope::new(&detail)"
         "kind": "dependent",
         "summary": "#2lbfps now depends on this",
         "comment": null,
-        "text": null
+        "text": null,
+        "usage": null
       },
       {
         "at": "1970-01-01T00:00:09Z",
@@ -107,7 +128,8 @@ expression: "Envelope::new(&detail)"
         "kind": "referenced_in",
         "summary": "referenced in #2lbfps",
         "comment": null,
-        "text": null
+        "text": null,
+        "usage": null
       }
     ],
     "open": [],

@@ -70,6 +70,7 @@ pub fn event_lines<'a>(
                     summary: describe(&event.content.body),
                     comment: None,
                     text: None,
+                    usage: None,
                 },
             }),
         }
@@ -239,9 +240,9 @@ pub fn describe(body: &EventBody) -> String {
     }
 }
 
-/// `9 turns in 1h02m, 23.8M tokens, $14.42 (7 of 9 turns), 120 tool calls, 7 failed`: for how
-/// many turns tokens and cost are known, when the harness left some out.
-fn describe_usage(usage: &Usage) -> String {
+/// `9 turns in 1h02m, 23.8M tokens, $14.42 estimated (7 of 9 turns), 120 tool calls, 7 failed`:
+/// for how many turns tokens and cost are known, when the harness left some out.
+pub fn describe_usage(usage: &Usage) -> String {
     let known = |without: u32| match without {
         0 => String::new(),
         without => format!(
@@ -269,7 +270,7 @@ fn describe_usage(usage: &Usage) -> String {
     }
     for (currency, micros) in &usage.cost {
         parts.push(format!(
-            "{}{}",
+            "{} estimated{}",
             text::cost(*micros as f64 / 1_000_000.0, currency),
             known(usage.turns_without_cost)
         ));
@@ -400,7 +401,7 @@ mod tests {
         );
         assert_eq!(
             describe_usage(&usage),
-            "9 turns in 1h02m, 23.8M tokens, $14.42 (7 of 9 turns), 120 tool calls, 7 failed"
+            "9 turns in 1h02m, 23.8M tokens, $14.42 estimated (7 of 9 turns), 120 tool calls, 7 failed"
         );
         let unreported = Usage {
             turns: 1,
