@@ -1472,7 +1472,24 @@ fold order, replacing a separate history.
 * The header lists what is open: blockers with whom they wait on, and change requests.
 
 `wf item show` and `wf stats` also count each item's sessions, submissions (review rounds), change
-requests and the time from its first work session to done.
+requests and the time from its first work session to done, and what its sessions used: the latest
+`SessionUsage` of each of its sessions (section 13), of every role and on every device, summed.
+
+* **Tokens**: all kinds (input, output, thought, cache read and write) of all models, of the turns
+  whose tokens the harness reported.
+* **Cost**: the harness's estimate, such as Claude Code's at list price, not what was paid; shown
+  as `estimated`. Each currency is summed apart; currencies are never added up.
+* **Time in turns**: from each prompt to its response, the time the agent worked, apart from the
+  wall clock of the session.
+* **Tool calls**, and those that ended failed, denied ones included.
+
+What is not known is said, not estimated: tokens and cost name the turns the harness did not
+report them for (`$4.12 estimated, 2 turns unreported`), and a session without a count yet (live,
+or not counted by its device) is left out of the sums and counted as `1 session not counted yet`.
+A session's own count is shown on the line of its end. `wf stats` gives the same for all sessions
+and for each agent, and the median cost of an item done in the last seven days, over the items whose
+whole cost is known (every session counted, every turn's cost reported, one currency); the others
+are counted as of unknown cost.
 
 ### Planned: project decisions and search (M4)
 
