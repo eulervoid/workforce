@@ -453,3 +453,137 @@ fn the_keys_show_in_sections_in_order_general_at_the_top_left() {
     press(&mut app, KeyCode::Char('G'));
     insta::assert_snapshot!("keys_in_columns_end", screen(&mut app, 120, 30));
 }
+
+/// The Items tab of [`with_items`]: `Dashboard`, `Session subscription`, `Parse config lazily`.
+fn items_app() -> (App, [ItemId; 3]) {
+    let mut app = app();
+    press(&mut app, KeyCode::Char('2'));
+    app.refresh(with_items());
+    let rows = [4, 5, 1].map(|seed| ItemId::from_bytes([seed; 32]));
+    (app, rows)
+}
+
+fn marked(app: &App) -> Vec<ItemId> {
+    app.marked_items()
+}
+
+#[test]
+fn space_marks_the_item_under_the_cursor_and_the_cursor_then_moves_without_marking() {
+    let (mut app, [dashboard, subscription, parse]) = items_app();
+    press(&mut app, KeyCode::Char(' '));
+    assert_eq!(marked(&app), [dashboard]);
+    press(&mut app, KeyCode::Char('j'));
+    press(&mut app, KeyCode::Char('j'));
+    assert_eq!(marked(&app), [dashboard], "j moves without marking");
+    press(&mut app, KeyCode::Char(' '));
+    assert_eq!(marked(&app), [dashboard, parse]);
+    press(&mut app, KeyCode::Char('g'));
+    press(&mut app, KeyCode::Char(' '));
+    assert_eq!(marked(&app), [parse], "space unmarks");
+    // The detail beside the list stays the item under the cursor.
+    app.resize(130, 24);
+    press(&mut app, KeyCode::Char('j'));
+    assert_eq!(app.wanted().detail, Some(Detail::Item(subscription)));
+    // The last mark removed ends the mode: esc clears the filter again.
+    press(&mut app, KeyCode::Char('G'));
+    press(&mut app, KeyCode::Char(' '));
+    assert!(marked(&app).is_empty());
+}
+
+#[test]
+fn shift_arrows_and_j_k_mark_every_item_they_pass_over() {
+    use ratatui::crossterm::event::{KeyEvent, KeyModifiers};
+    let (mut app, [dashboard, subscription, parse]) = items_app();
+    app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT));
+    assert_eq!(marked(&app), [dashboard, subscription]);
+    assert_eq!(selected_item(&app), Some(subscription));
+    press(&mut app, KeyCode::Char('J'));
+    assert_eq!(marked(&app), [dashboard, subscription, parse]);
+    press(&mut app, KeyCode::Esc);
+    assert!(marked(&app).is_empty());
+    app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT));
+    assert_eq!(marked(&app), [subscription, parse]);
+    press(&mut app, KeyCode::Char(' '));
+    assert_eq!(marked(&app), [parse], "space unmarks what shift ↑ marked");
+    press(&mut app, KeyCode::Char('K'));
+    assert_eq!(marked(&app), [dashboard, subscription, parse]);
+    // Shift ←/→ still step the split.
+    app.resize(130, 24);
+    app.key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
+    assert_eq!(app.split, Split::One);
+}
+
+#[test]
+fn esc_ends_the_marks_before_it_clears_the_filter() {
+    let (mut app, [dashboard, ..]) = items_app();
+    press(&mut app, KeyCode::Char('/'));
+    type_text(&mut app, "dash");
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Char(' '));
+    assert_eq!(marked(&app), [dashboard]);
+    press(&mut app, KeyCode::Esc);
+    assert!(marked(&app).is_empty());
+    assert_eq!(app.items.filter, "dash");
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.items.filter, "");
+}
+
+#[test]
+fn marks_stay_on_their_items_across_a_refresh_and_go_with_an_item_that_leaves_the_list() {
+    let (mut app, [dashboard, subscription, parse]) = items_app();
+    press(&mut app, KeyCode::Char(' '));
+    press(&mut app, KeyCode::Char('G'));
+    press(&mut app, KeyCode::Char(' '));
+    // A move sends the dashboard to another group, after the others.
+    let mut moved = with_items();
+    let row = moved.items[0].items.remove(0);
+    moved.items[1].items.push(row);
+    app.refresh(moved);
+    assert_eq!(marked(&app), [parse, dashboard]);
+    // Only the ready dashboard is left by `F`: the parse item is unmarked, and stays so once
+    // it is listed again.
+    press(&mut app, KeyCode::Char('F'));
+    assert_eq!(marked(&app), [dashboard]);
+    press(&mut app, KeyCode::Char('F'));
+    press(&mut app, KeyCode::Char('F'));
+    press(&mut app, KeyCode::Char('F'));
+    assert!(
+        marked(&app).is_empty(),
+        "the blocked ones hid the dashboard"
+    );
+    // An item gone from the snapshot, as one archived or filtered out, is unmarked.
+    app.refresh(with_items());
+    press(&mut app, KeyCode::Char('g'));
+    press(&mut app, KeyCode::Char('J'));
+    let mut gone = with_items();
+    gone.items[0].items.remove(0);
+    app.refresh(gone);
+    assert_eq!(marked(&app), [subscription]);
+    assert_eq!(app.items.marked.len(), 1);
+}
+
+#[test]
+fn marked_rows_show_as_selected_the_cursor_hollow_and_the_count_in_the_header() {
+    let (mut app, _) = items_app();
+    press(&mut app, KeyCode::Char(' '));
+    press(&mut app, KeyCode::Char('G'));
+    press(&mut app, KeyCode::Char(' '));
+    press(&mut app, KeyCode::Char('k'));
+    let drawn = Drawn::of(&mut app, 60, 14);
+    let text = drawn.lines().join("\n");
+    assert!(text.contains("2 marked"), "{text}");
+    let row = |title: &str| {
+        let lines = drawn.lines();
+        let y = lines.iter().position(|line| line.contains(title)).unwrap();
+        (lines[y].clone(), u16::try_from(y).unwrap())
+    };
+    let background = |title: &str| {
+        let (_, y) = row(title);
+        drawn.style_at(10, y).bg
+    };
+    assert_eq!(background("Dashboard"), Some(accent()));
+    assert_eq!(background("Parse config lazily"), Some(accent()));
+    let (cursor, _) = row("Session subscription");
+    assert!(cursor.starts_with('›'), "{cursor:?}");
+    assert_ne!(background("Session subscription"), Some(accent()));
+}

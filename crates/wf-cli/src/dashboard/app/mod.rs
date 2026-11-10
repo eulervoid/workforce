@@ -1,7 +1,7 @@
 //! The state of the dashboard and what keys and the mouse do to it. Pure: what a key asks of the
 //! workforce comes back as an [`Effect`], which the loop carries out.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use jiff::tz::TimeZone;
 use ratatui::layout::Position;
@@ -139,6 +139,9 @@ pub struct ItemsTab {
     /// and the item whose id it starts.
     pub filter: String,
     pub readiness: ReadinessFilter,
+    /// The items marked to be changed at once. While any is, the list is in its marking mode:
+    /// the cursor moves without marking, and the keys that change items change these.
+    pub marked: BTreeSet<ItemId>,
 }
 
 /// The groupings `o` goes through, in order.
@@ -270,6 +273,7 @@ impl App {
                 order: ItemOrder::Priority,
                 filter: String::new(),
                 readiness: ReadinessFilter::All,
+                marked: BTreeSet::new(),
             },
             agents: ListTab::default(),
             log: LogTab {
@@ -349,6 +353,7 @@ impl App {
             Tab::Items => {
                 let rows = self.item_rows();
                 self.items.list.update(&rows);
+                self.keep_marks(&rows);
             }
             Tab::Agents => {
                 let rows = self.agent_rows();
@@ -634,6 +639,23 @@ impl App {
                 (group.group.as_str(), items)
             })
             .filter(|(_, items): &(&str, Vec<&ItemSummary>)| !items.is_empty())
+            .collect()
+    }
+
+    /// Unmarks the items that are not among `rows`, the items listed: an action never touches an
+    /// item the principal cannot see.
+    fn keep_marks(&mut self, rows: &[ItemId]) {
+        self.items.marked.retain(|item| rows.contains(item));
+    }
+
+    /// The marked items, in the order of the list; none off the Items tab.
+    pub fn marked_items(&self) -> Vec<ItemId> {
+        if self.tab != Tab::Items {
+            return Vec::new();
+        }
+        self.item_rows()
+            .into_iter()
+            .filter(|item| self.items.marked.contains(item))
             .collect()
     }
 

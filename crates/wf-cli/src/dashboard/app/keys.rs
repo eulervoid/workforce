@@ -94,6 +94,7 @@ impl App {
             // A detail covers the list behind it, so the list takes no keys while one is open.
             _ if !self.list_has_keys() => return self.detail_key(key),
             _ if self.tab == Tab::Log => self.log_key(key),
+            _ if self.tab == Tab::Items && self.mark_key(key) => {}
             _ if self.move_selection(key) => {}
             _ => self.list_key(key),
         }
@@ -465,6 +466,48 @@ impl App {
         navigated != Navigated::Unused
     }
 
+    /// The keys that mark items on the Items tab: space marks or unmarks the item under the
+    /// cursor, `J`/`K` and shift ↓/↑ mark the items they pass over, and esc unmarks them all.
+    /// `false` for another key.
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "crossterm's `KeyCode` has keys no binding uses"
+    )]
+    pub(super) fn mark_key(&mut self, key: KeyEvent) -> bool {
+        let shifted = key.modifiers.contains(KeyModifiers::SHIFT);
+        match key.code {
+            KeyCode::Char(' ') => {
+                if let Some(item) = self.item_under_cursor()
+                    && !self.items.marked.remove(&item)
+                {
+                    self.items.marked.insert(item);
+                }
+            }
+            KeyCode::Char('J') => self.mark_over(KeyCode::Down),
+            KeyCode::Down if shifted => self.mark_over(KeyCode::Down),
+            KeyCode::Char('K') => self.mark_over(KeyCode::Up),
+            KeyCode::Up if shifted => self.mark_over(KeyCode::Up),
+            KeyCode::Esc if !self.items.marked.is_empty() => self.items.marked.clear(),
+            _ => return false,
+        }
+        true
+    }
+
+    /// Marks the item under the cursor, moves it one row `towards`, and marks the item there.
+    fn mark_over(&mut self, towards: KeyCode) {
+        let left = self.item_under_cursor();
+        self.move_selection(KeyEvent::from(towards));
+        let reached = self.item_under_cursor();
+        self.items.marked.extend(left.into_iter().chain(reached));
+    }
+
+    /// The item the cursor of the Items tab is on, kept to the rows listed.
+    fn item_under_cursor(&mut self) -> Option<ItemId> {
+        let rows = self.item_rows();
+        self.items.list.selection.update(&rows);
+        self.items.list.selection.get().copied()
+    }
+
     /// The keys of the list on screen, besides those that move its selection.
     pub(super) fn list_key(&mut self, key: KeyEvent) {
         match (self.tab, key.code) {
@@ -490,7 +533,11 @@ impl App {
                     .map_or(0, |index| (index + 1) % ORDERS.len());
                 self.items.order = ORDERS[index];
             }
-            (Tab::Items, KeyCode::Char('F')) => self.items.readiness = self.items.readiness.next(),
+            (Tab::Items, KeyCode::Char('F')) => {
+                self.items.readiness = self.items.readiness.next();
+                let rows = self.item_rows();
+                self.keep_marks(&rows);
+            }
             (Tab::Items, KeyCode::Char('/')) => {
                 self.prompt = Some(Prompt::Filter {
                     list: Filtered::Items,
