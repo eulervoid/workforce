@@ -239,32 +239,34 @@ pub fn describe(body: &EventBody) -> String {
     }
 }
 
-/// `9 turns in 1h02m, 23.8M tokens, $14.42, 120 tool calls, 7 failed`, saying for how many turns
-/// tokens and cost are known when the harness left some out.
+/// `9 turns in 1h02m, 23.8M tokens, $14.42 (7 of 9 turns), 120 tool calls, 7 failed`: for how
+/// many turns tokens and cost are known, when the harness left some out.
 fn describe_usage(usage: &Usage) -> String {
     let known = |without: u32| match without {
         0 => String::new(),
         without => format!(
-            " of {} of {} turns",
+            " ({} of {} turns)",
             usage.turns.saturating_sub(without),
             usage.turns
         ),
     };
-    let tokens = usage.total_tokens();
-    let total =
-        tokens.input + tokens.output + tokens.thought + tokens.cache_read + tokens.cache_write;
-    let mut parts = vec![
-        format!(
-            "{} turns in {}",
-            usage.turns,
-            text::duration(usage.turn_time_ms)
-        ),
-        format!(
+    let turns = match usage.turns {
+        1 => "1 turn".to_string(),
+        turns => format!("{turns} turns"),
+    };
+    let mut parts = vec![format!("{turns} in {}", text::duration(usage.turn_time_ms))];
+    if usage.tokens.is_empty() {
+        parts.push("tokens not reported".to_string());
+    } else {
+        parts.push(format!(
             "{} tokens{}",
-            text::tokens(total),
+            text::tokens(usage.total_tokens().sum()),
             known(usage.turns_without_tokens)
-        ),
-    ];
+        ));
+    }
+    if usage.cost.is_empty() {
+        parts.push("cost not reported".to_string());
+    }
     for (currency, micros) in &usage.cost {
         parts.push(format!(
             "{}{}",
@@ -364,4 +366,51 @@ pub fn comment_texts(events: &[Event]) -> HashMap<CommentId, String> {
             Some((event.id().into(), comment.text_with_lines()))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use wf_core::usage::Tokens;
+
+    use super::*;
+
+    #[test]
+    fn a_count_says_for_how_many_turns_its_cost_is_known() {
+        let mut usage = Usage {
+            counting: 1,
+            cost: BTreeMap::from([("USD".to_string(), 14_416_918)]),
+            turns: 9,
+            turns_without_cost: 2,
+            turn_time_ms: 62 * 60_000,
+            tool_calls: 120,
+            failed_tool_calls: 7,
+            ..Usage::default()
+        };
+        usage.add_tokens(
+            Some("claude-opus-5-5"),
+            Tokens {
+                input: 262,
+                output: 122_513,
+                cache_read: 23_392_234,
+                cache_write: 275_024,
+                ..Tokens::default()
+            },
+        );
+        assert_eq!(
+            describe_usage(&usage),
+            "9 turns in 1h02m, 23.8M tokens, $14.42 (7 of 9 turns), 120 tool calls, 7 failed"
+        );
+        let unreported = Usage {
+            turns: 1,
+            turns_without_tokens: 1,
+            turns_without_cost: 1,
+            ..Usage::default()
+        };
+        assert_eq!(
+            describe_usage(&unreported),
+            "1 turn in 0.0s, tokens not reported, cost not reported, 0 tool calls"
+        );
+    }
 }

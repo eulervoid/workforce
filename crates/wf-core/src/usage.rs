@@ -48,6 +48,19 @@ pub struct Tokens {
 }
 
 impl Tokens {
+    /// All the tokens, of every kind.
+    pub fn sum(&self) -> u64 {
+        [
+            self.input,
+            self.output,
+            self.thought,
+            self.cache_read,
+            self.cache_write,
+        ]
+        .into_iter()
+        .fold(0, u64::saturating_add)
+    }
+
     pub fn add(&mut self, other: Tokens) {
         self.input = self.input.saturating_add(other.input);
         self.output = self.output.saturating_add(other.output);

@@ -971,6 +971,20 @@ wf work release --note \"done\"
     assert_eq!(usage.cost.get("USD"), Some(&400_000));
     assert_eq!(usage.tool_calls, 1);
     assert!(usage.turn_time_ms > 0);
+
+    let log = world.wf.run(&["log"]);
+    assert!(log.contains("SessionUsage"), "{log}");
+    assert!(log.contains("used 2 turns in"), "{log}");
+    let export = world.wf.run(&["export"]);
+    let exported: Value = export
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .find(|line| line["kind"] == "SessionUsage")
+        .expect("the count in the export");
+    let body = &exported["content"]["body"];
+    assert_eq!(body["usage"]["turns"], 2, "{body}");
+    assert_eq!(body["usage"]["cost"]["USD"], 400_000, "{body}");
+    assert_eq!(body["usage"]["tokens"][0]["tokens"]["input"], 150, "{body}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
