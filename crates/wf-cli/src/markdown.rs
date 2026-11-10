@@ -12,21 +12,22 @@ pub fn render(text: &str, width: Option<usize>, indent: &str) -> String {
     write(text, width, indent, None)
 }
 
-/// [`render`] with `marker` before the first line, the lines after it continuing under the text
+/// [`render`] of `text` as the list item it was written as, with `marker` for its bullet: the
+/// lines after the first, and the paragraphs and lists nested in it, continue under the text
 /// rather than under the marker: `(1)[ ] text` for a step.
 pub fn render_after(marker: &str, text: &str, width: Option<usize>, indent: &str) -> String {
-    write(text, width, indent, Some(marker.to_owned()))
+    write(&format!("- {text}"), width, indent, Some(marker.to_owned()))
 }
 
 #[expect(
     clippy::wildcard_enum_match_arm,
     reason = "pulldown-cmark's `Event` has variants this function does not read"
 )]
-fn write(text: &str, width: Option<usize>, indent: &str, marker: Option<String>) -> String {
+fn write(text: &str, width: Option<usize>, indent: &str, first_marker: Option<String>) -> String {
     let mut writer = MarkdownWriter {
         width,
         base: indent.to_owned(),
-        marker,
+        first_marker,
         ..MarkdownWriter::default()
     };
     let mut in_table = false;
@@ -56,9 +57,10 @@ struct MarkdownWriter {
     out: String,
     /// The inline text of the block being written.
     line: String,
-    /// Each open list: the next number, or `None` for bullets.
-    lists: Vec<Option<u64>>,
+    lists: Vec<List>,
     quotes: usize,
+    /// The marker of the first list item in place of its bullet, until that item starts.
+    first_marker: Option<String>,
     /// The marker of the item being written, until its first line is out.
     marker: Option<String>,
     styles: Vec<Style>,
@@ -67,13 +69,24 @@ struct MarkdownWriter {
     in_code: bool,
 }
 
+#[derive(Default)]
+struct List {
+    /// The next number, or `None` for bullets.
+    next: Option<u64>,
+    /// The width of the marker of the item being written, which what follows its first line
+    /// lines up after.
+    hang: usize,
+}
+
 impl MarkdownWriter {
+    /// What a line of the innermost list item starts with, before its marker.
     fn indent(&self) -> String {
+        let outer = self.lists.split_last().map_or(&[][..], |(_, outer)| outer);
         format!(
             "{}{}{}",
             self.base,
             "│ ".repeat(self.quotes),
-            "  ".repeat(self.lists.len().saturating_sub(1))
+            " ".repeat(outer.iter().map(|list| list.hang).sum())
         )
     }
 
@@ -85,8 +98,10 @@ impl MarkdownWriter {
         let indent = self.indent();
         let first = match self.marker.take() {
             Some(marker) => format!("{indent}{marker}"),
-            None if self.lists.is_empty() => indent.clone(),
-            None => format!("{indent}  "),
+            None => match self.lists.last() {
+                Some(list) => format!("{indent}{}", " ".repeat(list.hang)),
+                None => indent.clone(),
+            },
         };
         let rest = format!(
             "{indent}{}",
@@ -172,7 +187,10 @@ impl MarkdownWriter {
             }
             Event::Start(Tag::List(start)) => {
                 self.flush();
-                self.lists.push(start);
+                self.lists.push(List {
+                    next: start,
+                    hang: 0,
+                });
             }
             Event::End(TagEnd::List(_)) => {
                 self.lists.pop();
@@ -180,15 +198,20 @@ impl MarkdownWriter {
             }
             Event::Start(Tag::Item) => {
                 self.flush();
-                let marker = match self.lists.last_mut() {
-                    Some(Some(number)) => {
-                        let marker = format!("{number}. ");
-                        *number += 1;
-                        marker
-                    }
-                    _ => "• ".to_owned(),
-                };
-                self.marker = Some(marker);
+                let first_marker = self.first_marker.take();
+                if let Some(list) = self.lists.last_mut() {
+                    let marker = match (first_marker, &mut list.next) {
+                        (Some(marker), _) => marker,
+                        (None, Some(number)) => {
+                            let marker = format!("{number}. ");
+                            *number += 1;
+                            marker
+                        }
+                        (None, None) => "• ".to_owned(),
+                    };
+                    list.hang = width_of(&marker);
+                    self.marker = Some(marker);
+                }
             }
             Event::End(TagEnd::Item) => self.flush(),
             Event::Start(Tag::BlockQuote(_)) => {
@@ -314,6 +337,21 @@ mod tests {
         assert_eq!(
             plain(&render_after(&marker, "one two three", Some(20), "  ")),
             "  (1)[ ] one two\n         three\n\n"
+        );
+    }
+
+    #[test]
+    fn a_list_after_a_marker_lines_up_under_the_text() {
+        // As written in a step: the nested list indented under `- [ ] `, four columns deep.
+        let text = "one two three\n    - four five six\n    - seven\n\n  eight nine ten";
+        assert_eq!(
+            plain(&render_after("(1)[ ] ", text, Some(20), "  ")),
+            "  (1)[ ] one two\n         three\n         • four five\n           six\n         • seven\n         eight nine\n         ten\n\n"
+        );
+        // The same as an ordinary nested list.
+        assert_eq!(
+            plain(&render("- one\n  - four five six", Some(14), "  ")),
+            "  • one\n    • four\n      five six\n\n"
         );
     }
 
