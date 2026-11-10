@@ -111,6 +111,7 @@ fn agent_activity(state: &State, agent: &AgentId, events: &[Event]) -> Vec<Activ
                 summary,
                 comment: None,
                 text: None,
+                usage: None,
             }
         })
         .collect()

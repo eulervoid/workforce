@@ -1,6 +1,7 @@
 use std::fmt::Write;
 
 use super::activity::*;
+use super::stats::item_stats;
 use super::table::table;
 use super::text::*;
 use crate::cli::ItemGrouping;
@@ -13,7 +14,6 @@ use wf_core::id::HashId;
 use wf_core::id::ItemId;
 use wf_core::inbox::InboxKind;
 use wf_core::item::ItemState;
-use wf_core::stats::ItemStats;
 
 pub(crate) fn state_icon(state: ItemState) -> &'static str {
     match state {
@@ -581,22 +581,6 @@ pub fn flag_detail_for(flag: &Flag, width: Option<usize>) -> String {
     notice_box(vec![(theme::error(), flag.heading(), paragraphs)], width)
 }
 
-/// `3 sessions · 2 submissions · 4 change requests · 2d to done`.
-pub fn item_stats(stats: &ItemStats) -> String {
-    let count = |count: usize, one: &str, many: &str| {
-        format!("{count} {}", if count == 1 { one } else { many })
-    };
-    let mut parts = vec![
-        count(stats.sessions, "session", "sessions"),
-        count(stats.submissions, "submission", "submissions"),
-        count(stats.change_requests, "change request", "change requests"),
-    ];
-    if let Some(lead) = stats.lead_ms {
-        parts.push(format!("{} to done", crate::text::duration(lead)));
-    }
-    parts.join(" · ")
-}
-
 /// The body, indented by two columns, with each step's number before its text:
 /// `- [ ] 1. write parser`. Styled, the markdown is rendered and wrapped to `width` and a step's
 /// text continues under its text.
@@ -919,6 +903,7 @@ mod tests {
                 resolved_by: None,
             }),
             text: Some("Chose **this**:\n\n- see `#k3f9`".to_string()),
+            usage: None,
         };
         let (line, text) = activity_entry(&entry, "  00:27  ", Some(60), Format::Styled);
         assert_eq!(

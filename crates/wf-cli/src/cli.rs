@@ -128,10 +128,13 @@ pub enum Command {
     Policy(PolicyCommand),
     /// Print every event of the log, verified.
     Log(LogArgs),
-    /// Sessions, submissions and change requests of each item worked on.
+    /// What the work took and used: of the workforce, each agent and each item worked on.
     ///
-    /// For each item that was worked on: its sessions, submissions, change requests and the time
-    /// from its first work session to done. The most submissions first.
+    /// What all sessions used and how this week went; for each agent its sessions and what they
+    /// used; for each item that was worked on its sessions, submissions, change requests, the
+    /// time from its first work session to done and what its sessions used, the most submissions
+    /// first. Tokens, cost, time in turns and tool calls are summed over the sessions that were
+    /// counted; the cost is the harness's estimate, per currency.
     Stats,
     /// Start agents on items, and watch, stop or answer their sessions.
     #[command(subcommand)]

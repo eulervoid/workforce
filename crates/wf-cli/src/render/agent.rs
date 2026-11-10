@@ -100,6 +100,7 @@ pub fn agent_detail_for(
         if let Some(median) = stats.median_duration_ms {
             counts.push(format!("median {}", crate::text::duration(median)));
         }
+        counts.extend(super::usage_stats(&stats.usage));
         line(String::new(), "");
         line(
             format!(

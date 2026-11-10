@@ -3,7 +3,7 @@ source: crates/wf-cli/tests/schemas.rs
 expression: "Envelope::new(detail.unwrap())"
 ---
 {
-  "schema": 9,
+  "schema": 10,
   "data": {
     "id": "@ada/coder",
     "harness": "opencode",
@@ -25,7 +25,25 @@ expression: "Envelope::new(detail.unwrap())"
       "live": 1,
       "finished": 0,
       "failed": 0,
-      "median_duration_ms": null
+      "median_duration_ms": null,
+      "usage": {
+        "counted": 0,
+        "uncounted": 1,
+        "tokens": {
+          "input": 0,
+          "output": 0,
+          "thought": 0,
+          "cache_read": 0,
+          "cache_write": 0
+        },
+        "cost": {},
+        "turns": 0,
+        "turns_without_tokens": 0,
+        "turns_without_cost": 0,
+        "turn_time_ms": 0,
+        "tool_calls": 0,
+        "failed_tool_calls": 0
+      }
     },
     "sessions": [
       {
@@ -53,7 +71,8 @@ expression: "Envelope::new(detail.unwrap())"
         "kind": "workforce",
         "summary": "defined it",
         "comment": null,
-        "text": null
+        "text": null,
+        "usage": null
       },
       {
         "at": "1970-01-01T00:00:03Z",
@@ -64,7 +83,8 @@ expression: "Envelope::new(detail.unwrap())"
         "kind": "workforce",
         "summary": "set its capabilities to rust",
         "comment": null,
-        "text": null
+        "text": null,
+        "usage": null
       }
     ]
   }

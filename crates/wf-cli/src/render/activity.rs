@@ -103,6 +103,12 @@ pub(super) fn activity_entry(
         }
         Some(_) | None => parts.push(paint(theme::text_bold(), &entry.summary)),
     }
+    if let Some(usage) = &entry.usage {
+        parts.push(paint(
+            theme::text_dimmed(),
+            crate::view::describe_usage(usage),
+        ));
+    }
     let line = format!(
         "{lead}{}",
         parts.join(&format!(" {} ", paint(theme::text_dimmed(), "·")))
@@ -175,6 +181,7 @@ mod tests {
             summary: "checked step 1".to_string(),
             comment: None,
             text: Some(text.to_string()),
+            usage: None,
         }
     }
 

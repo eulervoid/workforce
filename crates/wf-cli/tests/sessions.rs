@@ -682,8 +682,8 @@ wf work submit --note \"all done\"
     );
     assert!(shown["stats"]["lead_ms"].is_u64(), "{}", shown["stats"]);
     let stats = world.wf(&["stats"]);
-    assert_eq!(stats[0]["id"], shown["id"], "{stats}");
-    assert_eq!(stats[0]["submissions"], 1);
+    assert_eq!(stats["items"][0]["id"], shown["id"], "{stats}");
+    assert_eq!(stats["items"][0]["submissions"], 1);
     let notes = comments(&shown);
     let notes = notes.as_array().unwrap();
     assert!(

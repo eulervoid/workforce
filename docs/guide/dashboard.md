@@ -271,9 +271,27 @@ ended, the commit it submitted and its note.
 
 ## `wf stats`
 
-`wf stats` lists each item that had sessions, archived ones included: its sessions, its submissions
-(each a round of review), its change requests and the time from its first work session to done. The
-items with the most rounds come first. `wf item show` prints the same for one item.
+`wf stats` starts with what all sessions used and how this week went: the items done, the median
+time from start to done, the median cost of a done item, the attempts that failed and the change
+requests a merge. Then it lists each agent that had sessions, with what they used, and each item
+that had sessions, archived ones included: its sessions, its submissions (each a round of review),
+its change requests, the time from its first work session to done, and its tokens and cost. The
+items with the most rounds come first. `wf item show` prints the same for one item, and each
+session's own count on the line of its end in the activity.
+
+What sessions used is counted by the daemon of the machine that ran them once they end, so a
+session on another machine counts as soon as its count arrives:
+
+* **tokens**: every kind (input, output, thought, cache) of every model;
+* **cost**: the harness's estimate, not what you paid, per currency; costs in different currencies
+  are not added up;
+* **in turns**: the time the agent spent working, from each prompt to its response;
+* **tool calls**, and how many failed or were denied.
+
+What is not known is said: `$4.12 estimated, 2 turns unreported` is the cost of the turns the
+harness reported a cost for, and `1 session not counted yet` is a session, live or not counted yet,
+left out of the sums. The median cost of a done item takes only the items whose whole cost is
+known, and counts the others as `done items of unknown cost`.
 
 ## Sessions
 

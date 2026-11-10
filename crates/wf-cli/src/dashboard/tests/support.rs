@@ -397,6 +397,7 @@ pub(super) fn with_agents() -> Snapshot {
                 finished: 1,
                 failed: 0,
                 median_duration_ms: Some(5 * 60 * 60_000),
+                ..AgentStats::default()
             },
             sessions: vec![
                 snapshot.working[0].clone(),
@@ -426,6 +427,7 @@ pub(super) fn with_agents() -> Snapshot {
         failed_attempts: 2,
         merged: 4,
         change_requests: 2,
+        ..ProjectStats::default()
     };
     snapshot
 }
@@ -575,6 +577,7 @@ pub(super) fn coder_detail(hosted_here: bool) -> crate::view::AgentDetail {
             finished: 11,
             failed: 2,
             median_duration_ms: Some(4 * 60_000),
+            ..AgentStats::default()
         },
         sessions: vec![
             session_view(

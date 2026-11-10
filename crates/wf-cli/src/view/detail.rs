@@ -20,6 +20,7 @@ use wf_core::session::{CommitId, EndReason, SessionRole, Verdict};
 use wf_core::state::State;
 use wf_core::stats::ItemStats;
 use wf_core::supervision::WaitsOn;
+use wf_core::usage::Usage;
 
 use super::item::{ItemSummary, summary};
 use super::session::session_label;
@@ -187,6 +188,8 @@ pub struct ActivityView {
     /// The text that goes with what happened, shown below it: what a comment says, the step that
     /// was checked or unchecked, or what an overwritten body edit said, so it is not lost silently.
     pub text: Option<String>,
+    /// For the end of a session, what it used, once its daemon counted it.
+    pub usage: Option<Usage>,
 }
 
 /// A blocker or change request nothing has resolved yet.
@@ -411,6 +414,7 @@ pub(super) fn activity_views(state: &State, item: &Item, entries: &[Entry]) -> V
                     summary: kind.label(),
                     comment: Some(view),
                     text: Some(text.clone()),
+                    usage: None,
                 });
                 continue;
             }
@@ -422,6 +426,7 @@ pub(super) fn activity_views(state: &State, item: &Item, entries: &[Entry]) -> V
                     summary: format!("moved to {to}"),
                     comment: None,
                     text: None,
+                    usage: None,
                 };
                 attach_reason(&mut views, &mut view, *because);
                 views.push(view);
@@ -447,6 +452,7 @@ pub(super) fn activity_views(state: &State, item: &Item, entries: &[Entry]) -> V
                     summary,
                     comment: None,
                     text: None,
+                    usage: None,
                 };
                 attach_reason(&mut views, &mut view, *because);
                 views.push(view);
@@ -461,6 +467,7 @@ pub(super) fn activity_views(state: &State, item: &Item, entries: &[Entry]) -> V
                     summary,
                     comment: None,
                     text,
+                    usage: None,
                 });
                 continue;
             }
@@ -472,6 +479,7 @@ pub(super) fn activity_views(state: &State, item: &Item, entries: &[Entry]) -> V
                     summary: "edited the body, overwritten by a concurrent edit".into(),
                     comment: None,
                     text: Some(lost.clone()),
+                    usage: None,
                 });
                 continue;
             }
@@ -557,6 +565,10 @@ pub(super) fn activity_views(state: &State, item: &Item, entries: &[Entry]) -> V
                     summary,
                     comment: None,
                     text: None,
+                    usage: state
+                        .session(*session)
+                        .and_then(|ended| ended.usage())
+                        .cloned(),
                 };
                 attach_reason(&mut views, &mut view, *because);
                 views.push(view);
@@ -609,6 +621,7 @@ pub(super) fn activity_views(state: &State, item: &Item, entries: &[Entry]) -> V
             summary,
             comment: None,
             text: None,
+            usage: None,
         });
     }
     views
