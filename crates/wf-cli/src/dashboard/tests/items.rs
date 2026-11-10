@@ -2,7 +2,8 @@
 
 use super::support::*;
 use crate::dashboard::app::{
-    App, Choice, Effect, Field, NowRow, Opened, Prompt, Scroll, Split, Starter, Tab, Wheel,
+    App, Choice, Effect, Field, ItemChange, NowRow, Opened, Prompt, Scroll, Split, Starter, Tab,
+    Wheel,
 };
 use crate::dashboard::snapshot::Detail;
 use crate::theme;
@@ -263,21 +264,21 @@ fn item_keys_act_on_the_selected_item() {
     assert_eq!(
         press(&mut app, KeyCode::Char('m')),
         Some(Effect::Edit {
-            item: dashboard,
+            items: vec![dashboard],
             field: Field::State
         })
     );
     app.ask(Prompt::Choose(Choice::State {
-        item: dashboard,
+        items: vec![dashboard],
         states: vec![ItemState::Draft, ItemState::Done, ItemState::Cancelled],
         index: 0,
     }));
     press(&mut app, KeyCode::Char('j'));
     assert_eq!(
         press(&mut app, KeyCode::Enter),
-        Some(Effect::Move {
-            item: dashboard,
-            state: ItemState::Done
+        Some(Effect::Change {
+            items: vec![dashboard],
+            change: ItemChange::Move(ItemState::Done)
         })
     );
     app.ask(Prompt::Choose(Choice::Start {
@@ -291,9 +292,9 @@ fn item_keys_act_on_the_selected_item() {
     insta::assert_snapshot!("choose_release", screen(&mut app, 60, 12));
     assert_eq!(
         press(&mut app, KeyCode::Enter),
-        Some(Effect::Move {
-            item: dashboard,
-            state: ItemState::Open
+        Some(Effect::Change {
+            items: vec![dashboard],
+            change: ItemChange::Move(ItemState::Open)
         }),
         "s enter releases a draft"
     );
@@ -311,7 +312,7 @@ fn item_keys_act_on_the_selected_item() {
     assert_eq!(
         press(&mut app, KeyCode::Char('e')),
         Some(Effect::Edit {
-            item: dashboard,
+            items: vec![dashboard],
             field: Field::Text
         })
     );

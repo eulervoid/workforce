@@ -38,21 +38,21 @@ pub(super) fn draw_choice(
                 })
                 .collect(),
         ),
-        Choice::State { item, states, .. } => (
-            format!(" move #{} to ", item.short()),
+        Choice::State { items, states, .. } => (
+            format!(" move {} to ", named(items)),
             states
                 .iter()
                 .map(|state| format!("{} {state}", render::state_icon(*state)))
                 .collect(),
         ),
-        Choice::Field { item, fields, .. } => {
+        Choice::Field { items, fields, .. } => {
             let width = fields
                 .iter()
                 .map(|(field, _)| field.name().chars().count())
                 .max()
                 .unwrap_or_default();
             (
-                format!(" edit #{} ", short(item)),
+                format!(" edit {} ", named(items)),
                 fields
                     .iter()
                     .enumerate()
@@ -63,35 +63,35 @@ pub(super) fn draw_choice(
             )
         }
         Choice::Priority {
-            item, priorities, ..
+            items, priorities, ..
         } => (
-            format!(" priority of #{} ", short(item)),
+            format!(" priority of {} ", named(items)),
             priorities
                 .iter()
                 .map(|priority| priority.map_or_else(|| "none".to_owned(), |p| p.to_string()))
                 .collect(),
         ),
-        Choice::Lane { item, lanes, .. } => (
-            format!(" lane of #{} ", short(item)),
+        Choice::Lane { items, lanes, .. } => (
+            format!(" lane of {} ", named(items)),
             lanes.iter().map(ToString::to_string).collect(),
         ),
         Choice::Review {
-            item,
+            items,
             levels,
             of_type,
             ..
         } => (
-            format!(" review of #{} ", short(item)),
-            levels_or_type(levels, of_type),
+            format!(" review of {} ", named(items)),
+            levels_or_type(levels, of_type.as_ref()),
         ),
         Choice::Recovery {
-            item,
+            items,
             levels,
             of_type,
             ..
         } => (
-            format!(" recovery of #{} ", short(item)),
-            levels_or_type(levels, of_type),
+            format!(" recovery of {} ", named(items)),
+            levels_or_type(levels, of_type.as_ref()),
         ),
 
         Choice::WorkAt { item, comments, .. } => (
@@ -107,16 +107,25 @@ pub(super) fn draw_choice(
     draw_popup(frame, title, lines, body, base)
 }
 
-/// The levels of a choice, `None` as the level of the type.
+/// `#abc` for one item, `3 items` for more.
+fn named(items: &[ItemId]) -> String {
+    match items {
+        [item] => format!("#{}", item.short()),
+        items => format!("{} items", items.len()),
+    }
+}
+
+/// The levels of a choice, `None` as the level of the type, `of_type` when the items share it.
 fn levels_or_type<T: std::fmt::Display>(
     levels: &[Option<T>],
-    of_type: &Inherited<T>,
+    of_type: Option<&Inherited<T>>,
 ) -> Vec<String> {
     levels
         .iter()
-        .map(|level| match level {
-            Some(level) => level.to_string(),
-            None => format!("the type's: {}", of_type.describe()),
+        .map(|level| match (level, of_type) {
+            (Some(level), _) => level.to_string(),
+            (None, Some(of_type)) => format!("the type's: {}", of_type.describe()),
+            (None, None) => "each one's type's".to_owned(),
         })
         .collect()
 }

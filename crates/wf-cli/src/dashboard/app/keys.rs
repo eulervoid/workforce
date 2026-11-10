@@ -191,17 +191,25 @@ impl App {
                 self.item_subject()
                     .map(|item| Effect::ChooseWorkAt { item }),
             ),
-            KeyCode::Char(key @ ('e' | 'm' | 'p')) => {
-                let field = match key {
-                    'e' => Field::Text,
-                    'm' => Field::State,
-                    _ => Field::Priority,
+            KeyCode::Char('e') => Acted::from(self.item_subject().map(|item| Effect::Edit {
+                items: vec![item],
+                field: Field::Text,
+            })),
+            KeyCode::Char(key @ ('m' | 'p')) => {
+                let field = if key == 'm' {
+                    Field::State
+                } else {
+                    Field::Priority
                 };
-                Acted::from(self.item_subject().map(|item| Effect::Edit { item, field }))
+                Acted::from(
+                    self.items_subject()
+                        .map(|items| Effect::Edit { items, field }),
+                )
             }
-            KeyCode::Char('E') => {
-                Acted::from(self.item_subject().map(|item| Effect::ChooseField { item }))
-            }
+            KeyCode::Char('E') => Acted::from(
+                self.items_subject()
+                    .map(|items| Effect::ChooseField { items }),
+            ),
             KeyCode::Char('c') => {
                 let Some(item) = self.item_subject() else {
                     return Acted::Unhandled;

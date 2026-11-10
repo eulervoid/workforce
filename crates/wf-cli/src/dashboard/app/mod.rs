@@ -457,6 +457,13 @@ impl App {
         });
     }
 
+    /// Says what a change of `items` did, at `now_ms`; they are marked no more, which ends the
+    /// marking mode when they were all that were marked.
+    pub fn changed(&mut self, items: &[ItemId], what: String, now_ms: u64) {
+        self.items.marked.retain(|item| !items.contains(item));
+        self.did(what, now_ms);
+    }
+
     /// Warns of `moves` back to `open`, besides those it warns of already.
     pub fn warn(&mut self, moves: impl IntoIterator<Item = MovedBack>) {
         self.moved_back.extend(moves);
@@ -1067,6 +1074,17 @@ impl App {
             Detail::Session(session) => self.session_info(session).map(|info| info.item),
             // The work at a comment is only read.
             Detail::Agent(_) | Detail::Flag(_) | Detail::WorkAt { .. } => None,
+        }
+    }
+
+    /// The items the keys that change items act on: those marked, else the one the item keys
+    /// act on.
+    pub fn items_subject(&self) -> Option<Vec<ItemId>> {
+        let marked = self.marked_items();
+        if marked.is_empty() {
+            self.item_subject().map(|item| vec![item])
+        } else {
+            Some(marked)
         }
     }
 

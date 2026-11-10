@@ -14,7 +14,7 @@ use wf_core::name::{
     TypeName,
 };
 
-use super::effect::Effect;
+use super::effect::{Effect, ItemChange};
 use super::nav::Scroll;
 use super::{App, Status};
 use crate::dashboard::diff::LineComment;
@@ -69,7 +69,8 @@ impl Field {
     }
 }
 
-/// One of a list of things to pick.
+/// One of a list of things to pick. A choice that changes items is for one, or for those marked;
+/// for several, its options are those any of them can take.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Choice {
     /// Who starts work on an item.
@@ -78,42 +79,44 @@ pub enum Choice {
         starters: Vec<Starter>,
         index: usize,
     },
-    /// The state to move an item to.
+    /// The state to move items to.
     State {
-        item: ItemId,
+        items: Vec<ItemId>,
         states: Vec<ItemState>,
         index: usize,
     },
-    /// The edit menu: which field of an item to edit, each with what it is now.
+    /// The edit menu: which field of items to edit, each with what it is now.
     Field {
-        item: ItemId,
+        items: Vec<ItemId>,
         fields: Vec<(Field, String)>,
         index: usize,
     },
-    /// The priority of an item; `None` for none.
+    /// The priority of items; `None` for none.
     Priority {
-        item: ItemId,
+        items: Vec<ItemId>,
         priorities: Vec<Option<Priority>>,
         index: usize,
     },
-    /// The lane of an item, of the policy's.
+    /// The lane of items, of the policy's.
     Lane {
-        item: ItemId,
+        items: Vec<ItemId>,
         lanes: Vec<LaneName>,
         index: usize,
     },
-    /// The review level of an item; `None` for that of its type, `of_type`.
+    /// The review level of items; `None` for that of each one's type, `of_type` when they all
+    /// have the same.
     Review {
-        item: ItemId,
+        items: Vec<ItemId>,
         levels: Vec<Option<ReviewLevelName>>,
-        of_type: Inherited<ReviewLevelName>,
+        of_type: Option<Inherited<ReviewLevelName>>,
         index: usize,
     },
-    /// The recovery level of an item; `None` for that of its type, `of_type`.
+    /// The recovery level of items; `None` for that of each one's type, `of_type` when they all
+    /// have the same.
     Recovery {
-        item: ItemId,
+        items: Vec<ItemId>,
         levels: Vec<Option<RecoveryLevelName>>,
-        of_type: Inherited<RecoveryLevelName>,
+        of_type: Option<Inherited<RecoveryLevelName>>,
         index: usize,
     },
     /// The comment of an item whose work to look at, of those that show work, the newest first,
@@ -228,64 +231,59 @@ impl Choice {
 
     /// What picking the selected option asks of the workforce, for a choice that changes it.
     fn asked(self) -> Option<Effect> {
-        let change = |item, change| Effect::Change {
-            item,
-            changes: vec![change],
-        };
+        let change = |items, change| Effect::Change { items, change };
         match self {
             Choice::Start {
                 item,
                 starters,
                 index,
             } => Some(match starters.into_iter().nth(index)? {
-                Starter::Dispatcher => Effect::Move {
-                    item,
-                    state: ItemState::Open,
-                },
+                Starter::Dispatcher => change(vec![item], ItemChange::Move(ItemState::Open)),
                 Starter::Agent(agent) => Effect::StartSession { item, agent },
             }),
             Choice::State {
-                item,
+                items,
                 states,
                 index,
-            } => Some(Effect::Move {
-                item,
-                state: states.into_iter().nth(index)?,
-            }),
+            } => Some(change(items, ItemChange::Move(*states.get(index)?))),
             Choice::Field {
-                item,
+                items,
                 fields,
                 index,
             } => Some(Effect::Edit {
-                item,
+                items,
                 field: fields.get(index)?.0,
             }),
             Choice::Priority {
-                item,
+                items,
                 priorities,
                 index,
-            } => Some(change(item, Change::Priority(*priorities.get(index)?))),
-            Choice::Lane { item, lanes, index } => Some(change(
-                item,
-                Change::Lane(Some(lanes.into_iter().nth(index)?)),
+            } => Some(change(items, ItemChange::Priority(*priorities.get(index)?))),
+            Choice::Lane {
+                items,
+                lanes,
+                index,
+            } => Some(change(
+                items,
+                ItemChange::Lane(lanes.into_iter().nth(index)?),
             )),
             Choice::Review {
-                item,
+                items,
                 levels,
                 index,
                 ..
             } => Some(change(
-                item,
-                Change::ReviewLevel(levels.into_iter().nth(index)?),
+                items,
+                ItemChange::Review(levels.into_iter().nth(index)?),
             )),
             Choice::Recovery {
-                item,
+                items,
                 levels,
                 index,
                 ..
             } => Some(change(
-                item,
-                Change::RecoveryLevel(levels.into_iter().nth(index)?),
+                items,
+                ItemChange::Recovery(levels.into_iter().nth(index)?),
             )),
             Choice::WorkAt { .. } => None,
         }
@@ -432,7 +430,7 @@ impl SetInput {
                 (None, false) | (Some(_), true) => None,
             })
             .collect();
-        (!changes.is_empty()).then_some(Effect::Change {
+        (!changes.is_empty()).then_some(Effect::ChangeSets {
             item: self.item,
             changes,
         })
