@@ -13,9 +13,10 @@ use super::{KeysAt, Themed, accent, ansi_text, highlight_ends, themed};
 use crate::dashboard::app::{App, Scroll, Spot, Status, Tab, Target};
 use crate::dashboard::hint::{
     ALLOW, ANSWER, ANSWER_IN_EDITOR, BACK, CHANGE, CHANGE_FILTER, CLEAR_FILTER, COMMENT, DENY,
-    DIFF, DROP, EDIT, EXTEND, FILE, FILTER, FOLD, FOLLOW, FULL, GROUP, Hint, ITEM, JUMP_BACK, KEYS,
-    MOVE, NEXT_SESSION, OPEN, OPEN_DIFF, OPEN_SESSION, PAGER, READINESS, REVIEW, REVIEW_IN_DIFF,
-    SCROLL, SELECT, UNSELECT, WORK_AT,
+    DIFF, DROP, EDIT, EDIT_MARKED, EXTEND, FILE, FILTER, FOLD, FOLLOW, FULL, GROUP, Hint, ITEM,
+    JUMP_BACK, KEYS, MARK, MARK_OVER, MOVE, MOVE_MARKED, NEXT_SESSION, OPEN, OPEN_DIFF,
+    OPEN_SESSION, PAGER, PRIORITY, READINESS, REVIEW, REVIEW_IN_DIFF, SCROLL, SELECT, UNMARK,
+    UNSELECT, WORK_AT,
 };
 use crate::dashboard::snapshot::Detail;
 use crate::dashboard::snapshot::{InView, InboxEntry, MovedBack, SessionInfo};
@@ -450,6 +451,9 @@ pub(super) fn hints(app: &App) -> Vec<Hint> {
         (_, Some(Detail::Item(_))) if item_session => &[BACK, SCROLL, OPEN_SESSION],
         (_, Some(Detail::Item(_) | Detail::Agent(_) | Detail::Flag(_))) => &[BACK, SCROLL],
         (Tab::Now, None) => &[OPEN, MOVE],
+        (Tab::Items, None) if !app.marked_items().is_empty() => {
+            &[MARK, MARK_OVER, MOVE_MARKED, PRIORITY, EDIT_MARKED, UNMARK]
+        }
         (Tab::Items, None) if !app.items.filter.is_empty() => {
             &[OPEN, GROUP, CHANGE_FILTER, CLEAR_FILTER, READINESS]
         }

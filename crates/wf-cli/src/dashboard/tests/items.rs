@@ -2,8 +2,8 @@
 
 use super::support::*;
 use crate::dashboard::app::{
-    App, Choice, Effect, Field, ItemChange, NowRow, Opened, Prompt, Scroll, Split, Starter, Tab,
-    Wheel,
+    App, Choice, Effect, Field, ItemChange, NowRow, Opened, Prompt, Scroll, Split, Starter, Status,
+    Tab, Wheel,
 };
 use crate::dashboard::snapshot::Detail;
 use crate::theme;
@@ -587,4 +587,64 @@ fn marked_rows_show_as_selected_the_cursor_hollow_and_the_count_in_the_header() 
     let (cursor, _) = row("Session subscription");
     assert!(cursor.starts_with('›'), "{cursor:?}");
     assert_ne!(background("Session subscription"), Some(accent()));
+}
+
+#[test]
+fn keys_that_act_on_one_item_refuse_while_items_are_marked_and_navigation_still_opens() {
+    let (mut app, [dashboard, subscription, _]) = items_app();
+    press(&mut app, KeyCode::Char(' '));
+    for key in ['e', 'c', 's', 'w', 'D', 'r', 'R', 'v', 'x'] {
+        assert_eq!(press(&mut app, KeyCode::Char(key)), None, "{key}");
+        assert!(app.prompt.is_none(), "{key}");
+        let Some(Status::ActionFailed { error, .. }) = &app.status else {
+            panic!("{key} says nothing: {:?}", app.status);
+        };
+        assert!(error.starts_with(&format!("{key} ")), "{error}");
+        assert!(error.ends_with("one item; esc clears the marks") || error.contains("$EDITOR"));
+    }
+    press(&mut app, KeyCode::Char('e'));
+    assert!(screen(&mut app, 60, 14).contains("e edits one item; esc clears the marks"));
+    // The keys that change items change the marked ones.
+    assert_eq!(
+        press(&mut app, KeyCode::Char('m')),
+        Some(Effect::Edit {
+            items: vec![dashboard],
+            field: Field::State
+        })
+    );
+    assert_eq!(
+        press(&mut app, KeyCode::Char('E')),
+        Some(Effect::ChooseField {
+            items: vec![dashboard]
+        })
+    );
+    // The cursor opens the item under it, marked or not.
+    press(&mut app, KeyCode::Char('j'));
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.wanted().detail, Some(Detail::Item(subscription)));
+    assert_eq!(app.marked_items(), [dashboard]);
+    // Without marks, they act again.
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(
+        press(&mut app, KeyCode::Char('s')),
+        Some(Effect::ChooseStart { item: subscription })
+    );
+}
+
+#[test]
+fn the_hints_show_the_keys_of_the_marks_while_items_are_marked() {
+    let (mut app, _) = items_app();
+    let before = footer(&mut app, 100);
+    assert!(!before.contains("unmark"), "{before}");
+    press(&mut app, KeyCode::Char(' '));
+    let marking = footer(&mut app, 100);
+    assert!(
+        marking.contains("space mark · J/K mark over · m move · p priority · E edit · esc unmark"),
+        "{marking}"
+    );
+    // A click on a hint presses its key.
+    let (column, row) = find(&mut app, 100, 14, "esc unmark");
+    app.click(column, row);
+    assert!(app.marked_items().is_empty());
 }

@@ -31,6 +31,27 @@ impl From<Option<Effect>> for Acted {
     }
 }
 
+/// What a key that acts on one item does, as it is refused while items are marked: `e edits one
+/// item`. `None` for another key.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "crossterm's `KeyCode` has keys no binding uses"
+)]
+fn one_item_key(code: KeyCode) -> Option<&'static str> {
+    Some(match code {
+        KeyCode::Char('e') => "e edits one item",
+        KeyCode::Char('c') => "c comments on one item",
+        KeyCode::Char('s') => "s starts one item",
+        KeyCode::Char('w') => "w shows the work of one item",
+        KeyCode::Char('D') => "D shows the diff of one item",
+        KeyCode::Char('r') => "r answers a blocker of one item",
+        KeyCode::Char('R') => "R answers a blocker of one item in $EDITOR",
+        KeyCode::Char('v') => "v reviews one item",
+        KeyCode::Char('x') => "x stops the session of one item",
+        _ => return None,
+    })
+}
+
 impl App {
     #[expect(
         clippy::wildcard_enum_match_arm,
@@ -137,6 +158,15 @@ impl App {
         reason = "crossterm's `KeyCode` has keys no binding uses"
     )]
     pub(super) fn act(&mut self, key: KeyEvent) -> Acted {
+        if let Some(what) = one_item_key(key.code)
+            && !self.marked_items().is_empty()
+        {
+            self.status = Some(Status::ActionFailed {
+                error: format!("{what}; esc clears the marks"),
+                at_ms: self.snapshot.now_ms,
+            });
+            return Acted::Handled;
+        }
         let subjects = self.subjects();
         let permission = subjects.iter().find_map(|entry| entry.request());
         let blocker = subjects.iter().find_map(|entry| entry.blocker());
