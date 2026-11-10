@@ -1,9 +1,8 @@
 //! What a key asks of the workforce or the terminal.
 
-use wf_core::event::Change;
 use wf_core::id::{CommentId, ItemId, SessionId};
 use wf_core::item::{ItemState, Priority};
-use wf_core::name::{AgentName, LaneName, RecoveryLevelName, ReviewLevelName};
+use wf_core::name::{AgentName, Label, LaneName, RecoveryLevelName, Requirement, ReviewLevelName};
 use wf_core::session::CommitId;
 use wf_harness::Permission;
 
@@ -88,11 +87,6 @@ pub enum Effect {
         items: Vec<ItemId>,
         change: ItemChange,
     },
-    /// Writes the changes to the sets of an item as one edit.
-    ChangeSets {
-        item: ItemId,
-        changes: Vec<Change>,
-    },
     StartSession {
         item: ItemId,
         agent: AgentName,
@@ -122,4 +116,16 @@ pub enum ItemChange {
     Review(Option<ReviewLevelName>),
     /// `None` for that of the item's type.
     Recovery(Option<RecoveryLevelName>),
+    /// Each item gets the labels put on and loses those taken off; it keeps the others as it has
+    /// them.
+    Labels(Vec<Toggled<Label>>),
+    /// As [`ItemChange::Labels`], for the requirements.
+    Requires(Vec<Toggled<Requirement>>),
+}
+
+/// A value of a set the principal puts on every item changed, or takes off every one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Toggled<T> {
+    On(T),
+    Off(T),
 }

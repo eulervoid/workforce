@@ -8,18 +8,19 @@ use ratatui::crossterm::terminal::{EnterAlternateScreen, enable_raw_mode};
 use std::collections::BTreeSet;
 
 use tui_input::Input;
+use wf_core::crdt::{AddWinsSet, SetChange};
 use wf_core::event::{Change, CommentKind, Commented, EventBody, ItemEdited, ItemMoved};
-use wf_core::id::{CommentId, EventId, HashId, ItemId, SessionId};
+use wf_core::id::{CommentId, HashId, ItemId, SessionId};
 use wf_core::item::{Item, ItemEntry, ItemState, Priority};
-use wf_core::name::{AgentName, Label, Requirement};
+use wf_core::name::{AgentName, Label, LaneName, Requirement};
 use wf_core::policy::{Field as PolicyField, Policy, TypeConfig};
 use wf_core::session::{CommitId, SessionRole, Verdict};
 use wf_core::state::State;
 use wf_harness::Permission;
 
 use super::app::{
-    Choice, Effect, Field, Inherited, ItemChange, Member, Prompt, Request, Set, SetInput, Starter,
-    Written,
+    Choice, Effect, Field, HeldBy, Inherited, ItemChange, Member, Prompt, Request, Set, SetInput,
+    Starter, Toggled, Written,
 };
 use super::diff::LineComment;
 use crate::commands::{edit_in_editor, edit_until_valid, item_work, resolving, write_verdict};
@@ -85,7 +86,6 @@ pub fn carry_out(
             let what = change_items(workspace, &items, &change)?;
             Ok(Outcome::Changed { items, what })
         }
-        Effect::ChangeSets { item, changes } => change(workspace, item, changes).map(Outcome::Did),
         Effect::Approve {
             item,
             reviewed,
@@ -278,7 +278,7 @@ fn united<T: Clone + PartialEq>(
 /// The states `item` can be moved to, of [`MOVABLE`].
 fn state_offer(state: &State, item: ItemId) -> Result<Offer<ItemState>, String> {
     let live = live_or_why(state, item)?;
-    let config = type_config_or_why(state, live)?;
+    let config = type_config(state, live)?;
     let options: Vec<ItemState> = MOVABLE
         .into_iter()
         .filter(|to| unmovable(state, live, config, *to).is_none())
@@ -377,11 +377,7 @@ fn policy(state: &State) -> &Policy {
     &state.policy().expect("a workforce has a policy").policy
 }
 
-fn type_config<'a>(state: &'a State, live: &Item) -> anyhow::Result<&'a TypeConfig> {
-    type_config_or_why(state, live).map_err(|why| anyhow!(why))
-}
-
-fn type_config_or_why<'a>(state: &'a State, live: &Item) -> Result<&'a TypeConfig, String> {
+fn type_config<'a>(state: &'a State, live: &Item) -> Result<&'a TypeConfig, String> {
     policy(state)
         .type_config(live.item_type())
         .ok_or_else(|| format!("no item type `{}` in the policy", live.item_type()))
@@ -391,14 +387,6 @@ fn type_config_or_why<'a>(state: &'a State, live: &Item) -> Result<&'a TypeConfi
 fn not_allowed(config: &TypeConfig, live: &Item, field: PolicyField) -> Option<String> {
     (!config.allows_field(field))
         .then(|| format!("a {} has no {}", live.item_type(), policy_field_name(field)))
-}
-
-/// Refuses a field the type of `live` does not have.
-fn ensure_allowed(state: &State, live: &Item, field: PolicyField) -> anyhow::Result<()> {
-    match not_allowed(type_config(state, live)?, live, field) {
-        Some(why) => bail!(why),
-        None => Ok(()),
-    }
 }
 
 fn policy_field_name(field: PolicyField) -> &'static str {
@@ -448,7 +436,7 @@ pub(super) fn fields(state: &State, items: &[ItemId]) -> anyhow::Result<Choice> 
 /// What each of `fields` of `item` is now.
 fn field_values(state: &State, item: ItemId, fields: &[Field]) -> Result<Vec<String>, String> {
     let live = live_or_why(state, item)?;
-    let config = type_config_or_why(state, live)?;
+    let config = type_config(state, live)?;
     let of_type = |level: Option<String>| {
         Inherited {
             item_type: live.item_type().clone(),
@@ -526,13 +514,6 @@ pub(super) fn asked(
     items: &[ItemId],
     field: Field,
 ) -> anyhow::Result<Option<Prompt>> {
-    let one = || match items {
-        [item] => Ok(*item),
-        _ => Err(anyhow!(
-            "the {} are edited one item at a time",
-            field.name()
-        )),
-    };
     Ok(Some(match field {
         Field::Text => return Ok(None),
         Field::State => Prompt::Choose(states(state, items)?),
@@ -540,8 +521,8 @@ pub(super) fn asked(
         Field::Lane => Prompt::Choose(lanes(state, items)?),
         Field::Review => Prompt::Choose(review_levels(state, items)?),
         Field::Recovery => Prompt::Choose(recovery_levels(state, items)?),
-        Field::Labels => Prompt::Set(labels(state, one()?)?),
-        Field::Requires => Prompt::Set(requirements(state, one()?)?),
+        Field::Labels => Prompt::Set(labels(state, items)?),
+        Field::Requires => Prompt::Set(requirements(state, items)?),
     }))
 }
 
@@ -549,11 +530,7 @@ pub(super) fn asked(
 fn priorities(state: &State, items: &[ItemId]) -> anyhow::Result<Choice> {
     let (priorities, index) = united(items, |item| {
         let live = live_or_why(state, item)?;
-        if let Some(why) = not_allowed(
-            type_config_or_why(state, live)?,
-            live,
-            PolicyField::Priority,
-        ) {
+        if let Some(why) = not_allowed(type_config(state, live)?, live, PolicyField::Priority) {
             return Err(why);
         }
         Ok(Offer {
@@ -598,7 +575,7 @@ fn inherited<T: Clone>(
     level: impl Fn(&TypeConfig) -> &Option<T>,
 ) -> Option<Inherited<T>> {
     let live = live_or_why(state, item).ok()?;
-    let config = type_config_or_why(state, live).ok()?;
+    let config = type_config(state, live).ok()?;
     Some(Inherited {
         item_type: live.item_type().clone(),
         level: level(config).clone(),
@@ -676,10 +653,44 @@ fn position<T: PartialEq>(options: &[T], value: &T) -> usize {
         .unwrap_or_default()
 }
 
-/// The labels of the live items, those of `item` marked.
-fn labels(state: &State, item: ItemId) -> anyhow::Result<SetInput> {
-    let live = live(state, item)?;
-    ensure_allowed(state, live, PolicyField::Labels)?;
+/// Those of `items` whose type has `field`; fails when none has, with why for each.
+fn having<'a>(
+    state: &'a State,
+    items: &[ItemId],
+    field: PolicyField,
+) -> anyhow::Result<Vec<&'a Item>> {
+    let mut having = Vec::new();
+    let mut refusals = Vec::new();
+    for &item in items {
+        let live = live_or_why(state, item).and_then(|live| {
+            match not_allowed(type_config(state, live)?, live, field) {
+                Some(why) => Err(why),
+                None => Ok(live),
+            }
+        });
+        match live {
+            Ok(live) => having.push(live),
+            Err(why) => refusals.push(format!("#{}: {why}", item.short())),
+        }
+    }
+    if having.is_empty() {
+        bail!("{}", refusals.join("; "));
+    }
+    Ok(having)
+}
+
+/// Which of `items` hold a value, `holds` says for each.
+fn held(items: &[&Item], holds: impl Fn(&Item) -> bool) -> HeldBy {
+    match items.iter().filter(|item| holds(item)).count() {
+        0 => HeldBy::None,
+        count if count == items.len() => HeldBy::All,
+        _ => HeldBy::Some,
+    }
+}
+
+/// The labels of the live items, each marked by which of `items` have it.
+fn labels(state: &State, items: &[ItemId]) -> anyhow::Result<SetInput> {
+    let having = having(state, items, PolicyField::Labels)?;
     let known: BTreeSet<&Label> = state
         .live_items()
         .flat_map(|item| item.labels().values())
@@ -687,24 +698,18 @@ fn labels(state: &State, item: ItemId) -> anyhow::Result<SetInput> {
     let members = known
         .into_iter()
         .map(|label| {
-            member(
+            Member::new(
                 label.to_string(),
-                live.labels()
-                    .contains(label)
-                    .then(|| live.labels().observed(label)),
+                held(&having, |item| item.labels().contains(label)),
             )
         })
         .collect();
-    Ok(set_input(item, Set::Labels, members))
+    Ok(set_input(items, Set::Labels, members))
 }
 
-/// The capabilities of the agents and the requirements of the live items, those of `item`
-/// marked; with what the agents of its lane offer, on the devices of their principal.
-fn requirements(state: &State, item: ItemId) -> anyhow::Result<SetInput> {
-    let live = live(state, item)?;
-    ensure_allowed(state, live, PolicyField::Requires)?;
-    let lane = live.effective_lane(policy(state));
-    let offered: BTreeSet<Requirement> = state
+/// What the agents of `lane` offer, on the devices of their principal.
+fn offered_in(state: &State, lane: Option<&LaneName>) -> BTreeSet<Requirement> {
+    state
         .agents()
         .filter(|(_, agent)| lane.is_some_and(|lane| agent.lanes.contains(lane)))
         .flat_map(|(id, agent)| {
@@ -715,7 +720,18 @@ fn requirements(state: &State, item: ItemId) -> anyhow::Result<SetInput> {
                 .flat_map(|profile| profile.hardware_requirements());
             agent.capabilities.iter().cloned().chain(hardware)
         })
-        .collect();
+        .collect()
+}
+
+/// The capabilities of the agents and the requirements of the live items, each marked by which
+/// of `items` require it; with what the agents of the lane of every one of them offer.
+fn requirements(state: &State, items: &[ItemId]) -> anyhow::Result<SetInput> {
+    let having = having(state, items, PolicyField::Requires)?;
+    let offered = having
+        .iter()
+        .map(|item| offered_in(state, item.effective_lane(policy(state))))
+        .reduce(|all, each| all.intersection(&each).cloned().collect())
+        .unwrap_or_default();
     let known: BTreeSet<&Requirement> = state
         .agents()
         .flat_map(|(_, agent)| agent.capabilities.iter())
@@ -724,39 +740,23 @@ fn requirements(state: &State, item: ItemId) -> anyhow::Result<SetInput> {
     let members = known
         .into_iter()
         .map(|requirement| {
-            member(
+            Member::new(
                 requirement.to_string(),
-                live.requires()
-                    .contains(requirement)
-                    .then(|| live.requires().observed(requirement)),
+                held(&having, |item| item.requires().contains(requirement)),
             )
         })
         .collect();
-    Ok(set_input(item, Set::Requires { offered }, members))
+    Ok(set_input(items, Set::Requires { offered }, members))
 }
 
-fn member(value: String, held: Option<Vec<EventId>>) -> Member {
-    Member {
-        value,
-        marked: held.is_some(),
-        held,
-    }
-}
-
-fn set_input(item: ItemId, set: Set, members: Vec<Member>) -> SetInput {
+fn set_input(items: &[ItemId], set: Set, members: Vec<Member>) -> SetInput {
     SetInput {
-        item,
+        items: items.to_vec(),
         set,
         members,
         search: Input::default(),
         index: 0,
     }
-}
-
-/// Writes `changes` to `item` as one edit.
-fn change(workspace: &mut Workspace, item: ItemId, changes: Vec<Change>) -> anyhow::Result<String> {
-    workspace.author(EventBody::ItemEdited(ItemEdited { item, changes }))?;
-    Ok(format!("edited #{}", item.short()))
 }
 
 /// Starts a session of `agent` on `item`.
@@ -798,7 +798,7 @@ pub(super) fn change_event(
     change: &ItemChange,
 ) -> Result<EventBody, String> {
     let live = live_or_why(state, item)?;
-    let config = type_config_or_why(state, live)?;
+    let config = type_config(state, live)?;
     let already = |is_there: bool, value: String| {
         if is_there {
             Err(format!("already {value}"))
@@ -850,11 +850,56 @@ pub(super) fn change_event(
             )?;
             Change::RecoveryLevel(level.clone())
         }
+        ItemChange::Labels(toggled) => {
+            let changes = set_changes(config, live, PolicyField::Labels, live.labels(), toggled)?;
+            let changes = changes.into_iter().map(Change::Labels).collect();
+            return Ok(EventBody::ItemEdited(ItemEdited { item, changes }));
+        }
+        ItemChange::Requires(toggled) => {
+            let changes = set_changes(
+                config,
+                live,
+                PolicyField::Requires,
+                live.requires(),
+                toggled,
+            )?;
+            let changes = changes.into_iter().map(Change::Requires).collect();
+            return Ok(EventBody::ItemEdited(ItemEdited { item, changes }));
+        }
     };
     Ok(EventBody::ItemEdited(ItemEdited {
         item,
         changes: vec![edit],
     }))
+}
+
+/// What `toggled` changes of `set`, the `field` of `live`: the values put on that it lacks, and
+/// those taken off that it has, as of the adds it has of them. Why `live` is skipped when its
+/// type has no such field, or nothing changes.
+fn set_changes<T: Clone + Ord>(
+    config: &TypeConfig,
+    live: &Item,
+    field: PolicyField,
+    set: &AddWinsSet<T>,
+    toggled: &[Toggled<T>],
+) -> Result<Vec<SetChange<T>>, String> {
+    if let Some(why) = not_allowed(config, live, field) {
+        return Err(why);
+    }
+    let changes: Vec<SetChange<T>> = toggled
+        .iter()
+        .filter_map(|toggled| match toggled {
+            Toggled::On(value) => (!set.contains(value)).then(|| SetChange::Add(value.clone())),
+            Toggled::Off(value) => set.contains(value).then(|| SetChange::Remove {
+                value: value.clone(),
+                observed: set.observed(value),
+            }),
+        })
+        .collect();
+    if changes.is_empty() {
+        return Err(format!("its {} are so already", policy_field_name(field)));
+    }
+    Ok(changes)
 }
 
 /// What became of one item of a change.
@@ -938,6 +983,8 @@ pub(super) fn summary(change: &ItemChange, fates: Vec<(ItemId, Fate)>) -> anyhow
             "set the recovery of {who} to {}",
             level(recovery.as_ref().map(ToString::to_string))
         ),
+        ItemChange::Labels(_) => format!("changed the labels of {who}"),
+        ItemChange::Requires(_) => format!("changed the requirements of {who}"),
     }];
     if !skipped.is_empty() {
         parts.push(format!("skipped {}", skipped.join(", ")));

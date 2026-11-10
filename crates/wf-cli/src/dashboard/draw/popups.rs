@@ -11,7 +11,7 @@ use wf_core::id::{HashId, ItemId};
 use super::chrome::SEPARATOR;
 use super::{KeysAt, Themed, accent, clear, draw_position, highlight, themed};
 use crate::dashboard::app::{
-    App, Choice, Found, Inherited, Prompt, Scroll, SetInput, Starter, Written,
+    App, Choice, Found, HeldBy, Inherited, Prompt, Scroll, SetInput, Starter, Written,
 };
 use crate::dashboard::hint::HELP;
 use crate::render;
@@ -162,14 +162,22 @@ pub(super) fn draw_set(
             let (row, value) = match found {
                 Found::Member(member) => {
                     let member = &input.members[member];
-                    let mark = if member.marked { "[x]" } else { "[ ]" };
+                    let mark = match member.wanted {
+                        HeldBy::All => "[x]",
+                        HeldBy::Some => "[-]",
+                        HeldBy::None => "[ ]",
+                    };
                     (format!("{mark} {}", member.value), member.value.as_str())
                 }
                 Found::New(value) => (format!("+ create \"{value}\""), value),
             };
             let mut line = option_line(row, index == input.index, accent);
             if input.set.is_unmet(value) {
-                line.push_span(themed("  no agent of its lane has it", theme::warning()));
+                let unmet = match input.items[..] {
+                    [_] => "  no agent of its lane has it",
+                    _ => "  no agent of some of their lanes has it",
+                };
+                line.push_span(themed(unmet, theme::warning()));
             }
             line
         })
@@ -177,7 +185,7 @@ pub(super) fn draw_set(
     if lines.is_empty() {
         lines.push(Line::from(" none yet: type one").themed(theme::text_dimmed()));
     }
-    let title = format!(" {} of #{} ", input.set.name(), input.item.short());
+    let title = format!(" {} of {} ", input.set.name(), named(&input.items));
     draw_popup(frame, title, lines, body, base)
 }
 

@@ -101,11 +101,6 @@ impl Workforce {
                 }
                 written
             }
-            Effect::ChangeSets { item, changes } => {
-                let body = EventBody::ItemEdited(ItemEdited { item, changes });
-                self.fixture.apply(&mut self.state, 0, 2_000, body.clone());
-                vec![body]
-            }
             other => panic!("not an edit: {other:?}"),
         }
     }
@@ -602,4 +597,123 @@ fn esc_in_a_choice_for_the_marked_items_keeps_the_marks() {
     assert!(workforce.press(KeyCode::Esc).is_empty());
     assert!(workforce.app.prompt.is_none());
     assert_eq!(workforce.app.marked_items(), items);
+}
+
+/// The labels an event gives to or takes from its item: `+cli`, `-ui`.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "these tests change only sets"
+)]
+fn label_changes(event: &EventBody) -> (ItemId, Vec<String>) {
+    let EventBody::ItemEdited(ItemEdited { item, changes }) = event else {
+        panic!("not an edit: {event:?}");
+    };
+    let changes = changes
+        .iter()
+        .map(|change| match change {
+            Change::Labels(SetChange::Add(label)) => format!("+{label}"),
+            Change::Labels(SetChange::Remove { value, .. }) => format!("-{value}"),
+            Change::Requires(SetChange::Add(requirement)) => format!("+{requirement}"),
+            other => panic!("not a change of a set: {other:?}"),
+        })
+        .collect();
+    (*item, changes)
+}
+
+#[test]
+fn the_labels_of_marked_items_show_on_all_on_some_or_on_none_and_each_gets_only_what_changed() {
+    let (mut workforce, [dashboard, draft, held, decision]) = marked();
+    workforce.press(KeyCode::Char('E'));
+    workforce.press(KeyCode::Char('6'));
+    let shown = screen(&mut workforce.app, 60, 14);
+    assert!(shown.contains("labels of 4 items"), "{shown}");
+    assert!(
+        shown.contains("[-] ui"),
+        "only the dashboard has it: {shown}"
+    );
+    assert!(shown.contains("[ ] cli"), "{shown}");
+    type_text(&mut workforce.app, "cli");
+    workforce.press(KeyCode::Enter);
+    assert!(screen(&mut workforce.app, 60, 14).contains("[x] cli"));
+    let written = workforce.press(KeyCode::Enter);
+    let changes: Vec<_> = written.iter().map(label_changes).collect();
+    // The dashboard keeps `ui`, untouched; nobody gets it.
+    let add_cli = || vec!["+cli".to_owned()];
+    assert_eq!(
+        changes,
+        [
+            (dashboard, add_cli()),
+            (draft, add_cli()),
+            (held, add_cli()),
+            (decision, add_cli())
+        ]
+    );
+    assert_eq!(did(&workforce.app), "changed the labels of 4");
+    assert!(workforce.app.marked_items().is_empty());
+}
+
+#[test]
+fn a_label_on_some_goes_on_all_then_off_all_then_back_as_each_had_it() {
+    let (mut workforce, [dashboard, draft, held, decision]) = marked();
+    workforce.press(KeyCode::Char('E'));
+    workforce.press(KeyCode::Char('6'));
+    let toggle_ui = |workforce: &mut Workforce| {
+        type_text(&mut workforce.app, "ui");
+        workforce.press(KeyCode::Enter);
+        screen(&mut workforce.app, 60, 14)
+    };
+    assert!(toggle_ui(&mut workforce).contains("[x] ui"));
+    assert!(toggle_ui(&mut workforce).contains("[ ] ui"));
+    assert!(toggle_ui(&mut workforce).contains("[-] ui"));
+    assert_eq!(workforce.press(KeyCode::Enter), [], "back as they were");
+    // Off all: only the dashboard had it to lose.
+    let (mut workforce, _) = marked();
+    workforce.press(KeyCode::Char('E'));
+    workforce.press(KeyCode::Char('6'));
+    toggle_ui(&mut workforce);
+    toggle_ui(&mut workforce);
+    let written = workforce.press(KeyCode::Enter);
+    let changes: Vec<_> = written.iter().map(label_changes).collect();
+    assert_eq!(changes, [(dashboard, vec!["-ui".to_owned()])]);
+    assert!(workforce.labels().is_empty());
+    let so = "its labels are so already";
+    assert_eq!(
+        did(&workforce.app),
+        format!(
+            "changed the labels of {}; skipped {} ({so}), {} ({so}), {} ({so})",
+            name(dashboard),
+            name(draft),
+            name(held),
+            name(decision)
+        )
+    );
+}
+
+#[test]
+fn a_requirement_set_on_marked_items_skips_those_whose_type_has_none() {
+    let (mut workforce, [dashboard, draft, held, decision]) = marked();
+    workforce.press(KeyCode::Char('E'));
+    workforce.press(KeyCode::Char('7'));
+    let shown = screen(&mut workforce.app, 70, 14);
+    assert!(shown.contains("requires of 4 items"), "{shown}");
+    type_text(&mut workforce.app, "rust");
+    workforce.press(KeyCode::Enter);
+    let written = workforce.press(KeyCode::Enter);
+    let changes: Vec<_> = written.iter().map(label_changes).collect();
+    let add_rust = || vec!["+rust".to_owned()];
+    assert_eq!(
+        changes,
+        [
+            (dashboard, add_rust()),
+            (draft, add_rust()),
+            (held, add_rust())
+        ]
+    );
+    assert_eq!(
+        did(&workforce.app),
+        format!(
+            "changed the requirements of 3; skipped {} (a decision has no requirements)",
+            name(decision)
+        )
+    );
 }
