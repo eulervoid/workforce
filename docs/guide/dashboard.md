@@ -129,6 +129,7 @@ session that is open.
 | `i` | on a session or a diff: open its item |
 | `f` | on a session: the full transcript, without the abridged tool output |
 | `o` / `O` / `F` / `/` | on the Items tab: grouping, order, readiness filter (ready, blocked, stranded), search the items as you type, as `wf item search` does: words in the title, body or comments, or the start of an id (`#` optional); `esc` clears, and the search shows in the list header |
+| `space`, `J` / `K` (or `shift ↑/↓`) | on the Items tab: mark the item under the cursor, or every item passed over; see [Changing several items](#changing-several-items) |
 | `/` | on the Log tab: filter the events |
 | `ctrl+g` | carry what you are typing in the footer to `$EDITOR` |
 | `q`, `ctrl+c` | quit |
@@ -139,6 +140,22 @@ request per line you write, then the verdict; the item goes back to the agent.
 `p` keeps `less` open however short the diff is, so quitting it goes straight back to the
 dashboard: it runs without the `F` of your `LESS`, or with `LESS=RX` when you have not set it. A
 pager other than less has to stay open on its own, or a short diff closes at once.
+
+### Changing several items
+
+On the Items tab, `space` marks the item under the cursor, and `J` / `K` (or `shift ↑/↓`) mark every
+item they pass over. While items are marked, the marked rows are highlighted, the cursor is a hollow
+`›` that `j`/`k` move without marking, `space` marks or unmarks the item under it, and the list
+header says how many are marked. A marked item that leaves the list, by a filter or because it was
+archived, is unmarked, so nothing changes an item you cannot see.
+
+`m`, `p` and `E` then change every marked item: the choice offers what any of them can take, and an
+item that cannot take what you pick (its type has no such state or field, a session holds it, or it
+is there already) is skipped. In the labels and requirements, `[-]` marks a value some of the items
+have; each item gets only what you put on or took off. Every item gets its own event, and the footer
+sums it up: `moved 3 to done; skipped #k3f7ab (held by a session)`. The marks go once it ran; `esc`
+clears them before it clears the filter. The keys that act on one item, such as `e`, `c` or `s`,
+are refused while items are marked; `enter` still opens the item under the cursor.
 
 ### Comments on lines
 
