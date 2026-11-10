@@ -258,12 +258,8 @@ fn a_done_item_whose_sessions_had_no_turn_has_no_cost_to_know() {
     let now = 10 * RECENT_MS;
     fixture.apply(&mut state, 0, now - 2 * HOUR, define_agent("coder"));
     let item = item_id(&fixture.apply(&mut state, 0, now - 2 * HOUR, create("task", "work")));
-    let session = session_id(&fixture.apply(
-        &mut state,
-        0,
-        now - 2 * HOUR,
-        start_session("coder", item),
-    ));
+    let session =
+        session_id(&fixture.apply(&mut state, 0, now - 2 * HOUR, start_session("coder", item)));
     fixture.apply(
         &mut state,
         0,
