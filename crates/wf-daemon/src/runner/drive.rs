@@ -56,6 +56,10 @@ pub(super) async fn run_session(
         let place =
             crate::processes::Place::new(&run.directory, at_ms(started_ms), Some(at_ms(ended_ms)));
         crate::processes::stop_session(run.workforce, run.session, place, spared).await;
+        // The harness has closed, so the transcript is whole.
+        daemon
+            .count_usage(run.workforce, &loaded, run.session)
+            .await;
         daemon
             .discard_session_directory(run.workforce, run.item, run.session, run.role)
             .await;

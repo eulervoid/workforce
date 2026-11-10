@@ -19,6 +19,8 @@
 //!   usage limit is reached.
 //! - `silent`: does not answer the prompt, nor say anything. Cancelled, it exits without an answer,
 //!   as an agent does that is stopped with its daemon before it read the prompt.
+//! - `usage <input> <output> <cost>`: says the connection cost `<cost>` USD so far, and answers
+//!   the prompt with `<input>` and `<output>` tokens.
 //! - `turn`: ends the turn.
 //! - `unstartable`, as the first line: exits before it answers `initialize`, as a harness that is
 //!   not installed.
@@ -249,6 +251,7 @@ fn main() {
                         .collect();
                 }
                 let mut stop = "end_turn";
+                let mut usage = None;
                 let mut logged_out = false;
                 let mut limited = false;
                 for operation in operations.by_ref() {
@@ -350,6 +353,24 @@ fn main() {
                             limited = true;
                             break;
                         }
+                        "usage" => {
+                            let numbers: Vec<&str> = rest.split_whitespace().collect();
+                            let [input, output, cost] = numbers[..] else {
+                                panic!("usage <input> <output> <cost>");
+                            };
+                            send(json!({
+                                "jsonrpc": "2.0",
+                                "method": "session/update",
+                                "params": {"sessionId": session, "update": {
+                                    "sessionUpdate": "usage_update", "used": 1000, "size": 200000,
+                                    "cost": {"amount": cost.parse::<f64>().unwrap(), "currency": "USD"},
+                                }},
+                            }));
+                            usage = Some(json!({
+                                "inputTokens": input.parse::<u64>().unwrap(),
+                                "outputTokens": output.parse::<u64>().unwrap(),
+                            }));
+                        }
                         "turn" => break,
                         other => panic!("unknown operation {other}"),
                     }
@@ -369,7 +390,11 @@ fn main() {
                         "error": {"code": -32000, "message": "Authentication required"},
                     }));
                 } else {
-                    send(json!({"jsonrpc": "2.0", "id": id, "result": {"stopReason": stop}}));
+                    let mut result = json!({"stopReason": stop});
+                    if let Some(usage) = usage {
+                        result["usage"] = usage;
+                    }
+                    send(json!({"jsonrpc": "2.0", "id": id, "result": result}));
                 }
             }
             Some("session/cancel") if unanswered => std::process::exit(0),

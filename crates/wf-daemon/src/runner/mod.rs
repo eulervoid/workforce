@@ -17,6 +17,7 @@ pub(crate) mod snapshots;
 mod start;
 mod submit;
 mod target;
+mod usage;
 
 pub(crate) use check_turns::CheckTurns;
 pub(crate) use dispatch::run_dispatcher;

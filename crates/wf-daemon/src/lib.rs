@@ -593,6 +593,7 @@ impl Daemon {
         let started = Arc::clone(&entry);
         crate::spawn(async move {
             daemon.resume_sessions(id, &started).await;
+            daemon.count_ended_sessions(id, &started).await;
             daemon.stop_what_ended_sessions_left(id, &started).await;
             daemon.remove_stray_repositories(id, &started).await;
             daemon.keep_caches_in_budget(id, &started).await;
