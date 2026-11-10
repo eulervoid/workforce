@@ -16,11 +16,12 @@ use crate::dashboard::snapshot::{AgentInfo, InboxEntry, Place, SessionInfo};
 use crate::render;
 use crate::text::{self, duration, prefix_within};
 use crate::theme;
-use crate::transcript::{self, Now, Transcript, Usage};
+use crate::transcript::{self, Now, Transcript};
 use crate::view::{AgentView, DevicePresence, DeviceStatus, ItemSummary, SessionStatus};
 use wf_core::id::ItemId;
 use wf_core::inbox::PrincipalReviewReason;
 use wf_core::stats::ProjectStats;
+use wf_harness::UsageUpdate;
 
 /// The lines of a list `width` wide.
 pub(super) type ListLines = fn(&App, u16) -> ListText;
@@ -540,7 +541,10 @@ pub(super) fn with_context(app: &App, session: &SessionInfo, right: String) -> L
 
 /// `Opus 5.5 · 69k of 1M (7%) · $0.42`: the model and the usage when the agent reports them, the
 /// cost only when it reports that.
-pub(super) fn context_line(model: Option<&str>, usage: Option<&Usage>) -> Option<Line<'static>> {
+pub(super) fn context_line(
+    model: Option<&str>,
+    usage: Option<&UsageUpdate>,
+) -> Option<Line<'static>> {
     let mut spans = Vec::new();
     if let Some(model) = model {
         spans.push(Span::raw(model.to_owned()).themed(theme::text_dimmed()));
@@ -564,7 +568,7 @@ pub(super) fn context_line(model: Option<&str>, usage: Option<&Usage>) -> Option
 }
 
 /// `text` about `usage`: yellow once the context is nearly full, dim before.
-pub(super) fn context_span(usage: &Usage, text: String) -> Span<'static> {
+pub(super) fn context_span(usage: &UsageUpdate, text: String) -> Span<'static> {
     if context_percent(usage) >= 80 {
         themed(text, theme::attention())
     } else {
@@ -573,7 +577,7 @@ pub(super) fn context_span(usage: &Usage, text: String) -> Span<'static> {
 }
 
 /// How much of the context window is used, in whole percent.
-pub(super) fn context_percent(usage: &Usage) -> u64 {
+pub(super) fn context_percent(usage: &UsageUpdate) -> u64 {
     (usage.used * 100 + usage.size / 2)
         .checked_div(usage.size)
         .unwrap_or(0)
