@@ -8,17 +8,19 @@ use ratatui::crossterm::terminal::{EnterAlternateScreen, enable_raw_mode};
 use std::collections::BTreeSet;
 
 use tui_input::Input;
+use wf_core::crdt::{AddWinsSet, SetChange};
 use wf_core::event::{Change, CommentKind, Commented, EventBody, ItemEdited, ItemMoved};
-use wf_core::id::{CommentId, EventId, HashId, ItemId, SessionId};
+use wf_core::id::{CommentId, HashId, ItemId, SessionId};
 use wf_core::item::{Item, ItemEntry, ItemState, Priority};
-use wf_core::name::{AgentName, Label, LaneName, RecoveryLevelName, Requirement, ReviewLevelName};
+use wf_core::name::{AgentName, Label, LaneName, Requirement};
 use wf_core::policy::{Field as PolicyField, Policy, TypeConfig};
 use wf_core::session::{CommitId, SessionRole, Verdict};
 use wf_core::state::State;
 use wf_harness::Permission;
 
 use super::app::{
-    Choice, Effect, Field, Inherited, Member, Prompt, Request, Set, SetInput, Starter, Written,
+    Choice, Effect, Field, HeldBy, Inherited, ItemChange, Member, Prompt, Request, Set, SetInput,
+    Starter, Toggled, Written,
 };
 use super::diff::LineComment;
 use crate::commands::{edit_in_editor, edit_until_valid, item_work, resolving, write_verdict};
@@ -35,6 +37,8 @@ pub enum Outcome {
     Quit,
     /// What it did, to say so.
     Did(String),
+    /// What a change of `items` did, to say so; they are marked no more.
+    Changed { items: Vec<ItemId>, what: String },
     /// Something to pick or answer before it can be done.
     Ask(Prompt),
     /// A comment on lines written in `$EDITOR`, a draft of the review of `item` in place of the
@@ -65,9 +69,9 @@ pub fn carry_out(
         Effect::ChooseStart { item } => {
             Ok(Outcome::Ask(Prompt::Choose(starters(workspace, item)?)))
         }
-        Effect::ChooseField { item } => Ok(Outcome::Ask(Prompt::Choose(fields(
+        Effect::ChooseField { items } => Ok(Outcome::Ask(Prompt::Choose(fields(
             workspace.state(),
-            item,
+            &items,
         )?))),
         Effect::ChooseWorkAt { item } => {
             let events = workspace.item_events(&[item])?;
@@ -77,8 +81,11 @@ pub fn carry_out(
                 item,
             )?)))
         }
-        Effect::Edit { item, field } => edit(workspace, terminal, item, field),
-        Effect::Change { item, changes } => change(workspace, item, changes).map(Outcome::Did),
+        Effect::Edit { items, field } => edit(workspace, terminal, &items, field),
+        Effect::Change { items, change } => {
+            let what = change_items(workspace, &items, &change)?;
+            Ok(Outcome::Changed { items, what })
+        }
         Effect::Approve {
             item,
             reviewed,
@@ -145,7 +152,6 @@ pub fn carry_out(
             start_agent(workspace, item, agent).map(Outcome::Did)
         }
         Effect::StopSession { session } => stop_session(workspace, session).map(Outcome::Did),
-        Effect::Move { item, state } => move_item(workspace, item, state).map(Outcome::Did),
         Effect::Comment { item, text } => comment(workspace, item, text).map(Outcome::Did),
         Effect::CommentInEditor { item, text } => {
             comment_in_editor(workspace, terminal, item, text).map(Outcome::Did)
@@ -201,30 +207,103 @@ fn starters(workspace: &Workspace, item: ItemId) -> anyhow::Result<Choice> {
     })
 }
 
-/// The states a principal moves an item to, that its type uses, less the one it is in. `active`
-/// and `review` are the runner's, and `open` waits until no work session holds the item.
-fn states(state: &State, item: ItemId) -> anyhow::Result<Choice> {
-    let live = live(state, item)?;
-    let config = type_config(state, live)?;
-    let current = live.state();
-    let held = state.holder(item, &SessionRole::Work).is_some();
-    let states: Vec<ItemState> = [
-        ItemState::Draft,
-        ItemState::Open,
-        ItemState::Done,
-        ItemState::Cancelled,
-    ]
-    .into_iter()
-    .filter(|state| config.uses(*state) && *state != current)
-    .filter(|state| !(held && *state == ItemState::Open))
-    .collect();
-    if states.is_empty() {
-        bail!("a {} that is {current} cannot be moved", live.item_type());
+/// The states a principal moves an item to, in the order they are offered. `active` and
+/// `review` are the runner's.
+const MOVABLE: [ItemState; 4] = [
+    ItemState::Draft,
+    ItemState::Open,
+    ItemState::Done,
+    ItemState::Cancelled,
+];
+
+/// Why the principal cannot move `live` to `to`, if they cannot: it is there already, its type
+/// does not use the state, or the state is `open` while a work session holds it, which waits
+/// until none does.
+fn unmovable(state: &State, live: &Item, config: &TypeConfig, to: ItemState) -> Option<String> {
+    if to == live.state() {
+        return Some(format!("already {to}"));
     }
+    if !MOVABLE.contains(&to) {
+        return Some(format!("only its sessions move it to {to}"));
+    }
+    if !config.uses(to) {
+        return Some(format!("a {} is never {to}", live.item_type()));
+    }
+    if to == ItemState::Open && state.holder(live.id(), &SessionRole::Work).is_some() {
+        return Some("held by a session".to_owned());
+    }
+    None
+}
+
+/// What an item can be given for a field: the options, and the one it has, if it is one of them.
+struct Offer<T> {
+    options: Vec<T>,
+    current: Option<T>,
+}
+
+/// The options of a choice for `items`, each offered what `offer` gives it: those any of them
+/// can take, in the order they are first offered; and the one to start on, the one all of them
+/// have, else the first. Fails when none of them can take any, with why.
+fn united<T: Clone + PartialEq>(
+    items: &[ItemId],
+    offer: impl Fn(ItemId) -> Result<Offer<T>, String>,
+) -> anyhow::Result<(Vec<T>, usize)> {
+    let mut offers = Vec::new();
+    let mut refusals = Vec::new();
+    for &item in items {
+        match offer(item) {
+            Ok(offered) => offers.push(offered),
+            Err(why) => refusals.push(format!("#{}: {why}", item.short())),
+        }
+    }
+    if offers.is_empty() {
+        bail!("{}", refusals.join("; "));
+    }
+    let mut options: Vec<T> = Vec::new();
+    for option in offers.iter().flat_map(|offered| &offered.options) {
+        if !options.contains(option) {
+            options.push(option.clone());
+        }
+    }
+    let first = &offers[0].current;
+    let index = match first {
+        Some(current) if offers.iter().all(|offered| offered.current == *first) => {
+            position(&options, current)
+        }
+        Some(_) | None => 0,
+    };
+    Ok((options, index))
+}
+
+/// The states `item` can be moved to, of [`MOVABLE`].
+fn state_offer(state: &State, item: ItemId) -> Result<Offer<ItemState>, String> {
+    let live = live_or_why(state, item)?;
+    let config = type_config(state, live)?;
+    let options: Vec<ItemState> = MOVABLE
+        .into_iter()
+        .filter(|to| unmovable(state, live, config, *to).is_none())
+        .collect();
+    if options.is_empty() {
+        return Err(format!(
+            "a {} that is {} cannot be moved",
+            live.item_type(),
+            live.state()
+        ));
+    }
+    Ok(Offer {
+        options,
+        current: None,
+    })
+}
+
+/// The states the principal can move any of `items` to, less where each is.
+fn states(state: &State, items: &[ItemId]) -> anyhow::Result<Choice> {
+    let (mut states, index) = united(items, |item| state_offer(state, item))?;
+    states.sort_by_key(|to| position(&MOVABLE, to));
     Ok(Choice::State {
-        item,
+        items: items.to_vec(),
         states,
-        index: 0,
+        index,
     })
 }
 
@@ -283,12 +362,14 @@ pub(super) fn comments_with_work(
 
 /// The item `item`, while it is live.
 fn live(state: &State, item: ItemId) -> anyhow::Result<&Item> {
-    match state
-        .item(item)
-        .ok_or_else(|| anyhow!("#{} is gone", item.short()))?
-    {
+    live_or_why(state, item).map_err(|why| anyhow!("#{} is {why}", item.short()))
+}
+
+/// The item `item`, while it is live; else whether it is gone or archived.
+fn live_or_why(state: &State, item: ItemId) -> Result<&Item, String> {
+    match state.item(item).ok_or("gone")? {
         ItemEntry::Live(live) => Ok(live),
-        ItemEntry::Archived(_) => bail!("#{} is archived", item.short()),
+        ItemEntry::Archived(_) => Err("archived".to_owned()),
     }
 }
 
@@ -296,18 +377,16 @@ fn policy(state: &State) -> &Policy {
     &state.policy().expect("a workforce has a policy").policy
 }
 
-fn type_config<'a>(state: &'a State, live: &Item) -> anyhow::Result<&'a TypeConfig> {
+fn type_config<'a>(state: &'a State, live: &Item) -> Result<&'a TypeConfig, String> {
     policy(state)
         .type_config(live.item_type())
-        .ok_or_else(|| anyhow!("no item type `{}` in the policy", live.item_type()))
+        .ok_or_else(|| format!("no item type `{}` in the policy", live.item_type()))
 }
 
-/// Refuses a field the type of `live` does not have.
-fn ensure_allowed(state: &State, live: &Item, field: PolicyField) -> anyhow::Result<()> {
-    if !type_config(state, live)?.allows_field(field) {
-        bail!("a {} has no {}", live.item_type(), policy_field_name(field));
-    }
-    Ok(())
+/// Why `live` cannot have `field`, if its type does not have it.
+fn not_allowed(config: &TypeConfig, live: &Item, field: PolicyField) -> Option<String> {
+    (!config.allows_field(field))
+        .then(|| format!("a {} has no {}", live.item_type(), policy_field_name(field)))
 }
 
 fn policy_field_name(field: PolicyField) -> &'static str {
@@ -318,9 +397,45 @@ fn policy_field_name(field: PolicyField) -> &'static str {
     }
 }
 
-/// The edit menu of `item`: each field with what it is now.
-pub(super) fn fields(state: &State, item: ItemId) -> anyhow::Result<Choice> {
-    let live = live(state, item)?;
+/// The edit menu of `items`: each field with what it is now, or `differs` where they differ. The
+/// title and body are edited one item at a time.
+pub(super) fn fields(state: &State, items: &[ItemId]) -> anyhow::Result<Choice> {
+    let fields: Vec<Field> = match items {
+        [_] => Field::ALL.to_vec(),
+        _ => Field::ALL
+            .into_iter()
+            .filter(|field| *field != Field::Text)
+            .collect(),
+    };
+    let (values, _) = united(items, |item| {
+        Ok(Offer {
+            options: vec![field_values(state, item, &fields)?],
+            current: None,
+        })
+    })?;
+    let shown = fields
+        .iter()
+        .enumerate()
+        .map(|(index, field)| {
+            let first = &values[0][index];
+            let value = if values.iter().all(|values| values[index] == *first) {
+                first.clone()
+            } else {
+                "differs".to_owned()
+            };
+            (*field, value)
+        })
+        .collect();
+    Ok(Choice::Field {
+        items: items.to_vec(),
+        fields: shown,
+        index: 0,
+    })
+}
+
+/// What each of `fields` of `item` is now.
+fn field_values(state: &State, item: ItemId, fields: &[Field]) -> Result<Vec<String>, String> {
+    let live = live_or_why(state, item)?;
     let config = type_config(state, live)?;
     let of_type = |level: Option<String>| {
         Inherited {
@@ -372,118 +487,161 @@ pub(super) fn fields(state: &State, item: ItemId) -> anyhow::Result<Choice> {
             listed(live.requires().values().map(ToString::to_string).collect()),
         ),
     };
-    Ok(Choice::Field {
-        item,
-        fields: Field::ALL
-            .into_iter()
-            .map(|field| (field, value(field)))
-            .collect(),
-        index: 0,
-    })
+    Ok(fields.iter().map(|field| value(*field)).collect())
 }
 
-/// Asks for the new value of `field` of `item`, or for the title and body, edits them in
-/// `$EDITOR`.
+/// Asks for the new value of `field` of `items`, or for the title and body of one, edits them
+/// in `$EDITOR`.
 fn edit(
     workspace: &mut Workspace,
     terminal: &mut DefaultTerminal,
-    item: ItemId,
+    items: &[ItemId],
     field: Field,
 ) -> anyhow::Result<Outcome> {
-    match asked(workspace.state(), item, field)? {
+    match asked(workspace.state(), items, field)? {
         Some(prompt) => Ok(Outcome::Ask(prompt)),
-        None => edit_item(workspace, terminal, item).map(Outcome::Did),
+        None => match items {
+            [item] => edit_item(workspace, terminal, *item).map(Outcome::Did),
+            _ => bail!("the title and body are edited one item at a time"),
+        },
     }
 }
 
-/// What asks for the new value of `field` of `item`: a choice, or the set input. `None` for the
-/// title and body, which are written in `$EDITOR`.
-pub(super) fn asked(state: &State, item: ItemId, field: Field) -> anyhow::Result<Option<Prompt>> {
+/// What asks for the new value of `field` of `items`: a choice, or the set input. `None` for
+/// the title and body, which are written in `$EDITOR`.
+pub(super) fn asked(
+    state: &State,
+    items: &[ItemId],
+    field: Field,
+) -> anyhow::Result<Option<Prompt>> {
     Ok(Some(match field {
         Field::Text => return Ok(None),
-        Field::State => Prompt::Choose(states(state, item)?),
-        Field::Priority => Prompt::Choose(priorities(state, item)?),
-        Field::Lane => Prompt::Choose(lanes(state, item)?),
-        Field::Review => Prompt::Choose(review_levels(state, item)?),
-        Field::Recovery => Prompt::Choose(recovery_levels(state, item)?),
-        Field::Labels => Prompt::Set(labels(state, item)?),
-        Field::Requires => Prompt::Set(requirements(state, item)?),
+        Field::State => Prompt::Choose(states(state, items)?),
+        Field::Priority => Prompt::Choose(priorities(state, items)?),
+        Field::Lane => Prompt::Choose(lanes(state, items)?),
+        Field::Review => Prompt::Choose(review_levels(state, items)?),
+        Field::Recovery => Prompt::Choose(recovery_levels(state, items)?),
+        Field::Labels => Prompt::Set(labels(state, items)?),
+        Field::Requires => Prompt::Set(requirements(state, items)?),
     }))
 }
 
-/// The priorities, and none, starting on the item's.
-fn priorities(state: &State, item: ItemId) -> anyhow::Result<Choice> {
-    let live = live(state, item)?;
-    ensure_allowed(state, live, PolicyField::Priority)?;
-    let priorities = vec![
-        Some(Priority::P0),
-        Some(Priority::P1),
-        Some(Priority::P2),
-        Some(Priority::P3),
-        None,
-    ];
-    let index = position(&priorities, &live.priority());
+/// The priorities, and none, starting on the items' when they have the same.
+fn priorities(state: &State, items: &[ItemId]) -> anyhow::Result<Choice> {
+    let (priorities, index) = united(items, |item| {
+        let live = live_or_why(state, item)?;
+        if let Some(why) = not_allowed(type_config(state, live)?, live, PolicyField::Priority) {
+            return Err(why);
+        }
+        Ok(Offer {
+            options: vec![
+                Some(Priority::P0),
+                Some(Priority::P1),
+                Some(Priority::P2),
+                Some(Priority::P3),
+                None,
+            ],
+            current: Some(live.priority()),
+        })
+    })?;
     Ok(Choice::Priority {
-        item,
+        items: items.to_vec(),
         priorities,
         index,
     })
 }
 
-/// The lanes of the policy, starting on the item's.
-fn lanes(state: &State, item: ItemId) -> anyhow::Result<Choice> {
-    let live = live(state, item)?;
+/// The lanes of the policy, starting on the items' when they are in the same.
+fn lanes(state: &State, items: &[ItemId]) -> anyhow::Result<Choice> {
     let policy = policy(state);
-    let lanes: Vec<LaneName> = policy.lanes.keys().cloned().collect();
-    let index = live
-        .effective_lane(policy)
-        .map_or(0, |lane| position(&lanes, lane));
-    Ok(Choice::Lane { item, lanes, index })
-}
-
-/// The type's review level, then those of the policy, starting on the item's.
-fn review_levels(state: &State, item: ItemId) -> anyhow::Result<Choice> {
-    let live = live(state, item)?;
-    let config = type_config(state, live)?;
-    let levels: Vec<Option<ReviewLevelName>> = std::iter::once(None)
-        .chain(
-            policy(state)
-                .review
-                .iter()
-                .map(|level| Some(level.name.clone())),
-        )
-        .collect();
-    Ok(Choice::Review {
-        item,
-        index: position(&levels, &live.review_level().cloned()),
-        levels,
-        of_type: Inherited {
-            item_type: live.item_type().clone(),
-            level: config.review.clone(),
-        },
+    let (lanes, index) = united(items, |item| {
+        let live = live_or_why(state, item)?;
+        Ok(Offer {
+            options: policy.lanes.keys().cloned().collect(),
+            current: live.effective_lane(policy).cloned(),
+        })
+    })?;
+    Ok(Choice::Lane {
+        items: items.to_vec(),
+        lanes,
+        index,
     })
 }
 
-/// The type's recovery level, then those of the policy, starting on the item's.
-fn recovery_levels(state: &State, item: ItemId) -> anyhow::Result<Choice> {
-    let live = live(state, item)?;
-    let config = type_config(state, live)?;
-    let levels: Vec<Option<RecoveryLevelName>> = std::iter::once(None)
-        .chain(
-            policy(state)
-                .recovery
-                .iter()
-                .map(|level| Some(level.name.clone())),
-        )
-        .collect();
-    Ok(Choice::Recovery {
-        item,
-        index: position(&levels, &live.recovery_level().cloned()),
+/// What `item` has of its type for a level, as `level` reads it from its type's config.
+fn inherited<T: Clone>(
+    state: &State,
+    item: ItemId,
+    level: impl Fn(&TypeConfig) -> &Option<T>,
+) -> Option<Inherited<T>> {
+    let live = live_or_why(state, item).ok()?;
+    let config = type_config(state, live).ok()?;
+    Some(Inherited {
+        item_type: live.item_type().clone(),
+        level: level(config).clone(),
+    })
+}
+
+/// What all `items` have of their types for a level; `None` when they have different.
+fn shared<T: Clone + PartialEq>(
+    state: &State,
+    items: &[ItemId],
+    level: impl Fn(&TypeConfig) -> &Option<T>,
+) -> Option<Inherited<T>> {
+    let mut each = items
+        .iter()
+        .filter_map(|item| inherited(state, *item, &level));
+    let first = each.next()?;
+    each.all(|other| other == first).then_some(first)
+}
+
+/// The types' review level, then those of the policy, starting on the items' when they have the
+/// same.
+fn review_levels(state: &State, items: &[ItemId]) -> anyhow::Result<Choice> {
+    let (levels, index) = united(items, |item| {
+        let live = live_or_why(state, item)?;
+        Ok(Offer {
+            options: std::iter::once(None)
+                .chain(
+                    policy(state)
+                        .review
+                        .iter()
+                        .map(|level| Some(level.name.clone())),
+                )
+                .collect(),
+            current: Some(live.review_level().cloned()),
+        })
+    })?;
+    Ok(Choice::Review {
+        items: items.to_vec(),
+        index,
         levels,
-        of_type: Inherited {
-            item_type: live.item_type().clone(),
-            level: config.recovery.clone(),
-        },
+        of_type: shared(state, items, |config| &config.review),
+    })
+}
+
+/// The types' recovery level, then those of the policy, starting on the items' when they have
+/// the same.
+fn recovery_levels(state: &State, items: &[ItemId]) -> anyhow::Result<Choice> {
+    let (levels, index) = united(items, |item| {
+        let live = live_or_why(state, item)?;
+        Ok(Offer {
+            options: std::iter::once(None)
+                .chain(
+                    policy(state)
+                        .recovery
+                        .iter()
+                        .map(|level| Some(level.name.clone())),
+                )
+                .collect(),
+            current: Some(live.recovery_level().cloned()),
+        })
+    })?;
+    Ok(Choice::Recovery {
+        items: items.to_vec(),
+        index,
+        levels,
+        of_type: shared(state, items, |config| &config.recovery),
     })
 }
 
@@ -495,10 +653,44 @@ fn position<T: PartialEq>(options: &[T], value: &T) -> usize {
         .unwrap_or_default()
 }
 
-/// The labels of the live items, those of `item` marked.
-fn labels(state: &State, item: ItemId) -> anyhow::Result<SetInput> {
-    let live = live(state, item)?;
-    ensure_allowed(state, live, PolicyField::Labels)?;
+/// Those of `items` whose type has `field`; fails when none has, with why for each.
+fn having<'a>(
+    state: &'a State,
+    items: &[ItemId],
+    field: PolicyField,
+) -> anyhow::Result<Vec<&'a Item>> {
+    let mut having = Vec::new();
+    let mut refusals = Vec::new();
+    for &item in items {
+        let live = live_or_why(state, item).and_then(|live| {
+            match not_allowed(type_config(state, live)?, live, field) {
+                Some(why) => Err(why),
+                None => Ok(live),
+            }
+        });
+        match live {
+            Ok(live) => having.push(live),
+            Err(why) => refusals.push(format!("#{}: {why}", item.short())),
+        }
+    }
+    if having.is_empty() {
+        bail!("{}", refusals.join("; "));
+    }
+    Ok(having)
+}
+
+/// Which of `items` hold a value, `holds` says for each.
+fn held(items: &[&Item], holds: impl Fn(&Item) -> bool) -> HeldBy {
+    match items.iter().filter(|item| holds(item)).count() {
+        0 => HeldBy::None,
+        count if count == items.len() => HeldBy::All,
+        _ => HeldBy::Some,
+    }
+}
+
+/// The labels of the live items, each marked by which of `items` have it.
+fn labels(state: &State, items: &[ItemId]) -> anyhow::Result<SetInput> {
+    let having = having(state, items, PolicyField::Labels)?;
     let known: BTreeSet<&Label> = state
         .live_items()
         .flat_map(|item| item.labels().values())
@@ -506,24 +698,18 @@ fn labels(state: &State, item: ItemId) -> anyhow::Result<SetInput> {
     let members = known
         .into_iter()
         .map(|label| {
-            member(
+            Member::new(
                 label.to_string(),
-                live.labels()
-                    .contains(label)
-                    .then(|| live.labels().observed(label)),
+                held(&having, |item| item.labels().contains(label)),
             )
         })
         .collect();
-    Ok(set_input(item, Set::Labels, members))
+    Ok(set_input(items, Set::Labels, members))
 }
 
-/// The capabilities of the agents and the requirements of the live items, those of `item`
-/// marked; with what the agents of its lane offer, on the devices of their principal.
-fn requirements(state: &State, item: ItemId) -> anyhow::Result<SetInput> {
-    let live = live(state, item)?;
-    ensure_allowed(state, live, PolicyField::Requires)?;
-    let lane = live.effective_lane(policy(state));
-    let offered: BTreeSet<Requirement> = state
+/// What the agents of `lane` offer, on the devices of their principal.
+fn offered_in(state: &State, lane: Option<&LaneName>) -> BTreeSet<Requirement> {
+    state
         .agents()
         .filter(|(_, agent)| lane.is_some_and(|lane| agent.lanes.contains(lane)))
         .flat_map(|(id, agent)| {
@@ -534,7 +720,18 @@ fn requirements(state: &State, item: ItemId) -> anyhow::Result<SetInput> {
                 .flat_map(|profile| profile.hardware_requirements());
             agent.capabilities.iter().cloned().chain(hardware)
         })
-        .collect();
+        .collect()
+}
+
+/// The capabilities of the agents and the requirements of the live items, each marked by which
+/// of `items` require it; with what the agents of the lane of every one of them offer.
+fn requirements(state: &State, items: &[ItemId]) -> anyhow::Result<SetInput> {
+    let having = having(state, items, PolicyField::Requires)?;
+    let offered = having
+        .iter()
+        .map(|item| offered_in(state, item.effective_lane(policy(state))))
+        .reduce(|all, each| all.intersection(&each).cloned().collect())
+        .unwrap_or_default();
     let known: BTreeSet<&Requirement> = state
         .agents()
         .flat_map(|(_, agent)| agent.capabilities.iter())
@@ -543,39 +740,23 @@ fn requirements(state: &State, item: ItemId) -> anyhow::Result<SetInput> {
     let members = known
         .into_iter()
         .map(|requirement| {
-            member(
+            Member::new(
                 requirement.to_string(),
-                live.requires()
-                    .contains(requirement)
-                    .then(|| live.requires().observed(requirement)),
+                held(&having, |item| item.requires().contains(requirement)),
             )
         })
         .collect();
-    Ok(set_input(item, Set::Requires { offered }, members))
+    Ok(set_input(items, Set::Requires { offered }, members))
 }
 
-fn member(value: String, held: Option<Vec<EventId>>) -> Member {
-    Member {
-        value,
-        marked: held.is_some(),
-        held,
-    }
-}
-
-fn set_input(item: ItemId, set: Set, members: Vec<Member>) -> SetInput {
+fn set_input(items: &[ItemId], set: Set, members: Vec<Member>) -> SetInput {
     SetInput {
-        item,
+        items: items.to_vec(),
         set,
         members,
         search: Input::default(),
         index: 0,
     }
-}
-
-/// Writes `changes` to `item` as one edit.
-fn change(workspace: &mut Workspace, item: ItemId, changes: Vec<Change>) -> anyhow::Result<String> {
-    workspace.author(EventBody::ItemEdited(ItemEdited { item, changes }))?;
-    Ok(format!("edited #{}", item.short()))
 }
 
 /// Starts a session of `agent` on `item`.
@@ -608,22 +789,216 @@ fn stop_session(workspace: &mut Workspace, session: SessionId) -> anyhow::Result
     Ok(format!("stopped {}", session.short()))
 }
 
-fn move_item(workspace: &mut Workspace, item: ItemId, state: ItemState) -> anyhow::Result<String> {
-    let pushed = match state {
-        ItemState::Open => push_target(workspace),
-        ItemState::Draft
-        | ItemState::Active
-        | ItemState::Review
-        | ItemState::Done
-        | ItemState::Cancelled => String::new(),
+/// The event that makes `change` to `item`, by the rules its choice offers by; or why `item`
+/// is skipped: it is gone or archived, its type has no such state or field, or it is there
+/// already.
+pub(super) fn change_event(
+    state: &State,
+    item: ItemId,
+    change: &ItemChange,
+) -> Result<EventBody, String> {
+    let live = live_or_why(state, item)?;
+    let config = type_config(state, live)?;
+    let already = |is_there: bool, value: String| {
+        if is_there {
+            Err(format!("already {value}"))
+        } else {
+            Ok(())
+        }
     };
-    workspace.author(EventBody::ItemMoved(ItemMoved {
+    let of_type = "its type's".to_owned();
+    let edit = match change {
+        ItemChange::Move(to) => {
+            if let Some(why) = unmovable(state, live, config, *to) {
+                return Err(why);
+            }
+            return Ok(EventBody::ItemMoved(ItemMoved {
+                item,
+                to: *to,
+                by_session: None,
+                because: None,
+            }));
+        }
+        ItemChange::Priority(priority) => {
+            if let Some(why) = not_allowed(config, live, PolicyField::Priority) {
+                return Err(why);
+            }
+            already(
+                live.priority() == *priority,
+                priority.map_or_else(|| "without a priority".to_owned(), |p| p.to_string()),
+            )?;
+            Change::Priority(*priority)
+        }
+        ItemChange::Lane(lane) => {
+            already(
+                live.effective_lane(policy(state)) == Some(lane),
+                format!("in {lane}"),
+            )?;
+            Change::Lane(Some(lane.clone()))
+        }
+        ItemChange::Review(level) => {
+            already(
+                live.review_level() == level.as_ref(),
+                level.as_ref().map_or(of_type, ToString::to_string),
+            )?;
+            Change::ReviewLevel(level.clone())
+        }
+        ItemChange::Recovery(level) => {
+            already(
+                live.recovery_level() == level.as_ref(),
+                level.as_ref().map_or(of_type, ToString::to_string),
+            )?;
+            Change::RecoveryLevel(level.clone())
+        }
+        ItemChange::Labels(toggled) => {
+            let changes = set_changes(config, live, PolicyField::Labels, live.labels(), toggled)?;
+            let changes = changes.into_iter().map(Change::Labels).collect();
+            return Ok(EventBody::ItemEdited(ItemEdited { item, changes }));
+        }
+        ItemChange::Requires(toggled) => {
+            let changes = set_changes(
+                config,
+                live,
+                PolicyField::Requires,
+                live.requires(),
+                toggled,
+            )?;
+            let changes = changes.into_iter().map(Change::Requires).collect();
+            return Ok(EventBody::ItemEdited(ItemEdited { item, changes }));
+        }
+    };
+    Ok(EventBody::ItemEdited(ItemEdited {
         item,
-        to: state,
-        by_session: None,
-        because: None,
-    }))?;
-    Ok(format!("#{} is {state}{pushed}", item.short()))
+        changes: vec![edit],
+    }))
+}
+
+/// What `toggled` changes of `set`, the `field` of `live`: the values put on that it lacks, and
+/// those taken off that it has, as of the adds it has of them. Why `live` is skipped when its
+/// type has no such field, or nothing changes.
+fn set_changes<T: Clone + Ord>(
+    config: &TypeConfig,
+    live: &Item,
+    field: PolicyField,
+    set: &AddWinsSet<T>,
+    toggled: &[Toggled<T>],
+) -> Result<Vec<SetChange<T>>, String> {
+    if let Some(why) = not_allowed(config, live, field) {
+        return Err(why);
+    }
+    let changes: Vec<SetChange<T>> = toggled
+        .iter()
+        .filter_map(|toggled| match toggled {
+            Toggled::On(value) => (!set.contains(value)).then(|| SetChange::Add(value.clone())),
+            Toggled::Off(value) => set.contains(value).then(|| SetChange::Remove {
+                value: value.clone(),
+                observed: set.observed(value),
+            }),
+        })
+        .collect();
+    if changes.is_empty() {
+        return Err(format!("its {} are so already", policy_field_name(field)));
+    }
+    Ok(changes)
+}
+
+/// What became of one item of a change.
+pub(super) enum Fate {
+    Changed,
+    /// It could not take the change, for this reason.
+    Skipped(String),
+    /// Its event could not be written.
+    Failed(anyhow::Error),
+}
+
+/// Makes `change` to each of `items` that can take it, with an event each, and says what it
+/// did. Fails only when it changed nothing for an error.
+fn change_items(
+    workspace: &mut Workspace,
+    items: &[ItemId],
+    change: &ItemChange,
+) -> anyhow::Result<String> {
+    let events: Vec<(ItemId, Result<EventBody, String>)> = items
+        .iter()
+        .map(|item| (*item, change_event(workspace.state(), *item, change)))
+        .collect();
+    let opens = *change == ItemChange::Move(ItemState::Open);
+    let pushed = if opens && events.iter().any(|(_, event)| event.is_ok()) {
+        push_target(workspace)
+    } else {
+        String::new()
+    };
+    let fates: Vec<(ItemId, Fate)> = events
+        .into_iter()
+        .map(|(item, event)| {
+            let fate = match event {
+                Ok(body) => match workspace.author(body) {
+                    Ok(_) => Fate::Changed,
+                    Err(error) => Fate::Failed(error),
+                },
+                Err(why) => Fate::Skipped(why),
+            };
+            (item, fate)
+        })
+        .collect();
+    Ok(format!("{}{pushed}", summary(change, fates)?))
+}
+
+/// What a change did to the items: `moved 3 to done; skipped #abc (held by a session)`, with
+/// each that failed and why. An error when none changed and one failed.
+pub(super) fn summary(change: &ItemChange, fates: Vec<(ItemId, Fate)>) -> anyhow::Result<String> {
+    let mut changed = Vec::new();
+    let mut skipped = Vec::new();
+    let mut failed = Vec::new();
+    for (item, fate) in fates {
+        let name = format!("#{}", item.short());
+        match fate {
+            Fate::Changed => changed.push(name),
+            Fate::Skipped(why) => skipped.push(format!("{name} ({why})")),
+            Fate::Failed(error) => failed.push((name, error)),
+        }
+    }
+    if changed.is_empty() && skipped.is_empty() && failed.len() == 1 {
+        let (_, error) = failed.remove(0);
+        return Err(error);
+    }
+    let who = match &changed[..] {
+        [] => "none".to_owned(),
+        [one] => one.clone(),
+        many => many.len().to_string(),
+    };
+    let level = |level: Option<String>| level.unwrap_or_else(|| "their type's".to_owned());
+    let mut parts = vec![match change {
+        ItemChange::Move(to) => format!("moved {who} to {to}"),
+        ItemChange::Priority(priority) => format!(
+            "set the priority of {who} to {}",
+            priority.map_or_else(|| "none".to_owned(), |p| p.to_string())
+        ),
+        ItemChange::Lane(lane) => format!("moved {who} to the lane {lane}"),
+        ItemChange::Review(review) => format!(
+            "set the review of {who} to {}",
+            level(review.as_ref().map(ToString::to_string))
+        ),
+        ItemChange::Recovery(recovery) => format!(
+            "set the recovery of {who} to {}",
+            level(recovery.as_ref().map(ToString::to_string))
+        ),
+        ItemChange::Labels(_) => format!("changed the labels of {who}"),
+        ItemChange::Requires(_) => format!("changed the requirements of {who}"),
+    }];
+    if !skipped.is_empty() {
+        parts.push(format!("skipped {}", skipped.join(", ")));
+    }
+    parts.extend(
+        failed
+            .iter()
+            .map(|(name, error)| format!("{name} failed: {error:#}")),
+    );
+    let what = parts.join("; ");
+    if changed.is_empty() && !failed.is_empty() {
+        bail!(what);
+    }
+    Ok(what)
 }
 
 /// Edits `item` in `$EDITOR`, as `wf item edit` does.
@@ -1046,7 +1421,7 @@ mod tests {
         let session = apply(&mut state, start_session("coder", item)).id().into();
         apply(&mut state, moved(item, ItemState::Active));
         let offered = |state: &State| {
-            let Choice::State { states, .. } = states(state, item).unwrap() else {
+            let Choice::State { states, .. } = states(state, &[item]).unwrap() else {
                 panic!("not a choice of states");
             };
             states
@@ -1155,5 +1530,37 @@ mod tests {
         let sent = failed_review(usize::MAX);
         let outcome = reviewed_or_failed(sent, item, || "approved".to_owned()).unwrap();
         assert!(matches!(outcome, Outcome::Reviewed { .. }));
+    }
+
+    #[test]
+    fn a_change_that_failed_for_every_item_is_an_error_and_one_that_changed_some_names_those_that_failed()
+     {
+        let [first, second] = [ItemId::from_bytes([1; 32]), ItemId::from_bytes([2; 32])];
+        let change = ItemChange::Move(ItemState::Done);
+        let failed = || Fate::Failed(anyhow!("write failed"));
+        let alone = summary(&change, vec![(first, failed())]).unwrap_err();
+        assert_eq!(alone.to_string(), "write failed");
+        let all = summary(&change, vec![(first, failed()), (second, failed())]).unwrap_err();
+        assert!(all.to_string().contains("failed: write failed"), "{all}");
+        let some = summary(&change, vec![(first, Fate::Changed), (second, failed())]).unwrap();
+        assert_eq!(
+            some,
+            format!(
+                "moved #{} to done; #{} failed: write failed",
+                first.short(),
+                second.short()
+            )
+        );
+        let skipped = summary(
+            &change,
+            vec![(first, Fate::Skipped("already done".to_owned()))],
+        );
+        assert_eq!(
+            skipped.unwrap(),
+            format!(
+                "moved none to done; skipped #{} (already done)",
+                first.short()
+            )
+        );
     }
 }

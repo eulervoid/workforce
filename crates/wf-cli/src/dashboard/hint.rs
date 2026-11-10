@@ -91,6 +91,12 @@ pub const GROUP: Hint = Hint::key("o", KeyCode::Char('o'), "group");
 pub const FILTER: Hint = Hint::key("/", KeyCode::Char('/'), "filter");
 pub const CHANGE_FILTER: Hint = Hint::key("/", KeyCode::Char('/'), "change filter");
 pub const READINESS: Hint = Hint::key("F", KeyCode::Char('F'), "ready");
+pub const MARK: Hint = Hint::key("space", KeyCode::Char(' '), "mark");
+pub const MARK_OVER: Hint = Hint::keys("J/K", "mark over");
+pub const MOVE_MARKED: Hint = Hint::key("m", KeyCode::Char('m'), "move");
+pub const PRIORITY: Hint = Hint::key("p", KeyCode::Char('p'), "priority");
+pub const EDIT_MARKED: Hint = Hint::key("E", KeyCode::Char('E'), "edit");
+pub const UNMARK: Hint = Hint::key("esc", KeyCode::Esc, "unmark");
 pub const KEYS: Hint = Hint::key("?", KeyCode::Char('?'), "keys");
 
 /// The keys of a place, under its title.
@@ -125,7 +131,10 @@ pub const HELP: &[Section] = &[
         hints: &[
             Hint::keys("o O", "grouping, order"),
             Hint::keys("/ F", "filter by title or id, by readiness"),
-            Hint::keys("esc", "clear the filter"),
+            Hint::keys("space", "mark or unmark an item"),
+            Hint::keys("J/K", "mark the items passed, also shift ↑/↓"),
+            Hint::keys("", "m p E then change every marked item"),
+            Hint::keys("esc", "unmark them all, else clear the filter"),
         ],
     },
     Section {

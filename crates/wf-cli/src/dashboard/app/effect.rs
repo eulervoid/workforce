@@ -1,9 +1,8 @@
 //! What a key asks of the workforce or the terminal.
 
-use wf_core::event::Change;
 use wf_core::id::{CommentId, ItemId, SessionId};
-use wf_core::item::ItemState;
-use wf_core::name::AgentName;
+use wf_core::item::{ItemState, Priority};
+use wf_core::name::{AgentName, Label, LaneName, RecoveryLevelName, Requirement, ReviewLevelName};
 use wf_core::session::CommitId;
 use wf_harness::Permission;
 
@@ -68,24 +67,25 @@ pub enum Effect {
     ChooseStart {
         item: ItemId,
     },
-    /// Asks which field of an item to edit: the edit menu.
+    /// Asks which field of the items to edit: the edit menu.
     ChooseField {
-        item: ItemId,
+        items: Vec<ItemId>,
     },
     /// Asks which comment of an item to look at the work at, of those that show work.
     ChooseWorkAt {
         item: ItemId,
     },
-    /// Edits a field of an item: the title and body in `$EDITOR`, as `wf item edit` does; any
-    /// other by asking for its new value.
+    /// Edits a field of the items: the title and body of one in `$EDITOR`, as `wf item edit`
+    /// does; any other by asking for its new value.
     Edit {
-        item: ItemId,
+        items: Vec<ItemId>,
         field: Field,
     },
-    /// Writes the changes to an item as one edit.
+    /// Makes `change` to each of `items` that can take it, with an event of its own, and skips
+    /// the others.
     Change {
-        item: ItemId,
-        changes: Vec<Change>,
+        items: Vec<ItemId>,
+        change: ItemChange,
     },
     StartSession {
         item: ItemId,
@@ -93,10 +93,6 @@ pub enum Effect {
     },
     StopSession {
         session: SessionId,
-    },
-    Move {
-        item: ItemId,
-        state: ItemState,
     },
     Comment {
         item: ItemId,
@@ -107,4 +103,29 @@ pub enum Effect {
         item: ItemId,
         text: String,
     },
+}
+
+/// A change the principal makes to one item or to several at once, the same for each.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ItemChange {
+    Move(ItemState),
+    /// `None` for none.
+    Priority(Option<Priority>),
+    Lane(LaneName),
+    /// `None` for that of the item's type.
+    Review(Option<ReviewLevelName>),
+    /// `None` for that of the item's type.
+    Recovery(Option<RecoveryLevelName>),
+    /// Each item gets the labels put on and loses those taken off; it keeps the others as it has
+    /// them.
+    Labels(Vec<Toggled<Label>>),
+    /// As [`ItemChange::Labels`], for the requirements.
+    Requires(Vec<Toggled<Requirement>>),
+}
+
+/// A value of a set the principal puts on every item changed, or takes off every one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Toggled<T> {
+    On(T),
+    Off(T),
 }

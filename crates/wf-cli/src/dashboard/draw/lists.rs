@@ -193,10 +193,57 @@ pub(super) fn section(title: &str) -> Line<'static> {
     Line::from(format!(" {title}")).themed(theme::text_bold())
 }
 
+/// How a row of a list is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Look {
+    Plain,
+    /// The selection: the bar, on the accent.
+    Selected,
+    /// A marked item, while items are marked: as the selection.
+    Marked,
+    /// The cursor on an item not marked, while items are marked: hollow, a mark in the accent
+    /// where the bar would be.
+    Cursor,
+    /// The cursor on a marked item: on the accent, the cursor's mark in place of the bar.
+    MarkedCursor,
+}
+
+impl Look {
+    /// The look of an item's row: the selection's while no item is marked; while some are, the
+    /// marked rows have it, and the cursor is hollow.
+    fn of_item(app: &App, item: ItemId) -> Self {
+        let under_cursor = app.items.list.selection.get() == Some(&item);
+        if app.items.marked.is_empty() {
+            return if under_cursor {
+                Look::Selected
+            } else {
+                Look::Plain
+            };
+        }
+        match (app.items.marked.contains(&item), under_cursor) {
+            (true, true) => Look::MarkedCursor,
+            (true, false) => Look::Marked,
+            (false, true) => Look::Cursor,
+            (false, false) => Look::Plain,
+        }
+    }
+
+    /// Whether the row is on the accent.
+    fn is_highlighted(self) -> bool {
+        match self {
+            Look::Selected | Look::Marked | Look::MarkedCursor => true,
+            Look::Plain | Look::Cursor => false,
+        }
+    }
+}
+
+/// The mark of the cursor while items are marked, where the bar of the selection would be.
+const CURSOR: &str = "›";
+
 /// One row of a list, `width` wide: the selection marker, what it says cut to fit, and `right`
 /// flush against the right edge; then the lines under it.
 pub(super) struct RowLines {
-    selected: bool,
+    look: Look,
     /// The accent of the selection: full while the list has the keys.
     accent: Color,
     width: u16,
@@ -204,8 +251,17 @@ pub(super) struct RowLines {
 
 impl RowLines {
     pub(super) fn new(app: &App, selected: bool, width: u16) -> Self {
+        let look = if selected {
+            Look::Selected
+        } else {
+            Look::Plain
+        };
+        Self::with_look(app, look, width)
+    }
+
+    pub(super) fn with_look(app: &App, look: Look, width: u16) -> Self {
         Self {
-            selected,
+            look,
             accent: accent(app, KeysAt::List),
             width,
         }
@@ -213,7 +269,7 @@ impl RowLines {
 
     /// The keys of a row, shown only while it is selected.
     fn keys(&self, keys: &'static str) -> Option<Span<'static>> {
-        self.selected.then(|| themed(keys, theme::key()))
+        (self.look == Look::Selected).then(|| themed(keys, theme::key()))
     }
 
     /// The lines of the row; `more` start right of the marker column, and are cut to fit.
@@ -238,7 +294,7 @@ impl RowLines {
             // Across the whole width, for the background of the selection.
             None => spans.push(Span::raw(" ".repeat(width.saturating_sub(used)))),
         }
-        if self.selected {
+        if self.look != Look::Plain {
             spans = under(spans, Style::from(theme::text_bold()));
         }
         let mut lines = vec![Line::from(spans)];
@@ -249,18 +305,22 @@ impl RowLines {
             spans.push(Span::raw(" ".repeat(width.saturating_sub(used))));
             lines.push(Line::from(under(spans, line.style)));
         }
-        if self.selected {
+        if self.look.is_highlighted() {
             lines = lines.into_iter().map(|line| line.bg(self.accent)).collect();
         }
         lines
     }
 
-    /// The marker column: the bar of the selection, on every line of it.
+    /// The marker column: the bar of the selection, or the cursor's mark, on every line of it.
     fn marker(&self) -> Span<'static> {
-        if self.selected {
-            selection_bar(self.accent)
-        } else {
-            Span::raw(" ")
+        match self.look {
+            Look::Plain => Span::raw(" "),
+            Look::Selected | Look::Marked => selection_bar(self.accent),
+            Look::Cursor => Span::styled(CURSOR, Style::new().fg(self.accent).bold()),
+            Look::MarkedCursor => Span::styled(
+                CURSOR,
+                Style::from(theme::on_accent()).bg(self.accent).bold(),
+            ),
         }
     }
 }
@@ -670,6 +730,9 @@ pub(super) fn items_heading(app: &App) -> Line<'static> {
     if !app.items.filter.is_empty() {
         parts.push(format!("\"{}\"", app.items.filter));
     }
+    if !app.items.marked.is_empty() {
+        parts.push(format!("{} marked", app.items.marked.len()));
+    }
     Line::from(format!(" {}", parts.join(" · "))).themed(theme::text_dimmed())
 }
 
@@ -842,11 +905,8 @@ pub(super) fn items_lines(app: &App, width: u16) -> ListText {
         list.push(Line::default());
         list.push(section(&format!("{name} ({})", items.len())));
         for item in items {
-            let is_selected = selected == Some(&item.id);
-            list.entry(
-                item_row_lines(item, RowLines::new(app, is_selected, width)),
-                is_selected,
-            );
+            let row = RowLines::with_look(app, Look::of_item(app, item.id), width);
+            list.entry(item_row_lines(item, row), selected == Some(&item.id));
         }
     }
     if list.lines.len() == 1 {

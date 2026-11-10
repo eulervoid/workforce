@@ -31,6 +31,27 @@ impl From<Option<Effect>> for Acted {
     }
 }
 
+/// What a key that acts on one item does, as it is refused while items are marked: `e edits one
+/// item`. `None` for another key.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "crossterm's `KeyCode` has keys no binding uses"
+)]
+fn one_item_key(code: KeyCode) -> Option<&'static str> {
+    Some(match code {
+        KeyCode::Char('e') => "e edits one item",
+        KeyCode::Char('c') => "c comments on one item",
+        KeyCode::Char('s') => "s starts one item",
+        KeyCode::Char('w') => "w shows the work of one item",
+        KeyCode::Char('D') => "D shows the diff of one item",
+        KeyCode::Char('r') => "r answers a blocker of one item",
+        KeyCode::Char('R') => "R answers a blocker of one item in $EDITOR",
+        KeyCode::Char('v') => "v reviews one item",
+        KeyCode::Char('x') => "x stops the session of one item",
+        _ => return None,
+    })
+}
+
 impl App {
     #[expect(
         clippy::wildcard_enum_match_arm,
@@ -94,6 +115,7 @@ impl App {
             // A detail covers the list behind it, so the list takes no keys while one is open.
             _ if !self.list_has_keys() => return self.detail_key(key),
             _ if self.tab == Tab::Log => self.log_key(key),
+            _ if self.tab == Tab::Items && self.mark_key(key) => {}
             _ if self.move_selection(key) => {}
             _ => self.list_key(key),
         }
@@ -136,6 +158,15 @@ impl App {
         reason = "crossterm's `KeyCode` has keys no binding uses"
     )]
     pub(super) fn act(&mut self, key: KeyEvent) -> Acted {
+        if let Some(what) = one_item_key(key.code)
+            && !self.marked_items().is_empty()
+        {
+            self.status = Some(Status::ActionFailed {
+                error: format!("{what}; esc clears the marks"),
+                at_ms: self.snapshot.now_ms,
+            });
+            return Acted::Handled;
+        }
         let subjects = self.subjects();
         let permission = subjects.iter().find_map(|entry| entry.request());
         let blocker = subjects.iter().find_map(|entry| entry.blocker());
@@ -190,17 +221,25 @@ impl App {
                 self.item_subject()
                     .map(|item| Effect::ChooseWorkAt { item }),
             ),
-            KeyCode::Char(key @ ('e' | 'm' | 'p')) => {
-                let field = match key {
-                    'e' => Field::Text,
-                    'm' => Field::State,
-                    _ => Field::Priority,
+            KeyCode::Char('e') => Acted::from(self.item_subject().map(|item| Effect::Edit {
+                items: vec![item],
+                field: Field::Text,
+            })),
+            KeyCode::Char(key @ ('m' | 'p')) => {
+                let field = if key == 'm' {
+                    Field::State
+                } else {
+                    Field::Priority
                 };
-                Acted::from(self.item_subject().map(|item| Effect::Edit { item, field }))
+                Acted::from(
+                    self.items_subject()
+                        .map(|items| Effect::Edit { items, field }),
+                )
             }
-            KeyCode::Char('E') => {
-                Acted::from(self.item_subject().map(|item| Effect::ChooseField { item }))
-            }
+            KeyCode::Char('E') => Acted::from(
+                self.items_subject()
+                    .map(|items| Effect::ChooseField { items }),
+            ),
             KeyCode::Char('c') => {
                 let Some(item) = self.item_subject() else {
                     return Acted::Unhandled;
@@ -465,6 +504,48 @@ impl App {
         navigated != Navigated::Unused
     }
 
+    /// The keys that mark items on the Items tab: space marks or unmarks the item under the
+    /// cursor, `J`/`K` and shift ↓/↑ mark the items they pass over, and esc unmarks them all.
+    /// `false` for another key.
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "crossterm's `KeyCode` has keys no binding uses"
+    )]
+    pub(super) fn mark_key(&mut self, key: KeyEvent) -> bool {
+        let shifted = key.modifiers.contains(KeyModifiers::SHIFT);
+        match key.code {
+            KeyCode::Char(' ') => {
+                if let Some(item) = self.item_under_cursor()
+                    && !self.items.marked.remove(&item)
+                {
+                    self.items.marked.insert(item);
+                }
+            }
+            KeyCode::Char('J') => self.mark_over(KeyCode::Down),
+            KeyCode::Down if shifted => self.mark_over(KeyCode::Down),
+            KeyCode::Char('K') => self.mark_over(KeyCode::Up),
+            KeyCode::Up if shifted => self.mark_over(KeyCode::Up),
+            KeyCode::Esc if !self.items.marked.is_empty() => self.items.marked.clear(),
+            _ => return false,
+        }
+        true
+    }
+
+    /// Marks the item under the cursor, moves it one row `towards`, and marks the item there.
+    fn mark_over(&mut self, towards: KeyCode) {
+        let left = self.item_under_cursor();
+        self.move_selection(KeyEvent::from(towards));
+        let reached = self.item_under_cursor();
+        self.items.marked.extend(left.into_iter().chain(reached));
+    }
+
+    /// The item the cursor of the Items tab is on, kept to the rows listed.
+    fn item_under_cursor(&mut self) -> Option<ItemId> {
+        let rows = self.item_rows();
+        self.items.list.selection.update(&rows);
+        self.items.list.selection.get().copied()
+    }
+
     /// The keys of the list on screen, besides those that move its selection.
     pub(super) fn list_key(&mut self, key: KeyEvent) {
         match (self.tab, key.code) {
@@ -490,7 +571,11 @@ impl App {
                     .map_or(0, |index| (index + 1) % ORDERS.len());
                 self.items.order = ORDERS[index];
             }
-            (Tab::Items, KeyCode::Char('F')) => self.items.readiness = self.items.readiness.next(),
+            (Tab::Items, KeyCode::Char('F')) => {
+                self.items.readiness = self.items.readiness.next();
+                let rows = self.item_rows();
+                self.keep_marks(&rows);
+            }
             (Tab::Items, KeyCode::Char('/')) => {
                 self.prompt = Some(Prompt::Filter {
                     list: Filtered::Items,

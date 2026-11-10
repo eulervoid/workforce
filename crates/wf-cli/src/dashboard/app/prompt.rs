@@ -5,16 +5,15 @@ use std::collections::BTreeSet;
 use tui_input::backend::crossterm::EventHandler;
 use tui_input::{Input, InputRequest};
 
-use wf_core::crdt::SetChange;
-use wf_core::event::{Change, CommentKind, LineAnchor};
-use wf_core::id::{CommentId, EventId, ItemId, SessionId};
+use wf_core::event::{CommentKind, LineAnchor};
+use wf_core::id::{CommentId, ItemId, SessionId};
 use wf_core::item::{ItemState, Priority};
 use wf_core::name::{
     AgentName, Label, LaneName, NameError, RecoveryLevelName, Requirement, ReviewLevelName,
     TypeName,
 };
 
-use super::effect::Effect;
+use super::effect::{Effect, ItemChange, Toggled};
 use super::nav::Scroll;
 use super::{App, Status};
 use crate::dashboard::diff::LineComment;
@@ -69,7 +68,8 @@ impl Field {
     }
 }
 
-/// One of a list of things to pick.
+/// One of a list of things to pick. A choice that changes items is for one, or for those marked;
+/// for several, its options are those any of them can take.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Choice {
     /// Who starts work on an item.
@@ -78,42 +78,44 @@ pub enum Choice {
         starters: Vec<Starter>,
         index: usize,
     },
-    /// The state to move an item to.
+    /// The state to move items to.
     State {
-        item: ItemId,
+        items: Vec<ItemId>,
         states: Vec<ItemState>,
         index: usize,
     },
-    /// The edit menu: which field of an item to edit, each with what it is now.
+    /// The edit menu: which field of items to edit, each with what it is now.
     Field {
-        item: ItemId,
+        items: Vec<ItemId>,
         fields: Vec<(Field, String)>,
         index: usize,
     },
-    /// The priority of an item; `None` for none.
+    /// The priority of items; `None` for none.
     Priority {
-        item: ItemId,
+        items: Vec<ItemId>,
         priorities: Vec<Option<Priority>>,
         index: usize,
     },
-    /// The lane of an item, of the policy's.
+    /// The lane of items, of the policy's.
     Lane {
-        item: ItemId,
+        items: Vec<ItemId>,
         lanes: Vec<LaneName>,
         index: usize,
     },
-    /// The review level of an item; `None` for that of its type, `of_type`.
+    /// The review level of items; `None` for that of each one's type, `of_type` when they all
+    /// have the same.
     Review {
-        item: ItemId,
+        items: Vec<ItemId>,
         levels: Vec<Option<ReviewLevelName>>,
-        of_type: Inherited<ReviewLevelName>,
+        of_type: Option<Inherited<ReviewLevelName>>,
         index: usize,
     },
-    /// The recovery level of an item; `None` for that of its type, `of_type`.
+    /// The recovery level of items; `None` for that of each one's type, `of_type` when they all
+    /// have the same.
     Recovery {
-        item: ItemId,
+        items: Vec<ItemId>,
         levels: Vec<Option<RecoveryLevelName>>,
-        of_type: Inherited<RecoveryLevelName>,
+        of_type: Option<Inherited<RecoveryLevelName>>,
         index: usize,
     },
     /// The comment of an item whose work to look at, of those that show work, the newest first,
@@ -228,64 +230,59 @@ impl Choice {
 
     /// What picking the selected option asks of the workforce, for a choice that changes it.
     fn asked(self) -> Option<Effect> {
-        let change = |item, change| Effect::Change {
-            item,
-            changes: vec![change],
-        };
+        let change = |items, change| Effect::Change { items, change };
         match self {
             Choice::Start {
                 item,
                 starters,
                 index,
             } => Some(match starters.into_iter().nth(index)? {
-                Starter::Dispatcher => Effect::Move {
-                    item,
-                    state: ItemState::Open,
-                },
+                Starter::Dispatcher => change(vec![item], ItemChange::Move(ItemState::Open)),
                 Starter::Agent(agent) => Effect::StartSession { item, agent },
             }),
             Choice::State {
-                item,
+                items,
                 states,
                 index,
-            } => Some(Effect::Move {
-                item,
-                state: states.into_iter().nth(index)?,
-            }),
+            } => Some(change(items, ItemChange::Move(*states.get(index)?))),
             Choice::Field {
-                item,
+                items,
                 fields,
                 index,
             } => Some(Effect::Edit {
-                item,
+                items,
                 field: fields.get(index)?.0,
             }),
             Choice::Priority {
-                item,
+                items,
                 priorities,
                 index,
-            } => Some(change(item, Change::Priority(*priorities.get(index)?))),
-            Choice::Lane { item, lanes, index } => Some(change(
-                item,
-                Change::Lane(Some(lanes.into_iter().nth(index)?)),
+            } => Some(change(items, ItemChange::Priority(*priorities.get(index)?))),
+            Choice::Lane {
+                items,
+                lanes,
+                index,
+            } => Some(change(
+                items,
+                ItemChange::Lane(lanes.into_iter().nth(index)?),
             )),
             Choice::Review {
-                item,
+                items,
                 levels,
                 index,
                 ..
             } => Some(change(
-                item,
-                Change::ReviewLevel(levels.into_iter().nth(index)?),
+                items,
+                ItemChange::Review(levels.into_iter().nth(index)?),
             )),
             Choice::Recovery {
-                item,
+                items,
                 levels,
                 index,
                 ..
             } => Some(change(
-                item,
-                Change::RecoveryLevel(levels.into_iter().nth(index)?),
+                items,
+                ItemChange::Recovery(levels.into_iter().nth(index)?),
             )),
             Choice::WorkAt { .. } => None,
         }
@@ -327,32 +324,80 @@ impl Set {
         }
     }
 
-    /// The change that adds `value`, or removes it as of the adds `observed`.
-    fn change(&self, value: &str, observed: Option<Vec<EventId>>) -> Option<Change> {
-        fn change<T>(value: T, observed: Option<Vec<EventId>>) -> SetChange<T> {
-            match observed {
-                None => SetChange::Add(value),
-                Some(observed) => SetChange::Remove { value, observed },
+    /// The change that puts on every item, or takes off every item, the values of `members`
+    /// the principal changed; `None` when they changed none.
+    fn change(&self, members: &[Member]) -> Option<ItemChange> {
+        /// The values whose holders changed, as `parse` reads them: every value was checked
+        /// when it was listed or typed.
+        fn toggled<T, E>(
+            members: &[Member],
+            parse: impl Fn(&str) -> Result<T, E>,
+        ) -> Vec<Toggled<T>> {
+            members
+                .iter()
+                .filter(|member| member.wanted != member.had)
+                .filter_map(|member| {
+                    let value = parse(&member.value).ok()?;
+                    match member.wanted {
+                        HeldBy::All => Some(Toggled::On(value)),
+                        HeldBy::None => Some(Toggled::Off(value)),
+                        // Only a value some held is wanted by some: left as each has it.
+                        HeldBy::Some => None,
+                    }
+                })
+                .collect()
+        }
+        match self {
+            Set::Labels => {
+                let toggled = toggled(members, |value| Label::new(value));
+                (!toggled.is_empty()).then_some(ItemChange::Labels(toggled))
+            }
+            Set::Requires { .. } => {
+                let toggled = toggled(members, |value| Requirement::new(value));
+                (!toggled.is_empty()).then_some(ItemChange::Requires(toggled))
             }
         }
-        // Every value was checked when it was listed or typed.
-        Some(match self {
-            Set::Labels => Change::Labels(change(Label::new(value).ok()?, observed)),
-            Set::Requires { .. } => {
-                Change::Requires(change(Requirement::new(value).ok()?, observed))
-            }
-        })
     }
+}
+
+/// How many of the items of the set input hold a value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeldBy {
+    All,
+    /// Some, not all: only with several items.
+    Some,
+    None,
 }
 
 /// A value of the set input: one known, or typed in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Member {
     pub value: String,
-    /// The adds of the value the item has, which removing it removes; `None` when it has not.
-    pub held: Option<Vec<EventId>>,
-    /// Whether the item is to have it.
-    pub marked: bool,
+    /// Which of the items hold it.
+    pub had: HeldBy,
+    /// Which are to hold it: as they had it until the principal toggles it, then all or none, or
+    /// back to some for a value that some held.
+    pub wanted: HeldBy,
+}
+
+impl Member {
+    /// A value as the items hold it.
+    pub fn new(value: String, had: HeldBy) -> Self {
+        Self {
+            value,
+            had,
+            wanted: had,
+        }
+    }
+
+    /// Puts it on all, takes it off all, or for a value some held, leaves it as each has it.
+    fn toggle(&mut self) {
+        self.wanted = match self.wanted {
+            HeldBy::All => HeldBy::None,
+            HeldBy::None if self.had == HeldBy::Some => HeldBy::Some,
+            HeldBy::None | HeldBy::Some => HeldBy::All,
+        };
+    }
 }
 
 /// A row of the set input.
@@ -364,11 +409,11 @@ pub enum Found<'a> {
     New(&'a str),
 }
 
-/// The input for a set of an item, as one search field: the values known, those it is to have
-/// marked.
+/// The input for a set of items, as one search field: the values known, marked by whether all,
+/// some or none of the items are to have them.
 #[derive(Clone, Debug)]
 pub struct SetInput {
-    pub item: ItemId,
+    pub items: Vec<ItemId>,
     pub set: Set,
     pub members: Vec<Member>,
     /// What the values found contain; with no text, enter applies the marks.
@@ -395,8 +440,8 @@ impl SetInput {
         found
     }
 
-    /// Marks or unmarks the value of the row `index` found, or creates it marked, and clears the
-    /// search for the next, with the selection on that value. Why the value cannot be created, if
+    /// Toggles the value of the row `index` found ([`Member::toggle`]), or creates it on all the
+    /// items, and clears the search for the next, with the selection on that value. Why the value cannot be created, if
     /// it cannot.
     fn pick(&mut self, index: usize) -> Result<(), NameError> {
         let picked = match self.found().get(index).copied() {
@@ -405,36 +450,23 @@ impl SetInput {
             Some(Found::New(value)) => {
                 self.set.check(value)?;
                 let value = value.to_owned();
-                self.members.push(Member {
-                    value,
-                    held: None,
-                    marked: false,
-                });
+                self.members.push(Member::new(value, HeldBy::None));
                 self.members.len() - 1
             }
         };
-        let member = &mut self.members[picked];
-        member.marked = !member.marked;
+        self.members[picked].toggle();
         self.search.reset();
         // With no search, every value is found in its place.
         self.index = picked;
         Ok(())
     }
 
-    /// What the marks change, as one edit; `None` when they change nothing.
+    /// What the marks change, for each item; `None` when they change nothing.
     fn applied(self) -> Option<Effect> {
-        let changes: Vec<Change> = self
-            .members
-            .into_iter()
-            .filter_map(|member| match (member.held, member.marked) {
-                (None, true) => self.set.change(&member.value, None),
-                (Some(observed), false) => self.set.change(&member.value, Some(observed)),
-                (None, false) | (Some(_), true) => None,
-            })
-            .collect();
-        (!changes.is_empty()).then_some(Effect::Change {
-            item: self.item,
-            changes,
+        let change = self.set.change(&self.members)?;
+        Some(Effect::Change {
+            items: self.items,
+            change,
         })
     }
 }
