@@ -30,8 +30,6 @@ use crate::state::{
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum GenesisError {
-    #[error("session {0} is of another principal")]
-    SessionOfAnotherPrincipal(SessionId),
     #[error("the workforce needs a name")]
     EmptyName,
     #[error("the signing device is not a device of the founder")]
