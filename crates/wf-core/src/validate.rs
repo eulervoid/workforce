@@ -102,6 +102,8 @@ pub enum Invalid {
     NotOwner(PrincipalKey),
     #[error("the {0} was signed for another event: its hlc is not the hlc of the event")]
     SignedForAnotherEvent(&'static str),
+    #[error("session {0} is of another principal")]
+    SessionOfAnotherPrincipal(SessionId),
     #[error("the workforce needs a name")]
     EmptyWorkforceName,
     #[error("principal signature is invalid")]
@@ -502,6 +504,7 @@ impl State {
             | EventBody::Merged(_)
             | EventBody::TargetMoved(_)
             | EventBody::MergeClaimed(_)
+            | EventBody::SessionUsage(_)
             | EventBody::Unknown { .. } => self.check_author(event)?,
         }
         self.check_body(event, trust)?;
@@ -704,6 +707,19 @@ impl State {
                     Err(Invalid::HeadNotOfItsWorkSession)
                 } else {
                     Ok(())
+                }
+            }
+            EventBody::SessionUsage(counted) => {
+                let session = workforce
+                    .sessions
+                    .get(&counted.session)
+                    .ok_or(Invalid::UnknownSession(counted.session))?;
+                if session.agent().principal
+                    == workforce.canonical(&event.content.actor.principal())
+                {
+                    Ok(())
+                } else {
+                    Err(Invalid::SessionOfAnotherPrincipal(counted.session))
                 }
             }
             EventBody::Reviewed(crate::event::Reviewed { item, .. })
@@ -919,6 +935,7 @@ impl State {
                 | EventBody::Merged(_)
                 | EventBody::TargetMoved(_)
                 | EventBody::MergeClaimed(_)
+                | EventBody::SessionUsage(_)
                 | EventBody::Unknown { .. } => Ok(()),
             };
         };
@@ -957,7 +974,8 @@ impl State {
             | EventBody::SessionStarted(_)
             | EventBody::Merged(_)
             | EventBody::TargetMoved(_)
-            | EventBody::MergeClaimed(_) => Err(PolicyViolation::AgentCannotWrite(body.name())),
+            | EventBody::MergeClaimed(_)
+            | EventBody::SessionUsage(_) => Err(PolicyViolation::AgentCannotWrite(body.name())),
             EventBody::SessionEnded(ended) if ended.session != *session => {
                 Err(PolicyViolation::SessionEndsAnother)
             }
@@ -1202,7 +1220,8 @@ impl State {
             | EventBody::SessionStarted(_)
             | EventBody::Merged(_)
             | EventBody::TargetMoved(_)
-            | EventBody::MergeClaimed(_) => Ok(()),
+            | EventBody::MergeClaimed(_)
+            | EventBody::SessionUsage(_) => Ok(()),
             EventBody::SessionEnded(ended) => {
                 let submitted = matches!(ended.reason, crate::session::EndReason::Submitted);
                 let item = workforce

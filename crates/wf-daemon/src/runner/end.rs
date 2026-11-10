@@ -286,6 +286,7 @@ impl Daemon {
         let running = self.runners.is_running(session);
         self.runners.stop(session, how);
         if !running {
+            self.count_usage(workforce, loaded, session).await;
             self.discard_session_directory(workforce, item, session, role)
                 .await;
         }

@@ -3,6 +3,7 @@
 mod permission;
 mod run;
 mod transcript;
+pub mod usage;
 
 pub use agent_client_protocol::v1::schema::ToolKind;
 pub use agent_client_protocol::{AcpAgentConfig, BoxFuture};
@@ -14,3 +15,4 @@ pub use run::{
     Opening, StopReason, UsageLimit, models,
 };
 pub use transcript::{Direction, TranscriptEntry};
+pub use usage::UsageUpdate;

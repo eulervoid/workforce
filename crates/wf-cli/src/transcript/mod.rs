@@ -16,7 +16,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
 use serde_json::Value;
 use wf_core::session::{ChangedFile, GitOid, SnapshotChanges};
-use wf_harness::{Decision, Direction, Permission, TranscriptEntry};
+use wf_harness::{Decision, Direction, Permission, TranscriptEntry, UsageUpdate};
 
 pub use file::Reader;
 pub use layout::{Format, Layout, Spacing, Verbosity, call_line, terminal_width};
@@ -120,24 +120,6 @@ impl StopReason {
     }
 }
 
-/// How full the agent's context window is, as its latest `usage_update` says.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct Usage {
-    /// Tokens in the context now.
-    pub used: u64,
-    /// Tokens the context window holds.
-    pub size: u64,
-    /// What the whole session cost so far, when the agent says.
-    pub cost: Option<Cost>,
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct Cost {
-    pub amount: f64,
-    /// An ISO 4217 code, such as `USD`.
-    pub currency: String,
-}
-
 /// A part of the transcript that no longer changes.
 #[derive(Clone, Debug)]
 pub enum Block {
@@ -220,7 +202,8 @@ pub struct Transcript {
     calls: Vec<ToolCall>,
     /// Calls of this turn that were denied: what the agent says of them later is left out.
     denied: HashSet<String>,
-    usage: Option<Usage>,
+    /// The latest `usage_update`.
+    usage: Option<UsageUpdate>,
     /// The model the agent runs, by the name it gives it.
     model: Option<String>,
 }
@@ -251,8 +234,9 @@ impl Transcript {
         self.model.as_deref()
     }
 
-    /// How full the agent's context window is, when it reported it.
-    pub fn usage(&self) -> Option<&Usage> {
+    /// How full the agent's context window is, and what the connection cost so far, when it
+    /// reported it.
+    pub fn usage(&self) -> Option<&UsageUpdate> {
         self.usage.as_ref()
     }
 
@@ -567,7 +551,7 @@ impl Transcript {
                 self.blocks.push(Block::Plan(entries));
             }
             Some("usage_update") => {
-                if let Ok(usage) = Usage::deserialize(update) {
+                if let Some(usage) = UsageUpdate::parse(update) {
                     self.usage = Some(usage);
                 }
             }
@@ -733,10 +717,10 @@ mod tests {
         ));
         assert_eq!(
             transcript.usage(),
-            Some(&Usage {
+            Some(&UsageUpdate {
                 used: 68620,
                 size: 1000000,
-                cost: Some(Cost {
+                cost: Some(wf_harness::usage::Cost {
                     amount: 0.0014,
                     currency: "USD".to_owned(),
                 }),

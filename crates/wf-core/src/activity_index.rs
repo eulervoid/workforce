@@ -86,6 +86,7 @@ impl ActivityIndex {
             | EventBody::DeviceBound(_)
             | EventBody::DeviceProfile(_)
             | EventBody::ForkAnnounced(_)
+            | EventBody::SessionUsage(_)
             | EventBody::Unknown { .. } => None,
         };
         self.entries.push(Entry { items, text });

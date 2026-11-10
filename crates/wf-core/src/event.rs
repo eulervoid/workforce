@@ -20,6 +20,7 @@ use crate::name::{
     ReviewLevelName, TypeName,
 };
 use crate::session::{CommitId, EndReason, SessionRole, Verdict};
+use crate::usage::Usage;
 
 pub const EVENT_VERSION: u16 = 2;
 
@@ -379,6 +380,14 @@ pub struct SessionEnded {
     pub head: Option<CommitId>,
 }
 
+/// What a session used, counted from its transcript by the daemon of the device that ran it, once
+/// the session ended. A later count of the same session replaces it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionUsage {
+    pub session: SessionId,
+    pub usage: Usage,
+}
+
 /// The verdict of a review session or of a principal on the work submitted for an item.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reviewed {
@@ -446,6 +455,7 @@ pub enum EventBody {
     TargetMoved(TargetMoved),
     MergeClaimed(MergeClaimed),
     WorkforceRenamed(Signed<WorkforceRenamed>),
+    SessionUsage(SessionUsage),
     /// A body from a newer peer. Stored and relayed, ignored by the fold.
     Unknown {
         tag: u16,
@@ -478,6 +488,7 @@ mod tag {
     pub const TARGET_MOVED: u16 = 20;
     pub const MERGE_CLAIMED: u16 = 21;
     pub const WORKFORCE_RENAMED: u16 = 22;
+    pub const SESSION_USAGE: u16 = 23;
 }
 
 /// The wire form of a body: an explicit tag and a length-prefixed payload, so a peer can
@@ -513,6 +524,7 @@ impl EventBody {
             EventBody::TargetMoved(_) => "TargetMoved",
             EventBody::MergeClaimed(_) => "MergeClaimed",
             EventBody::WorkforceRenamed(_) => "WorkforceRenamed",
+            EventBody::SessionUsage(_) => "SessionUsage",
             EventBody::Unknown { .. } => "Unknown",
         }
     }
@@ -542,6 +554,7 @@ impl EventBody {
             | EventBody::Merged(_)
             | EventBody::TargetMoved(_)
             | EventBody::MergeClaimed(_)
+            | EventBody::SessionUsage(_)
             | EventBody::Unknown { .. } => None,
         }
     }
@@ -575,6 +588,7 @@ impl EventBody {
             EventBody::TargetMoved(body) => body.serialize(serializer),
             EventBody::MergeClaimed(body) => body.serialize(serializer),
             EventBody::WorkforceRenamed(body) => body.serialize(serializer),
+            EventBody::SessionUsage(body) => body.serialize(serializer),
             EventBody::Unknown { tag, payload } => (tag, payload).serialize(serializer),
         }
     }
@@ -603,6 +617,7 @@ impl EventBody {
             EventBody::TargetMoved(body) => (tag::TARGET_MOVED, encoding::encode(body)?),
             EventBody::MergeClaimed(body) => (tag::MERGE_CLAIMED, encoding::encode(body)?),
             EventBody::WorkforceRenamed(body) => (tag::WORKFORCE_RENAMED, encoding::encode(body)?),
+            EventBody::SessionUsage(body) => (tag::SESSION_USAGE, encoding::encode(body)?),
             EventBody::Unknown { tag, payload } => (*tag, payload.clone()),
         };
         Ok(TaggedBody { tag, payload })
@@ -633,6 +648,7 @@ impl EventBody {
             tag::TARGET_MOVED => EventBody::TargetMoved(encoding::decode(payload)?),
             tag::MERGE_CLAIMED => EventBody::MergeClaimed(encoding::decode(payload)?),
             tag::WORKFORCE_RENAMED => EventBody::WorkforceRenamed(encoding::decode(payload)?),
+            tag::SESSION_USAGE => EventBody::SessionUsage(encoding::decode(payload)?),
             tag => EventBody::Unknown {
                 tag,
                 payload: tagged.payload,

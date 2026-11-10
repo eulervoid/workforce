@@ -1,19 +1,21 @@
 //! The core claim of the design: any permutation of an event set, with any duplication, folds to
 //! the same state.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use proptest::prelude::*;
 
 use crate::crdt::SetChange;
 use crate::event::{Change, CommentKind, Commented, Event, EventBody, SessionEnded};
-use crate::id::{EventId, ItemId};
+use crate::hlc::Hlc;
+use crate::id::{EventId, ItemId, SessionId};
 use crate::identity::{Actor, DeviceSigner, InviteSigner};
 use crate::item::{ItemEntry, ItemState, Priority};
 use crate::name::{Label, Requirement};
 use crate::session::{CommitId, EndReason, SessionRole, Verdict};
 use crate::state::{Disposition, State, Trust};
 use crate::testing::*;
+use crate::usage::Usage;
 
 const DEVICES: usize = 3;
 
@@ -342,6 +344,21 @@ impl Simulation {
                     }
                 }
             }
+            (14, _) if second % 4 == 1 && first % 4 == 3 => {
+                // A daemon counts one of the first sessions, so that most get counted again, by
+                // the same device or concurrently by another.
+                let sessions: Vec<_> = self.replicas[device]
+                    .sessions()
+                    .map(|session| session.id())
+                    .take(2)
+                    .collect();
+                if !sessions.is_empty() {
+                    let session = sessions[usize::from(second) % sessions.len()];
+                    let daemon = Actor::Daemon(self.fixture.founder.key());
+                    let counted = usage(u32::from(first), u64::from(second));
+                    self.submit_event_as(device, daemon, count_usage(session, counted));
+                }
+            }
             (14, _) if second % 4 == 1 => {
                 let items: Vec<_> = self.replicas[device]
                     .sessions()
@@ -507,6 +524,27 @@ fn latest_name(events: &[Event]) -> String {
         .max()
         .map(|(_, name)| name.clone())
         .expect("the history has renames")
+}
+
+/// What the latest count by stamp of each counted session says it used.
+fn latest_usages(events: &[Event]) -> BTreeMap<SessionId, Usage> {
+    let mut latest: BTreeMap<SessionId, ((Hlc, EventId), &Usage)> = BTreeMap::new();
+    for event in events {
+        let EventBody::SessionUsage(counted) = &event.content.body else {
+            continue;
+        };
+        let stamp = (event.content.hlc, event.id());
+        let entry = latest
+            .entry(counted.session)
+            .or_insert((stamp, &counted.usage));
+        if stamp > entry.0 {
+            *entry = (stamp, &counted.usage);
+        }
+    }
+    latest
+        .into_iter()
+        .map(|(session, (_, usage))| (session, usage.clone()))
+        .collect()
 }
 
 /// Deterministic Fisher-Yates driven by xorshift, so the shuffle is reproducible from a seed.
@@ -729,6 +767,18 @@ fn the_generator_exercises_real_histories() {
         Some(latest_name(&simulation.authored).as_str()),
         state.name()
     );
+    let counts = count(|body| matches!(body, EventBody::SessionUsage(_)));
+    let usages = latest_usages(&simulation.authored);
+    assert!(
+        counts > usages.len() && !usages.is_empty(),
+        "{counts} counts of {} sessions",
+        usages.len()
+    );
+    let folded: BTreeMap<SessionId, Usage> = state
+        .sessions()
+        .filter_map(|session| Some((session.id(), session.usage()?.clone())))
+        .collect();
+    assert_eq!(folded, usages);
     let heads = count(|body| {
         matches!(
             body,

@@ -14,13 +14,14 @@ use crate::cli::{ItemGrouping, ItemOrder};
 use crate::dashboard::app::{AgentRow, App, ClickableList, FirstRow, NowRow, Spot, Target};
 use crate::dashboard::snapshot::{AgentInfo, InboxEntry, Place, SessionInfo};
 use crate::render;
-use crate::text::{duration, prefix_within};
+use crate::text::{self, duration, prefix_within};
 use crate::theme;
-use crate::transcript::{self, Now, Transcript, Usage};
+use crate::transcript::{self, Now, Transcript};
 use crate::view::{AgentView, DevicePresence, DeviceStatus, ItemSummary, SessionStatus};
 use wf_core::id::ItemId;
 use wf_core::inbox::PrincipalReviewReason;
 use wf_core::stats::ProjectStats;
+use wf_harness::UsageUpdate;
 
 /// The lines of a list `width` wide.
 pub(super) type ListLines = fn(&App, u16) -> ListText;
@@ -532,7 +533,7 @@ pub(super) fn with_context(app: &App, session: &SessionInfo, right: String) -> L
         line.push_span(Span::raw(" · ").themed(theme::text_dimmed()));
         line.push_span(context_span(
             usage,
-            format!("{}/{}", tokens(usage.used), tokens(usage.size)),
+            format!("{}/{}", text::tokens(usage.used), text::tokens(usage.size)),
         ));
     }
     line
@@ -540,7 +541,10 @@ pub(super) fn with_context(app: &App, session: &SessionInfo, right: String) -> L
 
 /// `Opus 5.5 · 69k of 1M (7%) · $0.42`: the model and the usage when the agent reports them, the
 /// cost only when it reports that.
-pub(super) fn context_line(model: Option<&str>, usage: Option<&Usage>) -> Option<Line<'static>> {
+pub(super) fn context_line(
+    model: Option<&str>,
+    usage: Option<&UsageUpdate>,
+) -> Option<Line<'static>> {
     let mut spans = Vec::new();
     if let Some(model) = model {
         spans.push(Span::raw(model.to_owned()).themed(theme::text_dimmed()));
@@ -551,16 +555,12 @@ pub(super) fn context_line(model: Option<&str>, usage: Option<&Usage>) -> Option
         }
         let mut text = format!(
             "{} of {} ({}%)",
-            tokens(usage.used),
-            tokens(usage.size),
+            text::tokens(usage.used),
+            text::tokens(usage.size),
             context_percent(usage)
         );
         if let Some(cost) = &usage.cost {
-            let amount = match cost.currency.as_str() {
-                "USD" => format!("${:.2}", cost.amount),
-                currency => format!("{:.2} {currency}", cost.amount),
-            };
-            text = format!("{text} · {amount}");
+            text = format!("{text} · {}", text::cost(cost.amount, &cost.currency));
         }
         spans.push(context_span(usage, text));
     }
@@ -568,7 +568,7 @@ pub(super) fn context_line(model: Option<&str>, usage: Option<&Usage>) -> Option
 }
 
 /// `text` about `usage`: yellow once the context is nearly full, dim before.
-pub(super) fn context_span(usage: &Usage, text: String) -> Span<'static> {
+pub(super) fn context_span(usage: &UsageUpdate, text: String) -> Span<'static> {
     if context_percent(usage) >= 80 {
         themed(text, theme::attention())
     } else {
@@ -577,23 +577,10 @@ pub(super) fn context_span(usage: &Usage, text: String) -> Span<'static> {
 }
 
 /// How much of the context window is used, in whole percent.
-pub(super) fn context_percent(usage: &Usage) -> u64 {
+pub(super) fn context_percent(usage: &UsageUpdate) -> u64 {
     (usage.used * 100 + usage.size / 2)
         .checked_div(usage.size)
         .unwrap_or(0)
-}
-
-/// A count of tokens, short: `850`, `69k`, `1M`, `1.5M`.
-pub(super) fn tokens(count: u64) -> String {
-    let thousands = (count + 500) / 1000;
-    if count < 1000 {
-        count.to_string()
-    } else if thousands < 1000 {
-        format!("{thousands}k")
-    } else {
-        let millions = format!("{:.1}", count as f64 / 1_000_000.0);
-        format!("{}M", millions.trim_end_matches(".0"))
-    }
 }
 
 /// The rows of the Now tab under their sections.

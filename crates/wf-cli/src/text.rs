@@ -39,6 +39,27 @@ pub fn duration(millis: u64) -> String {
     }
 }
 
+/// A count of tokens, short: `850`, `69k`, `1M`, `1.5M`.
+pub fn tokens(count: u64) -> String {
+    let thousands = (count + 500) / 1000;
+    if count < 1000 {
+        count.to_string()
+    } else if thousands < 1000 {
+        format!("{thousands}k")
+    } else {
+        let millions = format!("{:.1}", count as f64 / 1_000_000.0);
+        format!("{}M", millions.trim_end_matches(".0"))
+    }
+}
+
+/// `$0.42`, `0.42 EUR`: an amount in a currency, an ISO 4217 code, to the cent.
+pub fn cost(amount: f64, currency: &str) -> String {
+    match currency {
+        "USD" => format!("${amount:.2}"),
+        currency => format!("{amount:.2} {currency}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

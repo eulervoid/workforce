@@ -928,6 +928,94 @@ fn logged_events(world: &World) -> Vec<wf_core::event::Event> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_daemon_counts_what_an_ended_session_used_into_the_log() {
+    // The session ends during its second turn, which the harness still finishes: the count waits
+    // for it.
+    let script = "\
+usage 100 20 0.25
+tool Read file
+turn
+usage 50 10 0.40
+wf work release --note \"done\"
+";
+    let world = World::new(script).await;
+    let item = world.wf.add(&["--title", "Count me"]);
+    start_session(&world, &item);
+    let session = world.ended_session().await;
+    let counted = |world: &World| {
+        logged_events(world).into_iter().find_map(|event| {
+            let EventBody::SessionUsage(counted) = event.content.body else {
+                return None;
+            };
+            Some(counted)
+        })
+    };
+    world
+        .wait("the count of the session", |world| counted(world).is_some())
+        .await;
+    let counted = counted(&world).unwrap();
+    assert_eq!(counted.session.to_string(), session["id"].as_str().unwrap());
+    let usage = counted.usage;
+    assert_eq!(usage.counting, wf_harness::usage::COUNTING);
+    assert_eq!(
+        (
+            usage.turns,
+            usage.turns_without_tokens,
+            usage.turns_without_cost
+        ),
+        (2, 0, 0)
+    );
+    let tokens = usage.total_tokens();
+    assert_eq!((tokens.input, tokens.output), (150, 30));
+    // The cost of one connection is its last.
+    assert_eq!(usage.cost.get("USD"), Some(&400_000));
+    assert_eq!(usage.tool_calls, 1);
+    assert!(usage.turn_time_ms > 0);
+
+    let log = world.wf.run(&["log"]);
+    assert!(log.contains("SessionUsage"), "{log}");
+    assert!(log.contains("used 2 turns in"), "{log}");
+    let export = world.wf.run(&["export"]);
+    let exported: Value = export
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .find(|line| line["kind"] == "SessionUsage")
+        .expect("the count in the export");
+    let body = &exported["content"]["body"];
+    assert_eq!(body["usage"]["turns"], 2, "{body}");
+    assert_eq!(body["usage"]["cost"]["USD"], 400_000, "{body}");
+    assert_eq!(body["usage"]["tokens"][0]["tokens"]["input"], 150, "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_left_without_a_count_is_counted_when_the_daemon_starts() {
+    let mut world = World::new("usage 100 20 0.25\nwf work release --note \"done\"\n").await;
+    let item = world.wf.add(&["--title", "Count me later"]);
+    world
+        .daemon()
+        .fail_next_write(|body| matches!(body, EventBody::SessionUsage(_)));
+    start_session(&world, &item);
+    world.ended_session().await;
+    world
+        .wait("the count to fail", |world| {
+            world.log.contains("could not count what session")
+        })
+        .await;
+    let counts = |world: &World| {
+        logged_events(world)
+            .iter()
+            .filter(|event| matches!(event.content.body, EventBody::SessionUsage(_)))
+            .count()
+    };
+    assert_eq!(counts(&world), 0);
+
+    world.restart().await;
+    world
+        .wait("the count at the start", |world| counts(world) == 1)
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_work_session_names_its_head_on_a_comment_when_it_moved_and_on_its_end() {
     let script = "\
 sh echo hi > hello.txt && git add hello.txt && git commit -q -m hello && \"$WF_BIN\" comment {item} \"first\" && \"$WF_BIN\" comment {item} \"second\" && echo more > more.txt && git add more.txt && git commit -q -m more && \"$WF_BIN\" comment {item} \"third\"

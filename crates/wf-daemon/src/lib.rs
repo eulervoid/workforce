@@ -596,6 +596,11 @@ impl Daemon {
             daemon.stop_what_ended_sessions_left(id, &started).await;
             daemon.remove_stray_repositories(id, &started).await;
             daemon.keep_caches_in_budget(id, &started).await;
+            // Last and on its own: on a first start it reads every transcript of the device,
+            // and nothing waits for it.
+            let counting = Arc::clone(&daemon);
+            let counted = Arc::clone(&started);
+            crate::spawn(async move { counting.count_ended_sessions(id, &counted).await });
             let weak = Arc::downgrade(&daemon);
             drop(daemon);
             runner::run_dispatcher(weak, id, started).await;

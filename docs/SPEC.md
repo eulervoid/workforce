@@ -205,7 +205,8 @@ they hold against an agent in its sandbox, though not against members. An agent 
 * write authority or configuration: `Genesis`, `PolicySet`, `WorkforceRenamed`, `InviteCreated`,
   `DeviceBound`, `ForkAnnounced`, `AgentDefined`, `AgentRemoved` (so it cannot raise its own
   autonomy);
-* start a session, end another session, or write `Merged`;
+* start a session, end another session, or write `Merged` or `SessionUsage` (only the daemon counts
+  what a session used);
 * resolve a blocker its own session wrote;
 * lower the review level of an item its agent worked on (a supervisor may), or change a recovery
   level;
@@ -315,6 +316,7 @@ statement cannot be replayed into another workforce; an invite proof covers `wf/
 | 20 | `TargetMoved` | `commit`, `onto`: the principal pushed the target from `onto` to `commit` (section 10) |
 | 21 | `MergeClaimed` | `item`, `commit`: the device that writes it makes the merge of the approved `commit` (section 10) |
 | 22 | `WorkforceRenamed` | `Signed<WorkforceRenamed>`: `name`, and the `hlc` of the event that carries it, as for `PolicySet`, so an old rename cannot roll the name back. The id, items, members and devices stay |
+| 23 | `SessionUsage` | `session`, `usage`: what the session used, as its daemon counted it from the transcript (section 13): `counting`, the version of the counting; `tokens`, per model (`model: Option`, none when the harness does not say), `input`, `output`, `thought`, `cache_read`, `cache_write`; `cost: {currency → millionths}`; `turns`, `turns_without_tokens`, `turns_without_cost`; `turn_time_ms`, prompt to response, summed over turns; `tool_calls`, `failed_tool_calls` |
 
 * `Signed<T>` = `statement`, `signer: PrincipalKey`, `signature`.
 * `MemberSeed` = `principal`, `handle`, `devices`, `previous: Vec<PrincipalKey>` (keys the member
@@ -393,7 +395,8 @@ device; authority bodies carry a valid principal signature of the event's actor 
 `PolicySet`, `WorkforceRenamed` and `ForkAnnounced`, a member's for `InviteCreated`); a `PolicySet`
 or `WorkforceRenamed` names the `hlc` of its own event, and a `WorkforceRenamed` a name that is not
 blank; genesis is signed by its founder from a founder device, with unique principals, handles and
-devices; referenced items, sessions and agents exist; no item links to itself.
+devices; referenced items, sessions and agents exist; a `SessionUsage` is of a session of the
+actor's principal; no item links to itself.
 
 * **Clock tolerance:** a peer's event whose `hlc.wall_ms` is more than one hour ahead of the
   receiving device's clock (`State::receive_at` takes `now_ms`; wf-core reads no clock) is
@@ -430,6 +433,8 @@ state its type no longer uses).
 * Handles come from genesis seeds; a device bound twice resolves to its earliest `DeviceBound`.
 * The workforce's name is a last-writer-wins register: the latest by stamp, from the genesis or a
   `WorkforceRenamed`, so concurrent renames converge.
+* What a session used is a last-writer-wins register per session: the latest `SessionUsage` by
+  stamp, so a count written again, by a fixed counting or concurrently, replaces the one before.
 
 ### Planned: `seen` and compaction (M6)
 
@@ -1701,6 +1706,26 @@ directory to write to also goes in `allow_write`.
   is trusted, and a transcript goes only to a bound device, which already runs that principal's
   agents. A per-workforce `publish = none | redacted | full` comes with stage 3 and 4 (M7), when
   devices of other principals could ask.
+* What a session used is in the log, so that every device has it: the daemon of the device that ran
+  the session counts it from the transcript once the session ended and its harness closed, and
+  writes it as a `SessionUsage` (section 6). At start, it counts its ended sessions that have a
+  transcript and no count, or a count of an older `counting`: those that ended before counting
+  was, or while their daemon was stopped. What is counted, from the ACP lines:
+  * **Tokens**, from the response to each prompt, as the harness reports them: Claude's
+    `_meta.quota.model_usage`, which lists every model (the `usage` of ACP leaves out side models
+    such as haiku), then `usage`, then `_meta.quota.token_count` (Gemini), both without a model.
+    Codex reports none. opencode reports only the last model request of a turn, an undercount, so
+    its tokens count as not reported. A turn that reports none, or ends without a response, counts
+    in `turns_without_tokens`.
+  * **Cost**, from `usage_update`, which says what the connection cost so far: it starts from zero
+    when a resume starts a new agent process, so a session's cost is the sum of the last cost of
+    each connection. It is the harness's own figure, stored as reported and never computed from a
+    price table: Claude's is Claude Code's estimate at list price, not what a subscription pays. A
+    turn after which no cost came counts in `turns_without_cost`, so stats can say for how many
+    turns the cost is known.
+  * **Turn time**, from each prompt to its response: the time the agent worked, apart from the
+    session's wall clock. A turn left without a response ends at the last line of its connection.
+  * **Tool calls**, and those that ended `failed` or were denied.
 * Real isolation of donor agents is OS-level, beyond what ACP routes through the client (M7).
 
 ## 14. Connectivity

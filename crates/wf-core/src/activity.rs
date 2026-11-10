@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::body::StepId;
 use crate::crdt::SetChange;
-use crate::event::{Change, CommentKind, Event, EventBody, Link};
+use crate::event::{Change, CommentKind, Event, EventBody, Link, SessionEnded, SessionUsage};
 use crate::hlc::Hlc;
 use crate::id::{CommentId, EventId, HashId, ItemId, MIN_PREFIX_LEN, SessionId};
 use crate::identity::Actor;
@@ -315,6 +315,7 @@ impl State {
                 | EventBody::DeviceBound(_)
                 | EventBody::DeviceProfile(_)
                 | EventBody::ForkAnnounced(_)
+                | EventBody::SessionUsage(_)
                 | EventBody::Unknown { .. } => continue,
             };
             entries.push(Entry {
@@ -387,6 +388,7 @@ impl State {
             | EventBody::DeviceBound(_)
             | EventBody::DeviceProfile(_)
             | EventBody::ForkAnnounced(_)
+            | EventBody::SessionUsage(_)
             | EventBody::Unknown { .. } => false,
         }
     }
@@ -403,8 +405,9 @@ impl State {
                 Some(reference.item)
             }
             EventBody::SessionStarted(started) => Some(started.item),
-            EventBody::SessionEnded(ended) => {
-                self.session(ended.session).map(|session| session.item())
+            EventBody::SessionEnded(SessionEnded { session, .. })
+            | EventBody::SessionUsage(SessionUsage { session, .. }) => {
+                self.session(*session).map(|session| session.item())
             }
             EventBody::Reviewed(review) => Some(review.item),
             EventBody::Merged(merged) => Some(merged.item),

@@ -14,7 +14,7 @@ const FIXTURE: &str = include_str!("golden_bodies.txt");
 
 /// Every tag of `mod tag`. A tag missing here is not covered; the test below fails for one that
 /// has no line.
-const ALL_TAGS: [u16; 22] = [
+const ALL_TAGS: [u16; 23] = [
     tag::GENESIS,
     tag::POLICY_SET,
     tag::AGENT_DEFINED,
@@ -37,6 +37,7 @@ const ALL_TAGS: [u16; 22] = [
     tag::TARGET_MOVED,
     tag::MERGE_CLAIMED,
     tag::WORKFORCE_RENAMED,
+    tag::SESSION_USAGE,
 ];
 
 fn fixture_lines() -> Vec<(u16, Vec<u8>)> {
@@ -262,6 +263,41 @@ fn bodies() -> Vec<EventBody> {
                 hlc: Hlc::next_after(Hlc::ZERO, 1_000).unwrap(),
             },
         )),
+        EventBody::SessionUsage(SessionUsage {
+            session,
+            usage: Usage {
+                counting: 1,
+                tokens: vec![
+                    crate::usage::ModelTokens {
+                        model: Some("claude-opus-5-5".into()),
+                        tokens: crate::usage::Tokens {
+                            input: 262,
+                            output: 122_513,
+                            thought: 0,
+                            cache_read: 23_392_234,
+                            cache_write: 275_024,
+                        },
+                    },
+                    crate::usage::ModelTokens {
+                        model: None,
+                        tokens: crate::usage::Tokens {
+                            input: 1,
+                            output: 2,
+                            thought: 3,
+                            cache_read: 4,
+                            cache_write: 5,
+                        },
+                    },
+                ],
+                cost: BTreeMap::from([("USD".into(), 9_330_238)]),
+                turns: 9,
+                turns_without_tokens: 1,
+                turns_without_cost: 2,
+                turn_time_ms: 3_600_000,
+                tool_calls: 120,
+                failed_tool_calls: 7,
+            },
+        }),
     ]
 }
 
