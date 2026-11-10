@@ -130,3 +130,43 @@ fn an_indicator_on_the_selection_has_its_background() {
     assert!(lines[5].ends_with(" ↓ 5 "), "{lines:#?}");
     assert_eq!(Drawn::of(&mut app, 60, 9).bg_at(57, 5), Some(accent()));
 }
+
+#[test]
+fn a_list_inside_a_step_lines_up_under_the_step_text() {
+    use wf_core::item::ItemEntry;
+    use wf_core::testing::*;
+
+    let fixture = Fixture::new(1);
+    let mut state = fixture.state();
+    let body = "- [ ] Render the item detail of the dashboard for its reader\n  - first a bullet long enough to wrap in the pane of the item\n  - second\n";
+    let created = fixture.apply(
+        &mut state,
+        0,
+        1_000,
+        create_with_body("task", "Steps", body),
+    );
+    let id: ItemId = created.id().into();
+    let mut app = app();
+    app.open_item(id);
+    screen(&mut app, 60, 20);
+    let ItemEntry::Live(item) = state.item(id).unwrap() else {
+        panic!()
+    };
+    let text = crate::render::item_detail_for(
+        &crate::view::item_detail(&state, &state.dependency_graph(), item, &[]),
+        Some(usize::from(app.detail_width())),
+        crate::transcript::Format::Styled,
+    );
+    let mut snapshot = snapshot();
+    snapshot.in_view = Some(item_in_view(id, text, None));
+    app.refresh(snapshot);
+    let drawn = Drawn::of(&mut app, 60, 20);
+    let lines = drawn.lines();
+    let (step, row) = drawn.find("(1)[ ] Render");
+    let text = step + 7;
+    // The step's text wraps under its text, and so do its bullets and their text.
+    assert_eq!(drawn.find("reader"), (text, row + 1), "{lines:#?}");
+    assert_eq!(drawn.find("• first"), (text, row + 2), "{lines:#?}");
+    assert_eq!(drawn.find("of the item"), (text + 2, row + 3), "{lines:#?}");
+    assert_eq!(drawn.find("• second"), (text, row + 4), "{lines:#?}");
+}
