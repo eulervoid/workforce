@@ -13,7 +13,7 @@ pub fn render(text: &str, width: Option<usize>, indent: &str) -> String {
 }
 
 /// [`render`] with `marker` before the first line, the lines after it continuing under the text
-/// rather than under the marker: `- [ ] 1. text` for a step.
+/// rather than under the marker: `(1)[ ] text` for a step.
 pub fn render_after(marker: &str, text: &str, width: Option<usize>, indent: &str) -> String {
     write(text, width, indent, Some(marker.to_owned()))
 }
@@ -310,10 +310,10 @@ mod tests {
     #[test]
     fn text_after_a_marker_continues_under_the_text() {
         let dimmed = theme::text_dimmed();
-        let marker = format!("- [ ] {dimmed}1.{dimmed:#} ");
+        let marker = format!("{dimmed}(1){dimmed:#}[ ] ");
         assert_eq!(
             plain(&render_after(&marker, "one two three", Some(20), "  ")),
-            "  - [ ] 1. one two\n           three\n\n"
+            "  (1)[ ] one two\n         three\n\n"
         );
     }
 

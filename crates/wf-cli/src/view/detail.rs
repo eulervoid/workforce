@@ -727,7 +727,7 @@ fn waiting_views(state: &State, item: &Item, entries: &[Entry]) -> Vec<WaitingVi
                             Some(waits_on) => format!("from {by}, waits on {waits_on}:"),
                             None => format!("from {by}:"),
                         });
-                        points_to.push(quoted(text));
+                        points_to.push(text.trim_end().to_owned());
                     }
                     ("blocker".to_string(), points_to)
                 }
@@ -736,7 +736,7 @@ fn waiting_views(state: &State, item: &Item, entries: &[Entry]) -> Vec<WaitingVi
                     let mut points_to = Vec::new();
                     if let Some((entry, _, text)) = comments().find(|(_, id, _)| *id == comment) {
                         points_to.push(format!("from {}:", state.actor_label(&entry.by)));
-                        points_to.push(quoted(text));
+                        points_to.push(text.trim_end().to_owned());
                     }
                     ("mention".to_string(), points_to)
                 }
@@ -756,7 +756,7 @@ fn waiting_views(state: &State, item: &Item, entries: &[Entry]) -> Vec<WaitingVi
                         })
                     }) {
                         points_to.push(format!("from {}:", state.actor_label(&entry.by)));
-                        points_to.push(quoted(text));
+                        points_to.push(text.trim_end().to_owned());
                     }
                     (format!("round limit: {}", round_count(rounds)), points_to)
                 }
@@ -785,7 +785,7 @@ fn waiting_views(state: &State, item: &Item, entries: &[Entry]) -> Vec<WaitingVi
                             matches!(entry.by, Actor::Agent { session, .. } if session == last)
                         })
                         {
-                            points_to.push(format!("its last comment:\n\n{}", quoted(text)));
+                            points_to.push(format!("its last comment:\n\n{}", text.trim_end()));
                         }
                     }
                     (heading, points_to)
@@ -799,15 +799,6 @@ fn waiting_views(state: &State, item: &Item, entries: &[Entry]) -> Vec<WaitingVi
             }
         })
         .collect()
-}
-
-/// `text` as a markdown quote.
-fn quoted(text: &str) -> String {
-    text.trim_end()
-        .lines()
-        .map(|line| format!("> {line}"))
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 /// The detail of a live item. `events` is the log, for the item's activity.

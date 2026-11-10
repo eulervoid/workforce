@@ -581,9 +581,9 @@ pub fn flag_detail_for(flag: &Flag, width: Option<usize>) -> String {
     notice_box(vec![(theme::error(), flag.heading(), paragraphs)], width)
 }
 
-/// The body, indented by two columns, with each step's number before its text:
-/// `- [ ] 1. write parser`. Styled, the markdown is rendered and wrapped to `width` and a step's
-/// text continues under its text.
+/// The body, indented by two columns, a step as its markdown: `- [ ] write parser`. Styled, a
+/// step is numbered as `(1)[ ] write parser`, the markdown is rendered and wrapped to `width` and
+/// a step's text continues under its text.
 pub(super) fn body(parts: &[BodyPartView], width: Option<usize>, format: Format) -> String {
     let mut out = String::new();
     let mut previous_was_step = false;
@@ -602,13 +602,20 @@ pub(super) fn body(parts: &[BodyPartView], width: Option<usize>, format: Format)
             }
             BodyPartView::Step { number, done, text } => {
                 let checkbox = if *done { "[x]" } else { "[ ]" };
-                let number = paint(theme::text_dimmed(), format!("{number}."));
-                let marker = format!("- {checkbox} {number} ");
+                // Rendered, a step is numbered in parentheses; raw, it is the markdown it was written as.
                 let step = match format {
-                    Format::Styled => markdown::render_after(&marker, text, width, "  ")
-                        .trim_end_matches('\n')
-                        .to_string(),
-                    Format::Raw => indented(&format!("{marker}{text}"), "  "),
+                    Format::Styled => markdown::render_after(
+                        &format!(
+                            "{}{checkbox} ",
+                            paint(theme::text_dimmed(), format!("({number})"))
+                        ),
+                        text,
+                        width,
+                        "  ",
+                    )
+                    .trim_end_matches('\n')
+                    .to_string(),
+                    Format::Raw => indented(&format!("- {checkbox} {text}"), "  "),
                 };
                 out.push_str(&step);
             }
@@ -839,7 +846,7 @@ mod tests {
     fn a_body_is_rendered_when_styled() {
         let shown = item_detail_for(&detail_with_a_body(), Some(30), Format::Styled);
         assert!(shown.contains(&paint(theme::text_bold(), "bold")));
-        assert!(shown.contains(&paint(theme::text_dimmed(), "2.")));
+        assert!(shown.contains(&paint(theme::text_dimmed(), "(2)")));
         assert_eq!(
             body_of(&shown),
             "  Plan\n\
@@ -856,9 +863,9 @@ mod tests {
              \x20 |-----|--------------------------|\n\
              \x20 | ada | renders it               |\n\
              \n\
-             \x20 - [x] 1. render the body\n\
-             \x20 - [ ] 2. render the comments\n\
-             \x20          under their line\n"
+             \x20 (1)[x] render the body\n\
+             \x20 (2)[ ] render the comments\n\
+             \x20        under their line\n"
         );
     }
 
@@ -875,7 +882,7 @@ mod tests {
         assert_eq!(
             body_of(&shown),
             format!(
-                "{indented}\n  - [x] 1. render the **body**\n  - [ ] 2. render the comments under their line\n"
+                "{indented}\n  - [x] render the **body**\n  - [ ] render the comments under their line\n"
             )
         );
     }
@@ -929,6 +936,35 @@ mod tests {
             .filter_map(|line| line.strip_prefix("  ┃"))
             .map(|line| line.trim().to_string())
             .collect()
+    }
+
+    #[test]
+    fn a_blocker_is_its_markdown_under_the_bar_alone() {
+        use wf_core::id::ItemId;
+        use wf_core::item::ItemEntry;
+        use wf_core::testing::*;
+
+        let fixture = Fixture::new(1);
+        let mut state = fixture.state();
+        let created = fixture.apply(&mut state, 0, 2_000, create("task", "Blocked"));
+        let item: ItemId = created.id().into();
+        let blocked = fixture.apply(
+            &mut state,
+            0,
+            3_000,
+            blocker(item, "Which **one**?\n\n- this\n- that"),
+        );
+        let events = [created, blocked];
+
+        let ItemEntry::Live(live) = state.item(item).unwrap() else {
+            panic!()
+        };
+        let detail = crate::view::item_detail(&state, &state.dependency_graph(), live, &events);
+        let shown = item_detail_for(&detail, Some(40), Format::Styled);
+        let boxed = boxed(&shown);
+        assert!(boxed.iter().any(|line| line == "Which one?"), "{boxed:?}");
+        assert!(boxed.iter().any(|line| line == "• that"), "{boxed:?}");
+        assert!(!boxed.iter().any(|line| line.contains('│')), "{boxed:?}");
     }
 
     #[test]
