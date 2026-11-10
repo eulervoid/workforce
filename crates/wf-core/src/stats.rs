@@ -69,6 +69,12 @@ impl UsageStats {
             .next()
             .map(|(currency, micros)| (currency.as_str(), *micros))
     }
+
+    /// Whether there is no cost to know: every session counted, none with a turn that left its
+    /// cost out, and no cost in any currency, as when no session ran or none answered a prompt.
+    fn nothing_to_cost(&self) -> bool {
+        self.uncounted == 0 && self.turns_without_cost == 0 && self.cost.is_empty()
+    }
 }
 
 /// How the workforce is doing as a whole.
@@ -91,7 +97,8 @@ pub struct ProjectStats {
     /// For the items done lately whose whole cost is known, the median of it in each currency.
     pub median_done_cost: BTreeMap<String, u64>,
     /// The items done lately left out of `median_done_cost`: a session not counted, a turn
-    /// without cost, or a cost in more than one currency.
+    /// without cost, or a cost in more than one currency. Items with no cost to know, done
+    /// without sessions or with only sessions that had no turn, are in neither.
     pub done_cost_unknown: usize,
 }
 
@@ -150,8 +157,8 @@ impl State {
                     Some((currency, micros)) => {
                         costs.entry(currency.to_owned()).or_default().push(micros);
                     }
-                    // Done without sessions: there is no cost to know.
-                    None if usage.counted + usage.uncounted == 0 => {}
+                    // Done without sessions, or with sessions that had no turn.
+                    None if usage.nothing_to_cost() => {}
                     None => stats.done_cost_unknown += 1,
                 }
             }

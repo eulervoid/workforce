@@ -252,6 +252,38 @@ fn usage_sums_the_counts_of_every_session_of_any_device_and_leaves_out_what_is_u
 }
 
 #[test]
+fn a_done_item_whose_sessions_had_no_turn_has_no_cost_to_know() {
+    let fixture = Fixture::new(1);
+    let mut state = fixture.state();
+    let now = 10 * RECENT_MS;
+    fixture.apply(&mut state, 0, now - 2 * HOUR, define_agent("coder"));
+    let item = item_id(&fixture.apply(&mut state, 0, now - 2 * HOUR, create("task", "work")));
+    let session = session_id(&fixture.apply(
+        &mut state,
+        0,
+        now - 2 * HOUR,
+        start_session("coder", item),
+    ));
+    fixture.apply(
+        &mut state,
+        0,
+        now - HOUR,
+        end_session(session, EndReason::Failed),
+    );
+    // Its agent failed before it answered the first prompt.
+    fixture.apply(&mut state, 0, now - HOUR, count_usage(session, usage(0, 0)));
+    fixture.apply(&mut state, 0, now - HOUR, moved(item, ItemState::Done));
+
+    let usage = state.item_stats(item).unwrap().usage;
+    assert_eq!((usage.counted, usage.turns), (1, 0));
+    assert!(usage.cost.is_empty());
+    let project = state.project_stats(now);
+    assert_eq!(project.done_lately, 1);
+    assert!(project.median_done_cost.is_empty());
+    assert_eq!(project.done_cost_unknown, 0);
+}
+
+#[test]
 fn costs_in_different_currencies_are_not_added_up() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();

@@ -145,7 +145,11 @@ fn tokens_cell(usage: &UsageStats) -> String {
 fn cost_cell(usage: &UsageStats) -> String {
     not_counted(usage, || {
         if usage.cost.is_empty() {
-            return "not reported".to_string();
+            return match usage.turns_without_cost {
+                // No turn, so nothing to cost.
+                0 => paint(theme::text_dimmed(), "-"),
+                _ => "not reported".to_string(),
+            };
         }
         let costs: Vec<String> = usage
             .cost
@@ -204,7 +208,8 @@ pub fn usage_stats(usage: &UsageStats) -> Vec<String> {
                 unreported(usage.turns_without_tokens)
             ),
         });
-        if usage.cost.is_empty() {
+        // Without a cost and without a turn that left it out, nothing was used to cost.
+        if usage.cost.is_empty() && usage.turns_without_cost > 0 {
             parts.push("cost not reported".to_string());
         }
         for (currency, micros) in &usage.cost {
@@ -293,5 +298,27 @@ mod tests {
             item_stats(&uncounted),
             "1 session · 0 submissions · 0 change requests · 1 session not counted yet"
         );
+    }
+
+    #[test]
+    fn a_cost_is_not_reported_only_when_a_turn_left_it_out() {
+        // Its agent failed before it answered the first prompt: nothing was used.
+        let no_turn = UsageStats {
+            counted: 1,
+            ..UsageStats::default()
+        };
+        assert_eq!(
+            usage_stats(&no_turn),
+            ["0 tokens", "0.0s in turns", "0 tool calls"]
+        );
+        assert!(!cost_cell(&no_turn).contains("not reported"));
+        let unreported = UsageStats {
+            counted: 1,
+            turns: 2,
+            turns_without_cost: 2,
+            ..UsageStats::default()
+        };
+        assert!(usage_stats(&unreported).contains(&"cost not reported".to_string()));
+        assert_eq!(cost_cell(&unreported), "not reported");
     }
 }
