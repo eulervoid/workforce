@@ -269,6 +269,9 @@ pub struct Item {
     pub(crate) merge_claims: BTreeMap<EventId, MergeClaim>,
     /// When the principal last did something to the item. It starts its recovery level again.
     pub(crate) principal_touched: Option<Hlc>,
+    /// The latest comment, by its stamp, up to which a principal marked the mentions on the item
+    /// read. Later of two marks wins, so it only moves on.
+    pub(crate) mentions_read: Option<(Hlc, CommentId)>,
 }
 
 impl Item {
@@ -481,6 +484,12 @@ impl Item {
         self.principal_touched
     }
 
+    /// Whether a principal marked the mentions on the item read up to the comment written at `at`
+    /// as `comment`, or one after it.
+    pub fn mention_read(&self, at: Hlc, comment: CommentId) -> bool {
+        self.mentions_read.is_some_and(|read| (at, comment) <= read)
+    }
+
     pub(crate) fn touch(&mut self, stamp: Stamp, actor: &Actor) {
         self.updated = self.updated.max(stamp.hlc);
         if let Actor::Principal(_) = actor {
@@ -530,6 +539,7 @@ impl Item {
             merges: BTreeMap::new(),
             merge_claims: BTreeMap::new(),
             principal_touched,
+            mentions_read: None,
         }
     }
 }

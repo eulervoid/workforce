@@ -39,7 +39,8 @@ pub enum Waiting {
         last: SessionId,
     },
     /// A comment on the item mentions a principal, who has not acted on the item since: acting on
-    /// it (commenting, editing, moving it) takes it out of the inbox.
+    /// it (commenting, editing, moving it), or marking its mentions read up to this one, takes it
+    /// out of the inbox.
     Mention { comment: CommentId },
 }
 
@@ -259,8 +260,8 @@ impl State {
 }
 
 impl State {
-    /// The comments on `item`, oldest first, that mention a principal other than their writer and
-    /// that no principal acted on the item after. Writing a comment touches the item at the
+    /// The comments on `item`, oldest first, that mention a principal other than their writer,
+    /// that no principal acted on the item after and that no principal marked read. Writing a comment touches the item at the
     /// comment's own stamp, so a principal's comment that mentions another waits as well. A
     /// blocker waits in the inbox as a blocker.
     fn unanswered_mentions(&self, item: &Item) -> Vec<CommentId> {
@@ -273,6 +274,7 @@ impl State {
                 item.principal_touched()
                     .is_none_or(|touched| touched <= comment.at)
             })
+            .filter(|(id, comment)| !item.mention_read(comment.at, **id))
             .filter(|(_, comment)| {
                 comment.tokens.iter().any(|token| match token {
                     Token::Mention(mention) => match resolver.mention(mention) {

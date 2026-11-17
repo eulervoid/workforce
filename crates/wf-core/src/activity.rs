@@ -316,6 +316,7 @@ impl State {
                 | EventBody::DeviceProfile(_)
                 | EventBody::ForkAnnounced(_)
                 | EventBody::SessionUsage(_)
+                | EventBody::MentionsRead(_)
                 | EventBody::Unknown { .. } => continue,
             };
             entries.push(Entry {
@@ -389,6 +390,7 @@ impl State {
             | EventBody::DeviceProfile(_)
             | EventBody::ForkAnnounced(_)
             | EventBody::SessionUsage(_)
+            | EventBody::MentionsRead(_)
             | EventBody::Unknown { .. } => false,
         }
     }
@@ -412,6 +414,7 @@ impl State {
             EventBody::Reviewed(review) => Some(review.item),
             EventBody::Merged(merged) => Some(merged.item),
             EventBody::MergeClaimed(claimed) => Some(claimed.item),
+            EventBody::MentionsRead(read) => Some(read.item),
             EventBody::Genesis(_)
             | EventBody::TargetMoved(_)
             | EventBody::PolicySet(_)

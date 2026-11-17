@@ -1069,6 +1069,68 @@ fn a_comment_that_mentions_the_principal_waits_in_the_inbox_until_they_act_on_th
 }
 
 #[test]
+fn marking_the_mentions_read_up_to_a_comment_leaves_a_later_mention_waiting() {
+    use crate::inbox::Waiting;
+    let mut scene = Scene::new();
+    let mut texts = Texts(Default::default());
+    let task = scene.item(create("task", "work"));
+    let session = scene.start(task);
+    let mentions = |state: &State| {
+        state
+            .inbox()
+            .into_iter()
+            .filter_map(|entry| {
+                let Waiting::Mention { comment } = entry.waiting else {
+                    return None;
+                };
+                Some(comment)
+            })
+            .collect::<Vec<_>>()
+    };
+    let touched = |state: &State| match state.item(task) {
+        Some(ItemEntry::Live(live)) => live.principal_touched(),
+        Some(ItemEntry::Archived(_)) | None => None,
+    };
+    scene.say_as_agent(&mut texts, session, comment(task, "@ada first"), "first");
+    scene.say_as_agent(&mut texts, session, comment(task, "@ada second"), "second");
+    let [first, second] = mentions(&scene.state)[..] else {
+        panic!("{:?}", mentions(&scene.state))
+    };
+    let touched_before = touched(&scene.state);
+
+    scene.apply(mentions_read(task, first));
+    assert_eq!(mentions(&scene.state), vec![second]);
+    scene.apply(mentions_read(task, second));
+    scene.say_as_agent(&mut texts, session, comment(task, "@ada third"), "third");
+    let waiting = mentions(&scene.state);
+    assert_eq!(waiting.len(), 1, "{waiting:?}");
+    assert_eq!(
+        texts.0[&waiting[0]], "third",
+        "a mention after the mark still waits"
+    );
+    scene.apply(mentions_read(task, first));
+    assert_eq!(
+        mentions(&scene.state),
+        waiting,
+        "an older mark does not undo a newer one"
+    );
+    assert_eq!(
+        touched(&scene.state),
+        touched_before,
+        "reading is not acting on the item: its recovery does not start again"
+    );
+    assert_eq!(
+        scene.state.check_actor(
+            scene.fixture.devices[0].key(),
+            &scene.fixture.agent_actor("coder", session),
+            &mentions_read(task, waiting[0]),
+        ),
+        Err(PolicyViolation::AgentCannotWrite("MentionsRead")),
+        "an agent cannot mark them read"
+    );
+}
+
+#[test]
 fn a_principal_comment_that_mentions_another_principal_waits_until_a_principal_acts_after_it() {
     use crate::inbox::Waiting;
     use crate::state::Trust;

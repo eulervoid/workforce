@@ -26,7 +26,7 @@ use wf_net::{ChangesAnswer, DiffAnswer, WorkAt};
 use crate::caller::{Caller, Token};
 use crate::founding::Founding;
 
-pub const PROTOCOL_VERSION: u32 = 35;
+pub const PROTOCOL_VERSION: u32 = 36;
 
 /// A frame holds this many events at most, so a long log does not need one huge frame.
 pub const EVENTS_PER_PAGE: usize = 512;
@@ -742,12 +742,12 @@ mod tests {
         ),
     ];
 
-    const GOLDEN_PROTOCOL_VERSION: u32 = 35;
+    const GOLDEN_PROTOCOL_VERSION: u32 = 36;
     const GOLDEN_REPLIES: [(&str, usize, &str); 11] = [
         (
             "State",
-            21215,
-            "n3ux2nqbc3pau3mtzkfdrupk7qqntdjwn7juzby2wnw5oqangsaq",
+            21220,
+            "52r3fdn7my6vuuxjcrwdap4he2qn7u6lwo3756az2whlddk7vlpq",
         ),
         (
             "Permissions",
