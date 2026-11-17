@@ -615,7 +615,12 @@ impl WorkBrief {
              - Tick each step as soon as it is done, not all at the end: `wf item check {item} <number>`\n\
              - Report while you work: `wf comment {item} \"<what you chose, what you rejected, and why>\" --step <number>`\n  \
              - Add `--done` to also tick the step; leave out `--step` to report on the whole item.\n  \
-             - Each report must make sense on its own. Write markdown: `code` for names, paths and commands.",
+             - Each report must make sense on its own. Write markdown: `code` for names, paths and commands.\n\
+             - Trouble outside this item, such as a flaky test, a tool that got in the way, a wrong \
+             or outdated doc or a bug you came across: do not fix it on the side or leave it in a \
+             note. {DRAFT_TASK}\n\
+             - Departing from this brief in a protocol, an event or a file format: ask your \
+             principal first with a blocker, not in the note of your submission.",
             branch = self.branch,
             target = self.target,
         );
@@ -758,10 +763,14 @@ impl ReviewBrief {
              - Read the change or the answer, and run the tests if there are any.\n\
              {checks}\
              - Do not change anything.\n\
-             - Request changes for anything that is wrong, also when it is small. Approve only \
-             what you would merge as it is.\n\
+             - Request changes for anything that must change before the merge, also when it is \
+             small. Approve only what you would merge as it is.\n\
+             - A point that should not hold the work back, such as a follow-up, a limit the work \
+             disclosed or tests that could not run in your sandbox, is no change request. \
+             {DRAFT_TASK} Its body names #{item} and says what is left.\n\
              - Give exactly one verdict:\n  \
-             - Good as it is: `wf review --approve --note \"<what you checked>\"`\n  \
+             - Good as it is: `wf review --approve --note \"<what you checked, and the drafts you \
+             created>\"`\n  \
              - Needs changes: write each change on its own with \
              `wf comment {item} \"<what to change>\" --request-change`, then run \
              `wf review --request-changes`. The next session has to resolve every change request \
@@ -771,8 +780,8 @@ impl ReviewBrief {
             checks = checks(&self.checks).map_or_else(String::new, |checks| format!(
                 "- The checks of the merge ({checks}) passed in the sandbox before this review, \
                  on the merge of the work into {target}: do not run them again, and do not \
-                 escalate for tests that cannot run in your sandbox. Say in your note what you \
-                 could not run here.\n",
+                 escalate for tests that cannot run in your sandbox: they are a draft task \
+                 (below).\n",
                 target = self.target
             )),
         );
@@ -956,6 +965,12 @@ pub fn checks_failed_nudge(item: ItemId, comment: &str, failures: &str) -> Strin
     )
 }
 
+/// How the work and review briefs tell to write down what lies beside the item, so that the
+/// principal reads it before anything starts.
+const DRAFT_TASK: &str = "Write it down as a draft task, one for each thing, which waits for your \
+     principal: `wf item add --draft --title '<what is wrong>' --body '<what someone without your \
+     context needs to act on it>'`.";
+
 /// The last rule of every brief.
 const AGAIN: &str = "- Lost track: `wf work brief` prints this brief again.";
 
@@ -1136,6 +1151,7 @@ mod tests {
             "--block",
             "wf work release",
             "wf work brief",
+            "wf item add --draft",
         ] {
             assert!(text.contains(command), "{command}");
         }
@@ -1226,9 +1242,15 @@ mod tests {
                 && text.contains("the `security` review, one of 3 at once")
                 && text.contains("Look for injection.")
         );
-        for command in ["--approve", "--request-changes", "--escalate"] {
+        for command in [
+            "--approve",
+            "--request-changes",
+            "--escalate",
+            "wf item add --draft",
+        ] {
             assert!(text.contains(command), "{command}");
         }
+        assert!(text.contains("Its body names #k3f9ab"), "{text}");
         let large = ReviewBrief {
             diff: "x".repeat(MAX_DIFF_LEN + 1),
             ..brief
