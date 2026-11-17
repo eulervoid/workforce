@@ -80,13 +80,12 @@ pub fn import(json: bool, file: &Path, data: &DataDir, cwd: &Path) -> anyhow::Re
             resigned.events.len()
         );
     }
-    let target = replica
+    let merge = replica
         .state()
         .policy()
         .context("the new workforce has no policy")?
         .policy
         .merge
-        .target
         .clone();
     drop(replica);
     let id_map = directory.join(ID_MAP_FILE);
@@ -100,7 +99,7 @@ pub fn import(json: bool, file: &Path, data: &DataDir, cwd: &Path) -> anyhow::Re
     move_repository(
         data,
         &resigned,
-        &target,
+        &merge,
         checkout.as_deref(),
         &mut moved_data,
     )?;
@@ -230,7 +229,7 @@ struct Moved {
 fn move_repository(
     data: &DataDir,
     resigned: &Resigned,
-    target: &str,
+    merge: &wf_core::policy::MergeConfig,
     checkout: Option<&Path>,
     moved: &mut Moved,
 ) -> anyhow::Result<()> {
@@ -240,9 +239,10 @@ fn move_repository(
     }
     let new = wf_vcs::GitCli::create_fork_repository(
         &wf_vcs::bare_repository(&data.workforce(&resigned.workforce)),
-        target,
+        &merge.target,
         &old,
         checkout,
+        wf_vcs::Upstream::from(&merge.mode),
     )?;
     for (old_item, new_item) in resigned.items() {
         new.rename_branch(

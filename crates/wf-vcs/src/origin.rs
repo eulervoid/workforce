@@ -130,8 +130,13 @@ mod tests {
             let checkout = TestRepository::new();
             let origin = origin_of(&checkout);
             let path = checkout.root.path().join("wf-git");
-            let wf =
-                GitCli::create_bare_repository(&path, "main", Some(&checkout.directory())).unwrap();
+            let wf = GitCli::create_bare_repository(
+                &path,
+                "main",
+                Some(&checkout.directory()),
+                crate::Upstream::Wf,
+            )
+            .unwrap();
             wf.set_origin(&origin.display().to_string()).unwrap();
             Self {
                 checkout,

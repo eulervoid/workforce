@@ -125,7 +125,11 @@ fn the_header_says_how_the_checkouts_target_stands_against_wfs() {
     let mut app = app();
     let header = |app: &mut App| screen(app, ROOMY, 24).lines().next().unwrap().to_owned();
     app.refresh(Snapshot {
-        checkout_target: CheckoutTarget::new("main", TargetStanding::Ahead { commits: 3 }),
+        checkout_target: CheckoutTarget::new(
+            "main",
+            TargetStanding::Ahead { commits: 3 },
+            wf_vcs::Upstream::Wf,
+        ),
         ..snapshot()
     });
     insta::assert_snapshot!("checkout_ahead", header(&mut app));
@@ -133,12 +137,16 @@ fn the_header_says_how_the_checkouts_target_stands_against_wfs() {
     let style = Drawn::of(&mut app, ROOMY, 24).style_at(column, row);
     assert_eq!(style.fg, Some(Color::Yellow));
     app.refresh(Snapshot {
-        checkout_target: CheckoutTarget::new("main", TargetStanding::Behind { commits: 2 }),
+        checkout_target: CheckoutTarget::new(
+            "main",
+            TargetStanding::Behind { commits: 2 },
+            wf_vcs::Upstream::Wf,
+        ),
         ..snapshot()
     });
     insta::assert_snapshot!("checkout_behind", header(&mut app));
     app.refresh(Snapshot {
-        checkout_target: CheckoutTarget::new("main", TargetStanding::Same),
+        checkout_target: CheckoutTarget::new("main", TargetStanding::Same, wf_vcs::Upstream::Wf),
         ..snapshot()
     });
     assert!(!header(&mut app).contains("main"), "{}", header(&mut app));

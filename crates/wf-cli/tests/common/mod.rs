@@ -260,7 +260,7 @@ pub fn bare_repository_with_main(
     repository: &wf_vcs::testing::TestRepository,
 ) {
     let bare = wf_vcs::bare_repository(&data_dir.workforce(&workforce));
-    wf_vcs::GitCli::create_bare_repository(&bare, "main", None).unwrap();
+    wf_vcs::GitCli::create_bare_repository(&bare, "main", None, wf_vcs::Upstream::Wf).unwrap();
     let source = repository.directory().display().to_string();
     wf_vcs::testing::git_in(
         &bare,

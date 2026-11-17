@@ -18,7 +18,7 @@ use wf_core::session::HarnessFault;
 use wf_core::state::State;
 use wf_daemon::MachineFaults;
 use wf_daemon::caches::CacheUsage;
-use wf_vcs::TargetStanding;
+use wf_vcs::{TargetStanding, Upstream};
 
 use super::{device_label, timestamp_ms};
 
@@ -300,6 +300,9 @@ impl Serialize for Flag {
 pub struct CheckoutTarget {
     branch: String,
     standing: CheckoutStanding,
+    /// Where the checkout's commits on the target go: to `wf`, or in merge mode `origin` to the
+    /// origin, which wf's repository follows.
+    upstream: Upstream,
 }
 
 /// [`TargetStanding`] without `Same`, which says nothing.
@@ -311,8 +314,9 @@ enum CheckoutStanding {
 }
 
 impl CheckoutTarget {
-    /// What there is to say about `branch` standing as `standing`; nothing when it is the same.
-    pub fn new(branch: &str, standing: TargetStanding) -> Option<Self> {
+    /// What there is to say about `branch` standing as `standing`, for a checkout whose commits
+    /// go to `upstream`; nothing when it is the same.
+    pub fn new(branch: &str, standing: TargetStanding, upstream: Upstream) -> Option<Self> {
         let standing = match standing {
             TargetStanding::Same => return None,
             TargetStanding::Ahead { commits } => CheckoutStanding::Ahead { commits },
@@ -322,7 +326,16 @@ impl CheckoutTarget {
         Some(Self {
             branch: branch.to_string(),
             standing,
+            upstream,
         })
+    }
+
+    /// The remote of the principal's checkout that its commits on the target go to.
+    fn push_remote(&self) -> &'static str {
+        match self.upstream {
+            Upstream::Wf => wf_vcs::REMOTE,
+            Upstream::Origin => wf_vcs::ORIGIN,
+        }
     }
 
     /// Whether agents miss commits of the checkout, which every command warns of. Being behind
@@ -354,23 +367,30 @@ impl CheckoutTarget {
             count => format!("{count} commits"),
         };
         match self.standing {
-            CheckoutStanding::Ahead { commits: count } => format!(
-                "{branch} here has {} that wf's repository lacks, and agents start from wf's",
-                commits(count)
-            ),
+            CheckoutStanding::Ahead { commits: count } => match self.upstream {
+                Upstream::Wf => format!(
+                    "{branch} here has {} that wf's repository lacks, and agents start from wf's",
+                    commits(count)
+                ),
+                Upstream::Origin => format!(
+                    "{branch} here has {} that wf's repository lacks, and agents start from wf's, \
+                     which follows the origin",
+                    commits(count)
+                ),
+            },
             CheckoutStanding::Behind { commits: count } => {
                 format!("{branch} here is {} behind wf's repository", commits(count))
             }
             CheckoutStanding::Diverged => format!(
                 "{branch} here and in wf's repository have diverged, so a push is refused until it is rebased onto {}/{branch}",
-                wf_vcs::REMOTE
+                self.push_remote()
             ),
         }
     }
 
     /// The command that fixes it.
     pub fn command(&self) -> String {
-        let (remote, branch) = (wf_vcs::REMOTE, &self.branch);
+        let (remote, branch) = (self.push_remote(), &self.branch);
         match self.standing {
             CheckoutStanding::Ahead { .. } => format!("git push {remote} {branch}"),
             CheckoutStanding::Behind { .. } => "git pull".to_string(),

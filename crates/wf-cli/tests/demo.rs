@@ -1991,6 +1991,72 @@ fn the_checkout_and_wfs_repository_follow_each_other_where_one_fast_forwards_the
     assert_eq!((tip(&wf.repository), tip(&bare)), (checkout_tip, bare_tip));
 }
 
+/// In merge mode `origin` wf's repository follows the origin: the checkout's commits go to the
+/// origin, so nothing pushes them to `wf`, and the hints say `origin`.
+#[test]
+fn in_merge_mode_origin_the_checkout_is_not_pushed_to_wf_and_the_hints_say_origin() {
+    use wf_vcs::testing::{git_in, init_repository};
+
+    let wf = Sandbox::new();
+    init_repository(&wf.repository);
+    wf.run(&["init", "--name", "demo"]);
+    let origin = wf.root.path().join("origin.git");
+    git_in(
+        wf.root.path(),
+        &[
+            "clone",
+            "--quiet",
+            "--bare",
+            wf.repository.to_str().unwrap(),
+            origin.to_str().unwrap(),
+        ],
+    );
+    let policy = wf.run(&["policy", "show"]);
+    let changed = policy.replace(
+        "mode = \"local\"\n",
+        &format!("mode = \"origin\"\nrepository = \"{}\"\n", origin.display()),
+    );
+    assert_ne!(changed, policy);
+    let path = wf.root.path().join("origin-mode.toml");
+    std::fs::write(&path, changed).unwrap();
+    wf.run(&["policy", "apply", path.to_str().unwrap()]);
+    let stderr = |args: &[&str]| {
+        let output = common::output(&mut wf.command(args));
+        assert!(output.status.success(), "wf {args:?} failed");
+        String::from_utf8(output.stderr).unwrap()
+    };
+    let (_, workforce) = wf_cli::workspace::find_workforce(&wf.repository).unwrap();
+    let bare = wf_vcs::bare_repository(
+        &wf_daemon::DataDir::new(wf.data.join("workforce")).workforce(&workforce),
+    );
+    let tip = |directory: &std::path::Path| git_in(directory, &["rev-parse", "main"]);
+    let before = tip(&bare);
+
+    std::fs::write(wf.repository.join("own.txt"), "own\n").unwrap();
+    git_in(&wf.repository, &["add", "own.txt"]);
+    git_in(&wf.repository, &["commit", "--quiet", "-m", "own"]);
+    let warned = stderr(&["item", "add", "--title", "Started"]);
+    assert!(
+        warned.starts_with("warning: main here has 1 commit that wf's repository lacks"),
+        "{warned}"
+    );
+    assert!(warned.ends_with("`git push origin main`\n"), "{warned}");
+    assert_eq!(tip(&bare), before, "nothing pushed to wf");
+
+    // Diverged: rebased onto the origin's.
+    git_in(&bare, &["update-ref", "refs/heads/main", "main", &before]);
+    let merged = git_in(
+        &bare,
+        &["commit-tree", "main^{tree}", "-p", "main", "-m", "merged"],
+    );
+    git_in(&bare, &["update-ref", "refs/heads/main", &merged]);
+    let warned = stderr(&["item", "list"]);
+    assert!(
+        warned.contains("`git pull --rebase origin main`"),
+        "{warned}"
+    );
+}
+
 #[test]
 fn adopting_a_target_without_a_daemon_says_the_daemon_is_needed() {
     let wf = Sandbox::new();

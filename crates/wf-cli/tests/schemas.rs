@@ -150,7 +150,8 @@ fn events_and_status() {
                 caches: None,
                 checkout_target: view::CheckoutTarget::new(
                     "main",
-                    wf_vcs::TargetStanding::Behind { commits: 2 }
+                    wf_vcs::TargetStanding::Behind { commits: 2 },
+                    wf_vcs::Upstream::Wf
                 ),
                 gh: Some(view::GhProblem::NotLoggedIn),
             }
