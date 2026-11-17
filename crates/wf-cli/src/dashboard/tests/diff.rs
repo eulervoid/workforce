@@ -343,6 +343,26 @@ fn a_diff_is_let_go_of_once_closed_unless_a_review_is_being_written() {
 }
 
 #[test]
+fn a_draft_left_with_esc_while_edited_is_not_kept_a_second_time() {
+    let mut app = diff_app();
+    press(&mut app, KeyCode::Char('j'));
+    press(&mut app, KeyCode::Char('c'));
+    type_text(&mut app, "Why io?");
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Char('j'));
+    press(&mut app, KeyCode::Char('e'));
+    press(&mut app, KeyCode::Esc);
+    // A comment on the same lines starts empty, and up has nothing to bring back.
+    press(&mut app, KeyCode::Char('k'));
+    press(&mut app, KeyCode::Char('c'));
+    press(&mut app, KeyCode::Up);
+    let Some(Prompt::LineComment { input, .. }) = app.prompt.as_ref() else {
+        panic!("no prompt for a comment on lines: {:?}", app.prompt);
+    };
+    assert_eq!(input.value(), "");
+}
+
+#[test]
 fn a_click_on_drop_in_a_diff_drops_the_draft_instead_of_denying() {
     let mut app = diff_app();
     let archive = ItemId::from_bytes([3; 32]);
