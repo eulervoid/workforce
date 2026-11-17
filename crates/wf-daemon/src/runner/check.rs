@@ -16,26 +16,17 @@ use wf_vcs::GitCli;
 use super::merge::Attempt;
 use super::{SessionError, blocking};
 use crate::command::{CommandRun, CommandRunner, Confinement, Outcome};
-use crate::machine_config::{CheckRunConfig, MachineConfig, SandboxConfig};
+use crate::machine_config::{CheckRunConfig, SandboxConfig};
 use crate::{Daemon, Loaded};
 
-/// When checks run, which decides the sandbox they run in.
+/// When checks run, which decides their turn in the check worktree: a merge waits for less.
+/// Both run in the sandbox of every agent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CheckStage {
-    /// As the work is submitted, before anyone reviewed it: always in the sandbox of every agent,
-    /// whatever `[check] sandbox` says, since the code is not reviewed yet.
+    /// As the work is submitted, before anyone reviewed it.
     Submission,
-    /// Before the target moves: in the sandbox of checks on this machine, which may be off.
+    /// Before the target moves.
     Merge,
-}
-
-impl CheckStage {
-    fn sandbox(self, config: &MachineConfig) -> &SandboxConfig {
-        match self {
-            CheckStage::Submission => &config.sandbox,
-            CheckStage::Merge => config.check_sandbox(),
-        }
-    }
 }
 
 /// A check that did not pass on the merge result, and whose fault that is.
@@ -138,8 +129,8 @@ fn prune_check_logs(logs: &Path) -> std::io::Result<()> {
 }
 
 /// The checks that passed on this machine, by tree, command and sandbox: one empty file each. A
-/// check's result depends on nothing else, so one that passed on a tree in a sandbox does not run
-/// there again.
+/// check's result depends on nothing else, so one that passed on a tree at submission does not run
+/// again at the merge.
 #[derive(Clone)]
 struct PassedChecks {
     directory: PathBuf,
@@ -189,8 +180,9 @@ impl PassedChecks {
             key.update(&(argument.len() as u64).to_le_bytes());
             key.update(argument.as_bytes());
         }
-        // What the sandbox allows is all of its config, so that a changed config is another
-        // sandbox.
+        // Checks always run in `[sandbox]`, but what it allows is all of its config: a pass in
+        // the sandbox before it changed does not say the check passes in the changed one, so the
+        // check runs again.
         key.update(&serde_json::to_vec(sandbox).expect("a sandbox config serializes"));
         self.directory.join(key.finalize().to_hex().as_str())
     }
@@ -230,7 +222,7 @@ impl Checker<'_> {
 
 impl Daemon {
     /// Runs every one of `checks` on `tree`, the merge of the work into the target at `base`, in
-    /// order, in the sandbox `stage` says, and returns those that did not pass. A check that failed
+    /// order, in the sandbox of every agent, and returns those that did not pass. A check that failed
     /// runs on the target's own tree too, to tell whose fault it is.
     pub(super) async fn check_merge(
         &self,
@@ -251,7 +243,7 @@ impl Daemon {
             let repository = repository.to_path_buf();
             blocking(move || GitCli::open(&repository)).await??
         };
-        let sandbox = stage.sandbox(&config);
+        let sandbox = &config.sandbox;
         let directory = self.workforce_directory(workforce);
         let (worktree, profile_file, git_config, logs) = (
             directory.join("check"),
@@ -440,17 +432,6 @@ mod tests {
     }
 
     #[test]
-    fn checks_at_submission_run_in_the_sandbox_of_agents_whatever_checks_get_at_the_merge() {
-        let mut config = MachineConfig::default();
-        config.check.sandbox = Some(SandboxConfig::Off {});
-        assert_eq!(
-            CheckStage::Submission.sandbox(&config),
-            &SandboxConfig::default()
-        );
-        assert_eq!(CheckStage::Merge.sandbox(&config), &SandboxConfig::Off {});
-    }
-
-    #[test]
     fn a_pass_is_kept_for_its_tree_command_and_sandbox_only() {
         let directory = tempfile::tempdir().unwrap();
         let passed = PassedChecks {
@@ -467,7 +448,7 @@ mod tests {
         // The arguments are kept apart, not joined.
         assert!(!passed.contains(tree, &check(&["cargo test"]), &fence));
         assert!(!passed.contains(tree, &check(&["cargot", "est"]), &fence));
-        // A pass in one sandbox is not one in another.
+        // A pass in `[sandbox]` before it changed is not one in the changed sandbox.
         assert!(!passed.contains(tree, &test, &SandboxConfig::Off {}));
     }
 

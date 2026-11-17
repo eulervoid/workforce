@@ -68,9 +68,6 @@ pub struct CheckRunConfig {
     /// The longest a check runs here, whatever its timeout in the policy, such as `"10m"`.
     #[serde(default, with = "humantime_serde::option")]
     pub max_timeout: Option<Duration>,
-    /// The sandbox checks run in, when it is not the one of every agent: `{ kind = "off" }` for
-    /// tests that need what Fence cannot allow, such as the route socket iroh opens on macOS.
-    pub sandbox: Option<SandboxConfig>,
 }
 
 impl CheckRunConfig {
@@ -476,13 +473,8 @@ impl MachineConfig {
             }
         }
         config.environment.expand(variable)?;
-        for sandbox in [Some(&mut config.sandbox), config.check.sandbox.as_mut()]
-            .into_iter()
-            .flatten()
-        {
-            if let SandboxConfig::Fence(fence) = sandbox {
-                fence.expand(variable)?;
-            }
+        if let SandboxConfig::Fence(fence) = &mut config.sandbox {
+            fence.expand(variable)?;
         }
         for agent_config in config.agents.values_mut() {
             agent_config.environment.expand(variable)?;
@@ -502,11 +494,6 @@ impl MachineConfig {
             environment.set.extend(own.environment.set.clone());
         }
         environment
-    }
-
-    /// The sandbox checks run in: their own, or else the one of every agent.
-    pub fn check_sandbox(&self) -> &SandboxConfig {
-        self.check.sandbox.as_ref().unwrap_or(&self.sandbox)
     }
 
     /// The sandbox `agent` runs in: what Fence allows every agent, and what it allows the agent.
@@ -793,26 +780,13 @@ mod tests {
     }
 
     #[test]
-    fn checks_run_in_the_sandbox_of_agents_unless_they_have_their_own() {
-        let config = |text: &str| MachineConfig::parse(text).ok().unwrap();
-        let fence = SandboxConfig::Fence(FenceConfig::default());
-        assert_eq!(config("").check_sandbox(), &fence);
-        assert_eq!(
-            config("[sandbox]\nkind = \"off\"\n").check_sandbox(),
-            &SandboxConfig::Off {}
-        );
-        assert_eq!(
-            config("[check]\nsandbox = { kind = \"off\" }\n").check_sandbox(),
-            &SandboxConfig::Off {}
-        );
-        let own = config(
-            "[sandbox]\nkind = \"off\"\n[check.sandbox]\nkind = \"fence\"\nallow_write = [\"~/cache\"]\n",
-        );
-        let SandboxConfig::Fence(check) = own.check_sandbox() else {
-            panic!("a fence sandbox");
+    fn checks_have_no_sandbox_of_their_own() {
+        let Err(ParseError::Toml(error)) =
+            MachineConfig::parse("[check]\nsandbox = { kind = \"off\" }\n")
+        else {
+            panic!("`[check] sandbox` is refused");
         };
-        assert!(!check.allow_write[0].starts_with("~"), "expanded");
-        assert!(MachineConfig::parse("[check]\nsandbox = { kind = \"none\" }\n").is_err());
+        assert!(error.message().contains("unknown field `sandbox`"), "{error}");
     }
 
     #[test]

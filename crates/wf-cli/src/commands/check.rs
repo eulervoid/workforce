@@ -219,7 +219,7 @@ impl<'a> Machine<'a> {
                     machine_config: Some(config_path),
                     harness: None,
                 },
-                config.check_sandbox(),
+                &config.sandbox,
                 &config.environment,
                 profile_file,
                 git_config,
