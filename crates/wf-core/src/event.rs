@@ -274,7 +274,7 @@ impl Commented {
 
 /// Lines of the diff of an item's work against its target, as a comment names them: they stay
 /// where they were when the branch moves on, as of the commit they were read at.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct LineAnchor {
     /// The commit whose diff the lines are of.
     pub commit: CommitId,
@@ -291,7 +291,7 @@ pub struct LineAnchor {
 }
 
 /// Which side of a diff a line number counts on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum DiffSide {
     /// Before the change: for lines it removes, and only those.
     Old,

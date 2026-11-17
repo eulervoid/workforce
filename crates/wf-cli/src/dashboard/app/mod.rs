@@ -243,6 +243,9 @@ pub struct App {
     pub agents: ListTab<AgentRow>,
     pub log: LogTab,
     pub prompt: Option<Prompt>,
+    /// The texts left with esc, by what they were written for: `↑` in the empty input of a
+    /// prompt for the same brings one back. Sending a text drops it.
+    pub unsent: HashMap<Unsent, String>,
     /// How much of a transcript is shown: everything, as `wf session watch --full` shows it, or
     /// cut short.
     pub verbosity: Verbosity,
@@ -300,6 +303,7 @@ impl App {
                 shown: ShownLog::default(),
             },
             prompt: None,
+            unsent: HashMap::new(),
             verbosity: Verbosity::Abridged,
             split: Split::Both,
             width: 80,
