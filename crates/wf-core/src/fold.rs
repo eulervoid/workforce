@@ -426,7 +426,7 @@ impl State {
                 if let Some(item) = workforce.items.get_mut(&edited.item) {
                     item.touch(stamp, &content.actor);
                     for change in &edited.changes {
-                        apply_change(item, change, stamp);
+                        apply_change(item, change, stamp, &content.actor);
                     }
                 }
             }
@@ -567,13 +567,17 @@ impl Workforce {
     }
 }
 
-fn apply_change(item: &mut Item, change: &Change, stamp: Stamp) {
+fn apply_change(item: &mut Item, change: &Change, stamp: Stamp, actor: &Actor) {
     match change {
         Change::Title(title) => {
             item.title.set(title.clone(), stamp);
         }
         Change::Body(body) => {
-            if item.body.set(crate::item::body_of(body), stamp) {
+            let written = crate::item::WrittenBody {
+                body: crate::item::body_of(body),
+                by: actor.clone(),
+            };
+            if item.body.set(written, stamp) {
                 item.step_marks.retain(|_, mark| mark.stamp() > stamp);
             }
         }

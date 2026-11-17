@@ -822,13 +822,16 @@ mention the agent and were written since its previous session started (the agent
 
 ### What a session is told
 
-A live session is told the comments written **for it**: every comment on its item by someone else
+A live session is told what is written **for it**: every comment on its item by someone else
 (a principal, another session or `@daemon`), every comment on another item that mentions the
 session, and every one there that mentions its agent and was written since the agent's previous
-session started (section 8). Never what it wrote, and one comment twice only after a crash (What
-was told, below). A body edit is not told; who wants a session to know comments.
+session started (section 8); and an edit of its item's body by someone else, as who made it and the
+whole body as it is now. The whole body rather than what changed: its steps are numbered in it, so
+the agent ticks the steps it sees, the log keeps no older body to compare with, and an edit that won
+over another would read as a change from a body the agent never saw. Never what it wrote or edited
+itself, and one thing twice only after a crash (What was told, below).
 
-ACP takes one prompt at a time, so a comment is told with the next prompt the session gets:
+ACP takes one prompt at a time, so it is told with the next prompt the session gets:
 
 | Prompt | Tells |
 |---|---|
@@ -836,22 +839,36 @@ ACP takes one prompt at a time, so a comment is told with the next prompt the se
 | the end of a turn that goes on (a nudge, or the checks that failed) | what was written for it and not told yet, before the nudge; a check failure's own change request is told by the prompt it is in |
 | the end of a park ("What you were waiting for is resolved") | the same, so what came during the turn that parked and while parked |
 | a resume after a restart ("wf restarted") | the same, so nothing is told again that the agent accepted before |
+| the end of a submission whose checks passed, with something untold | the same (below) |
+
+A session that submits must not do so without knowing what was written for it meanwhile, which a
+turn that does the work and submits, the common case, would otherwise never hear:
+
+* **`wf work submit` is refused** while something is untold, before any check runs. The refusal
+  says what, as a prompt would, and counts as told: the agent read the output of its own command.
+  It changes the work, or submits again as it is.
+* **When the checks pass**, the session's task looks once more before it ends the session. If
+  something was written while they ran, the session is prompted with it instead of ending, and
+  submits again (which runs no check on the same work again) or changes the work. It ends
+  `Submitted` once it submits with nothing untold. The blockers that passed checks write to the
+  principal (section 10) are not for the session and count as told without being shown.
 
 A parked session is not woken by a comment, only by its item being ready. `State::untold(session,
-told)` in `wf-core` says what to tell, from the state and the comments the session was told already;
-the daemon sends it and adds it to the told ones.
+told)` in `wf-core` says what to tell, from the state and what the session was told already (the
+comments, and the version of the body by the event that wrote it); the daemon sends it and adds it
+to what was told.
 
 **What was told** is kept by the device running the session, in the session's resume record beside
 its transcript (section 4), never in the log: only that device prompts the session. What a prompt
 tells is written once the agent accepted the prompt, with its first update in the turn that works on
 it (a message, a thought, a tool call, a plan) or its answer, not when it is sent. An update about
 the session (its commands, mode, title or usage) does not count, as an agent sends those when it
-likes, also before it read the prompt. A crash in between tells those comments again on the resume rather
-than never. A lost comment is the worse failure, as it is often a change of plan or an answer and
+likes, also before it read the prompt. A crash in between tells it again on the resume rather than never; what a refused submission
+told is written at once. A lost comment is the worse failure, as it is often a change of plan or an answer and
 nothing shows it was lost; one told twice is harmless to an agent. A record from before this,
 without the told comments, counts as told every comment for the session written before its last
-prompt. Across devices nothing new goes on the wire: the
-comment syncs, and the device that runs the session tells it at the end of the session's turn.
+prompt, and the body as told if it was written before then. Across devices nothing new goes on
+the wire: the comment syncs, and the device that runs the session tells it at the end of the session's turn.
 
 ### Turn end
 
@@ -1140,7 +1157,8 @@ order they came in.
   the session's next prompt: each failed check's name, command, tree, the end of its output and its
   log's path, also written as one change request by `@daemon` for the run, which the session resolves
   before it submits again. When all pass, the session ends `Submitted` as the agent said and the
-  item moves to review. A submission with open change requests is refused before anything runs; a
+  item moves to review, unless something was written for it meanwhile (What a session is told,
+  section 9): then it is prompted with that, and a new submission of the same commit runs no check. A submission with open change requests is refused before anything runs; a
   new submission while the checks run is refused; stopping the session stops them. A daemon that
   restarts loses the run, and the resumed session submits again.
 * **At the merge** checks that passed at submission on the same tree do not run again; they run again

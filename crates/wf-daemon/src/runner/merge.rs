@@ -289,16 +289,16 @@ impl Daemon {
                      so the work waits in review. To merge it into {target} here instead, set \
                      `mode = \"local\"` with `wf policy edit` and resolve this."
                 );
-                return self
-                    .comment_to_principal(
-                        loaded,
-                        &state,
-                        principal,
-                        item,
-                        CommentKind::Blocker,
-                        text,
-                    )
-                    .await;
+                self.comment_to_principal(
+                    loaded,
+                    &state,
+                    principal,
+                    item,
+                    CommentKind::Blocker,
+                    text,
+                )
+                .await?;
+                return Ok(());
             }
         };
         let message = format!("Merge #{}: {}", HashId::short(&item), live.title());

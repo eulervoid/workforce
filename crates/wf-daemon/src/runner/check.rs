@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use wf_core::event::{CommentKind, Commented, EventBody};
-use wf_core::id::{ItemId, WorkforceId};
+use wf_core::id::{CommentId, ItemId, WorkforceId};
 use wf_core::identity::{Actor, PrincipalKey};
 use wf_core::lifecycle::AfterFailedChecks;
 use wf_core::policy::CheckConfig;
@@ -335,21 +335,22 @@ impl Daemon {
         item: ItemId,
         kind: CommentKind,
         text: String,
-    ) -> Result<(), SessionError> {
+    ) -> Result<CommentId, SessionError> {
         let text = match state.member(&principal) {
             Some(member) => format!("@{} {text}", member.handle),
             None => text,
         };
-        self.author(
-            loaded,
-            Actor::Daemon(principal),
-            EventBody::Commented(Commented {
-                kind,
-                ..Commented::plain(item, text)
-            }),
-        )
-        .await?;
-        Ok(())
+        let written = self
+            .author(
+                loaded,
+                Actor::Daemon(principal),
+                EventBody::Commented(Commented {
+                    kind,
+                    ..Commented::plain(item, text)
+                }),
+            )
+            .await?;
+        Ok(CommentId::from(written.id()))
     }
 
     /// Tells of the checks that failed on the merge of the work of `item`, each to whoever can

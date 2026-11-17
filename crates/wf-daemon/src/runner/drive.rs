@@ -9,20 +9,22 @@ use std::time::Duration;
 use jiff::Timestamp;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
-use wf_core::id::{CommentId, HashId, SessionId};
-use wf_core::lifecycle::{Interruption, Resume, SessionEnd, TurnOutcome};
+use wf_core::id::{HashId, SessionId};
+use wf_core::lifecycle::{Finish, Interruption, Resume, SessionEnd, TurnOutcome};
 use wf_core::session::{CommitId, HarnessFault, MachineFault, SessionRole};
 use wf_core::state::State;
+use wf_core::told::Told;
 use wf_harness::{AgentSessionId, Conversation, Launch, Opening};
 use wf_vcs::{ImportMode, StoppedRebase};
 
-use super::brief::{Prompt, after_turn, brief, restarted, resumed};
+use super::brief::{Prompt, after_turn, brief, restarted, resumed, untold_at_submission};
 use super::resume::AgentSessionRecord;
 use super::snapshots::SnapshotPoint;
 use super::start::sandboxed;
 use super::{Begin, CANCEL_GRACE, End, GRACE, Run, SILENCE_LIMIT, START_TIMEOUT, Stop, blocking};
 use crate::faults::Faults;
 use crate::machine_config::SandboxConfig;
+use crate::proto::EndAnswer;
 use crate::{Daemon, Loaded};
 
 /// The task of one session: runs the harness, and ends the session if nobody else does.
@@ -264,7 +266,7 @@ async fn drive(
         }
     };
     tracing::debug!("session {}: {} started", run.session.short(), run.harness);
-    let mut record = AgentSessionRecord {
+    let record = AgentSessionRecord {
         id: conversation.session().0.clone(),
         prompted_ms: match &run.begin {
             Begin::New => None,
@@ -282,13 +284,33 @@ async fn drive(
             Begin::New => Some(BTreeSet::new()),
             Begin::Resume(record) => record.told.clone(),
         },
+        told_body: match &run.begin {
+            Begin::New => None,
+            Begin::Resume(record) => record.told_body,
+        },
     };
+    let told = told_so_far(daemon, loaded, run.session, &record).await;
+    let prompted_ms = record.prompted_ms;
     // Without the record, a restart could not resume the session.
-    if let Err(error) = record.write(&run.agent_session) {
+    if let Err(error) =
+        daemon
+            .records
+            .open(run.session, run.agent_session.clone(), record, told.clone())
+    {
         let _ = conversation.close().await;
         return not_kept(&daemon.faults, &run.agent_session, &error);
     }
-    let end = turns(daemon, loaded, run, stopped, &mut conversation, &mut record).await;
+    let end = turns(
+        daemon,
+        loaded,
+        run,
+        stopped,
+        &mut conversation,
+        prompted_ms,
+        &told,
+    )
+    .await;
+    daemon.records.close(run.session);
     let _ = conversation.close().await;
     end
 }
@@ -299,13 +321,13 @@ async fn turns(
     run: &Run,
     stopped: &mut mpsc::UnboundedReceiver<Stop>,
     conversation: &mut Conversation,
-    record: &mut AgentSessionRecord,
+    prompted_ms: Option<u64>,
+    told: &Told,
 ) -> End {
     // A resumed session's time counts from the resume: how long the daemon was down is unknown.
     let mut deadline = run.max_duration.map(|duration| Instant::now() + duration);
-    let mut told = told_so_far(daemon, loaded, run.session, record).await;
     let mut prompt =
-        match first_prompt(daemon, loaded, run, stopped, &deadline, record, &told).await {
+        match first_prompt(daemon, loaded, run, stopped, &deadline, prompted_ms, told).await {
             Ok(prompt) => prompt,
             Err(end) => return end,
         };
@@ -326,9 +348,7 @@ async fn turns(
     let mut importing = tokio::time::interval(IMPORT_EVERY);
     importing.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
-        told.extend(prompt.tells);
-        record.prompted_ms = Some(wf_store::now_ms());
-        if let Err(error) = record.write(&run.agent_session) {
+        if let Err(error) = daemon.records.prompted(run.session, prompt.tells) {
             return not_kept(&daemon.faults, &run.agent_session, &error);
         }
         // What the prompt tells is kept as told once the agent accepted it, not before: a restart
@@ -343,7 +363,7 @@ async fn turns(
                 biased;
                 result = &mut turn => break result,
                 Ok(()) = accepted.changed() => {
-                    if let Err(end) = keep_told(daemon, run, record, &told) {
+                    if let Err(end) = keep_told(daemon, run) {
                         return end;
                     }
                 }
@@ -362,7 +382,7 @@ async fn turns(
                         let _ = tokio::time::timeout(CANCEL_GRACE, &mut turn).await;
                     }
                     if accepted.has_changed().unwrap_or(false)
-                        && let Err(end) = keep_told(daemon, run, record, &told)
+                        && let Err(end) = keep_told(daemon, run)
                     {
                         return end;
                     }
@@ -378,7 +398,7 @@ async fn turns(
         };
         // The turn may end before the loop above saw that it was accepted.
         if accepted.has_changed().unwrap_or(false)
-            && let Err(end) = keep_told(daemon, run, record, &told)
+            && let Err(end) = keep_told(daemon, run)
         {
             return end;
         }
@@ -435,18 +455,36 @@ async fn turns(
         // they are done. The daemon runs them, not the agent, so the wait does not count against
         // the session's time.
         let waiting_since = Instant::now();
-        tokio::select! {
-            () = daemon.submissions.until_settled(run.session) => {}
-            Some(_) = stopped.recv() => return End::Over,
-        }
+        let went_on = loop {
+            tokio::select! {
+                () = daemon.submissions.until_settled(run.session) => {}
+                Some(_) = stopped.recv() => return End::Over,
+            }
+            let Some(finish) = daemon.submissions.passed_finish(run.session) else {
+                break None;
+            };
+            match end_submitted(daemon, loaded, run, finish).await {
+                Submitted::Ended => return End::Over,
+                Submitted::WentOn(prompt) => break Some(prompt),
+                Submitted::Checking => {}
+            }
+        };
         let waited = waiting_since.elapsed();
         deadline = deadline.map(|deadline| deadline + waited);
+        if let Some(went_on) = went_on {
+            last_head = branch_head(run);
+            turns_without_commit = 0;
+            prompt = went_on;
+            continue;
+        }
         if let Some(failed) = daemon.submissions.take_failure(run.session) {
             last_head = branch_head(run);
             turns_without_commit = 0;
             // The prompt tells the change request that says which checks failed.
-            told.extend(failed.comment);
+            let mut told = daemon.records.told(run.session).unwrap_or_default();
+            told.comments.extend(failed.comment);
             prompt = after_turn(loaded, run, &told, failed.prompt).await;
+            prompt.tells.comments.extend(failed.comment);
             continue;
         }
 
@@ -473,7 +511,7 @@ async fn turns(
         match outcome {
             TurnOutcome::Close => return closed(live),
             TurnOutcome::Continue => {
-                prompt = after_turn(loaded, run, &told, nudge(run).await).await
+                prompt = after_turn(loaded, run, &told_now(daemon, run), nudge(run).await).await
             }
             TurnOutcome::MachineFault(fault) => {
                 return End::Interrupt(Interruption::MachineFault(fault));
@@ -486,7 +524,7 @@ async fn turns(
             }
             TurnOutcome::Park => match park(daemon, loaded, run, stopped, &deadline).await {
                 None => {
-                    prompt = resumed(loaded, run, &told).await;
+                    prompt = resumed(loaded, run, &told_now(daemon, run)).await;
                     turns_without_commit = 0;
                 }
                 Some(end) => return end,
@@ -495,35 +533,94 @@ async fn turns(
     }
 }
 
-/// Keeps `told` in the session's record, once the agent accepted the prompt that told the last of
-/// them.
-fn keep_told(
-    daemon: &Daemon,
+/// What came of ending a session whose checks passed.
+enum Submitted {
+    Ended,
+    /// Something was written for the session meanwhile: it goes on with this prompt, which tells
+    /// it, and submits again or changes the work.
+    WentOn(Prompt),
+    /// Its checks run again.
+    Checking,
+}
+
+/// Ends the session as `finish` says, now that the checks of its submission passed, unless
+/// something was written for it that it was not told: it would have submitted not knowing it.
+async fn end_submitted(
+    daemon: &Arc<Daemon>,
+    loaded: &Arc<Loaded>,
     run: &Run,
-    record: &mut AgentSessionRecord,
-    told: &BTreeSet<CommentId>,
-) -> Result<(), End> {
-    record.told = Some(told.clone());
-    record
-        .write(&run.agent_session)
+    finish: Finish,
+) -> Submitted {
+    if let Some(untold) = untold_at_submission(loaded, run.session, told_now(daemon, run)).await {
+        daemon.submissions.went_on(run.session);
+        return Submitted::WentOn(untold);
+    }
+    let ended = daemon
+        .finish_session(
+            run.workforce,
+            loaded,
+            run.session,
+            SessionEnd::Finish(finish),
+        )
+        .await;
+    match ended {
+        Ok(EndAnswer::Ended) => Submitted::Ended,
+        // Written right before the end, which told it as it would have told the agent's own
+        // submission.
+        Ok(EndAnswer::Untold { told }) => Submitted::WentOn(Prompt::plain(told)),
+        Ok(EndAnswer::Checking { .. }) => Submitted::Checking,
+        Err(error) => {
+            daemon.submissions.went_on(run.session);
+            Submitted::WentOn(Prompt::plain(format!(
+                "Your submission passed its checks, but was not sent to review: {}\nSubmit \
+                 again to try again; the checks do not run again on the same work.",
+                wf_core::error_chain(&error)
+            )))
+        }
+    }
+}
+
+/// Keeps what the session was told in its record, once the agent accepted the prompt that told the
+/// last of it.
+fn keep_told(daemon: &Daemon, run: &Run) -> Result<(), End> {
+    daemon
+        .records
+        .keep_told(run.session)
         .map_err(|error| not_kept(&daemon.faults, &run.agent_session, &error))
 }
 
-/// The comments the session was told, as its record keeps them. A record older than that knows
-/// only when the session was last prompted, and counts what was written for it until then.
+/// What the session was told so far, with what a refused submission told it during its turn.
+fn told_now(daemon: &Daemon, run: &Run) -> Told {
+    daemon.records.told(run.session).unwrap_or_default()
+}
+
+/// What the session was told, as its record keeps it. A record older than that knows only when
+/// the session was last prompted, and counts what was written for it until then.
 async fn told_so_far(
     daemon: &Arc<Daemon>,
     loaded: &Arc<Loaded>,
     session: SessionId,
     record: &AgentSessionRecord,
-) -> BTreeSet<CommentId> {
-    match (&record.told, record.prompted_ms) {
-        (Some(told), _) => told.clone(),
-        (None, Some(prompted_ms)) => daemon
+) -> Told {
+    let Some(prompted_ms) = record.prompted_ms else {
+        return Told::default();
+    };
+    let before = || async move {
+        daemon
             .read(loaded, move |state| state.told_before(session, prompted_ms))
             .await
-            .unwrap_or_default(),
-        (None, None) => BTreeSet::new(),
+            .unwrap_or_default()
+    };
+    match (&record.told, record.told_body) {
+        (Some(comments), Some(body)) => Told {
+            comments: comments.clone(),
+            body: Some(body),
+        },
+        (Some(comments), None) => Told {
+            comments: comments.clone(),
+            body: before().await.body,
+        },
+        (None, _) => before().await,
     }
 }
 
@@ -536,10 +633,10 @@ async fn first_prompt(
     run: &Run,
     stopped: &mut mpsc::UnboundedReceiver<Stop>,
     deadline: &Option<Instant>,
-    record: &AgentSessionRecord,
-    told: &BTreeSet<CommentId>,
+    prompted_ms: Option<u64>,
+    told: &Told,
 ) -> Result<Prompt, End> {
-    let Some(prompted_ms) = record.prompted_ms else {
+    let Some(prompted_ms) = prompted_ms else {
         return brief(loaded, run).await.map_err(failed);
     };
     let (session, nudges) = (run.session, run.nudges);

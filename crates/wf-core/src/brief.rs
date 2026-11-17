@@ -12,7 +12,7 @@ use crate::policy::ReviewStep;
 use crate::review::ReviewStatus;
 use crate::session::{CommitId, EndReason, SessionRole};
 use crate::state::State;
-use crate::told::ItemComment;
+use crate::told::{BodyEdit, Untold};
 
 /// What a brief tells that the state does not hold: the texts of comments, which only the log
 /// has, and the branch and diffs of the repository.
@@ -176,12 +176,12 @@ pub fn speaker(state: &State, actor: &Actor) -> String {
     }
 }
 
-/// What to say to a session whose wait is over: what was written for it and not told yet, the
-/// `untold` comments of [`State::untold`], and what finished dependencies left.
+/// What to say to a session whose wait is over: what was written for it and not told yet,
+/// `untold` as [`State::untold`] gives it, and what finished dependencies left.
 pub fn resumed_text(
     state: &State,
     session: SessionId,
-    untold: &[ItemComment],
+    untold: &Untold,
     sources: &impl Sources,
 ) -> String {
     let mut text = String::from("What you were waiting for is resolved.");
@@ -213,12 +213,12 @@ pub fn resumed_text(
     text
 }
 
-/// What to say to a session the daemon resumed after a restart: that it was, and the `untold`
-/// comments written for it.
+/// What to say to a session the daemon resumed after a restart: that it was, and what was
+/// written for it and is `untold`.
 pub fn restarted_text(
     state: &State,
     session: SessionId,
-    untold: &[ItemComment],
+    untold: &Untold,
     sources: &impl Sources,
 ) -> String {
     let mut text = String::from(
@@ -236,11 +236,12 @@ pub fn restarted_text(
     text
 }
 
-/// The prompt at the end of a turn, `prompt`, after the `untold` comments written for `session`.
+/// The prompt at the end of a turn, `prompt`, after what was written for `session` and is
+/// `untold`.
 pub fn with_untold(
     state: &State,
     session: SessionId,
-    untold: &[ItemComment],
+    untold: &Untold,
     sources: &impl Sources,
     prompt: String,
 ) -> String {
@@ -258,35 +259,77 @@ pub fn with_untold(
     text
 }
 
-/// The comments in `told`, each as a line of a list with who wrote it, its kind and its id; one
-/// on another item than `own`, the item of the session, names the item.
-fn told_lines(
+/// What a submission of `session` says when something written for it is `untold`: that it was not
+/// sent to review, and what was written. The agent reads it, so it counts as told.
+pub fn untold_at_submit(
     state: &State,
-    own: ItemId,
-    told: &[ItemComment],
+    session: SessionId,
+    untold: &Untold,
     sources: &impl Sources,
-) -> Vec<String> {
-    told.iter()
-        .filter_map(|written| {
-            let Some(ItemEntry::Live(item)) = state.item(written.item) else {
-                return None;
-            };
-            let comment = item.comments().get(&written.comment)?;
-            let text = sources.text(written.comment)?;
-            let on = if written.item == own {
-                String::new()
-            } else {
-                format!(" on #{} {}", HashId::short(&written.item), item.title())
-            };
-            Some(format!(
-                "\n- {}{on} ({} {}): {}",
-                speaker(state, &comment.by),
-                comment.kind.label(),
-                written.comment.short(),
-                in_item(&text)
-            ))
-        })
+) -> String {
+    let mut text = String::from(
+        "Your submission was not sent to review: this was written for you while you worked, and \
+         you were not told it yet:",
+    );
+    if let Some(folded) = state.session(session) {
+        told_lines(state, folded.item(), untold, sources)
+            .iter()
+            .for_each(|line| text.push_str(line));
+    }
+    text.push_str(
+        "\n\nIf the work stays as it is, submit again: checks that passed on it do not run again. \
+         Otherwise change the work first, then submit.",
+    );
+    text
+}
+
+/// What is `untold`, each as a line of a list: a comment with who wrote it, its kind and its id,
+/// and the item when it is on another one than `own`, the item of the session; an edit of the
+/// body with who made it and the body as it is now.
+fn told_lines(state: &State, own: ItemId, untold: &Untold, sources: &impl Sources) -> Vec<String> {
+    let comments = untold.comments.iter().filter_map(|written| {
+        let Some(ItemEntry::Live(item)) = state.item(written.item) else {
+            return None;
+        };
+        let comment = item.comments().get(&written.comment)?;
+        let text = sources.text(written.comment)?;
+        let on = if written.item == own {
+            String::new()
+        } else {
+            format!(" on #{} {}", HashId::short(&written.item), item.title())
+        };
+        Some(format!(
+            "\n- {}{on} ({} {}): {}",
+            speaker(state, &comment.by),
+            comment.kind.label(),
+            written.comment.short(),
+            in_item(&text)
+        ))
+    });
+    comments
+        .chain(untold.body.and_then(|edit| body_edited(state, edit)))
         .collect()
+}
+
+/// An edit of the body as a line of a list: who made it, and the whole body as it is now. The
+/// whole body rather than what changed: the steps are numbered in it, so a step the agent ticks
+/// is one it sees, and an edit that won over another does not read as a change from a version
+/// the agent never saw.
+fn body_edited(state: &State, edit: BodyEdit) -> Option<String> {
+    let Some(ItemEntry::Live(item)) = state.item(edit.item) else {
+        return None;
+    };
+    let body = item.body().render_numbered();
+    let body = if body.trim().is_empty() {
+        " (empty)".to_string()
+    } else {
+        format!("\n  {}", in_item(&body))
+    };
+    Some(format!(
+        "\n- {} edited the body of #{}; it reads now:{body}",
+        speaker(state, item.body_by()),
+        HashId::short(&item.id()),
+    ))
 }
 
 /// Everything said on the item, oldest first.

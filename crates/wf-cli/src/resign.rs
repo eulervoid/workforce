@@ -379,8 +379,8 @@ fn move_transcripts(data: &DataDir, resigned: &Resigned, moved: &mut Moved) -> a
                 continue;
             };
             if rest == RECORD_SUFFIX {
-                wf_daemon::copy_session_record(&from, old_session, &to, new_session, |comment| {
-                    resigned.comment(comment)
+                wf_daemon::copy_session_record(&from, old_session, &to, new_session, |event| {
+                    resigned.event(event)
                 })?;
             } else {
                 std::fs::copy(from.join(&file), to.join(format!("{new_session}.{rest}")))?;

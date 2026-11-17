@@ -8,6 +8,7 @@ use crate::lifecycle::{
 use crate::session::{CommitId, EndReason, MachineFault, SessionRole, Verdict};
 use crate::state::State;
 use crate::testing::*;
+use crate::told::{Told, Untold};
 use crate::validate::PolicyViolation;
 
 fn commit() -> CommitId {
@@ -821,10 +822,14 @@ fn a_session_is_told_what_others_wrote_on_its_item_and_what_mentions_it_elsewher
         .collect();
     assert_eq!(for_it, written);
 
-    let told = [written[0]].into();
+    let told = Told {
+        comments: [written[0]].into(),
+        ..scene.state.told_in_brief(session)
+    };
     let untold: Vec<_> = scene
         .state
         .untold(session, &told)
+        .comments
         .into_iter()
         .map(|written| written.comment)
         .collect();
@@ -863,8 +868,9 @@ fn a_session_without_told_comments_kept_was_told_what_came_before_its_last_promp
     scene.say(&mut texts, comment(task, "after"), "after");
     let told = scene.state.told_before(session, prompted);
     let untold = scene.state.untold(session, &told);
-    assert_eq!(untold.len(), 1);
-    assert_eq!(texts.0[&untold[0].comment], "after");
+    assert_eq!(untold.comments.len(), 1);
+    assert_eq!(texts.0[&untold.comments[0].comment], "after");
+    assert_eq!(untold.body, None, "the body was written before");
 }
 
 #[test]
@@ -875,12 +881,7 @@ fn a_restarted_session_is_told_what_it_was_not_told() {
     let task = scene.item(create("task", "work"));
     let session = scene.start(task);
     scene.say(&mut texts, comment(task, "earlier note"), "earlier note");
-    let told = scene
-        .state
-        .written_for(session)
-        .into_iter()
-        .map(|written| written.comment)
-        .collect();
+    let told = scene.state.told_in_brief(session);
     let quiet = restarted_text(
         &scene.state,
         session,
@@ -897,7 +898,7 @@ fn a_restarted_session_is_told_what_it_was_not_told() {
     assert!(
         text.contains(&format!(
             "Written for you since:\n- @ada (change request {}): use serde",
-            untold[0].comment.short()
+            untold.comments[0].comment.short()
         )),
         "{text}"
     );
@@ -917,12 +918,7 @@ fn a_resumed_session_is_told_the_answers_and_what_its_dependencies_left() {
     scene.apply(depends_on(task, first));
     let session = scene.start(task);
     scene.say(&mut texts, comment(task, "old"), "old");
-    let told = scene
-        .state
-        .written_for(session)
-        .into_iter()
-        .map(|written| written.comment)
-        .collect();
+    let told = scene.state.told_in_brief(session);
     scene.say_as_agent(
         &mut texts,
         session,
@@ -966,7 +962,13 @@ fn the_prompt_at_the_end_of_a_turn_tells_the_comments_from_elsewhere_by_their_it
     let elsewhere = scene.item(create("task", "elsewhere"));
     let session = scene.start(task);
     assert_eq!(
-        with_untold(&scene.state, session, &[], &texts, "Continue.".into()),
+        with_untold(
+            &scene.state,
+            session,
+            &Untold::default(),
+            &texts,
+            "Continue.".into()
+        ),
         "Continue."
     );
     scene.say(
@@ -974,16 +976,90 @@ fn the_prompt_at_the_end_of_a_turn_tells_the_comments_from_elsewhere_by_their_it
         comment(elsewhere, "@coder mind the API"),
         "@coder mind the API",
     );
-    let untold = scene.state.untold(session, &Default::default());
+    let untold = scene
+        .state
+        .untold(session, &scene.state.told_in_brief(session));
+    let untold = Untold {
+        comments: scene.state.written_for(session),
+        ..untold
+    };
     let text = with_untold(&scene.state, session, &untold, &texts, "Continue.".into());
     assert_eq!(
         text,
         format!(
             "Written for you during your turn:\n- @ada on #{} elsewhere (comment {}): @coder mind the API\n\nContinue.",
             elsewhere.short(),
-            untold[0].comment.short()
+            untold.comments[0].comment.short()
         )
     );
+}
+
+#[test]
+fn a_session_is_told_an_edit_of_its_item_body_by_someone_else_once() {
+    use crate::brief::with_untold;
+    use crate::event::Change;
+    let mut scene = Scene::new();
+    let mut texts = Texts(Default::default());
+    let task = scene.item(create("task", "work"));
+    let session = scene.start(task);
+    let mut told = scene.state.told_in_brief(session);
+    assert!(
+        scene.state.untold(session, &told).is_empty(),
+        "the brief told the body"
+    );
+
+    scene.apply(edit(
+        task,
+        Change::Body("Use sqlite.\n\n- [ ] migrate".into()),
+    ));
+    let untold = scene.state.untold(session, &told);
+    assert_eq!(untold.body.map(|edit| edit.item), Some(task));
+    let text = with_untold(&scene.state, session, &untold, &texts, "Continue.".into());
+    assert_eq!(
+        text,
+        format!(
+            "Written for you during your turn:\n- @ada edited the body of #{}; it reads now:\n  \
+             Use sqlite.\n  \n  - [ ] 1. migrate\n\nContinue.",
+            task.short()
+        )
+    );
+
+    told.extend(untold.told());
+    assert!(scene.state.untold(session, &told).is_empty(), "told once");
+
+    scene.say_as_agent(
+        &mut texts,
+        session,
+        edit(task, Change::Body("Use postgres.".into())),
+        "",
+    );
+    assert!(
+        scene.state.untold(session, &told).is_empty(),
+        "its own edit is not told to it"
+    );
+}
+
+#[test]
+fn a_submission_with_something_untold_says_what_it_is() {
+    use crate::brief::untold_at_submit;
+    use crate::event::Change;
+    let mut scene = Scene::new();
+    let mut texts = Texts(Default::default());
+    let task = scene.item(create("task", "work"));
+    let session = scene.start(task);
+    let told = scene.state.told_in_brief(session);
+    scene.say(&mut texts, comment(task, "also docs"), "also docs");
+    scene.apply(edit(task, Change::Body("Use sqlite.".into())));
+
+    let untold = scene.state.untold(session, &told);
+    let text = untold_at_submit(&scene.state, session, &untold, &texts);
+    assert!(
+        text.starts_with("Your submission was not sent to review"),
+        "{text}"
+    );
+    assert!(text.contains(": also docs"), "{text}");
+    assert!(text.contains("it reads now:\n  Use sqlite."), "{text}");
+    assert!(text.contains("submit again"), "{text}");
 }
 
 #[test]

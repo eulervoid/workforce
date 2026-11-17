@@ -1,14 +1,70 @@
-//! Which comments a live session is told: those on its item that someone else wrote, and those
-//! elsewhere that mention the session or its agent. The daemon that runs the session keeps what it
-//! told, and tells the rest with the next prompt.
+//! What a live session is told: the comments on its item that someone else wrote, those elsewhere
+//! that mention the session or its agent, and an edit of its item's body that someone else made.
+//! The daemon that runs the session keeps what it told, and tells the rest with the next prompt.
 
 use std::collections::BTreeSet;
 
 use crate::hlc::Hlc;
-use crate::id::{CommentId, ItemId, SessionId};
+use crate::id::{CommentId, EventId, ItemId, SessionId};
+use crate::identity::Actor;
+use crate::item::ItemEntry;
 use crate::refs::Token;
 use crate::resolve::MentionTarget;
 use crate::state::State;
+
+/// What a session was told of what was written for it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Told {
+    pub comments: BTreeSet<CommentId>,
+    /// The version of its item's body it was told last, by the event that wrote it; `None` when
+    /// it is not known to have been told any.
+    pub body: Option<EventId>,
+}
+
+impl Told {
+    /// Adds what `more` tells: its comments, and its body when it tells one.
+    pub fn extend(&mut self, more: Told) {
+        self.comments.extend(more.comments);
+        if more.body.is_some() {
+            self.body = more.body;
+        }
+    }
+}
+
+/// An edit of the body of the session's item that the session was not told: the body as it is
+/// now, which someone else wrote.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BodyEdit {
+    pub item: ItemId,
+    /// The event that wrote the body as it is.
+    pub version: EventId,
+}
+
+/// What was written for a session that it was not told.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Untold {
+    /// Oldest first.
+    pub comments: Vec<ItemComment>,
+    pub body: Option<BodyEdit>,
+}
+
+impl Untold {
+    pub fn is_empty(&self) -> bool {
+        self.comments.is_empty() && self.body.is_none()
+    }
+
+    /// What the session is told once it is told this.
+    pub fn told(&self) -> Told {
+        Told {
+            comments: self
+                .comments
+                .iter()
+                .map(|written| written.comment)
+                .collect(),
+            body: self.body.map(|edit| edit.version),
+        }
+    }
+}
 
 /// A comment, with the item it is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -75,21 +131,65 @@ impl State {
         written
     }
 
-    /// The comments written for `session` that are not among those it was `told`, oldest first.
-    pub fn untold(&self, session: SessionId, told: &BTreeSet<CommentId>) -> Vec<ItemComment> {
-        self.written_for(session)
+    /// What was written for `session` that it was not `told`: the comments for it it was not told,
+    /// and the body of its item when someone else wrote it since the version it was told.
+    pub fn untold(&self, session: SessionId, told: &Told) -> Untold {
+        let comments = self
+            .written_for(session)
             .into_iter()
-            .filter(|written| !told.contains(&written.comment))
-            .collect()
+            .filter(|written| !told.comments.contains(&written.comment))
+            .collect();
+        let body = self.session(session).and_then(|folded| {
+            let Some(ItemEntry::Live(item)) = self.item(folded.item()) else {
+                return None;
+            };
+            let by_itself =
+                matches!(item.body_by(), Actor::Agent { session: by, .. } if *by == session);
+            (told.body != Some(item.body_version()) && !by_itself).then_some(BodyEdit {
+                item: item.id(),
+                version: item.body_version(),
+            })
+        });
+        Untold { comments, body }
+    }
+
+    /// What the brief of `session` tells: every comment written for it, and the body of its item
+    /// as it is.
+    pub fn told_in_brief(&self, session: SessionId) -> Told {
+        Told {
+            comments: self
+                .written_for(session)
+                .into_iter()
+                .map(|written| written.comment)
+                .collect(),
+            body: self.body_version_of(session).map(|(_, version)| version),
+        }
     }
 
     /// What `session` counts as told when only the time of its last prompt, `prompted_ms`, is
-    /// known: every comment for it written until then.
-    pub fn told_before(&self, session: SessionId, prompted_ms: u64) -> BTreeSet<CommentId> {
-        self.written_for_at(session)
-            .into_iter()
-            .filter(|(at, _)| at.wall_ms() <= prompted_ms)
-            .map(|(_, written)| written.comment)
-            .collect()
+    /// known: every comment for it written until then, and the body of its item if it was written
+    /// until then.
+    pub fn told_before(&self, session: SessionId, prompted_ms: u64) -> Told {
+        Told {
+            comments: self
+                .written_for_at(session)
+                .into_iter()
+                .filter(|(at, _)| at.wall_ms() <= prompted_ms)
+                .map(|(_, written)| written.comment)
+                .collect(),
+            body: self
+                .body_version_of(session)
+                .filter(|(at, _)| at.wall_ms() <= prompted_ms)
+                .map(|(_, version)| version),
+        }
+    }
+
+    /// When the body of the item of `session` was written as it is, and by which event.
+    fn body_version_of(&self, session: SessionId) -> Option<(Hlc, EventId)> {
+        let Some(ItemEntry::Live(item)) = self.item(self.session(session)?.item()) else {
+            return None;
+        };
+        let stamp = item.body.stamp();
+        Some((stamp.hlc, stamp.id))
     }
 }

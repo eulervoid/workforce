@@ -1,15 +1,14 @@
 //! What a session is told: its brief, what happened while it was parked, and what happened while
 //! the daemon was down.
 
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use wf_core::brief::{Brief, Sources, restarted_text, resumed_text, with_untold};
+use wf_core::brief::{Brief, Sources, restarted_text, resumed_text, untold_at_submit, with_untold};
 use wf_core::event::EventBody;
 use wf_core::id::{CommentId, EventId, ItemId, SessionId};
 use wf_core::session::{CommitId, SessionRole};
 use wf_core::state::State;
-use wf_core::told::ItemComment;
+use wf_core::told::{Told, Untold};
 use wf_store::RedbStore;
 use wf_vcs::{Work, diverged_ref, item_branch};
 
@@ -52,24 +51,24 @@ impl Sources for Logged<'_> {
     }
 }
 
-/// A prompt for a session, and the comments it tells.
+/// A prompt for a session, and what of what was written for it it tells.
 pub(super) struct Prompt {
     pub(super) text: String,
-    pub(super) tells: Vec<CommentId>,
+    pub(super) tells: Told,
 }
 
 impl Prompt {
-    /// A prompt that tells no comment.
+    /// A prompt that tells nothing written for the session.
     pub(super) fn plain(text: String) -> Self {
         Prompt {
             text,
-            tells: Vec::new(),
+            tells: Told::default(),
         }
     }
 }
 
 /// The first prompt of a session: its brief, which tells every comment written for the session so
-/// far. `Err` says why there is none; a review that cannot show the change it reviews has none, so
+/// far and the body of its item. `Err` says why there is none; a review that cannot show the change it reviews has none, so
 /// that nothing is approved unseen.
 pub(super) async fn brief(loaded: &Arc<Loaded>, run: &Run) -> Result<Prompt, String> {
     let diff = match &run.role {
@@ -116,11 +115,7 @@ pub(super) async fn brief(loaded: &Arc<Loaded>, run: &Run) -> Result<Prompt, Str
             let state = replica.state();
             Brief::of(state, session, &sources).map(|brief| Prompt {
                 text: brief.render(),
-                tells: state
-                    .written_for(session)
-                    .into_iter()
-                    .map(|written| written.comment)
-                    .collect(),
+                tells: state.told_in_brief(session),
             })
         })
         .await
@@ -130,7 +125,7 @@ pub(super) async fn brief(loaded: &Arc<Loaded>, run: &Run) -> Result<Prompt, Str
 
 /// What to say when a parked session can go on: what was written for it and not `told` yet, and
 /// what finished dependencies left.
-pub(super) async fn resumed(loaded: &Arc<Loaded>, run: &Run, told: &BTreeSet<CommentId>) -> Prompt {
+pub(super) async fn resumed(loaded: &Arc<Loaded>, run: &Run, told: &Told) -> Prompt {
     telling(loaded, run, told, |state, session, untold, sources| {
         resumed_text(state, session, untold, sources)
     })
@@ -140,11 +135,7 @@ pub(super) async fn resumed(loaded: &Arc<Loaded>, run: &Run, told: &BTreeSet<Com
 
 /// What to say to a session the daemon resumed after a restart: that it was, and what was written
 /// for it and not `told` yet.
-pub(super) async fn restarted(
-    loaded: &Arc<Loaded>,
-    run: &Run,
-    told: &BTreeSet<CommentId>,
-) -> Prompt {
+pub(super) async fn restarted(loaded: &Arc<Loaded>, run: &Run, told: &Told) -> Prompt {
     telling(loaded, run, told, |state, session, untold, sources| {
         restarted_text(state, session, untold, sources)
     })
@@ -157,7 +148,7 @@ pub(super) async fn restarted(
 pub(super) async fn after_turn(
     loaded: &Arc<Loaded>,
     run: &Run,
-    told: &BTreeSet<CommentId>,
+    told: &Told,
     prompt: String,
 ) -> Prompt {
     let fallback = prompt.clone();
@@ -168,13 +159,13 @@ pub(super) async fn after_turn(
     .unwrap_or_else(|| Prompt::plain(fallback))
 }
 
-/// The prompt `text` writes from the comments written for the session and not `told` yet; `None`
-/// when the workforce cannot be read.
+/// The prompt `text` writes from what was written for the session and not `told` yet; `None` when
+/// the workforce cannot be read.
 async fn telling(
     loaded: &Arc<Loaded>,
     run: &Run,
-    told: &BTreeSet<CommentId>,
-    text: impl FnOnce(&State, SessionId, &[ItemComment], &Logged<'_>) -> String + Send + 'static,
+    told: &Told,
+    text: impl FnOnce(&State, SessionId, &Untold, &Logged<'_>) -> String + Send + 'static,
 ) -> Option<Prompt> {
     let session = run.session;
     let told = told.clone();
@@ -190,9 +181,39 @@ async fn telling(
             let untold = state.untold(session, &told);
             Prompt {
                 text: text(state, session, &untold, &sources),
-                tells: untold.into_iter().map(|written| written.comment).collect(),
+                tells: untold.told(),
             }
         })
         .await
         .ok()
+}
+
+/// What a submission of the session says when something written for it is not `told` yet, and
+/// what that tells; `None` when nothing is, or the workforce cannot be read.
+pub(super) async fn untold_at_submission(
+    loaded: &Arc<Loaded>,
+    session: SessionId,
+    told: Told,
+) -> Option<Prompt> {
+    loaded
+        .storage
+        .with(move |replica| {
+            let state = replica.state();
+            let untold = state.untold(session, &told);
+            if untold.is_empty() {
+                return None;
+            }
+            let sources = Logged {
+                store: replica.store(),
+                diff: String::new(),
+                apart: Vec::new(),
+            };
+            Some(Prompt {
+                text: untold_at_submit(state, session, &untold, &sources),
+                tells: untold.told(),
+            })
+        })
+        .await
+        .ok()
+        .flatten()
 }

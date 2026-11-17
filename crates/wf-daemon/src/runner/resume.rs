@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use wf_core::id::{CommentId, HashId, SessionId, WorkforceId};
+use wf_core::id::{CommentId, EventId, HashId, SessionId, WorkforceId};
 use wf_core::lifecycle::{Interruption, SessionEnd, TurnOutcome};
 use wf_core::state::State;
 use wf_vcs::GitCli;
@@ -31,6 +31,9 @@ pub(crate) struct AgentSessionRecord {
     /// The comments written for the session that its prompts told so far, kept once the agent
     /// accepted the prompt; `None` in a record older than this field.
     pub(crate) told: Option<BTreeSet<CommentId>>,
+    /// The version of the body of its item that its prompts told last, by the event that wrote
+    /// it, kept with `told`; `None` in a record older than this field.
+    pub(crate) told_body: Option<EventId>,
 }
 
 /// Where the record of `session` is kept, beside its transcript.
@@ -45,21 +48,24 @@ pub fn session_model(transcripts: &Path, session: SessionId) -> Option<String> {
 }
 
 /// Copies the record of `old` in `from` as the record of `new` in `to`, for `wf import --resign`:
-/// the comments it told are named by `comment`, and those it does not name are left out. `false`
-/// when there is no readable record of `old`.
+/// the comments and the body it told are named by `event`, and those it does not name are left
+/// out. `false` when there is no readable record of `old`.
 pub fn copy_session_record(
     from: &Path,
     old: SessionId,
     to: &Path,
     new: SessionId,
-    comment: impl Fn(CommentId) -> Option<CommentId>,
+    event: impl Fn(EventId) -> Option<EventId>,
 ) -> std::io::Result<bool> {
     let Some(mut record) = AgentSessionRecord::read(&record_path(from, old)) else {
         return Ok(false);
     };
-    record.told = record
-        .told
-        .map(|told| told.into_iter().filter_map(&comment).collect());
+    record.told = record.told.map(|told| {
+        told.into_iter()
+            .filter_map(|comment| event(comment.into()).map(CommentId::from))
+            .collect()
+    });
+    record.told_body = record.told_body.and_then(&event);
     record.write(&record_path(to, new))?;
     Ok(true)
 }

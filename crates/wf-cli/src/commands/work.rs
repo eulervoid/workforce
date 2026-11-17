@@ -170,6 +170,7 @@ fn end(
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
+        EndAnswer::Untold { told } => bail!("{told}"),
     };
     emit(
         json,
