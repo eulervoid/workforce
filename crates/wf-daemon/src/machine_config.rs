@@ -786,7 +786,10 @@ mod tests {
         else {
             panic!("`[check] sandbox` is refused");
         };
-        assert!(error.message().contains("unknown field `sandbox`"), "{error}");
+        assert!(
+            error.message().contains("unknown field `sandbox`"),
+            "{error}"
+        );
     }
 
     #[test]
