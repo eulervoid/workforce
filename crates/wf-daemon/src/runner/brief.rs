@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use wf_core::brief::{Brief, Sources, restarted_text, resumed_text, with_untold};
+use wf_core::brief::{Brief, Sources, restarted_text, resumed_text, untold_at_submit, with_untold};
 use wf_core::event::EventBody;
 use wf_core::id::{CommentId, EventId, ItemId, SessionId};
 use wf_core::session::{CommitId, SessionRole};
@@ -186,4 +186,34 @@ async fn telling(
         })
         .await
         .ok()
+}
+
+/// What a submission of the session says when something written for it is not `told` yet, and
+/// what that tells; `None` when nothing is, or the workforce cannot be read.
+pub(super) async fn untold_at_submission(
+    loaded: &Arc<Loaded>,
+    session: SessionId,
+    told: Told,
+) -> Option<Prompt> {
+    loaded
+        .storage
+        .with(move |replica| {
+            let state = replica.state();
+            let untold = state.untold(session, &told);
+            if untold.is_empty() {
+                return None;
+            }
+            let sources = Logged {
+                store: replica.store(),
+                diff: String::new(),
+                apart: Vec::new(),
+            };
+            Some(Prompt {
+                text: untold_at_submit(state, session, &untold, &sources),
+                tells: untold.told(),
+            })
+        })
+        .await
+        .ok()
+        .flatten()
 }

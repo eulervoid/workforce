@@ -26,7 +26,7 @@ use wf_net::{ChangesAnswer, DiffAnswer, WorkAt};
 use crate::caller::{Caller, Token};
 use crate::founding::Founding;
 
-pub const PROTOCOL_VERSION: u32 = 36;
+pub const PROTOCOL_VERSION: u32 = 37;
 
 /// A frame holds this many events at most, so a long log does not need one huge frame.
 pub const EVENTS_PER_PAGE: usize = 512;
@@ -257,6 +257,9 @@ pub enum EndAnswer {
     Checking {
         checks: Vec<wf_core::name::CommandName>,
     },
+    /// A submission is refused while something written for the session was not told to it yet:
+    /// this says what, and counts as told, since the agent reads it.
+    Untold { told: String },
 }
 
 /// What the daemon answers a [`Call`] with: what the call asks for, or why it failed. Each call
@@ -742,12 +745,12 @@ mod tests {
         ),
     ];
 
-    const GOLDEN_PROTOCOL_VERSION: u32 = 36;
+    const GOLDEN_PROTOCOL_VERSION: u32 = 37;
     const GOLDEN_REPLIES: [(&str, usize, &str); 11] = [
         (
             "State",
-            21220,
-            "52r3fdn7my6vuuxjcrwdap4he2qn7u6lwo3756az2whlddk7vlpq",
+            21390,
+            "vrpc3qb7hhd55zdrptowcvvl4yvfthcsblw62yfzleanjnhooj4a",
         ),
         (
             "Permissions",

@@ -10,9 +10,10 @@ use tokio::task::AbortHandle;
 use wf_core::event::{CommentKind, Commented, EventBody};
 use wf_core::id::{CommentId, HashId, ItemId, SessionId, WorkforceId};
 use wf_core::identity::Actor;
-use wf_core::lifecycle::{AfterFailedChecks, Finish, SessionEnd};
+use wf_core::lifecycle::{AfterFailedChecks, Finish};
 use wf_core::policy::CheckConfig;
 use wf_core::session::CommitId;
+use wf_core::told::Told;
 use wf_vcs::{GitCli, MergeTree};
 
 use super::check::{Blame, CheckStage, FailedCheck, told_all};
@@ -30,8 +31,12 @@ pub(crate) struct SubmissionChecks {
 enum Checks {
     /// Running on the merge of `commit`.
     Running { commit: CommitId, task: AbortHandle },
-    /// Passed on the merge of `commit`, so that submitting it ends the session.
-    Passed { commit: CommitId },
+    /// Passed on the merge of `commit`: the session ends with it as `finish` says, once its task
+    /// found nothing untold for it.
+    Passed { commit: CommitId, finish: Finish },
+    /// Passed on the merge of `commit`, and the session went on, as it was told what was written
+    /// meanwhile: submitting `commit` again runs no check.
+    Checked { commit: CommitId },
     /// Failed by the work's fault: the next prompt of the session, which has not been given yet.
     Failed(ChecksFailed),
 }
@@ -73,19 +78,41 @@ impl SubmissionChecks {
         matches!(self.lock().get(&session), Some(Checks::Running { .. }))
     }
 
-    /// Whether the session waits for its checks, which run or have passed and end it.
-    fn is_pending(&self, session: SessionId) -> bool {
-        matches!(
-            self.lock().get(&session),
-            Some(Checks::Running { .. } | Checks::Passed { .. })
-        )
-    }
-
-    /// The commit whose checks of `session` passed.
+    /// The commit whose checks of `session` passed, which the session is to end with.
     pub(super) fn passed(&self, session: SessionId) -> Option<CommitId> {
         match self.lock().get(&session) {
-            Some(Checks::Passed { commit }) => Some(*commit),
-            Some(Checks::Running { .. } | Checks::Failed { .. }) | None => None,
+            Some(Checks::Passed { commit, .. }) => Some(*commit),
+            Some(Checks::Running { .. } | Checks::Checked { .. } | Checks::Failed { .. })
+            | None => None,
+        }
+    }
+
+    /// Whether the checks of `session` passed on the merge of `commit`.
+    fn passed_on(&self, session: SessionId, commit: CommitId) -> bool {
+        match self.lock().get(&session) {
+            Some(Checks::Passed { commit: passed, .. } | Checks::Checked { commit: passed }) => {
+                *passed == commit
+            }
+            Some(Checks::Running { .. } | Checks::Failed { .. }) | None => false,
+        }
+    }
+
+    /// How the session ends, now that its checks passed.
+    pub(super) fn passed_finish(&self, session: SessionId) -> Option<Finish> {
+        match self.lock().get(&session) {
+            Some(Checks::Passed { finish, .. }) => Some(finish.clone()),
+            Some(Checks::Running { .. } | Checks::Checked { .. } | Checks::Failed { .. })
+            | None => None,
+        }
+    }
+
+    /// The session goes on after its checks passed, as it is told what was written meanwhile:
+    /// it ends when it submits again, and a submission of the same commit runs no check.
+    pub(super) fn went_on(&self, session: SessionId) {
+        let mut sessions = self.lock();
+        if let Some(Checks::Passed { commit, .. }) = sessions.get(&session) {
+            let commit = *commit;
+            sessions.insert(session, Checks::Checked { commit });
         }
     }
 
@@ -95,8 +122,7 @@ impl SubmissionChecks {
         let mut sessions = self.lock();
         let pending = matches!(
             sessions.get(&session),
-            Some(Checks::Running { commit: pending, .. } | Checks::Passed { commit: pending })
-                if *pending == commit
+            Some(Checks::Running { commit: pending, .. }) if *pending == commit
         );
         if pending {
             match settled {
@@ -108,13 +134,13 @@ impl SubmissionChecks {
         self.changed.notify_waiters();
     }
 
-    /// Completes once the session does not wait for its checks any more.
+    /// Completes once the checks of the session do not run any more.
     pub(super) async fn until_settled(&self, session: SessionId) {
         loop {
             let changed = self.changed.notified();
             tokio::pin!(changed);
             changed.as_mut().enable();
-            if !self.is_pending(session) {
+            if !self.is_running(session) {
                 return;
             }
             changed.await;
@@ -154,10 +180,9 @@ pub(super) struct Submission {
 }
 
 impl Daemon {
-    /// Whether the submission of `commit` by `session` has been checked: its checks passed, or
-    /// the policy has none.
+    /// Whether the submission of `commit` by `session` has been checked: its checks passed.
     pub(super) fn submission_checked(&self, session: SessionId, commit: CommitId) -> bool {
-        self.submissions.passed(session) == Some(commit)
+        self.submissions.passed_on(session, commit)
     }
 
     /// The checks of the policy to run on the merge at submission, in either merge mode; none
@@ -171,7 +196,8 @@ impl Daemon {
 
     /// Starts the checks of a submission in the background, and answers that they run. The session
     /// goes on until they are done: the agent's next prompt tells what failed, and when they pass
-    /// the session ends as the agent said.
+    /// the task of the session ends it as the agent said, unless something was written for it
+    /// meanwhile.
     pub(super) fn begin_submission_checks(
         self: &Arc<Self>,
         loaded: &Arc<Loaded>,
@@ -214,7 +240,7 @@ impl Daemon {
     }
 
     /// Runs `checks` on the merge of the submitted work and tells what follows from it: `None` when
-    /// nothing is left to tell the session, as when its submission went through.
+    /// nothing is left to tell the session.
     async fn check_submission(
         self: &Arc<Self>,
         loaded: &Arc<Loaded>,
@@ -260,14 +286,17 @@ impl Daemon {
         if by_work.is_empty() {
             self.submission_passed(loaded, submission, &target, &not_by_work)
                 .await?;
-            return Ok(None);
+            return Ok(Some(Checks::Passed {
+                commit,
+                finish: submission.finish.clone(),
+            }));
         }
         self.submission_failed(loaded, submission, &target, &by_work, &not_by_work)
             .await
     }
 
-    /// Tells the principal of the checks that failed for another reason than the work, and ends the
-    /// session as the agent said, now that the checks passed.
+    /// Tells the principal of the checks that failed for another reason than the work, and leaves
+    /// the session to its task to end, now that the checks passed.
     async fn submission_passed(
         self: &Arc<Self>,
         loaded: &Arc<Loaded>,
@@ -276,37 +305,28 @@ impl Daemon {
         not_by_work: &[FailedCheck],
     ) -> Result<(), SessionError> {
         // Before the session ends, so that the item goes to review with the blocker open, and
-        // the merge waits for the principal.
+        // the merge waits for the principal. The blockers are for the principal, not the session:
+        // they count as told to it.
         if !not_by_work.is_empty() {
             let state = self.snapshot(loaded).await?;
             let principal = self.principal_of_device(&state)?;
+            let mut blockers = Told::default();
             for failed in not_by_work {
                 let text = failed.told(target);
-                self.comment_to_principal(
-                    loaded,
-                    &state,
-                    principal,
-                    submission.item,
-                    CommentKind::Blocker,
-                    text,
-                )
-                .await?;
+                let blocker = self
+                    .comment_to_principal(
+                        loaded,
+                        &state,
+                        principal,
+                        submission.item,
+                        CommentKind::Blocker,
+                        text,
+                    )
+                    .await?;
+                blockers.comments.insert(blocker);
             }
+            self.records.tell_now(submission.session, blockers)?;
         }
-        self.submissions.settle(
-            submission.session,
-            submission.commit,
-            Some(Checks::Passed {
-                commit: submission.commit,
-            }),
-        );
-        self.finish_session(
-            submission.workforce,
-            loaded,
-            submission.session,
-            SessionEnd::Finish(submission.finish.clone()),
-        )
-        .await?;
         Ok(())
     }
 

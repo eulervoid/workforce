@@ -191,6 +191,16 @@ impl Daemon {
                 head,
             }))
             .map_err(|violation| SessionError::Authoring(violation.into()))?;
+        // A submission made without knowing what was written for the session meanwhile is
+        // refused, before any check runs, with what that was.
+        if let SessionEnd::Finish(Finish::Submit { .. }) = &end
+            && let Some(told) = self.records.told(session)
+            && let Some(untold) = super::brief::untold_at_submission(loaded, session, told).await
+        {
+            self.records.tell_now(session, untold.tells)?;
+            self.submissions.went_on(session);
+            return Ok(EndAnswer::Untold { told: untold.text });
+        }
         // The checks of the policy run on the submission before anyone reviews it.
         if let (SessionEnd::Finish(finish @ Finish::Submit { .. }), Some(commit)) = (&end, head)
             && !self.submission_checked(session, commit)

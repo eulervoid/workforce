@@ -10,20 +10,21 @@ use jiff::Timestamp;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 use wf_core::id::{HashId, SessionId};
-use wf_core::lifecycle::{Interruption, Resume, SessionEnd, TurnOutcome};
+use wf_core::lifecycle::{Finish, Interruption, Resume, SessionEnd, TurnOutcome};
 use wf_core::session::{CommitId, HarnessFault, MachineFault, SessionRole};
 use wf_core::state::State;
 use wf_core::told::Told;
 use wf_harness::{AgentSessionId, Conversation, Launch, Opening};
 use wf_vcs::{ImportMode, StoppedRebase};
 
-use super::brief::{Prompt, after_turn, brief, restarted, resumed};
+use super::brief::{Prompt, after_turn, brief, restarted, resumed, untold_at_submission};
 use super::resume::AgentSessionRecord;
 use super::snapshots::SnapshotPoint;
 use super::start::sandboxed;
 use super::{Begin, CANCEL_GRACE, End, GRACE, Run, SILENCE_LIMIT, START_TIMEOUT, Stop, blocking};
 use crate::faults::Faults;
 use crate::machine_config::SandboxConfig;
+use crate::proto::EndAnswer;
 use crate::{Daemon, Loaded};
 
 /// The task of one session: runs the harness, and ends the session if nobody else does.
@@ -454,12 +455,28 @@ async fn turns(
         // they are done. The daemon runs them, not the agent, so the wait does not count against
         // the session's time.
         let waiting_since = Instant::now();
-        tokio::select! {
-            () = daemon.submissions.until_settled(run.session) => {}
-            Some(_) = stopped.recv() => return End::Over,
-        }
+        let went_on = loop {
+            tokio::select! {
+                () = daemon.submissions.until_settled(run.session) => {}
+                Some(_) = stopped.recv() => return End::Over,
+            }
+            let Some(finish) = daemon.submissions.passed_finish(run.session) else {
+                break None;
+            };
+            match end_submitted(daemon, loaded, run, finish).await {
+                Submitted::Ended => return End::Over,
+                Submitted::WentOn(prompt) => break Some(prompt),
+                Submitted::Checking => {}
+            }
+        };
         let waited = waiting_since.elapsed();
         deadline = deadline.map(|deadline| deadline + waited);
+        if let Some(went_on) = went_on {
+            last_head = branch_head(run);
+            turns_without_commit = 0;
+            prompt = went_on;
+            continue;
+        }
         if let Some(failed) = daemon.submissions.take_failure(run.session) {
             last_head = branch_head(run);
             turns_without_commit = 0;
@@ -512,6 +529,53 @@ async fn turns(
                 }
                 Some(end) => return end,
             },
+        }
+    }
+}
+
+/// What came of ending a session whose checks passed.
+enum Submitted {
+    Ended,
+    /// Something was written for the session meanwhile: it goes on with this prompt, which tells
+    /// it, and submits again or changes the work.
+    WentOn(Prompt),
+    /// Its checks run again.
+    Checking,
+}
+
+/// Ends the session as `finish` says, now that the checks of its submission passed, unless
+/// something was written for it that it was not told: it would have submitted not knowing it.
+async fn end_submitted(
+    daemon: &Arc<Daemon>,
+    loaded: &Arc<Loaded>,
+    run: &Run,
+    finish: Finish,
+) -> Submitted {
+    if let Some(untold) = untold_at_submission(loaded, run.session, told_now(daemon, run)).await {
+        daemon.submissions.went_on(run.session);
+        return Submitted::WentOn(untold);
+    }
+    let ended = daemon
+        .finish_session(
+            run.workforce,
+            loaded,
+            run.session,
+            SessionEnd::Finish(finish),
+        )
+        .await;
+    match ended {
+        Ok(EndAnswer::Ended) => Submitted::Ended,
+        // Written right before the end, which told it as it would have told the agent's own
+        // submission.
+        Ok(EndAnswer::Untold { told }) => Submitted::WentOn(Prompt::plain(told)),
+        Ok(EndAnswer::Checking { .. }) => Submitted::Checking,
+        Err(error) => {
+            daemon.submissions.went_on(run.session);
+            Submitted::WentOn(Prompt::plain(format!(
+                "Your submission passed its checks, but was not sent to review: {}\nSubmit \
+                 again to try again; the checks do not run again on the same work.",
+                wf_core::error_chain(&error)
+            )))
         }
     }
 }

@@ -9,6 +9,7 @@ use std::sync::Mutex;
 use wf_core::id::SessionId;
 use wf_core::told::Told;
 
+use super::SessionError;
 use super::resume::AgentSessionRecord;
 
 #[derive(Default)]
@@ -76,6 +77,20 @@ impl SessionRecords {
             return Ok(());
         };
         kept.keep_told()
+    }
+
+    /// Tells `session` what `tells` at once and keeps it: the agent read it in the output of its
+    /// own command.
+    pub(super) fn tell_now(&self, session: SessionId, tells: Told) -> Result<(), SessionError> {
+        let mut running = self.lock();
+        let Some(kept) = running.get_mut(&session) else {
+            return Ok(());
+        };
+        kept.told.extend(tells);
+        kept.keep_told().map_err(|source| SessionError::Io {
+            path: kept.path.clone(),
+            source,
+        })
     }
 }
 
