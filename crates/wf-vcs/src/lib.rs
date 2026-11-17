@@ -23,7 +23,7 @@ use wf_core::session::{CommitId, GitOid, SessionRole};
 
 pub use agent_repository::{agent_branch_head, remove_agent_repository};
 pub use bare_repository::REMOTE;
-pub use forge::{Forge, ForgeError, Mergeable, PullRequest, PullRequestState};
+pub use forge::{Forge, ForgeError, GhCli, Mergeable, PullRequest, PullRequestState};
 pub use git::{BRIDGE_DESCRIPTOR, GitCli, inherit_as_bridge};
 pub use item_refs::diverged_ref;
 pub use snapshot::{

@@ -117,7 +117,7 @@ pub(crate) fn git() -> Command {
 /// pipes and sockets close-on-exec in two steps, as there is no `pipe2`; git spawned on one
 /// thread in between inherits what another thread opened, and holds a pipe some other process
 /// reads from open until it exits.
-fn inherit_only_stdio(command: &mut Command) {
+pub(crate) fn inherit_only_stdio(command: &mut Command) {
     // SAFETY: setting close-on-exec only calls functions that are async-signal-safe.
     unsafe {
         command.pre_exec(|| {
