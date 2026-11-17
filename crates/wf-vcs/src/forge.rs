@@ -113,9 +113,14 @@ impl GhCli {
     }
 
     /// Whether `gh` is there and has an account for GitHub, without asking GitHub: what `gh` has
-    /// stored or `GH_TOKEN` gives. The token it prints is never read.
+    /// stored or `GH_TOKEN` gives. The token it prints is never read. Without one, `gh auth token`
+    /// fails with "no oauth token found".
     pub fn logged_in(&self) -> Result<(), ForgeError> {
-        self.run(&["auth", "token"], Stdio::null()).map(drop)
+        match self.run(&["auth", "token"], Stdio::null()) {
+            Ok(_) => Ok(()),
+            Err(ForgeError::Gh { .. }) => Err(ForgeError::NotLoggedIn),
+            Err(error) => Err(error),
+        }
     }
 
     /// Runs `gh` with `args` and returns its standard output, with `stdout` as where it goes.
@@ -628,7 +633,10 @@ mod tests {
         gh.answer("auth-token", "gho_secret\n");
         gh.forge().logged_in().unwrap();
         gh.fail("auth-token", 1, "no oauth token found for github.com");
-        assert!(matches!(gh.forge().logged_in(), Err(ForgeError::Gh { .. })));
+        assert!(matches!(
+            gh.forge().logged_in(),
+            Err(ForgeError::NotLoggedIn)
+        ));
     }
 
     #[test]
