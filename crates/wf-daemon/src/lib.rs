@@ -49,7 +49,8 @@ use wf_store::{ForkError, HistorySource, RedbStore, Replica, StoreError};
 
 pub use data_dir::DataDir;
 pub use faults::{
-    HarnessAtFault, MachineFaults, OutOfSpace, RETRY_HARNESS, Retry, UnrelatedTarget,
+    HarnessAtFault, MachineFaults, OriginUnreachable, OutOfSpace, PushNotOnOrigin, RETRY_HARNESS,
+    Retry, RewrittenOrigin, UnrelatedTarget,
 };
 pub use git_service::{FetchError, run_git_bridge};
 pub use open_files::raise_open_file_limit;
@@ -582,6 +583,11 @@ impl Daemon {
             Arc::clone(&entry),
         ));
         crate::spawn(runner::run_target(
+            Arc::downgrade(self),
+            id,
+            Arc::clone(&entry),
+        ));
+        crate::spawn(runner::run_origin(
             Arc::downgrade(self),
             id,
             Arc::clone(&entry),

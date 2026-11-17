@@ -3,6 +3,10 @@
 //! the chain, forward or, after a move of this device lost a fork, back to the winner; and an item
 //! whose merge lost goes back to `review` to be merged again. A branch that shares no history with
 //! the tip is none of these: it waits for the principal, who adopts it or puts it back.
+//!
+//! In merge mode `origin` the origin moves the target instead of the principal: a move of its
+//! target that goes on from the tip is written as `TargetMoved`, a rewrite waits for the
+//! principal, and a push to `wf` is put back and waits until the origin has it.
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Weak};
@@ -17,6 +21,7 @@ use wf_core::session::CommitId;
 use wf_core::state::State;
 use wf_vcs::{GitCli, VcsError};
 
+use super::origin::followed_origin;
 use super::{SessionError, blocking};
 use crate::{Daemon, Loaded};
 
@@ -30,6 +35,8 @@ const LOOK_FOR_PUSHES: Duration = Duration::from_secs(5);
 #[derive(Default)]
 pub(crate) struct TargetBranch {
     pub(super) seen: tokio::sync::Mutex<Option<CommitId>>,
+    /// Notified when a fetch of the origin's target went through, which may have moved it.
+    pub(super) origin_fetched: tokio::sync::Notify,
     /// For the tests: the heads of the log the follower last finished with.
     #[cfg(test)]
     followed: tokio::sync::watch::Sender<BTreeSet<wf_core::id::EventId>>,
@@ -59,10 +66,48 @@ enum Follow {
     /// It shares no history with the tip: rewritten, or not the repository it should be. It stays
     /// where it is until the principal says.
     Unrelated { branch: CommitId, tip: CommitId },
-    /// The principal pushed: write the move.
+    /// The principal pushed, or in merge mode `origin` the origin moved: write the move.
     Record { commit: CommitId, onto: CommitId },
     /// Forward to the tip, or back to it from a move that lost a fork.
     Moves { from: CommitId, to: CommitId },
+    /// In merge mode `origin`, back to the tip from a push of the principal, which only the
+    /// origin can move it from.
+    PutsBack { push: CommitId, tip: CommitId },
+}
+
+/// What moves the target besides the merges of the workforce, as `[merge] mode` says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mover {
+    /// `local`: the principal, who pushes to `wf`.
+    Principal,
+    /// `origin`: the origin, whose target this device fetches if `fetches`. A push to `wf` is
+    /// not taken.
+    Origin { fetches: bool },
+}
+
+/// What a pass finds of the origin's target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OriginAt {
+    /// Not followed: merge mode `local`, a device that does not fetch it, or nothing fetched yet.
+    NotFollowed,
+    /// The tip it is to be compared with is not here yet.
+    Waits,
+    /// At the tip of the log or behind it.
+    Follows,
+    /// At `origin`, which goes on from the tip: a move to write.
+    MovedOn { origin: CommitId },
+    /// At `origin`, which does not go on from `tip`: rewritten, until the principal adopts it.
+    Rewritten { origin: CommitId, tip: CommitId },
+}
+
+/// What one pass finds.
+struct Pass {
+    branch: Option<CommitId>,
+    follow: Follow,
+    origin: OriginAt,
+    /// Whether the push to `wf` that the origin did not have is in the target now, or no longer
+    /// waits as merge mode `local` takes pushes again.
+    push_landed: bool,
 }
 
 /// What a pass reads from the log.
@@ -74,6 +119,16 @@ struct Reading {
     principal: Option<PrincipalKey>,
     /// The items whose merge lost a fork that this device sends back, with the commit it made.
     lost_merges: Vec<(ItemId, CommitId)>,
+    mover: Mover,
+}
+
+fn mover(state: &State, own: DeviceKey) -> Option<Mover> {
+    Some(match state.policy()?.policy.merge.mode {
+        wf_core::policy::MergeMode::Local => Mover::Principal,
+        wf_core::policy::MergeMode::Origin { .. } => Mover::Origin {
+            fetches: followed_origin(state, own).is_some(),
+        },
+    })
 }
 
 fn read(state: &State, own: DeviceKey, presence: &Presence, now_ms: u64) -> Option<Reading> {
@@ -98,20 +153,57 @@ fn read(state: &State, own: DeviceKey, presence: &Presence, now_ms: u64) -> Opti
             .collect(),
         principal: state.principal_of(&own),
         lost_merges,
+        mover: mover(state, own)?,
     })
 }
 
-/// Where the branch is, and what to do with it.
+/// Where the branch is, and what to do with it. `waiting_push` is the push to `wf` that waits
+/// for the origin, if any.
 fn decide(
     git: &GitCli,
     reading: &Reading,
     seen: Option<CommitId>,
-) -> Result<(Option<CommitId>, Follow), VcsError> {
+    waiting_push: Option<CommitId>,
+) -> Result<Pass, VcsError> {
     let branch = match git.branch_head(&reading.target) {
         Ok(branch) => branch,
-        Err(VcsError::NoBranch(_)) => return Ok((None, Follow::Waits)),
+        Err(VcsError::NoBranch(_)) => {
+            return Ok(Pass {
+                branch: None,
+                follow: Follow::Waits,
+                origin: OriginAt::Waits,
+                push_landed: false,
+            });
+        }
         Err(error) => return Err(error),
     };
+    // Where the target is, as far as this device can compare: the tip, once it is here, or the
+    // branch while the log names none.
+    let here = match reading.tip {
+        Some(tip) => git.has_commit(tip)?.then_some(tip),
+        None => Some(branch),
+    };
+    let push_landed = match (reading.mover, waiting_push, here) {
+        (Mover::Principal, Some(_), _) => true,
+        (Mover::Origin { .. }, Some(push), Some(here)) => git.is_ancestor(push, here)?,
+        (_, None, _) | (Mover::Origin { .. }, Some(_), None) => false,
+    };
+    let origin = match (reading.mover, here) {
+        (Mover::Origin { fetches: true }, Some(here)) => origin_at(git, &reading.target, here)?,
+        (Mover::Origin { fetches: true }, None) => OriginAt::Waits,
+        (Mover::Origin { fetches: false } | Mover::Principal, _) => OriginAt::NotFollowed,
+    };
+    if let (OriginAt::MovedOn { origin }, Some(here)) = (origin, here) {
+        return Ok(Pass {
+            branch: Some(branch),
+            follow: Follow::Record {
+                commit: origin,
+                onto: here,
+            },
+            origin: OriginAt::Follows,
+            push_landed,
+        });
+    }
     let follow = match reading.tip {
         Some(tip) if tip == branch => Follow::Stays { at: tip },
         Some(tip) if !git.has_commit(tip)? => Follow::Waits,
@@ -122,6 +214,9 @@ fn decide(
                 to: tip,
             }
         }
+        Some(tip) if matches!(reading.mover, Mover::Origin { .. }) => {
+            Follow::PutsBack { push: branch, tip }
+        }
         // A push: from where it forked off the chain, which is the tip when it fast-forwards.
         Some(tip) => match git.merge_base(branch, tip)? {
             Some(onto) => Follow::Record {
@@ -130,16 +225,36 @@ fn decide(
             },
             None => Follow::Unrelated { branch, tip },
         },
-        // No move named a tip yet: a push is one from where this daemon last saw the branch.
-        None => match seen {
-            Some(seen) if seen != branch && !reading.been_at.contains(&branch) => Follow::Record {
-                commit: branch,
-                onto: seen,
-            },
-            Some(_) | None => Follow::Stays { at: branch },
+        // No move named a tip yet: a push is one from where this daemon last saw the branch. In
+        // merge mode `origin` the first move is the origin's.
+        None => match (reading.mover, seen) {
+            (Mover::Principal, Some(seen))
+                if seen != branch && !reading.been_at.contains(&branch) =>
+            {
+                Follow::Record {
+                    commit: branch,
+                    onto: seen,
+                }
+            }
+            (Mover::Principal | Mover::Origin { .. }, _) => Follow::Stays { at: branch },
         },
     };
-    Ok((Some(branch), follow))
+    Ok(Pass {
+        branch: Some(branch),
+        follow,
+        origin,
+        push_landed,
+    })
+}
+
+/// Where the origin's target is, as last fetched, against `here`, the target as the log has it.
+fn origin_at(git: &GitCli, target: &str, here: CommitId) -> Result<OriginAt, VcsError> {
+    Ok(match git.origin_target(target)? {
+        None => OriginAt::NotFollowed,
+        Some(origin) if origin == here || git.is_ancestor(origin, here)? => OriginAt::Follows,
+        Some(origin) if git.is_ancestor(here, origin)? => OriginAt::MovedOn { origin },
+        Some(origin) => OriginAt::Rewritten { origin, tip: here },
+    })
 }
 
 /// Checks that `commit` rewrites the target at `tip`: it is here, and neither in the history of
@@ -165,6 +280,7 @@ struct Watched {
     tip: Option<CommitId>,
     moves: usize,
     lost_merges: Vec<ItemId>,
+    mover: Option<Mover>,
 }
 
 /// What woke the follower.
@@ -172,6 +288,7 @@ enum Woke {
     LogChanged,
     CommitsArrived,
     LookForPushes,
+    OriginFetched,
 }
 
 /// Follows the target of a workforce for as long as the daemon runs and its storage does: when
@@ -202,6 +319,7 @@ pub(crate) async fn run_target(daemon: Weak<Daemon>, workforce: WorkforceId, loa
             () = async { let _ = halted.wait_for(|halted| *halted).await; } => return,
             _ = arrived.changed() => Woke::CommitsArrived,
             _ = look_for_pushes.tick() => Woke::LookForPushes,
+            () = loaded.target.origin_fetched.notified() => Woke::OriginFetched,
         };
         let Some(strong) = daemon.upgrade() else {
             return;
@@ -218,14 +336,15 @@ pub(crate) async fn run_target(daemon: Weak<Daemon>, workforce: WorkforceId, loa
                 tip: state.target(),
                 moves: state.target_moves().count(),
                 lost_merges: state.lost_merges(own, &presence, now_ms),
+                mover: mover(state, own),
             })
             .await
             .ok();
         let branch = branch_from_files(&loaded, now.as_ref()).await;
         let due = match woke {
             Woke::LogChanged => false,
-            // The tip may be what arrived.
-            Woke::CommitsArrived => true,
+            // The tip may be what arrived, or the origin may have moved.
+            Woke::CommitsArrived | Woke::OriginFetched => true,
             Woke::LookForPushes => branch.is_none() || branch != followed_from,
         };
         if due || now != watched {
@@ -275,23 +394,12 @@ impl Daemon {
         // A push written in the first round is settled by the log in the second.
         let mut at = TargetAt::Elsewhere;
         for _ in 0..2 {
-            let Some((follow, reading)) = self.look(loaded, &git, &mut seen).await? else {
+            let Some((pass, reading)) = self.look(workforce, loaded, &git, &mut seen).await? else {
                 return Ok(TargetAt::Elsewhere);
             };
             self.send_back_lost_merges(loaded, &reading).await?;
-            match follow {
-                Follow::Stays { .. }
-                | Follow::Waits
-                | Follow::Record { .. }
-                | Follow::Moves { .. } => {
-                    self.faults.target_followed(workforce, &reading.target);
-                }
-                Follow::Unrelated { branch, tip } => {
-                    self.faults
-                        .note_unrelated_target(workforce, &reading.target, branch, tip);
-                }
-            }
-            match follow {
+            self.note_target_faults(workforce, &reading, &pass);
+            match pass.follow {
                 Follow::Stays { at } => return Ok(TargetAt::Tip { at }),
                 Follow::Waits => return Ok(TargetAt::Elsewhere),
                 Follow::Unrelated { branch, tip } => {
@@ -306,6 +414,17 @@ impl Daemon {
                     }
                     // Something moved it meanwhile, a push say: the next pass sees it.
                     return Ok(TargetAt::Elsewhere);
+                }
+                Follow::PutsBack { push, tip } => {
+                    let (git, target) = (git.clone(), reading.target.clone());
+                    let moved = blocking(move || git.move_target(&target, push, tip)).await??;
+                    if !moved {
+                        return Ok(TargetAt::Elsewhere);
+                    }
+                    self.faults
+                        .note_push_not_on_origin(workforce, &reading.target, push, tip);
+                    *seen = Some(tip);
+                    return Ok(TargetAt::Tip { at: tip });
                 }
                 Follow::Record { commit, onto } => {
                     let Some(principal) = reading.principal else {
@@ -324,13 +443,45 @@ impl Daemon {
         Ok(at)
     }
 
+    /// Remembers what a pass found wrong with the target and the origin, and forgets what it
+    /// found right again.
+    fn note_target_faults(&self, workforce: WorkforceId, reading: &Reading, pass: &Pass) {
+        match pass.follow {
+            Follow::Stays { .. }
+            | Follow::Waits
+            | Follow::Record { .. }
+            | Follow::Moves { .. }
+            | Follow::PutsBack { .. } => {
+                self.faults.target_followed(workforce, &reading.target);
+            }
+            Follow::Unrelated { branch, tip } => {
+                self.faults
+                    .note_unrelated_target(workforce, &reading.target, branch, tip);
+            }
+        }
+        match pass.origin {
+            OriginAt::NotFollowed | OriginAt::Follows | OriginAt::MovedOn { .. } => {
+                self.faults.origin_followed(workforce);
+            }
+            OriginAt::Waits => {}
+            OriginAt::Rewritten { origin, tip } => {
+                self.faults
+                    .note_rewritten_origin(workforce, &reading.target, origin, tip);
+            }
+        }
+        if pass.push_landed {
+            self.faults.push_landed(workforce);
+        }
+    }
+
     /// Reads the log and the branch, and works out what a pass does. `None` without a policy.
     async fn look(
         &self,
+        workforce: WorkforceId,
         loaded: &Loaded,
         git: &GitCli,
         seen: &mut Option<CommitId>,
-    ) -> Result<Option<(Follow, Reading)>, SessionError> {
+    ) -> Result<Option<(Pass, Reading)>, SessionError> {
         let own = self.device();
         let (presence, now_ms) = (self.presence_now(), wf_store::now_ms());
         let reading = self
@@ -340,11 +491,16 @@ impl Daemon {
             return Ok(None);
         };
         let (pass_git, last) = (git.clone(), *seen);
-        let ((branch, follow), reading) =
-            blocking(move || Ok::<_, VcsError>((decide(&pass_git, &reading, last)?, reading)))
-                .await??;
-        *seen = branch.or(*seen);
-        Ok(Some((follow, reading)))
+        let waiting_push = self
+            .faults
+            .push_not_on_origin(workforce)
+            .map(|push| push.commit);
+        let (pass, reading) = blocking(move || {
+            Ok::<_, VcsError>((decide(&pass_git, &reading, last, waiting_push)?, reading))
+        })
+        .await??;
+        *seen = pass.branch.or(*seen);
+        Ok(Some((pass, reading)))
     }
 
     /// The principal says that `commit`, a rewrite of the target, is right: writes it as a move
@@ -361,10 +517,10 @@ impl Daemon {
             return Err(SessionError::TargetMoving);
         };
         let mut seen = loaded.target.seen.lock().await;
-        let Some((follow, reading)) = self.look(loaded, &git, &mut seen).await? else {
+        let Some((pass, reading)) = self.look(workforce, loaded, &git, &mut seen).await? else {
             return Err(SessionError::NoPolicy);
         };
-        let onto = match follow {
+        let onto = match pass.follow {
             Follow::Unrelated { branch, tip } if branch == commit => tip,
             Follow::Unrelated { branch, .. } => {
                 return Err(SessionError::TargetElsewhere { branch });
@@ -374,7 +530,10 @@ impl Daemon {
                 blocking(move || rewrite_of(&git, at, commit)).await??;
                 at
             }
-            Follow::Waits | Follow::Record { .. } | Follow::Moves { .. } => {
+            Follow::Waits
+            | Follow::Record { .. }
+            | Follow::Moves { .. }
+            | Follow::PutsBack { .. } => {
                 return Err(SessionError::TargetMoving);
             }
         };
@@ -426,7 +585,7 @@ impl Daemon {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use tempfile::TempDir;
     use wf_core::event::Event;
@@ -713,6 +872,56 @@ mod tests {
             }
         }
 
+        /// Sets merge mode `origin`, with a bare copy of the repository as the origin, and returns
+        /// it. `repository` names the origin instead when given.
+        async fn origin_mode(&mut self, repository: Option<&str>) -> PathBuf {
+            let origin = wf_vcs::testing::origin_of(&self.repository);
+            let named = repository.map_or_else(|| origin.display().to_string(), str::to_string);
+            let source = wf_core::policy::DEFAULT_POLICY_TOML.replace(
+                "mode = \"local\"",
+                &format!("mode = \"origin\"\nrepository = \"{named}\""),
+            );
+            let state = self.state().await;
+            let fixture = &self.fixture;
+            let body = fixture.policy_set(&state, 0, self.clock + 1, &fixture.founder, &source);
+            let founder = self.fixture.founder_actor();
+            self.write(0, founder, body).await;
+            if repository.is_none() {
+                // The daemon fetches it at once; a fetch of the test's own after it then takes no
+                // lock that one holds.
+                let git = GitCli::open(&self.bare()).unwrap();
+                let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+                while git.origin_target("main").unwrap().is_none() {
+                    assert!(tokio::time::Instant::now() < deadline, "the daemon fetches");
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            }
+            origin
+        }
+
+        /// Someone moves `main` of the origin to `branch` of the repository, forced.
+        fn move_origin(&self, origin: &Path, branch: &str) {
+            let refspec = format!("+refs/heads/{branch}:refs/heads/main");
+            git_in(
+                &self.repository.directory(),
+                &["push", "--quiet", &origin.display().to_string(), &refspec],
+            );
+        }
+
+        async fn fetch_origin(&self) {
+            let state = self.state().await;
+            let followed = super::super::origin::followed_origin(&state, self.daemon.device())
+                .expect("this device follows the origin");
+            self.daemon
+                .fetch_origin(self.fixture.workforce(), &self.loaded, followed)
+                .await
+                .unwrap();
+        }
+
+        fn faults(&self) -> crate::MachineFaults {
+            self.daemon.faults.current_in(self.fixture.workforce())
+        }
+
         /// The log names `main` of the repository as the tip, moved there by device 1.
         async fn tip_at_main(&mut self) -> CommitId {
             let main = self.repository.main();
@@ -721,6 +930,124 @@ mod tests {
             self.write(1, actor, target_moved(main, before)).await;
             main
         }
+    }
+
+    #[tokio::test]
+    async fn a_move_of_the_origin_is_written_onto_the_tip_and_the_branch_follows() {
+        let mut scene = Scene::new().await;
+        let main = scene.tip_at_main().await;
+        let origin = scene.origin_mode(None).await;
+        scene.fetch_origin().await;
+        assert_eq!(scene.follow().await, Some(main), "the origin is at the tip");
+
+        let ahead = scene.repository.work("ahead", "ahead.txt", "x\n");
+        scene.move_origin(&origin, "ahead");
+        scene.fetch_origin().await;
+        assert_eq!(scene.follow().await, Some(ahead));
+        assert_eq!(scene.main(), ahead);
+        let state = scene.state().await;
+        let tip = state.target_tip().unwrap();
+        assert_eq!(
+            (tip.commit, tip.onto, tip.cause),
+            (ahead, main, MoveCause::Push)
+        );
+        scene.follow().await;
+        assert_eq!(
+            scene.state().await.target_moves().count(),
+            2,
+            "written once"
+        );
+    }
+
+    /// Device 1 saw the move first: this device has nothing to write, and follows.
+    #[tokio::test]
+    async fn a_move_of_the_origin_another_device_wrote_is_followed_and_not_written_again() {
+        let mut scene = Scene::new().await;
+        let main = scene.tip_at_main().await;
+        let origin = scene.origin_mode(None).await;
+        let ahead = scene.repository.work("ahead", "ahead.txt", "x\n");
+        scene.move_origin(&origin, "ahead");
+        let actor = scene.daemon_actor();
+        scene.write(1, actor, target_moved(ahead, main)).await;
+        scene.fetch_origin().await;
+        assert_eq!(scene.follow().await, Some(ahead));
+        assert_eq!(scene.state().await.target_moves().count(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_rewritten_origin_is_not_followed_until_it_is_adopted() {
+        let mut scene = Scene::new().await;
+        let main = scene.tip_at_main().await;
+        let origin = scene.origin_mode(None).await;
+        let ahead = scene.repository.work("ahead", "ahead.txt", "x\n");
+        scene.move_origin(&origin, "ahead");
+        scene.fetch_origin().await;
+        assert_eq!(scene.follow().await, Some(ahead));
+
+        // A force push of a history without `ahead`.
+        let rewritten = scene.repository.work("rewritten", "rewritten.txt", "x\n");
+        scene.move_origin(&origin, "rewritten");
+        scene.fetch_origin().await;
+        assert_eq!(scene.follow().await, Some(ahead), "the target stays");
+        assert_eq!(scene.state().await.target(), Some(ahead));
+        let found = scene
+            .faults()
+            .rewritten_origin
+            .expect("the principal is told");
+        assert_eq!((found.origin, found.tip), (rewritten, ahead));
+
+        scene.adopt(rewritten).await.unwrap();
+        let state = scene.state().await;
+        let tip = state.target_tip().unwrap();
+        assert_eq!((tip.commit, tip.onto), (rewritten, ahead));
+        assert_eq!(scene.main(), rewritten);
+        assert_eq!(scene.faults().rewritten_origin, None);
+        assert_ne!(main, rewritten);
+    }
+
+    #[tokio::test]
+    async fn a_push_to_wf_is_put_back_and_waits_until_the_origin_has_it() {
+        let mut scene = Scene::new().await;
+        let main = scene.tip_at_main().await;
+        let origin = scene.origin_mode(None).await;
+        scene.fetch_origin().await;
+        assert_eq!(scene.follow().await, Some(main));
+
+        let pushed = scene.commit("pushed");
+        scene.push("pushed");
+        assert_eq!(scene.follow().await, Some(main));
+        assert_eq!(scene.main(), main, "put back");
+        let waiting = scene.faults().push_not_on_origin.expect("it waits");
+        assert_eq!((waiting.commit, waiting.tip), (pushed, main));
+        let state = scene.state().await;
+        assert_eq!(state.target(), Some(main), "not written");
+        assert!(state.lost_pushes(scene.fixture.founder.key()).is_empty());
+
+        // The principal pushes it to the origin.
+        scene.move_origin(&origin, "pushed");
+        scene.fetch_origin().await;
+        assert_eq!(scene.follow().await, Some(pushed));
+        assert_eq!(scene.faults().push_not_on_origin, None);
+    }
+
+    /// The fetch every device that meets `[merge] requires` runs by itself, at once when the
+    /// policy names the origin.
+    #[tokio::test]
+    async fn an_origin_that_cannot_be_reached_is_one_fault_of_the_machine() {
+        let mut scene = Scene::new().await;
+        scene.tip_at_main().await;
+        let gone = scene.repository.root.path().join("gone.git");
+        scene.origin_mode(Some(&gone.display().to_string())).await;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        let fault = loop {
+            if let Some(fault) = scene.faults().origin_unreachable {
+                break fault;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "the fetch fails");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+        assert!(fault.what.contains("fetch"), "{}", fault.what);
+        assert_eq!(scene.faults().count(), 1);
     }
 
     #[tokio::test]
