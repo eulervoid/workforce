@@ -23,9 +23,9 @@ mod usage;
 
 pub(crate) use check_turns::CheckTurns;
 pub(crate) use dispatch::run_dispatcher;
+pub use merge::{MergeProgress, MergeStep};
 pub(crate) use merge::{MergeQueue, run_merger};
 pub(crate) use origin::run_origin;
-pub use merge::{MergeProgress, MergeStep};
 pub(crate) use records::SessionRecords;
 pub use resume::{copy_session_record, session_model};
 pub(crate) use start::sandboxed_in;

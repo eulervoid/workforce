@@ -11,7 +11,6 @@ use wf_core::identity::{Actor, AgentId, DeviceKey, DeviceSigner, PrincipalKey, P
 use wf_core::lifecycle::Finish;
 use wf_core::session::CommitId;
 use wf_core::state::State;
-use wf_daemon::{MachineFaults, MergeProgress};
 use wf_daemon::caches::CacheUsage;
 use wf_daemon::caller::Caller;
 use wf_daemon::client::{ClientError, DaemonClient};
@@ -19,6 +18,7 @@ use wf_daemon::data_dir::DataDirError;
 use wf_daemon::proto::{
     ChangesDiff, EndAnswer, HeldPermission, LiveDiff, ProtoError, SnapshotDiff, TranscriptCopy,
 };
+use wf_daemon::{MachineFaults, MergeProgress};
 use wf_harness::Permission;
 use wf_store::{EventStore, RedbStore, Replica};
 

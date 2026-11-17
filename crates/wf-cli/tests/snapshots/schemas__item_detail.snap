@@ -40,6 +40,7 @@ expression: "Envelope::new(&detail)"
     "review": null,
     "review_status": null,
     "review_rounds": null,
+    "merging": null,
     "recovery": "standard",
     "stats": {
       "sessions": 0,

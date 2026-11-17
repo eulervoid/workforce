@@ -254,6 +254,9 @@ pub struct ItemDetail {
     /// The rounds of changes requested by agent reviews since the principal last acted on the
     /// item, when its review level limits them.
     pub review_rounds: Option<ReviewRoundsView>,
+    /// Where the approved work is on its way to the target branch, while it is in the merge of
+    /// the daemon; set by whoever asked the daemon ([`super::merging`]).
+    pub merging: Option<super::MergingView>,
     /// What happens when a session ends without finishing: its own level, or its type's.
     pub recovery: Option<String>,
     /// How many rounds the work went through, and how long it took.
@@ -895,6 +898,7 @@ pub fn item_detail(
                 rounds: state.review_rounds(item.id(), Rounds::All),
                 max_rounds: max_rounds.get(),
             }),
+        merging: None,
         recovery: item
             .effective_recovery_level(policy)
             .map(ToString::to_string),
