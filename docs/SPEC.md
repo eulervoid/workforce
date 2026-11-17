@@ -986,7 +986,9 @@ default level; an item can name another (`--recovery`).
   as `TargetMoved` like any push. Either keeps `wf/<target>` in step and is said in one line
   (`main: pushed 2 commits to wf`). Diverged, a move that failed, and ahead for the other commands:
   every command warns on stderr (not with `--json`), `wf status` has a `target:` line with the git
-  command to run, and so does the dashboard's header; behind is only a hint there. Nothing rebases,
+  command to run, and so does the dashboard's header; behind is only a hint there. In merge mode
+  `origin` nothing pushes the checkout's target to `wf`, which follows the origin (below): ahead
+  only warns, and the commands named push to and rebase onto `origin` (`git push origin main`). Nothing rebases,
   merges or force-pushes the principal's work. No machine config turns it off: it only does what
   `git pull --ff-only` and `git push` would, and what it cannot do it leaves as it was.
 * One branch per item, `wf/<item>`, where `<item>` is the first 12 characters of the item id, and one
@@ -1185,7 +1187,36 @@ GitHub repository the policy names (`repository`, as git reaches it: a URL or th
 `git@github.com:owner/repo.git`), which decides the merge with its CI and branch protection; wf
 follows. `[merge] target` and `requires` mean the same as in `local`; `requires` names the devices
 that hold credentials for the origin. With several devices the origin is a mirror, not how they
-reach each other (below). The principal's checkout tracks `origin`.
+reach each other (below). The origin's target is the truth, and `<wf>/git` mirrors it.
+
+* **The remote.** `<wf>/git` has the policy's `repository` as its remote `origin`. Git runs there
+  as everywhere else (no hooks, no prompt), with the machine's credentials (an ssh agent, a
+  credential helper). `wf-vcs` fetches the origin's target into `refs/remotes/origin/<target>`,
+  forced so that a rewrite is seen as one, and pushes `wf/<item>` with `--force-with-lease`
+  against what `<wf>/git` last pushed of it (`refs/remotes/origin/wf/<item>`), since a later
+  submission rebases: a branch someone else moved at the origin is not overwritten.
+* **Following.** Each device that meets `[merge] requires` fetches the origin's target every 60 s,
+  and at once when the policy names another origin. A target at the origin that goes on from the
+  tip of the log (or from the branch while the log names no tip) is written as
+  `TargetMoved{commit, onto}` from the tip, as a push of the principal is in `local` mode, and every
+  device follows the chain as in `local` mode; one at the tip or behind it is nothing to write. Two
+  devices that see the same move at once write it twice; the second is off the chain but makes the
+  same move as one on it, so it is no lost push and nothing goes on from it differently (below).
+* **A rewrite at the origin** (a force push), whose target neither is at the tip, behind it nor
+  goes on from it, is not taken by itself: the device keeps it, `wf inbox` shows it
+  (`rewritten_origin`, with both commits), and `wf target adopt <commit>` takes it as it takes a
+  rewrite of `<wf>/git`'s target; or the principal pushes the tip back to the origin.
+* **An origin that cannot be reached**, for the network, the credentials or a repository that is
+  not there, is one fault of the machine in `wf inbox` (`machine_fault`), not a comment per item,
+  until a fetch goes through.
+* **The principal's checkout tracks `origin`.** A repository made for a checkout in this mode
+  (by a fork, as `wf init` founds in `local`) gets `wf` as a remote, for `wf item checkout`, and
+  leaves `branch.<target>.remote` alone; nothing pushes the checkout's target to `wf` (above).
+  Merged work reaches the checkout with `git pull` from the origin. A commit pushed to `wf`'s target
+  anyway is not written: the daemon puts the branch back at the tip, and the push waits in `wf
+  inbox` as `lost_push`, saying to push to `origin`, until the target has it. It is kept by the
+  daemon of the device, not in the log, as a `TargetMoved` for it would win the fork against the
+  origin's next move.
 
 * *Planned:* the device holding the merge claim pushes `wf/<item>` to the origin, opens a pull
   request with the `gh` CLI (wf reaches the forge only through it), turns on the origin's
@@ -1193,9 +1224,9 @@ reach each other (below). The principal's checkout tracks `origin`.
 * `wf status` on a device that may make merges flags it when `gh` is missing there or has no
   account (`gh auth token` fails); it does not ask GitHub.
 * No checks run at the merge: the origin's decide. `[[merge.check]]` still runs at submission.
-* *Planned:* the daemon fetches the origin's target into `<wf>/git` and writes its moves as
-  `TargetMoved` (below); a merged pull request becomes `Merged` with the origin's merge commit, so
-  squash and rebase merges count.
+* *Planned:* a merged pull request becomes `Merged` with the origin's merge commit, so squash and
+  rebase merges count, and the device that pushed fetches right after something it pushed may
+  have landed.
 * *Planned:* a pull request that cannot merge sends the item back to open, as a conflict does; one
   closed without merging is a blocker to the principal. Review comments on the origin do not come
   back into wf.
@@ -1347,7 +1378,8 @@ devices, nothing new for the principal to run.
 Every move of the target names the tip it moved from, so every device agrees where it is.
 
 * **Moves.** A merge writes `Merged{.., onto}`; a push of the principal to `wf` is written by the
-  daemon of the device pushed to as `TargetMoved{commit, onto}`. The daemon looks for pushes every
+  daemon of the device pushed to as `TargetMoved{commit, onto}`, and in merge mode `origin` a move
+  of the origin's target by each device that fetches it (above). The daemon looks for pushes every
   5 s, and follows the log whenever what it says of the target changes: a target branch in `<wf>/git` that is neither a commit some move made or left
   nor an ancestor of the tip in the log is a push, from the merge base of the two (from the branch
   it last saw while the log has no tip). A merge found landed in the target moves nothing and has
@@ -1359,7 +1391,10 @@ Every move of the target names the tip it moved from, so every device agrees whe
   The target is the end of the chain, and its tip is fetched like any other commit the log names,
   from the device that moved it there.
 * **Forks.** Two moves onto the same tip of the chain are a fork: the earliest wins, on every device
-  alike, and the moves off the chain are lost, with every move made on top of them.
+  alike, and the moves off the chain are lost, with every move made on top of them. A move off the
+  chain that makes the same move as one on it, from the same tip to the same commit, is not lost:
+  in merge mode `origin` two devices write the origin's move at once. A move made on top of it
+  goes on from the same commit, so the chain takes it as it would on top of the winner.
 * **Following.** Each daemon moves its `<wf>/git` target to the tip once the commit is there,
   forward or back by compare-and-swap; this resets a move that lost to the winner (wf's ref, not the
   principal's checkout), and it puts back a target the principal rewound without pushing anything new.
@@ -2001,8 +2036,8 @@ wf fork [--exclude <device|@member>]... [--new-principal] | fork accept <id> | f
   changes only through the verbs.
 * **`wf inbox`** lists what waits on the principal: `blocker`, `proposal` (an item in `review` without
   submitted work, such as a decision), `principal_review`, `recovery`, `mention` (a comment that
-  mentions the principal, section 8), `permission`, `machine_fault`, `lost_push` and
-  `unrelated_target`, each with the command that answers it. `wf status` summarises the workforce,
+  mentions the principal, section 8), `permission`, `machine_fault`, `lost_push`,
+  `unrelated_target` and `rewritten_origin` (section 10), each with the command that answers it. `wf status` summarises the workforce,
   flags what needs someone (stranded items, steps no agent can take, unknown states, an unreadable
   policy) and says what to do next; its count of what waits on the principal leaves mentions out,
   since they hold nothing up.
