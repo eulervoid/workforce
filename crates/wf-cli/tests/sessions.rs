@@ -4145,6 +4145,34 @@ wf work submit
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_session_writes_what_it_noticed_beside_its_item_as_a_draft_task() {
+    let script = "\
+permission wf item add --draft --title \"The network tests need a run outside Fence\" --body \"Seen in #{item}\"
+wf item add --draft --title \"The network tests need a run outside Fence\" --body \"Seen in #{item}\"
+wf work submit
+";
+    let world = World::new(script).await;
+    let item = world.wf.add(&["--title", "Touches the network"]);
+    start_session(&world, &item);
+    let session = world.ended_session().await;
+    assert_eq!(session["status"], "submitted", "{session}");
+    let transcript = world
+        .wf
+        .run(&["session", "watch", short(&item), "--no-follow"]);
+    assert!(transcript.contains("allowed by rules"), "{transcript}");
+
+    let drafts = world.wf(&["item", "list", "--state", "draft"]);
+    let drafts = drafts.as_array().unwrap();
+    assert_eq!(drafts.len(), 1, "{drafts:?}");
+    let draft = world.item(drafts[0]["id"].as_str().unwrap());
+    assert_eq!(
+        draft["title"], "The network tests need a run outside Fence",
+        "{draft}"
+    );
+    assert_eq!(draft["author"]["kind"], "agent", "{draft}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_hook_of_the_machine_config_decides_before_the_principal_is_asked() {
     let script = "\
 permission
