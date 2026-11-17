@@ -2157,6 +2157,65 @@ wf work submit
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_principal_marks_mentions_read_and_a_later_one_still_waits() {
+    let script = "\
+wf comment {item} \"@ada the API changed\"
+wf comment {item} \"@ada and the tests moved\"
+wf comment {item} \"which crate?\" --block
+";
+    let world = World::new(script).await;
+    let item = world.wf.add(&["--title", "Parse durations"]);
+    start_session(&world, &item);
+    let mentions = |world: &World| -> Vec<String> {
+        inbox(world)
+            .iter()
+            .filter(|entry| entry["kind"] == "mention")
+            .map(|entry| entry["what"].as_str().unwrap().to_string())
+            .collect()
+    };
+    world
+        .wait("the mentions and the blocker", |world| {
+            mentions(world).len() == 2
+                && inbox(world).iter().any(|entry| entry["kind"] == "blocker")
+        })
+        .await;
+    world.wf.run(&["item", "show", short(&item)]);
+    assert_eq!(
+        mentions(&world).len(),
+        2,
+        "showing the item does not read them"
+    );
+    let shown = comments(&world.item(&item));
+    let first = shown[0]["id"].as_str().unwrap().to_string();
+    assert_eq!(shown[0]["text"], "@ada the API changed");
+
+    let read = world
+        .wf
+        .run(&["mentions", "read", short(&item), "--up-to", short(&first)]);
+    assert!(read.contains(&format!("up to {}", &first[..4])), "{read}");
+    let left = mentions(&world);
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(left[0].contains("wf mentions read"), "{left:?}");
+
+    world.wf.run(&["mentions", "read", short(&item)]);
+    assert!(mentions(&world).is_empty());
+    assert_eq!(
+        inbox(&world)[0]["kind"],
+        "blocker",
+        "the blocker still waits: it is not a mention"
+    );
+    let error = world.wf.fail(&["mentions", "read", short(&item)]);
+    assert!(error.contains("no mention waits"), "{error}");
+    assert!(
+        world
+            .wf
+            .run(&["mentions", "@ada"])
+            .contains("Parse durations"),
+        "`wf mentions` still lists where a principal is mentioned"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_principal_is_told_of_a_blocker_once_even_across_a_restart() {
     let mut world = World::new("wf comment {item} \"which crate?\" --block\n").await;
     let told = world.notify_to_file();

@@ -244,7 +244,7 @@ impl State {
             }
         }
         for item in self.live_items() {
-            for comment in self.unanswered_mentions(item) {
+            for comment in self.waiting_mentions(item) {
                 entries.push((
                     item.updated(),
                     InboxEntry {
@@ -264,7 +264,7 @@ impl State {
     /// that no principal acted on the item after and that no principal marked read. Writing a comment touches the item at the
     /// comment's own stamp, so a principal's comment that mentions another waits as well. A
     /// blocker waits in the inbox as a blocker.
-    fn unanswered_mentions(&self, item: &Item) -> Vec<CommentId> {
+    pub fn waiting_mentions(&self, item: &Item) -> Vec<CommentId> {
         let resolver = self.resolver();
         let mut mentions: Vec<_> = item
             .comments()
@@ -378,8 +378,9 @@ impl State {
                         |written| speaker(self, &written.by),
                     );
                 format!(
-                    "{by} mentions you in {}: answer with `wf comment {} \"...\"`",
+                    "{by} mentions you in {}: answer with `wf comment {} \"...\"`, or mark it read with `wf mentions read {}`",
                     comment.short(),
+                    entry.item.short(),
                     entry.item.short()
                 )
             }

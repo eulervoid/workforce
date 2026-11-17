@@ -110,10 +110,14 @@ pub enum Command {
     ///
     /// Without text, opens the editor when run at a terminal.
     Comment(CommentArgs),
-    /// Show where a principal or agent is mentioned.
+    /// Show where a principal or agent is mentioned, or mark the mentions on an item read.
+    #[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
     Mentions {
         /// `@ada` or `@ada/coder`
-        target: String,
+        #[arg(required = true)]
+        target: Option<String>,
+        #[command(subcommand)]
+        command: Option<MentionsCommand>,
     },
     /// Give the workforce another name. Only an owner can.
     ///
@@ -407,6 +411,22 @@ pub struct ForkArgs {
     /// The name of the new workforce. Defaults to the old name and "(fork)".
     #[arg(long)]
     pub name: Option<String>,
+}
+
+#[derive(Subcommand)]
+pub enum MentionsCommand {
+    /// Mark the mentions on an item read, without answering them.
+    ///
+    /// They leave the inbox on every device of yours; a mention written later still waits.
+    /// Opening or showing an item does not mark them read.
+    Read {
+        /// The item, by the start of its id.
+        item: String,
+        /// The comment to mark them read up to, that one included. Defaults to the newest
+        /// mention waiting on the item.
+        #[arg(long, value_name = "COMMENT")]
+        up_to: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]

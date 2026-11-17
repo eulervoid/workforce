@@ -36,7 +36,7 @@ use crate::view::{self, Envelope};
 use crate::workspace::{Movable, Workspace};
 use agent::agent;
 use check::check;
-use comment::{comment, mentions};
+use comment::{comment, mentions, mentions_read};
 use init::init;
 use item::item;
 use log::log;
@@ -199,7 +199,18 @@ pub fn run(cli: Cli, data: DataDir, cwd: &Path) -> anyhow::Result<()> {
         Command::Agent(command) => agent(json, command, &mut open(json, movable, data, cwd)?),
         Command::Item(command) => item(json, mode, command, &mut open(json, movable, data, cwd)?),
         Command::Comment(args) => comment(json, mode, &mut open(json, movable, data, cwd)?, args),
-        Command::Mentions { target } => mentions(json, &open(json, movable, data, cwd)?, &target),
+        Command::Mentions {
+            command: Some(MentionsCommand::Read { item, up_to }),
+            ..
+        } => mentions_read(json, &mut open(json, movable, data, cwd)?, &item, up_to),
+        Command::Mentions {
+            target: Some(target),
+            command: None,
+        } => mentions(json, &open(json, movable, data, cwd)?, &target),
+        Command::Mentions {
+            target: None,
+            command: None,
+        } => unreachable!("clap requires a target without a command"),
         // A preset needs no workforce.
         Command::Policy(PolicyCommand::Preset { preset }) => {
             emit(json, &policy::preset(preset), |source| source.clone())
