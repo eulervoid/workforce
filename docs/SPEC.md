@@ -1119,7 +1119,8 @@ queue work for it. Work without a review level waits in `review` while queued.
   already landed only moves the item to done.
 
 **Checks.** `[[merge.check]]` commands (section 15) must pass on the merge result twice: when the work
-is submitted, before anyone reviews it, and before the target moves. They run in the workforce's one check worktree (`<wf>/check`, cleaned before each run, build
+is submitted, before anyone reviews it, and before the target moves (in `local` mode; in `origin`
+only at submission). They run in the workforce's one check worktree (`<wf>/check`, cleaned before each run, build
 caches warm), one after another in the policy's order, all of them even after a failure, each without
 a shell, for its timeout at most (capped by the machine config's `[check] max_timeout`). They get the
 agents' environment without `CARGO_TARGET_DIR` (a shared target could give a false pass), the global
@@ -1161,10 +1162,28 @@ order they came in.
   `[sandbox]`. Agents are told not to run the whole suite while they work, since submitting
   runs it; the daemon's runs are the ones that count.
 
+**Merge mode `origin`** (M3). `[merge] mode = "origin"` hands approved work to the origin, a
+GitHub repository the policy names (`repository`, as git reaches it: a URL or the scp-like
+`git@github.com:owner/repo.git`), which decides the merge with its CI and branch protection; wf
+follows. `[merge] target` and `requires` mean the same as in `local`; `requires` names the devices
+that hold credentials for the origin. With several devices the origin is a mirror, not how they
+reach each other (below). The principal's checkout tracks `origin`.
+
+* *Planned:* the device holding the merge claim pushes `wf/<item>` to the origin, opens a pull
+  request with the `gh` CLI (wf reaches the forge only through it), turns on the origin's
+  auto-merge if `[merge] auto_merge` says so, and comments the pull request's URL on the item.
+* No checks run at the merge: the origin's decide. `[[merge.check]]` still runs at submission.
+* *Planned:* the daemon fetches the origin's target into `<wf>/git` and writes its moves as
+  `TargetMoved` (below); a merged pull request becomes `Merged` with the origin's merge commit, so
+  squash and rebase merges count.
+* *Planned:* a pull request that cannot merge sends the item back to open, as a conflict does; one
+  closed without merging is a blocker to the principal. Review comments on the origin do not come
+  back into wf.
+* Until the above is built, the device holding the merge claim writes a blocker to the principal
+  instead of merging, once, and the work waits in `review`: set `mode = "local"` and resolve it to
+  merge in `<wf>/git`.
+
 **Planned:**
-* `mode = "origin"` (M3): the merging device pushes approved branches and opens pull requests; the
-  origin decides merging (branch protection), and wf writes `Merged` when `wf/<item>` lands in the
-  target. With several devices the origin is a mirror, not how they reach each other (below).
 * `[[merge.after]]`: a command after a merge (release, deploy), run only by the device the policy
   names for it (`[merge] after_device`), since across devices a merge can still lose a fork (below),
   outside the sandbox with secrets from the broker. Its failure goes to the inbox and never reopens the
@@ -1894,12 +1913,14 @@ an old owner-signed policy written into a new event is refused and cannot roll t
 | `[types.<name>]` | `lane`, `fields`, `depends_on`, `states`, `initial`, `review`, `recovery` (section 8) |
 | `[[review]]` | `name`, `steps`: `{ name, requires, instructions }`, `"principal"` or a list of them that run at once, `max_rounds` (optional, positive; section 10) |
 | `[[recovery]]` | `name`, `steps`: `"retry"`, `{ agent = { requires = [...] } }` or `"principal"` (section 9) |
-| `[merge]` | `mode = "local"`, `target` (default `main`), `requires`: what the hardware of a device must offer for it to merge (default none: any device; section 10) |
-| `[[merge.check]]` | `name` (unique), `run` (argv, no shell, not empty), `timeout` (default 30m) |
+| `[merge]` | `mode`: `"local"` (default) or `"origin"`, `target` (default `main`), `requires`: what the hardware of a device must offer for it to merge (default none: any device; section 10) |
+| `[merge]`, `mode = "origin"` only | `repository`: the origin's, as git reaches it (a URL or `git@host:owner/repo.git`; required, not empty, no whitespace, no leading `-`), `auto_merge` (default `false`): whether wf turns on the origin's auto-merge for its pull requests |
+| `[[merge.check]]` | `name` (unique), `run` (argv, no shell, not empty), `timeout` (default 30m); in both modes |
 | `[claims]` | `lease` (default and least `3m`): how long a device may be silent before its claims can be taken over (section 9) |
 
 Validation: the built-in types must be present; level and check names are unique, and `default` is
-reserved; types name existing types and levels; the state rules of section 8. A policy that does not
+reserved; types name existing types and levels; the state rules of section 8; `repository` and
+`auto_merge` only with `mode = "origin"`, which needs `repository`. A policy that does not
 parse is refused when written, and flagged if it arrives (section 6).
 
 Checks are the one place the policy names programs. They run what the branch contains, as agents

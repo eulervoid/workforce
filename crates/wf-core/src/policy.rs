@@ -128,27 +128,92 @@ impl TypeConfig {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LaneConfig {}
 
-/// How reviewed work gets into the target branch. `origin` (push, pull requests) comes in M3.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+/// How reviewed work gets into the target branch.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MergeMode {
+    /// A device of the workforce merges in `<wf>/git`, after the checks pass on the merge.
     #[default]
     Local,
+    /// A device of the workforce opens a pull request on the origin, which decides the merge.
+    Origin {
+        repository: RemoteUrl,
+        /// Whether wf turns on the origin's auto-merge for the pull requests it opens.
+        auto_merge: bool,
+    },
 }
 
+/// A repository as git reaches it: a URL (`https://github.com/owner/repo.git`) or the scp-like
+/// form (`git@github.com:owner/repo.git`). The latter is not a URL, so `url::Url` would refuse what
+/// GitHub offers first for SSH. It is checked as far as git would misread it: not empty, no
+/// whitespace, and no leading `-`, which `git push` and `gh` would take for an option.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "String", into = "String")]
+pub struct RemoteUrl(String);
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum RemoteUrlError {
+    #[error("the repository of the origin must not be empty")]
+    Empty,
+    #[error("the repository of the origin `{0}` has whitespace in it")]
+    Whitespace(String),
+    #[error(
+        "the repository of the origin `{0}` starts with `-`, which git would take for an option"
+    )]
+    LeadingDash(String),
+}
+
+impl RemoteUrl {
+    pub fn new(url: impl Into<String>) -> Result<Self, RemoteUrlError> {
+        let url = url.into();
+        if url.is_empty() {
+            return Err(RemoteUrlError::Empty);
+        }
+        if url.chars().any(char::is_whitespace) {
+            return Err(RemoteUrlError::Whitespace(url));
+        }
+        if url.starts_with('-') {
+            return Err(RemoteUrlError::LeadingDash(url));
+        }
+        Ok(Self(url))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for RemoteUrl {
+    type Error = RemoteUrlError;
+
+    fn try_from(url: String) -> Result<Self, RemoteUrlError> {
+        Self::new(url)
+    }
+}
+
+impl From<RemoteUrl> for String {
+    fn from(url: RemoteUrl) -> String {
+        url.0
+    }
+}
+
+impl std::fmt::Display for RemoteUrl {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+/// `[merge]`. A policy writes the mode as `mode = "local"` or `mode = "origin"`, with what only
+/// `origin` has (`repository`, `auto_merge`) beside it.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MergeConfig {
-    #[serde(default)]
     pub mode: MergeMode,
     /// The branch approved work is merged into.
-    #[serde(default = "MergeConfig::default_target")]
     pub target: String,
-    /// What has to pass on the merge result before the target moves, in this order.
-    #[serde(rename = "check", default)]
+    /// What has to pass on the merge result: at submission in both modes, and before the target
+    /// moves in `local`. In this order.
     pub checks: Vec<CheckConfig>,
-    /// What the hardware of a device must offer for it to make merges, as its checks run there.
-    #[serde(default)]
+    /// What the hardware of a device must offer for it to make merges, as its checks run there
+    /// in `local`, or as it holds the credentials for the origin in `origin`.
     pub requires: Vec<Requirement>,
 }
 
@@ -165,6 +230,138 @@ impl Default for MergeConfig {
             target: Self::default_target(),
             checks: Vec::new(),
             requires: Vec::new(),
+        }
+    }
+}
+
+/// How a policy writes `[merge]`: the mode as a word, with the keys of `origin` beside it, which
+/// only that mode may have; postcard, which carries the policy between the daemon and the CLI,
+/// has the plain form.
+mod merge_config {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use super::{CheckConfig, MergeConfig, MergeMode, RemoteUrl};
+    use crate::name::Requirement;
+
+    #[derive(Serialize, Deserialize)]
+    struct Binary {
+        mode: MergeMode,
+        target: String,
+        checks: Vec<CheckConfig>,
+        requires: Vec<Requirement>,
+    }
+
+    #[derive(Clone, Copy, Default, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    enum ModeWord {
+        #[default]
+        Local,
+        Origin,
+    }
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Written {
+        #[serde(default)]
+        mode: ModeWord,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        repository: Option<RemoteUrl>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        auto_merge: Option<bool>,
+        #[serde(default = "MergeConfig::default_target")]
+        target: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        requires: Vec<Requirement>,
+        #[serde(rename = "check", default, skip_serializing_if = "Vec::is_empty")]
+        checks: Vec<CheckConfig>,
+    }
+
+    impl Serialize for MergeConfig {
+        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            let MergeConfig {
+                mode,
+                target,
+                checks,
+                requires,
+            } = self.clone();
+            if !serializer.is_human_readable() {
+                return Binary {
+                    mode,
+                    target,
+                    checks,
+                    requires,
+                }
+                .serialize(serializer);
+            }
+            let (mode, repository, auto_merge) = match mode {
+                MergeMode::Local => (ModeWord::Local, None, None),
+                MergeMode::Origin {
+                    repository,
+                    auto_merge,
+                } => (ModeWord::Origin, Some(repository), Some(auto_merge)),
+            };
+            Written {
+                mode,
+                repository,
+                auto_merge,
+                target,
+                requires,
+                checks,
+            }
+            .serialize(serializer)
+        }
+    }
+
+    impl<'de> Deserialize<'de> for MergeConfig {
+        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            use serde::de::Error;
+
+            if !deserializer.is_human_readable() {
+                let Binary {
+                    mode,
+                    target,
+                    checks,
+                    requires,
+                } = Binary::deserialize(deserializer)?;
+                return Ok(MergeConfig {
+                    mode,
+                    target,
+                    checks,
+                    requires,
+                });
+            }
+            let Written {
+                mode,
+                repository,
+                auto_merge,
+                target,
+                requires,
+                checks,
+            } = Written::deserialize(deserializer)?;
+            let mode = match (mode, repository) {
+                (ModeWord::Local, None) if auto_merge.is_none() => MergeMode::Local,
+                (ModeWord::Local, _) => {
+                    return Err(D::Error::custom(
+                        "`repository` and `auto_merge` are for `mode = \"origin\"`",
+                    ));
+                }
+                (ModeWord::Origin, Some(repository)) => MergeMode::Origin {
+                    repository,
+                    auto_merge: auto_merge.unwrap_or(false),
+                },
+                (ModeWord::Origin, None) => {
+                    return Err(D::Error::custom(
+                        "`mode = \"origin\"` needs the `repository` of the origin, such as \
+                         `git@github.com:owner/repo.git`",
+                    ));
+                }
+            };
+            Ok(MergeConfig {
+                mode,
+                target,
+                checks,
+                requires,
+            })
         }
     }
 }
@@ -741,6 +938,94 @@ mod tests {
             assert!(
                 matches!(Policy::parse(&source), Err(PolicyError::Parse(_))),
                 "{source}"
+            );
+        }
+    }
+
+    fn with_merge(keys: &str) -> String {
+        DEFAULT_POLICY_TOML.replace("[merge]\nmode = \"local\"\n", &format!("[merge]\n{keys}\n"))
+    }
+
+    #[test]
+    fn origin_mode_names_the_repository_and_whether_to_turn_on_auto_merge() {
+        let source = with_merge(
+            "mode = \"origin\"\nrepository = \"git@github.com:owner/repo.git\"\n\
+             auto_merge = true\nrequires = [\"github\"]",
+        );
+        assert_ne!(source, DEFAULT_POLICY_TOML);
+        let policy = Policy::parse(&format!("{source}\n{CHECKS}")).unwrap();
+        assert_eq!(
+            policy.merge.mode,
+            MergeMode::Origin {
+                repository: RemoteUrl::new("git@github.com:owner/repo.git").unwrap(),
+                auto_merge: true
+            }
+        );
+        assert_eq!(policy.merge.target, "main");
+        assert_eq!(policy.merge.checks.len(), 2);
+        assert_eq!(policy.merge.requires.len(), 1);
+        let bytes = postcard::to_stdvec(&policy).unwrap();
+        assert_eq!(postcard::from_bytes::<Policy>(&bytes).unwrap(), policy);
+
+        let unsaid = Policy::parse(&with_merge(
+            "mode = \"origin\"\nrepository = \"https://github.com/owner/repo.git\"",
+        ))
+        .unwrap();
+        assert!(matches!(
+            unsaid.merge.mode,
+            MergeMode::Origin {
+                auto_merge: false,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn a_merge_mode_with_the_keys_of_the_other_is_refused() {
+        for (keys, says) in [
+            ("mode = \"origin\"", "needs the `repository`"),
+            (
+                "mode = \"origin\"\nauto_merge = true",
+                "needs the `repository`",
+            ),
+            (
+                "mode = \"local\"\nrepository = \"git@github.com:owner/repo.git\"",
+                "are for `mode = \"origin\"`",
+            ),
+            ("auto_merge = false", "are for `mode = \"origin\"`"),
+            ("mode = \"origin\"\nrepository = \"\"", "must not be empty"),
+            (
+                "mode = \"origin\"\nrepository = \"--upload-pack=evil\"",
+                "starts with `-`",
+            ),
+            (
+                "mode = \"origin\"\nrepository = \"git@github.com: owner/repo\"",
+                "has whitespace",
+            ),
+            ("mode = \"github\"", "unknown variant"),
+        ] {
+            let source = with_merge(keys);
+            assert_ne!(source, DEFAULT_POLICY_TOML);
+            let error = Policy::parse(&source).unwrap_err();
+            assert!(
+                matches!(&error, PolicyError::Parse(message) if message.contains(says)),
+                "{keys}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn merge_config_is_written_back_as_a_policy_writes_it() {
+        let origin = Policy::parse(&with_merge(
+            "mode = \"origin\"\nrepository = \"git@github.com:owner/repo.git\"",
+        ))
+        .unwrap();
+        for merge in [MergeConfig::default(), origin.merge] {
+            let text = toml::to_string(&merge).unwrap();
+            assert_eq!(
+                toml::from_str::<MergeConfig>(&text).unwrap(),
+                merge,
+                "{text}"
             );
         }
     }

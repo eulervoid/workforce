@@ -239,6 +239,24 @@ target = "main"
 requires = ["os:linux"]
 ```
 
+`mode = "origin"` hands approved work to a GitHub repository, which decides the merge with its CI
+and branch protection. It names the repository as git reaches it, and whether wf turns on GitHub's
+auto-merge for the pull requests it opens (`false` by default); `requires` then names the machines
+that hold credentials for it:
+
+```toml
+[merge]
+mode = "origin"
+repository = "git@github.com:owner/repo.git"
+auto_merge = true
+target = "main"
+requires = ["github"]
+```
+
+Only the policy is built so far: until pushing and pull requests are, approved work waits in
+`review` with one blocker to you, and `mode = "local"` plus resolving it merges it here. See
+[SPEC section 10](../SPEC.md#merge) for what the mode will do.
+
 Commands that run after a merge, such as a release or a deploy, are planned (`[[merge.after]]`, on
 the one machine `[merge] after_device` names); a policy that names them is refused for now.
 
