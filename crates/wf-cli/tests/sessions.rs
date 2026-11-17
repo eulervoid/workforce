@@ -2185,6 +2185,11 @@ wf comment {item} \"which crate?\" --block
         2,
         "showing the item does not read them"
     );
+    assert_eq!(
+        world.wf.json(&["status"])["waiting_on_you"],
+        1,
+        "`wf status` counts the blocker, not the mentions: they hold nothing up"
+    );
     let shown = comments(&world.item(&item));
     let first = shown[0]["id"].as_str().unwrap().to_string();
     assert_eq!(shown[0]["text"], "@ada the API changed");

@@ -71,14 +71,20 @@ pub fn inbox_views(
     entries
 }
 
-/// How many entries [`inbox_views`] has, without building them.
-pub fn inbox_count(
+/// How many entries of [`inbox_views`] hold work up, without building them: all but mentions,
+/// which are information (SPEC section 8).
+pub fn waiting_on_you(
     state: &State,
     own: DeviceKey,
     held: &[HeldPermission],
     machine_faults: &MachineFaults,
 ) -> usize {
-    state.inbox().len() + lost_pushes(state, own).len() + held.len() + machine_faults.count()
+    let waiting = state
+        .inbox()
+        .iter()
+        .filter(|entry| entry.waiting.kind() != InboxKind::Mention)
+        .count();
+    waiting + lost_pushes(state, own).len() + held.len() + machine_faults.count()
 }
 
 fn target_name(state: &State) -> &str {

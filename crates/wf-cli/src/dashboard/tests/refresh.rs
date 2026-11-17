@@ -181,9 +181,9 @@ fn the_dashboard_waits_on_as_many_things_as_wf_status_and_shows_the_machine_faul
     let in_inbox = crate::view::inbox_views(&state, own, &[], &faults).len();
     assert_eq!(snapshot.waiting.len(), in_inbox);
     assert_eq!(
-        crate::view::inbox_count(&state, own, &[], &faults),
+        crate::view::waiting_on_you(&state, own, &[], &faults),
         in_inbox,
-        "the count is of the entries"
+        "the count is of the entries, none of them a mention"
     );
     assert_eq!(snapshot.waiting.len(), 5);
     assert!(snapshot.waiting.iter().any(|entry| matches!(

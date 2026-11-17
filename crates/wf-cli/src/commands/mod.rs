@@ -147,7 +147,7 @@ pub fn run(cli: Cli, data: DataDir, cwd: &Path) -> anyhow::Result<()> {
             let workspace = Workspace::open(data, cwd, refold)?;
             let checkout_target = follow_target(json, &workspace, Movable::Checkout);
             let machine_faults = workspace.machine_faults()?;
-            let waiting_on_you = view::inbox_count(
+            let waiting_on_you = view::waiting_on_you(
                 workspace.state(),
                 workspace.device_key(),
                 &workspace.held_permissions()?,
