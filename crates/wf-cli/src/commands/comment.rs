@@ -1,7 +1,7 @@
-//! `wf comment` and `wf mentions`.
+//! `wf comment`, `wf mentions` and `wf mentions read`.
 
 use anyhow::{anyhow, bail};
-use wf_core::event::{Change, CommentKind, Commented, EventBody};
+use wf_core::event::{Change, CommentKind, Commented, EventBody, MentionsRead};
 use wf_core::id::{CommentId, HashId, ItemId};
 use wf_core::item::{Item, ItemEntry};
 use wf_core::lifecycle::Finish;
@@ -205,6 +205,35 @@ pub(super) fn mentions(json: bool, workspace: &Workspace, target: &str) -> anyho
             .collect(),
     };
     emit(json, &mentions, render::mentions)
+}
+
+/// Marks the mentions on `item` read up to the comment `up_to`, or the newest that waits.
+pub(super) fn mentions_read(
+    json: bool,
+    workspace: &mut Workspace,
+    item: &str,
+    up_to: Option<String>,
+) -> anyhow::Result<()> {
+    let id = workspace.resolve_item(item)?;
+    let state = workspace.state();
+    let Some(ItemEntry::Live(live)) = state.item(id) else {
+        bail!("#{} is archived", id.short());
+    };
+    let up_to = match up_to {
+        Some(prefix) => wf_core::id::resolve_prefix(&prefix, live.comments().keys().copied())?,
+        None => state
+            .waiting_mentions(live)
+            .last()
+            .copied()
+            .ok_or_else(|| anyhow!("no mention waits on #{}", id.short()))?,
+    };
+    let event = workspace.author(EventBody::MentionsRead(MentionsRead { item: id, up_to }))?;
+    let message = format!(
+        "marked the mentions on #{} read up to {}",
+        id.short(),
+        up_to.short()
+    );
+    done(json, message, &event, Some(id))
 }
 
 impl CommentArgs {

@@ -268,6 +268,10 @@ impl App {
                 });
                 Acted::Handled
             }
+            KeyCode::Char('M') => Acted::from(
+                self.mentions_to_read()
+                    .map(|(item, up_to)| Effect::MarkMentionsRead { item, up_to }),
+            ),
             KeyCode::Char('x') => {
                 let Some(session) = self.session_subject() else {
                     return Acted::Unhandled;

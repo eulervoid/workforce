@@ -234,6 +234,11 @@ pub fn describe(body: &EventBody) -> String {
             item(&claimed.item),
             claimed.commit.short()
         ),
+        EventBody::MentionsRead(read) => format!(
+            "{} mentions read up to {}",
+            item(&read.item),
+            read.up_to.short()
+        ),
         EventBody::Unknown { tag, .. } => {
             format!("unknown body {tag}")
         }
@@ -337,6 +342,7 @@ pub fn event_view(
         | EventBody::TargetMoved(_)
         | EventBody::MergeClaimed(_)
         | EventBody::SessionUsage(_)
+        | EventBody::MentionsRead(_)
         | EventBody::Unknown { .. } => None,
     };
     EventView {

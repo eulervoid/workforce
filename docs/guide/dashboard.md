@@ -25,6 +25,10 @@ Piped, plain `wf` prints the help instead; `wf log --follow` prints the event st
    "Should the span live on ParseError or Loc…"
  ◎ #ab4c review 3e8a1c  +84 −12
 
+ MENTIONS
+ @ #k3j1 from coder
+   "@ada FYI the loader is lazy now"
+
  WORKING
  ◆ coder     #k3j1 Parse config lazily         12m
    ⠋ cargo test -p wf-core
@@ -41,7 +45,7 @@ Piped, plain `wf` prints the help instead; `wf log --follow` prints the event st
 
 | Tab | What it shows |
 |---|---|
-| `1 Now` | **Waiting on you**: permission requests (`?`), blockers (`⧗`), reviews (`◎`), and other entries of `wf inbox` (`•`). **Working**: live sessions (`◆`) and parked ones (`◇`), each with what it is doing right now and how much of its context it has used. **Needs attention**: the flags of `wf status`, such as stranded items. The tab label counts what waits on you |
+| `1 Now` | **Waiting on you**: permission requests (`?`), blockers (`⧗`), reviews (`◎`), and other entries of `wf inbox` (`•`). **Mentions** (`@`): comments that mention you, which you have neither answered nor marked read; they are information, not something that holds work up. **Working**: live sessions (`◆`) and parked ones (`◇`), each with what it is doing right now and how much of its context it has used. **Needs attention**: the flags of `wf status`, such as stranded items. The tab label counts what waits on you |
 | `2 Items` | the live items, grouped by state (drafts first), lane, priority or type, sorted by priority, creation or merge as `wf item list --sort` does, with their steps and priority |
 | `3 Agents` | this week's numbers, and each agent with its load and its live and latest sessions |
 | `4 Log` | the event stream, as `wf log --follow` prints it |
@@ -113,6 +117,7 @@ session that is open.
 | `H`, `L` (or `shift ←/→`) | only the list, both, or only the detail, in a wide window |
 | `a` / `d` | allow / deny a permission request |
 | `r` / `R` | answer a blocker in the footer / in `$EDITOR` |
+| `M` | on a mention of the Now tab: mark the mentions on its item read, up to the newest listed, as `wf mentions read` does; a mention written later still shows. Opening the item marks nothing |
 | `v` | review: then `a` approves, `r` writes change requests in `$EDITOR`, `D` opens the diff |
 | `D` | open the diff of the item |
 | `]` / `[`, `enter` | in the diff: the next, previous file; fold a file to its header, or unfold it |

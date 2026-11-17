@@ -98,6 +98,11 @@ pub enum Effect {
         item: ItemId,
         text: String,
     },
+    /// Marks the mentions on `item` read up to the comment `up_to`, that one included.
+    MarkMentionsRead {
+        item: ItemId,
+        up_to: CommentId,
+    },
     /// Writes a comment in `$EDITOR`, starting from `text`, then posts it.
     CommentInEditor {
         item: ItemId,

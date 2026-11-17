@@ -125,7 +125,7 @@ pub enum Invalid {
     #[error("an item cannot depend on itself")]
     SelfDependency,
     #[error("{0} is not a comment of the item in the causal past of the event")]
-    ResolvesOutsideCausalPast(CommentId),
+    CommentOutsideCausalPast(CommentId),
     #[error("too many events are waiting for missing parents")]
     PendingFull,
 }
@@ -505,6 +505,7 @@ impl State {
             | EventBody::TargetMoved(_)
             | EventBody::MergeClaimed(_)
             | EventBody::SessionUsage(_)
+            | EventBody::MentionsRead(_)
             | EventBody::Unknown { .. } => self.check_author(event)?,
         }
         self.check_body(event, trust)?;
@@ -753,9 +754,17 @@ impl State {
                     if self.in_causal_past(event, EventId::from(*resolved)) {
                         Ok(())
                     } else {
-                        Err(Invalid::ResolvesOutsideCausalPast(*resolved))
+                        Err(Invalid::CommentOutsideCausalPast(*resolved))
                     }
                 })
+            }
+            EventBody::MentionsRead(read) => {
+                known_item(&read.item)?;
+                if self.in_causal_past(event, EventId::from(read.up_to)) {
+                    Ok(())
+                } else {
+                    Err(Invalid::CommentOutsideCausalPast(read.up_to))
+                }
             }
             EventBody::ItemLinked(ItemLinked { item, link }) => {
                 known_item(item)?;
@@ -936,6 +945,7 @@ impl State {
                 | EventBody::TargetMoved(_)
                 | EventBody::MergeClaimed(_)
                 | EventBody::SessionUsage(_)
+                | EventBody::MentionsRead(_)
                 | EventBody::Unknown { .. } => Ok(()),
             };
         };
@@ -975,7 +985,8 @@ impl State {
             | EventBody::Merged(_)
             | EventBody::TargetMoved(_)
             | EventBody::MergeClaimed(_)
-            | EventBody::SessionUsage(_) => Err(PolicyViolation::AgentCannotWrite(body.name())),
+            | EventBody::SessionUsage(_)
+            | EventBody::MentionsRead(_) => Err(PolicyViolation::AgentCannotWrite(body.name())),
             EventBody::SessionEnded(ended) if ended.session != *session => {
                 Err(PolicyViolation::SessionEndsAnother)
             }
@@ -1222,6 +1233,10 @@ impl State {
             | EventBody::TargetMoved(_)
             | EventBody::MergeClaimed(_)
             | EventBody::SessionUsage(_) => Ok(()),
+            EventBody::MentionsRead(read) => {
+                let item = item_of(&read.item)?;
+                because_on(item, Some(read.up_to))
+            }
             EventBody::SessionEnded(ended) => {
                 let submitted = matches!(ended.reason, crate::session::EndReason::Submitted);
                 let item = workforce

@@ -1,7 +1,7 @@
 //! Where the principal is in a tab: what is scrolled, what is selected, which pane has the keys.
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
-use wf_core::id::SessionId;
+use wf_core::id::{CommentId, SessionId};
 use wf_core::identity::AgentId;
 
 use crate::dashboard::snapshot::{Detail, InboxKey};
@@ -104,6 +104,8 @@ pub enum AgentRow {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NowRow {
     Waiting(InboxKey),
+    /// A comment that mentions a principal.
+    Mention(CommentId),
     Session(SessionId),
     Flag(crate::view::Flag),
 }

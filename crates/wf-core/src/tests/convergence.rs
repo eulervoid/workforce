@@ -420,6 +420,13 @@ impl Simulation {
                 if !open.is_empty() {
                     let target = open[usize::from(first) % open.len()];
                     self.submit(device, resolving(item, "done", &[target]));
+                } else if let Some(ItemEntry::Live(live)) = self.replicas[device].item(item) {
+                    // Marks the mentions read up to one of the comments, as a principal does.
+                    let comments: Vec<_> = live.comments().keys().copied().collect();
+                    if !comments.is_empty() {
+                        let up_to = comments[usize::from(second) % comments.len()];
+                        self.submit(device, mentions_read(item, up_to));
+                    }
                 }
             }
             (17, Some(item)) => {
@@ -761,6 +768,8 @@ fn the_generator_exercises_real_histories() {
         state.target().is_some() && lost_moves > 0 && claims > 0,
         "{lost_moves} lost moves, {claims} merge claims"
     );
+    let reads = count(|body| matches!(body, EventBody::MentionsRead(_)));
+    assert!(reads > 1, "{reads} marks of mentions read");
     let renames = count(|body| matches!(body, EventBody::WorkforceRenamed(_)));
     assert!(renames > 1, "{renames} renames");
     assert_eq!(
@@ -802,4 +811,58 @@ fn the_generator_exercises_real_histories() {
         archived,
         graph.ignored().len()
     );
+}
+
+#[test]
+fn mentions_read_on_two_devices_leave_the_same_inbox_whatever_order_they_arrive_in() {
+    use crate::inbox::Waiting;
+    let fixture = Fixture::new(2);
+    let mut first_device = fixture.state();
+    let mut authored = vec![fixture.genesis.clone()];
+    let created = fixture.apply(&mut first_device, 0, 2_000, create("task", "work"));
+    let task = ItemId::from(created.id());
+    authored.push(created);
+    let mut mentions = Vec::new();
+    for index in 0..3 {
+        let text = format!("@grace look at {index}");
+        let written = fixture.apply(&mut first_device, 0, 2_001 + index, comment(task, &text));
+        mentions.push(crate::id::CommentId::from(written.id()));
+        authored.push(written);
+    }
+    let mut second_device = fixture.state();
+    for event in &authored[1..] {
+        second_device.receive(event.clone(), Trust::Stored).unwrap();
+    }
+    // Concurrently, one device reads up to the second mention, the other up to the first.
+    authored.push(fixture.apply(
+        &mut second_device,
+        1,
+        3_000,
+        mentions_read(task, mentions[1]),
+    ));
+    authored.push(fixture.apply(
+        &mut first_device,
+        0,
+        3_000,
+        mentions_read(task, mentions[0]),
+    ));
+
+    let waiting = |state: &State| -> Vec<_> {
+        state
+            .inbox()
+            .into_iter()
+            .filter_map(|entry| match entry.waiting {
+                Waiting::Mention { comment } => Some(comment),
+                Waiting::Blocker { .. }
+                | Waiting::Proposal
+                | Waiting::PrincipalReview { .. }
+                | Waiting::Recovery { .. } => None,
+            })
+            .collect()
+    };
+    let reference = fold(causal_order(&authored));
+    assert_eq!(waiting(&reference), vec![mentions[2]]);
+    for seed in 0..16 {
+        assert_eq!(fold(shuffled(&authored, seed)), reference);
+    }
 }

@@ -42,7 +42,7 @@ pub struct StatusView {
     pub parked_sessions: usize,
     /// Items whose sessions did not finish and whose recovery level leaves them to the principal.
     pub after_failures: Vec<String>,
-    /// What waits on the principal, as `wf inbox` lists it.
+    /// What waits on the principal, as `wf inbox` lists it, but for mentions, which hold nothing up.
     pub waiting_on_you: usize,
     pub flagged: Vec<Flag>,
     /// What to do next, if anything stands out.

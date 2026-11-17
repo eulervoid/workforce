@@ -431,6 +431,14 @@ pub struct MergeClaimed {
     pub commit: CommitId,
 }
 
+/// A principal has read the mentions on `item` up to the comment `up_to`, that one included: they
+/// leave the inbox without an answer, and a mention written after it still waits.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MentionsRead {
+    pub item: ItemId,
+    pub up_to: CommentId,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EventBody {
     Genesis(Signed<Genesis>),
@@ -456,6 +464,7 @@ pub enum EventBody {
     MergeClaimed(MergeClaimed),
     WorkforceRenamed(Signed<WorkforceRenamed>),
     SessionUsage(SessionUsage),
+    MentionsRead(MentionsRead),
     /// A body from a newer peer. Stored and relayed, ignored by the fold.
     Unknown {
         tag: u16,
@@ -489,6 +498,7 @@ mod tag {
     pub const MERGE_CLAIMED: u16 = 21;
     pub const WORKFORCE_RENAMED: u16 = 22;
     pub const SESSION_USAGE: u16 = 23;
+    pub const MENTIONS_READ: u16 = 24;
 }
 
 /// The wire form of a body: an explicit tag and a length-prefixed payload, so a peer can
@@ -525,6 +535,7 @@ impl EventBody {
             EventBody::MergeClaimed(_) => "MergeClaimed",
             EventBody::WorkforceRenamed(_) => "WorkforceRenamed",
             EventBody::SessionUsage(_) => "SessionUsage",
+            EventBody::MentionsRead(_) => "MentionsRead",
             EventBody::Unknown { .. } => "Unknown",
         }
     }
@@ -555,6 +566,7 @@ impl EventBody {
             | EventBody::TargetMoved(_)
             | EventBody::MergeClaimed(_)
             | EventBody::SessionUsage(_)
+            | EventBody::MentionsRead(_)
             | EventBody::Unknown { .. } => None,
         }
     }
@@ -589,6 +601,7 @@ impl EventBody {
             EventBody::MergeClaimed(body) => body.serialize(serializer),
             EventBody::WorkforceRenamed(body) => body.serialize(serializer),
             EventBody::SessionUsage(body) => body.serialize(serializer),
+            EventBody::MentionsRead(body) => body.serialize(serializer),
             EventBody::Unknown { tag, payload } => (tag, payload).serialize(serializer),
         }
     }
@@ -618,6 +631,7 @@ impl EventBody {
             EventBody::MergeClaimed(body) => (tag::MERGE_CLAIMED, encoding::encode(body)?),
             EventBody::WorkforceRenamed(body) => (tag::WORKFORCE_RENAMED, encoding::encode(body)?),
             EventBody::SessionUsage(body) => (tag::SESSION_USAGE, encoding::encode(body)?),
+            EventBody::MentionsRead(body) => (tag::MENTIONS_READ, encoding::encode(body)?),
             EventBody::Unknown { tag, payload } => (*tag, payload.clone()),
         };
         Ok(TaggedBody { tag, payload })
@@ -649,6 +663,7 @@ impl EventBody {
             tag::MERGE_CLAIMED => EventBody::MergeClaimed(encoding::decode(payload)?),
             tag::WORKFORCE_RENAMED => EventBody::WorkforceRenamed(encoding::decode(payload)?),
             tag::SESSION_USAGE => EventBody::SessionUsage(encoding::decode(payload)?),
+            tag::MENTIONS_READ => EventBody::MentionsRead(encoding::decode(payload)?),
             tag => EventBody::Unknown {
                 tag,
                 payload: tagged.payload,

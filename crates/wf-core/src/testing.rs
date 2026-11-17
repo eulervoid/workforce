@@ -8,8 +8,8 @@ use crate::crdt::SetChange;
 use crate::event::{
     AgentDefined, Change, CommentKind, Commented, DeviceBound, DeviceProfile, Event, EventBody,
     EventBuilder, ForkAnnounced, ForkPoint, Genesis, InviteCreated, InviteKind, ItemCreated,
-    ItemEdited, ItemLinked, ItemMoved, ItemRef, Link, PolicySet, SessionEnded, SessionStarted,
-    SessionUsage, WorkforceRenamed,
+    ItemEdited, ItemLinked, ItemMoved, ItemRef, Link, MentionsRead, PolicySet, SessionEnded,
+    SessionStarted, SessionUsage, WorkforceRenamed,
 };
 use crate::id::{CommentId, EventId, ItemId, SessionId, WorkforceId};
 use crate::identity::{
@@ -377,6 +377,11 @@ pub fn unarchive(item: ItemId) -> EventBody {
 
 pub fn comment(item: ItemId, text: &str) -> EventBody {
     EventBody::Commented(Commented::plain(item, text))
+}
+
+/// The principal has read the mentions on `item` up to the comment `up_to`.
+pub fn mentions_read(item: ItemId, up_to: CommentId) -> EventBody {
+    EventBody::MentionsRead(MentionsRead { item, up_to })
 }
 
 pub fn blocker(item: ItemId, text: &str) -> EventBody {

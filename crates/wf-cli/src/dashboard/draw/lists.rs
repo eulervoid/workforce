@@ -12,7 +12,7 @@ use super::chrome::button;
 use super::{KeysAt, SPINNER, Themed, accent, list_top, selection_bar, themed};
 use crate::cli::{ItemGrouping, ItemOrder};
 use crate::dashboard::app::{AgentRow, App, ClickableList, FirstRow, NowRow, Spot, Target};
-use crate::dashboard::snapshot::{AgentInfo, InboxEntry, Place, SessionInfo};
+use crate::dashboard::snapshot::{AgentInfo, InboxEntry, MentionEntry, Place, SessionInfo};
 use crate::render;
 use crate::text::{self, duration, prefix_within};
 use crate::theme;
@@ -382,6 +382,35 @@ pub(super) fn right_start(first: &Line, right: &str) -> usize {
         .saturating_sub(textwrap::core::display_width(right) + 1)
 }
 
+/// `@ #spans from coder` with the key that marks it read, over the first line of the comment.
+pub(super) fn mention_lines(mention: &MentionEntry, row: RowLines) -> Vec<Line<'static>> {
+    let first = vec![
+        themed("@ ", theme::text_dimmed()),
+        themed(format!("#{}", mention.item.id.short()), theme::id()),
+        Span::raw(format!(" from {}", mention.by)),
+    ];
+    row.lines(
+        first,
+        row.keys("M").map(Line::from),
+        vec![quote_line(&mention.text, row.width)],
+    )
+}
+
+/// The first line of `text` that is not blank, in quotes and cut to fit `width`, dimmed.
+fn quote_line(text: &str, width: u16) -> Line<'static> {
+    let quote = text
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or_default();
+    let quote = cut_spans(
+        vec![Span::raw(format!("\"{quote}\""))],
+        usize::from(width).saturating_sub(4),
+    );
+    let mut more = vec![Span::raw("  ")];
+    more.extend(quote);
+    Line::from(more).themed(theme::text_dimmed())
+}
+
 pub(super) fn waiting_lines(entry: &InboxEntry, row: RowLines) -> Vec<Line<'static>> {
     match entry {
         InboxEntry::Permission {
@@ -403,20 +432,10 @@ pub(super) fn waiting_lines(entry: &InboxEntry, row: RowLines) -> Vec<Line<'stat
             let mut first = vec![themed("⧗ ", theme::attention())];
             first.push(themed(format!("#{}", item.id.short()), theme::id()));
             first.push(Span::raw(format!(" blocker from {by}")));
-            let quote = text
-                .lines()
-                .find(|line| !line.trim().is_empty())
-                .unwrap_or_default();
-            let quote = cut_spans(
-                vec![Span::raw(format!("\"{quote}\""))],
-                usize::from(row.width).saturating_sub(4),
-            );
-            let mut more = vec![Span::raw("  ")];
-            more.extend(quote);
             row.lines(
                 first,
                 row.keys("r").map(Line::from),
-                vec![Line::from(more).themed(theme::text_dimmed())],
+                vec![quote_line(text, row.width)],
             )
         }
         InboxEntry::Review {
@@ -612,6 +631,17 @@ pub(super) fn now_lines(app: &App, width: u16) -> ListText {
                 });
             }
             list.entry(lines, is_selected);
+        }
+        list.push(Line::default());
+    }
+    if !snapshot.mentions.is_empty() {
+        list.push(section("MENTIONS"));
+        for mention in &snapshot.mentions {
+            let is_selected = selected == Some(&NowRow::Mention(mention.comment));
+            list.entry(
+                mention_lines(mention, RowLines::new(app, is_selected, width)),
+                is_selected,
+            );
         }
         list.push(Line::default());
     }

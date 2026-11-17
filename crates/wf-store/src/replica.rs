@@ -18,7 +18,7 @@ pub const SNAPSHOT_INTERVAL: usize = 256;
 
 /// Bumped whenever the serialized shape of [`State`] changes. Snapshots are a cache: a mismatch
 /// discards the snapshot and refolds from the log.
-const SNAPSHOT_FORMAT: u32 = 21;
+const SNAPSHOT_FORMAT: u32 = 22;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ReceiveError {
@@ -451,8 +451,8 @@ mod tests {
     }
 
     const GOLDEN_SNAPSHOT: (u32, usize, &str) = (
-        21,
-        21211,
-        "yngew4urvvzvplgsvo3j6xbfzzls4jav6iof2jxubyue3gzo2hka",
+        22,
+        21216,
+        "xgv5sg3xdnows6n7j5zjv7ar4mqfjkq2qkmb5nodbsi2x34uci6q",
     );
 }

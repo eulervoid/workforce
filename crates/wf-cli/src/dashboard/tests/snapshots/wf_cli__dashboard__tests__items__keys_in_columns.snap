@@ -1,5 +1,6 @@
 ---
 source: crates/wf-cli/src/dashboard/tests/items.rs
+assertion_line: 453
 expression: "screen(&mut app, 120, 30)"
 ---
 " workforce                                                                         ▐1 Now▌  2 Items   3 Agents   4 Log  "
@@ -24,10 +25,10 @@ expression: "screen(&mut app, 120, 30)"
 " │ item list                                           r R         answer a blocker here, in $EDITOR      │             "
 " │ o O         grouping, order                         ctrl+g      carry a comment or answer to $EDITOR   │             "
 " │ / F         filter by title or id, by readiness     v           review the work                        │             "
-" │ space       mark or unmark an item                                                                     │             "
-" │ J/K         mark the items passed, also shift ↑/↓   transcript                                         │             "
-" │             m p E then change every marked item     enter f     open or close one entry, all           │             "
-" │ esc         unmark them all, else clear the filter  i l         item, diff                             │             "
+" │ space       mark or unmark an item                  M           mark the mentions on its item read     │             "
+" │ J/K         mark the items passed, also shift ↑/↓                                                      │             "
+" │             m p E then change every marked item     transcript                                         │             "
+" │ esc         unmark them all, else clear the filter  enter f     open or close one entry, all           │             "
 " └──────────────────────────────────────────────────────────────────────────────────────────────────── 0% ┘             "
 "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
 " 07:04  #ambqga  @ada/coder/pp74s3 · submitted 3e8a1c → in_review                                                       "

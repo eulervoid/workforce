@@ -2,7 +2,7 @@
 
 use super::support::*;
 use crate::dashboard::app::{App, Effect, NowRow, Prompt, STATUS_LASTS_MS, Scroll, Split, Tab};
-use crate::dashboard::snapshot::{Detail, InView, InboxEntry, Snapshot};
+use crate::dashboard::snapshot::{Detail, InView, InboxEntry, MentionEntry, Snapshot};
 use crate::render;
 use crate::view::Flag;
 use jiff::tz::TimeZone;
@@ -16,6 +16,85 @@ fn the_now_tab_shows_what_waits_what_works_and_what_is_flagged() {
     let coder = app.snapshot.working[0].id;
     app.transcribed(coder, &coder_transcript());
     insta::assert_snapshot!(screen(&mut app, 60, 22));
+}
+
+/// [`snapshot`] with two mentions on `#spans`, the newer second, and one on `#parse`.
+fn with_mentions() -> Snapshot {
+    let mention = |item_seed: u8, title: &str, comment: u8, text: &str| MentionEntry {
+        item: item(item_seed, title),
+        comment: CommentId::from_bytes([comment; 32]),
+        by: "coder".to_owned(),
+        text: text.to_owned(),
+    };
+    Snapshot {
+        mentions: vec![
+            mention(
+                2,
+                "Fix error spans",
+                31,
+                "@ada the spans moved to Location\nsee below",
+            ),
+            mention(2, "Fix error spans", 32, "@ada and the tests with them"),
+            mention(
+                1,
+                "Parse config lazily",
+                33,
+                "@ada FYI the loader is lazy now",
+            ),
+        ],
+        ..snapshot()
+    }
+}
+
+#[test]
+fn mentions_have_their_own_section_below_what_waits_on_the_principal() {
+    let mut app = App::new(with_mentions(), TimeZone::UTC);
+    for _ in 0..3 {
+        press(&mut app, KeyCode::Char('j'));
+    }
+    assert_eq!(
+        app.now.selection.get(),
+        Some(&NowRow::Mention(CommentId::from_bytes([31; 32]))),
+        "the mentions come after what waits"
+    );
+    insta::assert_snapshot!(screen(&mut app, 60, 26));
+}
+
+#[test]
+fn m_marks_the_mentions_on_the_selected_mentions_item_read_up_to_the_newest_listed() {
+    let mut app = App::new(with_mentions(), TimeZone::UTC);
+    app.resize(60, 26);
+    let spans = item(2, "Fix error spans").id;
+    assert_eq!(
+        press(&mut app, KeyCode::Char('M')),
+        None,
+        "a permission request is selected, not a mention"
+    );
+    for _ in 0..3 {
+        press(&mut app, KeyCode::Char('j'));
+    }
+    assert_eq!(
+        press(&mut app, KeyCode::Char('M')),
+        Some(Effect::MarkMentionsRead {
+            item: spans,
+            up_to: CommentId::from_bytes([32; 32]),
+        })
+    );
+    press(&mut app, KeyCode::Char('j'));
+    press(&mut app, KeyCode::Char('j'));
+    assert_eq!(
+        press(&mut app, KeyCode::Char('M')),
+        Some(Effect::MarkMentionsRead {
+            item: item(1, "Parse config lazily").id,
+            up_to: CommentId::from_bytes([33; 32]),
+        })
+    );
+
+    // Opening a mention opens its item, and reads nothing: the key acts on the list only.
+    press(&mut app, KeyCode::Char('k'));
+    assert_eq!(press(&mut app, KeyCode::Enter), None);
+    assert_eq!(app.wanted().detail, Some(Detail::Item(spans)));
+    assert_eq!(press(&mut app, KeyCode::Char('M')), None);
 }
 
 #[test]

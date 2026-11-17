@@ -98,6 +98,7 @@ wf item search packed-refs       # by words in titles, bodies and comments; all 
 wf item search nudges --state open --label parser   # narrowed by the list's filters
 wf item show k3f7                # the item, its comments, links, review and history
 wf mentions @ada/grace           # where someone is mentioned
+wf mentions read k3f7            # read, nothing to do: its mentions leave your inbox
 ```
 
 `wf item search` ignores case. Items with the words in the title come first, then in the body, then
