@@ -63,6 +63,7 @@ pub const ANSWER_IN_EDITOR: Hint = Hint::key("R", KeyCode::Char('R'), "in editor
 pub const REVIEW: Hint = Hint::key("v", KeyCode::Char('v'), "review");
 pub const REVIEW_IN_DIFF: Hint = Hint::key("R", KeyCode::Char('R'), "review");
 pub const DIFF: Hint = Hint::key("D", KeyCode::Char('D'), "diff");
+pub const MARK_READ: Hint = Hint::key("M", KeyCode::Char('M'), "mark read");
 
 pub const BACK: Hint = Hint::key("esc", KeyCode::Esc, "back");
 pub const JUMP_BACK: Hint = Hint::keys("ctrl+o", "back from link");
@@ -167,6 +168,7 @@ pub const HELP: &[Section] = &[
             Hint::keys("r R", "answer a blocker here, in $EDITOR"),
             Hint::keys("ctrl+g", "carry a comment or answer to $EDITOR"),
             Hint::keys("v", "review the work"),
+            Hint::keys("M", "mark the mentions on its item read"),
         ],
     },
     Section {

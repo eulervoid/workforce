@@ -9,7 +9,9 @@ use std::collections::BTreeSet;
 
 use tui_input::Input;
 use wf_core::crdt::{AddWinsSet, SetChange};
-use wf_core::event::{Change, CommentKind, Commented, EventBody, ItemEdited, ItemMoved};
+use wf_core::event::{
+    Change, CommentKind, Commented, EventBody, ItemEdited, ItemMoved, MentionsRead,
+};
 use wf_core::id::{CommentId, HashId, ItemId, SessionId};
 use wf_core::item::{Item, ItemEntry, ItemState, Priority};
 use wf_core::name::{AgentName, Label, LaneName, Requirement};
@@ -157,6 +159,9 @@ pub fn carry_out(
             comment_in_editor(workspace, terminal, item, text).map(Outcome::Did)
         }
         Effect::Permit { request, answer } => permit(workspace, request, answer).map(Outcome::Did),
+        Effect::MarkMentionsRead { item, up_to } => {
+            mark_mentions_read(workspace, item, up_to).map(Outcome::Did)
+        }
         Effect::Resolve {
             item,
             blocker,
@@ -1298,6 +1303,15 @@ fn post_line_comment(
 fn comment(workspace: &mut Workspace, item: ItemId, text: String) -> anyhow::Result<String> {
     workspace.author(EventBody::Commented(Commented::plain(item, text)))?;
     Ok(format!("commented on #{}", item.short()))
+}
+
+fn mark_mentions_read(
+    workspace: &mut Workspace,
+    item: ItemId,
+    up_to: CommentId,
+) -> anyhow::Result<String> {
+    workspace.author(EventBody::MentionsRead(MentionsRead { item, up_to }))?;
+    Ok(format!("marked the mentions on #{} read", item.short()))
 }
 
 fn resolve(

@@ -30,8 +30,8 @@ use crate::cli::{ItemGrouping, ItemOrder};
 use crate::dashboard::diff::{Changes, DiffPane, LineComment};
 use crate::dashboard::draw;
 use crate::dashboard::snapshot::{
-    Detail, InView, InboxEntry, InboxKey, ItemListing, Listing, MovedBack, SessionInfo, Snapshot,
-    Wanted,
+    Detail, InView, InboxEntry, InboxKey, ItemListing, Listing, MentionEntry, MovedBack,
+    SessionInfo, Snapshot, Wanted,
 };
 use crate::dashboard::transcript_lines::{self, TranscriptLines};
 use crate::theme;
@@ -640,12 +640,20 @@ impl App {
             .waiting
             .iter()
             .map(|entry| NowRow::Waiting(entry.key()));
+        let mentions = snapshot
+            .mentions
+            .iter()
+            .map(|mention| NowRow::Mention(mention.comment));
         let working = snapshot
             .working
             .iter()
             .map(|session| NowRow::Session(session.id));
         let flagged = snapshot.flagged.iter().cloned().map(NowRow::Flag);
-        waiting.chain(working).chain(flagged).collect()
+        waiting
+            .chain(mentions)
+            .chain(working)
+            .chain(flagged)
+            .collect()
     }
 
     /// The groups of the Items tab with the items that pass its readiness filter; empty groups
@@ -724,6 +732,7 @@ impl App {
                 | InboxEntry::LostPush { .. }
                 | InboxEntry::UnrelatedTarget { .. } => None,
             },
+            NowRow::Mention(comment) => Some(Detail::Item(self.mention(*comment)?.item.id)),
             NowRow::Session(session) => Some(
                 self.session_info(*session)
                     .map_or(Detail::Session(*session), |info| Detail::Item(info.item)),
@@ -781,6 +790,32 @@ impl App {
             }
         };
         format!("{clock} ({relative})")
+    }
+
+    fn mention(&self, comment: CommentId) -> Option<&MentionEntry> {
+        self.snapshot
+            .mentions
+            .iter()
+            .find(|mention| mention.comment == comment)
+    }
+
+    /// The mentions the key that marks them read acts on, while the list has the keys and a
+    /// mention is selected on the Now tab: its item, and the newest mention listed on it, which
+    /// they are marked read up to. One written since the snapshot still waits.
+    pub fn mentions_to_read(&self) -> Option<(ItemId, CommentId)> {
+        if self.tab != Tab::Now || !self.list_has_keys() {
+            return None;
+        }
+        let NowRow::Mention(comment) = self.now.selection.get()? else {
+            return None;
+        };
+        let item = self.mention(*comment)?.item.id;
+        let newest = self
+            .snapshot
+            .mentions
+            .iter()
+            .rfind(|mention| mention.item.id == item)?;
+        Some((item, newest.comment))
     }
 
     fn waiting(&self, key: &InboxKey) -> Option<&InboxEntry> {
@@ -951,6 +986,7 @@ impl App {
                 | InboxEntry::LostPush { .. }
                 | InboxEntry::UnrelatedTarget { .. } => None,
             })
+            .chain(snapshot.mentions.iter().map(|mention| &mention.item))
             .map(|item| (item.id, item.title.as_str()));
         let listed = snapshot
             .items
@@ -1007,7 +1043,7 @@ impl App {
                 | InboxEntry::LostPush { .. }
                 | InboxEntry::UnrelatedTarget { .. } => None,
             },
-            NowRow::Flag(_) => None,
+            NowRow::Mention(_) | NowRow::Flag(_) => None,
         }
     }
 

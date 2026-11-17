@@ -198,6 +198,7 @@ pub(super) fn snapshot() -> Snapshot {
                 reason: PrincipalReviewReason::Step,
             },
         ],
+        mentions: Vec::new(),
         working: vec![coder, parked, reviewer],
         flagged: vec![Flag::Stranded {
             item: item(4, "Watch").id,

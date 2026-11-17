@@ -14,7 +14,7 @@ use crate::dashboard::app::{App, Scroll, Spot, Status, Tab, Target};
 use crate::dashboard::hint::{
     ALLOW, ANSWER, ANSWER_IN_EDITOR, BACK, CHANGE, CHANGE_FILTER, CLEAR_FILTER, COMMENT, DENY,
     DIFF, DROP, EDIT, EDIT_MARKED, EXTEND, FILE, FILTER, FOLD, FOLLOW, FULL, GROUP, Hint, ITEM,
-    JUMP_BACK, KEYS, MARK, MARK_OVER, MOVE, MOVE_MARKED, NEXT_SESSION, OPEN, OPEN_DIFF,
+    JUMP_BACK, KEYS, MARK, MARK_OVER, MARK_READ, MOVE, MOVE_MARKED, NEXT_SESSION, OPEN, OPEN_DIFF,
     OPEN_SESSION, PAGER, PRIORITY, READINESS, REVIEW, REVIEW_IN_DIFF, SCROLL, SELECT, UNMARK,
     UNSELECT, WORK_AT,
 };
@@ -403,6 +403,9 @@ pub(super) const SEPARATOR: &str = " · ";
 /// The keys that work on what is on screen: `esc back`, `v review`.
 pub(super) fn hints(app: &App) -> Vec<Hint> {
     let mut acts: Vec<Hint> = Vec::new();
+    if app.mentions_to_read().is_some() {
+        acts.push(MARK_READ);
+    }
     for entry in app.subjects() {
         let keys: &[Hint] = match entry {
             InboxEntry::Permission { .. } => &[ALLOW, DENY],

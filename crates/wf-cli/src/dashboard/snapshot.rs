@@ -34,8 +34,11 @@ pub struct Snapshot {
     /// Milliseconds since the Unix epoch, when the snapshot was taken.
     pub now_ms: u64,
     pub counts: Counts,
-    /// What waits on the principal, as `wf inbox` lists it.
+    /// What waits on the principal, as `wf inbox` lists it, but for the mentions.
     pub waiting: Vec<InboxEntry>,
+    /// The comments that mention a principal and that no principal has answered or read, the
+    /// item changed last first and the oldest first on each.
+    pub mentions: Vec<MentionEntry>,
     /// The live sessions, the newest first.
     pub working: Vec<SessionInfo>,
     /// What `wf status` flags.
@@ -181,6 +184,15 @@ pub enum InboxEntry {
         title: String,
         what: String,
     },
+}
+
+/// A comment that mentions a principal, who has not answered it or marked it read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MentionEntry {
+    pub item: ItemRefView,
+    pub comment: CommentId,
+    pub by: String,
+    pub text: String,
 }
 
 /// What tells an entry that waits apart from the others, across refreshes.
@@ -402,6 +414,7 @@ impl Snapshot {
             detail_width: _,
         } = *sources;
         let waiting = waiting(state, own, event, held, machine_faults);
+        let mentions = mentions(state, event);
         let context = view::StatusContext {
             machine_faults,
             awaited,
@@ -429,6 +442,7 @@ impl Snapshot {
             now_ms,
             counts: counts(state, graph),
             waiting,
+            mentions,
             working: live
                 .into_iter()
                 .map(|session| session_info(state, graph, own, session))
@@ -546,13 +560,13 @@ fn waiting(
                 stale,
                 reason,
             },
-            InboxWaiting::Proposal
-            | InboxWaiting::Recovery { .. }
-            | InboxWaiting::Mention { .. } => InboxEntry::Notice {
+            InboxWaiting::Proposal | InboxWaiting::Recovery { .. } => InboxEntry::Notice {
                 kind: entry.waiting.kind(),
                 what: state.what_waits(&entry),
                 item,
             },
+            // Information, not something that holds work up: listed by `mentions`.
+            InboxWaiting::Mention { .. } => continue,
         });
     }
     waiting.extend(view::lost_pushes(state, own).iter().map(|push| {
@@ -577,6 +591,36 @@ fn waiting(
         }
     }));
     waiting
+}
+
+fn mentions(state: &State, event: &dyn Fn(EventId) -> Option<Event>) -> Vec<MentionEntry> {
+    state
+        .inbox()
+        .into_iter()
+        .filter_map(|entry| {
+            let InboxWaiting::Mention { comment } = entry.waiting else {
+                return None;
+            };
+            let item = item_ref(state, entry.item)?;
+            let (by, text) = event(EventId::from(comment))
+                .map(|event| {
+                    // A mention is a comment; anything else has no text to quote.
+                    let text = if let EventBody::Commented(mention) = &event.content.body {
+                        mention.text.clone()
+                    } else {
+                        String::new()
+                    };
+                    (who(state, &event.content.actor), text)
+                })
+                .unwrap_or_default();
+            Some(MentionEntry {
+                item,
+                comment,
+                by,
+                text,
+            })
+        })
+        .collect()
 }
 
 fn session_info(
