@@ -317,6 +317,7 @@ statement cannot be replayed into another workforce; an invite proof covers `wf/
 | 21 | `MergeClaimed` | `item`, `commit`: the device that writes it makes the merge of the approved `commit` (section 10) |
 | 22 | `WorkforceRenamed` | `Signed<WorkforceRenamed>`: `name`, and the `hlc` of the event that carries it, as for `PolicySet`, so an old rename cannot roll the name back. The id, items, members and devices stay |
 | 23 | `SessionUsage` | `session`, `usage`: what the session used, as its daemon counted it from the transcript (section 13): `counting`, the version of the counting; `tokens`, per model (`model: Option`, none when the harness does not say), `input`, `output`, `thought`, `cache_read`, `cache_write`; `cost: {currency → millionths}`; `turns`, `turns_without_tokens`, `turns_without_cost`; `turn_time_ms`, prompt to response, summed over turns; `tool_calls`, `failed_tool_calls` |
+| 24 | `MentionsRead` | `item`, `up_to: CommentId`: a principal read the mentions on the item up to that comment, that one included, without answering them (section 8). Admitted when `up_to` is in the causal past of the event |
 
 * `Signed<T>` = `statement`, `signer: PrincipalKey`, `signature`.
 * `MemberSeed` = `principal`, `handle`, `devices`, `previous: Vec<PrincipalKey>` (keys the member
@@ -396,7 +397,8 @@ device; authority bodies carry a valid principal signature of the event's actor 
 or `WorkforceRenamed` names the `hlc` of its own event, and a `WorkforceRenamed` a name that is not
 blank; genesis is signed by its founder from a founder device, with unique principals, handles and
 devices; referenced items, sessions and agents exist; a `SessionUsage` is of a session of the
-actor's principal; no item links to itself.
+actor's principal; no item links to itself; the comments a `Commented` resolves and the one a
+`MentionsRead` reads up to are in the event's causal past.
 
 * **Clock tolerance:** a peer's event whose `hlc.wall_ms` is more than one hour ahead of the
   receiving device's clock (`State::receive_at` takes `now_ms`; wf-core reads no clock) is
@@ -435,6 +437,8 @@ state its type no longer uses).
   `WorkforceRenamed`, so concurrent renames converge.
 * What a session used is a last-writer-wins register per session: the latest `SessionUsage` by
   stamp, so a count written again, by a fixed counting or concurrently, replaces the one before.
+* How far the mentions on an item are read is the latest comment, by its stamp, that a principal's
+  `MentionsRead` names: a maximum, so marks only move on and converge in any order.
 
 ### Planned: `seen` and compaction (M6)
 
@@ -578,8 +582,14 @@ last until one is set. `item list` orders by priority, then creation, then id (`
 
 * `@ada`: the comment waits in `wf inbox` as `mention` until a principal acts on its item after it
   (comments, edits, moves, links, reviews or archives it, as for recovery), so answering it is what
-  takes it out. A blocker is in the inbox as a blocker instead, and a principal's own comment does
-  not mention them.
+  takes it out, or until a principal marks the mentions on the item read up to it or a later comment
+  (`MentionsRead`, `wf mentions read`): read, nothing to do. Of the marks on an item the one up to the
+  latest comment by stamp counts, so marks converge in any order, sync to the principal's other
+  devices, and a mention written after the mark still waits. Marking is not acting on the item: it
+  does not start its recovery level again. Opening or showing the item marks nothing: the principal
+  may only have looked. A blocker is in the inbox as a blocker instead, and a principal's own comment
+  does not mention them. A mention is information, not something that holds work up: the dashboard
+  lists it apart from what waits (section 16).
 * `@ada/coder`: every live session of the agent is told, wherever the comment is (section 9). Without
   one, it waits in the agent's inbox, which is `wf mentions @ada/coder`; the brief of the agent's next
   session lists the mentions written since its previous session started.
@@ -1915,7 +1925,7 @@ wf item add [--draft] | list [--sort priority|created|merged] [--group-by state|
 wf item open | draft | done <item>... | cancel <item>       # [--note]
 wf comment <item> [<text>] [--block | --request-change] [--resolve <c>... | --resolve-blockers |
            --resolve-change-requests] [--step <n> [--done]]
-wf mentions <@handle | @handle/agent>
+wf mentions <@handle | @handle/agent> | mentions read <item> [--up-to <comment>]
 wf review <item> --approve | --request-changes | --escalate [--note]
 wf check [<name>...]
 wf inbox
@@ -1952,7 +1962,9 @@ wf fork [--exclude <device|@member>]... [--new-principal] | fork accept <id> | f
 * **`wf inbox`** lists what waits on the principal: `blocker`, `proposal` (an item in `review` without
   submitted work, such as a decision), `principal_review`, `recovery`, `mention` (a comment that
   mentions the principal, section 8), `permission`, `machine_fault`, `lost_push` and `unrelated_target`, each with the
-  command that answers it. `wf status` summarises the workforce, flags
+  command that answers it.
+* **`wf mentions read <item>`** marks the mentions on the item read up to the newest one waiting, or
+  up to `--up-to <comment>`, with one `MentionsRead` (section 8); it fails when no mention waits. `wf status` summarises the workforce, flags
   what needs someone (stranded items, steps no agent can take, unknown states, an unreadable policy)
   and says what to do next.
 * **`--json`** gives `{"schema": 10, "data": ...}` for every command with output to read (not the
@@ -1968,8 +1980,9 @@ the daemon and polls it every 500 ms. It shows only view models the commands sho
 actions write the same events as the commands. Four tabs, each a list with a detail beside it (from
 120 columns) or opened with `enter`:
 
-* **Now:** what waits on the principal (the inbox), the live and parked sessions with what each is
-  doing and how much context it used, and the `wf status` flags.
+* **Now:** what waits on the principal (the inbox but its mentions), the mentions in a section of
+  their own, the live and parked sessions with what each is doing and how much context it used, and
+  the `wf status` flags.
 * **Items:** grouped by state, lane, priority or type, filtered by readiness or title.
 * **Agents:** this week's numbers, and each agent's load and sessions.
 * **Log:** `wf log --follow`.
@@ -1977,7 +1990,7 @@ actions write the same events as the commands. Four tabs, each a list with a det
 An item's detail is `wf item show`; a session's is its live transcript, of a session on any device:
 another device's comes from the copy the daemon keeps while it is on screen, under a line that says
 when that device cannot be reached. Keys answer what waits in place (allow or deny a request, answer a blocker, approve or request
-changes, start, stop, move, comment, edit), the mouse selects and follows links, and a footer warns
+changes, mark a mention's item read, start, stop, move, comment, edit), the mouse selects and follows links, and a footer warns
 when the daemon sends approved work back after a conflict. Keys are in `docs/guide/dashboard.md`.
 *Planned:* a push subscription instead of polling.
 
