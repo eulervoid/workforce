@@ -769,7 +769,8 @@ impl App {
                 // The row says all there is to say.
                 InboxEntry::MachineFault { .. }
                 | InboxEntry::LostPush { .. }
-                | InboxEntry::UnrelatedTarget { .. } => None,
+                | InboxEntry::UnrelatedTarget { .. }
+                | InboxEntry::RewrittenOrigin { .. } => None,
             },
             NowRow::Mention(comment) => Some(Detail::Item(self.mention(*comment)?.item.id)),
             NowRow::Session(session) => Some(
@@ -799,7 +800,8 @@ impl App {
                 Some((title, notice.paragraphs(&|at_ms| self.when(at_ms), width)))
             }
             InboxEntry::LostPush { title, what, .. }
-            | InboxEntry::UnrelatedTarget { title, what, .. } => Some((title, vec![what.clone()])),
+            | InboxEntry::UnrelatedTarget { title, what, .. }
+            | InboxEntry::RewrittenOrigin { title, what, .. } => Some((title, vec![what.clone()])),
             InboxEntry::Permission { .. }
             | InboxEntry::Blocker { .. }
             | InboxEntry::Review { .. }
@@ -1023,7 +1025,8 @@ impl App {
                 | InboxEntry::Notice { item, .. } => Some(item),
                 InboxEntry::MachineFault { .. }
                 | InboxEntry::LostPush { .. }
-                | InboxEntry::UnrelatedTarget { .. } => None,
+                | InboxEntry::UnrelatedTarget { .. }
+                | InboxEntry::RewrittenOrigin { .. } => None,
             })
             .chain(snapshot.mentions.iter().map(|mention| &mention.item))
             .map(|item| (item.id, item.title.as_str()));
@@ -1080,7 +1083,8 @@ impl App {
                 | InboxEntry::Notice { .. }
                 | InboxEntry::MachineFault { .. }
                 | InboxEntry::LostPush { .. }
-                | InboxEntry::UnrelatedTarget { .. } => None,
+                | InboxEntry::UnrelatedTarget { .. }
+                | InboxEntry::RewrittenOrigin { .. } => None,
             },
             NowRow::Mention(_) | NowRow::Flag(_) => None,
         }
@@ -1141,7 +1145,8 @@ impl App {
                     | InboxEntry::Notice { .. }
                     | InboxEntry::MachineFault { .. }
                     | InboxEntry::LostPush { .. }
-                    | InboxEntry::UnrelatedTarget { .. } => false,
+                    | InboxEntry::UnrelatedTarget { .. }
+| InboxEntry::RewrittenOrigin { .. } => false,
                 })
                 .collect(),
             // A diff is looked at to review it.
@@ -1153,7 +1158,8 @@ impl App {
                     | InboxEntry::Notice { .. }
                     | InboxEntry::MachineFault { .. }
                     | InboxEntry::LostPush { .. }
-                    | InboxEntry::UnrelatedTarget { .. } => false,
+                    | InboxEntry::UnrelatedTarget { .. }
+| InboxEntry::RewrittenOrigin { .. } => false,
                 })
                 .collect(),
             Some(Detail::Agent(_) | Detail::Flag(_) | Detail::WorkAt { .. }) | None => Vec::new(),

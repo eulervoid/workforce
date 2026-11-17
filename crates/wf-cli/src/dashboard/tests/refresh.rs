@@ -108,7 +108,10 @@ fn the_dashboard_waits_on_as_many_things_as_wf_status_and_shows_the_machine_faul
 {
     use crate::dashboard::snapshot::{Sources, Wanted};
     use wf_core::testing::*;
-    use wf_daemon::{HarnessAtFault, MachineFaults, OutOfSpace, UnrelatedTarget};
+    use wf_daemon::{
+        HarnessAtFault, MachineFaults, OriginUnreachable, OutOfSpace, PushNotOnOrigin,
+        RewrittenOrigin, UnrelatedTarget,
+    };
 
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
@@ -164,6 +167,20 @@ fn the_dashboard_waits_on_as_many_things_as_wf_status_and_shows_the_machine_faul
             },
         )]
         .into(),
+        origin_unreachable: Some(OriginUnreachable {
+            since_ms: 1_000,
+            what: "Could not resolve host: github.com".to_owned(),
+        }),
+        rewritten_origin: Some(RewrittenOrigin {
+            origin: commit(31),
+            tip: commit(11),
+            since_ms: 1_000,
+        }),
+        push_not_on_origin: Some(PushNotOnOrigin {
+            commit: commit(41),
+            tip: commit(11),
+            since_ms: 1_000,
+        }),
     };
     let graph = state.dependency_graph();
     let sources = Sources {
@@ -185,10 +202,14 @@ fn the_dashboard_waits_on_as_many_things_as_wf_status_and_shows_the_machine_faul
         in_inbox,
         "the count is of the entries, none of them a mention"
     );
-    assert_eq!(snapshot.waiting.len(), 5);
+    assert_eq!(snapshot.waiting.len(), 8);
     assert!(snapshot.waiting.iter().any(|entry| matches!(
         entry,
         InboxEntry::UnrelatedTarget { branch, .. } if *branch == commit(21)
+    )));
+    assert!(snapshot.waiting.iter().any(|entry| matches!(
+        entry,
+        InboxEntry::RewrittenOrigin { origin, .. } if *origin == commit(31)
     )));
     let lost: Vec<_> = snapshot
         .waiting
@@ -200,7 +221,11 @@ fn the_dashboard_waits_on_as_many_things_as_wf_status_and_shows_the_machine_faul
             Some(*commit)
         })
         .collect();
-    assert_eq!(lost, [commit(12)]);
+    assert_eq!(
+        lost,
+        [commit(12), commit(41)],
+        "and the push to wf in origin mode"
+    );
     let titles: Vec<&str> = snapshot
         .waiting
         .iter()
@@ -213,7 +238,11 @@ fn the_dashboard_waits_on_as_many_things_as_wf_status_and_shows_the_machine_faul
         .collect();
     assert_eq!(
         titles,
-        ["The disk is full", "The login of claude has lapsed"]
+        [
+            "The disk is full",
+            "The origin cannot be reached",
+            "The login of claude has lapsed"
+        ]
     );
 }
 

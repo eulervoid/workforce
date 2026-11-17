@@ -186,6 +186,12 @@ pub enum InboxEntry {
         title: String,
         what: String,
     },
+    /// The target of the origin was rewritten, and what to do about it.
+    RewrittenOrigin {
+        origin: CommitId,
+        title: String,
+        what: String,
+    },
 }
 
 /// A comment that mentions a principal, who has not answered it or marked it read.
@@ -213,6 +219,7 @@ pub enum InboxKey {
     MachineFault(String),
     LostPush(CommitId),
     UnrelatedTarget(CommitId),
+    RewrittenOrigin(CommitId),
 }
 
 impl InboxEntry {
@@ -236,6 +243,7 @@ impl InboxEntry {
             InboxEntry::MachineFault { title, .. } => InboxKey::MachineFault(title.clone()),
             InboxEntry::LostPush { commit, .. } => InboxKey::LostPush(*commit),
             InboxEntry::UnrelatedTarget { branch, .. } => InboxKey::UnrelatedTarget(*branch),
+            InboxEntry::RewrittenOrigin { origin, .. } => InboxKey::RewrittenOrigin(*origin),
         }
     }
 }
@@ -587,10 +595,26 @@ fn waiting(
             .into_iter()
             .map(|(title, notice)| InboxEntry::MachineFault { title, notice }),
     );
+    waiting.extend(machine_faults.push_not_on_origin.iter().map(|push| {
+        let view = view::push_not_on_origin_view(state, push);
+        InboxEntry::LostPush {
+            commit: push.commit,
+            title: view.title,
+            what: view.what,
+        }
+    }));
     waiting.extend(machine_faults.unrelated_target.iter().map(|unrelated| {
         let view = view::unrelated_target_view(state, unrelated);
         InboxEntry::UnrelatedTarget {
             branch: unrelated.branch,
+            title: view.title,
+            what: view.what,
+        }
+    }));
+    waiting.extend(machine_faults.rewritten_origin.iter().map(|rewritten| {
+        let view = view::rewritten_origin_view(state, rewritten);
+        InboxEntry::RewrittenOrigin {
+            origin: rewritten.origin,
             title: view.title,
             what: view.what,
         }
@@ -921,7 +945,8 @@ impl InboxEntry {
             | InboxEntry::Notice { .. }
             | InboxEntry::MachineFault { .. }
             | InboxEntry::LostPush { .. }
-            | InboxEntry::UnrelatedTarget { .. } => None,
+            | InboxEntry::UnrelatedTarget { .. }
+            | InboxEntry::RewrittenOrigin { .. } => None,
         }
     }
 
@@ -934,7 +959,8 @@ impl InboxEntry {
             | InboxEntry::Notice { .. }
             | InboxEntry::MachineFault { .. }
             | InboxEntry::LostPush { .. }
-            | InboxEntry::UnrelatedTarget { .. } => None,
+            | InboxEntry::UnrelatedTarget { .. }
+            | InboxEntry::RewrittenOrigin { .. } => None,
         }
     }
 
@@ -961,7 +987,8 @@ impl InboxEntry {
             | InboxEntry::Notice { .. }
             | InboxEntry::MachineFault { .. }
             | InboxEntry::LostPush { .. }
-            | InboxEntry::UnrelatedTarget { .. } => None,
+            | InboxEntry::UnrelatedTarget { .. }
+            | InboxEntry::RewrittenOrigin { .. } => None,
         }
     }
 }

@@ -479,7 +479,8 @@ pub(super) fn waiting_lines(entry: &InboxEntry, row: RowLines) -> Vec<Line<'stat
         }
         InboxEntry::MachineFault { title, notice } => fault_lines(title, &notice.what(), row),
         InboxEntry::LostPush { title, what, .. }
-        | InboxEntry::UnrelatedTarget { title, what, .. } => fault_lines(title, what, row),
+        | InboxEntry::UnrelatedTarget { title, what, .. }
+        | InboxEntry::RewrittenOrigin { title, what, .. } => fault_lines(title, what, row),
     }
 }
 

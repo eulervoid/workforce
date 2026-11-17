@@ -441,7 +441,8 @@ pub(super) fn hints(app: &App) -> Vec<Hint> {
             InboxEntry::Notice { .. }
             | InboxEntry::MachineFault { .. }
             | InboxEntry::LostPush { .. }
-            | InboxEntry::UnrelatedTarget { .. } => &[],
+            | InboxEntry::UnrelatedTarget { .. }
+            | InboxEntry::RewrittenOrigin { .. } => &[],
         };
         for key in keys {
             if !acts.contains(key) {

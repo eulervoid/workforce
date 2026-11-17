@@ -79,6 +79,7 @@ pub enum InboxKind {
     MachineFault,
     LostPush,
     UnrelatedTarget,
+    RewrittenOrigin,
 }
 
 impl InboxKind {
@@ -94,6 +95,7 @@ impl InboxKind {
             InboxKind::MachineFault => "machine_fault",
             InboxKind::LostPush => "lost_push",
             InboxKind::UnrelatedTarget => "unrelated_target",
+            InboxKind::RewrittenOrigin => "rewritten_origin",
         }
     }
 }
