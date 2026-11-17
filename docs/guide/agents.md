@@ -145,6 +145,13 @@ with a blocker (`wf comment <item> "..." --block`) and parks until it is answere
 * `wf work submit --note "..."`: the work is done. With checks in the policy the daemon runs them
   first, while the session waits: what fails is the agent's next prompt, and when they pass the work
   goes to review, or is merged right away if the item's review level has no steps.
+
+What you write for a live session reaches it with its next prompt: a comment on its item, a mention of
+it or its agent elsewhere, and an edit of the item's body (as who edited it and the body as it is
+now). A session is never prompted in the middle of a turn, so nothing you write is lost on one that
+submits: `wf work submit` is refused while something is untold and prints it, and when the checks
+pass the session is prompted with what came while they ran instead of ending. It then submits again,
+which runs no check twice on the same work, or changes the work.
 * `wf work release --note "..."`: it gives up; the item goes back to open, and its recovery level
   says what happens next.
 
