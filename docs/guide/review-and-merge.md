@@ -203,10 +203,11 @@ What was reviewed is what gets merged: a new submission starts the review over.
 With checks in the policy (see [policy.md](policy.md#checks)), the daemon runs them on the merge of
 the work into the target twice: when the agent submits, before anyone reviews, and before it moves
 the target. They run one after another, all of them even when one fails, in a worktree of their own.
-A check that passed on a tree in a sandbox is not run on it again in that sandbox.
+They always run in the agents' sandbox, `[sandbox]` of the machine config, so the code of the work
+never runs with your privileges. A check that passed on a tree is not run on it again, unless
+`[sandbox]` changed.
 
-**At submission** the checks run in the agents' sandbox, `[sandbox]` of the machine config, even when
-you let the checks of the merge run without one: the code is not reviewed yet. `wf work submit`
+**At submission** `wf work submit`
 answers at once that they run, and the agent ends its turn; a whole test suite takes longer than an
 agent's harness lets a command run. The session waits until they are done.
 
@@ -216,10 +217,8 @@ agent's harness lets a command run. The session waits until they are done.
   checks.
 * **They pass:** the session ends and the item goes to review.
 
-**At the merge** they run again as the machine config says, which may be without a sandbox (see
-[machine-config.md](machine-config.md#checks)); this is the only place where a check can run outside
-it. Only a check that ran in another sandbox, or on another merge result because the target moved,
-runs again.
+**At the merge** only a check that ran on another merge result, because the target moved, runs
+again.
 
 * **All pass:** the work is merged.
 * **The work broke one:** the daemon writes a change request that the check fails on the merge into
