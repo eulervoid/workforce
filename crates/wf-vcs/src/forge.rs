@@ -381,3 +381,274 @@ enum ViewedMergeable {
 struct ViewedCommit {
     oid: String,
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+
+    /// `testdata/fake-gh` linked into a directory of its own, where the test puts its answers.
+    /// One script for all tests, as macOS checks each new executable for seconds before its first
+    /// run.
+    struct FakeGh {
+        directory: tempfile::TempDir,
+    }
+
+    impl FakeGh {
+        fn new() -> Self {
+            let directory = tempfile::TempDir::new().unwrap();
+            let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/fake-gh");
+            std::os::unix::fs::symlink(script, directory.path().join("gh")).unwrap();
+            Self { directory }
+        }
+
+        fn answer(&self, subcommand: &str, stdout: &str) {
+            self.write(subcommand, "out", stdout);
+        }
+
+        fn fail(&self, subcommand: &str, code: i32, stderr: &str) {
+            self.write(subcommand, "err", stderr);
+            self.write(subcommand, "code", &code.to_string());
+        }
+
+        fn write(&self, subcommand: &str, kind: &str, text: &str) {
+            let path = self.directory.path().join(format!("{subcommand}.{kind}"));
+            std::fs::write(path, text).unwrap();
+        }
+
+        fn calls(&self) -> Vec<String> {
+            std::fs::read_to_string(self.directory.path().join("calls"))
+                .unwrap_or_default()
+                .lines()
+                .map(str::to_string)
+                .collect()
+        }
+
+        fn forge(&self) -> GhCli {
+            forge_running(&self.directory.path().join("gh"))
+        }
+    }
+
+    fn forge_running(program: &Path) -> GhCli {
+        GhCli {
+            program: program.to_path_buf(),
+            ..GhCli::new(RemoteUrl::new("git@github.com:owner/repo.git").unwrap())
+        }
+    }
+
+    fn pull_request(number: u64) -> PullRequest {
+        PullRequest {
+            number,
+            url: format!("https://github.com/owner/repo/pull/{number}"),
+        }
+    }
+
+    fn view(json: &str) -> Result<PullRequestState, ForgeError> {
+        let gh = FakeGh::new();
+        gh.answer("pr-view", json);
+        gh.forge().state(&pull_request(12))
+    }
+
+    #[test]
+    fn a_branch_without_a_pull_request_gets_one_into_the_target() {
+        let gh = FakeGh::new();
+        gh.answer("pr-list", "[]\n");
+        gh.answer("pr-create", "https://github.com/owner/repo/pull/12\n");
+        let opened = gh
+            .forge()
+            .open("wf/abc", "main", "Parse the config", "- [x] parse")
+            .unwrap();
+        assert_eq!(opened, pull_request(12));
+        let create = gh
+            .calls()
+            .into_iter()
+            .find(|call| call.starts_with("pr create"))
+            .unwrap();
+        assert_eq!(
+            create,
+            "pr create --repo=git@github.com:owner/repo.git --head=wf/abc --base=main \
+             --title=Parse the config --body=- [x] parse"
+        );
+    }
+
+    #[test]
+    fn a_branch_with_an_open_pull_request_gets_that_one_back() {
+        let gh = FakeGh::new();
+        gh.answer(
+            "pr-list",
+            r#"[{"number":7,"url":"https://github.com/owner/repo/pull/7"}]"#,
+        );
+        let opened = gh.forge().open("wf/abc", "main", "Title", "Body").unwrap();
+        assert_eq!(opened, pull_request(7));
+        assert!(
+            gh.calls().iter().all(|call| !call.starts_with("pr create")),
+            "{:?}",
+            gh.calls()
+        );
+    }
+
+    #[test]
+    fn an_open_pull_request_says_whether_it_merges() {
+        for (mergeable, expected) in [
+            ("MERGEABLE", Mergeable::Yes),
+            ("CONFLICTING", Mergeable::Conflicting),
+            ("UNKNOWN", Mergeable::Unknown),
+        ] {
+            let state = view(&format!(
+                r#"{{"mergeCommit":null,"mergeable":"{mergeable}","state":"OPEN"}}"#
+            ))
+            .unwrap();
+            assert_eq!(
+                state,
+                PullRequestState::Open {
+                    mergeable: expected
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn a_merged_pull_request_has_the_commit_it_merged_as() {
+        let oid = "0123456789abcdef0123456789abcdef01234567";
+        let state = view(&format!(
+            r#"{{"mergeCommit":{{"oid":"{oid}"}},"mergeable":"UNKNOWN","state":"MERGED"}}"#
+        ))
+        .unwrap();
+        assert_eq!(
+            state,
+            PullRequestState::Merged {
+                commit: CommitId::Git(oid.parse().unwrap())
+            }
+        );
+    }
+
+    #[test]
+    fn a_pull_request_closed_without_merging_is_closed() {
+        let state =
+            view(r#"{"mergeCommit":null,"mergeable":"MERGEABLE","state":"CLOSED"}"#).unwrap();
+        assert_eq!(state, PullRequestState::Closed);
+    }
+
+    #[test]
+    fn a_merged_pull_request_without_a_commit_is_unexpected() {
+        let error = view(r#"{"mergeCommit":null,"mergeable":"UNKNOWN","state":"MERGED"}"#);
+        assert!(
+            matches!(error, Err(ForgeError::UnexpectedOutput { .. })),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn auto_merge_is_turned_on_for_the_pull_request() {
+        let gh = FakeGh::new();
+        gh.forge().enable_auto_merge(&pull_request(12)).unwrap();
+        assert_eq!(
+            gh.calls(),
+            ["pr merge 12 --repo=git@github.com:owner/repo.git --auto --merge"]
+        );
+    }
+
+    #[test]
+    fn without_gh_the_forge_says_it_is_missing() {
+        let directory = tempfile::TempDir::new().unwrap();
+        let forge = forge_running(&directory.path().join("gh"));
+        assert!(matches!(forge.logged_in(), Err(ForgeError::GhMissing)));
+        assert!(matches!(
+            forge.state(&pull_request(1)),
+            Err(ForgeError::GhMissing)
+        ));
+    }
+
+    /// What `gh` 2.103 wrote for each failure, and what it becomes.
+    #[test]
+    fn the_failures_of_gh_are_kept_apart() {
+        /// Whether the error is the one the failure should become.
+        type Expected = fn(&ForgeError) -> bool;
+        let cases: [(i32, &str, Expected); 7] = [
+            (
+                4,
+                "To get started with GitHub CLI, please run:  gh auth login\n\
+                 Alternatively, populate the GH_TOKEN environment variable with a GitHub API \
+                 authentication token.",
+                |error| matches!(error, ForgeError::NotLoggedIn),
+            ),
+            (
+                1,
+                "HTTP 401: Bad credentials (https://api.github.com/graphql)\n\
+                 Try authenticating with:  gh auth login -h github.com",
+                |error| matches!(error, ForgeError::NotLoggedIn),
+            ),
+            (
+                1,
+                "GraphQL: Could not resolve to a Repository with the name 'owner/repo'. \
+                 (repository)",
+                |error| matches!(error, ForgeError::RepositoryUnavailable { .. }),
+            ),
+            (
+                1,
+                "pull request create failed: GraphQL: ada does not have the correct permissions \
+                 to execute `CreatePullRequest` (createPullRequest)",
+                |error| matches!(error, ForgeError::RepositoryUnavailable { .. }),
+            ),
+            (
+                1,
+                "error connecting to api.github.com\n\
+                 check your internet connection or https://githubstatus.com",
+                |error| matches!(error, ForgeError::Network { .. }),
+            ),
+            (
+                1,
+                "Post \"https://api.github.com/graphql\": dial tcp 140.82.121.6:443: connect: \
+                 connection refused",
+                |error| matches!(error, ForgeError::Network { .. }),
+            ),
+            (
+                1,
+                "GraphQL: Pull request Auto merge is not allowed for this repository \
+                 (enablePullRequestAutoMerge)",
+                |error| {
+                    matches!(error, ForgeError::Gh { command, stderr }
+                        if command.starts_with("pr merge")
+                            && stderr.contains("Auto merge is not allowed"))
+                },
+            ),
+        ];
+        for (code, stderr, expected) in cases {
+            let gh = FakeGh::new();
+            gh.fail("pr-merge", code, stderr);
+            let error = gh.forge().enable_auto_merge(&pull_request(12)).unwrap_err();
+            assert!(expected(&error), "{stderr}: {error:?}");
+        }
+    }
+
+    #[test]
+    fn logged_in_is_what_gh_auth_token_says() {
+        let gh = FakeGh::new();
+        gh.answer("auth-token", "gho_secret\n");
+        gh.forge().logged_in().unwrap();
+        gh.fail("auth-token", 1, "no oauth token found for github.com");
+        assert!(matches!(gh.forge().logged_in(), Err(ForgeError::Gh { .. })));
+    }
+
+    #[test]
+    fn a_gh_that_hangs_is_stopped_at_the_timeout() {
+        let gh = FakeGh::new();
+        gh.write("pr-view", "sleep", "120");
+        let forge = GhCli {
+            timeout: Duration::from_millis(200),
+            ..gh.forge()
+        };
+        let error = forge.state(&pull_request(12)).unwrap_err();
+        assert!(matches!(error, ForgeError::TimedOut { .. }), "{error:?}");
+    }
+
+    #[test]
+    fn output_that_is_not_the_json_asked_for_is_unexpected() {
+        let error = view("Showing pull request #12").unwrap_err();
+        assert!(
+            matches!(error, ForgeError::UnexpectedOutput { .. }),
+            "{error:?}"
+        );
+    }
+}

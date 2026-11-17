@@ -1,0 +1,11 @@
+#!/bin/sh
+# A `gh` for the tests of `wf-vcs::forge`, linked into a directory of the test's as `gh`. It answers
+# each subcommand (`pr-list`, `pr-view`, ...) with what the test put beside the link in
+# `<subcommand>.out`, `.err`, `.code` and `.sleep`, and writes the arguments of each call to `calls`.
+cd "$(dirname "$0")" || exit 1
+printf '%s\n' "$*" >> calls
+name="$1-$2"
+[ -f "$name.out" ] && cat "$name.out"
+[ -f "$name.err" ] && cat "$name.err" >&2
+[ -f "$name.sleep" ] && exec sleep "$(cat "$name.sleep")"
+exit "$(cat "$name.code" 2>/dev/null || echo 0)"
