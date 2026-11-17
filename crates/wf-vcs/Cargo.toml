@@ -11,9 +11,12 @@ workspace = true
 wf-core.workspace = true
 close_fds.workspace = true
 libc = "0.2"
+serde.workspace = true
+serde_json.workspace = true
 ssh-key.workspace = true
 thiserror.workspace = true
 tempfile.workspace = true
+wait-timeout = "0.2"
 
 [features]
 # A git repository for the tests of the crates that run against one.

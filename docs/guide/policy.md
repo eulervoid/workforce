@@ -257,6 +257,9 @@ Only the policy is built so far: until pushing and pull requests are, approved w
 `review` with one blocker to you, and `mode = "local"` plus resolving it merges it here. See
 [SPEC section 10](../SPEC.md#merge) for what the mode will do.
 
+wf reaches GitHub through the [`gh` CLI](https://cli.github.com), logged in with `gh auth login` on
+the machines that make merges; `wf status` says when one of them has no `gh` or is not logged in.
+
 Commands that run after a merge, such as a release or a deploy, are planned (`[[merge.after]]`, on
 the one machine `[merge] after_device` names); a policy that names them is refused for now.
 

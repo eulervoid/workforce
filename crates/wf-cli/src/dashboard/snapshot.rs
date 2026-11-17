@@ -427,6 +427,8 @@ impl Snapshot {
             // Measuring them walks the caches, too slow for every frame.
             caches: None,
             checkout_target: checkout_target.clone(),
+            // Asking `gh` is too slow for every frame.
+            gh: None,
         };
         let mut live: Vec<&Session> = state.live_sessions().collect();
         live.sort_by_key(|session| std::cmp::Reverse(session.started()));

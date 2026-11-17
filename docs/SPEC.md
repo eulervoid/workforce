@@ -1190,6 +1190,8 @@ reach each other (below). The principal's checkout tracks `origin`.
 * *Planned:* the device holding the merge claim pushes `wf/<item>` to the origin, opens a pull
   request with the `gh` CLI (wf reaches the forge only through it), turns on the origin's
   auto-merge if `[merge] auto_merge` says so, and comments the pull request's URL on the item.
+* `wf status` on a device that may make merges flags it when `gh` is missing there or has no
+  account (`gh auth token` fails); it does not ask GitHub.
 * No checks run at the merge: the origin's decide. `[[merge.check]]` still runs at submission.
 * *Planned:* the daemon fetches the origin's target into `<wf>/git` and writes its moves as
   `TargetMoved` (below); a merged pull request becomes `Merged` with the origin's merge commit, so

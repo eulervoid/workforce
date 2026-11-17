@@ -2374,3 +2374,47 @@ fn found_items(found: &serde_json::Value) -> serde_json::Value {
         .map(|hit| hit["item"].clone())
         .collect()
 }
+
+#[test]
+fn status_says_when_origin_mode_has_no_usable_gh_on_this_machine() {
+    let wf = Sandbox::new();
+    wf.run(&["init", "--name", "demo"]);
+    let gh_flags = |wf: &Sandbox| -> Vec<String> {
+        wf.json(&["status"])["flagged"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|flag| flag.as_str().unwrap().to_string())
+            .filter(|flag| flag.contains("`gh`"))
+            .collect()
+    };
+    assert_eq!(gh_flags(&wf), Vec::<String>::new(), "`local` needs no gh");
+
+    let policy = wf.run(&["policy", "show"]);
+    let origin = policy.replace(
+        "mode = \"local\"\n",
+        "mode = \"origin\"\nrepository = \"git@github.com:owner/repo.git\"\n",
+    );
+    assert_ne!(origin, policy);
+    let file = wf.root.path().join("origin.toml");
+    std::fs::write(&file, origin).unwrap();
+    wf.run(&["policy", "apply", file.to_str().unwrap()]);
+    assert_eq!(
+        gh_flags(&wf),
+        ["merge mode `origin` opens pull requests with `gh`, which this machine does not have"]
+    );
+
+    // A `gh` that has an account when `gh-token` is beside it, as `gh auth token` prints it.
+    let gh = wf.bin.join("gh");
+    std::fs::write(&gh, "#!/bin/sh\nexec /bin/cat \"${0%/gh}/gh-token\"\n").unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(
+        gh_flags(&wf),
+        [
+            "merge mode `origin` opens pull requests with `gh`, which is not logged in to GitHub \
+             on this machine; `gh auth login`"
+        ]
+    );
+    std::fs::write(wf.bin.join("gh-token"), "gho_token\n").unwrap();
+    assert_eq!(gh_flags(&wf), Vec::<String>::new());
+}
