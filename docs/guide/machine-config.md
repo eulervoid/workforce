@@ -251,24 +251,20 @@ tests, are not signed: they read your global git config with signing turned off,
 with your key. A repository that turns signing on in its own config, as tests of signing do, still
 signs.
 
-By default they run in the sandbox of every agent, `[sandbox]`, without what `[agent.<name>]` adds.
-At submission they always do, whatever `[check] sandbox` says, since no one has reviewed the code yet.
-Some tests need what Fence cannot allow: on macOS, iroh watches the routes through a socket that
-Fence denies whatever its settings, so wf's own network tests fail in it. Then let the checks of the
-merge run without a sandbox, with your privileges, on this machine only; those tests fail at
-submission, in the agents' sandbox, until the sandbox allows them:
+They run in the sandbox of every agent, `[sandbox]`, without what `[agent.<name>]` adds, at
+submission and at the merge alike: checks run the code of the work they check, and that code never
+runs with your privileges. A test that needs what the sandbox does not allow fails in the checks
+until the sandbox allows it; or it skips itself in Fence, as wf's own network tests do, since on
+macOS Fence denies the socket iroh watches the routes through whatever its config.
 
 ```toml
 [check]
 max_timeout = "20m"              # the longest a check runs here, whatever the policy says
-sandbox = { kind = "off" }       # or a sandbox of their own, as under [sandbox]; default: [sandbox]
 ```
 
-Checks run the code of the work they check, so without a sandbox an agent's code runs with your
-privileges at merge, also for work that no one reviewed. A check that passed in the agents' sandbox
-at submission runs again at the merge only if the target moved or the check sandbox differs. A check that fails says the sandbox it ran
-in. `wf check` outside a session runs them the same way; in a session it runs them in the session's
-sandbox, with the policy's timeouts.
+A check that passed at submission runs again at the merge only if the target moved, or `[sandbox]`
+changed meanwhile. A check that fails says the sandbox it ran in. `wf check` outside a session runs
+them the same way; in a session it runs them in the session's sandbox, with the policy's timeouts.
 
 ## Commits and signatures
 

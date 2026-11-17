@@ -1100,7 +1100,7 @@ queue work for it. Work without a review level waits in `review` while queued.
    requires` (5 s at most), so that a claim one of them wrote at the same time is seen, and go on
    only if this claim still holds.
 2. Build the merge with `git merge-tree --write-tree` on the target's tip in the log (below).
-3. Run the policy's checks on that tree (below), unless they passed on it in the same sandbox.
+3. Run the policy's checks on that tree (below), unless they passed on it already.
 4. Commit it (`Merge #<item>: <title>`) with `git commit-tree`, and advance the target by
    compare-and-swap with `git update-ref`, if the claim still holds. A target that moved meanwhile
    (a push of the principal, say) is tried again on top of the new tip (3 times, then one comment).
@@ -1123,16 +1123,17 @@ is submitted, before anyone reviews it, and before the target moves. They run in
 caches warm), one after another in the policy's order, all of them even after a failure, each without
 a shell, for its timeout at most (capped by the machine config's `[check] max_timeout`). They get the
 agents' environment without `CARGO_TARGET_DIR` (a shared target could give a false pass), the global
-git config with signing off, and a sandbox of the machine config (section 13). Each run's output stays
-in `check-logs/<name>/`. A pass is kept per tree, command and sandbox on this machine, so a check does
-not run twice on the same tree in the same sandbox. Runs of one workforce take turns in the check
+git config with signing off, and `[sandbox]` of the machine config (section 13), every agent's sandbox
+without what `[agent.<name>]` adds, at submission and at the merge alike: no check runs outside the
+sandbox. Each run's output stays in `check-logs/<name>/`. A pass is kept per tree, command and sandbox
+on this machine, so a check does not run twice on the same tree, and runs again once `[sandbox]`
+changed. Runs of one workforce take turns in the check
 worktree: a waiting merge goes before a waiting submission, since its work is approved and every merge
 moves the target under the merges behind it; merges keep the merge queue's order, submissions the
 order they came in.
 
 * **At submission.** After the submit rebase the daemon builds the merge of the branch into the target
-  and runs the checks on it in `[sandbox]` (every agent's sandbox without what `[agent.<name>]`
-  adds), even when `[check] sandbox` is off: the code is not reviewed yet. `wf work submit` answers
+  and runs the checks on it. `wf work submit` answers
   `Checking` at once, with the names of the checks, since a suite takes longer than a harness lets a
   command run; the session stays live and waits, after its turn, until they are done. A failure is
   the session's next prompt: each failed check's name, command, tree, the end of its output and its
@@ -1141,10 +1142,8 @@ order they came in.
   item moves to review. A submission with open change requests is refused before anything runs; a
   new submission while the checks run is refused; stopping the session stops them. A daemon that
   restarts loses the run, and the resumed session submits again.
-* **At the merge** the checks run as the machine config says, in the check sandbox, which may be off;
-  this is the only place a check may run outside the sandbox. Checks that passed at submission on the
-  same tree in the same sandbox do not run again; they run again when the target moved, or when the
-  check sandbox differs from `[sandbox]`.
+* **At the merge** checks that passed at submission on the same tree do not run again; they run again
+  when the target moved.
 * **A check fails:** it runs on the target's own tree too. If it passes there, the work broke it: one
   change request by `@daemon` for the run (per failed check: name, command, tree, the end of the
   output, the log's path). At submission it goes back to the session; at the merge the item goes back
@@ -1159,7 +1158,7 @@ order they came in.
 * A check's result is about one machine's toolchain, so nothing else goes into the log.
 * `wf check [<name>...]` runs the checks on the checkout it is run in, as it is, and prints a mark per
   check with the end of each failure's output: in a session in the session's sandbox, otherwise in
-  the check sandbox. Agents are told not to run the whole suite while they work, since submitting
+  `[sandbox]`. Agents are told not to run the whole suite while they work, since submitting
   runs it; the daemon's runs are the ones that count.
 
 **Planned:**
@@ -1621,7 +1620,7 @@ the principal with the reason. A mistake in `[theme]` only warns and keeps the b
 | `[environment]` | `inherit` from the daemon's environment, `set` values (with `~`, `$NAME` expanded) |
 | `[agent.<name>]` | more `environment` and `sandbox` for one agent |
 | `[commits]` | `agent_signing`, `merge_signing` (section 10) |
-| `[check]` | `max_timeout`, and the checks' own `sandbox` (default: `[sandbox]` without per-agent additions) |
+| `[check]` | `max_timeout` |
 | `[storage]` | `budget` and the rebuildable `caches` paths inside agent repositories (section 9) |
 | `[notify]` | `command` (section 12) |
 | `[permissions]` | `guidance` text for models and agents, and the `[[permissions.decider]]` chain |
@@ -2010,9 +2009,9 @@ when the daemon sends approved work back after a conflict. Keys are in `docs/gui
    older layouts. A change of a layout is a new event version, and a log of an older version is signed
    again with `wf import --resign` (section 6) while the log is small and has one principal.
 8. Prior art to read before M7: Radicle, p2panda, Keyhive, Matrix state resolution.
-9. Should the merge refuse to run checks outside the sandbox for work no principal reviewed (a `light`
-   level, agents only)? Today it runs agent-written code with the principal's privileges after only
-   another agent read it.
+9. *Settled:* checks never run outside the sandbox: at the merge, as at submission, they run in
+   `[sandbox]`, so code that only another agent reviewed never runs with the principal's privileges.
+   `[check] sandbox`, which let them run in another sandbox or in none, is gone.
 10. *Parked:* a `raw-cli` fallback for harnesses without ACP (start the agent with a prompt file and
     watch its commits). Not needed while every harness we use speaks ACP.
 

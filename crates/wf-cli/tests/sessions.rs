@@ -4494,8 +4494,48 @@ async fn passing_checks_end_the_session_submitted_and_the_merge_reuses_the_pass(
             .iter()
             .all(|session| session["status"] == "submitted")
     );
-    // On the merge of the submission; the merge of the same tree in the same sandbox runs nothing.
+    // On the merge of the submission; the merge of the same tree runs nothing.
     assert_eq!(runs(&check_runs), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_check_at_the_merge_runs_in_the_sandbox_of_agents() {
+    let world = World::new(ADD_HELLO).await;
+    // Not Fence, which the fake agents cannot run in, but not the `off` of other tests either, so
+    // that the sandbox told is the one of `[sandbox]`.
+    std::fs::write(
+        world.wf.root.path().join("config.toml"),
+        "[sandbox]\nkind = \"external\"\n",
+    )
+    .unwrap();
+    let repository = world.wf.repository.clone();
+    // The run at the submission passes and moves main, so that the merge is another tree; that
+    // one fails.
+    let (check, check_runs) = counted_check(
+        &world,
+        "unmoved",
+        &format!(
+            "test -f moved.txt && exit 1; \
+             echo moved > \"{repo}/moved.txt\" && git -C \"{repo}\" add moved.txt && \
+             git -C \"{repo}\" -c commit.gpgsign=false commit -q -m moved && git -C \"{repo}\" push -q",
+            repo = repository.display()
+        ),
+    );
+    add_checks(&world, &check);
+    let item = world.wf.add(&["--title", "Add hello"]);
+    start_session(&world, &item);
+    world
+        .wait("the blocker", |world| {
+            !comments_with(world, &item, "blocker", "`unmoved`").is_empty()
+        })
+        .await;
+    let blocker = &comments_with(&world, &item, "blocker", "`unmoved`")[0];
+    assert!(blocker.contains("Sandbox: the machine's own"), "{blocker}");
+    assert_eq!(
+        runs(&check_runs),
+        3,
+        "at the submission, then on the merge with the moved target and on main itself"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
