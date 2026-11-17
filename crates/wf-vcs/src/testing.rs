@@ -2,10 +2,11 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
 
 use wf_core::session::{CommitId, GitOid};
 
-use crate::GitCli;
+use crate::{Forge, ForgeError, GitCli, Mergeable, PullRequest, PullRequestState};
 
 /// Runs `git` in `directory`, which must succeed, and returns its trimmed standard output.
 pub fn git_in(directory: &Path, args: &[&str]) -> String {
@@ -164,5 +165,92 @@ impl TestRepository {
             .skip(1)
             .map(str::to_string)
             .collect()
+    }
+}
+
+/// A forge in memory, for the tests of the crates that open pull requests. A pull request opens
+/// mergeable; the test moves it on with [`FakeForge::set_state`].
+#[derive(Debug, Default)]
+pub struct FakeForge {
+    pull_requests: Mutex<Vec<OpenedPullRequest>>,
+}
+
+/// A pull request [`FakeForge`] opened, with what it was opened with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenedPullRequest {
+    pub pull_request: PullRequest,
+    pub branch: String,
+    pub target: String,
+    pub title: String,
+    pub body: String,
+    pub state: PullRequestState,
+    pub auto_merge: bool,
+}
+
+impl FakeForge {
+    /// Every pull request opened so far, oldest first.
+    pub fn pull_requests(&self) -> Vec<OpenedPullRequest> {
+        self.pull_requests.lock().unwrap().clone()
+    }
+
+    pub fn set_state(&self, pull_request: &PullRequest, state: PullRequestState) {
+        self.with(pull_request, |opened| opened.state = state);
+    }
+
+    fn with<T>(
+        &self,
+        pull_request: &PullRequest,
+        change: impl FnOnce(&mut OpenedPullRequest) -> T,
+    ) -> T {
+        let mut pull_requests = self.pull_requests.lock().unwrap();
+        let opened = pull_requests
+            .iter_mut()
+            .find(|opened| opened.pull_request == *pull_request)
+            .expect("the fake forge opened this pull request");
+        change(opened)
+    }
+}
+
+impl Forge for FakeForge {
+    fn open(
+        &self,
+        branch: &str,
+        target: &str,
+        title: &str,
+        body: &str,
+    ) -> Result<PullRequest, ForgeError> {
+        let mut pull_requests = self.pull_requests.lock().unwrap();
+        let open = pull_requests.iter().find(|opened| {
+            opened.branch == branch && matches!(opened.state, PullRequestState::Open { .. })
+        });
+        if let Some(open) = open {
+            return Ok(open.pull_request.clone());
+        }
+        let number = pull_requests.len() as u64 + 1;
+        let pull_request = PullRequest {
+            number,
+            url: format!("https://github.com/owner/repo/pull/{number}"),
+        };
+        pull_requests.push(OpenedPullRequest {
+            pull_request: pull_request.clone(),
+            branch: branch.to_string(),
+            target: target.to_string(),
+            title: title.to_string(),
+            body: body.to_string(),
+            state: PullRequestState::Open {
+                mergeable: Mergeable::Yes,
+            },
+            auto_merge: false,
+        });
+        Ok(pull_request)
+    }
+
+    fn state(&self, pull_request: &PullRequest) -> Result<PullRequestState, ForgeError> {
+        Ok(self.with(pull_request, |opened| opened.state.clone()))
+    }
+
+    fn enable_auto_merge(&self, pull_request: &PullRequest) -> Result<(), ForgeError> {
+        self.with(pull_request, |opened| opened.auto_merge = true);
+        Ok(())
     }
 }
