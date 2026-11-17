@@ -9,7 +9,7 @@ use wf_core::id::HashId;
 use wf_core::session::Outcome;
 
 use super::lists::{age, cut_spans};
-use super::{KeysAt, Themed, accent, ansi_text, highlight_ends, themed};
+use super::{KeysAt, Themed, accent, ansi_text, highlight, highlight_ends, themed};
 use crate::dashboard::app::{App, Scroll, Spot, Status, Tab, Target};
 use crate::dashboard::hint::{
     ALLOW, ANSWER, ANSWER_IN_EDITOR, BACK, CHANGE, CHANGE_FILTER, CLEAR_FILTER, COMMENT, DENY,
@@ -376,12 +376,14 @@ pub(super) fn latest_line(app: &App) -> Line<'static> {
     }
 }
 
-/// Draws the hints of the keys that work on what is on screen, which a click presses.
+/// Draws the hints of the keys that work on what is on screen, which a click presses, after the
+/// filter of the tab while it has one.
 pub(super) fn draw_hints(frame: &mut Frame, app: &App, area: Rect) -> Vec<Spot> {
     let hints = hints(app);
     let request = app.subjects().into_iter().find_map(InboxEntry::request);
     let mut spots = Vec::new();
-    let mut start = 1;
+    let mut spans = filter_spans(app);
+    let mut start: usize = spans.iter().map(Span::width).sum::<usize>() + 1;
     for hint in &hints {
         let text = hint.text();
         let width = textwrap::core::display_width(&text);
@@ -391,10 +393,33 @@ pub(super) fn draw_hints(frame: &mut Frame, app: &App, area: Rect) -> Vec<Spot> 
         start += width + textwrap::core::display_width(SEPARATOR);
     }
     let texts: Vec<String> = hints.iter().map(Hint::text).collect();
-    let line = Line::from(format!(" {}", texts.join(SEPARATOR))).themed(theme::text_dimmed());
-    frame.render_widget(Paragraph::new(line), area);
+    spans.push(themed(
+        format!(" {}", texts.join(SEPARATOR)),
+        theme::text_dimmed(),
+    ));
+    frame.render_widget(Paragraph::new(Line::from(spans)), area);
     spots.retain(|spot| !spot.area.is_empty());
     spots
+}
+
+/// The filter of the tab, kept in the footer where it was typed once enter has left it, and how
+/// many entries pass it: `/ parse  12 of 48 ·`. Nothing while the tab isn't filtered.
+fn filter_spans(app: &App) -> Vec<Span<'static>> {
+    let (Some(filter), Some(count)) = (app.tab_filter(), app.filter_count()) else {
+        return Vec::new();
+    };
+    if filter.is_empty() {
+        return Vec::new();
+    }
+    let mut spans = highlight(
+        vec![Span::raw("/")],
+        Style::from(theme::text_bold()),
+        accent(app, KeysAt::Footer),
+    );
+    spans.push(Span::raw(format!(" {filter}  ")));
+    spans.push(themed(format!("{count}"), theme::text_bold()));
+    spans.push(Span::raw(SEPARATOR.trim_end().to_owned()));
+    spans
 }
 
 /// Between two hints.

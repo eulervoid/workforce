@@ -726,7 +726,8 @@ fn device_line(device: &DeviceStatus, names: usize, now_ms: u64) -> Line<'static
     }
 }
 
-/// `by state · sorted by merge · only ready · "parse"`: how the items are grouped, ordered and filtered.
+/// `by state · sorted by merge · only ready`: how the items are grouped, ordered and filtered by
+/// readiness. The footer shows the text filter.
 pub(super) fn items_heading(app: &App) -> Line<'static> {
     let grouping = match app.items.grouping {
         ItemGrouping::State => "state",
@@ -744,9 +745,6 @@ pub(super) fn items_heading(app: &App) -> Line<'static> {
     let mut parts = vec![format!("by {grouping}"), order.to_owned()];
     if let Some(readiness) = app.items.readiness.name() {
         parts.push(format!("only {readiness}"));
-    }
-    if !app.items.filter.is_empty() {
-        parts.push(format!("\"{}\"", app.items.filter));
     }
     if !app.items.marked.is_empty() {
         parts.push(format!("{} marked", app.items.marked.len()));

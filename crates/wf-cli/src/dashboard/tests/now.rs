@@ -418,8 +418,14 @@ fn the_log_tab_follows_the_stream_and_filters_it() {
     insta::assert_snapshot!("log_filtered", screen(&mut app, 60, 9));
     press(&mut app, KeyCode::Enter);
     assert_eq!(app.log_lines().count(), 1);
+    // The filter stays in the footer, with how many lines pass it.
+    let shown = screen(&mut app, 60, 9);
+    let footer = shown.lines().last().unwrap();
+    assert!(footer.starts_with("\"▐/▌ ambq  1 of 2 · "), "{footer}");
     press(&mut app, KeyCode::Esc);
     assert_eq!(app.log_lines().count(), 2);
+    let shown = screen(&mut app, 60, 9);
+    assert!(!shown.lines().last().unwrap().contains("▐/▌"), "{shown}");
 }
 
 #[test]

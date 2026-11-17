@@ -34,12 +34,22 @@ fn the_items_tab_lists_items_by_state_and_filters_them() {
         press(&mut app, KeyCode::Char(character));
         assert!(item_listing(&app).unwrap().search.is_some());
     }
+    // How many items pass shows while it is typed, of all the live items.
+    let count = app.filter_count().unwrap();
+    assert_eq!(count.total, 20);
+    assert!(screen(&mut app, 60, 14).contains(&format!("{count}")));
     press(&mut app, KeyCode::Enter);
     assert_eq!(
         item_listing(&app).unwrap().search,
         wf_core::search::Query::parse("parse")
     );
-    assert!(screen(&mut app, 60, 14).contains("\"parse\""));
+    // Once enter has left it, the filter stays in the footer where it was typed, with the count.
+    let shown = screen(&mut app, 60, 14);
+    let footer = shown.lines().last().unwrap();
+    assert!(
+        footer.starts_with(&format!("\"▐/▌ parse  {count} · ")),
+        "{footer}"
+    );
     press(&mut app, KeyCode::Esc);
     assert_eq!(item_listing(&app).unwrap().search, None);
     press(&mut app, KeyCode::Char('o'));
