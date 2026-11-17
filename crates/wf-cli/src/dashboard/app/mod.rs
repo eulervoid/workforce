@@ -189,6 +189,19 @@ pub struct LogTab {
     shown: ShownLog,
 }
 
+/// How many entries of a list pass its filters, of all it has: `12 of 48`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FilterCount {
+    pub passing: usize,
+    pub total: usize,
+}
+
+impl std::fmt::Display for FilterCount {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{} of {}", self.passing, self.total)
+    }
+}
+
 /// The lines of the Log tab that pass its filter, parsed for drawing.
 #[derive(Clone, Debug, Default)]
 pub struct ShownLog {
@@ -619,6 +632,32 @@ impl App {
     /// The lines of the Log tab that pass its filter, as [`App::lay_out_log`] parsed them.
     pub fn shown_log(&self) -> &ShownLog {
         &self.log.shown
+    }
+
+    /// The text the tab on screen is filtered by, empty while it isn't; none for a tab that has
+    /// no filter.
+    pub fn tab_filter(&self) -> Option<&str> {
+        match self.tab {
+            Tab::Items => Some(&self.items.filter),
+            Tab::Log => Some(&self.log.filter),
+            Tab::Now | Tab::Agents => None,
+        }
+    }
+
+    /// How many entries of the tab on screen pass its filters, of all it has; none for a tab
+    /// that has no filter.
+    pub fn filter_count(&self) -> Option<FilterCount> {
+        match self.tab {
+            Tab::Items => Some(FilterCount {
+                passing: self.item_groups().iter().map(|(_, items)| items.len()).sum(),
+                total: self.snapshot.counts.live_items,
+            }),
+            Tab::Log => Some(FilterCount {
+                passing: self.log_lines().count(),
+                total: self.log.lines.len(),
+            }),
+            Tab::Now | Tab::Agents => None,
+        }
     }
 
     /// The lines of the Log tab that pass its filter.

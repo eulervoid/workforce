@@ -131,6 +131,8 @@ pub struct AgentInfo {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counts {
     pub live_sessions: usize,
+    /// The items that aren't archived, which the Items tab lists before a filter narrows them.
+    pub live_items: usize,
     pub open_items: usize,
     pub blocked_items: usize,
     pub devices: usize,
@@ -481,6 +483,7 @@ fn counts(state: &State, graph: &DependencyGraph) -> Counts {
         ..Counts::default()
     };
     for item in state.live_items() {
+        counts.live_items += 1;
         if item.state() == ItemState::Open {
             counts.open_items += 1;
         }

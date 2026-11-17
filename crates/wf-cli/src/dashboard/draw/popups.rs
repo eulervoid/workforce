@@ -368,8 +368,12 @@ pub(super) fn draw_prompt(frame: &mut Frame, app: &App, prompt: &Prompt, area: R
             Style::from(theme::text_bold()).bg(accent),
         ))
     };
+    // How many entries pass the filter as it is typed.
+    let filter_count = app
+        .filter_count()
+        .map_or_else(String::new, |count| format!("{count} "));
     let (label, input, hint) = match prompt {
-        Prompt::Filter { input, .. } => ("/".to_owned(), input, ""),
+        Prompt::Filter { input, .. } => ("/".to_owned(), input, filter_count.as_str()),
         Prompt::Comment { item, input } => (
             format!("comment on #{}:", item.short()),
             input,
