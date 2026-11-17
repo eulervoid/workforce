@@ -2111,6 +2111,149 @@ wf work submit
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_submission_is_refused_with_what_was_written_during_its_turn_and_then_goes_through() {
+    let script = "\
+say started
+sh while [ ! -f \"$XDG_DATA_HOME/go\" ]; do sleep 0.1; done
+sh echo done > a.txt && git add a.txt && git commit -q -m a
+wf work submit
+wf work submit
+";
+    let world = World::new(script).await;
+    let item = world
+        .wf
+        .add(&["--title", "Told at submit", "--body", "Use chrono."]);
+    start_session(&world, &item);
+    world
+        .wait("the first turn", |world| {
+            world.transcript(&item).contains("started")
+        })
+        .await;
+    world
+        .wf
+        .run(&["comment", short(&item), "Change of plan: mind the docs"]);
+    world
+        .wf
+        .run(&["item", "edit", short(&item), "--body", "Use humantime."]);
+    std::fs::write(world.wf.data.join("go"), "").unwrap();
+    let ended = world.ended_session().await;
+    assert_eq!(ended["status"], "submitted", "{ended}");
+
+    // The transcript wraps what the agent's commands printed.
+    let transcript = world.transcript(&item);
+    let flat = transcript.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (_, refused) = flat
+        .split_once("Your submission was not sent to review: this was written for you")
+        .unwrap_or_else(|| panic!("the first submission is refused: {transcript}"));
+    assert!(
+        refused.contains("): Change of plan: mind the docs"),
+        "{transcript}"
+    );
+    assert!(
+        refused.contains(&format!(
+            "@ada edited the body of #{}; it reads now: Use humantime.",
+            short(&item)
+        )),
+        "{transcript}"
+    );
+    assert!(
+        refused.contains(&format!("wf work submit: submitted #{}", short(&item))),
+        "the second submission goes through: {transcript}"
+    );
+    assert_eq!(
+        flat.matches("Change of plan").count(),
+        1,
+        "told once: {transcript}"
+    );
+    let record = agent_session_record(&world.wf.data);
+    assert_eq!(record["told"].as_array().map(Vec::len), Some(1), "{record}");
+    assert!(record["told_body"].is_string(), "{record}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_written_while_the_checks_run_is_told_before_the_session_ends() {
+    let script = "\
+sh echo done > a.txt && git add a.txt && git commit -q -m a
+wf work submit
+turn
+say still submitting
+wf work submit
+";
+    let world = World::new(script).await;
+    let go = world.wf.root.path().join("go");
+    let (check, check_runs) = counted_check(
+        &world,
+        "waits",
+        &format!("while [ ! -f \"{}\" ]; do sleep 0.1; done", go.display()),
+    );
+    add_checks(&world, &check);
+    let item = world.wf.add(&["--title", "Told after the checks"]);
+    start_session(&world, &item);
+    world
+        .wait("the checks to run", |_| runs(&check_runs) == 1)
+        .await;
+    world
+        .wf
+        .run(&["comment", short(&item), "Also update the changelog"]);
+    std::fs::write(&go, "").unwrap();
+    let ended = world.ended_session().await;
+    assert_eq!(ended["status"], "submitted", "{ended}");
+
+    let transcript = world.transcript(&item);
+    let (_, told) = transcript
+        .split_once("Your submission was not sent to review: this was written for you")
+        .expect("the passed checks do not end the session while something is untold");
+    assert!(
+        told.contains("): Also update the changelog"),
+        "{transcript}"
+    );
+    assert!(told.contains("still submitting"), "{transcript}");
+    assert_eq!(runs(&check_runs), 1, "the same work is not checked twice");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_written_while_the_checks_run_is_told_after_a_restart() {
+    let script = "\
+sh echo done > a.txt && git add a.txt && git commit -q -m a
+wf work submit
+turn
+wf work submit
+";
+    let mut world = World::new(script).await;
+    let go = world.wf.root.path().join("go");
+    let (check, check_runs) = counted_check(
+        &world,
+        "waits",
+        &format!("while [ ! -f \"{}\" ]; do sleep 0.1; done", go.display()),
+    );
+    add_checks(&world, &check);
+    let item = world.wf.add(&["--title", "Told over a restart"]);
+    start_session(&world, &item);
+    world
+        .wait("the checks to run", |_| runs(&check_runs) == 1)
+        .await;
+    world
+        .wf
+        .run(&["comment", short(&item), "Also update the changelog"]);
+    world.restart().await;
+    std::fs::write(&go, "").unwrap();
+    let ended = world.ended_session().await;
+    assert_eq!(ended["status"], "submitted", "{ended}");
+
+    let transcript = world.transcript(&item);
+    let (_, restarted) = transcript.split_once("wf restarted").unwrap();
+    assert!(
+        restarted.contains("): Also update the changelog"),
+        "{transcript}"
+    );
+    assert_eq!(
+        transcript.matches("Also update the changelog").count(),
+        1,
+        "told once: {transcript}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_session_whose_agent_cannot_reopen_it_is_interrupted_after_a_restart() {
     let mut setup = World::without_daemon(&[("coder", "say started\nhang\n")]);
     setup.reopens = "";
