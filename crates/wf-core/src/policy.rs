@@ -156,7 +156,9 @@ pub enum RemoteUrlError {
     Empty,
     #[error("the repository of the origin `{0}` has whitespace in it")]
     Whitespace(String),
-    #[error("the repository of the origin `{0}` starts with `-`, which git would take for an option")]
+    #[error(
+        "the repository of the origin `{0}` starts with `-`, which git would take for an option"
+    )]
     LeadingDash(String),
 }
 
@@ -982,7 +984,10 @@ mod tests {
     fn a_merge_mode_with_the_keys_of_the_other_is_refused() {
         for (keys, says) in [
             ("mode = \"origin\"", "needs the `repository`"),
-            ("mode = \"origin\"\nauto_merge = true", "needs the `repository`"),
+            (
+                "mode = \"origin\"\nauto_merge = true",
+                "needs the `repository`",
+            ),
             (
                 "mode = \"local\"\nrepository = \"git@github.com:owner/repo.git\"",
                 "are for `mode = \"origin\"`",
@@ -1017,7 +1022,11 @@ mod tests {
         .unwrap();
         for merge in [MergeConfig::default(), origin.merge] {
             let text = toml::to_string(&merge).unwrap();
-            assert_eq!(toml::from_str::<MergeConfig>(&text).unwrap(), merge, "{text}");
+            assert_eq!(
+                toml::from_str::<MergeConfig>(&text).unwrap(),
+                merge,
+                "{text}"
+            );
         }
     }
 
