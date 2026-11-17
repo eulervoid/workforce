@@ -1961,12 +1961,13 @@ wf fork [--exclude <device|@member>]... [--new-principal] | fork accept <id> | f
   changes only through the verbs.
 * **`wf inbox`** lists what waits on the principal: `blocker`, `proposal` (an item in `review` without
   submitted work, such as a decision), `principal_review`, `recovery`, `mention` (a comment that
-  mentions the principal, section 8), `permission`, `machine_fault`, `lost_push` and `unrelated_target`, each with the
-  command that answers it.
+  mentions the principal, section 8), `permission`, `machine_fault`, `lost_push` and
+  `unrelated_target`, each with the command that answers it. `wf status` summarises the workforce,
+  flags what needs someone (stranded items, steps no agent can take, unknown states, an unreadable
+  policy) and says what to do next; its count of what waits on the principal leaves mentions out,
+  since they hold nothing up.
 * **`wf mentions read <item>`** marks the mentions on the item read up to the newest one waiting, or
-  up to `--up-to <comment>`, with one `MentionsRead` (section 8); it fails when no mention waits. `wf status` summarises the workforce, flags
-  what needs someone (stranded items, steps no agent can take, unknown states, an unreadable policy)
-  and says what to do next.
+  up to `--up-to <comment>`, with one `MentionsRead` (section 8); it fails when no mention waits.
 * **`--json`** gives `{"schema": 10, "data": ...}` for every command with output to read (not the
   dashboard or `session watch`; `log --follow` prints one object per line). The number is bumped on
   incompatible changes, and the shapes are snapshot-tested.
