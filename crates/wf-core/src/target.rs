@@ -5,6 +5,8 @@
 //! whose `onto` no earlier move made: the tip the target had before the log named one. At each
 //! tip it goes on with the earliest later move onto it, so a move made from a commit before the
 //! chain came back to it is no fork, and moves that go round in a circle are followed round it.
+//! A move off the chain that makes the same move as one on it, from the same tip to the same
+//! commit, did not lose: the daemons of two devices that saw the origin move at once both write it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -62,6 +64,24 @@ pub(crate) fn chain(moves: &BTreeMap<EventId, TargetMove>) -> Vec<EventId> {
     chain
 }
 
+/// The moves of `moves` that lost a fork: those off `chain`, but for one that makes the same move
+/// as a move on it.
+pub(crate) fn lost(moves: &BTreeMap<EventId, TargetMove>, chain: &[EventId]) -> BTreeSet<EventId> {
+    let on_chain: BTreeSet<EventId> = chain.iter().copied().collect();
+    let made: BTreeSet<(CommitId, CommitId)> = chain
+        .iter()
+        .filter_map(|event| moves.get(event))
+        .map(|step| (step.onto, step.commit))
+        .collect();
+    moves
+        .values()
+        .filter(|step| {
+            !on_chain.contains(&step.stamp.id) && !made.contains(&(step.onto, step.commit))
+        })
+        .map(|step| step.stamp.id)
+        .collect()
+}
+
 impl State {
     /// Where the target branch is, as the log says: the end of its chain. `None` until a move of
     /// it names the tip it moved from.
@@ -98,17 +118,25 @@ impl State {
             .collect()
     }
 
-    /// Whether the move written by `event` lost a fork: it is not on the chain.
+    /// Whether the move written by `event` lost a fork: it is not on the chain, nor the same move
+    /// as one on it.
     pub fn move_lost(&self, event: EventId) -> bool {
-        self.workforce.as_ref().is_some_and(|workforce| {
-            workforce.target_moves.contains_key(&event) && !workforce.target_chain.contains(&event)
-        })
+        self.lost_events().contains(&event)
     }
 
     /// The moves that lost a fork, of the target as `device` moved it.
     pub fn lost_moves(&self, device: DeviceKey) -> impl Iterator<Item = &TargetMove> {
+        let lost = self.lost_events();
         self.target_moves()
-            .filter(move |step| step.device == device && self.move_lost(step.event()))
+            .filter(move |step| step.device == device && lost.contains(&step.event()))
+    }
+
+    fn lost_events(&self) -> BTreeSet<EventId> {
+        self.workforce
+            .as_ref()
+            .map_or_else(BTreeSet::new, |workforce| {
+                lost(&workforce.target_moves, &workforce.target_chain)
+            })
     }
 
     /// The items done whose merge lost a fork, that the daemon on `device` moves back to `review`,
@@ -158,9 +186,10 @@ impl State {
                 })
                 .or_insert(step);
         }
+        let lost = self.lost_events();
         latest
             .into_values()
-            .filter(|step| self.move_lost(step.event()))
+            .filter(|step| lost.contains(&step.event()))
             .copied()
             .collect()
     }

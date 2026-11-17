@@ -553,7 +553,7 @@ impl Workforce {
             return;
         }
         self.target_chain = target::chain(&self.target_moves);
-        let on_chain: BTreeSet<EventId> = self.target_chain.iter().copied().collect();
+        let lost = target::lost(&self.target_moves, &self.target_chain);
         for step in self.target_moves.values() {
             if let MoveCause::Merge { item } = step.cause
                 && let Some(merge) = self
@@ -561,7 +561,7 @@ impl Workforce {
                     .get_mut(&item)
                     .and_then(|item| item.merges.get_mut(&step.stamp.id))
             {
-                merge.lost = !on_chain.contains(&step.stamp.id);
+                merge.lost = lost.contains(&step.stamp.id);
             }
         }
     }

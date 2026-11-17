@@ -169,6 +169,74 @@ fn of_two_moves_onto_the_same_tip_the_earliest_wins_on_every_device() {
     assert_eq!(rebased.lost_pushes(principal), []);
 }
 
+/// In merge mode `origin` the daemon of every device that fetches the origin writes the move it
+/// sees, so two devices write the same move onto the same tip at once. The later one is off the
+/// chain, and still neither a lost push nor in the way of what goes on from it.
+#[test]
+fn the_same_move_written_by_two_devices_at_once_loses_nothing() {
+    let (fixture, mut state, task) = submitted();
+    write(
+        &fixture,
+        &mut state,
+        0,
+        3_000,
+        target_moved(commit(11), commit(10)),
+    );
+    let (mut first, mut second) = (state.clone(), state.clone());
+    let early = write(
+        &fixture,
+        &mut first,
+        0,
+        4_000,
+        target_moved(commit(12), commit(11)),
+    );
+    let late = write(
+        &fixture,
+        &mut second,
+        1,
+        4_001,
+        target_moved(commit(12), commit(11)),
+    );
+    // Device 1 merges the task onto the move as it wrote it, before it hears of the other.
+    let merge = write(
+        &fixture,
+        &mut second,
+        1,
+        5_000,
+        merged_onto(task, commit(1), commit(13), commit(12)),
+    );
+    // A push of the principal from the tip the origin moved from is still a push that lost.
+    let push = write(
+        &fixture,
+        &mut first,
+        0,
+        4_500,
+        target_moved(commit(14), commit(11)),
+    );
+
+    let one = received(&state, &[&early, &late, &merge, &push]);
+    let other = received(&state, &[&merge, &push, &late, &early]);
+    assert_eq!(one, other);
+    assert_eq!(one.target(), Some(commit(13)));
+    assert!(!one.move_lost(late.id()) && !one.move_lost(early.id()));
+    assert_eq!(one.lost_moves(fixture.devices[1].key()).count(), 0);
+    assert!(matches!(
+        merge_of(&one, task),
+        Some(ReviewStatus::Merged { commit: merged }) if merged == commit(13)
+    ));
+    let there = everyone_there(&fixture);
+    for device in [0, 1] {
+        let device = fixture.devices[device].key();
+        assert!(one.lost_merges(device, &there, NOW_MS).is_empty());
+    }
+    let pushes: Vec<EventId> = one
+        .lost_pushes(fixture.founder.key())
+        .iter()
+        .map(|push| push.event())
+        .collect();
+    assert_eq!(pushes, [push.id()], "the push, and not the second move");
+}
+
 fn sorted(mut ids: [EventId; 2]) -> Vec<EventId> {
     ids.sort();
     ids.to_vec()
