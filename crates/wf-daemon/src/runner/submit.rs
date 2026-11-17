@@ -11,7 +11,7 @@ use wf_core::event::{CommentKind, Commented, EventBody};
 use wf_core::id::{CommentId, HashId, ItemId, SessionId, WorkforceId};
 use wf_core::identity::Actor;
 use wf_core::lifecycle::{AfterFailedChecks, Finish, SessionEnd};
-use wf_core::policy::{CheckConfig, MergeMode};
+use wf_core::policy::CheckConfig;
 use wf_core::session::CommitId;
 use wf_vcs::{GitCli, MergeTree};
 
@@ -160,14 +160,13 @@ impl Daemon {
         self.submissions.passed(session) == Some(commit)
     }
 
-    /// The checks of the policy to run on the merge, none when the policy has none.
+    /// The checks of the policy to run on the merge at submission, in either merge mode; none
+    /// when the policy has none.
     pub(super) fn checks_of(
         state: &wf_core::state::State,
     ) -> Result<Vec<CheckConfig>, SessionError> {
         let policy = &state.policy().ok_or(SessionError::NoPolicy)?.policy;
-        Ok(match policy.merge.mode {
-            MergeMode::Local => policy.merge.checks.clone(),
-        })
+        Ok(policy.merge.checks.clone())
     }
 
     /// Starts the checks of a submission in the background, and answers that they run. The session

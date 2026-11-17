@@ -300,8 +300,10 @@ impl Daemon {
             Ok(signing) => signing,
             Err(error) => return cannot_merge(wf_core::error_chain(&error)).await,
         };
-        let checks = match policy.merge.mode {
+        let checks = match &policy.merge.mode {
             MergeMode::Local => policy.merge.checks.clone(),
+            // Not acted on yet.
+            MergeMode::Origin { .. } => return Ok(()),
         };
         // Held through the checks, the snapshot would cost a copy of the state when an event comes.
         drop(state);
