@@ -533,10 +533,18 @@ pub enum Filtered {
 /// What a text left with esc was written for: a prompt for the same brings it back.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Unsent {
-    Comment { item: ItemId },
-    Answer { item: ItemId, blocker: CommentId },
+    Comment {
+        item: ItemId,
+    },
+    Answer {
+        item: ItemId,
+        blocker: CommentId,
+    },
     /// A comment or change request on lines of the diff of an item.
-    LineComment { item: ItemId, lines: LineAnchor },
+    LineComment {
+        item: ItemId,
+        lines: LineAnchor,
+    },
 }
 
 /// What a key did to a prompt for a text that is posted.
@@ -715,17 +723,14 @@ impl App {
                     }),
                 ),
             },
-            Prompt::Comment { item, mut input } => match type_into(
-                &mut input,
-                &mut self.unsent,
-                Unsent::Comment { item },
-                key,
-            ) {
-                Typed::Typing => (Some(Prompt::Comment { item, input }), None),
-                Typed::Cancelled => (None, None),
-                Typed::InEditor(text) => (None, Some(Effect::CommentInEditor { item, text })),
-                Typed::Sent(text) => (None, Some(Effect::Comment { item, text })),
-            },
+            Prompt::Comment { item, mut input } => {
+                match type_into(&mut input, &mut self.unsent, Unsent::Comment { item }, key) {
+                    Typed::Typing => (Some(Prompt::Comment { item, input }), None),
+                    Typed::Cancelled => (None, None),
+                    Typed::InEditor(text) => (None, Some(Effect::CommentInEditor { item, text })),
+                    Typed::Sent(text) => (None, Some(Effect::Comment { item, text })),
+                }
+            }
             Prompt::Verdict { item } => match key.code {
                 KeyCode::Char('a') => {
                     let comments = self.drafts(item).to_vec();
