@@ -26,7 +26,7 @@ use wf_net::{ChangesAnswer, DiffAnswer, WorkAt};
 use crate::caller::{Caller, Token};
 use crate::founding::Founding;
 
-pub const PROTOCOL_VERSION: u32 = 38;
+pub const PROTOCOL_VERSION: u32 = 39;
 
 /// A frame holds this many events at most, so a long log does not need one huge frame.
 pub const EVENTS_PER_PAGE: usize = 512;
@@ -89,7 +89,7 @@ pub enum Request {
 ///
 /// A connection that acts for a session makes calls in the session's workforce only: the reads
 /// (`State`, `Event`, `Events`, `ItemEvents`, `AgentEvents`, `Presence`, `Permissions`,
-/// `MachineFaults`, `CacheUsage`), `Author`, `SyncNow` and `EndSession`. `EndSession` is for
+/// `MachineFaults`, `Merges`, `CacheUsage`), `Author`, `SyncNow` and `EndSession`. `EndSession` is for
 /// sessions only; the other calls are for the principal only.
 #[derive(Serialize, Deserialize)]
 pub enum Call {
@@ -155,6 +155,9 @@ pub enum Call {
     /// daemon's writes fail for lack of space, the harnesses whose sessions cannot run, and a
     /// target branch that shares no history with the tip the log names.
     MachineFaults,
+    /// The approved work on its way to the target branch through this machine's merge task, as
+    /// `Vec<MergeProgress>` in the order it is merged: the merge being made, then those that wait.
+    Merges,
     /// What the caches in the agent repositories of the workforce took when the daemon last checked them
     /// against the budget of the machine config, as `Option<CacheUsage>`; `None` without a budget.
     CacheUsage,
@@ -297,6 +300,7 @@ mod tests {
     use crate::caches::CacheUsage;
     use crate::faults::MachineFaults;
     use crate::peers::{PeerOutcome, PeerSync};
+    use crate::runner::{MergeProgress, MergeStep};
 
     /// The CLI decodes replies by the type each call names, and postcard is not self-describing,
     /// so a reply of another shape decodes into garbage or fails obscurely. The bytes below are
@@ -324,6 +328,30 @@ mod tests {
                 device,
                 label: "server".into(),
                 outcome: PeerOutcome::Unreachable("timed out".into()),
+            },
+        ];
+        let (item, other) = (ItemId::from_bytes([6; 32]), ItemId::from_bytes([7; 32]));
+        let merges = vec![
+            MergeProgress {
+                item,
+                step: MergeStep::Checking {
+                    check: wf_core::name::CommandName::new("test").unwrap(),
+                    number: 2,
+                    of: 4,
+                    since_ms: 5_000,
+                },
+            },
+            MergeProgress {
+                item: other,
+                step: MergeStep::Queued { behind: Some(item) },
+            },
+            MergeProgress {
+                item,
+                step: MergeStep::AwaitingChecks { since_ms: 5_000 },
+            },
+            MergeProgress {
+                item,
+                step: MergeStep::Merging,
             },
         ];
         let usage = Some(CacheUsage {
@@ -384,6 +412,7 @@ mod tests {
                 "MachineFaults",
                 encoding::encode(&Reply::Ok(MachineFaults::default())).unwrap(),
             ),
+            ("Merges", encoding::encode(&Reply::Ok(merges)).unwrap()),
             ("CacheUsage", encoding::encode(&Reply::Ok(usage)).unwrap()),
             (
                 "Presence",
@@ -451,6 +480,7 @@ mod tests {
             Call::Permissions => "Permissions",
             Call::AnswerPermission { .. } => "AnswerPermission",
             Call::MachineFaults => "MachineFaults",
+            Call::Merges => "Merges",
             Call::AdoptTarget(_) => "AdoptTarget",
             Call::CacheUsage => "CacheUsage",
             Call::LiveDiff { .. } => "LiveDiff",
@@ -463,7 +493,7 @@ mod tests {
     }
 
     /// The number of arms of [`golden_name`].
-    const CALL_VARIANTS: usize = 25;
+    const CALL_VARIANTS: usize = 26;
 
     /// A [`Request`] is decoded by the daemon the way a reply is by the CLI, so a `Call` that
     /// gained, lost or reordered a variant or a field shifts the bytes of every call after it.
@@ -523,6 +553,7 @@ mod tests {
                 answer: Permission::Allow,
             },
             Call::MachineFaults,
+            Call::Merges,
             Call::CacheUsage,
             Call::LiveDiff {
                 item,
@@ -612,7 +643,7 @@ mod tests {
         );
     }
 
-    const GOLDEN_REQUESTS: [(&str, usize, &str); 26] = [
+    const GOLDEN_REQUESTS: [(&str, usize, &str); 27] = [
         (
             "State",
             35,
@@ -699,44 +730,49 @@ mod tests {
             "rde2dbs4oykvuf7pkgvdgldhz5nzexm7komnzbpncpohf4colvya",
         ),
         (
-            "CacheUsage",
+            "Merges",
             35,
             "dtdqn5qcton4d32v4q64nklxw4qhxorg543etm777dboy26vikwa",
         ),
         (
+            "CacheUsage",
+            35,
+            "za4uwqcybuiqrqdt56jr7iegffzift2we4bf7pcysv6dhu2wmn2a",
+        ),
+        (
             "LiveDiff",
             113,
-            "wtinq73scee7wk3m7mw5m5nomobouo6m33jobi4eh3yutqfyg44a",
+            "io4npsfb6unpwcu6jq7vvmgggsjrrdi3mp4xb3zlmcpssu442aqa",
         ),
         (
             "SnapshotDiff",
             135,
-            "7tcmqcvqbhlgdheb6dkpgpvbj3e2lov7z2o6ncgyvh5tfeh5codq",
+            "zhdmgnyt7yixrtrpeuo6kglsnhe36afamk6sr7eooo3o3v4mijjq",
         ),
         (
             "TargetCommit",
             35,
-            "ebl37w4odxja5pqu7px6r4gsc2ltzjorcn5mka7d6mulbpubyd6a",
+            "vpvwnstae4oyda2qpbspvknkkb6odaxhm6htn726vywkmmdx5qyq",
         ),
         (
             "AwaitedCommits",
             35,
-            "vpvwnstae4oyda2qpbspvknkkb6odaxhm6htn726vywkmmdx5qyq",
+            "2e2tb3jn75dgzo6dze7yq6vxq7rnh7pisnl3xrkkkw5rnmazao3q",
         ),
         (
             "FollowTranscript",
             68,
-            "ji2lzas77zbg7utiivmnfndv52mphfxwv6f32t2oscnq2n7rvuoa",
+            "bllmwewzfmfhuvoibg5cdi7g2dt6fqoutknnw7vfxy4alnbprd5q",
         ),
         (
             "SnapshotChanges",
             143,
-            "ck3y5n6qdmnoufikqewy5upboyaitol4kmgkpi7suyewxqeapega",
+            "j5dd2bcjtthkxki6vfxttjsxz36j6j5hnrwhogubl647wv22qs4q",
         ),
         (
             "AdoptTarget",
             57,
-            "4z76wprhdf7bd7kzw5zcglgugeuemcm77pswyfmfukin76widjpq",
+            "aqh3usaftzxs2hkpxq3ssgumwwocszamcjwbdjf7oqyf45nizssq",
         ),
         (
             "Found",
@@ -745,8 +781,8 @@ mod tests {
         ),
     ];
 
-    const GOLDEN_PROTOCOL_VERSION: u32 = 38;
-    const GOLDEN_REPLIES: [(&str, usize, &str); 11] = [
+    const GOLDEN_PROTOCOL_VERSION: u32 = 39;
+    const GOLDEN_REPLIES: [(&str, usize, &str); 12] = [
         (
             "State",
             21390,
@@ -766,6 +802,11 @@ mod tests {
             "MachineFaults",
             7,
             "bovydieful7nd7oowkccyvvze6shn3t4owmgt4o6vjysgv7ntaaa",
+        ),
+        (
+            "Merges",
+            183,
+            "brpwatoibsabipxtjqs5ycgbaef4h7zzem2uijgy3vlobou42oga",
         ),
         (
             "CacheUsage",
