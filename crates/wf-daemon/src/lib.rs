@@ -256,6 +256,8 @@ pub struct Daemon {
     /// What this daemon heard of the other devices since it started, to tell which are gone.
     presence: Arc<Mutex<Presence>>,
     runners: runner::Runners,
+    /// The records of the sessions that run here, with what each was told.
+    records: runner::SessionRecords,
     /// The checks the daemon runs as sessions submit.
     submissions: runner::SubmissionChecks,
     /// Taken while checks run in the check worktree of a workforce, which they share; merges
@@ -318,6 +320,7 @@ impl Daemon {
             node: tokio::sync::OnceCell::new(),
             presence: Arc::new(Mutex::new(Presence::new(wf_store::now_ms(), []))),
             runners: runner::Runners::default(),
+            records: runner::SessionRecords::default(),
             submissions: runner::SubmissionChecks::default(),
             checking: Default::default(),
             starting: runner::StartLocks::default(),

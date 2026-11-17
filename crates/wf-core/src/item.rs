@@ -241,6 +241,13 @@ pub enum WrittenIn {
     Comment(CommentId),
 }
 
+/// The body of an item, with who wrote it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct WrittenBody {
+    pub(crate) body: Body,
+    pub(crate) by: Actor,
+}
+
 /// A folded item. Registers merge by [`Stamp`], sets are add-wins; see `crdt`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Item {
@@ -250,7 +257,7 @@ pub struct Item {
     pub(crate) created: Hlc,
     pub(crate) updated: Hlc,
     pub(crate) title: Lww<String>,
-    pub(crate) body: Lww<Body>,
+    pub(crate) body: Lww<WrittenBody>,
     /// Ticks of steps. One counts only while it is newer than the body it was made against.
     pub(crate) step_marks: BTreeMap<StepId, Lww<bool>>,
     pub(crate) state: Lww<ItemState>,
@@ -316,7 +323,7 @@ impl Item {
     /// The body with the steps ticked as of the latest ticks.
     pub fn body(&self) -> Body {
         let body_stamp = self.body.stamp();
-        self.body.value().clone().with_done(|step| {
+        self.body.value().body.clone().with_done(|step| {
             self.step_marks
                 .get(&step)
                 .filter(|mark| mark.stamp() > body_stamp)
@@ -327,7 +334,7 @@ impl Item {
     /// The steps of the body ticked as of the latest ticks, without copying the body.
     pub fn steps(&self) -> impl Iterator<Item = Step<'_>> {
         let body_stamp = self.body.stamp();
-        self.body.value().steps().map(move |step| Step {
+        self.body.value().body.steps().map(move |step| Step {
             done: self
                 .step_marks
                 .get(&step.id)
@@ -342,7 +349,17 @@ impl Item {
     }
 
     pub fn body_tokens(&self) -> &Vec<Token> {
-        self.body.value().tokens()
+        self.body.value().body.tokens()
+    }
+
+    /// The event that wrote the body as it is: the creation of the item, or the edit that won.
+    pub fn body_version(&self) -> EventId {
+        self.body.stamp().id
+    }
+
+    /// Who wrote the body as it is.
+    pub fn body_by(&self) -> &Actor {
+        &self.body.value().by
     }
 
     pub fn priority(&self) -> Option<Priority> {
@@ -515,6 +532,10 @@ impl Item {
         for requirement in &created.requires {
             requires.add(requirement.clone(), stamp);
         }
+        let body = WrittenBody {
+            body: body_of(&created.body),
+            by: author.clone(),
+        };
         Self {
             id,
             item_type: created.item_type.clone(),
@@ -522,7 +543,7 @@ impl Item {
             created: stamp.hlc,
             updated: stamp.hlc,
             title: Lww::new(created.title.clone(), stamp),
-            body: Lww::new(body_of(&created.body), stamp),
+            body: Lww::new(body, stamp),
             step_marks: BTreeMap::new(),
             state: Lww::new(created.state, stamp),
             priority: Lww::new(created.priority, stamp),

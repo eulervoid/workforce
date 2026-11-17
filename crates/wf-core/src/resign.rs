@@ -119,6 +119,10 @@ impl Resigned {
         renamed(&self.renamed, old)
     }
 
+    pub fn event(&self, old: EventId) -> Option<EventId> {
+        renamed(&self.renamed, old)
+    }
+
     /// Every item, by its old id and its new one.
     pub fn items(&self) -> impl Iterator<Item = (ItemId, ItemId)> + '_ {
         self.of_kind("ItemCreated")
@@ -1062,7 +1066,7 @@ fn folded(state: &State, rename: &impl Fn(EventId) -> EventId) -> Folded {
             let fields = vec![
                 ("type", text(&item.item_type)),
                 ("title", text(item.title.value())),
-                ("body", text(item.body.value().render())),
+                ("body", text(item.body.value().body.render())),
                 ("state", text(item.state.value())),
                 ("priority", text(item.priority.value())),
                 ("lane", text(item.lane.value())),
