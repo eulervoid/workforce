@@ -37,6 +37,24 @@ pub fn init_repository(directory: &Path) {
     git_in(directory, &["commit", "--quiet", "-m", "first"]);
 }
 
+/// A bare copy of `repository`'s branches beside it, standing in for the origin of merge mode
+/// `origin`; returns its path.
+pub fn origin_of(repository: &TestRepository) -> PathBuf {
+    let path = repository.root.path().join("origin.git");
+    let (source, target) = (repository.directory(), path.display().to_string());
+    git_in(
+        repository.root.path(),
+        &[
+            "clone",
+            "--quiet",
+            "--bare",
+            &source.display().to_string(),
+            &target,
+        ],
+    );
+    path
+}
+
 /// A repository on `main` with one commit that has `file.txt`, in a temporary directory that
 /// also has room for worktrees.
 pub struct TestRepository {

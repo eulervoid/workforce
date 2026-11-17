@@ -9,6 +9,7 @@ pub mod diff;
 mod forge;
 mod git;
 mod item_refs;
+mod origin;
 pub mod signing;
 mod snapshot;
 mod target_standing;
@@ -26,6 +27,7 @@ pub use bare_repository::REMOTE;
 pub use forge::{Forge, ForgeError, GhCli, Mergeable, PullRequest, PullRequestState};
 pub use git::{BRIDGE_DESCRIPTOR, GitCli, inherit_as_bridge};
 pub use item_refs::diverged_ref;
+pub use origin::{ORIGIN, OriginPush};
 pub use snapshot::{
     LARGEST_FILE, Snapshot, adopt_snapshot_repository, latest_snapshot, record_snapshot,
     record_start, show_snapshot_diff, snapshot_changes, snapshot_diff, snapshot_diff_with,
@@ -172,6 +174,10 @@ pub enum VcsError {
     NoRemote(PathBuf),
     #[error("the device does not have commit {}", .0.short())]
     Unserved(CommitId),
+    /// The origin of merge mode `origin` could not be reached: the network, the credentials, or a
+    /// repository that is not there.
+    #[error("`git {command}` could not reach the origin: {stderr}")]
+    Origin { command: String, stderr: String },
 }
 
 /// The work on an item, as far as git can show it.
