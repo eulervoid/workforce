@@ -143,11 +143,13 @@ pager other than less has to stay open on its own, or a short diff closes at onc
 
 ### Changing several items
 
-On the Items tab, `space` marks the item under the cursor, and `J` / `K` (or `shift ↑/↓`) mark every
-item they pass over. While items are marked, the marked rows are highlighted, the cursor is a hollow
-`›` that `j`/`k` move without marking, `space` marks or unmarks the item under it, and the list
-header says how many are marked. A marked item that leaves the list, by a filter or because it was
-archived, is unmarked, so nothing changes an item you cannot see.
+On the Items tab, `space` marks the item under the cursor, and `J` / `K` (or `shift ↑/↓`) mark the
+items from where they started to the cursor, as a selection in a text editor: going back unmarks
+again what they marked, and what was marked before stays. While items are marked, the marked rows are highlighted and the cursor has a
+wider bar, on a dimmer blue when it is not marked; `j`/`k` move it without marking, `space` marks or
+unmarks the item under it, and the list header says how many are marked. A marked item that leaves
+the list, by a filter or because it was archived, is unmarked, so nothing changes an item you cannot
+see.
 
 `m`, `p` and `E` then change every marked item: the choice offers what any of them can take, and an
 item that cannot take what you pick (its type has no such state or field, a session holds it, or it

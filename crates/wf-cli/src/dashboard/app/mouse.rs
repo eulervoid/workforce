@@ -72,6 +72,7 @@ impl App {
     /// keys, and opens it when it was selected already; on the detail beside a list it gives the
     /// detail the keys; on the strip of a pane folded away it brings both back.
     pub fn click(&mut self, column: u16, row: u16) -> Option<Effect> {
+        self.items.extending = None;
         if let Some(options) = self.clickable.choice
             && matches!(self.prompt, Some(Prompt::Choose(_) | Prompt::Set(_)))
         {

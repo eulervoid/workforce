@@ -202,10 +202,10 @@ pub(super) enum Look {
     Selected,
     /// A marked item, while items are marked: as the selection.
     Marked,
-    /// The cursor on an item not marked, while items are marked: hollow, a mark in the accent
-    /// where the bar would be.
+    /// The cursor on an item not marked, while items are marked: on the dimmed accent, the
+    /// cursor's bar.
     Cursor,
-    /// The cursor on a marked item: on the accent, the cursor's mark in place of the bar.
+    /// The cursor on a marked item: on the accent, the cursor's bar.
     MarkedCursor,
 }
 
@@ -229,17 +229,15 @@ impl Look {
         }
     }
 
-    /// Whether the row is on the accent.
-    fn is_highlighted(self) -> bool {
+    /// The colour behind the row, if any, `accent` being the accent of the selection.
+    fn background(self, accent: Color) -> Option<Color> {
         match self {
-            Look::Selected | Look::Marked | Look::MarkedCursor => true,
-            Look::Plain | Look::Cursor => false,
+            Look::Plain => None,
+            Look::Selected | Look::Marked | Look::MarkedCursor => Some(accent),
+            Look::Cursor => Some(theme::accent_dimmed().into()),
         }
     }
 }
-
-/// The mark of the cursor while items are marked, where the bar of the selection would be.
-const CURSOR: &str = "›";
 
 /// One row of a list, `width` wide: the selection marker, what it says cut to fit, and `right`
 /// flush against the right edge; then the lines under it.
@@ -306,24 +304,27 @@ impl RowLines {
             spans.push(Span::raw(" ".repeat(width.saturating_sub(used))));
             lines.push(Line::from(under(spans, line.style)));
         }
-        if self.look.is_highlighted() {
-            lines = lines.into_iter().map(|line| line.bg(self.accent)).collect();
+        if let Some(background) = self.look.background(self.accent) {
+            lines = lines.into_iter().map(|line| line.bg(background)).collect();
         }
         lines
     }
 
-    /// The marker column: the bar of the selection, or the cursor's mark, on every line of it.
+    /// The marker column, on every line of the row: the bar of the selection, or of the cursor.
     fn marker(&self) -> Span<'static> {
         match self.look {
             Look::Plain => Span::raw(" "),
             Look::Selected | Look::Marked => selection_bar(self.accent),
-            Look::Cursor => Span::styled(CURSOR, Style::new().fg(self.accent).bold()),
-            Look::MarkedCursor => Span::styled(
-                CURSOR,
-                Style::from(theme::on_accent()).bg(self.accent).bold(),
-            ),
+            Look::Cursor => cursor_bar(theme::accent_dimmed().into()),
+            Look::MarkedCursor => cursor_bar(self.accent),
         }
     }
+}
+
+/// The bar of the cursor while items are marked, on `background`: as white as the selection's,
+/// and wider, to tell it from the marked rows.
+fn cursor_bar(background: Color) -> Span<'static> {
+    Span::styled("▌", Style::from(theme::on_accent()).bg(background))
 }
 
 /// `spans` with `style` under each but the first, the marker, as the style of their line would

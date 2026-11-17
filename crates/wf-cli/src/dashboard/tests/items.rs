@@ -515,6 +515,43 @@ fn shift_arrows_and_j_k_mark_every_item_they_pass_over() {
 }
 
 #[test]
+fn going_back_with_shift_unmarks_what_the_run_marked_as_in_a_text_editor() {
+    use ratatui::crossterm::event::{KeyEvent, KeyModifiers};
+    let (mut app, [dashboard, subscription, parse]) = items_app();
+    let shift = |app: &mut App, code| {
+        app.key(KeyEvent::new(code, KeyModifiers::SHIFT));
+    };
+    shift(&mut app, KeyCode::Down);
+    shift(&mut app, KeyCode::Down);
+    assert_eq!(marked(&app), [dashboard, subscription, parse]);
+    shift(&mut app, KeyCode::Up);
+    assert_eq!(
+        marked(&app),
+        [dashboard, subscription],
+        "shift ↑ shrinks the run"
+    );
+    press(&mut app, KeyCode::Char('K'));
+    assert_eq!(marked(&app), [dashboard], "back at where it started");
+
+    // A run started after other keys keeps what was marked before it, and can pass back over
+    // where it started.
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Char('G'));
+    press(&mut app, KeyCode::Char(' '));
+    press(&mut app, KeyCode::Char('k'));
+    shift(&mut app, KeyCode::Up);
+    assert_eq!(marked(&app), [dashboard, subscription, parse]);
+    shift(&mut app, KeyCode::Down);
+    shift(&mut app, KeyCode::Down);
+    assert_eq!(
+        marked(&app),
+        [subscription, parse],
+        "parse was marked before the run"
+    );
+    assert_eq!(selected_item(&app), Some(parse));
+}
+
+#[test]
 fn esc_ends_the_marks_before_it_clears_the_filter() {
     let (mut app, [dashboard, ..]) = items_app();
     press(&mut app, KeyCode::Char('/'));
@@ -564,7 +601,7 @@ fn marks_stay_on_their_items_across_a_refresh_and_go_with_an_item_that_leaves_th
 }
 
 #[test]
-fn marked_rows_show_as_selected_the_cursor_hollow_and_the_count_in_the_header() {
+fn marked_rows_show_as_selected_the_cursor_on_the_dimmed_accent_and_the_count_in_the_header() {
     let (mut app, _) = items_app();
     press(&mut app, KeyCode::Char(' '));
     press(&mut app, KeyCode::Char('G'));
@@ -578,15 +615,17 @@ fn marked_rows_show_as_selected_the_cursor_hollow_and_the_count_in_the_header() 
         let y = lines.iter().position(|line| line.contains(title)).unwrap();
         (lines[y].clone(), u16::try_from(y).unwrap())
     };
-    let background = |title: &str| {
+    let style = |x: u16, title: &str| {
         let (_, y) = row(title);
-        drawn.style_at(10, y).bg
+        drawn.style_at(x, y)
     };
-    assert_eq!(background("Dashboard"), Some(accent()));
-    assert_eq!(background("Parse config lazily"), Some(accent()));
+    assert_eq!(style(10, "Dashboard").bg, Some(accent()));
+    assert_eq!(style(10, "Parse config lazily").bg, Some(accent()));
+    // The cursor's bar is wider than the marked rows', on the dimmed accent.
     let (cursor, _) = row("Session subscription");
-    assert!(cursor.starts_with('›'), "{cursor:?}");
-    assert_ne!(background("Session subscription"), Some(accent()));
+    assert!(cursor.starts_with('▌'), "{cursor:?}");
+    assert!(row("Dashboard").0.starts_with('▎'));
+    assert_eq!(style(10, "Session subscription").bg, Some(accent_dimmed()));
 }
 
 #[test]

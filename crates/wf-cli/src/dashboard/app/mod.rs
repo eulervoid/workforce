@@ -142,6 +142,19 @@ pub struct ItemsTab {
     /// The items marked to be changed at once. While any is, the list is in its marking mode:
     /// the cursor moves without marking, and the keys that change items change these.
     pub marked: BTreeSet<ItemId>,
+    /// The run of `J`/`K` or shift ↓/↑ going on, if the last key was one of them.
+    pub extending: Option<Extending>,
+}
+
+/// A run of `J`/`K` or shift ↓/↑, as a selection in a text editor: the items from where it
+/// started to the cursor are marked, besides those marked before it, so going back unmarks again
+/// what it marked.
+#[derive(Clone, Debug)]
+pub struct Extending {
+    /// The item the cursor was on when the run started.
+    pub anchor: ItemId,
+    /// What was marked before the run.
+    pub before: BTreeSet<ItemId>,
 }
 
 /// The groupings `o` goes through, in order.
@@ -274,6 +287,7 @@ impl App {
                 filter: String::new(),
                 readiness: ReadinessFilter::All,
                 marked: BTreeSet::new(),
+                extending: None,
             },
             agents: ListTab::default(),
             log: LogTab {

@@ -9,7 +9,7 @@ use wf_harness::Permission;
 use super::effect::Effect;
 use super::nav::{Navigated, Opened, Pane, Scroll};
 use super::prompt::{Field, Filtered, Prompt, Written};
-use super::{App, GROUPINGS, ORDERS, Split, Status, Tab};
+use super::{App, Extending, GROUPINGS, ORDERS, Split, Status, Tab};
 use crate::dashboard::snapshot::{Detail, InView};
 use crate::dashboard::transcript_lines::TranscriptLines;
 use crate::transcript::Verbosity;
@@ -52,6 +52,21 @@ fn one_item_key(code: KeyCode) -> Option<&'static str> {
     })
 }
 
+/// Which way a key that extends the marks moves the cursor: `J`/`K` and shift ↓/↑.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "crossterm's `KeyCode` has keys no binding uses"
+)]
+fn extends_marks(key: KeyEvent) -> Option<KeyCode> {
+    let shifted = key.modifiers.contains(KeyModifiers::SHIFT);
+    match key.code {
+        KeyCode::Char('J') => Some(KeyCode::Down),
+        KeyCode::Char('K') => Some(KeyCode::Up),
+        KeyCode::Down | KeyCode::Up if shifted => Some(key.code),
+        _ => None,
+    }
+}
+
 impl App {
     #[expect(
         clippy::wildcard_enum_match_arm,
@@ -63,6 +78,9 @@ impl App {
         }
         self.unconfirmed_allow = None;
         self.moved_back.clear();
+        if extends_marks(key).is_none() {
+            self.items.extending = None;
+        }
         if matches!(
             self.status,
             Some(
@@ -505,14 +523,17 @@ impl App {
     }
 
     /// The keys that mark items on the Items tab: space marks or unmarks the item under the
-    /// cursor, `J`/`K` and shift ↓/↑ mark the items they pass over, and esc unmarks them all.
-    /// `false` for another key.
+    /// cursor, `J`/`K` and shift ↓/↑ mark the items from where they started to the cursor, and esc
+    /// unmarks them all. `false` for another key.
     #[expect(
         clippy::wildcard_enum_match_arm,
         reason = "crossterm's `KeyCode` has keys no binding uses"
     )]
     pub(super) fn mark_key(&mut self, key: KeyEvent) -> bool {
-        let shifted = key.modifiers.contains(KeyModifiers::SHIFT);
+        if let Some(towards) = extends_marks(key) {
+            self.extend_marks(towards);
+            return true;
+        }
         match key.code {
             KeyCode::Char(' ') => {
                 if let Some(item) = self.item_under_cursor()
@@ -521,22 +542,39 @@ impl App {
                     self.items.marked.insert(item);
                 }
             }
-            KeyCode::Char('J') => self.mark_over(KeyCode::Down),
-            KeyCode::Down if shifted => self.mark_over(KeyCode::Down),
-            KeyCode::Char('K') => self.mark_over(KeyCode::Up),
-            KeyCode::Up if shifted => self.mark_over(KeyCode::Up),
             KeyCode::Esc if !self.items.marked.is_empty() => self.items.marked.clear(),
             _ => return false,
         }
         true
     }
 
-    /// Marks the item under the cursor, moves it one row `towards`, and marks the item there.
-    fn mark_over(&mut self, towards: KeyCode) {
-        let left = self.item_under_cursor();
+    /// Moves the cursor one row `towards` and marks the items from where the run started to it,
+    /// besides those marked before the run; the run starts at the cursor when none goes on, or its
+    /// item is no longer listed.
+    fn extend_marks(&mut self, towards: KeyCode) {
+        let Some(start) = self.item_under_cursor() else {
+            return;
+        };
+        let rows = self.item_rows();
+        let extending = match self.items.extending.take() {
+            Some(extending) if rows.contains(&extending.anchor) => extending,
+            Some(_) | None => Extending {
+                anchor: start,
+                before: self.items.marked.clone(),
+            },
+        };
         self.move_selection(KeyEvent::from(towards));
-        let reached = self.item_under_cursor();
-        self.items.marked.extend(left.into_iter().chain(reached));
+        let (Some(anchor), Some(cursor)) = (
+            rows.iter().position(|row| *row == extending.anchor),
+            self.item_under_cursor()
+                .and_then(|item| rows.iter().position(|row| *row == item)),
+        ) else {
+            return;
+        };
+        let range = &rows[anchor.min(cursor)..=anchor.max(cursor)];
+        self.items.marked = extending.before.clone();
+        self.items.marked.extend(range.iter().copied());
+        self.items.extending = Some(extending);
     }
 
     /// The item the cursor of the Items tab is on, kept to the rows listed.
