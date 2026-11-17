@@ -141,7 +141,8 @@ While you write a comment, an answer or a comment on lines, the wheel still scro
 so you can read again what you are answering; clicks do nothing until the footer closes. `esc` keeps
 what you typed: the next time you write the same (on the same item, blocker or lines), `↑` in the
 empty footer brings it back, as a shell brings back the last command. Sending it drops it, and none
-is kept once the dashboard quits.
+is kept once the dashboard quits. `esc` while editing a draft of the review with `e` leaves the
+draft as it was and keeps nothing else.
 
 `p` keeps `less` open however short the diff is, so quitting it goes straight back to the
 dashboard: it runs without the `F` of your `LESS`, or with `LESS=RX` when you have not set it. A
@@ -181,13 +182,13 @@ header of their file, outdated, with the lines they quote.
 
 ### Mouse
 
-The wheel scrolls what is under the pointer, also while you write in the footer. A click picks a tab or an entry, and a second click opens
-it. `#item`, `@you/agent`, sessions and commits are links. A link opens in place of the detail it is
-in, so the breadcrumb at the top of a detail shows only the way along `l`: item, session, diff. `esc`
-goes back along that way and `ctrl+o` back to where the link was followed. The footer's key hints and
-the breadcrumb are clickable too. Allowing a request by click needs a second click on it within
-three seconds; denying acts at once. In the diff, a click moves the cursor and a drag selects lines.
-To select text, hold shift while dragging.
+The wheel scrolls what is under the pointer, also while you write in the footer. A click picks a tab
+or an entry, and a second click opens it. `#item`, `@you/agent`, sessions and commits are links. A
+link opens in place of the detail it is in, so the breadcrumb at the top of a detail shows only the
+way along `l`: item, session, diff. `esc` goes back along that way and `ctrl+o` back to where the link
+was followed. The footer's key hints and the breadcrumb are clickable too. Allowing a request by click
+needs a second click on it within three seconds; denying acts at once. In the diff, a click moves the
+cursor and a drag selects lines. To select text, hold shift while dragging.
 
 ### Warnings
 
