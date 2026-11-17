@@ -109,6 +109,22 @@ pub enum Flag {
         by: String,
         to: String,
     },
+    /// Merge mode `origin` opens pull requests with `gh`, which cannot on this machine, although
+    /// it may make merges.
+    GhUnusable {
+        problem: GhProblem,
+    },
+}
+
+/// Why `gh` on this machine cannot open pull requests.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GhProblem {
+    Missing,
+    NotLoggedIn,
+    /// Anything else, as `gh` or running it said.
+    Failed {
+        error: String,
+    },
 }
 
 /// What a flag or an item says the review waits for: the named steps, or just an agent step.
@@ -142,6 +158,7 @@ impl Flag {
             Flag::Equivocation { .. } => "equivocation",
             Flag::InviteUsedTwice { .. } => "invite used twice",
             Flag::Fork { .. } => "fork announced",
+            Flag::GhUnusable { .. } => "no usable gh",
         }
     }
 
@@ -190,6 +207,16 @@ impl Flag {
                 format!("device {device} was bound with an invite that two devices used")
             }
             Flag::Fork { by, to } => format!("{by} forked this workforce to {to}"),
+            Flag::GhUnusable { problem } => {
+                let why = match problem {
+                    GhProblem::Missing => "which this machine does not have".to_string(),
+                    GhProblem::NotLoggedIn => {
+                        "which is not logged in to GitHub on this machine".to_string()
+                    }
+                    GhProblem::Failed { error } => format!("which fails on this machine: {error}"),
+                };
+                format!("merge mode `origin` opens pull requests with `gh`, {why}")
+            }
         }
     }
 
@@ -203,6 +230,12 @@ impl Flag {
             Flag::UnreadablePolicy { .. } => Some("wf policy edit".to_string()),
             Flag::InviteUsedTwice { .. } => Some("wf fork --exclude".to_string()),
             Flag::Fork { to, .. } => Some(format!("wf fork accept {to}")),
+            Flag::GhUnusable {
+                problem: GhProblem::NotLoggedIn,
+            } => Some("gh auth login".to_string()),
+            Flag::GhUnusable {
+                problem: GhProblem::Missing | GhProblem::Failed { .. },
+            } => None,
             Flag::UnknownType { .. }
             | Flag::UnusedState { .. }
             | Flag::Stranded { .. }
@@ -225,7 +258,8 @@ impl Flag {
             | Flag::UnreadablePolicy { .. }
             | Flag::Equivocation { .. }
             | Flag::InviteUsedTwice { .. }
-            | Flag::Fork { .. } => None,
+            | Flag::Fork { .. }
+            | Flag::GhUnusable { .. } => None,
         }
     }
 }
@@ -248,7 +282,8 @@ impl fmt::Display for Flag {
             | Flag::Stranded { .. }
             | Flag::UnstaffedReview { .. }
             | Flag::IgnoredDependency { .. }
-            | Flag::Equivocation { .. } => write!(formatter, "{what}; `{command}`"),
+            | Flag::Equivocation { .. }
+            | Flag::GhUnusable { .. } => write!(formatter, "{what}; `{command}`"),
         }
     }
 }
@@ -435,6 +470,9 @@ pub struct StatusContext<'a> {
     pub machine_faults: &'a MachineFaults,
     /// The commits the log names that this device has not got yet.
     pub awaited: &'a [AwaitedCommit],
+    /// What keeps `gh` from opening pull requests on this machine, where merge mode `origin` needs
+    /// it here. Only `wf status` asks `gh`.
+    pub gh: Option<GhProblem>,
 }
 
 /// What the commits wait for, as `wf status` and the dashboard say it: the item, the commit, what
@@ -547,6 +585,7 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
         machine_faults,
         awaited,
         checkout_target,
+        gh,
     } = context;
     let policy = &state.policy().expect("a workforce has a policy").policy;
     let mut flagged = Vec::new();
@@ -634,6 +673,9 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
             by: state.actor_label(&Actor::Principal(announcement.by)),
             to: announcement.to.to_string(),
         });
+    }
+    if let Some(problem) = gh {
+        flagged.push(Flag::GhUnusable { problem });
     }
     // In the order of their text, as `wf status` lists them.
     flagged.sort_by_cached_key(ToString::to_string);
@@ -819,6 +861,7 @@ mod tests {
                 refolded: false,
                 caches: None,
                 checkout_target: None,
+                gh: None,
             },
         )
         .next

@@ -152,6 +152,7 @@ fn events_and_status() {
                     "main",
                     wf_vcs::TargetStanding::Behind { commits: 2 }
                 ),
+                gh: Some(view::GhProblem::NotLoggedIn),
             }
         ))
     );

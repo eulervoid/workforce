@@ -26,7 +26,9 @@ use anyhow::{Context, bail};
 use serde::Serialize;
 use wf_core::event::Event;
 use wf_core::id::{HashId, ItemId};
+use wf_core::identity::DeviceKey;
 use wf_core::name::Handle;
+use wf_core::state::State;
 
 use crate::cli::*;
 use crate::harness;
@@ -166,6 +168,7 @@ pub fn run(cli: Cli, data: DataDir, cwd: &Path) -> anyhow::Result<()> {
                 refolded: refold,
                 caches: workspace.cache_usage()?,
                 checkout_target,
+                gh: gh_problem(workspace.state(), workspace.device_key()),
             };
             emit(
                 json,
@@ -291,6 +294,34 @@ fn follow_target(
             None
         }
         view::TargetFollowed::Apart(apart) => Some(apart),
+    }
+}
+
+/// What keeps `gh` from opening pull requests on this machine, when the policy's merge mode is
+/// `origin` and `device` may make merges.
+fn gh_problem(state: &State, device: DeviceKey) -> Option<view::GhProblem> {
+    let policy = &state.policy()?.policy;
+    let wf_core::policy::MergeMode::Origin { repository, .. } = &policy.merge.mode else {
+        return None;
+    };
+    if !state.may_merge(device) {
+        return None;
+    }
+    use wf_vcs::ForgeError;
+    match wf_vcs::GhCli::new(repository.clone()).logged_in() {
+        Ok(()) => None,
+        Err(ForgeError::GhMissing) => Some(view::GhProblem::Missing),
+        Err(ForgeError::NotLoggedIn) => Some(view::GhProblem::NotLoggedIn),
+        Err(
+            error @ (ForgeError::RepositoryUnavailable { .. }
+            | ForgeError::Network { .. }
+            | ForgeError::TimedOut { .. }
+            | ForgeError::Spawn(_)
+            | ForgeError::Gh { .. }
+            | ForgeError::UnexpectedOutput { .. }),
+        ) => Some(view::GhProblem::Failed {
+            error: wf_core::error_chain(&error),
+        }),
     }
 }
 
