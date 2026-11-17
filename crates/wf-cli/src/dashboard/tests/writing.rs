@@ -1,0 +1,85 @@
+//! Dashboard tests: writing a comment while reading the detail, and the text left with esc.
+
+use super::support::*;
+use crate::dashboard::app::{Effect, Opened, Prompt, Scroll, Wheel};
+use ratatui::crossterm::event::KeyCode;
+use wf_core::id::ItemId;
+
+/// The text the footer's prompt holds, if it is for a comment.
+fn comment_text(prompt: Option<&Prompt>) -> Option<&str> {
+    let Prompt::Comment { input, .. } = prompt? else {
+        return None;
+    };
+    Some(input.value())
+}
+
+#[test]
+fn the_wheel_scrolls_the_detail_while_a_comment_is_written_and_a_click_does_nothing() {
+    let (mut app, scrolled) = scrolled_item(130);
+    screen(&mut app, 130, 24);
+    press(&mut app, KeyCode::Char('c'));
+    type_text(&mut app, "As line 30 says");
+    app.wheel(100, Wheel::Down);
+    let Some(Opened {
+        scroll: Scroll::At(line),
+        ..
+    }) = app.on_screen()
+    else {
+        panic!("the item is not scrolled: {:?}", app.on_screen());
+    };
+    assert!(line > 2, "the wheel left the item at line {line}");
+    app.wheel(100, Wheel::Up);
+    assert_eq!(app.on_screen(), Some(scrolled));
+    // A click on a tab would leave the prompt: it does nothing.
+    let (column, row) = find(&mut app, 130, 24, "Now");
+    assert_eq!(app.click(column, row), None);
+    assert_eq!(comment_text(app.prompt.as_ref()), Some("As line 30 says"));
+    assert_eq!(
+        press(&mut app, KeyCode::Enter),
+        Some(Effect::Comment {
+            item: ItemId::from_bytes([1; 32]),
+            text: "As line 30 says".to_owned(),
+        })
+    );
+}
+
+#[test]
+fn a_comment_left_with_esc_comes_back_with_up_until_it_is_sent() {
+    let (mut app, _) = scrolled_item(130);
+    let parse = ItemId::from_bytes([1; 32]);
+    press(&mut app, KeyCode::Char('c'));
+    type_text(&mut app, "Half a thought");
+    press(&mut app, KeyCode::Esc);
+    assert!(app.prompt.is_none());
+    // The prompt opens empty; up brings the text back, to go on with.
+    press(&mut app, KeyCode::Char('c'));
+    assert_eq!(comment_text(app.prompt.as_ref()), Some(""));
+    press(&mut app, KeyCode::Up);
+    type_text(&mut app, ", finished");
+    assert_eq!(
+        press(&mut app, KeyCode::Enter),
+        Some(Effect::Comment {
+            item: parse,
+            text: "Half a thought, finished".to_owned(),
+        })
+    );
+    // Sent, it is no longer kept.
+    press(&mut app, KeyCode::Char('c'));
+    press(&mut app, KeyCode::Up);
+    assert_eq!(comment_text(app.prompt.as_ref()), Some(""));
+}
+
+#[test]
+fn a_comment_left_on_one_item_does_not_come_back_on_another() {
+    let (mut app, _) = scrolled_item(130);
+    press(&mut app, KeyCode::Char('c'));
+    type_text(&mut app, "About parsing");
+    press(&mut app, KeyCode::Esc);
+    // Back to the list, and up to the item before.
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Char('k'));
+    assert_ne!(selected_item(&app), Some(ItemId::from_bytes([1; 32])));
+    press(&mut app, KeyCode::Char('c'));
+    press(&mut app, KeyCode::Up);
+    assert_eq!(comment_text(app.prompt.as_ref()), Some(""));
+}

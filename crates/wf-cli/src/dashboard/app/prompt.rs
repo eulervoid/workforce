@@ -1,7 +1,7 @@
 //! What the footer asks for, and the keys typed while it does.
 
 use ratatui::crossterm::event::{Event as TerminalEvent, KeyCode, KeyEvent, KeyModifiers};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use tui_input::backend::crossterm::EventHandler;
 use tui_input::{Input, InputRequest};
 
@@ -530,6 +530,23 @@ pub enum Filtered {
     Log,
 }
 
+/// What a text left with esc was written for: a prompt for the same brings it back.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Unsent {
+    Comment {
+        item: ItemId,
+    },
+    Answer {
+        item: ItemId,
+        blocker: CommentId,
+    },
+    /// A comment or change request on lines of the diff of an item.
+    LineComment {
+        item: ItemId,
+        lines: LineAnchor,
+    },
+}
+
 /// What a key did to a prompt for a text that is posted.
 enum Typed {
     /// The text goes on being typed.
@@ -542,20 +559,49 @@ enum Typed {
     Sent(String),
 }
 
-/// Takes a key of a prompt for a text that is posted.
+/// Takes a key of a prompt for a text that is posted, written for `written`. Esc keeps what was
+/// typed in `unsent`, `↑` in the empty input brings it back, and the text leaving for good drops
+/// it. `written` is `None` for a text that is kept elsewhere already, such as a draft of the
+/// review being edited: esc leaves that as it was, and nothing goes into `unsent`.
 #[expect(
     clippy::wildcard_enum_match_arm,
     reason = "crossterm's `KeyCode` has keys no binding uses"
 )]
-fn type_into(input: &mut Input, key: KeyEvent) -> Typed {
-    let text = || input.value().trim().to_owned();
+fn type_into(
+    input: &mut Input,
+    unsent: &mut HashMap<Unsent, String>,
+    written: Option<Unsent>,
+    key: KeyEvent,
+) -> Typed {
+    let text = input.value().trim().to_owned();
     match key.code {
-        KeyCode::Esc => Typed::Cancelled,
-        KeyCode::Char('g') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-            Typed::InEditor(text())
+        KeyCode::Esc => {
+            if let Some(written) = written
+                && !text.is_empty()
+            {
+                unsent.insert(written, input.value().to_owned());
+            }
+            Typed::Cancelled
         }
-        KeyCode::Enter if input.value().trim().is_empty() => Typed::Cancelled,
-        KeyCode::Enter => Typed::Sent(text()),
+        KeyCode::Up if input.value().is_empty() => {
+            if let Some(kept) = written.and_then(|written| unsent.get(&written)) {
+                *input = Input::new(kept.clone());
+            }
+            Typed::Typing
+        }
+        KeyCode::Char('g') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+            if let Some(written) = written {
+                unsent.remove(&written);
+            }
+            Typed::InEditor(text)
+        }
+        KeyCode::Enter if text.is_empty() => Typed::Cancelled,
+        KeyCode::Enter => {
+            if let Some(written) = written {
+                unsent.remove(&written);
+            }
+            Typed::Sent(text)
+        }
         _ => {
             input.handle_event(&TerminalEvent::Key(key));
             Typed::Typing
@@ -652,7 +698,12 @@ impl App {
                 item,
                 blocker,
                 mut input,
-            } => match type_into(&mut input, key) {
+            } => match type_into(
+                &mut input,
+                &mut self.unsent,
+                Some(Unsent::Answer { item, blocker }),
+                key,
+            ) {
                 Typed::Typing => (
                     Some(Prompt::Answer {
                         item,
@@ -679,12 +730,19 @@ impl App {
                     }),
                 ),
             },
-            Prompt::Comment { item, mut input } => match type_into(&mut input, key) {
-                Typed::Typing => (Some(Prompt::Comment { item, input }), None),
-                Typed::Cancelled => (None, None),
-                Typed::InEditor(text) => (None, Some(Effect::CommentInEditor { item, text })),
-                Typed::Sent(text) => (None, Some(Effect::Comment { item, text })),
-            },
+            Prompt::Comment { item, mut input } => {
+                match type_into(
+                    &mut input,
+                    &mut self.unsent,
+                    Some(Unsent::Comment { item }),
+                    key,
+                ) {
+                    Typed::Typing => (Some(Prompt::Comment { item, input }), None),
+                    Typed::Cancelled => (None, None),
+                    Typed::InEditor(text) => (None, Some(Effect::CommentInEditor { item, text })),
+                    Typed::Sent(text) => (None, Some(Effect::Comment { item, text })),
+                }
+            }
             Prompt::Verdict { item } => match key.code {
                 KeyCode::Char('a') => {
                     let comments = self.drafts(item).to_vec();
@@ -737,7 +795,17 @@ impl App {
                 then,
                 mut input,
             } => {
-                let outcome = type_into(&mut input, key);
+                // A draft being edited is kept as a draft already.
+                let written = match then {
+                    Written::Draft { replacing: Some(_) } => None,
+                    Written::Draft { replacing: None } | Written::Post => {
+                        Some(Unsent::LineComment {
+                            item,
+                            lines: lines.clone(),
+                        })
+                    }
+                };
+                let outcome = type_into(&mut input, &mut self.unsent, written, key);
                 let comment = |text: String| LineComment {
                     kind,
                     lines: lines.clone(),

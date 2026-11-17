@@ -21,7 +21,7 @@ impl App {
             *scroll = wheel.scroll(*scroll);
             return;
         }
-        if !self.mouse_passes() {
+        if !self.wheel_passes() {
             return;
         }
         if self.tab == Tab::Log {
@@ -380,6 +380,26 @@ impl App {
         // gives it the keys.
         if let Some(detail) = self.selected_detail() {
             self.open(detail);
+        }
+    }
+
+    /// Whether the wheel scrolls while the footer asks for something: where the mouse acts, and
+    /// while a text is written, so what it answers can be read again. Clicks stay off then, so
+    /// that none throws the text away.
+    fn wheel_passes(&self) -> bool {
+        match &self.prompt {
+            Some(Prompt::Answer { .. } | Prompt::Comment { .. } | Prompt::LineComment { .. }) => {
+                true
+            }
+            None
+            | Some(
+                Prompt::Filter { .. }
+                | Prompt::Verdict { .. }
+                | Prompt::Choose(_)
+                | Prompt::Set(_)
+                | Prompt::Stop { .. }
+                | Prompt::Keys { .. },
+            ) => self.mouse_passes(),
         }
     }
 
