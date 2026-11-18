@@ -1597,11 +1597,10 @@ async fn a_lapsed_login_ends_sessions_for_the_machine_and_the_inbox_says_so_once
     let shown = world.item(&item);
     assert_eq!(shown["state"], "open");
     assert_eq!(comments(&shown), Value::Array(Vec::new()), "{shown}");
+    // A comment after the end wakes a dispatcher pass that sees it.
     world
-        .wait("the inbox to say so", |world| {
-            inbox(world)
-                .iter()
-                .any(|entry| entry["kind"] == "machine_fault")
+        .dispatched(|world| {
+            world.wf.run(&["comment", short(&item), "logged out"]);
         })
         .await;
     assert_eq!(
@@ -1645,8 +1644,11 @@ async fn a_usage_limit_ends_the_session_for_the_machine_and_the_inbox_says_so() 
     let shown = world.item(&item);
     assert_eq!(shown["state"], "open");
     assert_eq!(comments(&shown), Value::Array(Vec::new()), "{shown}");
+    // A comment after the end wakes a dispatcher pass that sees it.
     world
-        .wait("the inbox to say so", |world| !inbox(world).is_empty())
+        .dispatched(|world| {
+            world.wf.run(&["comment", short(&item), "limited"]);
+        })
         .await;
     assert_eq!(world.sessions().len(), 1, "the agent waits for the harness");
     let entries = inbox(&world);
