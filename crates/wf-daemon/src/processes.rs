@@ -658,9 +658,11 @@ mod tests {
         let mut variables = mark.variables();
         variables.push((IGNORE_TERM, "1".to_string()));
         let stubborn = daemonized(&variables, directory.path());
+        let grace = Duration::from_millis(200);
         let started = Instant::now();
-        assert_eq!(stop(marked(mark)).await, stopped(1));
-        assert!(started.elapsed() >= GRACE);
+        let stopping = stop_found(|| belonging(marked(mark)), grace, KILLED).await;
+        assert_eq!(stopping, stopped(1));
+        assert!(started.elapsed() >= grace);
         assert!(ends(stubborn));
     }
 
