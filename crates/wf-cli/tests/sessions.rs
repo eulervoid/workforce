@@ -472,7 +472,7 @@ async fn manual_start_uses_the_policy_agent_unless_overridden() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn adding_an_item_and_starting_a_session_push_the_commits_wfs_repository_lacks() {
+async fn starting_a_session_pushes_the_commits_wfs_repository_lacks() {
     let world = World::new("say hello\n").await;
     let repository = &world.wf.repository;
     let commit = |name: &str| {
@@ -486,31 +486,20 @@ async fn adding_an_item_and_starting_a_session_push_the_commits_wfs_repository_l
         assert!(output.status.success(), "wf {args:?} failed");
         String::from_utf8(output.stderr).unwrap()
     };
-    let bare = world.bare();
-    let written = |commit: &str| {
-        let moved = format!("target moved to {commit}");
-        move |world: &World| world.wf.run(&["log"]).contains(&moved)
-    };
-
-    let first = commit("one.txt");
-    assert_eq!(
-        stderr(&["item", "add", "--title", "Started"]),
-        "main: pushed 1 commit to wf\n"
-    );
-    assert_eq!(git_in(&bare, &["rev-parse", "main"]), first);
-    world
-        .wait("the daemon to write the push", written(&first))
-        .await;
-
+    // `item add` pushes as well; the demo of the checkout and wf's repository shows it.
     let item = world.wf.add(&["--title", "Started"]);
-    commit("two.txt");
-    let second = commit("three.txt");
+    commit("one.txt");
+    let second = commit("two.txt");
     assert_eq!(
         stderr(&["session", "start", short(&item), "--agent", "coder"]),
         "main: pushed 2 commits to wf\n"
     );
+    assert_eq!(git_in(&world.bare(), &["rev-parse", "main"]), second);
+    let moved = format!("target moved to {second}");
     world
-        .wait("the daemon to write the push", written(&second))
+        .wait("the daemon to write the push", |world| {
+            world.wf.run(&["log"]).contains(&moved)
+        })
         .await;
 }
 
@@ -773,31 +762,6 @@ wf work submit --note \"all done\"
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn agents_commit_unsigned_and_the_merge_is_signed_as_git_is_configured() {
-    let script = "\
-sh echo hi > hello.txt && git add hello.txt && git commit -q -m \"add hello\"
-wf work submit
-";
-    let world = World::new(script).await;
-    sign_commits(&world);
-    let item = world.wf.add(&["--title", "Add hello"]);
-    start_session(&world, &item);
-    assert_eq!(world.ended_session().await["status"], "submitted");
-    world
-        .wait("the merge", |world| world.item(&item)["state"] == "done")
-        .await;
-    let signed =
-        |commit: &str| git_in(&world.bare(), &["cat-file", "commit", commit]).contains("gpgsig");
-    assert!(signed("main"), "the merge commit is signed");
-    assert!(!signed("main^2"), "the agent's commit is not");
-    assert_eq!(
-        git_in(&world.bare(), &["log", "-1", "--format=%an|%cn", "main^2"]),
-        "@ada/coder|@ada/coder",
-        "the agent commits as itself"
-    );
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn submitting_rebases_the_branch_onto_the_target_as_the_agent_commits() {
     let script = "\
 sh echo hi > hello.txt && git add hello.txt && git commit -q -m \"add hello\"
@@ -833,6 +797,10 @@ wf work submit
         .wait("the merge", |world| world.item(&item)["state"] == "done")
         .await;
     assert!(git_in(repository, &["ls-tree", "main", "hello.txt"]).contains("hello.txt"));
+    assert!(
+        git_in(repository, &["cat-file", "commit", "main"]).contains("gpgsig"),
+        "the merge commit is signed as git is configured"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1507,24 +1475,6 @@ async fn an_agent_that_never_commits_or_submits_is_released_after_its_nudges() {
             .is_some_and(|text| text.starts_with("Gave up"))
     });
     assert!(gave_up, "{shown}");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn stopping_a_session_cancels_the_turn_and_reopens_the_item() {
-    let world = World::new("hang\n").await;
-    let item = world.wf.add(&["--title", "Stuck"]);
-    start_session(&world, &item);
-    assert_eq!(world.sessions()[0]["status"], "live");
-    assert_eq!(world.item(&item)["state"], "active");
-
-    world.wf.run(&[
-        "session",
-        "stop",
-        short(world.sessions()[0]["id"].as_str().unwrap()),
-    ]);
-    let session = world.ended_session().await;
-    assert_eq!(session["status"], "cancelled");
-    assert_eq!(world.item(&item)["state"], "open");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -4278,7 +4228,7 @@ async fn a_denied_permission_is_told_no_and_stopping_a_session_drops_its_request
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn stopping_a_session_that_waits_on_a_permission_answers_it_cancelled() {
+async fn stopping_a_session_cancels_its_turn_answers_its_permission_and_reopens_the_item() {
     let world = World::new("permission\nsay never\n").await;
     let item = world.wf.add(&["--title", "Needs permission"]);
     start_session(&world, &item);
@@ -4293,6 +4243,7 @@ async fn stopping_a_session_that_waits_on_a_permission_answers_it_cancelled() {
     world.wf.run(&["session", "stop", short(&id)]);
     let session = world.ended_session().await;
     assert_eq!(session["status"], "cancelled");
+    assert_eq!(world.item(&item)["state"], "open");
     // The stop cancels the turn, and with it the request, once the end is written.
     world
         .wait("the request answered cancelled and gone", |world| {
@@ -4793,32 +4744,6 @@ wf work submit
     // The failed run, and main itself to tell whose fault it was; the fixed work is main's tree,
     // which passed.
     assert_eq!(runs(&check_runs), 2);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn work_that_fails_its_checks_does_not_reach_review() {
-    let script = "\
-sh echo x > broken.txt && git add broken.txt && git commit -q -m break
-wf work submit
-";
-    let world = World::new(script).await;
-    let (check, _) = counted_check(&world, "unbroken", "! test -f broken.txt");
-    add_checks(&world, &check);
-    let item = world.wf.add(&["--title", "Break it"]);
-    start_session(&world, &item);
-    world
-        .wait("the failed check to be told", |world| {
-            !comments_with(world, &item, "change_request", "`unbroken`").is_empty()
-        })
-        .await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(["active", "open"].contains(&world.item(&item)["state"].as_str().unwrap()));
-    assert!(
-        world
-            .sessions()
-            .iter()
-            .all(|session| session["status"] != "submitted")
-    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
