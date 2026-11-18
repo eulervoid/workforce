@@ -487,7 +487,8 @@ pub(super) fn notices(detail: &ItemDetail, width: Option<usize>, format: Format)
                         InboxKind::Recovery
                         | InboxKind::MachineFault
                         | InboxKind::LostPush
-                        | InboxKind::UnrelatedTarget => theme::error(),
+                        | InboxKind::UnrelatedTarget
+                        | InboxKind::RewrittenOrigin => theme::error(),
                         InboxKind::Blocker
                         | InboxKind::Proposal
                         | InboxKind::PrincipalReview

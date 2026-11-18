@@ -7,11 +7,33 @@
 
 use std::path::Path;
 
+use wf_core::policy::MergeMode;
+
 use crate::git::GitCli;
 use crate::{ITEM_BRANCH_PREFIX, VcsError};
 
 /// The name of the remote the principal's checkout has for the bare repository.
 pub const REMOTE: &str = "wf";
+
+/// Which remote the principal's checkout tracks the target with, as `[merge] mode` says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Upstream {
+    /// `wf`: merged work comes in from it with `git pull`, and the principal's own commits go out
+    /// to it with `git push` (merge mode `local`).
+    Wf,
+    /// The origin, as the checkout has it already (merge mode `origin`): the checkout's upstream
+    /// of the target is left as it is, and `wf` only serves `wf item checkout`.
+    Origin,
+}
+
+impl From<&MergeMode> for Upstream {
+    fn from(mode: &MergeMode) -> Self {
+        match mode {
+            MergeMode::Local => Upstream::Wf,
+            MergeMode::Origin { .. } => Upstream::Origin,
+        }
+    }
+}
 
 /// The config of the principal's checkout that the bare repository starts with: who the merge
 /// commits are by, and how they are signed. The checkout's own config is not read afterwards, and
@@ -31,7 +53,7 @@ impl GitCli {
     /// Makes the bare repository at `path` with `target` as its head, and opens it; opens it as it
     /// is when it exists already. With the principal's `checkout`, the repository starts with the
     /// target and the item branches the checkout has, and the checkout gets the repository as its
-    /// remote `wf`, the upstream of the target.
+    /// remote `wf`, the upstream of the target if `upstream` says so.
     ///
     /// Pushes take only fast-forwards (`receive.denyNonFastForwards`): the principal's own
     /// commits go out as new tips of the target, never as a rewrite of what merged work built on.
@@ -39,6 +61,7 @@ impl GitCli {
         path: &Path,
         target: &str,
         checkout: Option<&Path>,
+        upstream: Upstream,
     ) -> Result<GitCli, VcsError> {
         if path.join("HEAD").is_file() {
             return GitCli::open(path);
@@ -46,7 +69,7 @@ impl GitCli {
         // A checkout that is gone or no longer a repository leaves an empty one, which the first
         // push fills.
         let checkout = checkout.filter(|checkout| GitCli::open(checkout).is_ok());
-        let made = Self::make_bare(path, target, checkout);
+        let made = Self::make_bare(path, target, checkout, upstream);
         if made.is_err() {
             // Nothing half made stays for the next start to take for a repository.
             let _ = std::fs::remove_dir_all(path);
@@ -65,22 +88,28 @@ impl GitCli {
         target: &str,
         parent: &Path,
         checkout: Option<&Path>,
+        upstream: Upstream,
     ) -> Result<GitCli, VcsError> {
         if path.join("HEAD").is_file() {
             return GitCli::open(path);
         }
         if !parent.join("HEAD").is_file() {
-            return Self::create_bare_repository(path, target, checkout);
+            return Self::create_bare_repository(path, target, checkout, upstream);
         }
         let checkout = checkout.filter(|checkout| GitCli::open(checkout).is_ok());
-        let made = Self::clone_bare(path, target, parent, checkout);
+        let made = Self::clone_bare(path, target, parent, checkout, upstream);
         if made.is_err() {
             let _ = std::fs::remove_dir_all(path);
         }
         made
     }
 
-    fn make_bare(path: &Path, target: &str, checkout: Option<&Path>) -> Result<GitCli, VcsError> {
+    fn make_bare(
+        path: &Path,
+        target: &str,
+        checkout: Option<&Path>,
+        upstream: Upstream,
+    ) -> Result<GitCli, VcsError> {
         std::fs::create_dir_all(path)?;
         // No templates: no hooks, whatever the principal's `init.templateDir` has.
         let initial = format!("--initial-branch={target}");
@@ -91,7 +120,7 @@ impl GitCli {
         if let Some(checkout) = checkout {
             bare.copy_config(checkout)?;
             bare.fetch_branches(checkout, target)?;
-            GitCli::open(checkout)?.add_remote(path, target)?;
+            GitCli::open(checkout)?.add_remote(path, target, upstream)?;
         }
         Ok(bare)
     }
@@ -101,6 +130,7 @@ impl GitCli {
         target: &str,
         parent: &Path,
         checkout: Option<&Path>,
+        upstream: Upstream,
     ) -> Result<GitCli, VcsError> {
         let above = path.parent().unwrap_or(path);
         std::fs::create_dir_all(above)?;
@@ -121,7 +151,7 @@ impl GitCli {
         bare.configure_receive()?;
         bare.copy_config(parent)?;
         if let Some(checkout) = checkout {
-            GitCli::open(checkout)?.add_remote(path, target)?;
+            GitCli::open(checkout)?.add_remote(path, target, upstream)?;
         }
         Ok(bare)
     }
@@ -183,11 +213,12 @@ impl GitCli {
         Ok(())
     }
 
-    /// Makes the bare repository at `bare` the remote `wf` of this checkout and the upstream of
-    /// `target`, and fetches it, so that `git pull` and `git push` on `target` go to it. A push
-    /// to it without refspecs pushes the target alone: everything in the bare repository is
-    /// shared with the workforce, so no other branch of the principal is to go there by accident.
-    fn add_remote(&self, bare: &Path, target: &str) -> Result<(), VcsError> {
+    /// Makes the bare repository at `bare` the remote `wf` of this checkout and, with
+    /// [`Upstream::Wf`], the upstream of `target`, and fetches it, so that `git pull` and `git
+    /// push` on `target` go to it. A push to it without refspecs pushes the target alone:
+    /// everything in the bare repository is shared with the workforce, so no other branch of the
+    /// principal is to go there by accident.
+    fn add_remote(&self, bare: &Path, target: &str, upstream: Upstream) -> Result<(), VcsError> {
         let url = bare.to_string_lossy();
         let known = self.run(&self.repository, &[], ["remote", "get-url", REMOTE])?;
         let command = if known.success { "set-url" } else { "add" };
@@ -200,11 +231,17 @@ impl GitCli {
         let merge = format!("refs/heads/{target}");
         let push_key = format!("remote.{REMOTE}.push");
         let push = format!("{merge}:{merge}");
-        for (key, value) in [
-            (remote_key.as_str(), REMOTE),
-            (merge_key.as_str(), merge.as_str()),
-            (push_key.as_str(), push.as_str()),
-        ] {
+        let tracking = match upstream {
+            Upstream::Wf => vec![
+                (remote_key.as_str(), REMOTE),
+                (merge_key.as_str(), merge.as_str()),
+            ],
+            Upstream::Origin => Vec::new(),
+        };
+        for (key, value) in tracking
+            .into_iter()
+            .chain([(push_key.as_str(), push.as_str())])
+        {
             self.run(&self.repository, &[], ["config", key, value])?
                 .ok()?;
         }
@@ -246,7 +283,9 @@ mod tests {
     fn the_bare_repository_starts_with_the_target_and_the_item_branches_only() {
         let (repo, item_branch) = checkout_with_branches();
         let path = repo.root.path().join("wf-git");
-        let bare = GitCli::create_bare_repository(&path, "main", Some(&repo.directory())).unwrap();
+        let bare =
+            GitCli::create_bare_repository(&path, "main", Some(&repo.directory()), Upstream::Wf)
+                .unwrap();
         let mut found = branches(&path);
         found.sort();
         assert_eq!(found, ["main", item_branch.as_str()]);
@@ -269,7 +308,8 @@ mod tests {
         let plain = tempfile::tempdir().unwrap();
         for (name, checkout) in [("gone", gone.as_path()), ("plain", plain.path())] {
             let path = repo.root.path().join(format!("wf-git-{name}"));
-            let bare = GitCli::create_bare_repository(&path, "main", Some(checkout)).unwrap();
+            let bare = GitCli::create_bare_repository(&path, "main", Some(checkout), Upstream::Wf)
+                .unwrap();
             assert!(matches!(
                 bare.branch_head("main"),
                 Err(VcsError::NoBranch(_))
@@ -281,9 +321,11 @@ mod tests {
     fn making_the_repository_again_leaves_it_as_it_is() {
         let (repo, _) = checkout_with_branches();
         let path = repo.root.path().join("wf-git");
-        GitCli::create_bare_repository(&path, "main", Some(&repo.directory())).unwrap();
+        GitCli::create_bare_repository(&path, "main", Some(&repo.directory()), Upstream::Wf)
+            .unwrap();
         git_in(&path, &["branch", "wf/later", "main"]);
-        GitCli::create_bare_repository(&path, "main", Some(&repo.directory())).unwrap();
+        GitCli::create_bare_repository(&path, "main", Some(&repo.directory()), Upstream::Wf)
+            .unwrap();
         assert!(branches(&path).contains(&"wf/later".to_string()));
     }
 
@@ -291,14 +333,14 @@ mod tests {
     fn a_repository_made_without_a_checkout_is_empty_and_takes_the_first_push() {
         let repo = TestRepository::new();
         let path = repo.root.path().join("wf-git");
-        let bare = GitCli::create_bare_repository(&path, "main", None).unwrap();
+        let bare = GitCli::create_bare_repository(&path, "main", None, Upstream::Wf).unwrap();
         assert!(matches!(
             bare.branch_head("main"),
             Err(VcsError::NoBranch(_))
         ));
         GitCli::open(&repo.directory())
             .unwrap()
-            .add_remote(&path, "main")
+            .add_remote(&path, "main", Upstream::Wf)
             .unwrap();
         git_in(&repo.directory(), &["push", REMOTE, "main"]);
         assert_eq!(bare.branch_head("main").unwrap(), repo.main());
@@ -310,12 +352,15 @@ mod tests {
         let (repo, item_branch) = checkout_with_branches();
         let checkout = repo.directory();
         let parent = repo.root.path().join("parent-git");
-        let parent_bare = GitCli::create_bare_repository(&parent, "main", Some(&checkout)).unwrap();
+        let parent_bare =
+            GitCli::create_bare_repository(&parent, "main", Some(&checkout), Upstream::Wf).unwrap();
         let orphan = bare_commit(&parent, "wf/gone", "orphan.txt");
         parent_bare.delete_branch("wf/gone").unwrap();
 
         let path = repo.root.path().join("fork").join("git");
-        let fork = GitCli::create_fork_repository(&path, "main", &parent, Some(&checkout)).unwrap();
+        let fork =
+            GitCli::create_fork_repository(&path, "main", &parent, Some(&checkout), Upstream::Wf)
+                .unwrap();
         let mut found = branches(&path);
         found.sort();
         assert_eq!(found, ["main", item_branch.as_str()]);
@@ -350,7 +395,14 @@ mod tests {
         let (repo, item_branch) = checkout_with_branches();
         let path = repo.root.path().join("fork-git");
         let parent = repo.root.path().join("no-parent-git");
-        GitCli::create_fork_repository(&path, "main", &parent, Some(&repo.directory())).unwrap();
+        GitCli::create_fork_repository(
+            &path,
+            "main",
+            &parent,
+            Some(&repo.directory()),
+            Upstream::Wf,
+        )
+        .unwrap();
         let mut found = branches(&path);
         found.sort();
         assert_eq!(found, ["main", item_branch.as_str()]);
@@ -361,7 +413,8 @@ mod tests {
         let (repo, _) = checkout_with_branches();
         let checkout = repo.directory();
         let path = repo.root.path().join("wf-git");
-        let bare = GitCli::create_bare_repository(&path, "main", Some(&checkout)).unwrap();
+        let bare =
+            GitCli::create_bare_repository(&path, "main", Some(&checkout), Upstream::Wf).unwrap();
         repo.write(&checkout, "main.txt", "shared\n");
         let shared = repo.commit(&checkout, "shared");
         // From the worktree of the private branch, which shares the checkout's config.
@@ -374,11 +427,44 @@ mod tests {
     }
 
     #[test]
+    fn in_merge_mode_origin_the_checkout_keeps_tracking_the_origin() {
+        let (repo, _) = checkout_with_branches();
+        let checkout = repo.directory();
+        let origin = crate::testing::origin_of(&repo);
+        git_in(
+            &checkout,
+            &["remote", "add", "origin", &origin.display().to_string()],
+        );
+        git_in(&checkout, &["fetch", "--quiet", "origin"]);
+        git_in(
+            &checkout,
+            &["branch", "--quiet", "--set-upstream-to=origin/main", "main"],
+        );
+        let path = repo.root.path().join("wf-git");
+        GitCli::create_bare_repository(&path, "main", Some(&checkout), Upstream::Origin).unwrap();
+        assert_eq!(
+            git_in(&checkout, &["rev-parse", "--abbrev-ref", "main@{upstream}"]),
+            "origin/main"
+        );
+        // `wf item checkout` still fetches from it, and a stray push to it carries the target
+        // alone.
+        assert_eq!(
+            git_in(&checkout, &["config", "remote.wf.push"]),
+            "refs/heads/main:refs/heads/main"
+        );
+        assert_eq!(
+            git_in(&checkout, &["rev-parse", "wf/main"]),
+            repo.main().to_string()
+        );
+    }
+
+    #[test]
     fn the_checkout_pulls_merged_work_and_pushes_its_own_commits_as_fast_forwards() {
         let (repo, _) = checkout_with_branches();
         let checkout = repo.directory();
         let path = repo.root.path().join("wf-git");
-        let bare = GitCli::create_bare_repository(&path, "main", Some(&checkout)).unwrap();
+        let bare =
+            GitCli::create_bare_repository(&path, "main", Some(&checkout), Upstream::Wf).unwrap();
         assert_eq!(
             git_in(&checkout, &["rev-parse", "--abbrev-ref", "main@{upstream}"]),
             "wf/main"
@@ -418,7 +504,8 @@ mod tests {
         let (repo, item_branch) = checkout_with_branches();
         let checkout = repo.directory();
         let path = repo.root.path().join("wf-git");
-        let bare = GitCli::create_bare_repository(&path, "main", Some(&checkout)).unwrap();
+        let bare =
+            GitCli::create_bare_repository(&path, "main", Some(&checkout), Upstream::Wf).unwrap();
         let work = bare.branch_head(&item_branch).unwrap();
         let MergeTree::Clean { base, tree } = bare
             .merge_tree("main", work, &std::collections::BTreeSet::new())
@@ -461,7 +548,8 @@ mod tests {
         let (repo, _) = checkout_with_branches();
         let checkout = repo.directory();
         let path = repo.root.path().join("wf-git");
-        let bare = GitCli::create_bare_repository(&path, "main", Some(&checkout)).unwrap();
+        let bare =
+            GitCli::create_bare_repository(&path, "main", Some(&checkout), Upstream::Wf).unwrap();
         let on_branch = bare_commit(&path, "wf/later", "later.txt");
         // The branch of the item is gone, as after a merge or a submission without commits.
         let orphan = bare_commit(&path, "wf/gone", "orphan.txt");
@@ -504,7 +592,9 @@ mod tests {
     fn an_agent_repository_reads_the_bare_repository_and_its_commits_are_imported_into_it() {
         let (repo, _) = checkout_with_branches();
         let path = repo.root.path().join("wf-git");
-        let bare = GitCli::create_bare_repository(&path, "main", Some(&repo.directory())).unwrap();
+        let bare =
+            GitCli::create_bare_repository(&path, "main", Some(&repo.directory()), Upstream::Wf)
+                .unwrap();
         let item = ItemId::from_bytes([7; 32]);
         let branch = item_branch(item);
         let agent = repo.root.path().join("repos").join("agent");
@@ -567,8 +657,13 @@ mod tests {
     fn an_agent_repository_copied_from_another_workforce_works_on_the_renamed_branch() {
         let (repo, _) = checkout_with_branches();
         let old_path = repo.root.path().join("old-git");
-        let old =
-            GitCli::create_bare_repository(&old_path, "main", Some(&repo.directory())).unwrap();
+        let old = GitCli::create_bare_repository(
+            &old_path,
+            "main",
+            Some(&repo.directory()),
+            Upstream::Wf,
+        )
+        .unwrap();
         let (old_item, new_item) = (ItemId::from_bytes([7; 32]), ItemId::from_bytes([9; 32]));
         let old_agent = repo.root.path().join("old-repos").join("agent");
         old.create_agent_repository(&old_agent, &item_branch(old_item), repo.main())
@@ -599,7 +694,8 @@ mod tests {
         std::fs::write(old_agent.join("unfinished.txt"), "not yet\n").unwrap();
 
         let new_path = repo.root.path().join("new-git");
-        let new = GitCli::create_fork_repository(&new_path, "main", &old_path, None).unwrap();
+        let new = GitCli::create_fork_repository(&new_path, "main", &old_path, None, Upstream::Wf)
+            .unwrap();
         new.rename_branch(&item_branch(old_item), &item_branch(new_item))
             .unwrap();
         let new_agent = repo.root.path().join("new-repos").join("agent");
@@ -632,7 +728,7 @@ mod tests {
         let branch = "wf/later".to_string();
         let checkout = repo.directory();
         let path = repo.root.path().join("wf-git");
-        GitCli::create_bare_repository(&path, "main", Some(&checkout)).unwrap();
+        GitCli::create_bare_repository(&path, "main", Some(&checkout), Upstream::Wf).unwrap();
         let checkout_git = GitCli::open(&checkout).unwrap();
 
         // Submitted work, on the branch of its item.
@@ -659,7 +755,7 @@ mod tests {
         let branch = "wf/later".to_string();
         let checkout = repo.directory();
         let path = repo.root.path().join("wf-git");
-        GitCli::create_bare_repository(&path, "main", Some(&checkout)).unwrap();
+        GitCli::create_bare_repository(&path, "main", Some(&checkout), Upstream::Wf).unwrap();
         let work = bare_commit(&path, &branch, "work.txt");
         // The merge: the target takes the commit, and the branch of the item is deleted.
         git_in(&path, &["update-ref", "refs/heads/main", &work.to_string()]);
@@ -676,7 +772,7 @@ mod tests {
         let (repo, _) = checkout_with_branches();
         let checkout = repo.directory();
         let path = repo.root.path().join("wf-git");
-        GitCli::create_bare_repository(&path, "main", Some(&checkout)).unwrap();
+        GitCli::create_bare_repository(&path, "main", Some(&checkout), Upstream::Wf).unwrap();
         let orphan = bare_commit(&path, "wf/later", "orphan.txt");
         git_in(&path, &["branch", "--delete", "--force", "wf/later"]);
         // Git's protocol version 2, the default, serves an object by its id whatever reaches it;

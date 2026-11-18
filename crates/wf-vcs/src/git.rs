@@ -133,7 +133,7 @@ pub(crate) struct Finished {
     command: String,
     pub(crate) success: bool,
     pub(crate) stdout: String,
-    stderr: String,
+    pub(crate) stderr: String,
 }
 
 impl Finished {
@@ -143,6 +143,14 @@ impl Finished {
             Ok(self.stdout)
         } else {
             Err(self.error())
+        }
+    }
+
+    /// The error of a command that failed to reach the origin.
+    pub(crate) fn origin_error(self) -> VcsError {
+        VcsError::Origin {
+            command: self.command,
+            stderr: self.stderr.trim().to_string(),
         }
     }
 

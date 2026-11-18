@@ -116,16 +116,19 @@ impl SignedFounding {
                 EventBody::AgentDefined(agent),
             )?;
         }
-        let target = replica
+        let merge = &replica
             .state()
             .policy()
             .expect("a workforce has a policy")
             .policy
-            .merge
-            .target
-            .clone();
+            .merge;
         let bare = wf_vcs::bare_repository(&data_dir.workforce(&id));
-        wf_vcs::GitCli::create_bare_repository(&bare, &target, self.checkout.as_deref())?;
+        wf_vcs::GitCli::create_bare_repository(
+            &bare,
+            &merge.target,
+            self.checkout.as_deref(),
+            wf_vcs::Upstream::from(&merge.mode),
+        )?;
         Ok(())
     }
 }

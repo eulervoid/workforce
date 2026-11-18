@@ -240,7 +240,8 @@ pub(super) fn draw_session(
             | InboxEntry::Notice { .. }
             | InboxEntry::MachineFault { .. }
             | InboxEntry::LostPush { .. }
-            | InboxEntry::UnrelatedTarget { .. } => None,
+            | InboxEntry::UnrelatedTarget { .. }
+            | InboxEntry::RewrittenOrigin { .. } => None,
         })
         .collect();
     let transcript = app.transcripts.get(&session.id);

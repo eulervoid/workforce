@@ -253,8 +253,18 @@ target = "main"
 requires = ["github"]
 ```
 
-Only the policy is built so far: until pushing and pull requests are, approved work waits in
-`review` with one blocker to you, and `mode = "local"` plus resolving it merges it here. See
+The machines that meet `requires` fetch the target from the origin every minute, and every
+machine's `main` in wf's repository follows it: the origin's `main` is the truth. Your checkout
+keeps tracking `origin`: merged work comes in with `git pull` from it, and your own commits go out
+with `git push origin main`. wf pushes nothing of yours to `wf`, and a commit you push there anyway
+is put back and waits in `wf inbox` as `lost_push` until the origin has it. A force push at the
+origin is not followed by itself: it waits in `wf inbox` as `rewritten_origin` until you `wf target
+adopt` it (see [Rewriting the target](machines.md#rewriting-the-target)). An origin that cannot be
+reached, for the network or the credentials on a machine, is one entry in `wf inbox` until a fetch
+goes through.
+
+Pushing work and pull requests are not built yet: until they are, approved work waits in `review`
+with one blocker to you, and `mode = "local"` plus resolving it merges it here. See
 [SPEC section 10](../SPEC.md#merge) for what the mode will do.
 
 wf reaches GitHub through the [`gh` CLI](https://cli.github.com), logged in with `gh auth login` on

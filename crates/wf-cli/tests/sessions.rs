@@ -1768,8 +1768,24 @@ wf work submit
     assert!(inbox(&world).is_empty(), "{:?}", inbox(&world));
 }
 
-const ORIGIN_MODE: &str = "mode = \"origin\"\nrepository = \"git@github.com:owner/repo.git\"\n";
 const LOCAL_MODE: &str = "mode = \"local\"\n";
+
+/// `[merge]` of merge mode `origin`, with a bare copy of the checkout beside it as the origin, so
+/// that the daemon's fetches go through without the network.
+fn origin_mode(world: &World) -> String {
+    let origin = world.wf.root.path().join("origin.git");
+    git_in(
+        world.wf.root.path(),
+        &[
+            "clone",
+            "--quiet",
+            "--bare",
+            world.wf.repository.to_str().unwrap(),
+            origin.to_str().unwrap(),
+        ],
+    );
+    format!("mode = \"origin\"\nrepository = \"{}\"\n", origin.display())
+}
 
 /// Applies the policy shown with the keys `from` of `[merge]` replaced by `to`.
 fn apply_merge_mode(world: &World, from: &str, to: &str) {
@@ -1788,7 +1804,8 @@ sh echo hi > hello.txt && git add hello.txt && git commit -q -m hello
 wf work submit
 ";
     let world = World::new(script).await;
-    apply_merge_mode(&world, LOCAL_MODE, ORIGIN_MODE);
+    let origin_mode = origin_mode(&world);
+    apply_merge_mode(&world, LOCAL_MODE, &origin_mode);
     let item = world.wf.add(&["--title", "Add hello"]);
     start_session(&world, &item);
     let session = world.ended_session().await;
@@ -1810,7 +1827,7 @@ wf work submit
     assert!(!target.status.success(), "nothing merged locally");
 
     // Back in `local`, resolving the blocker lets the merge go on here.
-    apply_merge_mode(&world, ORIGIN_MODE, LOCAL_MODE);
+    apply_merge_mode(&world, &origin_mode, LOCAL_MODE);
     world.wf.run(&[
         "comment",
         short(&item),

@@ -8,7 +8,7 @@ use wf_core::session::HarnessFault;
 use wf_core::state::State;
 use wf_core::target::TargetMove;
 use wf_daemon::proto::HeldPermission;
-use wf_daemon::{MachineFaults, Retry, UnrelatedTarget};
+use wf_daemon::{MachineFaults, PushNotOnOrigin, Retry, RewrittenOrigin, UnrelatedTarget};
 
 #[derive(Serialize)]
 pub struct InboxEntryView {
@@ -46,6 +46,12 @@ pub fn inbox_views(
             .iter()
             .map(|push| lost_push_view(state, push)),
     );
+    entries.extend(
+        machine_faults
+            .push_not_on_origin
+            .iter()
+            .map(|push| push_not_on_origin_view(state, push)),
+    );
     entries.extend(held.iter().map(|request| {
         let session = state.session(request.session);
         InboxEntryView {
@@ -67,6 +73,12 @@ pub fn inbox_views(
             .unrelated_target
             .iter()
             .map(|unrelated| unrelated_target_view(state, unrelated)),
+    );
+    entries.extend(
+        machine_faults
+            .rewritten_origin
+            .iter()
+            .map(|rewritten| rewritten_origin_view(state, rewritten)),
     );
     entries
 }
@@ -116,6 +128,46 @@ pub fn lost_push_view(state: &State, push: &TargetMove) -> InboxEntryView {
             push.onto.short(),
             super::device_name(state, push.device),
             push.commit.short()
+        ),
+        passed: Vec::new(),
+    }
+}
+
+/// The entry for a push of the principal to `wf` in merge mode `origin`, where only the origin
+/// moves the target: the daemon put the target back, and the push waits until the origin has it.
+pub fn push_not_on_origin_view(state: &State, push: &PushNotOnOrigin) -> InboxEntryView {
+    let target = target_name(state);
+    let (commit, tip) = (push.commit.short(), push.tip.short());
+    InboxEntryView {
+        kind: InboxKind::LostPush,
+        item: None,
+        session: None,
+        title: format!("The push of {commit} to {target} of wf is not on the origin"),
+        what: format!(
+            "push to origin instead, such as with `git push origin {target}`: with `[merge] mode \
+             = \"origin\"` only the origin moves {target}, so wf's repository is back at {tip}, \
+             and {commit} comes in once the origin has it. Since {}",
+            timestamp(push.since_ms)
+        ),
+        passed: Vec::new(),
+    }
+}
+
+/// The entry for a target of the origin that does not go on from the tip the log names: a force
+/// push, which wf does not follow by itself.
+pub fn rewritten_origin_view(state: &State, rewritten: &RewrittenOrigin) -> InboxEntryView {
+    let target = target_name(state);
+    let (origin, tip) = (rewritten.origin.short(), rewritten.tip.short());
+    InboxEntryView {
+        kind: InboxKind::RewrittenOrigin,
+        item: None,
+        session: None,
+        title: format!("{target} of the origin was rewritten"),
+        what: format!(
+            "{target} of the origin is at {origin}, which does not go on from {tip}, where wf has \
+             it, and wf does not follow a rewrite by itself. If it was rewritten on purpose, `wf \
+             target adopt {origin}`; if not, push {tip} back to the origin. Since {}",
+            timestamp(rewritten.since_ms)
         ),
         passed: Vec::new(),
     }
@@ -250,6 +302,22 @@ pub fn machine_fault_notices(faults: &MachineFaults) -> Vec<(String, FaultNotice
             )
         })
         .collect();
+    entries.extend(faults.origin_unreachable.iter().map(|unreachable| {
+        (
+            "The origin cannot be reached".to_string(),
+            FaultNotice {
+                todo: "check the network, and the credentials for the origin on this machine (an \
+                       ssh agent, a credential helper)"
+                    .to_string(),
+                retry: Retry::Never,
+                blocked: "the target does not follow the origin until then; it is fetched again \
+                          every minute"
+                    .to_string(),
+                since_ms: unreachable.since_ms,
+                said: Said::Error(unreachable.what.clone()),
+            },
+        )
+    }));
     entries.extend(faults.harnesses.iter().map(|(harness, fault)| {
         let (title, todo) = match fault.fault {
             HarnessFault::LoginLapsed => (

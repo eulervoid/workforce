@@ -1,6 +1,7 @@
 //! What is wrong with this machine: writes that fail for lack of space, and harnesses whose login
-//! lapsed or that cannot be reached, and a target of `<wf>/git` that was rewritten so that it shares
-//! no history with the tip the log names. The daemon remembers since when, so that the inbox tells the
+//! lapsed or that cannot be reached, a target of `<wf>/git` that was rewritten so that it shares
+//! no history with the tip the log names, and, in merge mode `origin`, an origin that cannot be
+//! reached or was rewritten and a push to `wf` that the origin does not have. The daemon remembers since when, so that the inbox tells the
 //! principal once what is wrong instead of a comment per session, and so that no session is
 //! started that would fail for it. It forgets a fault once the machine is fine again.
 
@@ -24,19 +25,69 @@ pub struct MachineFaults {
     /// In the workforce asked about, the target branch of its `<wf>/git`, if merges stand still
     /// for it.
     pub unrelated_target: Option<UnrelatedTarget>,
+    /// In the workforce asked about, the origin of merge mode `origin`, if it cannot be fetched
+    /// from or pushed to.
+    pub origin_unreachable: Option<OriginUnreachable>,
+    /// In the workforce asked about, the target of the origin, if it was rewritten.
+    pub rewritten_origin: Option<RewrittenOrigin>,
+    /// In the workforce asked about, a push of the principal to `wf` that the origin does not
+    /// have.
+    pub push_not_on_origin: Option<PushNotOnOrigin>,
 }
 
 impl MachineFaults {
     pub fn is_empty(&self) -> bool {
-        self.out_of_space.is_none() && self.harnesses.is_empty() && self.unrelated_target.is_none()
+        self.count() == 0
     }
 
-    /// How many things are wrong: the disk, each harness, and the target.
+    /// How many things are wrong: the disk, each harness, the target and the origin.
     pub fn count(&self) -> usize {
         usize::from(self.out_of_space.is_some())
             + self.harnesses.len()
             + usize::from(self.unrelated_target.is_some())
+            + usize::from(self.origin_unreachable.is_some())
+            + usize::from(self.rewritten_origin.is_some())
+            + usize::from(self.push_not_on_origin.is_some())
     }
+}
+
+/// The origin of merge mode `origin` could not be reached, for the network or the credentials of
+/// this machine: the target does not follow it, and nothing is pushed to it, until it can.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OriginUnreachable {
+    /// When a fetch or push first failed, in milliseconds since the Unix epoch.
+    pub since_ms: u64,
+    /// What git said the first time.
+    pub what: String,
+}
+
+/// The target of the origin is at `origin`, which does not go on from `tip`, the tip the log
+/// names: the origin was rewritten (a force push), which the daemon does not take by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RewrittenOrigin {
+    pub origin: CommitId,
+    pub tip: CommitId,
+    /// When this was first seen of this commit and tip, in milliseconds since the Unix epoch.
+    pub since_ms: u64,
+}
+
+/// In merge mode `origin` only the origin moves the target: the principal pushed `commit` to the
+/// target of `wf`, and the daemon put the branch back at `tip`. It waits until the origin has it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PushNotOnOrigin {
+    pub commit: CommitId,
+    pub tip: CommitId,
+    /// When the push was found, in milliseconds since the Unix epoch.
+    pub since_ms: u64,
+}
+
+/// What is wrong in one workforce: with its `<wf>/git`, and with its origin.
+#[derive(Clone, Debug, Default)]
+struct WorkforceFaults {
+    unrelated_target: Option<UnrelatedTarget>,
+    origin_unreachable: Option<OriginUnreachable>,
+    rewritten_origin: Option<RewrittenOrigin>,
+    push_not_on_origin: Option<PushNotOnOrigin>,
 }
 
 /// The target branch of `<wf>/git` has no history in common with the tip the log names, so it can
@@ -102,7 +153,7 @@ pub(crate) struct Faults {
     /// The agents each workforce has on a harness that no command is known for. The machine is
     /// at fault for a harness for as long as any workforce has one; locked before `machine`.
     unknown: Mutex<BTreeMap<WorkforceId, BTreeMap<HarnessName, Vec<AgentName>>>>,
-    unrelated_targets: Mutex<BTreeMap<WorkforceId, UnrelatedTarget>>,
+    workforces: Mutex<BTreeMap<WorkforceId, WorkforceFaults>>,
 }
 
 impl Faults {
@@ -238,11 +289,9 @@ impl Faults {
         branch: CommitId,
         tip: CommitId,
     ) {
-        let mut targets = self.unrelated_targets();
-        if targets
-            .get(&workforce)
-            .is_some_and(|known| (known.branch, known.tip) == (branch, tip))
-        {
+        let mut workforces = self.workforces();
+        let known = &mut workforces.entry(workforce).or_default().unrelated_target;
+        if known.is_some_and(|known| (known.branch, known.tip) == (branch, tip)) {
             return;
         }
         tracing::warn!(
@@ -251,21 +300,108 @@ impl Faults {
             branch.short(),
             tip.short()
         );
-        targets.insert(
-            workforce,
-            UnrelatedTarget {
-                branch,
-                tip,
-                since_ms: wf_store::now_ms(),
-            },
-        );
+        *known = Some(UnrelatedTarget {
+            branch,
+            tip,
+            since_ms: wf_store::now_ms(),
+        });
     }
 
     /// Forgets that the target of `workforce` was unrelated to the tip: a pass found it is not.
     pub(crate) fn target_followed(&self, workforce: WorkforceId, target: &str) {
-        if self.unrelated_targets().remove(&workforce).is_some() {
+        if self.of_workforce(workforce, |faults| faults.unrelated_target.take()) {
             tracing::info!("{target} follows the log again");
         }
+    }
+
+    /// Remembers that the origin of `workforce` could not be reached, as `what` says. Logged the
+    /// first time, until it is reached again.
+    pub(crate) fn note_origin_unreachable(&self, workforce: WorkforceId, what: String) {
+        let mut workforces = self.workforces();
+        let known = &mut workforces.entry(workforce).or_default().origin_unreachable;
+        if known.is_none() {
+            tracing::warn!("the origin cannot be reached; the target does not follow it: {what}");
+            *known = Some(OriginUnreachable {
+                since_ms: wf_store::now_ms(),
+                what,
+            });
+        }
+    }
+
+    /// Forgets that the origin of `workforce` could not be reached: a fetch or push went through,
+    /// or the workforce no longer has an origin.
+    pub(crate) fn origin_reached(&self, workforce: WorkforceId) {
+        if self.of_workforce(workforce, |faults| faults.origin_unreachable.take()) {
+            tracing::info!("the origin can be reached again");
+        }
+    }
+
+    /// Remembers that `target` of the origin of `workforce` is at `origin`, which does not go on
+    /// from the `tip` of the log. Logged once for each commit and tip.
+    pub(crate) fn note_rewritten_origin(
+        &self,
+        workforce: WorkforceId,
+        target: &str,
+        origin: CommitId,
+        tip: CommitId,
+    ) {
+        let mut workforces = self.workforces();
+        let known = &mut workforces.entry(workforce).or_default().rewritten_origin;
+        if known.is_some_and(|known| (known.origin, known.tip) == (origin, tip)) {
+            return;
+        }
+        tracing::warn!(
+            "{target} of the origin is at {origin}, which does not go on from {tip}, the tip the \
+             log names; it is not followed until `wf target adopt {}`",
+            origin.short()
+        );
+        *known = Some(RewrittenOrigin {
+            origin,
+            tip,
+            since_ms: wf_store::now_ms(),
+        });
+    }
+
+    /// Forgets that the origin of `workforce` was rewritten: it goes on from the tip again, or
+    /// the workforce no longer follows it.
+    pub(crate) fn origin_followed(&self, workforce: WorkforceId) {
+        self.of_workforce(workforce, |faults| faults.rewritten_origin.take());
+    }
+
+    /// Remembers that the principal pushed `commit` to `target` of `wf` in `workforce`, which in
+    /// merge mode `origin` the daemon put back at `tip`. The latest push replaces an earlier one.
+    pub(crate) fn note_push_not_on_origin(
+        &self,
+        workforce: WorkforceId,
+        target: &str,
+        commit: CommitId,
+        tip: CommitId,
+    ) {
+        tracing::warn!(
+            "{target} of wf was pushed to {commit}, which the origin does not have; it is back at \
+             {tip}, and the push waits to be pushed to the origin"
+        );
+        self.workforces()
+            .entry(workforce)
+            .or_default()
+            .push_not_on_origin = Some(PushNotOnOrigin {
+            commit,
+            tip,
+            since_ms: wf_store::now_ms(),
+        });
+    }
+
+    /// The push to `wf` of `workforce` that the origin does not have, if any.
+    pub(crate) fn push_not_on_origin(&self, workforce: WorkforceId) -> Option<PushNotOnOrigin> {
+        self.workforces()
+            .get(&workforce)
+            .and_then(|faults| faults.push_not_on_origin)
+    }
+
+    /// Forgets the push to `wf` of `workforce`: the target has it now, or the workforce no longer
+    /// follows an origin.
+    pub(crate) fn push_landed(&self, workforce: WorkforceId) {
+        self.of_workforce(workforce, |faults| faults.push_not_on_origin.take());
     }
 
     /// Forgets what was wrong with `harness`: it has answered a turn.
@@ -304,8 +440,16 @@ impl Faults {
 
     /// What is wrong with this machine now, as `workforce` sees it.
     pub(crate) fn current_in(&self, workforce: WorkforceId) -> MachineFaults {
+        let of_workforce = self
+            .workforces()
+            .get(&workforce)
+            .cloned()
+            .unwrap_or_default();
         MachineFaults {
-            unrelated_target: self.unrelated_targets().get(&workforce).copied(),
+            unrelated_target: of_workforce.unrelated_target,
+            origin_unreachable: of_workforce.origin_unreachable,
+            rewritten_origin: of_workforce.rewritten_origin,
+            push_not_on_origin: of_workforce.push_not_on_origin,
             ..self.current()
         }
     }
@@ -324,12 +468,22 @@ impl Faults {
         }
     }
 
-    fn unrelated_targets(
-        &self,
-    ) -> std::sync::MutexGuard<'_, BTreeMap<WorkforceId, UnrelatedTarget>> {
-        self.unrelated_targets
+    fn workforces(&self) -> std::sync::MutexGuard<'_, BTreeMap<WorkforceId, WorkforceFaults>> {
+        self.workforces
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Takes one fault of `workforce` with `take`; whether there was one.
+    fn of_workforce<T>(
+        &self,
+        workforce: WorkforceId,
+        take: impl FnOnce(&mut WorkforceFaults) -> Option<T>,
+    ) -> bool {
+        self.workforces()
+            .get_mut(&workforce)
+            .and_then(take)
+            .is_some()
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, MachineFaults> {

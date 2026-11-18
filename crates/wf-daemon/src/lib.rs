@@ -49,7 +49,8 @@ use wf_store::{ForkError, HistorySource, RedbStore, Replica, StoreError};
 
 pub use data_dir::DataDir;
 pub use faults::{
-    HarnessAtFault, MachineFaults, OutOfSpace, RETRY_HARNESS, Retry, UnrelatedTarget,
+    HarnessAtFault, MachineFaults, OriginUnreachable, OutOfSpace, PushNotOnOrigin, RETRY_HARNESS,
+    Retry, RewrittenOrigin, UnrelatedTarget,
 };
 pub use git_service::{FetchError, run_git_bridge};
 pub use open_files::raise_open_file_limit;
@@ -586,6 +587,11 @@ impl Daemon {
             id,
             Arc::clone(&entry),
         ));
+        crate::spawn(runner::run_origin(
+            Arc::downgrade(self),
+            id,
+            Arc::clone(&entry),
+        ));
         crate::spawn(commits::run_commits(
             Arc::downgrade(self),
             id,
@@ -623,24 +629,26 @@ impl Daemon {
         if bare.join("HEAD").is_file() {
             return;
         }
-        let target = storage
+        let merge = storage
             .with(|replica| {
                 replica
                     .state()
                     .policy()
-                    .map(|config| config.policy.merge.target.clone())
+                    .map(|config| config.policy.merge.clone())
             })
             .await;
-        let Ok(Some(target)) = target else {
+        let Ok(Some(merge)) = merge else {
             return;
         };
+        let (target, upstream) = (merge.target, wf_vcs::Upstream::from(&merge.mode));
         let remembered = directory.join(LEGACY_REPOSITORY_FILE);
         let checkout = std::fs::read_to_string(&remembered)
             .ok()
             .map(|text| PathBuf::from(text.trim()))
             .filter(|path| !path.as_os_str().is_empty());
         let made = tokio::task::spawn_blocking(move || {
-            wf_vcs::GitCli::create_bare_repository(&bare, &target, checkout.as_deref()).map(|_| ())
+            wf_vcs::GitCli::create_bare_repository(&bare, &target, checkout.as_deref(), upstream)
+                .map(|_| ())
         })
         .await;
         match made {

@@ -195,7 +195,8 @@ mod tests {
     fn checkout_and_bare() -> (TestRepository, std::path::PathBuf) {
         let repo = TestRepository::new();
         let bare = repo.root.path().join("wf-git");
-        GitCli::create_bare_repository(&bare, "main", Some(&repo.directory())).unwrap();
+        GitCli::create_bare_repository(&bare, "main", Some(&repo.directory()), crate::Upstream::Wf)
+            .unwrap();
         (repo, bare)
     }
 
@@ -278,7 +279,7 @@ mod tests {
     fn an_empty_bare_repository_lacks_every_commit_of_the_checkout() {
         let repo = TestRepository::new();
         let bare = repo.root.path().join("wf-git");
-        GitCli::create_bare_repository(&bare, "main", None).unwrap();
+        GitCli::create_bare_repository(&bare, "main", None, crate::Upstream::Wf).unwrap();
         assert_eq!(
             standing(&repo, &bare),
             Some(TargetStanding::Ahead { commits: 1 })

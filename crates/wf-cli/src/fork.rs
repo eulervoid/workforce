@@ -405,12 +405,11 @@ fn make_repository(
     state: &State,
     cwd: &Path,
 ) -> anyhow::Result<()> {
-    let target = &state
+    let merge = &state
         .policy()
         .context("the workforce has no policy")?
         .policy
-        .merge
-        .target;
+        .merge;
     let checkout = match wf_vcs::GitCli::checkout_root(cwd) {
         Ok(root) => Some(root),
         Err(wf_vcs::VcsError::NotARepository(_)) => None,
@@ -418,9 +417,10 @@ fn make_repository(
     };
     wf_vcs::GitCli::create_fork_repository(
         &wf_vcs::bare_repository(&data.workforce(&child)),
-        target,
+        &merge.target,
         &wf_vcs::bare_repository(&data.workforce(&parent)),
         checkout.as_deref(),
+        wf_vcs::Upstream::from(&merge.mode),
     )?;
     Ok(())
 }

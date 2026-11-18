@@ -292,50 +292,60 @@ impl Workspace {
     /// agent's, outside a checkout, before wf's repository is there, or when git cannot tell:
     /// the comparison only informs, and never keeps a command from running.
     pub fn checkout_target(&self) -> Option<crate::view::CheckoutTarget> {
-        let (_, _, target, standing) = self.target_standing()?;
-        crate::view::CheckoutTarget::new(target, standing)
+        let (_, _, target, upstream, standing) = self.target_standing()?;
+        crate::view::CheckoutTarget::new(target, standing, upstream)
     }
 
     /// Brings the target of the principal's checkout and wf's in step where one fast-forwards the
     /// other and `movable` lets that side move, and says what moved or how they still stand
-    /// apart. Nothing where [`Workspace::checkout_target`] has nothing to say. A move that fails,
+    /// apart. In merge mode `origin` nothing pushes to wf's repository, which follows the origin. Nothing where [`Workspace::checkout_target`] has nothing to say. A move that fails,
     /// as on uncommitted changes the fast-forward would touch, leaves both as they were.
     pub fn follow_target(&self, movable: Movable) -> Option<crate::view::TargetFollowed> {
         use crate::view::{CheckoutMove, CheckoutTarget, TargetFollowed};
-        use wf_vcs::TargetStanding;
-        let (checkout, bare, target, standing) = self.target_standing()?;
-        let moved = match (standing, movable) {
-            (TargetStanding::Behind { commits }, Movable::Checkout | Movable::Both) => {
+        use wf_vcs::{TargetStanding, Upstream};
+        let (checkout, bare, target, upstream, standing) = self.target_standing()?;
+        let moved = match (standing, movable, upstream) {
+            (TargetStanding::Behind { commits }, Movable::Checkout | Movable::Both, _) => {
                 wf_vcs::fast_forward_target(checkout, &bare, target)
                     .ok()
                     .map(|()| CheckoutMove::fast_forwarded(target, commits))
             }
-            (TargetStanding::Ahead { commits }, Movable::Both) => {
+            (TargetStanding::Ahead { commits }, Movable::Both, Upstream::Wf) => {
                 wf_vcs::push_target(checkout, &bare, target)
                     .ok()
                     .map(|()| CheckoutMove::pushed(target, commits))
             }
-            (TargetStanding::Ahead { .. }, Movable::Checkout)
-            | (TargetStanding::Same | TargetStanding::Diverged, _) => None,
+            (TargetStanding::Ahead { .. }, Movable::Checkout, _)
+            | (TargetStanding::Ahead { .. }, Movable::Both, Upstream::Origin)
+            | (TargetStanding::Same | TargetStanding::Diverged, _, _) => None,
         };
         match moved {
             Some(moved) => Some(TargetFollowed::Moved(moved)),
-            None => CheckoutTarget::new(target, standing).map(TargetFollowed::Apart),
+            None => CheckoutTarget::new(target, standing, upstream).map(TargetFollowed::Apart),
         }
     }
 
-    /// The checkout, wf's repository and the target, and how the target stands in the two.
-    /// Nothing inside a session, outside a checkout, before wf's repository is there, or when
-    /// git cannot tell.
-    fn target_standing(&self) -> Option<(&Path, PathBuf, &str, wf_vcs::TargetStanding)> {
+    /// The checkout, wf's repository, the target, where the checkout's commits on it go, and how
+    /// the target stands in the two. Nothing inside a session, outside a checkout, before wf's
+    /// repository is there, or when git cannot tell.
+    fn target_standing(
+        &self,
+    ) -> Option<(
+        &Path,
+        PathBuf,
+        &str,
+        wf_vcs::Upstream,
+        wf_vcs::TargetStanding,
+    )> {
         if self.session().is_some() {
             return None;
         }
         let checkout = self.checkout.as_deref()?;
-        let target = self.state().policy()?.policy.merge.target.as_str();
+        let merge = &self.state().policy()?.policy.merge;
         let bare = wf_vcs::bare_repository(&self.data.workforce(&self.workforce));
-        let standing = wf_vcs::target_standing(checkout, &bare, target).ok()??;
-        Some((checkout, bare, target, standing))
+        let standing = wf_vcs::target_standing(checkout, &bare, &merge.target).ok()??;
+        let upstream = wf_vcs::Upstream::from(&merge.mode);
+        Some((checkout, bare, &merge.target, upstream, standing))
     }
 
     /// When devices were last heard from and when the daemon started. Only a running daemon
