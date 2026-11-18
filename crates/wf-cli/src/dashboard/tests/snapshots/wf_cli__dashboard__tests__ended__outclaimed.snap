@@ -1,6 +1,6 @@
 ---
 source: crates/wf-cli/src/dashboard/tests/ended.rs
-expression: screen
+expression: "screen(&mut app, 90, 16)"
 ---
 " workforce                                           ▐1 Now▌  2 Items   3 Agents   4 Log  "
 " 3 live · 14 open · 2 waiting · 1 blocked · 2 devices                                     "

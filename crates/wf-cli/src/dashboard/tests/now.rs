@@ -1,7 +1,7 @@
 //! Dashboard tests: now.
 
 use super::support::*;
-use crate::dashboard::app::{App, Effect, NowRow, Prompt, STATUS_LASTS_MS, Scroll, Split, Tab};
+use crate::dashboard::app::{App, Effect, NowRow, Prompt, STATUS_LASTS_MS, Scroll, Tab};
 use crate::dashboard::snapshot::{Detail, InView, InboxEntry, MentionEntry, Snapshot};
 use crate::render;
 use crate::view::Flag;
@@ -123,9 +123,7 @@ fn a_flag_about_no_item_opens_in_full_with_its_command_on_its_own_line() {
         flag,
     });
     app.refresh(flagged);
-    let shown = screen(&mut app, 44, 24);
-    assert!(shown.contains("┃ wf policy edit"), "{shown}");
-    insta::assert_snapshot!(shown);
+    insta::assert_snapshot!(screen(&mut app, 44, 24));
     press(&mut app, KeyCode::Esc);
     assert_eq!(app.wanted().detail, None);
 }
@@ -239,7 +237,6 @@ fn h_and_l_fold_the_list_or_the_detail_to_a_strip() {
     // Shift → gives the detail the window, with the list a strip at the left.
     app.key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT));
     assert!(!app.list_has_keys());
-    assert_eq!(app.detail_width(), 127);
     insta::assert_snapshot!("detail_only", screen(&mut app, 130, 14));
     // Esc goes back to the list in the whole window, as in a narrow one.
     press(&mut app, KeyCode::Esc);
@@ -258,20 +255,23 @@ fn a_click_on_the_strip_brings_both_panes_back() {
     app.resize(130, 24);
     press(&mut app, KeyCode::Char('L'));
     screen(&mut app, 130, 14);
+    // The list and the detail side by side have a rule between them.
+    let side_by_side = |app: &mut App| screen(app, 130, 14).contains('│');
     // The list folded away to the left: a click in the detail does nothing to the panes.
     app.click(60, 8);
-    assert_eq!(app.split, Split::One);
+    assert!(!side_by_side(&mut app));
     app.click(0, 8);
-    assert_eq!(app.split, Split::Both);
+    assert!(side_by_side(&mut app));
     assert!(!app.list_has_keys());
     // Neither H nor L does anything on the Log tab, or in a narrow window.
     press(&mut app, KeyCode::Char('4'));
     press(&mut app, KeyCode::Char('H'));
-    assert_eq!(app.split, Split::Both);
     press(&mut app, KeyCode::Char('1'));
+    assert!(side_by_side(&mut app));
     app.resize(60, 24);
     press(&mut app, KeyCode::Char('H'));
-    assert_eq!(app.split, Split::Both);
+    app.resize(130, 24);
+    assert!(side_by_side(&mut app));
 }
 
 #[test]
