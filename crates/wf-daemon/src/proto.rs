@@ -353,6 +353,13 @@ mod tests {
                 item,
                 step: MergeStep::Merging,
             },
+            MergeProgress {
+                item,
+                step: MergeStep::CheckingTarget {
+                    check: wf_core::name::CommandName::new("test").unwrap(),
+                    since_ms: 5_000,
+                },
+            },
         ];
         let usage = Some(CacheUsage {
             used_bytes: 10,
@@ -805,8 +812,8 @@ mod tests {
         ),
         (
             "Merges",
-            183,
-            "brpwatoibsabipxtjqs5ycgbaef4h7zzem2uijgy3vlobou42oga",
+            224,
+            "rqfxyhq5gxoemtgsdmvnjme76ewvgd3dcezykaqfu75bhawduguq",
         ),
         (
             "CacheUsage",

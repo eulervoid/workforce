@@ -367,6 +367,10 @@ pub fn merging_label(merging: &MergingView) -> String {
             "checks running · {check} ({number} of {of}), {}",
             crate::text::duration(*for_ms)
         ),
+        MergingView::CheckingTarget { check, for_ms } => format!(
+            "checks running · {check} on the target alone, {}",
+            crate::text::duration(*for_ms)
+        ),
     }
 }
 

@@ -1165,8 +1165,9 @@ order they came in.
 
 **Where a merge is.** The merge task keeps, in memory and not in the log, the item it merges and the
 step it is at, and the items queued behind it: queued (behind which item), making the merge, its
-checks waiting for the worktree a submission holds (since when), or running the check *n* of *m*
-(its name, since when). The daemon answers `Call::Merges` with that, in the order the items are
+checks waiting for the worktree a submission holds (since when), running the check *n* of *m*
+(its name, since when), or running a check that failed on the merge again on the target's own tree,
+to tell whose fault it is (its name, since when). The daemon answers `Call::Merges` with that, in the order the items are
 merged, as it answers machine faults; `wf item show` and the dashboard read it (section 16). It names
 what this machine's merge task does; under `mode = "origin"` the same answer is to say what the
 origin does. An item is gone from it once merged, or sent back by a failing check, whose change
@@ -2054,10 +2055,11 @@ wf fork [--exclude <device|@member>]... [--new-principal] | fork accept <id> | f
   11, M4) can replace what is behind it without changing the command or the shape.
 * **`wf item show`** says, while the item's approved work is in the merge of the daemon (Where a
   merge is, section 10), where it is, under the status line: `merging: checks running · test (2 of
-  4), 2m`, `merging: queued behind #abc123`, `merging: checks wait for a submission's checks, 1m` or
-  `merging: making the merge`. `--json` has it as `merging` (`step`: `queued` with `behind`,
-  `merging`, `awaiting_checks` with `for_ms`, `checking` with `check`, `number`, `of` and `for_ms`),
-  null otherwise. Without a daemon nothing merges, and there is no line.
+  4), 2m`, `merging: queued behind #abc123`, `merging: checks wait for a submission's checks, 1m`,
+  `merging: checks running · test on the target alone, 3m` or `merging: making the merge`. `--json`
+  has it as `merging` (`step`: `queued` with `behind`, `merging`, `awaiting_checks` with `for_ms`,
+  `checking` with `check`, `number`, `of` and `for_ms`, `checking_target` with `check` and
+  `for_ms`), null otherwise. Without a daemon nothing merges, and there is no line.
 * **`wf item add` and `edit`** without flags open a draft in `$EDITOR`: TOML front matter between
   `+++` fences (`title`, `priority`, `lane`, `labels`, `requires`, `review`, `recovery`; `type` and a
   commented `state = "draft"` for new items), then the body verbatim. Unknown keys are refused. State

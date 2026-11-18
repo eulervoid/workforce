@@ -24,6 +24,9 @@ pub enum MergingView {
         of: usize,
         for_ms: u64,
     },
+    /// The check `check`, which failed on the merge, runs on the target alone, for `for_ms`, to
+    /// tell whether the failure is the work's fault.
+    CheckingTarget { check: String, for_ms: u64 },
 }
 
 /// The items in the merge, in the order they are merged, with where each is at `now_ms`. An item
@@ -71,6 +74,10 @@ fn merging_view(step: &MergeStep, now_ms: u64) -> MergingView {
             check: check.to_string(),
             number: *number,
             of: *of,
+            for_ms: for_ms(*since_ms),
+        },
+        MergeStep::CheckingTarget { check, since_ms } => MergingView::CheckingTarget {
+            check: check.to_string(),
             for_ms: for_ms(*since_ms),
         },
     }

@@ -86,6 +86,9 @@ pub enum MergeStep {
         of: usize,
         since_ms: u64,
     },
+    /// The check `check`, which failed on the merge, runs on the target's own tree since
+    /// `since_ms`, to tell whether the failure is the work's fault.
+    CheckingTarget { check: CommandName, since_ms: u64 },
 }
 
 /// The merges of one workforce that wait for its merge task, which makes them one after the

@@ -323,6 +323,10 @@ impl Daemon {
                 Outcome::TimedOut => Blame::TimedOut(config.check.timeout(check)),
                 Outcome::Passed | Outcome::Failed(_) if target_tree == tree => Blame::Target,
                 Outcome::Passed | Outcome::Failed(_) => {
+                    step(MergeStep::CheckingTarget {
+                        check: check.name.clone(),
+                        since_ms: wf_store::now_ms(),
+                    });
                     match checker.run(check, target_tree).await? {
                         None => Blame::Work,
                         Some(_) => Blame::Target,

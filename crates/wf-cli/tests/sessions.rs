@@ -4711,6 +4711,62 @@ async fn the_item_says_which_merge_check_runs_while_it_runs_and_nothing_once_mer
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_item_says_a_failed_check_runs_again_on_the_target_while_it_does() {
+    let world = World::new(ADD_HELLO).await;
+    let repository = world.wf.repository.clone();
+    let (moved, go) = (
+        world.wf.root.path().join("moved"),
+        world.wf.root.path().join("go"),
+    );
+    // The run at the submission passes and moves main, so that the merge is checked again; there
+    // it fails, and its run on main's own tree, which lacks hello.txt, waits for `go`, a minute
+    // at most, and fails too.
+    let (flaky, _) = counted_check(
+        &world,
+        "flaky",
+        &format!(
+            "if [ ! -f hello.txt ]; then \
+             for _ in $(seq 600); do [ -f \"{go}\" ] && exit 1; sleep 0.1; done; exit 1; fi; \
+             if [ ! -f \"{moved}\" ]; then touch \"{moved}\"; \
+             echo moved > \"{repo}/moved.txt\" && git -C \"{repo}\" add moved.txt && \
+             git -C \"{repo}\" -c commit.gpgsign=false commit -q -m moved && \
+             git -C \"{repo}\" push -q; exit 0; fi; exit 1",
+            moved = moved.display(),
+            go = go.display(),
+            repo = repository.display()
+        ),
+    );
+    let (fine, _) = counted_check(&world, "fine", "true");
+    add_checks(&world, &format!("{flaky}\n{fine}"));
+    let item = world.wf.add(&["--title", "Add hello"]);
+    start_session(&world, &item);
+    world
+        .wait("the failed check to run on the target", |world| {
+            world.item(&item)["merging"]["step"] == "checking_target"
+        })
+        .await;
+    assert_eq!(world.item(&item)["merging"]["check"], "flaky");
+    let shown = world.wf.run(&["item", "show", short(&item)]);
+    assert!(
+        shown.contains("merging: checks running · flaky on the target alone, "),
+        "{shown}"
+    );
+
+    std::fs::write(&go, "").unwrap();
+    world
+        .wait("the failure on the target to be told", |world| {
+            !comments_with(world, &item, "blocker", "`flaky`").is_empty()
+        })
+        .await;
+    world
+        .wait("the merge to end", |world| {
+            world.item(&item)["merging"].is_null()
+        })
+        .await;
+    assert_eq!(world.item(&item)["state"], "review");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_check_the_work_breaks_goes_back_to_the_same_session_before_any_review() {
     // The first submission breaks the check; what the daemon says back is the next prompt.
     let script = "\
