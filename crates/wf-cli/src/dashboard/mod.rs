@@ -764,7 +764,7 @@ impl Feed {
     }
 
     /// Takes the snapshot, unless nothing it is taken from changed since the last one: the same
-    /// events, permission requests, machine faults, devices heard from and wanted, or the minute. Then only the
+    /// events, permission requests, machine faults, devices heard from, merges and wanted, or the minute. Then only the
     /// clock moves, and `None` says to keep the snapshot on screen.
     fn snapshot(
         &mut self,
@@ -780,6 +780,7 @@ impl Feed {
             machine_faults: workspace.machine_faults()?,
             awaited: workspace.awaited_commits()?,
             presence: workspace.presence()?,
+            merges: workspace.merges()?,
             checkout_target,
             wanted: app.wanted(),
             detail_width: app.detail_width(),
@@ -799,6 +800,7 @@ impl Feed {
             comment_texts: &self.comment_texts,
             event: &|id| workspace.event(&id).ok().flatten(),
             own: workspace.device_key(),
+            merges: &taken.merges,
             now_ms,
             detail_width: taken.detail_width,
         };
@@ -851,6 +853,7 @@ impl Feed {
             return Ok(None);
         };
         let detail_events = self.kept.of_detail(workspace, Some(&detail))?;
+        let merges = workspace.merges()?;
         let state = workspace.state();
         let graph = state.dependency_graph();
         let sources = Sources {
@@ -860,6 +863,7 @@ impl Feed {
             comment_texts: &HashMap::new(),
             event: &|_| None,
             own: workspace.device_key(),
+            merges: &merges,
             now_ms: wf_store::now_ms(),
             detail_width: app.detail_width(),
         };
@@ -881,6 +885,9 @@ struct Taken {
     machine_faults: wf_daemon::MachineFaults,
     awaited: Vec<wf_core::commits::AwaitedCommit>,
     presence: Option<wf_core::claims::Presence>,
+    /// What the merge task did; the time a check runs is worded in minutes, so `minute` keeps it
+    /// fresh.
+    merges: Vec<wf_daemon::MergeProgress>,
     checkout_target: Option<view::CheckoutTarget>,
     wanted: Wanted,
     detail_width: u16,

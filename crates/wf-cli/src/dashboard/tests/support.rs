@@ -201,6 +201,7 @@ pub(super) fn snapshot() -> Snapshot {
         ],
         mentions: Vec::new(),
         working: vec![coder, parked, reviewer],
+        merging: Vec::new(),
         flagged: vec![Flag::Stranded {
             item: item(4, "Watch").id,
             title: "Watch".to_owned(),

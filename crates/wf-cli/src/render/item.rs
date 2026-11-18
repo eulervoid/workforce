@@ -351,7 +351,7 @@ fn status_line(detail: &ItemDetail) -> Option<String> {
 /// `queued behind #abc123`.
 pub fn merging_label(merging: &MergingView) -> String {
     match merging {
-        MergingView::Queued { behind: Some(item) } => format!("queued behind {}", id_label(*item)),
+        MergingView::Queued { behind: Some(item) } => format!("queued behind #{}", item.short()),
         MergingView::Queued { behind: None } => "queued, next".to_string(),
         MergingView::Merging => "making the merge".to_string(),
         MergingView::AwaitingChecks { for_ms } => format!(

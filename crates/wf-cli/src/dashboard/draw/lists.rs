@@ -12,7 +12,9 @@ use super::chrome::button;
 use super::{KeysAt, SPINNER, Themed, accent, list_top, selection_bar, themed};
 use crate::cli::{ItemGrouping, ItemOrder};
 use crate::dashboard::app::{AgentRow, App, ClickableList, FirstRow, NowRow, Spot, Target};
-use crate::dashboard::snapshot::{AgentInfo, InboxEntry, MentionEntry, Place, SessionInfo};
+use crate::dashboard::snapshot::{
+    AgentInfo, InboxEntry, MentionEntry, MergingEntry, Place, SessionInfo,
+};
 use crate::render;
 use crate::text::{self, duration, prefix_within};
 use crate::theme;
@@ -396,6 +398,17 @@ pub(super) fn mention_lines(mention: &MentionEntry, row: RowLines) -> Vec<Line<'
     )
 }
 
+/// `#abc123 Add hello`, then where its work is in the merge: `checks running · test (2 of 4), 2m`.
+pub(super) fn merging_lines(entry: &MergingEntry, row: RowLines) -> Vec<Line<'static>> {
+    let first = vec![
+        themed(format!("#{} ", entry.item.id.short()), theme::id()),
+        Span::raw(entry.item.title.clone()),
+    ];
+    let step = Line::from(format!("  {}", render::merging_label(&entry.merging)))
+        .themed(theme::text_dimmed());
+    row.lines(first, None, vec![step])
+}
+
 /// The first line of `text` that is not blank, in quotes and cut to fit `width`, dimmed.
 fn quote_line(text: &str, width: u16) -> Line<'static> {
     let quote = text
@@ -652,6 +665,17 @@ pub(super) fn now_lines(app: &App, width: u16) -> ListText {
             let is_selected = selected == Some(&NowRow::Session(session.id));
             list.entry(
                 session_lines(app, session, RowLines::new(app, is_selected, width)),
+                is_selected,
+            );
+        }
+        list.push(Line::default());
+    }
+    if !snapshot.merging.is_empty() {
+        list.push(section("MERGE CHECKS"));
+        for entry in &snapshot.merging {
+            let is_selected = selected == Some(&NowRow::Merging(entry.item.id));
+            list.entry(
+                merging_lines(entry, RowLines::new(app, is_selected, width)),
                 is_selected,
             );
         }
