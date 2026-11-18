@@ -248,11 +248,14 @@ impl World {
         .await;
     }
 
-    /// Makes `change` to the log, then waits until the dispatcher has woken for it and ended its
-    /// pass: what that pass would start has started by then.
-    async fn dispatched(&self, change: impl FnOnce(&World)) {
+    /// Waits for a dispatcher pass that starts after everything written before this call: makes
+    /// `wake`, a change to the log that starts nothing itself, and waits for a pass logged after
+    /// it to end. What the earlier writes would have the dispatcher start has started by then. A
+    /// wake for an earlier write may still be pending at the call, so `wake` is not the change
+    /// under test, or the pass that ends could have read the log without it.
+    async fn dispatched(&self, wake: impl FnOnce(&World)) {
         let offset = self.log.len();
-        change(self);
+        wake(self);
         self.wait("the dispatcher to pass over the change", |world| {
             world
                 .log
@@ -1539,7 +1542,7 @@ async fn a_harness_that_does_not_start_ends_the_session_for_the_machine() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_on_an_unknown_harness_is_one_machine_fault_and_no_start_attempt() {
     let world = World::new("turn\n").await;
-    world.wf.add(&["--title", "First"]);
+    let first = world.wf.add(&["--title", "First"]);
     world.wf.add(&["--title", "Second"]);
     world.wf.run(&[
         "agent",
@@ -1549,8 +1552,11 @@ async fn an_agent_on_an_unknown_harness_is_one_machine_fault_and_no_start_attemp
         "claud-code",
         "--harness-unknown-here",
     ]);
+    world.automate("coder", "default");
     world
-        .dispatched(|world| world.automate("coder", "default"))
+        .dispatched(|world| {
+            world.wf.run(&["comment", short(&first), "no harness yet"]);
+        })
         .await;
     assert!(world.sessions().is_empty(), "{:?}", world.sessions());
     let entries = inbox(&world);
@@ -2718,9 +2724,11 @@ async fn nothing_is_started_for_agents_the_device_does_not_host() {
     world
         .wf
         .run(&["device", "edit", "--agent", "someone-else=1"]);
-    let mut item = String::new();
+    let item = world.wf.add(&["--title", "Unhosted"]);
     world
-        .dispatched(|world| item = world.wf.add(&["--title", "Unhosted"]))
+        .dispatched(|world| {
+            world.wf.run(&["comment", short(&item), "not hosted here"]);
+        })
         .await;
     assert!(world.sessions().is_empty());
     assert_eq!(world.item(&item)["state"], "open");
@@ -5285,8 +5293,11 @@ wf work release --note \"not yet\"
     assert!(!head_is_here(), "the head is gone");
     world.start_again().await;
 
+    world.automate("coder", "default");
     world
-        .dispatched(|world| world.automate("coder", "default"))
+        .dispatched(|world| {
+            world.wf.run(&["comment", short(&item), "the head is gone"]);
+        })
         .await;
     world
         .wait("status to say the head is not to be had", |world| {
