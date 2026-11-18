@@ -512,7 +512,15 @@ mod tests {
             "{}",
             pull_request.body
         );
-        assert!(pull_request.auto_merge);
+        // The daemon turns auto-merge on after it opens the pull request and says so.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        while !origin.forge.pull_requests()[0].auto_merge {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "auto-merge is turned on"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
         assert_eq!(origin.at_origin(&branch_of(item)), Some(reviewed));
         let url = &pull_request.pull_request.url;
         origin
