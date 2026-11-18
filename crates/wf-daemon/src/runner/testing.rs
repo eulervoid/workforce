@@ -35,6 +35,11 @@ pub(super) struct Scene {
 
 impl Scene {
     pub(super) async fn new() -> Self {
+        Self::looking(crate::Intervals::default()).await
+    }
+
+    /// A scene whose daemon looks for what nothing tells it as often as `intervals` say.
+    pub(super) async fn looking(intervals: crate::Intervals) -> Self {
         let directory = TempDir::new().unwrap();
         let fixture = Fixture::new(2);
         let workforce = fixture.workforce();
@@ -58,6 +63,7 @@ impl Scene {
                 harnesses: Default::default(),
                 machine_config: Some(machine_config),
                 wf_binary: None,
+                intervals,
             },
             fixture.devices[0].clone(),
         )

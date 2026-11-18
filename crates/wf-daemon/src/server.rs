@@ -136,6 +136,7 @@ async fn answer_call(
         | Call::MachineFaults
         | Call::Merges
         | Call::AdoptTarget(_)
+        | Call::TargetPushed
         | Call::CacheUsage
         | Call::LiveDiff { .. }
         | Call::SnapshotDiff { .. }
@@ -200,6 +201,7 @@ fn permit(caller: Caller, workforce: WorkforceId, call: &Call) -> Result<(), Str
         | Call::EndSession { .. } => Ok(()),
         Call::Fork(_) => principals("found a fork"),
         Call::AdoptTarget(_) => principals("adopt a rewritten target"),
+        Call::TargetPushed => principals("push the target"),
         Call::Join { .. } => principals("join a workforce"),
         Call::Follow(_) => principals("follow a workforce"),
         Call::StartSession { .. } => principals("start sessions"),
@@ -393,6 +395,10 @@ async fn call(
                 .adopt_target(workforce, loaded, commit)
                 .await
                 .map_err(|error| wf_core::error_chain(&error))?;
+            reply(())
+        }
+        Call::TargetPushed => {
+            loaded.target.pushed.notify_one();
             reply(())
         }
         Call::CacheUsage => reply(daemon.cache_usage_of(workforce)),

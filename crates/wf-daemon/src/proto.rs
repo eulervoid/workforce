@@ -26,7 +26,7 @@ use wf_net::{ChangesAnswer, DiffAnswer, WorkAt};
 use crate::caller::{Caller, Token};
 use crate::founding::Founding;
 
-pub const PROTOCOL_VERSION: u32 = 40;
+pub const PROTOCOL_VERSION: u32 = 41;
 
 /// A frame holds this many events at most, so a long log does not need one huge frame.
 pub const EVENTS_PER_PAGE: usize = 512;
@@ -192,6 +192,9 @@ pub enum Call {
     /// Writes the target branch, at this commit and unrelated to the tip the log names, as a move
     /// from that tip; answered with `()`.
     AdoptTarget(CommitId),
+    /// The principal's checkout pushed the target to `<wf>/git`: the daemon follows it now, rather
+    /// than when it next looks for a push nothing announced. Answered with `()`.
+    TargetPushed,
 }
 
 /// What a [`Call::LiveDiff`] came to.
@@ -497,6 +500,7 @@ mod tests {
             Call::MachineFaults => "MachineFaults",
             Call::Merges => "Merges",
             Call::AdoptTarget(_) => "AdoptTarget",
+            Call::TargetPushed => "TargetPushed",
             Call::CacheUsage => "CacheUsage",
             Call::LiveDiff { .. } => "LiveDiff",
             Call::SnapshotDiff { .. } => "SnapshotDiff",
@@ -508,7 +512,7 @@ mod tests {
     }
 
     /// The number of arms of [`golden_name`].
-    const CALL_VARIANTS: usize = 26;
+    const CALL_VARIANTS: usize = 27;
 
     /// A [`Request`] is decoded by the daemon the way a reply is by the CLI, so a `Call` that
     /// gained, lost or reordered a variant or a field shifts the bytes of every call after it.
@@ -598,6 +602,7 @@ mod tests {
             Call::AdoptTarget(CommitId::Git(
                 "0123456789abcdef0123456789abcdef01234567".parse().unwrap(),
             )),
+            Call::TargetPushed,
         ];
         assert_eq!(
             calls.len(),
@@ -658,7 +663,7 @@ mod tests {
         );
     }
 
-    const GOLDEN_REQUESTS: [(&str, usize, &str); 27] = [
+    const GOLDEN_REQUESTS: [(&str, usize, &str); 28] = [
         (
             "State",
             35,
@@ -790,13 +795,18 @@ mod tests {
             "aqh3usaftzxs2hkpxq3ssgumwwocszamcjwbdjf7oqyf45nizssq",
         ),
         (
+            "TargetPushed",
+            35,
+            "fkce6oahkgo7xv5c64bhzb6egizjlxvrfoqbb2szxrgbzk2uuuja",
+        ),
+        (
             "Found",
             1773,
             "ihsn5ybw6tf7wxfz6dsdvku4woizasnstbxkmep6qbswoigxryvq",
         ),
     ];
 
-    const GOLDEN_PROTOCOL_VERSION: u32 = 40;
+    const GOLDEN_PROTOCOL_VERSION: u32 = 41;
     const GOLDEN_REPLIES: [(&str, usize, &str); 12] = [
         (
             "State",

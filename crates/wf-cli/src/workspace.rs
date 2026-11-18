@@ -311,9 +311,10 @@ impl Workspace {
                     .map(|()| CheckoutMove::fast_forwarded(target, commits))
             }
             (TargetStanding::Ahead { commits }, Movable::Both, Upstream::Wf) => {
-                wf_vcs::push_target(checkout, &bare, target)
-                    .ok()
-                    .map(|()| CheckoutMove::pushed(target, commits))
+                wf_vcs::push_target(checkout, &bare, target).ok().map(|()| {
+                    self.tell_target_pushed();
+                    CheckoutMove::pushed(target, commits)
+                })
             }
             (TargetStanding::Ahead { .. }, Movable::Checkout, _)
             | (TargetStanding::Ahead { .. }, Movable::Both, Upstream::Origin)
@@ -322,6 +323,14 @@ impl Workspace {
         match moved {
             Some(moved) => Some(TargetFollowed::Moved(moved)),
             None => CheckoutTarget::new(target, standing, upstream).map(TargetFollowed::Apart),
+        }
+    }
+
+    /// Tells a running daemon that the checkout pushed the target, so it writes the push now. A
+    /// daemon that is not told finds the push when it next looks, so a failure is not reported.
+    fn tell_target_pushed(&self) {
+        if let Source::Daemon { client, .. } = &self.source {
+            let _ = client.borrow_mut().target_pushed(self.workforce);
         }
     }
 

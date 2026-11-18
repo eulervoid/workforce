@@ -121,6 +121,27 @@ pub struct Launch {
     /// puts that directory first on the agents' `PATH`, so rebuilding or upgrading `wf` does not
     /// change what running agents call. `None` leaves `PATH` as it is.
     pub wf_binary: Option<PathBuf>,
+    pub intervals: Intervals,
+}
+
+/// How often the daemon looks for what happens on this machine without anything telling it. What
+/// `wf` does it is told of, and acts on at once.
+#[derive(Clone, Copy, Debug)]
+pub struct Intervals {
+    /// For a push to the target of `<wf>/git` that no `wf` made, such as a plain `git push wf`.
+    pub look_for_pushes: std::time::Duration,
+    /// For the commits an agent made during its turn, which are copied into `<wf>/git` for
+    /// whoever looks at its work.
+    pub import_commits: std::time::Duration,
+}
+
+impl Default for Intervals {
+    fn default() -> Self {
+        Self {
+            look_for_pushes: std::time::Duration::from_secs(5),
+            import_commits: std::time::Duration::from_secs(3),
+        }
+    }
 }
 
 pub(crate) struct Loaded {
@@ -965,6 +986,7 @@ mod tests {
                 harnesses: Default::default(),
                 machine_config: None,
                 wf_binary: None,
+                intervals: Intervals::default(),
             },
             fixture.devices[0].clone(),
         )

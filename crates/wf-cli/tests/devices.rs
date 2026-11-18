@@ -48,6 +48,7 @@ impl Device {
                 machine_config: None,
                 // The bridge `git fetch` runs.
                 wf_binary: Some(PathBuf::from(env!("CARGO_BIN_EXE_wf"))),
+                intervals: Default::default(),
             },
             fixture.devices[device].clone(),
         )

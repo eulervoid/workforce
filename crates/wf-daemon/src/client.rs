@@ -353,6 +353,11 @@ impl DaemonClient {
         self.call(workforce, Call::AdoptTarget(commit))
     }
 
+    /// Tells the daemon that the principal's checkout pushed the target to `<wf>/git`.
+    pub fn target_pushed(&mut self, workforce: WorkforceId) -> Result<(), ClientError> {
+        self.call(workforce, Call::TargetPushed)
+    }
+
     /// Answers the oldest request of a session, if it is the one held since `since_ms`, and says
     /// which it was.
     pub fn answer_permission(

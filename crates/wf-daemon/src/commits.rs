@@ -578,6 +578,7 @@ mod tests {
                     harnesses: Default::default(),
                     machine_config: None,
                     wf_binary: None,
+                    intervals: Default::default(),
                 },
                 fixture.devices[0].clone(),
             )

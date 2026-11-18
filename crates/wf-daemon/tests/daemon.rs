@@ -78,6 +78,7 @@ async fn start_with(prepare: impl FnOnce(&Path)) -> Running {
             harnesses: Default::default(),
             machine_config: None,
             wf_binary: None,
+            intervals: Default::default(),
         },
         fixture.devices[0].clone(),
     )
@@ -324,6 +325,7 @@ async fn a_second_daemon_on_the_same_socket_is_refused() {
             harnesses: Default::default(),
             machine_config: None,
             wf_binary: None,
+            intervals: Default::default(),
         },
         wf_core::identity::DeviceSigner::from_bytes(&[77; 32]).unwrap(),
     )
@@ -375,6 +377,7 @@ async fn start_peer_with(
             harnesses: Default::default(),
             machine_config: None,
             wf_binary: None,
+            intervals: Default::default(),
         },
         signer,
     )
@@ -578,6 +581,7 @@ async fn start_empty(
             harnesses: Default::default(),
             machine_config: None,
             wf_binary: None,
+            intervals: Default::default(),
         },
         signer,
     )
@@ -692,6 +696,7 @@ async fn a_log_longer_than_a_page_arrives_whole_and_in_order() {
             harnesses: Default::default(),
             machine_config: None,
             wf_binary: None,
+            intervals: Default::default(),
         },
         fixture.devices[0].clone(),
     )
@@ -721,6 +726,7 @@ async fn a_daemon_starts_with_an_empty_store_in_its_data_directory() {
             harnesses: Default::default(),
             machine_config: None,
             wf_binary: None,
+            intervals: Default::default(),
         },
         fixture.devices[0].clone(),
     )

@@ -101,6 +101,7 @@ impl Device {
                 harnesses,
                 machine_config: Some(machine_config),
                 wf_binary: Some(PathBuf::from(env!("CARGO_BIN_EXE_wf"))),
+                intervals: Default::default(),
             },
             fixture.devices[device].clone(),
         )

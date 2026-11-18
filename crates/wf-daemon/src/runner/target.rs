@@ -10,7 +10,6 @@
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Weak};
-use std::time::Duration;
 
 use wf_core::claims::Presence;
 use wf_core::event::{Commented, EventBody, TargetMoved};
@@ -25,10 +24,6 @@ use super::origin::followed_origin;
 use super::{SessionError, blocking};
 use crate::{Daemon, Loaded};
 
-/// How often the files of the target branch are read for a push of the principal, which nothing
-/// announces. Git runs only when they say the branch moved.
-const LOOK_FOR_PUSHES: Duration = Duration::from_secs(5);
-
 /// Where this daemon last saw the target branch of `<wf>/git`. Held while the branch moves and
 /// while the event that says so is written, so that a merge of this daemon is never taken for a
 /// push, nor a push for a merge.
@@ -37,6 +32,8 @@ pub(crate) struct TargetBranch {
     pub(super) seen: tokio::sync::Mutex<Option<CommitId>>,
     /// Notified when a fetch of the origin's target went through, which may have moved it.
     pub(super) origin_fetched: tokio::sync::Notify,
+    /// Notified when the principal's checkout pushed the target, as `wf` says.
+    pub(crate) pushed: tokio::sync::Notify,
     /// For the tests: the heads of the log the follower last finished with.
     #[cfg(test)]
     followed: tokio::sync::watch::Sender<BTreeSet<wf_core::id::EventId>>,
@@ -289,13 +286,18 @@ enum Woke {
     CommitsArrived,
     LookForPushes,
     OriginFetched,
+    Pushed,
 }
 
 /// Follows the target of a workforce for as long as the daemon runs and its storage does: when
-/// what the log says of it changes, when commits arrived, and when the branch moved, a push that
-/// nothing announces.
+/// what the log says of it changes, when commits arrived, when `wf` pushed it, and when the branch
+/// moved, a push that nothing announces. For that it reads the files of the branch every
+/// [`Intervals::look_for_pushes`](crate::Intervals), and runs git only when they say it moved.
 pub(crate) async fn run_target(daemon: Weak<Daemon>, workforce: WorkforceId, loaded: Arc<Loaded>) {
-    let Some(mut halted) = daemon.upgrade().map(|strong| strong.halted.subscribe()) else {
+    let Some((mut halted, intervals)) = daemon
+        .upgrade()
+        .map(|strong| (strong.halted.subscribe(), strong.launch.intervals))
+    else {
         return;
     };
     let mut heads = loaded.storage.watch_heads();
@@ -305,7 +307,7 @@ pub(crate) async fn run_target(daemon: Weak<Daemon>, workforce: WorkforceId, loa
     // last pass did not, so that the next look runs one.
     let mut followed_from = None;
     // Ticks however often the log changes; the first tick is at once.
-    let mut look_for_pushes = tokio::time::interval(LOOK_FOR_PUSHES);
+    let mut look_for_pushes = tokio::time::interval(intervals.look_for_pushes);
     look_for_pushes.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         let woke = tokio::select! {
@@ -320,6 +322,7 @@ pub(crate) async fn run_target(daemon: Weak<Daemon>, workforce: WorkforceId, loa
             _ = arrived.changed() => Woke::CommitsArrived,
             _ = look_for_pushes.tick() => Woke::LookForPushes,
             () = loaded.target.origin_fetched.notified() => Woke::OriginFetched,
+            () = loaded.target.pushed.notified() => Woke::Pushed,
         };
         let Some(strong) = daemon.upgrade() else {
             return;
@@ -343,8 +346,8 @@ pub(crate) async fn run_target(daemon: Weak<Daemon>, workforce: WorkforceId, loa
         let branch = branch_from_files(&loaded, now.as_ref()).await;
         let due = match woke {
             Woke::LogChanged => false,
-            // The tip may be what arrived, or the origin may have moved.
-            Woke::CommitsArrived | Woke::OriginFetched => true,
+            // The tip may be what arrived, the origin may have moved, or the principal pushed.
+            Woke::CommitsArrived | Woke::OriginFetched | Woke::Pushed => true,
             Woke::LookForPushes => branch.is_none() || branch != followed_from,
         };
         if due || now != watched {
@@ -585,6 +588,8 @@ impl Daemon {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use wf_core::target::MoveCause;
     use wf_core::testing::*;
     use wf_vcs::testing::git_in;
@@ -732,14 +737,10 @@ mod tests {
         assert_eq!(scene.state().await.target_moves().count(), 2);
     }
 
-    /// Nothing wakes the follower for a push: it reads the branch now and then, and writes it.
-    #[tokio::test]
-    async fn the_follower_sees_a_push_by_itself() {
-        let mut scene = Scene::new().await;
-        let main = scene.tip_at_main().await;
-        assert_eq!(scene.follow().await, Some(main));
-        let mut heads = scene.loaded.storage.watch_heads();
-        let now = heads.borrow().clone();
+    /// Waits until the follower finished with the log as it is now, then pushes a commit to the
+    /// target and returns it.
+    async fn push_once_followed(scene: &Scene) -> CommitId {
+        let now = scene.loaded.storage.watch_heads().borrow().clone();
         let mut followed = scene.loaded.target.followed.subscribe();
         followed
             .wait_for(|followed| *followed == now)
@@ -747,15 +748,52 @@ mod tests {
             .unwrap();
         let pushed = scene.commit("pushed");
         scene.push("pushed");
+        pushed
+    }
 
+    /// Waits until the log names `pushed` as the tip; a deadline bounds the wait.
+    async fn written(scene: &Scene, pushed: CommitId) {
+        let mut heads = scene.loaded.storage.watch_heads();
         let written = async {
             while scene.state().await.target() != Some(pushed) {
                 heads.changed().await.unwrap();
             }
         };
-        tokio::time::timeout(LOOK_FOR_PUSHES * 4, written)
+        tokio::time::timeout(Duration::from_secs(20), written)
             .await
             .expect("the push is written");
+    }
+
+    /// Nothing wakes the follower for a push: it reads the branch now and then, and writes it.
+    #[tokio::test]
+    async fn the_follower_sees_a_push_by_itself() {
+        let mut scene = Scene::looking(crate::Intervals {
+            look_for_pushes: Duration::from_millis(50),
+            ..crate::Intervals::default()
+        })
+        .await;
+        let main = scene.tip_at_main().await;
+        assert_eq!(scene.follow().await, Some(main));
+        let pushed = push_once_followed(&scene).await;
+
+        written(&scene, pushed).await;
+        assert_eq!(scene.state().await.target_tip().unwrap().onto, main);
+    }
+
+    /// A push `wf` tells of is written at once, long before the follower would look for it.
+    #[tokio::test]
+    async fn the_follower_writes_a_push_it_is_told_of() {
+        let mut scene = Scene::looking(crate::Intervals {
+            look_for_pushes: Duration::from_secs(3600),
+            ..crate::Intervals::default()
+        })
+        .await;
+        let main = scene.tip_at_main().await;
+        assert_eq!(scene.follow().await, Some(main));
+        let pushed = push_once_followed(&scene).await;
+
+        scene.loaded.target.pushed.notify_one();
+        written(&scene, pushed).await;
         assert_eq!(scene.state().await.target_tip().unwrap().onto, main);
     }
 
