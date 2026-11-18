@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
-use wf_core::event::{CommentKind, Commented, EventBody, MergeClaimed, Merged};
+use wf_core::event::{Commented, EventBody, MergeClaimed, Merged};
 use wf_core::id::{CommentId, HashId, ItemId, SessionId, WorkforceId};
 use wf_core::identity::{Actor, DeviceKey, PrincipalKey};
 use wf_core::item::{ItemEntry, ItemState};
@@ -317,6 +317,12 @@ impl Daemon {
             .await?;
             return Ok(());
         }
+        match policy.merge.mode {
+            MergeMode::Local => {}
+            // The origin decides the merge: the follower of its pull requests claims the work,
+            // opens one and finishes the item once it merged.
+            MergeMode::Origin { .. } => return Ok(()),
+        }
         self.ensure_bare_repository(workforce, &loaded.storage)
             .await;
         let target = policy.merge.target.clone();
@@ -352,28 +358,7 @@ impl Daemon {
         {
             return Ok(());
         }
-        let checks = match &policy.merge.mode {
-            MergeMode::Local => policy.merge.checks.clone(),
-            // The origin decides the merge, and this daemon cannot ask it yet. The work waits in
-            // `review`; the open blocker keeps the next attempts from writing another.
-            MergeMode::Origin { .. } => {
-                let text = format!(
-                    "Approved, but this daemon cannot merge with `[merge] mode = \"origin\"` yet, \
-                     so the work waits in review. To merge it into {target} here instead, set \
-                     `mode = \"local\"` with `wf policy edit` and resolve this."
-                );
-                self.comment_to_principal(
-                    loaded,
-                    &state,
-                    principal,
-                    item,
-                    CommentKind::Blocker,
-                    text,
-                )
-                .await?;
-                return Ok(());
-            }
-        };
+        let checks = policy.merge.checks.clone();
         let message = format!("Merge #{}: {}", HashId::short(&item), live.title());
         let chain = state.chain_commits();
         let open = state.after_failed_merge(item, MergeFailure::Conflict);
