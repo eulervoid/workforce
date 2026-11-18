@@ -22,7 +22,7 @@ const ELLIPSIS: &str = "…";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Query {
     words: Vec<String>,
-    text: SearchedText,
+    searched: SearchedText,
 }
 
 /// Which text of an item the words of a query are looked for in. The id is looked at in both.
@@ -37,18 +37,11 @@ impl Query {
     /// `None` when `text` has no words.
     pub fn parse(text: &str, searched: SearchedText) -> Option<Query> {
         let words: Vec<String> = text.split_whitespace().map(fold_case).collect();
-        (!words.is_empty()).then_some(Query {
-            words,
-            text: searched,
-        })
+        (!words.is_empty()).then_some(Query { words, searched })
     }
 
     pub fn words(&self) -> &[String] {
         &self.words
-    }
-
-    pub fn searched_text(&self) -> SearchedText {
-        self.text
     }
 
     fn matches_id(word: &str, id: ItemId) -> bool {
@@ -153,7 +146,7 @@ fn matches_of(
 ) -> Option<Vec<Match>> {
     let mut fields: Vec<(MatchedField, String)> =
         vec![(MatchedField::Title, item.title().to_string())];
-    match query.text {
+    match query.searched {
         SearchedText::Title => {}
         SearchedText::FullText => {
             fields.push((MatchedField::Body, item.body().render()));
