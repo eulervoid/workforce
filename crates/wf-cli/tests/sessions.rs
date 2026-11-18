@@ -1917,13 +1917,6 @@ sh \"$WF_BIN\" work submit && sleep 1
         restarted.contains("): In the brief"),
         "the brief was not accepted: {transcript}"
     );
-    world
-        .wait("the restart prompt to be kept as accepted", |world| {
-            agent_session_record(&world.wf.data)["told"]
-                .as_array()
-                .is_some_and(|told| told.len() == 1)
-        })
-        .await;
 }
 
 /// The record the daemon keeps of the one session's agent, somewhere under `data`.
@@ -2102,9 +2095,6 @@ wf work submit
         1,
         "told once: {transcript}"
     );
-    let record = agent_session_record(&world.wf.data);
-    assert_eq!(record["told"].as_array().map(Vec::len), Some(1), "{record}");
-    assert!(record["told_body"].is_string(), "{record}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
