@@ -31,11 +31,12 @@ pub(super) struct CheckTurn {
 
 impl CheckTurns {
     /// Waits for the checks of `workforce`: a merge after the merges that wait already, a
-    /// submission after every waiting run.
+    /// submission after every waiting run. `waits` is called when the turn is not free at once.
     pub(super) async fn take(
         self: &Arc<Self>,
         workforce: WorkforceId,
         stage: CheckStage,
+        waits: impl FnOnce(),
     ) -> CheckTurn {
         let (send, receive) = oneshot::channel();
         {
@@ -52,6 +53,7 @@ impl CheckTurns {
                 CheckStage::Submission => waiting.submissions.push_back(send),
             }
         }
+        waits();
         // A wait cancelled after the turn was sent drops the turn with the channel, which hands it
         // on.
         receive
@@ -119,9 +121,14 @@ mod tests {
     #[test]
     fn a_waiting_merge_runs_before_a_submission_that_waited_longer() {
         let turns = Arc::new(CheckTurns::default());
-        let running = poll(pin!(turns.take(workforce(1), CheckStage::Submission))).unwrap();
-        let mut submission = pin!(turns.take(workforce(1), CheckStage::Submission));
-        let mut merge = pin!(turns.take(workforce(1), CheckStage::Merge));
+        let running = poll(pin!(turns.take(
+            workforce(1),
+            CheckStage::Submission,
+            || ()
+        )))
+        .unwrap();
+        let mut submission = pin!(turns.take(workforce(1), CheckStage::Submission, || ()));
+        let mut merge = pin!(turns.take(workforce(1), CheckStage::Merge, || ()));
         assert!(poll(submission.as_mut()).is_none());
         assert!(poll(merge.as_mut()).is_none());
 
@@ -136,12 +143,19 @@ mod tests {
     #[test]
     fn merges_run_in_the_order_they_came_and_other_workforces_do_not_wait() {
         let turns = Arc::new(CheckTurns::default());
-        let running = poll(pin!(turns.take(workforce(1), CheckStage::Merge))).unwrap();
-        let mut first = pin!(turns.take(workforce(1), CheckStage::Merge));
-        let mut second = pin!(turns.take(workforce(1), CheckStage::Merge));
+        let running = poll(pin!(turns.take(workforce(1), CheckStage::Merge, || ()))).unwrap();
+        let mut first = pin!(turns.take(workforce(1), CheckStage::Merge, || ()));
+        let mut second = pin!(turns.take(workforce(1), CheckStage::Merge, || ()));
         assert!(poll(first.as_mut()).is_none());
         assert!(poll(second.as_mut()).is_none());
-        assert!(poll(pin!(turns.take(workforce(2), CheckStage::Submission))).is_some());
+        assert!(
+            poll(pin!(turns.take(
+                workforce(2),
+                CheckStage::Submission,
+                || ()
+            )))
+            .is_some()
+        );
 
         drop(running);
         assert!(poll(second.as_mut()).is_none());
@@ -151,13 +165,36 @@ mod tests {
     }
 
     #[test]
+    fn a_run_is_told_it_waits_only_when_the_turn_is_not_free() {
+        let turns = Arc::new(CheckTurns::default());
+        let waited = std::cell::Cell::new(0);
+        let running = poll(pin!(turns.take(workforce(1), CheckStage::Merge, || {
+            waited.set(waited.get() + 1)
+        })))
+        .unwrap();
+        assert_eq!(waited.get(), 0, "the turn was free");
+        let mut merge = pin!(turns.take(workforce(1), CheckStage::Merge, || {
+            waited.set(waited.get() + 1)
+        }));
+        assert!(poll(merge.as_mut()).is_none());
+        assert_eq!(waited.get(), 1);
+        drop(running);
+        assert!(poll(merge.as_mut()).is_some());
+    }
+
+    #[test]
     fn a_run_that_stopped_waiting_hands_its_turn_on() {
         let turns = Arc::new(CheckTurns::default());
-        let running = poll(pin!(turns.take(workforce(1), CheckStage::Submission))).unwrap();
-        let mut submission = pin!(turns.take(workforce(1), CheckStage::Submission));
+        let running = poll(pin!(turns.take(
+            workforce(1),
+            CheckStage::Submission,
+            || ()
+        )))
+        .unwrap();
+        let mut submission = pin!(turns.take(workforce(1), CheckStage::Submission, || ()));
         assert!(poll(submission.as_mut()).is_none());
         {
-            let mut merge = Box::pin(turns.take(workforce(1), CheckStage::Merge));
+            let mut merge = Box::pin(turns.take(workforce(1), CheckStage::Merge, || ()));
             assert!(poll(merge.as_mut()).is_none());
             drop(running);
             // The merge was sent the turn but stops waiting before it sees it.

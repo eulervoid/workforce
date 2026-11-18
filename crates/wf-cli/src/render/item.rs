@@ -261,6 +261,9 @@ pub fn item_detail_for(detail: &ItemDetail, width: Option<usize>, format: Format
     if let Some(status) = status_line(detail) {
         line(format!("  {status}"), "  ");
     }
+    if let Some(merging) = &detail.merging {
+        line(format!("  merging: {}", merging_label(merging)), "  ");
+    }
     line(format!("  {}", byline(detail)), "  ");
     if detail.stats.sessions > 0 {
         line(
@@ -341,6 +344,33 @@ fn status_line(detail: &ItemDetail) -> Option<String> {
         None
     } else {
         Some(status.join("  "))
+    }
+}
+
+/// Where approved work is on its way to the target branch: `checks running · test (2 of 4), 2m`,
+/// `queued behind #abc123`.
+pub fn merging_label(merging: &MergingView) -> String {
+    match merging {
+        MergingView::Queued { behind: Some(item) } => format!("queued behind #{}", item.short()),
+        MergingView::Queued { behind: None } => "queued, next".to_string(),
+        MergingView::Merging => "making the merge".to_string(),
+        MergingView::AwaitingChecks { for_ms } => format!(
+            "checks wait for a submission's checks, {}",
+            crate::text::duration(*for_ms)
+        ),
+        MergingView::Checking {
+            check,
+            number,
+            of,
+            for_ms,
+        } => format!(
+            "checks running · {check} ({number} of {of}), {}",
+            crate::text::duration(*for_ms)
+        ),
+        MergingView::CheckingTarget { check, for_ms } => format!(
+            "checks running · {check} on the target alone, {}",
+            crate::text::duration(*for_ms)
+        ),
     }
 }
 
@@ -754,6 +784,7 @@ mod tests {
             review: None,
             review_status: None,
             review_rounds: None,
+            merging: None,
             recovery: None,
             stats: Default::default(),
             waiting: Vec::new(),

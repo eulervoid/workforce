@@ -335,6 +335,15 @@ impl DaemonClient {
         self.call(workforce, Call::MachineFaults)
     }
 
+    /// The approved work on its way to the target branch through the merge task of the daemon, in
+    /// the order it is merged.
+    pub fn merges(
+        &mut self,
+        workforce: WorkforceId,
+    ) -> Result<Vec<crate::MergeProgress>, ClientError> {
+        self.call(workforce, Call::Merges)
+    }
+
     /// Takes the target branch, at `commit` and unrelated to the tip the log names, as the target.
     pub fn adopt_target(
         &mut self,

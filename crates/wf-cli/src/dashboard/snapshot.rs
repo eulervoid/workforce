@@ -41,6 +41,8 @@ pub struct Snapshot {
     pub mentions: Vec<MentionEntry>,
     /// The live sessions, the newest first.
     pub working: Vec<SessionInfo>,
+    /// The items whose approved work is in the merge of the daemon, in the order they are merged.
+    pub merging: Vec<MergingEntry>,
     /// What `wf status` flags.
     pub flagged: Vec<Flag>,
     /// The other devices, with whether each is there.
@@ -136,6 +138,13 @@ pub struct Counts {
     pub open_items: usize,
     pub blocked_items: usize,
     pub devices: usize,
+}
+
+/// An item whose approved work is in the merge, and where it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MergingEntry {
+    pub item: ItemRefView,
+    pub merging: view::MergingView,
 }
 
 /// One thing that waits on the principal, with what it takes to answer it.
@@ -396,6 +405,8 @@ pub struct Sources<'a> {
     /// Looks an event up by its id, without going through the log.
     pub event: &'a dyn Fn(EventId) -> Option<Event>,
     pub own: DeviceKey,
+    /// What the merge task of the daemon does, as it said.
+    pub merges: &'a [wf_daemon::MergeProgress],
     pub now_ms: u64,
     /// How many columns the text of a detail has.
     pub detail_width: u16,
@@ -420,6 +431,7 @@ impl Snapshot {
             comment_texts: _,
             event,
             own,
+            merges,
             now_ms,
             detail_width: _,
         } = *sources;
@@ -458,6 +470,15 @@ impl Snapshot {
             working: live
                 .into_iter()
                 .map(|session| session_info(state, graph, own, session))
+                .collect(),
+            merging: view::merging_views(state, merges, now_ms)
+                .into_iter()
+                .filter_map(|(item, merging)| {
+                    Some(MergingEntry {
+                        item: item_ref(state, item)?,
+                        merging,
+                    })
+                })
                 .collect(),
             in_view: wanted
                 .detail
@@ -682,6 +703,7 @@ impl InView {
             comment_texts: _,
             event: _,
             own,
+            merges,
             now_ms,
             detail_width: width,
         } = *sources;
@@ -689,11 +711,15 @@ impl InView {
             Detail::Item(id) => {
                 let item = state.item(id)?;
                 let text = match item {
-                    ItemEntry::Live(live) => render::item_detail_for(
-                        &view::item_detail(state, graph, live, events),
-                        Some(usize::from(width).min(100)),
-                        Format::Styled,
-                    ),
+                    ItemEntry::Live(live) => {
+                        let mut detail = view::item_detail(state, graph, live, events);
+                        detail.merging = view::merging(state, merges, id, now_ms);
+                        render::item_detail_for(
+                            &detail,
+                            Some(usize::from(width).min(100)),
+                            Format::Styled,
+                        )
+                    }
                     ItemEntry::Archived(_) => {
                         format!("#{} {} (archived)\n", id.short(), item.title())
                     }

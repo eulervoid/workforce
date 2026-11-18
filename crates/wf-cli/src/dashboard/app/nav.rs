@@ -1,7 +1,7 @@
 //! Where the principal is in a tab: what is scrolled, what is selected, which pane has the keys.
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
-use wf_core::id::{CommentId, SessionId};
+use wf_core::id::{CommentId, ItemId, SessionId};
 use wf_core::identity::AgentId;
 
 use crate::dashboard::snapshot::{Detail, InboxKey};
@@ -107,6 +107,8 @@ pub enum NowRow {
     /// A comment that mentions a principal.
     Mention(CommentId),
     Session(SessionId),
+    /// An item whose approved work is in the merge.
+    Merging(ItemId),
     Flag(crate::view::Flag),
 }
 

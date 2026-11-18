@@ -13,6 +13,7 @@ mod ended;
 mod items;
 mod kept;
 mod links;
+mod merging;
 mod now;
 mod paint;
 mod permissions;

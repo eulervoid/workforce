@@ -272,6 +272,7 @@ impl Daemon {
                     base,
                     tree,
                     CheckStage::Submission,
+                    |_| {},
                 )
                 .await?
             }

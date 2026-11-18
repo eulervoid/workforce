@@ -190,6 +190,7 @@ fn the_dashboard_waits_on_as_many_things_as_wf_status_and_shows_the_machine_faul
         comment_texts: &Default::default(),
         event: &|id| events.iter().find(|event| event.id() == id).cloned(),
         own: fixture.devices[0].key(),
+        merges: &[],
         now_ms: 3_000,
         detail_width: 80,
     };
@@ -276,6 +277,7 @@ fn the_items_list_holds_the_items_found_in_titles_bodies_and_comments() {
         comment_texts: &crate::view::comment_texts(&events),
         event: &|_| None,
         own: fixture.devices[0].key(),
+        merges: &[],
         now_ms: 3_000,
         detail_width: 80,
     };

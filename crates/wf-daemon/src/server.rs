@@ -134,6 +134,7 @@ async fn answer_call(
         | Call::AnswerPermission { .. }
         | Call::Presence
         | Call::MachineFaults
+        | Call::Merges
         | Call::AdoptTarget(_)
         | Call::CacheUsage
         | Call::LiveDiff { .. }
@@ -191,6 +192,7 @@ fn permit(caller: Caller, workforce: WorkforceId, call: &Call) -> Result<(), Str
         | Call::SyncNow
         | Call::Presence
         | Call::MachineFaults
+        | Call::Merges
         | Call::CacheUsage
         | Call::Permissions
         | Call::TargetCommit
@@ -381,6 +383,7 @@ async fn call(
         }
         Call::Presence => reply(daemon.presence_now()),
         Call::MachineFaults => reply(daemon.faults.current_in(workforce)),
+        Call::Merges => reply(loaded.merges.progress()),
         Call::AdoptTarget(commit) => {
             daemon
                 .adopt_target(workforce, loaded, commit)

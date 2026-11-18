@@ -13,7 +13,7 @@ use wf_core::session::{CommitId, GitOid};
 use wf_core::state::State;
 use wf_vcs::GitCli;
 
-use super::merge::Attempt;
+use super::merge::{Attempt, MergeStep};
 use super::{SessionError, blocking};
 use crate::command::{CommandRun, CommandRunner, Confinement, Outcome};
 use crate::machine_config::{CheckRunConfig, SandboxConfig};
@@ -223,7 +223,9 @@ impl Checker<'_> {
 impl Daemon {
     /// Runs every one of `checks` on `tree`, the merge of the work into the target at `base`, in
     /// order, in the sandbox of every agent, and returns those that did not pass. A check that failed
-    /// runs on the target's own tree too, to tell whose fault it is.
+    /// runs on the target's own tree too, to tell whose fault it is. `step` is told where the run
+    /// is, as a merge would say it.
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn check_merge(
         &self,
         workforce: WorkforceId,
@@ -232,12 +234,21 @@ impl Daemon {
         base: CommitId,
         tree: GitOid,
         stage: CheckStage,
+        step: impl Fn(MergeStep),
     ) -> Result<Vec<FailedCheck>, SessionError> {
         if checks.is_empty() {
             return Ok(Vec::new());
         }
         // One run at a time per workforce: they share the check worktree.
-        let _running = self.checking.take(workforce, stage).await;
+        let _running = self
+            .checking
+            .take(workforce, stage, || {
+                step(MergeStep::AwaitingChecks {
+                    since_ms: wf_store::now_ms(),
+                })
+            })
+            .await;
+        step(MergeStep::Merging);
         let config = self.machine_config()?;
         let git = {
             let repository = repository.to_path_buf();
@@ -288,7 +299,13 @@ impl Daemon {
         };
 
         let mut failed = Vec::new();
-        for check in checks {
+        for (index, check) in checks.iter().enumerate() {
+            step(MergeStep::Checking {
+                check: check.name.clone(),
+                number: index + 1,
+                of: checks.len(),
+                since_ms: wf_store::now_ms(),
+            });
             if let Some(run) = checker.run(check, tree).await? {
                 failed.push((check, run));
             }
@@ -306,6 +323,10 @@ impl Daemon {
                 Outcome::TimedOut => Blame::TimedOut(config.check.timeout(check)),
                 Outcome::Passed | Outcome::Failed(_) if target_tree == tree => Blame::Target,
                 Outcome::Passed | Outcome::Failed(_) => {
+                    step(MergeStep::CheckingTarget {
+                        check: check.name.clone(),
+                        since_ms: wf_store::now_ms(),
+                    });
                     match checker.run(check, target_tree).await? {
                         None => Blame::Work,
                         Some(_) => Blame::Target,

@@ -5,12 +5,14 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use wf_core::event::{CommentKind, Commented, EventBody, MergeClaimed, Merged};
 use wf_core::id::{CommentId, HashId, ItemId, SessionId, WorkforceId};
 use wf_core::identity::{Actor, DeviceKey, PrincipalKey};
 use wf_core::item::{ItemEntry, ItemState};
 use wf_core::lifecycle::{MergeFailure, MergePlan};
+use wf_core::name::CommandName;
 use wf_core::policy::MergeMode;
 use wf_core::review::PendingMerge;
 use wf_core::session::CommitId;
@@ -58,6 +60,37 @@ pub(super) struct MergeRequest {
     pub(super) attempt: Attempt,
 }
 
+/// An item whose approved work is on its way to the target branch, and where it is on the way.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergeProgress {
+    pub item: ItemId,
+    pub step: MergeStep,
+}
+
+/// Where approved work is on its way to the target branch, as the merge task of this machine has
+/// it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MergeStep {
+    /// Waits for its turn: `behind` is the item merged or queued just before it, none when it is
+    /// next and the merge task has not taken it yet.
+    Queued { behind: Option<ItemId> },
+    /// The merge task has taken it: it makes, claims or writes the merge, around its checks.
+    Merging,
+    /// Its checks wait for the check worktree, which the checks of a submission hold, since
+    /// `since_ms` (milliseconds since the Unix epoch).
+    AwaitingChecks { since_ms: u64 },
+    /// The check `check`, number `number` of `of` in the policy, runs on the merge since `since_ms`.
+    Checking {
+        check: CommandName,
+        number: usize,
+        of: usize,
+        since_ms: u64,
+    },
+    /// The check `check`, which failed on the merge, runs on the target's own tree since
+    /// `since_ms`, to tell whether the failure is the work's fault.
+    CheckingTarget { check: CommandName, since_ms: u64 },
+}
+
 /// The merges of one workforce that wait for its merge task, which makes them one after the
 /// other, so that a slow merge holds up only the merges behind it.
 #[derive(Default)]
@@ -68,6 +101,8 @@ pub(crate) struct MergeQueue {
 
 #[derive(Default)]
 struct Queued {
+    /// The merge the merge task makes now, and its step.
+    current: Option<(ItemId, MergeStep)>,
     /// At most one request per item, in the order they came.
     requests: VecDeque<MergeRequest>,
     /// The items whose session is ending and will queue the first attempt: no retry of them is
@@ -133,14 +168,52 @@ impl MergeQueue {
         self.added.notify_one();
     }
 
-    /// The next merge to make, once there is one.
+    /// The next merge to make, once there is one, which is the current one from then on.
     async fn next(&self) -> MergeRequest {
         loop {
-            if let Some(request) = self.lock().requests.pop_front() {
-                return request;
+            {
+                let mut queued = self.lock();
+                let next = queued.requests.pop_front();
+                queued.current = next
+                    .as_ref()
+                    .map(|request| (request.item, MergeStep::Merging));
+                if let Some(request) = next {
+                    return request;
+                }
             }
             self.added.notified().await;
         }
+    }
+
+    /// Says that the current merge, of `item`, is at `step` now.
+    pub(super) fn step(&self, item: ItemId, step: MergeStep) {
+        if let Some((current, at)) = &mut self.lock().current
+            && *current == item
+        {
+            *at = step;
+        }
+    }
+
+    /// The merge being made and the merges that wait, in the order they are made.
+    pub(crate) fn progress(&self) -> Vec<MergeProgress> {
+        let queued = self.lock();
+        let mut progress: Vec<MergeProgress> = queued
+            .current
+            .iter()
+            .map(|(item, step)| MergeProgress {
+                item: *item,
+                step: step.clone(),
+            })
+            .collect();
+        let mut behind = queued.current.as_ref().map(|(item, _)| *item);
+        for request in &queued.requests {
+            progress.push(MergeProgress {
+                item: request.item,
+                step: MergeStep::Queued { behind },
+            });
+            behind = Some(request.item);
+        }
+        progress
     }
 
     /// Makes the queued merges with `merge`, one at a time, until `stop` completes. A merge that
@@ -330,6 +403,7 @@ impl Daemon {
         // Held from moving the target until the merge is written, so it is not taken for a push.
         let mut moving = None;
         for _ in 0..MERGE_ATTEMPTS {
+            loaded.merges.step(item, MergeStep::Merging);
             onto = None;
             moving = None;
             // A merge starts only on the tip the log names, or a fork would be made on purpose.
@@ -393,6 +467,7 @@ impl Daemon {
                             base,
                             tree,
                             CheckStage::Merge,
+                            |step| loaded.merges.step(item, step),
                         )
                         .await
                     {
@@ -414,6 +489,7 @@ impl Daemon {
                     {
                         return Ok(());
                     }
+                    loaded.merges.step(item, MergeStep::Merging);
                     moving = Some(loaded.target.seen.lock().await);
                     let (repository, target, message, signing) = (
                         repository.clone(),
@@ -641,7 +717,7 @@ mod tests {
     use wf_core::id::{ItemId, SessionId};
     use wf_core::session::CommitId;
 
-    use super::{Attempt, MergeQueue, MergeRequest};
+    use super::{Attempt, MergeProgress, MergeQueue, MergeRequest, MergeStep};
 
     fn request(seed: u8, attempt: Attempt) -> MergeRequest {
         MergeRequest {
@@ -715,6 +791,94 @@ mod tests {
             merged.into_inner().unwrap(),
             [ItemId::from_bytes([1; 32]), ItemId::from_bytes([2; 32])]
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_queue_says_which_merge_runs_which_check_and_what_waits_behind_it() {
+        let queue = Arc::new(MergeQueue::default());
+        let (first, second) = (ItemId::from_bytes([1; 32]), ItemId::from_bytes([2; 32]));
+        queue.push(request(1, Attempt::Retry));
+        queue.push(request(2, Attempt::Retry));
+        assert_eq!(
+            queue.progress(),
+            [
+                MergeProgress {
+                    item: first,
+                    step: MergeStep::Queued { behind: None },
+                },
+                MergeProgress {
+                    item: second,
+                    step: MergeStep::Queued {
+                        behind: Some(first),
+                    },
+                },
+            ]
+        );
+
+        let release = Arc::new(Notify::new());
+        let (checking, mut checks) = mpsc::unbounded_channel();
+        let merger = tokio::spawn({
+            let (queue, release) = (Arc::clone(&queue), Arc::clone(&release));
+            async move {
+                let steps = Arc::clone(&queue);
+                queue
+                    .run(std::future::pending(), |request| {
+                        let (release, checking, steps) =
+                            (Arc::clone(&release), checking.clone(), Arc::clone(&steps));
+                        async move {
+                            steps.step(
+                                request.item,
+                                MergeStep::Checking {
+                                    check: wf_core::name::CommandName::new("test").unwrap(),
+                                    number: 2,
+                                    of: 4,
+                                    since_ms: 5_000,
+                                },
+                            );
+                            checking.send(request.item).unwrap();
+                            release.notified().await;
+                        }
+                    })
+                    .await;
+            }
+        });
+        assert_eq!(checks.recv().await, Some(first));
+        assert_eq!(
+            queue.progress(),
+            [
+                MergeProgress {
+                    item: first,
+                    step: MergeStep::Checking {
+                        check: wf_core::name::CommandName::new("test").unwrap(),
+                        number: 2,
+                        of: 4,
+                        since_ms: 5_000,
+                    },
+                },
+                MergeProgress {
+                    item: second,
+                    step: MergeStep::Queued {
+                        behind: Some(first),
+                    },
+                },
+            ]
+        );
+        // A step said of a merge that is not the current one changes nothing.
+        queue.step(second, MergeStep::Merging);
+        assert_eq!(
+            queue.progress()[1].step,
+            MergeStep::Queued {
+                behind: Some(first)
+            }
+        );
+
+        release.notify_one();
+        assert_eq!(checks.recv().await, Some(second));
+        assert_eq!(queue.progress().len(), 1, "the first is merged");
+        release.notify_one();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(queue.progress(), [], "nothing is in the merge");
+        merger.abort();
     }
 
     #[test]

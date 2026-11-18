@@ -35,6 +35,12 @@ Piped, plain `wf` prints the help instead; `wf log --follow` prints the event st
  ◇ coder     #x7k2 Fix error spans     parked  40m
  ◆ reviewer  #ab4c Archive by category          2m
 
+ MERGE CHECKS
+ #m4p8 Cache the fold
+   checks running · test (2 of 4), 2m
+ #r2d9 Retry the sync
+   queued behind #m4p8
+
  NEEDS ATTENTION
  ! #q9r1 stranded: #m2n3 was cancelled
 ──────────────────────────────────────────────────────
@@ -45,7 +51,7 @@ Piped, plain `wf` prints the help instead; `wf log --follow` prints the event st
 
 | Tab | What it shows |
 |---|---|
-| `1 Now` | **Waiting on you**: permission requests (`?`), blockers (`⧗`), reviews (`◎`), and other entries of `wf inbox` (`•`). **Mentions** (`@`): comments that mention you, which you have neither answered nor marked read; they are information, not something that holds work up. **Working**: live sessions (`◆`) and parked ones (`◇`), each with what it is doing right now and how much of its context it has used. **Needs attention**: the flags of `wf status`, such as stranded items. The tab label counts what waits on you |
+| `1 Now` | **Waiting on you**: permission requests (`?`), blockers (`⧗`), reviews (`◎`), and other entries of `wf inbox` (`•`). **Mentions** (`@`): comments that mention you, which you have neither answered nor marked read; they are information, not something that holds work up. **Working**: live sessions (`◆`) and parked ones (`◇`), each with what it is doing right now and how much of its context it has used. **Merge checks**: approved work on its way into the target branch, while there is any: the check running on the merge and for how long (or a check that failed there, running again on the target alone to tell whose fault it is), or the item it waits behind; `enter` opens the item, which says the same on its `merging:` line. An item leaves the section once merged, or once a failing check sent it back with a change request. **Needs attention**: the flags of `wf status`, such as stranded items. The tab label counts what waits on you |
 | `2 Items` | the live items, grouped by state (drafts first), lane, priority or type, sorted by priority, creation or merge as `wf item list --sort` does, with their steps and priority |
 | `3 Agents` | this week's numbers, and each agent with its load and its live and latest sessions |
 | `4 Log` | the event stream, as `wf log --follow` prints it |

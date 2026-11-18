@@ -691,10 +691,15 @@ impl App {
             .working
             .iter()
             .map(|session| NowRow::Session(session.id));
+        let merging = snapshot
+            .merging
+            .iter()
+            .map(|entry| NowRow::Merging(entry.item.id));
         let flagged = snapshot.flagged.iter().cloned().map(NowRow::Flag);
         waiting
             .chain(mentions)
             .chain(working)
+            .chain(merging)
             .chain(flagged)
             .collect()
     }
@@ -781,6 +786,7 @@ impl App {
                 self.session_info(*session)
                     .map_or(Detail::Session(*session), |info| Detail::Item(info.item)),
             ),
+            NowRow::Merging(item) => Some(Detail::Item(*item)),
             // A flag about an item shows in the item's notice box.
             NowRow::Flag(flag) => Some(
                 flag.item()
@@ -1090,7 +1096,7 @@ impl App {
                 | InboxEntry::UnrelatedTarget { .. }
                 | InboxEntry::RewrittenOrigin { .. } => None,
             },
-            NowRow::Mention(_) | NowRow::Flag(_) => None,
+            NowRow::Mention(_) | NowRow::Merging(_) | NowRow::Flag(_) => None,
         }
     }
 
