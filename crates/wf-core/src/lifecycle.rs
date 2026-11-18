@@ -169,11 +169,10 @@ impl MergePlan {
 pub enum PullRequestState {
     Open {
         mergeable: Mergeable,
+        waits_for: OriginWait,
     },
     /// Merged into the target as `commit`: a merge, or the last commit a squash or rebase made.
-    Merged {
-        commit: CommitId,
-    },
+    Merged { commit: CommitId },
     /// Closed without merging.
     Closed,
 }
@@ -185,6 +184,42 @@ pub enum Mergeable {
     Conflicting,
     /// The forge is still working it out, as after the target or the branch moved; ask again later.
     Unknown,
+}
+
+/// What an open pull request waits for before it merges, as its forge says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OriginWait {
+    /// The origin itself: its checks run, or it works out whether the pull request may merge.
+    Origin,
+    /// Nothing holds it: it merges once it is merged at the origin, or by itself with auto-merge.
+    Merge,
+    /// A review the target's protection requires.
+    Review,
+    /// A reviewer at the origin requested changes.
+    ChangesRequested,
+    /// A check failed.
+    FailingCheck,
+    /// The target's protection wants the branch up to date with the target first.
+    Behind,
+    /// It was made a draft at the origin.
+    Draft,
+}
+
+impl OriginWait {
+    /// Whether the principal is the one it waits for: the origin does not move on by itself.
+    /// `auto_merge` is whether the origin merges it by itself once nothing holds it.
+    pub fn on_principal(self, auto_merge: bool) -> bool {
+        match self {
+            OriginWait::Origin => false,
+            OriginWait::Merge => !auto_merge,
+            OriginWait::Review
+            | OriginWait::ChangesRequested
+            | OriginWait::FailingCheck
+            | OriginWait::Behind
+            | OriginWait::Draft => true,
+        }
+    }
 }
 
 /// Work of an item that goes to the origin as a pull request of its branch, in merge mode
@@ -414,7 +449,7 @@ impl State {
             (Some(PullRequestState::Open { .. }), true) if found.branch != Some(work.commit) => {
                 AfterPullRequest::Push
             }
-            (Some(PullRequestState::Open { mergeable }), true) => match mergeable {
+            (Some(PullRequestState::Open { mergeable, .. }), true) => match mergeable {
                 Mergeable::Conflicting => AfterPullRequest::Conflicts {
                     back_to: self.after_failed_merge(work.item, MergeFailure::Conflict),
                 },

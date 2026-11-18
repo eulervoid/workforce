@@ -1169,8 +1169,8 @@ checks waiting for the worktree a submission holds (since when), running the che
 (its name, since when), or running a check that failed on the merge again on the target's own tree,
 to tell whose fault it is (its name, since when). The daemon answers `Call::Merges` with that, in the order the items are
 merged, as it answers machine faults; `wf item show` and the dashboard read it (section 16). It names
-what this machine's merge task does; under `mode = "origin"` the same answer is to say what the
-origin does. An item is gone from it once merged, or sent back by a failing check, whose change
+what this machine's merge task does; under `mode = "origin"` it names, after them, the open pull
+requests this machine follows (below). An item is gone from it once merged, or sent back by a failing check, whose change
 request says why.
 
 * **At submission.** After the submit rebase the daemon builds the merge of the branch into the target
@@ -1262,7 +1262,15 @@ reach each other (below). The origin's target is the truth, and `<wf>/git` mirro
     pushed with its lease and the same pull request goes on.
   * **Closed without merging:** a blocker to the principal on the item, who reopens it at the
     origin or cancels the item; nothing is pushed again by itself.
-  * **Open:** nothing; the item waits in `review`.
+  * **Open:** nothing; the item waits in `review`. The device keeps, in memory, the pull request's
+    URL and what it waits for as the forge says (`OriginWait`: the origin itself, as while its
+    checks run; nothing, so it merges once merged there; a required review; changes requested; a
+    failing check; a branch behind the target; a draft), from `gh pr view`'s `mergeStateStatus`,
+    `reviewDecision` and whether a check of `statusCheckRollup` failed, not which. It answers
+    `Call::Merges` with it as `AtOrigin`, which `wf inbox`, `wf status`, `wf item show` and the
+    dashboard read: *waits at origin*. What does not move on by itself waits on the principal, an
+    `at_origin` entry of `wf inbox` with the URL: all but the origin's own work, and a pull request
+    that may merge while `auto_merge` is off.
 * **The origin decides.** A pull request merged at the origin ends as `Merged` also for work that
   was not approved in wf, as when someone merges it by hand after a conflict sent the item back:
   the device follows the pull request of every open, active or in-review item that had a merge
@@ -1271,6 +1279,9 @@ reach each other (below). The origin's target is the truth, and `<wf>/git` mirro
   device that meets `requires` then claims it and follows the pull request, which it finds by the
   item's branch. Its first push leases against the branch as it fetches it from the origin; a push
   the lease refuses is a blocker to the principal, and nothing is overwritten.
+* **A forge that cannot be asked** (no `gh`, not logged in, the network, a repository its account
+  may not use) is one fault of the machine in `wf inbox` (`machine_fault`), until a pass over the
+  pull requests goes through without it.
 * The pull request's URL is only in the comment: a device that needs the pull request finds it by
   its branch, so no event carries it. Review comments on the origin do not come back into wf.
 
@@ -2077,7 +2088,8 @@ wf fork [--exclude <device|@member>]... [--new-principal] | fork accept <id> | f
   4), 2m`, `merging: queued behind #abc123`, `merging: checks wait for a submission's checks, 1m`,
   `merging: checks running · test on the target alone, 3m` or `merging: making the merge`. `--json`
   has it as `merging` (`step`: `queued` with `behind`, `merging`, `awaiting_checks` with `for_ms`,
-  `checking` with `check`, `number`, `of` and `for_ms`, `checking_target` with `check` and
+  `checking` with `check`, `number`, `of` and `for_ms`, `at_origin` with `url`, `waits_for` and
+  `waits_on_you` (`merging: waits at origin · a review is required · <url>`), `checking_target` with `check` and
   `for_ms`), null otherwise. Without a daemon nothing merges, and there is no line.
 * **`wf item add` and `edit`** without flags open a draft in `$EDITOR`: TOML front matter between
   `+++` fences (`title`, `priority`, `lane`, `labels`, `requires`, `review`, `recovery`; `type` and a
@@ -2087,14 +2099,15 @@ wf fork [--exclude <device|@member>]... [--new-principal] | fork accept <id> | f
   submitted work, such as a decision), `principal_review`, `recovery`, `mention` (a comment that
   mentions the principal, section 8), `draft` (an item an agent's session created as a draft, until a
   principal opens, edits, comments on, moves or links it; showing it is not acting on it),
-  `permission`, `machine_fault`, `lost_push`, `unrelated_target` and `rewritten_origin` (section 10),
+  `permission`, `machine_fault`, `lost_push`, `unrelated_target`, `rewritten_origin` and
+  `at_origin` (a pull request that waits on the principal at the origin, with its `url`; section 10),
   each with the command that answers it. `wf status` summarises the workforce,
   flags what needs someone (stranded items, steps no agent can take, unknown states, an unreadable
   policy) and says what to do next; its count of what waits on the principal leaves mentions out,
   since they hold nothing up.
 * **`wf mentions read <item>`** marks the mentions on the item read up to the newest one waiting, or
   up to `--up-to <comment>`, with one `MentionsRead` (section 8); it fails when no mention waits.
-* **`--json`** gives `{"schema": 10, "data": ...}` for every command with output to read (not the
+* **`--json`** gives `{"schema": 11, "data": ...}` for every command with output to read (not the
   dashboard or `session watch`; `log --follow` prints one object per line). The number is bumped on
   incompatible changes, and the shapes are snapshot-tested.
 * **Plain output**: lists are borderless tables built by one function in `wf-cli`; times are local;
@@ -2110,7 +2123,8 @@ actions write the same events as the commands. Four tabs, each a list with a det
 * **Now:** what waits on the principal (the inbox but its mentions), the mentions in a section of
   their own, the live and parked sessions with what each is doing and how much context it used, the
   approved work in the merge (MERGE CHECKS: the check running and for how long, or the item it waits
-  behind, while there is any), and the `wf status` flags.
+  behind, while there is any), the open pull requests in merge mode `origin` (AT ORIGIN: what each
+  waits for and its URL; `b` opens it in the browser), and the `wf status` flags.
 * **Items:** grouped by state, lane, priority or type, filtered by readiness or title.
 * **Agents:** this week's numbers, and each agent's load and sessions.
 * **Log:** `wf log --follow`.

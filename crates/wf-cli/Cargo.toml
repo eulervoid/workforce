@@ -57,6 +57,8 @@ ratatui = { version = "0.30", features = ["unstable-rendered-line-info"] }
 ratatui-core = { version = "0.1", features = ["anstyle"] }
 ansi-to-tui = "8"
 tui-input = "0.15"
+# Opens a pull request in the browser.
+open = "5"
 bytesize.workspace = true
 lru = "0.19"
 

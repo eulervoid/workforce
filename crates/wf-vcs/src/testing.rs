@@ -3,8 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use wf_core::lifecycle::{Mergeable, PullRequestState};
+use wf_core::lifecycle::{Mergeable, OriginWait, PullRequestState};
 use wf_core::session::{CommitId, GitOid};
 
 use crate::{Forge, ForgeError, GitCli, PullRequest};
@@ -192,6 +193,8 @@ impl TestRepository {
 #[derive(Debug, Default)]
 pub struct FakeForge {
     pull_requests: Mutex<Vec<OpenedPullRequest>>,
+    /// Whether it answers as a forge that cannot be reached.
+    unreachable: AtomicBool,
 }
 
 /// A pull request [`FakeForge`] opened, with what it was opened with.
@@ -216,6 +219,20 @@ impl FakeForge {
         self.with(pull_request, |opened| opened.state = state);
     }
 
+    /// From now on it fails as a forge that cannot be reached, or answers again.
+    pub fn set_unreachable(&self, unreachable: bool) {
+        self.unreachable.store(unreachable, Ordering::SeqCst);
+    }
+
+    fn reach(&self) -> Result<(), ForgeError> {
+        if self.unreachable.load(Ordering::SeqCst) {
+            return Err(ForgeError::Network {
+                stderr: "dial tcp: i/o timeout".to_string(),
+            });
+        }
+        Ok(())
+    }
+
     fn with<T>(
         &self,
         pull_request: &PullRequest,
@@ -238,6 +255,7 @@ impl Forge for FakeForge {
         title: &str,
         body: &str,
     ) -> Result<PullRequest, ForgeError> {
+        self.reach()?;
         let mut pull_requests = self.pull_requests.lock().unwrap();
         let open = pull_requests.iter().find(|opened| {
             opened.branch == branch && matches!(opened.state, PullRequestState::Open { .. })
@@ -258,6 +276,7 @@ impl Forge for FakeForge {
             body: body.to_string(),
             state: PullRequestState::Open {
                 mergeable: Mergeable::Yes,
+                waits_for: OriginWait::Origin,
             },
             auto_merge: false,
         });
@@ -265,6 +284,7 @@ impl Forge for FakeForge {
     }
 
     fn find(&self, branch: &str) -> Result<Option<PullRequest>, ForgeError> {
+        self.reach()?;
         let pull_requests = self.pull_requests.lock().unwrap();
         Ok(pull_requests
             .iter()
@@ -273,6 +293,7 @@ impl Forge for FakeForge {
     }
 
     fn state(&self, pull_request: &PullRequest) -> Result<PullRequestState, ForgeError> {
+        self.reach()?;
         Ok(self.with(pull_request, |opened| opened.state.clone()))
     }
 

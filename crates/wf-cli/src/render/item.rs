@@ -371,6 +371,7 @@ pub fn merging_label(merging: &MergingView) -> String {
             "checks running · {check} on the target alone, {}",
             crate::text::duration(*for_ms)
         ),
+        MergingView::AtOrigin(pull_request) => pull_request.label(),
     }
 }
 
@@ -524,7 +525,8 @@ pub(super) fn notices(detail: &ItemDetail, width: Option<usize>, format: Format)
                         | InboxKind::PrincipalReview
                         | InboxKind::Mention
                         | InboxKind::Draft
-                        | InboxKind::Permission => theme::attention(),
+                        | InboxKind::Permission
+                        | InboxKind::AtOrigin => theme::attention(),
                     };
                     let paragraphs = std::iter::once(&waiting.what)
                         .chain(&waiting.points_to)

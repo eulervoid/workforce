@@ -4,22 +4,86 @@
 //! out on the device that holds the merge, as `[merge] requires` and the claim say. No check runs
 //! here: the origin's own checks and branch protection decide.
 
-use std::sync::{Arc, Weak};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, Weak};
 
 use wf_core::event::{CommentKind, Commented, EventBody, Merged};
-use wf_core::id::{CommentId, HashId, WorkforceId};
+use wf_core::id::{CommentId, HashId, ItemId, WorkforceId};
 use wf_core::identity::{Actor, PrincipalKey};
 use wf_core::item::{ItemEntry, ItemState};
-use wf_core::lifecycle::{AfterPullRequest, AtOrigin, OriginWork, PullRequestState};
+use wf_core::lifecycle::{AfterPullRequest, AtOrigin, OriginWait, OriginWork, PullRequestState};
 use wf_core::policy::{MergeMode, RemoteUrl};
 use wf_core::session::{CommitId, Verdict};
 use wf_core::state::State;
 use wf_vcs::{Forge, GitCli, OriginPush, PullRequest};
 
-use super::merge::Claiming;
+use super::merge::{Claiming, MergeProgress, MergeStep};
 use super::origin::FETCH_ORIGIN;
 use super::{SessionError, blocking};
 use crate::{Daemon, Loaded};
+
+/// The open pull requests whose items this device holds the merge of, as the forge last said:
+/// what the principal sees of them while they wait at the origin.
+#[derive(Default)]
+pub(crate) struct PullRequests {
+    open: Mutex<BTreeMap<ItemId, OpenPullRequest>>,
+}
+
+struct OpenPullRequest {
+    url: String,
+    waits_for: OriginWait,
+}
+
+impl PullRequests {
+    /// Remembers what `pull_request` of `item` is, or forgets it unless it is open.
+    fn found(
+        &self,
+        item: ItemId,
+        pull_request: Option<&PullRequest>,
+        state: Option<&PullRequestState>,
+    ) {
+        match (pull_request, state) {
+            (Some(pull_request), Some(PullRequestState::Open { waits_for, .. })) => {
+                self.open(item, pull_request, *waits_for);
+            }
+            (_, Some(PullRequestState::Merged { .. } | PullRequestState::Closed) | None)
+            | (None, Some(PullRequestState::Open { .. })) => {
+                self.lock().remove(&item);
+            }
+        }
+    }
+
+    /// Remembers that `pull_request` of `item` is open and waits for `waits_for`.
+    fn open(&self, item: ItemId, pull_request: &PullRequest, waits_for: OriginWait) {
+        let url = pull_request.url.clone();
+        self.lock().insert(item, OpenPullRequest { url, waits_for });
+    }
+
+    /// Forgets the pull requests of the items `followed` says no.
+    fn retain(&self, followed: impl Fn(ItemId) -> bool) {
+        self.lock().retain(|item, _| followed(*item));
+    }
+
+    /// The open pull requests, by item.
+    pub(crate) fn progress(&self) -> Vec<MergeProgress> {
+        self.lock()
+            .iter()
+            .map(|(item, open)| MergeProgress {
+                item: *item,
+                step: MergeStep::AtOrigin {
+                    url: open.url.clone(),
+                    waits_for: open.waits_for,
+                },
+            })
+            .collect()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<ItemId, OpenPullRequest>> {
+        self.open
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
 
 /// Follows the pull requests of a workforce in merge mode `origin` for as long as the daemon runs
 /// and its storage does: every [`FETCH_ORIGIN`] while there is work at the origin, and when the
@@ -67,14 +131,26 @@ pub(crate) async fn run_pull_requests(
             continue;
         }
         let (work, _) = &now;
+        let mut forge_failed = None;
         for work in work {
-            if let Err(error) = strong.follow_pull_request(workforce, &loaded, *work).await {
-                tracing::warn!(
+            match strong.follow_pull_request(workforce, &loaded, *work).await {
+                Ok(()) => {}
+                Err(SessionError::Forge(error)) => {
+                    forge_failed.get_or_insert_with(|| wf_core::error_chain(&error));
+                }
+                Err(error) => tracing::warn!(
                     "could not follow the pull request of #{}: {}",
                     work.item.short(),
                     wf_core::error_chain(&error)
-                );
+                ),
             }
+        }
+        loaded
+            .pull_requests
+            .retain(|item| work.iter().any(|work| work.item == item));
+        match forge_failed {
+            Some(what) => strong.faults.note_forge_unusable(workforce, what),
+            None => strong.faults.forge_usable(workforce),
         }
         asked_for = Some(now);
     }
@@ -118,6 +194,7 @@ impl Daemon {
             .hold_merge(workforce, loaded, principal, item, commit, Claiming::Claim)
             .await?
         {
+            loaded.pull_requests.found(item, None, None);
             return Ok(());
         }
         let Some(git) = self.open_bare_repository(workforce, loaded).await? else {
@@ -129,6 +206,9 @@ impl Daemon {
             let (forge, git, branch) = (Arc::clone(&forge), git.clone(), branch.clone());
             blocking(move || find_at_origin(forge.as_ref(), &git, &branch, tip)).await??
         };
+        loaded
+            .pull_requests
+            .found(item, pull_request.as_ref(), found.pull_request.as_ref());
         let after = self
             .read(loaded, move |state| state.after_pull_request(work, &found))
             .await?;
@@ -189,6 +269,8 @@ impl Daemon {
                     opened.url
                 ))
                 .await?;
+                // Just opened, the forge has yet to work out what it waits for.
+                loaded.pull_requests.open(item, &opened, OriginWait::Origin);
                 if auto_merge {
                     blocking(move || forge.enable_auto_merge(&opened)).await??;
                 }
@@ -334,7 +416,9 @@ mod tests {
     use wf_core::event::CommentKind;
     use wf_core::id::{HashId, ItemId};
     use wf_core::item::{ItemEntry, ItemState};
-    use wf_core::lifecycle::{Mergeable, PullRequestState};
+    use wf_core::lifecycle::{Mergeable, OriginWait, PullRequestState};
+
+    use super::super::merge::{MergeProgress, MergeStep};
     use wf_core::session::{CommitId, Verdict};
     use wf_core::testing::*;
     use wf_vcs::testing::{FakeForge, OpenedPullRequest, git_in};
@@ -476,6 +560,38 @@ mod tests {
         fn ask_forge(&self) {
             self.scene.loaded.ask_forge.notify_one();
         }
+
+        /// Waits until the daemon's merges are `expected`.
+        async fn merges_are(&self, expected: Vec<MergeProgress>) {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+            loop {
+                let merges = self.scene.loaded.pull_requests.progress();
+                if merges == expected {
+                    return;
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "merges are {expected:?}, not {merges:?}"
+                );
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+
+        /// Waits until the faults of the machine are as `done` says, and returns them.
+        async fn faults_until(
+            &self,
+            done: impl Fn(&crate::MachineFaults) -> bool,
+        ) -> crate::MachineFaults {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+            loop {
+                let faults = self.scene.faults();
+                if done(&faults) {
+                    return faults;
+                }
+                assert!(tokio::time::Instant::now() < deadline, "{faults:?}");
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
     }
 
     fn branch_of(item: ItemId) -> String {
@@ -595,6 +711,7 @@ mod tests {
 
         let conflicting = PullRequestState::Open {
             mergeable: Mergeable::Conflicting,
+            waits_for: OriginWait::Origin,
         };
         origin.forge.set_state(&pull_request, conflicting);
         origin.ask_forge();
@@ -616,6 +733,7 @@ mod tests {
         // last push and the same pull request goes on.
         let mergeable = PullRequestState::Open {
             mergeable: Mergeable::Unknown,
+            waits_for: OriginWait::Origin,
         };
         origin.forge.set_state(&pull_request, mergeable);
         let rebased = origin.scene.commit("rebased");
@@ -676,6 +794,59 @@ mod tests {
             1,
             "nothing is opened again"
         );
+    }
+
+    #[tokio::test]
+    async fn an_open_pull_request_shows_in_the_merges_with_what_it_waits_for() {
+        let mut origin = AtOrigin::new().await;
+        let (item, _) = origin.approved("work").await;
+        let pull_request = origin.opened(1).await[0].pull_request.clone();
+        let at_origin = |waits_for| {
+            vec![MergeProgress {
+                item,
+                step: MergeStep::AtOrigin {
+                    url: pull_request.url.clone(),
+                    waits_for,
+                },
+            }]
+        };
+        origin.merges_are(at_origin(OriginWait::Origin)).await;
+
+        let review = PullRequestState::Open {
+            mergeable: Mergeable::Yes,
+            waits_for: OriginWait::Review,
+        };
+        origin.forge.set_state(&pull_request, review);
+        origin.ask_forge();
+        origin.merges_are(at_origin(OriginWait::Review)).await;
+
+        origin
+            .forge
+            .set_state(&pull_request, PullRequestState::Closed);
+        origin.ask_forge();
+        origin.merges_are(Vec::new()).await;
+    }
+
+    #[tokio::test]
+    async fn a_forge_that_cannot_be_asked_is_a_fault_of_the_machine_until_it_can() {
+        let mut origin = AtOrigin::new().await;
+        origin.approved("work").await;
+        origin.opened(1).await;
+
+        origin.forge.set_unreachable(true);
+        origin.ask_forge();
+        let unusable = origin
+            .faults_until(|faults| faults.forge_unusable.is_some())
+            .await
+            .forge_unusable
+            .unwrap();
+        assert!(unusable.what.contains("i/o timeout"), "{}", unusable.what);
+
+        origin.forge.set_unreachable(false);
+        origin.ask_forge();
+        origin
+            .faults_until(|faults| faults.forge_unusable.is_none())
+            .await;
     }
 
     /// Device 1 claimed the merge and opened the pull request, then went away: this device takes

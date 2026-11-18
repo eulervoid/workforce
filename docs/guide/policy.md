@@ -268,7 +268,9 @@ claims the merge, which comments its URL on the item; no `[[merge.check]]` runs 
 origin's CI decides (they still run when work is submitted). Once GitHub merges it, however it was
 merged, the item is done. A pull request that conflicts sends the item back to open, and the
 rebased work goes to the same pull request once approved; one closed without merging waits for you
-as a blocker: reopen it on GitHub and resolve the blocker, or cancel the item. See
+as a blocker: reopen it on GitHub and resolve the blocker, or cancel the item. While it is open,
+`wf status`, `wf item show` and the dashboard say it waits at origin, and `wf inbox` lists what
+GitHub waits for you to do. See [origin.md](origin.md) for setting it up, and
 [SPEC section 10](../SPEC.md#merge).
 
 wf reaches GitHub through the [`gh` CLI](https://cli.github.com), logged in with `gh auth login` on

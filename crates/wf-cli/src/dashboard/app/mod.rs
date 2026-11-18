@@ -788,7 +788,8 @@ impl App {
                 ),
                 InboxEntry::Blocker { item, .. }
                 | InboxEntry::Review { item, .. }
-                | InboxEntry::Notice { item, .. } => Some(Detail::Item(item.id)),
+                | InboxEntry::Notice { item, .. }
+                | InboxEntry::AtOrigin { item, .. } => Some(Detail::Item(item.id)),
                 // The row says all there is to say.
                 InboxEntry::MachineFault { .. }
                 | InboxEntry::LostPush { .. }
@@ -829,8 +830,19 @@ impl App {
             InboxEntry::Permission { .. }
             | InboxEntry::Blocker { .. }
             | InboxEntry::Review { .. }
-            | InboxEntry::Notice { .. } => None,
+            | InboxEntry::Notice { .. }
+            | InboxEntry::AtOrigin { .. } => None,
         }
+    }
+
+    /// The pull request at the origin of the item the item keys act on, while it is open.
+    pub fn pull_request(&self) -> Option<&str> {
+        let item = self.item_subject()?;
+        self.snapshot
+            .merging
+            .iter()
+            .filter(|entry| entry.item.id == item)
+            .find_map(|entry| Some(entry.at_origin()?.url.as_str()))
     }
 
     /// A point in time as the principal reads it: `2026-11-04 14:03 (2h05m ago)`, in their time
@@ -1046,7 +1058,8 @@ impl App {
                 InboxEntry::Permission { item, .. } => item.as_ref(),
                 InboxEntry::Blocker { item, .. }
                 | InboxEntry::Review { item, .. }
-                | InboxEntry::Notice { item, .. } => Some(item),
+                | InboxEntry::Notice { item, .. }
+                | InboxEntry::AtOrigin { item, .. } => Some(item),
                 InboxEntry::MachineFault { .. }
                 | InboxEntry::LostPush { .. }
                 | InboxEntry::UnrelatedTarget { .. }
@@ -1108,7 +1121,8 @@ impl App {
                 | InboxEntry::MachineFault { .. }
                 | InboxEntry::LostPush { .. }
                 | InboxEntry::UnrelatedTarget { .. }
-                | InboxEntry::RewrittenOrigin { .. } => None,
+                | InboxEntry::RewrittenOrigin { .. }
+                | InboxEntry::AtOrigin { .. } => None,
             },
             NowRow::Mention(_) | NowRow::Merging(_) | NowRow::Flag(_) => None,
         }
@@ -1167,13 +1181,15 @@ impl App {
                 .collect(),
             Some(Detail::Item(id)) => waiting
                 .filter(|entry| match entry {
-                    InboxEntry::Blocker { item, .. } | InboxEntry::Review { item, .. } => item.id == id,
+                    InboxEntry::Blocker { item, .. }
+                    | InboxEntry::Review { item, .. }
+                    | InboxEntry::AtOrigin { item, .. } => item.id == id,
                     InboxEntry::Permission { .. }
                     | InboxEntry::Notice { .. }
                     | InboxEntry::MachineFault { .. }
                     | InboxEntry::LostPush { .. }
                     | InboxEntry::UnrelatedTarget { .. }
-| InboxEntry::RewrittenOrigin { .. } => false,
+                    | InboxEntry::RewrittenOrigin { .. } => false,
                 })
                 .collect(),
             // A diff is looked at to review it.
@@ -1186,7 +1202,7 @@ impl App {
                     | InboxEntry::MachineFault { .. }
                     | InboxEntry::LostPush { .. }
                     | InboxEntry::UnrelatedTarget { .. }
-| InboxEntry::RewrittenOrigin { .. } => false,
+| InboxEntry::RewrittenOrigin { .. } | InboxEntry::AtOrigin { .. } => false,
                 })
                 .collect(),
             Some(Detail::Agent(_) | Detail::Flag(_) | Detail::WorkAt { .. }) | None => Vec::new(),

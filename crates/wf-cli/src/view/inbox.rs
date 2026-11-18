@@ -8,7 +8,10 @@ use wf_core::session::HarnessFault;
 use wf_core::state::State;
 use wf_core::target::TargetMove;
 use wf_daemon::proto::HeldPermission;
-use wf_daemon::{MachineFaults, PushNotOnOrigin, Retry, RewrittenOrigin, UnrelatedTarget};
+use wf_daemon::{
+    ForgeUnusable, MachineFaults, MergeProgress, PushNotOnOrigin, Retry, RewrittenOrigin,
+    UnrelatedTarget,
+};
 
 #[derive(Serialize)]
 pub struct InboxEntryView {
@@ -19,16 +22,26 @@ pub struct InboxEntryView {
     pub what: String,
     /// Permission requests only: why each decider of the machine passed it on, as `decider: why`.
     pub passed: Vec<String>,
+    /// Pull requests that wait at the origin only: the pull request.
+    pub url: Option<String>,
 }
 
-/// What waits on the principal of `own`: what the state says, the permission requests the
-/// daemon holds, and what is wrong with the machine.
-pub fn inbox_views(
-    state: &State,
-    own: DeviceKey,
-    held: &[HeldPermission],
-    machine_faults: &MachineFaults,
-) -> Vec<InboxEntryView> {
+/// What the daemon keeps that may wait on the principal: the permission requests it holds, what
+/// is wrong with its machine, and where approved work is on its way to the target.
+#[derive(Clone, Copy)]
+pub struct DaemonKept<'a> {
+    pub held: &'a [HeldPermission],
+    pub machine_faults: &'a MachineFaults,
+    pub merges: &'a [MergeProgress],
+}
+
+/// What waits on the principal of `own`: what the state says, and what the daemon keeps.
+pub fn inbox_views(state: &State, own: DeviceKey, kept: DaemonKept) -> Vec<InboxEntryView> {
+    let DaemonKept {
+        held,
+        machine_faults,
+        merges,
+    } = kept;
     let mut entries: Vec<InboxEntryView> = state
         .inbox()
         .into_iter()
@@ -39,8 +52,20 @@ pub fn inbox_views(
             title: state.inbox_title(entry.item),
             what: state.what_waits(&entry),
             passed: Vec::new(),
+            url: None,
         })
         .collect();
+    entries.extend(super::waiting_at_origin(state, merges).into_iter().map(
+        |(item, pull_request)| InboxEntryView {
+            kind: InboxKind::AtOrigin,
+            item: Some(item),
+            session: None,
+            title: state.inbox_title(item),
+            what: pull_request.what_waits(),
+            passed: Vec::new(),
+            url: Some(pull_request.url),
+        },
+    ));
     entries.extend(
         lost_pushes(state, own)
             .iter()
@@ -65,6 +90,7 @@ pub fn inbox_views(
                 request.session,
             ),
             passed: request.passed.clone(),
+            url: None,
         }
     }));
     entries.extend(machine_fault_views(machine_faults));
@@ -85,18 +111,17 @@ pub fn inbox_views(
 
 /// How many entries of [`inbox_views`] hold work up, without building them: all but mentions,
 /// which are information (SPEC section 8).
-pub fn waiting_on_you(
-    state: &State,
-    own: DeviceKey,
-    held: &[HeldPermission],
-    machine_faults: &MachineFaults,
-) -> usize {
+pub fn waiting_on_you(state: &State, own: DeviceKey, kept: DaemonKept) -> usize {
     let waiting = state
         .inbox()
         .iter()
         .filter(|entry| entry.waiting.kind() != InboxKind::Mention)
         .count();
-    waiting + lost_pushes(state, own).len() + held.len() + machine_faults.count()
+    waiting
+        + super::waiting_at_origin(state, kept.merges).len()
+        + lost_pushes(state, own).len()
+        + kept.held.len()
+        + kept.machine_faults.count()
 }
 
 fn target_name(state: &State) -> &str {
@@ -130,6 +155,7 @@ pub fn lost_push_view(state: &State, push: &TargetMove) -> InboxEntryView {
             push.commit.short()
         ),
         passed: Vec::new(),
+        url: None,
     }
 }
 
@@ -150,6 +176,7 @@ pub fn push_not_on_origin_view(state: &State, push: &PushNotOnOrigin) -> InboxEn
             timestamp(push.since_ms)
         ),
         passed: Vec::new(),
+        url: None,
     }
 }
 
@@ -170,6 +197,7 @@ pub fn rewritten_origin_view(state: &State, rewritten: &RewrittenOrigin) -> Inbo
             timestamp(rewritten.since_ms)
         ),
         passed: Vec::new(),
+        url: None,
     }
 }
 
@@ -190,6 +218,7 @@ pub fn unrelated_target_view(state: &State, unrelated: &UnrelatedTarget) -> Inbo
             timestamp(unrelated.since_ms)
         ),
         passed: Vec::new(),
+        url: None,
     }
 }
 
@@ -278,6 +307,7 @@ pub fn machine_fault_views(faults: &MachineFaults) -> Vec<InboxEntryView> {
             title,
             what: notice.what(),
             passed: Vec::new(),
+            url: None,
         })
         .collect()
 }
@@ -318,6 +348,7 @@ pub fn machine_fault_notices(faults: &MachineFaults) -> Vec<(String, FaultNotice
             },
         )
     }));
+    entries.extend(faults.forge_unusable.iter().map(forge_unusable_notice));
     entries.extend(faults.harnesses.iter().map(|(harness, fault)| {
         let (title, todo) = match fault.fault {
             HarnessFault::LoginLapsed => (
@@ -358,6 +389,23 @@ pub fn machine_fault_notices(faults: &MachineFaults) -> Vec<(String, FaultNotice
         )
     }));
     entries
+}
+
+fn forge_unusable_notice(unusable: &ForgeUnusable) -> (String, FaultNotice) {
+    (
+        "Pull requests cannot be followed at the origin".to_string(),
+        FaultNotice {
+            todo: "check that `gh` is installed and logged in on this machine (`gh auth status`), \
+                   that its account may open pull requests in the origin, and the network"
+                .to_string(),
+            retry: Retry::Never,
+            blocked: "no pull request is opened or followed until then; GitHub is asked again \
+                      every minute"
+                .to_string(),
+            since_ms: unusable.since_ms,
+            said: Said::Error(unusable.what.clone()),
+        },
+    )
 }
 
 fn timestamp(at_ms: u64) -> String {

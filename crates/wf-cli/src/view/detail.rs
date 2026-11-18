@@ -255,7 +255,7 @@ pub struct ItemDetail {
     /// item, when its review level limits them.
     pub review_rounds: Option<ReviewRoundsView>,
     /// Where the approved work is on its way to the target branch, while it is in the merge of
-    /// the daemon; set by whoever asked the daemon ([`super::merging`]).
+    /// the daemon; set by whoever asked the daemon ([`ItemDetail::set_merging`]).
     pub merging: Option<super::MergingView>,
     /// What happens when a session ends without finishing: its own level, or its type's.
     pub recovery: Option<String>,
@@ -692,6 +692,29 @@ fn step_ref(body: &Body, step: StepId) -> StepRefView {
             number: None,
             text: None,
         },
+    }
+}
+
+impl ItemDetail {
+    /// Sets where the approved work is on its way to the target branch, as the daemon says; a
+    /// pull request that waits for the principal at the origin also waits in [`Self::waiting`].
+    pub fn set_merging(&mut self, merging: Option<super::MergingView>) {
+        if let Some(super::MergingView::AtOrigin(pull_request)) = &merging
+            && pull_request.waits_on_you
+        {
+            self.waiting.push(at_origin_waiting(pull_request));
+        }
+        self.merging = merging;
+    }
+}
+
+/// What a pull request that waits for the principal at the origin says in the item's notices.
+fn at_origin_waiting(pull_request: &super::PullRequestView) -> WaitingView {
+    WaitingView {
+        kind: InboxKind::AtOrigin,
+        heading: "waits at origin".to_string(),
+        what: pull_request.what_waits(),
+        points_to: Vec::new(),
     }
 }
 

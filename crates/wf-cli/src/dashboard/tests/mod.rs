@@ -3,6 +3,7 @@
 mod accent;
 mod agent_detail;
 mod agents;
+mod at_origin;
 mod changes;
 mod context;
 mod detail;

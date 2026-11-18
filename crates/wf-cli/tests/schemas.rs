@@ -154,6 +154,7 @@ fn events_and_status() {
             &scenario.state.dependency_graph(),
             view::StatusContext {
                 machine_faults: &Default::default(),
+                merges: &[],
                 awaited: &[],
                 own: None,
                 presence: None,
@@ -174,6 +175,86 @@ fn events_and_status() {
     );
     insta::assert_json_snapshot!("agents", Envelope::new(view::agent_views(&scenario.state)));
     let _ = scenario.done;
+}
+
+/// An approved task whose pull request waits for a review at the origin: on the item, in the
+/// status and in the inbox.
+#[test]
+fn a_pull_request_at_the_origin() {
+    let fixture = Fixture::new(1);
+    let mut state = fixture.state();
+    let mut events = Vec::new();
+    let mut now = 2_000;
+    let mut apply = |state: &mut State, body| {
+        now += 1_000;
+        let event = fixture.apply(state, 0, now, body);
+        events.push(event.clone());
+        event
+    };
+    apply(&mut state, define_agent("coder"));
+    let task: ItemId = apply(&mut state, create("task", "Implement feed sync"))
+        .id()
+        .into();
+    let session = apply(&mut state, start_session("coder", task)).id().into();
+    apply(&mut state, moved(task, ItemState::Review));
+    let reviewed = CommitId::Git("00112233445566778899aabbccddeeff00112233".parse().unwrap());
+    apply(&mut state, submit_session(session, reviewed));
+    apply(&mut state, verdict(task, reviewed, Verdict::Approve));
+    let merges = [wf_daemon::MergeProgress {
+        item: task,
+        step: wf_daemon::MergeStep::AtOrigin {
+            url: "https://github.com/owner/repo/pull/12".to_string(),
+            waits_for: wf_core::lifecycle::OriginWait::Review,
+        },
+    }];
+    let ItemEntry::Live(item) = state.item(task).unwrap() else {
+        panic!()
+    };
+    let mut detail = view::item_detail(
+        &state,
+        &state.dependency_graph(),
+        &state.inbox(),
+        item,
+        &events,
+    );
+    detail.set_merging(view::merging(&state, &merges, task, now));
+    let status = view::status(
+        &state,
+        &state.dependency_graph(),
+        view::StatusContext {
+            inbox: &state.inbox(),
+            machine_faults: &Default::default(),
+            merges: &merges,
+            awaited: &[],
+            own: None,
+            presence: None,
+            now_ms: now,
+            daemon: true,
+            waiting_on_you: 1,
+            refolded: false,
+            caches: None,
+            checkout_target: None,
+            gh: None,
+        },
+    );
+    let inbox = view::inbox_views(
+        &state,
+        fixture.devices[0].key(),
+        view::DaemonKept {
+            held: &[],
+            machine_faults: &Default::default(),
+            merges: &merges,
+        },
+    );
+    insta::assert_json_snapshot!(
+        "at_origin",
+        Envelope::new(serde_json::json!({
+            "merging": detail.merging,
+            "waiting": detail.waiting,
+            "status_at_origin": status.at_origin,
+            "inbox": inbox,
+        }))
+    );
 }
 
 /// A session that released with a note, and a verdict with the comment that says why; and how

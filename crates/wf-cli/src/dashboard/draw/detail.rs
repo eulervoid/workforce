@@ -244,7 +244,8 @@ pub(super) fn draw_session(
             | InboxEntry::MachineFault { .. }
             | InboxEntry::LostPush { .. }
             | InboxEntry::UnrelatedTarget { .. }
-            | InboxEntry::RewrittenOrigin { .. } => None,
+            | InboxEntry::RewrittenOrigin { .. }
+            | InboxEntry::AtOrigin { .. } => None,
         })
         .collect();
     let transcript = app.transcripts.get(&session.id);

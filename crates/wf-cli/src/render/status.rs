@@ -56,6 +56,15 @@ pub fn status(view: &StatusView) -> String {
     for line in &view.awaiting_commits {
         let _ = writeln!(out, "waiting: {line}");
     }
+    for at_origin in &view.at_origin {
+        let _ = writeln!(
+            out,
+            "#{} \"{}\" {}",
+            at_origin.item.short(),
+            at_origin.title,
+            at_origin.pull_request.label()
+        );
+    }
     if let Some(unrelated) = &view.unrelated_target {
         let _ = writeln!(out, "! {unrelated}");
     }
@@ -116,6 +125,9 @@ pub fn session(session: &SessionView) -> String {
 
 #[cfg(test)]
 mod tests {
+    use wf_core::id::HashId;
+    use wf_core::lifecycle::OriginWait;
+
     use super::*;
 
     fn demo_status() -> StatusView {
@@ -141,6 +153,7 @@ mod tests {
             refolded: false,
             caches: None,
             awaiting_commits: Vec::new(),
+            at_origin: Vec::new(),
             unrelated_target: None,
             checkout_target: None,
         }
@@ -158,6 +171,46 @@ mod tests {
             .find(|line| line.starts_with("items:"))
             .unwrap();
         assert!(!items_line.contains("waiting"), "{output}");
+    }
+
+    #[test]
+    fn status_says_what_waits_at_the_origin_with_the_pull_request() {
+        let item = wf_core::id::ItemId::from_bytes([6; 32]);
+        let pull_request = |waits_for, waits_on_you| crate::view::PullRequestView {
+            url: "https://github.com/owner/repo/pull/12".to_string(),
+            waits_for,
+            waits_on_you,
+        };
+        let view = StatusView {
+            at_origin: vec![
+                AtOriginView {
+                    item,
+                    title: "Feed sync".to_string(),
+                    pull_request: pull_request(OriginWait::Origin, false),
+                },
+                AtOriginView {
+                    item,
+                    title: "Feed sync".to_string(),
+                    pull_request: pull_request(OriginWait::FailingCheck, true),
+                },
+            ],
+            ..demo_status()
+        };
+        let output = status(&view);
+        let short = item.short();
+        assert!(
+            output.contains(&format!(
+                "#{short} \"Feed sync\" waits at origin · https://github.com/owner/repo/pull/12\n"
+            )),
+            "{output}"
+        );
+        assert!(
+            output.contains(&format!(
+                "#{short} \"Feed sync\" waits at origin · a check failed · \
+                 https://github.com/owner/repo/pull/12\n"
+            )),
+            "{output}"
+        );
     }
 
     #[test]

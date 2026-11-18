@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 use wait_timeout::ChildExt;
-use wf_core::lifecycle::{Mergeable, PullRequestState};
+use wf_core::lifecycle::{Mergeable, OriginWait, PullRequestState};
 use wf_core::policy::RemoteUrl;
 use wf_core::session::{CommitId, GitOid};
 
@@ -238,7 +238,7 @@ impl Forge for GhCli {
             "view",
             &pull_request.number.to_string(),
             &format!("--repo={}", self.repository),
-            "--json=state,mergeable,mergeCommit",
+            "--json=state,mergeable,mergeCommit,mergeStateStatus,reviewDecision,statusCheckRollup",
         ];
         let viewed: ViewedPullRequest = self.run_json(&args)?;
         let unexpected = || ForgeError::UnexpectedOutput {
@@ -252,6 +252,7 @@ impl Forge for GhCli {
                     ViewedMergeable::Conflicting => Mergeable::Conflicting,
                     ViewedMergeable::Unknown => Mergeable::Unknown,
                 },
+                waits_for: viewed.waits_for(),
             },
             ViewedState::Merged => {
                 let commit = viewed.merge_commit.as_ref().ok_or_else(unexpected)?;
@@ -349,13 +350,88 @@ struct ListedPullRequest {
     url: String,
 }
 
-/// `gh pr view --json state,mergeable,mergeCommit`.
+/// `gh pr view --json state,mergeable,mergeCommit,mergeStateStatus,reviewDecision,
+/// statusCheckRollup`.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ViewedPullRequest {
     state: ViewedState,
     mergeable: ViewedMergeable,
     merge_commit: Option<ViewedCommit>,
+    #[serde(default)]
+    merge_state_status: Option<ViewedMergeState>,
+    /// Empty or missing when the target's protection asks for no review.
+    #[serde(default)]
+    review_decision: Option<String>,
+    #[serde(default)]
+    status_check_rollup: Vec<ViewedCheck>,
+}
+
+impl ViewedPullRequest {
+    /// What it waits for: a failed check first, then the reviews, then the merge state. Only
+    /// whether a check failed is read of the checks, not which or why.
+    fn waits_for(&self) -> OriginWait {
+        if self.status_check_rollup.iter().any(ViewedCheck::failed) {
+            return OriginWait::FailingCheck;
+        }
+        match self.review_decision.as_deref() {
+            Some("CHANGES_REQUESTED") => return OriginWait::ChangesRequested,
+            Some("REVIEW_REQUIRED") => return OriginWait::Review,
+            _ => {}
+        }
+        match self.merge_state_status {
+            Some(
+                ViewedMergeState::Clean | ViewedMergeState::Unstable | ViewedMergeState::HasHooks,
+            ) => OriginWait::Merge,
+            Some(ViewedMergeState::Behind) => OriginWait::Behind,
+            Some(ViewedMergeState::Draft) => OriginWait::Draft,
+            Some(ViewedMergeState::Blocked | ViewedMergeState::Other) | None => OriginWait::Origin,
+        }
+    }
+}
+
+/// `mergeStateStatus` of a pull request: what GitHub says of merging it now.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+enum ViewedMergeState {
+    Clean,
+    /// Mergeable, with a check that did not pass and is not required.
+    Unstable,
+    HasHooks,
+    Behind,
+    Draft,
+    /// Held by the target's protection: a required review or check.
+    Blocked,
+    /// `DIRTY` (conflicts, which `mergeable` says), `UNKNOWN`, and what GitHub adds later.
+    #[serde(other)]
+    Other,
+}
+
+/// An entry of `statusCheckRollup`: a check run, which ends with a `conclusion`, or a commit
+/// status, which has a `state`.
+#[derive(Debug, Deserialize)]
+struct ViewedCheck {
+    #[serde(default)]
+    conclusion: Option<String>,
+    #[serde(default)]
+    state: Option<String>,
+}
+
+impl ViewedCheck {
+    fn failed(&self) -> bool {
+        const FAILED: &[&str] = &[
+            "FAILURE",
+            "ERROR",
+            "TIMED_OUT",
+            "CANCELLED",
+            "ACTION_REQUIRED",
+            "STARTUP_FAILURE",
+        ];
+        [&self.conclusion, &self.state]
+            .into_iter()
+            .flatten()
+            .any(|said| FAILED.contains(&said.as_str()))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -520,8 +596,55 @@ mod tests {
             assert_eq!(
                 state,
                 PullRequestState::Open {
-                    mergeable: expected
+                    mergeable: expected,
+                    waits_for: OriginWait::Origin,
                 }
+            );
+        }
+    }
+
+    #[test]
+    fn an_open_pull_request_says_what_it_waits_for() {
+        let failed_check = r#"[{"__typename":"CheckRun","status":"COMPLETED","conclusion":"FAILURE"},
+            {"__typename":"StatusContext","state":"SUCCESS"}]"#;
+        let failed_status = r#"[{"__typename":"StatusContext","state":"ERROR"}]"#;
+        let running = r#"[{"__typename":"CheckRun","status":"IN_PROGRESS","conclusion":""}]"#;
+        for (merge_state, review, checks, expected) in [
+            (
+                "BLOCKED",
+                "REVIEW_REQUIRED",
+                failed_check,
+                OriginWait::FailingCheck,
+            ),
+            ("BLOCKED", "", failed_status, OriginWait::FailingCheck),
+            (
+                "BLOCKED",
+                "CHANGES_REQUESTED",
+                running,
+                OriginWait::ChangesRequested,
+            ),
+            ("BLOCKED", "REVIEW_REQUIRED", running, OriginWait::Review),
+            ("BLOCKED", "APPROVED", running, OriginWait::Origin),
+            ("CLEAN", "APPROVED", "[]", OriginWait::Merge),
+            ("UNSTABLE", "", "[]", OriginWait::Merge),
+            ("BEHIND", "", "[]", OriginWait::Behind),
+            ("DRAFT", "", "[]", OriginWait::Draft),
+            ("UNKNOWN", "", "[]", OriginWait::Origin),
+            ("SOMETHING_NEW", "", "[]", OriginWait::Origin),
+        ] {
+            let state = view(&format!(
+                r#"{{"mergeCommit":null,"mergeable":"MERGEABLE","state":"OPEN",
+                    "mergeStateStatus":"{merge_state}","reviewDecision":"{review}",
+                    "statusCheckRollup":{checks}}}"#
+            ))
+            .unwrap();
+            assert_eq!(
+                state,
+                PullRequestState::Open {
+                    mergeable: Mergeable::Yes,
+                    waits_for: expected,
+                },
+                "{merge_state}, {review}, {checks}"
             );
         }
     }

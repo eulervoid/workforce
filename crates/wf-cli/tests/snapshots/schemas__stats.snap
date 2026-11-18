@@ -3,7 +3,7 @@ source: crates/wf-cli/tests/schemas.rs
 expression: "Envelope::new(view::stats_view(&state, 10_000))"
 ---
 {
-  "schema": 10,
+  "schema": 11,
   "data": {
     "workforce": {
       "done_lately": 0,

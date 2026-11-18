@@ -64,6 +64,7 @@ pub const REVIEW: Hint = Hint::key("v", KeyCode::Char('v'), "review");
 pub const REVIEW_IN_DIFF: Hint = Hint::key("R", KeyCode::Char('R'), "review");
 pub const DIFF: Hint = Hint::key("D", KeyCode::Char('D'), "diff");
 pub const MARK_READ: Hint = Hint::key("M", KeyCode::Char('M'), "mark read");
+pub const PULL_REQUEST: Hint = Hint::key("b", KeyCode::Char('b'), "pull request");
 
 pub const BACK: Hint = Hint::key("esc", KeyCode::Esc, "back");
 pub const JUMP_BACK: Hint = Hint::keys("ctrl+o", "back from link");
@@ -158,6 +159,7 @@ pub const HELP: &[Section] = &[
             Hint::keys("", "enter with no text applies, esc drops"),
             Hint::keys("D", "the diff"),
             Hint::keys("w", "the work at a comment"),
+            Hint::keys("b", "its pull request, in the browser"),
         ],
     },
     Section {

@@ -3,7 +3,8 @@ use crate::identity::Actor;
 use crate::item::{ItemEntry, ItemState};
 use crate::lifecycle::{
     AfterEnd, AfterFailedChecks, AfterPullRequest, AtOrigin, Closing, Finish, Interruption,
-    MergeFailure, MergePlan, Mergeable, OriginWork, PullRequestState, SessionEnd, TurnOutcome,
+    MergeFailure, MergePlan, Mergeable, OriginWait, OriginWork, PullRequestState, SessionEnd,
+    TurnOutcome,
 };
 use crate::session::{CommitId, EndReason, MachineFault, SessionRole, Verdict};
 use crate::state::State;
@@ -1336,7 +1337,10 @@ fn at_origin(pull_request: Option<PullRequestState>, branch: Option<CommitId>) -
 }
 
 fn open(mergeable: Mergeable) -> Option<PullRequestState> {
-    Some(PullRequestState::Open { mergeable })
+    Some(PullRequestState::Open {
+        mergeable,
+        waits_for: OriginWait::Origin,
+    })
 }
 
 #[test]

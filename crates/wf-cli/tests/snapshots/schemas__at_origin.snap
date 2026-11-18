@@ -1,0 +1,43 @@
+---
+source: crates/wf-cli/tests/schemas.rs
+expression: "Envelope::new(serde_json::json!({\n    \"merging\": detail.merging, \"waiting\": detail.waiting, \"status_at_origin\":\n    status.at_origin, \"inbox\": inbox,\n}))"
+---
+{
+  "schema": 11,
+  "data": {
+    "merging": {
+      "step": "at_origin",
+      "url": "https://github.com/owner/repo/pull/12",
+      "waits_for": "review",
+      "waits_on_you": true
+    },
+    "waiting": [
+      {
+        "kind": "at_origin",
+        "heading": "waits at origin",
+        "what": "a review is required at the origin: https://github.com/owner/repo/pull/12",
+        "points_to": []
+      }
+    ],
+    "status_at_origin": [
+      {
+        "item": "rzq4ahyuygzloz63xxspqhty5rktmtc6fqbc73773rhbu7flbiyq",
+        "title": "Implement feed sync",
+        "url": "https://github.com/owner/repo/pull/12",
+        "waits_for": "review",
+        "waits_on_you": true
+      }
+    ],
+    "inbox": [
+      {
+        "kind": "at_origin",
+        "item": "rzq4ahyuygzloz63xxspqhty5rktmtc6fqbc73773rhbu7flbiyq",
+        "session": null,
+        "title": "Implement feed sync",
+        "what": "a review is required at the origin: https://github.com/owner/repo/pull/12",
+        "passed": [],
+        "url": "https://github.com/owner/repo/pull/12"
+      }
+    ]
+  }
+}

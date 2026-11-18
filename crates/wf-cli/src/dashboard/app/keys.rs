@@ -268,6 +268,11 @@ impl App {
                 });
                 Acted::Handled
             }
+            KeyCode::Char('b') => {
+                Acted::from(self.pull_request().map(|url| Effect::OpenPullRequest {
+                    url: url.to_owned(),
+                }))
+            }
             KeyCode::Char('M') => Acted::from(
                 self.mentions_to_read()
                     .map(|(item, up_to)| Effect::MarkMentionsRead { item, up_to }),

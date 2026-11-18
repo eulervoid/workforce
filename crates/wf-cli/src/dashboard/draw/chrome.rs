@@ -15,8 +15,8 @@ use crate::dashboard::hint::{
     ALLOW, ANSWER, ANSWER_IN_EDITOR, BACK, CHANGE, CHANGE_FILTER, CLEAR_FILTER, COMMENT, DENY,
     DIFF, DROP, EDIT, EDIT_MARKED, EXTEND, FILE, FILTER, FOLD, FOLLOW, FULL, GROUP, Hint, ITEM,
     JUMP_BACK, KEYS, MARK, MARK_OVER, MARK_READ, MOVE, MOVE_MARKED, NEXT_SESSION, OPEN, OPEN_DIFF,
-    OPEN_SESSION, PAGER, PRIORITY, READINESS, REVIEW, REVIEW_IN_DIFF, SCROLL, SELECT, UNMARK,
-    UNSELECT, WORK_AT,
+    OPEN_SESSION, PAGER, PRIORITY, PULL_REQUEST, READINESS, REVIEW, REVIEW_IN_DIFF, SCROLL, SELECT,
+    UNMARK, UNSELECT, WORK_AT,
 };
 use crate::dashboard::snapshot::Detail;
 use crate::dashboard::snapshot::{InView, InboxEntry, MovedBack, SessionInfo};
@@ -432,6 +432,9 @@ pub(super) fn hints(app: &App) -> Vec<Hint> {
     if app.mentions_to_read().is_some() {
         acts.push(MARK_READ);
     }
+    if app.pull_request().is_some() {
+        acts.push(PULL_REQUEST);
+    }
     for entry in app.subjects() {
         let keys: &[Hint] = match entry {
             InboxEntry::Permission { .. } => &[ALLOW, DENY],
@@ -439,11 +442,13 @@ pub(super) fn hints(app: &App) -> Vec<Hint> {
             // In the diff, `v` selects lines.
             InboxEntry::Review { .. } if app.diff_has_keys() => &[REVIEW_IN_DIFF],
             InboxEntry::Review { .. } => &[REVIEW, DIFF],
+            // The key of the pull request is hinted for the item.
             InboxEntry::Notice { .. }
             | InboxEntry::MachineFault { .. }
             | InboxEntry::LostPush { .. }
             | InboxEntry::UnrelatedTarget { .. }
-            | InboxEntry::RewrittenOrigin { .. } => &[],
+            | InboxEntry::RewrittenOrigin { .. }
+            | InboxEntry::AtOrigin { .. } => &[],
         };
         for key in keys {
             if !acts.contains(key) {

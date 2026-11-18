@@ -149,16 +149,21 @@ pub fn run(cli: Cli, data: DataDir, cwd: &Path) -> anyhow::Result<()> {
             let workspace = Workspace::open(data, cwd, refold)?;
             let checkout_target = follow_target(json, &workspace, Movable::Checkout);
             let machine_faults = workspace.machine_faults()?;
+            let merges = workspace.merges()?;
             let waiting_on_you = view::waiting_on_you(
                 workspace.state(),
                 workspace.device_key(),
-                &workspace.held_permissions()?,
-                &machine_faults,
+                view::DaemonKept {
+                    held: &workspace.held_permissions()?,
+                    machine_faults: &machine_faults,
+                    merges: &merges,
+                },
             );
             let awaited = workspace.awaited_commits()?;
             let presence = workspace.presence()?;
             let context = view::StatusContext {
                 machine_faults: &machine_faults,
+                merges: &merges,
                 awaited: &awaited,
                 own: Some(workspace.device_key()),
                 presence: presence.as_ref(),
@@ -195,8 +200,11 @@ pub fn run(cli: Cli, data: DataDir, cwd: &Path) -> anyhow::Result<()> {
             let views = view::inbox_views(
                 workspace.state(),
                 workspace.device_key(),
-                &workspace.held_permissions()?,
-                &workspace.machine_faults()?,
+                view::DaemonKept {
+                    held: &workspace.held_permissions()?,
+                    machine_faults: &workspace.machine_faults()?,
+                    merges: &workspace.merges()?,
+                },
             );
             emit(json, &views, |views| render::inbox(views))
         }

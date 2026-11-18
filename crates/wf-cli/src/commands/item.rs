@@ -514,7 +514,12 @@ fn show(json: bool, mode: Mode, workspace: &Workspace, id: ItemId) -> anyhow::Re
                 item,
                 &events,
             );
-            detail.merging = view::merging(state, &workspace.merges()?, id, wf_store::now_ms());
+            detail.set_merging(view::merging(
+                state,
+                &workspace.merges()?,
+                id,
+                wf_store::now_ms(),
+            ));
             emit_paged(json, mode, &detail, render::item_detail)
         }
     }

@@ -26,7 +26,7 @@ use wf_net::{ChangesAnswer, DiffAnswer, WorkAt};
 use crate::caller::{Caller, Token};
 use crate::founding::Founding;
 
-pub const PROTOCOL_VERSION: u32 = 39;
+pub const PROTOCOL_VERSION: u32 = 40;
 
 /// A frame holds this many events at most, so a long log does not need one huge frame.
 pub const EVENTS_PER_PAGE: usize = 512;
@@ -156,7 +156,8 @@ pub enum Call {
     /// target branch that shares no history with the tip the log names.
     MachineFaults,
     /// The approved work on its way to the target branch through this machine's merge task, as
-    /// `Vec<MergeProgress>` in the order it is merged: the merge being made, then those that wait.
+    /// `Vec<MergeProgress>` in the order it is merged: the merge being made, then those that wait,
+    /// then in merge mode `origin` the open pull requests this machine follows.
     Merges,
     /// What the caches in the agent repositories of the workforce took when the daemon last checked them
     /// against the budget of the machine config, as `Option<CacheUsage>`; `None` without a budget.
@@ -358,6 +359,13 @@ mod tests {
                 step: MergeStep::CheckingTarget {
                     check: wf_core::name::CommandName::new("test").unwrap(),
                     since_ms: 5_000,
+                },
+            },
+            MergeProgress {
+                item: other,
+                step: MergeStep::AtOrigin {
+                    url: "https://github.com/owner/repo/pull/12".into(),
+                    waits_for: wf_core::lifecycle::OriginWait::Review,
                 },
             },
         ];
@@ -788,7 +796,7 @@ mod tests {
         ),
     ];
 
-    const GOLDEN_PROTOCOL_VERSION: u32 = 39;
+    const GOLDEN_PROTOCOL_VERSION: u32 = 40;
     const GOLDEN_REPLIES: [(&str, usize, &str); 12] = [
         (
             "State",
@@ -807,13 +815,13 @@ mod tests {
         ),
         (
             "MachineFaults",
-            7,
-            "bovydieful7nd7oowkccyvvze6shn3t4owmgt4o6vjysgv7ntaaa",
+            8,
+            "ohqkteltkzetdqfyvtcs2jufvdrzyzg4klr5ai4q7wwcuevrkxfq",
         ),
         (
             "Merges",
-            224,
-            "rqfxyhq5gxoemtgsdmvnjme76ewvgd3dcezykaqfu75bhawduguq",
+            297,
+            "7sqchxjhiridmbwsletjfpoo3c3g6r3oyhzjoyu4f6znwfetyocq",
         ),
         (
             "CacheUsage",

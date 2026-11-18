@@ -11,7 +11,7 @@ use wf_core::event::{Commented, EventBody, MergeClaimed, Merged};
 use wf_core::id::{CommentId, HashId, ItemId, SessionId, WorkforceId};
 use wf_core::identity::{Actor, DeviceKey, PrincipalKey};
 use wf_core::item::{ItemEntry, ItemState};
-use wf_core::lifecycle::{MergeFailure, MergePlan};
+use wf_core::lifecycle::{MergeFailure, MergePlan, OriginWait};
 use wf_core::name::CommandName;
 use wf_core::policy::MergeMode;
 use wf_core::review::PendingMerge;
@@ -89,6 +89,9 @@ pub enum MergeStep {
     /// The check `check`, which failed on the merge, runs on the target's own tree since
     /// `since_ms`, to tell whether the failure is the work's fault.
     CheckingTarget { check: CommandName, since_ms: u64 },
+    /// In merge mode `origin`: its pull request `url` is open at the origin, which merges it, and
+    /// waits for `waits_for`.
+    AtOrigin { url: String, waits_for: OriginWait },
 }
 
 /// The merges of one workforce that wait for its merge task, which makes them one after the
