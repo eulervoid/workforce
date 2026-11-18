@@ -384,7 +384,8 @@ struct Turn {
 /// How long [`Conversation::close`] waits for the agent to exit before it kills it.
 const CLOSE_GRACE: Duration = Duration::from_secs(10);
 
-/// How often a turn checks how long the agent has been silent.
+/// How often a turn checks how long the agent has been silent, at most: a tenth of the limit,
+/// so that a short limit is not overrun by a whole check.
 const SILENCE_CHECK: Duration = Duration::from_secs(1);
 
 /// How many tool calls without text between them end a block, as text after them does.
@@ -437,6 +438,7 @@ impl Conversation {
         let asking = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let waiting = Arc::clone(&asking);
         let silence_limit = launch.silence_limit;
+        let silence_check = SILENCE_CHECK.min(silence_limit / 10);
         // While a loaded session replays its history, the updates are neither recorded nor heard.
         let replaying = Arc::new(AtomicBool::new(false));
         let muted = Arc::clone(&replaying);
@@ -665,7 +667,7 @@ impl Conversation {
                                         Ok(()) => Error::Ended,
                                     });
                                 }
-                                () = tokio::time::sleep(SILENCE_CHECK) => {
+                                () = tokio::time::sleep(silence_check) => {
                                     let heard = *heard_at
                                         .lock()
                                         .unwrap_or_else(|poisoned| poisoned.into_inner());

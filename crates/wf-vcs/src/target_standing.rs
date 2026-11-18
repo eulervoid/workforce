@@ -322,12 +322,6 @@ mod tests {
     }
 
     #[test]
-    fn a_checkout_at_the_target_is_the_same() {
-        let (repo, bare) = checkout_and_bare();
-        assert_eq!(standing(&repo, &bare), Some(TargetStanding::Same));
-    }
-
-    #[test]
     fn commits_never_pushed_put_the_checkout_ahead() {
         let (repo, bare) = checkout_and_bare();
         commit_in_checkout(&repo, "a.txt");
@@ -339,34 +333,35 @@ mod tests {
     }
 
     #[test]
-    fn merges_not_pulled_put_the_checkout_behind_without_a_fetch() {
+    fn merges_not_pulled_put_the_checkout_behind_and_commits_on_both_sides_diverge() {
         let (repo, bare) = checkout_and_bare();
-        advance_bare(&repo, &bare, 3);
+        assert_eq!(standing(&repo, &bare), Some(TargetStanding::Same));
+        advance_bare(&repo, &bare, 2);
         assert_eq!(
             standing(&repo, &bare),
-            Some(TargetStanding::Behind { commits: 3 })
+            Some(TargetStanding::Behind { commits: 2 }),
+            "without a fetch"
         );
-    }
-
-    #[test]
-    fn behind_after_a_fetch_is_counted_in_the_checkout() {
-        let (repo, bare) = checkout_and_bare();
-        advance_bare(&repo, &bare, 1);
         git_in(&repo.directory(), &["fetch", "--quiet", "wf"]);
         assert_eq!(
             standing(&repo, &bare),
-            Some(TargetStanding::Behind { commits: 1 })
+            Some(TargetStanding::Behind { commits: 2 }),
+            "counted in the checkout after a fetch"
         );
-    }
-
-    #[test]
-    fn commits_on_both_sides_diverge_whichever_repository_has_both() {
-        let (repo, bare) = checkout_and_bare();
         advance_bare(&repo, &bare, 1);
+        assert_eq!(
+            standing(&repo, &bare),
+            Some(TargetStanding::Behind { commits: 3 }),
+            "some fetched, one not"
+        );
         commit_in_checkout(&repo, "a.txt");
         assert_eq!(standing(&repo, &bare), Some(TargetStanding::Diverged));
         git_in(&repo.directory(), &["fetch", "--quiet", "wf"]);
-        assert_eq!(standing(&repo, &bare), Some(TargetStanding::Diverged));
+        assert_eq!(
+            standing(&repo, &bare),
+            Some(TargetStanding::Diverged),
+            "whichever repository has both"
+        );
     }
 
     #[test]

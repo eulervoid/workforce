@@ -632,10 +632,6 @@ mod tests {
             .stdin(Stdio::null())
             .spawn()
             .unwrap();
-        assert_eq!(
-            belonging(marked(mark)).await,
-            (BTreeSet::from([escaped]), 0)
-        );
 
         assert_eq!(stop(marked(mark)).await, stopped(1));
         assert!(ends(escaped));

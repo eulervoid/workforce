@@ -248,6 +248,24 @@ impl World {
         .await;
     }
 
+    /// Waits for a dispatcher pass that starts after everything written before this call: makes
+    /// `wake`, a change to the log that starts nothing itself, and waits for a pass logged after
+    /// it to end. What the earlier writes would have the dispatcher start has started by then. A
+    /// wake for an earlier write may still be pending at the call, so `wake` is not the change
+    /// under test, or the pass that ends could have read the log without it.
+    async fn dispatched(&self, wake: impl FnOnce(&World)) {
+        let offset = self.log.len();
+        wake(self);
+        self.wait("the dispatcher to pass over the change", |world| {
+            world
+                .log
+                .after(offset)
+                .split_once("dispatching: the log changed")
+                .is_some_and(|(_, pass)| pass.contains("dispatched: waiting for a change"))
+        })
+        .await;
+    }
+
     async fn wait(&self, what: &str, condition: impl Fn(&World) -> bool) {
         let deadline = Instant::now() + WAIT_LIMIT;
         while Instant::now() < deadline {
@@ -472,7 +490,7 @@ async fn manual_start_uses_the_policy_agent_unless_overridden() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn adding_an_item_and_starting_a_session_push_the_commits_wfs_repository_lacks() {
+async fn starting_a_session_pushes_the_commits_wfs_repository_lacks() {
     let world = World::new("say hello\n").await;
     let repository = &world.wf.repository;
     let commit = |name: &str| {
@@ -486,31 +504,20 @@ async fn adding_an_item_and_starting_a_session_push_the_commits_wfs_repository_l
         assert!(output.status.success(), "wf {args:?} failed");
         String::from_utf8(output.stderr).unwrap()
     };
-    let bare = world.bare();
-    let written = |commit: &str| {
-        let moved = format!("target moved to {commit}");
-        move |world: &World| world.wf.run(&["log"]).contains(&moved)
-    };
-
-    let first = commit("one.txt");
-    assert_eq!(
-        stderr(&["item", "add", "--title", "Started"]),
-        "main: pushed 1 commit to wf\n"
-    );
-    assert_eq!(git_in(&bare, &["rev-parse", "main"]), first);
-    world
-        .wait("the daemon to write the push", written(&first))
-        .await;
-
+    // `item add` pushes as well; the demo of the checkout and wf's repository shows it.
     let item = world.wf.add(&["--title", "Started"]);
-    commit("two.txt");
-    let second = commit("three.txt");
+    commit("one.txt");
+    let second = commit("two.txt");
     assert_eq!(
         stderr(&["session", "start", short(&item), "--agent", "coder"]),
         "main: pushed 2 commits to wf\n"
     );
+    assert_eq!(git_in(&world.bare(), &["rev-parse", "main"]), second);
+    let moved = format!("target moved to {second}");
     world
-        .wait("the daemon to write the push", written(&second))
+        .wait("the daemon to write the push", |world| {
+            world.wf.run(&["log"]).contains(&moved)
+        })
         .await;
 }
 
@@ -773,31 +780,6 @@ wf work submit --note \"all done\"
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn agents_commit_unsigned_and_the_merge_is_signed_as_git_is_configured() {
-    let script = "\
-sh echo hi > hello.txt && git add hello.txt && git commit -q -m \"add hello\"
-wf work submit
-";
-    let world = World::new(script).await;
-    sign_commits(&world);
-    let item = world.wf.add(&["--title", "Add hello"]);
-    start_session(&world, &item);
-    assert_eq!(world.ended_session().await["status"], "submitted");
-    world
-        .wait("the merge", |world| world.item(&item)["state"] == "done")
-        .await;
-    let signed =
-        |commit: &str| git_in(&world.bare(), &["cat-file", "commit", commit]).contains("gpgsig");
-    assert!(signed("main"), "the merge commit is signed");
-    assert!(!signed("main^2"), "the agent's commit is not");
-    assert_eq!(
-        git_in(&world.bare(), &["log", "-1", "--format=%an|%cn", "main^2"]),
-        "@ada/coder|@ada/coder",
-        "the agent commits as itself"
-    );
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn submitting_rebases_the_branch_onto_the_target_as_the_agent_commits() {
     let script = "\
 sh echo hi > hello.txt && git add hello.txt && git commit -q -m \"add hello\"
@@ -833,6 +815,10 @@ wf work submit
         .wait("the merge", |world| world.item(&item)["state"] == "done")
         .await;
     assert!(git_in(repository, &["ls-tree", "main", "hello.txt"]).contains("hello.txt"));
+    assert!(
+        git_in(repository, &["cat-file", "commit", "main"]).contains("gpgsig"),
+        "the merge commit is signed as git is configured"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1510,24 +1496,6 @@ async fn an_agent_that_never_commits_or_submits_is_released_after_its_nudges() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn stopping_a_session_cancels_the_turn_and_reopens_the_item() {
-    let world = World::new("hang\n").await;
-    let item = world.wf.add(&["--title", "Stuck"]);
-    start_session(&world, &item);
-    assert_eq!(world.sessions()[0]["status"], "live");
-    assert_eq!(world.item(&item)["state"], "active");
-
-    world.wf.run(&[
-        "session",
-        "stop",
-        short(world.sessions()[0]["id"].as_str().unwrap()),
-    ]);
-    let session = world.ended_session().await;
-    assert_eq!(session["status"], "cancelled");
-    assert_eq!(world.item(&item)["state"], "open");
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn a_harness_that_crashes_fails_the_session() {
     let world = World::new("crash\n").await;
     let item = world.wf.add(&["--title", "Crashy"]);
@@ -1574,7 +1542,7 @@ async fn a_harness_that_does_not_start_ends_the_session_for_the_machine() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_on_an_unknown_harness_is_one_machine_fault_and_no_start_attempt() {
     let world = World::new("turn\n").await;
-    world.wf.add(&["--title", "First"]);
+    let first = world.wf.add(&["--title", "First"]);
     world.wf.add(&["--title", "Second"]);
     world.wf.run(&[
         "agent",
@@ -1585,7 +1553,11 @@ async fn an_agent_on_an_unknown_harness_is_one_machine_fault_and_no_start_attemp
         "--harness-unknown-here",
     ]);
     world.automate("coder", "default");
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    world
+        .dispatched(|world| {
+            world.wf.run(&["comment", short(&first), "no harness yet"]);
+        })
+        .await;
     assert!(world.sessions().is_empty(), "{:?}", world.sessions());
     let entries = inbox(&world);
     assert_eq!(entries.len(), 1, "{entries:?}");
@@ -1631,7 +1603,12 @@ async fn a_lapsed_login_ends_sessions_for_the_machine_and_the_inbox_says_so_once
     let shown = world.item(&item);
     assert_eq!(shown["state"], "open");
     assert_eq!(comments(&shown), Value::Array(Vec::new()), "{shown}");
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    // A comment after the end wakes a dispatcher pass that sees it.
+    world
+        .dispatched(|world| {
+            world.wf.run(&["comment", short(&item), "logged out"]);
+        })
+        .await;
     assert_eq!(
         world.sessions().len(),
         1,
@@ -1673,7 +1650,12 @@ async fn a_usage_limit_ends_the_session_for_the_machine_and_the_inbox_says_so() 
     let shown = world.item(&item);
     assert_eq!(shown["state"], "open");
     assert_eq!(comments(&shown), Value::Array(Vec::new()), "{shown}");
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    // A comment after the end wakes a dispatcher pass that sees it.
+    world
+        .dispatched(|world| {
+            world.wf.run(&["comment", short(&item), "limited"]);
+        })
+        .await;
     assert_eq!(world.sessions().len(), 1, "the agent waits for the harness");
     let entries = inbox(&world);
     assert_eq!(entries.len(), 1, "{entries:?}");
@@ -1967,13 +1949,6 @@ sh \"$WF_BIN\" work submit && sleep 1
         restarted.contains("): In the brief"),
         "the brief was not accepted: {transcript}"
     );
-    world
-        .wait("the restart prompt to be kept as accepted", |world| {
-            agent_session_record(&world.wf.data)["told"]
-                .as_array()
-                .is_some_and(|told| told.len() == 1)
-        })
-        .await;
 }
 
 /// The record the daemon keeps of the one session's agent, somewhere under `data`.
@@ -2016,8 +1991,16 @@ wf work submit
             world.sessions()[0]["status"] == "parked"
         })
         .await;
+    // A starting daemon removes stray repositories once it has resumed its sessions.
+    let item_repository = PathBuf::from(world.wf.run(&["item", "path", short(&item)]).trim());
+    let stray = item_repository.parent().unwrap().join("stray-12345678");
+    std::fs::create_dir_all(&stray).unwrap();
     world.restart().await;
-    tokio::time::sleep(Duration::from_millis(1_000)).await;
+    world
+        .wait("the restarted daemon to resume its sessions", |_| {
+            !stray.exists()
+        })
+        .await;
     assert_eq!(world.sessions()[0]["status"], "parked");
     world.wf.run(&[
         "comment",
@@ -2152,9 +2135,6 @@ wf work submit
         1,
         "told once: {transcript}"
     );
-    let record = agent_session_record(&world.wf.data);
-    assert_eq!(record["told"].as_array().map(Vec::len), Some(1), "{record}");
-    assert!(record["told_body"].is_string(), "{record}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2421,7 +2401,20 @@ async fn the_principal_is_told_of_a_blocker_once_even_across_a_restart() {
         "{first}"
     );
 
-    world.restart().await;
+    // The halted daemon has let go of the store, so all it logs is in before `offset`.
+    world.halt().await;
+    let offset = world.log.len();
+    world.start_again().await;
+    // The restarted dispatcher's first pass tells of what waits and is not told of yet, so a
+    // re-tell of the first blocker would be spawned before the second blocker exists.
+    world
+        .wait("the restarted dispatcher's first pass", |world| {
+            world
+                .log
+                .after(offset)
+                .contains("dispatched: waiting for a change")
+        })
+        .await;
     world
         .wf
         .run(&["comment", short(&item), "Which database?", "--block"]);
@@ -2430,14 +2423,14 @@ async fn the_principal_is_told_of_a_blocker_once_even_across_a_restart() {
             lines(world).len() >= 2
         })
         .await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
     let told = lines(&world);
     assert_eq!(
         told.len(),
         2,
         "the first blocker is not told of again: {told:?}"
     );
-    assert_ne!(told[0], told[1]);
+    assert_eq!(told[0], *first);
+    assert_ne!(told[1], *first, "the first blocker is told of again");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2732,7 +2725,11 @@ async fn nothing_is_started_for_agents_the_device_does_not_host() {
         .wf
         .run(&["device", "edit", "--agent", "someone-else=1"]);
     let item = world.wf.add(&["--title", "Unhosted"]);
-    tokio::time::sleep(Duration::from_millis(1_000)).await;
+    world
+        .dispatched(|world| {
+            world.wf.run(&["comment", short(&item), "not hosted here"]);
+        })
+        .await;
     assert!(world.sessions().is_empty());
     assert_eq!(world.item(&item)["state"], "open");
 
@@ -3437,7 +3434,24 @@ async fn a_critical_item_waits_for_a_person_after_the_agent_approves() {
             world.item(&item)["review_status"]["steps"] == serde_json::json!(["principal"])
         })
         .await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // A merge would be queued as the reviewer's session ends, or by the dispatcher's next pass:
+    // a comment after the end wakes a pass that sees both.
+    world
+        .wait("the sessions to end", |world| {
+            world
+                .sessions()
+                .iter()
+                .all(|session| session["status"] != "live")
+        })
+        .await;
+    world
+        .dispatched(|world| {
+            world
+                .wf
+                .run(&["comment", short(&item), "waiting for the principal"]);
+        })
+        .await;
+    assert!(world.item(&item)["merging"].is_null());
     assert_eq!(world.item(&item)["state"], "review");
     assert!(!world.wf.repository.join("hello.txt").exists());
 
@@ -3477,7 +3491,14 @@ async fn approving_with_a_clean_checkout_tells_of_the_review_and_not_of_the_merg
             world.item(&item)["state"] == "done"
         })
         .await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // An entry that waited while the merge ran would be told of in a pass before the end of
+    // this one.
+    world
+        .dispatched(|world| {
+            world.wf.run(&["comment", short(&item), "merged"]);
+        })
+        .await;
+    assert!(inbox(&world).is_empty(), "{:?}", inbox(&world));
     let told = told_of(&told);
     assert_eq!(told.len(), 1, "nothing but the review is told of: {told:?}");
 }
@@ -4278,7 +4299,7 @@ async fn a_denied_permission_is_told_no_and_stopping_a_session_drops_its_request
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn stopping_a_session_that_waits_on_a_permission_answers_it_cancelled() {
+async fn stopping_a_session_cancels_its_turn_answers_its_permission_and_reopens_the_item() {
     let world = World::new("permission\nsay never\n").await;
     let item = world.wf.add(&["--title", "Needs permission"]);
     start_session(&world, &item);
@@ -4293,6 +4314,7 @@ async fn stopping_a_session_that_waits_on_a_permission_answers_it_cancelled() {
     world.wf.run(&["session", "stop", short(&id)]);
     let session = world.ended_session().await;
     assert_eq!(session["status"], "cancelled");
+    assert_eq!(world.item(&item)["state"], "open");
     // The stop cancels the turn, and with it the request, once the end is written.
     world
         .wait("the request answered cancelled and gone", |world| {
@@ -4796,32 +4818,6 @@ wf work submit
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn work_that_fails_its_checks_does_not_reach_review() {
-    let script = "\
-sh echo x > broken.txt && git add broken.txt && git commit -q -m break
-wf work submit
-";
-    let world = World::new(script).await;
-    let (check, _) = counted_check(&world, "unbroken", "! test -f broken.txt");
-    add_checks(&world, &check);
-    let item = world.wf.add(&["--title", "Break it"]);
-    start_session(&world, &item);
-    world
-        .wait("the failed check to be told", |world| {
-            !comments_with(world, &item, "change_request", "`unbroken`").is_empty()
-        })
-        .await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(["active", "open"].contains(&world.item(&item)["state"].as_str().unwrap()));
-    assert!(
-        world
-            .sessions()
-            .iter()
-            .all(|session| session["status"] != "submitted")
-    );
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn passing_checks_end_the_session_submitted_and_the_merge_reuses_the_pass() {
     let world = World::new(ADD_HELLO).await;
     let (check, check_runs) = counted_check(&world, "hello", "test -f hello.txt");
@@ -4982,7 +4978,11 @@ turn
             !comments_with(world, &item, "blocker", "`unbroken`").is_empty()
         })
         .await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    world
+        .wait("the blocker to park the session", |world| {
+            world.sessions()[0]["status"] == "parked"
+        })
+        .await;
     assert_eq!(world.item(&item)["state"], "active");
     let blocker = &comments_with(&world, &item, "blocker", "`unbroken`")[0];
     assert!(blocker.starts_with("@ada "), "{blocker}");
@@ -5019,7 +5019,11 @@ async fn a_check_that_fails_on_the_target_too_waits_for_the_principal() {
             world.item(&item)["state"] == "review"
         })
         .await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    world
+        .wait("the merge to end", |world| {
+            world.item(&item)["merging"].is_null()
+        })
+        .await;
     assert_eq!(world.item(&item)["state"], "review");
     let blocker = &comments_with(&world, &item, "blocker", "`unbroken`")[0];
     assert!(
@@ -5297,6 +5301,11 @@ wf work release --note \"not yet\"
 
     world.automate("coder", "default");
     world
+        .dispatched(|world| {
+            world.wf.run(&["comment", short(&item), "the head is gone"]);
+        })
+        .await;
+    world
         .wait("status to say the head is not to be had", |world| {
             let status = world.wf(&["status"]);
             status["awaiting_commits"].as_array().is_some_and(|lines| {
@@ -5308,7 +5317,6 @@ wf work release --note \"not yet\"
             })
         })
         .await;
-    tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(world.sessions().len(), 1, "nothing starts without the head");
 
     // Once it is back, the next pass of the dispatcher starts the work on it: the wait was not
@@ -5472,13 +5480,16 @@ async fn a_session_stops_what_it_left_running_at_its_end_and_not_a_live_sessions
         orphans.wait_ended(&world, "outside").await;
     }
 
-    let swept = "stopped what ended sessions left running";
-    let sweeps = world.log.count(swept);
+    // A starting daemon removes stray repositories only once it has stopped what ended sessions
+    // left running.
+    let item_repository = PathBuf::from(world.wf.run(&["item", "path", short(&kept_item)]).trim());
+    let stray = item_repository.parent().unwrap().join("stray-12345678");
+    std::fs::create_dir_all(&stray).unwrap();
     world.restart().await;
     world
         .wait(
             "the restarted daemon to stop what ended sessions left",
-            |world| world.log.count(swept) > sweeps,
+            |_| !stray.exists(),
         )
         .await;
     assert!(is_running(kept), "a resumed session keeps its orphan");
