@@ -451,12 +451,26 @@ pub fn list_top(
     top
 }
 
-/// `line` wrapped into rows of at most `width` columns, each character keeping its style.
-pub(super) fn break_line(line: Line<'static>, width: usize) -> Vec<Line<'static>> {
+/// Where a line too wide for its rows is broken.
+#[derive(Clone, Copy)]
+pub(super) enum BreakAt {
+    /// Between words, as prose reads; a word wider than a row at the row's edge.
+    Spaces,
+    /// At the row's edge, so code keeps its spaces where they were.
+    Edge,
+}
+
+/// A character of a line, with its style.
+type StyledChar = (char, Style);
+
+/// `line` broken into rows of at most `width` columns, each character keeping its style. The rows
+/// after the first continue under the indent the line starts with, its spaces and the bars of a
+/// quote or a notice, unless that leaves less than half a row.
+pub(super) fn break_line(line: Line<'static>, width: usize, at: BreakAt) -> Vec<Line<'static>> {
     if line.width() <= width {
         return vec![line];
     }
-    let styled: Vec<(char, Style)> = line
+    let styled: Vec<StyledChar> = line
         .spans
         .iter()
         .flat_map(|span| {
@@ -465,8 +479,40 @@ pub(super) fn break_line(line: Line<'static>, width: usize) -> Vec<Line<'static>
                 .map(|character| (character, span.style))
         })
         .collect();
-    let plain: String = styled.iter().map(|(character, _)| character).collect();
-    let mut rest = styled.into_iter().peekable();
+    // Each character of an indent takes one column.
+    let indent_width = styled
+        .iter()
+        .take_while(|(character, _)| matches!(character, ' ' | '│' | '┃'))
+        .count();
+    let indent_width = if indent_width * 2 <= width {
+        indent_width
+    } else {
+        0
+    };
+    let (indent, text) = styled.split_at(indent_width);
+    let room = width - indent_width;
+    let rows = match at {
+        BreakAt::Spaces => break_at_spaces(text, room),
+        BreakAt::Edge => break_at_edge(text, room),
+    };
+    rows.into_iter()
+        .map(|row| {
+            let mut spans: Vec<Span<'static>> = Vec::new();
+            for &(character, style) in indent.iter().chain(&row) {
+                match spans.last_mut() {
+                    Some(last) if last.style == style => last.content.to_mut().push(character),
+                    _ => spans.push(Span::styled(character.to_string(), style)),
+                }
+            }
+            Line::from(spans).style(line.style)
+        })
+        .collect()
+}
+
+/// `text` broken between words into rows of at most `width` columns.
+fn break_at_spaces(text: &[StyledChar], width: usize) -> Vec<Vec<StyledChar>> {
+    let plain: String = text.iter().map(|(character, _)| character).collect();
+    let mut rest = text.iter().copied();
     textwrap::wrap(
         &plain,
         textwrap::Options::new(width)
@@ -475,24 +521,39 @@ pub(super) fn break_line(line: Line<'static>, width: usize) -> Vec<Line<'static>
     )
     .iter()
     .map(|row| {
-        let mut spans: Vec<Span<'static>> = Vec::new();
-        for character in row.chars() {
-            // The whitespace the wrap dropped between rows has no place in the next one.
-            let (kept, style) = loop {
-                match rest.next() {
-                    Some((kept, style)) if kept == character => break (kept, style),
-                    Some(_) => {}
-                    None => break (character, Style::new()),
+        row.chars()
+            .map(|character| {
+                // The whitespace the wrap dropped between rows has no place in the next one.
+                loop {
+                    match rest.next() {
+                        Some((kept, style)) if kept == character => break (kept, style),
+                        Some(_) => {}
+                        None => break (character, Style::new()),
+                    }
                 }
-            };
-            match spans.last_mut() {
-                Some(last) if last.style == style => last.content.to_mut().push(kept),
-                _ => spans.push(Span::styled(kept.to_string(), style)),
-            }
-        }
-        Line::from(spans).style(line.style)
+            })
+            .collect()
     })
     .collect()
+}
+
+/// `text` broken into rows of at most `width` columns where it reaches them, each row holding at
+/// least one character.
+fn break_at_edge(text: &[StyledChar], width: usize) -> Vec<Vec<StyledChar>> {
+    let mut rows = vec![Vec::new()];
+    let mut used = 0;
+    for &(character, style) in text {
+        let columns = textwrap::core::display_width(character.encode_utf8(&mut [0; 4]));
+        if used + columns > width && used > 0 {
+            rows.push(Vec::new());
+            used = 0;
+        }
+        rows.last_mut()
+            .expect("rows start with one")
+            .push((character, style));
+        used += columns;
+    }
+    rows
 }
 
 #[cfg(test)]
@@ -501,7 +562,7 @@ mod tests {
     use ratatui::text::{Line, Span};
     use tui_input::Input;
 
-    use super::break_line;
+    use super::{BreakAt, break_line};
 
     use super::popups::visible_input;
 
@@ -525,6 +586,21 @@ mod tests {
     }
 
     #[test]
+    fn code_breaks_at_the_edge_under_its_indent_unless_that_leaves_less_than_half_a_row() {
+        let rows = |line: &str, width| -> Vec<String> {
+            break_line(Line::from(line.to_owned()), width, BreakAt::Edge)
+                .iter()
+                .map(ToString::to_string)
+                .collect()
+        };
+        assert_eq!(
+            rows("  │ a = b + c;", 8),
+            ["  │ a = ", "  │ b + ", "  │ c;"]
+        );
+        assert_eq!(rows("     a = b;", 8), ["     a =", " b;"]);
+    }
+
+    #[test]
     fn a_wide_styled_line_breaks_into_rows_that_fit_and_keep_their_styles() {
         let red = Style::new().fg(Color::Red);
         let blue = Style::new().fg(Color::Blue);
@@ -532,7 +608,7 @@ mod tests {
             Span::styled("alpha beta ", red),
             Span::styled("gamma delta", blue),
         ]);
-        let rows = break_line(line, 11);
+        let rows = break_line(line, 11, BreakAt::Spaces);
         assert!(rows.len() > 1);
         assert!(rows.iter().all(|row| row.width() <= 11));
         let cells: Vec<(String, Style)> = rows

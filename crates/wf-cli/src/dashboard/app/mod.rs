@@ -621,7 +621,7 @@ impl App {
         let lines = draw::ansi_text(&text)
             .lines
             .into_iter()
-            .flat_map(|line| draw::break_line(line, width))
+            .flat_map(|line| draw::break_line(line, width, draw::BreakAt::Spaces))
             .collect();
         self.log.shown = ShownLog {
             made_for: Some((self.log.revision, self.log.filter.clone(), width)),
