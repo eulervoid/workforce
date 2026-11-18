@@ -3491,7 +3491,13 @@ async fn approving_with_a_clean_checkout_tells_of_the_review_and_not_of_the_merg
             world.item(&item)["state"] == "done"
         })
         .await;
-    // Only what waits in the inbox is told of, and nothing waits any more.
+    // An entry that waited while the merge ran would be told of in a pass before the end of
+    // this one.
+    world
+        .dispatched(|world| {
+            world.wf.run(&["comment", short(&item), "merged"]);
+        })
+        .await;
     assert!(inbox(&world).is_empty(), "{:?}", inbox(&world));
     let told = told_of(&told);
     assert_eq!(told.len(), 1, "nothing but the review is told of: {told:?}");
