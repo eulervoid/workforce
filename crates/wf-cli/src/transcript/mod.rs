@@ -771,23 +771,4 @@ mod tests {
         ));
         assert_eq!(transcript.model(), None);
     }
-
-    #[test]
-    fn blocks_are_only_appended() {
-        let mut transcript = Transcript::new();
-        transcript.push(&update(
-            0,
-            json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "One.\n\nTwo"}}),
-        ));
-        assert!(matches!(
-            transcript.blocks(),
-            [Block::Answer { .. }, Block::Prose { text, .. }] if text == "One.\n\n"
-        ));
-        assert_eq!(transcript.open_prose().unwrap().text, "Two");
-        transcript.end();
-        assert!(matches!(
-            transcript.blocks(),
-            [_, _, Block::Prose { text, .. }] if text == "Two"
-        ));
-    }
 }

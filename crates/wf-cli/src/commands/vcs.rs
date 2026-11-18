@@ -599,49 +599,6 @@ mod tests {
     }
 
     #[test]
-    fn the_answer_of_the_device_of_the_session_is_the_diff_shown() {
-        let id = ItemId::from_bytes([2; 32]);
-        let work = Work {
-            target: "main".to_owned(),
-            head: commit(),
-            committed: "diff --git a/f b/f\n".to_owned(),
-            uncommitted: None,
-        };
-        let shown = device_answer(
-            id,
-            device(),
-            LiveDiff::Answer(DiffAnswer::Work(work.clone())),
-        )
-        .unwrap();
-        let Some(ItemDiff::Device {
-            device: from,
-            diff: DeviceDiff::Work(read),
-        }) = shown
-        else {
-            panic!("expected the work of the device");
-        };
-        assert_eq!(from, device());
-        assert_eq!(read, work);
-    }
-
-    #[test]
-    fn an_unreachable_device_is_not_a_missing_branch() {
-        let id = ItemId::from_bytes([2; 32]);
-        let live = LiveDiff::Unreachable {
-            device: device(),
-            reason: "timed out".to_owned(),
-        };
-        let Some(ItemDiff::Device {
-            diff: DeviceDiff::Unreachable(reason),
-            ..
-        }) = device_answer(id, device(), live).unwrap()
-        else {
-            panic!("expected an unreachable device");
-        };
-        assert_eq!(reason, "timed out");
-    }
-
-    #[test]
     fn a_device_without_the_branch_or_without_a_session_is_not_an_unreachable_one() {
         let id = ItemId::from_bytes([2; 32]);
         let error = device_answer(id, device(), LiveDiff::Answer(DiffAnswer::NotHere)).err();

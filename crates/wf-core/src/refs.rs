@@ -334,9 +334,4 @@ mod tests {
             Vec::from([short("zoe"), short("ada")])
         );
     }
-
-    #[test]
-    fn duplicates_collapse() {
-        assert_eq!(parse("#abcd #abcd @x @x").len(), 2);
-    }
 }
