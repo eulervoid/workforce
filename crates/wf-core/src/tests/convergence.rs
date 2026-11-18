@@ -856,7 +856,8 @@ fn mentions_read_on_two_devices_leave_the_same_inbox_whatever_order_they_arrive_
                 Waiting::Blocker { .. }
                 | Waiting::Proposal
                 | Waiting::PrincipalReview { .. }
-                | Waiting::Recovery { .. } => None,
+                | Waiting::Recovery { .. }
+                | Waiting::Draft => None,
             })
             .collect()
     };

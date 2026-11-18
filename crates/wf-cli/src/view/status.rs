@@ -730,7 +730,8 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
             Waiting::Blocker { .. }
             | Waiting::Proposal
             | Waiting::PrincipalReview { .. }
-            | Waiting::Mention { .. } => None,
+            | Waiting::Mention { .. }
+            | Waiting::Draft => None,
         })
         .collect();
     let ready_items = state.ready_items().len();

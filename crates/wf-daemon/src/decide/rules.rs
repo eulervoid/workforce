@@ -16,6 +16,20 @@ const SESSION_COMMANDS: &[&str] = &[
 /// checkout and `diff` hands its arguments to git, so neither is among them.
 const ITEM_SUBCOMMANDS: &[&str] = &["show", "list", "check", "path"];
 
+/// The flags of `wf item add` that take a value and that a draft may be given. `--review` and
+/// `--recovery` are not among them, as the principal sets an item's levels, nor `--edit`, which
+/// starts an editor.
+const DRAFT_VALUED_FLAGS: &[&str] = &[
+    "--title",
+    "-t",
+    "--type",
+    "--body",
+    "--priority",
+    "--lane",
+    "--label",
+    "--requires",
+];
+
 /// A command that may follow `wf` in a pipe: it only filters what `wf` prints, so it takes no file
 /// and has no flag that reads, writes or runs anything.
 struct Filter {
@@ -253,6 +267,11 @@ fn allowed_pipeline(pipeline: &[Vec<String>]) -> Option<String> {
         return None;
     }
     match first.as_slice() {
+        [wf, item, add, flags @ ..]
+            if wf == "wf" && item == "item" && add == "add" && adds_a_draft(flags) =>
+        {
+            Some("`wf item add --draft` waits for the principal".to_string())
+        }
         [wf, item, subcommand, ..]
             if wf == "wf" && item == "item" && ITEM_SUBCOMMANDS.contains(&subcommand.as_str()) =>
         {
@@ -266,6 +285,31 @@ fn allowed_pipeline(pipeline: &[Vec<String>]) -> Option<String> {
         }
         _ => None,
     }
+}
+
+/// Whether the flags after `wf item add` create a draft: `--draft` stands as a flag of its own, not
+/// as the value of another, and every other word is `--json` or a flag of [`DRAFT_VALUED_FLAGS`]
+/// with its value.
+fn adds_a_draft(flags: &[String]) -> bool {
+    let mut draft = false;
+    let mut words = flags.iter();
+    while let Some(word) = words.next() {
+        match word.as_str() {
+            "--draft" => draft = true,
+            "--json" => {}
+            flag if DRAFT_VALUED_FLAGS.contains(&flag) => {
+                if words.next().is_none() {
+                    return false;
+                }
+            }
+            flag => match flag.split_once('=') {
+                Some((name, _)) if name.starts_with("--") && DRAFT_VALUED_FLAGS.contains(&name) => {
+                }
+                Some(_) | None => return false,
+            },
+        }
+    }
+    draft
 }
 
 /// Whether the words after `wf` only name commands and end in `--help` or `-h`, so that `wf`
@@ -399,6 +443,31 @@ mod tests {
             "wf status | jq -r '.data[] | .id'",
         ] {
             assert!(allows(&request(command)).is_some(), "{command}");
+        }
+    }
+
+    #[test]
+    fn a_draft_is_allowed_and_any_other_new_item_is_passed_on() {
+        for command in [
+            "wf item add --draft --title 'Run the network tests outside Fence' --body 'Seen in #k3f7'",
+            "wf item add -t 'Flaky test' --label flaky --draft --json",
+            "wf item add --title='Flaky test' --priority P3 --draft",
+            "wf item add --draft --title x --body '--edit'",
+        ] {
+            assert!(allows(&request(command)).is_some(), "{command}");
+        }
+        for command in [
+            "wf item add --title 'Starts at once'",
+            "wf item add --title x --body --draft",
+            "wf item add --draft --edit",
+            "wf item add --draft --title x --recovery none",
+            "wf item add --draft --title x --review none",
+            "wf item add --draft --title",
+            "wf item add --draft --title x stray",
+            "wf item add --draft -tx",
+            "wf item add --draft=true --title x",
+        ] {
+            assert_eq!(allows(&request(command)), None, "{command}");
         }
     }
 

@@ -99,11 +99,12 @@ fn commands(text: &str) -> Vec<&str> {
 fn words(command: &str) -> Vec<String> {
     let mut words = Vec::new();
     let mut word = String::new();
-    let mut quoted = false;
+    let mut quote = None;
     for character in command.chars() {
         match character {
-            '"' => quoted = !quoted,
-            ' ' if !quoted => words.push(std::mem::take(&mut word)),
+            '"' | '\'' if quote.is_none() => quote = Some(character),
+            '"' | '\'' if quote == Some(character) => quote = None,
+            ' ' if quote.is_none() => words.push(std::mem::take(&mut word)),
             other => word.push(other),
         }
     }

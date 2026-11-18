@@ -812,13 +812,24 @@ mention the agent and were written since its previous session started (the agent
   [--done]`), build and run the tests near the change while working and leave the whole suite to the
   submission, which runs the policy's checks and says what failed (`wf check` stays for when it is
   worth it), ask with a blocker and end the turn, and end with `wf work submit --note` or
-  `release --note`.
+  `release --note`. Trouble outside the item (a flaky test, a tool in the way, a wrong or outdated
+  doc, a bug found on the way) becomes a draft task, not a fix on the side or a note; departing from
+  the brief in a protocol, an event or a file format is a blocker to the principal first, not a note
+  at submission.
 * **Review:** the commit and its diff (inline up to 60 kB), the step in words, change nothing,
-  request changes even when small, give exactly one verdict. The checks passed in the sandbox before
-  the review; tests the reviewer's sandbox cannot run are not a reason to escalate.
+  request changes for what must change before the merge, even when small, give exactly one verdict. A
+  point that should not hold the work back (a follow-up, a limit the work disclosed, tests the
+  reviewer's sandbox cannot run) is no change request but a draft task that names the item and says
+  what is left; the approval's note lists the drafts. The checks passed in the sandbox before the
+  review; tests the reviewer's sandbox cannot run are not a reason to escalate.
 * **Supervise:** the blockers waiting on the agent: answer with `--resolve`, or escalate with a
   blocker mentioning the principal that resolves the old one.
 * **Diagnose:** the attempts that did not finish, with their reasons and last words.
+
+Both work and review briefs say how to write a **draft task**: `wf item add --draft`, one for each
+thing, with a title that says what is wrong and a body that someone without the session's context
+can act on. A draft starts nothing, and it waits in `wf inbox` until the principal reads it and acts
+(section 16), so what a session notices beside its item is neither lost nor started unseen.
 
 ### What a session is told
 
@@ -1625,7 +1636,9 @@ without a sandbox it is treated as `ask`), and `ask` passes the request through 
 **deciders**, in the machine config's order, until one allows or denies:
 
 * **`rules`** (built in): a command that only runs `wf item show|list|check|path`, `wf comment|work|
-  review|inbox|status|log|mentions`, or asks any `wf` command for `--help`, alone or joined by `;` or
+  review|inbox|status|log|mentions`, `wf item add --draft` with no flags but `--title`, `--type`,
+  `--body`, `--priority`, `--lane`, `--label`, `--requires` and `--json` (so `--draft` cannot be
+  the value of another flag; `--review` and `--recovery` are passed on, as an agent sets no level), or asks any `wf` command for `--help`, alone or joined by `;` or
   `&&`, optionally piped into `head`, `tail`, `grep`, `rg`, `wc`, `sort`, `uniq`, `cut` or `jq`. A
   filter takes only flags from a short list per filter and, for `grep`, `rg` and `jq`, one pattern or
   program: no file, and no flag that reads, writes or runs (`-o`, `-f`, `--pre`, `-r`, `-e`; a jq
@@ -1674,7 +1687,7 @@ for dispatch and turn-end decisions uses the same protocol.
 
 With `[notify] command` in the machine config, the daemon runs it, without a shell, once for each new
 inbox entry that waits on the principal: a blocker, a proposal, a principal review step, a recovery
-left to the principal, a mention, and a held permission request.
+left to the principal, a mention, a draft an agent created, and a held permission request.
 `{kind}`, `{item}`, `{title}` and `{what}` in its arguments are replaced. Entries are announced after
 each dispatcher round, so work about to merge is not announced. What was announced is kept in
 `<wf>/announced.json`, so a restart does not repeat it, and an entry that goes and comes back (a
@@ -2036,8 +2049,10 @@ wf fork [--exclude <device|@member>]... [--new-principal] | fork accept <id> | f
   changes only through the verbs.
 * **`wf inbox`** lists what waits on the principal: `blocker`, `proposal` (an item in `review` without
   submitted work, such as a decision), `principal_review`, `recovery`, `mention` (a comment that
-  mentions the principal, section 8), `permission`, `machine_fault`, `lost_push`,
-  `unrelated_target` and `rewritten_origin` (section 10), each with the command that answers it. `wf status` summarises the workforce,
+  mentions the principal, section 8), `draft` (an item an agent's session created as a draft, until a
+  principal opens, edits, comments on, moves or links it; showing it is not acting on it),
+  `permission`, `machine_fault`, `lost_push`, `unrelated_target` and `rewritten_origin` (section 10),
+  each with the command that answers it. `wf status` summarises the workforce,
   flags what needs someone (stranded items, steps no agent can take, unknown states, an unreadable
   policy) and says what to do next; its count of what waits on the principal leaves mentions out,
   since they hold nothing up.
