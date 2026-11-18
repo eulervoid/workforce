@@ -1163,6 +1163,15 @@ worktree: a waiting merge goes before a waiting submission, since its work is ap
 moves the target under the merges behind it; merges keep the merge queue's order, submissions the
 order they came in.
 
+**Where a merge is.** The merge task keeps, in memory and not in the log, the item it merges and the
+step it is at, and the items queued behind it: queued (behind which item), making the merge, its
+checks waiting for the worktree a submission holds (since when), or running the check *n* of *m*
+(its name, since when). The daemon answers `Call::Merges` with that, in the order the items are
+merged, as it answers machine faults; `wf item show` and the dashboard read it (section 16). It names
+what this machine's merge task does; under `mode = "origin"` the same answer is to say what the
+origin does. An item is gone from it once merged, or sent back by a failing check, whose change
+request says why.
+
 * **At submission.** After the submit rebase the daemon builds the merge of the branch into the target
   and runs the checks on it. `wf work submit` answers
   `Checking` at once, with the names of the checks, since a suite takes longer than a harness lets a
@@ -2043,6 +2052,12 @@ wf fork [--exclude <device|@member>]... [--new-principal] | fork accept <id> | f
   with a word in it, cropped) and `highlights` (byte ranges in `text`). The matching is
   `wf_core::search`, a pure function over `State` that the dashboard shares; hybrid search (section
   11, M4) can replace what is behind it without changing the command or the shape.
+* **`wf item show`** says, while the item's approved work is in the merge of the daemon (Where a
+  merge is, section 10), where it is, under the status line: `merging: checks running · test (2 of
+  4), 2m`, `merging: queued behind #abc123`, `merging: checks wait for a submission's checks, 1m` or
+  `merging: making the merge`. `--json` has it as `merging` (`step`: `queued` with `behind`,
+  `merging`, `awaiting_checks` with `for_ms`, `checking` with `check`, `number`, `of` and `for_ms`),
+  null otherwise. Without a daemon nothing merges, and there is no line.
 * **`wf item add` and `edit`** without flags open a draft in `$EDITOR`: TOML front matter between
   `+++` fences (`title`, `priority`, `lane`, `labels`, `requires`, `review`, `recovery`; `type` and a
   commented `state = "draft"` for new items), then the body verbatim. Unknown keys are refused. State
@@ -2072,13 +2087,14 @@ actions write the same events as the commands. Four tabs, each a list with a det
 120 columns) or opened with `enter`:
 
 * **Now:** what waits on the principal (the inbox but its mentions), the mentions in a section of
-  their own, the live and parked sessions with what each is doing and how much context it used, and
-  the `wf status` flags.
+  their own, the live and parked sessions with what each is doing and how much context it used, the
+  approved work in the merge (MERGE CHECKS: the check running and for how long, or the item it waits
+  behind, while there is any), and the `wf status` flags.
 * **Items:** grouped by state, lane, priority or type, filtered by readiness or title.
 * **Agents:** this week's numbers, and each agent's load and sessions.
 * **Log:** `wf log --follow`.
 
-An item's detail is `wf item show`; a session's is its live transcript, of a session on any device:
+An item's detail is `wf item show`, with its `merging:` line while it is in the merge; a session's is its live transcript, of a session on any device:
 another device's comes from the copy the daemon keeps while it is on screen, under a line that says
 when that device cannot be reached. Keys answer what waits in place (allow or deny a request, answer a blocker, approve or request
 changes, mark a mention's item read, start, stop, move, comment, edit), the mouse selects and follows links, and a footer warns
