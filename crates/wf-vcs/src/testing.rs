@@ -4,9 +4,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
 
+use wf_core::lifecycle::{Mergeable, PullRequestState};
 use wf_core::session::{CommitId, GitOid};
 
-use crate::{Forge, ForgeError, GitCli, Mergeable, PullRequest, PullRequestState};
+use crate::{Forge, ForgeError, GitCli, PullRequest};
 
 /// Runs `git` in `directory`, which must succeed, and returns its trimmed standard output.
 pub fn git_in(directory: &Path, args: &[&str]) -> String {

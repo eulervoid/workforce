@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 use wait_timeout::ChildExt;
+use wf_core::lifecycle::{Mergeable, PullRequestState};
 use wf_core::policy::RemoteUrl;
 use wf_core::session::{CommitId, GitOid};
 
@@ -22,29 +23,6 @@ pub struct PullRequest {
     pub number: u64,
     /// Where the principal sees it.
     pub url: String,
-}
-
-/// What became of a pull request.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PullRequestState {
-    Open {
-        mergeable: Mergeable,
-    },
-    /// Merged into the target as `commit`: a merge, or the last commit a squash or rebase made.
-    Merged {
-        commit: CommitId,
-    },
-    /// Closed without merging.
-    Closed,
-}
-
-/// Whether an open pull request merges into its target without conflicts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mergeable {
-    Yes,
-    Conflicting,
-    /// The forge is still working it out, as after the target or the branch moved; ask again later.
-    Unknown,
 }
 
 /// What wf needs of a forge.
