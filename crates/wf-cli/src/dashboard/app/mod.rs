@@ -649,7 +649,11 @@ impl App {
     pub fn filter_count(&self) -> Option<FilterCount> {
         match self.tab {
             Tab::Items => Some(FilterCount {
-                passing: self.item_groups().iter().map(|(_, items)| items.len()).sum(),
+                passing: self
+                    .item_groups()
+                    .iter()
+                    .map(|(_, items)| items.len())
+                    .sum(),
                 total: self.snapshot.counts.live_items,
             }),
             Tab::Log => Some(FilterCount {
