@@ -94,6 +94,9 @@ impl App {
             self.prompt = prompt;
             return effect;
         }
+        if key.code == KeyCode::Esc && self.selection.take().is_some() {
+            return None;
+        }
         // In a diff, `v` selects lines, as in vim, and `R` asks for the verdict; `c` and `r`
         // write about the lines; `e` and `d` edit and drop a draft of the review; `p` pages it.
         if matches!(key.code, KeyCode::Char('v' | 'c' | 'r' | 'e' | 'd' | 'p'))

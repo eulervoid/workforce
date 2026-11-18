@@ -4,7 +4,9 @@ use ratatui::crossterm::event::KeyEvent;
 use ratatui::layout::{Position, Rect};
 use wf_harness::Permission;
 
-use super::clickable::{CONFIRM_LASTS_MS, Hovered, Request, Target, UnconfirmedAllow};
+use super::clickable::{
+    CONFIRM_LASTS_MS, Hovered, LeftButton, Request, Target, TextSelection, UnconfirmedAllow,
+};
 use super::effect::Effect;
 use super::nav::{Opened, Pane, Picked, Wheel};
 use super::prompt::{Filtered, Prompt};
@@ -67,10 +69,11 @@ impl App {
         }
     }
 
-    /// The left button pressed at `column`, `row`. On a link or a button it does what that does;
-    /// on a tab it switches to it; on an entry of a list it selects it and gives the list the
-    /// keys, and opens it when it was selected already; on the detail beside a list it gives the
-    /// detail the keys; on the strip of a pane folded away it brings both back.
+    /// A click at `column`, `row`: the left button let go where it was pressed. On a link or a
+    /// button it does what that does; on a tab it switches to it; on an entry of a list it selects
+    /// it and gives the list the keys, and opens it when it was selected already; on the detail
+    /// beside a list it gives the detail the keys; on the strip of a pane folded away it brings
+    /// both back.
     pub fn click(&mut self, column: u16, row: u16) -> Option<Effect> {
         self.items.extending = None;
         if let Some(options) = self.clickable.choice
@@ -345,14 +348,80 @@ impl App {
         }
     }
 
-    /// The pointer dragged to `column`, `row` with the left button down: in a diff, it selects
-    /// lines from where it was pressed.
-    pub fn drag(&mut self, column: u16, row: u16) {
+    /// The left button pressed at `column`, `row`: what it does waits for whether it is dragged.
+    /// It lets go of the text selected.
+    pub fn press(&mut self, column: u16, row: u16) {
+        self.selection = None;
+        self.left_button = LeftButton::Pressed(Position::new(column, row));
+    }
+
+    /// The pointer dragged to `column`, `row` with the left button down. From the text of a
+    /// detail, it selects the text from where it was pressed. From elsewhere, the press clicks
+    /// when the drag begins, and in a diff the drag selects lines from there.
+    pub fn drag(&mut self, column: u16, row: u16) -> Option<Effect> {
+        let position = Position::new(column, row);
+        match self.left_button {
+            LeftButton::Pressed(start) if start == position => None,
+            LeftButton::Pressed(start) => {
+                let text = self
+                    .clickable
+                    .text
+                    .as_ref()
+                    .filter(|text| self.mouse_passes() && text.area.contains(start));
+                if let Some(text) = text {
+                    self.selection = Some(TextSelection {
+                        detail: text.detail.clone(),
+                        anchor: text.point(start),
+                        head: text.point(position),
+                        text: String::new(),
+                    });
+                    self.left_button = LeftButton::Selecting;
+                    return None;
+                }
+                self.left_button = LeftButton::Dragging;
+                let effect = self.click(start.x, start.y);
+                self.drag_lines(position);
+                effect
+            }
+            LeftButton::Selecting => {
+                if let (Some(selection), Some(text)) = (&mut self.selection, &self.clickable.text)
+                    && text.detail == selection.detail
+                {
+                    selection.head = text.point(position);
+                }
+                None
+            }
+            LeftButton::Up | LeftButton::Dragging => {
+                self.drag_lines(position);
+                None
+            }
+        }
+    }
+
+    /// The left button let go. A press not dragged clicks where it was pressed; a selection made
+    /// by the drag is copied, as last drawn.
+    pub fn release(&mut self) -> Option<Effect> {
+        match std::mem::take(&mut self.left_button) {
+            LeftButton::Pressed(start) => self.click(start.x, start.y),
+            LeftButton::Selecting => {
+                let selection = self.selection.as_ref()?;
+                if selection.text.is_empty() {
+                    self.selection = None;
+                    return None;
+                }
+                Some(Effect::Copy(selection.text.clone()))
+            }
+            LeftButton::Up | LeftButton::Dragging => None,
+        }
+    }
+
+    /// The pointer dragged to `position`: in a diff, it selects lines from where it was pressed.
+    fn drag_lines(&mut self, position: Position) {
         if !self.mouse_passes() {
             return;
         }
         if let Some(pane) = self.diff_on_top_mut() {
-            pane.drag(Position::new(column, row));
+            pane.drag(position);
         }
     }
 

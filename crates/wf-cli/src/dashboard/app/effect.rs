@@ -14,6 +14,8 @@ use crate::dashboard::diff::LineComment;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Effect {
     Quit,
+    /// Puts text selected on screen on the clipboard, through the terminal.
+    Copy(String),
     /// Answers a permission request, which the daemon refuses once it is not the oldest of its
     /// session.
     Permit {

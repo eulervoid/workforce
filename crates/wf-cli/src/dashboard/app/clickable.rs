@@ -20,6 +20,8 @@ pub struct Drawn {
     pub clickable: Clickable,
     /// What is under the pointer.
     pub hovered: Option<Hovered>,
+    /// The text the selection covers, as drawn.
+    pub selected: Option<String>,
 }
 
 /// What drawing showed of the detail with the keys.
@@ -66,6 +68,8 @@ pub struct Clickable {
     /// The options of the choice or the values of the set input on screen, the first on the top
     /// row.
     pub choice: Option<Rect>,
+    /// The text of the detail on screen, which a drag selects.
+    pub text: Option<DrawnText>,
 }
 
 impl Clickable {
@@ -171,4 +175,83 @@ pub struct ClickableList {
     /// For each line on screen, from the top, the entry it shows by its place among the entries
     /// of the list; `None` for a line that is no entry, such as a heading.
     pub entries: Vec<Option<usize>>,
+}
+
+/// The text of a detail as drawn, which a drag selects.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DrawnText {
+    pub detail: Detail,
+    /// Where its rows are, with the marks left of them.
+    pub area: Rect,
+    /// How many columns left of the text the dashboard marks rather than the text: the bar and
+    /// the chevron of a transcript.
+    pub marks: u16,
+    /// The line of the text on the top row.
+    pub top: usize,
+}
+
+impl DrawnText {
+    /// The place in the text at `position`, kept to the rows drawn: above them is the start of
+    /// the top row, below them the end of the bottom row.
+    pub fn point(&self, position: Position) -> TextPoint {
+        let area = self.area;
+        let text_x = area.x + self.marks;
+        let (row, column) = if position.y < area.top() {
+            (0, 0)
+        } else if position.y >= area.bottom() {
+            (area.height.saturating_sub(1), u16::MAX)
+        } else {
+            (position.y - area.y, position.x.saturating_sub(text_x))
+        };
+        TextPoint {
+            line: self.top + usize::from(row),
+            column,
+        }
+    }
+}
+
+/// A place in the text of a detail: a line of it as drawn, wrapped rows each a line, and a column
+/// of that line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TextPoint {
+    pub line: usize,
+    pub column: u16,
+}
+
+/// Text of a detail selected by a drag over it, held to its lines so that it stays on them as the
+/// text scrolls.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextSelection {
+    pub detail: Detail,
+    /// Where the drag started.
+    pub anchor: TextPoint,
+    /// Where it is now.
+    pub head: TextPoint,
+    /// What it covers, as last drawn.
+    pub text: String,
+}
+
+impl TextSelection {
+    /// Where it starts and where it ends, both covered, in the order of the text.
+    pub fn ends(&self) -> (TextPoint, TextPoint) {
+        if self.anchor <= self.head {
+            (self.anchor, self.head)
+        } else {
+            (self.head, self.anchor)
+        }
+    }
+}
+
+/// What the left button of the mouse does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LeftButton {
+    #[default]
+    Up,
+    /// Pressed here and not dragged yet: a click when it is let go.
+    Pressed(Position),
+    /// Dragged over the text of a detail, which it selects.
+    Selecting,
+    /// Dragged from where it selects no text: what the press clicked takes the drag, as the
+    /// lines of a diff do.
+    Dragging,
 }
