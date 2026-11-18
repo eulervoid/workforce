@@ -115,7 +115,11 @@ fn i_in_a_diff_or_session_opened_from_its_item_goes_back_to_the_item() {
     assert_eq!(app.path(), [Detail::Item(parse), Detail::Session(coder)]);
     press(&mut app, KeyCode::Char('i'));
     assert_eq!(app.path(), [Detail::Item(parse)]);
-    assert_eq!(screen(&mut app, 60, 24), item_scrolled, "scrolled where it was left");
+    assert_eq!(
+        screen(&mut app, 60, 24),
+        item_scrolled,
+        "scrolled where it was left"
+    );
     // The diff, opened from the item.
     press(&mut app, KeyCode::Char('D'));
     assert_eq!(app.path(), [Detail::Item(parse), Detail::Diff(parse)]);
@@ -595,4 +599,3 @@ fn the_pane_says_the_agent_made_no_commits_while_it_shows_the_uncommitted_part()
         "{shown}"
     );
 }
-
