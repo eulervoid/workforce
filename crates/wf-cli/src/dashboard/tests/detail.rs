@@ -170,3 +170,98 @@ fn a_list_inside_a_step_lines_up_under_the_step_text() {
     assert_eq!(drawn.find("of the item"), (text + 2, row + 3), "{lines:#?}");
     assert_eq!(drawn.find("• second"), (text, row + 4), "{lines:#?}");
 }
+
+#[test]
+fn a_line_too_wide_for_the_view_continues_under_its_indent() {
+    use wf_core::identity::Actor;
+    use wf_core::item::ItemEntry;
+    use wf_core::testing::*;
+
+    let fixture = Fixture::new(1);
+    let mut state = fixture.state();
+    let created = fixture.apply(&mut state, 0, 1_000, create("task", "Format"));
+    let id: ItemId = created.id().into();
+    // As `cargo fmt` says it: a path and a line of code, each wider than the view.
+    let path = "Diff in /Users/ada/workforce/crates/wf-cli/src/dashboard/draw/mod.rs:649:";
+    let code = "-    let rows = break_line(line, width).into_iter().collect::<Vec<_>>();";
+    let block = format!("```\n{path}\n{code}\n```");
+    // A word wider than the view, in a quote.
+    let quoted = "/Users/ada/workforce/crates/wf-cli/src/dashboard/links.rs:100:";
+    let commented = fixture.apply(
+        &mut state,
+        0,
+        2_000,
+        comment(id, &format!("Seen here too:\n\n{block}\n\n> {quoted}")),
+    );
+    let daemon = Actor::Daemon(fixture.founder.key());
+    let mention = fixture.author_as(
+        &state,
+        0,
+        daemon,
+        3_000,
+        comment(id, &format!("@ada `cargo fmt` failed:\n\n{block}")),
+    );
+    state
+        .receive(mention.clone(), wf_core::state::Trust::Untrusted)
+        .unwrap();
+    let mut app = app();
+    app.open_item(id);
+    screen(&mut app, 60, 60);
+    let ItemEntry::Live(item) = state.item(id).unwrap() else {
+        panic!()
+    };
+    let text = crate::render::item_detail_for(
+        &crate::view::item_detail(
+            &state,
+            &state.dependency_graph(),
+            item,
+            &[created, commented, mention],
+        ),
+        Some(usize::from(app.detail_width())),
+        crate::transcript::Format::Styled,
+    );
+    let mut snapshot = snapshot();
+    snapshot.in_view = Some(item_in_view(id, text, None));
+    app.refresh(snapshot);
+    let lines: Vec<Vec<char>> = Drawn::of(&mut app, 60, 60)
+        .lines()
+        .iter()
+        .map(|line| line.chars().collect())
+        .collect();
+    let screen: Vec<String> = lines.iter().map(|line| line.iter().collect()).collect();
+    // Every row a line of `wanted` starts on: the rows it continues on have the same indent, and
+    // together they hold the whole line. The notice of the mention, the mention and the comment
+    // in the activity, and the quote in the comment.
+    let mut found = Vec::new();
+    for wanted in [path, code, quoted] {
+        let start = &wanted[..20];
+        for (row, line) in lines.iter().enumerate() {
+            let text: String = line.iter().collect();
+            let Some(byte) = text.find(start) else {
+                continue;
+            };
+            let column = text[..byte].chars().count();
+            let indent = &line[..column];
+            let mut whole = String::new();
+            for next in &lines[row..] {
+                if whole.len() >= wanted.len() {
+                    break;
+                }
+                assert_eq!(&next[..column], indent, "{screen:#?}");
+                let piece: String = next[column..].iter().collect();
+                whole.push_str(piece.trim_end());
+            }
+            assert_eq!(whole, wanted, "{screen:#?}");
+            found.push(indent.iter().collect::<String>());
+        }
+    }
+    assert_eq!(found.len(), 7, "{found:#?}\n{screen:#?}");
+    assert!(
+        found.iter().any(|indent| indent.contains('┃')),
+        "{found:#?}"
+    );
+    assert!(
+        found.iter().any(|indent| indent.contains('│')),
+        "{found:#?}"
+    );
+}
