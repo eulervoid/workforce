@@ -5,11 +5,14 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::{Paragraph, Wrap};
+use ratatui::widgets::Paragraph;
 
 use super::chrome::{SEPARATOR, button, draw_breadcrumb, session_crumb};
 use super::lists::{RowLines, context_line, right_start};
-use super::{KeysAt, Themed, accent, ansi_text, draw_position, padded, selection_bar, themed};
+use super::{
+    BreakAt, KeysAt, Themed, accent, ansi_text, break_line, draw_position, padded, selection_bar,
+    themed,
+};
 use crate::dashboard::app::{App, DrawnDetail, Opened, Request, Scroll, Spot, Target};
 use crate::dashboard::draw_diff;
 use crate::dashboard::hint::{ALLOW, DENY, NEXT_SESSION};
@@ -393,8 +396,9 @@ fn draw_transcript(
     (scroll, cursor)
 }
 
-/// Draws `text` wrapped to `area` without its last column at `scroll`, kept to what the text
-/// allows; returns the scroll it was drawn at.
+/// Draws `text` at `scroll`, kept to what the text allows, as [`draw_lines`] does; a line too
+/// wide for `area` without its last column is broken at its edge and continues under its indent.
+/// Returns the scroll it was drawn at.
 pub(super) fn draw_scrolled(
     frame: &mut Frame,
     text: Text<'static>,
@@ -402,14 +406,13 @@ pub(super) fn draw_scrolled(
     area: Rect,
     base: Style,
 ) -> Scroll {
-    let paragraph = Paragraph::new(text).wrap(Wrap { trim: false });
-    let lines = paragraph.line_count(padded(area).width);
-    let last_top = lines.saturating_sub(usize::from(area.height));
-    let scroll = scroll.within(last_top);
-    let top = u16::try_from(scroll.top()).unwrap_or(u16::MAX);
-    frame.render_widget(paragraph.scroll((top, 0)), padded(area));
-    draw_position(frame, area, scroll.top(), last_top, base);
-    scroll
+    let width = usize::from(padded(area).width).max(1);
+    let rows: Vec<Line<'static>> = text
+        .lines
+        .into_iter()
+        .flat_map(|line| break_line(line, width, BreakAt::Edge))
+        .collect();
+    draw_lines(frame, &rows, &[], scroll, area, base)
 }
 
 /// Draws `lines` then `more`, wrapped already to `area` without its last column, at `scroll`,

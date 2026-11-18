@@ -186,7 +186,7 @@ fn a_line_too_wide_for_the_view_continues_under_its_indent() {
     let code = "-    let rows = break_line(line, width).into_iter().collect::<Vec<_>>();";
     let block = format!("```\n{path}\n{code}\n```");
     // A word wider than the view, in a quote.
-    let quoted = "/Users/ada/workforce/crates/wf-cli/src/dashboard/links.rs:100:";
+    let quoted = "~/workforce/crates/wf-cli/src/dashboard/links.rs:100:/a/long/way/down";
     let commented = fixture.apply(
         &mut state,
         0,
