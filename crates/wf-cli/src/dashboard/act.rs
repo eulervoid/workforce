@@ -2,6 +2,7 @@
 //! write, without their output, which would draw over the dashboard.
 
 use anyhow::{anyhow, bail};
+use crossterm::clipboard::CopyToClipboard;
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{EnterAlternateScreen, enable_raw_mode};
@@ -32,6 +33,15 @@ use crate::workspace::{Movable, Workspace};
 
 /// What is written above this line in `$EDITOR` counts; what is below is there to read.
 const SCISSORS: &str = "--- wf: everything below this line is left out ---";
+
+/// What the footer says of `text` put on the clipboard. The terminal says nothing of whether it
+/// took it.
+fn copied(text: &str) -> String {
+    match text.chars().count() {
+        1 => "copied 1 character".to_owned(),
+        count => format!("copied {count} characters"),
+    }
+}
 
 /// What carrying out an effect came to.
 pub enum Outcome {
@@ -68,6 +78,13 @@ pub fn carry_out(
 ) -> anyhow::Result<Outcome> {
     match effect {
         Effect::Quit => Ok(Outcome::Quit),
+        Effect::Copy(text) => {
+            execute!(
+                std::io::stdout(),
+                CopyToClipboard::to_clipboard_from(text.as_bytes())
+            )?;
+            Ok(Outcome::Did(copied(&text)))
+        }
         Effect::ChooseStart { item } => {
             Ok(Outcome::Ask(Prompt::Choose(starters(workspace, item)?)))
         }

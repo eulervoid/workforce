@@ -93,12 +93,12 @@ enum Exit {
     RunRebuilt,
 }
 
-/// Asks the terminal to report presses of the mouse and its wheel, so a click picks and the wheel
-/// scrolls what is under the pointer, rather than the wheel sending arrow keys; and every move of
-/// the pointer, so a link under it stands out. A move costs a frame only when it goes onto or off
-/// a link or button. And whether the terminal pane is focused, so the accent dims while it is
-/// not; tmux passes that on only with `set -g focus-events on`. And pasted text as one event, so
-/// its line breaks are not taken for the Enter key.
+/// Asks the terminal to report presses of the mouse and its wheel, so a click picks, a drag
+/// selects text and the wheel scrolls what is under the pointer, rather than the wheel sending
+/// arrow keys; and every move of the pointer, so a link under it stands out. A move costs a frame
+/// only when it goes onto or off a link or button. And whether the terminal pane is focused, so
+/// the accent dims while it is not; tmux passes that on only with `set -g focus-events on`. And
+/// pasted text as one event, so its line breaks are not taken for the Enter key.
 pub(super) fn start_reports() -> std::io::Result<()> {
     let mut stdout = std::io::stdout();
     // Presses, releases and moves (1003), in the SGR encoding (1006).
@@ -165,7 +165,7 @@ fn event_loop(
         let mut wait = REFRESH_EVERY.saturating_sub(refreshed.elapsed());
         while event::poll(wait)? {
             wait = Duration::ZERO;
-            match handle(event::read()?, &mut app, &mut feed, workspace, terminal) {
+            match handle(event::read()?, &mut app, &mut feed, workspace, terminal)? {
                 Handled::Quit => return Ok(Exit::Quit),
                 Handled::RunRebuilt => return Ok(Exit::RunRebuilt),
                 Handled::Moved => draw = true,
@@ -222,7 +222,7 @@ fn handle(
     feed: &mut Feed,
     workspace: &mut Workspace,
     terminal: &mut DefaultTerminal,
-) -> Handled {
+) -> anyhow::Result<Handled> {
     let effect = match event {
         TerminalEvent::Key(key) if key.kind == KeyEventKind::Press => app.key(key),
         TerminalEvent::Mouse(MouseEvent {
@@ -246,15 +246,24 @@ fn handle(
             column,
             row,
             ..
-        }) => app.click(column, row),
+        }) => {
+            app.press(column, row);
+            None
+        }
         TerminalEvent::Mouse(MouseEvent {
             kind: MouseEventKind::Drag(MouseButton::Left),
             column,
             row,
             ..
+        }) => app.drag(column, row),
+        TerminalEvent::Mouse(MouseEvent {
+            kind: MouseEventKind::Up(MouseButton::Left),
+            ..
         }) => {
-            app.drag(column, row);
-            None
+            // What is copied is the selection as drawn, which the drags just before may have
+            // moved without a frame since.
+            terminal.draw(|frame| draw::draw(frame, app))?;
+            app.release()
         }
         TerminalEvent::Mouse(MouseEvent {
             kind: MouseEventKind::Moved,
@@ -262,37 +271,37 @@ fn handle(
             row,
             ..
         }) => {
-            return if app.hover(column, row) {
+            return Ok(if app.hover(column, row) {
                 Handled::Moved
             } else {
                 Handled::Ignored
-            };
+            });
         }
         TerminalEvent::FocusGained | TerminalEvent::FocusLost => {
             let focused = matches!(event, TerminalEvent::FocusGained);
-            return if app.terminal_focus(focused) {
+            return Ok(if app.terminal_focus(focused) {
                 Handled::Moved
             } else {
                 Handled::Ignored
-            };
+            });
         }
         TerminalEvent::Paste(text) => {
-            return if app.paste(&text) {
+            return Ok(if app.paste(&text) {
                 Handled::Moved
             } else {
                 Handled::Ignored
-            };
+            });
         }
         TerminalEvent::Resize(width, height) => {
             app.resize(width, height);
-            return Handled::Changed;
+            return Ok(Handled::Changed);
         }
-        TerminalEvent::Key(_) | TerminalEvent::Mouse(_) => return Handled::Ignored,
+        TerminalEvent::Key(_) | TerminalEvent::Mouse(_) => return Ok(Handled::Ignored),
     };
     match effect {
         Some(effect) => {
             match act::carry_out(effect, workspace, terminal) {
-                Ok(act::Outcome::Quit) => return Handled::Quit,
+                Ok(act::Outcome::Quit) => return Ok(Handled::Quit),
                 Ok(act::Outcome::Did(what)) => app.did(what, wf_store::now_ms()),
                 Ok(act::Outcome::Changed { items, what }) => {
                     app.changed(&items, what, wf_store::now_ms());
@@ -320,12 +329,12 @@ fn handle(
             // Show what the action changed right away.
             match feed.refresh_through_restart(workspace, app) {
                 Ok(Refreshed::Read) => app.refreshed(),
-                Ok(Refreshed::RunRebuilt) => return Handled::RunRebuilt,
+                Ok(Refreshed::RunRebuilt) => return Ok(Handled::RunRebuilt),
                 Err(error) => app.refresh_failed(&error),
             }
-            Handled::Changed
+            Ok(Handled::Changed)
         }
-        None => Handled::Moved,
+        None => Ok(Handled::Moved),
     }
 }
 

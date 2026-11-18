@@ -2,39 +2,43 @@
 
 use jiff::Timestamp;
 use ratatui::Frame;
+use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::Style;
+use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::Paragraph;
 
 use super::chrome::{SEPARATOR, button, draw_breadcrumb, session_crumb};
 use super::lists::{RowLines, context_line, right_start};
 use super::{
-    BreakAt, KeysAt, Themed, accent, ansi_text, break_line, draw_position, padded, selection_bar,
-    themed,
+    BreakAt, KeysAt, Themed, accent, ansi_text, break_line, continued_indent, draw_position,
+    padded, selection_bar, themed,
 };
-use crate::dashboard::app::{App, DrawnDetail, Opened, Request, Scroll, Spot, Target};
+use crate::dashboard::app::{
+    App, Drawn, DrawnDetail, DrawnText, Opened, Request, Scroll, Spot, Target, TextSelection,
+};
 use crate::dashboard::draw_diff;
 use crate::dashboard::hint::{ALLOW, DENY, NEXT_SESSION};
 use crate::dashboard::links;
 use crate::dashboard::snapshot::Detail;
 use crate::dashboard::snapshot::{InView, InboxEntry, Place, SessionInfo};
-use crate::dashboard::transcript_lines::{EntryCursor, Extent, TranscriptLines};
+use crate::dashboard::transcript_lines::{EntryCursor, Extent, MARKS, TranscriptLines};
 use crate::theme;
 use crate::transcript::Transcript;
 use crate::view::SessionStatus;
 use wf_core::session::EndReason;
 use wf_daemon::proto::TranscriptCopy;
 
-/// Draws a detail under its breadcrumb; returns where it was drawn, and adds its links to
-/// `spots`.
+/// Draws a detail under its breadcrumb; adds to `drawn` where it was drawn, its links, and its
+/// text with what the selection covers of it.
 pub(super) fn draw_detail(
     frame: &mut Frame,
     app: &App,
     opened: Opened,
     area: Rect,
-    spots: &mut Vec<Spot>,
-) -> Option<DrawnDetail> {
+    drawn: &mut Drawn,
+) {
+    let spots = &mut drawn.clickable.spots;
     let [title, body] = Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(area);
     // The same margin as the lists.
     let body = Rect {
@@ -44,43 +48,41 @@ pub(super) fn draw_detail(
     };
     spots.extend(draw_breadcrumb(frame, app, title));
     let in_view = app.in_view_of(&opened.detail);
+    let selection = app
+        .selection
+        .as_ref()
+        .filter(|selection| selection.detail == opened.detail);
     // Until the snapshot has caught up with what was opened, the detail stays empty.
-    let (drawn, item) = match &opened.detail {
+    let (detail, text, item) = match &opened.detail {
         Detail::Item(id) => {
             let Some(InView::Item { text, .. }) = in_view else {
-                return None;
+                return;
             };
             let text = ansi_text(text);
-            (
-                DrawnDetail::Text(draw_scrolled(frame, text, opened.scroll, body, app.base)),
-                Some(*id),
-            )
+            let shown = draw_scrolled(frame, text, opened.scroll, body, app.base, selection);
+            (DrawnDetail::Text(shown.scroll), shown, Some(*id))
         }
         Detail::Agent(_) => {
             let Some(InView::Agent { text, .. }) = in_view else {
-                return None;
+                return;
             };
             let text = ansi_text(text);
-            (
-                DrawnDetail::Text(draw_scrolled(frame, text, opened.scroll, body, app.base)),
-                None,
-            )
+            let shown = draw_scrolled(frame, text, opened.scroll, body, app.base, selection);
+            (DrawnDetail::Text(shown.scroll), shown, None)
         }
         Detail::Flag(_) => {
             let Some(InView::Flag { text, .. }) = in_view else {
-                return None;
+                return;
             };
             let text = ansi_text(text);
-            (
-                DrawnDetail::Text(draw_scrolled(frame, text, opened.scroll, body, app.base)),
-                None,
-            )
+            let shown = draw_scrolled(frame, text, opened.scroll, body, app.base, selection);
+            (DrawnDetail::Text(shown.scroll), shown, None)
         }
         Detail::Session(_) => {
             let Some(InView::Session { info, successor }) = in_view else {
-                return None;
+                return;
             };
-            let drawn = draw_session(
+            let (detail, shown) = draw_session(
                 frame,
                 app,
                 info,
@@ -88,12 +90,15 @@ pub(super) fn draw_detail(
                 opened.scroll,
                 body,
                 spots,
+                selection,
             );
-            (drawn, Some(info.item))
+            (detail, shown, Some(info.item))
         }
         // Code is no text with links in it.
         Detail::Diff(id) => {
-            let pane = app.diffs.get(id)?;
+            let Some(pane) = app.diffs.get(id) else {
+                return;
+            };
             let body = match draw_diff::header_note(pane, app.snapshot.now_ms) {
                 Some(note) => {
                     let [line, rest] =
@@ -107,16 +112,19 @@ pub(super) fn draw_detail(
                 None => body,
             };
             let (top, cursor) = draw_diff::draw_diff(frame, app, pane, body);
-            return Some(DrawnDetail::Diff {
+            drawn.detail = Some(DrawnDetail::Diff {
                 area: body,
                 top,
                 cursor,
             });
+            return;
         }
         Detail::WorkAt { item, comment } => {
-            let pane = app.work_at.get(&(*item, *comment))?;
+            let Some(pane) = app.work_at.get(&(*item, *comment)) else {
+                return;
+            };
             let Some(InView::WorkAt { title, .. }) = in_view else {
-                return None;
+                return;
             };
             let [line, body] =
                 Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
@@ -125,11 +133,12 @@ pub(super) fn draw_detail(
                 line,
             );
             let (top, cursor) = draw_diff::draw_diff(frame, app, pane, body);
-            return Some(DrawnDetail::Diff {
+            drawn.detail = Some(DrawnDetail::Diff {
                 area: body,
                 top,
                 cursor,
             });
+            return;
         }
     };
     spots.extend(links::find(
@@ -139,7 +148,104 @@ pub(super) fn draw_detail(
         Some(&opened.detail),
         &app.snapshot.links,
     ));
-    Some(drawn)
+    drawn.detail = Some(detail);
+    drawn.selected = text.selected;
+    drawn.clickable.text = Some(DrawnText {
+        detail: opened.detail,
+        area: text.area,
+        marks: text.marks,
+        top: text.scroll.top(),
+    });
+}
+
+/// A text as drawn: at what scroll, where its rows went, how many columns left of them the
+/// dashboard marks, and what the selection covers of them.
+pub(super) struct ShownText {
+    pub scroll: Scroll,
+    pub area: Rect,
+    pub marks: u16,
+    pub selected: Option<String>,
+}
+
+/// A text drawn in `area` at `scroll`, `marks` columns in, with what `selection` covers of it
+/// highlighted. `continued` holds the columns of the indent each line continues under, which the
+/// dashboard draws rather than the text; a line not in it has none.
+fn shown_text(
+    frame: &mut Frame,
+    area: Rect,
+    scroll: Scroll,
+    marks: u16,
+    continued: &[u16],
+    selection: Option<&TextSelection>,
+) -> ShownText {
+    let selected = selection.map(|selection| {
+        draw_selection(
+            frame.buffer_mut(),
+            selection,
+            area,
+            marks,
+            scroll.top(),
+            continued,
+        )
+    });
+    ShownText {
+        scroll,
+        area,
+        marks,
+        selected,
+    }
+}
+
+/// Highlights what `selection` covers of the rows of a text drawn in `area` from its line `top`,
+/// `marks` columns in, leaving out the indent a line continues under; returns the text it
+/// covers, a line for each row, without the spaces at their ends or the empty rows at its end.
+fn draw_selection(
+    buffer: &mut Buffer,
+    selection: &TextSelection,
+    area: Rect,
+    marks: u16,
+    top: usize,
+    continued: &[u16],
+) -> String {
+    let (start, end) = selection.ends();
+    let text_x = (area.x + marks).min(area.right());
+    let highlight = Style::new().bg(Color::from(theme::accent_dimmed()));
+    let mut lines = Vec::new();
+    for line in start.line..=end.line {
+        let Some(row) = line
+            .checked_sub(top)
+            .and_then(|row| u16::try_from(row).ok())
+            .filter(|row| *row < area.height)
+        else {
+            continue;
+        };
+        let y = area.y + row;
+        let indent = continued.get(line).copied().unwrap_or(0);
+        let from = if line == start.line { start.column } else { 0 }.max(indent);
+        let to = if line == end.line {
+            end.column.saturating_add(1)
+        } else {
+            u16::MAX
+        };
+        let from_x = text_x.saturating_add(from).min(area.right());
+        let to_x = text_x.saturating_add(to).min(area.right());
+        let mut cells = String::new();
+        let mut x = from_x;
+        while x < to_x {
+            let symbol = buffer[(x, y)].symbol();
+            cells.push_str(symbol);
+            // A wide character covers the cells after it, which hold no text of their own.
+            let width = textwrap::core::display_width(symbol).max(1);
+            x = x.saturating_add(u16::try_from(width).unwrap_or(1));
+        }
+        let text = cells.trim_end();
+        // The text is highlighted, not the spaces after it.
+        let width = u16::try_from(textwrap::core::display_width(text)).unwrap_or(u16::MAX);
+        buffer.set_style(Rect::new(from_x, y, width, 1), highlight);
+        lines.push(text.to_owned());
+    }
+    // A drag below the text takes no empty rows with it.
+    lines.join("\n").trim_end().to_owned()
 }
 
 /// Draws the full text of the selected row that opens no detail, where a detail would be: its
@@ -185,8 +291,12 @@ fn no_transcript(place: &Place, copy: Option<&TranscriptCopy>) -> String {
 }
 
 /// Draws a session's transcript, with its permission request under it, or once it ended, that it
-/// did and the `successor` its item went on in; returns how it was drawn, and adds the answers to
-/// the request and the key to the successor to `spots`.
+/// did and the `successor` its item went on in, and the `selection` made in it; returns how it was
+/// drawn, and adds the answers to the request and the key to the successor to `spots`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "what it draws, where, and what is selected of it"
+)]
 pub(super) fn draw_session(
     frame: &mut Frame,
     app: &App,
@@ -195,7 +305,8 @@ pub(super) fn draw_session(
     scroll: Scroll,
     body: Rect,
     spots: &mut Vec<Spot>,
-) -> DrawnDetail {
+    selection: Option<&TextSelection>,
+) -> (DrawnDetail, ShownText) {
     let copy = app.transcript_copies.get(&session.id);
     let laid_out = app
         .transcripts
@@ -269,15 +380,21 @@ pub(super) fn draw_session(
     }
     let shown = match laid_out {
         Some(laid_out) => {
-            let (scroll, cursor) = draw_transcript(frame, app, laid_out, &open, scroll, body);
-            DrawnDetail::Transcript {
+            let (shown, cursor) =
+                draw_transcript(frame, app, laid_out, &open, scroll, body, selection);
+            let detail = DrawnDetail::Transcript {
                 session: session.id,
                 area: body,
-                scroll,
+                scroll: shown.scroll,
                 cursor,
-            }
+            };
+            (detail, shown)
         }
-        None => DrawnDetail::Text(draw_lines(frame, &[], &open, scroll, body, app.base)),
+        None => {
+            let scroll = draw_lines(frame, &[], &open, scroll, body, app.base);
+            let shown = shown_text(frame, padded(body), scroll, 0, &[], selection);
+            (DrawnDetail::Text(scroll), shown)
+        }
     };
     if let Some((what, request)) = asks.first() {
         let line = Line::from(vec![
@@ -345,8 +462,8 @@ pub(super) fn draw_session(
 
 /// Draws the lines of a transcript then `more`, as [`draw_lines`] does, each entry with the
 /// chevron of how much of it is shown on its first line (`▸` abridged, `▾` in full, as a file of
-/// a diff folded or not), and the cursor's bar along the entry it is on; returns the scroll and
-/// the cursor it was drawn at, the cursor kept on screen.
+/// a diff folded or not), the cursor's bar along the entry it is on, and the `selection` made in
+/// it; returns how it was drawn and the cursor it was drawn at, the cursor kept on screen.
 fn draw_transcript(
     frame: &mut Frame,
     app: &App,
@@ -354,7 +471,8 @@ fn draw_transcript(
     more: &[Line<'static>],
     scroll: Scroll,
     area: Rect,
-) -> (Scroll, EntryCursor) {
+    selection: Option<&TextSelection>,
+) -> (ShownText, EntryCursor) {
     let height = usize::from(area.height);
     let lines = laid_out.lines();
     let (scroll, cursor) = laid_out.placed(scroll, more.len(), height);
@@ -391,29 +509,37 @@ fn draw_transcript(
             line
         })
         .collect();
-    frame.render_widget(Paragraph::new(shown), padded(area));
+    let text = padded(area);
+    frame.render_widget(Paragraph::new(shown), text);
+    let shown = shown_text(frame, text, scroll, MARKS, &[], selection);
     let last_top = (lines.len() + more.len()).saturating_sub(height);
     draw_position(frame, area, scroll.top(), last_top, app.base);
-    (scroll, cursor)
+    (shown, cursor)
 }
 
-/// Draws `text` at `scroll`, kept to what the text allows, as [`draw_lines`] does; a line too
-/// wide for `area` without its last column is broken at its edge and continues under its indent.
-/// Returns the scroll it was drawn at.
+/// Draws `text` at `scroll`, kept to what the text allows, as [`draw_lines`] does, with the
+/// `selection` made in it; a line too wide for `area` without its last column is broken at its
+/// edge and continues under its indent. Returns how it was drawn.
 pub(super) fn draw_scrolled(
     frame: &mut Frame,
     text: Text<'static>,
     scroll: Scroll,
     area: Rect,
     base: Style,
-) -> Scroll {
+    selection: Option<&TextSelection>,
+) -> ShownText {
     let width = usize::from(padded(area).width).max(1);
-    let rows: Vec<Line<'static>> = text
-        .lines
-        .into_iter()
-        .flat_map(|line| break_line(line, width, BreakAt::Edge))
-        .collect();
-    draw_lines(frame, &rows, &[], scroll, area, base)
+    let mut rows: Vec<Line<'static>> = Vec::new();
+    let mut continued: Vec<u16> = Vec::new();
+    for line in text.lines {
+        let indent = u16::try_from(continued_indent(&line, width)).unwrap_or(0);
+        let broken = break_line(line, width, BreakAt::Edge);
+        continued.push(0);
+        continued.extend(std::iter::repeat_n(indent, broken.len() - 1));
+        rows.extend(broken);
+    }
+    let scroll = draw_lines(frame, &rows, &[], scroll, area, base);
+    shown_text(frame, padded(area), scroll, 0, &continued, selection)
 }
 
 /// Draws `lines` then `more`, wrapped already to `area` without its last column, at `scroll`,

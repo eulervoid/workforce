@@ -296,19 +296,15 @@ pub(super) fn draw_body(frame: &mut Frame, app: &App, area: Rect) -> Drawn {
         Tab::Now => draw_split(frame, app, area, now_lines),
         Tab::Items => draw_split(frame, app, area, items_lines),
         Tab::Log => {
-            let mut spots = Vec::new();
-            let shown = match app.on_screen() {
-                Some(opened) => draw_detail(frame, app, opened, area, &mut spots),
-                None => draw_log(frame, app, area, &mut spots).map(DrawnDetail::Text),
-            };
-            Drawn {
-                clickable: Clickable {
-                    spots,
-                    ..Clickable::default()
-                },
-                detail: shown,
-                ..Drawn::default()
+            let mut drawn = Drawn::default();
+            match app.on_screen() {
+                Some(opened) => draw_detail(frame, app, opened, area, &mut drawn),
+                None => {
+                    drawn.detail = draw_log(frame, app, area, &mut drawn.clickable.spots)
+                        .map(DrawnDetail::Text);
+                }
             }
+            drawn
         }
         Tab::Agents => draw_split(frame, app, area, agents_lines),
     }
@@ -327,16 +323,9 @@ fn draw_split(frame: &mut Frame, app: &App, area: Rect, list_lines: ListLines) -
         };
         let mut drawn = match in_view {
             Some(opened) => {
-                let mut spots = Vec::new();
-                let shown = draw_detail(frame, app, opened, area, &mut spots);
-                Drawn {
-                    clickable: Clickable {
-                        spots,
-                        ..Clickable::default()
-                    },
-                    detail: shown,
-                    ..Drawn::default()
-                }
+                let mut drawn = Drawn::default();
+                draw_detail(frame, app, opened, area, &mut drawn);
+                drawn
             }
             None => {
                 let mut spots = Vec::new();
@@ -361,28 +350,18 @@ fn draw_split(frame: &mut Frame, app: &App, area: Rect, list_lines: ListLines) -
         Constraint::Fill(1),
     ])
     .areas(area);
-    let mut spots = Vec::new();
-    let (list_top, list) = draw_list(frame, app, list_lines, list, &mut spots);
+    let mut drawn = Drawn::default();
+    let (list_top, list) = draw_list(frame, app, list_lines, list, &mut drawn.clickable.spots);
     let rule_text: Vec<Line> = (0..rule.height).map(|_| Line::from("│")).collect();
     frame.render_widget(Paragraph::new(rule_text).themed(theme::divider()), rule);
-    let shown = match in_view {
-        Some(opened) => draw_detail(frame, app, opened, detail, &mut spots),
-        None => {
-            draw_notice(frame, app, detail);
-            None
-        }
-    };
-    Drawn {
-        list_top: Some(list_top),
-        clickable: Clickable {
-            list: Some(list),
-            detail: Some(detail),
-            spots,
-            ..Clickable::default()
-        },
-        detail: shown,
-        ..Drawn::default()
+    match in_view {
+        Some(opened) => draw_detail(frame, app, opened, detail, &mut drawn),
+        None => draw_notice(frame, app, detail),
     }
+    drawn.list_top = Some(list_top);
+    drawn.clickable.list = Some(list);
+    drawn.clickable.detail = Some(detail);
+    drawn
 }
 
 /// Draws the strip of the pane folded away at its edge, with a chevron halfway down: `‹` for the
@@ -463,9 +442,26 @@ pub(super) enum BreakAt {
 /// A character of a line, with its style.
 type StyledChar = (char, Style);
 
+/// The columns of the indent `line` starts with, its spaces and the bars of a quote or a notice,
+/// which its rows after the first continue under when it is broken into rows of `width`; none
+/// when that leaves less than half a row.
+pub(super) fn continued_indent(line: &Line, width: usize) -> usize {
+    // Each character of an indent takes one column.
+    let indent_width = line
+        .spans
+        .iter()
+        .flat_map(|span| span.content.chars())
+        .take_while(|character| matches!(character, ' ' | '│' | '┃'))
+        .count();
+    if indent_width * 2 <= width {
+        indent_width
+    } else {
+        0
+    }
+}
+
 /// `line` broken into rows of at most `width` columns, each character keeping its style. The rows
-/// after the first continue under the indent the line starts with, its spaces and the bars of a
-/// quote or a notice, unless that leaves less than half a row.
+/// after the first continue under its [`continued_indent`].
 pub(super) fn break_line(line: Line<'static>, width: usize, at: BreakAt) -> Vec<Line<'static>> {
     if line.width() <= width {
         return vec![line];
@@ -479,16 +475,7 @@ pub(super) fn break_line(line: Line<'static>, width: usize, at: BreakAt) -> Vec<
                 .map(|character| (character, span.style))
         })
         .collect();
-    // Each character of an indent takes one column.
-    let indent_width = styled
-        .iter()
-        .take_while(|(character, _)| matches!(character, ' ' | '│' | '┃'))
-        .count();
-    let indent_width = if indent_width * 2 <= width {
-        indent_width
-    } else {
-        0
-    };
+    let indent_width = continued_indent(&line, width);
     let (indent, text) = styled.split_at(indent_width);
     let room = width - indent_width;
     let rows = match at {

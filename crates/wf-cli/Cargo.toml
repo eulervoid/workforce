@@ -53,6 +53,8 @@ textwrap = "0.16"
 strsim = "0.11"
 cliclack = "0.5"
 ratatui = { version = "0.30", features = ["unstable-rendered-line-info"] }
+# The version ratatui uses, for its `osc52` feature: the dashboard copies a selection through the terminal.
+crossterm = { version = "0.29", features = ["osc52"] }
 # Only for its `anstyle` feature: ratatui styles from the theme's `anstyle` styles.
 ratatui-core = { version = "0.1", features = ["anstyle"] }
 ansi-to-tui = "8"

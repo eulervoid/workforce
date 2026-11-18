@@ -289,6 +289,9 @@ pub struct App {
     /// The link, button or tab under the pointer, as last drawn.
     pub hovered: Option<Hovered>,
     pub unconfirmed_allow: Option<UnconfirmedAllow>,
+    pub left_button: LeftButton,
+    /// The text selected in the detail on screen, until a press, esc or another detail.
+    pub selection: Option<TextSelection>,
     /// Whether the terminal pane the dashboard runs in is focused, as far as the terminal reports
     /// it; a terminal that does not report it counts as focused.
     pub terminal_focused: bool,
@@ -339,6 +342,8 @@ impl App {
             pointer: None,
             hovered: None,
             unconfirmed_allow: None,
+            left_button: LeftButton::Up,
+            selection: None,
             terminal_focused: true,
             base: draw::base(theme::text(), theme::background()),
         };
@@ -963,6 +968,15 @@ impl App {
     /// where a click lands.
     pub fn shown(&mut self, drawn: Drawn) {
         self.clickable = drawn.clickable;
+        // A selection stays in the detail it was made in, and goes with it.
+        let on_screen = self.clickable.text.as_ref().map(|text| &text.detail);
+        match &mut self.selection {
+            Some(selection) if on_screen == Some(&selection.detail) => {
+                selection.text = drawn.selected.unwrap_or_default();
+            }
+            Some(_) => self.selection = None,
+            None => {}
+        }
         self.hovered = drawn.hovered;
         if let Some(list_top) = drawn.list_top
             && let Some(panes) = self.panes_mut()
