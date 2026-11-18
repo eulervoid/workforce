@@ -531,7 +531,7 @@ pub(crate) mod testing {
         /// Asserts that it ended, and forgets it, so that the drop does not kill a process that
         /// was given its pid since.
         pub(crate) fn assert_ended(self) {
-            assert!(!running(self.0), "the orphan {} runs on", self.0);
+            assert!(ends(self.0), "the orphan {} runs on", self.0);
             std::mem::forget(self);
         }
     }
@@ -558,16 +558,22 @@ pub(crate) mod testing {
         }
     }
 
-    /// Whether `pid` runs, given a moment to be reaped by `launchd` or init once it ended.
-    pub(crate) fn running(pid: Pid) -> bool {
+    /// Whether `pid` ends within a moment, given to `launchd` or init to reap it.
+    pub(crate) fn ends(pid: Pid) -> bool {
         let deadline = Instant::now() + Duration::from_secs(2);
         while nix::sys::signal::kill(pid, None).is_ok() {
             if Instant::now() > deadline {
-                return true;
+                return false;
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        false
+        true
+    }
+
+    /// Whether `pid` runs now. Asked once what could have stopped it is done: a stop returns only
+    /// once what it signalled is gone, so nothing it signalled is still ending.
+    pub(crate) fn runs(pid: Pid) -> bool {
+        nix::sys::signal::kill(pid, None).is_ok()
     }
 
     /// What a daemonized process runs: it sleeps, and ignores `TERM` when asked to.
@@ -595,7 +601,7 @@ pub(crate) mod testing {
 mod tests {
     use std::process::{Command, Stdio};
 
-    use super::testing::{IGNORE_TERM, daemonized, running};
+    use super::testing::{IGNORE_TERM, daemonized, ends, runs};
     use super::*;
 
     /// The owner a mark alone finds the processes of.
@@ -632,15 +638,15 @@ mod tests {
         );
 
         assert_eq!(stop(marked(mark)).await, stopped(1));
-        assert!(!running(escaped));
-        assert!(running(others), "another mark's process runs on");
+        assert!(ends(escaped));
+        assert!(runs(others), "another mark's process runs on");
         assert!(
             unmarked.try_wait().unwrap().is_none(),
             "an unmarked process runs on"
         );
 
         assert_eq!(stop(marked(other)).await, stopped(1));
-        assert!(!running(others));
+        assert!(ends(others));
         unmarked.kill().unwrap();
         unmarked.wait().unwrap();
     }
@@ -655,7 +661,7 @@ mod tests {
         let started = Instant::now();
         assert_eq!(stop(marked(mark)).await, stopped(1));
         assert!(started.elapsed() >= GRACE);
-        assert!(!running(stubborn));
+        assert!(ends(stubborn));
     }
 
     #[tokio::test]
@@ -820,12 +826,9 @@ mod tests {
 
         assert_eq!(stop(owner).await, stopped(1));
         orphan.assert_ended();
-        assert!(running(before.0), "an orphan older than its owner runs on");
-        assert!(
-            running(elsewhere.0),
-            "an orphan outside its directory runs on"
-        );
-        assert!(running(unmarked), "an unmarked process runs on");
+        assert!(runs(before.0), "an orphan older than its owner runs on");
+        assert!(runs(elsewhere.0), "an orphan outside its directory runs on");
+        assert!(runs(unmarked), "an unmarked process runs on");
         let _ = nix::sys::signal::kill(unmarked, Signal::SIGKILL);
     }
 
@@ -862,12 +865,12 @@ mod tests {
             stopped(0),
             "only in its workforce"
         );
-        assert!(running(pid));
+        assert!(runs(pid));
 
         assert_eq!(
             stop_session(workforce, session, place(), Vec::new()).await,
             stopped(1)
         );
-        assert!(!running(pid));
+        assert!(ends(pid));
     }
 }

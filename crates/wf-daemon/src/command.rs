@@ -332,7 +332,7 @@ mod tests {
 
     use super::*;
     use crate::DataDir;
-    use crate::processes::testing::{running, sleeper_pid};
+    use crate::processes::testing::{ends, sleeper_pid};
 
     /// A repository with one commit, whose tree has `file.txt`, and a place for the worktree,
     /// the logs and the sandbox profile.
@@ -465,7 +465,7 @@ mod tests {
         assert_eq!(run.tail, "working");
         assert!(started.elapsed() < Duration::from_secs(10));
         let started = sleeper_pid(&setup.path("check").join("started.pid"));
-        assert!(!running(started), "what it started runs on");
+        assert!(ends(started), "what it started runs on");
     }
 
     #[tokio::test]
@@ -476,7 +476,7 @@ mod tests {
             .await;
         assert_eq!(run.outcome, Outcome::Passed);
         let started = sleeper_pid(&setup.path("check").join("started.pid"));
-        assert!(!running(started), "what it started runs on");
+        assert!(ends(started), "what it started runs on");
     }
 
     /// Set for this test binary when it runs one test alone in [`run_alone`].
@@ -544,7 +544,7 @@ mod tests {
             )
             .await;
         assert_eq!(run.outcome, Outcome::Passed, "{}", run.tail);
-        assert!(!running(sleeper_pid(&pid_file)));
+        assert!(ends(sleeper_pid(&pid_file)));
     }
 
     #[tokio::test]
