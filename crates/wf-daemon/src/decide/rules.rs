@@ -16,8 +16,9 @@ const SESSION_COMMANDS: &[&str] = &[
 /// checkout and `diff` hands its arguments to git, so neither is among them.
 const ITEM_SUBCOMMANDS: &[&str] = &["show", "list", "check", "path"];
 
-/// The flags of `wf item add` that take a value and that a draft may be given. `--recovery` is
-/// not among them, as an agent cannot set a recovery level, nor `--edit`, which starts an editor.
+/// The flags of `wf item add` that take a value and that a draft may be given. `--review` and
+/// `--recovery` are not among them, as the principal sets an item's levels, nor `--edit`, which
+/// starts an editor.
 const DRAFT_VALUED_FLAGS: &[&str] = &[
     "--title",
     "-t",
@@ -27,7 +28,6 @@ const DRAFT_VALUED_FLAGS: &[&str] = &[
     "--lane",
     "--label",
     "--requires",
-    "--review",
 ];
 
 /// A command that may follow `wf` in a pipe: it only filters what `wf` prints, so it takes no file
@@ -461,6 +461,7 @@ mod tests {
             "wf item add --title x --body --draft",
             "wf item add --draft --edit",
             "wf item add --draft --title x --recovery none",
+            "wf item add --draft --title x --review none",
             "wf item add --draft --title",
             "wf item add --draft --title x stray",
             "wf item add --draft -tx",

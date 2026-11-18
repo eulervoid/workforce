@@ -822,14 +822,14 @@ mention the agent and were written since its previous session started (the agent
   reviewer's sandbox cannot run) is no change request but a draft task that names the item and says
   what is left; the approval's note lists the drafts. The checks passed in the sandbox before the
   review; tests the reviewer's sandbox cannot run are not a reason to escalate.
+* **Supervise:** the blockers waiting on the agent: answer with `--resolve`, or escalate with a
+  blocker mentioning the principal that resolves the old one.
+* **Diagnose:** the attempts that did not finish, with their reasons and last words.
 
 Both work and review briefs say how to write a **draft task**: `wf item add --draft`, one for each
 thing, with a title that says what is wrong and a body that someone without the session's context
 can act on. A draft starts nothing, and it waits in `wf inbox` until the principal reads it and acts
 (section 16), so what a session notices beside its item is neither lost nor started unseen.
-* **Supervise:** the blockers waiting on the agent: answer with `--resolve`, or escalate with a
-  blocker mentioning the principal that resolves the old one.
-* **Diagnose:** the attempts that did not finish, with their reasons and last words.
 
 ### What a session is told
 
@@ -1637,8 +1637,8 @@ without a sandbox it is treated as `ask`), and `ask` passes the request through 
 
 * **`rules`** (built in): a command that only runs `wf item show|list|check|path`, `wf comment|work|
   review|inbox|status|log|mentions`, `wf item add --draft` with no flags but `--title`, `--type`,
-  `--body`, `--priority`, `--lane`, `--label`, `--requires`, `--review` and `--json` (so `--draft`
-  cannot be the value of another flag), or asks any `wf` command for `--help`, alone or joined by `;` or
+  `--body`, `--priority`, `--lane`, `--label`, `--requires` and `--json` (so `--draft` cannot be
+  the value of another flag; `--review` and `--recovery` are passed on, as an agent sets no level), or asks any `wf` command for `--help`, alone or joined by `;` or
   `&&`, optionally piped into `head`, `tail`, `grep`, `rg`, `wc`, `sort`, `uniq`, `cut` or `jq`. A
   filter takes only flags from a short list per filter and, for `grep`, `rg` and `jq`, one pattern or
   program: no file, and no flag that reads, writes or runs (`-o`, `-f`, `--pre`, `-r`, `-e`; a jq

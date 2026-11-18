@@ -69,7 +69,7 @@ it with every request.
 The built-in rules allow what a session needs to report back: a command that only runs `wf` with
 one of `item show`, `item list`, `item check`, `item path`, `comment`, `work`, `review`, `inbox`,
 `status`, `log` and `mentions`, or `wf item add --draft` (a draft waits for you before anything
-starts it; `--edit` and `--recovery` are passed on), or asks a `wf` command for `--help`, optionally piped into `head`, `tail`, `grep`, `rg`, `wc`, `sort`,
+starts it; `--edit`, `--review` and `--recovery` are passed on), or asks a `wf` command for `--help`, optionally piped into `head`, `tail`, `grep`, `rg`, `wc`, `sort`,
 `uniq`, `cut` or `jq`. Commands that change devices, agents, the policy or permissions are not
 among them, so an agent cannot widen what it may do. Anything the rules do not fully understand is
 passed on.
