@@ -21,6 +21,7 @@ mod permissions;
 mod pointer;
 mod refresh;
 mod restart;
+mod select;
 mod support;
 mod transcript;
 mod warnings;
