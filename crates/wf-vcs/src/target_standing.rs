@@ -88,16 +88,21 @@ pub fn target_tips(checkout: &Path, bare: &Path, target: &str) -> TargetTips {
     }
 }
 
-/// The directory with the branches of the checkout at `checkout`: its `.git`, or for a linked
-/// worktree, whose `.git` is a file naming its own directory, the one it shares with the others.
+/// The directory with the branches of the checkout at `checkout`, found as git finds it: the first
+/// `.git` in `checkout` or a directory above it, as the workforce file may sit below the top of the
+/// repository. For a linked worktree, whose `.git` is a file naming its own directory, it is the
+/// one it shares with the others.
 fn references_directory(checkout: &Path) -> Option<PathBuf> {
-    let dot_git = checkout.join(".git");
-    let metadata = std::fs::symlink_metadata(&dot_git).ok()?;
+    let (top, dot_git, metadata) = checkout.ancestors().find_map(|directory| {
+        let dot_git = directory.join(".git");
+        let metadata = std::fs::metadata(&dot_git).ok()?;
+        Some((directory, dot_git, metadata))
+    })?;
     if metadata.is_dir() {
         return Some(dot_git);
     }
     let text = std::fs::read_to_string(&dot_git).ok()?;
-    let own = checkout.join(text.trim().strip_prefix("gitdir:")?.trim());
+    let own = top.join(text.trim().strip_prefix("gitdir:")?.trim());
     match std::fs::read_to_string(own.join("commondir")) {
         Ok(common) => Some(own.join(common.trim())),
         Err(_) => Some(own),
@@ -270,7 +275,8 @@ mod tests {
     }
 
     #[test]
-    fn the_tips_move_with_either_side_and_are_read_also_when_packed_or_from_a_worktree() {
+    fn the_tips_move_with_either_side_and_are_read_also_when_packed_from_a_worktree_or_below_the_top()
+     {
         let (repo, bare) = checkout_and_bare();
         let checkout = repo.directory();
         let start = tips(&repo, &bare);
@@ -300,6 +306,12 @@ mod tests {
             ],
         );
         assert_eq!(target_tips(&worktree, &bare, "main"), advanced);
+        let below_top = checkout.join("packages").join("app");
+        std::fs::create_dir_all(&below_top).unwrap();
+        assert_eq!(target_tips(&below_top, &bare, "main"), advanced);
+        let worktree_below_top = worktree.join("packages");
+        std::fs::create_dir_all(&worktree_below_top).unwrap();
+        assert_eq!(target_tips(&worktree_below_top, &bare, "main"), advanced);
         assert_eq!(
             target_tips(&checkout, &bare, "trunk"),
             TargetTips {
