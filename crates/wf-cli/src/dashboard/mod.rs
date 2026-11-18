@@ -654,20 +654,10 @@ impl Feed {
     /// Hands the transcript on screen the diffs of the changed files opened in it, asked of the
     /// device of its session once when each is opened, or why they cannot be read.
     fn read_changes(&mut self, workspace: &Workspace, app: &mut App) {
-        let Some(Detail::Session(session)) = app.wanted().detail else {
-            return;
-        };
-        let (Some(lines), Some(transcript)) = (
-            app.transcript_lines.get_mut(&session),
-            app.transcripts.get(&session),
-        ) else {
-            return;
-        };
-        for (block, snapshot, against) in lines.unread_changes(transcript) {
-            let read = commands::snapshot_changes(workspace, session, against, snapshot)
-                .map_err(|error| format!("{error:#}"));
-            lines.read_changes(block, read, transcript);
-        }
+        app.read_changes(|session, against, snapshot| {
+            commands::snapshot_changes(workspace, session, against, snapshot)
+                .map_err(|error| format!("{error:#}"))
+        });
     }
 
     /// Hands the app the work at the comment on screen, asked of the device of its session once

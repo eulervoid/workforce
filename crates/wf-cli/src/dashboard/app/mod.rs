@@ -10,9 +10,10 @@ use ratatui::text::Line;
 use wf_core::graph::Readiness;
 use wf_core::id::{CommentId, ItemId, SessionId};
 use wf_core::search::{Query, SearchedText};
-use wf_core::session::CommitId;
+use wf_core::session::{CommitId, GitOid};
 use wf_daemon::proto::TranscriptCopy;
 use wf_harness::TranscriptEntry;
+use wf_vcs::diff::FileDiff;
 
 mod clickable;
 mod effect;
@@ -611,6 +612,27 @@ impl App {
             .entry(session)
             .or_insert_with(|| TranscriptLines::new(layout.clone()))
             .update(layout, transcript);
+    }
+
+    /// Hands the transcript wanted on screen the diffs of the changed files opened in it and not
+    /// read yet: each as `read` finds it for the session, what it is against and the snapshot,
+    /// or why it cannot be read.
+    pub fn read_changes(
+        &mut self,
+        mut read: impl FnMut(SessionId, GitOid, GitOid) -> Result<Vec<FileDiff>, String>,
+    ) {
+        let Some(Detail::Session(session)) = self.wanted().detail else {
+            return;
+        };
+        let (Some(lines), Some(transcript)) = (
+            self.transcript_lines.get_mut(&session),
+            self.transcripts.get(&session),
+        ) else {
+            return;
+        };
+        for (block, snapshot, against) in lines.unread_changes(transcript) {
+            lines.read_changes(block, read(session, against, snapshot), transcript);
+        }
     }
 
     /// Takes in the lines of new events.
