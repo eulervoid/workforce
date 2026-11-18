@@ -9,6 +9,8 @@ use wf_harness::{
 
 /// Long enough that the fake agent, which answers at once, is never silent for it.
 const SILENCE_LIMIT: Duration = Duration::from_secs(60);
+/// A silence limit the tests of silence wait out.
+const SHORT_SILENCE: Duration = Duration::from_millis(200);
 
 #[derive(Clone, Default)]
 struct SharedBuffer(Arc<Mutex<Vec<u8>>>);
@@ -349,7 +351,7 @@ async fn a_prompt_is_accepted_once_the_agent_takes_it_up() {
             directory: directory.path().to_path_buf(),
             permissions: Arc::new(Permission::Allow),
             transcript: SharedBuffer::default(),
-            silence_limit: Duration::from_secs(1),
+            silence_limit: SHORT_SILENCE,
         })
         .await
         .unwrap();
@@ -447,9 +449,9 @@ async fn waiting_on_a_permission_is_not_silence() {
         opening: Opening::New,
         model: None,
         directory: directory.path().to_path_buf(),
-        permissions: Arc::new(Slowly(Duration::from_secs(3))),
+        permissions: Arc::new(Slowly(3 * SHORT_SILENCE)),
         transcript: SharedBuffer::default(),
-        silence_limit: Duration::from_secs(1),
+        silence_limit: SHORT_SILENCE,
     })
     .await
     .unwrap();
