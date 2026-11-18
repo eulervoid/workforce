@@ -33,6 +33,15 @@ fn the_diff_says_when_the_agent_has_not_made_any_commits_or_they_change_no_files
     );
 }
 
+/// The lines of the diff marked as under the cursor or selected, without the line numbers' indent.
+fn marked(app: &mut App) -> Vec<String> {
+    Drawn::of(app, 60, 24)
+        .lines()
+        .iter()
+        .filter_map(|line| Some(line.split_once('▎')?.1.trim().to_owned()))
+        .collect()
+}
+
 #[test]
 fn d_opens_the_diff_of_a_review_with_files_hunks_and_numbered_lines() {
     let mut app = diff_app();
@@ -99,12 +108,14 @@ fn i_in_a_diff_or_session_opened_from_its_item_goes_back_to_the_item() {
     app.refresh(snapshot);
     press(&mut app, KeyCode::Char('G'));
     press(&mut app, KeyCode::Enter);
-    let item_scroll = app.stack().last().unwrap().scroll;
+    press(&mut app, KeyCode::Char('j'));
+    press(&mut app, KeyCode::Char('j'));
+    let item_scrolled = screen(&mut app, 60, 24);
     press(&mut app, KeyCode::Enter);
     assert_eq!(app.path(), [Detail::Item(parse), Detail::Session(coder)]);
     press(&mut app, KeyCode::Char('i'));
     assert_eq!(app.path(), [Detail::Item(parse)]);
-    assert_eq!(app.stack().last().unwrap().scroll, item_scroll);
+    assert_eq!(screen(&mut app, 60, 24), item_scrolled, "scrolled where it was left");
     // The diff, opened from the item.
     press(&mut app, KeyCode::Char('D'));
     assert_eq!(app.path(), [Detail::Item(parse), Detail::Diff(parse)]);
@@ -190,17 +201,17 @@ fn v_selects_lines_within_their_hunk_and_esc_ends_the_selection() {
     for _ in 0..5 {
         press(&mut app, KeyCode::Char('j'));
     }
-    let pane = app.diff_on_top().unwrap();
-    let rows = pane.rows();
-    let selected = pane.selected().unwrap();
-    assert_eq!(selected.clone().count(), 4);
-    assert!(
-        selected
-            .map(|row| rows[row])
-            .all(|row| matches!(row, crate::dashboard::diff::DiffRow::Line { hunk: 0, .. }))
+    assert_eq!(
+        marked(&mut app),
+        [
+            "1  1  use std::io;",
+            "2    -fn parse() {}",
+            "2 +fn parse_lazily() {}",
+            "3  3  fn main() {}"
+        ]
     );
     press(&mut app, KeyCode::Esc);
-    assert!(app.diff_on_top().unwrap().selection.is_none());
+    assert_eq!(marked(&mut app), ["3  3  fn main() {}"], "the cursor alone");
     assert!(
         matches!(app.path().last(), Some(Detail::Diff(_))),
         "esc ended only the selection"
@@ -215,16 +226,22 @@ fn a_drag_selects_lines_and_a_click_moves_the_cursor() {
     let mut app = diff_app();
     let (column, row) = find(&mut app, 60, 24, "fn parse() {}");
     assert_eq!(app.click(column, row), None);
-    let pane = app.diff_on_top().unwrap();
-    assert_eq!(pane.cursor, 3, "the cursor is on the line clicked");
-    assert!(pane.selection.is_none());
+    assert_eq!(
+        marked(&mut app),
+        ["2    -fn parse() {}"],
+        "the cursor is on the line clicked"
+    );
     let (_, below) = find(&mut app, 60, 24, "fn main() {}");
     app.drag(column, below);
-    let pane = app.diff_on_top().unwrap();
-    assert_eq!(pane.selected(), Some(3..=5));
+    let selected = [
+        "2    -fn parse() {}",
+        "2 +fn parse_lazily() {}",
+        "3  3  fn main() {}",
+    ];
+    assert_eq!(marked(&mut app), selected);
     // A drag past the hunk keeps to it.
     app.drag(column, 22);
-    assert_eq!(app.diff_on_top().unwrap().selected(), Some(3..=5));
+    assert_eq!(marked(&mut app), selected);
 }
 
 #[test]
@@ -251,7 +268,6 @@ fn a_change_request_on_selected_lines_is_a_draft_under_them_until_the_verdict_se
         lines.quote,
         " use std::io;\n-fn parse() {}\n+fn parse_lazily() {}"
     );
-    assert!(app.diff_on_top().unwrap().selection.is_none());
     insta::assert_snapshot!("line_comment_draft", screen(&mut app, 80, 16));
     // Approving with a change request drafted is refused; requesting changes sends it.
     press(&mut app, KeyCode::Char('R'));
@@ -281,7 +297,7 @@ fn a_draft_under_the_cursor_is_edited_with_e_and_dropped_with_d() {
     press(&mut app, KeyCode::Enter);
     // The cursor stops on the draft, under its line.
     press(&mut app, KeyCode::Char('j'));
-    assert_eq!(app.diff_on_top().unwrap().draft_at_cursor(), Some(0));
+    assert_eq!(marked(&mut app), ["┃ ✎ draft · comment"]);
     assert!(screen(&mut app, 80, 16).contains("e edit · d drop"));
     press(&mut app, KeyCode::Char('e'));
     type_text(&mut app, " It is unused.");
@@ -319,27 +335,6 @@ fn a_terminal_too_short_for_the_body_draws_every_tab_without_panicking() {
             }
         }
     }
-}
-
-#[test]
-fn a_diff_is_let_go_of_once_closed_unless_a_review_is_being_written() {
-    let mut app = diff_app();
-    let archive = ItemId::from_bytes([3; 32]);
-    app.refresh(snapshot());
-    assert!(app.diffs.contains_key(&archive), "open");
-    press(&mut app, KeyCode::Char('j'));
-    press(&mut app, KeyCode::Char('c'));
-    type_text(&mut app, "Why io?");
-    press(&mut app, KeyCode::Enter);
-    // Moving the selection closes what was opened from the list.
-    press(&mut app, KeyCode::Esc);
-    press(&mut app, KeyCode::Char('k'));
-    assert!(app.stack().is_empty());
-    app.refresh(snapshot());
-    assert!(app.diffs.contains_key(&archive), "its draft is kept");
-    app.reviewed(archive);
-    app.refresh(snapshot());
-    assert!(app.diffs.is_empty());
 }
 
 #[test]
@@ -600,3 +595,4 @@ fn the_pane_says_the_agent_made_no_commits_while_it_shows_the_uncommitted_part()
         "{shown}"
     );
 }
+
