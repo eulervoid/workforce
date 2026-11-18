@@ -573,11 +573,13 @@ fn waiting(
                 stale,
                 reason,
             },
-            InboxWaiting::Proposal | InboxWaiting::Recovery { .. } => InboxEntry::Notice {
-                kind: entry.waiting.kind(),
-                what: state.what_waits(&entry),
-                item,
-            },
+            InboxWaiting::Proposal | InboxWaiting::Recovery { .. } | InboxWaiting::Draft => {
+                InboxEntry::Notice {
+                    kind: entry.waiting.kind(),
+                    what: state.what_waits(&entry),
+                    item,
+                }
+            }
             // Information, not something that holds work up: listed by `mentions`.
             InboxWaiting::Mention { .. } => continue,
         });

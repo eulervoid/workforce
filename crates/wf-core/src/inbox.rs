@@ -42,6 +42,9 @@ pub enum Waiting {
     /// it (commenting, editing, moving it), or marking its mentions read up to this one, takes it
     /// out of the inbox.
     Mention { comment: CommentId },
+    /// An agent's session created the item as a draft, and no principal has acted on it since:
+    /// opening, editing, commenting on or cancelling it takes it out of the inbox.
+    Draft,
 }
 
 /// Why a review waits for the principal.
@@ -75,6 +78,7 @@ pub enum InboxKind {
     PrincipalReview,
     Recovery,
     Mention,
+    Draft,
     Permission,
     MachineFault,
     LostPush,
@@ -91,6 +95,7 @@ impl InboxKind {
             InboxKind::PrincipalReview => "principal_review",
             InboxKind::Recovery => "recovery",
             InboxKind::Mention => "mention",
+            InboxKind::Draft => "draft",
             InboxKind::Permission => "permission",
             InboxKind::MachineFault => "machine_fault",
             InboxKind::LostPush => "lost_push",
@@ -114,6 +119,7 @@ impl Waiting {
             Waiting::PrincipalReview { .. } => InboxKind::PrincipalReview,
             Waiting::Recovery { .. } => InboxKind::Recovery,
             Waiting::Mention { .. } => InboxKind::Mention,
+            Waiting::Draft => InboxKind::Draft,
         }
     }
 }
@@ -256,6 +262,20 @@ impl State {
                 ));
             }
         }
+        for item in self.live_items() {
+            let agents_draft = item.state() == ItemState::Draft
+                && matches!(item.author(), Actor::Agent { .. })
+                && item.principal_touched().is_none();
+            if agents_draft {
+                entries.push((
+                    item.updated(),
+                    InboxEntry {
+                        item: item.id(),
+                        waiting: Waiting::Draft,
+                    },
+                ));
+            }
+        }
         entries.sort_by(|left, right| right.0.cmp(&left.0).then(left.1.item.cmp(&right.1.item)));
         entries.into_iter().map(|(_, entry)| entry).collect()
     }
@@ -382,6 +402,20 @@ impl State {
                 format!(
                     "{by} mentions you in {}: answer with `wf comment {} \"...\"`, or mark it read with `wf mentions read {}`",
                     comment.short(),
+                    entry.item.short(),
+                    entry.item.short()
+                )
+            }
+            Waiting::Draft => {
+                let by = self
+                    .item(entry.item)
+                    .and_then(|item| match item {
+                        ItemEntry::Live(item) => Some(speaker(self, item.author())),
+                        ItemEntry::Archived(_) => None,
+                    })
+                    .unwrap_or_else(|| "an agent".to_string());
+                format!(
+                    "drafted by {by}: release it with `wf item open {}`, edit it, or cancel it with `wf item cancel {}`",
                     entry.item.short(),
                     entry.item.short()
                 )

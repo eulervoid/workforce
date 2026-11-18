@@ -4170,6 +4170,28 @@ wf work submit
         "{draft}"
     );
     assert_eq!(draft["author"]["kind"], "agent", "{draft}");
+
+    // It waits for the principal to read it, until they act on it.
+    let drafts_waiting = |world: &World| {
+        inbox(world)
+            .into_iter()
+            .filter(|entry| entry["kind"] == "draft")
+            .collect::<Vec<_>>()
+    };
+    let waiting = drafts_waiting(&world);
+    assert_eq!(waiting.len(), 1, "{waiting:?}");
+    assert_eq!(waiting[0]["item"], draft["id"], "{waiting:?}");
+    assert!(
+        waiting[0]["what"]
+            .as_str()
+            .unwrap()
+            .starts_with("drafted by @"),
+        "{waiting:?}"
+    );
+    world
+        .wf
+        .run(&["item", "open", draft["id"].as_str().unwrap()]);
+    assert_eq!(drafts_waiting(&world), Vec::<Value>::new());
 }
 
 #[tokio::test(flavor = "multi_thread")]

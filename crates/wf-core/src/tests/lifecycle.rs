@@ -750,6 +750,16 @@ impl Scene {
         body: crate::event::EventBody,
         text: &str,
     ) {
+        let written = self.apply_as_agent(session, body);
+        texts.0.insert(written.id().into(), text.to_string());
+    }
+
+    /// Writes `body` as the agent of `session`.
+    fn apply_as_agent(
+        &mut self,
+        session: SessionId,
+        body: crate::event::EventBody,
+    ) -> crate::event::Event {
         use crate::state::Trust;
         self.clock += 1;
         let actor = self.fixture.agent_actor("coder", session);
@@ -759,7 +769,7 @@ impl Scene {
         self.state
             .receive(written.clone(), Trust::Untrusted)
             .unwrap();
-        texts.0.insert(written.id().into(), text.to_string());
+        written
     }
 }
 
@@ -1082,6 +1092,50 @@ fn the_brief_lists_the_mentions_of_the_agent_elsewhere() {
             elsewhere.short()
         )),
         "{brief}"
+    );
+}
+
+#[test]
+fn a_draft_of_an_agent_waits_in_the_inbox_until_the_principal_acts_on_it() {
+    use crate::event::Change;
+    use crate::inbox::Waiting;
+    let mut scene = Scene::new();
+    let task = scene.item(create("task", "work"));
+    let session = scene.start(task);
+    let mut drafts = Vec::new();
+    for title in ["commented", "edited", "opened", "cancelled"] {
+        let created = scene.apply_as_agent(session, create_in("task", title, ItemState::Draft));
+        drafts.push(ItemId::from(created.id()));
+    }
+    let own = scene.item(create_in("task", "the principal's own", ItemState::Draft));
+    let waiting = |state: &State| {
+        state
+            .inbox()
+            .into_iter()
+            .filter(|entry| entry.waiting == Waiting::Draft)
+            .map(|entry| entry.item)
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(waiting(&scene.state), drafts.iter().copied().collect());
+    assert!(!waiting(&scene.state).contains(&own));
+    let entry = scene
+        .state
+        .inbox()
+        .into_iter()
+        .find(|entry| entry.item == drafts[0])
+        .unwrap();
+    let what = scene.state.what_waits(&entry);
+    assert!(what.starts_with("drafted by @ada/coder: "), "{what}");
+
+    // Showing an item writes nothing; acting on it does.
+    scene.apply(comment(drafts[0], "Good catch"));
+    scene.apply(edit(drafts[1], Change::Title("clearer".into())));
+    scene.apply(moved(drafts[2], ItemState::Open));
+    scene.apply(moved(drafts[3], ItemState::Cancelled));
+    assert!(
+        waiting(&scene.state).is_empty(),
+        "{:?}",
+        waiting(&scene.state)
     );
 }
 

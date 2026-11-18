@@ -732,6 +732,7 @@ fn waiting_views(state: &State, item: &Item, entries: &[Entry]) -> Vec<WaitingVi
                     ("blocker".to_string(), points_to)
                 }
                 Waiting::Proposal => ("proposal".to_string(), Vec::new()),
+                Waiting::Draft => ("draft".to_string(), Vec::new()),
                 Waiting::Mention { comment } => {
                     let mut points_to = Vec::new();
                     if let Some((entry, _, text)) = comments().find(|(_, id, _)| *id == comment) {
