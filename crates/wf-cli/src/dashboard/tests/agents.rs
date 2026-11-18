@@ -1,8 +1,8 @@
 //! Dashboard tests: agents.
 
 use super::support::*;
-use crate::dashboard::app::{AgentRow, Effect, NowRow, Opened, Scroll, Wheel};
-use crate::dashboard::snapshot::{Detail, Listing};
+use crate::dashboard::app::{AgentRow, App, Effect, NowRow, Wheel};
+use crate::dashboard::snapshot::{Detail, Listing, Snapshot};
 use ratatui::crossterm::event::KeyCode;
 use wf_core::id::{ItemId, SessionId};
 use wf_harness::Permission;
@@ -40,59 +40,70 @@ fn the_agents_tab_lists_each_agent_with_its_sessions() {
     assert!(app.prompt.is_none());
 }
 
+/// The first line of the detail as drawn, beside the list or alone: where it is scrolled to.
+fn top_of_detail(app: &mut App, width: u16) -> String {
+    Drawn::of(app, width, 24)
+        .lines()
+        .iter()
+        .map(|line| line.rsplit('│').next().unwrap_or_default().trim())
+        .find(|line| line.starts_with("line "))
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// `snapshot` with the item `id` in view, forty lines long.
+fn with_long_item(mut snapshot: Snapshot, id: ItemId) -> Snapshot {
+    snapshot.in_view = Some(item_in_view(
+        id,
+        (1..=40).map(|line| format!("line {line}\n")).collect(),
+        None,
+    ));
+    snapshot
+}
+
 #[test]
 fn the_wheel_moves_what_is_under_the_pointer() {
     let mut app = app();
     app.resize(130, 24);
-    let item = Detail::Item(ItemId::from_bytes([4; 32]));
+    let dashboard = ItemId::from_bytes([4; 32]);
+    let item = Detail::Item(dashboard);
     let blocked = Detail::Item(ItemId::from_bytes([5; 32]));
     // Over the detail beside the list, the wheel scrolls it and leaves the keys with the list.
     // The coder's permission request is selected, beside it the coder's item.
     let parse = app.snapshot.working[0].item;
+    app.refresh(with_long_item(snapshot(), parse));
     app.wheel(100, Wheel::Down);
-    assert_eq!(
-        app.stack(),
-        &vec![Opened {
-            detail: Detail::Item(parse),
-            scroll: Scroll::At(3),
-        }]
-    );
+    assert_eq!(top_of_detail(&mut app, 130), "line 4");
     assert!(app.list_has_keys());
     press(&mut app, KeyCode::Char('2'));
-    app.refresh(with_items());
+    app.refresh(with_long_item(with_items(), dashboard));
     app.wheel(100, Wheel::Down);
     app.wheel(100, Wheel::Down);
-    assert_eq!(
-        app.stack(),
-        &vec![Opened {
-            detail: item.clone(),
-            scroll: Scroll::At(6),
-        }]
-    );
+    assert_eq!(top_of_detail(&mut app, 130), "line 7");
     assert!(app.list_has_keys());
     // Over the list, the wheel scrolls it; the keys, the selection and the detail stay.
     app.wheel(10, Wheel::Down);
     assert!(app.list_has_keys());
-    assert_eq!(app.stack().len(), 1);
     assert_eq!(app.wanted().detail, Some(item.clone()));
-    // The keys move the selection, whose detail takes the place of the one opened.
+    assert_eq!(top_of_detail(&mut app, 130), "line 7");
+    // The keys move the selection, whose detail takes the place of the one scrolled.
     press(&mut app, KeyCode::Char('j'));
-    assert_eq!(app.stack().len(), 0);
     assert_eq!(app.wanted().detail, Some(blocked));
     press(&mut app, KeyCode::Char('k'));
     assert_eq!(app.wanted().detail, Some(item.clone()));
+    assert_eq!(top_of_detail(&mut app, 130), "line 1");
     // Over the detail of a flag, the wheel scrolls the detail it opens.
     press(&mut app, KeyCode::Char('1'));
-    app.refresh(snapshot());
+    app.refresh(with_long_item(snapshot(), dashboard));
     press(&mut app, KeyCode::Char('G'));
     assert!(matches!(app.now.selection.get(), Some(NowRow::Flag(_))));
     app.wheel(100, Wheel::Down);
-    assert_eq!(app.stack().len(), 1);
     assert_eq!(app.wanted().detail, Some(item.clone()));
+    assert_eq!(top_of_detail(&mut app, 130), "line 4");
     press(&mut app, KeyCode::Esc);
     assert!(app.list_has_keys());
     press(&mut app, KeyCode::Char('2'));
-    app.refresh(with_items());
+    app.refresh(with_long_item(with_items(), dashboard));
     // In a narrow window the wheel moves what is on screen, wherever the pointer is.
     app.resize(60, 24);
     app.wheel(50, Wheel::Down);
@@ -100,8 +111,5 @@ fn the_wheel_moves_what_is_under_the_pointer() {
     press(&mut app, KeyCode::Char('k'));
     press(&mut app, KeyCode::Enter);
     app.wheel(10, Wheel::Down);
-    assert_eq!(
-        app.stack().last().map(|opened| opened.scroll),
-        Some(Scroll::At(3))
-    );
+    assert_eq!(top_of_detail(&mut app, 60), "line 4");
 }

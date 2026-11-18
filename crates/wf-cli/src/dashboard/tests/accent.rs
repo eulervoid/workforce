@@ -240,11 +240,10 @@ fn while_the_terminal_pane_is_not_focused_the_accent_is_dimmed() {
 #[test]
 fn leaving_the_terminal_pane_lets_go_of_the_link_under_the_pointer() {
     let mut app = app();
-    let (column, row) = find(&mut app, 60, 24, "a / d");
-    assert!(app.hover(column, row));
-    screen(&mut app, 60, 24);
-    assert!(app.hovered.is_some());
+    let (column, row) = find(&mut app, ROOMY, 24, "a / d");
+    app.hover(column, row);
+    assert_tip(&mut app, "allow the request: click twice");
     app.terminal_focus(false);
-    screen(&mut app, 60, 24);
-    assert!(app.hovered.is_none());
+    let shown = screen(&mut app, ROOMY, 24);
+    assert!(!shown.contains("click twice"), "{shown}");
 }
