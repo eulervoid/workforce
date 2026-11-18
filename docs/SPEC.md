@@ -1239,21 +1239,40 @@ reach each other (below). The origin's target is the truth, and `<wf>/git` mirro
   daemon of the device, not in the log, as a `TargetMoved` for it would win the fork against the
   origin's next move.
 
-* *Planned:* the device holding the merge claim pushes `wf/<item>` to the origin, opens a pull
-  request with the `gh` CLI (wf reaches the forge only through it), turns on the origin's
-  auto-merge if `[merge] auto_merge` says so, and comments the pull request's URL on the item.
+* **The merge task.** Approved work is claimed as in `local` mode (`MergeClaimed`, by a device that
+  meets `requires`). The device that holds the claim pushes `wf/<item>` at the reviewed commit to
+  the origin and opens a pull request into the target with the `gh` CLI (wf reaches the forge only
+  through it): titled `#<item>: <title>`, with the item's body and a line naming the reviewed commit
+  and who approved it. It comments the pull request's URL on the item as `@daemon`, once, and turns
+  on the origin's auto-merge if `[merge] auto_merge` says so.
 * `wf status` on a device that may make merges flags it when `gh` is missing there or has no
   account (`gh auth token` fails); it does not ask GitHub.
 * No checks run at the merge: the origin's decide. `[[merge.check]]` still runs at submission.
-* *Planned:* a merged pull request becomes `Merged` with the origin's merge commit, so squash and
-  rebase merges count, and the device that pushed fetches right after something it pushed may
-  have landed.
-* *Planned:* a pull request that cannot merge sends the item back to open, as a conflict does; one
-  closed without merging is a blocker to the principal. Review comments on the origin do not come
-  back into wf.
-* Until the above is built, the device holding the merge claim writes a blocker to the principal
-  instead of merging, once, and the work waits in `review`: set `mode = "local"` and resolve it to
-  merge in `<wf>/git`.
+* **Following the pull request.** The device that holds the claim asks the forge every 60 s while
+  there is work at the origin, and when the log's target moves, which is how the origin's merges
+  arrive. What follows for the item is a pure function of the item and the pull request's state
+  (`State::after_pull_request`):
+  * **Merged:** once the target, as the log has it, has the origin's merge commit (fetched and
+    written as `TargetMoved`, above), the device writes `Merged{item, reviewed, commit, onto:
+    None}` with that commit, so squash and rebase merges count; `onto` is `None` because the
+    origin's own move is the link of the chain. The item moves to `done`, and its branch is
+    removed at the origin as the refs pass removes it and the agent repository here.
+  * **Conflicting:** the item goes back to open with a comment naming the pull request, as a
+    conflict does in `local` mode. The next submission rebases; once approved, the same branch is
+    pushed with its lease and the same pull request goes on.
+  * **Closed without merging:** a blocker to the principal on the item, who reopens it at the
+    origin or cancels the item; nothing is pushed again by itself.
+  * **Open:** nothing; the item waits in `review`.
+* **The origin decides.** A pull request merged at the origin ends as `Merged` also for work that
+  was not approved in wf, as when someone merges it by hand after a conflict sent the item back:
+  the device follows the pull request of every open, active or in-review item that had a merge
+  claimed, at the commit of its latest claim.
+* **Taking over.** The claim lasts as long as its device is there, as in `local` mode; another
+  device that meets `requires` then claims it and follows the pull request, which it finds by the
+  item's branch. Its first push leases against the branch as it fetches it from the origin; a push
+  the lease refuses is a blocker to the principal, and nothing is overwritten.
+* The pull request's URL is only in the comment: a device that needs the pull request finds it by
+  its branch, so no event carries it. Review comments on the origin do not come back into wf.
 
 **Planned:**
 * `[[merge.after]]`: a command after a merge (release, deploy), run only by the device the policy

@@ -11,7 +11,8 @@ use crate::hlc::Hlc;
 use crate::id::{CommentId, ItemId, SessionId};
 use crate::identity::Actor;
 use crate::item::{Item, ItemEntry, ItemState};
-use crate::review::ReviewStatus;
+use crate::policy::MergeMode;
+use crate::review::{PendingMerge, ReviewStatus};
 use crate::session::{CommitId, EndReason, MachineFault, Outcome, SessionRole, Verdict};
 use crate::state::State;
 
@@ -163,6 +164,73 @@ impl MergePlan {
     }
 }
 
+/// What became of a pull request at the origin, as its forge says (merge mode `origin`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PullRequestState {
+    Open {
+        mergeable: Mergeable,
+    },
+    /// Merged into the target as `commit`: a merge, or the last commit a squash or rebase made.
+    Merged {
+        commit: CommitId,
+    },
+    /// Closed without merging.
+    Closed,
+}
+
+/// Whether an open pull request merges into its target without conflicts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mergeable {
+    Yes,
+    Conflicting,
+    /// The forge is still working it out, as after the target or the branch moved; ask again later.
+    Unknown,
+}
+
+/// Work of an item that goes to the origin as a pull request of its branch, in merge mode
+/// `origin`: `commit` is the reviewed commit the branch is pushed at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct OriginWork {
+    pub item: ItemId,
+    pub commit: CommitId,
+}
+
+/// What the device that holds the merge of [`OriginWork`] found at the origin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AtOrigin {
+    /// The latest pull request of the item's branch, whatever became of it; `None` when the
+    /// branch never had one.
+    pub pull_request: Option<PullRequestState>,
+    /// Where the item's branch is at the origin, as this device last pushed or fetched it.
+    pub branch: Option<CommitId>,
+    /// Whether the target, as the log has it, has the commit of the merged pull request.
+    pub merge_in_target: bool,
+}
+
+/// What follows for an item from the pull request of its branch, in merge mode `origin`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AfterPullRequest {
+    /// It waits: the pull request is open and may merge, its merge is not in the target yet, or
+    /// the work is not approved and the pull request only matters once it merges.
+    Nothing,
+    /// The approved work has no pull request: push the branch at the reviewed commit and open one.
+    Open,
+    /// The pull request is open on an earlier push, as when the work was rebased after a
+    /// conflict: push the branch at the reviewed commit, and the same pull request goes on.
+    Push,
+    /// The origin merged it as `commit`, which the target has: write the merge and move the item
+    /// to `done`. The origin decides in this mode, so approved in wf or not.
+    Merged { commit: CommitId },
+    /// The merge is written already: move the item to `done`.
+    MoveToDone,
+    /// The pull request conflicts with the target: the item goes back to `back_to`, if its type
+    /// uses it, and the next submission rebases the branch.
+    Conflicts { back_to: Option<ItemState> },
+    /// Closed without merging: the principal reopens it at the origin or cancels the item. Nothing
+    /// is pushed again by itself.
+    Closed,
+}
+
 /// Which review rounds [`State::review_rounds`] counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rounds {
@@ -278,6 +346,80 @@ impl State {
         match failure {
             MergeFailure::Conflict => self.state_if_used(item, ItemState::Open),
             MergeFailure::Transient => self.state_if_used(item, ItemState::Review),
+        }
+    }
+
+    /// The work whose pull request the merge task follows in merge mode `origin`: what waits to
+    /// merge, and the work of items that were claimed for a merge before, at the commit last
+    /// claimed, since a pull request of theirs may still merge at the origin. Only items that are
+    /// open, active or in review; none in merge mode `local`.
+    pub fn work_at_origin(&self) -> Vec<OriginWork> {
+        let Some(policy) = self.policy().map(|document| &document.policy) else {
+            return Vec::new();
+        };
+        match policy.merge.mode {
+            MergeMode::Origin { .. } => {}
+            MergeMode::Local => return Vec::new(),
+        }
+        let mut work: Vec<OriginWork> = self
+            .pending_merges()
+            .into_iter()
+            .map(|pending| OriginWork {
+                item: pending.item,
+                commit: pending.commit,
+            })
+            .collect();
+        let pending: BTreeSet<ItemId> = work.iter().map(|work| work.item).collect();
+        for live in self.live_items() {
+            let followed = match live.state() {
+                ItemState::Open | ItemState::Active | ItemState::Review => true,
+                ItemState::Draft | ItemState::Done | ItemState::Cancelled => false,
+            };
+            if !followed || pending.contains(&live.id()) {
+                continue;
+            }
+            if let Some(claim) = live.merge_claims().max_by_key(|claim| claim.stamp) {
+                work.push(OriginWork {
+                    item: live.id(),
+                    commit: claim.commit,
+                });
+            }
+        }
+        work
+    }
+
+    /// What follows for `work` from what its device found at the origin. Only approved work that
+    /// waits to merge is pushed, opened, sent back or held for the principal; a merge at the
+    /// origin finishes any item.
+    pub fn after_pull_request(&self, work: OriginWork, found: &AtOrigin) -> AfterPullRequest {
+        let Some(ItemEntry::Live(live)) = self.item(work.item) else {
+            return AfterPullRequest::Nothing;
+        };
+        match MergePlan::of(live, work.commit) {
+            MergePlan::Nothing => return AfterPullRequest::Nothing,
+            MergePlan::MoveToDone => return AfterPullRequest::MoveToDone,
+            MergePlan::Merge => {}
+        }
+        let pending = self.pending_merges().contains(&PendingMerge {
+            item: work.item,
+            commit: work.commit,
+        });
+        match (&found.pull_request, pending) {
+            (Some(PullRequestState::Merged { commit }), _) if found.merge_in_target => {
+                AfterPullRequest::Merged { commit: *commit }
+            }
+            (Some(PullRequestState::Merged { .. }), _) | (_, false) => AfterPullRequest::Nothing,
+            (None, true) => AfterPullRequest::Open,
+            (Some(PullRequestState::Closed), true) => AfterPullRequest::Closed,
+            (Some(PullRequestState::Open { .. }), true) if found.branch != Some(work.commit) => {
+                AfterPullRequest::Push
+            }
+            (Some(PullRequestState::Open { mergeable }), true) => match mergeable {
+                Mergeable::Conflicting => AfterPullRequest::Conflicts {
+                    back_to: self.after_failed_merge(work.item, MergeFailure::Conflict),
+                },
+                Mergeable::Yes | Mergeable::Unknown => AfterPullRequest::Nothing,
+            },
         }
     }
 

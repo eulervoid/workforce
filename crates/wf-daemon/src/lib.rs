@@ -133,6 +133,10 @@ pub(crate) struct Loaded {
     /// removes them.
     pub(crate) item_refs: tokio::sync::Mutex<()>,
     pub(crate) target: runner::TargetBranch,
+    /// For the tests: the follower of the pull requests asks the forge at once, as its next tick
+    /// would.
+    #[cfg(test)]
+    pub(crate) ask_forge: tokio::sync::Notify,
     /// `<wf>/git`, kept once it is opened: opening it runs git.
     pub(crate) bare: std::sync::OnceLock<wf_vcs::GitCli>,
 }
@@ -303,6 +307,9 @@ pub struct Daemon {
     /// reads the target to merge onto.
     #[cfg(test)]
     before_merge_tree: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// For the tests: the forge of the origin, in place of `gh`.
+    #[cfg(test)]
+    forge: std::sync::OnceLock<Arc<dyn wf_vcs::Forge>>,
     /// How many principal reviews the daemon found to merge into the target when it first checked
     /// them; the tests wait on it to know a check ran.
     reviews_found_merging: std::sync::atomic::AtomicUsize,
@@ -343,6 +350,8 @@ impl Daemon {
             starts_held: tokio::sync::RwLock::new(()),
             #[cfg(test)]
             before_merge_tree: Mutex::new(None),
+            #[cfg(test)]
+            forge: std::sync::OnceLock::new(),
             reviews_found_merging: Default::default(),
             followed: Default::default(),
         });
@@ -571,6 +580,8 @@ impl Daemon {
             commits: commits::Commits::default(),
             item_refs: tokio::sync::Mutex::new(()),
             target: runner::TargetBranch::default(),
+            #[cfg(test)]
+            ask_forge: tokio::sync::Notify::new(),
             bare: std::sync::OnceLock::new(),
         });
         self.loaded
@@ -588,6 +599,11 @@ impl Daemon {
             Arc::clone(&entry),
         ));
         crate::spawn(runner::run_origin(
+            Arc::downgrade(self),
+            id,
+            Arc::clone(&entry),
+        ));
+        crate::spawn(runner::run_pull_requests(
             Arc::downgrade(self),
             id,
             Arc::clone(&entry),

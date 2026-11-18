@@ -1,0 +1,723 @@
+//! The merge task in merge mode `origin` (SPEC §10): approved work goes to the origin as a pull
+//! request, the origin decides the merge, and the daemon follows what becomes of it. What follows
+//! for an item is decided in `wf-core::lifecycle` ([`State::after_pull_request`]); this carries it
+//! out on the device that holds the merge, as `[merge] requires` and the claim say. No check runs
+//! here: the origin's own checks and branch protection decide.
+
+use std::sync::{Arc, Weak};
+
+use wf_core::event::{CommentKind, Commented, EventBody, Merged};
+use wf_core::id::{CommentId, HashId, WorkforceId};
+use wf_core::identity::{Actor, PrincipalKey};
+use wf_core::item::{ItemEntry, ItemState};
+use wf_core::lifecycle::{AfterPullRequest, AtOrigin, OriginWork, PullRequestState};
+use wf_core::policy::{MergeMode, RemoteUrl};
+use wf_core::session::{CommitId, Verdict};
+use wf_core::state::State;
+use wf_vcs::{Forge, GitCli, OriginPush, PullRequest};
+
+use super::merge::Claiming;
+use super::origin::FETCH_ORIGIN;
+use super::{SessionError, blocking};
+use crate::{Daemon, Loaded};
+
+/// Follows the pull requests of a workforce in merge mode `origin` for as long as the daemon runs
+/// and its storage does: every [`FETCH_ORIGIN`] while there is work at the origin, and when the
+/// work or the target changes in the log, as when the origin's target moved.
+pub(crate) async fn run_pull_requests(
+    daemon: Weak<Daemon>,
+    workforce: WorkforceId,
+    loaded: Arc<Loaded>,
+) {
+    let Some(mut halted) = daemon.upgrade().map(|strong| strong.halted.subscribe()) else {
+        return;
+    };
+    let mut heads = loaded.storage.watch_heads();
+    let mut ask = tokio::time::interval(FETCH_ORIGIN);
+    ask.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut asked_for = None;
+    loop {
+        #[cfg(test)]
+        let ask_now = loaded.ask_forge.notified();
+        #[cfg(not(test))]
+        let ask_now = std::future::pending::<()>();
+        let log_changed = tokio::select! {
+            changed = heads.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+                heads.borrow_and_update();
+                true
+            }
+            () = async { let _ = halted.wait_for(|halted| *halted).await; } => return,
+            _ = ask.tick() => false,
+            () = ask_now => false,
+        };
+        let Some(strong) = daemon.upgrade() else {
+            return;
+        };
+        let Ok(now) = strong
+            .read(&loaded, |state| (state.work_at_origin(), state.target()))
+            .await
+        else {
+            return;
+        };
+        // A change of the log asks only when it changes the work or the target.
+        if log_changed && asked_for.as_ref() == Some(&now) {
+            continue;
+        }
+        let (work, _) = &now;
+        for work in work {
+            if let Err(error) = strong.follow_pull_request(workforce, &loaded, *work).await {
+                tracing::warn!(
+                    "could not follow the pull request of #{}: {}",
+                    work.item.short(),
+                    wf_core::error_chain(&error)
+                );
+            }
+        }
+        asked_for = Some(now);
+    }
+}
+
+impl Daemon {
+    /// The forge of the origin `repository`.
+    fn forge(&self, repository: &RemoteUrl) -> Arc<dyn Forge> {
+        #[cfg(test)]
+        if let Some(forge) = self.forge.get() {
+            return Arc::clone(forge);
+        }
+        Arc::new(wf_vcs::GhCli::new(repository.clone()))
+    }
+
+    /// Asks the origin about the pull request of `work`, if this device holds its merge, and does
+    /// what follows: opens it, pushes again, finishes the item, or sends it back.
+    async fn follow_pull_request(
+        &self,
+        workforce: WorkforceId,
+        loaded: &Loaded,
+        work: OriginWork,
+    ) -> Result<(), SessionError> {
+        let state = self.snapshot(loaded).await?;
+        let policy = &state.policy().ok_or(SessionError::NoPolicy)?.policy;
+        let MergeMode::Origin {
+            repository,
+            auto_merge,
+        } = &policy.merge.mode
+        else {
+            return Ok(());
+        };
+        let (repository, auto_merge) = (repository.clone(), *auto_merge);
+        let target = policy.merge.target.clone();
+        let tip = state.target();
+        let principal = self.principal_of_device(&state)?;
+        drop(state);
+        let OriginWork { item, commit } = work;
+        // Another device that is there holds it: it follows the pull request.
+        if !self
+            .hold_merge(workforce, loaded, principal, item, commit, Claiming::Claim)
+            .await?
+        {
+            return Ok(());
+        }
+        let Some(git) = self.open_bare_repository(workforce, loaded).await? else {
+            return Ok(());
+        };
+        let forge = self.forge(&repository);
+        let branch = wf_vcs::item_branch(item);
+        let (pull_request, found) = {
+            let (forge, git, branch) = (Arc::clone(&forge), git.clone(), branch.clone());
+            blocking(move || find_at_origin(forge.as_ref(), &git, &branch, tip)).await??
+        };
+        let after = self
+            .read(loaded, move |state| state.after_pull_request(work, &found))
+            .await?;
+        let url = pull_request
+            .as_ref()
+            .map(|pull_request| pull_request.url.clone());
+        let named = url.as_deref().unwrap_or("of this item");
+        let comment = |text: String| async move {
+            let written = self
+                .author(
+                    loaded,
+                    Actor::Daemon(principal),
+                    EventBody::Commented(Commented::plain(item, text)),
+                )
+                .await?;
+            Ok::<_, SessionError>(CommentId::from(written.id()))
+        };
+        let blocker = |text: String| async move {
+            let state = self.snapshot(loaded).await?;
+            self.comment_to_principal(loaded, &state, principal, item, CommentKind::Blocker, text)
+                .await
+        };
+        let push = || {
+            let (git, branch) = (git.clone(), branch.clone());
+            async move {
+                Ok::<_, SessionError>(blocking(move || git.push_to_origin(&branch, commit)).await??)
+            }
+        };
+        let not_pushed = || {
+            blocker(format!(
+                "`{branch}` at the origin is not where this device last pushed or fetched it, \
+                 so the reviewed commit {} was not pushed over it. Put the branch back at the \
+                 origin, or cancel the item, then resolve this.",
+                commit.short()
+            ))
+        };
+        match after {
+            AfterPullRequest::Nothing => {}
+            AfterPullRequest::Open => {
+                if push().await? == OriginPush::Rejected {
+                    not_pushed().await?;
+                    return Ok(());
+                }
+                let state = self.snapshot(loaded).await?;
+                let Some(ItemEntry::Live(live)) = state.item(item) else {
+                    return Ok(());
+                };
+                let title = format!("#{}: {}", HashId::short(&item), live.title());
+                let body = pull_request_body(&state, work);
+                drop(state);
+                let opened = {
+                    let (forge, branch, target) =
+                        (Arc::clone(&forge), branch.clone(), target.clone());
+                    blocking(move || forge.open(&branch, &target, &title, &body)).await??
+                };
+                comment(format!(
+                    "Opened the pull request {} into {target}.",
+                    opened.url
+                ))
+                .await?;
+                if auto_merge {
+                    blocking(move || forge.enable_auto_merge(&opened)).await??;
+                }
+            }
+            AfterPullRequest::Push => {
+                if push().await? == OriginPush::Rejected {
+                    not_pushed().await?;
+                }
+            }
+            AfterPullRequest::Merged { commit: merged } => {
+                self.author(
+                    loaded,
+                    Actor::Daemon(principal),
+                    EventBody::Merged(Merged {
+                        item,
+                        reviewed: commit,
+                        commit: merged,
+                        // The origin's target moved there with a move of its own.
+                        onto: None,
+                    }),
+                )
+                .await?;
+                self.finish_at_origin(loaded, principal, &git, work).await?;
+            }
+            AfterPullRequest::MoveToDone => {
+                self.finish_at_origin(loaded, principal, &git, work).await?;
+            }
+            AfterPullRequest::Conflicts { back_to } => {
+                let written = comment(format!(
+                    "The pull request {named} conflicts with {target}. The next session \
+                     resolves it: its submission rebases the branch onto {target}, and once \
+                     approved the same pull request goes on."
+                ))
+                .await?;
+                if let Some(open) = back_to {
+                    self.move_item(loaded, principal, item, open, Some(written), None)
+                        .await?;
+                }
+            }
+            AfterPullRequest::Closed => {
+                blocker(format!(
+                    "The pull request {named} was closed without merging. Reopen it at the \
+                     origin and resolve this, or cancel the item; nothing is pushed again \
+                     until then."
+                ))
+                .await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Moves the item of merged `work` to `done`, where the refs pass removes its branch and
+    /// agent repository, and deletes its branch at the origin.
+    async fn finish_at_origin(
+        &self,
+        loaded: &Loaded,
+        principal: PrincipalKey,
+        git: &GitCli,
+        work: OriginWork,
+    ) -> Result<(), SessionError> {
+        self.move_item(loaded, principal, work.item, ItemState::Done, None, None)
+            .await?;
+        let (git, branch) = (git.clone(), wf_vcs::item_branch(work.item));
+        if let Err(error) = blocking(move || git.delete_origin_branch(&branch)).await? {
+            tracing::warn!(
+                "could not delete the branch of #{} at the origin: {}",
+                work.item.short(),
+                wf_core::error_chain(&error)
+            );
+        }
+        Ok(())
+    }
+}
+
+/// The latest pull request of `branch` and what the merge task needs to know of it: what became of
+/// it, where the branch is at the origin, and whether `tip`, the target as the log has it, has its
+/// merge. A branch a pull request has, which this repository never pushed nor fetched, is fetched
+/// first, as on a device that takes over from another.
+fn find_at_origin(
+    forge: &dyn Forge,
+    git: &GitCli,
+    branch: &str,
+    tip: Option<CommitId>,
+) -> Result<(Option<PullRequest>, AtOrigin), SessionError> {
+    let pull_request = forge.find(branch)?;
+    let state = match &pull_request {
+        Some(pull_request) => Some(forge.state(pull_request)?),
+        None => None,
+    };
+    let branch_at = match (git.origin_branch(branch)?, &pull_request) {
+        (None, Some(_)) => git.fetch_origin_branch(branch)?,
+        (known, _) => known,
+    };
+    let merge_in_target = match (&state, tip) {
+        (Some(PullRequestState::Merged { commit }), Some(tip)) => {
+            git.has_commit(*commit)? && git.is_ancestor(*commit, tip)?
+        }
+        (Some(PullRequestState::Merged { .. }), None)
+        | (Some(PullRequestState::Open { .. } | PullRequestState::Closed) | None, _) => false,
+    };
+    Ok((
+        pull_request,
+        AtOrigin {
+            pull_request: state,
+            branch: branch_at,
+            merge_in_target,
+        },
+    ))
+}
+
+/// The item's body, then a line that names the reviewed commit and who approved it.
+fn pull_request_body(state: &State, work: OriginWork) -> String {
+    let Some(ItemEntry::Live(live)) = state.item(work.item) else {
+        return String::new();
+    };
+    let approved: Vec<String> = live
+        .verdicts()
+        .values()
+        .filter(|review| review.commit == Some(work.commit) && review.verdict == Verdict::Approve)
+        .map(|review| state.actor_label(&review.by))
+        .collect();
+    let reviewed = match approved.as_slice() {
+        [] => format!("Reviewed commit {} needed no review in wf.", work.commit),
+        approvers => format!(
+            "Reviewed commit {}, approved in wf by {}.",
+            work.commit,
+            approvers.join(", ")
+        ),
+    };
+    let body = live.body().render();
+    match body.trim() {
+        "" => reviewed,
+        text => format!("{text}\n\n{reviewed}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use wf_core::event::CommentKind;
+    use wf_core::id::{HashId, ItemId};
+    use wf_core::item::{ItemEntry, ItemState};
+    use wf_core::lifecycle::{Mergeable, PullRequestState};
+    use wf_core::session::{CommitId, Verdict};
+    use wf_core::testing::*;
+    use wf_vcs::testing::{FakeForge, OpenedPullRequest, git_in};
+
+    use super::super::testing::Scene;
+
+    /// A daemon in merge mode `origin`, with a bare copy of the repository as the origin and a
+    /// fake forge beside it.
+    struct AtOrigin {
+        scene: Scene,
+        forge: Arc<FakeForge>,
+        origin: PathBuf,
+    }
+
+    impl AtOrigin {
+        async fn new() -> Self {
+            Self::with("", "").await
+        }
+
+        /// With more keys of `[merge]`, and `more` after the policy.
+        async fn with(merge_keys: &str, more: &str) -> Self {
+            let mut scene = Scene::new().await;
+            let forge = Arc::new(FakeForge::default());
+            let as_forge: Arc<dyn wf_vcs::Forge> = forge.clone();
+            assert!(scene.daemon.forge.set(as_forge).is_ok());
+            scene.tip_at_main().await;
+            let origin = scene.origin_mode_with(None, merge_keys, more).await;
+            Self {
+                scene,
+                forge,
+                origin,
+            }
+        }
+
+        /// Work on a new item, submitted at a commit of `branch` and approved by the principal.
+        async fn approved(&mut self, branch: &str) -> (ItemId, CommitId) {
+            let reviewed = self.scene.commit(branch);
+            let (item, _) = self.scene.submitted(reviewed).await;
+            self.approve(item, reviewed).await;
+            (item, reviewed)
+        }
+
+        async fn approve(&mut self, item: ItemId, reviewed: CommitId) {
+            let founder = self.scene.fixture.founder_actor();
+            self.scene
+                .write(0, founder, verdict(item, reviewed, Verdict::Approve))
+                .await;
+        }
+
+        /// Waits until the forge has opened `count` pull requests, and returns them.
+        async fn opened(&self, count: usize) -> Vec<OpenedPullRequest> {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+            loop {
+                let opened = self.forge.pull_requests();
+                if opened.len() >= count {
+                    assert_eq!(opened.len(), count);
+                    return opened;
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "a pull request opens"
+                );
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+
+        /// Waits until the item has a comment of `kind` that contains `text`.
+        async fn commented(&self, item: ItemId, kind: CommentKind, text: &str) {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+            while !self
+                .scene
+                .comments(item)
+                .await
+                .iter()
+                .any(|(written, said)| *written == kind && said.contains(text))
+            {
+                assert!(tokio::time::Instant::now() < deadline, "comments {text:?}");
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+
+        async fn said(&self, item: ItemId, text: &str) -> usize {
+            self.scene
+                .comments(item)
+                .await
+                .iter()
+                .filter(|(_, said)| said.contains(text))
+                .count()
+        }
+
+        /// Where `branch` is at the origin, if it is there.
+        fn at_origin(&self, branch: &str) -> Option<CommitId> {
+            let listed = git_in(&self.origin, &["branch", "--list", branch]);
+            (!listed.is_empty()).then(|| {
+                CommitId::Git(
+                    git_in(
+                        &self.origin,
+                        &["rev-parse", &format!("refs/heads/{branch}")],
+                    )
+                    .parse()
+                    .unwrap(),
+                )
+            })
+        }
+
+        /// The origin merges `branch` of the repository into its `main` with a merge commit, as
+        /// GitHub merges a pull request, and the daemon writes the move of the target.
+        async fn merge_at_origin(&self, branch: &str) -> CommitId {
+            let checkout = self.scene.repository.directory();
+            git_in(
+                &checkout,
+                &[
+                    "merge",
+                    "--no-ff",
+                    "--quiet",
+                    "-m",
+                    "Merge pull request",
+                    branch,
+                ],
+            );
+            let merged = self.scene.repository.main();
+            self.scene.move_origin(&self.origin, "main");
+            self.scene.fetch_origin().await;
+            assert_eq!(self.scene.follow().await, Some(merged));
+            merged
+        }
+
+        fn ask_forge(&self) {
+            self.scene.loaded.ask_forge.notify_one();
+        }
+    }
+
+    fn branch_of(item: ItemId) -> String {
+        wf_vcs::item_branch(item)
+    }
+
+    #[tokio::test]
+    async fn approved_work_is_pushed_and_its_pull_request_opened_without_the_checks() {
+        let failing = "\n[[merge.check]]\nname = \"fails\"\nrun = [\"false\"]\n";
+        let mut origin = AtOrigin::with("auto_merge = true\n", failing).await;
+        let (item, reviewed) = origin.approved("work").await;
+
+        let opened = origin.opened(1).await;
+        let pull_request = &opened[0];
+        assert_eq!(pull_request.branch, branch_of(item));
+        assert_eq!(pull_request.target, "main");
+        assert_eq!(
+            pull_request.title,
+            format!("#{}: work", HashId::short(&item))
+        );
+        let founder = origin.scene.fixture.founder.key();
+        let handle = origin
+            .scene
+            .state()
+            .await
+            .member(&founder)
+            .unwrap()
+            .handle
+            .clone();
+        assert!(
+            pull_request.body.ends_with(&format!(
+                "Reviewed commit {reviewed}, approved in wf by @{handle}."
+            )),
+            "{}",
+            pull_request.body
+        );
+        assert!(pull_request.auto_merge);
+        assert_eq!(origin.at_origin(&branch_of(item)), Some(reviewed));
+        let url = &pull_request.pull_request.url;
+        origin
+            .commented(
+                item,
+                CommentKind::Plain,
+                &format!("Opened the pull request {url}"),
+            )
+            .await;
+
+        let state = origin.scene.state().await;
+        assert_eq!(state.live_state(item), Some(ItemState::Review));
+        let Some(ItemEntry::Live(live)) = state.item(item) else {
+            panic!("the item is live");
+        };
+        let own = origin.scene.daemon.device();
+        assert!(live.merge_claims().any(|claim| claim.device == own));
+        assert!(
+            origin
+                .scene
+                .comments(item)
+                .await
+                .iter()
+                .all(|(kind, _)| *kind != CommentKind::CheckFailure),
+            "no check runs at the merge"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_merged_pull_request_finishes_the_item_once_the_target_has_its_merge() {
+        let mut origin = AtOrigin::new().await;
+        let (item, reviewed) = origin.approved("work").await;
+        let pull_request = origin.opened(1).await[0].pull_request.clone();
+
+        let merged = origin.merge_at_origin("work").await;
+        origin
+            .forge
+            .set_state(&pull_request, PullRequestState::Merged { commit: merged });
+        origin.ask_forge();
+        let state = origin
+            .scene
+            .wait_for("the item is done", |state| {
+                state.live_state(item) == Some(ItemState::Done)
+            })
+            .await;
+        let Some(ItemEntry::Live(live)) = state.item(item) else {
+            panic!("the item is live");
+        };
+        let merges: Vec<_> = live
+            .merges()
+            .map(|merge| (merge.reviewed, merge.commit))
+            .collect();
+        assert_eq!(merges, [(reviewed, merged)]);
+        assert_eq!(
+            state.target(),
+            Some(merged),
+            "the merge moved nothing itself"
+        );
+        assert_eq!(
+            origin.at_origin(&branch_of(item)),
+            None,
+            "removed at the origin"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_conflicting_pull_request_sends_the_work_back_and_goes_on_after_the_rebase() {
+        let mut origin = AtOrigin::new().await;
+        let (item, _) = origin.approved("work").await;
+        let pull_request = origin.opened(1).await[0].pull_request.clone();
+        let url = pull_request.url.clone();
+        origin
+            .commented(item, CommentKind::Plain, "Opened the pull request")
+            .await;
+
+        let conflicting = PullRequestState::Open {
+            mergeable: Mergeable::Conflicting,
+        };
+        origin.forge.set_state(&pull_request, conflicting);
+        origin.ask_forge();
+        origin
+            .scene
+            .wait_for("the item is open again", |state| {
+                state.live_state(item) == Some(ItemState::Open)
+            })
+            .await;
+        origin
+            .commented(
+                item,
+                CommentKind::Plain,
+                &format!("The pull request {url} conflicts"),
+            )
+            .await;
+
+        // The next session rebases and submits; once approved, the same branch is pushed over its
+        // last push and the same pull request goes on.
+        let mergeable = PullRequestState::Open {
+            mergeable: Mergeable::Unknown,
+        };
+        origin.forge.set_state(&pull_request, mergeable);
+        let rebased = origin.scene.commit("rebased");
+        let founder = origin.scene.fixture.founder_actor();
+        let session = origin
+            .scene
+            .write(0, founder.clone(), start_session("coder", item))
+            .await
+            .id()
+            .into();
+        origin
+            .scene
+            .write(0, founder.clone(), moved(item, ItemState::Review))
+            .await;
+        origin
+            .scene
+            .write(0, founder, submit_session(session, rebased))
+            .await;
+        origin.approve(item, rebased).await;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        while origin.at_origin(&branch_of(item)) != Some(rebased) {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the rebase is pushed"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(origin.forge.pull_requests().len(), 1, "no other opens");
+        assert_eq!(origin.said(item, "Opened the pull request").await, 1);
+        assert_eq!(
+            origin.scene.state().await.live_state(item),
+            Some(ItemState::Review)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_pull_request_closed_without_merging_waits_for_the_principal() {
+        let mut origin = AtOrigin::new().await;
+        let (item, reviewed) = origin.approved("work").await;
+        let pull_request = origin.opened(1).await[0].pull_request.clone();
+
+        origin
+            .forge
+            .set_state(&pull_request, PullRequestState::Closed);
+        origin.ask_forge();
+        origin
+            .commented(item, CommentKind::Blocker, "was closed without merging")
+            .await;
+        let state = origin.scene.state().await;
+        assert_eq!(state.live_state(item), Some(ItemState::Review));
+        assert!(
+            state.pending_merges().is_empty(),
+            "it waits for the principal"
+        );
+        assert_eq!(origin.at_origin(&branch_of(item)), Some(reviewed));
+        assert_eq!(
+            origin.forge.pull_requests().len(),
+            1,
+            "nothing is opened again"
+        );
+    }
+
+    /// Device 1 claimed the merge and opened the pull request, then went away: this device takes
+    /// over, finds the pull request by its branch, and follows it to its merge.
+    #[tokio::test]
+    async fn another_device_takes_over_the_pull_request_of_a_device_that_is_gone() {
+        let mut origin = AtOrigin::new().await;
+        let reviewed = origin.scene.commit("work");
+        let (item, _) = origin.scene.submitted(reviewed).await;
+        let actor = origin.scene.daemon_actor();
+        origin
+            .scene
+            .write(1, actor, merge_claimed(item, reviewed))
+            .await;
+        let branch = branch_of(item);
+        push_branch(
+            &origin.scene.repository.directory(),
+            &origin.origin,
+            &branch,
+        );
+        let pull_request =
+            wf_vcs::Forge::open(&*origin.forge, &branch, "main", "work", "").unwrap();
+        origin.approve(item, reviewed).await;
+
+        let merged = origin.merge_at_origin("work").await;
+        origin
+            .forge
+            .set_state(&pull_request, PullRequestState::Merged { commit: merged });
+        let lease = origin.scene.state().await.lease();
+        origin
+            .scene
+            .daemon
+            .backdate_presence(lease + Duration::from_secs(60));
+        origin.ask_forge();
+        let state = origin
+            .scene
+            .wait_for("the item is done", |state| {
+                state.live_state(item) == Some(ItemState::Done)
+            })
+            .await;
+        let Some(ItemEntry::Live(live)) = state.item(item) else {
+            panic!("the item is live");
+        };
+        assert_eq!(live.merges().count(), 1);
+        assert_eq!(
+            origin.forge.pull_requests().len(),
+            1,
+            "found, not opened again"
+        );
+        assert_eq!(origin.said(item, "Opened the pull request").await, 0);
+    }
+
+    /// Pushes `branch` of the repository at `checkout` to `origin`, as another device did.
+    fn push_branch(checkout: &Path, origin: &Path, branch: &str) {
+        let refspec = format!("refs/heads/work:refs/heads/{branch}");
+        git_in(
+            checkout,
+            &["push", "--quiet", &origin.display().to_string(), &refspec],
+        );
+    }
+}

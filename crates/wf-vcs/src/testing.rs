@@ -4,9 +4,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
 
+use wf_core::lifecycle::{Mergeable, PullRequestState};
 use wf_core::session::{CommitId, GitOid};
 
-use crate::{Forge, ForgeError, GitCli, Mergeable, PullRequest, PullRequestState};
+use crate::{Forge, ForgeError, GitCli, PullRequest};
 
 /// Runs `git` in `directory`, which must succeed, and returns its trimmed standard output.
 pub fn git_in(directory: &Path, args: &[&str]) -> String {
@@ -261,6 +262,14 @@ impl Forge for FakeForge {
             auto_merge: false,
         });
         Ok(pull_request)
+    }
+
+    fn find(&self, branch: &str) -> Result<Option<PullRequest>, ForgeError> {
+        let pull_requests = self.pull_requests.lock().unwrap();
+        Ok(pull_requests
+            .iter()
+            .rfind(|opened| opened.branch == branch)
+            .map(|opened| opened.pull_request.clone()))
     }
 
     fn state(&self, pull_request: &PullRequest) -> Result<PullRequestState, ForgeError> {

@@ -12,6 +12,7 @@ mod merge;
 mod offered;
 mod origin;
 mod prepare;
+mod pull_request;
 mod records;
 mod repositories;
 mod resume;
@@ -19,6 +20,8 @@ pub(crate) mod snapshots;
 mod start;
 mod submit;
 mod target;
+#[cfg(test)]
+mod testing;
 mod usage;
 
 pub(crate) use check_turns::CheckTurns;
@@ -26,6 +29,7 @@ pub(crate) use dispatch::run_dispatcher;
 pub use merge::{MergeProgress, MergeStep};
 pub(crate) use merge::{MergeQueue, run_merger};
 pub(crate) use origin::run_origin;
+pub(crate) use pull_request::run_pull_requests;
 pub(crate) use records::SessionRecords;
 pub use resume::{copy_session_record, session_model};
 pub(crate) use start::sandboxed_in;
@@ -95,6 +99,8 @@ pub enum SessionError {
     NotWork,
     #[error("{0}")]
     Vcs(#[from] VcsError),
+    #[error(transparent)]
+    Forge(#[from] wf_vcs::ForgeError),
     #[error(
         "the branch does not contain the tip of `{target}`, which moved since it was rebased; \
          submit again to rebase it onto the new tip"
@@ -177,6 +183,7 @@ impl SessionError {
             | Self::NotOurs(_)
             | Self::NotWork
             | Self::Vcs(_)
+            | Self::Forge(_)
             | Self::BehindTarget { .. }
             | Self::ChecksRunning
             | Self::MachineConfig(_)

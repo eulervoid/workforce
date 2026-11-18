@@ -263,9 +263,13 @@ adopt` it (see [Rewriting the target](machines.md#rewriting-the-target)). An ori
 reached, for the network or the credentials on a machine, is one entry in `wf inbox` until a fetch
 goes through.
 
-Pushing work and pull requests are not built yet: until they are, approved work waits in `review`
-with one blocker to you, and `mode = "local"` plus resolving it merges it here. See
-[SPEC section 10](../SPEC.md#merge) for what the mode will do.
+Approved work goes to the origin as a pull request of `wf/<item>`, opened by the machine that
+claims the merge, which comments its URL on the item; no `[[merge.check]]` runs then, since the
+origin's CI decides (they still run when work is submitted). Once GitHub merges it, however it was
+merged, the item is done. A pull request that conflicts sends the item back to open, and the
+rebased work goes to the same pull request once approved; one closed without merging waits for you
+as a blocker: reopen it on GitHub and resolve the blocker, or cancel the item. See
+[SPEC section 10](../SPEC.md#merge).
 
 wf reaches GitHub through the [`gh` CLI](https://cli.github.com), logged in with `gh auth login` on
 the machines that make merges; `wf status` says when one of them has no `gh` or is not logged in.

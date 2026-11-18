@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 use wait_timeout::ChildExt;
+use wf_core::lifecycle::{Mergeable, PullRequestState};
 use wf_core::policy::RemoteUrl;
 use wf_core::session::{CommitId, GitOid};
 
@@ -22,29 +23,6 @@ pub struct PullRequest {
     pub number: u64,
     /// Where the principal sees it.
     pub url: String,
-}
-
-/// What became of a pull request.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PullRequestState {
-    Open {
-        mergeable: Mergeable,
-    },
-    /// Merged into the target as `commit`: a merge, or the last commit a squash or rebase made.
-    Merged {
-        commit: CommitId,
-    },
-    /// Closed without merging.
-    Closed,
-}
-
-/// Whether an open pull request merges into its target without conflicts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mergeable {
-    Yes,
-    Conflicting,
-    /// The forge is still working it out, as after the target or the branch moved; ask again later.
-    Unknown,
 }
 
 /// What wf needs of a forge.
@@ -58,6 +36,10 @@ pub trait Forge: Send + Sync {
         title: &str,
         body: &str,
     ) -> Result<PullRequest, ForgeError>;
+
+    /// The latest pull request of `branch`, whatever became of it: how a device that did not
+    /// open it finds it.
+    fn find(&self, branch: &str) -> Result<Option<PullRequest>, ForgeError>;
 
     fn state(&self, pull_request: &PullRequest) -> Result<PullRequestState, ForgeError>;
 
@@ -183,14 +165,20 @@ impl GhCli {
         })
     }
 
-    /// The open pull request of `branch`, if it has one.
-    fn open_pull_request(&self, branch: &str) -> Result<Option<PullRequest>, ForgeError> {
+    /// The latest pull request of `branch` in `state` (`open` or `all`), if it has one: `gh`
+    /// lists the newest first.
+    fn latest_pull_request(
+        &self,
+        branch: &str,
+        state: &str,
+    ) -> Result<Option<PullRequest>, ForgeError> {
         let found: Vec<ListedPullRequest> = self.run_json(&[
             "pr",
             "list",
             &format!("--repo={}", self.repository),
             &format!("--head={branch}"),
-            "--state=open",
+            &format!("--state={state}"),
+            "--limit=1",
             "--json=number,url",
         ])?;
         Ok(found.into_iter().next().map(|listed| PullRequest {
@@ -208,7 +196,7 @@ impl Forge for GhCli {
         title: &str,
         body: &str,
     ) -> Result<PullRequest, ForgeError> {
-        if let Some(open) = self.open_pull_request(branch)? {
+        if let Some(open) = self.latest_pull_request(branch, "open")? {
             return Ok(open);
         }
         // `--head` keeps `gh` from pushing or forking; `create` has no `--json` and prints the
@@ -238,6 +226,10 @@ impl Forge for GhCli {
                 output: output.trim().to_string(),
             }),
         }
+    }
+
+    fn find(&self, branch: &str) -> Result<Option<PullRequest>, ForgeError> {
+        self.latest_pull_request(branch, "all")
     }
 
     fn state(&self, pull_request: &PullRequest) -> Result<PullRequestState, ForgeError> {
@@ -491,6 +483,27 @@ mod tests {
             "{:?}",
             gh.calls()
         );
+    }
+
+    #[test]
+    fn the_latest_pull_request_of_a_branch_is_found_whatever_became_of_it() {
+        let gh = FakeGh::new();
+        gh.answer(
+            "pr-list",
+            r#"[{"number":9,"url":"https://github.com/owner/repo/pull/9"}]"#,
+        );
+        assert_eq!(gh.forge().find("wf/abc").unwrap(), Some(pull_request(9)));
+        assert_eq!(
+            gh.calls(),
+            [
+                "pr list --repo=git@github.com:owner/repo.git --head=wf/abc --state=all --limit=1 \
+              --json=number,url"
+            ]
+        );
+
+        let none = FakeGh::new();
+        none.answer("pr-list", "[]\n");
+        assert_eq!(none.forge().find("wf/abc").unwrap(), None);
     }
 
     #[test]

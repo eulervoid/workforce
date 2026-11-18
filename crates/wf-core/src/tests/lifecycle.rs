@@ -2,8 +2,8 @@ use crate::id::{HashId, ItemId, SessionId};
 use crate::identity::Actor;
 use crate::item::{ItemEntry, ItemState};
 use crate::lifecycle::{
-    AfterEnd, AfterFailedChecks, Closing, Finish, Interruption, MergeFailure, MergePlan,
-    SessionEnd, TurnOutcome,
+    AfterEnd, AfterFailedChecks, AfterPullRequest, AtOrigin, Closing, Finish, Interruption,
+    MergeFailure, MergePlan, Mergeable, OriginWork, PullRequestState, SessionEnd, TurnOutcome,
 };
 use crate::session::{CommitId, EndReason, MachineFault, SessionRole, Verdict};
 use crate::state::State;
@@ -1300,4 +1300,177 @@ fn a_principal_comment_that_mentions_another_principal_waits_until_a_principal_a
         mentions(&scene.state).is_empty(),
         "a principal acted on the item after the mention"
     );
+}
+
+impl Scene {
+    /// Sets `[merge] mode = "origin"`.
+    fn origin_mode(&mut self) {
+        // As the fixture's: without `review = "manual"`, so tasks need no review.
+        let source = crate::policy::DEFAULT_POLICY_TOML
+            .replace("review = \"manual\"\n", "")
+            .replace(
+                "mode = \"local\"",
+                "mode = \"origin\"\nrepository = \"git@github.com:owner/repo.git\"",
+            );
+        let fixture = &self.fixture;
+        let body = fixture.policy_set(&self.state, 0, self.clock + 1, &fixture.founder, &source);
+        self.apply(body);
+    }
+
+    /// A task whose work waits to merge at `commit()`.
+    fn approved(&mut self) -> ItemId {
+        let task = self.item(create("task", "work"));
+        let session = self.start(task);
+        self.apply(moved(task, ItemState::Review));
+        self.submit(session);
+        task
+    }
+}
+
+fn at_origin(pull_request: Option<PullRequestState>, branch: Option<CommitId>) -> AtOrigin {
+    AtOrigin {
+        pull_request,
+        branch,
+        merge_in_target: false,
+    }
+}
+
+fn open(mergeable: Mergeable) -> Option<PullRequestState> {
+    Some(PullRequestState::Open { mergeable })
+}
+
+#[test]
+fn only_merge_mode_origin_has_work_at_the_origin() {
+    let mut scene = Scene::new();
+    let task = scene.approved();
+    assert!(scene.state.work_at_origin().is_empty());
+    scene.origin_mode();
+    let work = OriginWork {
+        item: task,
+        commit: commit(),
+    };
+    assert_eq!(scene.state.work_at_origin(), [work]);
+}
+
+#[test]
+fn approved_work_is_opened_pushed_again_and_waits_while_its_pull_request_may_merge() {
+    let mut scene = Scene::new();
+    scene.origin_mode();
+    let task = scene.approved();
+    let work = OriginWork {
+        item: task,
+        commit: commit(),
+    };
+    let after = |found| scene.state.after_pull_request(work, &found);
+    assert_eq!(after(at_origin(None, None)), AfterPullRequest::Open);
+    let earlier = CommitId::Git("33221100ffeeddccbbaa99887766554433221100".parse().unwrap());
+    assert_eq!(
+        after(at_origin(open(Mergeable::Conflicting), Some(earlier))),
+        AfterPullRequest::Push,
+        "rebased since it was pushed: the same pull request goes on"
+    );
+    for mergeable in [Mergeable::Yes, Mergeable::Unknown] {
+        assert_eq!(
+            after(at_origin(open(mergeable), Some(commit()))),
+            AfterPullRequest::Nothing
+        );
+    }
+    assert_eq!(
+        after(at_origin(open(Mergeable::Conflicting), Some(commit()))),
+        AfterPullRequest::Conflicts {
+            back_to: Some(ItemState::Open)
+        }
+    );
+    assert_eq!(
+        after(at_origin(Some(PullRequestState::Closed), Some(commit()))),
+        AfterPullRequest::Closed
+    );
+}
+
+#[test]
+fn a_merge_at_the_origin_finishes_the_item_once_the_target_has_it() {
+    let mut scene = Scene::new();
+    scene.origin_mode();
+    let task = scene.approved();
+    let work = OriginWork {
+        item: task,
+        commit: commit(),
+    };
+    let merge = CommitId::Git("33221100ffeeddccbbaa99887766554433221100".parse().unwrap());
+    let mut found = at_origin(
+        Some(PullRequestState::Merged { commit: merge }),
+        Some(commit()),
+    );
+    assert_eq!(
+        scene.state.after_pull_request(work, &found),
+        AfterPullRequest::Nothing,
+        "the target has not moved there yet"
+    );
+    found.merge_in_target = true;
+    assert_eq!(
+        scene.state.after_pull_request(work, &found),
+        AfterPullRequest::Merged { commit: merge }
+    );
+
+    scene.apply_by_daemon(merged(task, commit(), merge));
+    assert_eq!(
+        scene.state.after_pull_request(work, &found),
+        AfterPullRequest::MoveToDone
+    );
+    scene.apply_by_daemon(moved(task, ItemState::Done));
+    assert_eq!(
+        scene.state.after_pull_request(work, &found),
+        AfterPullRequest::Nothing
+    );
+    assert!(scene.state.work_at_origin().is_empty());
+}
+
+/// Sent back by a conflict, or held for the principal after the pull request was closed: only a
+/// merge at the origin, by hand, still counts.
+#[test]
+fn work_that_no_longer_waits_to_merge_is_followed_only_for_a_merge_at_the_origin() {
+    let mut scene = Scene::new();
+    scene.origin_mode();
+    let task = scene.approved();
+    scene.apply_by_daemon(merge_claimed(task, commit()));
+    scene.apply_by_daemon(moved(task, ItemState::Open));
+    let work = OriginWork {
+        item: task,
+        commit: commit(),
+    };
+    assert_eq!(scene.state.work_at_origin(), [work], "by its last claim");
+    for pull_request in [
+        None,
+        open(Mergeable::Conflicting),
+        Some(PullRequestState::Closed),
+    ] {
+        assert_eq!(
+            scene
+                .state
+                .after_pull_request(work, &at_origin(pull_request, Some(commit()))),
+            AfterPullRequest::Nothing
+        );
+    }
+    let merge = CommitId::Git("33221100ffeeddccbbaa99887766554433221100".parse().unwrap());
+    let found = AtOrigin {
+        pull_request: Some(PullRequestState::Merged { commit: merge }),
+        branch: Some(commit()),
+        merge_in_target: true,
+    };
+    assert_eq!(
+        scene.state.after_pull_request(work, &found),
+        AfterPullRequest::Merged { commit: merge }
+    );
+
+    // Closed: the blocker keeps it from waiting to merge, and from being told again.
+    scene.apply_by_daemon(moved(task, ItemState::Review));
+    scene.apply_by_daemon(blocker(task, "the pull request was closed"));
+    assert_eq!(
+        scene.state.after_pull_request(
+            work,
+            &at_origin(Some(PullRequestState::Closed), Some(commit()))
+        ),
+        AfterPullRequest::Nothing
+    );
+    assert_eq!(scene.state.work_at_origin(), [work]);
 }

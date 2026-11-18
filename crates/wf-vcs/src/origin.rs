@@ -42,11 +42,12 @@ impl GitCli {
         Ok(())
     }
 
-    /// Fetches `target` of the origin and returns where it is, `None` when the origin has no such
-    /// branch. Forced, so that a rewrite of the origin is seen as one rather than refused.
-    pub fn fetch_origin_target(&self, target: &str) -> Result<Option<CommitId>, VcsError> {
-        let tracking = tracking_ref(target);
-        let refspec = format!("+refs/heads/{target}:{tracking}");
+    /// Fetches `branch` of the origin, such as the target, and returns where it is, `None` when
+    /// the origin has no such branch. Forced, so that a rewrite of the origin is seen as one
+    /// rather than refused.
+    pub fn fetch_origin_branch(&self, branch: &str) -> Result<Option<CommitId>, VcsError> {
+        let tracking = tracking_ref(branch);
+        let refspec = format!("+refs/heads/{branch}:{tracking}");
         let fetched = self.run(
             self.repository(),
             &[],
@@ -67,19 +68,18 @@ impl GitCli {
             }
             return Err(fetched.origin_error());
         }
-        self.origin_target(target)
+        self.origin_branch(branch)
     }
 
-    /// Where `target` of the origin was when this repository last fetched it.
-    pub fn origin_target(&self, target: &str) -> Result<Option<CommitId>, VcsError> {
-        self.find_commit(&tracking_ref(target))
+    /// Where `branch` of the origin was when this repository last fetched or pushed it.
+    pub fn origin_branch(&self, branch: &str) -> Result<Option<CommitId>, VcsError> {
+        self.find_commit(&tracking_ref(branch))
     }
 
-    /// Pushes `branch` of this repository to the origin, over what this repository last pushed
-    /// there and nothing else (`--force-with-lease`): a later submission rebases the branch, and
-    /// a branch someone else moved at the origin is left as it is.
-    pub fn push_to_origin(&self, branch: &str) -> Result<OriginPush, VcsError> {
-        let commit = self.branch_head(branch)?;
+    /// Pushes `commit` to `branch` of the origin, over what this repository last pushed or
+    /// fetched there and nothing else (`--force-with-lease`): a later submission rebases the
+    /// branch, and a branch someone else moved at the origin is left as it is.
+    pub fn push_to_origin(&self, branch: &str, commit: CommitId) -> Result<OriginPush, VcsError> {
         let tracking = tracking_ref(branch);
         let expected = self
             .find_commit(&tracking)?
@@ -107,6 +107,24 @@ impl GitCli {
         )?
         .ok()?;
         Ok(OriginPush::Pushed { commit })
+    }
+
+    /// Deletes `branch` at the origin, and what this repository knows of it. A branch the origin
+    /// no longer has, as one GitHub deleted after its pull request merged, is no error.
+    pub fn delete_origin_branch(&self, branch: &str) -> Result<(), VcsError> {
+        let refspec = format!(":refs/heads/{branch}");
+        let deleted = self.run(
+            self.repository(),
+            &[],
+            ["push", "--porcelain", ORIGIN, &refspec],
+        )?;
+        if !deleted.success && !deleted.stderr.contains("remote ref does not exist") {
+            return Err(deleted.origin_error());
+        }
+        let tracking = tracking_ref(branch);
+        self.run(self.repository(), &[], ["update-ref", "-d", &tracking])?
+            .ok()?;
+        Ok(())
     }
 }
 
@@ -202,12 +220,12 @@ mod tests {
     fn the_target_of_the_origin_is_fetched_forward_and_rewritten() {
         let scene = Scene::new();
         let main = scene.checkout.main();
-        assert_eq!(scene.wf.fetch_origin_target("main").unwrap(), Some(main));
+        assert_eq!(scene.wf.fetch_origin_branch("main").unwrap(), Some(main));
 
         let ahead = scene.checkout.work("ahead", "ahead.txt", "x\n");
         scene.move_origin("ahead", "main");
-        assert_eq!(scene.wf.fetch_origin_target("main").unwrap(), Some(ahead));
-        assert_eq!(scene.wf.origin_target("main").unwrap(), Some(ahead));
+        assert_eq!(scene.wf.fetch_origin_branch("main").unwrap(), Some(ahead));
+        assert_eq!(scene.wf.origin_branch("main").unwrap(), Some(ahead));
         assert_eq!(
             scene.wf.branch_head("main").unwrap(),
             main,
@@ -217,7 +235,7 @@ mod tests {
         let rewritten = scene.checkout.work("rewritten", "rewritten.txt", "x\n");
         scene.move_origin("rewritten", "main");
         assert_eq!(
-            scene.wf.fetch_origin_target("main").unwrap(),
+            scene.wf.fetch_origin_branch("main").unwrap(),
             Some(rewritten)
         );
     }
@@ -225,8 +243,8 @@ mod tests {
     #[test]
     fn an_origin_without_the_target_has_nothing_to_fetch() {
         let scene = Scene::new();
-        assert_eq!(scene.wf.fetch_origin_target("trunk").unwrap(), None);
-        assert_eq!(scene.wf.origin_target("trunk").unwrap(), None);
+        assert_eq!(scene.wf.fetch_origin_branch("trunk").unwrap(), None);
+        assert_eq!(scene.wf.origin_branch("trunk").unwrap(), None);
     }
 
     #[test]
@@ -235,12 +253,12 @@ mod tests {
         let gone = scene.checkout.root.path().join("gone.git");
         scene.wf.set_origin(&gone.display().to_string()).unwrap();
         assert!(matches!(
-            scene.wf.fetch_origin_target("main"),
+            scene.wf.fetch_origin_branch("main"),
             Err(VcsError::Origin { .. })
         ));
-        scene.branch("wf/item", "item.txt");
+        let item = scene.branch("wf/item", "item.txt");
         assert!(matches!(
-            scene.wf.push_to_origin("wf/item"),
+            scene.wf.push_to_origin("wf/item", item),
             Err(VcsError::Origin { .. })
         ));
     }
@@ -250,7 +268,7 @@ mod tests {
         let scene = Scene::new();
         let first = scene.branch("wf/item", "item.txt");
         assert_eq!(
-            scene.wf.push_to_origin("wf/item").unwrap(),
+            scene.wf.push_to_origin("wf/item", first).unwrap(),
             OriginPush::Pushed { commit: first }
         );
         assert_eq!(scene.at_origin("wf/item"), first);
@@ -268,7 +286,7 @@ mod tests {
             &["fetch", "--quiet", &source, "+wf/item:refs/heads/wf/item"],
         );
         assert_eq!(
-            scene.wf.push_to_origin("wf/item").unwrap(),
+            scene.wf.push_to_origin("wf/item", rebased).unwrap(),
             OriginPush::Pushed { commit: rebased }
         );
         assert_eq!(scene.at_origin("wf/item"), rebased);
@@ -278,23 +296,60 @@ mod tests {
     fn a_branch_someone_else_moved_at_the_origin_is_not_overwritten() {
         let scene = Scene::new();
         let theirs = scene.checkout.work("theirs", "theirs.txt", "x\n");
-        scene.branch("wf/never", "never.txt");
+        let never = scene.branch("wf/never", "never.txt");
         scene.move_origin("theirs", "wf/never");
         assert_eq!(
-            scene.wf.push_to_origin("wf/never").unwrap(),
+            scene.wf.push_to_origin("wf/never", never).unwrap(),
             OriginPush::Rejected,
             "a branch this repository never pushed"
         );
         assert_eq!(scene.at_origin("wf/never"), theirs);
 
-        scene.branch("wf/pushed", "pushed.txt");
-        scene.wf.push_to_origin("wf/pushed").unwrap();
+        let pushed = scene.branch("wf/pushed", "pushed.txt");
+        scene.wf.push_to_origin("wf/pushed", pushed).unwrap();
         scene.move_origin("theirs", "wf/pushed");
         assert_eq!(
-            scene.wf.push_to_origin("wf/pushed").unwrap(),
+            scene.wf.push_to_origin("wf/pushed", pushed).unwrap(),
             OriginPush::Rejected,
             "moved since this repository pushed it"
         );
         assert_eq!(scene.at_origin("wf/pushed"), theirs);
+    }
+
+    #[test]
+    fn a_branch_pushed_by_another_device_is_fetched_and_pushed_over_once_rebased() {
+        let scene = Scene::new();
+        let first = scene.branch("wf/item", "item.txt");
+        scene.move_origin("wf/item", "wf/item");
+        assert_eq!(scene.wf.origin_branch("wf/item").unwrap(), None);
+        assert_eq!(
+            scene.wf.fetch_origin_branch("wf/item").unwrap(),
+            Some(first)
+        );
+        let rebased = scene.checkout.work("rebased", "rebased.txt", "x\n");
+        let source = scene.checkout.directory().display().to_string();
+        git_in(
+            scene.wf_path(),
+            &["fetch", "--quiet", &source, "+rebased:refs/test/rebased"],
+        );
+        assert_eq!(
+            scene.wf.push_to_origin("wf/item", rebased).unwrap(),
+            OriginPush::Pushed { commit: rebased }
+        );
+    }
+
+    #[test]
+    fn a_branch_is_deleted_at_the_origin_also_when_the_origin_deleted_it_first() {
+        let scene = Scene::new();
+        let item = scene.branch("wf/item", "item.txt");
+        scene.wf.push_to_origin("wf/item", item).unwrap();
+        scene.wf.delete_origin_branch("wf/item").unwrap();
+        assert_eq!(
+            git_in(&scene.origin, &["branch", "--list", "wf/item"]),
+            "",
+            "deleted at the origin"
+        );
+        assert_eq!(scene.wf.origin_branch("wf/item").unwrap(), None);
+        scene.wf.delete_origin_branch("wf/item").unwrap();
     }
 }
