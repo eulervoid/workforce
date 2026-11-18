@@ -42,13 +42,6 @@ struct World {
     log: DaemonLog,
 }
 
-/// How often the daemons of the tests look for what nothing tells them, such as the plain
-/// `git push` of [`World::push_file`]: often, so that no test waits out the daemon's own interval.
-const LOOKING_OFTEN: Intervals = Intervals {
-    look_for_pushes: Duration::from_millis(100),
-    import_commits: Duration::from_millis(100),
-};
-
 /// The fake agents run without Fence, so what they are allowed to do is asked.
 const SANDBOX_OFF: &str = "[sandbox]\nkind = \"off\"\n\n";
 
@@ -56,6 +49,14 @@ impl World {
     /// One agent `coder` that follows `script`.
     async fn new(script: &str) -> Self {
         Self::agents(&[("coder", script)]).await
+    }
+
+    /// One agent `coder` that follows `script`, whose commits during its turn the daemon copies
+    /// often: nothing tells the daemon of them, so it finds them only when it looks.
+    async fn importing_often(script: &str) -> Self {
+        let mut setup = Self::without_daemon(&[("coder", script)]);
+        setup.intervals.import_commits = Duration::from_millis(100);
+        setup.start_daemon().await
     }
 
     async fn agents(agents: &[(&str, &str)]) -> Self {
@@ -70,7 +71,8 @@ impl World {
         let path = wf.root.path().join("unreviewed-policy.toml");
         std::fs::write(&path, policy.replace("review = \"manual\"\n", "")).unwrap();
         wf.run(&["policy", "apply", path.to_str().unwrap()]);
-        // As the principal commits the workforce file and pushes it to the target.
+        // As the principal commits the workforce file and pushes it to the target. No daemon
+        // runs yet to be told; the one started next finds the push as it starts.
         git_in(&wf.repository, &["add", ".workforce.toml"]);
         git_in(&wf.repository, &["commit", "--quiet", "-m", "workforce"]);
         git_in(&wf.repository, &["push", "--quiet"]);
@@ -94,7 +96,7 @@ impl World {
             wf,
             scripts,
             reopens: "resume",
-            intervals: LOOKING_OFTEN,
+            intervals: Intervals::default(),
             log: DaemonLog::default(),
         }
     }
@@ -167,7 +169,21 @@ impl World {
         std::fs::write(repository.join(name), text).unwrap();
         git_in(repository, &["add", name]);
         git_in(repository, &["commit", "--quiet", "-m", message]);
-        git_in(repository, &["push", "--quiet"]);
+        self.push();
+    }
+
+    /// Pushes the principal's checkout to the target and tells the daemon, as `wf` does after
+    /// its own pushes, so the daemon writes the push at once instead of finding it on its next look.
+    fn push(&self) {
+        git_in(&self.wf.repository, &["push", "--quiet"]);
+        let socket = self.wf.root.path().join("run/workforce/daemon.sock");
+        let (_, workforce) = wf_cli::workspace::find_workforce(&self.wf.repository).unwrap();
+        let token = wf_daemon::DataDir::new(self.wf.data.join("workforce")).read_principal_token();
+        wf_daemon::client::DaemonClient::connect(&socket, token)
+            .unwrap()
+            .expect("a daemon")
+            .target_pushed(workforce)
+            .unwrap();
     }
 
     fn transcript(&self, item: &str) -> String {
@@ -457,10 +473,7 @@ async fn manual_start_uses_the_policy_agent_unless_overridden() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn adding_an_item_and_starting_a_session_push_the_commits_wfs_repository_lacks() {
-    // The daemon is told of the pushes; it would not find them by looking in time.
-    let mut setup = World::without_daemon(&[("coder", "say hello\n")]);
-    setup.intervals.look_for_pushes = WAIT_LIMIT * 10;
-    let world = setup.start_daemon().await;
+    let world = World::new("say hello\n").await;
     let repository = &world.wf.repository;
     let commit = |name: &str| {
         std::fs::write(repository.join(name), "own\n").unwrap();
@@ -862,7 +875,7 @@ sh git pack-refs --all && git gc -q
 sh echo b > b.txt && git add b.txt && git commit -q -m b
 wf work submit
 ";
-    let world = World::new(script).await;
+    let world = World::importing_often(script).await;
     let item = world.wf.add(&["--title", "Two turns"]);
     start_session(&world, &item);
     world
@@ -3755,7 +3768,7 @@ wf work release --note later
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_diff_says_when_the_agent_has_not_made_any_commits() {
-    let world = World::new("hang\n").await;
+    let world = World::importing_often("hang\n").await;
     let item = world.wf.add(&["--title", "Still thinking"]);
     start_session(&world, &item);
 
@@ -3788,7 +3801,7 @@ async fn the_diff_says_when_the_agent_has_not_made_any_commits() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_diff_of_a_working_item_follows_the_commits_the_daemon_copies_and_has_no_uncommitted_part()
  {
-    let world = World::new("hang\n").await;
+    let world = World::importing_often("hang\n").await;
     let item = world.wf.add(&["--title", "Working"]);
     start_session(&world, &item);
     let path = world.wf.run(&["item", "path", short(&item)]);
@@ -4324,8 +4337,8 @@ async fn a_session_belongs_to_its_workforce_whatever_its_committed_workforce_fil
         repository,
         &["commit", "--quiet", "-am", "an older workforce"],
     );
-    git_in(repository, &["push", "--quiet"]);
     std::fs::write(&file, right).unwrap();
+    world.push();
 
     let item = world.wf.add(&["--title", "Add hello"]);
     start_session(&world, &item);
@@ -5222,7 +5235,7 @@ wf work submit
     // The principal reverts the change: a rewind of the target would be moved forward again to
     // the tip the log names.
     git_in(repository, &["revert", "--quiet", "--no-edit", "HEAD"]);
-    git_in(repository, &["push", "--quiet"]);
+    world.push();
     world.wf.run(&["comment", short(&item), "main moved back"]);
     world
         .wait("the stale marker to clear", |world| {
