@@ -398,15 +398,32 @@ pub(super) fn mention_lines(mention: &MentionEntry, row: RowLines) -> Vec<Line<'
     )
 }
 
-/// `#abc123 Add hello`, then where its work is in the merge: `checks running · test (2 of 4), 2m`.
+/// `#abc123 Add hello`, then where its work is in the merge: `checks running · test (2 of 4), 2m`;
+/// at the origin, what its pull request waits for and where it is.
 pub(super) fn merging_lines(entry: &MergingEntry, row: RowLines) -> Vec<Line<'static>> {
     let first = vec![
         themed(format!("#{} ", entry.item.id.short()), theme::id()),
         Span::raw(entry.item.title.clone()),
     ];
-    let step = Line::from(format!("  {}", render::merging_label(&entry.merging)))
-        .themed(theme::text_dimmed());
-    row.lines(first, None, vec![step])
+    let Some(pull_request) = entry.at_origin() else {
+        let step = Line::from(format!("  {}", render::merging_label(&entry.merging)))
+            .themed(theme::text_dimmed());
+        return row.lines(first, None, vec![step]);
+    };
+    let mut more: Vec<Line<'static>> = pull_request
+        .waits_for_label()
+        .map(|waits_for| {
+            let style = if pull_request.waits_on_you {
+                theme::attention()
+            } else {
+                theme::text_dimmed()
+            };
+            Line::from(themed(format!("  {waits_for}"), style))
+        })
+        .into_iter()
+        .collect();
+    more.push(Line::from(format!("  {}", pull_request.url)).themed(theme::text_dimmed()));
+    row.lines(first, row.keys("b").map(Line::from), more)
 }
 
 /// The first line of `text` that is not blank, in quotes and cut to fit `width`, dimmed.
@@ -489,6 +506,18 @@ pub(super) fn waiting_lines(entry: &InboxEntry, row: RowLines) -> Vec<Line<'stat
             first.extend(item_spans(item.id, &item.title));
             let more = Line::from(format!("  {kind}: {what}")).themed(theme::text_dimmed());
             row.lines(first, None, vec![more])
+        }
+        InboxEntry::AtOrigin { item, pull_request } => {
+            let mut first = vec![themed("⇡ ", theme::attention())];
+            first.extend(item_spans(item.id, &item.title));
+            // The URL on a line of its own, so that a narrow list does not cut it.
+            let waits_for = pull_request.waits_for_label().unwrap_or("it waits");
+            let more = [
+                format!("  {waits_for} at the origin"),
+                format!("  {}", pull_request.url),
+            ]
+            .map(|text| Line::from(text).themed(theme::text_dimmed()));
+            row.lines(first, row.keys("b").map(Line::from), more.into())
         }
         InboxEntry::MachineFault { title, notice } => fault_lines(title, &notice.what(), row),
         InboxEntry::LostPush { title, what, .. }
@@ -670,9 +699,17 @@ pub(super) fn now_lines(app: &App, width: u16) -> ListText {
         }
         list.push(Line::default());
     }
-    if !snapshot.merging.is_empty() {
-        list.push(section("MERGE CHECKS"));
-        for entry in &snapshot.merging {
+    // The snapshot lists those in the merge of the daemon before those at the origin.
+    let (at_origin, checks): (Vec<_>, Vec<_>) = snapshot
+        .merging
+        .iter()
+        .partition(|entry| entry.at_origin().is_some());
+    for (title, entries) in [("MERGE CHECKS", checks), ("AT ORIGIN", at_origin)] {
+        if entries.is_empty() {
+            continue;
+        }
+        list.push(section(title));
+        for entry in entries {
             let is_selected = selected == Some(&NowRow::Merging(entry.item.id));
             list.entry(
                 merging_lines(entry, RowLines::new(app, is_selected, width)),

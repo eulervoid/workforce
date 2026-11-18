@@ -147,6 +147,20 @@ pub struct MergingEntry {
     pub merging: view::MergingView,
 }
 
+impl MergingEntry {
+    /// Its pull request, while it is open at the origin.
+    pub fn at_origin(&self) -> Option<&view::PullRequestView> {
+        match &self.merging {
+            view::MergingView::AtOrigin(pull_request) => Some(pull_request),
+            view::MergingView::Queued { .. }
+            | view::MergingView::Merging
+            | view::MergingView::AwaitingChecks { .. }
+            | view::MergingView::Checking { .. }
+            | view::MergingView::CheckingTarget { .. } => None,
+        }
+    }
+}
+
 /// One thing that waits on the principal, with what it takes to answer it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InboxEntry {
@@ -171,6 +185,11 @@ pub enum InboxEntry {
         /// The branch stopped merging into the target after the review was offered.
         stale: Option<Stale>,
         reason: PrincipalReviewReason,
+    },
+    /// A pull request that waits for the principal at the origin: opened in the browser.
+    AtOrigin {
+        item: ItemRefView,
+        pull_request: view::PullRequestView,
     },
     /// A proposal, a merge or a recovery step: answered with commands for now.
     Notice {
@@ -248,6 +267,10 @@ impl InboxEntry {
             InboxEntry::Notice { item, kind, .. } => InboxKey::Item {
                 item: item.id,
                 kind: *kind,
+            },
+            InboxEntry::AtOrigin { item, .. } => InboxKey::Item {
+                item: item.id,
+                kind: InboxKind::AtOrigin,
             },
             InboxEntry::MachineFault { title, .. } => InboxKey::MachineFault(title.clone()),
             InboxEntry::LostPush { commit, .. } => InboxKey::LostPush(*commit),
@@ -438,7 +461,7 @@ impl Snapshot {
             now_ms,
             detail_width: _,
         } = *sources;
-        let waiting = waiting(state, inbox, own, event, held, machine_faults);
+        let waiting = waiting(state, inbox, own, event, held, machine_faults, merges);
         let mentions = mentions(state, inbox, event);
         let context = view::StatusContext {
             machine_faults,
@@ -476,15 +499,7 @@ impl Snapshot {
                 .into_iter()
                 .map(|session| session_info(state, graph, own, session))
                 .collect(),
-            merging: view::merging_views(state, merges, now_ms)
-                .into_iter()
-                .filter_map(|(item, merging)| {
-                    Some(MergingEntry {
-                        item: item_ref(state, item)?,
-                        merging,
-                    })
-                })
-                .collect(),
+            merging: merging_entries(state, merges, now_ms),
             in_view: wanted
                 .detail
                 .clone()
@@ -547,6 +562,7 @@ fn waiting(
     event: &dyn Fn(EventId) -> Option<Event>,
     held: &[HeldPermission],
     machine_faults: &wf_daemon::MachineFaults,
+    merges: &[wf_daemon::MergeProgress],
 ) -> Vec<InboxEntry> {
     let mut waiting: Vec<InboxEntry> = held
         .iter()
@@ -611,6 +627,16 @@ fn waiting(
             InboxWaiting::Mention { .. } => continue,
         });
     }
+    waiting.extend(
+        view::waiting_at_origin(state, merges)
+            .into_iter()
+            .filter_map(|(item, pull_request)| {
+                Some(InboxEntry::AtOrigin {
+                    item: item_ref(state, item)?,
+                    pull_request,
+                })
+            }),
+    );
     waiting.extend(view::lost_pushes(state, own).iter().map(|push| {
         let view = view::lost_push_view(state, push);
         InboxEntry::LostPush {
@@ -649,6 +675,26 @@ fn waiting(
         }
     }));
     waiting
+}
+
+/// The items in the merge, as the Now tab lists them: those in the merge of the daemon, then
+/// those whose pull request is open at the origin.
+fn merging_entries(
+    state: &State,
+    merges: &[wf_daemon::MergeProgress],
+    now_ms: u64,
+) -> Vec<MergingEntry> {
+    let mut entries: Vec<MergingEntry> = view::merging_views(state, merges, now_ms)
+        .into_iter()
+        .filter_map(|(item, merging)| {
+            Some(MergingEntry {
+                item: item_ref(state, item)?,
+                merging,
+            })
+        })
+        .collect();
+    entries.sort_by_key(|entry| entry.at_origin().is_some());
+    entries
 }
 
 fn mentions(
@@ -984,7 +1030,8 @@ impl InboxEntry {
             | InboxEntry::MachineFault { .. }
             | InboxEntry::LostPush { .. }
             | InboxEntry::UnrelatedTarget { .. }
-            | InboxEntry::RewrittenOrigin { .. } => None,
+            | InboxEntry::RewrittenOrigin { .. }
+            | InboxEntry::AtOrigin { .. } => None,
         }
     }
 
@@ -998,7 +1045,8 @@ impl InboxEntry {
             | InboxEntry::MachineFault { .. }
             | InboxEntry::LostPush { .. }
             | InboxEntry::UnrelatedTarget { .. }
-            | InboxEntry::RewrittenOrigin { .. } => None,
+            | InboxEntry::RewrittenOrigin { .. }
+            | InboxEntry::AtOrigin { .. } => None,
         }
     }
 
@@ -1026,7 +1074,8 @@ impl InboxEntry {
             | InboxEntry::MachineFault { .. }
             | InboxEntry::LostPush { .. }
             | InboxEntry::UnrelatedTarget { .. }
-            | InboxEntry::RewrittenOrigin { .. } => None,
+            | InboxEntry::RewrittenOrigin { .. }
+            | InboxEntry::AtOrigin { .. } => None,
         }
     }
 }

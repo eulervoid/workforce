@@ -103,6 +103,10 @@ pub enum Effect {
         item: ItemId,
         up_to: CommentId,
     },
+    /// Opens the pull request at `url` in the browser.
+    OpenPullRequest {
+        url: String,
+    },
     /// Writes a comment in `$EDITOR`, starting from `text`, then posts it.
     CommentInEditor {
         item: ItemId,

@@ -173,6 +173,7 @@ pub fn carry_out(
             text,
         } => resolve_in_editor(workspace, terminal, item, blocker, text).map(Outcome::Did),
         Effect::PageDiff { item } => page_diff(workspace, terminal, item).map(Outcome::Did),
+        Effect::OpenPullRequest { url } => open_in_browser(&url).map(Outcome::Did),
     }
 }
 
@@ -1383,6 +1384,13 @@ fn suspended<T>(terminal: &mut DefaultTerminal, run: impl FnOnce() -> T) -> anyh
     super::start_reports()?;
     terminal.clear()?;
     Ok(result)
+}
+
+/// Opens `url` in the browser, with what the system opens URLs with. The browser is the
+/// principal's and goes on after the dashboard, so it is not waited for.
+fn open_in_browser(url: &str) -> anyhow::Result<String> {
+    open::that_detached(url).map_err(|error| anyhow!("could not open {url}: {error}"))?;
+    Ok(format!("opened {url}"))
 }
 
 #[cfg(test)]
