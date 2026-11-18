@@ -2412,31 +2412,6 @@ mod tests {
         CommitId::Git(commit.parse().unwrap())
     }
 
-    #[test]
-    fn work_with_no_history_in_common_with_the_target_is_said_to_be_unrelated() {
-        let repo = TestRepo::new();
-        let work = repo.work("wf/k3f9", "work.txt", "work\n");
-        let rewritten = rootless_rewrite(&repo);
-        git_in(
-            &repo.directory(),
-            &["update-ref", "refs/heads/main", &rewritten.to_string()],
-        );
-        assert_eq!(
-            repo.git.merge_tree("main", work, &BTreeSet::new()).unwrap(),
-            MergeTree::Rewritten
-        );
-    }
-
-    #[test]
-    fn a_branch_with_no_history_in_common_with_the_target_is_not_rebased() {
-        let repo = TestRepo::new();
-        let (directory, agent) = agent_repository(&repo);
-        let work = commit_in(&directory, "a.txt", "a\n");
-        let rewritten = rootless_rewrite(&repo);
-        assert_eq!(agent.rebase_plain(rewritten).unwrap(), Rebase::Rewritten);
-        assert_eq!(agent.branch_head("wf/k3f9").unwrap(), work);
-    }
-
     /// `main` from `old`, its tip, rewritten below it: the same tree on the parent of `old`, as a
     /// `git filter-branch` of the last commit leaves it. The commits the target was at are its
     /// chain.
@@ -2462,59 +2437,72 @@ mod tests {
     }
 
     #[test]
-    fn work_on_a_history_rewritten_below_the_tip_is_said_to_be_rewritten() {
+    fn work_on_a_rewritten_history_is_said_to_be_rewritten_and_work_begun_after_it_merges() {
         let repo = TestRepo::new();
         let old = commit_to_main(&repo, "b.txt", "b\n");
         let work = repo.work("wf/k3f9", "work.txt", "work\n");
-        let (_, chain) = rewrite_below_the_tip(&repo, old);
+        let (rewritten, mut chain) = rewrite_below_the_tip(&repo, old);
         assert_eq!(
             repo.git.merge_tree("main", work, &chain).unwrap(),
-            MergeTree::Rewritten
+            MergeTree::Rewritten,
+            "rewritten below the tip"
         );
         // Without the log, git alone would merge the old history back.
         assert!(matches!(
             repo.git.merge_tree("main", work, &BTreeSet::new()).unwrap(),
             MergeTree::Clean { .. }
         ));
-    }
 
-    #[test]
-    fn work_begun_after_a_rewrite_below_the_tip_merges() {
-        let repo = TestRepo::new();
-        let old = commit_to_main(&repo, "b.txt", "b\n");
-        let (rewritten, mut chain) = rewrite_below_the_tip(&repo, old);
         chain.insert(rewritten);
-        let work = repo.work("wf/k3f9", "work.txt", "work\n");
-        assert!(matches!(
-            repo.git.merge_tree("main", work, &chain).unwrap(),
-            MergeTree::Clean { .. }
-        ));
+        let after = repo.work("wf/m7p2", "after.txt", "after\n");
+        assert!(
+            matches!(
+                repo.git.merge_tree("main", after, &chain).unwrap(),
+                MergeTree::Clean { .. }
+            ),
+            "work begun after the rewrite merges"
+        );
+
+        let rootless = rootless_rewrite(&repo);
+        git_in(
+            &repo.directory(),
+            &["update-ref", "refs/heads/main", &rootless.to_string()],
+        );
+        assert_eq!(
+            repo.git.merge_tree("main", work, &BTreeSet::new()).unwrap(),
+            MergeTree::Rewritten,
+            "no history in common with the target"
+        );
     }
 
     #[test]
-    fn a_branch_on_a_history_rewritten_below_the_tip_is_not_rebased() {
+    fn a_branch_is_not_rebased_onto_a_rewritten_history_or_a_target_whose_objects_are_gone() {
         let repo = TestRepo::new();
         let old = commit_to_main(&repo, "b.txt", "b\n");
         let (directory, agent) = agent_repository(&repo);
         let work = commit_in(&directory, "a.txt", "a\n");
+
+        let missing = CommitId::Git("0123456789abcdef0123456789abcdef01234567".parse().unwrap());
+        assert!(
+            matches!(agent.rebase_plain(missing), Err(VcsError::Git { .. })),
+            "objects that are gone are an error, not unrelated"
+        );
+        assert_eq!(agent.branch_head("wf/k3f9").unwrap(), work);
+
+        let rootless = rootless_rewrite(&repo);
+        assert_eq!(
+            agent.rebase_plain(rootless).unwrap(),
+            Rebase::Rewritten,
+            "no history in common with the target"
+        );
+        assert_eq!(agent.branch_head("wf/k3f9").unwrap(), work);
+
         let (rewritten, chain) = rewrite_below_the_tip(&repo, old);
         assert_eq!(
             agent.rebase_with(rewritten, &chain, Vec::new()).unwrap(),
-            Rebase::Rewritten
+            Rebase::Rewritten,
+            "rewritten below the tip"
         );
-        assert_eq!(agent.branch_head("wf/k3f9").unwrap(), work);
-    }
-
-    #[test]
-    fn a_target_whose_objects_are_gone_is_an_error_not_unrelated() {
-        let repo = TestRepo::new();
-        let (directory, agent) = agent_repository(&repo);
-        let work = commit_in(&directory, "a.txt", "a\n");
-        let missing = CommitId::Git("0123456789abcdef0123456789abcdef01234567".parse().unwrap());
-        assert!(matches!(
-            agent.rebase_plain(missing),
-            Err(VcsError::Git { .. })
-        ));
         assert_eq!(agent.branch_head("wf/k3f9").unwrap(), work);
     }
 
