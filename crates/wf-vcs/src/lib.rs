@@ -33,7 +33,9 @@ pub use snapshot::{
     record_start, show_snapshot_diff, snapshot_changes, snapshot_diff, snapshot_diff_with,
     snapshot_repository, snapshots, started_on, take_snapshot,
 };
-pub use target_standing::{TargetStanding, fast_forward_target, push_target, target_standing};
+pub use target_standing::{
+    TargetStanding, TargetTips, fast_forward_target, push_target, target_standing, target_tips,
+};
 pub use transfer::Bridge;
 
 /// The variables that give git config through the environment: how many, then each key and value.

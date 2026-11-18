@@ -7,11 +7,13 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 use tui_input::Input;
 use wf_core::id::{HashId, ItemId};
+use wf_core::search::SearchedText;
 
 use super::chrome::SEPARATOR;
 use super::{KeysAt, Themed, accent, clear, draw_position, highlight, themed};
 use crate::dashboard::app::{
-    App, Choice, Found, HeldBy, Inherited, Prompt, Scroll, SetInput, Starter, Written,
+    App, Choice, Found, HeldBy, Inherited, Prompt, Scroll, SetInput, Starter, Tab, Written,
+    items_filter,
 };
 use crate::dashboard::hint::HELP;
 use crate::render;
@@ -368,12 +370,19 @@ pub(super) fn draw_prompt(frame: &mut Frame, app: &App, prompt: &Prompt, area: R
             Style::from(theme::text_bold()).bg(accent),
         ))
     };
-    // How many entries pass the filter as it is typed.
-    let filter_count = app
+    // What the filter searches as it is typed, and how many entries pass it.
+    let searched = match app.tab {
+        Tab::Items => match items_filter(&app.items.filter).0 {
+            SearchedText::Title => "titles and ids · // full text · ",
+            SearchedText::FullText => "full text · ",
+        },
+        Tab::Log | Tab::Now | Tab::Agents => "",
+    };
+    let filter_hint = app
         .filter_count()
-        .map_or_else(String::new, |count| format!("{count} "));
+        .map_or_else(String::new, |count| format!("{searched}{count} "));
     let (label, input, hint) = match prompt {
-        Prompt::Filter { input, .. } => ("/".to_owned(), input, filter_count.as_str()),
+        Prompt::Filter { input, .. } => ("/".to_owned(), input, filter_hint.as_str()),
         Prompt::Comment { item, input } => (
             format!("comment on #{}:", item.short()),
             input,

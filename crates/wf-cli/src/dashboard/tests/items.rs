@@ -41,7 +41,7 @@ fn the_items_tab_lists_items_by_state_and_filters_them() {
     press(&mut app, KeyCode::Enter);
     assert_eq!(
         item_listing(&app).unwrap().search,
-        wf_core::search::Query::parse("parse")
+        wf_core::search::Query::parse("parse", wf_core::search::SearchedText::Title)
     );
     // Once enter has left it, the filter stays in the footer where it was typed, with the count.
     let shown = screen(&mut app, 60, 14);
@@ -52,6 +52,25 @@ fn the_items_tab_lists_items_by_state_and_filters_them() {
     );
     press(&mut app, KeyCode::Esc);
     assert_eq!(item_listing(&app).unwrap().search, None);
+    // While typed, the footer says what is searched; `//` searches the full text.
+    press(&mut app, KeyCode::Char('/'));
+    type_text(&mut app, "parse");
+    let footer = screen(&mut app, 80, 14).lines().last().unwrap().to_owned();
+    assert!(footer.contains("titles and ids · // full text"), "{footer}");
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Char('/'));
+    type_text(&mut app, "//parse");
+    let footer = screen(&mut app, 80, 14).lines().last().unwrap().to_owned();
+    assert!(footer.contains("full text ·"), "{footer}");
+    assert!(!footer.contains("titles"), "{footer}");
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(
+        item_listing(&app).unwrap().search,
+        wf_core::search::Query::parse("parse", wf_core::search::SearchedText::FullText)
+    );
+    let footer = screen(&mut app, 80, 14).lines().last().unwrap().to_owned();
+    assert!(footer.starts_with("\"▐//▌ parse  "), "{footer}");
+    press(&mut app, KeyCode::Esc);
     press(&mut app, KeyCode::Char('o'));
     assert_eq!(
         item_listing(&app).map(|listing| listing.grouping),

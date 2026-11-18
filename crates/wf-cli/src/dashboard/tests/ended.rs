@@ -184,9 +184,11 @@ fn a_session_in_view_has_a_successor_once_it_ended_and_its_item_went_on() {
         .into();
     let successor_of = |state: &State, session: SessionId| {
         let graph = state.dependency_graph();
+        let inbox = state.inbox();
         let sources = Sources {
             state,
             graph: &graph,
+            inbox: &inbox,
             detail_events: &[],
             comment_texts: &Default::default(),
             event: &|_| None,

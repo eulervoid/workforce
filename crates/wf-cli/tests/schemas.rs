@@ -83,7 +83,9 @@ fn item_search() {
     let scenario = scenario();
     let state = &scenario.state;
     let events: Vec<_> = scenario.events.values().cloned().collect();
-    let query = wf_core::search::Query::parse("check feed").unwrap();
+    let query =
+        wf_core::search::Query::parse("check feed", wf_core::search::SearchedText::FullText)
+            .unwrap();
     let hits = wf_core::search::search(
         state,
         &query,
@@ -107,7 +109,13 @@ fn live_item_detail() {
         panic!()
     };
     let events: Vec<_> = scenario.events.values().cloned().collect();
-    let detail = view::item_detail(state, &state.dependency_graph(), item, &events);
+    let detail = view::item_detail(
+        state,
+        &state.dependency_graph(),
+        &state.inbox(),
+        item,
+        &events,
+    );
     insta::assert_json_snapshot!("item_detail", Envelope::new(&detail));
 }
 
@@ -119,7 +127,13 @@ fn dependency_detail_shows_backlinks_and_dependents() {
         panic!()
     };
     let events: Vec<_> = scenario.events.values().cloned().collect();
-    let detail = view::item_detail(state, &state.dependency_graph(), item, &events);
+    let detail = view::item_detail(
+        state,
+        &state.dependency_graph(),
+        &state.inbox(),
+        item,
+        &events,
+    );
     insta::assert_json_snapshot!("dependency_detail", Envelope::new(&detail));
 }
 
@@ -153,6 +167,7 @@ fn events_and_status() {
                     wf_vcs::TargetStanding::Behind { commits: 2 },
                     wf_vcs::Upstream::Wf
                 ),
+                inbox: &scenario.state.inbox(),
                 gh: Some(view::GhProblem::NotLoggedIn),
             }
         ))

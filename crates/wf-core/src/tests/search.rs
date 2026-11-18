@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use crate::event::Change;
 use crate::id::{CommentId, HashId, ItemId};
 use crate::item::Priority;
-use crate::search::{MatchedField, Query, SearchScope, search};
+use crate::search::{MatchedField, Query, SearchScope, SearchedText, search};
 use crate::state::State;
 use crate::testing::*;
 
@@ -48,7 +48,7 @@ impl Scene {
     }
 
     fn found(&self, query: &str, scope: SearchScope) -> Vec<ItemId> {
-        let query = Query::parse(query).unwrap();
+        let query = Query::parse(query, SearchedText::FullText).unwrap();
         search(&self.state, &query, &self.texts, scope)
             .iter()
             .map(|hit| hit.item.id())
@@ -62,7 +62,7 @@ impl Scene {
 
 #[test]
 fn a_query_without_words_is_none() {
-    assert_eq!(Query::parse("  \t"), None);
+    assert_eq!(Query::parse("  \t", SearchedText::FullText), None);
 }
 
 #[test]
@@ -112,7 +112,7 @@ fn matches_name_their_field_and_highlight_the_words() {
         "first line\nsecond has Packed-Refs and nudges\nthird",
     );
     let comment = scene.comment(item, "  a nudge? no: NUDGES");
-    let query = Query::parse("nudges packed-refs").unwrap();
+    let query = Query::parse("nudges packed-refs", SearchedText::FullText).unwrap();
     let hits = search(&scene.state, &query, &scene.texts, SearchScope::Live);
     let matches = &hits[0].matches;
     assert_eq!(matches.len(), 3);
@@ -135,7 +135,7 @@ fn a_long_line_is_cropped_around_the_first_word() {
     let mut scene = Scene::new();
     let long = format!("{} needle {}", "x".repeat(200), "y".repeat(200));
     scene.item("t", &long);
-    let query = Query::parse("needle").unwrap();
+    let query = Query::parse("needle", SearchedText::FullText).unwrap();
     let hits = search(&scene.state, &query, &scene.texts, SearchScope::Live);
     let found = &hits[0].matches[0];
     assert!(found.context.starts_with('…') && found.context.ends_with('…'));
@@ -179,4 +179,27 @@ fn comments_without_a_loaded_text_do_not_match() {
     let comment = scene.comment(item, "secret");
     scene.texts.remove(&comment);
     assert!(scene.live("secret").is_empty());
+}
+
+#[test]
+fn a_title_query_looks_only_at_titles_and_ids() {
+    let mut scene = Scene::new();
+    let in_title = scene.item("nudges parser", "");
+    let in_body = scene.item("b", "nudges");
+    scene.comment(in_body, "parser");
+    let in_comment = scene.item("c", "");
+    scene.comment(in_comment, "nudges");
+    let titles = |text: &str| -> Vec<ItemId> {
+        let query = Query::parse(text, SearchedText::Title).unwrap();
+        search(&scene.state, &query, &scene.texts, SearchScope::Live)
+            .iter()
+            .map(|hit| hit.item.id())
+            .collect()
+    };
+    assert_eq!(titles("NUDGES"), [in_title]);
+    assert!(titles("nudges b").is_empty());
+    let id = in_comment.to_base32();
+    assert_eq!(titles(&format!("#{}", &id[..6])), [in_comment]);
+    assert_eq!(titles(&format!("{} c", &id[..5])), [in_comment]);
+    assert_eq!(scene.live("nudges"), [in_title, in_body, in_comment]);
 }

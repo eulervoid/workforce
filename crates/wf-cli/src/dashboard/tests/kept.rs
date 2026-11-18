@@ -75,10 +75,13 @@ fn an_item_kept_up_with_since_it_was_opened_shows_what_the_whole_log_did() {
     );
 
     let graph = state.dependency_graph();
+
+    let inbox = state.inbox();
     let detail = |detail_events: &[Event]| {
         let sources = Sources {
             state: &state,
             graph: &graph,
+            inbox: &inbox,
             detail_events,
             comment_texts: &Default::default(),
             event: &|_| None,

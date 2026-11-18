@@ -9,7 +9,7 @@ use ratatui::style::Style;
 use ratatui::text::Line;
 use wf_core::graph::Readiness;
 use wf_core::id::{CommentId, ItemId, SessionId};
-use wf_core::search::Query;
+use wf_core::search::{Query, SearchedText};
 use wf_core::session::CommitId;
 use wf_daemon::proto::TranscriptCopy;
 use wf_harness::TranscriptEntry;
@@ -135,8 +135,8 @@ pub struct ItemsTab {
     pub list: ListTab<ItemId>,
     pub grouping: ItemGrouping,
     pub order: ItemOrder,
-    /// Only items with all the words of this text in their title, body or comments are listed,
-    /// and the item whose id it starts.
+    /// Only items with all the words of this text in their title are listed, and the item whose
+    /// id it starts; after [`FULL_TEXT`], with the words in their title, body or comments.
     pub filter: String,
     pub readiness: ReadinessFilter,
     /// The items marked to be changed at once. While any is, the list is in its marking mode:
@@ -155,6 +155,17 @@ pub struct Extending {
     pub anchor: ItemId,
     /// What was marked before the run.
     pub before: BTreeSet<ItemId>,
+}
+
+/// What the Items filter starts with to search the full text of the items.
+pub const FULL_TEXT: &str = "//";
+
+/// What the Items filter `filter` searches, and its words without [`FULL_TEXT`].
+pub fn items_filter(filter: &str) -> (SearchedText, &str) {
+    match filter.strip_prefix(FULL_TEXT) {
+        Some(words) => (SearchedText::FullText, words),
+        None => (SearchedText::Title, filter),
+    }
 }
 
 /// The groupings `o` goes through, in order.
@@ -634,12 +645,15 @@ impl App {
         &self.log.shown
     }
 
-    /// The text the tab on screen is filtered by, empty while it isn't; none for a tab that has
-    /// no filter.
-    pub fn tab_filter(&self) -> Option<&str> {
+    /// The text the tab on screen is filtered by, empty while it isn't, after the key that
+    /// shows how: `/`, or `//` for the full text of items; none for a tab that has no filter.
+    pub fn tab_filter(&self) -> Option<(&'static str, &str)> {
         match self.tab {
-            Tab::Items => Some(&self.items.filter),
-            Tab::Log => Some(&self.log.filter),
+            Tab::Items => Some(match items_filter(&self.items.filter) {
+                (SearchedText::Title, words) => ("/", words),
+                (SearchedText::FullText, words) => (FULL_TEXT, words),
+            }),
+            Tab::Log => Some(("/", &self.log.filter)),
             Tab::Now | Tab::Agents => None,
         }
     }
@@ -1124,7 +1138,10 @@ impl App {
                 Tab::Items => Some(Listing::Items(ItemListing {
                     grouping: self.items.grouping,
                     order: self.items.order,
-                    search: Query::parse(&self.items.filter),
+                    search: {
+                        let (searched, words) = items_filter(&self.items.filter);
+                        Query::parse(words, searched)
+                    },
                 })),
                 Tab::Agents => Some(Listing::Agents),
                 Tab::Now | Tab::Log => None,

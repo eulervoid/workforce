@@ -425,19 +425,30 @@ mod tests {
                 .count()
         }
 
-        /// Where `branch` is at the origin, if it is there.
+        /// Where `branch` is at the origin, if it is there. One git call, so a daemon that deletes
+        /// the branch meanwhile cannot fail it.
         fn at_origin(&self, branch: &str) -> Option<CommitId> {
-            let listed = git_in(&self.origin, &["branch", "--list", branch]);
-            (!listed.is_empty()).then(|| {
-                CommitId::Git(
-                    git_in(
-                        &self.origin,
-                        &["rev-parse", &format!("refs/heads/{branch}")],
-                    )
-                    .parse()
-                    .unwrap(),
-                )
-            })
+            let listed = git_in(
+                &self.origin,
+                &[
+                    "for-each-ref",
+                    "--format=%(objectname)",
+                    &format!("refs/heads/{branch}"),
+                ],
+            );
+            (!listed.is_empty()).then(|| CommitId::Git(listed.parse().unwrap()))
+        }
+
+        /// Waits until `branch` is gone from the origin.
+        async fn removed_at_origin(&self, branch: &str) {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+            while self.at_origin(branch).is_some() {
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "{branch} is removed at the origin"
+                );
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
         }
 
         /// The origin merges `branch` of the repository into its `main` with a merge commit, as
@@ -501,7 +512,15 @@ mod tests {
             "{}",
             pull_request.body
         );
-        assert!(pull_request.auto_merge);
+        // The daemon turns auto-merge on after it opens the pull request and says so.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        while !origin.forge.pull_requests()[0].auto_merge {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "auto-merge is turned on"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
         assert_eq!(origin.at_origin(&branch_of(item)), Some(reviewed));
         let url = &pull_request.pull_request.url;
         origin
@@ -560,11 +579,8 @@ mod tests {
             Some(merged),
             "the merge moved nothing itself"
         );
-        assert_eq!(
-            origin.at_origin(&branch_of(item)),
-            None,
-            "removed at the origin"
-        );
+        // The daemon deletes the branch after it moves the item to done.
+        origin.removed_at_origin(&branch_of(item)).await;
     }
 
     #[tokio::test]

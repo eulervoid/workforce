@@ -153,7 +153,7 @@ fn a_list_inside_a_step_lines_up_under_the_step_text() {
         panic!()
     };
     let text = crate::render::item_detail_for(
-        &crate::view::item_detail(&state, &state.dependency_graph(), item, &[]),
+        &crate::view::item_detail(&state, &state.dependency_graph(), &state.inbox(), item, &[]),
         Some(usize::from(app.detail_width())),
         crate::transcript::Format::Styled,
     );
@@ -214,6 +214,7 @@ fn a_line_too_wide_for_the_view_continues_under_its_indent() {
         &crate::view::item_detail(
             &state,
             &state.dependency_graph(),
+            &state.inbox(),
             item,
             &[created, commented, mention],
         ),
