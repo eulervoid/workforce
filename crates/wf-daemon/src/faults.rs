@@ -1,7 +1,8 @@
 //! What is wrong with this machine: writes that fail for lack of space, and harnesses whose login
 //! lapsed or that cannot be reached, a target of `<wf>/git` that was rewritten so that it shares
 //! no history with the tip the log names, and, in merge mode `origin`, an origin that cannot be
-//! reached or was rewritten and a push to `wf` that the origin does not have. The daemon remembers since when, so that the inbox tells the
+//! reached or was rewritten, a forge that cannot be asked about pull requests, and a push to `wf`
+//! that the origin does not have. The daemon remembers since when, so that the inbox tells the
 //! principal once what is wrong instead of a comment per session, and so that no session is
 //! started that would fail for it. It forgets a fault once the machine is fine again.
 
@@ -30,6 +31,9 @@ pub struct MachineFaults {
     pub origin_unreachable: Option<OriginUnreachable>,
     /// In the workforce asked about, the target of the origin, if it was rewritten.
     pub rewritten_origin: Option<RewrittenOrigin>,
+    /// In the workforce asked about, the forge of the origin, if no pull request can be opened or
+    /// followed through it.
+    pub forge_unusable: Option<ForgeUnusable>,
     /// In the workforce asked about, a push of the principal to `wf` that the origin does not
     /// have.
     pub push_not_on_origin: Option<PushNotOnOrigin>,
@@ -47,6 +51,7 @@ impl MachineFaults {
             + usize::from(self.unrelated_target.is_some())
             + usize::from(self.origin_unreachable.is_some())
             + usize::from(self.rewritten_origin.is_some())
+            + usize::from(self.forge_unusable.is_some())
             + usize::from(self.push_not_on_origin.is_some())
     }
 }
@@ -58,6 +63,16 @@ pub struct OriginUnreachable {
     /// When a fetch or push first failed, in milliseconds since the Unix epoch.
     pub since_ms: u64,
     /// What git said the first time.
+    pub what: String,
+}
+
+/// The forge of the origin could not be asked about a pull request, for `gh`, its login or the
+/// network: nothing is opened or followed at the origin until it can.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForgeUnusable {
+    /// When asking it first failed, in milliseconds since the Unix epoch.
+    pub since_ms: u64,
+    /// What `gh` said the first time.
     pub what: String,
 }
 
@@ -87,6 +102,7 @@ struct WorkforceFaults {
     unrelated_target: Option<UnrelatedTarget>,
     origin_unreachable: Option<OriginUnreachable>,
     rewritten_origin: Option<RewrittenOrigin>,
+    forge_unusable: Option<ForgeUnusable>,
     push_not_on_origin: Option<PushNotOnOrigin>,
 }
 
@@ -336,6 +352,28 @@ impl Faults {
         }
     }
 
+    /// Remembers that the forge of the origin of `workforce` could not be asked about a pull
+    /// request, as `what` says. Logged the first time, until it can be again.
+    pub(crate) fn note_forge_unusable(&self, workforce: WorkforceId, what: String) {
+        let mut workforces = self.workforces();
+        let known = &mut workforces.entry(workforce).or_default().forge_unusable;
+        if known.is_none() {
+            tracing::warn!("no pull request can be opened or followed at the origin: {what}");
+            *known = Some(ForgeUnusable {
+                since_ms: wf_store::now_ms(),
+                what,
+            });
+        }
+    }
+
+    /// Forgets that the forge of `workforce` could not be asked: a pass over its pull requests
+    /// went through.
+    pub(crate) fn forge_usable(&self, workforce: WorkforceId) {
+        if self.of_workforce(workforce, |faults| faults.forge_unusable.take()) {
+            tracing::info!("pull requests at the origin can be followed again");
+        }
+    }
+
     /// Remembers that `target` of the origin of `workforce` is at `origin`, which does not go on
     /// from the `tip` of the log. Logged once for each commit and tip.
     pub(crate) fn note_rewritten_origin(
@@ -449,6 +487,7 @@ impl Faults {
             unrelated_target: of_workforce.unrelated_target,
             origin_unreachable: of_workforce.origin_unreachable,
             rewritten_origin: of_workforce.rewritten_origin,
+            forge_unusable: of_workforce.forge_unusable,
             push_not_on_origin: of_workforce.push_not_on_origin,
             ..self.current()
         }

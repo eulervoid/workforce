@@ -16,11 +16,11 @@ use wf_core::item::ItemEntry;
 use wf_core::name::{AgentName, ReviewStepName};
 use wf_core::session::HarnessFault;
 use wf_core::state::State;
-use wf_daemon::MachineFaults;
 use wf_daemon::caches::CacheUsage;
+use wf_daemon::{MachineFaults, MergeProgress};
 use wf_vcs::{TargetStanding, Upstream};
 
-use super::{device_label, timestamp_ms};
+use super::{MergingView, PullRequestView, device_label, timestamp_ms};
 
 #[derive(Serialize)]
 pub struct StatusView {
@@ -52,10 +52,21 @@ pub struct StatusView {
     pub caches: Option<CacheUsage>,
     /// What this device waits for before a session, a review or a merge can start, one line each.
     pub awaiting_commits: Vec<String>,
+    /// In merge mode `origin`, the approved items whose pull request is open at the origin.
+    pub at_origin: Vec<AtOriginView>,
     /// That the target of wf's repository shares no history with the tip the log names.
     pub unrelated_target: Option<String>,
     /// How the target branch of the principal's checkout differs from wf's, if it does.
     pub checkout_target: Option<CheckoutTarget>,
+}
+
+/// An approved item whose pull request is open at the origin, which merges it.
+#[derive(Serialize)]
+pub struct AtOriginView {
+    pub item: ItemId,
+    pub title: String,
+    #[serde(flatten)]
+    pub pull_request: PullRequestView,
 }
 
 /// Something wrong with the workforce that needs the principal. `wf status` prints it as one line,
@@ -490,6 +501,8 @@ pub struct StatusContext<'a> {
     pub caches: Option<CacheUsage>,
     /// What is wrong with the machine, as far as the daemon says.
     pub machine_faults: &'a MachineFaults,
+    /// Where approved work is on its way to the target, as the daemon says.
+    pub merges: &'a [MergeProgress],
     /// The commits the log names that this device has not got yet.
     pub awaited: &'a [AwaitedCommit],
     /// What keeps `gh` from opening pull requests on this machine, where merge mode `origin` needs
@@ -605,6 +618,7 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
         refolded,
         caches,
         machine_faults,
+        merges,
         awaited,
         checkout_target,
         inbox,
@@ -818,6 +832,21 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
         refolded,
         caches,
         awaiting_commits: awaiting_lines(state, awaited),
+        at_origin: super::merging_views(state, merges, now_ms)
+            .into_iter()
+            .filter_map(|(item, merging)| match merging {
+                MergingView::AtOrigin(pull_request) => Some(AtOriginView {
+                    item,
+                    title: state.inbox_title(item),
+                    pull_request,
+                }),
+                MergingView::Queued { .. }
+                | MergingView::Merging
+                | MergingView::AwaitingChecks { .. }
+                | MergingView::Checking { .. }
+                | MergingView::CheckingTarget { .. } => None,
+            })
+            .collect(),
         unrelated_target: machine_faults
             .unrelated_target
             .as_ref()
@@ -875,6 +904,7 @@ mod tests {
             &state.dependency_graph(),
             StatusContext {
                 machine_faults,
+                merges: &[],
                 awaited: &[],
                 own: Some(fixture.devices[0].key()),
                 presence: None,

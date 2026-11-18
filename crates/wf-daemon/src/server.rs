@@ -383,7 +383,11 @@ async fn call(
         }
         Call::Presence => reply(daemon.presence_now()),
         Call::MachineFaults => reply(daemon.faults.current_in(workforce)),
-        Call::Merges => reply(loaded.merges.progress()),
+        Call::Merges => {
+            let mut merges = loaded.merges.progress();
+            merges.extend(loaded.pull_requests.progress());
+            reply(merges)
+        }
         Call::AdoptTarget(commit) => {
             daemon
                 .adopt_target(workforce, loaded, commit)

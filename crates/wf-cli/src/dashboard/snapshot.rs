@@ -442,6 +442,7 @@ impl Snapshot {
         let mentions = mentions(state, inbox, event);
         let context = view::StatusContext {
             machine_faults,
+            merges,
             awaited,
             own: Some(own),
             presence,
@@ -722,7 +723,7 @@ impl InView {
                 let text = match item {
                     ItemEntry::Live(live) => {
                         let mut detail = view::item_detail(state, graph, inbox, live, events);
-                        detail.merging = view::merging(state, merges, id, now_ms);
+                        detail.set_merging(view::merging(state, merges, id, now_ms));
                         render::item_detail_for(
                             &detail,
                             Some(usize::from(width).min(100)),

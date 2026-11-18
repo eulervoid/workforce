@@ -49,8 +49,8 @@ use wf_store::{ForkError, HistorySource, RedbStore, Replica, StoreError};
 
 pub use data_dir::DataDir;
 pub use faults::{
-    HarnessAtFault, MachineFaults, OriginUnreachable, OutOfSpace, PushNotOnOrigin, RETRY_HARNESS,
-    Retry, RewrittenOrigin, UnrelatedTarget,
+    ForgeUnusable, HarnessAtFault, MachineFaults, OriginUnreachable, OutOfSpace, PushNotOnOrigin,
+    RETRY_HARNESS, Retry, RewrittenOrigin, UnrelatedTarget,
 };
 pub use git_service::{FetchError, run_git_bridge};
 pub use open_files::raise_open_file_limit;
@@ -126,6 +126,8 @@ pub struct Launch {
 pub(crate) struct Loaded {
     pub(crate) storage: StorageHandle,
     pub(crate) merges: runner::MergeQueue,
+    /// In merge mode `origin`, the open pull requests this device follows.
+    pub(crate) pull_requests: runner::PullRequests,
     pub(crate) commits: commits::Commits,
     /// Held by whatever writes the refs of items in the bare repository (`wf/<item>` and the work
     /// set apart): the refs pass, imports and starts. The refs pass reads the log only once it
@@ -577,6 +579,7 @@ impl Daemon {
         let entry = Arc::new(Loaded {
             storage,
             merges: runner::MergeQueue::default(),
+            pull_requests: runner::PullRequests::default(),
             commits: commits::Commits::default(),
             item_refs: tokio::sync::Mutex::new(()),
             target: runner::TargetBranch::default(),

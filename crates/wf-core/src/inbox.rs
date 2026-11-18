@@ -68,8 +68,9 @@ pub struct Stale {
 
 /// The kind of an entry of the inbox: what waits in the state, on an item or as a push of the
 /// principal that lost a fork of the target; or what the daemon keeps: a permission request that
-/// an agent's session holds, what is wrong with its machine, or a target branch that shares no
-/// history with the tip the log names.
+/// an agent's session holds, what is wrong with its machine, a target branch that shares no
+/// history with the tip the log names, or a pull request that waits for the principal at the
+/// origin.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InboxKind {
@@ -84,6 +85,8 @@ pub enum InboxKind {
     LostPush,
     UnrelatedTarget,
     RewrittenOrigin,
+    /// In merge mode `origin`, a pull request that waits for the principal at the origin.
+    AtOrigin,
 }
 
 impl InboxKind {
@@ -101,6 +104,7 @@ impl InboxKind {
             InboxKind::LostPush => "lost_push",
             InboxKind::UnrelatedTarget => "unrelated_target",
             InboxKind::RewrittenOrigin => "rewritten_origin",
+            InboxKind::AtOrigin => "at_origin",
         }
     }
 }
