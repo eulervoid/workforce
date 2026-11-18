@@ -403,20 +403,21 @@ pub(super) fn draw_hints(frame: &mut Frame, app: &App, area: Rect) -> Vec<Spot> 
 }
 
 /// The filter of the tab, kept in the footer where it was typed once enter has left it, and how
-/// many entries pass it: `/ parse  12 of 48 ·`. Nothing while the tab isn't filtered.
+/// many entries pass it: `/ parse  12 of 48 ·`, or `// parse` for the full text of items.
+/// Nothing while the tab isn't filtered.
 fn filter_spans(app: &App) -> Vec<Span<'static>> {
-    let (Some(filter), Some(count)) = (app.tab_filter(), app.filter_count()) else {
+    let (Some((label, filter)), Some(count)) = (app.tab_filter(), app.filter_count()) else {
         return Vec::new();
     };
-    if filter.is_empty() {
+    if filter.trim().is_empty() {
         return Vec::new();
     }
     let mut spans = highlight(
-        vec![Span::raw("/")],
+        vec![Span::raw(label)],
         Style::from(theme::text_bold()),
         accent(app, KeysAt::Footer),
     );
-    spans.push(Span::raw(format!(" {filter}  ")));
+    spans.push(Span::raw(format!(" {}  ", filter.trim_start())));
     spans.push(themed(format!("{count}"), theme::text_bold()));
     spans.push(Span::raw(SEPARATOR.trim_end().to_owned()));
     spans

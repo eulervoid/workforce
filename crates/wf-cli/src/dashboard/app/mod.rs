@@ -645,12 +645,15 @@ impl App {
         &self.log.shown
     }
 
-    /// The text the tab on screen is filtered by, empty while it isn't; none for a tab that has
-    /// no filter.
-    pub fn tab_filter(&self) -> Option<&str> {
+    /// The text the tab on screen is filtered by, empty while it isn't, after the key that
+    /// shows how: `/`, or `//` for the full text of items; none for a tab that has no filter.
+    pub fn tab_filter(&self) -> Option<(&'static str, &str)> {
         match self.tab {
-            Tab::Items => Some(&self.items.filter),
-            Tab::Log => Some(&self.log.filter),
+            Tab::Items => Some(match items_filter(&self.items.filter) {
+                (SearchedText::Title, words) => ("/", words),
+                (SearchedText::FullText, words) => (FULL_TEXT, words),
+            }),
+            Tab::Log => Some(("/", &self.log.filter)),
             Tab::Now | Tab::Agents => None,
         }
     }
