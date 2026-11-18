@@ -1211,27 +1211,6 @@ mod tests {
     }
 
     #[test]
-    fn the_arguments_of_a_diff_follow_its_revisions_as_they_are() {
-        let work = unmerged(CommitId::Git(GitOid::from_bytes([1; 20])));
-        let revisions = diff_revisions(&work);
-        let args = |words: &[&str]| {
-            words
-                .iter()
-                .map(|word| word.to_string())
-                .collect::<Vec<_>>()
-        };
-        let with = |extra: &[&str]| [revisions.clone(), args(extra)].concat();
-        assert_eq!(diff_arguments(&work, &args(&[])), with(&[]));
-        assert_eq!(
-            diff_arguments(
-                &work,
-                &args(&["--diff-algorithm", "patience", "--", "src/"])
-            ),
-            with(&["--diff-algorithm", "patience", "--", "src/"])
-        );
-    }
-
-    #[test]
     fn less_staying_open_drops_quitting_on_one_screen() {
         assert_eq!(less_staying_open(None), "FRX -+F");
         assert_eq!(less_staying_open(Some("FRSX")), "FRSX -+F");

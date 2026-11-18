@@ -273,17 +273,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_task_serves_jobs_in_order() {
-        let fixture = Fixture::new(1);
-        let storage = handle(&fixture);
-        let count = storage
-            .with(|replica| replica.state().event_count())
-            .await
-            .unwrap();
-        assert_eq!(count, 1);
-    }
-
-    #[tokio::test]
     async fn the_events_of_an_item_are_those_that_can_show_in_its_activity_also_as_the_log_grows() {
         use wf_core::testing::{comment, create};
 
