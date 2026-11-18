@@ -91,16 +91,15 @@ fn drafts_that_were_posted_before_a_failure_are_not_drafts_any_more() {
         },
         text: text.to_owned(),
     };
-    for text in ["one", "two", "three"] {
+    for text in ["First draft", "Second draft", "Third draft"] {
         app.drafted(archive, draft(text), None);
     }
+    assert!(screen(&mut app, 80, 24).contains("First draft"));
     app.drafts_posted(archive, 2);
-    let left: Vec<&str> = app
-        .drafts(archive)
-        .iter()
-        .map(|draft| draft.text.as_str())
-        .collect();
-    assert_eq!(left, ["three"]);
+    let shown = screen(&mut app, 80, 24);
+    assert!(shown.contains("Third draft"), "{shown}");
+    assert!(!shown.contains("First draft"), "{shown}");
+    assert!(!shown.contains("Second draft"), "{shown}");
 }
 
 #[test]

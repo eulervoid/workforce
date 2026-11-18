@@ -235,27 +235,16 @@ fn coder_lost_its_claim(reason: EndReason) -> Snapshot {
 
 #[test]
 fn a_session_that_lost_its_claim_says_so_and_who_has_it() {
-    for (reason, name, said) in [
-        (
-            EndReason::LeaseExpired,
-            "lease_expired",
-            "■ ended: lease expired · taken over by ◆ coder/{} · 1m on vm",
-        ),
-        (
-            EndReason::Outclaimed,
-            "outclaimed",
-            "■ ended: outclaimed · claimed first by ◆ coder/{} · 1m on vm",
-        ),
+    for (reason, name) in [
+        (EndReason::LeaseExpired, "lease_expired"),
+        (EndReason::Outclaimed, "outclaimed"),
     ] {
         let mut app = app();
         let coder = app.snapshot.working[0].clone();
         app.transcribed(coder.id, &coder_transcript());
         open_through_item(&mut app, coder.id);
         app.refresh(coder_lost_its_claim(reason));
-        let screen = screen(&mut app, 90, 16);
-        let said = said.replace("{}", &HashId::short(&next_session().id));
-        assert!(screen.contains(&said), "{screen}");
-        insta::assert_snapshot!(name, screen);
+        insta::assert_snapshot!(name, screen(&mut app, 90, 16));
     }
 }
 

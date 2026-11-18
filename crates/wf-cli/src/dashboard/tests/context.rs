@@ -7,32 +7,49 @@ use jiff::tz::TimeZone;
 use ratatui::crossterm::event::KeyCode;
 use ratatui::style::Style;
 
+/// The line drawn with `text` on it, without the blanks around it.
+fn line_with(drawn: &Drawn, text: &str) -> String {
+    drawn
+        .lines()
+        .into_iter()
+        .find(|line| line.contains(text))
+        .unwrap_or_else(|| panic!("{text:?} is not on screen: {:#?}", drawn.lines()))
+        .trim()
+        .to_owned()
+}
+
+/// The last line of the body, right above the footer.
+fn last_body_line(drawn: &Drawn) -> String {
+    let lines = drawn.lines();
+    lines[lines.len() - 4].trim().to_owned()
+}
+
 #[test]
 fn session_rows_show_how_full_their_context_is() {
     let mut app = app();
     with_usage(&mut app);
-    let text = screen(&mut app, 60, 22);
-    insta::assert_snapshot!("now_context", text);
-    // From 80% of the window on, the context is yellow. The backend quotes each line, which the
-    // column leaves out.
-    let (y, line) = text
-        .lines()
-        .enumerate()
-        .find(|(_, line)| line.contains("170k/200k"))
-        .unwrap();
-    let x = line[1..line.find("170k").unwrap()].chars().count();
-    let (x, y) = (u16::try_from(x).unwrap(), u16::try_from(y).unwrap());
-    assert_eq!(
-        Drawn::of(&mut app, 60, 22).style_at(x, y).fg,
-        Style::from(theme::attention()).fg
+    let drawn = Drawn::of(&mut app, 60, 22);
+    assert!(line_with(&drawn, "◆ coder     #aeaqca").ends_with(" 12m · 69k/1M"));
+    assert!(line_with(&drawn, "◇ coder     #aibaea").ends_with(" parked 40m · 170k/200k"));
+    // The reviewer runs elsewhere, so how full its context is is not known here.
+    let reviewer = line_with(&drawn, "◆ reviewer");
+    assert!(
+        reviewer.ends_with(" 2m") && !reviewer.contains('/'),
+        "{reviewer}"
     );
+    // From 80% of the window on, the context is yellow.
+    let (x, y) = drawn.find("170k");
+    assert_eq!(drawn.style_at(x, y).fg, Style::from(theme::attention()).fg);
     press(&mut app, KeyCode::Char('3'));
     app.refresh(with_agents());
-    insta::assert_snapshot!("agents_context", screen(&mut app, 60, 16));
+    let drawn = Drawn::of(&mut app, 60, 16);
+    assert!(line_with(&drawn, "◆ #aeaqca").ends_with(" work 12m · 69k/1M"));
+    assert!(line_with(&drawn, "◇ #aibaea").ends_with(" work parked 40m · 170k/200k"));
+    assert!(line_with(&drawn, "◆ #ambqga").ends_with(" work 2m"));
 }
 
 #[test]
-fn a_session_detail_shows_its_context_above_the_transcript() {
+fn a_session_detail_shows_its_model_and_context_under_the_transcript() {
     let mut app = app();
     with_usage(&mut app);
     let coder = app.snapshot.working[0].clone();
@@ -40,7 +57,10 @@ fn a_session_detail_shows_its_context_above_the_transcript() {
     let mut snapshot = snapshot();
     snapshot.in_view = Some(session_in_view(coder));
     app.refresh(snapshot);
-    insta::assert_snapshot!("detail_context", screen(&mut app, 60, 16));
+    assert_eq!(
+        last_body_line(&Drawn::of(&mut app, 60, 16)),
+        "Opus 5.5 · 69k of 1M (7%) · $0.42"
+    );
 }
 
 #[test]
@@ -56,17 +76,14 @@ fn a_nearly_full_context_is_yellow_in_the_detail() {
     let mut snapshot = snapshot();
     snapshot.in_view = Some(session_in_view(blocked));
     app.refresh(snapshot);
-    insta::assert_snapshot!("detail_context_full", screen(&mut app, 130, 14));
-    let line = screen(&mut app, 130, 14)
-        .lines()
-        .position(|line| line.contains("170k of 200k (85%)"))
-        .unwrap();
-    let x = app.list_width() + 3;
-    let y = u16::try_from(line).unwrap();
+    let drawn = Drawn::of(&mut app, 130, 14);
+    let detail = last_body_line(&drawn);
     assert_eq!(
-        Drawn::of(&mut app, 130, 14).style_at(x, y).fg,
-        Style::from(theme::attention()).fg
+        detail.rsplit('│').next().unwrap().trim(),
+        "170k of 200k (85%)"
     );
+    let (x, y) = drawn.find("170k of 200k (85%)");
+    assert_eq!(drawn.style_at(x, y).fg, Style::from(theme::attention()).fg);
 }
 
 #[test]
@@ -80,7 +97,7 @@ fn a_session_detail_names_its_model_before_any_usage() {
     let mut snapshot = snapshot();
     snapshot.in_view = Some(session_in_view(coder));
     app.refresh(snapshot);
-    insta::assert_snapshot!("detail_model", screen(&mut app, 60, 16));
+    assert_eq!(last_body_line(&Drawn::of(&mut app, 60, 16)), "Opus 5.5");
 }
 
 #[test]

@@ -160,21 +160,19 @@ fn a_move_of_the_selection_takes_in_only_the_new_detail() {
         "#aukcuq Session subscription\n".to_owned(),
         None,
     );
-    app.refresh_detail(Some(in_view.clone()));
-    assert_eq!(app.snapshot.in_view, Some(in_view));
-    let titles: Vec<&str> = app
-        .item_groups()
-        .into_iter()
-        .flat_map(|(_, items)| items.into_iter().map(|item| item.title.as_str()))
-        .collect();
-    assert_eq!(
-        titles,
-        ["Dashboard", "Session subscription", "Parse config lazily"]
-    );
-    assert_eq!(app.snapshot.flagged, snapshot().flagged);
-    assert_eq!(app.snapshot.waiting, snapshot().waiting);
-    assert_eq!(app.snapshot.working, snapshot().working);
+    app.refresh_detail(Some(in_view));
+    let shown = screen(&mut app, 130, 24);
+    assert!(shown.contains("│ #aukcuq Session subscription"), "{shown}");
+    for title in ["Dashboard", "Parse config lazily"] {
+        assert!(shown.contains(title), "the list stays: {shown}");
+    }
     assert_eq!(app.wanted().detail, Some(Detail::Item(subscription)));
+    // So do the other tabs.
+    press(&mut app, KeyCode::Char('1'));
+    let shown = screen(&mut app, 130, 24);
+    for kept in ["rm -rf target", "Watch", "reviewer"] {
+        assert!(shown.contains(kept), "{shown}");
+    }
 }
 
 #[test]

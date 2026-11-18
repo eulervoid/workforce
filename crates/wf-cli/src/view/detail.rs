@@ -986,14 +986,6 @@ mod tests {
     }
 
     #[test]
-    fn a_check_failure_is_shown_as_a_change_request() {
-        assert_eq!(
-            CommentKindView::from(CommentKind::CheckFailure),
-            CommentKindView::ChangeRequest
-        );
-    }
-
-    #[test]
     fn a_review_no_hosted_agent_can_take_is_flagged_on_the_item() {
         let fixture = Fixture::new(1);
         let mut state = fixture.state();

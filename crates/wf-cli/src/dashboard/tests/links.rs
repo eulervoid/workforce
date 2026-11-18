@@ -177,7 +177,9 @@ fn a_detail_kept_beside_the_list_has_no_crumbs_or_hints_to_click() {
 }
 
 #[test]
-fn a_move_draws_again_only_onto_or_off_a_link_or_a_button() {
+fn a_pointer_move_asks_for_a_redraw_only_onto_or_off_a_link_or_a_button() {
+    // A performance contract: the loop draws again on what `hover` returns, and the pointer moves
+    // far more often than it crosses a link.
     let mut app = app_with_links();
     let (column, row) = find(&mut app, 60, 24, "#aeaqca,");
     let (plain, plain_row) = find(&mut app, 60, 24, "After");
