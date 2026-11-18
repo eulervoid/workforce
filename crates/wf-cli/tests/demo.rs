@@ -2089,7 +2089,8 @@ fn a_rewritten_target_waits_in_the_inbox_until_the_principal_adopts_it() {
     std::fs::write(wf.repository.join("own.txt"), "own\n").unwrap();
     git_in(&wf.repository, &["add", "own.txt"]);
     git_in(&wf.repository, &["commit", "--quiet", "-m", "own"]);
-    git_in(&wf.repository, &["push", "--quiet", "wf", "main"]);
+    // Pushed by `wf`, which tells the daemon.
+    wf.run(&["item", "add", "--title", "Pushes"]);
     let pushed = git_in(&wf.repository, &["rev-parse", "main"]);
     let moves = || {
         wf.json(&["log"])
@@ -2101,11 +2102,15 @@ fn a_rewritten_target_waits_in_the_inbox_until_the_principal_adopts_it() {
     };
     wait_for("the push is written", &|| moves() == 1);
 
+    // Rewritten while no daemon runs: the next one finds it as it starts, where a running one
+    // would find it when it next looks for pushes.
+    daemon.stop();
     let bare = wf_vcs::bare_repository(
         &wf_daemon::DataDir::new(wf.data.join("workforce")).workforce(&workforce),
     );
     let rewritten = git_in(&bare, &["commit-tree", "main^{tree}", "-m", "rewritten"]);
     git_in(&bare, &["update-ref", "refs/heads/main", &rewritten]);
+    let daemon = wf.start_daemon();
     let short = &rewritten[..8];
     let inbox = || wf.json(&["inbox"]);
     let unrelated = |inbox: &serde_json::Value| {
@@ -2160,7 +2165,8 @@ fn a_rewrite_below_the_tip_pushed_to_another_branch_is_adopted_by_its_name() {
     std::fs::write(wf.repository.join("own.txt"), "own\n").unwrap();
     git_in(&wf.repository, &["add", "own.txt"]);
     git_in(&wf.repository, &["commit", "--quiet", "-m", "own"]);
-    git_in(&wf.repository, &["push", "--quiet", "wf", "main"]);
+    // Pushed by `wf`, which tells the daemon.
+    wf.run(&["item", "add", "--title", "Pushes"]);
     for _ in 0..600 {
         if moves() == 1 {
             break;
