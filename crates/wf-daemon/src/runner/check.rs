@@ -239,11 +239,16 @@ impl Daemon {
         if checks.is_empty() {
             return Ok(Vec::new());
         }
-        step(MergeStep::AwaitingChecks {
-            since_ms: wf_store::now_ms(),
-        });
         // One run at a time per workforce: they share the check worktree.
-        let _running = self.checking.take(workforce, stage).await;
+        let _running = self
+            .checking
+            .take(workforce, stage, || {
+                step(MergeStep::AwaitingChecks {
+                    since_ms: wf_store::now_ms(),
+                })
+            })
+            .await;
+        step(MergeStep::Merging);
         let config = self.machine_config()?;
         let git = {
             let repository = repository.to_path_buf();
