@@ -3411,13 +3411,21 @@ async fn a_critical_item_waits_for_a_person_after_the_agent_approves() {
             world.item(&item)["review_status"]["steps"] == serde_json::json!(["principal"])
         })
         .await;
-    // A merge would be queued as the reviewer's session ends.
+    // A merge would be queued as the reviewer's session ends, or by the dispatcher's next pass:
+    // a comment after the end wakes a pass that sees both.
     world
         .wait("the sessions to end", |world| {
             world
                 .sessions()
                 .iter()
                 .all(|session| session["status"] != "live")
+        })
+        .await;
+    world
+        .dispatched(|world| {
+            world
+                .wf
+                .run(&["comment", short(&item), "waiting for the principal"]);
         })
         .await;
     assert!(world.item(&item)["merging"].is_null());
