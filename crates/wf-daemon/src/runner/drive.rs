@@ -77,9 +77,6 @@ pub(super) fn at_ms(ms: u64) -> Timestamp {
         .unwrap_or(Timestamp::MAX)
 }
 
-/// How often the commits of a running turn are copied into the principal's repository.
-const IMPORT_EVERY: Duration = Duration::from_secs(3);
-
 /// How long to wait before trying again to end a session whose end could not be written.
 const RETRY_END: Duration = Duration::from_secs(30);
 
@@ -345,7 +342,7 @@ async fn turns(
     }
     let mut turns_without_commit = 0;
     let mut imported = None;
-    let mut importing = tokio::time::interval(IMPORT_EVERY);
+    let mut importing = tokio::time::interval(daemon.launch.intervals.import_commits);
     importing.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         if let Err(error) = daemon.records.prompted(run.session, prompt.tells) {

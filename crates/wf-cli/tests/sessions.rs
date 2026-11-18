@@ -11,7 +11,7 @@ use serde_json::Value;
 use tracing::instrument::WithSubscriber;
 use wf_core::event::EventBody;
 use wf_core::name::HarnessName;
-use wf_daemon::{Daemon, Launch};
+use wf_daemon::{Daemon, Intervals, Launch};
 use wf_harness::AcpAgentConfig;
 use wf_net::Network;
 use wf_vcs::testing::{git_in, init_repository};
@@ -38,8 +38,16 @@ struct World {
     scripts: BTreeMap<String, PathBuf>,
     /// How the fake agents offer to reopen a session: `resume`, `load` or not at all.
     reopens: &'static str,
+    intervals: Intervals,
     log: DaemonLog,
 }
+
+/// How often the daemons of the tests look for what nothing tells them, such as the plain
+/// `git push` of [`World::push_file`]: often, so that no test waits out the daemon's own interval.
+const LOOKING_OFTEN: Intervals = Intervals {
+    look_for_pushes: Duration::from_millis(100),
+    import_commits: Duration::from_millis(100),
+};
 
 /// The fake agents run without Fence, so what they are allowed to do is asked.
 const SANDBOX_OFF: &str = "[sandbox]\nkind = \"off\"\n\n";
@@ -86,6 +94,7 @@ impl World {
             wf,
             scripts,
             reopens: "resume",
+            intervals: LOOKING_OFTEN,
             log: DaemonLog::default(),
         }
     }
@@ -127,8 +136,14 @@ impl World {
 
     /// Starts a daemon on the same data again, after [`World::halt`].
     async fn start_again(&mut self) {
-        let (daemon, shutdown) =
-            start_daemon(&self.wf, &self.scripts, self.reopens, &self.log).await;
+        let (daemon, shutdown) = start_daemon(
+            &self.wf,
+            &self.scripts,
+            self.reopens,
+            self.intervals,
+            &self.log,
+        )
+        .await;
         self.daemon = Some(daemon);
         self.shutdown = Some(shutdown);
     }
@@ -289,19 +304,27 @@ struct WorldSetup {
     /// The script of each harness.
     scripts: BTreeMap<String, PathBuf>,
     reopens: &'static str,
+    intervals: Intervals,
     log: DaemonLog,
 }
 
 impl WorldSetup {
     async fn start_daemon(self) -> World {
-        let (daemon, shutdown) =
-            start_daemon(&self.wf, &self.scripts, self.reopens, &self.log).await;
+        let (daemon, shutdown) = start_daemon(
+            &self.wf,
+            &self.scripts,
+            self.reopens,
+            self.intervals,
+            &self.log,
+        )
+        .await;
         World {
             wf: self.wf,
             daemon: Some(daemon),
             shutdown: Some(shutdown),
             scripts: self.scripts,
             reopens: self.reopens,
+            intervals: self.intervals,
             log: self.log,
         }
     }
@@ -313,6 +336,7 @@ async fn start_daemon(
     wf: &Sandbox,
     scripts: &BTreeMap<String, PathBuf>,
     reopens: &str,
+    intervals: Intervals,
     log: &DaemonLog,
 ) -> (Arc<Daemon>, tokio::sync::oneshot::Sender<()>) {
     let data = wf_daemon::DataDir::new(wf.data.join("workforce"));
@@ -345,6 +369,7 @@ async fn start_daemon(
             // A fresh copy of a binary is slow to start the first time on macOS, and the
             // fake agent runs `$WF_BIN`.
             wf_binary: None,
+            intervals,
         },
         device,
     )
@@ -432,7 +457,10 @@ async fn manual_start_uses_the_policy_agent_unless_overridden() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn adding_an_item_and_starting_a_session_push_the_commits_wfs_repository_lacks() {
-    let world = World::new("say hello\n").await;
+    // The daemon is told of the pushes; it would not find them by looking in time.
+    let mut setup = World::without_daemon(&[("coder", "say hello\n")]);
+    setup.intervals.look_for_pushes = WAIT_LIMIT * 10;
+    let world = setup.start_daemon().await;
     let repository = &world.wf.repository;
     let commit = |name: &str| {
         std::fs::write(repository.join(name), "own\n").unwrap();
@@ -5367,16 +5395,11 @@ impl Drop for Orphans {
     }
 }
 
-/// Whether `pid` runs, given a moment to be reaped by `launchd` or init once it ended.
-async fn running(pid: i32) -> bool {
-    for _ in 0..100 {
-        // SAFETY: signal 0 only asks whether the process is there.
-        if unsafe { libc::kill(pid, 0) } != 0 {
-            return false;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    true
+/// Whether `pid` runs now. Asked once what could have stopped it is done: the daemon's stop
+/// returns only once what it signalled is gone, so nothing it signalled is still ending.
+fn is_running(pid: i32) -> bool {
+    // SAFETY: signal 0 only asks whether the process is there.
+    unsafe { libc::kill(pid, 0) == 0 }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -5423,16 +5446,16 @@ async fn a_session_stops_what_it_left_running_at_its_end_and_not_a_live_sessions
             world.log.contains("stopped 1 process it left running")
         })
         .await;
-    assert!(running(kept).await, "a live session keeps its orphan");
+    assert!(is_running(kept), "a live session keeps its orphan");
     // On Linux every process shows its environment, and the orphan carries the session's mark
     // wherever it runs; on macOS that of `sleep` is hidden, and it is the session's only where the
     // session runs.
-    assert_eq!(
-        running(outside).await,
-        cfg!(target_os = "macos"),
-        "an orphan of an Apple program outside the session's directory"
-    );
-    if !cfg!(target_os = "macos") {
+    if cfg!(target_os = "macos") {
+        assert!(
+            is_running(outside),
+            "an orphan of an Apple program outside the session's directory runs on"
+        );
+    } else {
         orphans.wait_ended(&world, "outside").await;
     }
 
@@ -5445,7 +5468,7 @@ async fn a_session_stops_what_it_left_running_at_its_end_and_not_a_live_sessions
             |world| world.log.count(swept) > sweeps,
         )
         .await;
-    assert!(running(kept).await, "a resumed session keeps its orphan");
+    assert!(is_running(kept), "a resumed session keeps its orphan");
     let live = world
         .sessions()
         .into_iter()
@@ -5471,7 +5494,7 @@ async fn a_starting_daemon_stops_what_a_session_that_ended_meanwhile_left_runnin
     start_session(&world, &item);
     let left = orphans.pid(&world, "left").await;
     world.halt().await;
-    assert!(running(left).await, "a session left live keeps its orphan");
+    assert!(is_running(left), "a session left live keeps its orphan");
     // Without its record the next daemon cannot resume the session, and ends it as it starts.
     std::fs::remove_file(agent_session_record_path(&world.wf.data)).unwrap();
     world.start_again().await;
