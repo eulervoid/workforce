@@ -343,6 +343,8 @@ struct Feed {
     git: Option<wf_vcs::GitCli>,
     /// What the snapshot on screen was taken from.
     taken: Option<Taken>,
+    /// How the checkout's target stood when git was last asked.
+    standing: Option<Standing>,
     /// When each diff was last asked of the device of its session.
     asked_devices: Asks,
     /// When the agent repository of each diff on screen was last read.
@@ -521,6 +523,7 @@ impl Feed {
             readers: HashMap::new(),
             git: None,
             taken: None,
+            standing: None,
             asked_devices: Asks::new(ASK_DEVICE_EVERY),
             executable,
         })
@@ -793,9 +796,11 @@ impl Feed {
             .of_detail(workspace, taken.wanted.detail.as_ref())?;
         let state = workspace.state();
         let graph = state.dependency_graph();
+        let inbox = state.inbox();
         let sources = Sources {
             state,
             graph: &graph,
+            inbox: &inbox,
             detail_events,
             comment_texts: &self.comment_texts,
             event: &|id| workspace.event(&id).ok().flatten(),
@@ -821,12 +826,12 @@ impl Feed {
     /// fast-forwarded to the work merged there, which the app says. The fast-forward is tried when
     /// the standing changes, not on every refresh while uncommitted changes keep it from moving.
     fn follow_target(
-        &self,
+        &mut self,
         workspace: &Workspace,
         app: &mut App,
         now_ms: u64,
     ) -> Option<view::CheckoutTarget> {
-        let standing = workspace.checkout_target();
+        let standing = self.checkout_target(workspace);
         let shown = self
             .taken
             .as_ref()
@@ -843,6 +848,28 @@ impl Feed {
         }
     }
 
+    /// [`Workspace::checkout_target`], asked of git again only once new events came in or the
+    /// target moved in the checkout or in wf's repository: not for a key that only changes what
+    /// is on screen.
+    fn checkout_target(&mut self, workspace: &Workspace) -> Option<view::CheckoutTarget> {
+        let events = self.read;
+        let tips = workspace.target_tips();
+        match &self.standing {
+            Some(standing) if standing.events == events && standing.tips == tips => {
+                standing.target.clone()
+            }
+            Some(_) | None => {
+                let target = workspace.checkout_target();
+                self.standing = Some(Standing {
+                    events,
+                    tips,
+                    target: target.clone(),
+                });
+                target
+            }
+        }
+    }
+
     /// What the detail on screen shows, read against what the snapshot on screen flags.
     fn in_view(&mut self, workspace: &Workspace, app: &App) -> anyhow::Result<Option<InView>> {
         // The snapshot on screen is taken to show this detail from now on.
@@ -856,9 +883,11 @@ impl Feed {
         let merges = workspace.merges()?;
         let state = workspace.state();
         let graph = state.dependency_graph();
+        let inbox = state.inbox();
         let sources = Sources {
             state,
             graph: &graph,
+            inbox: &inbox,
             detail_events,
             comment_texts: &HashMap::new(),
             event: &|_| None,
@@ -872,6 +901,14 @@ impl Feed {
 }
 
 const MINUTE_MS: u64 = 60_000;
+
+/// How the checkout's target stood, and what it was asked at.
+struct Standing {
+    /// How many events the log had.
+    events: u64,
+    tips: Option<wf_vcs::TargetTips>,
+    target: Option<view::CheckoutTarget>,
+}
 
 /// What the last snapshot was taken from.
 #[derive(PartialEq)]

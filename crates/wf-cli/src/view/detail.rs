@@ -11,7 +11,7 @@ use wf_core::event::{Change, CommentKind, Event};
 use wf_core::graph::{DependencyGraph, Readiness};
 use wf_core::id::{CommentId, HashId, ItemId};
 use wf_core::identity::Actor;
-use wf_core::inbox::{InboxKind, PrincipalReviewReason, Waiting, round_count};
+use wf_core::inbox::{InboxEntry, InboxKind, PrincipalReviewReason, Waiting, round_count};
 use wf_core::item::{Item, ItemEntry, ItemState, WrittenIn};
 use wf_core::lifecycle::Rounds;
 use wf_core::policy::{Field, ReviewStep};
@@ -695,9 +695,14 @@ fn step_ref(body: &Body, step: StepId) -> StepRefView {
     }
 }
 
-/// What about `item` waits on the principal, each with what it points to, taken from the item's
-/// activity `entries` and its sessions.
-fn waiting_views(state: &State, item: &Item, entries: &[Entry]) -> Vec<WaitingView> {
+/// What about `item` waits on the principal, each with what it points to, taken from the
+/// `inbox` of the state, the item's activity `entries` and its sessions.
+fn waiting_views(
+    state: &State,
+    inbox: &[InboxEntry],
+    item: &Item,
+    entries: &[Entry],
+) -> Vec<WaitingView> {
     let comments = || {
         entries.iter().filter_map(|entry| {
             let Activity::Commented { comment, text, .. } = &entry.activity else {
@@ -706,9 +711,8 @@ fn waiting_views(state: &State, item: &Item, entries: &[Entry]) -> Vec<WaitingVi
             Some((entry, *comment, text.as_str()))
         })
     };
-    state
-        .inbox()
-        .into_iter()
+    inbox
+        .iter()
         .filter(|entry| entry.item == item.id())
         .map(|entry| {
             let (heading, points_to) = match entry.waiting {
@@ -798,17 +802,19 @@ fn waiting_views(state: &State, item: &Item, entries: &[Entry]) -> Vec<WaitingVi
             WaitingView {
                 kind: entry.waiting.kind(),
                 heading,
-                what: state.what_waits(&entry),
+                what: state.what_waits(entry),
                 points_to,
             }
         })
         .collect()
 }
 
-/// The detail of a live item. `events` is the log, for the item's activity.
+/// The detail of a live item. `inbox` is [`State::inbox`], `events` the log, for the item's
+/// activity.
 pub fn item_detail(
     state: &State,
     graph: &DependencyGraph,
+    inbox: &[InboxEntry],
     item: &Item,
     events: &[Event],
 ) -> ItemDetail {
@@ -902,7 +908,7 @@ pub fn item_detail(
         recovery: item
             .effective_recovery_level(policy)
             .map(ToString::to_string),
-        waiting: waiting_views(state, item, &entries),
+        waiting: waiting_views(state, inbox, item, &entries),
         requires: item.requires().values().map(ToString::to_string).collect(),
         depends_on,
         required_by,
@@ -953,7 +959,7 @@ mod tests {
         let ItemEntry::Live(item) = state.item(item).unwrap() else {
             unreachable!("the item is live")
         };
-        item_detail(state, &state.dependency_graph(), item, &[]).flags
+        item_detail(state, &state.dependency_graph(), &state.inbox(), item, &[]).flags
     }
 
     #[test]
@@ -1057,11 +1063,17 @@ mod tests {
             let ItemEntry::Live(live) = state.item(item).unwrap() else {
                 unreachable!("the item is live")
             };
-            item_detail(state, &state.dependency_graph(), live, events)
-                .activity
-                .into_iter()
-                .map(|activity| activity.summary)
-                .collect::<Vec<_>>()
+            item_detail(
+                state,
+                &state.dependency_graph(),
+                &state.inbox(),
+                live,
+                events,
+            )
+            .activity
+            .into_iter()
+            .map(|activity| activity.summary)
+            .collect::<Vec<_>>()
         };
         let before = summaries(&state, &events);
         assert!(

@@ -397,6 +397,8 @@ pub struct Sources<'a> {
     pub state: &'a State,
     /// The dependencies of `state`, built once for everything taken from it.
     pub graph: &'a DependencyGraph,
+    /// [`State::inbox`], taken once for everything taken from it.
+    pub inbox: &'a [wf_core::inbox::InboxEntry],
     /// The events of the detail wanted: for an item or its diff, those that can show in the
     /// activity of the item; for an agent, those that defined or removed it; none for another.
     pub detail_events: &'a [Event],
@@ -427,6 +429,7 @@ impl Snapshot {
         let Sources {
             state,
             graph,
+            inbox,
             detail_events: _,
             comment_texts: _,
             event,
@@ -435,8 +438,8 @@ impl Snapshot {
             now_ms,
             detail_width: _,
         } = *sources;
-        let waiting = waiting(state, own, event, held, machine_faults);
-        let mentions = mentions(state, event);
+        let waiting = waiting(state, inbox, own, event, held, machine_faults);
+        let mentions = mentions(state, inbox, event);
         let context = view::StatusContext {
             machine_faults,
             awaited,
@@ -449,6 +452,7 @@ impl Snapshot {
             // Measuring them walks the caches, too slow for every frame.
             caches: None,
             checkout_target: checkout_target.clone(),
+            inbox,
             // Asking `gh` is too slow for every frame.
             gh: None,
         };
@@ -537,6 +541,7 @@ fn who(state: &State, actor: &Actor) -> String {
 
 fn waiting(
     state: &State,
+    inbox: &[wf_core::inbox::InboxEntry],
     own: DeviceKey,
     event: &dyn Fn(EventId) -> Option<Event>,
     held: &[HeldPermission],
@@ -558,7 +563,7 @@ fn waiting(
             }
         })
         .collect();
-    for entry in state.inbox() {
+    for entry in inbox {
         // An entry of the inbox is about an item of the state.
         let Some(item) = item_ref(state, entry.item) else {
             continue;
@@ -597,7 +602,7 @@ fn waiting(
             InboxWaiting::Proposal | InboxWaiting::Recovery { .. } | InboxWaiting::Draft => {
                 InboxEntry::Notice {
                     kind: entry.waiting.kind(),
-                    what: state.what_waits(&entry),
+                    what: state.what_waits(entry),
                     item,
                 }
             }
@@ -645,10 +650,13 @@ fn waiting(
     waiting
 }
 
-fn mentions(state: &State, event: &dyn Fn(EventId) -> Option<Event>) -> Vec<MentionEntry> {
-    state
-        .inbox()
-        .into_iter()
+fn mentions(
+    state: &State,
+    inbox: &[wf_core::inbox::InboxEntry],
+    event: &dyn Fn(EventId) -> Option<Event>,
+) -> Vec<MentionEntry> {
+    inbox
+        .iter()
         .filter_map(|entry| {
             let InboxWaiting::Mention { comment } = entry.waiting else {
                 return None;
@@ -699,6 +707,7 @@ impl InView {
         let Sources {
             state,
             graph,
+            inbox,
             detail_events: events,
             comment_texts: _,
             event: _,
@@ -712,7 +721,7 @@ impl InView {
                 let item = state.item(id)?;
                 let text = match item {
                     ItemEntry::Live(live) => {
-                        let mut detail = view::item_detail(state, graph, live, events);
+                        let mut detail = view::item_detail(state, graph, inbox, live, events);
                         detail.merging = view::merging(state, merges, id, now_ms);
                         render::item_detail_for(
                             &detail,

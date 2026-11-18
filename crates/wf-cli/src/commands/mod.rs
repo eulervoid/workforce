@@ -168,6 +168,7 @@ pub fn run(cli: Cli, data: DataDir, cwd: &Path) -> anyhow::Result<()> {
                 refolded: refold,
                 caches: workspace.cache_usage()?,
                 checkout_target,
+                inbox: &workspace.state().inbox(),
                 gh: gh_problem(workspace.state(), workspace.device_key()),
             };
             emit(

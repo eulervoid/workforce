@@ -8,8 +8,11 @@
 //! is never forced, and a fast-forward of the checkout that never touches uncommitted changes.
 //! Diverged branches stay as they are, for the principal to rebase.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use wf_core::session::CommitId;
+
+use crate::agent_repository::read_branch_head;
 use crate::git::spawn;
 use crate::{REMOTE, VcsError};
 
@@ -64,6 +67,41 @@ pub fn target_standing(
         (0, commits) => TargetStanding::Behind { commits },
         _ => TargetStanding::Diverged,
     }))
+}
+
+/// Where the branch `target` points in the checkout and in wf's repository, read from the files of
+/// their references without git. The standing of the two changes only when one of them moves, so
+/// one taken with the same tips needs no asking [`target_standing`] again. A tip that cannot be
+/// read, as of a missing branch or a repository that keeps its references elsewhere, is `None`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TargetTips {
+    checkout: Option<CommitId>,
+    bare: Option<CommitId>,
+}
+
+/// The [`TargetTips`] of `target` in the checkout at `checkout` and the bare repository at `bare`.
+pub fn target_tips(checkout: &Path, bare: &Path, target: &str) -> TargetTips {
+    TargetTips {
+        checkout: references_directory(checkout)
+            .and_then(|directory| read_branch_head(&directory, target)),
+        bare: read_branch_head(bare, target),
+    }
+}
+
+/// The directory with the branches of the checkout at `checkout`: its `.git`, or for a linked
+/// worktree, whose `.git` is a file naming its own directory, the one it shares with the others.
+fn references_directory(checkout: &Path) -> Option<PathBuf> {
+    let dot_git = checkout.join(".git");
+    let metadata = std::fs::symlink_metadata(&dot_git).ok()?;
+    if metadata.is_dir() {
+        return Some(dot_git);
+    }
+    let text = std::fs::read_to_string(&dot_git).ok()?;
+    let own = checkout.join(text.trim().strip_prefix("gitdir:")?.trim());
+    match std::fs::read_to_string(own.join("commondir")) {
+        Ok(common) => Some(own.join(common.trim())),
+        Err(_) => Some(own),
+    }
 }
 
 /// Pushes the branch `target` of the checkout at `checkout` to the bare repository at `bare`, as
@@ -225,6 +263,50 @@ mod tests {
     fn commit_in_checkout(repo: &TestRepository, name: &str) {
         repo.write(&repo.directory(), name, "local\n");
         repo.commit(&repo.directory(), name);
+    }
+
+    fn tips(repo: &TestRepository, bare: &Path) -> TargetTips {
+        target_tips(&repo.directory(), bare, "main")
+    }
+
+    #[test]
+    fn the_tips_move_with_either_side_and_are_read_also_when_packed_or_from_a_worktree() {
+        let (repo, bare) = checkout_and_bare();
+        let checkout = repo.directory();
+        let start = tips(&repo, &bare);
+        assert_eq!(start.checkout, start.bare);
+        assert!(start.checkout.is_some());
+        git_in(&checkout, &["pack-refs", "--all"]);
+        git_in(&bare, &["pack-refs", "--all"]);
+        assert_eq!(tips(&repo, &bare), start);
+        commit_in_checkout(&repo, "a.txt");
+        let committed = tips(&repo, &bare);
+        assert_ne!(committed.checkout, start.checkout);
+        assert_eq!(committed.bare, start.bare);
+        advance_bare(&repo, &bare, 1);
+        let advanced = tips(&repo, &bare);
+        assert_eq!(advanced.checkout, committed.checkout);
+        assert_ne!(advanced.bare, committed.bare);
+        let worktree = repo.root.path().join("worktree");
+        git_in(
+            &checkout,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                "other",
+                worktree.to_str().unwrap(),
+            ],
+        );
+        assert_eq!(target_tips(&worktree, &bare, "main"), advanced);
+        assert_eq!(
+            target_tips(&checkout, &bare, "trunk"),
+            TargetTips {
+                checkout: None,
+                bare: None
+            }
+        );
     }
 
     #[test]

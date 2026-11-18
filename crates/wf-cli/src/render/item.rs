@@ -703,7 +703,8 @@ mod tests {
         let ItemEntry::Live(item) = state.item(target).unwrap() else {
             panic!()
         };
-        let detail = crate::view::item_detail(&state, &state.dependency_graph(), item, &[]);
+        let detail =
+            crate::view::item_detail(&state, &state.dependency_graph(), &state.inbox(), item, &[]);
         let shown =
             anstream::adapter::strip_str(&item_detail_for(&detail, None, Format::Raw)).to_string();
         let mut backlinks: Vec<&str> = shown
@@ -992,7 +993,13 @@ mod tests {
         let ItemEntry::Live(live) = state.item(item).unwrap() else {
             panic!()
         };
-        let detail = crate::view::item_detail(&state, &state.dependency_graph(), live, &events);
+        let detail = crate::view::item_detail(
+            &state,
+            &state.dependency_graph(),
+            &state.inbox(),
+            live,
+            &events,
+        );
         let shown = item_detail_for(&detail, Some(40), Format::Styled);
         let boxed = boxed(&shown);
         assert!(boxed.iter().any(|line| line == "Which one?"), "{boxed:?}");

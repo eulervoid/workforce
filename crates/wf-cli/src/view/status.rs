@@ -11,7 +11,7 @@ use wf_core::commits::{AwaitedCommit, Fetching, Naming};
 use wf_core::graph::{DependencyGraph, Readiness};
 use wf_core::id::{HashId, ItemId};
 use wf_core::identity::{Actor, DeviceKey};
-use wf_core::inbox::Waiting;
+use wf_core::inbox::{InboxEntry, Waiting};
 use wf_core::item::ItemEntry;
 use wf_core::name::{AgentName, ReviewStepName};
 use wf_core::session::HarnessFault;
@@ -478,6 +478,8 @@ impl fmt::Display for CheckoutMove {
 pub struct StatusContext<'a> {
     /// How the target branch of the principal's checkout differs from wf's, if it does.
     pub checkout_target: Option<CheckoutTarget>,
+    /// [`State::inbox`].
+    pub inbox: &'a [InboxEntry],
     pub own: Option<DeviceKey>,
     /// What the daemon knows of which devices are there; `None` without a daemon.
     pub presence: Option<&'a Presence>,
@@ -605,6 +607,7 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
         machine_faults,
         awaited,
         checkout_target,
+        inbox,
         gh,
     } = context;
     let policy = &state.policy().expect("a workforce has a policy").policy;
@@ -708,12 +711,11 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
         .iter()
         .filter(|session| state.session_waits(session.id(), graph))
         .count();
-    let after_failures: Vec<String> = state
-        .inbox()
-        .into_iter()
+    let after_failures: Vec<String> = inbox
+        .iter()
         .filter_map(|entry| match entry.waiting {
             Waiting::Recovery {
-                role,
+                ref role,
                 failures,
                 last,
             } => {
@@ -724,7 +726,7 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
                 Some(format!(
                     "#{} \"{title}\": {}",
                     entry.item.short(),
-                    state.recovery_waits(entry.item, &role, failures, last)
+                    state.recovery_waits(entry.item, role, failures, last)
                 ))
             }
             Waiting::Blocker { .. }
@@ -882,6 +884,7 @@ mod tests {
                 refolded: false,
                 caches: None,
                 checkout_target: None,
+                inbox: &state.inbox(),
                 gh: None,
             },
         )
