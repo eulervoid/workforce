@@ -108,7 +108,7 @@ impl Daemon {
         };
         blocking(move || {
             git.set_origin(followed.repository.as_str())?;
-            git.fetch_origin_target(&followed.target)
+            git.fetch_origin_branch(&followed.target)
         })
         .await??;
         Ok(())

@@ -264,6 +264,14 @@ impl Forge for FakeForge {
         Ok(pull_request)
     }
 
+    fn find(&self, branch: &str) -> Result<Option<PullRequest>, ForgeError> {
+        let pull_requests = self.pull_requests.lock().unwrap();
+        Ok(pull_requests
+            .iter()
+            .rfind(|opened| opened.branch == branch)
+            .map(|opened| opened.pull_request.clone()))
+    }
+
     fn state(&self, pull_request: &PullRequest) -> Result<PullRequestState, ForgeError> {
         Ok(self.with(pull_request, |opened| opened.state.clone()))
     }

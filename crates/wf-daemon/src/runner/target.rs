@@ -249,7 +249,7 @@ fn decide(
 
 /// Where the origin's target is, as last fetched, against `here`, the target as the log has it.
 fn origin_at(git: &GitCli, target: &str, here: CommitId) -> Result<OriginAt, VcsError> {
-    Ok(match git.origin_target(target)? {
+    Ok(match git.origin_branch(target)? {
         None => OriginAt::NotFollowed,
         Some(origin) if origin == here || git.is_ancestor(origin, here)? => OriginAt::Follows,
         Some(origin) if git.is_ancestor(here, origin)? => OriginAt::MovedOn { origin },
@@ -891,7 +891,7 @@ mod tests {
                 // lock that one holds.
                 let git = GitCli::open(&self.bare()).unwrap();
                 let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-                while git.origin_target("main").unwrap().is_none() {
+                while git.origin_branch("main").unwrap().is_none() {
                     assert!(tokio::time::Instant::now() < deadline, "the daemon fetches");
                     tokio::time::sleep(Duration::from_millis(50)).await;
                 }
