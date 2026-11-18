@@ -2395,7 +2395,20 @@ async fn the_principal_is_told_of_a_blocker_once_even_across_a_restart() {
         "{first}"
     );
 
-    world.restart().await;
+    // The halted daemon has let go of the store, so all it logs is in before `offset`.
+    world.halt().await;
+    let offset = world.log.len();
+    world.start_again().await;
+    // The restarted dispatcher's first pass tells of what waits and is not told of yet, so a
+    // re-tell of the first blocker would be spawned before the second blocker exists.
+    world
+        .wait("the restarted dispatcher's first pass", |world| {
+            world
+                .log
+                .after(offset)
+                .contains("dispatched: waiting for a change")
+        })
+        .await;
     world
         .wf
         .run(&["comment", short(&item), "Which database?", "--block"]);
@@ -2404,14 +2417,14 @@ async fn the_principal_is_told_of_a_blocker_once_even_across_a_restart() {
             lines(world).len() >= 2
         })
         .await;
-    // The restarted daemon would tell of the first again no later than of the second.
     let told = lines(&world);
     assert_eq!(
         told.len(),
         2,
         "the first blocker is not told of again: {told:?}"
     );
-    assert_ne!(told[0], told[1]);
+    assert_eq!(told[0], *first);
+    assert_ne!(told[1], *first, "the first blocker is told of again");
 }
 
 #[tokio::test(flavor = "multi_thread")]
