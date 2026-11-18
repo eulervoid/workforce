@@ -10,7 +10,7 @@ use crate::item::{Item, ItemEntry, ItemState};
 use crate::policy::ReviewStep;
 use crate::recovery::Recovery;
 use crate::refs::Token;
-use crate::resolve::MentionTarget;
+use crate::resolve::{MentionTarget, Resolver};
 use crate::review::ReviewStatus;
 use crate::session::{CommitId, SessionRole};
 use crate::state::State;
@@ -251,8 +251,9 @@ impl State {
                 ));
             }
         }
+        let resolver = self.resolver();
         for item in self.live_items() {
-            for comment in self.waiting_mentions(item) {
+            for comment in waiting_mentions(item, &resolver) {
                 entries.push((
                     item.updated(),
                     InboxEntry {
@@ -283,36 +284,41 @@ impl State {
 
 impl State {
     /// The comments on `item`, oldest first, that mention a principal other than their writer,
-    /// that no principal acted on the item after and that no principal marked read. Writing a comment touches the item at the
-    /// comment's own stamp, so a principal's comment that mentions another waits as well. A
-    /// blocker waits in the inbox as a blocker.
+    /// that no principal acted on the item after and that no principal marked read. Writing a
+    /// comment touches the item at the comment's own stamp, so a principal's comment that
+    /// mentions another waits as well. A blocker waits in the inbox as a blocker.
     pub fn waiting_mentions(&self, item: &Item) -> Vec<CommentId> {
-        let resolver = self.resolver();
-        let mut mentions: Vec<_> = item
-            .comments()
-            .iter()
-            .filter(|(_, comment)| comment.kind != CommentKind::Blocker)
-            .filter(|(_, comment)| {
-                item.principal_touched()
-                    .is_none_or(|touched| touched <= comment.at)
-            })
-            .filter(|(id, comment)| !item.mention_read(comment.at, **id))
-            .filter(|(_, comment)| {
-                comment.tokens.iter().any(|token| match token {
-                    Token::Mention(mention) => match resolver.mention(mention) {
-                        Some(MentionTarget::Principal(principal)) => {
-                            comment.by != Actor::Principal(principal)
-                        }
-                        Some(MentionTarget::Agent(_) | MentionTarget::Session(_)) | None => false,
-                    },
-                    Token::ItemRef(_) | Token::CommentRef { .. } => false,
-                })
-            })
-            .map(|(id, comment)| (comment.at, *id))
-            .collect();
-        mentions.sort();
-        mentions.into_iter().map(|(_, id)| id).collect()
+        waiting_mentions(item, &self.resolver())
     }
+}
+
+/// [`State::waiting_mentions`], with the mentions resolved by `resolver`, which is costly to build
+/// and so is built once for all the items.
+fn waiting_mentions(item: &Item, resolver: &Resolver) -> Vec<CommentId> {
+    let mut mentions: Vec<_> = item
+        .comments()
+        .iter()
+        .filter(|(_, comment)| comment.kind != CommentKind::Blocker)
+        .filter(|(_, comment)| {
+            item.principal_touched()
+                .is_none_or(|touched| touched <= comment.at)
+        })
+        .filter(|(id, comment)| !item.mention_read(comment.at, **id))
+        .filter(|(_, comment)| {
+            comment.tokens.iter().any(|token| match token {
+                Token::Mention(mention) => match resolver.mention(mention) {
+                    Some(MentionTarget::Principal(principal)) => {
+                        comment.by != Actor::Principal(principal)
+                    }
+                    Some(MentionTarget::Agent(_) | MentionTarget::Session(_)) | None => false,
+                },
+                Token::ItemRef(_) | Token::CommentRef { .. } => false,
+            })
+        })
+        .map(|(id, comment)| (comment.at, *id))
+        .collect();
+    mentions.sort();
+    mentions.into_iter().map(|(_, id)| id).collect()
 }
 
 /// A number of review rounds, as the inbox and `wf item show` say it.
