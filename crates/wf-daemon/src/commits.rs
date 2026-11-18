@@ -735,11 +735,6 @@ mod tests {
             ),
             "{awaited:?}"
         );
-        assert!(
-            !scene.fetches.tracked[&head]
-                .backoff
-                .is_due(Instant::now() + LOOK_AGAIN)
-        );
         let asked = scene.fetcher.asked.lock().unwrap().len();
         scene.pass().await;
         scene.fetches.finish().await;

@@ -5387,13 +5387,16 @@ async fn a_session_stops_what_it_left_running_at_its_end_and_not_a_live_sessions
         orphans.wait_ended(&world, "outside").await;
     }
 
-    let swept = "stopped what ended sessions left running";
-    let sweeps = world.log.count(swept);
+    // A starting daemon removes stray repositories only once it has stopped what ended sessions
+    // left running.
+    let item_repository = PathBuf::from(world.wf.run(&["item", "path", short(&kept_item)]).trim());
+    let stray = item_repository.parent().unwrap().join("stray-12345678");
+    std::fs::create_dir_all(&stray).unwrap();
     world.restart().await;
     world
         .wait(
             "the restarted daemon to stop what ended sessions left",
-            |world| world.log.count(swept) > sweeps,
+            |_| !stray.exists(),
         )
         .await;
     assert!(is_running(kept), "a resumed session keeps its orphan");

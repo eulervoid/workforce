@@ -869,30 +869,28 @@ mod tests {
         merger.abort();
     }
 
-    #[test]
-    fn the_first_attempt_takes_the_place_of_a_queued_retry() {
+    #[tokio::test]
+    async fn the_first_attempt_takes_the_place_of_a_queued_retry() {
         let queue = MergeQueue::default();
         let session = SessionId::from_bytes([9; 32]);
         queue.push(request(1, Attempt::Retry));
         queue.push(request(1, Attempt::First { session }));
         queue.push(request(1, Attempt::Retry));
-        let requests = &queue.lock().requests;
-        assert_eq!(requests.len(), 1);
-        assert_eq!(requests[0].attempt, Attempt::First { session });
+        assert_eq!(queue.progress().len(), 1);
+        assert_eq!(queue.next().await.attempt, Attempt::First { session });
     }
 
-    #[test]
-    fn no_retry_is_queued_while_a_session_holds_its_first_attempt() {
+    #[tokio::test]
+    async fn no_retry_is_queued_while_a_session_holds_its_first_attempt() {
         let queue = MergeQueue::default();
         let session = SessionId::from_bytes([9; 32]);
         let first_attempt = queue.reserve(request(1, Attempt::First { session }));
         queue.push(request(1, Attempt::Retry));
-        assert!(queue.lock().requests.is_empty(), "the retry waits");
+        assert_eq!(queue.progress(), [], "the retry waits");
         first_attempt.queue();
         queue.push(request(1, Attempt::Retry));
-        let requests = &queue.lock().requests;
-        assert_eq!(requests.len(), 1);
-        assert_eq!(requests[0].attempt, Attempt::First { session });
+        assert_eq!(queue.progress().len(), 1);
+        assert_eq!(queue.next().await.attempt, Attempt::First { session });
     }
 
     #[test]
@@ -901,6 +899,6 @@ mod tests {
         let session = SessionId::from_bytes([9; 32]);
         drop(queue.reserve(request(1, Attempt::First { session })));
         queue.push(request(1, Attempt::Retry));
-        assert_eq!(queue.lock().requests.len(), 1);
+        assert_eq!(queue.progress().len(), 1);
     }
 }
