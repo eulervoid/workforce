@@ -248,6 +248,21 @@ impl World {
         .await;
     }
 
+    /// Makes `change` to the log, then waits until the dispatcher has woken for it and ended its
+    /// pass: what that pass would start has started by then.
+    async fn dispatched(&self, change: impl FnOnce(&World)) {
+        let offset = self.log.len();
+        change(self);
+        self.wait("the dispatcher to pass over the change", |world| {
+            world
+                .log
+                .after(offset)
+                .split_once("dispatching: the log changed")
+                .is_some_and(|(_, pass)| pass.contains("dispatched: waiting for a change"))
+        })
+        .await;
+    }
+
     async fn wait(&self, what: &str, condition: impl Fn(&World) -> bool) {
         let deadline = Instant::now() + WAIT_LIMIT;
         while Instant::now() < deadline {
@@ -1534,8 +1549,9 @@ async fn an_agent_on_an_unknown_harness_is_one_machine_fault_and_no_start_attemp
         "claud-code",
         "--harness-unknown-here",
     ]);
-    world.automate("coder", "default");
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    world
+        .dispatched(|world| world.automate("coder", "default"))
+        .await;
     assert!(world.sessions().is_empty(), "{:?}", world.sessions());
     let entries = inbox(&world);
     assert_eq!(entries.len(), 1, "{entries:?}");
@@ -1581,7 +1597,13 @@ async fn a_lapsed_login_ends_sessions_for_the_machine_and_the_inbox_says_so_once
     let shown = world.item(&item);
     assert_eq!(shown["state"], "open");
     assert_eq!(comments(&shown), Value::Array(Vec::new()), "{shown}");
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    world
+        .wait("the inbox to say so", |world| {
+            inbox(world)
+                .iter()
+                .any(|entry| entry["kind"] == "machine_fault")
+        })
+        .await;
     assert_eq!(
         world.sessions().len(),
         1,
@@ -1623,7 +1645,9 @@ async fn a_usage_limit_ends_the_session_for_the_machine_and_the_inbox_says_so() 
     let shown = world.item(&item);
     assert_eq!(shown["state"], "open");
     assert_eq!(comments(&shown), Value::Array(Vec::new()), "{shown}");
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    world
+        .wait("the inbox to say so", |world| !inbox(world).is_empty())
+        .await;
     assert_eq!(world.sessions().len(), 1, "the agent waits for the harness");
     let entries = inbox(&world);
     assert_eq!(entries.len(), 1, "{entries:?}");
@@ -1959,8 +1983,16 @@ wf work submit
             world.sessions()[0]["status"] == "parked"
         })
         .await;
+    // A starting daemon removes stray repositories once it has resumed its sessions.
+    let item_repository = PathBuf::from(world.wf.run(&["item", "path", short(&item)]).trim());
+    let stray = item_repository.parent().unwrap().join("stray-12345678");
+    std::fs::create_dir_all(&stray).unwrap();
     world.restart().await;
-    tokio::time::sleep(Duration::from_millis(1_000)).await;
+    world
+        .wait("the restarted daemon to resume its sessions", |_| {
+            !stray.exists()
+        })
+        .await;
     assert_eq!(world.sessions()[0]["status"], "parked");
     world.wf.run(&[
         "comment",
@@ -2370,7 +2402,7 @@ async fn the_principal_is_told_of_a_blocker_once_even_across_a_restart() {
             lines(world).len() >= 2
         })
         .await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // The restarted daemon would tell of the first again no later than of the second.
     let told = lines(&world);
     assert_eq!(
         told.len(),
@@ -2671,8 +2703,10 @@ async fn nothing_is_started_for_agents_the_device_does_not_host() {
     world
         .wf
         .run(&["device", "edit", "--agent", "someone-else=1"]);
-    let item = world.wf.add(&["--title", "Unhosted"]);
-    tokio::time::sleep(Duration::from_millis(1_000)).await;
+    let mut item = String::new();
+    world
+        .dispatched(|world| item = world.wf.add(&["--title", "Unhosted"]))
+        .await;
     assert!(world.sessions().is_empty());
     assert_eq!(world.item(&item)["state"], "open");
 
@@ -3377,7 +3411,16 @@ async fn a_critical_item_waits_for_a_person_after_the_agent_approves() {
             world.item(&item)["review_status"]["steps"] == serde_json::json!(["principal"])
         })
         .await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // A merge would be queued as the reviewer's session ends.
+    world
+        .wait("the sessions to end", |world| {
+            world
+                .sessions()
+                .iter()
+                .all(|session| session["status"] != "live")
+        })
+        .await;
+    assert!(world.item(&item)["merging"].is_null());
     assert_eq!(world.item(&item)["state"], "review");
     assert!(!world.wf.repository.join("hello.txt").exists());
 
@@ -3417,7 +3460,8 @@ async fn approving_with_a_clean_checkout_tells_of_the_review_and_not_of_the_merg
             world.item(&item)["state"] == "done"
         })
         .await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // Only what waits in the inbox is told of, and nothing waits any more.
+    assert!(inbox(&world).is_empty(), "{:?}", inbox(&world));
     let told = told_of(&told);
     assert_eq!(told.len(), 1, "nothing but the review is told of: {told:?}");
 }
@@ -4897,7 +4941,11 @@ turn
             !comments_with(world, &item, "blocker", "`unbroken`").is_empty()
         })
         .await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    world
+        .wait("the blocker to park the session", |world| {
+            world.sessions()[0]["status"] == "parked"
+        })
+        .await;
     assert_eq!(world.item(&item)["state"], "active");
     let blocker = &comments_with(&world, &item, "blocker", "`unbroken`")[0];
     assert!(blocker.starts_with("@ada "), "{blocker}");
@@ -4934,7 +4982,11 @@ async fn a_check_that_fails_on_the_target_too_waits_for_the_principal() {
             world.item(&item)["state"] == "review"
         })
         .await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    world
+        .wait("the merge to end", |world| {
+            world.item(&item)["merging"].is_null()
+        })
+        .await;
     assert_eq!(world.item(&item)["state"], "review");
     let blocker = &comments_with(&world, &item, "blocker", "`unbroken`")[0];
     assert!(
@@ -5210,7 +5262,9 @@ wf work release --note \"not yet\"
     assert!(!head_is_here(), "the head is gone");
     world.start_again().await;
 
-    world.automate("coder", "default");
+    world
+        .dispatched(|world| world.automate("coder", "default"))
+        .await;
     world
         .wait("status to say the head is not to be had", |world| {
             let status = world.wf(&["status"]);
@@ -5223,7 +5277,6 @@ wf work release --note \"not yet\"
             })
         })
         .await;
-    tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(world.sessions().len(), 1, "nothing starts without the head");
 
     // Once it is back, the next pass of the dispatcher starts the work on it: the wait was not

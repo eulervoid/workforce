@@ -232,6 +232,16 @@ impl DaemonLog {
             .count()
     }
 
+    /// How many bytes it holds, for [`DaemonLog::after`].
+    pub fn len(&self) -> usize {
+        self.0.lock().unwrap().len()
+    }
+
+    /// What was logged after its first `offset` bytes.
+    pub fn after(&self, offset: usize) -> String {
+        String::from_utf8_lossy(&self.0.lock().unwrap()[offset..]).into_owned()
+    }
+
     /// The last `lines` lines.
     pub fn tail(&self, lines: usize) -> String {
         let text = String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned();
