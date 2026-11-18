@@ -122,6 +122,7 @@ pub const HELP: &[Section] = &[
             Hint::keys("wheel", "move what is under the pointer"),
             Hint::keys("click", "pick a tab or an entry, again to open"),
             Hint::keys("", "follow a link, a key hint, a crumb"),
+            Hint::keys("drag", "select text in a detail, copy it"),
             Hint::keys("shift-drag", "select text, as without the dashboard"),
             Hint::keys("ctrl+o", "back to where a link was followed"),
             Hint::keys("q", "quit"),

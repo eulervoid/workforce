@@ -200,7 +200,19 @@ link opens in place of the detail it is in, so the breadcrumb at the top of a de
 way along `l`: item, session, diff. `esc` goes back along that way and `ctrl+o` back to where the link
 was followed. The footer's key hints and the breadcrumb are clickable too. Allowing a request by click
 needs a second click on it within three seconds; denying acts at once. In the diff, a click moves the
-cursor and a drag selects lines. To select text, hold shift while dragging.
+cursor and a drag selects lines.
+
+A drag over the text of an item, an agent, a flag or a transcript selects it, and letting go copies
+it to the clipboard; the footer says how much. A click without a drag stays a click, so a drag that
+starts on a link selects the link rather than following it. What is copied is the rows as shown: a
+line broken at the edge of the pane is copied as two, without the indent it continues under, and the
+bar and chevrons of a transcript and the spaces at the ends of rows are left out. The selection stays
+on its text as it scrolls; `esc` or a click clears it.
+
+The copy goes through the terminal (OSC 52), so it also works over ssh. In tmux it needs
+`set -g set-clipboard on`. A terminal without OSC 52 copies nothing, although the footer still says
+it did. Its own selection, across the whole screen, is still there with a modifier held while
+dragging: Option in Terminal.app and iTerm2, Shift elsewhere.
 
 ### Warnings
 
