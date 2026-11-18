@@ -1,0 +1,128 @@
+# Merging at the origin
+
+By default wf merges approved work itself, in its own repository (`[merge] mode = "local"`, see
+[review-and-merge.md](review-and-merge.md#the-merge)). With `mode = "origin"` it hands approved work
+to a GitHub repository instead, as a pull request, and the origin decides the merge with its CI and
+branch protection. wf follows what becomes of each pull request, and the origin's `main` is the
+truth. The full rules are in [SPEC section 10](../SPEC.md#merge).
+
+## Setting the policy
+
+`wf policy edit`, then under `[merge]`:
+
+```toml
+[merge]
+mode = "origin"
+repository = "git@github.com:owner/repo.git"   # as git reaches it: a URL or the scp-like form
+auto_merge = true                               # GitHub merges once checks and reviews allow
+target = "main"
+requires = ["github"]                           # the machines that hold the credentials
+```
+
+`auto_merge` is `false` by default: then a pull request that may merge waits for you to merge it on
+GitHub. `requires` names what a machine's hardware must offer to make merges, here a tag of your
+own; give it to the machines that have the credentials below:
+
+```sh
+wf device edit --hardware github
+```
+
+Without `requires`, every machine of the workforce may make merges, and each needs the credentials.
+
+## What a machine needs
+
+Each machine that meets `requires`:
+
+- reaches the repository with **git**, as you do: an ssh agent with your key, or a credential
+  helper for HTTPS. The daemon runs git without a prompt, so a passphrase or a password has to come
+  from the agent or the helper.
+- has the **[`gh` CLI](https://cli.github.com)**, logged in with `gh auth login` (or `GH_TOKEN` in
+  the daemon's environment), with an account that may push to the repository and open pull
+  requests in it. wf reaches GitHub only through `gh`.
+
+`wf status` on such a machine says when `gh` is missing or not logged in. When `gh` fails while the
+daemon follows the pull requests, as when its login lapsed or GitHub cannot be reached, `wf inbox`
+has one entry for it ("Pull requests cannot be followed at the origin"), with what `gh` said, until
+a pass goes through. An origin git cannot fetch from is one entry too ("The origin cannot be
+reached").
+
+## Your checkout
+
+Your checkout tracks `origin`, not `wf`: merged work comes in with `git pull`, and your own commits go
+out with `git push origin main`, through the origin's protection like anyone's. wf pushes nothing of
+yours to `wf`. A workforce made with `wf init` in mode `local` set the upstream of `main` to `wf`;
+after switching, set it back:
+
+```sh
+git branch --set-upstream-to=origin/main main
+```
+
+The machines that meet `requires` fetch `main` from the origin every minute, and every machine's
+`main` in wf's repository follows it, so agents start from what the origin has. A commit you push to
+`wf` anyway is put back, and waits in `wf inbox` as `lost_push`, saying to push it to `origin`, until
+the origin has it.
+
+## A pull request's life
+
+When work is approved, the machine that claims its merge pushes the branch `wf/<item>` at the
+reviewed commit and opens a pull request into `main`, titled `#<item>: <title>`, with the item's body
+and who approved it. It comments the pull request's URL on the item. No `[[merge.check]]` runs then:
+the origin's CI decides (they still run when the agent submits).
+
+While the pull request is open, the item stays in `review` and **waits at origin**:
+
+- `wf item show` says `merging: waits at origin · <what it waits for> · <url>`;
+- `wf status` lists each open pull request with its item;
+- the dashboard lists them under AT ORIGIN on the Now tab, and `b` on one, or on its item, opens it
+  in the browser.
+
+GitHub says what the pull request waits for, and wf passes that on without looking at the checks
+themselves: its checks running, a required review, changes requested, a failing check, a branch
+behind `main`, a draft, or nothing (it is ready to merge). What does not move on by itself waits on
+you: `wf inbox` lists it as `at_origin` with the URL, and so does WAITING ON YOU in the dashboard
+(`⇡`). A pull request whose checks are still running does not wait on you, and neither does one that
+is ready while `auto_merge` merges it.
+
+Review comments made on GitHub do not come back into wf; to have the agent change the work, say so
+on the item in wf.
+
+## When it merges
+
+However the pull request is merged on GitHub (a merge commit, a squash or a rebase), the item is
+done once wf's `main` has the merge: it is fetched within a minute, the item moves to `done`, and its
+branch is deleted at the origin. This holds even for work that was not approved in wf, such as a
+pull request someone merged by hand after a conflict sent its item back.
+
+## A conflict
+
+When GitHub says the pull request conflicts with `main`, the item goes back to `open` with a comment
+that names the pull request. The next session rebases the branch onto `main` when it submits; once
+approved again, the branch is pushed over its last push and the same pull request goes on. Nothing
+needs doing at the origin.
+
+## A closed pull request
+
+A pull request closed without merging waits for you as a blocker on the item; nothing is pushed or
+opened again by itself. Reopen it on GitHub and resolve the blocker, and wf follows it again; or
+cancel the item.
+
+## A force push at the origin
+
+wf never takes a rewrite by itself.
+
+- **Of `main`**: when the origin's `main` no longer goes on from where wf has it, it is not
+  followed. `wf inbox` shows it as `rewritten_origin` with both commits: if the rewrite was on
+  purpose, `wf target adopt <commit>`; if not, push wf's commit back to the origin. See
+  [Rewriting the target](machines.md#rewriting-the-target).
+- **Of an item's branch** `wf/<item>`: wf pushes the branch only with a lease on where it last
+  pushed or fetched it, so someone else's push there is never overwritten. The next push of the
+  item (after a rebase, or by a machine that takes over the merge) is refused instead, and waits for
+  you as a blocker on the item: put the branch back at the origin, or cancel the item, then resolve
+  the blocker.
+
+## Several machines
+
+Any machine that meets `requires` may hold an item's merge: the first to claim it. If that machine
+goes away, another one takes over, finds the pull request by its branch on GitHub, and follows it
+from there. What a pull request waits for is known to the machine that holds its merge, so `wf
+status`, `wf inbox` and the dashboard say it on that machine.

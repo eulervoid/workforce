@@ -87,6 +87,9 @@ wf                               # what waits on you, who works on what; `?` lis
 
 The dashboard starts the daemon itself when none runs, so `wf` alone is enough to get going.
 
+To have approved work go to GitHub as pull requests, merged by your CI and branch protection, set
+`[merge] mode = "origin"` in the policy ([origin.md](docs/guide/origin.md)).
+
 When the agent is done, it submits, and the review waits for you:
 
 ```sh
@@ -174,6 +177,7 @@ wf daemon start                  # on both: they find each other and sync
 - [machine-config.md](docs/guide/machine-config.md): sandbox, environment, storage, checks, signing, notifications
 - [permissions.md](docs/guide/permissions.md): permission requests and their deciders
 - [policy.md](docs/guide/policy.md): the policy and its defaults
+- [origin.md](docs/guide/origin.md): merging through GitHub pull requests instead of in wf
 - [machines.md](docs/guide/machines.md): several machines, the daemon as a service, keys, forks, backups
 
 How wf works inside, and where it is going: [docs/SPEC.md](docs/SPEC.md).
