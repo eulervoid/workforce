@@ -95,11 +95,10 @@ enum Exit {
 
 /// Asks the terminal to report presses of the mouse and its wheel, so a click picks, a drag
 /// selects text and the wheel scrolls what is under the pointer, rather than the wheel sending
-/// arrow keys; and every move of
-/// the pointer, so a link under it stands out. A move costs a frame only when it goes onto or off
-/// a link or button. And whether the terminal pane is focused, so the accent dims while it is
-/// not; tmux passes that on only with `set -g focus-events on`. And pasted text as one event, so
-/// its line breaks are not taken for the Enter key.
+/// arrow keys; and every move of the pointer, so a link under it stands out. A move costs a frame
+/// only when it goes onto or off a link or button. And whether the terminal pane is focused, so
+/// the accent dims while it is not; tmux passes that on only with `set -g focus-events on`. And
+/// pasted text as one event, so its line breaks are not taken for the Enter key.
 pub(super) fn start_reports() -> std::io::Result<()> {
     let mut stdout = std::io::stdout();
     // Presses, releases and moves (1003), in the SGR encoding (1006).
