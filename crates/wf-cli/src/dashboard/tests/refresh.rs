@@ -248,7 +248,7 @@ fn the_dashboard_waits_on_as_many_things_as_wf_status_and_shows_the_machine_faul
 }
 
 #[test]
-fn the_items_list_holds_the_items_found_in_titles_bodies_and_comments() {
+fn the_items_list_holds_the_items_found_in_titles_or_after_slashes_in_the_full_text() {
     use crate::dashboard::snapshot::{ItemListing, Listing, Sources, Wanted};
     use wf_core::search::Query;
     use wf_core::testing::*;
@@ -287,7 +287,10 @@ fn the_items_list_holds_the_items_found_in_titles_bodies_and_comments() {
             listing: Some(Listing::Items(ItemListing {
                 grouping: crate::cli::ItemGrouping::State,
                 order: crate::cli::ItemOrder::Priority,
-                search: Query::parse(search),
+                search: {
+                    let (searched, words) = crate::dashboard::app::items_filter(search);
+                    Query::parse(words, searched)
+                },
             })),
         };
         let snapshot = Snapshot::take(&sources, &[], &Default::default(), &[], None, None, wanted);
@@ -299,10 +302,12 @@ fn the_items_list_holds_the_items_found_in_titles_bodies_and_comments() {
         titles.sort();
         titles
     };
+    assert_eq!(titles("NUDGES"), ["Nudges in the title"]);
     assert_eq!(
-        titles("NUDGES"),
+        titles("//NUDGES"),
         ["Body", "Nudges in the title", "Remarked"]
     );
-    assert_eq!(titles("nudges here"), ["Remarked"]);
+    assert_eq!(titles("// nudges here"), ["Remarked"]);
+    assert!(titles("nudges here").is_empty());
     assert_eq!(titles("").len(), 4);
 }

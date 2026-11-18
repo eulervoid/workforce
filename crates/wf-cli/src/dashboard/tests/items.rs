@@ -41,7 +41,7 @@ fn the_items_tab_lists_items_by_state_and_filters_them() {
     press(&mut app, KeyCode::Enter);
     assert_eq!(
         item_listing(&app).unwrap().search,
-        wf_core::search::Query::parse("parse")
+        wf_core::search::Query::parse("parse", wf_core::search::SearchedText::Title)
     );
     // Once enter has left it, the filter stays in the footer where it was typed, with the count.
     let shown = screen(&mut app, 60, 14);

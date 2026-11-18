@@ -17,22 +17,38 @@ const CONTEXT_WIDTH: usize = 120;
 const CONTEXT_LEAD: usize = 20;
 const ELLIPSIS: &str = "…";
 
-/// The words to look for. An item matches when each word occurs in it, in any of its fields, or
-/// is the start of its id (written with or without `#`).
+/// The words to look for. An item matches when each word occurs in the text the query searches,
+/// or is the start of its id (written with or without `#`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Query {
     words: Vec<String>,
+    text: SearchedText,
+}
+
+/// Which text of an item the words of a query are looked for in. The id is looked at in both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchedText {
+    Title,
+    /// The title, the body and the comments.
+    FullText,
 }
 
 impl Query {
     /// `None` when `text` has no words.
-    pub fn parse(text: &str) -> Option<Query> {
+    pub fn parse(text: &str, searched: SearchedText) -> Option<Query> {
         let words: Vec<String> = text.split_whitespace().map(fold_case).collect();
-        (!words.is_empty()).then_some(Query { words })
+        (!words.is_empty()).then_some(Query {
+            words,
+            text: searched,
+        })
     }
 
     pub fn words(&self) -> &[String] {
         &self.words
+    }
+
+    pub fn searched_text(&self) -> SearchedText {
+        self.text
     }
 
     fn matches_id(word: &str, id: ItemId) -> bool {
@@ -135,21 +151,25 @@ fn matches_of(
     query: &Query,
     comment_texts: &HashMap<CommentId, String>,
 ) -> Option<Vec<Match>> {
-    let mut fields: Vec<(MatchedField, String)> = vec![
-        (MatchedField::Title, item.title().to_string()),
-        (MatchedField::Body, item.body().render()),
-    ];
-    let mut comments: Vec<_> = item.comments().iter().collect();
-    comments.sort_by_key(|(id, comment)| (comment.at, **id));
-    for (id, comment) in comments {
-        if let Some(text) = comment_texts.get(id) {
-            fields.push((
-                MatchedField::Comment {
-                    id: *id,
-                    by: comment.by.clone(),
-                },
-                text.clone(),
-            ));
+    let mut fields: Vec<(MatchedField, String)> =
+        vec![(MatchedField::Title, item.title().to_string())];
+    match query.text {
+        SearchedText::Title => {}
+        SearchedText::FullText => {
+            fields.push((MatchedField::Body, item.body().render()));
+            let mut comments: Vec<_> = item.comments().iter().collect();
+            comments.sort_by_key(|(id, comment)| (comment.at, **id));
+            for (id, comment) in comments {
+                if let Some(text) = comment_texts.get(id) {
+                    fields.push((
+                        MatchedField::Comment {
+                            id: *id,
+                            by: comment.by.clone(),
+                        },
+                        text.clone(),
+                    ));
+                }
+            }
         }
     }
     let folded: Vec<String> = fields.iter().map(|(_, text)| fold_case(text)).collect();

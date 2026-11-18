@@ -11,7 +11,7 @@ use wf_core::event::{Change, EventBody, ItemCreated, ItemLinked, ItemMoved, Item
 use wf_core::id::{HashId, ItemId};
 use wf_core::item::{Item, ItemEntry, ItemState, Merge, Priority};
 use wf_core::policy::Field;
-use wf_core::search::{Query, SearchScope, search as search_state};
+use wf_core::search::{Query, SearchScope, SearchedText, search as search_state};
 use wf_core::session::SessionRole;
 use wf_core::state::State;
 use wf_core::validate::OneOf;
@@ -734,8 +734,8 @@ fn passes_filters(
 fn search(json: bool, workspace: &Workspace, args: ItemSearchArgs) -> anyhow::Result<()> {
     let state = workspace.state();
     check_list_filters(state, &args.filters)?;
-    let query =
-        Query::parse(&args.query.join(" ")).context("give at least one word to search for")?;
+    let query = Query::parse(&args.query.join(" "), SearchedText::FullText)
+        .context("give at least one word to search for")?;
     let dispatchable = dispatchable_items(workspace, &args.filters)?;
     let comment_texts = view::comment_texts(&workspace.events()?);
     let graph = state.dependency_graph();

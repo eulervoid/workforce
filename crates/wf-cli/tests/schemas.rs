@@ -83,7 +83,9 @@ fn item_search() {
     let scenario = scenario();
     let state = &scenario.state;
     let events: Vec<_> = scenario.events.values().cloned().collect();
-    let query = wf_core::search::Query::parse("check feed").unwrap();
+    let query =
+        wf_core::search::Query::parse("check feed", wf_core::search::SearchedText::FullText)
+            .unwrap();
     let hits = wf_core::search::search(
         state,
         &query,
