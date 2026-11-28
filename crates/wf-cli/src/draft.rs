@@ -14,7 +14,7 @@ use wf_core::name::{Label, LaneName, RecoveryLevelName, Requirement, ReviewLevel
 
 const FENCE: &str = "+++";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Draft {
     pub title: String,
     pub body: String,

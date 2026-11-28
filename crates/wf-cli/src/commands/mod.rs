@@ -13,7 +13,7 @@ mod signed;
 mod vcs;
 mod work;
 
-pub(crate) use item::{Scope, choose_item, sorted_views};
+pub(crate) use item::{Scope, choose_item, create_item, preset_priority, sorted_views};
 pub(crate) use review::{resolving, review, write_verdict};
 pub(crate) use vcs::{
     DeviceDiff, ItemDiff, comment_work, item_diff, item_work, snapshot_changes, snapshot_here,

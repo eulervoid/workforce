@@ -114,6 +114,8 @@ impl App {
                 self.jump_back();
             }
             KeyCode::Char('q') => return Some(Effect::Quit),
+            // In a transcript, `n` goes to the next session.
+            KeyCode::Char('n') if self.list_has_keys() => return Some(Effect::AddItem),
             KeyCode::Char('?') => {
                 self.prompt = Some(Prompt::Keys {
                     scroll: Scroll::At(0),

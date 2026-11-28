@@ -15,7 +15,7 @@ use wf_core::event::{
 };
 use wf_core::id::{CommentId, HashId, ItemId, SessionId};
 use wf_core::item::{Item, ItemEntry, ItemState, Priority};
-use wf_core::name::{AgentName, Label, LaneName, Requirement};
+use wf_core::name::{AgentName, Label, LaneName, Requirement, TypeName};
 use wf_core::policy::{Field as PolicyField, Policy, TypeConfig};
 use wf_core::session::{CommitId, SessionRole, Verdict};
 use wf_core::state::State;
@@ -26,8 +26,11 @@ use super::app::{
     Starter, Toggled, Written,
 };
 use super::diff::LineComment;
-use crate::commands::{edit_in_editor, edit_until_valid, item_work, resolving, write_verdict};
-use crate::draft::Draft;
+use crate::commands::{
+    create_item, edit_in_editor, edit_until_valid, item_work, preset_priority, resolving,
+    write_verdict,
+};
+use crate::draft::{Draft, NewItemDraft};
 use crate::view::TargetFollowed;
 use crate::workspace::{Movable, Workspace};
 
@@ -100,6 +103,7 @@ pub fn carry_out(
                 item,
             )?)))
         }
+        Effect::AddItem => add_item(workspace, terminal).map(Outcome::Did),
         Effect::Edit { items, field } => edit(workspace, terminal, &items, field),
         Effect::Change { items, change } => {
             let what = change_items(workspace, &items, &change)?;
@@ -1022,6 +1026,26 @@ pub(super) fn summary(change: &ItemChange, fates: Vec<(ItemId, Fate)>) -> anyhow
         bail!(what);
     }
     Ok(what)
+}
+
+/// Writes a new item in `$EDITOR`, as `wf item add` does without a title. An empty title
+/// creates nothing.
+fn add_item(workspace: &mut Workspace, terminal: &mut DefaultTerminal) -> anyhow::Result<String> {
+    let mut new_item = NewItemDraft {
+        item_type: TypeName::task(),
+        state: None,
+        draft: Draft::default(),
+    };
+    preset_priority(workspace, &mut new_item);
+    let markdown = new_item.to_markdown()?;
+    let new_item = suspended(terminal, || {
+        edit_until_valid(&markdown, ".md", NewItemDraft::from_markdown)
+    })??;
+    if new_item.draft.title.trim().is_empty() {
+        return Ok("nothing created: the title is empty".to_owned());
+    }
+    let item = create_item(workspace, new_item)?;
+    Ok(format!("created #{}", item.short()))
 }
 
 /// Edits `item` in `$EDITOR`, as `wf item edit` does.

@@ -130,6 +130,11 @@ name_type!(
     LaneName, "lane name", SLUG, is_slug_char
 );
 impl TypeName {
+    /// The type of the item `wf item add` and the dashboard's `n` start from.
+    pub fn task() -> Self {
+        Self("task".to_owned())
+    }
+
     /// The type of items that record a decision, which can supersede one another.
     pub fn decision() -> Self {
         Self("decision".to_owned())

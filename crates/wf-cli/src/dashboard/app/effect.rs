@@ -77,6 +77,8 @@ pub enum Effect {
     ChooseWorkAt {
         item: ItemId,
     },
+    /// Writes a new item in `$EDITOR`, from the draft `wf item add` opens, then creates it.
+    AddItem,
     /// Edits a field of the items: the title and body of one in `$EDITOR`, as `wf item edit`
     /// does; any other by asking for its new value.
     Edit {

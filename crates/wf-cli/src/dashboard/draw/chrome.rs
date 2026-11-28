@@ -14,9 +14,9 @@ use crate::dashboard::app::{App, Scroll, Spot, Status, Tab, Target};
 use crate::dashboard::hint::{
     ALLOW, ANSWER, ANSWER_IN_EDITOR, BACK, CHANGE, CHANGE_FILTER, CLEAR_FILTER, COMMENT, DENY,
     DIFF, DROP, EDIT, EDIT_MARKED, EXTEND, FILE, FILTER, FOLD, FOLLOW, FULL, GROUP, Hint, ITEM,
-    JUMP_BACK, KEYS, MARK, MARK_OVER, MARK_READ, MOVE, MOVE_MARKED, NEXT_SESSION, OPEN, OPEN_DIFF,
-    OPEN_SESSION, PAGER, PRIORITY, PULL_REQUEST, READINESS, REVIEW, REVIEW_IN_DIFF, SCROLL, SELECT,
-    UNMARK, UNSELECT, WORK_AT,
+    JUMP_BACK, KEYS, MARK, MARK_OVER, MARK_READ, MOVE, MOVE_MARKED, NEW_ITEM, NEXT_SESSION, OPEN,
+    OPEN_DIFF, OPEN_SESSION, PAGER, PRIORITY, PULL_REQUEST, READINESS, REVIEW, REVIEW_IN_DIFF,
+    SCROLL, SELECT, UNMARK, UNSELECT, WORK_AT,
 };
 use crate::dashboard::snapshot::Detail;
 use crate::dashboard::snapshot::{InView, InboxEntry, MovedBack, SessionInfo};
@@ -492,7 +492,7 @@ pub(super) fn hints(app: &App) -> Vec<Hint> {
         (Tab::Items, None) if !app.items.filter.is_empty() => {
             &[OPEN, GROUP, CHANGE_FILTER, CLEAR_FILTER, READINESS]
         }
-        (Tab::Items, None) => &[OPEN, GROUP, FILTER, READINESS],
+        (Tab::Items, None) => &[OPEN, GROUP, FILTER, READINESS, NEW_ITEM],
         (Tab::Log, None) if !app.log.filter.is_empty() => &[CHANGE_FILTER, CLEAR_FILTER],
         (Tab::Log, None) => &[FILTER, SCROLL],
         (Tab::Agents, None) => &[OPEN, MOVE],

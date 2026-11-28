@@ -714,3 +714,16 @@ fn the_hints_show_the_keys_of_the_marks_while_items_are_marked() {
     app.click(column, row);
     assert!(app.marked_items().is_empty());
 }
+
+#[test]
+fn n_writes_a_new_item_from_a_list_but_not_from_a_detail() {
+    let mut app = app();
+    assert_eq!(press(&mut app, KeyCode::Char('n')), Some(Effect::AddItem));
+    press(&mut app, KeyCode::Char('2'));
+    app.refresh(with_items());
+    assert_eq!(press(&mut app, KeyCode::Char('n')), Some(Effect::AddItem));
+    press(&mut app, KeyCode::Char('G'));
+    press(&mut app, KeyCode::Enter);
+    assert!(app.wanted().detail.is_some());
+    assert_eq!(press(&mut app, KeyCode::Char('n')), None);
+}

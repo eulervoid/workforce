@@ -97,6 +97,7 @@ pub const MARK: Hint = Hint::key("space", KeyCode::Char(' '), "mark");
 pub const MARK_OVER: Hint = Hint::keys("J/K", "mark over");
 pub const MOVE_MARKED: Hint = Hint::key("m", KeyCode::Char('m'), "move");
 pub const PRIORITY: Hint = Hint::key("p", KeyCode::Char('p'), "priority");
+pub const NEW_ITEM: Hint = Hint::key("n", KeyCode::Char('n'), "new");
 pub const EDIT_MARKED: Hint = Hint::key("E", KeyCode::Char('E'), "edit");
 pub const UNMARK: Hint = Hint::key("esc", KeyCode::Esc, "unmark");
 pub const KEYS: Hint = Hint::key("?", KeyCode::Char('?'), "keys");
@@ -127,6 +128,7 @@ pub const HELP: &[Section] = &[
             Hint::keys("", "mod is option in Terminal.app, iTerm2,"),
             Hint::keys("", "shift elsewhere"),
             Hint::keys("ctrl+o", "back to where a link was followed"),
+            Hint::keys("n", "a new item in $EDITOR, from a list"),
             Hint::keys("q", "quit"),
             Hint::keys("tmux", "focus-events on: dims when unfocused"),
         ],

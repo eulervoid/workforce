@@ -126,6 +126,69 @@ pub(crate) fn choose_item(
     }
 }
 
+/// Gives `new_item` the default priority when its type has priorities and none is set, as
+/// `wf item add` presets it.
+pub(crate) fn preset_priority(workspace: &Workspace, new_item: &mut NewItemDraft) {
+    let has_priorities = workspace
+        .state()
+        .policy()
+        .and_then(|document| document.policy.type_config(&new_item.item_type))
+        .is_some_and(|config| config.allows_field(Field::Priority));
+    if has_priorities && new_item.draft.priority.is_none() {
+        new_item.draft.priority = Some(Priority::DEFAULT);
+    }
+}
+
+/// Creates the item `new_item` describes, in the initial state of its type unless it says
+/// another.
+pub(crate) fn create_item(
+    workspace: &mut Workspace,
+    new_item: NewItemDraft,
+) -> anyhow::Result<ItemId> {
+    let draft = new_item.draft;
+    let initial = workspace
+        .state()
+        .policy()
+        .and_then(|document| document.policy.type_config(&new_item.item_type))
+        .map(|config| config.initial);
+    let state = new_item
+        .state
+        .or(initial)
+        .with_context(|| format!("there is no item type `{}`", new_item.item_type))?;
+    if let Some(recovery) = &draft.recovery {
+        let policy = &workspace
+            .state()
+            .policy()
+            .expect("a workforce has a policy")
+            .policy;
+        if policy.recovery_level(recovery).is_none() {
+            let valid = OneOf::new(policy.recovery.iter().map(|level| &level.name));
+            bail!("there is no recovery level `{recovery}`, so nothing was created; {valid}");
+        }
+    }
+    let event = workspace.author_without_refresh(EventBody::ItemCreated(ItemCreated {
+        item_type: new_item.item_type,
+        title: draft.title,
+        body: draft.body,
+        priority: draft.priority,
+        lane: draft.lane,
+        labels: draft.labels.into_iter().collect(),
+        requires: draft.requires.into_iter().collect(),
+        review: draft.review,
+        state,
+    }))?;
+    let id = ItemId::from(event.id());
+    // The recovery level is no field of a new item, so that events keep their layout.
+    if let Some(recovery) = draft.recovery {
+        workspace.author_without_refresh(EventBody::ItemEdited(wf_core::event::ItemEdited {
+            item: id,
+            changes: vec![Change::RecoveryLevel(Some(recovery))],
+        }))?;
+    }
+    workspace.refresh()?;
+    Ok(id)
+}
+
 pub(super) fn item(
     json: bool,
     mode: Mode,
@@ -152,63 +215,12 @@ pub(super) fn item(
                     recovery: args.recovery,
                 },
             };
-            let has_priorities = workspace
-                .state()
-                .policy()
-                .and_then(|document| document.policy.type_config(&new_item.item_type))
-                .is_some_and(|config| config.allows_field(Field::Priority));
-            if has_priorities && new_item.draft.priority.is_none() {
-                new_item.draft.priority = Some(Priority::DEFAULT);
-            }
+            preset_priority(workspace, &mut new_item);
             if wants_editor {
                 new_item =
                     edit_until_valid(&new_item.to_markdown()?, ".md", NewItemDraft::from_markdown)?;
             }
-            let draft = new_item.draft;
-            let initial = workspace
-                .state()
-                .policy()
-                .and_then(|document| document.policy.type_config(&new_item.item_type))
-                .map(|config| config.initial);
-            let state = new_item
-                .state
-                .or(initial)
-                .with_context(|| format!("there is no item type `{}`", new_item.item_type))?;
-            if let Some(recovery) = &draft.recovery {
-                let policy = &workspace
-                    .state()
-                    .policy()
-                    .expect("a workforce has a policy")
-                    .policy;
-                if policy.recovery_level(recovery).is_none() {
-                    let valid = OneOf::new(policy.recovery.iter().map(|level| &level.name));
-                    bail!(
-                        "there is no recovery level `{recovery}`, so nothing was created; {valid}"
-                    );
-                }
-            }
-            let event = workspace.author_without_refresh(EventBody::ItemCreated(ItemCreated {
-                item_type: new_item.item_type,
-                title: draft.title,
-                body: draft.body,
-                priority: draft.priority,
-                lane: draft.lane,
-                labels: draft.labels.into_iter().collect(),
-                requires: draft.requires.into_iter().collect(),
-                review: draft.review,
-                state,
-            }))?;
-            let id = ItemId::from(event.id());
-            // The recovery level is no field of a new item, so that events keep their layout.
-            if let Some(recovery) = draft.recovery {
-                workspace.author_without_refresh(EventBody::ItemEdited(
-                    wf_core::event::ItemEdited {
-                        item: id,
-                        changes: vec![Change::RecoveryLevel(Some(recovery))],
-                    },
-                ))?;
-            }
-            workspace.refresh()?;
+            let id = create_item(workspace, new_item)?;
             let state = workspace.state();
             let graph = state.dependency_graph();
             let created = view::summary(state, &graph, state.item(id).expect("just created"));
