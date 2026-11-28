@@ -363,10 +363,14 @@ async fn call(
                 .map_err(|error| wf_core::error_chain(&error))?;
             reply(())
         }
-        Call::Join { code, profile } => {
+        Call::Join {
+            code,
+            profile,
+            accepted,
+        } => {
             let code = check_invite(&code, workforce)?;
             daemon
-                .join(loaded, &code, profile)
+                .join(loaded, &code, profile, *accepted)
                 .await
                 .map_err(|error| wf_core::error_chain(&error))?;
             reply(())

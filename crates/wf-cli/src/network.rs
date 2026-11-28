@@ -7,14 +7,14 @@ use std::time::Duration;
 
 use anyhow::{Context, bail};
 use serde::Serialize;
-use wf_core::event::{DeviceProfile, EventBody, InviteCreated, InviteKind};
-use wf_core::identity::{Actor, DeviceKey, InviteSigner, Signed};
+use wf_core::event::{DeviceProfile, EventBody, InviteCreated, InviteKind, MemberAccepted};
+use wf_core::identity::{Actor, DeviceKey, InviteSigner, PrincipalSigner, Signed};
 use wf_core::invite::InviteCode;
 use wf_core::name::{AgentName, Handle};
 use wf_core::state::State;
 use wf_daemon::{PeerOutcome, PeerSync, StorageHandle, peers_of, sync_all};
 use wf_net::{NetError, Network, Node};
-use wf_store::{DeviceBinding, RedbStore, Replica};
+use wf_store::{RedbStore, Replica};
 
 use crate::cli::{InviteDeviceArgs, InviteMemberArgs, JoinArgs, SyncArgs};
 use crate::commands::emit;
@@ -281,6 +281,9 @@ pub struct JoinView {
     /// wf's repository of the workforce on this machine, which a checkout takes the remote `wf`
     /// from.
     pub repository: String,
+    /// Where the principal key of the new member is, when a member invite made this machine's
+    /// principal a new member.
+    pub principal_key: Option<String>,
 }
 
 /// The operating system and architecture of this machine, as requirements items can name.
@@ -370,19 +373,29 @@ pub fn join(
     }
     // A daemon on this machine owns the device key, the stores and the endpoint: it joins.
     if let Some(mut client) = data.connect_daemon()? {
-        client.join(code.workforce, &code, profile)?;
+        let device = client.device();
+        // A daemon that does not serve the workforce yet answers with an error.
+        if let Ok(state) = client.state(code.workforce) {
+            refuse_a_second_join(&state, device, &code)?;
+        }
+        let principal = member_key(&data, &code)?;
+        client.join(
+            code.workforce,
+            &code,
+            profile,
+            accept(&principal, &code, device)?,
+        )?;
         let state = client.state(code.workforce)?;
-        let device = data.device()?.context("the daemon has no device key")?;
-        return finish_join(json, &state, device.key(), &code, name, &data);
+        return finish_join(json, &state, device, &principal, &code, name, &data);
     }
 
     let device = data.device_or_create()?;
     let store = workspace::store_path(&data, &code.workforce)?;
     let replica = Replica::open(RedbStore::open(&store)?, code.workforce)?;
-    if replica.binding_of(device.key(), code.invite) == DeviceBinding::BoundWithoutInvite {
-        bail!("this machine has already joined the workforce");
-    }
+    refuse_a_second_join(replica.state(), device.key(), &code)?;
     drop(replica);
+    let principal = member_key(&data, &code)?;
+    let accepted = accept(&principal, &code, device.key())?;
     let storage = StorageHandle::open(store, code.workforce, || None, |_| {})?;
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -398,13 +411,20 @@ pub fn join(
             let signer = device.clone();
             let invite = code.invite;
             let proof = code.prove(device.key())?;
-            let profile = profile.clone();
+            let (accepted, profile) = (accepted.clone(), profile.clone());
             let author = {
                 let storage = storage.clone();
                 move || async move {
                     storage
                         .with(move |replica| {
-                            replica.bind_device(&signer, invite, proof, profile, wf_store::now_ms())
+                            replica.bind_device(
+                                &signer,
+                                invite,
+                                proof,
+                                accepted,
+                                profile,
+                                wf_store::now_ms(),
+                            )
                         })
                         .await?
                         .map_err(Into::into)
@@ -434,13 +454,56 @@ pub fn join(
         }
         anyhow::Ok(storage.with(|replica| replica.state().clone()).await?)
     })?;
-    finish_join(json, &state, device.key(), &code, name, &data)
+    finish_join(json, &state, device.key(), &principal, &code, name, &data)
+}
+
+/// Fails for a device that is bound already, other than by this invite: a join with it that
+/// stopped halfway may run again.
+fn refuse_a_second_join(state: &State, device: DeviceKey, code: &InviteCode) -> anyhow::Result<()> {
+    let redeemed_here = state
+        .invite(&code.invite)
+        .is_some_and(|invite| invite.redeemed_by.contains(&device));
+    if state.principal_of(&device).is_some() && !redeemed_here {
+        bail!("this machine has already joined the workforce");
+    }
+    Ok(())
+}
+
+/// The principal key of the new member, in case the invite is a member invite, which the join
+/// learns only from the log it receives: the one an earlier run of this join kept, or a new one.
+/// It is kept at `<wf>/principal.key` before the join writes `MemberJoined`, so a member is never
+/// without their key; a device invite has a new one removed again.
+fn member_key(data: &DataDir, code: &InviteCode) -> anyhow::Result<PrincipalSigner> {
+    if let Some(kept) = data.principal(&code.workforce)? {
+        return Ok(kept);
+    }
+    let principal = PrincipalSigner::generate(rand::random());
+    data.store_principal(&code.workforce, &principal)?;
+    Ok(principal)
+}
+
+/// What the new member signs, as the CLI signs the genesis at `wf init`: that they accept the
+/// invite for this device.
+fn accept(
+    principal: &PrincipalSigner,
+    code: &InviteCode,
+    device: DeviceKey,
+) -> anyhow::Result<Signed<MemberAccepted>> {
+    Ok(Signed::sign(
+        principal,
+        Some(code.workforce),
+        MemberAccepted {
+            invite: code.invite,
+            device,
+        },
+    )?)
 }
 
 fn finish_join(
     json: bool,
     state: &State,
     device: DeviceKey,
+    member_key: &PrincipalSigner,
     code: &InviteCode,
     name: String,
     data: &DataDir,
@@ -448,6 +511,22 @@ fn finish_join(
     let principal = state
         .principal_of(&device)
         .context("the join did not bind this device")?;
+    let key_file = data.principal_key(&code.workforce);
+    let principal_key = if principal == member_key.key() {
+        Some(key_file.display().to_string())
+    } else {
+        // A device invite: the device acts for the principal who invited it. A key that signs
+        // for no member was made for this join; one of a member was put here on purpose.
+        if state.member(&member_key.key()).is_none() {
+            std::fs::remove_file(&key_file).with_context(|| {
+                format!(
+                    "removing {}, which this join does not need",
+                    key_file.display()
+                )
+            })?;
+        }
+        None
+    };
     emit(
         json,
         &JoinView {
@@ -459,20 +538,26 @@ fn finish_join(
             repository: wf_vcs::bare_repository(&data.workforce(&code.workforce))
                 .display()
                 .to_string(),
+            principal_key,
         },
         |view| {
-            format!(
-                "joined workforce {} as {} ({}) with {} events\n\
-                 wf's repository is {}; the daemon keeps it current with the other devices. \
+            let mut out = format!(
+                "joined workforce {} as {} ({}) with {} events\n",
+                view.workforce, view.name, view.principal, view.events,
+            );
+            if let Some(key) = &view.principal_key {
+                out.push_str(&format!(
+                    "you are a new member, {}; your principal key is {key}: keep a copy, nothing else signs as you\n",
+                    view.principal
+                ));
+            }
+            out.push_str(&format!(
+                "wf's repository is {}; the daemon keeps it current with the other devices. \
                  To work from a checkout of the project, in it run:\n  \
                  git remote add wf {}\n  git fetch wf\n",
-                view.workforce,
-                view.name,
-                view.principal,
-                view.events,
-                view.repository,
-                view.repository
-            )
+                view.repository, view.repository
+            ));
+            out
         },
     )
 }

@@ -739,7 +739,10 @@ fn invite_member_prints_a_code_for_a_handle_nobody_has() {
         .iter()
         .map(|event| event["summary"].as_str().unwrap())
         .collect();
-    assert!(summaries.contains(&"member invite for @bob"), "{summaries:?}");
+    assert!(
+        summaries.contains(&"member invite for @bob"),
+        "{summaries:?}"
+    );
     let text = sandbox.run(&["invite", "member", "carol"]);
     assert!(text.contains("on @carol's machine"), "{text}");
 

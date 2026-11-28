@@ -40,9 +40,9 @@ use std::sync::{Arc, Mutex};
 use tokio::net::UnixListener;
 use tracing::instrument::WithSubscriber;
 use wf_core::claims::Presence;
-use wf_core::event::{DeviceProfile, Event, EventBody};
+use wf_core::event::{DeviceProfile, Event, EventBody, MemberAccepted};
 use wf_core::id::{SessionId, WorkforceId};
-use wf_core::identity::DeviceSigner;
+use wf_core::identity::{DeviceSigner, Signed};
 use wf_core::invite::InviteCode;
 use wf_net::{NetError, Network, Node};
 use wf_store::{ForkError, HistorySource, RedbStore, Replica, StoreError};
@@ -828,12 +828,13 @@ impl Daemon {
         loaded: &Loaded,
         code: &InviteCode,
         profile: DeviceProfile,
+        accepted: Signed<MemberAccepted>,
     ) -> Result<(), DaemonError> {
         let mut failures = Vec::new();
         for bootstrap in &code.bootstrap {
             let storage = loaded.storage.clone();
             let signer = self.device.clone();
-            let (invite, profile) = (code.invite, profile.clone());
+            let (invite, profile, accepted) = (code.invite, profile.clone(), accepted.clone());
             let proof = code
                 .prove(signer.key())
                 .map_err(|error| NetError::JoinAuthoring(error.into()))?;
@@ -842,7 +843,14 @@ impl Daemon {
                 move || async move {
                     storage
                         .with(move |replica| {
-                            replica.bind_device(&signer, invite, proof, profile, wf_store::now_ms())
+                            replica.bind_device(
+                                &signer,
+                                invite,
+                                proof,
+                                accepted,
+                                profile,
+                                wf_store::now_ms(),
+                            )
                         })
                         .await?
                         .map_err(Into::into)

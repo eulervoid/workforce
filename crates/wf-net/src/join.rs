@@ -2,8 +2,9 @@
 //!
 //! The connection authenticates the joiner's device key. The member checks the proof, reserves
 //! the invite so a second device cannot use it while this join is in progress, and streams the
-//! log with the sync protocol. The joiner then writes its `DeviceBound` and `DeviceProfile` and
-//! pushes them with the sync protocol again, on the same stream.
+//! log with the sync protocol. The joiner then writes its `DeviceBound`, or for a member invite
+//! its `MemberJoined`, and its `DeviceProfile`, and pushes them with the sync protocol again, on
+//! the same stream.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
