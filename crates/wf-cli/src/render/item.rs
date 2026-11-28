@@ -1,7 +1,7 @@
 use std::fmt::Write;
 
 use super::activity::*;
-use super::stats::item_stats;
+use super::stats::item_stats_lines;
 use super::table::table;
 use super::text::*;
 use crate::cli::ItemGrouping;
@@ -266,13 +266,9 @@ pub fn item_detail_for(detail: &ItemDetail, width: Option<usize>, format: Format
     }
     line(format!("  {}", byline(detail)), "  ");
     if detail.stats.sessions > 0 {
-        line(
-            format!(
-                "  {}",
-                paint(theme::text_dimmed(), item_stats(&detail.stats))
-            ),
-            "  ",
-        );
+        for stats in item_stats_lines(&detail.stats) {
+            line(format!("  {}", paint(theme::text_dimmed(), stats)), "  ");
+        }
     }
     if let Some(open) = open_comments_line(detail) {
         line(format!("  {open}"), "  ");
@@ -711,6 +707,7 @@ mod tests {
             &state.inbox(fixture.founder.key()),
             item,
             &[],
+            0,
         );
         let shown =
             anstream::adapter::strip_str(&item_detail_for(&detail, None, Format::Raw)).to_string();
@@ -1006,6 +1003,7 @@ mod tests {
             &state.inbox(fixture.founder.key()),
             live,
             &events,
+            0,
         );
         let shown = item_detail_for(&detail, Some(40), Format::Styled);
         let boxed = boxed(&shown);

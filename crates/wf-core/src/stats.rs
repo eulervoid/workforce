@@ -4,12 +4,16 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
+use crate::event::{CheckOutcome, CheckStage, CommentKind};
 use crate::id::ItemId;
-use crate::identity::AgentId;
+use crate::identity::{Actor, AgentId};
 use crate::item::{Item, ItemState};
-use crate::session::{Outcome, Session, SessionRole};
+use crate::name::CommandName;
+use crate::review::ReviewStatus;
+use crate::session::{EndReason, Outcome, Session, SessionRole, Verdict};
 use crate::state::State;
-use crate::usage::Tokens;
+use crate::supervision::WaitsOn;
+use crate::usage::{Tokens, ToolKind};
 
 /// The span "lately" covers: the last seven days.
 pub const RECENT_MS: u64 = 7 * 24 * 60 * 60 * 1000;
@@ -36,10 +40,65 @@ pub struct UsageStats {
     pub tool_calls: u64,
     /// Tool calls that ended failed, those denied included.
     pub failed_tool_calls: u64,
+    /// Where the time in turns went, of the sessions whose count says.
+    pub time: TimeStats,
+}
+
+/// Where the time in turns of a set of sessions went, summed over those whose count says it
+/// (SPEC §13): the time tools ran, and the rest, the model's. The harness does not say how much of
+/// the model's time was thinking and how much writing.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct TimeStats {
+    /// The sessions whose time is in the sums.
+    pub counted: usize,
+    /// The sessions without: not counted yet, live ones included, or counted before tool time
+    /// was. Left out of the sums, not taken as time without tools.
+    pub uncounted: usize,
+    /// The time in turns of the counted sessions, in milliseconds.
+    pub turn_time_ms: u64,
+    /// The time tools ran in those turns; calls at the same time count once.
+    pub tool_time_ms: u64,
+    /// The time calls of each kind ran. Kinds at the same time each count it, so these can sum to
+    /// more than `tool_time_ms`.
+    pub by_kind: BTreeMap<ToolKind, u64>,
+    /// The time `execute` calls ran, by their command, counted as `by_kind` is.
+    pub by_command: BTreeMap<String, u64>,
+}
+
+impl TimeStats {
+    /// The time in turns that no tool ran: the model's.
+    pub fn model_time_ms(&self) -> u64 {
+        self.turn_time_ms.saturating_sub(self.tool_time_ms)
+    }
+
+    fn add(&mut self, session: &Session) {
+        // Both come from one pass over the transcript; another counting of either is a recount
+        // that has not reached the other yet.
+        let (Some(usage), Some(tool_time)) = (session.usage(), session.tool_time()) else {
+            self.uncounted += 1;
+            return;
+        };
+        if usage.counting != tool_time.counting {
+            self.uncounted += 1;
+            return;
+        }
+        self.counted += 1;
+        self.turn_time_ms = self.turn_time_ms.saturating_add(usage.turn_time_ms);
+        self.tool_time_ms = self.tool_time_ms.saturating_add(tool_time.total_ms);
+        for (kind, millis) in &tool_time.by_kind {
+            let sum = self.by_kind.entry(*kind).or_default();
+            *sum = sum.saturating_add(*millis);
+        }
+        for (command, millis) in &tool_time.by_command {
+            let sum = self.by_command.entry(command.clone()).or_default();
+            *sum = sum.saturating_add(*millis);
+        }
+    }
 }
 
 impl UsageStats {
     fn add(&mut self, session: &Session) {
+        self.time.add(session);
         let Some(usage) = session.usage() else {
             self.uncounted += 1;
             return;
@@ -130,6 +189,45 @@ pub struct ItemStats {
     pub lead_ms: Option<u64>,
     /// What its sessions of every role used, on any device.
     pub usage: UsageStats,
+    /// What the runs of the checks on the merge of its work took.
+    pub checks: CheckStats,
+    /// Where its own time went, from its creation to now or to its end.
+    pub time: ItemTime,
+}
+
+/// What runs of the checks took, from the `CheckRun`s of the log (SPEC §10).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct CheckStats {
+    /// The runs at submission.
+    pub at_submission: usize,
+    /// The runs before the target moved.
+    pub at_merge: usize,
+    /// The time the checks ran, on the merge results and on the target's tree after a failure.
+    pub ran_ms: u64,
+    /// The time the runs waited for the check worktree, which another run held.
+    pub waited_ms: u64,
+    /// The time each check ran, over all runs.
+    pub by_check: BTreeMap<CommandName, u64>,
+    /// The checks that did not run, as they passed on the same tree before.
+    pub skipped: usize,
+}
+
+/// Where the time of an item went, on the wall clock of its events, up to its end (done or
+/// cancelled) or to now. Spans that overlap in one figure count once; the figures overlap each
+/// other, as a principal's review can wait while a session runs.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct ItemTime {
+    /// From its creation to the start of its first session, or to its end without one.
+    pub before_sessions_ms: u64,
+    /// While any of its sessions ran.
+    pub in_sessions_ms: u64,
+    /// While it waited on a principal: each blocker that waits on one, until the comment that
+    /// resolved it, and each review of a principal, from the submission or the agent's verdict
+    /// it came after to the principal's verdict.
+    pub waiting_on_principal_ms: u64,
+    /// From the approval of its work to the merge, or to now while it waits for the merge; `None`
+    /// for work not approved.
+    pub approval_to_merge_ms: Option<u64>,
 }
 
 fn median(mut values: Vec<u64>) -> Option<u64> {
@@ -196,8 +294,9 @@ impl State {
         stats
     }
 
-    /// How the work on `item` went, archived or not. `None` for an item that does not exist.
-    pub fn item_stats(&self, item: ItemId) -> Option<ItemStats> {
+    /// How the work on `item` went, archived or not, at `now_ms`. `None` for an item that does
+    /// not exist.
+    pub fn item_stats(&self, item: ItemId, now_ms: u64) -> Option<ItemStats> {
         let item = self.workforce.as_ref()?.items.get(&item)?;
         let mut stats = ItemStats {
             lead_ms: self.lead_ms(item),
@@ -206,6 +305,8 @@ impl State {
                 .values()
                 .filter(|comment| comment.kind.is_change_request())
                 .count(),
+            checks: check_stats(item),
+            time: self.item_time(item, now_ms),
             ..ItemStats::default()
         };
         for session in self.sessions_of(item.id()) {
@@ -264,6 +365,153 @@ impl State {
         stats.median_duration_ms = median(durations);
         stats
     }
+}
+
+fn check_stats(item: &Item) -> CheckStats {
+    let mut stats = CheckStats::default();
+    for run in item.check_runs() {
+        match run.stage {
+            CheckStage::Submission { .. } => stats.at_submission += 1,
+            CheckStage::Merge => stats.at_merge += 1,
+        }
+        stats.waited_ms = stats.waited_ms.saturating_add(run.waited_ms);
+        for check in &run.checks {
+            if check.outcome == CheckOutcome::Skipped {
+                stats.skipped += 1;
+                continue;
+            }
+            let ran = check.outcome.ms();
+            stats.ran_ms = stats.ran_ms.saturating_add(ran);
+            let sum = stats.by_check.entry(check.name.clone()).or_default();
+            *sum = sum.saturating_add(ran);
+        }
+    }
+    stats
+}
+
+impl State {
+    fn item_time(&self, item: &Item, now_ms: u64) -> ItemTime {
+        let end_ms = match item.state() {
+            ItemState::Done | ItemState::Cancelled => item.state.stamp().hlc.wall_ms(),
+            ItemState::Draft | ItemState::Open | ItemState::Active | ItemState::Review => now_ms,
+        };
+        let created_ms = item.created().wall_ms();
+        let sessions: Vec<(u64, u64)> = self
+            .sessions_of(item.id())
+            .map(|session| {
+                let ended = session.ended().map_or(now_ms, |ended| ended.at().wall_ms());
+                (session.started().hlc.wall_ms(), ended)
+            })
+            .collect();
+        let first_session = sessions.iter().map(|(started, _)| *started).min();
+        let before_sessions_ms = first_session.unwrap_or(end_ms).saturating_sub(created_ms);
+
+        let mut waiting = Vec::new();
+        for comment in item.comments().values() {
+            if comment.kind != CommentKind::Blocker
+                || !matches!(self.waits_on(comment), WaitsOn::Principal(_))
+            {
+                continue;
+            }
+            let resolved = comment
+                .resolved()
+                .map_or(end_ms, |resolved| resolved.stamp.hlc.wall_ms());
+            waiting.push((comment.at.wall_ms(), resolved));
+        }
+        // A principal's review waits from what made it the principal's turn: the submission, or
+        // an agent's verdict, such as one at the round limit.
+        let submitted = self
+            .sessions_of(item.id())
+            .filter_map(|session| session.ended())
+            .filter(|ended| ended.reason == EndReason::Submitted)
+            .map(|ended| ended.at().wall_ms());
+        let by_agents = item
+            .verdicts()
+            .values()
+            .filter(|review| !matches!(review.by, Actor::Principal(_)))
+            .map(|review| review.stamp.hlc.wall_ms());
+        let turns: Vec<u64> = submitted.chain(by_agents).collect();
+        let mut by_principal: Vec<u64> = item
+            .verdicts()
+            .values()
+            .filter(|review| matches!(review.by, Actor::Principal(_)))
+            .map(|review| review.stamp.hlc.wall_ms())
+            .collect();
+        by_principal.sort_unstable();
+        let waits_for_principal = item.state() == ItemState::Review
+            && match self.review_status(item.id()) {
+                Some(ReviewStatus::Awaiting { steps, .. }) => steps
+                    .iter()
+                    .all(|step| matches!(step, crate::policy::ReviewStep::Principal)),
+                Some(ReviewStatus::RoundLimitReached { .. }) => true,
+                Some(ReviewStatus::ChangesRequested)
+                | Some(ReviewStatus::Approved { .. })
+                | Some(ReviewStatus::Merged { .. })
+                | None => false,
+            };
+        let open_review = waits_for_principal.then_some(now_ms);
+        let mut previous = 0;
+        for verdict in by_principal.iter().copied().chain(open_review) {
+            let since = turns
+                .iter()
+                .copied()
+                .filter(|turn| *turn >= previous && *turn <= verdict)
+                .max();
+            if let Some(since) = since {
+                waiting.push((since, verdict));
+            }
+            previous = verdict;
+        }
+
+        let merged_ms = item.merges().map(|merge| merge.merged_at().wall_ms()).min();
+        let approved_before = |until: u64| {
+            item.verdicts()
+                .values()
+                .filter(|review| review.verdict == Verdict::Approve)
+                .map(|review| review.stamp.hlc.wall_ms())
+                .filter(|approved| *approved <= until)
+                .max()
+        };
+        let approval_to_merge_ms = match merged_ms {
+            Some(merged) => approved_before(merged).map(|approved| merged - approved),
+            None if matches!(
+                self.review_status(item.id()),
+                Some(ReviewStatus::Approved { .. })
+            ) =>
+            {
+                approved_before(now_ms).map(|approved| now_ms.saturating_sub(approved))
+            }
+            None => None,
+        };
+        ItemTime {
+            before_sessions_ms,
+            in_sessions_ms: union_ms(sessions),
+            waiting_on_principal_ms: union_ms(waiting),
+            approval_to_merge_ms,
+        }
+    }
+}
+
+/// The time covered by at least one of `spans`, each `(from, to)` in milliseconds.
+fn union_ms(mut spans: Vec<(u64, u64)>) -> u64 {
+    spans.sort_unstable();
+    let mut covered = 0u64;
+    let mut current: Option<(u64, u64)> = None;
+    for (from, to) in spans {
+        let to = to.max(from);
+        current = match current {
+            Some((start, end)) if from <= end => Some((start, end.max(to))),
+            Some((start, end)) => {
+                covered = covered.saturating_add(end - start);
+                Some((from, to))
+            }
+            None => Some((from, to)),
+        };
+    }
+    if let Some((start, end)) = current {
+        covered = covered.saturating_add(end - start);
+    }
+    covered
 }
 
 fn duration_ms(session: &Session) -> u64 {

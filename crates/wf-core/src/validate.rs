@@ -12,8 +12,9 @@ use serde::Serialize;
 
 use crate::body::{Body, BodyError, StepId};
 use crate::event::{
-    AgentDefined, Change, CheckStage, CommentKind, EVENT_VERSION, Event, EventBody, Genesis, InviteKind,
-    ItemCreated, ItemEdited, ItemLinked, ItemMoved, Link, MAX_EVENT_LEN, MemberAccepted,
+    AgentDefined, Change, CheckStage, CommentKind, EVENT_VERSION, Event, EventBody, Genesis,
+    InviteKind, ItemCreated, ItemEdited, ItemLinked, ItemMoved, Link, MAX_EVENT_LEN,
+    MemberAccepted,
 };
 use crate::hlc::HLC_TOLERANCE_MS;
 use crate::id::{CommentId, EventId, HashId, ItemId, SessionId, WorkforceId};

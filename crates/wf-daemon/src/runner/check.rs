@@ -193,9 +193,14 @@ struct Checker<'a> {
 enum Ran {
     /// It passed there before, so it did not run.
     PassedBefore,
-    Passed { ms: u64 },
+    Passed {
+        ms: u64,
+    },
     /// It failed or timed out.
-    NotPassed { run: CommandRun, ms: u64 },
+    NotPassed {
+        run: CommandRun,
+        ms: u64,
+    },
 }
 
 impl Checker<'_> {

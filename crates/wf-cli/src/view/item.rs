@@ -103,7 +103,7 @@ pub fn stats_view(state: &State, now_ms: u64) -> StatsView {
     StatsView {
         workforce: state.project_stats(now_ms),
         agents,
-        items: item_stats_views(state),
+        items: item_stats_views(state, now_ms),
     }
 }
 
@@ -117,13 +117,13 @@ pub struct ItemStatsView {
     pub stats: ItemStats,
 }
 
-/// The items that had sessions, archived ones included: the most submissions first, then the
-/// most change requests.
-pub fn item_stats_views(state: &State) -> Vec<ItemStatsView> {
+/// The items that had sessions, archived ones included, at `now_ms`: the most submissions first,
+/// then the most change requests.
+pub fn item_stats_views(state: &State, now_ms: u64) -> Vec<ItemStatsView> {
     let mut views: Vec<ItemStatsView> = state
         .items()
         .filter_map(|view| {
-            let stats = state.item_stats(view.id())?;
+            let stats = state.item_stats(view.id(), now_ms)?;
             (stats.sessions > 0).then(|| ItemStatsView {
                 item: item_ref_view(view),
                 archived: matches!(view, ItemEntry::Archived(_)),

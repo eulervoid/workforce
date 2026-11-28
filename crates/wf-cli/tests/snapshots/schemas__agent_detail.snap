@@ -42,7 +42,15 @@ expression: "Envelope::new(detail.unwrap())"
         "turns_without_cost": 0,
         "turn_time_ms": 0,
         "tool_calls": 0,
-        "failed_tool_calls": 0
+        "failed_tool_calls": 0,
+        "time": {
+          "counted": 0,
+          "uncounted": 1,
+          "turn_time_ms": 0,
+          "tool_time_ms": 0,
+          "by_kind": {},
+          "by_command": {}
+        }
       }
     },
     "sessions": [

@@ -1002,11 +1002,11 @@ wf work release --note \"done\"
     // Where the time went, from the same count.
     let tool_time = logged_events(&world)
         .into_iter()
-        .find_map(|event| match event.content.body {
-            EventBody::SessionTime(counted) if counted.session == counted_session => {
-                Some(counted.tool_time)
-            }
-            _ => None,
+        .find_map(|event| {
+            let EventBody::SessionTime(counted) = event.content.body else {
+                return None;
+            };
+            (counted.session == counted_session).then_some(counted.tool_time)
         })
         .expect("the time of the session");
     assert_eq!(tool_time.counting, wf_harness::usage::COUNTING);
@@ -1085,6 +1085,11 @@ async fn a_session_counted_without_its_time_gets_it_when_the_daemon_starts() {
         )
     };
     assert_eq!(counts(&world), (1, 0));
+    let shown = world.wf.run(&["item", "show", &item]);
+    assert!(
+        shown.contains("time not counted yet for 1 session"),
+        "{shown}"
+    );
 
     world.restart().await;
     world
@@ -4631,9 +4636,11 @@ fn counted_check(world: &World, name: &str, then: &str) -> (String, PathBuf) {
 fn logged_check_runs(world: &World) -> Vec<wf_core::event::CheckRun> {
     logged_events(world)
         .into_iter()
-        .filter_map(|event| match event.content.body {
-            EventBody::CheckRun(run) => Some(run),
-            _ => None,
+        .filter_map(|event| {
+            let EventBody::CheckRun(run) = event.content.body else {
+                return None;
+            };
+            Some(run)
         })
         .collect()
 }
@@ -4902,6 +4909,18 @@ wf work submit
             (CheckStage::Merge, CheckOutcome::Skipped)
         ]
     );
+    let shown = world.wf.run(&["item", "show", &item]);
+    assert!(
+        shown.contains("checks 3 runs in ")
+            && shown.contains("(2 at submission, 1 at the merge): unbroken "),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("2 skipped, passed on the same tree"),
+        "{shown}"
+    );
+    let json = world.item(&item);
+    assert_eq!(json["stats"]["checks"]["skipped"], 2, "{json}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

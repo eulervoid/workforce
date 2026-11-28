@@ -245,7 +245,9 @@ pub fn describe(body: &EventBody) -> String {
             item(&claimed.item),
             claimed.commit.short()
         ),
-        EventBody::CheckRun(run) => format!("{} checked {}", item(&run.item), describe_check_run(run)),
+        EventBody::CheckRun(run) => {
+            format!("{} checked {}", item(&run.item), describe_check_run(run))
+        }
         EventBody::MentionsRead(read) => format!(
             "{} mentions read up to {}",
             item(&read.item),

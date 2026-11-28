@@ -16,8 +16,8 @@ use crate::identity::{
 };
 use crate::item::{ItemState, Priority};
 use crate::name::{
-    AgentName, Handle, HarnessName, Label, LaneName, NameError, RecoveryLevelName, Requirement,
-    ReviewLevelName, TypeName, CommandName,
+    AgentName, CommandName, Handle, HarnessName, Label, LaneName, NameError, RecoveryLevelName,
+    Requirement, ReviewLevelName, TypeName,
 };
 use crate::session::{CommitId, EndReason, SessionRole, Verdict};
 use crate::usage::{ToolTime, Usage};

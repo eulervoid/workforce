@@ -768,7 +768,8 @@ impl InView {
                 let item = state.item(id)?;
                 let text = match item {
                     ItemEntry::Live(live) => {
-                        let mut detail = view::item_detail(state, graph, inbox, live, events);
+                        let mut detail =
+                            view::item_detail(state, graph, inbox, live, events, now_ms);
                         detail.set_merging(view::merging(state, merges, id, now_ms));
                         render::item_detail_for(
                             &detail,

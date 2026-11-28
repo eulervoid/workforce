@@ -5,7 +5,7 @@ use super::table::table;
 use super::text::*;
 use crate::theme;
 use crate::view::*;
-use wf_core::stats::{ItemStats, ProjectStats, UsageStats};
+use wf_core::stats::{CheckStats, ItemStats, ItemTime, ProjectStats, TimeStats, UsageStats};
 
 /// `wf stats`: what all sessions used and how this week went, then a table of the agents and one
 /// of the items worked on.
@@ -17,6 +17,9 @@ pub fn stats(view: &StatsView) -> String {
     let mut workforce = vec!["all sessions".to_string()];
     workforce.extend(usage_stats(&view.workforce.usage));
     out.push_str(&format!("{}\n", workforce.join(" · ")));
+    if let Some(time) = turn_time(&view.workforce.usage) {
+        out.push_str(&format!("{time}\n"));
+    }
     out.push_str(&format!("{}\n\n", this_week(&view.workforce).join(" · ")));
     out.push_str(&agents(&view.agents));
     out.push('\n');
@@ -63,10 +66,14 @@ fn agents(views: &[AgentStatsView]) -> String {
         "TOKENS",
         "COST (ESTIMATED)",
         "IN TURNS",
+        "MODEL",
+        "TOOLS",
         "TOOL CALLS",
+        "TOP COMMANDS",
     ]);
     for view in views {
         let usage = &view.stats.usage;
+        let time = &usage.time;
         table.add_row([
             view.agent.clone(),
             sessions_cell(view.stats.sessions, usage),
@@ -75,7 +82,12 @@ fn agents(views: &[AgentStatsView]) -> String {
             tokens_cell(usage),
             cost_cell(usage),
             turn_time_cell(usage),
+            time_cell(time, || crate::text::duration(time.model_time_ms())),
+            time_cell(time, || crate::text::duration(time.tool_time_ms)),
             tool_calls_cell(usage),
+            time_cell(time, || {
+                top_commands(&time.by_command).unwrap_or_else(|| paint(theme::text_dimmed(), "-"))
+            }),
         ]);
     }
     format!("{table}\n")
@@ -168,11 +180,127 @@ fn turn_time_cell(usage: &UsageStats) -> String {
     not_counted(usage, || crate::text::duration(usage.turn_time_ms))
 }
 
+/// A dash when no session's time was counted.
+fn time_cell(time: &TimeStats, cell: impl FnOnce() -> String) -> String {
+    match time.counted {
+        0 => paint(theme::text_dimmed(), "-"),
+        _ => cell(),
+    }
+}
+
 fn tool_calls_cell(usage: &UsageStats) -> String {
     not_counted(usage, || match usage.failed_tool_calls {
         0 => usage.tool_calls.to_string(),
         failed => format!("{}, {failed} failed", usage.tool_calls),
     })
+}
+
+/// The lines of [`item_stats`], [`turn_time`], [`check_runs`] and [`item_time`], those with
+/// something to say.
+pub fn item_stats_lines(stats: &ItemStats) -> Vec<String> {
+    let mut lines = vec![item_stats(stats)];
+    lines.extend(turn_time(&stats.usage));
+    lines.extend(check_runs(&stats.checks));
+    lines.push(item_time(&stats.time));
+    lines
+}
+
+/// `time in turns 2h10m: model 25m · tools 1h45m (cargo test 1h02m, cargo build 18m, git 6m,
+/// ...)`, and for how many counted sessions it is not known, as for those counted before tool
+/// time was. The model's time is what no tool ran; the harness does not split its thinking from
+/// its writing. `None` when nothing is known and nothing is missing but for sessions not counted at
+/// all, which [`usage_stats`] names.
+pub fn turn_time(usage: &UsageStats) -> Option<String> {
+    let time = &usage.time;
+    let mut parts = Vec::new();
+    if time.counted > 0 {
+        let tools = match top_commands(&time.by_command) {
+            Some(commands) => format!(
+                "tools {} ({commands})",
+                crate::text::duration(time.tool_time_ms)
+            ),
+            None => format!("tools {}", crate::text::duration(time.tool_time_ms)),
+        };
+        parts.push(format!(
+            "time in turns {}: model {}",
+            crate::text::duration(time.turn_time_ms),
+            crate::text::duration(time.model_time_ms())
+        ));
+        parts.push(tools);
+    }
+    // Those not counted at all are named with what they used.
+    let without_time = time.uncounted.saturating_sub(usage.uncounted);
+    if without_time > 0 {
+        parts.push(format!(
+            "time not counted yet for {}",
+            count(without_time, "session", "sessions")
+        ));
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// `checks 3 runs in 12m (2 at submission, 1 at the merge): test 9m, clippy 2m · 2 skipped,
+/// passed on the same tree · 1m waiting for the check worktree`. `None` without a run.
+pub fn check_runs(checks: &CheckStats) -> Option<String> {
+    let runs = checks.at_submission + checks.at_merge;
+    if runs == 0 {
+        return None;
+    }
+    let mut first = format!(
+        "checks {} in {} ({} at submission, {} at the merge)",
+        count(runs, "run", "runs"),
+        crate::text::duration(checks.ran_ms),
+        checks.at_submission,
+        checks.at_merge
+    );
+    let mut by_check: Vec<_> = checks.by_check.iter().collect();
+    by_check.sort_by(|(a, a_ms), (b, b_ms)| b_ms.cmp(a_ms).then(a.cmp(b)));
+    if !by_check.is_empty() {
+        let each: Vec<String> = by_check
+            .iter()
+            .map(|(name, ms)| format!("{name} {}", crate::text::duration(**ms)))
+            .collect();
+        first.push_str(&format!(": {}", each.join(", ")));
+    }
+    let mut parts = vec![first];
+    if checks.skipped > 0 {
+        parts.push(format!(
+            "{} skipped, passed on the same tree",
+            checks.skipped
+        ));
+    }
+    if checks.waited_ms > 0 {
+        parts.push(format!(
+            "{} waiting for the check worktree",
+            crate::text::duration(checks.waited_ms)
+        ));
+    }
+    Some(parts.join(" · "))
+}
+
+/// `item 2h before its first session · 3h in sessions · 1h waiting on a principal · 20m from
+/// approval to merge`.
+pub fn item_time(time: &ItemTime) -> String {
+    let mut parts = vec![
+        format!(
+            "item {} before its first session",
+            crate::text::duration(time.before_sessions_ms)
+        ),
+        format!("{} in sessions", crate::text::duration(time.in_sessions_ms)),
+    ];
+    if time.waiting_on_principal_ms > 0 {
+        parts.push(format!(
+            "{} waiting on a principal",
+            crate::text::duration(time.waiting_on_principal_ms)
+        ));
+    }
+    if let Some(approval) = time.approval_to_merge_ms {
+        parts.push(format!(
+            "{} from approval to merge",
+            crate::text::duration(approval)
+        ));
+    }
+    parts.join(" · ")
 }
 
 /// `3 sessions · 2 submissions · 4 change requests · 2d to done`, then what the sessions used as
@@ -279,6 +407,7 @@ mod tests {
             change_requests: 2,
             lead_ms: Some(22 * 60_000),
             usage,
+            ..ItemStats::default()
         };
         assert_eq!(
             item_stats(&stats),
@@ -297,6 +426,82 @@ mod tests {
         assert_eq!(
             item_stats(&uncounted),
             "1 session · 0 submissions · 0 change requests · 1 session not counted yet"
+        );
+    }
+
+    #[test]
+    fn the_time_says_what_the_model_and_the_tools_took_and_what_is_not_known() {
+        let minutes = |minutes: u64| minutes * 60_000;
+        let usage = UsageStats {
+            counted: 3,
+            uncounted: 1,
+            time: TimeStats {
+                counted: 2,
+                // The live session, and one counted before tool time was.
+                uncounted: 2,
+                turn_time_ms: minutes(130),
+                tool_time_ms: minutes(105),
+                by_kind: Default::default(),
+                by_command: [
+                    ("cargo test", 62),
+                    ("cargo build", 18),
+                    ("git", 6),
+                    ("ls", 1),
+                ]
+                .into_iter()
+                .map(|(command, time)| (command.to_string(), minutes(time)))
+                .collect(),
+            },
+            ..UsageStats::default()
+        };
+        assert_eq!(
+            turn_time(&usage).unwrap(),
+            "time in turns 2h10m: model 25m · tools 1h45m (cargo test 1h02m, cargo build 18m, \
+             git 6m, ...) · time not counted yet for 1 session"
+        );
+        let none = UsageStats {
+            uncounted: 1,
+            time: TimeStats {
+                uncounted: 1,
+                ..TimeStats::default()
+            },
+            ..UsageStats::default()
+        };
+        assert_eq!(turn_time(&none), None, "the counts line names it");
+
+        let checks = CheckStats {
+            at_submission: 2,
+            at_merge: 1,
+            ran_ms: minutes(12),
+            waited_ms: minutes(1),
+            by_check: [("clippy", 2), ("test", 10)]
+                .into_iter()
+                .map(|(name, time)| {
+                    (
+                        wf_core::name::CommandName::new(name).unwrap(),
+                        minutes(time),
+                    )
+                })
+                .collect(),
+            skipped: 2,
+        };
+        assert_eq!(
+            check_runs(&checks).unwrap(),
+            "checks 3 runs in 12m (2 at submission, 1 at the merge): test 10m, clippy 2m \
+             · 2 skipped, passed on the same tree · 1m waiting for the check worktree"
+        );
+        assert_eq!(check_runs(&CheckStats::default()), None);
+
+        let time = ItemTime {
+            before_sessions_ms: minutes(120),
+            in_sessions_ms: minutes(180),
+            waiting_on_principal_ms: minutes(60),
+            approval_to_merge_ms: Some(minutes(20)),
+        };
+        assert_eq!(
+            item_time(&time),
+            "item 2h00m before its first session · 3h00m in sessions · 1h00m waiting on a \
+             principal · 20m from approval to merge"
         );
     }
 
