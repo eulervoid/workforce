@@ -113,5 +113,5 @@ fn count_transcript(path: &Path) -> Result<Option<Usage>, SessionError> {
             entries.push(entry);
         }
     }
-    Ok(Some(wf_harness::usage::count(&entries)))
+    Ok(Some(wf_harness::usage::count(&entries).usage))
 }

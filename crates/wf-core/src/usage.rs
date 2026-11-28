@@ -30,6 +30,56 @@ pub struct Usage {
     pub failed_tool_calls: u32,
 }
 
+/// Where the time in a session's turns went: the time its tool calls ran, from the call to its
+/// end, within turns. The rest of the turn time is the model's: the harness does not say how much
+/// of it was thinking and how much writing.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolTime {
+    /// The time any tool call ran, in milliseconds: calls that ran at the same time count once.
+    pub total_ms: u64,
+    /// The time calls of each kind ran, each kind counted as `total_ms` is. Kinds that ran at the
+    /// same time each count it, so these can sum to more than `total_ms`.
+    pub by_kind: BTreeMap<ToolKind, u64>,
+    /// The time `execute` calls ran, by the command they ran: its program, with the subcommand
+    /// for `cargo` and `wf` (`cargo test`, `git`, `wf work submit`), each counted as `total_ms`
+    /// is. Calls that do not say their command are only in `by_kind`.
+    pub by_command: BTreeMap<String, u64>,
+}
+
+/// What a tool call does, as ACP's `ToolKind` names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolKind {
+    Read,
+    Edit,
+    Delete,
+    Move,
+    Search,
+    Execute,
+    Think,
+    Fetch,
+    SwitchMode,
+    /// A call that names no kind, or one this version of wf does not know.
+    Other,
+}
+
+impl ToolKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            ToolKind::Read => "read",
+            ToolKind::Edit => "edit",
+            ToolKind::Delete => "delete",
+            ToolKind::Move => "move",
+            ToolKind::Search => "search",
+            ToolKind::Execute => "execute",
+            ToolKind::Think => "think",
+            ToolKind::Fetch => "fetch",
+            ToolKind::SwitchMode => "switch_mode",
+            ToolKind::Other => "other",
+        }
+    }
+}
+
 /// The tokens one model used.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelTokens {

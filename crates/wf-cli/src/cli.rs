@@ -1162,6 +1162,18 @@ mod tests {
     }
 
     #[test]
+    fn the_counting_of_commands_knows_which_have_subcommands() {
+        let command = Cli::command();
+        let mut groups: Vec<&str> = command
+            .get_subcommands()
+            .filter(|subcommand| subcommand.has_subcommands())
+            .map(|subcommand| subcommand.get_name())
+            .collect();
+        groups.sort_unstable();
+        assert_eq!(groups, wf_harness::usage::WF_COMMAND_GROUPS);
+    }
+
+    #[test]
     fn the_comment_of_a_diff_is_wfs_before_or_after_the_item_and_git_args_follow() {
         for args in [
             ["wf", "item", "diff", "--at", "c7", "k3f", "--stat"],
