@@ -10,13 +10,13 @@ use serde::Serialize;
 use wf_core::event::{DeviceProfile, EventBody, InviteCreated, InviteKind};
 use wf_core::identity::{Actor, DeviceKey, InviteSigner, Signed};
 use wf_core::invite::InviteCode;
-use wf_core::name::AgentName;
+use wf_core::name::{AgentName, Handle};
 use wf_core::state::State;
 use wf_daemon::{PeerOutcome, PeerSync, StorageHandle, peers_of, sync_all};
 use wf_net::{NetError, Network, Node};
 use wf_store::{DeviceBinding, RedbStore, Replica};
 
-use crate::cli::{InviteDeviceArgs, JoinArgs, SyncArgs};
+use crate::cli::{InviteDeviceArgs, InviteMemberArgs, JoinArgs, SyncArgs};
 use crate::commands::emit;
 use crate::interactive::Mode;
 use crate::view::{device_label, timestamp_now};
@@ -200,6 +200,26 @@ pub fn invite_device(
     workspace: &mut Workspace,
     args: InviteDeviceArgs,
 ) -> anyhow::Result<()> {
+    invite(json, workspace, InviteKind::Device, args.expires)
+}
+
+pub fn invite_member(
+    json: bool,
+    workspace: &mut Workspace,
+    args: InviteMemberArgs,
+) -> anyhow::Result<()> {
+    let handle = Handle::new(args.handle.strip_prefix('@').unwrap_or(&args.handle))?;
+    invite(json, workspace, InviteKind::Member { handle }, args.expires)
+}
+
+/// Writes an invite of `kind` that works for `expires`, and prints its code, which names this
+/// device and the other devices of its principal to join through.
+fn invite(
+    json: bool,
+    workspace: &mut Workspace,
+    kind: InviteKind,
+    expires: humantime::Duration,
+) -> anyhow::Result<()> {
     let principal = workspace.principal_signer()?;
     let device = workspace.device_key();
     let workforce = workspace
@@ -207,12 +227,16 @@ pub fn invite_device(
         .workforce_id()
         .context("the workforce has no genesis")?;
     let now = wf_store::now_ms();
-    let lifetime = u64::try_from(Duration::from(args.expires).as_millis()).unwrap_or(u64::MAX);
+    let lifetime = u64::try_from(Duration::from(expires).as_millis()).unwrap_or(u64::MAX);
     let expires_ms = now.saturating_add(lifetime);
 
+    let joiner = match &kind {
+        InviteKind::Device => "on the new machine".to_string(),
+        InviteKind::Member { handle } => format!("on @{handle}'s machine"),
+    };
     let secret = InviteSigner::generate(rand::random());
     let statement = InviteCreated {
-        kind: InviteKind::Device,
+        kind,
         invite: secret.key(),
         expires_ms,
     };
@@ -240,7 +264,7 @@ pub fn invite_device(
         },
         |view| {
             format!(
-                "{}\nvalid until {}; on the new machine, inside a clone of this repository, run:\n  wf join <code> --name <machine>\nthis machine must be online: run `wf daemon start` or `wf sync --serve`\n",
+                "{}\nvalid until {}; {joiner}, inside a clone of this repository, run:\n  wf join <code> --name <machine>\nthis machine must be online: run `wf daemon start` or `wf sync --serve`\n",
                 view.code, view.expires
             )
         },

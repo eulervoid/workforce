@@ -727,7 +727,7 @@ impl Workspace {
     /// The key that signs what only the principal may change.
     pub fn principal_signer(&self) -> anyhow::Result<PrincipalSigner> {
         let signer = self.data.principal(&self.workforce)?.ok_or_else(|| {
-            anyhow!("this machine has no principal key for this workforce, so it cannot sign policy changes")
+            anyhow!("this machine has no principal key for this workforce, so it cannot sign invites, policy changes, renames or forks; run this on a machine that has it")
         })?;
         if signer.key() != self.principal {
             bail!("the principal key on this machine belongs to someone else");
