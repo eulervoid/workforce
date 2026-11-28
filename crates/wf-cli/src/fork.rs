@@ -74,27 +74,32 @@ fn resolve_exclusion(state: &State, text: &str) -> anyhow::Result<Exclusion> {
             .collect();
         return match matches.as_slice() {
             [principal] => Ok(Exclusion::Member(*principal)),
-            _ => bail!("there is no member @{handle}"),
+            [] => bail!("there is no member @{handle}"),
+            several => bail!(
+                "@{handle} names {} members; leave one out by its key, as `wf members` shows it",
+                several.len()
+            ),
         };
     }
     let wanted = text.to_lowercase();
-    let matches: Vec<DeviceKey> = state
+    let by_key = wanted.len() >= wf_core::id::MIN_PREFIX_LEN;
+    let devices = state
         .devices()
         .filter(|info| {
             info.profile
                 .is_some_and(|profile| profile.name.to_lowercase() == wanted)
-                || (wanted.len() >= wf_core::id::MIN_PREFIX_LEN
-                    && info.device.to_string().starts_with(&wanted))
+                || (by_key && info.device.to_string().starts_with(&wanted))
         })
-        .map(|info| info.device)
-        .collect();
-    match matches.as_slice() {
-        [device] => Ok(Exclusion::Device(*device)),
-        [] => bail!("there is no device `{text}`; see `wf device list`"),
-        several => bail!(
-            "`{text}` matches {} devices; use more of its key",
-            several.len()
-        ),
+        .map(|info| Exclusion::Device(info.device));
+    let members = state
+        .members()
+        .filter(|(principal, _)| by_key && principal.to_string().starts_with(&wanted))
+        .map(|(principal, _)| Exclusion::Member(*principal));
+    let mut matches: Vec<Exclusion> = devices.chain(members).collect();
+    match matches.len() {
+        1 => Ok(matches.remove(0)),
+        0 => bail!("there is no device or member `{text}`; see `wf device list` and `wf members`"),
+        several => bail!("`{text}` matches {several} devices or members; use more of its key"),
     }
 }
 
@@ -521,4 +526,68 @@ pub fn list(json: bool, workspace: &Workspace) -> anyhow::Result<()> {
         }
         out
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use wf_core::identity::{DeviceSigner, PrincipalSigner};
+    use wf_core::state::Trust;
+    use wf_core::testing::Fixture;
+
+    use super::*;
+    use crate::devices::member_views;
+
+    /// A state in which a leaked member invite for `@bob` was redeemed by two principals.
+    fn two_bobs() -> (State, PrincipalKey, PrincipalKey) {
+        let fixture = Fixture::new(1);
+        let mut state = fixture.state();
+        let (invite, secret) = fixture.member_invite(&state, "bob", 2_000, 10_000);
+        state.receive(invite.clone(), Trust::Untrusted).unwrap();
+        let (bob, other) = (
+            PrincipalSigner::from_bytes(&[30; 32]).unwrap(),
+            PrincipalSigner::from_bytes(&[40; 32]).unwrap(),
+        );
+        let joins = [
+            (DeviceSigner::from_bytes(&[31; 32]).unwrap(), &bob),
+            (DeviceSigner::from_bytes(&[41; 32]).unwrap(), &other),
+        ]
+        .map(|(device, principal)| {
+            fixture.join_member(&state, &device, principal, &invite, &secret, 2_001)
+        });
+        for join in joins {
+            state.receive(join, Trust::Untrusted).unwrap();
+        }
+        (state, bob.key(), other.key())
+    }
+
+    #[test]
+    fn two_members_with_one_handle_are_flagged_and_one_is_left_out_by_its_key() {
+        let (state, bob, other) = two_bobs();
+        let views = member_views(&state);
+        let flagged: Vec<&str> = views
+            .iter()
+            .filter(|view| !view.flags.is_empty())
+            .map(|view| view.principal.as_str())
+            .collect();
+        assert_eq!(flagged.len(), 2, "both bobs, not the founder");
+        for principal in [bob, other] {
+            assert!(flagged.contains(&principal.to_string().as_str()));
+        }
+        let flag = &views
+            .iter()
+            .find(|view| view.principal == other.to_string())
+            .unwrap()
+            .flags[0];
+        assert!(
+            flag.contains(&format!("wf fork --exclude {}", other.fmt_short())),
+            "{flag}"
+        );
+
+        let error = resolve_exclusion(&state, "@bob").unwrap_err().to_string();
+        assert!(error.contains("@bob names 2 members"), "{error}");
+        assert_eq!(
+            resolve_exclusion(&state, &other.fmt_short()).unwrap(),
+            Exclusion::Member(other)
+        );
+    }
 }

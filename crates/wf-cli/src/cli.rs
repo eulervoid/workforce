@@ -402,8 +402,9 @@ pub struct SyncArgs {
 
 #[derive(Args)]
 pub struct ForkArgs {
-    /// A device (its name or the start of its key) or a member (`@handle`) the fork leaves out.
-    #[arg(long = "exclude", value_name = "DEVICE|@MEMBER")]
+    /// A device (its name or the start of its key) or a member (`@handle` or the start of their
+    /// key, as `wf members` shows it) the fork leaves out.
+    #[arg(long = "exclude", value_name = "DEVICE|@MEMBER|KEY")]
     pub exclude: Vec<String>,
     /// Found the fork with a new principal key, for when a lost machine held yours.
     #[arg(long)]
