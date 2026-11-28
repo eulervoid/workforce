@@ -795,7 +795,7 @@ impl Feed {
             .of_detail(workspace, taken.wanted.detail.as_ref())?;
         let state = workspace.state();
         let graph = state.dependency_graph();
-        let inbox = state.inbox();
+        let inbox = state.inbox(workspace.principal());
         let sources = Sources {
             state,
             graph: &graph,
@@ -882,7 +882,7 @@ impl Feed {
         let merges = workspace.merges()?;
         let state = workspace.state();
         let graph = state.dependency_graph();
-        let inbox = state.inbox();
+        let inbox = state.inbox(workspace.principal());
         let sources = Sources {
             state,
             graph: &graph,

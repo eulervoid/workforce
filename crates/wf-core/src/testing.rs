@@ -138,6 +138,23 @@ impl Fixture {
         event
     }
 
+    /// Authors the member's next event on their device, as seen by `state`, and applies it.
+    pub fn apply_as_member(&self, state: &mut State, now_ms: u64, body: EventBody) -> Event {
+        let event = state
+            .builder(
+                self.member_device.key(),
+                Actor::Principal(self.member.key()),
+                now_ms,
+            )
+            .expect("state has a genesis")
+            .sign(&self.member_device, body)
+            .unwrap();
+        state
+            .receive(event.clone(), Trust::Untrusted)
+            .unwrap_or_else(|error| panic!("event should be valid: {error}"));
+        event
+    }
+
     /// A fork of `parent` made on device 0, leaving device 1 out. The founder is `founder`, a new
     /// principal key when it differs from the one of this fixture.
     pub fn fork(&self, parent: &State, founder: &PrincipalSigner, now_ms: u64) -> Event {

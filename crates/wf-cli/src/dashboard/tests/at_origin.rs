@@ -160,7 +160,7 @@ fn the_snapshot_has_what_waits_at_the_origin_and_the_item_says_it_in_its_notices
         at_origin(reviewed, 12, OriginWait::FailingCheck),
     ];
     let graph = state.dependency_graph();
-    let inbox = state.inbox();
+    let inbox = state.inbox(fixture.founder.key());
     let sources = Sources {
         state: &state,
         graph: &graph,

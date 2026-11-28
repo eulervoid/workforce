@@ -617,7 +617,7 @@ fn work_with_an_open_blocker_waits_to_merge_and_the_inbox_shows_the_blocker() {
     assert!(scene.state.pending_merges().is_empty());
     let waiting: Vec<_> = scene
         .state
-        .inbox()
+        .inbox(scene.fixture.founder.key())
         .into_iter()
         .map(|entry| entry.waiting)
         .collect();
@@ -1101,6 +1101,7 @@ fn a_draft_of_an_agent_waits_in_the_inbox_until_the_principal_acts_on_it() {
     use crate::event::Change;
     use crate::inbox::Waiting;
     let mut scene = Scene::new();
+    let ada = scene.fixture.founder.key();
     let task = scene.item(create("task", "work"));
     let session = scene.start(task);
     let mut drafts = Vec::new();
@@ -1111,7 +1112,7 @@ fn a_draft_of_an_agent_waits_in_the_inbox_until_the_principal_acts_on_it() {
     let own = scene.item(create_in("task", "the principal's own", ItemState::Draft));
     let waiting = |state: &State| {
         state
-            .inbox()
+            .inbox(ada)
             .into_iter()
             .filter(|entry| entry.waiting == Waiting::Draft)
             .map(|entry| entry.item)
@@ -1121,7 +1122,7 @@ fn a_draft_of_an_agent_waits_in_the_inbox_until_the_principal_acts_on_it() {
     assert!(!waiting(&scene.state).contains(&own));
     let entry = scene
         .state
-        .inbox()
+        .inbox(scene.fixture.founder.key())
         .into_iter()
         .find(|entry| entry.item == drafts[0])
         .unwrap();
@@ -1144,6 +1145,7 @@ fn a_draft_of_an_agent_waits_in_the_inbox_until_the_principal_acts_on_it() {
 fn a_comment_that_mentions_the_principal_waits_in_the_inbox_until_they_act_on_the_item() {
     use crate::inbox::Waiting;
     let mut scene = Scene::new();
+    let ada = scene.fixture.founder.key();
     let mut texts = Texts(Default::default());
     let task = scene.item(create("task", "work"));
     let session = scene.start(task);
@@ -1172,7 +1174,7 @@ fn a_comment_that_mentions_the_principal_waits_in_the_inbox_until_they_act_on_th
     );
     let mentions = |state: &State| {
         state
-            .inbox()
+            .inbox(ada)
             .into_iter()
             .filter(|entry| matches!(entry.waiting, Waiting::Mention { .. }))
             .collect::<Vec<_>>()
@@ -1203,12 +1205,13 @@ fn a_comment_that_mentions_the_principal_waits_in_the_inbox_until_they_act_on_th
 fn marking_the_mentions_read_up_to_a_comment_leaves_a_later_mention_waiting() {
     use crate::inbox::Waiting;
     let mut scene = Scene::new();
+    let ada = scene.fixture.founder.key();
     let mut texts = Texts(Default::default());
     let task = scene.item(create("task", "work"));
     let session = scene.start(task);
     let mentions = |state: &State| {
         state
-            .inbox()
+            .inbox(ada)
             .into_iter()
             .filter_map(|entry| {
                 let Waiting::Mention { comment } = entry.waiting else {
@@ -1258,48 +1261,6 @@ fn marking_the_mentions_read_up_to_a_comment_leaves_a_later_mention_waiting() {
         ),
         Err(PolicyViolation::AgentCannotWrite("MentionsRead")),
         "an agent cannot mark them read"
-    );
-}
-
-#[test]
-fn a_principal_comment_that_mentions_another_principal_waits_until_a_principal_acts_after_it() {
-    use crate::inbox::Waiting;
-    use crate::state::Trust;
-    let mut scene = Scene::new();
-    let task = scene.item(create("task", "work"));
-    scene.clock += 1;
-    let by_ada = scene.fixture.apply(
-        &mut scene.state,
-        0,
-        scene.clock,
-        comment(task, "@grace can you look?"),
-    );
-    let mentions = |state: &State| {
-        state
-            .inbox()
-            .into_iter()
-            .filter_map(|entry| {
-                let Waiting::Mention { comment } = entry.waiting else {
-                    return None;
-                };
-                Some(comment)
-            })
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(mentions(&scene.state), vec![by_ada.id().into()]);
-
-    scene.clock += 1;
-    let grace = Actor::Principal(scene.fixture.member.key());
-    let answer = scene
-        .state
-        .builder(scene.fixture.member_device.key(), grace, scene.clock)
-        .unwrap()
-        .sign(&scene.fixture.member_device, comment(task, "on it"))
-        .unwrap();
-    scene.state.receive(answer, Trust::Untrusted).unwrap();
-    assert!(
-        mentions(&scene.state).is_empty(),
-        "a principal acted on the item after the mention"
     );
 }
 

@@ -129,7 +129,7 @@ fn the_snapshot_shows_the_merges_of_items_in_review_and_their_line_in_the_item_d
         },
     ];
     let graph = state.dependency_graph();
-    let inbox = state.inbox();
+    let inbox = state.inbox(fixture.founder.key());
     let sources = Sources {
         state: &state,
         graph: &graph,

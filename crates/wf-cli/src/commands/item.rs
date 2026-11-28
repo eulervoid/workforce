@@ -510,7 +510,7 @@ fn show(json: bool, mode: Mode, workspace: &Workspace, id: ItemId) -> anyhow::Re
             let mut detail = view::item_detail(
                 state,
                 &state.dependency_graph(),
-                &state.inbox(),
+                &state.inbox(workspace.principal()),
                 item,
                 &events,
             );

@@ -982,7 +982,8 @@ mod tests {
         let ItemEntry::Live(item) = state.item(item).unwrap() else {
             unreachable!("the item is live")
         };
-        item_detail(state, &state.dependency_graph(), &state.inbox(), item, &[]).flags
+        let inbox = state.inbox(item.author().principal());
+        item_detail(state, &state.dependency_graph(), &inbox, item, &[]).flags
     }
 
     #[test]
@@ -1081,7 +1082,7 @@ mod tests {
             item_detail(
                 state,
                 &state.dependency_graph(),
-                &state.inbox(),
+                &state.inbox(fixture.founder.key()),
                 live,
                 events,
             )

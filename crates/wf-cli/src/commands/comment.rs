@@ -222,7 +222,7 @@ pub(super) fn mentions_read(
     let up_to = match up_to {
         Some(prefix) => wf_core::id::resolve_prefix(&prefix, live.comments().keys().copied())?,
         None => state
-            .waiting_mentions(live)
+            .waiting_mentions(live, workspace.principal())
             .last()
             .copied()
             .ok_or_else(|| anyhow!("no mention waits on #{}", id.short()))?,

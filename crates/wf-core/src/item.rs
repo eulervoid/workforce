@@ -137,7 +137,7 @@ use crate::crdt::{AddWinsSet, Lww, Stamp};
 use crate::event::CommentKind;
 use crate::hlc::Hlc;
 use crate::id::{CommentId, EventId, ItemId, SessionId};
-use crate::identity::{Actor, DeviceKey};
+use crate::identity::{Actor, DeviceKey, PrincipalKey};
 use crate::name::{Label, LaneName, RecoveryLevelName, Requirement, ReviewLevelName, TypeName};
 use crate::policy::Policy;
 use crate::refs::Token;
@@ -274,11 +274,12 @@ pub struct Item {
     pub(crate) verdicts: BTreeMap<EventId, Review>,
     pub(crate) merges: BTreeMap<EventId, Merge>,
     pub(crate) merge_claims: BTreeMap<EventId, MergeClaim>,
-    /// When the principal last did something to the item. It starts its recovery level again.
-    pub(crate) principal_touched: Option<Hlc>,
-    /// The latest comment, by its stamp, up to which a principal marked the mentions on the item
-    /// read. Later of two marks wins, so it only moves on.
-    pub(crate) mentions_read: Option<(Hlc, CommentId)>,
+    /// When each principal last did something to the item. Any of them starts its recovery level
+    /// again; only the mentioned one answers a mention.
+    pub(crate) touched: BTreeMap<PrincipalKey, Hlc>,
+    /// Per principal, the latest comment, by its stamp, up to which they marked the mentions on the
+    /// item read. Later of two marks wins, so each only moves on.
+    pub(crate) mentions_read: BTreeMap<PrincipalKey, (Hlc, CommentId)>,
 }
 
 impl Item {
@@ -495,23 +496,42 @@ impl Item {
         *self.state.value()
     }
 
-    /// When the principal last did something to the item: created, edited, moved, linked,
-    /// archived or commented on it, or gave a verdict.
+    /// When a principal, any of them, last did something to the item: created, edited, moved,
+    /// linked, archived or commented on it, or gave a verdict.
     pub fn principal_touched(&self) -> Option<Hlc> {
-        self.principal_touched
+        self.touched.values().copied().max()
     }
 
-    /// Whether a principal marked the mentions on the item read up to the comment written at `at`
+    /// When `principal` last did something to the item, as [`Item::principal_touched`].
+    pub fn touched_by(&self, principal: PrincipalKey) -> Option<Hlc> {
+        self.touched.get(&principal).copied()
+    }
+
+    /// Whether `principal` marked the mentions on the item read up to the comment written at `at`
     /// as `comment`, or one after it.
-    pub fn mention_read(&self, at: Hlc, comment: CommentId) -> bool {
-        self.mentions_read.is_some_and(|read| (at, comment) <= read)
+    pub fn mention_read(&self, principal: PrincipalKey, at: Hlc, comment: CommentId) -> bool {
+        self.mentions_read
+            .get(&principal)
+            .is_some_and(|read| (at, comment) <= *read)
     }
 
     pub(crate) fn touch(&mut self, stamp: Stamp, actor: &Actor) {
         self.updated = self.updated.max(stamp.hlc);
-        if let Actor::Principal(_) = actor {
-            self.principal_touched = self.principal_touched.max(Some(stamp.hlc));
+        if let Actor::Principal(principal) = actor {
+            let touched = self.touched.entry(*principal).or_insert(stamp.hlc);
+            *touched = (*touched).max(stamp.hlc);
         }
+    }
+
+    /// `principal` marked the mentions read up to the comment written at `at` as `comment`.
+    pub(crate) fn mark_mentions_read(
+        &mut self,
+        principal: PrincipalKey,
+        at: Hlc,
+        comment: CommentId,
+    ) {
+        let read = self.mentions_read.entry(principal).or_insert((at, comment));
+        *read = (*read).max((at, comment));
     }
 
     pub(crate) fn new(
@@ -520,9 +540,9 @@ impl Item {
         stamp: Stamp,
         created: &crate::event::ItemCreated,
     ) -> Self {
-        let principal_touched = match &author {
-            Actor::Principal(_) => Some(stamp.hlc),
-            Actor::Agent { .. } | Actor::Daemon(_) => None,
+        let touched = match &author {
+            Actor::Principal(principal) => BTreeMap::from([(*principal, stamp.hlc)]),
+            Actor::Agent { .. } | Actor::Daemon(_) => BTreeMap::new(),
         };
         let mut labels = AddWinsSet::default();
         for label in &created.labels {
@@ -559,8 +579,8 @@ impl Item {
             verdicts: BTreeMap::new(),
             merges: BTreeMap::new(),
             merge_claims: BTreeMap::new(),
-            principal_touched,
-            mentions_read: None,
+            touched,
+            mentions_read: BTreeMap::new(),
         }
     }
 }

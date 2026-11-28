@@ -1,11 +1,11 @@
-//! What waits on the principal, worked out from the state.
+//! What waits on a principal, worked out from the state.
 
 use serde::{Deserialize, Serialize};
 
 use crate::brief::speaker;
 use crate::event::CommentKind;
 use crate::id::{CommentId, HashId, ItemId, SessionId};
-use crate::identity::Actor;
+use crate::identity::{Actor, PrincipalKey};
 use crate::item::{Item, ItemEntry, ItemState};
 use crate::policy::ReviewStep;
 use crate::recovery::Recovery;
@@ -38,12 +38,12 @@ pub enum Waiting {
         failures: usize,
         last: SessionId,
     },
-    /// A comment on the item mentions a principal, who has not acted on the item since: acting on
-    /// it (commenting, editing, moving it), or marking its mentions read up to this one, takes it
-    /// out of the inbox.
+    /// A comment on the item mentions the principal, who has not acted on the item since: their
+    /// acting on it (commenting, editing, moving it), or marking its mentions read up to this one,
+    /// takes it out of their inbox. What another principal does takes nothing out.
     Mention { comment: CommentId },
-    /// An agent's session created the item as a draft, and no principal has acted on it since:
-    /// opening, editing, commenting on or cancelling it takes it out of the inbox.
+    /// An agent of the principal created the item as a draft, and no principal has acted on it
+    /// since: opening, editing, commenting on or cancelling it takes it out of the inbox.
     Draft,
 }
 
@@ -144,9 +144,11 @@ pub fn permission_waits(agent: Option<&str>, what: &str, session: SessionId) -> 
 }
 
 impl State {
-    /// What waits on the principal, the item changed last first. Permission requests are held by the
-    /// daemon and are not part of the state.
-    pub fn inbox(&self) -> Vec<InboxEntry> {
+    /// What waits on `principal`, the item changed last first. What waits on a principal, whoever
+    /// it is (a proposal, a review step or a recovery step for the principal), waits on every
+    /// member; a blocker, a mention or a draft waits on the principal it names. Permission requests
+    /// are held by the daemon and are not part of the state.
+    pub fn inbox(&self, principal: PrincipalKey) -> Vec<InboxEntry> {
         let merges = self.pending_merges();
         let finished = self.finished_reviews();
         let mut entries: Vec<_> = self
@@ -240,7 +242,7 @@ impl State {
             }
         }
         for blocker in self.open_blockers() {
-            if let WaitsOn::Principal(_) = blocker.waits_on {
+            if blocker.waits_on == WaitsOn::Principal(principal) {
                 let Some(crate::item::ItemEntry::Live(item)) = self.item(blocker.item) else {
                     continue;
                 };
@@ -257,7 +259,7 @@ impl State {
         }
         let resolver = self.resolver();
         for item in self.live_items() {
-            for comment in waiting_mentions(item, &resolver) {
+            for comment in waiting_mentions(item, principal, &resolver) {
                 entries.push((
                     item.updated(),
                     InboxEntry {
@@ -269,7 +271,7 @@ impl State {
         }
         for item in self.live_items() {
             let agents_draft = item.state() == ItemState::Draft
-                && matches!(item.author(), Actor::Agent { .. })
+                && matches!(item.author(), Actor::Agent { agent, .. } if agent.principal == principal)
                 && item.principal_touched().is_none();
             if agents_draft {
                 entries.push((
@@ -287,35 +289,33 @@ impl State {
 }
 
 impl State {
-    /// The comments on `item`, oldest first, that mention a principal other than their writer,
-    /// that no principal acted on the item after and that no principal marked read. Writing a
-    /// comment touches the item at the comment's own stamp, so a principal's comment that
-    /// mentions another waits as well. A blocker waits in the inbox as a blocker.
-    pub fn waiting_mentions(&self, item: &Item) -> Vec<CommentId> {
-        waiting_mentions(item, &self.resolver())
+    /// The comments on `item`, oldest first, that mention `principal`, who did not write them, did
+    /// not act on the item after them and did not mark them read. Writing a comment touches the
+    /// item at the comment's own stamp for its writer only, so a principal's comment that mentions
+    /// another waits on the other. A blocker waits in the inbox as a blocker.
+    pub fn waiting_mentions(&self, item: &Item, principal: PrincipalKey) -> Vec<CommentId> {
+        waiting_mentions(item, principal, &self.resolver())
     }
 }
 
 /// [`State::waiting_mentions`], with the mentions resolved by `resolver`, which is costly to build
 /// and so is built once for all the items.
-fn waiting_mentions(item: &Item, resolver: &Resolver) -> Vec<CommentId> {
+fn waiting_mentions(item: &Item, principal: PrincipalKey, resolver: &Resolver) -> Vec<CommentId> {
     let mut mentions: Vec<_> = item
         .comments()
         .iter()
         .filter(|(_, comment)| comment.kind != CommentKind::Blocker)
+        .filter(|(_, comment)| comment.by != Actor::Principal(principal))
         .filter(|(_, comment)| {
-            item.principal_touched()
+            item.touched_by(principal)
                 .is_none_or(|touched| touched <= comment.at)
         })
-        .filter(|(id, comment)| !item.mention_read(comment.at, **id))
+        .filter(|(id, comment)| !item.mention_read(principal, comment.at, **id))
         .filter(|(_, comment)| {
             comment.tokens.iter().any(|token| match token {
-                Token::Mention(mention) => match resolver.mention(mention) {
-                    Some(MentionTarget::Principal(principal)) => {
-                        comment.by != Actor::Principal(principal)
-                    }
-                    Some(MentionTarget::Agent(_) | MentionTarget::Session(_)) | None => false,
-                },
+                Token::Mention(mention) => {
+                    resolver.mention(mention) == Some(MentionTarget::Principal(principal))
+                }
                 Token::ItemRef(_) | Token::CommentRef { .. } => false,
             })
         })
