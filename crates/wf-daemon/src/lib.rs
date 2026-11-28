@@ -342,6 +342,11 @@ pub struct Daemon {
 
 impl Daemon {
     pub async fn start(launch: Launch, device: DeviceSigner) -> Result<Arc<Self>, DaemonError> {
+        // Before anything the running daemon holds: its installed `wf` and its stores, which a
+        // second daemon would wait for in vain.
+        if a_daemon_answers(&launch.socket).await {
+            return Err(DaemonError::AlreadyRunning(launch.socket.clone()));
+        }
         if let Some(binary) = &launch.wf_binary {
             install_wf(binary, &launch.data_dir.bin())?;
         }
@@ -911,10 +916,7 @@ impl Daemon {
             data_dir::create_private_directory(parent).map_err(socket_error)?;
         }
         if self.launch.socket.exists() {
-            if tokio::net::UnixStream::connect(&self.launch.socket)
-                .await
-                .is_ok()
-            {
+            if a_daemon_answers(&self.launch.socket).await {
                 return Err(DaemonError::AlreadyRunning(self.launch.socket.clone()));
             }
             let _ = std::fs::remove_file(&self.launch.socket);
@@ -948,6 +950,11 @@ impl Daemon {
     pub(crate) fn signer(&self) -> &DeviceSigner {
         &self.device
     }
+}
+
+/// Whether a daemon serves on `socket`: a socket file that nothing answers on is one left behind.
+async fn a_daemon_answers(socket: &Path) -> bool {
+    tokio::net::UnixStream::connect(socket).await.is_ok()
 }
 
 #[cfg(test)]

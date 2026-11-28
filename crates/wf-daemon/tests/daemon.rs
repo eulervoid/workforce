@@ -329,10 +329,8 @@ async fn a_second_daemon_on_the_same_socket_is_refused() {
         },
         wf_core::identity::DeviceSigner::from_bytes(&[77; 32]).unwrap(),
     )
-    .await
-    .unwrap();
-    let result = second.serve(std::future::pending()).await;
-    assert!(matches!(result, Err(DaemonError::AlreadyRunning(_))));
+    .await;
+    assert!(matches!(second, Err(DaemonError::AlreadyRunning(_))));
     let socket = running.socket.clone();
     blocking(move || connect(&socket).state(workforce).unwrap()).await;
 }
