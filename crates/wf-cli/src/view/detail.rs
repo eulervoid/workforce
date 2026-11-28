@@ -840,6 +840,7 @@ pub fn item_detail(
     inbox: &[InboxEntry],
     item: &Item,
     events: &[Event],
+    now_ms: u64,
 ) -> ItemDetail {
     let policy = &state.policy().expect("a workforce has a policy").policy;
     let mut flags = Vec::new();
@@ -916,7 +917,7 @@ pub fn item_detail(
         created: timestamp(item.created()),
         updated: timestamp(item.updated()),
         stats: state
-            .item_stats(item.id())
+            .item_stats(item.id(), now_ms)
             .expect("a live item of the state has stats"),
         review: item.effective_review_level(policy).map(ToString::to_string),
         review_status: state.review_status(item.id()).map(review_status_view),
@@ -983,7 +984,7 @@ mod tests {
             unreachable!("the item is live")
         };
         let inbox = state.inbox(item.author().principal());
-        item_detail(state, &state.dependency_graph(), &inbox, item, &[]).flags
+        item_detail(state, &state.dependency_graph(), &inbox, item, &[], 0).flags
     }
 
     #[test]
@@ -1085,6 +1086,7 @@ mod tests {
                 &state.inbox(fixture.founder.key()),
                 live,
                 events,
+                0,
             )
             .activity
             .into_iter()

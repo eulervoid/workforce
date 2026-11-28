@@ -9,20 +9,27 @@
 //! - Cost comes in `usage_update`, as what the connection cost so far: it starts again from zero
 //!   when a resume starts a new agent process. What a session cost is the sum of the last cost of
 //!   each connection.
+//! - Time comes from the timestamps of the lines: a turn from its prompt to its response, a tool
+//!   call from its `tool_call` to the update that says it `completed` or `failed`, its `kind` and,
+//!   for `execute`, `rawInput.command` from either. The rest of a turn is the model's; no harness
+//!   says how much of it was thinking and how much writing.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
 use serde_json::Value;
-use wf_core::usage::{Tokens, Usage};
+use wf_core::usage::{Tokens, ToolKind, ToolTime, Usage};
 
 use crate::permission::{Decision, Permission};
 use crate::transcript::{Direction, TranscriptEntry};
 
 /// The version of the counting below. Counting the same transcript in another way, such as after
 /// a fix, takes a higher one, so that daemons count the sessions an older one counted again.
-pub const COUNTING: u32 = 1;
+pub const COUNTING: u32 = 2;
+
+mod command;
+pub use command::WF_COMMAND_GROUPS;
 
 /// An agent's `usage_update`: how full its context window is, and what the connection cost so far.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -52,8 +59,15 @@ impl UsageUpdate {
     }
 }
 
+/// What a session used and where the time of its turns went, counted from one transcript.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Count {
+    pub usage: Usage,
+    pub tool_time: ToolTime,
+}
+
 /// What the session used over the transcript `entries`, in order.
-pub fn count<'a>(entries: impl IntoIterator<Item = &'a TranscriptEntry>) -> Usage {
+pub fn count<'a>(entries: impl IntoIterator<Item = &'a TranscriptEntry>) -> Count {
     let mut counter = Counter::default();
     for entry in entries {
         counter.push(entry);
@@ -77,12 +91,38 @@ struct Counter {
     last_at: Option<Timestamp>,
     calls: BTreeSet<String>,
     failed_calls: BTreeSet<String>,
+    /// The tool calls of the turns that ended, each within its turn.
+    spans: Vec<CallSpan>,
 }
 
 struct OpenTurn {
     request: Value,
     since: Timestamp,
     cost_reported: bool,
+    /// The tool calls made in the turn, by id.
+    calls: BTreeMap<String, TurnCall>,
+}
+
+/// A tool call of the open turn.
+struct TurnCall {
+    /// When its input was whole: Claude sends the `tool_call` while the model still writes the
+    /// input, with an empty `rawInput`, and the input in an update after. The time before is the
+    /// model's.
+    since: Timestamp,
+    input_known: bool,
+    /// When it `completed` or `failed`; a call without an end ends with its turn.
+    until: Option<Timestamp>,
+    kind: ToolKind,
+    /// The key of its command, for an `execute` call that said it.
+    command: Option<String>,
+}
+
+/// When a tool call ran, within its turn.
+struct CallSpan {
+    since: Timestamp,
+    until: Timestamp,
+    kind: ToolKind,
+    command: Option<String>,
 }
 
 impl Counter {
@@ -103,12 +143,13 @@ impl Counter {
                         request: message["id"].clone(),
                         since: entry.at,
                         cost_reported: false,
+                        calls: BTreeMap::new(),
                     });
                 }
                 Some(_) | None => {}
             },
             Direction::FromAgent => match method {
-                Some("session/update") => self.update(&message["params"]["update"]),
+                Some("session/update") => self.update(entry.at, &message["params"]["update"]),
                 Some(_) => {}
                 None => self.response(entry.at, message),
             },
@@ -125,15 +166,40 @@ impl Counter {
         self.last_at = Some(entry.at);
     }
 
-    fn update(&mut self, update: &Value) {
+    fn update(&mut self, at: Timestamp, update: &Value) {
         match update["sessionUpdate"].as_str() {
             Some("tool_call" | "tool_call_update") => {
                 let Some(call) = update["toolCallId"].as_str() else {
                     return;
                 };
                 self.calls.insert(call.to_owned());
+                let ended = matches!(update["status"].as_str(), Some("completed" | "failed"));
                 if update["status"] == "failed" {
                     self.failed_calls.insert(call.to_owned());
+                }
+                if let Some(turn) = &mut self.turn {
+                    let timed = turn.calls.entry(call.to_owned()).or_insert(TurnCall {
+                        since: at,
+                        input_known: false,
+                        until: None,
+                        kind: ToolKind::Other,
+                        command: None,
+                    });
+                    let input = &update["rawInput"];
+                    let has_input = !input.is_null() && input != &Value::Object(Default::default());
+                    if has_input && !timed.input_known {
+                        timed.since = at;
+                        timed.input_known = true;
+                    }
+                    if let Ok(kind) = ToolKind::deserialize(&update["kind"]) {
+                        timed.kind = kind;
+                    }
+                    if let Some(command) = input["command"].as_str() {
+                        timed.command = command::key(command);
+                    }
+                    if ended && timed.until.is_none() {
+                        timed.until = Some(at);
+                    }
                 }
             }
             Some("usage_update") => {
@@ -196,6 +262,18 @@ impl Counter {
         if elapsed.is_positive() {
             self.turn_time += elapsed;
         }
+        for call in turn.calls.into_values() {
+            let since = call.since.max(turn.since);
+            let until = call.until.unwrap_or(at).min(at);
+            if since < until {
+                self.spans.push(CallSpan {
+                    since,
+                    until,
+                    kind: call.kind,
+                    command: call.command,
+                });
+            }
+        }
         if !tokens_reported {
             self.usage.turns_without_tokens += 1;
         }
@@ -219,14 +297,73 @@ impl Counter {
         }
     }
 
-    fn finish(mut self) -> Usage {
+    fn finish(mut self) -> Count {
         self.close_connection();
         self.usage.counting = COUNTING;
-        self.usage.turn_time_ms = u64::try_from(self.turn_time.as_millis()).unwrap_or(u64::MAX);
+        self.usage.turn_time_ms = millis(self.turn_time);
         self.usage.tool_calls = saturating_u32(self.calls.len());
         self.usage.failed_tool_calls = saturating_u32(self.failed_calls.len());
-        self.usage
+        Count {
+            usage: self.usage,
+            tool_time: tool_time(&self.spans),
+        }
     }
+}
+
+/// The time the calls of `spans` ran: all of them, those of each kind and those of each command,
+/// each a union so that calls at the same time count once.
+fn tool_time(spans: &[CallSpan]) -> ToolTime {
+    let mut by_kind: BTreeMap<ToolKind, Vec<&CallSpan>> = BTreeMap::new();
+    let mut by_command: BTreeMap<&str, Vec<&CallSpan>> = BTreeMap::new();
+    for span in spans {
+        by_kind.entry(span.kind).or_default().push(span);
+        if span.kind == ToolKind::Execute
+            && let Some(command) = &span.command
+        {
+            by_command.entry(command).or_default().push(span);
+        }
+    }
+    ToolTime {
+        counting: COUNTING,
+        total_ms: union_ms(spans.iter()),
+        by_kind: by_kind
+            .into_iter()
+            .map(|(kind, spans)| (kind, union_ms(spans)))
+            .collect(),
+        by_command: by_command
+            .into_iter()
+            .map(|(command, spans)| (command.to_owned(), union_ms(spans)))
+            .collect(),
+    }
+}
+
+/// The time covered by at least one of `spans`, in milliseconds.
+fn union_ms<'a>(spans: impl IntoIterator<Item = &'a CallSpan>) -> u64 {
+    let mut spans: Vec<(Timestamp, Timestamp)> = spans
+        .into_iter()
+        .map(|span| (span.since, span.until))
+        .collect();
+    spans.sort_unstable();
+    let mut covered = SignedDuration::ZERO;
+    let mut current: Option<(Timestamp, Timestamp)> = None;
+    for (since, until) in spans {
+        current = match current {
+            Some((start, end)) if since <= end => Some((start, end.max(until))),
+            Some((start, end)) => {
+                covered += end.duration_since(start);
+                Some((since, until))
+            }
+            None => Some((since, until)),
+        };
+    }
+    if let Some((start, end)) = current {
+        covered += end.duration_since(start);
+    }
+    millis(covered)
+}
+
+fn millis(duration: SignedDuration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// Whole millionths of `amount`; nothing for an amount that is not a positive number.

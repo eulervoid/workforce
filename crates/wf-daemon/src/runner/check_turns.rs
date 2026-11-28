@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::oneshot;
 use wf_core::id::WorkforceId;
 
-use super::check::CheckStage;
+use wf_core::event::CheckStage;
 
 /// Who holds the checks of each workforce and who waits for them. A workforce is in the map while
 /// a run holds its checks.
@@ -50,7 +50,7 @@ impl CheckTurns {
             };
             match stage {
                 CheckStage::Merge => waiting.merges.push_back(send),
-                CheckStage::Submission => waiting.submissions.push_back(send),
+                CheckStage::Submission { .. } => waiting.submissions.push_back(send),
             }
         }
         waits();
@@ -106,6 +106,10 @@ mod tests {
 
     use super::*;
 
+    const SUBMISSION: CheckStage = CheckStage::Submission {
+        session: wf_core::id::SessionId::from_bytes([9; 32]),
+    };
+
     fn workforce(seed: u8) -> WorkforceId {
         WorkforceId::from_bytes([seed; 32])
     }
@@ -121,13 +125,8 @@ mod tests {
     #[test]
     fn a_waiting_merge_runs_before_a_submission_that_waited_longer() {
         let turns = Arc::new(CheckTurns::default());
-        let running = poll(pin!(turns.take(
-            workforce(1),
-            CheckStage::Submission,
-            || ()
-        )))
-        .unwrap();
-        let mut submission = pin!(turns.take(workforce(1), CheckStage::Submission, || ()));
+        let running = poll(pin!(turns.take(workforce(1), SUBMISSION, || ()))).unwrap();
+        let mut submission = pin!(turns.take(workforce(1), SUBMISSION, || ()));
         let mut merge = pin!(turns.take(workforce(1), CheckStage::Merge, || ()));
         assert!(poll(submission.as_mut()).is_none());
         assert!(poll(merge.as_mut()).is_none());
@@ -148,14 +147,7 @@ mod tests {
         let mut second = pin!(turns.take(workforce(1), CheckStage::Merge, || ()));
         assert!(poll(first.as_mut()).is_none());
         assert!(poll(second.as_mut()).is_none());
-        assert!(
-            poll(pin!(turns.take(
-                workforce(2),
-                CheckStage::Submission,
-                || ()
-            )))
-            .is_some()
-        );
+        assert!(poll(pin!(turns.take(workforce(2), SUBMISSION, || ()))).is_some());
 
         drop(running);
         assert!(poll(second.as_mut()).is_none());
@@ -185,13 +177,8 @@ mod tests {
     #[test]
     fn a_run_that_stopped_waiting_hands_its_turn_on() {
         let turns = Arc::new(CheckTurns::default());
-        let running = poll(pin!(turns.take(
-            workforce(1),
-            CheckStage::Submission,
-            || ()
-        )))
-        .unwrap();
-        let mut submission = pin!(turns.take(workforce(1), CheckStage::Submission, || ()));
+        let running = poll(pin!(turns.take(workforce(1), SUBMISSION, || ()))).unwrap();
+        let mut submission = pin!(turns.take(workforce(1), SUBMISSION, || ()));
         assert!(poll(submission.as_mut()).is_none());
         {
             let mut merge = Box::pin(turns.take(workforce(1), CheckStage::Merge, || ()));

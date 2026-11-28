@@ -16,11 +16,11 @@ use crate::identity::{
 };
 use crate::item::{ItemState, Priority};
 use crate::name::{
-    AgentName, Handle, HarnessName, Label, LaneName, NameError, RecoveryLevelName, Requirement,
-    ReviewLevelName, TypeName,
+    AgentName, CommandName, Handle, HarnessName, Label, LaneName, NameError, RecoveryLevelName,
+    Requirement, ReviewLevelName, TypeName,
 };
 use crate::session::{CommitId, EndReason, SessionRole, Verdict};
-use crate::usage::Usage;
+use crate::usage::{ToolTime, Usage};
 
 pub const EVENT_VERSION: u16 = 2;
 
@@ -413,6 +413,77 @@ pub struct SessionUsage {
     pub usage: Usage,
 }
 
+/// Where the time of a session's turns went, counted with its `SessionUsage` from the same pass
+/// over the transcript. A later count of the same session replaces it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionTime {
+    pub session: SessionId,
+    pub tool_time: ToolTime,
+}
+
+/// What a run of the policy's checks on the merge of an item's work took, written by the daemon
+/// that ran it once the run ended. Durations only: what a check printed is about one machine's
+/// toolchain, and stays in its log there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckRun {
+    pub item: ItemId,
+    pub stage: CheckStage,
+    /// How long the run waited for the check worktree, which another run held.
+    pub waited_ms: u64,
+    /// The checks of the policy, in its order.
+    pub checks: Vec<CheckTime>,
+}
+
+/// When checks run, which decides their turn in the check worktree: a merge waits for less.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckStage {
+    /// As `session` submitted the work, before anyone reviewed it.
+    Submission { session: SessionId },
+    /// Before the target moves.
+    Merge,
+}
+
+/// One check of a run, and what came of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckTime {
+    pub name: CommandName,
+    pub outcome: CheckOutcome,
+}
+
+/// What a check did on the merge result, and for how long.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckOutcome {
+    Passed {
+        ms: u64,
+    },
+    Failed {
+        ms: u64,
+        /// How long it then ran on the target's own tree, to tell whose fault the failure is;
+        /// `None` when it did not run there: the merge result was that tree, or it passed there
+        /// before.
+        target_ms: Option<u64>,
+    },
+    /// Stopped at its timeout.
+    TimedOut {
+        ms: u64,
+    },
+    /// Not run: it passed on the same tree, in the same sandbox, before.
+    Skipped,
+}
+
+impl CheckOutcome {
+    /// How long the check ran, on the merge result and on the target's tree.
+    pub fn ms(&self) -> u64 {
+        match *self {
+            CheckOutcome::Passed { ms } | CheckOutcome::TimedOut { ms } => ms,
+            CheckOutcome::Failed { ms, target_ms } => ms.saturating_add(target_ms.unwrap_or(0)),
+            CheckOutcome::Skipped => 0,
+        }
+    }
+}
+
 /// The verdict of a review session or of a principal on the work submitted for an item.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reviewed {
@@ -491,6 +562,8 @@ pub enum EventBody {
     SessionUsage(SessionUsage),
     MentionsRead(MentionsRead),
     MemberJoined(MemberJoined),
+    SessionTime(SessionTime),
+    CheckRun(CheckRun),
     /// A body from a newer peer. Stored and relayed, ignored by the fold.
     Unknown {
         tag: u16,
@@ -526,6 +599,8 @@ mod tag {
     pub const SESSION_USAGE: u16 = 23;
     pub const MENTIONS_READ: u16 = 24;
     pub const MEMBER_JOINED: u16 = 25;
+    pub const SESSION_TIME: u16 = 26;
+    pub const CHECK_RUN: u16 = 27;
 }
 
 /// The wire form of a body: an explicit tag and a length-prefixed payload, so a peer can
@@ -562,6 +637,8 @@ impl EventBody {
             EventBody::MergeClaimed(_) => "MergeClaimed",
             EventBody::WorkforceRenamed(_) => "WorkforceRenamed",
             EventBody::SessionUsage(_) => "SessionUsage",
+            EventBody::SessionTime(_) => "SessionTime",
+            EventBody::CheckRun(_) => "CheckRun",
             EventBody::MentionsRead(_) => "MentionsRead",
             EventBody::MemberJoined(_) => "MemberJoined",
             EventBody::Unknown { .. } => "Unknown",
@@ -593,8 +670,10 @@ impl EventBody {
             | EventBody::Merged(_)
             | EventBody::TargetMoved(_)
             | EventBody::MergeClaimed(_)
+            | EventBody::CheckRun(_)
             | EventBody::WorkforceRenamed(_)
             | EventBody::SessionUsage(_)
+            | EventBody::SessionTime(_)
             | EventBody::MentionsRead(_)
             | EventBody::Unknown { .. } => None,
         }
@@ -625,7 +704,9 @@ impl EventBody {
             | EventBody::Merged(_)
             | EventBody::TargetMoved(_)
             | EventBody::MergeClaimed(_)
+            | EventBody::CheckRun(_)
             | EventBody::SessionUsage(_)
+            | EventBody::SessionTime(_)
             | EventBody::MentionsRead(_)
             | EventBody::MemberJoined(_)
             | EventBody::Unknown { .. } => None,
@@ -664,6 +745,8 @@ impl EventBody {
             EventBody::SessionUsage(body) => body.serialize(serializer),
             EventBody::MentionsRead(body) => body.serialize(serializer),
             EventBody::MemberJoined(body) => body.serialize(serializer),
+            EventBody::SessionTime(body) => body.serialize(serializer),
+            EventBody::CheckRun(body) => body.serialize(serializer),
             EventBody::Unknown { tag, payload } => (tag, payload).serialize(serializer),
         }
     }
@@ -695,6 +778,8 @@ impl EventBody {
             EventBody::SessionUsage(body) => (tag::SESSION_USAGE, encoding::encode(body)?),
             EventBody::MentionsRead(body) => (tag::MENTIONS_READ, encoding::encode(body)?),
             EventBody::MemberJoined(body) => (tag::MEMBER_JOINED, encoding::encode(body)?),
+            EventBody::SessionTime(body) => (tag::SESSION_TIME, encoding::encode(body)?),
+            EventBody::CheckRun(body) => (tag::CHECK_RUN, encoding::encode(body)?),
             EventBody::Unknown { tag, payload } => (*tag, payload.clone()),
         };
         Ok(TaggedBody { tag, payload })
@@ -728,6 +813,8 @@ impl EventBody {
             tag::SESSION_USAGE => EventBody::SessionUsage(encoding::decode(payload)?),
             tag::MENTIONS_READ => EventBody::MentionsRead(encoding::decode(payload)?),
             tag::MEMBER_JOINED => EventBody::MemberJoined(encoding::decode(payload)?),
+            tag::SESSION_TIME => EventBody::SessionTime(encoding::decode(payload)?),
+            tag::CHECK_RUN => EventBody::CheckRun(encoding::decode(payload)?),
             tag => EventBody::Unknown {
                 tag,
                 payload: tagged.payload,

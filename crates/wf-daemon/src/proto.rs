@@ -824,8 +824,8 @@ mod tests {
     const GOLDEN_REPLIES: [(&str, usize, &str); 12] = [
         (
             "State",
-            22332,
-            "bgz3apeqcbekyzbetc6ki5tybvrhedliypchgmbjwaazmivmigbq",
+            22341,
+            "yaulecixty4tgi5yn6gcjhuhcxzlryilsptvisxutoipfpcma57q",
         ),
         (
             "Permissions",

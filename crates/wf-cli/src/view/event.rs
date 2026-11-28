@@ -5,12 +5,14 @@ use std::collections::HashMap;
 use jiff::Timestamp;
 use serde::Serialize;
 use wf_core::activity::Entry;
-use wf_core::event::{Change, Event, EventBody, InviteKind, Link};
+use wf_core::event::{
+    Change, CheckOutcome, CheckRun, CheckStage, Event, EventBody, InviteKind, Link,
+};
 use wf_core::id::{CommentId, HashId, ItemId, SessionId};
 use wf_core::item::ItemEntry;
 use wf_core::session::{EndReason, Verdict};
 use wf_core::state::State;
-use wf_core::usage::Usage;
+use wf_core::usage::{ToolTime, Usage};
 
 use super::detail::{ActivityKind, ActivityView, activity_views};
 use super::timestamp;
@@ -209,6 +211,11 @@ pub fn describe(body: &EventBody) -> String {
             counted.session.short(),
             describe_usage(&counted.usage)
         ),
+        EventBody::SessionTime(counted) => format!(
+            "session {} ran tools for {}",
+            counted.session.short(),
+            describe_tool_time(&counted.tool_time)
+        ),
         EventBody::Reviewed(review) => {
             let verdict = match review.verdict {
                 Verdict::Approve => "approved",
@@ -238,6 +245,9 @@ pub fn describe(body: &EventBody) -> String {
             item(&claimed.item),
             claimed.commit.short()
         ),
+        EventBody::CheckRun(run) => {
+            format!("{} checked {}", item(&run.item), describe_check_run(run))
+        }
         EventBody::MentionsRead(read) => format!(
             "{} mentions read up to {}",
             item(&read.item),
@@ -289,6 +299,80 @@ pub fn describe_usage(usage: &Usage) -> String {
         parts.push(format!("{} failed", usage.failed_tool_calls));
     }
     parts.join(", ")
+}
+
+/// `at submission: fmt 1.2s passed, clippy skipped, test 3m failed (2m on the target), after 1m
+/// waiting for the check worktree`.
+pub fn describe_check_run(run: &CheckRun) -> String {
+    let stage = match run.stage {
+        CheckStage::Submission { .. } => "at submission",
+        CheckStage::Merge => "at the merge",
+    };
+    let checks: Vec<String> = run
+        .checks
+        .iter()
+        .map(|check| {
+            let outcome = match check.outcome {
+                CheckOutcome::Passed { ms } => format!("{} passed", text::duration(ms)),
+                CheckOutcome::Failed { ms, target_ms } => match target_ms {
+                    Some(target_ms) => format!(
+                        "{} failed ({} on the target)",
+                        text::duration(ms),
+                        text::duration(target_ms)
+                    ),
+                    None => format!("{} failed", text::duration(ms)),
+                },
+                CheckOutcome::TimedOut { ms } => format!("{} timed out", text::duration(ms)),
+                CheckOutcome::Skipped => "skipped, passed on the same tree".to_string(),
+            };
+            format!("{} {outcome}", check.name)
+        })
+        .collect();
+    let mut described = format!("{stage}: {}", checks.join(", "));
+    if run.waited_ms > 0 {
+        described.push_str(&format!(
+            ", after {} waiting for the check worktree",
+            text::duration(run.waited_ms)
+        ));
+    }
+    described
+}
+
+/// The commands named by [`describe_tool_time`] and in `wf stats`, the longest first.
+pub const TOP_COMMANDS: usize = 3;
+
+/// `1h45m (cargo test 1h02m, cargo build 18m, git 6m, ...)`: the time tools ran, and the
+/// commands that ran longest.
+pub fn describe_tool_time(tool_time: &ToolTime) -> String {
+    let total = text::duration(tool_time.total_ms);
+    match top_commands(&tool_time.by_command) {
+        Some(commands) => format!("{total} ({commands})"),
+        None => total,
+    }
+}
+
+/// `cargo test 1h02m, cargo build 18m, git 6m, ...`: the [`TOP_COMMANDS`] commands that ran
+/// longest, and `...` when there are more. `None` without commands.
+pub fn top_commands<'a>(
+    by_command: impl IntoIterator<Item = (&'a String, &'a u64)>,
+) -> Option<String> {
+    let mut commands: Vec<(&String, u64)> = by_command
+        .into_iter()
+        .map(|(command, millis)| (command, *millis))
+        .collect();
+    if commands.is_empty() {
+        return None;
+    }
+    commands.sort_by(|(a, a_millis), (b, b_millis)| b_millis.cmp(a_millis).then(a.cmp(b)));
+    let mut parts: Vec<String> = commands
+        .iter()
+        .take(TOP_COMMANDS)
+        .map(|(command, millis)| format!("{command} {}", text::duration(*millis)))
+        .collect();
+    if commands.len() > TOP_COMMANDS {
+        parts.push("...".to_string());
+    }
+    Some(parts.join(", "))
 }
 
 /// `comments` holds the text of the comments in the log, for the comment that says why.
@@ -346,7 +430,9 @@ pub fn event_view(
         | EventBody::Merged(_)
         | EventBody::TargetMoved(_)
         | EventBody::MergeClaimed(_)
+        | EventBody::CheckRun(_)
         | EventBody::SessionUsage(_)
+        | EventBody::SessionTime(_)
         | EventBody::MentionsRead(_)
         | EventBody::Unknown { .. } => None,
     };

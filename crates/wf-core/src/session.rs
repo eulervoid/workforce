@@ -10,7 +10,7 @@ use crate::crdt::{Lww, Stamp};
 use crate::id::{HashVisitor, ItemId, SessionId};
 use crate::identity::{Actor, AgentId, DeviceKey};
 use crate::name::ReviewStepName;
-use crate::usage::Usage;
+use crate::usage::{ToolTime, Usage};
 
 const GIT_OID_LEN: usize = 20;
 const SHORT_COMMIT_LEN: usize = 8;
@@ -365,6 +365,8 @@ pub struct Session {
     pub(crate) head: Option<NamedHead>,
     /// What the session used, by the latest count.
     pub(crate) usage: Option<Lww<Usage>>,
+    /// Where the time of its turns went, by the latest count.
+    pub(crate) tool_time: Option<Lww<ToolTime>>,
 }
 
 /// A head as the log names it, and when.
@@ -444,6 +446,22 @@ impl Session {
                 existing.set(usage, stamp);
             }
             None => self.usage = Some(Lww::new(usage, stamp)),
+        }
+    }
+
+    /// Where the time of the session's turns went, as the latest count of its transcript has it;
+    /// `None` until its daemon counted it, or while only a counting from before tool time was
+    /// counted has.
+    pub fn tool_time(&self) -> Option<&ToolTime> {
+        self.tool_time.as_ref().map(Lww::value)
+    }
+
+    pub(crate) fn count_tool_time(&mut self, tool_time: ToolTime, stamp: Stamp) {
+        match &mut self.tool_time {
+            Some(existing) => {
+                existing.set(tool_time, stamp);
+            }
+            None => self.tool_time = Some(Lww::new(tool_time, stamp)),
         }
     }
 }

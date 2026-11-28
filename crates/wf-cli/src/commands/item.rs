@@ -513,6 +513,7 @@ fn show(json: bool, mode: Mode, workspace: &Workspace, id: ItemId) -> anyhow::Re
                 &state.inbox(workspace.principal()),
                 item,
                 &events,
+                wf_store::now_ms(),
             );
             detail.set_merging(view::merging(
                 state,

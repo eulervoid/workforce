@@ -12,8 +12,9 @@ use serde::Serialize;
 
 use crate::body::{Body, BodyError, StepId};
 use crate::event::{
-    AgentDefined, Change, CommentKind, EVENT_VERSION, Event, EventBody, Genesis, InviteKind,
-    ItemCreated, ItemEdited, ItemLinked, ItemMoved, Link, MAX_EVENT_LEN, MemberAccepted,
+    AgentDefined, Change, CheckStage, CommentKind, EVENT_VERSION, Event, EventBody, Genesis,
+    InviteKind, ItemCreated, ItemEdited, ItemLinked, ItemMoved, Link, MAX_EVENT_LEN,
+    MemberAccepted,
 };
 use crate::hlc::HLC_TOLERANCE_MS;
 use crate::id::{CommentId, EventId, HashId, ItemId, SessionId, WorkforceId};
@@ -120,6 +121,8 @@ pub enum Invalid {
     UnknownItem(ItemId),
     #[error("unknown session {0}")]
     UnknownSession(SessionId),
+    #[error("session {0} is of another item")]
+    SessionOfAnotherItem(SessionId),
     #[error("session {0} is not a session of this agent on this device")]
     SessionMismatch(SessionId),
     #[error(
@@ -517,7 +520,9 @@ impl State {
             | EventBody::Merged(_)
             | EventBody::TargetMoved(_)
             | EventBody::MergeClaimed(_)
+            | EventBody::CheckRun(_)
             | EventBody::SessionUsage(_)
+            | EventBody::SessionTime(_)
             | EventBody::MentionsRead(_)
             | EventBody::Unknown { .. } => self.check_author(event)?,
         }
@@ -799,22 +804,39 @@ impl State {
                     Ok(())
                 }
             }
-            EventBody::SessionUsage(counted) => {
-                let session = workforce
+            EventBody::SessionUsage(crate::event::SessionUsage { session, .. })
+            | EventBody::SessionTime(crate::event::SessionTime { session, .. }) => {
+                let folded = workforce
                     .sessions
-                    .get(&counted.session)
-                    .ok_or(Invalid::UnknownSession(counted.session))?;
-                if session.agent().principal
-                    == workforce.canonical(&event.content.actor.principal())
+                    .get(session)
+                    .ok_or(Invalid::UnknownSession(*session))?;
+                if folded.agent().principal == workforce.canonical(&event.content.actor.principal())
                 {
                     Ok(())
                 } else {
-                    Err(Invalid::SessionOfAnotherPrincipal(counted.session))
+                    Err(Invalid::SessionOfAnotherPrincipal(*session))
                 }
             }
             EventBody::Reviewed(crate::event::Reviewed { item, .. })
             | EventBody::Merged(crate::event::Merged { item, .. })
             | EventBody::MergeClaimed(crate::event::MergeClaimed { item, .. }) => known_item(item),
+            EventBody::CheckRun(run) => {
+                known_item(&run.item)?;
+                match run.stage {
+                    CheckStage::Submission { session } => {
+                        let submitted = workforce
+                            .sessions
+                            .get(&session)
+                            .ok_or(Invalid::UnknownSession(session))?;
+                        if submitted.item() == run.item {
+                            Ok(())
+                        } else {
+                            Err(Invalid::SessionOfAnotherItem(session))
+                        }
+                    }
+                    CheckStage::Merge => Ok(()),
+                }
+            }
             EventBody::TargetMoved(_) => Ok(()),
             EventBody::ItemEdited(ItemEdited { item, .. })
             | EventBody::ItemMoved(ItemMoved { item, .. })
@@ -1041,7 +1063,9 @@ impl State {
                 | EventBody::Merged(_)
                 | EventBody::TargetMoved(_)
                 | EventBody::MergeClaimed(_)
+                | EventBody::CheckRun(_)
                 | EventBody::SessionUsage(_)
+                | EventBody::SessionTime(_)
                 | EventBody::MentionsRead(_)
                 | EventBody::Unknown { .. } => Ok(()),
             };
@@ -1083,7 +1107,9 @@ impl State {
             | EventBody::Merged(_)
             | EventBody::TargetMoved(_)
             | EventBody::MergeClaimed(_)
+            | EventBody::CheckRun(_)
             | EventBody::SessionUsage(_)
+            | EventBody::SessionTime(_)
             | EventBody::MentionsRead(_) => Err(PolicyViolation::AgentCannotWrite(body.name())),
             EventBody::SessionEnded(ended) if ended.session != *session => {
                 Err(PolicyViolation::SessionEndsAnother)
@@ -1362,7 +1388,9 @@ impl State {
             | EventBody::Merged(_)
             | EventBody::TargetMoved(_)
             | EventBody::MergeClaimed(_)
-            | EventBody::SessionUsage(_) => Ok(()),
+            | EventBody::CheckRun(_)
+            | EventBody::SessionUsage(_)
+            | EventBody::SessionTime(_) => Ok(()),
             EventBody::MentionsRead(read) => {
                 let item = item_of(&read.item)?;
                 because_on(item, Some(read.up_to))

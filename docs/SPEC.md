@@ -322,6 +322,8 @@ statement cannot be replayed into another workforce; an invite proof covers `wf/
 | 23 | `SessionUsage` | `session`, `usage`: what the session used, as its daemon counted it from the transcript (section 13): `counting`, the version of the counting; `tokens`, per model (`model: Option`, none when the harness does not say), `input`, `output`, `thought`, `cache_read`, `cache_write`; `cost: {currency → millionths}`; `turns`, `turns_without_tokens`, `turns_without_cost`; `turn_time_ms`, prompt to response, summed over turns; `tool_calls`, `failed_tool_calls` |
 | 24 | `MentionsRead` | `item`, `up_to: CommentId`: a principal read the mentions on the item up to that comment, that one included, without answering them (section 8). Admitted when `up_to` is in the causal past of the event |
 | 25 | `MemberJoined` | `invite: EventId`, a `Member` invite; `proof` by the invite key, as for `DeviceBound`; `accepted: Signed<MemberAccepted>`: `invite`, `device`, signed by the new member's principal key, the event's actor. Binds the author device to the new member, whose handle is the invite's (section 14) |
+| 26 | `SessionTime` | `session`, `tool_time`: where the time of the session's turns went, counted with its `SessionUsage` from the same pass over the transcript (section 13): `counting`, the same as the usage's; `total_ms`, the union of its tool calls' intervals within turns; `by_kind: {ToolKind → ms}` (ACP's kinds: `read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode`, `other`); `by_command: {key → ms}` for `execute` calls, each a union as `total_ms` is |
+| 27 | `CheckRun` | `item`, `stage` (`Submission{session}`, `Merge`), `waited_ms`, how long the run waited for the check worktree, and `checks`, per check of the policy in its order its `name` and `outcome`: `Passed{ms}`, `Failed{ms, target_ms: Option}` (its run on the target's own tree, none when it did not run there), `TimedOut{ms}`, or `Skipped`, as it passed on the same tree before. Written by the daemon that ran the checks once the run ended (section 10) |
 
 * `Signed<T>` = `statement`, `signer: PrincipalKey`, `signature`.
 * `MemberSeed` = `principal`, `handle`, `devices`, `previous: Vec<PrincipalKey>` (keys the member
@@ -1205,7 +1207,11 @@ request says why.
   (`failed_check_runs`: one `CheckFailure` comment is one run), or when its type has no open state,
   failures go to the principal instead of back to the agent; at submission the session then parks on
   the blocker.
-* A check's result is about one machine's toolchain, so nothing else goes into the log.
+* A check's output is about one machine's toolchain, so it stays in its log. What a run took goes
+  into the log, once the run ended, as a `CheckRun` (section 6): per check its name, outcome and
+  duration, its run on the target's tree after a failure, and how long the run waited for the
+  check worktree. A check that did not run because it passed on the same tree is `Skipped`, not a
+  run of no time. A run the daemon lost by stopping writes nothing.
 * `wf check [<name>...]` runs the checks on the checkout it is run in, as it is, and prints a mark per
   check with the end of each failure's output: in a session in the session's sandbox, otherwise in
   `[sandbox]`. Agents are told not to run the whole suite while they work, since submitting
@@ -1622,8 +1628,22 @@ requests and the time from its first work session to done, and what its sessions
 * **Cost**: the harness's estimate, such as Claude Code's at list price, not what was paid; shown
   as `estimated`. Each currency is summed apart; currencies are never added up.
 * **Time in turns**: from each prompt to its response, the time the agent worked, apart from the
-  wall clock of the session.
+  wall clock of the session, split as the latest `SessionTime` of each session says (section 13):
+  `time in turns 2h10m: model 25m · tools 1h45m (cargo test 1h02m, cargo build 18m, git 6m, ...)`.
+  The model's time is the turn time without the tools' and never below zero; the harness does not
+  split thinking from writing. It sums only sessions with a `SessionUsage` and a `SessionTime` of
+  the same `counting`, so both parts come from the same turns; the others are `time not counted
+  yet`, never time without tools. The time per kind and per command can add up to more than the
+  tools', as calls at the same time each count it there and once in the tools.
 * **Tool calls**, and those that ended failed, denied ones included.
+* **Checks**, from the item's `CheckRun`s (section 10): the runs at submission and at the merge, the
+  time each check ran, a failure's run on the target's tree included, the checks skipped as they
+  passed on the same tree, and the time the runs waited for the check worktree.
+* **The item's own time**, on the wall clock of its events up to its end or to now, each part
+  counting overlapping spans once: before its first session; in sessions; waiting on a principal,
+  a blocker that waits on one until its resolution and a principal's review from the submission or
+  agent verdict it came after to the principal's verdict, or to now while the review waits on
+  them; and from the approval to the merge.
 
 What is not known is said, not estimated: tokens and cost name the turns the harness did not
 report them for (`$4.12 estimated, 2 turns unreported`), and a session without a count yet (live,
@@ -1887,6 +1907,20 @@ directory to write to also goes in `allow_write`.
   * **Turn time**, from each prompt to its response: the time the agent worked, apart from the
     session's wall clock. A turn left without a response ends at the last line of its connection.
   * **Tool calls**, and those that ended `failed` or were denied.
+  * **Tool time**, written as a `SessionTime` from the same pass and with the same `counting`: each
+    tool call runs from the line that brings its whole input (Claude's `tool_call` comes while the
+    model still writes it, with an empty `rawInput`, and the input in an update) to the update
+    that says it `completed` or `failed`, within its turn; a call without an end ends with its
+    turn. `total_ms` is the union of the calls, so calls at the same time count once; `by_kind`,
+    per ACP kind, and `by_command`, per command of `execute` calls, are each a union of their own
+    calls, so together they can be more than `total_ms`. A command's key is the program of each
+    command in it, with the subcommand for `cargo` and `wf` (`cargo test`, `wf work submit`),
+    joined by the operators between them (`cargo fmt && cargo test`), as no line says how long each
+    part of a chain ran. Arguments never go into a key; left out are `cd`, variable assignments,
+    the commands a pipeline sends its output to, the text of a here document, and a key that
+    repeats the one before. The model's time, the rest of the turn, is not stored.
+  * A count of an older `counting`, or a session with a `SessionUsage` and no `SessionTime`, is
+    counted again at start; only what differs from the log is written.
 * Real isolation of donor agents is OS-level, beyond what ACP routes through the client (M7).
 
 ## 14. Connectivity

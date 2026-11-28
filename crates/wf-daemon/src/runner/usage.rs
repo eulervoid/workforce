@@ -1,22 +1,22 @@
 //! Counting what a session used from its transcript, which never leaves this device, into a
-//! `SessionUsage` that every device reads (SPEC §13).
+//! `SessionUsage` and a `SessionTime` that every device reads (SPEC §13).
 
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 
-use wf_core::event::{EventBody, SessionUsage};
+use wf_core::event::{EventBody, SessionTime, SessionUsage};
 use wf_core::id::{HashId, SessionId, WorkforceId};
 use wf_core::identity::Actor;
 use wf_core::session::Session;
-use wf_core::usage::Usage;
 use wf_harness::TranscriptEntry;
+use wf_harness::usage::Count;
 
 use super::{SessionError, blocking};
 use crate::{Daemon, Loaded};
 
 impl Daemon {
-    /// Counts `session`, which ran on this device and ended, from its transcript, unless the log
-    /// has that count already. Called once its harness has closed, so that the transcript is
+    /// Counts `session`, which ran on this device and ended, from its transcript, into what it
+    /// used and where its time went, each unless the log has that count already. Called once its harness has closed, so that the transcript is
     /// whole; a failure is only logged, and the next daemon start tries again.
     pub(super) async fn count_usage(
         &self,
@@ -47,19 +47,24 @@ impl Daemon {
             return Ok(());
         }
         let path = self.launch.data_dir.transcript(&workforce, session);
-        let Some(usage) = blocking(move || count_transcript(&path)).await?? else {
+        let Some(Count { usage, tool_time }) = blocking(move || count_transcript(&path)).await??
+        else {
             return Ok(());
         };
-        if folded.usage() == Some(&usage) {
+        let mut bodies = Vec::new();
+        if folded.usage() != Some(&usage) {
+            bodies.push(EventBody::SessionUsage(SessionUsage { session, usage }));
+        }
+        if folded.tool_time() != Some(&tool_time) {
+            bodies.push(EventBody::SessionTime(SessionTime { session, tool_time }));
+        }
+        if bodies.is_empty() {
             return Ok(());
         }
         let principal = self.principal_of_device(&state)?;
-        self.author(
-            loaded,
-            Actor::Daemon(principal),
-            EventBody::SessionUsage(SessionUsage { session, usage }),
-        )
-        .await?;
+        for body in bodies {
+            self.author(loaded, Actor::Daemon(principal), body).await?;
+        }
         Ok(())
     }
 
@@ -82,17 +87,22 @@ impl Daemon {
     }
 }
 
-/// Whether the log has no count of `session` by this version of the counting.
+/// Whether the log has no count of `session` by this version of the counting, of what it used or
+/// of where its time went.
 fn needs_counting(session: &Session) -> bool {
+    let counting = wf_harness::usage::COUNTING;
     session
         .usage()
-        .is_none_or(|usage| usage.counting < wf_harness::usage::COUNTING)
+        .is_none_or(|usage| usage.counting < counting)
+        || session
+            .tool_time()
+            .is_none_or(|tool_time| tool_time.counting < counting)
 }
 
 /// What the transcript at `path` says its session used; `None` when there is no transcript. A
 /// line that is not an entry, as the last one of a daemon that stopped while writing it, is left
 /// out.
-fn count_transcript(path: &Path) -> Result<Option<Usage>, SessionError> {
+fn count_transcript(path: &Path) -> Result<Option<Count>, SessionError> {
     let file = match std::fs::File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),

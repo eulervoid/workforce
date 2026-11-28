@@ -76,6 +76,7 @@ impl ActivityIndex {
             | EventBody::Reviewed(_)
             | EventBody::Merged(_)
             | EventBody::MergeClaimed(_)
+            | EventBody::CheckRun(_)
             | EventBody::Genesis(_)
             | EventBody::TargetMoved(_)
             | EventBody::PolicySet(_)
@@ -88,6 +89,7 @@ impl ActivityIndex {
             | EventBody::DeviceProfile(_)
             | EventBody::ForkAnnounced(_)
             | EventBody::SessionUsage(_)
+            | EventBody::SessionTime(_)
             | EventBody::MentionsRead(_)
             | EventBody::Unknown { .. } => None,
         };

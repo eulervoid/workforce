@@ -58,7 +58,29 @@ expression: "Envelope::new(&detail)"
         "turns_without_cost": 0,
         "turn_time_ms": 0,
         "tool_calls": 0,
-        "failed_tool_calls": 0
+        "failed_tool_calls": 0,
+        "time": {
+          "counted": 0,
+          "uncounted": 0,
+          "turn_time_ms": 0,
+          "tool_time_ms": 0,
+          "by_kind": {},
+          "by_command": {}
+        }
+      },
+      "checks": {
+        "at_submission": 0,
+        "at_merge": 0,
+        "ran_ms": 0,
+        "waited_ms": 0,
+        "by_check": {},
+        "skipped": 0
+      },
+      "time": {
+        "before_sessions_ms": 0,
+        "in_sessions_ms": 0,
+        "waiting_on_principal_ms": 0,
+        "approval_to_merge_ms": null
       }
     },
     "waiting": [],

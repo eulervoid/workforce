@@ -1,4 +1,4 @@
-use crate::event::Event;
+use crate::event::{Event, EventBody};
 use crate::id::{ItemId, SessionId};
 use crate::identity::AgentId;
 use crate::item::ItemState;
@@ -107,7 +107,7 @@ fn item_stats_count_rounds_and_the_time_to_done() {
         end_session(second, EndReason::Submitted),
     );
     assert_eq!(
-        state.item_stats(item),
+        state.item_stats(item, 0),
         Some(ItemStats {
             sessions: 2,
             submissions: 2,
@@ -115,14 +115,24 @@ fn item_stats_count_rounds_and_the_time_to_done() {
             lead_ms: None,
             usage: UsageStats {
                 uncounted: 2,
+                time: crate::stats::TimeStats {
+                    uncounted: 2,
+                    ..Default::default()
+                },
                 ..UsageStats::default()
             },
+            time: crate::stats::ItemTime {
+                before_sessions_ms: HOUR,
+                in_sessions_ms: 2 * HOUR,
+                ..Default::default()
+            },
+            ..ItemStats::default()
         })
     );
     fixture.apply(&mut state, 0, 6 * HOUR, moved(item, ItemState::Done));
     fixture.apply(&mut state, 0, 7 * HOUR, archive(item));
     // From the first session to done, and still for the archived item.
-    assert_eq!(state.item_stats(item).unwrap().lead_ms, Some(4 * HOUR));
+    assert_eq!(state.item_stats(item, 0).unwrap().lead_ms, Some(4 * HOUR));
 }
 
 #[test]
@@ -132,7 +142,7 @@ fn check_failures_count_as_change_requests() {
     let item = item_id(&fixture.apply(&mut state, 0, HOUR, create("task", "work")));
     fixture.apply(&mut state, 0, 2 * HOUR, change_request(item, "rename"));
     fixture.apply(&mut state, 0, 2 * HOUR, check_failure(item, "cargo test"));
-    assert_eq!(state.item_stats(item).unwrap().change_requests, 2);
+    assert_eq!(state.item_stats(item, 0).unwrap().change_requests, 2);
 }
 
 /// What a session used: `turns` turns of `output` output tokens, of which `without_cost` reported
@@ -220,7 +230,7 @@ fn usage_sums_the_counts_of_every_session_of_any_device_and_leaves_out_what_is_u
     let live = item_id(&fixture.apply(&mut state, 0, now - HOUR, create("task", "live")));
     fixture.apply(&mut state, 0, now - HOUR, start_session("coder", live));
 
-    let usage = state.item_stats(whole).unwrap().usage;
+    let usage = state.item_stats(whole, 0).unwrap().usage;
     assert_eq!((usage.counted, usage.uncounted), (2, 0));
     assert_eq!(usage.tokens.output, 400);
     assert_eq!(usage.cost.get("USD"), Some(&3_000_000));
@@ -228,10 +238,10 @@ fn usage_sums_the_counts_of_every_session_of_any_device_and_leaves_out_what_is_u
     assert_eq!(usage.turn_time_ms, 4 * 60_000);
     assert_eq!((usage.tool_calls, usage.failed_tool_calls), (8, 2));
     assert_eq!(usage.whole_cost(), Some(("USD", 3_000_000)));
-    let usage = state.item_stats(partial).unwrap().usage;
+    let usage = state.item_stats(partial, 0).unwrap().usage;
     assert_eq!((usage.turns, usage.turns_without_cost), (9, 2));
     assert_eq!(usage.whole_cost(), None);
-    let usage = state.item_stats(live).unwrap().usage;
+    let usage = state.item_stats(live, 0).unwrap().usage;
     assert_eq!((usage.counted, usage.uncounted), (0, 1));
 
     let coder = AgentId {
@@ -270,7 +280,7 @@ fn a_done_item_whose_sessions_had_no_turn_has_no_cost_to_know() {
     fixture.apply(&mut state, 0, now - HOUR, count_usage(session, usage(0, 0)));
     fixture.apply(&mut state, 0, now - HOUR, moved(item, ItemState::Done));
 
-    let usage = state.item_stats(item).unwrap().usage;
+    let usage = state.item_stats(item, 0).unwrap().usage;
     assert_eq!((usage.counted, usage.turns), (1, 0));
     assert!(usage.cost.is_empty());
     let project = state.project_stats(now);
@@ -297,8 +307,187 @@ fn costs_in_different_currencies_are_not_added_up() {
         counted.cost.insert(currency.into(), 1_000_000);
         fixture.apply(&mut state, 0, HOUR, count_usage(session, counted));
     }
-    let usage = state.item_stats(item).unwrap().usage;
+    let usage = state.item_stats(item, 0).unwrap().usage;
     assert_eq!(usage.cost.len(), 2);
     assert_eq!(usage.cost.get("EUR"), Some(&1_000_000));
     assert_eq!(usage.whole_cost(), None);
+}
+
+fn commit(byte: u8) -> crate::session::CommitId {
+    let text: String = std::iter::repeat_n(format!("{byte:02x}"), 20).collect();
+    crate::session::CommitId::Git(text.parse().unwrap())
+}
+
+fn check(name: &str, outcome: crate::event::CheckOutcome) -> crate::event::CheckTime {
+    crate::event::CheckTime {
+        name: crate::name::CommandName::new(name).unwrap(),
+        outcome,
+    }
+}
+
+#[test]
+fn an_items_time_splits_into_before_its_sessions_in_them_waiting_and_up_to_the_merge() {
+    use crate::event::{CheckOutcome, CheckRun, CheckStage};
+    use crate::session::Verdict;
+    use crate::stats::{CheckStats, ItemTime};
+
+    let fixture = Fixture::new(1);
+    let mut state = fixture.state();
+    fixture.apply(&mut state, 0, 0, define_agent("coder"));
+    let item = item_id(&fixture.apply(
+        &mut state,
+        0,
+        HOUR,
+        create_reviewed("task", "work", "manual"),
+    ));
+    let session = session_id(&fixture.apply(&mut state, 0, 3 * HOUR, start_session("coder", item)));
+    // A blocker that waits on the principal for an hour, while the session runs.
+    let blocked = fixture.apply(&mut state, 0, 4 * HOUR, blocker(item, "which one?"));
+    fixture.apply(
+        &mut state,
+        0,
+        5 * HOUR,
+        resolving(item, "this one", &[blocked.id().into()]),
+    );
+    fixture.apply(&mut state, 0, 6 * HOUR, submit_session(session, commit(1)));
+    fixture.apply(
+        &mut state,
+        0,
+        6 * HOUR,
+        EventBody::CheckRun(CheckRun {
+            item,
+            stage: CheckStage::Submission { session },
+            waited_ms: 60_000,
+            checks: vec![
+                check("fmt", CheckOutcome::Skipped),
+                check(
+                    "test",
+                    CheckOutcome::Failed {
+                        ms: 600_000,
+                        target_ms: Some(300_000),
+                    },
+                ),
+            ],
+        }),
+    );
+    // The principal reviews two hours after the submission; the merge comes an hour later.
+    fixture.apply(
+        &mut state,
+        0,
+        8 * HOUR,
+        verdict(item, commit(1), Verdict::Approve),
+    );
+    fixture.apply(
+        &mut state,
+        0,
+        9 * HOUR,
+        EventBody::CheckRun(CheckRun {
+            item,
+            stage: CheckStage::Merge,
+            waited_ms: 0,
+            checks: vec![check("test", CheckOutcome::Passed { ms: 120_000 })],
+        }),
+    );
+    fixture.apply(&mut state, 0, 9 * HOUR, merged(item, commit(1), commit(2)));
+    fixture.apply(&mut state, 0, 9 * HOUR, moved(item, ItemState::Done));
+
+    let stats = state.item_stats(item, 30 * HOUR).unwrap();
+    assert_eq!(
+        stats.time,
+        ItemTime {
+            before_sessions_ms: 2 * HOUR,
+            in_sessions_ms: 3 * HOUR,
+            waiting_on_principal_ms: HOUR + 2 * HOUR,
+            approval_to_merge_ms: Some(HOUR),
+        },
+        "up to done, not to now"
+    );
+    assert_eq!(
+        stats.checks,
+        CheckStats {
+            at_submission: 1,
+            at_merge: 1,
+            ran_ms: 600_000 + 300_000 + 120_000,
+            waited_ms: 60_000,
+            by_check: [(
+                crate::name::CommandName::new("test").unwrap(),
+                600_000 + 300_000 + 120_000
+            )]
+            .into(),
+            skipped: 1,
+        }
+    );
+}
+
+#[test]
+fn a_review_that_waits_for_the_principal_counts_up_to_now() {
+    let fixture = Fixture::new(1);
+    let mut state = fixture.state();
+    fixture.apply(&mut state, 0, 0, define_agent("coder"));
+    let item = item_id(&fixture.apply(&mut state, 0, 0, create_reviewed("task", "work", "manual")));
+    let session = session_id(&fixture.apply(&mut state, 0, HOUR, start_session("coder", item)));
+    fixture.apply(&mut state, 0, 2 * HOUR, submit_session(session, commit(1)));
+    fixture.apply(&mut state, 0, 2 * HOUR, moved(item, ItemState::Review));
+    let time = state.item_stats(item, 5 * HOUR).unwrap().time;
+    assert_eq!(time.waiting_on_principal_ms, 3 * HOUR);
+    assert_eq!(time.approval_to_merge_ms, None);
+}
+
+#[test]
+fn the_time_of_sessions_sums_those_whose_count_splits_it() {
+    use crate::usage::{ToolKind, ToolTime};
+
+    let fixture = Fixture::new(1);
+    let mut state = fixture.state();
+    fixture.apply(&mut state, 0, 0, define_agent("coder"));
+    let item = item_id(&fixture.apply(&mut state, 0, 0, create("task", "work")));
+    let timed = session_id(&fixture.apply(&mut state, 0, HOUR, start_session("coder", item)));
+    let older = session_id(&fixture.apply(&mut state, 0, HOUR, start_session("coder", item)));
+    for session in [timed, older] {
+        fixture.apply(
+            &mut state,
+            0,
+            2 * HOUR,
+            end_session(session, EndReason::Released),
+        );
+        let mut counted = usage(3, 10);
+        counted.turn_time_ms = HOUR;
+        counted.counting = 2;
+        fixture.apply(&mut state, 0, 2 * HOUR, count_usage(session, counted));
+    }
+    // `older` was counted again for its usage, by the newer counting, but not yet for its time.
+    let tool_time = ToolTime {
+        counting: 2,
+        total_ms: 40 * 60_000,
+        by_kind: [(ToolKind::Execute, 40 * 60_000), (ToolKind::Read, 60_000)].into(),
+        by_command: [("cargo test".to_string(), 30 * 60_000)].into(),
+    };
+    fixture.apply(
+        &mut state,
+        0,
+        2 * HOUR,
+        count_time(timed, tool_time.clone()),
+    );
+    fixture.apply(
+        &mut state,
+        0,
+        2 * HOUR,
+        count_time(
+            older,
+            ToolTime {
+                counting: 1,
+                ..tool_time.clone()
+            },
+        ),
+    );
+    let time = state.item_stats(item, 3 * HOUR).unwrap().usage.time;
+    assert_eq!((time.counted, time.uncounted), (1, 1));
+    assert_eq!(
+        time.turn_time_ms, HOUR,
+        "the turns of the timed session only"
+    );
+    assert_eq!(time.tool_time_ms, 40 * 60_000);
+    assert_eq!(time.model_time_ms(), 20 * 60_000);
+    assert_eq!(time.by_kind, tool_time.by_kind);
+    assert_eq!(time.by_command, tool_time.by_command);
 }

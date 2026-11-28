@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::Notify;
 use tokio::task::AbortHandle;
-use wf_core::event::{CommentKind, Commented, EventBody};
+use wf_core::event::{CheckStage, CommentKind, Commented, EventBody};
 use wf_core::id::{CommentId, HashId, ItemId, SessionId, WorkforceId};
 use wf_core::identity::Actor;
 use wf_core::lifecycle::{AfterFailedChecks, Finish};
@@ -16,7 +16,7 @@ use wf_core::session::CommitId;
 use wf_core::told::Told;
 use wf_vcs::{GitCli, MergeTree};
 
-use super::check::{Blame, CheckStage, FailedCheck, told_all};
+use super::check::{Blame, FailedCheck, told_all};
 use super::{SessionError, blocking};
 use crate::proto::EndAnswer;
 use crate::{Daemon, Loaded};
@@ -248,7 +248,11 @@ impl Daemon {
         checks: &[CheckConfig],
     ) -> Result<Option<Checks>, SessionError> {
         let Submission {
-            workforce, commit, ..
+            workforce,
+            session,
+            item,
+            commit,
+            ..
         } = *submission;
         let (target, chain) = self
             .read(loaded, |state| {
@@ -267,11 +271,13 @@ impl Daemon {
             MergeTree::Clean { base, tree } => {
                 self.check_merge(
                     workforce,
+                    loaded,
+                    item,
                     &repository,
                     checks,
                     base,
                     tree,
-                    CheckStage::Submission,
+                    CheckStage::Submission { session },
                     |_| {},
                 )
                 .await?

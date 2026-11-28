@@ -539,6 +539,11 @@ pub fn count_usage(session: SessionId, usage: Usage) -> EventBody {
 }
 
 /// A work session ends with `reason`, naming where its branch is.
+/// Where the time of `session`'s turns went, as its daemon counted it.
+pub fn count_time(session: SessionId, tool_time: crate::usage::ToolTime) -> EventBody {
+    EventBody::SessionTime(crate::event::SessionTime { session, tool_time })
+}
+
 pub fn end_session_at(session: SessionId, reason: EndReason, head: CommitId) -> EventBody {
     EventBody::SessionEnded(SessionEnded {
         session,

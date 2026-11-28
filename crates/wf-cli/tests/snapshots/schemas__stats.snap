@@ -28,7 +28,15 @@ expression: "Envelope::new(view::stats_view(&state, 10_000))"
         "turns_without_cost": 0,
         "turn_time_ms": 0,
         "tool_calls": 0,
-        "failed_tool_calls": 0
+        "failed_tool_calls": 0,
+        "time": {
+          "counted": 0,
+          "uncounted": 1,
+          "turn_time_ms": 0,
+          "tool_time_ms": 0,
+          "by_kind": {},
+          "by_command": {}
+        }
       },
       "median_done_cost": {},
       "done_cost_unknown": 0
@@ -57,7 +65,15 @@ expression: "Envelope::new(view::stats_view(&state, 10_000))"
           "turns_without_cost": 0,
           "turn_time_ms": 0,
           "tool_calls": 0,
-          "failed_tool_calls": 0
+          "failed_tool_calls": 0,
+          "time": {
+            "counted": 0,
+            "uncounted": 1,
+            "turn_time_ms": 0,
+            "tool_time_ms": 0,
+            "by_kind": {},
+            "by_command": {}
+          }
         }
       }
     ],
@@ -89,7 +105,29 @@ expression: "Envelope::new(view::stats_view(&state, 10_000))"
           "turns_without_cost": 0,
           "turn_time_ms": 0,
           "tool_calls": 0,
-          "failed_tool_calls": 0
+          "failed_tool_calls": 0,
+          "time": {
+            "counted": 0,
+            "uncounted": 1,
+            "turn_time_ms": 0,
+            "tool_time_ms": 0,
+            "by_kind": {},
+            "by_command": {}
+          }
+        },
+        "checks": {
+          "at_submission": 0,
+          "at_merge": 0,
+          "ran_ms": 0,
+          "waited_ms": 0,
+          "by_check": {},
+          "skipped": 0
+        },
+        "time": {
+          "before_sessions_ms": 1000,
+          "in_sessions_ms": 2000,
+          "waiting_on_principal_ms": 0,
+          "approval_to_merge_ms": null
         }
       }
     ]

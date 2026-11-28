@@ -119,6 +119,7 @@ fn live_item_detail() {
         &state.inbox(scenario.principal),
         item,
         &events,
+        0,
     );
     insta::assert_json_snapshot!("item_detail", Envelope::new(&detail));
 }
@@ -137,6 +138,7 @@ fn dependency_detail_shows_backlinks_and_dependents() {
         &state.inbox(scenario.principal),
         item,
         &events,
+        0,
     );
     insta::assert_json_snapshot!("dependency_detail", Envelope::new(&detail));
 }
@@ -220,6 +222,7 @@ fn a_pull_request_at_the_origin() {
         &state.inbox(fixture.founder.key()),
         item,
         &events,
+        0,
     );
     detail.set_merging(view::merging(&state, &merges, task, now));
     let status = view::status(

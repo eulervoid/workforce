@@ -189,10 +189,12 @@ impl State {
                     | EventBody::SessionStarted(_)
                     | EventBody::SessionEnded(_)
                     | EventBody::SessionUsage(_)
+                    | EventBody::SessionTime(_)
                     | EventBody::Reviewed(_)
                     | EventBody::Merged(_)
                     | EventBody::TargetMoved(_)
                     | EventBody::MergeClaimed(_)
+                    | EventBody::CheckRun(_)
                     | EventBody::Unknown { .. }
             )
         {
@@ -351,6 +353,7 @@ impl State {
                         ended: None,
                         head: None,
                         usage: None,
+                        tool_time: None,
                     },
                 );
             }
@@ -372,6 +375,11 @@ impl State {
             EventBody::SessionUsage(counted) => {
                 if let Some(session) = workforce.sessions.get_mut(&counted.session) {
                     session.count_usage(counted.usage.clone(), stamp);
+                }
+            }
+            EventBody::SessionTime(counted) => {
+                if let Some(session) = workforce.sessions.get_mut(&counted.session) {
+                    session.count_tool_time(counted.tool_time.clone(), stamp);
                 }
             }
             EventBody::Reviewed(review) => {
@@ -420,6 +428,11 @@ impl State {
             EventBody::TargetMoved(moved) => {
                 let cause = MoveCause::Push;
                 workforce.move_target(moved.commit, moved.onto, cause, content.author, stamp);
+            }
+            EventBody::CheckRun(run) => {
+                if let Some(item) = workforce.items.get_mut(&run.item) {
+                    item.check_runs.insert(id, run.clone());
+                }
             }
             EventBody::MergeClaimed(claimed) => {
                 if let Some(item) = workforce.items.get_mut(&claimed.item) {

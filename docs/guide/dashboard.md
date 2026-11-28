@@ -322,6 +322,27 @@ session on another machine counts as soon as its count arrives:
 * **in turns**: the time the agent spent working, from each prompt to its response;
 * **tool calls**, and how many failed or were denied.
 
+Where the time in turns went is counted with it: `time in turns 2h10m: model 25m · tools 1h45m
+(cargo test 1h02m, cargo build 18m, git 6m, ...)`. **Tools** is the time any tool call ran, from
+the moment its input was whole to its end, so calls at the same time count once. **Model** is the
+rest of the turn: no harness says how much of it was thinking and how much writing. The commands
+are what `execute` calls ran, by program, with the subcommand for `cargo` and `wf`: `cd`,
+variables set before a command and what a pipeline sends its output to are left out, and a chain
+keeps its commands, as `cargo fmt && cargo test`, since nothing says how long each part ran. Each
+command and each kind of tool counts the time its calls ran, so those at the same time each count
+it and the parts can add up to more than the tools. `wf stats` shows the model, the tools and the
+top three commands of each agent. Sessions counted before wf counted tool time are counted again
+when the daemon starts; until then they are `time not counted yet`, not time without tools.
+
+`wf item show` also says what the merge checks took, from each run the daemon wrote at submission
+and at the merge: `checks 3 runs in 12m (2 at submission, 1 at the merge): test 10m, clippy 2m ·
+2 skipped, passed on the same tree · 1m waiting for the check worktree`. A failed check's run on
+the target's own tree counts with it. And it says where the item's own time went: `item 2h00m
+before its first session · 3h00m in sessions · 1h00m waiting on a principal · 20m from approval to
+merge`. Waiting on a principal is the time a blocker waited on one, until it was resolved, and the
+time a principal's review step waited, from the submission or the agent review before it to the
+verdict; each counts time that overlaps once, and all end when the item is done or cancelled.
+
 What is not known is said: `$4.12 estimated, 2 turns unreported` is the cost of the turns the
 harness reported a cost for, and `1 session not counted yet` is a session, live or not counted yet,
 left out of the sums. The median cost of a done item takes only the items whose whole cost is

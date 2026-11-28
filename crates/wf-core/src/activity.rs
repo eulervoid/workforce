@@ -6,7 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::body::StepId;
 use crate::crdt::SetChange;
-use crate::event::{Change, CommentKind, Event, EventBody, Link, SessionEnded, SessionUsage};
+use crate::event::{
+    Change, CommentKind, Event, EventBody, Link, SessionEnded, SessionTime, SessionUsage,
+};
 use crate::hlc::Hlc;
 use crate::id::{CommentId, EventId, HashId, ItemId, MIN_PREFIX_LEN, SessionId};
 use crate::identity::Actor;
@@ -306,6 +308,7 @@ impl State {
                 | EventBody::Merged(_)
                 | EventBody::TargetMoved(_)
                 | EventBody::MergeClaimed(_)
+                | EventBody::CheckRun(_)
                 | EventBody::Genesis(_)
                 | EventBody::PolicySet(_)
                 | EventBody::WorkforceRenamed(_)
@@ -317,6 +320,7 @@ impl State {
                 | EventBody::DeviceProfile(_)
                 | EventBody::ForkAnnounced(_)
                 | EventBody::SessionUsage(_)
+                | EventBody::SessionTime(_)
                 | EventBody::MentionsRead(_)
                 | EventBody::Unknown { .. } => continue,
             };
@@ -392,6 +396,8 @@ impl State {
             | EventBody::DeviceProfile(_)
             | EventBody::ForkAnnounced(_)
             | EventBody::SessionUsage(_)
+            | EventBody::SessionTime(_)
+            | EventBody::CheckRun(_)
             | EventBody::MentionsRead(_)
             | EventBody::Unknown { .. } => false,
         }
@@ -410,12 +416,14 @@ impl State {
             }
             EventBody::SessionStarted(started) => Some(started.item),
             EventBody::SessionEnded(SessionEnded { session, .. })
-            | EventBody::SessionUsage(SessionUsage { session, .. }) => {
+            | EventBody::SessionUsage(SessionUsage { session, .. })
+            | EventBody::SessionTime(SessionTime { session, .. }) => {
                 self.session(*session).map(|session| session.item())
             }
             EventBody::Reviewed(review) => Some(review.item),
             EventBody::Merged(merged) => Some(merged.item),
             EventBody::MergeClaimed(claimed) => Some(claimed.item),
+            EventBody::CheckRun(run) => Some(run.item),
             EventBody::MentionsRead(read) => Some(read.item),
             EventBody::Genesis(_)
             | EventBody::TargetMoved(_)
