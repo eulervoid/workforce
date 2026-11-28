@@ -22,10 +22,13 @@ use super::SessionError;
 use super::target::TargetAt;
 use crate::{Daemon, DataDir, Launch, Loaded};
 
+/// Merged unsigned, whatever the git config of the one running the tests says.
+const MACHINE_CONFIG: &str = "[commits]\nmerge_signing = \"unsigned\"\n";
+
 /// A daemon on device 0 of a workforce with two devices, whose `<wf>/git` has the `main` of
 /// `repository`.
 pub(super) struct Scene {
-    _directory: TempDir,
+    directory: TempDir,
     pub(super) fixture: Fixture,
     pub(super) daemon: Arc<Daemon>,
     pub(super) loaded: Arc<Loaded>,
@@ -52,9 +55,8 @@ impl Scene {
         .unwrap();
         replica.receive(fixture.genesis.clone()).unwrap();
         drop(replica);
-        // Merged unsigned, whatever the git config of the one running the tests says.
         let machine_config = directory.path().join("config.toml");
-        std::fs::write(&machine_config, "[commits]\nmerge_signing = \"unsigned\"\n").unwrap();
+        std::fs::write(&machine_config, MACHINE_CONFIG).unwrap();
         let daemon = Daemon::start(
             Launch {
                 data_dir: DataDir::new(directory.path().to_path_buf()),
@@ -71,7 +73,7 @@ impl Scene {
         .unwrap();
         let loaded = daemon.workforce(workforce).await.unwrap();
         let scene = Self {
-            _directory: directory,
+            directory,
             fixture,
             daemon,
             loaded,
@@ -80,6 +82,12 @@ impl Scene {
         };
         scene.fetch("main", "refs/heads/main");
         scene
+    }
+
+    /// Adds `more` to the machine config, which the daemon reads anew where it needs it.
+    pub(super) fn machine_config(&self, more: &str) {
+        let path = self.directory.path().join("config.toml");
+        std::fs::write(path, format!("{MACHINE_CONFIG}{more}")).unwrap();
     }
 
     pub(super) fn bare(&self) -> PathBuf {
