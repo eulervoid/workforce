@@ -6,9 +6,9 @@ use std::path::Path;
 
 use serde::de::DeserializeOwned;
 use wf_core::claims::Presence;
-use wf_core::event::{DeviceProfile, Event, EventBody};
+use wf_core::event::{DeviceProfile, Event, EventBody, MemberAccepted};
 use wf_core::id::{EventId, ItemId, SessionId, WorkforceId};
-use wf_core::identity::{AgentId, DeviceKey};
+use wf_core::identity::{AgentId, DeviceKey, Signed};
 use wf_core::invite::InviteCode;
 use wf_core::lifecycle::Finish;
 use wf_core::name::{AgentName, ReviewStepName};
@@ -196,10 +196,12 @@ impl DaemonClient {
         workforce: WorkforceId,
         code: &InviteCode,
         profile: DeviceProfile,
+        accepted: Signed<MemberAccepted>,
     ) -> Result<(), ClientError> {
         let call = Call::Join {
             code: code.to_string(),
             profile,
+            accepted: Box::new(accepted),
         };
         self.call(workforce, call)
     }

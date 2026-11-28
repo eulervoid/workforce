@@ -118,8 +118,8 @@ async fn an_unserved_workforce_is_refused() {
 }
 
 mod joining {
-    use wf_core::event::DeviceProfile;
-    use wf_core::identity::InviteSigner;
+    use wf_core::event::{DeviceProfile, MemberAccepted};
+    use wf_core::identity::{InviteSigner, PrincipalSigner, Signed};
     use wf_core::invite::{InviteCode, JoinRefusal};
 
     use super::*;
@@ -185,6 +185,16 @@ mod joining {
         let invite = code.invite;
         let proof = code.prove(signer.key()).unwrap();
         let signer_for_author = signer.clone();
+        // A device invite: what a new member would sign goes unused.
+        let accepted = Signed::sign(
+            &PrincipalSigner::from_bytes(&[91; 32]).unwrap(),
+            Some(code.workforce),
+            MemberAccepted {
+                invite,
+                device: signer.key(),
+            },
+        )
+        .unwrap();
         let result = joiner
             .join(
                 code,
@@ -195,6 +205,7 @@ mod joining {
                         &signer_for_author,
                         invite,
                         proof,
+                        accepted,
                         profile(),
                         9_000,
                     )?;

@@ -252,6 +252,9 @@ pub fn run(cli: Cli, data: DataDir, cwd: &Path) -> anyhow::Result<()> {
         Command::Invite(InviteCommand::Device(args)) => {
             crate::network::invite_device(json, &mut open(json, movable, data, cwd)?, args)
         }
+        Command::Invite(InviteCommand::Member(args)) => {
+            crate::network::invite_member(json, &mut open(json, movable, data, cwd)?, args)
+        }
     }
 }
 

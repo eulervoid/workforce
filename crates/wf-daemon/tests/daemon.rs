@@ -598,7 +598,7 @@ async fn a_running_daemon_joins_a_workforce_with_its_own_key() {
         return;
     }
     use wf_core::event::{DeviceProfile, EventBody, InviteCreated, InviteKind};
-    use wf_core::identity::{InviteSigner, Signed};
+    use wf_core::identity::{InviteSigner, PrincipalSigner, Signed};
     use wf_core::invite::InviteCode;
 
     let fixture = Fixture::new(1);
@@ -625,6 +625,7 @@ async fn a_running_daemon_joins_a_workforce_with_its_own_key() {
     let code = InviteCode::new(workforce, invite.id(), &secret, vec![laptop.device()]);
 
     let socket = vm_socket.clone();
+    let vm_key = vm_signer.key();
     let state = blocking(move || {
         let mut client = connect(&socket);
         let profile = DeviceProfile {
@@ -633,7 +634,9 @@ async fn a_running_daemon_joins_a_workforce_with_its_own_key() {
             agents: Default::default(),
             max_sessions: 1,
         };
-        client.join(workforce, &code, profile).unwrap();
+        let unused = PrincipalSigner::from_bytes(&[91; 32]).unwrap();
+        let accepted = acceptance(&unused, &code, vm_key);
+        client.join(workforce, &code, profile, accepted).unwrap();
         client.state(workforce).unwrap()
     })
     .await;
@@ -653,6 +656,80 @@ async fn a_running_daemon_joins_a_workforce_with_its_own_key() {
         laptop_state.principal_of(&vm_signer.key()),
         Some(fixture.founder.key()),
         "the laptop heard of the new device"
+    );
+}
+
+/// What a new member signs to join with `code` on `device`; for a device invite it goes unused.
+fn acceptance(
+    principal: &wf_core::identity::PrincipalSigner,
+    code: &wf_core::invite::InviteCode,
+    device: wf_core::identity::DeviceKey,
+) -> wf_core::identity::Signed<wf_core::event::MemberAccepted> {
+    wf_core::identity::Signed::sign(
+        principal,
+        Some(code.workforce),
+        wf_core::event::MemberAccepted {
+            invite: code.invite,
+            device,
+        },
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_running_daemon_joins_as_the_new_member_a_member_invite_names() {
+    if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+        return;
+    }
+    use wf_core::event::DeviceProfile;
+    use wf_core::identity::PrincipalSigner;
+    use wf_core::invite::InviteCode;
+
+    let fixture = Fixture::new(1);
+    let (_laptop_dir, laptop, laptop_socket) = start_peer(&fixture, 0).await;
+    let bob_device = wf_core::identity::DeviceSigner::from_bytes(&[90; 32]).unwrap();
+    let (_bob_dir, bob_daemon, bob_socket) = start_empty(bob_device.clone()).await;
+    bob_daemon
+        .node()
+        .await
+        .unwrap()
+        .remember(laptop.node().await.unwrap().local_addr());
+    let workforce = fixture.workforce();
+
+    let (invite, secret) = fixture.member_invite(&fixture.state(), "bob", 1_000, u64::MAX / 2);
+    let socket = laptop_socket.clone();
+    let invite = blocking(move || {
+        connect(&socket)
+            .author(workforce, invite.content.body.clone())
+            .unwrap()
+    })
+    .await;
+    let code = InviteCode::new(workforce, invite.id(), &secret, vec![laptop.device()]);
+
+    let bob = PrincipalSigner::from_bytes(&[91; 32]).unwrap();
+    let accepted = acceptance(&bob, &code, bob_device.key());
+    let socket = bob_socket.clone();
+    let state = blocking(move || {
+        let mut client = connect(&socket);
+        let profile = DeviceProfile {
+            name: "bobs-laptop".into(),
+            hardware: "test".into(),
+            agents: Default::default(),
+            max_sessions: 1,
+        };
+        client.join(workforce, &code, profile, accepted).unwrap();
+        client.state(workforce).unwrap()
+    })
+    .await;
+    assert_eq!(state.principal_of(&bob_device.key()), Some(bob.key()));
+    assert_eq!(state.member_by_handle("bob"), Some(bob.key()));
+
+    let socket = laptop_socket.clone();
+    let laptop_state = blocking(move || connect(&socket).state(workforce).unwrap()).await;
+    assert_eq!(
+        laptop_state.member_by_handle("bob"),
+        Some(bob.key()),
+        "the laptop heard of the new member"
     );
 }
 
@@ -754,6 +831,8 @@ async fn a_join_with_an_invite_for_another_workforce_leaves_no_store_behind() {
         vec![running.daemon.device()],
     );
     let data_dir = socket.parent().unwrap().to_path_buf();
+    let principal = wf_core::identity::PrincipalSigner::from_bytes(&[91; 32]).unwrap();
+    let accepted = acceptance(&principal, &code, running.daemon.device());
     let result = blocking(move || {
         let profile = DeviceProfile {
             name: "vm".into(),
@@ -761,7 +840,7 @@ async fn a_join_with_an_invite_for_another_workforce_leaves_no_store_behind() {
             agents: Default::default(),
             max_sessions: 1,
         };
-        connect(&socket).join(other, &code, profile)
+        connect(&socket).join(other, &code, profile, accepted)
     })
     .await;
     assert!(result.is_err());

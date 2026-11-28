@@ -81,6 +81,7 @@ pub struct MemberView {
     pub principal: String,
     pub role: Role,
     pub devices: Vec<String>,
+    pub flags: Vec<String>,
 }
 
 pub fn member_views(state: &State) -> Vec<MemberView> {
@@ -90,6 +91,17 @@ pub fn member_views(state: &State) -> Vec<MemberView> {
             handle: format!("@{}", member.handle),
             principal: principal.to_string(),
             role: member.role,
+            // A member invite that leaked and was redeemed twice, by principals who could not
+            // see each other.
+            flags: if state.shares_handle(principal) {
+                vec![format!(
+                    "another member is @{} too: leave one out with `wf fork --exclude {}`",
+                    member.handle,
+                    principal.fmt_short()
+                )]
+            } else {
+                Vec::new()
+            },
             devices: member
                 .devices
                 .iter()

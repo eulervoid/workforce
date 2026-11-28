@@ -725,6 +725,36 @@ fn invite_device_prints_a_code_that_names_this_machine() {
 }
 
 #[test]
+fn invite_member_prints_a_code_for_a_handle_nobody_has() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["init", "--name", "demo"]);
+    let invite = sandbox.json(&["invite", "member", "@bob", "--expires", "1h"]);
+    let code = invite["code"].as_str().unwrap();
+    let parsed: wf_core::invite::InviteCode = code.parse().unwrap();
+    assert_eq!(parsed.bootstrap.len(), 1);
+    let log = sandbox.json(&["log"]);
+    let summaries: Vec<&str> = log
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|event| event["summary"].as_str().unwrap())
+        .collect();
+    assert!(
+        summaries.contains(&"member invite for @bob"),
+        "{summaries:?}"
+    );
+    let text = sandbox.run(&["invite", "member", "carol"]);
+    assert!(text.contains("on @carol's machine"), "{text}");
+
+    let own = sandbox.fail(&["invite", "member", "ada"]);
+    assert!(own.contains("@ada is taken"), "{own}");
+    let open = sandbox.fail(&["invite", "member", "bob"]);
+    assert!(open.contains("@bob is taken"), "{open}");
+    let invalid = sandbox.fail(&["invite", "member", "Bob"]);
+    assert!(invalid.contains("handle"), "{invalid}");
+}
+
+#[test]
 fn join_refuses_bad_codes_and_missing_names() {
     let sandbox = Sandbox::new();
     let error = sandbox.fail(&["join", "not-a-code", "--name", "vm"]);

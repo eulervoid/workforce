@@ -172,7 +172,7 @@ pub enum Command {
     /// Start, stop or run the background process of this machine.
     #[command(subcommand)]
     Daemon(DaemonCommand),
-    /// Invite another machine of yours to the workforce.
+    /// Invite another machine of yours, or a new member, to the workforce.
     #[command(subcommand)]
     Invite(InviteCommand),
     /// Bind this machine to a workforce with an invite code.
@@ -402,8 +402,9 @@ pub struct SyncArgs {
 
 #[derive(Args)]
 pub struct ForkArgs {
-    /// A device (its name or the start of its key) or a member (`@handle`) the fork leaves out.
-    #[arg(long = "exclude", value_name = "DEVICE|@MEMBER")]
+    /// A device (its name or the start of its key) or a member (`@handle` or the start of their
+    /// key, as `wf members` shows it) the fork leaves out.
+    #[arg(long = "exclude", value_name = "DEVICE|@MEMBER|KEY")]
     pub exclude: Vec<String>,
     /// Found the fork with a new principal key, for when a lost machine held yours.
     #[arg(long)]
@@ -475,12 +476,25 @@ pub struct DaemonArgs {
 
 #[derive(Subcommand)]
 pub enum InviteCommand {
-    /// Print a code to add a device. Needs your principal key.
+    /// Print a code to add a device of yours. Needs your principal key.
     Device(InviteDeviceArgs),
+    /// Print a code to add a new member, a principal of their own, and their first machine.
+    ///
+    /// Only an owner invites a member. Needs your principal key.
+    Member(InviteMemberArgs),
 }
 
 #[derive(Args)]
 pub struct InviteDeviceArgs {
+    /// How long the code works, such as `24h` or `30m`.
+    #[arg(long, default_value = "24h")]
+    pub expires: humantime::Duration,
+}
+
+#[derive(Args)]
+pub struct InviteMemberArgs {
+    /// The handle of the new member, such as `bob` or `@bob`.
+    pub handle: String,
     /// How long the code works, such as `24h` or `30m`.
     #[arg(long, default_value = "24h")]
     pub expires: humantime::Duration,
@@ -519,7 +533,7 @@ pub struct DeviceEditArgs {
 
 #[derive(Args)]
 pub struct JoinArgs {
-    /// The `wfi1...` code printed by `wf invite device`.
+    /// The `wfi1...` code printed by `wf invite device` or `wf invite member`.
     pub code: String,
     /// A name for this machine. Asked for at a terminal when left out.
     #[arg(long)]

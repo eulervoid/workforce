@@ -120,12 +120,14 @@ pub fn devices(devices: &[DeviceView]) -> String {
 }
 
 pub fn members(members: &[MemberView]) -> String {
-    let mut table = table(&["MEMBER", "ROLE", "DEVICES"]);
+    let mut table = table(&["MEMBER", "KEY", "ROLE", "DEVICES", "FLAGS"]);
     for member in members {
         table.add_row([
             member.handle.clone(),
+            member.principal.chars().take(10).collect(),
             member.role.name().to_string(),
             member.devices.join(", "),
+            member.flags.join(", "),
         ]);
     }
     format!("{table}\n")

@@ -13,9 +13,9 @@ use std::path::{Path, PathBuf};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use wf_core::encoding;
-use wf_core::event::{DeviceProfile, Event, EventBody};
+use wf_core::event::{DeviceProfile, Event, EventBody, MemberAccepted};
 use wf_core::id::{EventId, ItemId, SessionId, WorkforceId};
-use wf_core::identity::{AgentId, DeviceKey};
+use wf_core::identity::{AgentId, DeviceKey, Signed};
 use wf_core::lifecycle::Finish;
 use wf_core::name::{AgentName, ReviewStepName};
 use wf_core::session::{CommentSnapshot, CommitId, GitOid};
@@ -26,7 +26,7 @@ use wf_net::{ChangesAnswer, DiffAnswer, WorkAt};
 use crate::caller::{Caller, Token};
 use crate::founding::Founding;
 
-pub const PROTOCOL_VERSION: u32 = 43;
+pub const PROTOCOL_VERSION: u32 = 44;
 
 /// A frame holds this many events at most, so a long log does not need one huge frame.
 pub const EVENTS_PER_PAGE: usize = 512;
@@ -116,9 +116,12 @@ pub enum Call {
     Fork(Box<Event>),
     /// Joins the workforce of an invite code (`wfi1...`) as this machine's device, writing a
     /// profile for it, so the daemon's endpoint is the only one with its key; answered with `()`.
+    /// With a member invite the device joins as the new member who signed `accepted`, whose
+    /// principal key stays with the CLI.
     Join {
         code: String,
         profile: DeviceProfile,
+        accepted: Box<Signed<MemberAccepted>>,
     },
     /// Starts taking in a workforce this machine does not have yet, from these devices, which may
     /// not be bound in it as far as this machine knows: how a device follows a fork it is only
@@ -551,6 +554,17 @@ mod tests {
             Call::Join {
                 code: "wfi1abc".into(),
                 profile: profile.clone(),
+                accepted: Box::new(
+                    Signed::sign(
+                        &PrincipalSigner::generate([9; 32]),
+                        None,
+                        MemberAccepted {
+                            invite: EventId::of(b"invite"),
+                            device,
+                        },
+                    )
+                    .unwrap(),
+                ),
             },
             Call::Follow(vec![device]),
             Call::Presence,
@@ -706,8 +720,8 @@ mod tests {
         ),
         (
             "Join",
-            74,
-            "p7jfg7barjad3slulio3j5mxrxfuwqrpfyrpdwniwqnzluzo3eia",
+            237,
+            "ypuafeh5wd24uretibkjlvxfmlbogr27nirv6watsdf7lrb2g45q",
         ),
         (
             "Follow",
@@ -806,7 +820,7 @@ mod tests {
         ),
     ];
 
-    const GOLDEN_PROTOCOL_VERSION: u32 = 43;
+    const GOLDEN_PROTOCOL_VERSION: u32 = 44;
     const GOLDEN_REPLIES: [(&str, usize, &str); 12] = [
         (
             "State",

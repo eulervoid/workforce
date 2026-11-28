@@ -2092,7 +2092,7 @@ wf work brief | submit | release                            # agents, inside a s
 wf permissions test [--command <cmd>]
 wf daemon start | stop | restart | status | log | run
 wf sync [--serve] | invite device | invite member <handle> | join <code> | device list | edit | allowed-signers
-wf fork [--exclude <device|@member>]... [--new-principal] | fork accept <id> | fork list
+wf fork [--exclude <device|@member|member key>]... [--new-principal] | fork accept <id> | fork list
 ```
 
 * **Ids** print as 6 characters of base32 for items (any unique prefix of at least 4 is accepted,
