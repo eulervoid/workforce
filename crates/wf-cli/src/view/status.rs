@@ -914,7 +914,7 @@ mod tests {
                 refolded: false,
                 caches: None,
                 checkout_target: None,
-                inbox: &state.inbox(),
+                inbox: &state.inbox(fixture.founder.key()),
                 gh: None,
             },
         )

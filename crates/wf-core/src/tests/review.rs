@@ -492,7 +492,7 @@ fn reviewers_that_do_not_finish_are_retried_until_the_principal_decides() {
     );
     let waiting: Vec<_> = scene
         .state
-        .inbox()
+        .inbox(scene.fixture.founder.key())
         .into_iter()
         .map(|entry| entry.waiting)
         .collect();
@@ -642,7 +642,7 @@ mod inbox {
 
         let careful = scene.submitted("critical");
         assert!(
-            scene.state.inbox().is_empty(),
+            scene.state.inbox(scene.fixture.founder.key()).is_empty(),
             "an agent has the first step of the review"
         );
         scene.apply(verdict(careful, commit(1), Verdict::Approve));
@@ -653,7 +653,7 @@ mod inbox {
         scene.apply(verdict(light, commit(1), Verdict::Approve));
 
         assert_eq!(
-            scene.state.inbox(),
+            scene.state.inbox(scene.fixture.founder.key()),
             [
                 InboxEntry {
                     item: asking,
@@ -766,7 +766,7 @@ fn merged_work_is_finished_by_the_daemon_and_waits_on_nobody() {
     );
     assert_eq!(scene.state.pending_merges().len(), 1);
     assert!(
-        scene.state.inbox().is_empty(),
+        scene.state.inbox(scene.fixture.founder.key()).is_empty(),
         "merged work waiting to be moved is no proposal"
     );
 
@@ -774,7 +774,7 @@ fn merged_work_is_finished_by_the_daemon_and_waits_on_nobody() {
     scene.apply(moved(item, ItemState::Review));
     assert!(scene.state.pending_merges().is_empty());
     assert_eq!(
-        scene.state.inbox(),
+        scene.state.inbox(scene.fixture.founder.key()),
         [crate::inbox::InboxEntry {
             item,
             waiting: crate::inbox::Waiting::Proposal
@@ -886,7 +886,7 @@ fn a_daemon_change_request_after_the_offer_makes_the_principal_review_stale() {
         scene.state.offered_reviews(),
         [(item, commit(1), ReviewStep::Principal)]
     );
-    let stale_of = |scene: &Scene| match scene.state.inbox().as_slice() {
+    let stale_of = |scene: &Scene| match scene.state.inbox(scene.fixture.founder.key()).as_slice() {
         [entry] => {
             let Waiting::PrincipalReview { stale, .. } = entry.waiting else {
                 panic!("expected a principal review")
@@ -1278,7 +1278,7 @@ mod round_limit {
         );
         let waiting: Vec<_> = scene
             .state
-            .inbox()
+            .inbox(scene.fixture.founder.key())
             .into_iter()
             .filter(|entry| entry.item == item)
             .map(|entry| entry.waiting)

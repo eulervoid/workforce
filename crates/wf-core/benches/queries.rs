@@ -89,7 +89,7 @@ fn main() {
     };
     let device = fixture.devices[0].key();
     println!("{ITEMS} items, {} sessions", state.sessions().count());
-    time("inbox", 5, || state.inbox());
+    time("inbox", 5, || state.inbox(fixture.founder.key()));
     time("dispatchable", 5, || {
         state.dispatchable(device, &agent, &Default::default())
     });

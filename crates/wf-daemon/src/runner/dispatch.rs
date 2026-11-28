@@ -562,4 +562,50 @@ mod tests {
         );
         assert_eq!(waits.choose(Vec::new(), seen), Choice::Nothing);
     }
+
+    /// The founder's daemon announces only what waits on the founder: of two blockers, not the
+    /// one that waits on the member `@grace`.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_notifier_announces_only_what_waits_on_the_principal_of_its_device() {
+        use wf_core::inbox::{InboxEntry, Waiting};
+        use wf_core::testing::{blocker, create};
+
+        use crate::notify::Notifier;
+
+        let mut scene = super::super::testing::Scene::new().await;
+        scene.machine_config("[notify]\ncommand = [\"true\"]\n");
+        let founder = scene.fixture.founder_actor();
+        let item: ItemId = scene
+            .write(0, founder.clone(), create("task", "work"))
+            .await
+            .id()
+            .into();
+        let to_grace = scene
+            .write(0, founder.clone(), blocker(item, "@grace which crate?"))
+            .await;
+        let to_ada = scene
+            .write(0, founder, blocker(item, "which version?"))
+            .await;
+
+        let directory = tempfile::tempdir().unwrap();
+        Notifier::load(directory.path())
+            .announce(&scene.daemon, &scene.loaded)
+            .await;
+        let announced: Vec<InboxEntry> = serde_json::from_slice(
+            &std::fs::read(directory.path().join("announced.json")).unwrap(),
+        )
+        .unwrap();
+        let blocker_entry = |comment: &wf_core::event::Event| InboxEntry {
+            item,
+            waiting: Waiting::Blocker {
+                comment: comment.id().into(),
+            },
+        };
+        assert_eq!(
+            announced,
+            [blocker_entry(&to_ada)],
+            "not {:?}",
+            blocker_entry(&to_grace)
+        );
+    }
 }

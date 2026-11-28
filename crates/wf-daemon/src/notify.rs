@@ -1,5 +1,5 @@
-//! Tells the principal when something new waits on them, with the command under `[notify]` in
-//! the machine config: once for each new entry of the inbox. Permission requests are told of
+//! Tells the principal of the device when something new waits on them, with the command under
+//! `[notify]` in the machine config: once for each new entry of their inbox. Permission requests are told of
 //! where they are held, as they are not part of the state.
 
 use std::path::{Path, PathBuf};
@@ -42,7 +42,7 @@ impl Notifier {
         }
     }
 
-    /// Tells of what waits on the principal and was not told of yet.
+    /// Tells of what waits on the principal of the device and was not told of yet.
     pub(crate) async fn announce(&mut self, daemon: &Daemon, loaded: &Loaded) {
         let notify = match daemon.machine_config() {
             Ok(config) => {
@@ -61,7 +61,13 @@ impl Notifier {
         if notify.command.is_none() {
             return;
         }
-        let Ok(inbox) = daemon.read(loaded, |state| state.inbox()).await else {
+        let own = daemon.device();
+        let inbox = daemon.read(loaded, move |state| {
+            state
+                .principal_of(&own)
+                .map_or_else(Vec::new, |principal| state.inbox(principal))
+        });
+        let Ok(inbox) = inbox.await else {
             return;
         };
         let new = self.take_new(inbox);

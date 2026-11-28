@@ -6,6 +6,7 @@ mod devices;
 mod dispatch;
 mod fork;
 mod heads;
+mod inbox;
 mod items;
 mod lifecycle;
 mod placement;

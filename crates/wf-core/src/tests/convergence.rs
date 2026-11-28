@@ -824,8 +824,9 @@ fn mentions_read_on_two_devices_leave_the_same_inbox_whatever_order_they_arrive_
     authored.push(created);
     let mut mentions = Vec::new();
     for index in 0..3 {
-        let text = format!("@grace look at {index}");
-        let written = fixture.apply(&mut first_device, 0, 2_001 + index, comment(task, &text));
+        let text = format!("@ada look at {index}");
+        let written =
+            fixture.apply_as_member(&mut first_device, 2_001 + index, comment(task, &text));
         mentions.push(crate::id::CommentId::from(written.id()));
         authored.push(written);
     }
@@ -833,7 +834,8 @@ fn mentions_read_on_two_devices_leave_the_same_inbox_whatever_order_they_arrive_
     for event in &authored[1..] {
         second_device.receive(event.clone(), Trust::Stored).unwrap();
     }
-    // Concurrently, one device reads up to the second mention, the other up to the first.
+    // Concurrently, one device reads up to the second mention, the other up to the first, and
+    // `@grace` marks all three read, which counts only for her.
     authored.push(fixture.apply(
         &mut second_device,
         1,
@@ -846,10 +848,15 @@ fn mentions_read_on_two_devices_leave_the_same_inbox_whatever_order_they_arrive_
         3_000,
         mentions_read(task, mentions[0]),
     ));
+    authored.push(fixture.apply_as_member(
+        &mut first_device,
+        3_000,
+        mentions_read(task, mentions[2]),
+    ));
 
     let waiting = |state: &State| -> Vec<_> {
         state
-            .inbox()
+            .inbox(fixture.founder.key())
             .into_iter()
             .filter_map(|entry| match entry.waiting {
                 Waiting::Mention { comment } => Some(comment),

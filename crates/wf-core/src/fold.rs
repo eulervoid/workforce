@@ -469,12 +469,12 @@ impl State {
             EventBody::MentionsRead(read) => {
                 // Only a principal is mentioned in the inbox; what an agent or a daemon writes
                 // here counts for nothing.
-                if let Actor::Principal(_) = content.actor
+                if let Actor::Principal(principal) = content.actor
                     && let Some(item) = workforce.items.get_mut(&read.item)
                     && let Some(comment) = item.comments.get(&read.up_to)
                 {
-                    let read = Some((comment.at, read.up_to));
-                    item.mentions_read = item.mentions_read.max(read);
+                    let at = comment.at;
+                    item.mark_mentions_read(principal, at, read.up_to);
                 }
             }
             EventBody::Commented(comment) => {

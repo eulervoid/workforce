@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use wf_cli::view::{self, Envelope};
 use wf_core::event::{Change, Event, EventBody, Reviewed, SessionEnded};
 use wf_core::id::{EventId, HashId, ItemId};
+use wf_core::identity::PrincipalKey;
 use wf_core::item::{ItemEntry, Priority};
 use wf_core::session::{CommitId, EndReason, Verdict};
 use wf_core::state::State;
@@ -13,6 +14,8 @@ use wf_core::testing::*;
 
 struct Scenario {
     state: State,
+    /// The founder, whose inbox is shown.
+    principal: PrincipalKey,
     events: HashMap<EventId, Event>,
     task: ItemId,
     dependency: ItemId,
@@ -59,6 +62,7 @@ fn scenario() -> Scenario {
     apply(&mut state, archive(done));
     Scenario {
         state,
+        principal: fixture.founder.key(),
         events,
         task,
         dependency,
@@ -112,7 +116,7 @@ fn live_item_detail() {
     let detail = view::item_detail(
         state,
         &state.dependency_graph(),
-        &state.inbox(),
+        &state.inbox(scenario.principal),
         item,
         &events,
     );
@@ -130,7 +134,7 @@ fn dependency_detail_shows_backlinks_and_dependents() {
     let detail = view::item_detail(
         state,
         &state.dependency_graph(),
-        &state.inbox(),
+        &state.inbox(scenario.principal),
         item,
         &events,
     );
@@ -168,7 +172,7 @@ fn events_and_status() {
                     wf_vcs::TargetStanding::Behind { commits: 2 },
                     wf_vcs::Upstream::Wf
                 ),
-                inbox: &scenario.state.inbox(),
+                inbox: &scenario.state.inbox(scenario.principal),
                 gh: Some(view::GhProblem::NotLoggedIn),
             }
         ))
@@ -213,7 +217,7 @@ fn a_pull_request_at_the_origin() {
     let mut detail = view::item_detail(
         &state,
         &state.dependency_graph(),
-        &state.inbox(),
+        &state.inbox(fixture.founder.key()),
         item,
         &events,
     );
@@ -222,7 +226,7 @@ fn a_pull_request_at_the_origin() {
         &state,
         &state.dependency_graph(),
         view::StatusContext {
-            inbox: &state.inbox(),
+            inbox: &state.inbox(fixture.founder.key()),
             machine_faults: &Default::default(),
             merges: &merges,
             awaited: &[],

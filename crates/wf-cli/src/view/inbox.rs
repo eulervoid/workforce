@@ -3,7 +3,7 @@
 use serde::Serialize;
 use wf_core::id::{ItemId, SessionId};
 use wf_core::identity::DeviceKey;
-use wf_core::inbox::{InboxKind, permission_waits};
+use wf_core::inbox::{InboxEntry, InboxKind, permission_waits};
 use wf_core::session::HarnessFault;
 use wf_core::state::State;
 use wf_core::target::TargetMove;
@@ -42,8 +42,7 @@ pub fn inbox_views(state: &State, own: DeviceKey, kept: DaemonKept) -> Vec<Inbox
         machine_faults,
         merges,
     } = kept;
-    let mut entries: Vec<InboxEntryView> = state
-        .inbox()
+    let mut entries: Vec<InboxEntryView> = inbox_of(state, own)
         .into_iter()
         .map(|entry| InboxEntryView {
             kind: entry.waiting.kind(),
@@ -112,8 +111,7 @@ pub fn inbox_views(state: &State, own: DeviceKey, kept: DaemonKept) -> Vec<Inbox
 /// How many entries of [`inbox_views`] hold work up, without building them: all but mentions,
 /// which are information (SPEC section 8).
 pub fn waiting_on_you(state: &State, own: DeviceKey, kept: DaemonKept) -> usize {
-    let waiting = state
-        .inbox()
+    let waiting = inbox_of(state, own)
         .iter()
         .filter(|entry| entry.waiting.kind() != InboxKind::Mention)
         .count();
@@ -131,6 +129,13 @@ fn target_name(state: &State) -> &str {
 }
 
 /// The pushes of the principal of `own` that lost a fork of the target.
+/// What the state says waits on the principal of `own`: [`State::inbox`] for them.
+pub fn inbox_of(state: &State, own: DeviceKey) -> Vec<InboxEntry> {
+    state
+        .principal_of(&own)
+        .map_or_else(Vec::new, |principal| state.inbox(principal))
+}
+
 pub fn lost_pushes(state: &State, own: DeviceKey) -> Vec<TargetMove> {
     state
         .principal_of(&own)
