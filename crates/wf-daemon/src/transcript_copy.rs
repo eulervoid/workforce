@@ -20,8 +20,6 @@ use wf_net::TranscriptAnswer;
 use crate::proto::TranscriptCopy;
 use crate::{Daemon, StorageClosed};
 
-/// How often a followed transcript is asked for what is new.
-const ASK_EVERY: Duration = Duration::from_secs(1);
 /// The longest wait between two asks of a device that cannot be reached.
 const LONGEST_BACKOFF: Duration = Duration::from_secs(30);
 /// A transcript is followed this long after the last call that follows it.
@@ -164,7 +162,13 @@ async fn keep_copy(
     device: DeviceKey,
     copy: PathBuf,
 ) {
-    let mut backoff = ASK_EVERY;
+    let Some(ask_every) = daemon
+        .upgrade()
+        .map(|daemon| daemon.launch.intervals.ask_for_transcripts)
+    else {
+        return;
+    };
+    let mut backoff = ask_every;
     loop {
         let Some(daemon) = daemon.upgrade() else {
             return;
@@ -181,7 +185,7 @@ async fn keep_copy(
         }
         let (now, wait) = match fetch(&daemon, workforce, session, device, &copy).await {
             Ok(Fetched::Part { full: true }) => (TranscriptCopy::Fetching, Duration::ZERO),
-            Ok(Fetched::Part { full: false }) => (TranscriptCopy::CaughtUp, ASK_EVERY),
+            Ok(Fetched::Part { full: false }) => (TranscriptCopy::CaughtUp, ask_every),
             Ok(Fetched::Last) => (TranscriptCopy::Complete, Duration::ZERO),
             Ok(Fetched::NotHere) => (TranscriptCopy::NotHere { device }, backoff),
             Err(reason) => (TranscriptCopy::Unreachable { device, reason }, backoff),
@@ -191,7 +195,7 @@ async fn keep_copy(
                 (backoff * 2).min(LONGEST_BACKOFF)
             }
             TranscriptCopy::Fetching | TranscriptCopy::CaughtUp | TranscriptCopy::Complete => {
-                ASK_EVERY
+                ask_every
             }
         };
         let complete = now == TranscriptCopy::Complete;

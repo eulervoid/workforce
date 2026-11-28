@@ -133,6 +133,8 @@ pub struct Intervals {
     /// For the commits an agent made during its turn, which are copied into `<wf>/git` for
     /// whoever looks at its work.
     pub import_commits: std::time::Duration,
+    /// For what is new in a transcript of another device that the principal follows.
+    pub ask_for_transcripts: std::time::Duration,
 }
 
 impl Default for Intervals {
@@ -140,6 +142,7 @@ impl Default for Intervals {
         Self {
             look_for_pushes: std::time::Duration::from_secs(5),
             import_commits: std::time::Duration::from_secs(3),
+            ask_for_transcripts: std::time::Duration::from_secs(1),
         }
     }
 }

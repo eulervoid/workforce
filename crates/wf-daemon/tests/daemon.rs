@@ -375,7 +375,11 @@ async fn start_peer_with(
             harnesses: Default::default(),
             machine_config: None,
             wf_binary: None,
-            intervals: Default::default(),
+            // A followed transcript has news as soon as the other device does.
+            intervals: wf_daemon::Intervals {
+                ask_for_transcripts: std::time::Duration::from_millis(50),
+                ..Default::default()
+            },
         },
         signer,
     )
