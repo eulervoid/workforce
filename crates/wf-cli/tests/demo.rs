@@ -879,9 +879,14 @@ fn the_cli_gives_the_same_output_through_the_daemon_as_through_the_store() {
         without_daemon(sandbox.json(&["status"])),
         without_daemon(status)
     );
-    assert_eq!(
-        sandbox.json(&["item", "show", short(&through_daemon)]),
+    // The item's time runs to now, so it is not the same a moment later.
+    let without_time = |mut item: serde_json::Value| {
+        item["stats"]["time"].take();
         item
+    };
+    assert_eq!(
+        without_time(sandbox.json(&["item", "show", short(&through_daemon)])),
+        without_time(item)
     );
     assert_eq!(sandbox.json(&["log"]), log);
     assert_eq!(sandbox.json(&["device", "list"]), devices);
