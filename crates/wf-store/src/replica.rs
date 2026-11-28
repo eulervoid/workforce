@@ -18,7 +18,7 @@ pub const SNAPSHOT_INTERVAL: usize = 256;
 
 /// Bumped whenever the serialized shape of [`State`] changes. Snapshots are a cache: a mismatch
 /// discards the snapshot and refolds from the log.
-const SNAPSHOT_FORMAT: u32 = 24;
+const SNAPSHOT_FORMAT: u32 = 25;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ReceiveError {
@@ -296,9 +296,10 @@ impl<S: EventStore> Replica<S> {
         }
         self.state.check_actor(signer.key(), &actor, &body)?;
         self.state.check_policy(&body)?;
+        self.state.check_member_invite(&body, now_ms)?;
         let mut builder = self.state.builder(signer.key(), actor, now_ms)?;
-        if let EventBody::DeviceBound(bound) = &body {
-            builder = builder.depending_on(bound.invite);
+        if let Some(invite) = body.redeemed_invite() {
+            builder = builder.depending_on(invite);
         }
         // The signer chose the hlc of a policy or a rename before the event existed.
         if let Some(hlc) = body.signed_hlc() {
@@ -451,8 +452,8 @@ mod tests {
     }
 
     const GOLDEN_SNAPSHOT: (u32, usize, &str) = (
-        24,
-        21587,
-        "mjiqdco2ohemcjshruknw5r4twdljcfuv2lilau5nrutsbhrocia",
+        25,
+        22328,
+        "2veaeqgkwx536jgba2hh3mvxy3r3mgp4ksol7a4gkmpcz4ons77a",
     );
 }

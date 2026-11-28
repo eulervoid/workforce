@@ -8,8 +8,8 @@ use crate::crdt::SetChange;
 use crate::event::{
     AgentDefined, Change, CommentKind, Commented, DeviceBound, DeviceProfile, Event, EventBody,
     EventBuilder, ForkAnnounced, ForkPoint, Genesis, InviteCreated, InviteKind, ItemCreated,
-    ItemEdited, ItemLinked, ItemMoved, ItemRef, Link, MentionsRead, PolicySet, SessionEnded,
-    SessionStarted, SessionUsage, WorkforceRenamed,
+    ItemEdited, ItemLinked, ItemMoved, ItemRef, Link, MemberAccepted, MemberJoined, MentionsRead,
+    PolicySet, SessionEnded, SessionStarted, SessionUsage, WorkforceRenamed,
 };
 use crate::id::{CommentId, EventId, ItemId, SessionId, WorkforceId};
 use crate::identity::{
@@ -213,6 +213,30 @@ impl Fixture {
 
     /// An invite for the founder's principal, authored on device 0.
     pub fn invite(&self, state: &State, now_ms: u64, expires_ms: u64) -> (Event, InviteSigner) {
+        self.invite_of_kind(state, InviteKind::Device, now_ms, expires_ms)
+    }
+
+    /// An invite by the founder for a new member with `handle`, authored on device 0.
+    pub fn member_invite(
+        &self,
+        state: &State,
+        handle: &str,
+        now_ms: u64,
+        expires_ms: u64,
+    ) -> (Event, InviteSigner) {
+        let kind = InviteKind::Member {
+            handle: Handle::new(handle).unwrap(),
+        };
+        self.invite_of_kind(state, kind, now_ms, expires_ms)
+    }
+
+    fn invite_of_kind(
+        &self,
+        state: &State,
+        kind: InviteKind,
+        now_ms: u64,
+        expires_ms: u64,
+    ) -> (Event, InviteSigner) {
         // Seeded by the time, so two invites made at different times differ.
         let mut random = [3; 32];
         random[..8].copy_from_slice(&now_ms.to_le_bytes());
@@ -222,7 +246,7 @@ impl Fixture {
                 &self.founder,
                 Some(self.workforce()),
                 InviteCreated {
-                    kind: InviteKind::Device,
+                    kind,
                     invite: secret.key(),
                     expires_ms,
                 },
@@ -230,6 +254,44 @@ impl Fixture {
             .unwrap(),
         );
         (self.author(state, 0, now_ms, body), secret)
+    }
+
+    /// The first event of `joiner`: redeems the member invite `invite` for the new member
+    /// `principal`, who signs that they accept it for this device.
+    pub fn join_member(
+        &self,
+        state: &State,
+        joiner: &DeviceSigner,
+        principal: &PrincipalSigner,
+        invite: &Event,
+        secret: &InviteSigner,
+        now_ms: u64,
+    ) -> Event {
+        let proof = secret
+            .prove(self.workforce(), invite.id(), joiner.key())
+            .unwrap();
+        let accepted = Signed::sign(
+            principal,
+            Some(self.workforce()),
+            MemberAccepted {
+                invite: invite.id(),
+                device: joiner.key(),
+            },
+        )
+        .unwrap();
+        state
+            .builder(joiner.key(), Actor::Principal(principal.key()), now_ms)
+            .expect("state has a genesis")
+            .depending_on(invite.id())
+            .sign(
+                joiner,
+                EventBody::MemberJoined(MemberJoined {
+                    invite: invite.id(),
+                    proof,
+                    accepted,
+                }),
+            )
+            .unwrap()
     }
 
     /// The first event of `joiner`: redeems `invite` for the founder's principal.
@@ -847,6 +909,56 @@ pub fn golden_state() -> State {
         )
         .unwrap();
     state.receive(bound, Trust::Untrusted).unwrap();
+    let member_secret = InviteSigner::generate([4; 32]);
+    let member_invite = act(
+        &mut state,
+        0,
+        8_001,
+        EventBody::InviteCreated(
+            Signed::sign(
+                &fork_founder,
+                Some(child_workforce),
+                InviteCreated {
+                    kind: InviteKind::Member {
+                        handle: Handle::new("hopper").unwrap(),
+                    },
+                    invite: member_secret.key(),
+                    expires_ms: 9_000_000,
+                },
+            )
+            .unwrap(),
+        ),
+    );
+    let new_member = PrincipalSigner::from_bytes(&[51; 32]).unwrap();
+    let member_device = DeviceSigner::from_bytes(&[52; 32]).unwrap();
+    let joined = state
+        .builder(
+            member_device.key(),
+            Actor::Principal(new_member.key()),
+            8_001,
+        )
+        .unwrap()
+        .depending_on(member_invite.id())
+        .sign(
+            &member_device,
+            EventBody::MemberJoined(MemberJoined {
+                invite: member_invite.id(),
+                proof: member_secret
+                    .prove(child_workforce, member_invite.id(), member_device.key())
+                    .unwrap(),
+                accepted: Signed::sign(
+                    &new_member,
+                    Some(child_workforce),
+                    MemberAccepted {
+                        invite: member_invite.id(),
+                        device: member_device.key(),
+                    },
+                )
+                .unwrap(),
+            }),
+        )
+        .unwrap();
+    state.receive(joined, Trust::Untrusted).unwrap();
     let announcement = EventBody::ForkAnnounced(
         Signed::sign(
             &fork_founder,
@@ -886,7 +998,7 @@ pub fn skip_in_fence(reason: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crate::state::ForkState;
+    use crate::state::{ForkState, Joined};
 
     use super::*;
 
@@ -899,6 +1011,12 @@ mod tests {
         assert!(!workforce.aliases.is_empty());
         assert!(!workforce.profiles.is_empty());
         assert!(!workforce.announcements.is_empty());
+        assert!(
+            workforce
+                .members
+                .values()
+                .any(|member| matches!(member.joined, Joined::Invite(_)))
+        );
         assert!(
             workforce
                 .invites

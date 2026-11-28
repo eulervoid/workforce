@@ -76,16 +76,16 @@ impl State {
 
 impl State {
     /// `@ada` is a principal. Without a matching handle, a short `@coder` names an agent if
-    /// exactly one agent has that name. `@ada/coder/s4k2` names the session of that agent whose id
+    /// exactly one agent has that name. A handle that several members have names none of them. `@ada/coder/s4k2` names the session of that agent whose id
     /// starts with `s4k2`, as item ids are resolved.
     pub fn mention(&self, mention: &Mention) -> Option<MentionTarget> {
         match mention {
             Mention::Short(name) => {
-                if let Some((principal, _)) = self
+                if self
                     .members()
-                    .find(|(_, member)| member.handle.as_str() == name)
+                    .any(|(_, member)| member.handle.as_str() == name)
                 {
-                    return Some(MentionTarget::Principal(*principal));
+                    return self.member_by_handle(name).map(MentionTarget::Principal);
                 }
                 let mut agents = self.agents().filter(|(id, _)| id.name.as_str() == name);
                 match (agents.next(), agents.next()) {
@@ -115,11 +115,9 @@ impl State {
 
     /// The agent `@principal/agent` names.
     fn mentioned_agent(&self, principal: &str, agent: &str) -> Option<AgentId> {
-        let (principal, _) = self
-            .members()
-            .find(|(_, member)| member.handle.as_str() == principal)?;
+        let principal = self.member_by_handle(principal)?;
         self.agents()
-            .find(|(id, _)| id.principal == *principal && id.name.as_str() == agent)
+            .find(|(id, _)| id.principal == principal && id.name.as_str() == agent)
             .map(|(id, _)| id.clone())
     }
 }

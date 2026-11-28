@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::crdt::{Lww, Stamp};
-use crate::event::{Change, CommentKind, Event, EventBody, ItemLinked, Link};
+use crate::event::{Change, CommentKind, Event, EventBody, InviteKind, ItemLinked, Link};
 use crate::id::{CommentId, EventId, ItemId, SessionId};
 use crate::identity::DeviceKey;
 use crate::identity::{Actor, AgentId, Role};
@@ -13,8 +13,8 @@ use crate::refs;
 use crate::session::CommitId;
 use crate::session::{Ended, Session, Verdict};
 use crate::state::{
-    AgentDefinition, Announcement, Binding, Feed, FeedHead, ForkState, Invite, Known, Member,
-    Neighbours, Origin, PolicyDoc, State, Workforce,
+    AgentDefinition, Announcement, Binding, Feed, FeedHead, ForkState, Invite, Joined, Known,
+    Member, Neighbours, Origin, PolicyDoc, State, Workforce,
 };
 use crate::target::{self, MoveCause, TargetMove};
 
@@ -78,6 +78,7 @@ impl State {
                         handle: seed.handle.clone(),
                         role,
                         devices: seed.devices.iter().copied().collect(),
+                        joined: Joined::Genesis,
                     },
                 );
             }
@@ -183,6 +184,7 @@ impl State {
                     | EventBody::WorkforceRenamed(_)
                     | EventBody::InviteCreated(_)
                     | EventBody::DeviceBound(_)
+                    | EventBody::MemberJoined(_)
                     | EventBody::ForkAnnounced(_)
                     | EventBody::SessionStarted(_)
                     | EventBody::SessionEnded(_)
@@ -220,7 +222,7 @@ impl State {
                 workforce.invites.insert(
                     id,
                     Invite {
-                        kind: created.kind,
+                        kind: created.kind.clone(),
                         principal: signed.signer,
                         key: created.invite,
                         expires_ms: created.expires_ms,
@@ -234,21 +236,37 @@ impl State {
                 };
                 invite.redeemed_by.insert(content.author);
                 let principal = invite.principal;
-                let binding = Binding { principal, stamp };
-                let earlier = workforce
-                    .devices
-                    .get(&content.author)
-                    .is_none_or(|existing| binding.stamp < existing.stamp);
-                if earlier {
-                    if let Some(previous) = workforce.devices.insert(content.author, binding)
-                        && let Some(member) = workforce.members.get_mut(&previous.principal)
+                workforce.bind(content.author, Binding { principal, stamp });
+            }
+            EventBody::MemberJoined(joined) => {
+                let Some(invite) = workforce.invites.get_mut(&joined.invite) else {
+                    return;
+                };
+                let InviteKind::Member { handle } = &invite.kind else {
+                    return;
+                };
+                invite.redeemed_by.insert(content.author);
+                let principal = joined.accepted.signer;
+                let member = workforce
+                    .members
+                    .entry(principal)
+                    .or_insert_with(|| Member {
+                        handle: handle.clone(),
+                        role: Role::Member,
+                        devices: BTreeSet::new(),
+                        joined: Joined::Invite(BTreeMap::new()),
+                    });
+                // Admission refuses a member of the genesis.
+                if let Joined::Invite(joins) = &mut member.joined {
+                    joins.insert(stamp, joined.invite);
+                    if joins
+                        .first_key_value()
+                        .is_some_and(|(first, _)| *first == stamp)
                     {
-                        member.devices.remove(&content.author);
-                    }
-                    if let Some(member) = workforce.members.get_mut(&principal) {
-                        member.devices.insert(content.author);
+                        member.handle = handle.clone();
                     }
                 }
+                workforce.bind(content.author, Binding { principal, stamp });
             }
             EventBody::DeviceProfile(profile) => {
                 match workforce.profiles.get_mut(&content.author) {
@@ -515,6 +533,25 @@ impl State {
 }
 
 impl Workforce {
+    /// Binds `device` to the principal of `binding`, unless an earlier binding bound it already.
+    fn bind(&mut self, device: DeviceKey, binding: Binding) {
+        let earlier = self
+            .devices
+            .get(&device)
+            .is_none_or(|existing| binding.stamp < existing.stamp);
+        if !earlier {
+            return;
+        }
+        if let Some(previous) = self.devices.insert(device, binding)
+            && let Some(member) = self.members.get_mut(&previous.principal)
+        {
+            member.devices.remove(&device);
+        }
+        if let Some(member) = self.members.get_mut(&binding.principal) {
+            member.devices.insert(device);
+        }
+    }
+
     /// Records a move of the target, makes its chain again, and marks the merges that lost a
     /// fork of it. The chain is a function of the set of moves, so the order they come in does
     /// not matter.

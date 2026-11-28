@@ -9,6 +9,7 @@ mod heads;
 mod inbox;
 mod items;
 mod lifecycle;
+mod members;
 mod placement;
 mod review;
 mod search;

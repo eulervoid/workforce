@@ -60,6 +60,18 @@ pub struct Member {
     pub handle: Handle,
     pub role: Role,
     pub devices: BTreeSet<DeviceKey>,
+    pub joined: Joined,
+}
+
+/// How a principal became a member.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Joined {
+    /// Seeded by the genesis.
+    Genesis,
+    /// By the `MemberJoined` events of the principal, by their stamp, each with the invite it
+    /// redeemed. One key can join more than once at the same time; the first join gives the
+    /// handle, so every peer gives the member the same one.
+    Invite(BTreeMap<Stamp, EventId>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -189,11 +201,12 @@ pub(crate) struct Binding {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Invite {
     pub kind: InviteKind,
-    /// The principal that signed it, and whose devices it binds.
+    /// The principal that signed it: whose devices a device invite binds, or the owner who
+    /// invited a new member.
     pub principal: PrincipalKey,
     pub key: InviteKey,
     pub expires_ms: u64,
-    /// Every device whose `DeviceBound` used this invite.
+    /// Every device whose `DeviceBound` or `MemberJoined` used this invite.
     pub redeemed_by: BTreeSet<DeviceKey>,
 }
 
@@ -449,6 +462,32 @@ impl State {
     pub fn member(&self, principal: &PrincipalKey) -> Option<&Member> {
         let workforce = self.workforce.as_ref()?;
         workforce.members.get(&workforce.canonical(principal))
+    }
+
+    /// The member a handle names, unless several members have it.
+    pub fn member_by_handle(&self, handle: &str) -> Option<PrincipalKey> {
+        let mut named = self
+            .members()
+            .filter(|(_, member)| member.handle.as_str() == handle);
+        match (named.next(), named.next()) {
+            (Some((principal, _)), None) => Some(*principal),
+            (Some(_), Some(_)) | (None, _) => None,
+        }
+    }
+
+    /// Whether another member has the handle of `principal`: a member invite that leaked was
+    /// redeemed by two principals who could not see each other. A mention of the handle names
+    /// neither, and the fix is a fork that leaves one out.
+    pub fn shares_handle(&self, principal: &PrincipalKey) -> bool {
+        let Some(member) = self.member(principal) else {
+            return false;
+        };
+        let canonical = self
+            .workforce
+            .as_ref()
+            .map_or(*principal, |workforce| workforce.canonical(principal));
+        self.members()
+            .any(|(other, candidate)| *other != canonical && candidate.handle == member.handle)
     }
 
     /// `@ada`, or the short key of a principal who is not a member.

@@ -16,7 +16,7 @@ use crate::identity::{
 };
 use crate::item::{ItemState, Priority};
 use crate::name::{
-    AgentName, HarnessName, Label, LaneName, NameError, RecoveryLevelName, Requirement,
+    AgentName, Handle, HarnessName, Label, LaneName, NameError, RecoveryLevelName, Requirement,
     ReviewLevelName, TypeName,
 };
 use crate::session::{CommitId, EndReason, SessionRole, Verdict};
@@ -95,12 +95,18 @@ pub struct AgentRemoved {
     pub name: AgentName,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// What redeeming an invite adds to the workforce.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InviteKind {
+    /// Another device of the principal who signed the invite, by a `DeviceBound`.
     Device,
+    /// A new member with this handle, a principal of their own, and their first device, by a
+    /// `MemberJoined`. Signed by an owner.
+    Member { handle: Handle },
 }
 
-/// Publishes the public half of an invite key. Signed by the principal the invite binds to.
+/// Publishes the public half of an invite key. Signed by the principal the invite binds a device
+/// to, or for a member invite by an owner.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InviteCreated {
     pub kind: InviteKind,
@@ -115,6 +121,25 @@ pub struct DeviceBound {
     pub invite: EventId,
     /// By the invite key over the workforce, the invite event id and the author key.
     pub proof: Signature,
+}
+
+/// Makes the actor a new member, with the handle of the `Member` invite it redeems, and binds the
+/// author to them. Always the first event of the author's feed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemberJoined {
+    pub invite: EventId,
+    /// By the invite key over the workforce, the invite event id and the author key, as for
+    /// [`DeviceBound::proof`].
+    pub proof: Signature,
+    /// Signed by the new member's principal key, the actor of the event.
+    pub accepted: Signed<MemberAccepted>,
+}
+
+/// What the new member signs when joining: that they accept this invite, for this device.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemberAccepted {
+    pub invite: EventId,
+    pub device: DeviceKey,
 }
 
 /// What a device says about itself. Last writer wins per device.
@@ -465,6 +490,7 @@ pub enum EventBody {
     WorkforceRenamed(Signed<WorkforceRenamed>),
     SessionUsage(SessionUsage),
     MentionsRead(MentionsRead),
+    MemberJoined(MemberJoined),
     /// A body from a newer peer. Stored and relayed, ignored by the fold.
     Unknown {
         tag: u16,
@@ -499,6 +525,7 @@ mod tag {
     pub const WORKFORCE_RENAMED: u16 = 22;
     pub const SESSION_USAGE: u16 = 23;
     pub const MENTIONS_READ: u16 = 24;
+    pub const MEMBER_JOINED: u16 = 25;
 }
 
 /// The wire form of a body: an explicit tag and a length-prefixed payload, so a peer can
@@ -536,7 +563,40 @@ impl EventBody {
             EventBody::WorkforceRenamed(_) => "WorkforceRenamed",
             EventBody::SessionUsage(_) => "SessionUsage",
             EventBody::MentionsRead(_) => "MentionsRead",
+            EventBody::MemberJoined(_) => "MemberJoined",
             EventBody::Unknown { .. } => "Unknown",
+        }
+    }
+
+    /// The invite a body redeems to bind its author, a new device, to a principal.
+    pub fn redeemed_invite(&self) -> Option<EventId> {
+        match self {
+            EventBody::DeviceBound(bound) => Some(bound.invite),
+            EventBody::MemberJoined(joined) => Some(joined.invite),
+            EventBody::Genesis(_)
+            | EventBody::PolicySet(_)
+            | EventBody::AgentDefined(_)
+            | EventBody::AgentRemoved(_)
+            | EventBody::InviteCreated(_)
+            | EventBody::DeviceProfile(_)
+            | EventBody::ForkAnnounced(_)
+            | EventBody::ItemCreated(_)
+            | EventBody::ItemEdited(_)
+            | EventBody::ItemMoved(_)
+            | EventBody::ItemLinked(_)
+            | EventBody::ItemArchived(_)
+            | EventBody::ItemUnarchived(_)
+            | EventBody::Commented(_)
+            | EventBody::SessionStarted(_)
+            | EventBody::SessionEnded(_)
+            | EventBody::Reviewed(_)
+            | EventBody::Merged(_)
+            | EventBody::TargetMoved(_)
+            | EventBody::MergeClaimed(_)
+            | EventBody::WorkforceRenamed(_)
+            | EventBody::SessionUsage(_)
+            | EventBody::MentionsRead(_)
+            | EventBody::Unknown { .. } => None,
         }
     }
 
@@ -567,6 +627,7 @@ impl EventBody {
             | EventBody::MergeClaimed(_)
             | EventBody::SessionUsage(_)
             | EventBody::MentionsRead(_)
+            | EventBody::MemberJoined(_)
             | EventBody::Unknown { .. } => None,
         }
     }
@@ -602,6 +663,7 @@ impl EventBody {
             EventBody::WorkforceRenamed(body) => body.serialize(serializer),
             EventBody::SessionUsage(body) => body.serialize(serializer),
             EventBody::MentionsRead(body) => body.serialize(serializer),
+            EventBody::MemberJoined(body) => body.serialize(serializer),
             EventBody::Unknown { tag, payload } => (tag, payload).serialize(serializer),
         }
     }
@@ -632,6 +694,7 @@ impl EventBody {
             EventBody::WorkforceRenamed(body) => (tag::WORKFORCE_RENAMED, encoding::encode(body)?),
             EventBody::SessionUsage(body) => (tag::SESSION_USAGE, encoding::encode(body)?),
             EventBody::MentionsRead(body) => (tag::MENTIONS_READ, encoding::encode(body)?),
+            EventBody::MemberJoined(body) => (tag::MEMBER_JOINED, encoding::encode(body)?),
             EventBody::Unknown { tag, payload } => (*tag, payload.clone()),
         };
         Ok(TaggedBody { tag, payload })
@@ -664,6 +727,7 @@ impl EventBody {
             tag::WORKFORCE_RENAMED => EventBody::WorkforceRenamed(encoding::decode(payload)?),
             tag::SESSION_USAGE => EventBody::SessionUsage(encoding::decode(payload)?),
             tag::MENTIONS_READ => EventBody::MentionsRead(encoding::decode(payload)?),
+            tag::MEMBER_JOINED => EventBody::MemberJoined(encoding::decode(payload)?),
             tag => EventBody::Unknown {
                 tag,
                 payload: tagged.payload,
@@ -789,7 +853,7 @@ impl EventBuilder {
     }
 
     /// Names an event the author depends on even though it is not a head, such as the invite a
-    /// `DeviceBound` redeems.
+    /// `DeviceBound` or a `MemberJoined` redeems.
     pub fn depending_on(mut self, event: EventId) -> Self {
         self.deps.push(event);
         self

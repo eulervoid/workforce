@@ -12,20 +12,20 @@ use serde::Serialize;
 
 use crate::body::{Body, BodyError, StepId};
 use crate::event::{
-    AgentDefined, Change, CommentKind, EVENT_VERSION, Event, EventBody, Genesis, ItemCreated,
-    ItemEdited, ItemLinked, ItemMoved, Link, MAX_EVENT_LEN,
+    AgentDefined, Change, CommentKind, EVENT_VERSION, Event, EventBody, Genesis, InviteKind,
+    ItemCreated, ItemEdited, ItemLinked, ItemMoved, Link, MAX_EVENT_LEN, MemberAccepted,
 };
 use crate::hlc::HLC_TOLERANCE_MS;
 use crate::id::{CommentId, EventId, HashId, ItemId, SessionId, WorkforceId};
 use crate::identity::{Actor, AgentId, DeviceKey, PrincipalKey, Role, Signed};
 use crate::item::ItemState;
-use crate::name::{LaneName, RecoveryLevelName, ReviewLevelName, TypeName};
+use crate::name::{Handle, LaneName, RecoveryLevelName, ReviewLevelName, TypeName};
 use crate::policy::Field;
 use crate::review::ReviewStatus;
 use crate::session::{EndReason, SessionRole, Verdict};
 use crate::state::{
-    Disposition, ForkState, MAX_PENDING, MAX_PENDING_BINDINGS, Origin, PendingOn, Received, State,
-    Trust,
+    Disposition, ForkState, Invite, Joined, MAX_PENDING, MAX_PENDING_BINDINGS, Origin, PendingOn,
+    Received, State, Trust,
 };
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -98,6 +98,14 @@ pub enum Invalid {
     UnknownInvite(EventId),
     #[error("the proof does not come from the invite key for this device")]
     BadInviteProof,
+    #[error(
+        "{0} is an invite of another kind: a device invite is redeemed by `DeviceBound`, a member invite by `MemberJoined`"
+    )]
+    InviteOfAnotherKind(EventId),
+    #[error("the new member accepted another invite or for another device")]
+    AcceptedForAnotherJoin,
+    #[error("{0} is a member already")]
+    AlreadyAMember(PrincipalKey),
     #[error("{0} is not an owner")]
     NotOwner(PrincipalKey),
     #[error("the {0} was signed for another event: its hlc is not the hlc of the event")]
@@ -264,6 +272,10 @@ pub enum PolicyViolation {
     AlreadyResolved(CommentId),
     #[error("a session cannot resolve a blocker it wrote; someone else has to")]
     SessionResolvesItsOwnBlocker,
+    #[error("only an owner invites a member")]
+    MemberInviteByNonOwner,
+    #[error("@{0} is taken: a member or an open member invite has it")]
+    HandleTaken(Handle),
 }
 
 /// Whether the item has an open comment of the kind.
@@ -362,7 +374,7 @@ impl State {
                         received.rejected.push((id, Invalid::PendingFull));
                         continue;
                     }
-                    let is_binding = matches!(event.content.body, EventBody::DeviceBound(_));
+                    let is_binding = event.content.body.redeemed_invite().is_some();
                     if is_binding && self.pending_bindings() >= MAX_PENDING_BINDINGS {
                         if is_submitted {
                             return Err(Invalid::PendingFull);
@@ -387,7 +399,7 @@ impl State {
         self.pending
             .events
             .values()
-            .filter(|pending| matches!(pending.content.body, EventBody::DeviceBound(_)))
+            .filter(|pending| pending.content.body.redeemed_invite().is_some())
             .count()
     }
 
@@ -483,6 +495,7 @@ impl State {
         self.check_hlc(event)?;
         match &content.body {
             EventBody::DeviceBound(_) => self.check_binding(event)?,
+            EventBody::MemberJoined(_) => self.check_member_joined(event, trust)?,
             EventBody::Genesis(_)
             | EventBody::PolicySet(_)
             | EventBody::WorkforceRenamed(_)
@@ -536,7 +549,7 @@ impl State {
     /// with its binding.
     fn check_may_wait_for_history(&self, event: &Event) -> Result<(), Invalid> {
         let content = &event.content;
-        if matches!(content.body, EventBody::DeviceBound(_)) {
+        if content.body.redeemed_invite().is_some() {
             return if content.seq == 1 {
                 Ok(())
             } else {
@@ -609,33 +622,104 @@ impl State {
         Ok(())
     }
 
-    /// A `DeviceBound` is the author's first event, follows the invite it redeems and proves with
-    /// the invite key that this very device is meant. The author is not bound yet, so the usual
-    /// author check does not apply.
+    /// A `DeviceBound` is the author's first event, follows the device invite it redeems and
+    /// proves with the invite key that this very device is meant. The author is not bound yet, so
+    /// the usual author check does not apply.
     fn check_binding(&self, event: &Event) -> Result<(), Invalid> {
         let content = &event.content;
         let EventBody::DeviceBound(bound) = &content.body else {
             unreachable!("the caller matched on a binding")
         };
-        let workforce = self.workforce.as_ref().expect("checked by the caller");
-        if content.seq != 1 {
-            return Err(Invalid::BindingNotFirst);
+        let invite = self.check_redeems(event, bound.invite, &bound.proof)?;
+        match invite.kind {
+            InviteKind::Device => {}
+            InviteKind::Member { .. } => return Err(Invalid::InviteOfAnotherKind(bound.invite)),
         }
-        if !content.deps.contains(&bound.invite) {
-            return Err(Invalid::InviteNotInParents);
-        }
-        let invite = workforce
-            .invites
-            .get(&bound.invite)
-            .ok_or(Invalid::UnknownInvite(bound.invite))?;
-        invite
-            .key
-            .verify_proof(workforce.id, bound.invite, content.author, &bound.proof)
-            .map_err(|_| Invalid::BadInviteProof)?;
         if content.actor != Actor::Principal(invite.principal) {
             return Err(Invalid::ActorMismatch);
         }
         Ok(())
+    }
+
+    /// A `MemberJoined` redeems a member invite as a `DeviceBound` redeems a device invite, and
+    /// the new member, the actor, signs that they accept this invite for this device. They are
+    /// not a member in the causal past of the event: one who is binds more devices with device
+    /// invites. A join of the same key that the event does not follow is a join at the same time,
+    /// which the fold makes one member.
+    fn check_member_joined(&self, event: &Event, trust: Trust) -> Result<(), Invalid> {
+        let content = &event.content;
+        let EventBody::MemberJoined(joined) = &content.body else {
+            unreachable!("the caller matched on a member joining")
+        };
+        let workforce = self.workforce.as_ref().expect("checked by the caller");
+        let invite = self.check_redeems(event, joined.invite, &joined.proof)?;
+        match invite.kind {
+            InviteKind::Member { .. } => {}
+            InviteKind::Device => return Err(Invalid::InviteOfAnotherKind(joined.invite)),
+        }
+        let accepted = &joined.accepted;
+        if content.actor != Actor::Principal(accepted.signer) {
+            return Err(Invalid::ActorMismatch);
+        }
+        let expected = MemberAccepted {
+            invite: joined.invite,
+            device: content.author,
+        };
+        if accepted.statement != expected {
+            return Err(Invalid::AcceptedForAnotherJoin);
+        }
+        if trust == Trust::Untrusted && accepted.verify(Some(workforce.id)).is_err() {
+            return Err(Invalid::BadPrincipalSignature);
+        }
+        if self.is_member_before(event, accepted.signer) {
+            return Err(Invalid::AlreadyAMember(accepted.signer));
+        }
+        Ok(())
+    }
+
+    /// What a `DeviceBound` and a `MemberJoined` share: the author's first event, after the invite
+    /// it redeems, with a proof by the invite key that this very device is meant.
+    fn check_redeems(
+        &self,
+        event: &Event,
+        invite: EventId,
+        proof: &iroh_base::Signature,
+    ) -> Result<&Invite, Invalid> {
+        let content = &event.content;
+        let workforce = self.workforce.as_ref().expect("checked by the caller");
+        if content.seq != 1 {
+            return Err(Invalid::BindingNotFirst);
+        }
+        if !content.deps.contains(&invite) {
+            return Err(Invalid::InviteNotInParents);
+        }
+        let known = workforce
+            .invites
+            .get(&invite)
+            .ok_or(Invalid::UnknownInvite(invite))?;
+        known
+            .key
+            .verify_proof(workforce.id, invite, content.author, proof)
+            .map_err(|_| Invalid::BadInviteProof)?;
+        Ok(known)
+    }
+
+    /// Whether `principal` is a member in the causal past of `event`: seeded by the genesis, or
+    /// joined by an event that `event` follows. Membership only grows, so this does not depend on
+    /// what else has arrived.
+    fn is_member_before(&self, event: &Event, principal: PrincipalKey) -> bool {
+        let workforce = self.workforce.as_ref().expect("checked by the caller");
+        match workforce
+            .members
+            .get(&workforce.canonical(&principal))
+            .map(|member| &member.joined)
+        {
+            None => false,
+            Some(Joined::Genesis) => true,
+            Some(Joined::Invite(joins)) => joins
+                .keys()
+                .any(|stamp| self.in_causal_past(event, stamp.id)),
+        }
     }
 
     fn check_body(&self, event: &Event, trust: Trust) -> Result<(), Invalid> {
@@ -669,7 +753,11 @@ impl State {
                 Ok(())
             }
             EventBody::InviteCreated(signed) => {
-                self.check_signed_by_actor(signed, event, trust, Role::Member)
+                let role = match signed.statement.kind {
+                    InviteKind::Device => Role::Member,
+                    InviteKind::Member { .. } => Role::Owner,
+                };
+                self.check_signed_by_actor(signed, event, trust, role)
             }
             EventBody::ForkAnnounced(signed) => {
                 self.check_signed_by_actor(signed, event, trust, Role::Owner)
@@ -677,6 +765,7 @@ impl State {
             EventBody::AgentDefined(AgentDefined { .. })
             | EventBody::AgentRemoved(_)
             | EventBody::DeviceBound(_)
+            | EventBody::MemberJoined(_)
             | EventBody::DeviceProfile(_)
             | EventBody::Unknown { .. } => Ok(()),
             EventBody::ItemCreated(ItemCreated { .. }) => Ok(()),
@@ -922,6 +1011,13 @@ impl State {
                 EventBody::ItemMoved(moved) if matches!(actor, Actor::Principal(_)) => {
                     self.check_open_while_held(moved)
                 }
+                EventBody::InviteCreated(signed)
+                    if matches!(signed.statement.kind, InviteKind::Member { .. })
+                        && self.member(&actor.principal()).map(|member| member.role)
+                            != Some(Role::Owner) =>
+                {
+                    Err(PolicyViolation::MemberInviteByNonOwner)
+                }
                 EventBody::Genesis(_)
                 | EventBody::PolicySet(_)
                 | EventBody::WorkforceRenamed(_)
@@ -929,6 +1025,7 @@ impl State {
                 | EventBody::AgentRemoved(_)
                 | EventBody::InviteCreated(_)
                 | EventBody::DeviceBound(_)
+                | EventBody::MemberJoined(_)
                 | EventBody::DeviceProfile(_)
                 | EventBody::ForkAnnounced(_)
                 | EventBody::ItemCreated(_)
@@ -980,6 +1077,7 @@ impl State {
             | EventBody::AgentRemoved(_)
             | EventBody::InviteCreated(_)
             | EventBody::DeviceBound(_)
+            | EventBody::MemberJoined(_)
             | EventBody::ForkAnnounced(_)
             | EventBody::SessionStarted(_)
             | EventBody::Merged(_)
@@ -1062,6 +1160,37 @@ impl State {
             | EventBody::ItemUnarchived(_)
             | EventBody::SessionEnded(_)
             | EventBody::Unknown { .. } => Ok(()),
+        }
+    }
+
+    /// Refuses a member invite for a handle that a member has, or another member invite that is
+    /// open at `now_ms`: one nobody redeemed and that has not expired. Run by the author before
+    /// signing, beside [`State::check_policy`], which knows no clock. A leaked invite can still
+    /// give two members one handle; [`State::shares_handle`] flags them.
+    pub fn check_member_invite(
+        &self,
+        body: &EventBody,
+        now_ms: u64,
+    ) -> Result<(), PolicyViolation> {
+        let (EventBody::InviteCreated(signed), Some(workforce)) = (body, &self.workforce) else {
+            return Ok(());
+        };
+        let InviteKind::Member { handle } = &signed.statement.kind else {
+            return Ok(());
+        };
+        let of_a_member = workforce
+            .members
+            .values()
+            .any(|member| member.handle == *handle);
+        let of_an_open_invite = workforce.invites.values().any(|invite| {
+            invite.redeemed_by.is_empty()
+                && invite.expires_ms > now_ms
+                && matches!(&invite.kind, InviteKind::Member { handle: other } if other == handle)
+        });
+        if of_a_member || of_an_open_invite {
+            Err(PolicyViolation::HandleTaken(handle.clone()))
+        } else {
+            Ok(())
         }
     }
 
@@ -1226,6 +1355,7 @@ impl State {
             }
             EventBody::InviteCreated(_)
             | EventBody::DeviceBound(_)
+            | EventBody::MemberJoined(_)
             | EventBody::DeviceProfile(_)
             | EventBody::ForkAnnounced(_)
             | EventBody::SessionStarted(_)
