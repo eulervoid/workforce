@@ -787,12 +787,15 @@ async fn a_log_longer_than_a_page_arrives_whole_and_in_order() {
 
 #[tokio::test]
 async fn a_daemon_starts_with_an_empty_store_in_its_data_directory() {
+    use tracing::instrument::WithSubscriber;
+
     fail_on_panic();
     let directory = TempDir::new().unwrap();
     let fixture = Fixture::new(1);
     let store_directory = directory.path().join(fixture.workforce().to_string());
     std::fs::create_dir_all(&store_directory).unwrap();
     drop(RedbStore::open(store_directory.join(STORE_FILE)).unwrap());
+    let log = Log::default();
     let daemon = Daemon::start(
         Launch {
             data_dir: DataDir::new(directory.path().to_path_buf()),
@@ -805,11 +808,53 @@ async fn a_daemon_starts_with_an_empty_store_in_its_data_directory() {
         },
         fixture.devices[0].clone(),
     )
+    .with_subscriber(log.dispatch())
     .await
     .unwrap();
-    // The tasks that need the policy run at once; give them time to panic.
-    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    // The tasks that need the policy run their first pass at once; the dispatcher starts last
+    // and has passed once when it waits for a change.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !log.contains("dispatched: waiting for a change") {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the dispatcher did not pass"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
     drop(daemon);
+}
+
+/// What the daemon of a test logs, down to the dispatcher's passes.
+#[derive(Clone, Default)]
+struct Log(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl Log {
+    fn dispatch(&self) -> tracing::Dispatch {
+        let log = self.clone();
+        tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::new(
+                "warn,wf_daemon::runner::dispatch=debug",
+            ))
+            .with_ansi(false)
+            .with_writer(move || log.clone())
+            .finish()
+            .into()
+    }
+
+    fn contains(&self, text: &str) -> bool {
+        String::from_utf8_lossy(&self.0.lock().unwrap()).contains(text)
+    }
+}
+
+impl std::io::Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 #[tokio::test]
