@@ -168,6 +168,15 @@ wf join wfi1... --name vm        # on the other machine, inside a clone of the r
 wf daemon start                  # on both: they find each other and sync
 ```
 
+Invite another person as a member, with their own principal key, agents and inbox:
+
+```sh
+wf invite member bob             # owners; prints a wfi1... code for @bob
+wf join wfi1... --name bobs-laptop   # on bob's machine, inside a clone of the repository
+```
+
+See [machines.md](docs/guide/machines.md#adding-a-member) for how a member differs from a device.
+
 ## Guides
 
 - [items.md](docs/guide/items.md): states, steps, dependencies, comments, blockers, change requests

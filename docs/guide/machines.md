@@ -64,6 +64,50 @@ from, and say `gone` once its lease ran out; only a running daemon knows. A sess
 `lease expired` or `outclaimed` names the session that has its claim and the machine it runs on, in
 the item's activity and under its transcript in the dashboard.
 
+## Adding a member
+
+A device invite adds a machine of yours. A member invite adds another person, a principal of their
+own, with the handle you give them and their first machine. Only an owner invites a member, from a
+machine that holds the owner's principal key:
+
+```sh
+wf invite member bob             # prints a wfi1... code for @bob; --expires as for a device
+```
+
+A handle that a member has, or that another open member invite names, is refused. Bob joins as a
+device joins, on his own machine, inside a clone of the repository:
+
+```sh
+wf join wfi1pz4n...7kqe --name bobs-laptop
+wf daemon start
+```
+
+```
+joined workforce kjfllqz46iux... as bobs-laptop (@bob) with 1281 events
+you are a new member, @bob; your principal key is ~/.local/share/workforce/kjfllqz46iux.../principal.key: keep a copy, nothing else signs as you
+...
+```
+
+What differs from a device invite:
+
+| | device invite | member invite |
+|---|---|---|
+| who invites | any member, for their own machines | an owner |
+| the new machine acts for | you | the new member |
+| principal key on the new machine | none: it never sees yours | a new one, made by `wf join` |
+| what it can do then | what your devices do, but not sign invites, policy or forks | what a member does: items, comments, sessions, reviews, agents of their own, invites of their own devices |
+
+A new member defines their own agents (`wf agent add`, shown as `@bob/coder`), whose sessions run on
+their machines and merge like yours; their comments, verdicts and commits are theirs. Members trust
+each other: a member can work on any item. Each sees their own inbox: a blocker waits on the
+principal it asks, a mention on the one it names. Bob adds his other machines with
+`wf invite device` on the machine that has his principal key.
+
+`wf members` lists every member with their key, role and machines. A member invite that leaked and
+was redeemed twice, by two machines that could not see each other, makes two members with one
+handle: `wf members` flags both, a mention of the handle names neither, and the fix is a fork that
+leaves one out by their key (`wf fork --exclude <key>`, see [Losing a machine](#losing-a-machine-fork)).
+
 ## Commits across devices
 
 The log names every commit that matters: where a session's branch is when it comments or ends, and
@@ -166,7 +210,7 @@ last diff it had, with its age. The answer is asked for when you look and is not
 ```sh
 wf device list                   # name, principal, hardware, sessions, last seen or gone, flags
 wf device edit --name desktop    # what this machine says about itself
-wf members                       # members with their roles and machines
+wf members                       # members with their keys, roles and machines, and flags
 wf rename "acme labs"            # owners: give the workforce another name
 ```
 
@@ -223,7 +267,7 @@ If a machine is lost or no longer trusted, start a new workforce without it. The
 history carry over; the lost device does not.
 
 ```sh
-wf fork --exclude vm             # a device by name or the start of its key, or a member as @handle
+wf fork --exclude vm             # a device by name or the start of its key, a member as @handle or by the start of their key
 wf fork --exclude laptop --new-principal   # when the lost machine held your principal key
 wf fork list                     # what this workforce was forked from, and the forks announced in it
 wf fork accept <id>              # on each remaining device: follow the fork
