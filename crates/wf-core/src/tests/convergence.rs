@@ -6,14 +6,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use proptest::prelude::*;
 
 use crate::crdt::SetChange;
-use crate::event::{Change, CommentKind, Commented, Event, EventBody, SessionEnded};
+use crate::event::{Change, CommentKind, Commented, Event, EventBody, InviteKind, SessionEnded};
 use crate::hlc::Hlc;
 use crate::id::{EventId, ItemId, SessionId};
-use crate::identity::{Actor, DeviceSigner, InviteSigner};
+use crate::identity::{Actor, DeviceSigner, InviteSigner, PrincipalSigner};
 use crate::item::{ItemEntry, ItemState, Priority};
 use crate::name::{Label, Requirement};
 use crate::session::{CommitId, EndReason, SessionRole, Verdict};
-use crate::state::{Disposition, State, Trust};
+use crate::state::{Disposition, Joined, State, Trust};
 use crate::testing::*;
 use crate::usage::Usage;
 
@@ -47,6 +47,8 @@ struct Simulation {
     /// Devices that are not bound yet, and the invites that can bind them.
     joiners: Vec<DeviceSigner>,
     invites: Vec<(Event, InviteSigner)>,
+    /// Principals that are not members yet, who join with member invites.
+    newcomers: Vec<PrincipalSigner>,
     replicas: Vec<State>,
     authored: Vec<Event>,
     clock: u64,
@@ -56,14 +58,18 @@ impl Simulation {
     fn new() -> Self {
         let fixture = Fixture::new(DEVICES);
         let replicas = (0..DEVICES).map(|_| fixture.state()).collect();
-        let joiners = (0..2)
+        let joiners = (0..4)
             .map(|index| DeviceSigner::from_bytes(&[200 + index; 32]).unwrap())
+            .collect();
+        let newcomers = (0..2)
+            .map(|index| PrincipalSigner::from_bytes(&[210 + index; 32]).unwrap())
             .collect();
         Self {
             authored: vec![fixture.genesis.clone()],
             fixture,
             joiners,
             invites: Vec::new(),
+            newcomers,
             replicas,
             clock: 2_000,
         }
@@ -465,13 +471,22 @@ impl Simulation {
             }
             (19, _) if second % 2 == 0 && device == 0 => {
                 let now_ms = self.next_millisecond();
-                let (invite, secret) = self.fixture.invite(&self.replicas[0], now_ms, 99_000);
+                // Member invites share a handle now and then, as one that leaked would.
+                let (invite, secret) = match first % 3 {
+                    0 => {
+                        let handle = ["hopper", "lovelace"][usize::from(first / 3) % 2];
+                        self.fixture
+                            .member_invite(&self.replicas[0], handle, now_ms, 99_000)
+                    }
+                    _ => self.fixture.invite(&self.replicas[0], now_ms, 99_000),
+                };
                 self.receive_unchecked(0, invite.clone());
                 self.invites.push((invite, secret));
             }
             (19, _) => {
                 // Devices redeem invites on whichever replica knows them: concurrently, one
-                // device may be bound twice, and one invite may bind two devices.
+                // device may be bound twice, one invite may bind two devices, and one principal
+                // may join twice or two principals with one handle.
                 let now_ms = self.next_millisecond();
                 let joiner = &self.joiners[usize::from(first) % self.joiners.len()];
                 let known: Vec<_> = self
@@ -483,10 +498,25 @@ impl Simulation {
                     return;
                 }
                 let (invite, secret) = known[usize::from(second) % known.len()];
-                let bound =
-                    self.fixture
-                        .bind(&self.replicas[device], joiner, invite, secret, now_ms);
-                self.receive_unchecked(device, bound);
+                let EventBody::InviteCreated(signed) = &invite.content.body else {
+                    unreachable!("an invite is an `InviteCreated`")
+                };
+                let replica = &self.replicas[device];
+                let redeemed = match &signed.statement.kind {
+                    InviteKind::Device => {
+                        self.fixture.bind(replica, joiner, invite, secret, now_ms)
+                    }
+                    InviteKind::Member { .. } => {
+                        let newcomer =
+                            &self.newcomers[usize::from(first / 4) % self.newcomers.len()];
+                        if replica.member(&newcomer.key()).is_some() {
+                            return;
+                        }
+                        self.fixture
+                            .join_member(replica, joiner, newcomer, invite, secret, now_ms)
+                    }
+                };
+                self.receive_unchecked(device, redeemed);
             }
             (20, _) => {
                 // A move of the target onto what this replica thinks its tip is, or onto an
@@ -756,6 +786,11 @@ fn the_generator_exercises_real_histories() {
     let resolving =
         count(|body| matches!(body, EventBody::Commented(comment) if !comment.resolves.is_empty()));
     let bindings = count(|body| matches!(body, EventBody::DeviceBound(_)));
+    let joined = state
+        .members()
+        .filter(|(_, member)| matches!(member.joined, Joined::Invite(_)))
+        .count();
+    assert!(joined > 0, "no member joined");
     let submissions = count(
         |body| matches!(body, EventBody::SessionEnded(ended) if matches!(ended.reason, EndReason::Submitted)),
     );

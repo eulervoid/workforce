@@ -344,6 +344,24 @@ mod actors {
             ),
             Err(PolicyViolation::AgentCannotWrite("SessionUsage"))
         );
+        let (invite, secret) = fixture.member_invite(&state, "hopper", 3_002, 10_000);
+        assert_eq!(
+            check(&fixture, &state, 0, session, &invite.content.body),
+            Err(PolicyViolation::AgentCannotWrite("InviteCreated"))
+        );
+        let newcomer = crate::identity::PrincipalSigner::from_bytes(&[30; 32]).unwrap();
+        let joined = fixture.join_member(
+            &state,
+            &fixture.devices[0],
+            &newcomer,
+            &invite,
+            &secret,
+            3_002,
+        );
+        assert_eq!(
+            check(&fixture, &state, 0, session, &joined.content.body),
+            Err(PolicyViolation::AgentCannotWrite("MemberJoined"))
+        );
     }
 
     #[test]
