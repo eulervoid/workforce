@@ -1,0 +1,332 @@
+//! A second principal works in the workforce end to end (SPEC §14, Joining): the owner invites
+//! `@bob`, bob joins from a data directory of his own, defines an agent, and his daemon runs it on
+//! an item the owner created; the work merges into the owner's target. Real daemons in this
+//! process, one per machine, the real `wf` binary for the commands, and a scripted agent in place
+//! of a harness.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+use tracing::instrument::WithSubscriber;
+use wf_core::name::HarnessName;
+use wf_daemon::{Daemon, DataDir, Launch};
+use wf_harness::AcpAgentConfig;
+use wf_net::Network;
+use wf_vcs::testing::{git_in, init_repository};
+
+mod common;
+
+use common::{DaemonLog, LOG_TAIL, Sandbox, short};
+
+fn fake_agent() -> PathBuf {
+    let test = std::env::current_exe().unwrap();
+    let examples = test.parent().unwrap().parent().unwrap().join("examples");
+    let path = examples.join("fake-acp-agent");
+    assert!(path.is_file(), "{} is not built", path.display());
+    path
+}
+
+/// The fake agents run without Fence, and merges are not signed: the daemons run in this process,
+/// where the signing the git config of the machine asks for may not work.
+const MACHINE_CONFIG: &str =
+    "[sandbox]\nkind = \"off\"\n\n[commits]\nmerge_signing = \"unsigned\"\n";
+
+/// How long a wait for the daemons may take: a sync, a fetch over `wf/git/1`, a session and a
+/// merge, on a loaded machine.
+const WAIT_LIMIT: Duration = Duration::from_secs(60);
+
+/// One machine: a sandbox for its `wf` commands and its daemon.
+struct Machine {
+    wf: Sandbox,
+    daemon: Arc<Daemon>,
+    shutdown: Option<tokio::sync::oneshot::Sender<()>>,
+    log: DaemonLog,
+}
+
+/// A test that fails tells what the daemon was doing.
+impl Drop for Machine {
+    fn drop(&mut self) {
+        if let Some(shutdown) = self.shutdown.take() {
+            let _ = shutdown.send(());
+        }
+        if std::thread::panicking() {
+            eprintln!(
+                "the end of the daemon log of device {}:\n{}",
+                self.daemon.device().fmt_short(),
+                self.log.tail(LOG_TAIL)
+            );
+        }
+    }
+}
+
+impl Machine {
+    fn data(&self) -> DataDir {
+        DataDir::new(self.wf.data.join("workforce"))
+    }
+
+    /// Starts the daemon of `wf`, whose device key is there already, with the harness `fake-<agent>`
+    /// for each agent and script of `scripts`.
+    async fn start(wf: Sandbox, scripts: &[(&str, &str)]) -> Self {
+        std::fs::write(wf.root.path().join("config.toml"), MACHINE_CONFIG).unwrap();
+        let data = DataDir::new(wf.data.join("workforce"));
+        let device = data.device_or_create().unwrap();
+        let mut harnesses = BTreeMap::new();
+        for (agent, script) in scripts {
+            let path = wf.root.path().join(format!("script-{agent}.txt"));
+            std::fs::write(&path, script).unwrap();
+            harnesses.insert(
+                HarnessName::new(format!("fake-{agent}")).unwrap(),
+                AcpAgentConfig::new(fake_agent())
+                    .env("FAKE_AGENT_SCRIPT", path.to_string_lossy())
+                    .env("WF_BIN", env!("CARGO_BIN_EXE_wf"))
+                    .env("XDG_DATA_HOME", wf.data.to_string_lossy())
+                    .env(
+                        "XDG_RUNTIME_DIR",
+                        wf.root.path().join("run").to_string_lossy(),
+                    )
+                    .env("USER", "ada")
+                    .env("FAKE_AGENT_REOPENS", "resume"),
+            );
+        }
+        let socket = wf.root.path().join("run/workforce/daemon.sock");
+        let log = DaemonLog::default();
+        let dispatch = log.dispatch();
+        let daemon = Daemon::start(
+            Launch {
+                data_dir: data,
+                socket: socket.clone(),
+                network: Network::Direct,
+                harnesses,
+                machine_config: Some(wf.root.path().join("config.toml")),
+                // The bridge `git fetch` runs over `wf/git/1`.
+                wf_binary: Some(PathBuf::from(env!("CARGO_BIN_EXE_wf"))),
+                intervals: Default::default(),
+            },
+            device,
+        )
+        .with_subscriber(dispatch.clone())
+        .await
+        .unwrap();
+        let (shutdown, signal) = tokio::sync::oneshot::channel::<()>();
+        tokio::spawn(
+            Arc::clone(&daemon)
+                .serve(async {
+                    let _ = signal.await;
+                })
+                .with_subscriber(dispatch),
+        );
+        common::serving(&socket).await;
+        Self {
+            wf,
+            daemon,
+            shutdown: Some(shutdown),
+            log,
+        }
+    }
+
+    /// Runs `wf` with `args` off the runtime's threads, which serve the daemons, and returns
+    /// its JSON.
+    async fn json(&self, args: &[&str]) -> Value {
+        let mut command = self.wf.command(args);
+        command.arg("--json");
+        let ran = format!("wf {args:?}");
+        let output = tokio::task::spawn_blocking(move || common::output(&mut command))
+            .await
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{ran} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+        value["data"].clone()
+    }
+
+    /// Runs `wf` with `args`, which fails, and returns what it said.
+    async fn fail(&self, args: &[&str]) -> String {
+        let mut command = self.wf.command(args);
+        let ran = format!("wf {args:?}");
+        let output = tokio::task::spawn_blocking(move || common::output(&mut command))
+            .await
+            .unwrap();
+        assert!(!output.status.success(), "{ran} should fail");
+        String::from_utf8(output.stderr).unwrap()
+    }
+
+    /// wf's bare repository of the workforce, where the daemon merges.
+    fn bare(&self) -> PathBuf {
+        let (_, workforce) = wf_cli::workspace::find_workforce(&self.wf.repository).unwrap();
+        wf_vcs::bare_repository(&self.data().workforce(&workforce))
+    }
+}
+
+/// Waits until `check` holds, polling it, for up to [`WAIT_LIMIT`].
+async fn wait_for<F, Fut>(what: &str, mut check: F)
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    let deadline = Instant::now() + WAIT_LIMIT;
+    while Instant::now() < deadline {
+        if check().await {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    panic!("{what} did not happen within {WAIT_LIMIT:?}");
+}
+
+/// The owner's machine: a workforce in a git repository whose work merges without review, its
+/// workforce file pushed to the target, and its daemon.
+async fn owner() -> Machine {
+    let wf = Sandbox::new();
+    init_repository(&wf.repository);
+    wf.run(&["init", "--name", "demo", "--device-name", "adas-laptop"]);
+    let policy = wf.run(&["policy", "show"]);
+    let path = wf.root.path().join("unreviewed-policy.toml");
+    std::fs::write(&path, policy.replace("review = \"manual\"\n", "")).unwrap();
+    wf.run(&["policy", "apply", path.to_str().unwrap()]);
+    git_in(&wf.repository, &["add", ".workforce.toml"]);
+    git_in(&wf.repository, &["commit", "--quiet", "-m", "workforce"]);
+    git_in(&wf.repository, &["push", "--quiet"]);
+    Machine::start(wf, &[]).await
+}
+
+/// Lets the nodes of the two machines find each other, as relays and address lookup do on the
+/// internet.
+async fn connect(one: &Machine, other: &Machine) {
+    let one_node = one.daemon.node().await.unwrap();
+    let other_node = other.daemon.node().await.unwrap();
+    one_node.remember(other_node.local_addr());
+    other_node.remember(one_node.local_addr());
+}
+
+const BOBS_AGENT: &str = "\
+sh echo hi > hello.txt && git add hello.txt && git commit -q -m \"add hello\"
+wf comment {item} \"wrote the file\"
+wf work submit --note \"all done\"
+";
+
+// Multi-threaded: the daemons serve on the runtime while the test waits on them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_member_joins_and_their_agent_works_an_item_of_the_owner_into_the_owners_target() {
+    if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+        return;
+    }
+    let ada = owner().await;
+    let invite = ada.json(&["invite", "member", "bob"]).await;
+    let code = invite["code"].as_str().unwrap().to_string();
+    let bob = Machine::start(Sandbox::new(), &[("coder", BOBS_AGENT)]).await;
+    connect(&ada, &bob).await;
+
+    // Bob joins through his daemon, which keeps his device key; his principal key stays with
+    // the CLI, in his data directory.
+    let joined = bob.json(&["join", &code, "--name", "bobs-laptop"]).await;
+    assert_eq!(joined["principal"], "@bob", "{joined}");
+    let (_, workforce) = wf_cli::workspace::find_workforce(&bob.wf.repository).unwrap();
+    let bob_key = bob
+        .data()
+        .principal(&workforce)
+        .unwrap()
+        .expect("bob's principal key is kept");
+    assert_eq!(
+        joined["principal_key"].as_str().map(PathBuf::from),
+        Some(bob.data().principal_key(&workforce))
+    );
+    let bob_of = |members: Value| {
+        members
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|member| member["handle"] == "@bob")
+            .cloned()
+    };
+    wait_for("the owner lists bob with his device", || async {
+        bob_of(ada.json(&["members"]).await)
+            .is_some_and(|member| member["devices"][0] == "bobs-laptop")
+    })
+    .await;
+    let bob_seen = bob_of(ada.json(&["members"]).await).unwrap();
+    assert_eq!(bob_seen["principal"], bob_key.key().to_string());
+    assert_eq!(bob_seen["role"], "member");
+    assert_eq!(bob_seen["flags"], Value::Array(Vec::new()));
+
+    // A member invites their own devices, but not other members.
+    let refused = bob.fail(&["invite", "member", "carol"]).await;
+    assert!(
+        refused.contains("only an owner invites a member"),
+        "{refused}"
+    );
+
+    bob.json(&[
+        "agent",
+        "add",
+        "coder",
+        "--harness",
+        "fake-coder",
+        "--harness-unknown-here",
+    ])
+    .await;
+    let item = ada.json(&["item", "add", "--title", "Add hello"]).await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ada.json(&["sync"]).await;
+    let (ada, bob, item) = (&ada, &bob, item.as_str());
+    wait_for("the item reaches bob", || async move {
+        bob.json(&["item", "list"])
+            .await
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|listed| listed["title"] == "Add hello")
+    })
+    .await;
+    wait_for("bob's repository has the target", || async move {
+        wf_vcs::GitCli::open(&bob.bare())
+            .and_then(|git| git.branch_head("main"))
+            .is_ok()
+    })
+    .await;
+
+    let started = bob
+        .json(&["session", "start", short(item), "--agent", "coder"])
+        .await;
+    assert!(started["session"].is_string(), "{started}");
+    wait_for("the owner sees the item merged", || async move {
+        ada.json(&["item", "show", short(item)]).await["state"] == "done"
+    })
+    .await;
+    wait_for("the owner's target has bob's work", || async move {
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(ada.bare())
+            .args(["cat-file", "-e", "main:hello.txt"])
+            .status()
+            .is_ok_and(|status| status.success())
+    })
+    .await;
+
+    let shown = ada.json(&["item", "show", short(item)]).await;
+    let agents: Vec<&str> = shown["activity"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["by"]["kind"] == "agent")
+        .map(|entry| entry["by"]["label"].as_str().unwrap())
+        .collect();
+    // The session's comment, its moves and its end, all by bob's agent in that session.
+    assert!(!agents.is_empty(), "{shown}");
+    assert!(
+        agents.iter().all(|label| label.starts_with("@bob/coder/")),
+        "{agents:?}"
+    );
+    let authors = git_in(&ada.bare(), &["log", "--format=%an", "main"]);
+    assert!(
+        authors.lines().any(|author| author == "@bob/coder"),
+        "{authors}"
+    );
+}
