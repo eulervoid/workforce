@@ -10,7 +10,7 @@ use wf_core::id::{CommentId, HashId, ItemId, SessionId};
 use wf_core::item::ItemEntry;
 use wf_core::session::{EndReason, Verdict};
 use wf_core::state::State;
-use wf_core::usage::Usage;
+use wf_core::usage::{ToolTime, Usage};
 
 use super::detail::{ActivityKind, ActivityView, activity_views};
 use super::timestamp;
@@ -209,6 +209,11 @@ pub fn describe(body: &EventBody) -> String {
             counted.session.short(),
             describe_usage(&counted.usage)
         ),
+        EventBody::SessionTime(counted) => format!(
+            "session {} ran tools for {}",
+            counted.session.short(),
+            describe_tool_time(&counted.tool_time)
+        ),
         EventBody::Reviewed(review) => {
             let verdict = match review.verdict {
                 Verdict::Approve => "approved",
@@ -291,6 +296,43 @@ pub fn describe_usage(usage: &Usage) -> String {
     parts.join(", ")
 }
 
+/// The commands named by [`describe_tool_time`] and in `wf stats`, the longest first.
+pub const TOP_COMMANDS: usize = 3;
+
+/// `1h45m (cargo test 1h02m, cargo build 18m, git 6m, ...)`: the time tools ran, and the
+/// commands that ran longest.
+pub fn describe_tool_time(tool_time: &ToolTime) -> String {
+    let total = text::duration(tool_time.total_ms);
+    match top_commands(&tool_time.by_command) {
+        Some(commands) => format!("{total} ({commands})"),
+        None => total,
+    }
+}
+
+/// `cargo test 1h02m, cargo build 18m, git 6m, ...`: the [`TOP_COMMANDS`] commands that ran
+/// longest, and `...` when there are more. `None` without commands.
+pub fn top_commands<'a>(
+    by_command: impl IntoIterator<Item = (&'a String, &'a u64)>,
+) -> Option<String> {
+    let mut commands: Vec<(&String, u64)> = by_command
+        .into_iter()
+        .map(|(command, millis)| (command, *millis))
+        .collect();
+    if commands.is_empty() {
+        return None;
+    }
+    commands.sort_by(|(a, a_millis), (b, b_millis)| b_millis.cmp(a_millis).then(a.cmp(b)));
+    let mut parts: Vec<String> = commands
+        .iter()
+        .take(TOP_COMMANDS)
+        .map(|(command, millis)| format!("{command} {}", text::duration(*millis)))
+        .collect();
+    if commands.len() > TOP_COMMANDS {
+        parts.push("...".to_string());
+    }
+    Some(parts.join(", "))
+}
+
 /// `comments` holds the text of the comments in the log, for the comment that says why.
 pub fn event_view(
     state: &State,
@@ -347,6 +389,7 @@ pub fn event_view(
         | EventBody::TargetMoved(_)
         | EventBody::MergeClaimed(_)
         | EventBody::SessionUsage(_)
+        | EventBody::SessionTime(_)
         | EventBody::MentionsRead(_)
         | EventBody::Unknown { .. } => None,
     };

@@ -189,6 +189,7 @@ impl State {
                     | EventBody::SessionStarted(_)
                     | EventBody::SessionEnded(_)
                     | EventBody::SessionUsage(_)
+                    | EventBody::SessionTime(_)
                     | EventBody::Reviewed(_)
                     | EventBody::Merged(_)
                     | EventBody::TargetMoved(_)
@@ -351,6 +352,7 @@ impl State {
                         ended: None,
                         head: None,
                         usage: None,
+                        tool_time: None,
                     },
                 );
             }
@@ -372,6 +374,11 @@ impl State {
             EventBody::SessionUsage(counted) => {
                 if let Some(session) = workforce.sessions.get_mut(&counted.session) {
                     session.count_usage(counted.usage.clone(), stamp);
+                }
+            }
+            EventBody::SessionTime(counted) => {
+                if let Some(session) = workforce.sessions.get_mut(&counted.session) {
+                    session.count_tool_time(counted.tool_time.clone(), stamp);
                 }
             }
             EventBody::Reviewed(review) => {

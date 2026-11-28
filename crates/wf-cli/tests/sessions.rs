@@ -982,6 +982,7 @@ wf work release --note \"done\"
         .await;
     let counted = counted(&world).unwrap();
     assert_eq!(counted.session.to_string(), session["id"].as_str().unwrap());
+    let counted_session = counted.session;
     let usage = counted.usage;
     assert_eq!(usage.counting, wf_harness::usage::COUNTING);
     assert_eq!(
@@ -998,9 +999,22 @@ wf work release --note \"done\"
     assert_eq!(usage.cost.get("USD"), Some(&400_000));
     assert_eq!(usage.tool_calls, 1);
     assert!(usage.turn_time_ms > 0);
+    // Where the time went, from the same count.
+    let tool_time = logged_events(&world)
+        .into_iter()
+        .find_map(|event| match event.content.body {
+            EventBody::SessionTime(counted) if counted.session == counted_session => {
+                Some(counted.tool_time)
+            }
+            _ => None,
+        })
+        .expect("the time of the session");
+    assert_eq!(tool_time.counting, wf_harness::usage::COUNTING);
+    assert!(tool_time.total_ms <= usage.turn_time_ms);
 
     let log = world.wf.run(&["log"]);
     assert!(log.contains("SessionUsage"), "{log}");
+    assert!(log.contains("SessionTime"), "{log}");
     assert!(log.contains("used 2 turns in"), "{log}");
     let export = world.wf.run(&["export"]);
     let exported: Value = export
@@ -1040,6 +1054,44 @@ async fn a_session_left_without_a_count_is_counted_when_the_daemon_starts() {
     world
         .wait("the count at the start", |world| counts(world) == 1)
         .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_counted_without_its_time_gets_it_when_the_daemon_starts() {
+    // As a session counted before tool time was: what it used is in the log, its time is not.
+    let mut world = World::new("usage 100 20 0.25\nwf work release --note \"done\"\n").await;
+    let item = world.wf.add(&["--title", "Time me later"]);
+    world
+        .daemon()
+        .fail_next_write(|body| matches!(body, EventBody::SessionTime(_)));
+    start_session(&world, &item);
+    world.ended_session().await;
+    world
+        .wait("the count to fail", |world| {
+            world.log.contains("could not count what session")
+        })
+        .await;
+    let counts = |world: &World| {
+        let events = logged_events(world);
+        let count = |of: fn(&EventBody) -> bool| {
+            events
+                .iter()
+                .filter(|event| of(&event.content.body))
+                .count()
+        };
+        (
+            count(|body| matches!(body, EventBody::SessionUsage(_))),
+            count(|body| matches!(body, EventBody::SessionTime(_))),
+        )
+    };
+    assert_eq!(counts(&world), (1, 0));
+
+    world.restart().await;
+    world
+        .wait("the time at the start", |world| counts(world).1 == 1)
+        .await;
+    // What it used was counted the same again, so it is not written twice.
+    assert_eq!(counts(&world), (1, 1));
 }
 
 #[tokio::test(flavor = "multi_thread")]

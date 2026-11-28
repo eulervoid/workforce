@@ -20,7 +20,7 @@ use crate::name::{
     ReviewLevelName, TypeName,
 };
 use crate::session::{CommitId, EndReason, SessionRole, Verdict};
-use crate::usage::Usage;
+use crate::usage::{ToolTime, Usage};
 
 pub const EVENT_VERSION: u16 = 2;
 
@@ -413,6 +413,14 @@ pub struct SessionUsage {
     pub usage: Usage,
 }
 
+/// Where the time of a session's turns went, counted with its `SessionUsage` from the same pass
+/// over the transcript. A later count of the same session replaces it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionTime {
+    pub session: SessionId,
+    pub tool_time: ToolTime,
+}
+
 /// The verdict of a review session or of a principal on the work submitted for an item.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reviewed {
@@ -491,6 +499,7 @@ pub enum EventBody {
     SessionUsage(SessionUsage),
     MentionsRead(MentionsRead),
     MemberJoined(MemberJoined),
+    SessionTime(SessionTime),
     /// A body from a newer peer. Stored and relayed, ignored by the fold.
     Unknown {
         tag: u16,
@@ -526,6 +535,7 @@ mod tag {
     pub const SESSION_USAGE: u16 = 23;
     pub const MENTIONS_READ: u16 = 24;
     pub const MEMBER_JOINED: u16 = 25;
+    pub const SESSION_TIME: u16 = 26;
 }
 
 /// The wire form of a body: an explicit tag and a length-prefixed payload, so a peer can
@@ -562,6 +572,7 @@ impl EventBody {
             EventBody::MergeClaimed(_) => "MergeClaimed",
             EventBody::WorkforceRenamed(_) => "WorkforceRenamed",
             EventBody::SessionUsage(_) => "SessionUsage",
+            EventBody::SessionTime(_) => "SessionTime",
             EventBody::MentionsRead(_) => "MentionsRead",
             EventBody::MemberJoined(_) => "MemberJoined",
             EventBody::Unknown { .. } => "Unknown",
@@ -595,6 +606,7 @@ impl EventBody {
             | EventBody::MergeClaimed(_)
             | EventBody::WorkforceRenamed(_)
             | EventBody::SessionUsage(_)
+            | EventBody::SessionTime(_)
             | EventBody::MentionsRead(_)
             | EventBody::Unknown { .. } => None,
         }
@@ -626,6 +638,7 @@ impl EventBody {
             | EventBody::TargetMoved(_)
             | EventBody::MergeClaimed(_)
             | EventBody::SessionUsage(_)
+            | EventBody::SessionTime(_)
             | EventBody::MentionsRead(_)
             | EventBody::MemberJoined(_)
             | EventBody::Unknown { .. } => None,
@@ -664,6 +677,7 @@ impl EventBody {
             EventBody::SessionUsage(body) => body.serialize(serializer),
             EventBody::MentionsRead(body) => body.serialize(serializer),
             EventBody::MemberJoined(body) => body.serialize(serializer),
+            EventBody::SessionTime(body) => body.serialize(serializer),
             EventBody::Unknown { tag, payload } => (tag, payload).serialize(serializer),
         }
     }
@@ -695,6 +709,7 @@ impl EventBody {
             EventBody::SessionUsage(body) => (tag::SESSION_USAGE, encoding::encode(body)?),
             EventBody::MentionsRead(body) => (tag::MENTIONS_READ, encoding::encode(body)?),
             EventBody::MemberJoined(body) => (tag::MEMBER_JOINED, encoding::encode(body)?),
+            EventBody::SessionTime(body) => (tag::SESSION_TIME, encoding::encode(body)?),
             EventBody::Unknown { tag, payload } => (*tag, payload.clone()),
         };
         Ok(TaggedBody { tag, payload })
@@ -728,6 +743,7 @@ impl EventBody {
             tag::SESSION_USAGE => EventBody::SessionUsage(encoding::decode(payload)?),
             tag::MENTIONS_READ => EventBody::MentionsRead(encoding::decode(payload)?),
             tag::MEMBER_JOINED => EventBody::MemberJoined(encoding::decode(payload)?),
+            tag::SESSION_TIME => EventBody::SessionTime(encoding::decode(payload)?),
             tag => EventBody::Unknown {
                 tag,
                 payload: tagged.payload,

@@ -324,6 +324,7 @@ fn tool_time(spans: &[CallSpan]) -> ToolTime {
         }
     }
     ToolTime {
+        counting: COUNTING,
         total_ms: union_ms(spans.iter()),
         by_kind: by_kind
             .into_iter()

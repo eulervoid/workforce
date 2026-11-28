@@ -284,6 +284,7 @@ impl OldEvent {
             "SessionStarted" => carried(from_value(value).map(EventBody::SessionStarted))?,
             "SessionEnded" => carried(from_value(value).map(EventBody::SessionEnded))?,
             "SessionUsage" => carried(from_value(value).map(EventBody::SessionUsage))?,
+            "SessionTime" => carried(from_value(value).map(EventBody::SessionTime))?,
             "Reviewed" => carried(from_value(value).map(EventBody::Reviewed))?,
             "Merged" => carried(from_value(value).map(EventBody::Merged))?,
             "TargetMoved" => carried(from_value(value).map(EventBody::TargetMoved))?,
@@ -766,6 +767,10 @@ fn rename_body(body: &EventBody, rename: &impl Fn(EventId) -> EventId) -> EventB
             session: rename_id(counted.session, rename),
             usage: counted.usage.clone(),
         }),
+        EventBody::SessionTime(counted) => EventBody::SessionTime(crate::event::SessionTime {
+            session: rename_id(counted.session, rename),
+            tool_time: counted.tool_time.clone(),
+        }),
         EventBody::MentionsRead(read) => EventBody::MentionsRead(crate::event::MentionsRead {
             item: item(read.item),
             up_to: rename_id(read.up_to, rename),
@@ -883,6 +888,7 @@ impl Rewriter {
             | EventBody::SessionStarted(_)
             | EventBody::SessionEnded(_)
             | EventBody::SessionUsage(_)
+            | EventBody::SessionTime(_)
             | EventBody::Reviewed(_)
             | EventBody::Merged(_)
             | EventBody::TargetMoved(_)

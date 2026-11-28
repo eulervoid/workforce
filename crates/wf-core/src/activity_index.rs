@@ -88,6 +88,7 @@ impl ActivityIndex {
             | EventBody::DeviceProfile(_)
             | EventBody::ForkAnnounced(_)
             | EventBody::SessionUsage(_)
+            | EventBody::SessionTime(_)
             | EventBody::MentionsRead(_)
             | EventBody::Unknown { .. } => None,
         };

@@ -35,6 +35,9 @@ pub struct Usage {
 /// of it was thinking and how much writing.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolTime {
+    /// The version of the counting that made it, the same as that of the [`Usage`] counted with
+    /// it.
+    pub counting: u32,
     /// The time any tool call ran, in milliseconds: calls that ran at the same time count once.
     pub total_ms: u64,
     /// The time calls of each kind ran, each kind counted as `total_ms` is. Kinds that ran at the

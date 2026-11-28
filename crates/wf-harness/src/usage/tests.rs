@@ -247,6 +247,7 @@ fn a_turn_of_claude_splits_into_its_tool_calls_by_kind_and_command() {
     assert_eq!(
         counted.tool_time,
         ToolTime {
+            counting: COUNTING,
             // Each call from the update that brought its input to the one that says it
             // completed: the second and a half before, while the model wrote the input, is the
             // model's.
@@ -314,6 +315,7 @@ fn calls_at_the_same_time_count_once_and_one_without_an_end_ends_with_its_turn()
     assert_eq!(
         counted.tool_time,
         ToolTime {
+            counting: COUNTING,
             total_ms: 8_000 + 3_000,
             by_kind: BTreeMap::from([
                 (ToolKind::Search, 2_000),

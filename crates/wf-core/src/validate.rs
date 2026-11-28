@@ -518,6 +518,7 @@ impl State {
             | EventBody::TargetMoved(_)
             | EventBody::MergeClaimed(_)
             | EventBody::SessionUsage(_)
+            | EventBody::SessionTime(_)
             | EventBody::MentionsRead(_)
             | EventBody::Unknown { .. } => self.check_author(event)?,
         }
@@ -799,17 +800,17 @@ impl State {
                     Ok(())
                 }
             }
-            EventBody::SessionUsage(counted) => {
-                let session = workforce
+            EventBody::SessionUsage(crate::event::SessionUsage { session, .. })
+            | EventBody::SessionTime(crate::event::SessionTime { session, .. }) => {
+                let folded = workforce
                     .sessions
-                    .get(&counted.session)
-                    .ok_or(Invalid::UnknownSession(counted.session))?;
-                if session.agent().principal
-                    == workforce.canonical(&event.content.actor.principal())
+                    .get(session)
+                    .ok_or(Invalid::UnknownSession(*session))?;
+                if folded.agent().principal == workforce.canonical(&event.content.actor.principal())
                 {
                     Ok(())
                 } else {
-                    Err(Invalid::SessionOfAnotherPrincipal(counted.session))
+                    Err(Invalid::SessionOfAnotherPrincipal(*session))
                 }
             }
             EventBody::Reviewed(crate::event::Reviewed { item, .. })
@@ -1042,6 +1043,7 @@ impl State {
                 | EventBody::TargetMoved(_)
                 | EventBody::MergeClaimed(_)
                 | EventBody::SessionUsage(_)
+                | EventBody::SessionTime(_)
                 | EventBody::MentionsRead(_)
                 | EventBody::Unknown { .. } => Ok(()),
             };
@@ -1084,6 +1086,7 @@ impl State {
             | EventBody::TargetMoved(_)
             | EventBody::MergeClaimed(_)
             | EventBody::SessionUsage(_)
+            | EventBody::SessionTime(_)
             | EventBody::MentionsRead(_) => Err(PolicyViolation::AgentCannotWrite(body.name())),
             EventBody::SessionEnded(ended) if ended.session != *session => {
                 Err(PolicyViolation::SessionEndsAnother)
@@ -1362,7 +1365,8 @@ impl State {
             | EventBody::Merged(_)
             | EventBody::TargetMoved(_)
             | EventBody::MergeClaimed(_)
-            | EventBody::SessionUsage(_) => Ok(()),
+            | EventBody::SessionUsage(_)
+            | EventBody::SessionTime(_) => Ok(()),
             EventBody::MentionsRead(read) => {
                 let item = item_of(&read.item)?;
                 because_on(item, Some(read.up_to))
