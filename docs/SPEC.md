@@ -14,7 +14,7 @@ wf grows through four stages, each trusting more parties than the one before.
 |---|---|---|---|
 | **1** | one principal | one machine | built (M0, M2 to M2.3) |
 | **2** | one principal | several trusted machines | sync, invites and fork built (M1); sessions across machines next (M3) |
-| **3** | a trusted team | several trusted machines | M5 |
+| **3** | a trusted team | several trusted machines | member invites and an inbox per principal next (M5); threads and scopes later (M5.1) |
 | **4** | untrusted participants | several, possibly untrusted machines | M7, a possible end goal |
 
 Stage 4 may never happen. Designs keep it in mind so they do not rule it out, but until then
@@ -142,12 +142,14 @@ join; start, end or stop a session; list and answer permission requests; machine
 
 **Principal always means the accountable person**: who owns the keys, whom agents act for, who
 takes a `principal` step of a review or recovery level, whom blockers escalate to. Code, CLI and docs
-say *principal*, never human, user or person. Stages 1 and 2 have one principal.
+say *principal*, never human, user or person. Stages 1 and 2 have one principal; in stage 3 every
+member is a principal, invited by the owner (section 14), and members trust each other.
 
-* **Principal key** (ed25519): signs authority statements (genesis, policy, invites, fork
-  announcements). One per workforce, at `<wf>/principal.key`: `wf init` generates it, `wf fork`
-  copies it or, with `--new-principal`, makes a new one. A joined device never has it, so it cannot
-  invite, set policy or fork. *Planned:* a key provider (OS keychain, 1Password, ssh-agent) behind
+* **Principal key** (ed25519): signs authority statements (genesis, policy, invites, joining as a
+  member, fork announcements). One per member of a workforce, at `<wf>/principal.key` on the devices
+  of that member that have it: `wf init` generates the founder's, `wf join` with a member invite the
+  new member's, `wf fork` copies it or, with `--new-principal`, makes a new one. A device joined with
+  a device invite never has it, so it cannot invite, set policy or fork. *Planned:* a key provider (OS keychain, 1Password, ssh-agent) behind
   the one function that loads it.
 * **Device key** (ed25519): one per machine, never copied. Signs every event and is the iroh
   `EndpointId`.
@@ -194,11 +196,11 @@ Without a daemon the CLI opens the store itself and takes the actor from `WF_SES
 
 | Role | Can do |
 |---|---|
-| `owner` | everything, including policy, the workforce's name and fork announcements |
+| `owner` | everything, including policy, the workforce's name, member invites and fork announcements |
 | `member` | items, comments, sessions, reviews, invites of their own devices |
 
-The founder (named in genesis) is the only owner. Membership comes from genesis seeds only; devices
-are added by binding (section 14). Agents act for their principal with a member's rights, minus
+The founder (named in genesis) is the only owner. Membership comes from genesis seeds and from member
+invites (`MemberJoined`, section 14); devices are added by binding (section 14). Agents act for their principal with a member's rights, minus
 **guards**, authoring checks against mistakes and shortcuts. Because the daemon decides the actor,
 they hold against an agent in its sandbox, though not against members. An agent cannot:
 
@@ -216,9 +218,10 @@ they hold against an agent in its sandbox, though not against members. An agent 
 
 A principal cannot `Escalate` (it decides instead).
 
-**Planned (M5):** member invites (`MemberJoined`), more owners (`OwnerAdded`, `wf owner add|transfer`).
-Membership then still only grows, so "was the author a member at a causally earlier point?" stays
-independent of arrival order.
+Membership only grows, so "was the author a member at a causally earlier point?" stays independent
+of arrival order. Members trust each other (stage 3): a member's guards are the agents' guards
+above and the owner's rights, nothing per item or per member. **Planned:** more owners
+(`OwnerAdded`, `wf owner add|transfer`).
 
 ## 6. Event log
 
@@ -299,7 +302,7 @@ statement cannot be replayed into another workforce; an invite proof covers `wf/
 | 2 | `PolicySet` | `Signed<PolicySet>`: `policy` (TOML text, verbatim), and the `hlc` of the event that carries it, so the signed statement cannot be written into a newer event to roll the policy back |
 | 3 | `AgentDefined` | `name`, `harness`, `model: Option`, `capabilities`, `lanes`, `autonomy{start, nudges, park_timeout, max_duration: Option, permissions}`, `instructions: Option` |
 | 4 | `AgentRemoved` | `name`: gone until defined again; its sessions stay valid |
-| 5 | `InviteCreated` | `Signed<InviteCreated>`: `kind` (`Device`), `invite: InviteKey`, `expires_ms` |
+| 5 | `InviteCreated` | `Signed<InviteCreated>`: `kind` (`Device`: another device of the signer; `Member{handle}`: a new member, by an owner), `invite: InviteKey`, `expires_ms` |
 | 6 | `DeviceBound` | `invite: EventId`, `proof` by the invite key |
 | 7 | `DeviceProfile` | `name`, `hardware` (requirements in one string, comma or space separated), `agents: {agent → max_sessions}`, `max_sessions` |
 | 8 | `ForkAnnounced` | `Signed<ForkAnnounced>`: `to: WorkforceId`, `members` |
@@ -318,6 +321,7 @@ statement cannot be replayed into another workforce; an invite proof covers `wf/
 | 22 | `WorkforceRenamed` | `Signed<WorkforceRenamed>`: `name`, and the `hlc` of the event that carries it, as for `PolicySet`, so an old rename cannot roll the name back. The id, items, members and devices stay |
 | 23 | `SessionUsage` | `session`, `usage`: what the session used, as its daemon counted it from the transcript (section 13): `counting`, the version of the counting; `tokens`, per model (`model: Option`, none when the harness does not say), `input`, `output`, `thought`, `cache_read`, `cache_write`; `cost: {currency → millionths}`; `turns`, `turns_without_tokens`, `turns_without_cost`; `turn_time_ms`, prompt to response, summed over turns; `tool_calls`, `failed_tool_calls` |
 | 24 | `MentionsRead` | `item`, `up_to: CommentId`: a principal read the mentions on the item up to that comment, that one included, without answering them (section 8). Admitted when `up_to` is in the causal past of the event |
+| 25 | `MemberJoined` | `invite: EventId`, a `Member` invite; `proof` by the invite key, as for `DeviceBound`; `accepted: Signed<MemberAccepted>`: `invite`, `device`, signed by the new member's principal key, the event's actor. Binds the author device to the new member, whose handle is the invite's (section 14) |
 
 * `Signed<T>` = `statement`, `signer: PrincipalKey`, `signature`.
 * `MemberSeed` = `principal`, `handle`, `devices`, `previous: Vec<PrincipalKey>` (keys the member
@@ -391,9 +395,12 @@ in two kinds.
 device signature; workforce; all parents known; `prev` is the author's `seq - 1`; `hlc` above every
 parent's and neither part at its maximum; the author is a bound device and the actor belongs to its
 principal (a `DeviceBound` as the author's first event, with its invite among its deps and a valid
-proof, binds it); an agent actor is a defined agent and its session belongs to that agent on that
+proof, binds it; a `MemberJoined` likewise, and makes its actor a member); an agent actor is a defined agent and its session belongs to that agent on that
 device; authority bodies carry a valid principal signature of the event's actor (an owner's for
-`PolicySet`, `WorkforceRenamed` and `ForkAnnounced`, a member's for `InviteCreated`); a `PolicySet`
+`PolicySet`, `WorkforceRenamed`, `ForkAnnounced` and a `Member` invite, a member's for a `Device`
+invite); a `MemberJoined` redeems a `Member` invite, and its `accepted` names that invite and the
+author device and is signed by the actor's principal, which is not a member in the event's causal
+past; a `PolicySet`
 or `WorkforceRenamed` names the `hlc` of its own event, and a `WorkforceRenamed` a name that is not
 blank; genesis is signed by its founder from a founder device, with unique principals, handles and
 devices; referenced items, sessions and agents exist; a `SessionUsage` is of a session of the
@@ -410,7 +417,7 @@ actor's principal; no item links to itself; the comments a `Commented` resolves 
   applies no tolerance.
 * Events with missing parents wait in a **pending set** (at most 10,000, including events waiting
   on a fork's history, which first need a bound device of their actor's principal, or a
-  `DeviceBound` at `seq` 1; a device bound only later is refused, and sync offers its events again once
+  `DeviceBound` or `MemberJoined` at `seq` 1; a device bound only later is refused, and sync offers its events again once
   the history is complete; history events need consistent `seq`/`prev`) and are applied when their parents arrive. Any arrival order and duplication
   give the same state, tested with generated event sets and a simulation of 1,000 sync schedules.
 
@@ -580,12 +587,13 @@ last until one is set. `item list` orders by priority, then creation, then id (`
 
 **Mentions are delivered** by the comments they are in; a mention in a body is shown, not delivered:
 
-* `@ada`: the comment waits in `wf inbox` as `mention` until a principal acts on its item after it
-  (comments, edits, moves, links, reviews or archives it, as for recovery), so answering it is what
-  takes it out, or until a principal marks the mentions on the item read up to it or a later comment
-  (`MentionsRead`, `wf mentions read`): read, nothing to do. Of the marks on an item the one up to the
-  latest comment by stamp counts, so marks converge in any order, sync to the principal's other
-  devices, and a mention written after the mark still waits. Marking is not acting on the item: it
+* `@ada`: the comment waits in `@ada`'s `wf inbox` as `mention` until `@ada` acts on its item after
+  it (comments, edits, moves, links, reviews or archives it, as for recovery), so answering it is what
+  takes it out, or until `@ada` marks the mentions on the item read up to it or a later comment
+  (`MentionsRead`, `wf mentions read`): read, nothing to do. Another principal acting on the item
+  takes nothing out of `@ada`'s inbox, and a mark counts only for the principal who wrote it. Of a
+  principal's marks on an item the one up to the latest comment by stamp counts, so marks converge in
+  any order, sync to the principal's other devices, and a mention written after the mark still waits. Marking is not acting on the item: it
   does not start its recovery level again. Opening or showing the item marks nothing: the principal
   may only have looked. A blocker is in the inbox as a blocker instead, and a principal's own comment
   does not mention them. A mention is information, not something that holds work up: the dashboard
@@ -1726,7 +1734,7 @@ for dispatch and turn-end decisions uses the same protocol.
 ### Notifications
 
 With `[notify] command` in the machine config, the daemon runs it, without a shell, once for each new
-inbox entry that waits on the principal: a blocker, a proposal, a principal review step, a recovery
+inbox entry that waits on the principal of its device (section 16, `wf inbox`): a blocker, a proposal, a principal review step, a recovery
 left to the principal, a mention, a draft an agent created, and a held permission request.
 `{kind}`, `{item}`, `{title}` and `{what}` in its arguments are replaced. Entries are announced after
 each dispatcher round, so work about to merge is not announced. What was announced is kept in
@@ -1894,12 +1902,17 @@ key, signing the `Genesis`, `.workforce.toml`); the device wraps the genesis, wr
 wf's repository. When a daemon runs, it does that part (`Request::Found`) and serves the workforce at
 once; otherwise the CLI does it with the device key.
 
-### Joining a device
+### Joining
 
 ```
-wf invite device [--expires 24h]       # on a machine with the principal key; prints wfi1...
+wf invite device [--expires 24h]                # on a machine with the principal key; prints wfi1...
+wf invite member <handle> [--expires 24h]       # owners: a new member, a principal of their own
 wf join <code> [--name] [--max-sessions] [--agent NAME=N] [--hardware]   # on the new machine, in a clone
 ```
+
+A device invite adds a device of the inviting principal; a member invite adds a principal, with the
+handle the owner gave it, and their first device. Steps 1 to 4 hold for both; what differs for a
+member is at the end.
 
 1. The code carries the workforce id, the id of the `InviteCreated` event, the invite secret key and
    the endpoint ids of the inviting device and other devices of the principal. Long codes, no
@@ -1918,7 +1931,22 @@ wf join <code> [--name] [--max-sessions] [--agent NAME=N] [--hardware]   # on th
    the same stream. Joining is idempotent for the same device, and goes through the daemon when one
    runs.
 
-*Planned:* member invites (M5), an interactive join that offers to host agents and install a service,
+**A member invite** names the new member's handle: `wf invite member` refuses a handle that a member
+or another open member invite in the inviter's state has. Joining with it, `wf join` generates a
+principal key for the new member and keeps it at `<wf>/principal.key`, then writes `MemberJoined`
+instead of `DeviceBound` as the device's first event: the same proof by the invite key, and the new
+principal's signature over the invite and the device. The CLI keeps the principal key and signs that
+statement, as for the genesis at `wf init` (section 14, Creating). The new member then defines
+agents and invites their other devices as any member does; their sessions, comments and verdicts are
+theirs, and their devices sync and merge like the owner's.
+
+A leaked member invite redeemed twice through members that cannot see each other makes two members
+with one handle, on every peer alike: `wf members` flags both, a mention of the handle resolves to
+neither, and the fix is `wf fork --exclude`. One principal key joining twice, through two invites
+or two devices at once, is one member: its first `MemberJoined` by `(hlc, id)` gives the handle, and
+the others bind their devices to it.
+
+*Planned:* an interactive join that offers to host agents and install a service,
 mDNS for LAN-only use.
 
 ### Sync
@@ -2063,7 +2091,7 @@ wf session start [--step <name>] [--watch] | list [--live] | show | stop | watch
 wf work brief | submit | release                            # agents, inside a session
 wf permissions test [--command <cmd>]
 wf daemon start | stop | restart | status | log | run
-wf sync [--serve] | invite device | join <code> | device list | edit | allowed-signers
+wf sync [--serve] | invite device | invite member <handle> | join <code> | device list | edit | allowed-signers
 wf fork [--exclude <device|@member>]... [--new-principal] | fork accept <id> | fork list
 ```
 
@@ -2101,7 +2129,11 @@ wf fork [--exclude <device|@member>]... [--new-principal] | fork accept <id> | f
   principal opens, edits, comments on, moves or links it; showing it is not acting on it),
   `permission`, `machine_fault`, `lost_push`, `unrelated_target`, `rewritten_origin` and
   `at_origin` (a pull request that waits on the principal at the origin, with its `url`; section 10),
-  each with the command that answers it. `wf status` summarises the workforce,
+  each with the command that answers it. With several members, each sees what waits on them: what
+  waits on *a* principal waits on every member (`proposal`, `principal_review`, `recovery`), what
+  names one waits on that one (a `blocker` on the principal it waits on, a `mention` on the principal
+  it mentions, a `draft` on the principal of the agent that created it), and what a daemon keeps
+  waits on the principal of its device. `wf status` summarises the workforce,
   flags what needs someone (stranded items, steps no agent can take, unknown states, an unreadable
   policy) and says what to do next; its count of what waits on the principal leaves mentions out,
   since they hold nothing up.
@@ -2170,6 +2202,7 @@ when the daemon sends approved work back after a conflict. Keys are in `docs/gui
 | — | Since: merge checks and `wf check`, rebase at submit, fixed states with verbs, commit signing, storage budget, `[theme]`, `wf stats` | built |
 | M3 | Sessions across devices (**stage 2**): claims and leases, placement, repositories across devices (`wf/git/1`, `<wf>/git`), mention delivery, overlap notifications from touched files, secret brokering, redaction, merge mode `origin` | next |
 | M4 | Decision ratification, distill items, hybrid search | |
-| M5 | Several principals, member invites, threads, scopes, `wf attach` (**stage 3**) | |
+| M5 | Several principals (**stage 3**): member invites, the inbox per principal | next |
+| M5.1 | Threads, scopes, `wf attach`, review requests to a principal, more owners | |
 | M6 | `seen` and compaction | |
 | M7 | Donors (**stage 4**): revocation, rate limits, sandboxing, transcript publishing, governance | |
