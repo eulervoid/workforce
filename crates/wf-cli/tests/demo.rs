@@ -1255,12 +1255,18 @@ fn the_network_stays_off_until_another_device_may_join() {
     }
     let sandbox = Sandbox::new();
     sandbox.run(&["init", "--name", "demo"]);
+    sandbox.add(&["--title", "Only on this machine"]);
     let started = sandbox.json(&["daemon", "start", "--no-network"]);
     let _guard = BackgroundDaemon(&sandbox);
     let log_path = std::path::PathBuf::from(started["log"].as_str().unwrap());
     let log = || std::fs::read_to_string(&log_path).unwrap();
-    sandbox.add(&["--title", "Only on this machine"]);
-    std::thread::sleep(std::time::Duration::from_millis(500));
+    for _ in 0..100 {
+        if log().contains("stays offline until another device may join") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(log().contains("stays offline"), "{}", log());
     assert!(!log().contains("the network is on"), "{}", log());
 
     sandbox.run(&["invite", "device"]);

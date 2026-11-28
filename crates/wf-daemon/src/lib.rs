@@ -178,12 +178,17 @@ async fn go_online_when_needed(
         return;
     };
     let mut heads = storage.watch_heads();
+    let mut said_offline = false;
     loop {
         let needed = storage
             .with(move |replica| peers::needs_network(replica.state(), own, wf_store::now_ms()))
             .await;
         match needed {
             Ok(true) => break,
+            Ok(false) if !said_offline => {
+                tracing::info!("workforce {id} stays offline until another device may join");
+                said_offline = true;
+            }
             Ok(false) => {}
             Err(StorageClosed) => return,
         }
