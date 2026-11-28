@@ -313,6 +313,7 @@ impl State {
                 | EventBody::AgentRemoved(_)
                 | EventBody::InviteCreated(_)
                 | EventBody::DeviceBound(_)
+                | EventBody::MemberJoined(_)
                 | EventBody::DeviceProfile(_)
                 | EventBody::ForkAnnounced(_)
                 | EventBody::SessionUsage(_)
@@ -387,6 +388,7 @@ impl State {
             | EventBody::AgentRemoved(_)
             | EventBody::InviteCreated(_)
             | EventBody::DeviceBound(_)
+            | EventBody::MemberJoined(_)
             | EventBody::DeviceProfile(_)
             | EventBody::ForkAnnounced(_)
             | EventBody::SessionUsage(_)
@@ -423,6 +425,7 @@ impl State {
             | EventBody::AgentRemoved(_)
             | EventBody::InviteCreated(_)
             | EventBody::DeviceBound(_)
+            | EventBody::MemberJoined(_)
             | EventBody::DeviceProfile(_)
             | EventBody::ForkAnnounced(_)
             | EventBody::Unknown { .. } => None,

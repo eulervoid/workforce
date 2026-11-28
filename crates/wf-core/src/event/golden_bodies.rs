@@ -14,7 +14,7 @@ const FIXTURE: &str = include_str!("golden_bodies.txt");
 
 /// Every tag of `mod tag`. A tag missing here is not covered; the test below fails for one that
 /// has no line.
-const ALL_TAGS: [u16; 24] = [
+const ALL_TAGS: [u16; 25] = [
     tag::GENESIS,
     tag::POLICY_SET,
     tag::AGENT_DEFINED,
@@ -39,6 +39,7 @@ const ALL_TAGS: [u16; 24] = [
     tag::WORKFORCE_RENAMED,
     tag::SESSION_USAGE,
     tag::MENTIONS_READ,
+    tag::MEMBER_JOINED,
 ];
 
 fn fixture_lines() -> Vec<(u16, Vec<u8>)> {
@@ -302,6 +303,31 @@ fn bodies() -> Vec<EventBody> {
         EventBody::MentionsRead(MentionsRead {
             item,
             up_to: comment,
+        }),
+        EventBody::InviteCreated(signed_by(
+            &principal,
+            workforce,
+            InviteCreated {
+                kind: InviteKind::Member {
+                    handle: Handle::new("grace").unwrap(),
+                },
+                invite: invite.key(),
+                expires_ms: 5_000,
+            },
+        )),
+        EventBody::MemberJoined(MemberJoined {
+            invite: EventId::of(b"invite"),
+            proof: invite
+                .prove(workforce, EventId::of(b"invite"), device.key())
+                .unwrap(),
+            accepted: signed_by(
+                &PrincipalSigner::from_bytes(&[4; 32]).unwrap(),
+                workforce,
+                MemberAccepted {
+                    invite: EventId::of(b"invite"),
+                    device: device.key(),
+                },
+            ),
         }),
     ]
 }

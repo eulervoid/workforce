@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use jiff::Timestamp;
 use serde::Serialize;
 use wf_core::activity::Entry;
-use wf_core::event::{Change, Event, EventBody, Link};
+use wf_core::event::{Change, Event, EventBody, InviteKind, Link};
 use wf_core::id::{CommentId, HashId, ItemId, SessionId};
 use wf_core::item::ItemEntry;
 use wf_core::session::{EndReason, Verdict};
@@ -142,8 +142,12 @@ pub fn describe(body: &EventBody) -> String {
         EventBody::WorkforceRenamed(signed) => format!("renamed to \"{}\"", signed.statement.name),
         EventBody::AgentDefined(defined) => format!("{} on {}", defined.name, defined.harness),
         EventBody::AgentRemoved(removed) => format!("{} removed", removed.name),
-        EventBody::InviteCreated(_) => "device invite".to_string(),
+        EventBody::InviteCreated(signed) => match &signed.statement.kind {
+            InviteKind::Device => "device invite".to_string(),
+            InviteKind::Member { handle } => format!("member invite for @{handle}"),
+        },
         EventBody::DeviceBound(_) => "device bound".to_string(),
+        EventBody::MemberJoined(_) => "member joined".to_string(),
         EventBody::DeviceProfile(profile) => format!("device \"{}\"", profile.name),
         EventBody::ForkAnnounced(announced) => format!("forked to {}", announced.statement.to),
         EventBody::ItemCreated(created) => format!("{} \"{}\"", created.item_type, created.title),
@@ -328,6 +332,7 @@ pub fn event_view(
         | EventBody::AgentRemoved(_)
         | EventBody::InviteCreated(_)
         | EventBody::DeviceBound(_)
+        | EventBody::MemberJoined(_)
         | EventBody::DeviceProfile(_)
         | EventBody::ForkAnnounced(_)
         | EventBody::ItemCreated(_)
