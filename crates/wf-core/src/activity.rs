@@ -308,6 +308,7 @@ impl State {
                 | EventBody::Merged(_)
                 | EventBody::TargetMoved(_)
                 | EventBody::MergeClaimed(_)
+                | EventBody::CheckRun(_)
                 | EventBody::Genesis(_)
                 | EventBody::PolicySet(_)
                 | EventBody::WorkforceRenamed(_)
@@ -396,6 +397,7 @@ impl State {
             | EventBody::ForkAnnounced(_)
             | EventBody::SessionUsage(_)
             | EventBody::SessionTime(_)
+            | EventBody::CheckRun(_)
             | EventBody::MentionsRead(_)
             | EventBody::Unknown { .. } => false,
         }
@@ -421,6 +423,7 @@ impl State {
             EventBody::Reviewed(review) => Some(review.item),
             EventBody::Merged(merged) => Some(merged.item),
             EventBody::MergeClaimed(claimed) => Some(claimed.item),
+            EventBody::CheckRun(run) => Some(run.item),
             EventBody::MentionsRead(read) => Some(read.item),
             EventBody::Genesis(_)
             | EventBody::TargetMoved(_)

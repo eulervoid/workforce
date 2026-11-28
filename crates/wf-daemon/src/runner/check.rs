@@ -4,7 +4,10 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use wf_core::event::{CommentKind, Commented, EventBody};
+use tokio::time::Instant;
+use wf_core::event::{
+    CheckOutcome, CheckRun, CheckStage, CheckTime, CommentKind, Commented, EventBody,
+};
 use wf_core::id::{CommentId, ItemId, WorkforceId};
 use wf_core::identity::{Actor, PrincipalKey};
 use wf_core::lifecycle::AfterFailedChecks;
@@ -18,16 +21,6 @@ use super::{SessionError, blocking};
 use crate::command::{CommandRun, CommandRunner, Confinement, Outcome};
 use crate::machine_config::{CheckRunConfig, SandboxConfig};
 use crate::{Daemon, Loaded};
-
-/// When checks run, which decides their turn in the check worktree: a merge waits for less.
-/// Both run in the sandbox of every agent.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum CheckStage {
-    /// As the work is submitted, before anyone reviewed it.
-    Submission,
-    /// Before the target moves.
-    Merge,
-}
 
 /// A check that did not pass on the merge result, and whose fault that is.
 pub(super) struct FailedCheck {
@@ -196,39 +189,53 @@ struct Checker<'a> {
     sandbox: &'a SandboxConfig,
 }
 
+/// What came of a check on one tree.
+enum Ran {
+    /// It passed there before, so it did not run.
+    PassedBefore,
+    Passed { ms: u64 },
+    /// It failed or timed out.
+    NotPassed { run: CommandRun, ms: u64 },
+}
+
 impl Checker<'_> {
-    /// Runs `check` on `tree`, unless it passed there already. `None` when it passes.
-    async fn run(
-        &self,
-        check: &CheckConfig,
-        tree: GitOid,
-    ) -> Result<Option<CommandRun>, SessionError> {
+    /// Runs `check` on `tree`, unless it passed there already.
+    async fn run(&self, check: &CheckConfig, tree: GitOid) -> Result<Ran, SessionError> {
         if self.passed.contains(tree, check, self.sandbox) {
-            return Ok(None);
+            return Ok(Ran::PassedBefore);
         }
+        let started = Instant::now();
         let run = self
             .runner
             .run(tree, &check.name, &check.run, self.limits.timeout(check))
             .await?;
+        let ms = millis_since(started);
         match run.outcome {
             Outcome::Passed => {
                 self.passed.insert(tree, check, self.sandbox)?;
-                Ok(None)
+                Ok(Ran::Passed { ms })
             }
-            Outcome::Failed(_) | Outcome::TimedOut => Ok(Some(run)),
+            Outcome::Failed(_) | Outcome::TimedOut => Ok(Ran::NotPassed { run, ms }),
         }
     }
 }
 
+fn millis_since(started: Instant) -> u64 {
+    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
 impl Daemon {
-    /// Runs every one of `checks` on `tree`, the merge of the work into the target at `base`, in
-    /// order, in the sandbox of every agent, and returns those that did not pass. A check that failed
-    /// runs on the target's own tree too, to tell whose fault it is. `step` is told where the run
-    /// is, as a merge would say it.
+    /// Runs every one of `checks` on `tree`, the merge of the work of `item` into the target at
+    /// `base`, in order, in the sandbox of every agent, and returns those that did not pass. A
+    /// check that failed runs on the target's own tree too, to tell whose fault it is. `step` is
+    /// told where the run is, as a merge would say it. What the run took is written as a
+    /// `CheckRun` once it ended.
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn check_merge(
         &self,
         workforce: WorkforceId,
+        loaded: &Loaded,
+        item: ItemId,
         repository: &Path,
         checks: &[CheckConfig],
         base: CommitId,
@@ -240,6 +247,7 @@ impl Daemon {
             return Ok(Vec::new());
         }
         // One run at a time per workforce: they share the check worktree.
+        let waiting = Instant::now();
         let _running = self
             .checking
             .take(workforce, stage, || {
@@ -248,6 +256,7 @@ impl Daemon {
                 })
             })
             .await;
+        let waited_ms = millis_since(waiting);
         step(MergeStep::Merging);
         let config = self.machine_config()?;
         let git = {
@@ -298,6 +307,7 @@ impl Daemon {
             sandbox,
         };
 
+        let mut times = Vec::new();
         let mut failed = Vec::new();
         for (index, check) in checks.iter().enumerate() {
             step(MergeStep::Checking {
@@ -306,41 +316,77 @@ impl Daemon {
                 of: checks.len(),
                 since_ms: wf_store::now_ms(),
             });
-            if let Some(run) = checker.run(check, tree).await? {
-                failed.push((check, run));
-            }
-        }
-        if failed.is_empty() {
-            return Ok(Vec::new());
-        }
-        let target_tree = {
-            let git = git.clone();
-            blocking(move || git.tree_of(base)).await??
-        };
-        let mut blamed = Vec::new();
-        for (check, run) in failed {
-            let blame = match run.outcome {
-                Outcome::TimedOut => Blame::TimedOut(config.check.timeout(check)),
-                Outcome::Passed | Outcome::Failed(_) if target_tree == tree => Blame::Target,
-                Outcome::Passed | Outcome::Failed(_) => {
-                    step(MergeStep::CheckingTarget {
-                        check: check.name.clone(),
-                        since_ms: wf_store::now_ms(),
-                    });
-                    match checker.run(check, target_tree).await? {
-                        None => Blame::Work,
-                        Some(_) => Blame::Target,
-                    }
+            let outcome = match checker.run(check, tree).await? {
+                Ran::PassedBefore => CheckOutcome::Skipped,
+                Ran::Passed { ms } => CheckOutcome::Passed { ms },
+                Ran::NotPassed { run, ms } => {
+                    let outcome = match run.outcome {
+                        Outcome::TimedOut => CheckOutcome::TimedOut { ms },
+                        Outcome::Passed | Outcome::Failed(_) => CheckOutcome::Failed {
+                            ms,
+                            target_ms: None,
+                        },
+                    };
+                    failed.push((times.len(), check, run));
+                    outcome
                 }
             };
-            blamed.push(FailedCheck {
-                check: check.clone(),
-                tree,
-                run,
-                sandbox: sandbox.clone(),
-                blame,
+            times.push(CheckTime {
+                name: check.name.clone(),
+                outcome,
             });
         }
+        let mut blamed = Vec::new();
+        if !failed.is_empty() {
+            let target_tree = {
+                let git = git.clone();
+                blocking(move || git.tree_of(base)).await??
+            };
+            for (index, check, run) in failed {
+                let blame = match run.outcome {
+                    Outcome::TimedOut => Blame::TimedOut(config.check.timeout(check)),
+                    Outcome::Passed | Outcome::Failed(_) if target_tree == tree => Blame::Target,
+                    Outcome::Passed | Outcome::Failed(_) => {
+                        step(MergeStep::CheckingTarget {
+                            check: check.name.clone(),
+                            since_ms: wf_store::now_ms(),
+                        });
+                        let (blame, ran_ms) = match checker.run(check, target_tree).await? {
+                            Ran::PassedBefore => (Blame::Work, None),
+                            Ran::Passed { ms } => (Blame::Work, Some(ms)),
+                            Ran::NotPassed { ms, .. } => (Blame::Target, Some(ms)),
+                        };
+                        if let CheckOutcome::Failed { target_ms, .. } = &mut times[index].outcome {
+                            *target_ms = ran_ms;
+                        }
+                        blame
+                    }
+                };
+                blamed.push(FailedCheck {
+                    check: check.clone(),
+                    tree,
+                    run,
+                    sandbox: sandbox.clone(),
+                    blame,
+                });
+            }
+        }
+        let device = self.device();
+        let principal = self
+            .read(loaded, move |state| state.principal_of(&device))
+            .await?
+            .ok_or(SessionError::NotBound)?;
+        self.author(
+            loaded,
+            Actor::Daemon(principal),
+            EventBody::CheckRun(CheckRun {
+                item,
+                stage,
+                waited_ms,
+                checks: times,
+            }),
+        )
+        .await?;
         Ok(blamed)
     }
 }

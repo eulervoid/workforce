@@ -76,6 +76,7 @@ impl ActivityIndex {
             | EventBody::Reviewed(_)
             | EventBody::Merged(_)
             | EventBody::MergeClaimed(_)
+            | EventBody::CheckRun(_)
             | EventBody::Genesis(_)
             | EventBody::TargetMoved(_)
             | EventBody::PolicySet(_)

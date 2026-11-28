@@ -134,7 +134,7 @@ use std::collections::BTreeMap;
 
 use crate::body::{Body, Step, StepId};
 use crate::crdt::{AddWinsSet, Lww, Stamp};
-use crate::event::CommentKind;
+use crate::event::{CheckRun, CommentKind};
 use crate::hlc::Hlc;
 use crate::id::{CommentId, EventId, ItemId, SessionId};
 use crate::identity::{Actor, DeviceKey, PrincipalKey};
@@ -274,6 +274,8 @@ pub struct Item {
     pub(crate) verdicts: BTreeMap<EventId, Review>,
     pub(crate) merges: BTreeMap<EventId, Merge>,
     pub(crate) merge_claims: BTreeMap<EventId, MergeClaim>,
+    /// What each run of the checks on the merge of its work took, by the event that says it.
+    pub(crate) check_runs: BTreeMap<EventId, CheckRun>,
     /// When each principal last did something to the item. Any of them starts its recovery level
     /// again; only the mentioned one answers a mention.
     pub(crate) touched: BTreeMap<PrincipalKey, Hlc>,
@@ -434,6 +436,11 @@ impl Item {
         self.merges.values().filter(|merge| !merge.lost)
     }
 
+    /// What each run of the checks on the merge of the item's work took, in no particular order.
+    pub fn check_runs(&self) -> impl Iterator<Item = &CheckRun> {
+        self.check_runs.values()
+    }
+
     /// Every merge of the item's work the log names, those that lost a fork of the target too.
     pub fn all_merges(&self) -> impl Iterator<Item = &Merge> {
         self.merges.values()
@@ -579,6 +586,7 @@ impl Item {
             verdicts: BTreeMap::new(),
             merges: BTreeMap::new(),
             merge_claims: BTreeMap::new(),
+            check_runs: BTreeMap::new(),
             touched,
             mentions_read: BTreeMap::new(),
         }

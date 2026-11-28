@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
-use wf_core::event::{Commented, EventBody, MergeClaimed, Merged};
+use wf_core::event::{CheckStage, Commented, EventBody, MergeClaimed, Merged};
 use wf_core::id::{CommentId, HashId, ItemId, SessionId, WorkforceId};
 use wf_core::identity::{Actor, DeviceKey, PrincipalKey};
 use wf_core::item::{ItemEntry, ItemState};
@@ -18,7 +18,6 @@ use wf_core::review::PendingMerge;
 use wf_core::session::CommitId;
 use wf_vcs::{CommitSigning, GitCli, MergeOutcome, MergeTree};
 
-use super::check::CheckStage;
 use super::target::TargetAt;
 use super::{SessionError, blocking};
 use crate::machine_config::MergeSigningConfig;
@@ -450,6 +449,8 @@ impl Daemon {
                     let failed = match self
                         .check_merge(
                             workforce,
+                            loaded,
+                            item,
                             &repository,
                             &checks,
                             base,

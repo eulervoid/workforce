@@ -8,13 +8,13 @@
 
 use super::*;
 use crate::identity::{InviteSigner, PrincipalSigner};
-use crate::name::{Handle, ReviewStepName};
+use crate::name::{CommandName, Handle, ReviewStepName};
 
 const FIXTURE: &str = include_str!("golden_bodies.txt");
 
 /// Every tag of `mod tag`. A tag missing here is not covered; the test below fails for one that
 /// has no line.
-const ALL_TAGS: [u16; 26] = [
+const ALL_TAGS: [u16; 27] = [
     tag::GENESIS,
     tag::POLICY_SET,
     tag::AGENT_DEFINED,
@@ -41,6 +41,7 @@ const ALL_TAGS: [u16; 26] = [
     tag::MENTIONS_READ,
     tag::MEMBER_JOINED,
     tag::SESSION_TIME,
+    tag::CHECK_RUN,
 ];
 
 fn fixture_lines() -> Vec<(u16, Vec<u8>)> {
@@ -345,6 +346,44 @@ fn bodies() -> Vec<EventBody> {
                     ("wf work submit".into(), 1_000),
                 ]),
             },
+        }),
+        EventBody::CheckRun(CheckRun {
+            item,
+            stage: CheckStage::Submission { session },
+            waited_ms: 30_000,
+            checks: vec![
+                CheckTime {
+                    name: CommandName::new("fmt").unwrap(),
+                    outcome: CheckOutcome::Skipped,
+                },
+                CheckTime {
+                    name: CommandName::new("clippy").unwrap(),
+                    outcome: CheckOutcome::Passed { ms: 95_000 },
+                },
+                CheckTime {
+                    name: CommandName::new("test").unwrap(),
+                    outcome: CheckOutcome::Failed {
+                        ms: 600_000,
+                        target_ms: Some(590_000),
+                    },
+                },
+                CheckTime {
+                    name: CommandName::new("examples").unwrap(),
+                    outcome: CheckOutcome::TimedOut { ms: 1_200_000 },
+                },
+            ],
+        }),
+        EventBody::CheckRun(CheckRun {
+            item,
+            stage: CheckStage::Merge,
+            waited_ms: 0,
+            checks: vec![CheckTime {
+                name: CommandName::new("test").unwrap(),
+                outcome: CheckOutcome::Failed {
+                    ms: 1,
+                    target_ms: None,
+                },
+            }],
         }),
     ]
 }

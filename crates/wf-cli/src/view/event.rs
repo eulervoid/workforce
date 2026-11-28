@@ -5,7 +5,9 @@ use std::collections::HashMap;
 use jiff::Timestamp;
 use serde::Serialize;
 use wf_core::activity::Entry;
-use wf_core::event::{Change, Event, EventBody, InviteKind, Link};
+use wf_core::event::{
+    Change, CheckOutcome, CheckRun, CheckStage, Event, EventBody, InviteKind, Link,
+};
 use wf_core::id::{CommentId, HashId, ItemId, SessionId};
 use wf_core::item::ItemEntry;
 use wf_core::session::{EndReason, Verdict};
@@ -243,6 +245,7 @@ pub fn describe(body: &EventBody) -> String {
             item(&claimed.item),
             claimed.commit.short()
         ),
+        EventBody::CheckRun(run) => format!("{} checked {}", item(&run.item), describe_check_run(run)),
         EventBody::MentionsRead(read) => format!(
             "{} mentions read up to {}",
             item(&read.item),
@@ -294,6 +297,43 @@ pub fn describe_usage(usage: &Usage) -> String {
         parts.push(format!("{} failed", usage.failed_tool_calls));
     }
     parts.join(", ")
+}
+
+/// `at submission: fmt 1.2s passed, clippy skipped, test 3m failed (2m on the target), after 1m
+/// waiting for the check worktree`.
+pub fn describe_check_run(run: &CheckRun) -> String {
+    let stage = match run.stage {
+        CheckStage::Submission { .. } => "at submission",
+        CheckStage::Merge => "at the merge",
+    };
+    let checks: Vec<String> = run
+        .checks
+        .iter()
+        .map(|check| {
+            let outcome = match check.outcome {
+                CheckOutcome::Passed { ms } => format!("{} passed", text::duration(ms)),
+                CheckOutcome::Failed { ms, target_ms } => match target_ms {
+                    Some(target_ms) => format!(
+                        "{} failed ({} on the target)",
+                        text::duration(ms),
+                        text::duration(target_ms)
+                    ),
+                    None => format!("{} failed", text::duration(ms)),
+                },
+                CheckOutcome::TimedOut { ms } => format!("{} timed out", text::duration(ms)),
+                CheckOutcome::Skipped => "skipped, passed on the same tree".to_string(),
+            };
+            format!("{} {outcome}", check.name)
+        })
+        .collect();
+    let mut described = format!("{stage}: {}", checks.join(", "));
+    if run.waited_ms > 0 {
+        described.push_str(&format!(
+            ", after {} waiting for the check worktree",
+            text::duration(run.waited_ms)
+        ));
+    }
+    described
 }
 
 /// The commands named by [`describe_tool_time`] and in `wf stats`, the longest first.
@@ -388,6 +428,7 @@ pub fn event_view(
         | EventBody::Merged(_)
         | EventBody::TargetMoved(_)
         | EventBody::MergeClaimed(_)
+        | EventBody::CheckRun(_)
         | EventBody::SessionUsage(_)
         | EventBody::SessionTime(_)
         | EventBody::MentionsRead(_)

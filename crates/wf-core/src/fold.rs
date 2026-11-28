@@ -194,6 +194,7 @@ impl State {
                     | EventBody::Merged(_)
                     | EventBody::TargetMoved(_)
                     | EventBody::MergeClaimed(_)
+                    | EventBody::CheckRun(_)
                     | EventBody::Unknown { .. }
             )
         {
@@ -427,6 +428,11 @@ impl State {
             EventBody::TargetMoved(moved) => {
                 let cause = MoveCause::Push;
                 workforce.move_target(moved.commit, moved.onto, cause, content.author, stamp);
+            }
+            EventBody::CheckRun(run) => {
+                if let Some(item) = workforce.items.get_mut(&run.item) {
+                    item.check_runs.insert(id, run.clone());
+                }
             }
             EventBody::MergeClaimed(claimed) => {
                 if let Some(item) = workforce.items.get_mut(&claimed.item) {
