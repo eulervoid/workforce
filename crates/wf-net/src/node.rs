@@ -541,15 +541,20 @@ impl<L: SyncLog + Clone + 'static> Node<L> {
         device_key(self.endpoint().id())
     }
 
-    /// Where this endpoint can be dialed on the local network, for peers that cannot look it up.
+    /// Where this endpoint can be dialed on this machine, for peers that cannot look it up: each
+    /// bound socket at the loopback address of its own family. The port of the IPv6 socket on
+    /// the IPv4 loopback would be another process's, which may answer with the same key.
     pub fn local_addr(&self) -> EndpointAddr {
-        let port_addrs = self.endpoint().bound_sockets();
-        let loopback = std::net::Ipv4Addr::LOCALHOST;
-        port_addrs
-            .into_iter()
-            .fold(EndpointAddr::new(self.endpoint().id()), |addr, socket| {
-                addr.with_ip_addr(std::net::SocketAddr::new(loopback.into(), socket.port()))
-            })
+        self.endpoint().bound_sockets().into_iter().fold(
+            EndpointAddr::new(self.endpoint().id()),
+            |addr, socket| {
+                let loopback: std::net::IpAddr = match socket {
+                    std::net::SocketAddr::V4(_) => std::net::Ipv4Addr::LOCALHOST.into(),
+                    std::net::SocketAddr::V6(_) => std::net::Ipv6Addr::LOCALHOST.into(),
+                };
+                addr.with_ip_addr(std::net::SocketAddr::new(loopback, socket.port()))
+            },
+        )
     }
 
     /// Remembers where a device can be reached, for peers address lookup does not know.

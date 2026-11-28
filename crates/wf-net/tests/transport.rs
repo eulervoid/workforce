@@ -117,6 +117,43 @@ async fn an_unserved_workforce_is_refused() {
     vm.shutdown().await;
 }
 
+/// Another process may hold, for IPv4, the port number of a node's IPv6 socket: under nextest,
+/// another test's node, whose seeded key passes the handshake. The node is still reached at
+/// every address it names, each dialed alone by a node that has no connection to it yet.
+#[tokio::test]
+async fn a_node_is_reached_at_each_address_it_names_while_another_socket_holds_its_ipv6_port() {
+    if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+        return;
+    }
+    let fixture = Fixture::new(2);
+    let served = replica(&fixture);
+    write(&served, &fixture, 1, "from the vm");
+    let vm = node(&fixture, &fixture.devices[1], &served).await;
+    let ipv6_port = vm
+        .endpoint()
+        .bound_sockets()
+        .into_iter()
+        .find(|socket| socket.is_ipv6())
+        .expect("the node binds an IPv6 socket")
+        .port();
+    let _holder = std::net::UdpSocket::bind((std::net::Ipv4Addr::LOCALHOST, ipv6_port))
+        .expect("the IPv4 loopback port is free");
+
+    let named = vm.local_addr();
+    assert!(named.ip_addrs().count() > 0);
+    for ip in named.ip_addrs() {
+        let dialing = replica(&fixture);
+        let laptop = node(&fixture, &fixture.devices[0], &dialing).await;
+        let alone = iroh::EndpointAddr::new(named.id).with_ip_addr(*ip);
+        let result = laptop.sync_with(fixture.workforce(), alone).await;
+        laptop.shutdown().await;
+        result.unwrap_or_else(|error| panic!("{ip}: {error}"));
+        assert_eq!(dialing.lock().state().items().count(), 1);
+    }
+
+    vm.shutdown().await;
+}
+
 mod joining {
     use wf_core::event::{DeviceProfile, MemberAccepted};
     use wf_core::identity::{InviteSigner, PrincipalSigner, Signed};
@@ -291,7 +328,10 @@ mod joining {
         let local = local_replica(&fixture);
 
         let result = join_into(&invited, &invited.code, &vm, &local, true).await;
-        assert!(matches!(result, Err(wf_net::NetError::JoinAuthoring(_))));
+        assert!(
+            matches!(result, Err(wf_net::NetError::JoinAuthoring(_))),
+            "{result:?}"
+        );
         assert!(local.lock().state().principal_of(&vm.key()).is_some());
         assert!(
             invited
