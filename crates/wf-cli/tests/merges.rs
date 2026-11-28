@@ -134,7 +134,12 @@ impl Device {
                 machine_config: Some(machine_config),
                 // The bridge `git fetch` runs.
                 wf_binary: Some(PathBuf::from(env!("CARGO_BIN_EXE_wf"))),
-                intervals: Default::default(),
+                // A target the tests move in `<wf>/git` by hand is a push nothing announces: the
+                // daemon finds it when it looks.
+                intervals: wf_daemon::Intervals {
+                    look_for_pushes: Duration::from_millis(100),
+                    ..Default::default()
+                },
             },
             fixture.devices[device].clone(),
         )
