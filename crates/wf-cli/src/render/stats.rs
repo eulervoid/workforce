@@ -214,9 +214,19 @@ pub fn turn_time(usage: &UsageStats) -> Option<String> {
     let time = &usage.time;
     let mut parts = Vec::new();
     if time.counted > 0 {
+        // Commands that ran at the same time each count it, and the tools once.
+        let commands_ms = time
+            .by_command
+            .values()
+            .fold(0u64, |sum, millis| sum.saturating_add(*millis));
+        let overlap = if commands_ms > time.tool_time_ms {
+            "; commands at the same time count in each"
+        } else {
+            ""
+        };
         let tools = match top_commands(&time.by_command) {
             Some(commands) => format!(
-                "tools {} ({commands})",
+                "tools {} ({commands}{overlap})",
                 crate::text::duration(time.tool_time_ms)
             ),
             None => format!("tools {}", crate::text::duration(time.tool_time_ms)),
@@ -468,6 +478,25 @@ mod tests {
             ..UsageStats::default()
         };
         assert_eq!(turn_time(&none), None, "the counts line names it");
+        let parallel = UsageStats {
+            counted: 1,
+            time: TimeStats {
+                counted: 1,
+                turn_time_ms: minutes(20),
+                tool_time_ms: minutes(10),
+                by_command: [("cargo test", 10), ("cargo build", 8)]
+                    .into_iter()
+                    .map(|(command, time)| (command.to_string(), minutes(time)))
+                    .collect(),
+                ..TimeStats::default()
+            },
+            ..UsageStats::default()
+        };
+        assert_eq!(
+            turn_time(&parallel).unwrap(),
+            "time in turns 20m: model 10m · tools 10m (cargo test 10m, cargo build 8m; commands \
+             at the same time count in each)"
+        );
 
         let checks = CheckStats {
             at_submission: 2,
