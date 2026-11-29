@@ -33,6 +33,8 @@ pub struct ItemSummary {
     pub priority: Option<Priority>,
     /// `None` unless the item is open.
     pub readiness: Option<Readiness>,
+    /// What open comments the item waits on; `None` when nothing does.
+    pub waiting: Option<Waiting>,
     pub blocked_by: Vec<ItemRefView>,
     /// Live items waiting on this one, highest priority first.
     pub blocking: Vec<ItemRefView>,
@@ -42,6 +44,28 @@ pub struct ItemSummary {
     /// How many steps of the body are checked off; `None` without steps.
     pub steps: Option<StepsView>,
     pub archived: bool,
+}
+
+/// What open comments hold an item up. Not [`Readiness::Blocked`], which waits on dependencies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Waiting {
+    /// An open blocker waits for an answer.
+    Blocker,
+    /// The item is in review and changes were requested that nothing resolved yet.
+    ChangeRequests,
+}
+
+/// An open blocker comes first: it waits for an answer before anything else goes on.
+fn waiting(item: &Item) -> Option<Waiting> {
+    if item.has_open_blocker() {
+        return Some(Waiting::Blocker);
+    }
+    let changes_open = item
+        .comments()
+        .values()
+        .any(|comment| comment.kind.is_change_request() && comment.is_open());
+    (item.state() == ItemState::Review && changes_open).then_some(Waiting::ChangeRequests)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -167,10 +191,11 @@ pub fn summary(state: &State, graph: &DependencyGraph, view: ItemEntry<'_>) -> I
         ItemEntry::Live(item) => steps_view(item),
         ItemEntry::Archived(_) => None,
     };
-    let (priority, readiness, blocked_by, blocking, labels, lane, archived) = match view {
+    let (priority, readiness, waiting, blocked_by, blocking, labels, lane, archived) = match view {
         ItemEntry::Live(item) => (
             item.priority(),
             state.readiness(graph, item),
+            waiting(item),
             state
                 .unfinished_dependencies(graph, item.id())
                 .iter()
@@ -183,7 +208,16 @@ pub fn summary(state: &State, graph: &DependencyGraph, view: ItemEntry<'_>) -> I
             item.effective_lane(policy).map(ToString::to_string),
             false,
         ),
-        ItemEntry::Archived(_) => (None, None, Vec::new(), Vec::new(), Vec::new(), None, true),
+        ItemEntry::Archived(_) => (
+            None,
+            None,
+            None,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            None,
+            true,
+        ),
     };
     ItemSummary {
         id: view.id(),
@@ -192,6 +226,7 @@ pub fn summary(state: &State, graph: &DependencyGraph, view: ItemEntry<'_>) -> I
         state: view.state(),
         priority,
         readiness,
+        waiting,
         blocked_by,
         blocking,
         labels,

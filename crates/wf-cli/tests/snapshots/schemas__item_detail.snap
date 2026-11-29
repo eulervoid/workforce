@@ -11,6 +11,7 @@ expression: "Envelope::new(&detail)"
     "state": "open",
     "priority": "P1",
     "readiness": "blocked",
+    "waiting": null,
     "blocked_by": [
       {
         "id": "n2vg4lqdbdmkpqarrb7wuislbqwmg5dv2hkyfzvgr65esvr3biaq",

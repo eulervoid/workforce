@@ -12,6 +12,7 @@ expression: "Envelope::new(&all)"
       "state": "open",
       "priority": "P2",
       "readiness": "ready",
+      "waiting": null,
       "blocked_by": [],
       "blocking": [
         {
@@ -34,6 +35,7 @@ expression: "Envelope::new(&all)"
       "state": "open",
       "priority": "P1",
       "readiness": "blocked",
+      "waiting": null,
       "blocked_by": [
         {
           "id": "n2vg4lqdbdmkpqarrb7wuislbqwmg5dv2hkyfzvgr65esvr3biaq",
@@ -56,6 +58,7 @@ expression: "Envelope::new(&all)"
       "state": "done",
       "priority": null,
       "readiness": null,
+      "waiting": null,
       "blocked_by": [],
       "blocking": [],
       "labels": [],

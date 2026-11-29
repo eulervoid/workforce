@@ -11,6 +11,7 @@ expression: "Envelope::new(&detail)"
     "state": "open",
     "priority": "P2",
     "readiness": "ready",
+    "waiting": null,
     "blocked_by": [],
     "blocking": [
       {

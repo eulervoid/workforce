@@ -35,12 +35,35 @@ fn readiness_icon(readiness: Readiness) -> &'static str {
     }
 }
 
-/// The icon of an item: its state's icon, or a warning icon when the item is stranded.
-pub fn item_icon(state: ItemState, readiness: Option<Readiness>) -> &'static str {
-    match readiness {
-        Some(Readiness::Stranded) => "⚠",
-        Some(Readiness::Ready | Readiness::Claimed | Readiness::Blocked) | None => {
+/// The icon of an item: its state's icon, or one for what it waits on: `⧗` an open blocker, `△`
+/// open change requests in review, `⚠` a cancelled dependency.
+pub fn item_icon(
+    state: ItemState,
+    readiness: Option<Readiness>,
+    waiting: Option<Waiting>,
+) -> &'static str {
+    match (waiting, readiness) {
+        (Some(Waiting::Blocker), _) => "⧗",
+        (Some(Waiting::ChangeRequests), _) => "△",
+        (None, Some(Readiness::Stranded)) => "⚠",
+        (None, Some(Readiness::Ready | Readiness::Claimed | Readiness::Blocked) | None) => {
             state_icon(state)
+        }
+    }
+}
+
+/// The style of [`item_icon`]: its state's, or that of what the item waits on.
+pub fn item_icon_style(
+    state: ItemState,
+    readiness: Option<Readiness>,
+    waiting: Option<Waiting>,
+) -> anstyle::Style {
+    match (waiting, readiness) {
+        (Some(Waiting::Blocker), _) => theme::attention(),
+        (Some(Waiting::ChangeRequests), _) => theme::warning(),
+        (None, Some(Readiness::Stranded)) => theme::readiness(Readiness::Stranded),
+        (None, Some(Readiness::Ready | Readiness::Claimed | Readiness::Blocked) | None) => {
+            theme::state(state)
         }
     }
 }
@@ -54,33 +77,33 @@ pub fn item_choice(summary: &ItemSummary) -> String {
     };
     format!(
         "{} #{} ({}:{state})  {}",
-        item_icon(summary.state, summary.readiness),
+        item_icon(summary.state, summary.readiness, summary.waiting),
         summary.id.short(),
         summary.item_type,
         summary.title,
     )
 }
 
-/// `○ #q7x2 (task:open) `, the icon and state colored by the state. A stranded item gets a warning
-/// icon instead. `suffix` follows the state.
+/// `○ #q7x2 (task:open) `, the icon and state colored by the state. An item that waits on a
+/// blocker, on change requests or on a cancelled dependency gets that icon instead
+/// ([`item_icon`]). `suffix` follows the state.
 pub(super) fn item_label(
     id: ItemId,
     item_type: &str,
     state: ItemState,
     readiness: Option<Readiness>,
+    waiting: Option<Waiting>,
     suffix: &str,
 ) -> String {
-    let state_style = theme::state(state);
-    let icon_style = match readiness {
-        Some(Readiness::Stranded) => theme::warning(),
-        Some(Readiness::Ready | Readiness::Claimed | Readiness::Blocked) | None => state_style,
-    };
     format!(
         "{} {} {}{}{}{}",
-        paint(icon_style, item_icon(state, readiness)),
+        paint(
+            item_icon_style(state, readiness, waiting),
+            item_icon(state, readiness, waiting)
+        ),
         id_label(id),
         paint(theme::text_dimmed(), format!("({item_type}:")),
-        paint(state_style, state.name()),
+        paint(theme::state(state), state.name()),
         paint(theme::text_dimmed(), suffix),
         paint(theme::text_dimmed(), ")"),
     )
@@ -110,7 +133,14 @@ fn item_row(item: &ItemSummary) -> [String; 5] {
         ),
     };
     [
-        item_label(item.id, &item.item_type, item.state, item.readiness, suffix),
+        item_label(
+            item.id,
+            &item.item_type,
+            item.state,
+            item.readiness,
+            item.waiting,
+            suffix,
+        ),
         priority,
         item.title.clone(),
         steps_label(item.steps),
@@ -250,6 +280,7 @@ pub fn item_detail_for(detail: &ItemDetail, width: Option<usize>, format: Format
         &summary.item_type,
         summary.state,
         summary.readiness,
+        summary.waiting,
         archived,
     );
     let title_indent = " ".repeat(textwrap::core::display_width(&label) + 1);
@@ -464,7 +495,7 @@ fn link_lines(detail: &ItemDetail) -> Vec<String> {
             };
             lines.push(format!(
                 "  ↳ {label} {} \"{}\"{ignored}",
-                item_label(link.id, &link.item_type, link.state, None, ""),
+                item_label(link.id, &link.item_type, link.state, None, None, ""),
                 link.title,
             ));
         }
@@ -477,7 +508,7 @@ fn link_lines(detail: &ItemDetail) -> Vec<String> {
         };
         lines.push(format!(
             "  ↳ references {what}{} \"{}\"",
-            item_label(link.id, &link.item_type, link.state, None, ""),
+            item_label(link.id, &link.item_type, link.state, None, None, ""),
             link.title,
         ));
     }
@@ -775,6 +806,7 @@ mod tests {
                 state: ItemState::Open,
                 priority: None,
                 readiness: None,
+                waiting: None,
                 blocked_by: Vec::new(),
                 blocking: Vec::new(),
                 labels: Vec::new(),
@@ -1016,5 +1048,67 @@ mod tests {
     fn an_item_with_nothing_waiting_has_no_box() {
         let shown = item_detail_for(&detail_with_a_body(), Some(40), Format::Styled);
         assert!(boxed(&shown).is_empty(), "{shown}");
+    }
+
+    #[test]
+    fn an_item_list_marks_an_open_blocker_and_open_change_requests_in_review() {
+        use wf_core::id::CommentId;
+        use wf_core::testing::*;
+
+        let fixture = Fixture::new(1);
+        let mut state = fixture.state();
+        let mut now = 2_000;
+        let mut apply = |state: &mut wf_core::state::State, body| {
+            now += 1_000;
+            fixture.apply(state, 0, now, body)
+        };
+        let mut item = |state: &mut wf_core::state::State, title: &str, to: ItemState| {
+            let item: ItemId = apply(state, create("task", title)).id().into();
+            apply(state, moved(item, to));
+            item
+        };
+        let blocked = item(&mut state, "Asks which database", ItemState::Active);
+        let sent_back = item(&mut state, "Changes requested", ItemState::Review);
+        let answered = item(&mut state, "Blocker answered", ItemState::Active);
+        let reviewed = item(&mut state, "Changes resolved", ItemState::Review);
+        item(&mut state, "Nothing open", ItemState::Review);
+        apply(&mut state, blocker(blocked, "Which database?"));
+        apply(&mut state, change_request(sent_back, "Add a test"));
+        let question = apply(&mut state, blocker(answered, "Which database?"));
+        apply(
+            &mut state,
+            resolving(answered, "SQLite", &[CommentId::from(question.id())]),
+        );
+        let request = apply(&mut state, change_request(reviewed, "Add a test"));
+        apply(
+            &mut state,
+            resolving(reviewed, "Added", &[CommentId::from(request.id())]),
+        );
+
+        let graph = state.dependency_graph();
+        let items: Vec<ItemSummary> = state
+            .items()
+            .map(|view| summary(&state, &graph, view))
+            .collect();
+        let mut icons: Vec<(&str, &str)> = items
+            .iter()
+            .map(|item| {
+                (
+                    item_icon(item.state, item.readiness, item.waiting),
+                    item.title.as_str(),
+                )
+            })
+            .collect();
+        icons.sort_by_key(|(_, title)| *title);
+        assert_eq!(
+            icons,
+            [
+                ("⧗", "Asks which database"),
+                ("◐", "Blocker answered"),
+                ("△", "Changes requested"),
+                ("◎", "Changes resolved"),
+                ("◎", "Nothing open"),
+            ]
+        );
     }
 }

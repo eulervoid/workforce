@@ -7,6 +7,7 @@ use crate::dashboard::app::{
 };
 use crate::dashboard::snapshot::Detail;
 use crate::theme;
+use crate::view::{ItemGroup, ItemSummary, Waiting};
 use ratatui::crossterm::event::KeyCode;
 use ratatui::style::{Color, Modifier, Style};
 use wf_core::id::{ItemId, SessionId};
@@ -726,4 +727,55 @@ fn n_writes_a_new_item_from_a_list_but_not_from_a_detail() {
     press(&mut app, KeyCode::Enter);
     assert!(app.wanted().detail.is_some());
     assert_eq!(press(&mut app, KeyCode::Char('n')), None);
+}
+
+#[test]
+fn an_item_row_shows_an_open_blocker_and_open_change_requests_in_place_of_its_state() {
+    let mut app = app();
+    press(&mut app, KeyCode::Char('2'));
+    let mut snapshot = snapshot();
+    snapshot.items = vec![
+        ItemGroup {
+            group: "active".to_owned(),
+            items: vec![
+                ItemSummary {
+                    waiting: Some(Waiting::Blocker),
+                    ..item_row(1, "Parse config lazily", ItemState::Active)
+                },
+                item_row(2, "Cache the policy", ItemState::Active),
+            ],
+        },
+        ItemGroup {
+            group: "review".to_owned(),
+            items: vec![
+                ItemSummary {
+                    waiting: Some(Waiting::ChangeRequests),
+                    ..item_row(3, "Session subscription", ItemState::Review)
+                },
+                item_row(4, "Dashboard", ItemState::Review),
+            ],
+        },
+    ];
+    app.refresh(snapshot);
+    insta::assert_snapshot!("items_waiting", screen(&mut app, 60, 18));
+    let drawn = Drawn::of(&mut app, 60, 18);
+    // The selected row is bold, so only the color tells.
+    let look = |style: Style| style.fg;
+    let icon_of = |title: &str| {
+        let (x, y) = drawn.find(title);
+        // The icon, a space and the id of six characters with its `#` come before the title.
+        (drawn.symbol_at(x - 10, y), look(drawn.style_at(x - 10, y)))
+    };
+    assert_eq!(
+        icon_of("Parse config lazily"),
+        ("⧗", look(Style::from(theme::attention())))
+    );
+    assert_eq!(
+        icon_of("Session subscription"),
+        ("△", look(Style::from(theme::warning())))
+    );
+    assert_eq!(
+        icon_of("Cache the policy"),
+        ("◐", look(Style::from(theme::state(ItemState::Active))))
+    );
 }
