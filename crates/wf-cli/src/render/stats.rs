@@ -112,6 +112,7 @@ fn items(views: &[ItemStatsView]) -> String {
                 &view.item.item_type,
                 view.item.state,
                 None,
+                None,
                 suffix,
             ),
             sessions_cell(view.stats.sessions, &view.stats.usage),

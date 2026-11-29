@@ -12,8 +12,8 @@ pub use activity::{event_line, event_line_for};
 pub use agent::{agent_detail, agent_detail_for};
 pub(crate) use item::state_icon;
 pub use item::{
-    flag_detail_for, item_choice, item_detail, item_detail_for, item_groups, item_icon, item_list,
-    machine_notice_for, merging_label, search_hits,
+    flag_detail_for, item_choice, item_detail, item_detail_for, item_groups, item_icon,
+    item_icon_style, item_list, machine_notice_for, merging_label, search_hits,
 };
 pub use stats::{item_stats, stats, this_week, usage_stats};
 pub use status::{session, session_choice, status};

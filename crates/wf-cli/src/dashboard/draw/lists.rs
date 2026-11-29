@@ -815,9 +815,12 @@ pub(super) fn items_heading(app: &App) -> Line<'static> {
 }
 
 pub(super) fn item_row_lines(item: &ItemSummary, row: RowLines) -> Vec<Line<'static>> {
-    let icon = render::item_icon(item.state, item.readiness);
+    let icon = render::item_icon(item.state, item.readiness, item.waiting);
     let first = vec![
-        themed(format!("{icon} "), icon_style(item)),
+        themed(
+            format!("{icon} "),
+            render::item_icon_style(item.state, item.readiness, item.waiting),
+        ),
         themed(format!("#{}", item.id.short()), theme::id()),
         Span::raw(" "),
         Span::raw(item.title.clone()),
@@ -844,16 +847,6 @@ pub(super) fn item_row_lines(item: &ItemSummary, row: RowLines) -> Vec<Line<'sta
     }
     let right = (!right.is_empty()).then(|| Line::from(right));
     row.lines(first, right, Vec::new())
-}
-
-/// The style of an item's icon: its state's, or a warning while the item is stranded.
-pub(super) fn icon_style(item: &ItemSummary) -> anstyle::Style {
-    match item.readiness {
-        Some(Readiness::Stranded) => theme::readiness(Readiness::Stranded),
-        Some(Readiness::Ready | Readiness::Claimed | Readiness::Blocked) | None => {
-            theme::state(item.state)
-        }
-    }
 }
 
 /// `this week: 5 done · 3h05m start to done · 2 of 9 attempts failed · 0.5 change requests a

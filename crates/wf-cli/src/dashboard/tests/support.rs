@@ -471,6 +471,7 @@ pub(super) fn item_row(seed: u8, title: &str, state: ItemState) -> ItemSummary {
         state,
         priority: None,
         readiness: None,
+        waiting: None,
         blocked_by: Vec::new(),
         blocking: Vec::new(),
         labels: Vec::new(),
