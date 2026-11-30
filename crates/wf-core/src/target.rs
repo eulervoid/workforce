@@ -151,7 +151,7 @@ impl State {
                     && self.principal_of(&maker) == principal
                     && presence.gone(maker, lease, now_ms))
         };
-        self.live_items()
+        self.live_tasks()
             .filter(|live| live.state() == ItemState::Done)
             .filter(|live| {
                 live.all_merges()

@@ -6,7 +6,7 @@ use serde::Serialize;
 use wf_core::graph::{DependencyGraph, Readiness};
 use wf_core::id::ItemId;
 use wf_core::identity::AgentId;
-use wf_core::item::{Item, ItemEntry, ItemState, Priority};
+use wf_core::item::{ItemState, Priority, Task, TaskEntry};
 use wf_core::resolve::MentionTarget;
 use wf_core::state::State;
 use wf_core::stats::{AgentStats, ItemStats, ProjectStats};
@@ -53,11 +53,12 @@ pub enum Waiting {
 }
 
 /// An open blocker comes first: it waits for an answer before anything else goes on.
-fn waiting(item: &Item) -> Option<Waiting> {
-    if item.has_open_blocker() {
+fn waiting(item: &Task) -> Option<Waiting> {
+    if item.item().has_open_blocker() {
         return Some(Waiting::Blocker);
     }
     let changes_open = item
+        .item()
         .comments()
         .values()
         .any(|comment| comment.kind.is_change_request() && comment.is_open());
@@ -70,17 +71,17 @@ pub struct StepsView {
     pub total: usize,
 }
 
-pub(super) fn steps_view(item: &Item) -> Option<StepsView> {
+pub(super) fn steps_view(item: &Task) -> Option<StepsView> {
     let (done, total) = item.steps().fold((0, 0), |(done, total), step| {
         (done + usize::from(step.done), total + 1)
     });
     (total > 0).then_some(StepsView { done, total })
 }
 
-pub fn item_ref_view(view: ItemEntry<'_>) -> ItemRefView {
+pub fn item_ref_view(view: TaskEntry<'_>) -> ItemRefView {
     let priority = match view {
-        ItemEntry::Live(item) => item.priority(),
-        ItemEntry::Archived(_) => None,
+        TaskEntry::Live(item) => item.priority(),
+        TaskEntry::Archived(_) => None,
     };
     ItemRefView {
         id: view.id(),
@@ -140,12 +141,12 @@ pub struct ItemStatsView {
 /// then the most change requests.
 pub fn item_stats_views(state: &State, now_ms: u64) -> Vec<ItemStatsView> {
     let mut views: Vec<ItemStatsView> = state
-        .items()
+        .tasks()
         .filter_map(|view| {
             let stats = state.item_stats(view.id(), now_ms)?;
             (stats.sessions > 0).then(|| ItemStatsView {
                 item: item_ref_view(view),
-                archived: matches!(view, ItemEntry::Archived(_)),
+                archived: matches!(view, TaskEntry::Archived(_)),
                 stats,
             })
         })
@@ -158,12 +159,12 @@ pub fn item_stats_views(state: &State, now_ms: u64) -> Vec<ItemStatsView> {
     views
 }
 
-fn blocking_views(state: &State, graph: &DependencyGraph, item: &Item) -> Vec<ItemRefView> {
-    let mut waiting: Vec<&Item> = graph
+fn blocking_views(state: &State, graph: &DependencyGraph, item: &Task) -> Vec<ItemRefView> {
+    let mut waiting: Vec<&Task> = graph
         .dependents(item.id())
-        .filter_map(|id| match state.item(id) {
-            Some(ItemEntry::Live(waiting)) => Some(waiting),
-            Some(ItemEntry::Archived(_)) | None => None,
+        .filter_map(|id| match state.task(id) {
+            Some(TaskEntry::Live(waiting)) => Some(waiting),
+            Some(TaskEntry::Archived(_)) | None => None,
         })
         .collect();
     waiting.sort_by_key(|waiting| {
@@ -176,18 +177,18 @@ fn blocking_views(state: &State, graph: &DependencyGraph, item: &Item) -> Vec<It
     });
     waiting
         .into_iter()
-        .map(|waiting| item_ref_view(ItemEntry::Live(waiting)))
+        .map(|waiting| item_ref_view(TaskEntry::Live(waiting)))
         .collect()
 }
 
-pub fn summary(state: &State, graph: &DependencyGraph, view: ItemEntry<'_>) -> ItemSummary {
+pub fn summary(state: &State, graph: &DependencyGraph, view: TaskEntry<'_>) -> ItemSummary {
     let policy = &state.policy().expect("a workforce has a policy").policy;
     let steps = match view {
-        ItemEntry::Live(item) => steps_view(item),
-        ItemEntry::Archived(_) => None,
+        TaskEntry::Live(item) => steps_view(item),
+        TaskEntry::Archived(_) => None,
     };
     let (priority, readiness, waiting, blocked_by, blocking, labels, lane, archived) = match view {
-        ItemEntry::Live(item) => (
+        TaskEntry::Live(item) => (
             item.priority(),
             state.readiness(graph, item),
             waiting(item),
@@ -195,7 +196,7 @@ pub fn summary(state: &State, graph: &DependencyGraph, view: ItemEntry<'_>) -> I
                 .unfinished_dependencies(graph, item.id())
                 .iter()
                 .map(|dependency| {
-                    item_ref_view(state.item(dependency.item).expect("dependencies exist"))
+                    item_ref_view(state.task(dependency.item).expect("dependencies exist"))
                 })
                 .collect(),
             blocking_views(state, graph, item),
@@ -203,7 +204,7 @@ pub fn summary(state: &State, graph: &DependencyGraph, view: ItemEntry<'_>) -> I
             Some(item.effective_lane(policy).to_string()),
             false,
         ),
-        ItemEntry::Archived(_) => (
+        TaskEntry::Archived(_) => (
             None,
             None,
             None,

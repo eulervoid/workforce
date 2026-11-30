@@ -487,10 +487,10 @@ async fn a_silent_device_is_taken_over_after_the_lease_and_stops_its_session_whe
     assert_eq!(reason(&state, on_vm), Some(EndReason::LeaseExpired));
     assert!(state.session(on_laptop).unwrap().is_live());
     let note = state
-        .item(item)
+        .task(item)
         .and_then(|entry| match entry {
-            wf_core::item::ItemEntry::Live(live) => Some(live.comments().len()),
-            wf_core::item::ItemEntry::Archived(_) => None,
+            wf_core::item::TaskEntry::Live(live) => Some(live.item().comments().len()),
+            wf_core::item::TaskEntry::Archived(_) => None,
         })
         .unwrap();
     assert!(note > 0, "the takeover says why");

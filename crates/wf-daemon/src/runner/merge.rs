@@ -10,7 +10,7 @@ use tokio::sync::Notify;
 use wf_core::event::{CheckStage, Commented, EventBody, MergeClaimed, Merged};
 use wf_core::id::{CommentId, HashId, ItemId, SessionId, WorkforceId};
 use wf_core::identity::{Actor, DeviceKey, PrincipalKey};
-use wf_core::item::{ItemEntry, ItemState};
+use wf_core::item::{ItemState, TaskEntry};
 use wf_core::lifecycle::{MergeFailure, MergePlan, OriginWait};
 use wf_core::name::CommandName;
 use wf_core::policy::MergeMode;
@@ -288,7 +288,7 @@ impl Daemon {
             attempt,
         } = request;
         let state = self.snapshot(loaded).await?;
-        let ItemEntry::Live(live) = state.item(item).ok_or(SessionError::UnknownItem(item))? else {
+        let TaskEntry::Live(live) = state.task(item).ok_or(SessionError::UnknownItem(item))? else {
             return Err(SessionError::Archived(item));
         };
         let policy = &state.policy().ok_or(SessionError::NoPolicy)?.policy;
@@ -303,7 +303,7 @@ impl Daemon {
             return Ok(());
         }
         // The submission's checks, or anyone, left a blocker for the principal: it waits for them.
-        if live.has_open_blocker() {
+        if live.item().has_open_blocker() {
             return Ok(());
         }
         let principal = self.principal_of_device(&state)?;

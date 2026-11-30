@@ -7,7 +7,7 @@ use wf_cli::view::{self, Envelope};
 use wf_core::event::{Change, Event, EventBody, Reviewed, SessionEnded};
 use wf_core::id::{EventId, HashId, ItemId};
 use wf_core::identity::PrincipalKey;
-use wf_core::item::{ItemEntry, Priority};
+use wf_core::item::{Priority, TaskEntry};
 use wf_core::session::{CommitId, EndReason, Verdict};
 use wf_core::state::State;
 use wf_core::testing::*;
@@ -75,7 +75,7 @@ fn item_lists() {
     let state = &scenario.state;
     let graph = state.dependency_graph();
     let all: Vec<_> = state
-        .items()
+        .tasks()
         .map(|view| view::summary(state, &graph, view))
         .collect();
     insta::assert_json_snapshot!("item_list", Envelope::new(&all));
@@ -108,7 +108,7 @@ fn item_search() {
 fn live_item_detail() {
     let scenario = scenario();
     let state = &scenario.state;
-    let ItemEntry::Live(item) = state.item(scenario.task).unwrap() else {
+    let TaskEntry::Live(item) = state.task(scenario.task).unwrap() else {
         panic!()
     };
     let events: Vec<_> = scenario.events.values().cloned().collect();
@@ -127,7 +127,7 @@ fn live_item_detail() {
 fn dependency_detail_shows_backlinks_and_dependents() {
     let scenario = scenario();
     let state = &scenario.state;
-    let ItemEntry::Live(item) = state.item(scenario.dependency).unwrap() else {
+    let TaskEntry::Live(item) = state.task(scenario.dependency).unwrap() else {
         panic!()
     };
     let events: Vec<_> = scenario.events.values().cloned().collect();
@@ -210,7 +210,7 @@ fn a_pull_request_at_the_origin() {
             waits_for: wf_core::lifecycle::OriginWait::Review,
         },
     }];
-    let ItemEntry::Live(item) = state.item(task).unwrap() else {
+    let TaskEntry::Live(item) = state.task(task).unwrap() else {
         panic!()
     };
     let mut detail = view::item_detail(

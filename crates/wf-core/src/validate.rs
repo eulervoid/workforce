@@ -263,8 +263,8 @@ pub enum PolicyViolation {
 }
 
 /// Whether the item has an open comment of the kind.
-fn has_open(item: &crate::item::Item, kind: CommentKind) -> bool {
-    item.open_comments().iter().any(|(_, comment)| {
+fn has_open(item: &crate::item::Task, kind: CommentKind) -> bool {
+    item.item().open_comments().iter().any(|(_, comment)| {
         comment.kind == kind || (kind.is_change_request() && comment.kind.is_change_request())
     })
 }
@@ -713,7 +713,7 @@ impl State {
     fn check_body(&self, event: &Event, trust: Trust) -> Result<(), Invalid> {
         let workforce = self.workforce.as_ref().expect("checked by the caller");
         let known_item = |item: &ItemId| {
-            if workforce.items.contains_key(item) {
+            if workforce.tasks.contains_key(item) {
                 Ok(())
             } else {
                 Err(Invalid::UnknownItem(*item))
@@ -1174,9 +1174,9 @@ impl State {
                 }
             }
             EventBody::Commented(comment) => {
-                let own_blocker = workforce.items.get(&comment.item).is_some_and(|item| {
+                let own_blocker = workforce.tasks.get(&comment.item).is_some_and(|item| {
                     comment.resolves.iter().any(|resolved| {
-                        item.comments().get(resolved).is_some_and(|target| {
+                        item.item().comments().get(resolved).is_some_and(|target| {
                             target.kind == CommentKind::Blocker
                                 && target.session() == Some(*session)
                         })
@@ -1266,7 +1266,7 @@ impl State {
             .sessions
             .values()
             .any(|session| session.agent() == agent && session.item() == edited.item);
-        let Some(item) = workforce.items.get(&edited.item) else {
+        let Some(item) = workforce.tasks.get(&edited.item) else {
             return false;
         };
         if supervises || !worked_on {
@@ -1307,7 +1307,7 @@ impl State {
         };
         let item_of = |id: &ItemId| {
             workforce
-                .items
+                .tasks
                 .get(id)
                 .ok_or(PolicyViolation::UnknownItem(*id))
         };
@@ -1329,8 +1329,8 @@ impl State {
             }
             Some(_) | None => Ok(()),
         };
-        let because_on = |item: &crate::item::Item, because: Option<CommentId>| match because {
-            Some(comment) if !item.comments().contains_key(&comment) => {
+        let because_on = |item: &crate::item::Task, because: Option<CommentId>| match because {
+            Some(comment) if !item.item().comments().contains_key(&comment) => {
                 Err(PolicyViolation::UnknownComment(comment))
             }
             Some(_) | None => Ok(()),
@@ -1358,6 +1358,7 @@ impl State {
                 let item = item_of(&comment.item)?;
                 for resolved in &comment.resolves {
                     let target = item
+                        .item()
                         .comments()
                         .get(resolved)
                         .filter(|target| target.kind != CommentKind::Plain)
@@ -1395,7 +1396,7 @@ impl State {
                     .sessions
                     .get(&ended.session)
                     .map(|session| session.item());
-                match item.and_then(|item| workforce.items.get(&item)) {
+                match item.and_then(|item| workforce.tasks.get(&item)) {
                     Some(item) if submitted && has_open(item, CommentKind::ChangeRequest) => {
                         Err(PolicyViolation::OpenChangeRequests(item.id()))
                     }
@@ -1510,7 +1511,7 @@ impl State {
             }
             EventBody::ItemArchived(reference) => {
                 let item = item_of(&reference.item)?;
-                if item.archived_at().is_some() {
+                if item.item().archived_at().is_some() {
                     return Err(PolicyViolation::AlreadyArchived(reference.item));
                 }
                 let state = item.state();
@@ -1521,7 +1522,7 @@ impl State {
                 }
             }
             EventBody::ItemUnarchived(reference) => {
-                if item_of(&reference.item)?.archived_at().is_some() {
+                if item_of(&reference.item)?.item().archived_at().is_some() {
                     Ok(())
                 } else {
                     Err(PolicyViolation::NotArchived(reference.item))

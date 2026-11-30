@@ -358,9 +358,11 @@ pub(super) fn diff_at(
     id: ItemId,
     comment: &str,
 ) -> anyhow::Result<()> {
-    let comments: Vec<CommentId> = match workspace.state().item(id) {
-        Some(wf_core::item::ItemEntry::Live(item)) => item.comments().keys().copied().collect(),
-        Some(wf_core::item::ItemEntry::Archived(_)) | None => Vec::new(),
+    let comments: Vec<CommentId> = match workspace.state().task(id) {
+        Some(wf_core::item::TaskEntry::Live(item)) => {
+            item.item().comments().keys().copied().collect()
+        }
+        Some(wf_core::item::TaskEntry::Archived(_)) | None => Vec::new(),
     };
     let comment = wf_core::id::resolve_prefix(comment, comments)?;
     let Some(work) = comment_work(workspace, id, comment)? else {

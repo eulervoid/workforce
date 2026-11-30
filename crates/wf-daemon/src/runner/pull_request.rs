@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, Weak};
 use wf_core::event::{CommentKind, Commented, EventBody, Merged};
 use wf_core::id::{CommentId, HashId, ItemId, WorkforceId};
 use wf_core::identity::{Actor, PrincipalKey};
-use wf_core::item::{ItemEntry, ItemState};
+use wf_core::item::{ItemState, TaskEntry};
 use wf_core::lifecycle::{AfterPullRequest, AtOrigin, OriginWait, OriginWork, PullRequestState};
 use wf_core::policy::{MergeMode, RemoteUrl};
 use wf_core::session::{CommitId, Verdict};
@@ -253,7 +253,7 @@ impl Daemon {
                     return Ok(());
                 }
                 let state = self.snapshot(loaded).await?;
-                let Some(ItemEntry::Live(live)) = state.item(item) else {
+                let Some(TaskEntry::Live(live)) = state.task(item) else {
                     return Ok(());
                 };
                 let title = format!("#{}: {}", HashId::short(&item), live.title());
@@ -383,7 +383,7 @@ fn find_at_origin(
 
 /// The item's body, then a line that names the reviewed commit and who approved it.
 fn pull_request_body(state: &State, work: OriginWork) -> String {
-    let Some(ItemEntry::Live(live)) = state.item(work.item) else {
+    let Some(TaskEntry::Live(live)) = state.task(work.item) else {
         return String::new();
     };
     let approved: Vec<String> = live
@@ -415,7 +415,7 @@ mod tests {
 
     use wf_core::event::CommentKind;
     use wf_core::id::{HashId, ItemId};
-    use wf_core::item::{ItemEntry, ItemState};
+    use wf_core::item::{ItemState, TaskEntry};
     use wf_core::lifecycle::{Mergeable, OriginWait, PullRequestState};
 
     use super::super::merge::{MergeProgress, MergeStep};
@@ -649,7 +649,7 @@ mod tests {
 
         let state = origin.scene.state().await;
         assert_eq!(state.live_state(item), Some(ItemState::Review));
-        let Some(ItemEntry::Live(live)) = state.item(item) else {
+        let Some(TaskEntry::Live(live)) = state.task(item) else {
             panic!("the item is live");
         };
         let own = origin.scene.daemon.device();
@@ -682,7 +682,7 @@ mod tests {
                 state.live_state(item) == Some(ItemState::Done)
             })
             .await;
-        let Some(ItemEntry::Live(live)) = state.item(item) else {
+        let Some(TaskEntry::Live(live)) = state.task(item) else {
             panic!("the item is live");
         };
         let merges: Vec<_> = live
@@ -887,7 +887,7 @@ mod tests {
                 state.live_state(item) == Some(ItemState::Done)
             })
             .await;
-        let Some(ItemEntry::Live(live)) = state.item(item) else {
+        let Some(TaskEntry::Live(live)) = state.task(item) else {
             panic!("the item is live");
         };
         assert_eq!(live.merges().count(), 1);

@@ -135,7 +135,7 @@ fn open_items_read_held_while_a_workforce_hold_stands_and_a_device_hold_is_no_re
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
     let readiness = |state: &State, item: &Event| {
-        let item = state.item_including_archived(item.id().into()).unwrap();
+        let item = state.task_including_archived(item.id().into()).unwrap();
         state.readiness(&state.dependency_graph(), item)
     };
     let task = fixture.apply(&mut state, 0, 2_000, create("work"));

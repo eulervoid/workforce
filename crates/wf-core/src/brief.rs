@@ -6,7 +6,7 @@ use std::fmt::Write;
 use crate::event::CommentKind;
 use crate::id::{CommentId, HashId, ItemId, SessionId};
 use crate::identity::Actor;
-use crate::item::{Item, ItemEntry};
+use crate::item::{Task, TaskEntry};
 use crate::name::ReviewStepName;
 use crate::policy::ReviewStep;
 use crate::review::ReviewStatus;
@@ -43,7 +43,7 @@ impl Brief {
     /// The brief of `session`, or `None` when the session or its item is not known or archived.
     pub fn of(state: &State, session: SessionId, sources: &impl Sources) -> Option<Self> {
         let session = state.session(session)?;
-        let Some(ItemEntry::Live(item)) = state.item(session.item()) else {
+        let Some(TaskEntry::Live(item)) = state.task(session.item()) else {
             return None;
         };
         let merge = &state.policy()?.policy.merge;
@@ -96,7 +96,7 @@ impl Brief {
                     .filter(|blocker| state.answers(agent, blocker))
                     .map(|blocker| OpenComment {
                         comment: blocker.comment.short(),
-                        by: speaker(state, &item.comments()[&blocker.comment].by),
+                        by: speaker(state, &item.item().comments()[&blocker.comment].by),
                         text: sources.text(blocker.comment).unwrap_or_default(),
                     })
                     .collect();
@@ -197,7 +197,7 @@ pub fn resumed_text(
     }
     let graph = state.dependency_graph();
     for dependency in graph.depends_on(item) {
-        let Some(ItemEntry::Live(dependency)) = state.item(dependency) else {
+        let Some(TaskEntry::Live(dependency)) = state.task(dependency) else {
             continue;
         };
         if let Some(note) = last_comment(dependency, sources) {
@@ -288,10 +288,10 @@ pub fn untold_at_submit(
 /// body with who made it and the body as it is now.
 fn told_lines(state: &State, own: ItemId, untold: &Untold, sources: &impl Sources) -> Vec<String> {
     let comments = untold.comments.iter().filter_map(|written| {
-        let Some(ItemEntry::Live(item)) = state.item(written.item) else {
+        let Some(TaskEntry::Live(item)) = state.task(written.item) else {
             return None;
         };
-        let comment = item.comments().get(&written.comment)?;
+        let comment = item.item().comments().get(&written.comment)?;
         let text = sources.text(written.comment)?;
         let on = if written.item == own {
             String::new()
@@ -316,7 +316,7 @@ fn told_lines(state: &State, own: ItemId, untold: &Untold, sources: &impl Source
 /// is one it sees, and an edit that won over another does not read as a change from a version
 /// the agent never saw.
 fn body_edited(state: &State, edit: BodyEdit) -> Option<String> {
-    let Some(ItemEntry::Live(item)) = state.item(edit.item) else {
+    let Some(TaskEntry::Live(item)) = state.task(edit.item) else {
         return None;
     };
     let body = item.body().render_numbered();
@@ -327,7 +327,7 @@ fn body_edited(state: &State, edit: BodyEdit) -> Option<String> {
     };
     Some(format!(
         "\n- {} edited the body of #{}; it reads now:{body}",
-        speaker(state, item.body_by()),
+        speaker(state, item.item().body_by()),
         HashId::short(&item.id()),
     ))
 }
@@ -336,11 +336,12 @@ fn body_edited(state: &State, edit: BodyEdit) -> Option<String> {
 /// `listed` are the open comments the brief shows on their own, which are left out here.
 fn earlier(
     state: &State,
-    item: &Item,
+    item: &Task,
     sources: &impl Sources,
     listed: &[OpenComment],
 ) -> Vec<Earlier> {
     let mut comments: Vec<_> = item
+        .item()
         .comments()
         .iter()
         .filter(|(id, _)| listed.iter().all(|open| open.comment != id.short()))
@@ -371,10 +372,10 @@ fn mentioned(
         .into_iter()
         .filter(|written| written.item != own)
         .filter_map(|written| {
-            let Some(ItemEntry::Live(item)) = state.item(written.item) else {
+            let Some(TaskEntry::Live(item)) = state.task(written.item) else {
                 return None;
             };
-            let comment = item.comments().get(&written.comment)?;
+            let comment = item.item().comments().get(&written.comment)?;
             Some(Mentioned {
                 by: speaker(state, &comment.by),
                 item: HashId::short(&item.id()),
@@ -386,8 +387,9 @@ fn mentioned(
 }
 
 /// The change requests on the item nothing has resolved yet, oldest first.
-fn open_change_requests(state: &State, item: &Item, sources: &impl Sources) -> Vec<OpenComment> {
+fn open_change_requests(state: &State, item: &Task, sources: &impl Sources) -> Vec<OpenComment> {
     let mut open: Vec<_> = item
+        .item()
         .comments()
         .iter()
         .filter(|(_, comment)| comment.kind.is_change_request() && comment.is_open())
@@ -403,7 +405,7 @@ fn open_change_requests(state: &State, item: &Item, sources: &impl Sources) -> V
 }
 
 /// The work of the other sessions on the item that this device keeps apart from its branch.
-fn diverged(state: &State, item: &Item, sources: &impl Sources) -> Vec<Diverged> {
+fn diverged(state: &State, item: &Task, sources: &impl Sources) -> Vec<Diverged> {
     // What the branch holds is not set apart from it, whatever a ref left over says.
     let branch = state
         .item_heads()
@@ -435,21 +437,22 @@ fn diverged(state: &State, item: &Item, sources: &impl Sources) -> Vec<Diverged>
 }
 
 /// The latest plain comment on an item: the answer, for a question.
-pub fn last_comment(item: &Item, sources: &impl Sources) -> Option<String> {
-    item.comments()
+pub fn last_comment(item: &Task, sources: &impl Sources) -> Option<String> {
+    item.item()
+        .comments()
         .iter()
         .filter(|(_, comment)| comment.kind == CommentKind::Plain)
         .max_by_key(|(id, comment)| (comment.at, **id))
         .and_then(|(id, _)| sources.text(*id))
 }
 
-fn dependencies(state: &State, item: &Item, sources: &impl Sources) -> Vec<Dependency> {
+fn dependencies(state: &State, item: &Task, sources: &impl Sources) -> Vec<Dependency> {
     let graph = state.dependency_graph();
     graph
         .depends_on(item.id())
-        .filter_map(|dependency| match state.item(dependency) {
-            Some(ItemEntry::Live(dependency)) => Some(dependency),
-            Some(ItemEntry::Archived(_)) | None => None,
+        .filter_map(|dependency| match state.task(dependency) {
+            Some(TaskEntry::Live(dependency)) => Some(dependency),
+            Some(TaskEntry::Archived(_)) | None => None,
         })
         .map(|dependency| Dependency {
             item: HashId::short(&dependency.id()),
@@ -1102,7 +1105,7 @@ mod tests {
             .id()
             .into();
         fixture.apply(&mut state, 0, 2_001, check_failure(task, "cargo test"));
-        let Some(ItemEntry::Live(item)) = state.item(task) else {
+        let Some(TaskEntry::Live(item)) = state.task(task) else {
             unreachable!("the item is live")
         };
         let open = open_change_requests(&state, item, &Texts);

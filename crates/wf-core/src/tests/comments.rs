@@ -1,15 +1,15 @@
 use crate::event::EventBody;
 use crate::id::{CommentId, ItemId, SessionId};
-use crate::item::{Item, ItemEntry, ItemState};
+use crate::item::{ItemState, Task, TaskEntry};
 use crate::state::{State, Trust};
 use crate::testing::*;
 use crate::validate::PolicyViolation;
 use std::collections::BTreeSet;
 
-fn live(state: &State, item: ItemId) -> &Item {
-    match state.item(item).unwrap() {
-        ItemEntry::Live(item) => item,
-        ItemEntry::Archived(_) => panic!("live"),
+fn live(state: &State, item: ItemId) -> &Task {
+    match state.task(item).unwrap() {
+        TaskEntry::Live(item) => item,
+        TaskEntry::Archived(_) => panic!("live"),
     }
 }
 
@@ -19,6 +19,7 @@ fn comment_id(event: &crate::event::Event) -> CommentId {
 
 fn open(state: &State, item: ItemId) -> Vec<CommentId> {
     live(state, item)
+        .item()
         .open_comments()
         .into_iter()
         .map(|(id, _)| id)
@@ -39,7 +40,7 @@ fn blockers_and_change_requests_stay_open_until_resolved() {
     let change = comment_id(&fixture.apply(&mut state, 0, 2_002, change_request(task, "empty")));
     fixture.apply(&mut state, 0, 2_003, comment(task, "a remark"));
     assert_eq!(open(&state, task), [question, change]);
-    assert!(live(&state, task).has_open_blocker());
+    assert!(live(&state, task).item().has_open_blocker());
 
     let answer = comment_id(&fixture.apply(
         &mut state,
@@ -48,8 +49,8 @@ fn blockers_and_change_requests_stay_open_until_resolved() {
         resolving(task, "humantime", &[question]),
     ));
     assert_eq!(open(&state, task), [change]);
-    assert!(!live(&state, task).has_open_blocker());
-    let note = &live(&state, task).comments()[&question];
+    assert!(!live(&state, task).item().has_open_blocker());
+    let note = &live(&state, task).item().comments()[&question];
     assert_eq!(note.resolved().map(|resolved| resolved.by), Some(answer));
 
     fixture.apply(&mut state, 0, 2_005, resolving(task, "", &[change]));
@@ -72,7 +73,7 @@ fn concurrent_resolutions_agree_on_the_earliest() {
         other.receive(event.clone(), Trust::Untrusted).unwrap();
     }
     for state in [&one, &other] {
-        let note = &live(state, task).comments()[&question];
+        let note = &live(state, task).item().comments()[&question];
         assert_eq!(
             note.resolved().map(|resolved| resolved.by),
             Some(comment_id(&first))

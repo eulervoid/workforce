@@ -9,7 +9,7 @@ use wf_core::crdt::SetChange;
 use wf_core::event::{Change, EventBody, ItemEdited};
 use wf_core::id::HashId;
 use wf_core::id::ItemId;
-use wf_core::item::{Item, ItemEntry, ItemState, Priority};
+use wf_core::item::{ItemState, Priority, Task, TaskEntry};
 use wf_core::name::{Label, LaneName, RecoveryLevelName};
 use wf_core::policy::DEFAULT_POLICY_TOML;
 use wf_core::state::State;
@@ -109,9 +109,9 @@ impl Workforce {
         }
     }
 
-    fn live(&self) -> &Item {
-        match self.state.item(self.item) {
-            Some(ItemEntry::Live(item)) => item,
+    fn live(&self) -> &Task {
+        match self.state.task(self.item) {
+            Some(TaskEntry::Live(item)) => item,
             other => panic!("not live: {other:?}"),
         }
     }

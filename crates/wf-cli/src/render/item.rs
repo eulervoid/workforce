@@ -683,7 +683,7 @@ mod tests {
     #[test]
     fn an_item_that_references_this_one_several_times_is_listed_once() {
         use wf_core::id::{CommentId, HashId, ItemId};
-        use wf_core::item::ItemEntry;
+        use wf_core::item::TaskEntry;
         use wf_core::testing::*;
 
         let fixture = Fixture::new(1);
@@ -718,7 +718,7 @@ mod tests {
             &[&format!("see #{}/{note}", target.short())],
         );
 
-        let ItemEntry::Live(item) = state.item(target).unwrap() else {
+        let TaskEntry::Live(item) = state.task(target).unwrap() else {
             panic!()
         };
         let detail = crate::view::item_detail(
@@ -999,7 +999,7 @@ mod tests {
     #[test]
     fn a_blocker_is_its_markdown_under_the_bar_alone() {
         use wf_core::id::ItemId;
-        use wf_core::item::ItemEntry;
+        use wf_core::item::TaskEntry;
         use wf_core::testing::*;
 
         let fixture = Fixture::new(1);
@@ -1014,7 +1014,7 @@ mod tests {
         );
         let events = [created, blocked];
 
-        let ItemEntry::Live(live) = state.item(item).unwrap() else {
+        let TaskEntry::Live(live) = state.task(item).unwrap() else {
             panic!()
         };
         let detail = crate::view::item_detail(
@@ -1075,7 +1075,7 @@ mod tests {
 
         let graph = state.dependency_graph();
         let items: Vec<ItemSummary> = state
-            .items()
+            .tasks()
             .map(|view| summary(&state, &graph, view))
             .collect();
         let mut icons: Vec<(&str, &str)> = items

@@ -656,7 +656,7 @@ fn an_item_cannot_depend_on_itself() {
 fn unknown_bodies_are_stored_and_ignored() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
-    let before = state.items().count();
+    let before = state.tasks().count();
     fixture.apply(
         &mut state,
         0,
@@ -667,7 +667,7 @@ fn unknown_bodies_are_stored_and_ignored() {
         },
     );
     assert_eq!(state.event_count(), 2);
-    assert_eq!(state.items().count(), before);
+    assert_eq!(state.tasks().count(), before);
 }
 
 #[test]

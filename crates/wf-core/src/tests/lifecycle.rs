@@ -1,6 +1,6 @@
 use crate::id::{HashId, ItemId, SessionId};
 use crate::identity::Actor;
-use crate::item::{ItemEntry, ItemState};
+use crate::item::{ItemState, TaskEntry};
 use crate::lifecycle::{
     AfterEnd, AfterFailedChecks, AfterPullRequest, AtOrigin, Closing, Finish, Interruption,
     MergeFailure, MergePlan, Mergeable, OriginWait, OriginWork, PullRequestState, SessionEnd,
@@ -680,7 +680,7 @@ fn a_merge_is_planned_from_what_the_item_already_went_through() {
     let task = scene.item(create("work"));
     let plan = |scene: &Scene| {
         let state = &scene.state;
-        let Some(ItemEntry::Live(item)) = state.item(task) else {
+        let Some(TaskEntry::Live(item)) = state.task(task) else {
             panic!("the item is live");
         };
         MergePlan::of(item, commit())
@@ -1263,9 +1263,9 @@ fn marking_the_mentions_read_up_to_a_comment_leaves_a_later_mention_waiting() {
             })
             .collect::<Vec<_>>()
     };
-    let touched = |state: &State| match state.item(task) {
-        Some(ItemEntry::Live(live)) => live.principal_touched(),
-        Some(ItemEntry::Archived(_)) | None => None,
+    let touched = |state: &State| match state.task(task) {
+        Some(TaskEntry::Live(live)) => live.item().principal_touched(),
+        Some(TaskEntry::Archived(_)) | None => None,
     };
     scene.say_as_agent(&mut texts, session, comment(task, "@ada first"), "first");
     scene.say_as_agent(&mut texts, session, comment(task, "@ada second"), "second");

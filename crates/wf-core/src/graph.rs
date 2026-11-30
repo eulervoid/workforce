@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use crate::crdt::Stamp;
 use crate::id::ItemId;
-use crate::item::{Item, ItemState};
+use crate::item::{ItemState, Task};
 use crate::session::SessionRole;
 use crate::state::State;
 
@@ -116,7 +116,7 @@ impl DependencyGraph {
 impl State {
     pub fn dependency_graph(&self) -> DependencyGraph {
         let mut edges: Vec<(Stamp, Edge)> = Vec::new();
-        for item in self.items_including_archived() {
+        for item in self.tasks_including_archived() {
             for target in item.depends_on().values() {
                 let stamp = item
                     .depends_on()
@@ -158,7 +158,7 @@ impl State {
         graph
             .depends_on(item)
             .filter_map(|dependency| {
-                let state = self.item(dependency).map(|view| view.state());
+                let state = self.task(dependency).map(|view| view.state());
                 (state != Some(ItemState::Done)).then_some(UnfinishedDependency {
                     item: dependency,
                     state,
@@ -168,8 +168,8 @@ impl State {
     }
 
     /// Where an open item stands with its dependencies; `None` for items that are not open.
-    pub fn readiness(&self, graph: &DependencyGraph, item: &Item) -> Option<Readiness> {
-        if item.archived_at().is_some() || item.state() != ItemState::Open {
+    pub fn readiness(&self, graph: &DependencyGraph, item: &Task) -> Option<Readiness> {
+        if item.item().archived_at().is_some() || item.state() != ItemState::Open {
             return None;
         }
         let unfinished = self.unfinished_dependencies(graph, item.id());
@@ -181,7 +181,7 @@ impl State {
                 Readiness::Stranded
             } else if self.workforce_held() {
                 Readiness::Held(HeldBy::Workforce)
-            } else if !unfinished.is_empty() || item.has_open_blocker() {
+            } else if !unfinished.is_empty() || item.item().has_open_blocker() {
                 Readiness::Blocked
             } else if self.holder(item.id(), &SessionRole::Work).is_some() {
                 Readiness::Claimed
@@ -193,16 +193,16 @@ impl State {
 
     /// `ready(i) ⇔ cat(i) = open ∧ every dependency is done ∧ no open blocker on i ∧ no live
     /// session holds i ∧ no workforce hold stands`.
-    pub fn is_ready(&self, graph: &DependencyGraph, item: &Item) -> bool {
+    pub fn is_ready(&self, graph: &DependencyGraph, item: &Task) -> bool {
         self.readiness(graph, item) == Some(Readiness::Ready)
     }
 
     /// Ready items, most urgent first, oldest first within a priority. Items without a priority,
     /// because their type has none, come last.
-    pub fn ready_items(&self) -> Vec<&Item> {
+    pub fn ready_items(&self) -> Vec<&Task> {
         let graph = self.dependency_graph();
-        let mut ready: Vec<&Item> = self
-            .live_items()
+        let mut ready: Vec<&Task> = self
+            .live_tasks()
             .filter(|item| self.is_ready(&graph, item))
             .collect();
         ready.sort_by_key(|item| {

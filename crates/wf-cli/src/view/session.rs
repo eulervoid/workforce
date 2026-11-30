@@ -5,7 +5,7 @@ use serde::{Serialize, Serializer};
 use wf_core::graph::DependencyGraph;
 use wf_core::id::{HashId, ItemId, SessionId};
 use wf_core::identity::AgentId;
-use wf_core::item::ItemEntry;
+use wf_core::item::TaskEntry;
 use wf_core::resolve::MentionTarget;
 use wf_core::session::{EndReason, Session, SessionRole};
 use wf_core::state::{AgentDefinition, State};
@@ -197,9 +197,9 @@ pub fn session_view(
     session: &Session,
     model: Option<String>,
 ) -> SessionView {
-    let title = match state.item(session.item()) {
-        Some(ItemEntry::Live(item)) => item.title().to_string(),
-        Some(ItemEntry::Archived(_)) | None => "(archived)".to_string(),
+    let title = match state.task(session.item()) {
+        Some(TaskEntry::Live(item)) => item.title().to_string(),
+        Some(TaskEntry::Archived(_)) | None => "(archived)".to_string(),
     };
     let commit = match (session.role(), session.ended().map(|ended| ended.reason)) {
         (SessionRole::Review { commit, .. }, _) => commit.map(|commit| commit.to_string()),
@@ -208,9 +208,9 @@ pub fn session_view(
         }
         (SessionRole::Work | SessionRole::Supervise | SessionRole::Diagnose, _) => None,
     };
-    let steps = match state.item(session.item()) {
-        Some(ItemEntry::Live(item)) => steps_view(item),
-        Some(ItemEntry::Archived(_)) | None => None,
+    let steps = match state.task(session.item()) {
+        Some(TaskEntry::Live(item)) => steps_view(item),
+        Some(TaskEntry::Archived(_)) | None => None,
     };
     SessionView {
         id: session.id(),

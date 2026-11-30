@@ -2,7 +2,7 @@ use crate::crdt::SetChange;
 use crate::event::Change;
 use crate::graph::Readiness;
 use crate::id::{HashId, ItemId};
-use crate::item::{ItemEntry, ItemState, WrittenIn};
+use crate::item::{ItemState, TaskEntry, WrittenIn};
 use crate::name::Label;
 use crate::refs::Mention;
 use crate::resolve::{Backlink, MentionTarget, Reference, Source};
@@ -14,7 +14,7 @@ fn item_id(event: &crate::event::Event) -> ItemId {
 }
 
 fn state_of(state: &State, item: ItemId) -> ItemState {
-    state.item(item).unwrap().state()
+    state.task(item).unwrap().state()
 }
 
 fn ready_ids(state: &State) -> Vec<ItemId> {
@@ -98,7 +98,7 @@ fn only_open_items_are_ready() {
 }
 
 fn readiness(state: &State, item: ItemId) -> Option<Readiness> {
-    let ItemEntry::Live(live) = state.item(item).unwrap() else {
+    let TaskEntry::Live(live) = state.task(item).unwrap() else {
         panic!("live")
     };
     state.readiness(&state.dependency_graph(), live)
@@ -138,18 +138,18 @@ fn archiving_leaves_a_stub_and_keeps_dependencies_resolving() {
     fixture.apply(&mut state, 0, 2_003, moved(part, ItemState::Done));
     fixture.apply(&mut state, 0, 2_004, archive(part));
 
-    let ItemEntry::Archived(stub) = state.item(part).unwrap() else {
+    let TaskEntry::Archived(stub) = state.task(part).unwrap() else {
         panic!("archived items are stubs")
     };
     assert_eq!(stub.title(), "part");
-    assert_eq!(state.live_items().count(), 1);
+    assert_eq!(state.live_tasks().count(), 1);
     assert!(
         ready_ids(&state).contains(&whole),
         "done dependency still counts"
     );
 
     fixture.apply(&mut state, 0, 2_005, unarchive(part));
-    assert!(matches!(state.item(part).unwrap(), ItemEntry::Live(_)));
+    assert!(matches!(state.task(part).unwrap(), TaskEntry::Live(_)));
 }
 
 #[test]
@@ -285,7 +285,7 @@ fn concurrent_label_add_beats_remove() {
     let mut right = left.clone();
 
     let removal = {
-        let ItemEntry::Live(item) = left.item(task).unwrap() else {
+        let TaskEntry::Live(item) = left.task(task).unwrap() else {
             panic!()
         };
         item.labels().removal(&label)
@@ -307,7 +307,7 @@ fn concurrent_label_add_beats_remove() {
             .unwrap();
     }
     assert_eq!(left, right);
-    let ItemEntry::Live(item) = left.item(task).unwrap() else {
+    let TaskEntry::Live(item) = left.task(task).unwrap() else {
         panic!()
     };
     assert!(item.labels().contains(&label));
@@ -331,7 +331,7 @@ fn concurrent_edits_resolve_by_hlc_then_event_id() {
             .unwrap();
     }
     assert_eq!(left, right);
-    assert_eq!(left.item(task).unwrap().title(), "second");
+    assert_eq!(left.task(task).unwrap().title(), "second");
 }
 
 #[test]
@@ -366,7 +366,7 @@ fn references_mentions_and_backlinks_resolve_against_the_state() {
         ),
     );
 
-    let ItemEntry::Live(task_item) = state.item(task).unwrap() else {
+    let TaskEntry::Live(task_item) = state.task(task).unwrap() else {
         panic!()
     };
     assert_eq!(
@@ -478,7 +478,7 @@ fn comment_references_resolve_among_the_comments_of_their_item() {
         Err(PrefixError::NotFound(_))
     ));
 
-    let ItemEntry::Live(other_item) = state.item(other).unwrap() else {
+    let TaskEntry::Live(other_item) = state.task(other).unwrap() else {
         panic!()
     };
     assert_eq!(
@@ -503,7 +503,7 @@ fn comment_references_resolve_among_the_comments_of_their_item() {
 }
 
 fn done_steps(state: &State, item: ItemId) -> Vec<bool> {
-    let ItemEntry::Live(item) = state.item(item).unwrap() else {
+    let TaskEntry::Live(item) = state.task(item).unwrap() else {
         panic!("live")
     };
     item.body().steps().map(|step| step.done).collect()
@@ -629,10 +629,10 @@ fn the_review_level_of_an_item_is_a_register() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
     let task = item_id(&fixture.apply(&mut state, 0, 2_000, create("work")));
-    let review = |item: &crate::item::Item| item.review_level().map(ToString::to_string);
-    let item_of = |state: &State| match state.item(task).unwrap() {
-        ItemEntry::Live(item) => review(item),
-        ItemEntry::Archived(_) => panic!("live"),
+    let review = |item: &crate::item::Task| item.review_level().map(ToString::to_string);
+    let item_of = |state: &State| match state.task(task).unwrap() {
+        TaskEntry::Live(item) => review(item),
+        TaskEntry::Archived(_) => panic!("live"),
     };
     assert_eq!(item_of(&state), None);
 
@@ -648,13 +648,13 @@ fn the_recovery_level_of_an_item_is_a_register_that_falls_back_to_the_policy() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
     let task = item_id(&fixture.apply(&mut state, 0, 2_000, create("work")));
-    let levels = |state: &State| match state.item(task).unwrap() {
-        ItemEntry::Live(item) => (
+    let levels = |state: &State| match state.task(task).unwrap() {
+        TaskEntry::Live(item) => (
             item.recovery_level().map(ToString::to_string),
             item.effective_recovery_level(&state.policy().unwrap().policy)
                 .to_string(),
         ),
-        ItemEntry::Archived(_) => panic!("live"),
+        TaskEntry::Archived(_) => panic!("live"),
     };
     assert_eq!(levels(&state), (None, "standard".to_string()));
 

@@ -2,7 +2,7 @@ use crate::claims::Presence;
 use crate::event::{Event, EventBody};
 use crate::id::{EventId, ItemId};
 use crate::identity::Actor;
-use crate::item::{ItemEntry, ItemState};
+use crate::item::{ItemState, TaskEntry};
 use crate::review::{PendingMerge, ReviewStatus};
 use crate::session::CommitId;
 use crate::state::{State, Trust};
@@ -278,7 +278,7 @@ fn a_merge_that_lost_a_fork_waits_for_its_merge_again() {
     assert_eq!(state.target(), Some(commit(13)));
     assert_eq!(lost_merges(&state, device), vec![task]);
     assert!(lost_merges(&state, fixture.devices[0].key()).is_empty());
-    let Some(ItemEntry::Live(live)) = state.item(task) else {
+    let Some(TaskEntry::Live(live)) = state.task(task) else {
         panic!("the task is live")
     };
     assert_eq!(

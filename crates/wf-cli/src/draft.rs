@@ -9,7 +9,7 @@ use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
 use wf_core::crdt::SetChange;
 use wf_core::event::Change;
-use wf_core::item::{Item, ItemState, Priority};
+use wf_core::item::{ItemState, Priority, Task};
 use wf_core::name::{Label, LaneName, RecoveryLevelName, Requirement, ReviewLevelName};
 
 const FENCE: &str = "+++";
@@ -52,7 +52,7 @@ struct FrontMatter {
 }
 
 impl Draft {
-    pub fn of(item: &Item) -> Self {
+    pub fn of(item: &Task) -> Self {
         Self {
             title: item.title().to_string(),
             body: item.body().render(),
@@ -152,7 +152,7 @@ impl Draft {
     }
 
     /// The edits that turn `item` into this draft. Removals name the adds the item currently has.
-    pub fn changes(&self, item: &Item) -> Vec<Change> {
+    pub fn changes(&self, item: &Task) -> Vec<Change> {
         let current = Draft::of(item);
         let mut changes = Vec::new();
         if self.title != current.title {
@@ -214,7 +214,7 @@ impl NewItemDraft {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wf_core::item::ItemEntry;
+    use wf_core::item::TaskEntry;
     use wf_core::testing::*;
 
     #[test]
@@ -223,7 +223,7 @@ mod tests {
         let mut state = fixture.state();
         let created = fixture.apply(&mut state, 0, 2_000, create_with_body("Old", "text"));
         let id = created.id().into();
-        let ItemEntry::Live(item) = state.item(id).unwrap() else {
+        let TaskEntry::Live(item) = state.task(id).unwrap() else {
             panic!()
         };
         let draft = Draft::of(item);

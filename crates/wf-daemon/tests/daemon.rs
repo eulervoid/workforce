@@ -467,7 +467,7 @@ async fn the_daemon_founds_a_fork_from_its_own_replica() {
     .await;
     assert_eq!(child_state.workforce_id(), Some(child));
     assert!(!child_state.history_incomplete());
-    assert_eq!(child_state.items().count(), parent_state.items().count());
+    assert_eq!(child_state.tasks().count(), parent_state.tasks().count());
     assert_eq!(child_state.event_count(), parent_state.event_count() + 1);
 
     running.shutdown.send(()).unwrap();
@@ -570,7 +570,7 @@ async fn a_daemon_follows_a_fork_with_the_history_it_already_has() {
     }
     assert!(!followed.history_incomplete());
     assert_eq!(followed.event_count(), forker_state.event_count());
-    assert_eq!(followed.items().count(), 5);
+    assert_eq!(followed.tasks().count(), 5);
 }
 
 async fn start_empty(

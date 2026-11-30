@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 use wf_core::id::ItemId;
-use wf_core::item::{ItemEntry, ItemState};
+use wf_core::item::{ItemState, TaskEntry};
 use wf_core::lifecycle::OriginWait;
 use wf_core::policy::MergeMode;
 use wf_core::state::State;
@@ -90,7 +90,7 @@ pub fn merging_views(
     merges
         .iter()
         .filter(|merge| {
-            matches!(state.item(merge.item), Some(ItemEntry::Live(live)) if live.state() == ItemState::Review)
+            matches!(state.task(merge.item), Some(TaskEntry::Live(live)) if live.state() == ItemState::Review)
         })
         .map(|merge| (merge.item, merging_view(&merge.step, now_ms, auto_merge)))
         .collect()

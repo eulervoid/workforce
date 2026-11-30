@@ -1,7 +1,7 @@
 use crate::event::Event;
 use crate::id::{ItemId, SessionId};
 use crate::identity::Actor;
-use crate::item::{ItemEntry, ItemState};
+use crate::item::{ItemState, TaskEntry};
 use crate::name::ReviewLevelName;
 use crate::session::{EndReason, SessionRole};
 use crate::state::{State, Trust};
@@ -241,7 +241,7 @@ fn an_item_held_by_a_live_session_is_not_ready() {
 
     let (fixture, mut state, task) = with_task();
     let readiness = |state: &State| {
-        let ItemEntry::Live(item) = state.item(task).unwrap() else {
+        let TaskEntry::Live(item) = state.task(task).unwrap() else {
             panic!("live")
         };
         state.readiness(&state.dependency_graph(), item)
@@ -501,10 +501,11 @@ mod reports {
 
     /// The steps the comments of sessions on the item are about.
     fn reports(state: &State, task: ItemId) -> Vec<(Option<SessionId>, Option<StepId>)> {
-        let ItemEntry::Live(item) = state.item(task).unwrap() else {
+        let TaskEntry::Live(item) = state.task(task).unwrap() else {
             panic!("live")
         };
-        item.comments()
+        item.item()
+            .comments()
             .values()
             .filter(|comment| comment.session().is_some())
             .map(|comment| (comment.session(), comment.step))
@@ -561,7 +562,7 @@ mod reports {
                 crate::event::Change::Body("- [ ] pick a database\n".into()),
             ),
         );
-        let ItemEntry::Live(item) = state.item(task).unwrap() else {
+        let TaskEntry::Live(item) = state.task(task).unwrap() else {
             panic!("live")
         };
         assert!(item.body().step(step).is_none());

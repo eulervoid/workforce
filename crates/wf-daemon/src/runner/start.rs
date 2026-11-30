@@ -7,7 +7,7 @@ use tokio::sync::mpsc;
 use wf_core::event::{EventBody, SessionStarted};
 use wf_core::id::{HashId, ItemId, SessionId, WorkforceId};
 use wf_core::identity::{Actor, PrincipalKey};
-use wf_core::item::ItemEntry;
+use wf_core::item::TaskEntry;
 use wf_core::lifecycle::{Interruption, SessionEnd};
 use wf_core::name::{AgentName, HarnessName};
 use wf_core::session::{MachineFault, SessionRole};
@@ -113,13 +113,13 @@ impl Daemon {
             SandboxConfig::Fence(_) | SandboxConfig::Off {} | SandboxConfig::External {} => {}
         }
         let policy = &state.policy().ok_or(SessionError::NoPolicy)?.policy;
-        let item_context = match state.item(item).ok_or(SessionError::UnknownItem(item))? {
-            ItemEntry::Live(live) => ItemContext {
+        let item_context = match state.task(item).ok_or(SessionError::UnknownItem(item))? {
+            TaskEntry::Live(live) => ItemContext {
                 id: item.to_base32(),
                 title: live.title().to_string(),
                 state: live.state().to_string(),
             },
-            ItemEntry::Archived(_) => return Err(SessionError::Archived(item)),
+            TaskEntry::Archived(_) => return Err(SessionError::Archived(item)),
         };
         let transcripts = self.launch.data_dir.transcripts(&workforce);
         Ok(Setup {

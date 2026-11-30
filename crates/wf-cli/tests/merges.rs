@@ -15,7 +15,7 @@ use wf_core::claims::Presence;
 use wf_core::event::{Event, EventBody};
 use wf_core::id::{HashId, ItemId, SessionId, WorkforceId};
 use wf_core::identity::Actor;
-use wf_core::item::{Item, ItemEntry, ItemState};
+use wf_core::item::{ItemState, Task, TaskEntry};
 use wf_core::session::CommitId;
 use wf_core::state::State;
 use wf_core::target::MoveCause;
@@ -311,9 +311,9 @@ fn has_file(bare: &Path, commit: CommitId, file: &str) -> bool {
         .is_ok_and(|status| status.success())
 }
 
-fn live(state: &State, item: ItemId) -> &Item {
-    match state.item(item) {
-        Some(ItemEntry::Live(live)) => live,
+fn live(state: &State, item: ItemId) -> &Task {
+    match state.task(item) {
+        Some(TaskEntry::Live(live)) => live,
         _ => panic!("the item is live"),
     }
 }
@@ -640,6 +640,7 @@ async fn a_fork_made_while_cut_off_resolves_and_the_lost_merge_runs_again_on_the
             .min()
             .unwrap();
         let said = live(&state, second)
+            .item()
             .comments()
             .values()
             .any(|comment| matches!(comment.by, Actor::Daemon(_)) && comment.at > lost_at);

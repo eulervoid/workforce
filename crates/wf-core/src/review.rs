@@ -9,7 +9,7 @@ use crate::hlc::Hlc;
 use crate::id::{ItemId, SessionId};
 use crate::identity::{Actor, AgentId, DeviceKey};
 use crate::inbox::Stale;
-use crate::item::{Item, ItemEntry, ItemState};
+use crate::item::{ItemState, Task, TaskEntry};
 use crate::name::{Requirement, ReviewStepName};
 use crate::policy::ReviewStep;
 use crate::session::{CommitId, Outcome, Session, SessionRole, Verdict};
@@ -95,7 +95,7 @@ impl State {
     /// needs no review and has not been merged.
     pub fn review_status(&self, item: ItemId) -> Option<ReviewStatus> {
         let policy = &self.policy()?.policy;
-        let ItemEntry::Live(live) = self.item(item)? else {
+        let TaskEntry::Live(live) = self.task(item)? else {
             return None;
         };
         let (commit, submitted) = self.submission(item)?;
@@ -193,7 +193,7 @@ impl State {
     /// no review session holds. Each item is offered once, with its first such step. These are the
     /// items whose branch the daemon checks against the target before anyone spends a review on it.
     pub fn offered_reviews(&self) -> Vec<(ItemId, CommitId, ReviewStep)> {
-        self.live_items()
+        self.live_tasks()
             .filter(|item| item.state() == ItemState::Review)
             .filter_map(|item| {
                 let (Some(commit), _) = self.submission(item.id())? else {
@@ -265,10 +265,11 @@ impl State {
     /// When the daemon found, after `submitted`, that the work of `item` no longer merges into
     /// the target: its latest change request on the item that is still open.
     pub fn stale_since(&self, item: ItemId, submitted: Hlc) -> Option<Stale> {
-        let ItemEntry::Live(live) = self.item(item)? else {
+        let TaskEntry::Live(live) = self.task(item)? else {
             return None;
         };
-        live.comments()
+        live.item()
+            .comments()
             .iter()
             .filter(|(_, comment)| {
                 comment.kind == CommentKind::ChangeRequest
@@ -290,10 +291,10 @@ impl State {
         let Some(policy) = self.policy().map(|document| &document.policy) else {
             return Vec::new();
         };
-        self.live_items()
+        self.live_tasks()
             .filter(|item| item.state() == ItemState::Review)
             // Such as a check that fails on the target too: it waits until that is resolved.
-            .filter(|item| !item.has_open_blocker())
+            .filter(|item| !item.item().has_open_blocker())
             .filter_map(|item| {
                 let (Some(commit), submitted) = self.submission(item.id())? else {
                     return None;
@@ -325,7 +326,7 @@ impl State {
     /// merge, see [`State::pending_merges`]. An item that moved on after the submission was moved
     /// by someone, and is left where it is.
     pub fn finished_reviews(&self) -> Vec<ItemId> {
-        self.live_items()
+        self.live_tasks()
             .filter(|item| item.state() == ItemState::Review)
             .filter(|item| {
                 matches!(
@@ -361,7 +362,7 @@ impl State {
                     .map(move |device| self.offered(device.device, definition))
             })
             .collect();
-        self.live_items()
+        self.live_tasks()
             .filter(|item| item.state() == ItemState::Review)
             .filter_map(|item| {
                 let Some(ReviewStatus::Awaiting { steps, .. }) = self.review_status(item.id())
@@ -399,9 +400,9 @@ impl State {
             return Vec::new();
         };
         let offered = self.offered(device, definition);
-        let mut found: Vec<(&Item, Option<CommitId>, Option<ReviewStepName>)> = Vec::new();
+        let mut found: Vec<(&Task, Option<CommitId>, Option<ReviewStepName>)> = Vec::new();
         for item in self
-            .live_items()
+            .live_tasks()
             .filter(|item| item.state() == ItemState::Review)
         {
             let Some((commit, submitted)) = self.submission(item.id()) else {

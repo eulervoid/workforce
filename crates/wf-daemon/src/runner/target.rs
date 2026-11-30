@@ -134,7 +134,7 @@ fn read(state: &State, own: DeviceKey, presence: &Presence, now_ms: u64) -> Opti
         .lost_merges(own, presence, now_ms)
         .into_iter()
         .filter_map(|item| {
-            let wf_core::item::ItemEntry::Live(live) = state.item(item)? else {
+            let wf_core::item::TaskEntry::Live(live) = state.task(item)? else {
                 return None;
             };
             let lost = live.all_merges().max_by_key(|merge| merge.merged_at())?;
@@ -988,11 +988,11 @@ mod tests {
                 state.live_state(item) == Some(ItemState::Open)
             })
             .await;
-        let Some(wf_core::item::ItemEntry::Live(live)) = state.item(item) else {
+        let Some(wf_core::item::TaskEntry::Live(live)) = state.task(item) else {
             panic!("the item is live");
         };
         assert_eq!(live.merges().count(), 0);
-        assert_eq!(live.comments().len(), 1, "it says why");
+        assert_eq!(live.item().comments().len(), 1, "it says why");
         assert_eq!(state.target(), Some(rewritten), "the old history stays out");
         assert_eq!(scene.main(), rewritten);
     }
@@ -1093,13 +1093,13 @@ mod tests {
             .await
             .unwrap();
         let state = scene.state().await;
-        let Some(wf_core::item::ItemEntry::Live(live)) = state.item(item) else {
+        let Some(wf_core::item::TaskEntry::Live(live)) = state.task(item) else {
             panic!("the item is live");
         };
         assert_eq!(live.merge_claims().count(), 0, "a merge that cannot start");
         assert_eq!(live.state(), ItemState::Review);
         assert_eq!(
-            live.comments().len(),
+            live.item().comments().len(),
             1,
             "the session that did the work hears"
         );
@@ -1134,12 +1134,12 @@ mod tests {
                 state.live_state(item) == Some(ItemState::Open)
             })
             .await;
-        let Some(wf_core::item::ItemEntry::Live(live)) = state.item(item) else {
+        let Some(wf_core::item::TaskEntry::Live(live)) = state.task(item) else {
             panic!("the item is live");
         };
         assert_eq!(live.merges().count(), 0);
-        assert_eq!(live.comments().len(), 1, "it says why");
-        let comment = *live.comments().keys().next().unwrap();
+        assert_eq!(live.item().comments().len(), 1, "it says why");
+        let comment = *live.item().comments().keys().next().unwrap();
         let said = scene
             .loaded
             .storage
@@ -1436,8 +1436,8 @@ mod tests {
             .backdate_presence(lease + Duration::from_secs(60));
         assert!(hold(&scene, principal, item, reviewed, Claiming::Claim).await);
         let state = scene.state().await;
-        let claims: Vec<_> = match state.item(item) {
-            Some(wf_core::item::ItemEntry::Live(live)) => {
+        let claims: Vec<_> = match state.task(item) {
+            Some(wf_core::item::TaskEntry::Live(live)) => {
                 live.merge_claims().map(|claim| claim.device).collect()
             }
             _ => panic!("the item is live"),
@@ -1458,8 +1458,8 @@ mod tests {
         let principal = scene.fixture.founder.key();
         let reviewed = scene.repository.work("reviewed", "reviewed.txt", "x\n");
         assert!(!hold(&scene, principal, item, reviewed, Claiming::Claim).await);
-        let claims = |state: &State| match state.item(item) {
-            Some(wf_core::item::ItemEntry::Live(live)) => live.merge_claims().count(),
+        let claims = |state: &State| match state.task(item) {
+            Some(wf_core::item::TaskEntry::Live(live)) => live.merge_claims().count(),
             _ => panic!("the item is live"),
         };
         assert_eq!(claims(&scene.state().await), 0, "not claimed");

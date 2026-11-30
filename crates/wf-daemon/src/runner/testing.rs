@@ -375,10 +375,11 @@ impl Scene {
         item: ItemId,
     ) -> Vec<(wf_core::event::CommentKind, String)> {
         let state = self.state().await;
-        let Some(wf_core::item::ItemEntry::Live(live)) = state.item(item) else {
+        let Some(wf_core::item::TaskEntry::Live(live)) = state.task(item) else {
             panic!("the item is live");
         };
         let mut written: Vec<_> = live
+            .item()
             .comments()
             .iter()
             .map(|(id, comment)| (comment.at, *id, comment.kind))

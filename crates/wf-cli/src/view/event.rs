@@ -8,7 +8,7 @@ use wf_core::activity::Entry;
 use wf_core::event::{Change, CheckOutcome, CheckRun, CheckStage, Event, EventBody, InviteKind};
 use wf_core::hold::HoldScope;
 use wf_core::id::{CommentId, HashId, ItemId, SessionId};
-use wf_core::item::ItemEntry;
+use wf_core::item::TaskEntry;
 use wf_core::session::{EndReason, Verdict};
 use wf_core::state::State;
 use wf_core::usage::{ToolTime, Usage};
@@ -38,9 +38,9 @@ pub fn event_lines<'a>(
     // The activity of an item is worked out from its events: once for each item, not each event.
     let mut activities: HashMap<ItemId, Vec<Entry>> = HashMap::new();
     for event in new {
-        let live = state.item_of(event).and_then(|id| match state.item(id) {
-            Some(ItemEntry::Live(item)) => Some(item),
-            Some(ItemEntry::Archived(_)) | None => None,
+        let live = state.item_of(event).and_then(|id| match state.task(id) {
+            Some(TaskEntry::Live(item)) => Some(item),
+            Some(TaskEntry::Archived(_)) | None => None,
         });
         match live {
             Some(item) => {
@@ -454,7 +454,7 @@ pub fn event_view(
         kind: event.content.body.name().to_string(),
         item,
         title: item
-            .and_then(|id| state.item(id))
+            .and_then(|id| state.task(id))
             .map(|view| view.title().to_string()),
         summary: describe(&event.content.body),
         outcome,

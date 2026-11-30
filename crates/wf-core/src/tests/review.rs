@@ -213,7 +213,7 @@ fn the_latest_merge_is_the_one_recorded_last() {
     let mut scene = Scene::new();
     let item = scene.apply(create("plain")).id().into();
     let latest_merge = |state: &State| {
-        let Some(crate::item::ItemEntry::Live(live)) = state.item(item) else {
+        let Some(crate::item::TaskEntry::Live(live)) = state.task(item) else {
             panic!("the item is live");
         };
         live.latest_merge()
@@ -359,7 +359,7 @@ fn requesting_changes_reopens_the_item_in_the_same_event() {
     let item = scene.submitted("standard");
     scene.apply(moved(item, ItemState::Review));
     scene.apply(verdict(item, commit(1), Verdict::RequestChanges));
-    let Some(crate::item::ItemEntry::Live(live)) = scene.state.item(item) else {
+    let Some(crate::item::TaskEntry::Live(live)) = scene.state.task(item) else {
         panic!("the item is live")
     };
     assert_eq!(live.state(), ItemState::Open);
@@ -1307,10 +1307,11 @@ mod round_limit {
             "the principal approves over the open change requests"
         );
         let open_by_agents = |scene: &Scene| -> Vec<_> {
-            let Some(crate::item::ItemEntry::Live(live)) = scene.state.item(item) else {
+            let Some(crate::item::TaskEntry::Live(live)) = scene.state.task(item) else {
                 panic!("the item is live");
             };
             let mut open: Vec<_> = live
+                .item()
                 .comments()
                 .iter()
                 .filter(|(_, comment)| comment.kind.is_change_request() && comment.is_open())

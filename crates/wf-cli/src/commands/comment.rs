@@ -3,7 +3,7 @@
 use anyhow::{anyhow, bail};
 use wf_core::event::{Change, CommentKind, Commented, EventBody, MentionsRead};
 use wf_core::id::{CommentId, HashId, ItemId};
-use wf_core::item::{Item, ItemEntry};
+use wf_core::item::{Task, TaskEntry};
 use wf_core::lifecycle::Finish;
 use wf_core::refs::{self, Mention, Token};
 use wf_core::session::SessionRole;
@@ -99,7 +99,7 @@ fn step_numbered(
     number: std::num::NonZeroUsize,
 ) -> anyhow::Result<wf_core::body::StepId> {
     let state = workspace.state();
-    let Some(ItemEntry::Live(live)) = state.item(item) else {
+    let Some(TaskEntry::Live(live)) = state.task(item) else {
         bail!("#{} is archived", item.short());
     };
     let steps: Vec<_> = live.steps().collect();
@@ -137,7 +137,7 @@ fn comments_to_resolve(
     args: &CommentArgs,
 ) -> anyhow::Result<Vec<CommentId>> {
     let state = workspace.state();
-    let Some(ItemEntry::Live(live)) = state.item(item) else {
+    let Some(TaskEntry::Live(live)) = state.task(item) else {
         if args.resolve.is_empty() && !args.resolve_blockers && !args.resolve_change_requests {
             return Ok(Vec::new());
         }
@@ -148,7 +148,7 @@ fn comments_to_resolve(
     };
     let mut resolves = Vec::new();
     for prefix in &args.resolve {
-        let comments = live.comments().keys().copied();
+        let comments = live.item().comments().keys().copied();
         resolves.push(wf_core::id::resolve_prefix(prefix, comments)?);
     }
     for (wanted, flag) in [
@@ -170,8 +170,9 @@ fn comments_to_resolve(
 }
 
 /// The open comments of the kind asked for. A check failure is a change request.
-fn open_of_kind(item: &Item, wanted: CommentKind) -> Vec<CommentId> {
-    item.open_comments()
+fn open_of_kind(item: &Task, wanted: CommentKind) -> Vec<CommentId> {
+    item.item()
+        .open_comments()
         .into_iter()
         .filter(|(_, comment)| {
             comment.kind == wanted
@@ -216,11 +217,13 @@ pub(super) fn mentions_read(
 ) -> anyhow::Result<()> {
     let id = workspace.resolve_item(item)?;
     let state = workspace.state();
-    let Some(ItemEntry::Live(live)) = state.item(id) else {
+    let Some(TaskEntry::Live(live)) = state.task(id) else {
         bail!("#{} is archived", id.short());
     };
     let up_to = match up_to {
-        Some(prefix) => wf_core::id::resolve_prefix(&prefix, live.comments().keys().copied())?,
+        Some(prefix) => {
+            wf_core::id::resolve_prefix(&prefix, live.item().comments().keys().copied())?
+        }
         None => state
             .waiting_mentions(live, workspace.principal())
             .last()
@@ -264,7 +267,7 @@ mod tests {
         let change = fixture.apply(&mut state, 0, 2_001, change_request(task, "rename"));
         let failure = fixture.apply(&mut state, 0, 2_002, check_failure(task, "cargo test"));
         fixture.apply(&mut state, 0, 2_003, blocker(task, "which one?"));
-        let Some(ItemEntry::Live(item)) = state.item(task) else {
+        let Some(TaskEntry::Live(item)) = state.task(task) else {
             unreachable!("the item is live")
         };
         let mut expected = vec![CommentId::from(change.id()), CommentId::from(failure.id())];

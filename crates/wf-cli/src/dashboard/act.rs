@@ -14,7 +14,7 @@ use wf_core::event::{
     Change, CommentKind, Commented, EventBody, ItemEdited, ItemMoved, MentionsRead,
 };
 use wf_core::id::{CommentId, HashId, ItemId, SessionId};
-use wf_core::item::{Item, ItemEntry, ItemState, Priority};
+use wf_core::item::{ItemState, Priority, Task, TaskEntry};
 use wf_core::name::{AgentName, Label, LaneName, Requirement};
 use wf_core::policy::Policy;
 use wf_core::session::{CommitId, SessionRole, Verdict};
@@ -206,8 +206,8 @@ fn starters(workspace: &Workspace, item: ItemId) -> anyhow::Result<Choice> {
     let state = workspace.state();
     state.ensure_takeable(item, &SessionRole::Work, workspace.device_key())?;
     let draft = matches!(
-        state.item(item),
-        Some(ItemEntry::Live(live)) if live.state() == ItemState::Draft
+        state.task(item),
+        Some(TaskEntry::Live(live)) if live.state() == ItemState::Draft
     );
     let principal = workspace.principal();
     let default = state
@@ -245,7 +245,7 @@ const MOVABLE: [ItemState; 4] = [
 
 /// Why the principal cannot move `live` to `to`, if they cannot: it is there already, or the
 /// state is `open` while a work session holds it, which waits until none does.
-fn unmovable(state: &State, live: &Item, to: ItemState) -> Option<String> {
+fn unmovable(state: &State, live: &Task, to: ItemState) -> Option<String> {
     if to == live.state() {
         return Some(format!("already {to}"));
     }
@@ -347,6 +347,7 @@ pub(super) fn comments_with_work(
             .to_owned()
     };
     let mut shown: Vec<(&CommentId, &wf_core::item::Comment)> = live
+        .item()
         .comments()
         .iter()
         .filter(|(comment, _)| state.comment_snapshot(item, **comment).is_some())
@@ -379,15 +380,15 @@ pub(super) fn comments_with_work(
 }
 
 /// The item `item`, while it is live.
-fn live(state: &State, item: ItemId) -> anyhow::Result<&Item> {
+fn live(state: &State, item: ItemId) -> anyhow::Result<&Task> {
     live_or_why(state, item).map_err(|why| anyhow!("#{} is {why}", item.short()))
 }
 
 /// The item `item`, while it is live; else whether it is gone or archived.
-fn live_or_why(state: &State, item: ItemId) -> Result<&Item, String> {
-    match state.item(item).ok_or("gone")? {
-        ItemEntry::Live(live) => Ok(live),
-        ItemEntry::Archived(_) => Err("archived".to_owned()),
+fn live_or_why(state: &State, item: ItemId) -> Result<&Task, String> {
+    match state.task(item).ok_or("gone")? {
+        TaskEntry::Live(live) => Ok(live),
+        TaskEntry::Archived(_) => Err("archived".to_owned()),
     }
 }
 
@@ -598,7 +599,7 @@ fn position<T: PartialEq>(options: &[T], value: &T) -> usize {
 }
 
 /// Those of `items` that are live; fails when none is, with why for each.
-fn live_of<'a>(state: &'a State, items: &[ItemId]) -> anyhow::Result<Vec<&'a Item>> {
+fn live_of<'a>(state: &'a State, items: &[ItemId]) -> anyhow::Result<Vec<&'a Task>> {
     let mut live = Vec::new();
     let mut refusals = Vec::new();
     for &item in items {
@@ -614,7 +615,7 @@ fn live_of<'a>(state: &'a State, items: &[ItemId]) -> anyhow::Result<Vec<&'a Ite
 }
 
 /// Which of `items` hold a value, `holds` says for each.
-fn held(items: &[&Item], holds: impl Fn(&Item) -> bool) -> HeldBy {
+fn held(items: &[&Task], holds: impl Fn(&Task) -> bool) -> HeldBy {
     match items.iter().filter(|item| holds(item)).count() {
         0 => HeldBy::None,
         count if count == items.len() => HeldBy::All,
@@ -626,7 +627,7 @@ fn held(items: &[&Item], holds: impl Fn(&Item) -> bool) -> HeldBy {
 fn labels(state: &State, items: &[ItemId]) -> anyhow::Result<SetInput> {
     let having = live_of(state, items)?;
     let known: BTreeSet<&Label> = state
-        .live_items()
+        .live_tasks()
         .flat_map(|item| item.labels().values())
         .collect();
     let members = known
@@ -669,7 +670,7 @@ fn requirements(state: &State, items: &[ItemId]) -> anyhow::Result<SetInput> {
     let known: BTreeSet<&Requirement> = state
         .agents()
         .flat_map(|(_, agent)| agent.capabilities.iter())
-        .chain(state.live_items().flat_map(|item| item.requires().values()))
+        .chain(state.live_tasks().flat_map(|item| item.requires().values()))
         .collect();
     let members = known
         .into_iter()
@@ -945,9 +946,9 @@ fn edit_item(
     item: ItemId,
 ) -> anyhow::Result<String> {
     let draft = {
-        let ItemEntry::Live(live) = workspace
+        let TaskEntry::Live(live) = workspace
             .state()
-            .item(item)
+            .task(item)
             .ok_or_else(|| anyhow!("#{} is gone", item.short()))?
         else {
             bail!("#{} is archived; unarchive it to edit", item.short());
@@ -958,9 +959,9 @@ fn edit_item(
     let draft = suspended(terminal, || {
         edit_until_valid(&markdown, ".md", Draft::from_markdown)
     })??;
-    let changes = match workspace.state().item(item) {
-        Some(ItemEntry::Live(live)) => draft.changes(live),
-        Some(ItemEntry::Archived(_)) | None => bail!("#{} is gone", item.short()),
+    let changes = match workspace.state().task(item) {
+        Some(TaskEntry::Live(live)) => draft.changes(live),
+        Some(TaskEntry::Archived(_)) | None => bail!("#{} is gone", item.short()),
     };
     if changes.is_empty() {
         return Ok("nothing changed".to_owned());
@@ -991,7 +992,7 @@ fn comment_in_editor(
 ) -> anyhow::Result<String> {
     let title = workspace
         .state()
-        .item(item)
+        .task(item)
         .map(|view| format!(" \"{}\"", view.title()))
         .unwrap_or_default();
     let template = format!(

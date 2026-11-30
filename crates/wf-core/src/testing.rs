@@ -1052,7 +1052,7 @@ mod tests {
             state
                 .review_status(
                     state
-                        .items()
+                        .tasks()
                         .find(|item| item.title() == "Reviewed work")
                         .unwrap()
                         .id()

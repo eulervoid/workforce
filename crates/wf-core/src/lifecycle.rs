@@ -10,7 +10,7 @@ use crate::graph::DependencyGraph;
 use crate::hlc::Hlc;
 use crate::id::{CommentId, ItemId, SessionId};
 use crate::identity::Actor;
-use crate::item::{Item, ItemEntry, ItemState};
+use crate::item::{ItemState, Task, TaskEntry};
 use crate::policy::MergeMode;
 use crate::review::{PendingMerge, ReviewStatus};
 use crate::session::{CommitId, EndReason, MachineFault, Outcome, SessionRole, Verdict};
@@ -153,7 +153,7 @@ pub enum MergePlan {
 impl MergePlan {
     /// What the daemon does for a request to merge `commit`, the commit that was reviewed, of
     /// `item`.
-    pub fn of(item: &Item, commit: CommitId) -> MergePlan {
+    pub fn of(item: &Task, commit: CommitId) -> MergePlan {
         if item.state() == ItemState::Done {
             MergePlan::Nothing
         } else if item.merges().any(|merged| merged.reviewed == commit) {
@@ -405,7 +405,7 @@ impl State {
             })
             .collect();
         let pending: BTreeSet<ItemId> = work.iter().map(|work| work.item).collect();
-        for live in self.live_items() {
+        for live in self.live_tasks() {
             let followed = match live.state() {
                 ItemState::Open | ItemState::Active | ItemState::Review => true,
                 ItemState::Draft | ItemState::Done | ItemState::Cancelled => false,
@@ -427,7 +427,7 @@ impl State {
     /// waits to merge is pushed, opened, sent back or held for the principal; a merge at the
     /// origin finishes any item.
     pub fn after_pull_request(&self, work: OriginWork, found: &AtOrigin) -> AfterPullRequest {
-        let Some(ItemEntry::Live(live)) = self.item(work.item) else {
+        let Some(TaskEntry::Live(live)) = self.task(work.item) else {
             return AfterPullRequest::Nothing;
         };
         match MergePlan::of(live, work.commit) {
@@ -483,7 +483,7 @@ impl State {
         }
         let max_rounds = self.policy().and_then(|document| {
             let policy = &document.policy;
-            let Some(ItemEntry::Live(live)) = self.item(item) else {
+            let Some(TaskEntry::Live(live)) = self.task(item) else {
                 return None;
             };
             policy
@@ -531,12 +531,13 @@ impl State {
             self.review_status(item),
             Some(ReviewStatus::RoundLimitReached { .. })
         );
-        let Some(ItemEntry::Live(live)) = self.item(item) else {
+        let Some(TaskEntry::Live(live)) = self.task(item) else {
             return Vec::new();
         };
         match (verdict, by) {
             (Verdict::Approve, Actor::Principal(_)) if at_round_limit => {
                 let mut open: Vec<_> = live
+                    .item()
                     .comments()
                     .iter()
                     .filter(|(_, comment)| {
@@ -558,7 +559,7 @@ impl State {
     /// one submission make one round; a request that waits for the principal makes none, nor do
     /// those of the principal and of the daemon.
     pub fn review_rounds(&self, item: ItemId, which: Rounds) -> u32 {
-        let Some(ItemEntry::Live(live)) = self.item(item) else {
+        let Some(TaskEntry::Live(live)) = self.task(item) else {
             return 0;
         };
         let mut submitted: Vec<Hlc> = self
@@ -573,7 +574,7 @@ impl State {
             })
             .collect();
         submitted.sort();
-        let since = live.principal_touched();
+        let since = live.item().principal_touched();
         let sent_back: BTreeSet<usize> = live
             .verdicts()
             .values()
@@ -597,11 +598,12 @@ impl State {
     /// it, at its submission or at its merge. The daemon tells a failed run as one check failure
     /// naming every check that failed.
     pub fn failed_check_runs(&self, item: ItemId) -> usize {
-        let Some(ItemEntry::Live(live)) = self.item(item) else {
+        let Some(TaskEntry::Live(live)) = self.task(item) else {
             return 0;
         };
-        let since = live.principal_touched();
-        live.comments()
+        let since = live.item().principal_touched();
+        live.item()
+            .comments()
             .values()
             .filter(|comment| {
                 comment.kind == CommentKind::CheckFailure
@@ -775,9 +777,9 @@ impl State {
             return false;
         }
         let item = folded.item();
-        let blocked_by_comment = match self.item(item) {
-            Some(ItemEntry::Live(live)) => live.has_open_blocker(),
-            Some(ItemEntry::Archived(_)) | None => false,
+        let blocked_by_comment = match self.task(item) {
+            Some(TaskEntry::Live(live)) => live.item().has_open_blocker(),
+            Some(TaskEntry::Archived(_)) | None => false,
         };
         blocked_by_comment || !self.unfinished_dependencies(graph, item).is_empty()
     }
@@ -788,13 +790,13 @@ impl State {
         let Some(folded) = self.session(session) else {
             return Resume::AfterRestart;
         };
-        let asked = match self.item(folded.item()) {
-            Some(ItemEntry::Live(item)) => item.comments().values().any(|comment| {
+        let asked = match self.task(folded.item()) {
+            Some(TaskEntry::Live(item)) => item.item().comments().values().any(|comment| {
                 comment.session() == Some(session)
                     && comment.kind == CommentKind::Blocker
                     && comment.at.wall_ms() >= prompted_ms
             }),
-            Some(ItemEntry::Archived(_)) | None => false,
+            Some(TaskEntry::Archived(_)) | None => false,
         };
         if asked {
             Resume::AfterWait
@@ -805,9 +807,9 @@ impl State {
 
     /// The state of a live item; `None` for an archived one.
     pub fn live_state(&self, item: ItemId) -> Option<ItemState> {
-        match self.item(item)? {
-            ItemEntry::Live(item) => Some(item.state()),
-            ItemEntry::Archived(_) => None,
+        match self.task(item)? {
+            TaskEntry::Live(item) => Some(item.state()),
+            TaskEntry::Archived(_) => None,
         }
     }
 
@@ -821,9 +823,9 @@ impl State {
         let Some(policy) = self.policy().map(|document| &document.policy) else {
             return false;
         };
-        match self.item(item) {
-            Some(ItemEntry::Live(item)) => item.needs_review(policy),
-            Some(ItemEntry::Archived(_)) | None => false,
+        match self.task(item) {
+            Some(TaskEntry::Live(item)) => item.needs_review(policy),
+            Some(TaskEntry::Archived(_)) | None => false,
         }
     }
 }

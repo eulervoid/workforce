@@ -12,7 +12,7 @@ use wf_core::graph::{DependencyGraph, Readiness};
 use wf_core::id::{HashId, ItemId};
 use wf_core::identity::{Actor, DeviceKey};
 use wf_core::inbox::{InboxEntry, Waiting};
-use wf_core::item::ItemEntry;
+use wf_core::item::TaskEntry;
 use wf_core::name::{AgentName, ReviewStepName};
 use wf_core::session::HarnessFault;
 use wf_core::state::State;
@@ -520,9 +520,9 @@ pub fn awaiting_lines(state: &State, awaited: &[AwaitedCommit]) -> Vec<String> {
 
 /// `#abc123 "Title"`, as a line of what waits for commits names the item.
 fn item_label(state: &State, item: ItemId) -> String {
-    let title = match state.item(item) {
-        Some(ItemEntry::Live(live)) => live.title().to_string(),
-        Some(ItemEntry::Archived(_)) | None => "(archived)".to_string(),
+    let title = match state.task(item) {
+        Some(TaskEntry::Live(live)) => live.title().to_string(),
+        Some(TaskEntry::Archived(_)) | None => "(archived)".to_string(),
     };
     format!("#{} \"{title}\"", item.short())
 }
@@ -597,10 +597,10 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
     } = context;
     let mut flagged = Vec::new();
     let mut archived_items = 0;
-    for view in state.items() {
+    for view in state.tasks() {
         match view {
-            ItemEntry::Archived(_) => archived_items += 1,
-            ItemEntry::Live(item) => {
+            TaskEntry::Archived(_) => archived_items += 1,
+            TaskEntry::Live(item) => {
                 if state.readiness(graph, item) == Some(Readiness::Stranded) {
                     flagged.push(Flag::Stranded {
                         item: item.id(),
@@ -691,9 +691,9 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
                 failures,
                 last,
             } => {
-                let title = match state.item(entry.item) {
-                    Some(ItemEntry::Live(item)) => item.title().to_string(),
-                    Some(ItemEntry::Archived(_)) | None => "(archived)".to_string(),
+                let title = match state.task(entry.item) {
+                    Some(TaskEntry::Live(item)) => item.title().to_string(),
+                    Some(TaskEntry::Archived(_)) | None => "(archived)".to_string(),
                 };
                 Some(format!(
                     "#{} \"{title}\": {}",

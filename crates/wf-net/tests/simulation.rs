@@ -80,7 +80,7 @@ impl Cluster {
 
     fn write(&mut self, peer: usize, kind: u8, choice: u8) {
         let mut replica = self.peers[peer].replica.lock();
-        let items: Vec<ItemId> = replica.state().items().map(|view| view.id()).collect();
+        let items: Vec<ItemId> = replica.state().tasks().map(|view| view.id()).collect();
         let item = (!items.is_empty()).then(|| items[usize::from(choice) % items.len()]);
         let body = match (kind % 4, item) {
             (1, Some(item)) => comment(item, "noted"),

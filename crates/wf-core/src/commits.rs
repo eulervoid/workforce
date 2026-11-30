@@ -95,7 +95,7 @@ impl State {
                 });
             }
         }
-        for item in self.live_items() {
+        for item in self.live_tasks() {
             let id = item.id();
             let state = item.state();
             if state.is_terminal() {
@@ -124,7 +124,7 @@ impl State {
 
     /// Where the work on each item that is not archived stands, as the log names the heads.
     pub fn item_heads(&self) -> Vec<ItemHeads> {
-        self.live_items()
+        self.live_tasks()
             .map(|item| {
                 let head_of = |session: &crate::session::Session| {
                     session.head().map(|commit| HeadOf {

@@ -12,7 +12,7 @@ use wf_core::graph::{DependencyGraph, Readiness};
 use wf_core::id::{CommentId, HashId, ItemId};
 use wf_core::identity::Actor;
 use wf_core::inbox::{InboxEntry, InboxKind, PrincipalReviewReason, Waiting, round_count};
-use wf_core::item::{Item, ItemEntry, ItemState, WrittenIn};
+use wf_core::item::{ItemState, Task, TaskEntry, WrittenIn};
 use wf_core::lifecycle::Rounds;
 use wf_core::policy::ReviewStep;
 use wf_core::review::{ReviewStatus, step_names};
@@ -37,7 +37,7 @@ pub struct LinkView {
 }
 
 fn link_view(state: &State, id: ItemId, ignored: bool) -> LinkView {
-    let view = state.item(id).expect("linked items exist");
+    let view = state.task(id).expect("linked items exist");
     LinkView {
         id,
         title: view.title().to_string(),
@@ -73,7 +73,7 @@ fn backlink_views(state: &State, target: ItemId) -> Vec<BacklinkView> {
             .or_insert_with(|| BacklinkView {
                 item: backlink.from.item,
                 title: state
-                    .item(backlink.from.item)
+                    .task(backlink.from.item)
                     .map(|view| view.title().to_string())
                     .unwrap_or_default(),
                 comment: backlink.comment.map(|comment| comment.short()),
@@ -94,7 +94,7 @@ pub fn source_view(state: &State, source: &wf_core::resolve::Source) -> SourceVi
     SourceView {
         item: source.item,
         title: state
-            .item(source.item)
+            .task(source.item)
             .map(|view| view.title().to_string())
             .unwrap_or_default(),
         in_comment: match source.written_in {
@@ -365,7 +365,7 @@ fn review_status_view(status: ReviewStatus) -> ReviewStatusView {
     }
 }
 
-pub(super) fn activity_views(state: &State, item: &Item, entries: &[Entry]) -> Vec<ActivityView> {
+pub(super) fn activity_views(state: &State, item: &Task, entries: &[Entry]) -> Vec<ActivityView> {
     let short_commit = |commit: &CommitId| commit.short();
     let label = |id: &ItemId| format!("#{}", id.short());
     let body = item.body();
@@ -389,6 +389,7 @@ pub(super) fn activity_views(state: &State, item: &Item, entries: &[Entry]) -> V
                     by: by.clone(),
                     at,
                     session: item
+                        .item()
                         .comments()
                         .get(comment)
                         .and_then(|folded| folded.session())
@@ -397,6 +398,7 @@ pub(super) fn activity_views(state: &State, item: &Item, entries: &[Entry]) -> V
                     step: step.map(|step| step_ref(&body, step)),
                     resolves: resolves.iter().map(HashId::short).collect(),
                     resolved_by: item
+                        .item()
                         .comments()
                         .get(comment)
                         .and_then(|folded| folded.resolved())
@@ -707,7 +709,7 @@ fn at_origin_waiting(pull_request: &super::PullRequestView) -> WaitingView {
 fn waiting_views(
     state: &State,
     inbox: &[InboxEntry],
-    item: &Item,
+    item: &Task,
     entries: &[Entry],
 ) -> Vec<WaitingView> {
     let comments = || {
@@ -765,7 +767,7 @@ fn waiting_views(
                     // The change requests the principal decides over.
                     let mut points_to = Vec::new();
                     for (entry, _, text) in comments().filter(|(_, id, _)| {
-                        item.comments().get(id).is_some_and(|comment| {
+                        item.item().comments().get(id).is_some_and(|comment| {
                             comment.kind.is_change_request() && comment.is_open()
                         })
                     }) {
@@ -821,7 +823,7 @@ pub fn item_detail(
     state: &State,
     graph: &DependencyGraph,
     inbox: &[InboxEntry],
-    item: &Item,
+    item: &Task,
     events: &[Event],
     now_ms: u64,
 ) -> ItemDetail {
@@ -865,6 +867,7 @@ pub fn item_detail(
     let entries = state.activity(item.id(), events);
     let activity = activity_views(state, item, &entries);
     let open = item
+        .item()
         .open_comments()
         .into_iter()
         .map(|(id, comment)| OpenCommentView {
@@ -875,7 +878,7 @@ pub fn item_detail(
         .collect();
 
     ItemDetail {
-        summary: summary(state, graph, ItemEntry::Live(item)),
+        summary: summary(state, graph, TaskEntry::Live(item)),
         body: body_parts(&item.body()),
         author: actor_view(state, item.author()),
         created: timestamp(item.created()),
@@ -941,7 +944,7 @@ mod tests {
         "the review waits for an agent step that no agent started on this workforce can take";
 
     fn flags(state: &State, item: ItemId) -> Vec<String> {
-        let ItemEntry::Live(item) = state.item(item).unwrap() else {
+        let TaskEntry::Live(item) = state.task(item).unwrap() else {
             unreachable!("the item is live")
         };
         let inbox = state.inbox(item.author().principal());
@@ -1038,7 +1041,7 @@ mod tests {
             end_session(gone, EndReason::LeaseExpired),
         );
         let summaries = |state: &State, events: &[Event]| {
-            let ItemEntry::Live(live) = state.item(item).unwrap() else {
+            let TaskEntry::Live(live) = state.task(item).unwrap() else {
                 unreachable!("the item is live")
             };
             item_detail(

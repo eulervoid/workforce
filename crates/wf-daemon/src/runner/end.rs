@@ -7,7 +7,7 @@ use wf_core::event::{Commented, EventBody, ItemMoved, SessionEnded};
 use wf_core::hlc::Hlc;
 use wf_core::id::{CommentId, EventId, HashId, ItemId, SessionId, WorkforceId};
 use wf_core::identity::Actor;
-use wf_core::item::{ItemEntry, ItemState};
+use wf_core::item::{ItemState, TaskEntry};
 use wf_core::lifecycle::{AfterEnd, Closing, Finish, Interruption, SessionEnd};
 use wf_core::session::{CommitId, SessionRole};
 use wf_core::state::State;
@@ -74,10 +74,11 @@ impl Daemon {
         actor: &Actor,
         note: &str,
     ) -> Result<Option<CommentId>, SessionError> {
-        let Some(ItemEntry::Live(live)) = state.item(item) else {
+        let Some(TaskEntry::Live(live)) = state.task(item) else {
             return Ok(None);
         };
         let candidates: Vec<CommentId> = live
+            .item()
             .comments()
             .iter()
             .filter(|(_, comment)| &comment.by == actor && comment.at > since)

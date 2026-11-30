@@ -512,7 +512,7 @@ fn a_fork_is_created_complete_from_the_replica_it_was_made_from() {
 
     let reopened = Replica::open(open(&child_directory), genesis.id().into()).unwrap();
     assert!(!reopened.state().history_incomplete());
-    assert_eq!(reopened.state().items().count(), 20);
+    assert_eq!(reopened.state().tasks().count(), 20);
 }
 
 #[test]

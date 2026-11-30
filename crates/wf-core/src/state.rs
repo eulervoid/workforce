@@ -11,7 +11,7 @@ use crate::hlc::Hlc;
 use crate::hold::Hold;
 use crate::id::{EventId, HashId, ItemId, SessionId, WorkforceId};
 use crate::identity::{Actor, AgentId, DeviceKey, InviteKey, PrincipalKey, Role};
-use crate::item::{Item, ItemEntry};
+use crate::item::{Task, TaskEntry};
 use crate::name::{AgentName, Handle, HarnessName, LaneName, Requirement};
 use crate::policy::{DEFAULT_POLICY_TOML, Policy, PolicyError};
 use crate::session::{CommitId, Session, SessionRole};
@@ -302,7 +302,7 @@ pub(crate) struct Workforce {
     pub(crate) policy: Lww<PolicyDoc>,
     /// `None` once removed, so events of its sessions stay valid in any order.
     pub(crate) agents: BTreeMap<AgentId, Lww<Option<AgentDefinition>>>,
-    pub(crate) items: BTreeMap<ItemId, Item>,
+    pub(crate) tasks: BTreeMap<ItemId, Task>,
     pub(crate) sessions: BTreeMap<SessionId, Session>,
     /// The ids of the sessions of each item, kept by the fold next to `sessions`.
     pub(crate) sessions_by_item: BTreeMap<ItemId, BTreeSet<SessionId>>,
@@ -672,7 +672,7 @@ impl State {
         use crate::event::CommentKind;
         use crate::session::CommentSnapshot;
 
-        let comments = self.item_including_archived(item)?.comments();
+        let comments = self.task_including_archived(item)?.item().comments();
         let works_on_item = |session: SessionId| {
             self.session(session).is_some_and(|session| {
                 session.role() == SessionRole::Work && session.item() == item
@@ -697,34 +697,34 @@ impl State {
             .map(|(blocker, _, session)| CommentSnapshot::Parked { session, blocker })
     }
 
-    pub fn item(&self, id: ItemId) -> Option<ItemEntry<'_>> {
-        self.workforce.as_ref()?.items.get(&id).map(ItemEntry::of)
+    pub fn task(&self, id: ItemId) -> Option<TaskEntry<'_>> {
+        self.workforce.as_ref()?.tasks.get(&id).map(TaskEntry::of)
     }
 
-    /// All items, archived ones as stubs, ordered by id.
-    pub fn items(&self) -> impl Iterator<Item = ItemEntry<'_>> {
+    /// All tasks, archived ones as stubs, ordered by id.
+    pub fn tasks(&self) -> impl Iterator<Item = TaskEntry<'_>> {
         self.workforce
             .iter()
-            .flat_map(|workforce| workforce.items.values())
-            .map(ItemEntry::of)
+            .flat_map(|workforce| workforce.tasks.values())
+            .map(TaskEntry::of)
     }
 
-    pub fn live_items(&self) -> impl Iterator<Item = &Item> {
-        self.items().filter_map(|view| match view {
-            ItemEntry::Live(item) => Some(item),
-            ItemEntry::Archived(_) => None,
+    pub fn live_tasks(&self) -> impl Iterator<Item = &Task> {
+        self.tasks().filter_map(|entry| match entry {
+            TaskEntry::Live(task) => Some(task),
+            TaskEntry::Archived(_) => None,
         })
     }
 
-    /// An item with all its data, also when it is archived and [`State::item`] shows a stub.
-    pub(crate) fn item_including_archived(&self, id: ItemId) -> Option<&Item> {
-        self.workforce.as_ref()?.items.get(&id)
+    /// A task with all its data, also when it is archived and [`State::task`] shows a stub.
+    pub(crate) fn task_including_archived(&self, id: ItemId) -> Option<&Task> {
+        self.workforce.as_ref()?.tasks.get(&id)
     }
 
-    pub(crate) fn items_including_archived(&self) -> impl Iterator<Item = &Item> {
+    pub(crate) fn tasks_including_archived(&self) -> impl Iterator<Item = &Task> {
         self.workforce
             .iter()
-            .flat_map(|workforce| workforce.items.values())
+            .flat_map(|workforce| workforce.tasks.values())
     }
 
     pub fn feeds(&self) -> &BTreeMap<DeviceKey, Feed> {

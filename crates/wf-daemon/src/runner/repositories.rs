@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use wf_core::id::{HashId, ItemId, SessionId, WorkforceId};
-use wf_core::item::ItemEntry;
+use wf_core::item::TaskEntry;
 use wf_core::session::{MachineFault, SessionRole};
 use wf_core::state::State;
 use wf_vcs::{item_repository, remove_agent_repository, repositories};
@@ -66,12 +66,12 @@ impl Daemon {
         }
         let workforce_directory = self.workforce_directory(workforce);
         let mut kept = self.busy_directories(workforce, &state);
-        for view in state.items() {
+        for view in state.tasks() {
             match view {
-                ItemEntry::Live(item) if !item.state().is_terminal() => {
+                TaskEntry::Live(item) if !item.state().is_terminal() => {
                     kept.insert(item_repository(&workforce_directory, item.id()));
                 }
-                ItemEntry::Live(_) | ItemEntry::Archived(_) => {}
+                TaskEntry::Live(_) | TaskEntry::Archived(_) => {}
             }
         }
         let directory = repositories(&workforce_directory);

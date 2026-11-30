@@ -8,7 +8,7 @@ use std::ops::Range;
 
 use crate::id::{CommentId, HashId, ItemId, MIN_PREFIX_LEN};
 use crate::identity::Actor;
-use crate::item::{Item, ItemEntry};
+use crate::item::{Task, TaskEntry};
 use crate::state::State;
 
 /// How many characters of a line a match shows.
@@ -78,7 +78,7 @@ pub struct Match {
 /// An item that has all the words of a query.
 #[derive(Clone, Debug)]
 pub struct Hit<'a> {
-    pub item: ItemEntry<'a>,
+    pub item: TaskEntry<'a>,
     /// The title first, then the body, then the comments in the order they were written. Empty
     /// when only the id matched.
     pub matches: Vec<Match>,
@@ -103,9 +103,9 @@ pub fn search<'a>(
     comment_texts: &HashMap<CommentId, String>,
     scope: SearchScope,
 ) -> Vec<Hit<'a>> {
-    let mut found: Vec<(Strength, &Item, Vec<Match>)> = state
-        .items_including_archived()
-        .filter(|item| scope == SearchScope::LiveAndArchived || item.archived_at().is_none())
+    let mut found: Vec<(Strength, &Task, Vec<Match>)> = state
+        .tasks_including_archived()
+        .filter(|item| scope == SearchScope::LiveAndArchived || item.item().archived_at().is_none())
         .filter_map(|item| {
             let matches = matches_of(item, query, comment_texts)?;
             let strength = match matches.first().map(|first| &first.field) {
@@ -119,7 +119,7 @@ pub fn search<'a>(
         .collect();
     found.sort_by(|(first_strength, first, _), (second_strength, second, _)| {
         first_strength.cmp(second_strength).then_with(|| {
-            match (first.archived_at(), second.archived_at()) {
+            match (first.item().archived_at(), second.item().archived_at()) {
                 (None, None) => first.cmp_by_priority(second),
                 (None, Some(_)) => std::cmp::Ordering::Less,
                 (Some(_), None) => std::cmp::Ordering::Greater,
@@ -132,7 +132,7 @@ pub fn search<'a>(
     found
         .into_iter()
         .map(|(_, item, matches)| Hit {
-            item: ItemEntry::of(item),
+            item: TaskEntry::of(item),
             matches,
         })
         .collect()
@@ -140,7 +140,7 @@ pub fn search<'a>(
 
 /// The matches of `item`, or `None` when some word occurs nowhere in it.
 fn matches_of(
-    item: &Item,
+    item: &Task,
     query: &Query,
     comment_texts: &HashMap<CommentId, String>,
 ) -> Option<Vec<Match>> {
@@ -150,7 +150,7 @@ fn matches_of(
         SearchedText::Title => {}
         SearchedText::FullText => {
             fields.push((MatchedField::Body, item.body().render()));
-            let mut comments: Vec<_> = item.comments().iter().collect();
+            let mut comments: Vec<_> = item.item().comments().iter().collect();
             comments.sort_by_key(|(id, comment)| (comment.at, **id));
             for (id, comment) in comments {
                 if let Some(text) = comment_texts.get(id) {

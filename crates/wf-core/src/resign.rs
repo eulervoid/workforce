@@ -1123,10 +1123,11 @@ fn folded(state: &State, rename: &impl Fn(EventId) -> EventId) -> Folded {
         format!("{value:?}")
     }
     let items = workforce
-        .items
+        .tasks
         .values()
         .map(|item| {
             let comments: BTreeMap<CommentId, _> = item
+                .item
                 .comments
                 .iter()
                 .map(|(comment, folded)| {
@@ -1163,8 +1164,8 @@ fn folded(state: &State, rename: &impl Fn(EventId) -> EventId) -> Folded {
                 .map(|(step, mark)| (*step, *mark.value()))
                 .collect();
             let fields = vec![
-                ("title", text(item.title.value())),
-                ("body", text(item.body.value().body.render())),
+                ("title", text(item.title())),
+                ("body", text(item.item().written_body().render())),
                 ("state", text(item.state.value())),
                 ("priority", text(item.priority.value())),
                 ("lane", text(item.lane.value())),
@@ -1176,14 +1177,14 @@ fn folded(state: &State, rename: &impl Fn(EventId) -> EventId) -> Folded {
                     text(item.requires.values().collect::<Vec<_>>()),
                 ),
                 ("dependencies", text(depends_on)),
-                ("archived", text(item.archived.value().is_some())),
+                ("archived", text(item.item.archived.value().is_some())),
                 ("ticked steps", text(marks)),
                 ("comments", text(comments)),
                 ("verdicts", text(verdicts)),
                 ("merges", text(merges)),
                 ("merge claims", text(claims)),
             ];
-            (item_id(item.id), fields)
+            (item_id(item.id()), fields)
         })
         .collect();
     let sessions = workforce
@@ -1284,18 +1285,18 @@ mod tests {
             state.receive(event.clone(), Trust::Untrusted).unwrap();
         }
         let new_first = resigned.item(first.id().into()).unwrap();
-        assert_eq!(state.item(new_first).unwrap().title(), "First");
+        assert_eq!(state.task(new_first).unwrap().title(), "First");
         let new_comment = resigned.comment(said.id().into()).unwrap();
-        assert!(state.items().any(|item| match item {
-            crate::item::ItemEntry::Live(item) => item.comments().contains_key(&new_comment),
-            crate::item::ItemEntry::Archived(_) => false,
+        assert!(state.tasks().any(|item| match item {
+            crate::item::TaskEntry::Live(item) => item.item().comments().contains_key(&new_comment),
+            crate::item::TaskEntry::Archived(_) => false,
         }));
         let written = state
-            .items()
+            .tasks()
             .find(|item| item.title() == "Second")
             .map(|item| match item {
-                crate::item::ItemEntry::Live(item) => item.body().render(),
-                crate::item::ItemEntry::Archived(_) => String::new(),
+                crate::item::TaskEntry::Live(item) => item.body().render(),
+                crate::item::TaskEntry::Archived(_) => String::new(),
             })
             .unwrap();
         assert_eq!(written, format!("after #{}", &new_first.to_string()[..6]));
@@ -1359,9 +1360,9 @@ mod tests {
     /// decision; a decision superseded by another, then done; a distill; a session, ended.
     const EXPORT_OF_VERSION_TWO: &str = include_str!("resign/export-v2.jsonl");
 
-    fn by_title<'a>(state: &'a State, title: &str) -> &'a crate::item::Item {
+    fn by_title<'a>(state: &'a State, title: &str) -> &'a crate::item::Task {
         state
-            .live_items()
+            .live_tasks()
             .find(|item| item.title() == title)
             .unwrap_or_else(|| panic!("no item {title}"))
     }
@@ -1385,7 +1386,7 @@ mod tests {
         }
 
         let states: BTreeMap<&str, ItemState> = state
-            .live_items()
+            .live_tasks()
             .map(|item| (item.title(), item.state()))
             .collect();
         assert_eq!(

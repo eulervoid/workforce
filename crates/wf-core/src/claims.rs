@@ -241,7 +241,7 @@ impl State {
         now_ms: u64,
     ) -> Option<&MergeClaim> {
         let lease = self.lease();
-        self.item_including_archived(item)?
+        self.task_including_archived(item)?
             .merge_claims()
             .filter(|claim| claim.commit == commit && self.may_merge(claim.device))
             .filter(|claim| claim.device == device || !presence.gone(claim.device, lease, now_ms))

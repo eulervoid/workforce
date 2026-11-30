@@ -9,7 +9,7 @@ use serde::Serialize;
 use wf_core::crdt::SetChange;
 use wf_core::event::{Change, EventBody, ItemCreated, ItemLinked, ItemMoved, ItemRef};
 use wf_core::id::{HashId, ItemId};
-use wf_core::item::{Item, ItemEntry, ItemState, Merge, Priority};
+use wf_core::item::{ItemState, Merge, Priority, Task, TaskEntry};
 use wf_core::search::{Query, SearchScope, SearchedText, search as search_state};
 use wf_core::session::SessionRole;
 use wf_core::state::State;
@@ -27,29 +27,29 @@ use crate::workspace::Workspace;
 
 /// The items, the live ones in `order` and the archived ones after them by when they were
 /// archived.
-pub(crate) fn sorted_views(state: &State, scope: Scope, order: ItemOrder) -> Vec<ItemEntry<'_>> {
-    let mut views: Vec<ItemEntry<'_>> = state
-        .items()
+pub(crate) fn sorted_views(state: &State, scope: Scope, order: ItemOrder) -> Vec<TaskEntry<'_>> {
+    let mut views: Vec<TaskEntry<'_>> = state
+        .tasks()
         .filter(|view| scope.includes(state, view))
         .collect();
     views.sort_by(|first, second| match (first, second) {
-        (ItemEntry::Live(first), ItemEntry::Live(second)) => compare_items(order, first, second),
-        (ItemEntry::Live(_), ItemEntry::Archived(_)) => Ordering::Less,
-        (ItemEntry::Archived(_), ItemEntry::Live(_)) => Ordering::Greater,
-        (ItemEntry::Archived(first), ItemEntry::Archived(second)) => {
+        (TaskEntry::Live(first), TaskEntry::Live(second)) => compare_items(order, first, second),
+        (TaskEntry::Live(_), TaskEntry::Archived(_)) => Ordering::Less,
+        (TaskEntry::Archived(_), TaskEntry::Live(_)) => Ordering::Greater,
+        (TaskEntry::Archived(first), TaskEntry::Archived(second)) => {
             (first.archived_at(), first.id()).cmp(&(second.archived_at(), second.id()))
         }
     });
     views
 }
 
-fn compare_items(order: ItemOrder, first: &Item, second: &Item) -> Ordering {
-    let by_priority = |first: &Item, second: &Item| first.cmp_by_priority(second);
+fn compare_items(order: ItemOrder, first: &Task, second: &Task) -> Ordering {
+    let by_priority = |first: &Task, second: &Task| first.cmp_by_priority(second);
     match order {
         ItemOrder::Priority => by_priority(first, second),
         ItemOrder::Created => (first.created(), first.id()).cmp(&(second.created(), second.id())),
         ItemOrder::Merged => {
-            let merged_at = |item: &Item| item.latest_merge().map(Merge::merged_at);
+            let merged_at = |item: &Task| item.latest_merge().map(Merge::merged_at);
             match (merged_at(first), merged_at(second)) {
                 (Some(first_at), Some(second_at)) => {
                     (first_at, first.id()).cmp(&(second_at, second.id()))
@@ -73,16 +73,16 @@ pub(crate) enum Scope {
 }
 
 impl Scope {
-    fn includes(self, state: &State, view: &ItemEntry<'_>) -> bool {
+    fn includes(self, state: &State, view: &TaskEntry<'_>) -> bool {
         match (self, view) {
-            (Scope::Unclaimed, ItemEntry::Live(item)) => {
+            (Scope::Unclaimed, TaskEntry::Live(item)) => {
                 state.holder(item.id(), &SessionRole::Work).is_none()
             }
             (Scope::Any, _)
-            | (Scope::Live, ItemEntry::Live(_))
-            | (Scope::Archived, ItemEntry::Archived(_)) => true,
-            (Scope::Live | Scope::Unclaimed, ItemEntry::Archived(_))
-            | (Scope::Archived, ItemEntry::Live(_)) => false,
+            | (Scope::Live, TaskEntry::Live(_))
+            | (Scope::Archived, TaskEntry::Archived(_)) => true,
+            (Scope::Live | Scope::Unclaimed, TaskEntry::Archived(_))
+            | (Scope::Archived, TaskEntry::Live(_)) => false,
         }
     }
 }
@@ -186,7 +186,7 @@ pub(super) fn item(
             let id = create_item(workspace, new_item)?;
             let state = workspace.state();
             let graph = state.dependency_graph();
-            let created = view::summary(state, &graph, state.item(id).expect("just created"));
+            let created = view::summary(state, &graph, state.task(id).expect("just created"));
             emit(json, &created, |created| {
                 format!(
                     "created #{}\n{}",
@@ -340,7 +340,7 @@ fn move_items(
     {
         let state = workspace.state();
         for id in &ids {
-            let ItemEntry::Live(live) = state.item(*id).expect("resolved ids exist") else {
+            let TaskEntry::Live(live) = state.task(*id).expect("resolved ids exist") else {
                 bail!("#{} is archived; unarchive it first", id.short());
             };
             if live.state() == to {
@@ -463,11 +463,11 @@ struct ArchivedShown {
 
 fn show(json: bool, mode: Mode, workspace: &Workspace, id: ItemId) -> anyhow::Result<()> {
     let state = workspace.state();
-    match state.item(id).expect("resolved ids exist") {
-        ItemEntry::Archived(stub) => {
+    match state.task(id).expect("resolved ids exist") {
+        TaskEntry::Archived(stub) => {
             let graph = state.dependency_graph();
             let shown = ArchivedShown {
-                summary: view::summary(state, &graph, ItemEntry::Archived(stub)),
+                summary: view::summary(state, &graph, TaskEntry::Archived(stub)),
                 archived_at: view::timestamp(stub.archived_at()),
                 note: "archived: body and discussion load from the log on demand; `wf item unarchive` restores the item",
             };
@@ -480,7 +480,7 @@ fn show(json: bool, mode: Mode, workspace: &Workspace, id: ItemId) -> anyhow::Re
                 )
             })
         }
-        ItemEntry::Live(item) => {
+        TaskEntry::Live(item) => {
             let events = workspace.item_events(&[id])?;
             let mut detail = view::item_detail(
                 state,
@@ -510,7 +510,7 @@ fn edit(
     let id = choose_item(workspace, mode, args.item.clone(), Scope::Live)?;
     let changes = {
         let state = workspace.state();
-        let ItemEntry::Live(item) = state.item(id).expect("resolved ids exist") else {
+        let TaskEntry::Live(item) = state.task(id).expect("resolved ids exist") else {
             bail!("#{} is archived; unarchive it to edit", id.short());
         };
         let current = Draft::of(item);
@@ -573,7 +573,7 @@ fn check(json: bool, workspace: &mut Workspace, args: ItemCheckArgs) -> anyhow::
     let id = workspace.resolve_item(&args.item)?;
     let ticked = !args.remove;
     let (changes, message) = {
-        let ItemEntry::Live(item) = workspace.state().item(id).expect("resolved ids exist") else {
+        let TaskEntry::Live(item) = workspace.state().task(id).expect("resolved ids exist") else {
             bail!("#{} is archived; unarchive it to edit", id.short());
         };
         let steps: Vec<_> = item.steps().collect();
@@ -810,9 +810,9 @@ fn remove_depends_on(
     id: ItemId,
     target: ItemId,
 ) -> anyhow::Result<(SetChange<ItemId>, String)> {
-    let removal = match workspace.state().item(id).expect("resolved ids exist") {
-        ItemEntry::Live(item) => item.depends_on().removal(&target),
-        ItemEntry::Archived(_) => bail!("#{} is archived; unarchive it first", id.short()),
+    let removal = match workspace.state().task(id).expect("resolved ids exist") {
+        TaskEntry::Live(item) => item.depends_on().removal(&target),
+        TaskEntry::Archived(_) => bail!("#{} is archived; unarchive it first", id.short()),
     };
     Ok((
         removal,
@@ -823,13 +823,13 @@ fn remove_depends_on(
 fn pick_dependency(workspace: &Workspace, id: ItemId) -> anyhow::Result<ItemId> {
     let state = workspace.state();
     let graph = state.dependency_graph();
-    let ItemEntry::Live(item) = state.item(id).expect("resolved ids exist") else {
+    let TaskEntry::Live(item) = state.task(id).expect("resolved ids exist") else {
         bail!("#{} is archived; unarchive it first", id.short());
     };
     let choices = item
         .depends_on()
         .values()
-        .filter_map(|dependency| state.item(*dependency))
+        .filter_map(|dependency| state.task(*dependency))
         .map(|view| item_choice(&view::summary(state, &graph, view)))
         .collect();
     workspace.resolve_item(&interactive::pick("dependency", choices)?)
@@ -852,7 +852,7 @@ mod tests {
         fixture.apply(&mut state, 0, 3_000, start_session("coder", busy));
         let offered = |scope: Scope| -> Vec<ItemId> {
             state
-                .items()
+                .tasks()
                 .filter(|view| scope.includes(&state, view))
                 .map(|view| view.id())
                 .collect()

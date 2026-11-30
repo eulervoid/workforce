@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use crate::hlc::Hlc;
 use crate::id::{CommentId, EventId, ItemId, SessionId};
 use crate::identity::Actor;
-use crate::item::ItemEntry;
+use crate::item::TaskEntry;
 use crate::refs::Token;
 use crate::resolve::MentionTarget;
 use crate::state::State;
@@ -99,9 +99,9 @@ impl State {
             .max();
         let resolver = self.resolver();
         let mut written = Vec::new();
-        for item in self.live_items() {
+        for item in self.live_tasks() {
             let own_item = item.id() == folded.item();
-            for (id, comment) in item.comments() {
+            for (id, comment) in item.item().comments() {
                 if comment.session() == Some(session) {
                     continue;
                 }
@@ -140,14 +140,14 @@ impl State {
             .filter(|written| !told.comments.contains(&written.comment))
             .collect();
         let body = self.session(session).and_then(|folded| {
-            let Some(ItemEntry::Live(item)) = self.item(folded.item()) else {
+            let Some(TaskEntry::Live(item)) = self.task(folded.item()) else {
                 return None;
             };
             let by_itself =
-                matches!(item.body_by(), Actor::Agent { session: by, .. } if *by == session);
-            (told.body != Some(item.body_version()) && !by_itself).then_some(BodyEdit {
+                matches!(item.item().body_by(), Actor::Agent { session: by, .. } if *by == session);
+            (told.body != Some(item.item().body_version()) && !by_itself).then_some(BodyEdit {
                 item: item.id(),
-                version: item.body_version(),
+                version: item.item().body_version(),
             })
         });
         Untold { comments, body }
@@ -186,10 +186,10 @@ impl State {
 
     /// When the body of the item of `session` was written as it is, and by which event.
     fn body_version_of(&self, session: SessionId) -> Option<(Hlc, EventId)> {
-        let Some(ItemEntry::Live(item)) = self.item(self.session(session)?.item()) else {
+        let Some(TaskEntry::Live(item)) = self.task(self.session(session)?.item()) else {
             return None;
         };
-        let stamp = item.body.stamp();
+        let stamp = item.item().body.stamp();
         Some((stamp.hlc, stamp.id))
     }
 }

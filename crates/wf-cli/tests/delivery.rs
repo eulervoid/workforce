@@ -228,9 +228,9 @@ async fn connect(one: &Device, other: &Device) {
 
 /// How many comments `item` has.
 fn comments_on(state: &State, item: ItemId) -> usize {
-    match state.item(item) {
-        Some(wf_core::item::ItemEntry::Live(item)) => item.comments().len(),
-        Some(wf_core::item::ItemEntry::Archived(_)) | None => 0,
+    match state.task(item) {
+        Some(wf_core::item::TaskEntry::Live(item)) => item.item().comments().len(),
+        Some(wf_core::item::TaskEntry::Archived(_)) | None => 0,
     }
 }
 

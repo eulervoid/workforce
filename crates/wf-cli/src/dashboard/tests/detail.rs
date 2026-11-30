@@ -133,7 +133,7 @@ fn an_indicator_on_the_selection_has_its_background() {
 
 #[test]
 fn a_list_inside_a_step_lines_up_under_the_step_text() {
-    use wf_core::item::ItemEntry;
+    use wf_core::item::TaskEntry;
     use wf_core::testing::*;
 
     let fixture = Fixture::new(1);
@@ -144,7 +144,7 @@ fn a_list_inside_a_step_lines_up_under_the_step_text() {
     let mut app = app();
     app.open_item(id);
     screen(&mut app, 60, 20);
-    let ItemEntry::Live(item) = state.item(id).unwrap() else {
+    let TaskEntry::Live(item) = state.task(id).unwrap() else {
         panic!()
     };
     let text = crate::render::item_detail_for(
@@ -176,7 +176,7 @@ fn a_list_inside_a_step_lines_up_under_the_step_text() {
 #[test]
 fn a_line_too_wide_for_the_view_continues_under_its_indent() {
     use wf_core::identity::Actor;
-    use wf_core::item::ItemEntry;
+    use wf_core::item::TaskEntry;
     use wf_core::testing::*;
 
     let fixture = Fixture::new(1);
@@ -209,7 +209,7 @@ fn a_line_too_wide_for_the_view_continues_under_its_indent() {
     let mut app = app();
     app.open_item(id);
     screen(&mut app, 60, 60);
-    let ItemEntry::Live(item) = state.item(id).unwrap() else {
+    let TaskEntry::Live(item) = state.task(id).unwrap() else {
         panic!()
     };
     let text = crate::render::item_detail_for(

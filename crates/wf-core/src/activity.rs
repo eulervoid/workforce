@@ -12,7 +12,7 @@ use crate::event::{
 use crate::hlc::Hlc;
 use crate::id::{CommentId, EventId, HashId, ItemId, MIN_PREFIX_LEN, SessionId};
 use crate::identity::Actor;
-use crate::item::{ItemEntry, ItemState};
+use crate::item::{ItemState, TaskEntry};
 use crate::refs;
 use crate::session::{CommitId, EndReason, SessionRole, Verdict};
 use crate::state::State;
@@ -97,12 +97,12 @@ impl State {
         });
         // When the item was created, where it is known, to tell its creation apart without
         // hashing every other.
-        let (depends_on, created_at): (Vec<ItemId>, Option<Hlc>) = match self.item(item) {
-            Some(ItemEntry::Live(live)) => (
+        let (depends_on, created_at): (Vec<ItemId>, Option<Hlc>) = match self.task(item) {
+            Some(TaskEntry::Live(live)) => (
                 live.depends_on().values().copied().collect(),
                 Some(live.created()),
             ),
-            Some(ItemEntry::Archived(_)) | None => (Vec::new(), None),
+            Some(TaskEntry::Archived(_)) | None => (Vec::new(), None),
         };
         let resolver = self.resolver();
         // Every reference to this item has the start of its id: text without it is not parsed.
@@ -358,8 +358,8 @@ impl State {
             EventBody::ItemMoved(moved) => {
                 moved.item == item
                     || matches!(
-                        self.item(item),
-                        Some(ItemEntry::Live(live))
+                        self.task(item),
+                        Some(TaskEntry::Live(live))
                             if live.depends_on().values().any(|target| *target == moved.item)
                     )
             }

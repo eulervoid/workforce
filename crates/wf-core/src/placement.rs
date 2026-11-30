@@ -175,7 +175,7 @@ impl State {
                 .submitting_session(item)
                 .map(|(session, _)| session.device()),
             SessionRole::Supervise => {
-                let crate::item::ItemEntry::Live(live) = self.item(item)? else {
+                let crate::item::TaskEntry::Live(live) = self.task(item)? else {
                     return None;
                 };
                 self.open_blockers_of(live)
@@ -184,7 +184,7 @@ impl State {
                         WaitsOn::Supervisor | WaitsOn::Agent(_) => true,
                         WaitsOn::Principal(_) => false,
                     })
-                    .filter_map(|blocker| live.comments().get(&blocker.comment))
+                    .filter_map(|blocker| live.item().comments().get(&blocker.comment))
                     .min_by_key(|comment| comment.at)
                     .and_then(|comment| match comment.by {
                         Actor::Agent { session, .. } => self.session(session),

@@ -9,7 +9,7 @@ use wf_core::id::{CommentId, EventId, HashId, ItemId, SessionId};
 use wf_core::identity::AgentId;
 use wf_core::identity::{Actor, DeviceKey};
 use wf_core::inbox::{InboxKind, PrincipalReviewReason, Stale, Waiting as InboxWaiting};
-use wf_core::item::{ItemEntry, ItemState};
+use wf_core::item::{ItemState, TaskEntry};
 use wf_core::name::AgentName;
 use wf_core::resolve::MentionTarget;
 use wf_core::search::{Query, SearchScope, search};
@@ -84,21 +84,23 @@ impl Links {
     fn take(state: &State) -> Self {
         Links {
             items: state
-                .items()
+                .tasks()
                 .map(|item| (item.id().short(), item.id()))
                 .collect(),
             comments: state
-                .live_items()
+                .live_tasks()
                 .flat_map(|item| {
-                    item.comments()
+                    item.item()
+                        .comments()
                         .keys()
                         .map(|comment| (item.id(), comment.short()))
                 })
                 .collect(),
             with_work: state
-                .live_items()
+                .live_tasks()
                 .flat_map(|item| {
-                    item.comments()
+                    item.item()
+                        .comments()
                         .keys()
                         .filter(|comment| state.comment_snapshot(item.id(), **comment).is_some())
                         .map(|comment| ((item.id(), comment.short()), *comment))
@@ -543,7 +545,7 @@ fn counts(state: &State, graph: &DependencyGraph) -> Counts {
         devices: state.devices().count(),
         ..Counts::default()
     };
-    for item in state.live_items() {
+    for item in state.live_tasks() {
         counts.live_items += 1;
         if item.state() == ItemState::Open {
             counts.open_items += 1;
@@ -556,7 +558,7 @@ fn counts(state: &State, graph: &DependencyGraph) -> Counts {
 }
 
 fn item_ref(state: &State, id: ItemId) -> Option<ItemRefView> {
-    state.item(id).map(view::item_ref_view)
+    state.task(id).map(view::item_ref_view)
 }
 
 /// `coder` for an agent, `@ada` for a principal.
@@ -775,9 +777,9 @@ impl InView {
         } = *sources;
         match wanted {
             Detail::Item(id) => {
-                let item = state.item(id)?;
+                let item = state.task(id)?;
                 let text = match item {
-                    ItemEntry::Live(live) => {
+                    TaskEntry::Live(live) => {
                         let mut detail =
                             view::item_detail(state, graph, inbox, live, events, now_ms);
                         detail.set_merging(view::merging(state, merges, id, now_ms));
@@ -787,7 +789,7 @@ impl InView {
                             Format::Styled,
                         )
                     }
-                    ItemEntry::Archived(_) => {
+                    TaskEntry::Archived(_) => {
                         format!("#{} {} (archived)\n", id.short(), item.title())
                     }
                 };
@@ -820,7 +822,7 @@ impl InView {
                 })
             }
             Detail::Diff(id) => {
-                let ItemEntry::Live(item) = state.item(id)? else {
+                let TaskEntry::Live(item) = state.task(id)? else {
                     return None;
                 };
                 let comments = events
@@ -831,6 +833,7 @@ impl InView {
                         };
                         let lines = comment.lines.clone().filter(|_| comment.item == id)?;
                         let resolved = item
+                            .item()
                             .comments()
                             .get(&CommentId::from(event.id()))
                             .is_some_and(|folded| folded.resolved().is_some());
@@ -848,10 +851,10 @@ impl InView {
                 Some(InView::Diff { id, comments })
             }
             Detail::WorkAt { item, comment } => {
-                let ItemEntry::Live(live) = state.item(item)? else {
+                let TaskEntry::Live(live) = state.task(item)? else {
                     return None;
                 };
-                let by = who(state, &live.comments().get(&comment)?.by);
+                let by = who(state, &live.item().comments().get(&comment)?.by);
                 let shown = match state.comment_snapshot(item, comment)? {
                     CommentSnapshot::Taken { .. } => "as it was then".to_owned(),
                     CommentSnapshot::Parked { blocker, .. } => {
