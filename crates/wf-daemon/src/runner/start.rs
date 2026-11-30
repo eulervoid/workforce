@@ -268,10 +268,15 @@ impl Daemon {
                 blocking(move || remove_agent_repository(&path)).await??;
                 return Err(error);
             }
-            let state = self.snapshot(loaded).await?;
-            if let Some((item, to)) = state.start_move(session) {
-                self.move_item(loaded, setup.principal, item, to, None, Some(session))
-                    .await?;
+            // Under the lock of its end: a stop meanwhile either comes first, and the item stays
+            // where it is, or finds it active and moves it back.
+            {
+                let _ending = self.ending.lock(session).await;
+                let state = self.snapshot(loaded).await?;
+                if let Some((item, to)) = state.start_move(session) {
+                    self.move_item(loaded, setup.principal, item, to, None, Some(session))
+                        .await?;
+                }
             }
             std::fs::create_dir_all(&setup.transcripts).map_err(|source| SessionError::Io {
                 path: setup.transcripts.clone(),
