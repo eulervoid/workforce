@@ -8,6 +8,7 @@ use crate::autonomy::Autonomy;
 use crate::crdt::{Lww, Stamp};
 use crate::event::{AgentDefined, DeviceProfile, Event, EventBody, EventBuilder, InviteKind};
 use crate::hlc::Hlc;
+use crate::hold::Hold;
 use crate::id::{EventId, HashId, ItemId, SessionId, WorkforceId};
 use crate::identity::{Actor, AgentId, DeviceKey, InviteKey, PrincipalKey, Role};
 use crate::item::{Item, ItemEntry};
@@ -313,6 +314,11 @@ pub(crate) struct Workforce {
     /// The `onto` of every move in `target_moves`, so that the fold sees at once whether a new
     /// move only extends the chain.
     pub(crate) target_moved_from: BTreeSet<CommitId>,
+    /// Every hold placed, by the id of its `HoldPlaced`; lifted ones stay, so a lift is admitted
+    /// in any order.
+    pub(crate) holds: BTreeMap<EventId, Hold>,
+    /// The holds a `HoldLifted` named.
+    pub(crate) lifted_holds: BTreeSet<EventId>,
 }
 
 impl Workforce {

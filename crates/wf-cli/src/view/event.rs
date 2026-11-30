@@ -8,6 +8,7 @@ use wf_core::activity::Entry;
 use wf_core::event::{
     Change, CheckOutcome, CheckRun, CheckStage, Event, EventBody, InviteKind, Link,
 };
+use wf_core::hold::HoldScope;
 use wf_core::id::{CommentId, HashId, ItemId, SessionId};
 use wf_core::item::ItemEntry;
 use wf_core::session::{EndReason, Verdict};
@@ -253,6 +254,17 @@ pub fn describe(body: &EventBody) -> String {
             item(&read.item),
             read.up_to.short()
         ),
+        EventBody::HoldPlaced(placed) => {
+            let scope = match placed.scope {
+                HoldScope::Workforce => "workforce".to_string(),
+                HoldScope::Device(device) => format!("device {}", device.fmt_short()),
+            };
+            match &placed.note {
+                Some(note) => format!("{scope} held: {note}"),
+                None => format!("{scope} held"),
+            }
+        }
+        EventBody::HoldLifted(lifted) => format!("hold {} lifted", lifted.hold.short()),
         EventBody::Unknown { tag, .. } => {
             format!("unknown body {tag}")
         }
@@ -434,6 +446,8 @@ pub fn event_view(
         | EventBody::SessionUsage(_)
         | EventBody::SessionTime(_)
         | EventBody::MentionsRead(_)
+        | EventBody::HoldPlaced(_)
+        | EventBody::HoldLifted(_)
         | EventBody::Unknown { .. } => None,
     };
     EventView {

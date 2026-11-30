@@ -7,10 +7,12 @@ use crate::body::StepId;
 use crate::crdt::SetChange;
 use crate::event::{
     AgentDefined, Change, CommentKind, Commented, DeviceBound, DeviceProfile, Event, EventBody,
-    EventBuilder, ForkAnnounced, ForkPoint, Genesis, InviteCreated, InviteKind, ItemCreated,
-    ItemEdited, ItemLinked, ItemMoved, ItemRef, Link, MemberAccepted, MemberJoined, MentionsRead,
-    PolicySet, SessionEnded, SessionStarted, SessionUsage, WorkforceRenamed,
+    EventBuilder, ForkAnnounced, ForkPoint, Genesis, HoldLifted, HoldPlaced, InviteCreated,
+    InviteKind, ItemCreated, ItemEdited, ItemLinked, ItemMoved, ItemRef, Link, MemberAccepted,
+    MemberJoined, MentionsRead, PolicySet, SessionEnded, SessionStarted, SessionUsage,
+    WorkforceRenamed,
 };
+use crate::hold::HoldScope;
 use crate::id::{CommentId, EventId, ItemId, SessionId, WorkforceId};
 use crate::identity::{
     Actor, AgentId, DeviceSigner, InviteSigner, MemberSeed, PrincipalSigner, Signed,
@@ -463,6 +465,16 @@ pub fn mentions_read(item: ItemId, up_to: CommentId) -> EventBody {
     EventBody::MentionsRead(MentionsRead { item, up_to })
 }
 
+/// Places a hold on `scope`, without a note.
+pub fn place_hold(scope: HoldScope) -> EventBody {
+    EventBody::HoldPlaced(HoldPlaced { scope, note: None })
+}
+
+/// Lifts the hold that the event `hold` placed.
+pub fn lift_hold(hold: &Event) -> EventBody {
+    EventBody::HoldLifted(HoldLifted { hold: hold.id() })
+}
+
 pub fn blocker(item: ItemId, text: &str) -> EventBody {
     EventBody::Commented(Commented {
         kind: CommentKind::Blocker,
@@ -877,6 +889,17 @@ pub fn golden_state() -> State {
         7_010,
         target_moved(golden_commit(10), golden_commit(8)),
     );
+    let lifted = act(&mut state, 0, 7_011, place_hold(HoldScope::Workforce));
+    act(&mut state, 0, 7_012, lift_hold(&lifted));
+    act(
+        &mut state,
+        0,
+        7_013,
+        EventBody::HoldPlaced(HoldPlaced {
+            scope: HoldScope::Device(fixture.devices[0].key()),
+            note: Some("on the train".into()),
+        }),
+    );
 
     let child_workforce: WorkforceId = state.workforce_id().unwrap();
     let secret = InviteSigner::generate([3; 32]);
@@ -1030,6 +1053,8 @@ mod tests {
         );
         assert!(!workforce.sessions.is_empty());
         assert!(!workforce.sessions_by_item.is_empty());
+        assert!(!workforce.lifted_holds.is_empty());
+        assert!(!state.holds().is_empty());
         assert!(
             workforce
                 .sessions

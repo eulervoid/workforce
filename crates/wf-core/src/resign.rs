@@ -286,6 +286,8 @@ impl OldEvent {
             "SessionUsage" => carried(from_value(value).map(EventBody::SessionUsage))?,
             "SessionTime" => carried(from_value(value).map(EventBody::SessionTime))?,
             "CheckRun" => carried(from_value(value).map(EventBody::CheckRun))?,
+            "HoldPlaced" => carried(from_value(value).map(EventBody::HoldPlaced))?,
+            "HoldLifted" => carried(from_value(value).map(EventBody::HoldLifted))?,
             "Reviewed" => carried(from_value(value).map(EventBody::Reviewed))?,
             "Merged" => carried(from_value(value).map(EventBody::Merged))?,
             "TargetMoved" => carried(from_value(value).map(EventBody::TargetMoved))?,
@@ -709,7 +711,11 @@ fn rename_body(body: &EventBody, rename: &impl Fn(EventId) -> EventId) -> EventB
         | EventBody::ForkAnnounced(_)
         | EventBody::ItemCreated(_)
         | EventBody::TargetMoved(_)
+        | EventBody::HoldPlaced(_)
         | EventBody::Unknown { .. } => body.clone(),
+        EventBody::HoldLifted(lifted) => EventBody::HoldLifted(crate::event::HoldLifted {
+            hold: rename(lifted.hold),
+        }),
         EventBody::ItemEdited(edited) => {
             let mut edited = edited.clone();
             edited.item = item(edited.item);
@@ -908,6 +914,8 @@ impl Rewriter {
             | EventBody::MergeClaimed(_)
             | EventBody::CheckRun(_)
             | EventBody::MentionsRead(_)
+            | EventBody::HoldPlaced(_)
+            | EventBody::HoldLifted(_)
             | EventBody::Unknown { .. }) => body,
         }
     }

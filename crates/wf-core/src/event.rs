@@ -10,6 +10,7 @@ use crate::body::StepId;
 use crate::crdt::SetChange;
 use crate::encoding::{self, EncodingError};
 use crate::hlc::Hlc;
+use crate::hold::HoldScope;
 use crate::id::{CommentId, EventId, ItemId, SessionId, WorkforceId};
 use crate::identity::{
     Actor, DeviceKey, DeviceSigner, InviteKey, KeyError, MemberSeed, PrincipalKey, Signed,
@@ -535,6 +536,20 @@ pub struct MentionsRead {
     pub up_to: CommentId,
 }
 
+/// Pauses work on what `scope` covers until a `HoldLifted` names this event (SPEC §9, Holds).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HoldPlaced {
+    pub scope: HoldScope,
+    /// Why, for whoever sees the hold.
+    pub note: Option<String>,
+}
+
+/// Lifts the hold that the `HoldPlaced` with this id placed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HoldLifted {
+    pub hold: EventId,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EventBody {
     Genesis(Signed<Genesis>),
@@ -564,6 +579,8 @@ pub enum EventBody {
     MemberJoined(MemberJoined),
     SessionTime(SessionTime),
     CheckRun(CheckRun),
+    HoldPlaced(HoldPlaced),
+    HoldLifted(HoldLifted),
     /// A body from a newer peer. Stored and relayed, ignored by the fold.
     Unknown {
         tag: u16,
@@ -601,6 +618,9 @@ mod tag {
     pub const MEMBER_JOINED: u16 = 25;
     pub const SESSION_TIME: u16 = 26;
     pub const CHECK_RUN: u16 = 27;
+    // 28 to 30 are for bundles (SPEC §6).
+    pub const HOLD_PLACED: u16 = 31;
+    pub const HOLD_LIFTED: u16 = 32;
 }
 
 /// The wire form of a body: an explicit tag and a length-prefixed payload, so a peer can
@@ -641,6 +661,8 @@ impl EventBody {
             EventBody::CheckRun(_) => "CheckRun",
             EventBody::MentionsRead(_) => "MentionsRead",
             EventBody::MemberJoined(_) => "MemberJoined",
+            EventBody::HoldPlaced(_) => "HoldPlaced",
+            EventBody::HoldLifted(_) => "HoldLifted",
             EventBody::Unknown { .. } => "Unknown",
         }
     }
@@ -675,6 +697,8 @@ impl EventBody {
             | EventBody::SessionUsage(_)
             | EventBody::SessionTime(_)
             | EventBody::MentionsRead(_)
+            | EventBody::HoldPlaced(_)
+            | EventBody::HoldLifted(_)
             | EventBody::Unknown { .. } => None,
         }
     }
@@ -709,6 +733,8 @@ impl EventBody {
             | EventBody::SessionTime(_)
             | EventBody::MentionsRead(_)
             | EventBody::MemberJoined(_)
+            | EventBody::HoldPlaced(_)
+            | EventBody::HoldLifted(_)
             | EventBody::Unknown { .. } => None,
         }
     }
@@ -747,6 +773,8 @@ impl EventBody {
             EventBody::MemberJoined(body) => body.serialize(serializer),
             EventBody::SessionTime(body) => body.serialize(serializer),
             EventBody::CheckRun(body) => body.serialize(serializer),
+            EventBody::HoldPlaced(body) => body.serialize(serializer),
+            EventBody::HoldLifted(body) => body.serialize(serializer),
             EventBody::Unknown { tag, payload } => (tag, payload).serialize(serializer),
         }
     }
@@ -780,6 +808,8 @@ impl EventBody {
             EventBody::MemberJoined(body) => (tag::MEMBER_JOINED, encoding::encode(body)?),
             EventBody::SessionTime(body) => (tag::SESSION_TIME, encoding::encode(body)?),
             EventBody::CheckRun(body) => (tag::CHECK_RUN, encoding::encode(body)?),
+            EventBody::HoldPlaced(body) => (tag::HOLD_PLACED, encoding::encode(body)?),
+            EventBody::HoldLifted(body) => (tag::HOLD_LIFTED, encoding::encode(body)?),
             EventBody::Unknown { tag, payload } => (*tag, payload.clone()),
         };
         Ok(TaggedBody { tag, payload })
@@ -815,6 +845,8 @@ impl EventBody {
             tag::MEMBER_JOINED => EventBody::MemberJoined(encoding::decode(payload)?),
             tag::SESSION_TIME => EventBody::SessionTime(encoding::decode(payload)?),
             tag::CHECK_RUN => EventBody::CheckRun(encoding::decode(payload)?),
+            tag::HOLD_PLACED => EventBody::HoldPlaced(encoding::decode(payload)?),
+            tag::HOLD_LIFTED => EventBody::HoldLifted(encoding::decode(payload)?),
             tag => EventBody::Unknown {
                 tag,
                 payload: tagged.payload,

@@ -15,6 +15,7 @@ pub mod event;
 mod fold;
 pub mod graph;
 pub mod hlc;
+pub mod hold;
 pub mod id;
 pub mod identity;
 pub mod inbox;

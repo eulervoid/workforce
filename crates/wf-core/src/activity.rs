@@ -322,6 +322,8 @@ impl State {
                 | EventBody::SessionUsage(_)
                 | EventBody::SessionTime(_)
                 | EventBody::MentionsRead(_)
+                | EventBody::HoldPlaced(_)
+                | EventBody::HoldLifted(_)
                 | EventBody::Unknown { .. } => continue,
             };
             entries.push(Entry {
@@ -399,6 +401,8 @@ impl State {
             | EventBody::SessionTime(_)
             | EventBody::CheckRun(_)
             | EventBody::MentionsRead(_)
+            | EventBody::HoldPlaced(_)
+            | EventBody::HoldLifted(_)
             | EventBody::Unknown { .. } => false,
         }
     }
@@ -436,6 +440,8 @@ impl State {
             | EventBody::MemberJoined(_)
             | EventBody::DeviceProfile(_)
             | EventBody::ForkAnnounced(_)
+            | EventBody::HoldPlaced(_)
+            | EventBody::HoldLifted(_)
             | EventBody::Unknown { .. } => None,
         }
     }
