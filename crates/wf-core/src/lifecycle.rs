@@ -612,10 +612,11 @@ impl State {
     }
 
     /// The state the daemon moves the item of a work session to when the session starts:
-    /// `active`, if its type uses it.
+    /// `active`, if its type uses it. `None` for a session that has ended meanwhile: its end left
+    /// the item where it was, and nothing would move it back.
     pub fn start_move(&self, session: SessionId) -> Option<(ItemId, ItemState)> {
         let session = self.session(session)?;
-        if session.role() != SessionRole::Work {
+        if session.role() != SessionRole::Work || !session.is_live() {
             return None;
         }
         let active = self.state_if_used(session.item(), ItemState::Active)?;
