@@ -22,7 +22,7 @@ pub(super) fn short_time(timestamp: jiff::Timestamp) -> String {
 /// A timestamp of a view, in the time zone of this machine and the given format.
 pub(super) fn local_time(timestamp: jiff::Timestamp, format: &str) -> String {
     timestamp
-        .to_zoned(jiff::tz::TimeZone::system())
+        .to_zoned_datetime(jiff::tz::TimeZone::system())
         .strftime(format)
         .to_string()
 }
@@ -97,7 +97,7 @@ pub(super) fn indented(text: &str, indent: &str) -> String {
 
 /// The date and the time of a timestamp in the local time zone.
 pub(super) fn local_date_and_time(timestamp: jiff::Timestamp) -> (String, String) {
-    let local = timestamp.to_zoned(jiff::tz::TimeZone::system());
+    let local = timestamp.to_zoned_datetime(jiff::tz::TimeZone::system());
     (
         local.strftime("%Y-%m-%d").to_string(),
         local.strftime("%H:%M").to_string(),

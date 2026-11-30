@@ -881,7 +881,7 @@ impl App {
             return at_ms.to_string();
         };
         let clock = at
-            .to_zoned(self.time_zone.clone())
+            .to_zoned_datetime(self.time_zone.clone())
             .strftime("%Y-%m-%d %H:%M")
             .to_string();
         let relative = match at_ms.cmp(&now_ms) {

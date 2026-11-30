@@ -299,7 +299,7 @@ impl Layout {
     }
 
     fn time(&self, at: Timestamp) -> String {
-        at.to_zoned(self.time_zone.clone())
+        at.to_zoned_datetime(self.time_zone.clone())
             .strftime("%H:%M")
             .to_string()
     }

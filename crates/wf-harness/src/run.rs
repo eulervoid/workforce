@@ -114,11 +114,11 @@ fn parse_reset(message: &str, now: Timestamp) -> Option<Timestamp> {
         .and_then(|zone| zone.split_once(')'))
         .and_then(|(name, _)| jiff::tz::TimeZone::get(name).ok())
         .unwrap_or_else(jiff::tz::TimeZone::system);
-    let now = now.to_zoned(zone);
+    let now = now.to_zoned_datetime(zone);
     let today = now
         .date()
         .at(hour, minute, 0, 0)
-        .to_zoned(now.time_zone().clone())
+        .to_zoned_datetime(now.time_zone().clone())
         .ok()?;
     let reset = if today > now {
         today
@@ -884,7 +884,7 @@ mod tests {
         let now: Timestamp = "2026-10-19T17:32:00Z".parse().unwrap();
         let system = jiff::tz::TimeZone::system();
         let reset = parse_reset("resets 7:50pm", now).expect("a reset");
-        let local = reset.to_zoned(system);
+        let local = reset.to_zoned_datetime(system);
         assert_eq!((local.hour(), local.minute()), (19, 50));
         assert!(reset > now && reset <= now + std::time::Duration::from_secs(25 * 3600));
         assert_eq!(

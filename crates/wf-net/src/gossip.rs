@@ -7,8 +7,7 @@ use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use iroh::EndpointId;
-use iroh_gossip::TopicId;
-use iroh_gossip::api::{Event, GossipReceiver, GossipSender};
+use iroh_gossip::{Event, GossipReceiver, GossipSender, TopicId};
 use n0_future::StreamExt;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;

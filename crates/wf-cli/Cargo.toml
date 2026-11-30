@@ -57,7 +57,7 @@ ratatui = { version = "0.30", features = ["unstable-rendered-line-info"] }
 crossterm = { version = "0.29", features = ["osc52"] }
 # Only for its `anstyle` feature: ratatui styles from the theme's `anstyle` styles.
 ratatui-core = { version = "0.1", features = ["anstyle"] }
-ansi-to-tui = "8"
+ansi-to-tui = "9"
 tui-input = "0.15"
 # Opens a pull request in the browser.
 open = "5"

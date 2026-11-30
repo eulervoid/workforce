@@ -3,8 +3,8 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use redb::{
-    Database, DatabaseError, MultimapTableDefinition, ReadableDatabase, ReadableTable,
-    ReadableTableMetadata, TableDefinition,
+    Database, DatabaseError, MultimapTableDefinition, ReadableDatabase, ReadableMultimapTable,
+    ReadableTable, ReadableTableMetadata, TableDefinition,
 };
 use wf_core::event::Event;
 use wf_core::id::{EventId, HashId};
