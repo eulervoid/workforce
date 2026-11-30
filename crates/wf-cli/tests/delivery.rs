@@ -46,8 +46,8 @@ fn workforce_with_two_items(fixture: &Fixture) -> (Vec<Event>, ItemId, ItemId) {
         autonomy: Default::default(),
     });
     let defined = fixture.apply(&mut state, 0, 2_000, coder);
-    let task = fixture.apply(&mut state, 0, 2_001, create("task", "worked on"));
-    let other = fixture.apply(&mut state, 0, 2_002, create("task", "elsewhere"));
+    let task = fixture.apply(&mut state, 0, 2_001, create("worked on"));
+    let other = fixture.apply(&mut state, 0, 2_002, create("elsewhere"));
     let items = (task.id().into(), other.id().into());
     (vec![defined, task, other], items.0, items.1)
 }

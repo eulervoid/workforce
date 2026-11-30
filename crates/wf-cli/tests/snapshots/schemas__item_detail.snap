@@ -3,10 +3,9 @@ source: crates/wf-cli/tests/schemas.rs
 expression: "Envelope::new(&detail)"
 ---
 {
-  "schema": 11,
+  "schema": 12,
   "data": {
-    "id": "2lbfpsoalq4p2o3u4wyylr3p7gehgnkukhykd4y3gxujvsfswoeq",
-    "type": "task",
+    "id": "wxdseewqeuzo763zmjkjvt2d623hxs2uwj5hlqjtysp5gd7bbk2q",
     "title": "Implement feed sync",
     "state": "open",
     "priority": "P1",
@@ -14,8 +13,7 @@ expression: "Envelope::new(&detail)"
     "waiting": null,
     "blocked_by": [
       {
-        "id": "n2vg4lqdbdmkpqarrb7wuislbqwmg5dv2hkyfzvgr65esvr3biaq",
-        "type": "task",
+        "id": "3mgisgr3zky33iv3v37zhgxaqnwsbgxcnbonhjmz3tb6sxmkbcba",
         "title": "Pick a hash for event ids",
         "state": "open",
         "priority": "P2"
@@ -29,7 +27,7 @@ expression: "Envelope::new(&detail)"
     "body": [
       {
         "kind": "markdown",
-        "text": "blocked on #n2vg4l, ask @coder"
+        "text": "blocked on #3mgisg, ask @coder"
       }
     ],
     "author": {
@@ -38,7 +36,7 @@ expression: "Envelope::new(&detail)"
     },
     "created": "1970-01-01T00:00:05Z",
     "updated": "1970-01-01T00:00:09Z",
-    "review": null,
+    "review": "none",
     "review_status": null,
     "review_rounds": null,
     "merging": null,
@@ -93,19 +91,16 @@ expression: "Envelope::new(&detail)"
     "requires": [],
     "depends_on": [
       {
-        "id": "n2vg4lqdbdmkpqarrb7wuislbqwmg5dv2hkyfzvgr65esvr3biaq",
-        "type": "task",
+        "id": "3mgisgr3zky33iv3v37zhgxaqnwsbgxcnbonhjmz3tb6sxmkbcba",
         "title": "Pick a hash for event ids",
         "state": "open",
         "ignored": false
       }
     ],
     "required_by": [],
-    "supersedes": null,
     "references": [
       {
-        "id": "n2vg4lqdbdmkpqarrb7wuislbqwmg5dv2hkyfzvgr65esvr3biaq",
-        "type": "task",
+        "id": "3mgisgr3zky33iv3v37zhgxaqnwsbgxcnbonhjmz3tb6sxmkbcba",
         "title": "Pick a hash for event ids",
         "state": "open",
         "ignored": false,
@@ -155,7 +150,7 @@ expression: "Envelope::new(&detail)"
           "label": "@ada"
         },
         "kind": "depends_on",
-        "summary": "now depends on #n2vg4l",
+        "summary": "now depends on #3mgisg",
         "comment": null,
         "text": null,
         "usage": null
@@ -169,8 +164,8 @@ expression: "Envelope::new(&detail)"
         "kind": "comment",
         "summary": "comment",
         "comment": {
-          "id": "sqwemosfllp7pgey4ur4h2zaxx5nyhie3jdp4qnuzmremrqmphra",
-          "short": "sqwe",
+          "id": "hrlp4p7kqw3wi5sl56iw333ylealhkiogkhwtvrfu6cyofv6mjea",
+          "short": "hrlp",
           "kind": "comment",
           "by": {
             "kind": "principal",
@@ -182,7 +177,7 @@ expression: "Envelope::new(&detail)"
           "resolves": [],
           "resolved_by": null
         },
-        "text": "see #n2vg4l, @ada please check",
+        "text": "see #3mgisg, @ada please check",
         "usage": null
       }
     ],

@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::body::StepId;
 use crate::crdt::SetChange;
 use crate::event::{
-    Change, CommentKind, Event, EventBody, Link, SessionEnded, SessionTime, SessionUsage,
+    Change, CommentKind, Event, EventBody, SessionEnded, SessionTime, SessionUsage,
 };
 use crate::hlc::Hlc;
 use crate::id::{CommentId, EventId, HashId, ItemId, MIN_PREFIX_LEN, SessionId};
@@ -49,7 +49,6 @@ pub enum Activity {
         body: String,
     },
     DependsOn(SetChange<ItemId>),
-    Supersedes(ItemId),
     Archived,
     Unarchived,
     SessionStarted {
@@ -80,8 +79,6 @@ pub enum Activity {
     },
     /// Another item started or stopped depending on this one.
     Dependent(SetChange<ItemId>),
-    /// Another item supersedes this one.
-    SupersededBy(ItemId),
     /// Another item's body or a comment on it refers to this one, or to `comment` on it.
     ReferencedIn {
         item: ItemId,
@@ -241,24 +238,20 @@ impl State {
                     referenced_in(edited.item, referenced);
                     continue;
                 }
-                EventBody::ItemLinked(linked) if linked.item == item => match &linked.link {
-                    Link::DependsOn(change) => Activity::DependsOn(change.clone()),
-                    Link::Supersedes(target) => Activity::Supersedes(*target),
-                },
-                EventBody::ItemLinked(linked) => match &linked.link {
-                    Link::DependsOn(SetChange::Add(target)) if *target == item => {
+                EventBody::ItemLinked(linked) if linked.item == item => {
+                    Activity::DependsOn(linked.depends_on.clone())
+                }
+                EventBody::ItemLinked(linked) => match &linked.depends_on {
+                    SetChange::Add(target) if *target == item => {
                         Activity::Dependent(SetChange::Add(linked.item))
                     }
-                    Link::DependsOn(SetChange::Remove { value, observed }) if *value == item => {
+                    SetChange::Remove { value, observed } if *value == item => {
                         Activity::Dependent(SetChange::Remove {
                             value: linked.item,
                             observed: observed.clone(),
                         })
                     }
-                    Link::Supersedes(target) if *target == item => {
-                        Activity::SupersededBy(linked.item)
-                    }
-                    Link::DependsOn(_) | Link::Supersedes(_) => continue,
+                    SetChange::Add(_) | SetChange::Remove { .. } => continue,
                 },
                 EventBody::ItemArchived(reference) if reference.item == item => Activity::Archived,
                 EventBody::ItemUnarchived(reference) if reference.item == item => {
@@ -372,11 +365,10 @@ impl State {
             }
             EventBody::ItemLinked(linked) => {
                 linked.item == item
-                    || match &linked.link {
-                        Link::DependsOn(SetChange::Add(target)) | Link::Supersedes(target) => {
+                    || match &linked.depends_on {
+                        SetChange::Add(target) | SetChange::Remove { value: target, .. } => {
                             *target == item
                         }
-                        Link::DependsOn(SetChange::Remove { value, .. }) => *value == item,
                     }
             }
             EventBody::ItemArchived(_)

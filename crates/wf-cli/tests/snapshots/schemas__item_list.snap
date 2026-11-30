@@ -3,34 +3,24 @@ source: crates/wf-cli/tests/schemas.rs
 expression: "Envelope::new(&all)"
 ---
 {
-  "schema": 11,
+  "schema": 12,
   "data": [
     {
-      "id": "n2vg4lqdbdmkpqarrb7wuislbqwmg5dv2hkyfzvgr65esvr3biaq",
-      "type": "task",
-      "title": "Pick a hash for event ids",
-      "state": "open",
-      "priority": "P2",
-      "readiness": "ready",
+      "id": "gewefu2l4cckekarympt7go2rs4idl4jia4eulmseqbhoeyg3noa",
+      "title": "Write spec",
+      "state": "done",
+      "priority": null,
+      "readiness": null,
       "waiting": null,
       "blocked_by": [],
-      "blocking": [
-        {
-          "id": "2lbfpsoalq4p2o3u4wyylr3p7gehgnkukhykd4y3gxujvsfswoeq",
-          "type": "task",
-          "title": "Implement feed sync",
-          "state": "open",
-          "priority": "P1"
-        }
-      ],
+      "blocking": [],
       "labels": [],
-      "lane": "default",
+      "lane": null,
       "steps": null,
-      "archived": false
+      "archived": true
     },
     {
-      "id": "2lbfpsoalq4p2o3u4wyylr3p7gehgnkukhykd4y3gxujvsfswoeq",
-      "type": "task",
+      "id": "wxdseewqeuzo763zmjkjvt2d623hxs2uwj5hlqjtysp5gd7bbk2q",
       "title": "Implement feed sync",
       "state": "open",
       "priority": "P1",
@@ -38,8 +28,7 @@ expression: "Envelope::new(&all)"
       "waiting": null,
       "blocked_by": [
         {
-          "id": "n2vg4lqdbdmkpqarrb7wuislbqwmg5dv2hkyfzvgr65esvr3biaq",
-          "type": "task",
+          "id": "3mgisgr3zky33iv3v37zhgxaqnwsbgxcnbonhjmz3tb6sxmkbcba",
           "title": "Pick a hash for event ids",
           "state": "open",
           "priority": "P2"
@@ -52,19 +41,25 @@ expression: "Envelope::new(&all)"
       "archived": false
     },
     {
-      "id": "2375qgofq2hs4biw76fpmwfg7u72q5atl4p3oowelixva755d6va",
-      "type": "task",
-      "title": "Write spec",
-      "state": "done",
-      "priority": null,
-      "readiness": null,
+      "id": "3mgisgr3zky33iv3v37zhgxaqnwsbgxcnbonhjmz3tb6sxmkbcba",
+      "title": "Pick a hash for event ids",
+      "state": "open",
+      "priority": "P2",
+      "readiness": "ready",
       "waiting": null,
       "blocked_by": [],
-      "blocking": [],
+      "blocking": [
+        {
+          "id": "wxdseewqeuzo763zmjkjvt2d623hxs2uwj5hlqjtysp5gd7bbk2q",
+          "title": "Implement feed sync",
+          "state": "open",
+          "priority": "P1"
+        }
+      ],
       "labels": [],
-      "lane": null,
+      "lane": "default",
       "steps": null,
-      "archived": true
+      "archived": false
     }
   ]
 }

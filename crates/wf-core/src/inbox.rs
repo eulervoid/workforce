@@ -21,9 +21,6 @@ use crate::supervision::WaitsOn;
 pub enum Waiting {
     /// A blocker on the item waits on the principal: resolving it is the answer.
     Blocker { comment: CommentId },
-    /// The item waits in its review state without submitted work, such as a proposed decision.
-    /// Moving it on decides.
-    Proposal,
     /// The review of the work waits for the principal: `wf review`. `stale` says when the branch
     /// stopped merging into the target after the review was offered.
     PrincipalReview {
@@ -75,7 +72,6 @@ pub struct Stale {
 #[serde(rename_all = "snake_case")]
 pub enum InboxKind {
     Blocker,
-    Proposal,
     PrincipalReview,
     Recovery,
     Mention,
@@ -94,7 +90,6 @@ impl InboxKind {
     pub fn as_str(self) -> &'static str {
         match self {
             InboxKind::Blocker => "blocker",
-            InboxKind::Proposal => "proposal",
             InboxKind::PrincipalReview => "principal_review",
             InboxKind::Recovery => "recovery",
             InboxKind::Mention => "mention",
@@ -119,7 +114,6 @@ impl Waiting {
     pub fn kind(&self) -> InboxKind {
         match self {
             Waiting::Blocker { .. } => InboxKind::Blocker,
-            Waiting::Proposal => InboxKind::Proposal,
             Waiting::PrincipalReview { .. } => InboxKind::PrincipalReview,
             Waiting::Recovery { .. } => InboxKind::Recovery,
             Waiting::Mention { .. } => InboxKind::Mention,
@@ -145,12 +139,10 @@ pub fn permission_waits(agent: Option<&str>, what: &str, session: SessionId) -> 
 
 impl State {
     /// What waits on `principal`, the item changed last first. What waits on a principal, whoever
-    /// it is (a proposal, a review step or a recovery step for the principal), waits on every
+    /// it is (a review step or a recovery step for the principal), waits on every
     /// member; a blocker, a mention or a draft waits on the principal it names. Permission requests
     /// are held by the daemon and are not part of the state.
     pub fn inbox(&self, principal: PrincipalKey) -> Vec<InboxEntry> {
-        let merges = self.pending_merges();
-        let finished = self.finished_reviews();
         let mut entries: Vec<_> = self
             .live_items()
             .filter(|item| item.state() == ItemState::Review)
@@ -178,25 +170,14 @@ impl State {
                             reason: PrincipalReviewReason::RoundLimit { rounds },
                         }
                     }
-                    Some(ReviewStatus::Awaiting { .. }) => return None,
-                    Some(ReviewStatus::Approved { .. })
+                    // The merge task merges approved work, the daemon moves finished reviews to
+                    // `done`, and a blocker, such as a check that fails on the target too, is
+                    // listed below.
+                    Some(ReviewStatus::Awaiting { .. })
+                    | Some(ReviewStatus::Approved { .. })
                     | Some(ReviewStatus::ChangesRequested)
                     | Some(ReviewStatus::Merged { .. })
-                    | None => {
-                        if merges.iter().any(|pending| pending.item == item.id()) {
-                            // The merge task merges it and moves it to `done`.
-                            return None;
-                        } else if finished.contains(&item.id()) {
-                            // The daemon moves it to `done`.
-                            return None;
-                        } else if item.has_open_blocker() {
-                            // The blocker is what waits, such as a check that fails on the
-                            // target too; it is listed below.
-                            return None;
-                        } else {
-                            Waiting::Proposal
-                        }
-                    }
+                    | None => return None,
                 };
                 Some((
                     item.updated(),
@@ -359,11 +340,6 @@ impl State {
                 comment.short(),
                 entry.item.short(),
                 comment.short()
-            ),
-            Waiting::Proposal => format!(
-                "proposed: accept it with `wf item done {}`, reject it with `wf item cancel {}`",
-                entry.item.short(),
-                entry.item.short()
             ),
             Waiting::PrincipalReview {
                 commit,

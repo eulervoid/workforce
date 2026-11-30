@@ -1,11 +1,13 @@
-//! Signing a log of event version 1 again in the current version: `wf import --resign`.
+//! Signing a log of event version 2 again in the current version: `wf import --resign`.
 //!
-//! It reads the `content` of each line of a `wf export` by version 1, as that version showed it,
-//! not the signed bytes, so no decoder of version 1 is kept. The whole log becomes one feed of this
+//! It reads the `content` of each line of a `wf export` by version 2, as that version showed it,
+//! not the signed bytes, so no decoder of version 2 is kept. The whole log becomes one feed of this
 //! device under a new genesis: every id changes, and every id an event names, or a text refers to,
-//! is changed with it. Before the result is handed out, the export and the new log fold to the same
-//! items under the map of ids. Delete this module, with `wf import --resign`, once no log of
-//! version 1 is left (SPEC §6, §17.7).
+//! is changed with it. Version 2 had types of items: every item becomes a task with its fields and
+//! state, a `supersedes` link is dropped, and the policy's `[types]` become `[tasks]`. Before the
+//! result is handed out, the export and the new log fold to the same items under the map of ids.
+//! Delete this module, with `wf import --resign`, once no log of version 2 is left (SPEC §6,
+//! §17.7).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
@@ -17,7 +19,7 @@ use crate::body::{Body, StepId};
 use crate::crdt::SetChange;
 use crate::event::{
     Change, EVENT_VERSION, Event, EventBody, EventBuilder, EventContent, EventError, Genesis,
-    ItemCreated, ItemLinked, ItemMoved, ItemRef, Link,
+    ItemCreated, ItemLinked, ItemMoved, ItemRef,
 };
 use crate::hlc::Hlc;
 use crate::id::{
@@ -28,14 +30,14 @@ use crate::identity::{
     Actor, AgentId, DeviceKey, DeviceSigner, MemberSeed, PrincipalKey, PrincipalSigner, Signed,
 };
 use crate::item::{ItemState, Priority};
-use crate::name::{Label, LaneName, Requirement, ReviewLevelName, TypeName};
-use crate::policy::{Policy, PolicyError};
+use crate::name::{Label, LaneName, Requirement, ReviewLevelName};
+use crate::policy::{Policy, PolicyError, RecoveryStep};
 use crate::refs::{self, Token};
 use crate::state::{Disposition, Origin, State, Trust};
 use crate::validate::Invalid;
 
 /// The event version whose exports this module reads.
-pub const OLD_VERSION: u16 = 1;
+pub const OLD_VERSION: u16 = 2;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ResignError {
@@ -86,7 +88,7 @@ pub enum ResignError {
     Key(#[from] crate::identity::KeyError),
 }
 
-/// One line of `wf export` by version 1. Its `event`, the signed bytes, is not read.
+/// One line of `wf export` by version 2. Its `event`, the signed bytes, is not read.
 #[derive(Deserialize)]
 pub struct ExportedEvent {
     id: EventId,
@@ -152,7 +154,7 @@ fn event_id(id: impl HashId) -> EventId {
     EventId::from_bytes(*id.as_bytes())
 }
 
-/// The envelope as version 1 showed it. `seq` and `prev` are made again.
+/// The envelope as version 2 showed it. `seq` and `prev` are made again.
 #[derive(Deserialize)]
 struct Content {
     v: u16,
@@ -174,10 +176,14 @@ struct PolicyStatement {
     policy: String,
 }
 
-/// `ItemCreated` as version 1 showed it: without a state, or with one by an old name.
+#[derive(Deserialize)]
+struct RenameStatement {
+    name: String,
+}
+
+/// `ItemCreated` as version 2 showed it: with the type of the item, which is left out.
 #[derive(Deserialize)]
 struct OldItemCreated {
-    item_type: TypeName,
     title: String,
     body: String,
     priority: Option<Priority>,
@@ -185,38 +191,30 @@ struct OldItemCreated {
     labels: Vec<Label>,
     requires: Vec<Requirement>,
     review: Option<ReviewLevelName>,
-    state: Option<String>,
+    state: ItemState,
 }
 
-/// `ItemMoved` as version 1 showed it, with the state as written.
+/// `ItemLinked` as version 2 showed it, with a link that was a dependency or a `supersedes`.
 #[derive(Deserialize)]
-struct OldItemMoved {
+struct OldItemLinked {
     item: ItemId,
-    to: String,
-    by_session: Option<crate::id::SessionId>,
-    because: Option<CommentId>,
+    link: OldLink,
 }
 
-/// A state as version 1 wrote it: the fixed states, and the names the built-in types had before
-/// them. A name no version knew read as `draft`, as version 1 read it.
-fn state_as_written(name: &str) -> ItemState {
-    match name {
-        "backlog" => ItemState::Draft,
-        "in_progress" => ItemState::Active,
-        "in_review" | "proposed" => ItemState::Review,
-        "ratified" | "superseded" => ItemState::Done,
-        "dropped" | "rejected" => ItemState::Cancelled,
-        current => current.parse().unwrap_or(ItemState::Draft),
-    }
+#[derive(Deserialize)]
+enum OldLink {
+    DependsOn(SetChange<ItemId>),
+    Supersedes(#[expect(dead_code, reason = "the link is dropped")] ItemId),
 }
 
 enum OldBody {
     Genesis(Genesis),
     Policy(String),
-    /// An invite, a bind or a fork announcement: nothing of it is carried over.
+    /// The workforce was given this name.
+    Renamed(String),
+    /// An invite, a bind, a join, a fork announcement or a `supersedes` link: nothing of it is
+    /// carried over.
     Dropped,
-    /// Given its state once the policy is known.
-    Created(OldItemCreated),
     Carried(EventBody),
 }
 
@@ -250,34 +248,60 @@ impl OldEvent {
             body.map(OldBody::Carried).map_err(unreadable)
         };
         use serde_json::from_value;
-        let body = match exported.kind.as_str() {
+        let mut kind = exported.kind;
+        let body = match kind.as_str() {
             "Genesis" => OldBody::Genesis(
                 from_value::<Statement<Genesis>>(value)
                     .map_err(unreadable)?
                     .statement,
             ),
-            "PolicySet" | "BoundPolicySet" => OldBody::Policy(
+            "PolicySet" => OldBody::Policy(
                 from_value::<Statement<PolicyStatement>>(value)
                     .map_err(unreadable)?
                     .statement
                     .policy,
             ),
-            "InviteCreated" | "DeviceBound" | "ForkAnnounced" => OldBody::Dropped,
-            "ItemCreated" => OldBody::Created(from_value(value).map_err(unreadable)?),
-            "ItemMoved" => {
-                let moved: OldItemMoved = from_value(value).map_err(unreadable)?;
-                OldBody::Carried(EventBody::ItemMoved(ItemMoved {
-                    item: moved.item,
-                    to: state_as_written(&moved.to),
-                    by_session: moved.by_session,
-                    because: moved.because,
+            "WorkforceRenamed" => OldBody::Renamed(
+                from_value::<Statement<RenameStatement>>(value)
+                    .map_err(unreadable)?
+                    .statement
+                    .name,
+            ),
+            "InviteCreated" | "DeviceBound" | "MemberJoined" | "ForkAnnounced" => OldBody::Dropped,
+            "ItemCreated" => {
+                let created: OldItemCreated = from_value(value).map_err(unreadable)?;
+                OldBody::Carried(EventBody::ItemCreated(ItemCreated {
+                    title: created.title,
+                    body: created.body,
+                    priority: created.priority,
+                    lane: created.lane,
+                    labels: created.labels,
+                    requires: created.requires,
+                    review: created.review,
+                    recovery: None,
+                    state: created.state,
                 }))
             }
+            "ItemLinked" => {
+                let linked: OldItemLinked = from_value(value).map_err(unreadable)?;
+                match linked.link {
+                    OldLink::DependsOn(depends_on) => {
+                        OldBody::Carried(EventBody::ItemLinked(ItemLinked {
+                            item: linked.item,
+                            depends_on,
+                        }))
+                    }
+                    OldLink::Supersedes(_) => {
+                        kind = "ItemLinked (supersedes)".to_string();
+                        OldBody::Dropped
+                    }
+                }
+            }
+            "ItemMoved" => carried(from_value(value).map(EventBody::ItemMoved))?,
             "AgentDefined" => carried(from_value(value).map(EventBody::AgentDefined))?,
             "AgentRemoved" => carried(from_value(value).map(EventBody::AgentRemoved))?,
             "DeviceProfile" => carried(from_value(value).map(EventBody::DeviceProfile))?,
             "ItemEdited" => carried(from_value(value).map(EventBody::ItemEdited))?,
-            "ItemLinked" => carried(from_value(value).map(EventBody::ItemLinked))?,
             "ItemArchived" => carried(from_value(value).map(EventBody::ItemArchived))?,
             "ItemUnarchived" => carried(from_value(value).map(EventBody::ItemUnarchived))?,
             "Commented" => carried(from_value(value).map(EventBody::Commented))?,
@@ -294,15 +318,12 @@ impl OldEvent {
             "MergeClaimed" => carried(from_value(value).map(EventBody::MergeClaimed))?,
             "MentionsRead" => carried(from_value(value).map(EventBody::MentionsRead))?,
             _ => {
-                return Err(ResignError::UnknownKind {
-                    id,
-                    kind: exported.kind,
-                });
+                return Err(ResignError::UnknownKind { id, kind });
             }
         };
         Ok(OldEvent {
             id,
-            kind: exported.kind,
+            kind,
             workforce: content.workforce,
             author: content.author,
             actor: content.actor,
@@ -317,7 +338,7 @@ impl OldEvent {
     }
 }
 
-/// The log of a `wf export` by version 1, read.
+/// The log of a `wf export` by version 2, read.
 pub struct Export {
     events: Vec<OldEvent>,
 }
@@ -359,12 +380,13 @@ fn resign(
     }
     let founder = own.founder.principal;
     let aliases = aliases(events);
-    let policy_source = latest_policy(events, old_workforce, own);
-    let policy = Policy::parse(&policy_source).map_err(ResignError::Policy)?;
+    let policy_source = policy_without_types(&latest_policy(events, old_workforce, own))
+        .map_err(ResignError::Policy)?;
+    Policy::parse(&policy_source).map_err(ResignError::Policy)?;
     refuse_live_sessions(events)?;
 
     let genesis = Genesis {
-        name: own.name.clone(),
+        name: latest_name(events, old_workforce, own),
         founder: MemberSeed {
             principal: founder,
             handle: own.founder.handle.clone(),
@@ -392,10 +414,11 @@ fn resign(
     let mut dropped: BTreeMap<String, usize> = BTreeMap::new();
     for event in events {
         let keep = match &event.body {
-            OldBody::Created(_) => true,
             OldBody::Carried(EventBody::DeviceProfile(_)) => event.author == device.key(),
             OldBody::Carried(_) => true,
-            OldBody::Genesis(_) | OldBody::Policy(_) | OldBody::Dropped => false,
+            OldBody::Genesis(_) | OldBody::Policy(_) | OldBody::Renamed(_) | OldBody::Dropped => {
+                false
+            }
         };
         if keep {
             carried.push(event);
@@ -425,9 +448,8 @@ fn resign(
             });
         }
         let body = match &event.body {
-            OldBody::Created(created) => EventBody::ItemCreated(with_state(created, &policy)),
             OldBody::Carried(body) => body.clone(),
-            OldBody::Genesis(_) | OldBody::Policy(_) | OldBody::Dropped => {
+            OldBody::Genesis(_) | OldBody::Policy(_) | OldBody::Renamed(_) | OldBody::Dropped => {
                 unreachable!("only carried events are signed again")
             }
         };
@@ -520,7 +542,7 @@ fn own_genesis(events: &[OldEvent]) -> Result<(WorkforceId, &Genesis), ResignErr
         .iter()
         .filter_map(|event| match &event.body {
             OldBody::Genesis(genesis) => Some((event.id, genesis)),
-            OldBody::Policy(_) | OldBody::Dropped | OldBody::Created(_) | OldBody::Carried(_) => {
+            OldBody::Policy(_) | OldBody::Renamed(_) | OldBody::Dropped | OldBody::Carried(_) => {
                 None
             }
         })
@@ -568,20 +590,92 @@ fn canonical(aliases: &BTreeMap<PrincipalKey, PrincipalKey>, key: PrincipalKey) 
 /// The policy the workforce of the export ran on last: of its genesis and its own policy events,
 /// the latest. Those of the parents of a fork never applied to it.
 fn latest_policy(events: &[OldEvent], workforce: WorkforceId, own: &Genesis) -> String {
+    latest(events, workforce, &own.policy, |body| match body {
+        OldBody::Policy(policy) => Some(policy),
+        OldBody::Genesis(_) | OldBody::Renamed(_) | OldBody::Dropped | OldBody::Carried(_) => None,
+    })
+}
+
+/// The name the workforce of the export had last, as [`latest_policy`].
+fn latest_name(events: &[OldEvent], workforce: WorkforceId, own: &Genesis) -> String {
+    latest(events, workforce, &own.name, |body| match body {
+        OldBody::Renamed(name) => Some(name),
+        OldBody::Genesis(_) | OldBody::Policy(_) | OldBody::Dropped | OldBody::Carried(_) => None,
+    })
+}
+
+fn latest(
+    events: &[OldEvent],
+    workforce: WorkforceId,
+    of_genesis: &str,
+    value: impl Fn(&OldBody) -> Option<&String>,
+) -> String {
     events
         .iter()
-        .filter_map(|event| match &event.body {
-            OldBody::Policy(policy) if event.workforce == Some(workforce) => {
-                Some((event.stamp(), policy))
-            }
-            OldBody::Policy(_)
-            | OldBody::Genesis(_)
-            | OldBody::Dropped
-            | OldBody::Created(_)
-            | OldBody::Carried(_) => None,
-        })
+        .filter(|event| event.workforce == Some(workforce))
+        .filter_map(|event| Some((event.stamp(), value(&event.body)?)))
         .max_by_key(|(stamp, _)| *stamp)
-        .map_or_else(|| own.policy.clone(), |(_, policy)| policy.clone())
+        .map_or_else(|| of_genesis.to_string(), |(_, value)| value.clone())
+}
+
+/// The policy of version 2 in the current form: `[tasks]` takes the lane, review level and
+/// recovery level of `[types.task]`, and the types go. A task type without a review level was not
+/// reviewed, and one without a recovery level went to the principal after the first unsuccessful
+/// attempt: `[tasks]` then names a level that does the same, added as `none` when there is none.
+fn policy_without_types(source: &str) -> Result<String, PolicyError> {
+    use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, value};
+    let unreadable = |error: &dyn std::fmt::Display| PolicyError::Parse(error.to_string());
+    let mut document: DocumentMut = source.parse().map_err(|error| unreadable(&error))?;
+    let Some(types) = document.remove("types") else {
+        return Ok(source.to_string());
+    };
+    let of_task = |key: &str| {
+        types
+            .get("task")
+            .and_then(|task| task.get(key))
+            .and_then(Item::as_str)
+            .map(str::to_string)
+    };
+    let levels: Policy =
+        toml::from_str(&document.to_string()).map_err(|error| unreadable(&error))?;
+    let mut add_level = |key: &str, steps: Array| {
+        let mut level = Table::new();
+        level.insert("name", value("none"));
+        level.insert("steps", value(steps));
+        document
+            .entry(key)
+            .or_insert(Item::ArrayOfTables(ArrayOfTables::new()))
+            .as_array_of_tables_mut()
+            .expect("the policy read, so its levels are an array of tables")
+            .push(level);
+        "none".to_string()
+    };
+    let review = of_task("review").unwrap_or_else(|| {
+        match levels.review.iter().find(|level| level.steps.is_empty()) {
+            Some(level) => level.name.to_string(),
+            None => add_level("review", Array::new()),
+        }
+    });
+    let recovery = of_task("recovery").unwrap_or_else(|| {
+        let to_the_principal =
+            |level: &&crate::policy::RecoveryLevelConfig| level.steps == [RecoveryStep::Principal];
+        match levels.recovery.iter().find(to_the_principal) {
+            Some(level) => level.name.to_string(),
+            None => add_level("recovery", Array::from_iter(["principal"])),
+        }
+    });
+    let mut tasks = Table::new();
+    tasks
+        .decor_mut()
+        .set_prefix("\n# What every task has unless it names its own.\n");
+    tasks.insert(
+        "lane",
+        value(of_task("lane").unwrap_or_else(|| "default".to_string())),
+    );
+    tasks.insert("review", value(review));
+    tasks.insert("recovery", value(recovery));
+    document.insert("tasks", Item::Table(tasks));
+    Ok(document.to_string())
 }
 
 /// A session that has not ended would be live in the new log with nothing that runs it.
@@ -599,35 +693,14 @@ fn refuse_live_sessions(events: &[OldEvent]) -> Result<(), ResignError> {
             OldBody::Carried(_)
             | OldBody::Genesis(_)
             | OldBody::Policy(_)
-            | OldBody::Dropped
-            | OldBody::Created(_) => {}
+            | OldBody::Renamed(_)
+            | OldBody::Dropped => {}
         }
     }
     let live: Vec<String> = started.difference(&ended).map(HashId::short).collect();
     match live.is_empty() {
         true => Ok(()),
         false => Err(ResignError::LiveSessions(live)),
-    }
-}
-
-/// An item created without a state starts in the initial state of its type, as version 1 read it.
-fn with_state(created: &OldItemCreated, policy: &Policy) -> ItemCreated {
-    let state = match &created.state {
-        Some(name) => state_as_written(name),
-        None => policy
-            .type_config(&created.item_type)
-            .map_or(ItemState::Draft, |config| config.initial),
-    };
-    ItemCreated {
-        item_type: created.item_type.clone(),
-        title: created.title.clone(),
-        body: created.body.clone(),
-        priority: created.priority,
-        lane: created.lane.clone(),
-        labels: created.labels.clone(),
-        requires: created.requires.clone(),
-        review: created.review.clone(),
-        state,
     }
 }
 
@@ -746,12 +819,7 @@ fn rename_body(body: &EventBody, rename: &impl Fn(EventId) -> EventId) -> EventB
         }),
         EventBody::ItemLinked(linked) => EventBody::ItemLinked(ItemLinked {
             item: item(linked.item),
-            link: match &linked.link {
-                Link::DependsOn(change) => {
-                    Link::DependsOn(rename_set_change(change, |target| item(*target), rename))
-                }
-                Link::Supersedes(target) => Link::Supersedes(item(*target)),
-            },
+            depends_on: rename_set_change(&linked.depends_on, |target| item(*target), rename),
         }),
         EventBody::ItemArchived(reference) => EventBody::ItemArchived(ItemRef {
             item: item(reference.item),
@@ -834,7 +902,7 @@ impl Rewriter {
         let mut comments: BTreeMap<ItemId, Vec<CommentId>> = BTreeMap::new();
         for event in events {
             match &event.body {
-                OldBody::Created(_) => items.push(ItemId::from(event.id)),
+                OldBody::Carried(EventBody::ItemCreated(_)) => items.push(ItemId::from(event.id)),
                 OldBody::Carried(EventBody::Commented(comment)) => comments
                     .entry(comment.item)
                     .or_default()
@@ -842,6 +910,7 @@ impl Rewriter {
                 OldBody::Carried(_)
                 | OldBody::Genesis(_)
                 | OldBody::Policy(_)
+                | OldBody::Renamed(_)
                 | OldBody::Dropped => {}
             }
         }
@@ -1094,7 +1163,6 @@ fn folded(state: &State, rename: &impl Fn(EventId) -> EventId) -> Folded {
                 .map(|(step, mark)| (*step, *mark.value()))
                 .collect();
             let fields = vec![
-                ("type", text(&item.item_type)),
                 ("title", text(item.title.value())),
                 ("body", text(item.body.value().body.render())),
                 ("state", text(item.state.value())),
@@ -1108,10 +1176,6 @@ fn folded(state: &State, rename: &impl Fn(EventId) -> EventId) -> Folded {
                     text(item.requires.values().collect::<Vec<_>>()),
                 ),
                 ("dependencies", text(depends_on)),
-                (
-                    "superseded item",
-                    text(item.supersedes.value().map(item_id)),
-                ),
                 ("archived", text(item.archived.value().is_some())),
                 ("ticked steps", text(marks)),
                 ("comments", text(comments)),
@@ -1155,7 +1219,8 @@ mod tests {
     use crate::event::DeviceProfile;
     use crate::testing::{Fixture, comment, create, create_with_body, define_agent, start_session};
 
-    /// The line `wf export` of version 1 wrote for `event`, as far as an import reads it.
+    /// The line `wf export` writes for `event`, marked as of version 2, as far as an import reads
+    /// it: an `ItemCreated` without a type or a recovery level reads as one of a task without one.
     fn exported(event: &Event) -> ExportedEvent {
         struct Payload<'a>(&'a EventBody);
         impl serde::Serialize for Payload<'_> {
@@ -1185,14 +1250,9 @@ mod tests {
     fn the_events_of_every_device_are_signed_by_this_one_and_the_items_kept() {
         let fixture = Fixture::new(2);
         let mut state = fixture.state();
-        let first = fixture.apply(&mut state, 1, 2_000, create("task", "First"));
+        let first = fixture.apply(&mut state, 1, 2_000, create("First"));
         let reference = format!("after #{}", &ItemId::from(first.id()).to_string()[..6]);
-        let second = fixture.apply(
-            &mut state,
-            0,
-            3_000,
-            create_with_body("task", "Second", &reference),
-        );
+        let second = fixture.apply(&mut state, 0, 3_000, create_with_body("Second", &reference));
         let said = fixture.apply(&mut state, 1, 4_000, comment(first.id().into(), "hi"));
         let profile = fixture.apply(
             &mut state,
@@ -1246,7 +1306,7 @@ mod tests {
         let fixture = Fixture::new(1);
         let mut state = fixture.state();
         let agent = fixture.apply(&mut state, 0, 2_000, define_agent("coder"));
-        let item = fixture.apply(&mut state, 0, 3_000, create("task", "First"));
+        let item = fixture.apply(&mut state, 0, 3_000, create("First"));
         let started = fixture.apply(
             &mut state,
             0,
@@ -1271,7 +1331,7 @@ mod tests {
                 2_000,
             )
             .unwrap()
-            .sign(&fixture.member_device, create("task", "Theirs"))
+            .sign(&fixture.member_device, create("Theirs"))
             .unwrap();
         let error = export(&fixture, &[created])
             .resign(&fixture.devices[0], &fixture.founder)
@@ -1293,12 +1353,107 @@ mod tests {
         assert!(matches!(error, ResignError::NotFounder(_)), "{error}");
     }
 
+    /// What `wf export` of version 2 wrote for a workforce of one device, founded by the
+    /// `@ada` of [`Fixture`], on the policy the workforce this item was written in ran on: a task
+    /// that another depends on, with a reference to it in its body; a draft, which depends on a
+    /// decision; a decision superseded by another, then done; a distill; a session, ended.
+    const EXPORT_OF_VERSION_TWO: &str = include_str!("resign/export-v2.jsonl");
+
+    fn by_title<'a>(state: &'a State, title: &str) -> &'a crate::item::Item {
+        state
+            .live_items()
+            .find(|item| item.title() == title)
+            .unwrap_or_else(|| panic!("no item {title}"))
+    }
+
     #[test]
-    fn states_are_read_by_their_old_names() {
-        assert_eq!(state_as_written("in_progress"), ItemState::Active);
-        assert_eq!(state_as_written("in_review"), ItemState::Review);
-        assert_eq!(state_as_written("ratified"), ItemState::Done);
-        assert_eq!(state_as_written("rejected"), ItemState::Cancelled);
-        assert_eq!(state_as_written("open"), ItemState::Open);
+    fn an_export_of_version_two_becomes_tasks_without_types_or_supersedes() {
+        let lines = EXPORT_OF_VERSION_TWO
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let export = Export::read(lines).unwrap();
+        let fixture = Fixture::new(1);
+        let resigned = export
+            .resign(&fixture.devices[0], &fixture.founder)
+            .unwrap();
+        assert_eq!(resigned.dropped.get("ItemLinked (supersedes)"), Some(&1));
+        let mut state = State::new();
+        for event in &resigned.events {
+            assert_eq!(event.content.v, EVENT_VERSION);
+            state.receive(event.clone(), Trust::Untrusted).unwrap();
+        }
+
+        let states: BTreeMap<&str, ItemState> = state
+            .live_items()
+            .map(|item| (item.title(), item.state()))
+            .collect();
+        assert_eq!(
+            states,
+            BTreeMap::from([
+                ("First", ItemState::Done),
+                ("Second", ItemState::Open),
+                ("Draft", ItemState::Draft),
+                ("Old decision", ItemState::Done),
+                ("New decision", ItemState::Review),
+                ("Distill", ItemState::Open),
+            ])
+        );
+        let first = by_title(&state, "First");
+        let second = by_title(&state, "Second");
+        assert_eq!(
+            second.depends_on().values().collect::<Vec<_>>(),
+            [&first.id()]
+        );
+        assert_eq!(
+            second.body().render(),
+            format!("after #{}\n\n- [ ] one step", &first.id().to_string()[..6])
+        );
+        assert_eq!(second.lane().map(LaneName::as_str), Some("meta"));
+        assert_eq!(
+            second.review_level().map(ReviewLevelName::as_str),
+            Some("light")
+        );
+        assert_eq!(second.labels().values().count(), 1);
+        assert_eq!(second.requires().values().count(), 1);
+        let decision = by_title(&state, "New decision").id();
+        assert_eq!(
+            by_title(&state, "Draft")
+                .depends_on()
+                .values()
+                .collect::<Vec<_>>(),
+            [&decision]
+        );
+
+        // The task type reviewed nothing and named no recovery level, so the principal decided
+        // after the first attempt: the policy says so without types.
+        let policy = &state.policy().unwrap().policy;
+        assert_eq!(policy.tasks.review.as_str(), "none");
+        assert_eq!(policy.tasks.recovery.as_str(), "none");
+        assert_eq!(
+            policy.recovery_level(&policy.tasks.recovery).unwrap().steps,
+            [RecoveryStep::Principal]
+        );
+        assert!(!first.needs_review(policy));
+    }
+
+    #[test]
+    fn a_policy_with_types_names_the_levels_of_its_task_type() {
+        let old = "[lanes.default]\n[lanes.supervision]\n\n\
+                   [[review]]\nname = \"manual\"\nsteps = [\"principal\"]\n\n\
+                   [[recovery]]\nname = \"twice\"\nsteps = [\"retry\", \"principal\"]\n\n\
+                   # A type lists the states it uses.\n\
+                   [types.task]\nlane = \"default\"\nreview = \"manual\"\nrecovery = \"twice\"\n\
+                   initial = \"open\"\nstates = [\"open\"]\n";
+        let new = policy_without_types(old).unwrap();
+        assert!(
+            !new.contains("types") && !new.contains("A type lists"),
+            "{new}"
+        );
+        let policy = Policy::parse(&new).unwrap();
+        assert_eq!(policy.tasks.review.as_str(), "manual");
+        assert_eq!(policy.tasks.recovery.as_str(), "twice");
+        assert_eq!(policy.recovery.len(), 1);
+        assert_eq!(policy_without_types(&new).unwrap(), new);
     }
 }

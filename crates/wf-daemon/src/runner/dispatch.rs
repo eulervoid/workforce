@@ -576,7 +576,7 @@ mod tests {
         scene.machine_config("[notify]\ncommand = [\"true\"]\n");
         let founder = scene.fixture.founder_actor();
         let item: ItemId = scene
-            .write(0, founder.clone(), create("task", "work"))
+            .write(0, founder.clone(), create("work"))
             .await
             .id()
             .into();

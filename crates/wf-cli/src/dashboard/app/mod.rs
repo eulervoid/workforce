@@ -170,11 +170,10 @@ pub fn items_filter(filter: &str) -> (SearchedText, &str) {
 }
 
 /// The groupings `o` goes through, in order.
-const GROUPINGS: [ItemGrouping; 4] = [
+const GROUPINGS: [ItemGrouping; 3] = [
     ItemGrouping::State,
     ItemGrouping::Lane,
     ItemGrouping::Priority,
-    ItemGrouping::Type,
 ];
 
 /// The orders `O` goes through, in order.

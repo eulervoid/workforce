@@ -71,7 +71,7 @@ fn a_joined_member_writes_events_and_invites_their_own_devices() {
         Some(MentionTarget::Principal(hopper.key()))
     );
 
-    let item = author(&state, &laptop, &hopper, 2_002, create("task", "by hopper"));
+    let item = author(&state, &laptop, &hopper, 2_002, create("by hopper"));
     assert_eq!(receive(&mut state, item.clone()), Ok(Disposition::Applied));
     let written = state
         .live_items()
@@ -129,13 +129,7 @@ fn a_join_that_arrives_before_its_invite_waits_for_it() {
     let joined = fixture.join_member(&state, &laptop, &hopper, &invite, &secret, 2_001);
     let mut joined_state = state.clone();
     receive(&mut joined_state, joined.clone()).unwrap();
-    let item = author(
-        &joined_state,
-        &laptop,
-        &hopper,
-        2_002,
-        create("task", "early"),
-    );
+    let item = author(&joined_state, &laptop, &hopper, 2_002, create("early"));
 
     let mut late = fixture.state();
     assert_eq!(receive(&mut late, item.clone()), Ok(Disposition::Pending));

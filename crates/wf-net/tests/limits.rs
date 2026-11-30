@@ -47,7 +47,7 @@ async fn sync_log_of(count: usize, body_len: usize) {
             &mut state,
             0,
             2_000 + index as u64,
-            create_with_body("task", &format!("task {index}"), &text),
+            create_with_body(&format!("task {index}"), &text),
         );
         full.lock().receive(event).unwrap();
     }

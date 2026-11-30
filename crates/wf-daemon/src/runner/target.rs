@@ -1232,7 +1232,7 @@ mod tests {
         let founder = scene.fixture.founder_actor();
         scene.write(0, founder.clone(), define_agent("coder")).await;
         let item: ItemId = scene
-            .write(0, founder.clone(), create("task", "work"))
+            .write(0, founder.clone(), create("work"))
             .await
             .id()
             .into();
@@ -1289,7 +1289,7 @@ mod tests {
         let founder = scene.fixture.founder_actor();
         scene.write(0, founder.clone(), define_agent("coder")).await;
         let item: ItemId = scene
-            .write(0, founder.clone(), create("task", "work"))
+            .write(0, founder.clone(), create("work"))
             .await
             .id()
             .into();
@@ -1350,7 +1350,7 @@ mod tests {
         let founder = scene.fixture.founder_actor();
         scene.write(0, founder.clone(), define_agent("coder")).await;
         let item: ItemId = scene
-            .write(0, founder.clone(), create("task", "work"))
+            .write(0, founder.clone(), create("work"))
             .await
             .id()
             .into();
@@ -1419,11 +1419,7 @@ mod tests {
     async fn the_earliest_claim_of_a_device_that_is_there_holds_a_merge() {
         let mut scene = Scene::new().await;
         let founder = scene.fixture.founder_actor();
-        let item: ItemId = scene
-            .write(0, founder, create("task", "work"))
-            .await
-            .id()
-            .into();
+        let item: ItemId = scene.write(0, founder, create("work")).await.id().into();
         let reviewed = scene.repository.main();
         let principal = scene.fixture.founder.key();
         assert!(!hold(&scene, principal, item, reviewed, Claiming::Keep).await);
@@ -1458,11 +1454,7 @@ mod tests {
     async fn a_device_claims_no_merge_before_it_has_the_commit() {
         let mut scene = Scene::new().await;
         let founder = scene.fixture.founder_actor();
-        let item: ItemId = scene
-            .write(0, founder, create("task", "work"))
-            .await
-            .id()
-            .into();
+        let item: ItemId = scene.write(0, founder, create("work")).await.id().into();
         let principal = scene.fixture.founder.key();
         let reviewed = scene.repository.work("reviewed", "reviewed.txt", "x\n");
         assert!(!hold(&scene, principal, item, reviewed, Claiming::Claim).await);

@@ -187,7 +187,6 @@ fn bodies() -> Vec<EventBody> {
             },
         )),
         EventBody::ItemCreated(ItemCreated {
-            item_type: TypeName::new("task").unwrap(),
             title: "t".into(),
             body: "- [ ] step".into(),
             priority: Some(Priority::P2),
@@ -195,6 +194,7 @@ fn bodies() -> Vec<EventBody> {
             labels: vec![Label::new("db").unwrap()],
             requires: vec![Requirement::new("gpu").unwrap()],
             review: Some(ReviewLevelName::new("strict").unwrap()),
+            recovery: Some(RecoveryLevelName::new("diagnose").unwrap()),
             state: ItemState::Draft,
         }),
         EventBody::ItemEdited(ItemEdited {
@@ -209,7 +209,10 @@ fn bodies() -> Vec<EventBody> {
         }),
         EventBody::ItemLinked(ItemLinked {
             item,
-            link: Link::Supersedes(ItemId::from_bytes([4; 32])),
+            depends_on: SetChange::Remove {
+                value: ItemId::from_bytes([4; 32]),
+                observed: vec![EventId::from_bytes([5; 32])],
+            },
         }),
         EventBody::ItemArchived(ItemRef { item }),
         EventBody::ItemUnarchived(ItemRef { item }),

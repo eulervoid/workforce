@@ -3,7 +3,7 @@ source: crates/wf-cli/tests/schemas.rs
 expression: "Envelope::new(view::stats_view(&state, 10_000))"
 ---
 {
-  "schema": 11,
+  "schema": 12,
   "data": {
     "workforce": {
       "done_lately": 0,
@@ -79,8 +79,7 @@ expression: "Envelope::new(view::stats_view(&state, 10_000))"
     ],
     "items": [
       {
-        "id": "rzq4ahyuygzloz63xxspqhty5rktmtc6fqbc73773rhbu7flbiyq",
-        "type": "task",
+        "id": "73ugvi4ns7zkfjb2ojdjpw6g6wcuhnc3ulsykthyxeewzuo5hzpa",
         "title": "Implement feed sync",
         "state": "open",
         "priority": "P2",

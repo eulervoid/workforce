@@ -35,20 +35,19 @@ fn scenario() -> Scenario {
     };
 
     apply(&mut state, define_agent("coder"));
-    let dependency: ItemId = apply(&mut state, create("task", "Pick a hash for event ids"))
+    let dependency: ItemId = apply(&mut state, create("Pick a hash for event ids"))
         .id()
         .into();
     let task: ItemId = apply(
         &mut state,
         create_with_body(
-            "task",
             "Implement feed sync",
             &format!("blocked on #{}, ask @coder", dependency.short()),
         ),
     )
     .id()
     .into();
-    let done: ItemId = apply(&mut state, create("task", "Write spec")).id().into();
+    let done: ItemId = apply(&mut state, create("Write spec")).id().into();
     apply(&mut state, edit(task, Change::Priority(Some(Priority::P1))));
     apply(&mut state, depends_on(task, dependency));
     apply(
@@ -198,9 +197,7 @@ fn a_pull_request_at_the_origin() {
         event
     };
     apply(&mut state, define_agent("coder"));
-    let task: ItemId = apply(&mut state, create("task", "Implement feed sync"))
-        .id()
-        .into();
+    let task: ItemId = apply(&mut state, create("Implement feed sync")).id().into();
     let session = apply(&mut state, start_session("coder", task)).id().into();
     apply(&mut state, moved(task, ItemState::Review));
     let reviewed = CommitId::Git("00112233445566778899aabbccddeeff00112233".parse().unwrap());
@@ -279,9 +276,7 @@ fn outcomes_in_the_log() {
         event
     };
     apply(&mut state, define_agent("coder"));
-    let item: ItemId = apply(&mut state, create("task", "Implement feed sync"))
-        .id()
-        .into();
+    let item: ItemId = apply(&mut state, create("Implement feed sync")).id().into();
     let session = apply(&mut state, start_session("coder", item)).id().into();
     let note = apply(&mut state, comment(item, "the relay is down"))
         .id()
@@ -326,7 +321,7 @@ fn sessions() {
     let mut state = fixture.state();
     fixture.apply(&mut state, 0, 2_000, define_agent("coder"));
     let item: ItemId = fixture
-        .apply(&mut state, 0, 3_000, create("task", "Implement feed sync"))
+        .apply(&mut state, 0, 3_000, create("Implement feed sync"))
         .id()
         .into();
     let known = fixture.apply(&mut state, 0, 4_000, start_session("coder", item));
@@ -348,7 +343,7 @@ fn agent_detail() {
     apply(&mut state, 2_000, define_agent("coder"));
     apply(&mut state, 3_000, define_agent_with("coder", &["rust"]));
     let item: ItemId = fixture
-        .apply(&mut state, 0, 4_000, create("task", "Implement feed sync"))
+        .apply(&mut state, 0, 4_000, create("Implement feed sync"))
         .id()
         .into();
     apply(&mut state, 5_000, start_session("coder", item));

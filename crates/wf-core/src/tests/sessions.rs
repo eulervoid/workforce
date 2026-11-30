@@ -21,7 +21,7 @@ fn with_task() -> (Fixture, State, ItemId) {
     let fixture = Fixture::new(2);
     let mut state = fixture.state();
     fixture.apply(&mut state, 0, 2_000, define_agent("coder"));
-    let task = item_id(&fixture.apply(&mut state, 0, 2_001, create("task", "work")));
+    let task = item_id(&fixture.apply(&mut state, 0, 2_001, create("work")));
     (fixture, state, task)
 }
 
@@ -367,7 +367,7 @@ mod actors {
     #[test]
     fn a_session_cannot_finish_its_own_item_but_can_finish_others() {
         let (fixture, mut state, task, session) = working();
-        let other = item_id(&fixture.apply(&mut state, 0, 3_002, create("task", "other")));
+        let other = item_id(&fixture.apply(&mut state, 0, 3_002, create("other")));
         assert_eq!(
             check(&fixture, &state, 0, session, &moved(task, ItemState::Done)),
             Err(PolicyViolation::SessionFinishesItsItem)
@@ -479,7 +479,7 @@ mod reports {
             &mut state,
             0,
             2_001,
-            create_with_body("task", "work", &format!("- [ ] {STEP}\n")),
+            create_with_body("work", &format!("- [ ] {STEP}\n")),
         ));
         let session =
             session_id(&fixture.apply(&mut state, 0, 3_000, start_session("coder", task)));
@@ -627,7 +627,7 @@ mod review_levels {
             &mut state,
             0,
             2_002,
-            create_reviewed("task", "reviewed work", "standard"),
+            create_reviewed("reviewed work", "standard"),
         ));
         (fixture, state, task)
     }
@@ -648,9 +648,9 @@ mod review_levels {
 
     #[test]
     fn items_name_levels_that_exist() {
-        let (fixture, mut state, task) = setup();
+        let (_, state, task) = setup();
         let ghost = ReviewLevelName::new("ghost").unwrap();
-        let mut created = create("task", "x");
+        let mut created = create("x");
         if let crate::event::EventBody::ItemCreated(created) = &mut created {
             created.review = Some(ghost.clone());
         }
@@ -675,14 +675,6 @@ mod review_levels {
             Ok(())
         );
         assert_eq!(state.check_policy(&review_of(task, None)), Ok(()));
-
-        let distill = item_id(&fixture.apply(&mut state, 0, 2_003, create("distill", "sum up")));
-        assert_eq!(
-            state.check_policy(&review_of(distill, Some("light"))),
-            Err(PolicyViolation::ReviewWithoutReviewState {
-                type_name: crate::name::TypeName::new("distill").unwrap()
-            })
-        );
     }
 
     #[test]
@@ -708,6 +700,16 @@ mod review_levels {
         assert_eq!(
             check_as(&fixture, &state, "coder", session, &recovery(Some("none"))),
             Err(PolicyViolation::AgentChangesRecovery(task))
+        );
+        let crate::event::EventBody::ItemCreated(mut created) = create("split off") else {
+            unreachable!()
+        };
+        created.recovery = Some("none".parse().unwrap());
+        let created = crate::event::EventBody::ItemCreated(created);
+        assert_eq!(state.check_policy(&created), Ok(()));
+        assert_eq!(
+            check_as(&fixture, &state, "coder", session, &created),
+            Err(PolicyViolation::AgentSetsRecovery)
         );
     }
 
@@ -742,7 +744,7 @@ mod review_levels {
             &mut state,
             0,
             2_010,
-            create_reviewed("task", "someone else's", "critical"),
+            create_reviewed("someone else's", "critical"),
         ));
         let session =
             session_id(&fixture.apply(&mut state, 0, 3_000, start_session("coder", task)));

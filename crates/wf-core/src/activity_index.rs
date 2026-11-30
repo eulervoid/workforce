@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 
 use crate::crdt::SetChange;
-use crate::event::{Change, Event, EventBody, Link};
+use crate::event::{Change, Event, EventBody};
 use crate::id::{HashId, ItemId, MIN_PREFIX_LEN};
 use crate::item::ItemEntry;
 use crate::state::State;
@@ -60,11 +60,10 @@ impl ActivityIndex {
                 (!bodies.is_empty()).then(|| bodies.join("\n"))
             }
             EventBody::ItemLinked(linked) => {
-                match &linked.link {
-                    Link::DependsOn(SetChange::Add(target)) | Link::Supersedes(target) => {
+                match &linked.depends_on {
+                    SetChange::Add(target) | SetChange::Remove { value: target, .. } => {
                         items.push(*target);
                     }
-                    Link::DependsOn(SetChange::Remove { value, .. }) => items.push(*value),
                 }
                 None
             }

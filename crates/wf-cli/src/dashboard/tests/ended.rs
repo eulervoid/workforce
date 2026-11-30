@@ -176,9 +176,7 @@ fn a_session_in_view_has_a_successor_once_it_ended_and_its_item_went_on() {
     let mut state = fixture.state();
     let apply = |state: &mut State, now_ms, body| fixture.apply(state, 0, now_ms, body);
     apply(&mut state, 1_000, define_agent("coder"));
-    let item = apply(&mut state, 1_000, create("task", "Parse"))
-        .id()
-        .into();
+    let item = apply(&mut state, 1_000, create("Parse")).id().into();
     let stopped: SessionId = apply(&mut state, 2_000, start_session("coder", item))
         .id()
         .into();

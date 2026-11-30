@@ -81,7 +81,6 @@ fn request_for(command: &str, cwd: &Path) -> DeciderRequest {
         item: ItemContext {
             id: String::new(),
             title: "a test of the permission chain".to_string(),
-            item_type: "task".to_string(),
             state: "active".to_string(),
         },
         session: String::new(),

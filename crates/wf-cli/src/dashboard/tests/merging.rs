@@ -98,7 +98,7 @@ fn the_snapshot_shows_the_merges_of_items_in_review_and_their_line_in_the_item_d
         event
     };
     let in_review = |state: &mut wf_core::state::State, title: &str| -> ItemId {
-        let id: ItemId = apply(state, create("task", title)).id().into();
+        let id: ItemId = apply(state, create(title)).id().into();
         apply(state, moved(id, ItemState::Review));
         id
     };

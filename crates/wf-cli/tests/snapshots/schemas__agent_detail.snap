@@ -3,7 +3,7 @@ source: crates/wf-cli/tests/schemas.rs
 expression: "Envelope::new(detail.unwrap())"
 ---
 {
-  "schema": 11,
+  "schema": 12,
   "data": {
     "id": "@ada/coder",
     "harness": "opencode",
@@ -55,9 +55,9 @@ expression: "Envelope::new(detail.unwrap())"
     },
     "sessions": [
       {
-        "id": "n6yxyleowembwzxfaigod7raxdwv3wkhiyrg6r24g37qgty274ga",
+        "id": "ups2pmhpzcgluvrhncq4lcy25dbxq4jvjoxb2ek2jj6py5pay4ta",
         "agent": "@ada/coder",
-        "item": "xg5alixmuq43wzgawyge2zucl2gmt4zugsq5he7vkw66av5xqyta",
+        "item": "mhh3lhzv75agwsfo7bjtkmssejqbhhar62cavsppa5wjs65dii4a",
         "title": "Implement feed sync",
         "role": "work",
         "status": "live",

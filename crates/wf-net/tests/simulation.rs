@@ -93,7 +93,7 @@ impl Cluster {
                 })),
             ),
             (3, Some(item)) => moved(item, ItemState::Done),
-            _ => create("task", &format!("task {}", self.clock)),
+            _ => create(&format!("task {}", self.clock)),
         };
         self.clock += 1;
         let result = replica.author(
@@ -314,7 +314,7 @@ fn missing_parents_are_fetched_by_id() {
             .map(|index| {
                 cluster
                     .fixture
-                    .apply(&mut author, 0, 2_000 + index, create("task", "t"))
+                    .apply(&mut author, 0, 2_000 + index, create("t"))
             })
             .collect();
         // Peer 1 forked off after the first event with an event of its own, so it is level with
@@ -337,7 +337,7 @@ fn missing_parents_are_fetched_by_id() {
             .unwrap();
         let branch = cluster
             .fixture
-            .apply(&mut other, 0, 3_000, create("task", "branch"));
+            .apply(&mut other, 0, 3_000, create("branch"));
         cluster.peers[1].replica.lock().receive(branch).unwrap();
 
         cluster.reconnect_everyone().await;

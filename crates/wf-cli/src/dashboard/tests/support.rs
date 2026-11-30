@@ -99,7 +99,6 @@ pub(super) fn find(app: &mut App, width: u16, height: u16, text: &str) -> (u16, 
 pub(super) fn item(seed: u8, title: &str) -> ItemRefView {
     ItemRefView {
         id: ItemId::from_bytes([seed; 32]),
-        item_type: "task".to_owned(),
         title: title.to_owned(),
         state: ItemState::Open,
         priority: None,
@@ -309,7 +308,7 @@ pub(super) fn with_links() -> Snapshot {
     snapshot.in_view = Some(item_in_view(
         spans,
         format!(
-            "◐ #{} (task:in_progress) Fix error spans\n  review: merged a8d49484\n\nAfter #{}, ask @ada/coder.\n\n  07:00  @ada/coder/{} · commented\n  07:01  @ada · moved to review\n",
+            "◐ #{} (active) Fix error spans\n  review: merged a8d49484\n\nAfter #{}, ask @ada/coder.\n\n  07:00  @ada/coder/{} · commented\n  07:01  @ada · moved to review\n",
             spans.short(),
             parse.short(),
             coder.short(),
@@ -467,7 +466,6 @@ pub(super) fn footer(app: &mut App, width: u16) -> String {
 pub(super) fn item_row(seed: u8, title: &str, state: ItemState) -> ItemSummary {
     ItemSummary {
         id: ItemId::from_bytes([seed; 32]),
-        item_type: "task".to_owned(),
         title: title.to_owned(),
         state,
         priority: None,

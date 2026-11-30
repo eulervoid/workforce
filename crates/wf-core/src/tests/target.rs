@@ -22,7 +22,7 @@ fn submitted() -> (Fixture, State, ItemId) {
     let mut state = fixture.state();
     fixture.apply(&mut state, 0, 2_000, define_agent("coder"));
     let task: ItemId = fixture
-        .apply(&mut state, 0, 2_001, create("task", "work"))
+        .apply(&mut state, 0, 2_001, create("work"))
         .id()
         .into();
     let session = fixture

@@ -258,7 +258,7 @@ mod tests {
         let fixture = Fixture::new(1);
         let mut state = fixture.state();
         let task: ItemId = fixture
-            .apply(&mut state, 0, 2_000, create("task", "work"))
+            .apply(&mut state, 0, 2_000, create("work"))
             .id()
             .into();
         let change = fixture.apply(&mut state, 0, 2_001, change_request(task, "rename"));

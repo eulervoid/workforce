@@ -1,6 +1,6 @@
 # Items
 
-An item is a piece of work, or a decision, written so that an agent can take it from start to
+An item is a task: a piece of work, written so that an agent can take it from start to
 submission in one session. Everything about it lives on the item: its description and steps, the
 comments and questions, the sessions that worked on it, the review, the merge.
 
@@ -20,8 +20,8 @@ EOF
 
 ```
 created #k3f7ab
- ITEM (TYPE:STATE)      PRIORITY  TITLE                      STEPS  BLOCKING
- ○ #k3f7ab (task:open)  P1        Parse durations in policy  0/3
+ ITEM (STATE)      PRIORITY  TITLE                      STEPS  BLOCKING
+ ○ #k3f7ab (open)  P1        Parse durations in policy  0/3
 ```
 
 The body is markdown. Every `- [ ]` line is a **step**: the agent ticks them off as it goes, and
@@ -31,10 +31,9 @@ can run in parallel, need a different review level or different capabilities.
 | Flag | Says |
 |---|---|
 | `--title`, `--body` | what the item is about; the body in markdown |
-| `--type` | `task` (the default), `decision`, `distill`, or a type of your policy |
-| `--priority` | `P0` (most urgent) to `P3` |
+| `--priority` | `P0` (most urgent) to `P3`; `P2` unless given |
 | `--label` | a label; repeat for several |
-| `--lane` | the lane whose agents take it, instead of its type's |
+| `--lane` | the lane whose agents take it, instead of the policy's for tasks |
 | `--requires` | what an agent or machine needs to take it, such as `rust` or `gpu`; repeat for several |
 | `--review` | its review level, such as `light` or `critical` |
 | `--recovery` | what happens when a session ends without finishing, such as `diagnose` |
@@ -66,19 +65,17 @@ them with verbs:
 ```sh
 wf item open k3f7 a8c2           # release drafts, or reopen items
 wf item draft k3f7               # hold back as a draft
-wf item done k3f7                # finish without a session; for a decision: accept it
-wf item cancel k3f7              # cancel; for a decision: reject it. A session on it stops after its turn
+wf item done k3f7                # finish without a session
+wf item cancel k3f7              # cancel; a session on it stops after its turn
 ```
 
-Each takes `--note` to say why. A type lists the states it uses: a `decision` starts in `review`, as
-a proposal, and is accepted with `wf item done` or rejected with `wf item cancel`.
+Each takes `--note` to say why.
 
 ## Dependencies
 
 ```sh
 wf item link k3f7 --depends-on a8c2         # k3f7 cannot start before a8c2 is done
 wf item link k3f7 --remove-depends-on a8c2
-wf item link d9e1 --supersedes d2f4         # for decisions: d9e1 replaces d2f4
 ```
 
 An open item is **ready** when all its dependencies are done and no blocker is open. It is
@@ -106,7 +103,7 @@ only in comments; an item id (`#k3f7`) in the query finds that item. Under each 
 of each field that matched, with the words highlighted, and the author for a comment. Archived items
 are included with `--archived`.
 
-`--group-by` takes `state`, `readiness`, `label`, `type`, `lane` or `priority`.
+`--group-by` takes `state`, `readiness`, `label`, `lane` or `priority`.
 
 `--sort` orders the items within each group, and `--json` lists them in that order:
 

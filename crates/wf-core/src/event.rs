@@ -18,12 +18,12 @@ use crate::identity::{
 use crate::item::{ItemState, Priority};
 use crate::name::{
     AgentName, CommandName, Handle, HarnessName, Label, LaneName, NameError, RecoveryLevelName,
-    Requirement, ReviewLevelName, TypeName,
+    Requirement, ReviewLevelName,
 };
 use crate::session::{CommitId, EndReason, SessionRole, Verdict};
 use crate::usage::{ToolTime, Usage};
 
-pub const EVENT_VERSION: u16 = 2;
+pub const EVENT_VERSION: u16 = 3;
 
 /// Longer events are refused at admission, so every event fits a sync frame with room to spare.
 pub const MAX_EVENT_LEN: usize = 1024 * 1024;
@@ -184,15 +184,16 @@ pub struct ForkAnnounced {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ItemCreated {
-    pub item_type: TypeName,
     pub title: String,
     pub body: String,
     pub priority: Option<Priority>,
     pub lane: Option<LaneName>,
     pub labels: Vec<Label>,
     pub requires: Vec<Requirement>,
-    /// The review level the item needs; `None` for none.
+    /// The review level of the item; `None` for the policy's for tasks.
     pub review: Option<ReviewLevelName>,
+    /// The recovery level of the item; `None` for the policy's for tasks.
+    pub recovery: Option<RecoveryLevelName>,
     pub state: ItemState,
 }
 
@@ -212,7 +213,7 @@ pub enum Change {
         step: StepId,
         done: bool,
     },
-    /// The recovery level of the item; `None` goes back to its type's.
+    /// The recovery level of the item; `None` goes back to the policy's for tasks.
     RecoveryLevel(Option<RecoveryLevelName>),
 }
 
@@ -232,18 +233,12 @@ pub struct ItemMoved {
     pub because: Option<CommentId>,
 }
 
-/// Relations that change behaviour. Informational relations are derived from text instead.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Link {
-    DependsOn(SetChange<ItemId>),
-    /// The item supersedes the target decision. Cannot be removed.
-    Supersedes(ItemId),
-}
-
+/// The one relation that changes behaviour. Informational relations are derived from text
+/// instead.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ItemLinked {
     pub item: ItemId,
-    pub link: Link,
+    pub depends_on: SetChange<ItemId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1088,7 +1083,7 @@ mod tests {
     }
 
     const GOLDEN_LEN: usize = 343;
-    const GOLDEN_ID: &str = "bf5uamsdesx7ridz3onx674my2in6unhwqjvxlbfbzipcssa34pa";
+    const GOLDEN_ID: &str = "znuclnmirjao7zap4ul7w6oq6aby6gmdlwzsxcru6t4aaqvhmtza";
 
     #[test]
     fn round_trips_and_verifies() {

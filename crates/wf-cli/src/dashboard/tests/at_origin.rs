@@ -138,7 +138,7 @@ fn the_snapshot_has_what_waits_at_the_origin_and_the_item_says_it_in_its_notices
     };
     apply(&mut state, define_agent("coder"));
     let mut approved = |state: &mut wf_core::state::State, title: &str| -> ItemId {
-        let id: ItemId = apply(state, create("task", title)).id().into();
+        let id: ItemId = apply(state, create(title)).id().into();
         let session = apply(state, start_session("coder", id)).id().into();
         apply(state, moved(id, ItemState::Review));
         let reviewed = CommitId::Git("00112233445566778899aabbccddeeff00112233".parse().unwrap());

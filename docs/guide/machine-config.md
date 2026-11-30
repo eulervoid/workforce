@@ -296,7 +296,7 @@ git config gpg.ssh.allowedSignersFile .git/allowed_signers
 ## Notifications
 
 With a command under `[notify]`, the daemon runs it once for each new entry of `wf inbox`: a
-blocker, a proposal to decide, a review that is yours, sessions that did not
+blocker, a review that is yours, sessions that did not
 finish, a comment that mentions you, a draft an agent wrote, a permission request.
 
 ```toml
@@ -307,7 +307,7 @@ command = ["terminal-notifier", "-title", "wf: {title}", "-message", "{what}"]  
 ```
 
 The command runs without a shell. In its arguments, `{kind}`, `{item}`, `{title}` and `{what}` are
-replaced as `wf inbox` shows them; `{kind}` is one of `blocker`, `proposal`, `principal_review`,
+replaced as `wf inbox` shows them; `{kind}` is one of `blocker`, `principal_review`,
 `merge`, `recovery`, `mention`, `draft` and `permission`. What it already told you of is not told again after a
 restart. A command that fails is logged in the daemon's log.
 
@@ -335,7 +335,7 @@ priority.p1 = "bold yellow"
 |---|---|---|
 | `background` | `"none"` | behind every cell of the dashboard, popups included; one colour |
 | `text` | the terminal's | text with no other style, in the dashboard |
-| `text_dimmed` | `dim` | secondary text: types, counts, hints, timestamps |
+| `text_dimmed` | `dim` | secondary text: counts, hints, timestamps |
 | `text_bold` | `bold` | names, titles, headings, markdown bold |
 | `divider` | `dim` | rules, pane separators, the frames of popups |
 | `link` | `ul` | what the pointer is over, in the dashboard |

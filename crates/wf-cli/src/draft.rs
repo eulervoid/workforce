@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use wf_core::crdt::SetChange;
 use wf_core::event::Change;
 use wf_core::item::{Item, ItemState, Priority};
-use wf_core::name::{Label, LaneName, RecoveryLevelName, Requirement, ReviewLevelName, TypeName};
+use wf_core::name::{Label, LaneName, RecoveryLevelName, Requirement, ReviewLevelName};
 
 const FENCE: &str = "+++";
 
@@ -22,9 +22,9 @@ pub struct Draft {
     pub lane: Option<LaneName>,
     pub labels: BTreeSet<Label>,
     pub requires: BTreeSet<Requirement>,
-    /// The item's own review level, not the one it gets from its type.
+    /// The item's own review level, not the one it gets from the policy's `[tasks]`.
     pub review: Option<ReviewLevelName>,
-    /// The item's own recovery level, not the one it gets from its type.
+    /// The item's own recovery level, not the one it gets from the policy's `[tasks]`.
     pub recovery: Option<RecoveryLevelName>,
 }
 
@@ -33,8 +33,6 @@ pub struct Draft {
 #[serde(deny_unknown_fields)]
 struct FrontMatter {
     title: String,
-    #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
-    item_type: Option<TypeName>,
     /// Only for a new item; an existing one is moved with `wf item open`, `draft`, `done` and
     /// `cancel`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -72,11 +70,8 @@ impl Draft {
     }
 
     pub fn from_markdown(text: &str) -> anyhow::Result<Self> {
-        let (new, draft) = Self::parse(text)?;
-        if new.item_type.is_some() {
-            bail!("the type of an existing item cannot be changed");
-        }
-        if new.state.is_some() {
+        let (state, draft) = Self::parse(text)?;
+        if state.is_some() {
             bail!(
                 "the state of an existing item is not edited; move it with `wf item open`, `wf item draft`, `wf item done` or `wf item cancel`"
             );
@@ -87,8 +82,9 @@ impl Draft {
     /// TOML has no null, so unset fields appear as commented-out hints.
     fn render(&self, new: Option<&NewItemDraft>) -> anyhow::Result<String> {
         let mut front_matter = toml::to_string(&FrontMatter {
-            item_type: new.map(|new| new.item_type.clone()),
-            state: new.and_then(|new| new.state),
+            state: new
+                .map(|new| new.state)
+                .filter(|state| *state != ItemState::Open),
             title: self.title.clone(),
             priority: self.priority,
             lane: self.lane.clone(),
@@ -109,7 +105,7 @@ impl Draft {
         if self.recovery.is_none() {
             front_matter.push_str("# recovery = \"standard\"\n");
         }
-        if new.is_some_and(|new| new.state.is_none()) {
+        if new.is_some_and(|new| new.state == ItemState::Open) {
             front_matter
                 .push_str("# state = \"draft\"  # nothing starts a draft until `wf item open`\n");
         }
@@ -119,7 +115,8 @@ impl Draft {
         ))
     }
 
-    fn parse(text: &str) -> anyhow::Result<(Created, Self)> {
+    /// The draft, and the state its front matter names, which only a new item has.
+    fn parse(text: &str) -> anyhow::Result<(Option<ItemState>, Self)> {
         let mut lines = text.split_inclusive('\n');
         if lines.next().map(str::trim_end) != Some(FENCE) {
             bail!("the draft must start with a `{FENCE}` line before the TOML front matter");
@@ -151,11 +148,7 @@ impl Draft {
             review: front_matter.review,
             recovery: front_matter.recovery,
         };
-        let created = Created {
-            item_type: front_matter.item_type,
-            state: front_matter.state,
-        };
-        Ok((created, draft))
+        Ok((front_matter.state, draft))
     }
 
     /// The edits that turn `item` into this draft. Removals name the adds the item currently has.
@@ -196,19 +189,11 @@ impl Draft {
     }
 }
 
-/// What only the front matter of a new item says.
-struct Created {
-    item_type: Option<TypeName>,
-    state: Option<ItemState>,
-}
-
-/// A draft of an item that does not exist yet, so it also says what type to create, and in what
-/// state.
+/// A draft of an item that does not exist yet, so it also says in what state to create it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewItemDraft {
-    pub item_type: TypeName,
-    /// `None` for the initial state of the type.
-    pub state: Option<ItemState>,
+    /// `open`, or `draft` to hold it back.
+    pub state: ItemState,
     pub draft: Draft,
 }
 
@@ -218,27 +203,11 @@ impl NewItemDraft {
     }
 
     pub fn from_markdown(text: &str) -> anyhow::Result<Self> {
-        match Draft::parse(text)? {
-            (
-                Created {
-                    item_type: Some(item_type),
-                    state,
-                },
-                draft,
-            ) => Ok(Self {
-                item_type,
-                state,
-                draft,
-            }),
-            (
-                Created {
-                    item_type: None, ..
-                },
-                _,
-            ) => {
-                bail!("the front matter needs a `type`, for example `type = \"task\"`")
-            }
-        }
+        let (state, draft) = Draft::parse(text)?;
+        Ok(Self {
+            state: state.unwrap_or(ItemState::Open),
+            draft,
+        })
     }
 }
 
@@ -252,12 +221,7 @@ mod tests {
     fn unchanged_drafts_make_no_changes_and_edits_become_changes() {
         let fixture = Fixture::new(1);
         let mut state = fixture.state();
-        let created = fixture.apply(
-            &mut state,
-            0,
-            2_000,
-            create_with_body("task", "Old", "text"),
-        );
+        let created = fixture.apply(&mut state, 0, 2_000, create_with_body("Old", "text"));
         let id = created.id().into();
         let ItemEntry::Live(item) = state.item(id).unwrap() else {
             panic!()
@@ -312,40 +276,38 @@ mod tests {
     }
 
     #[test]
-    fn new_item_drafts_carry_the_type() {
+    fn new_item_drafts_have_no_type() {
         let new = NewItemDraft {
-            item_type: TypeName::decision(),
-            state: None,
-            draft: Draft {
-                title: String::new(),
-                body: String::new(),
-                priority: None,
-                lane: None,
-                labels: BTreeSet::new(),
-                requires: BTreeSet::new(),
-                review: None,
-                recovery: None,
-            },
+            state: ItemState::Open,
+            draft: Draft::default(),
         };
         let text = new.to_markdown().unwrap();
-        assert!(text.starts_with("+++\ntitle = \"\"\ntype = \"decision\"\n"));
+        assert!(
+            !text.contains("\nstate ="),
+            "an open item names no state: {text}"
+        );
         assert_eq!(NewItemDraft::from_markdown(&text).unwrap(), new);
-        assert!(Draft::from_markdown(&text).is_err());
-        assert!(NewItemDraft::from_markdown("+++\ntitle = \"x\"\n+++\n").is_err());
+        let drafted = NewItemDraft {
+            state: ItemState::Draft,
+            ..new
+        };
+        let text = drafted.to_markdown().unwrap();
+        assert!(text.contains("\nstate = \"draft\"\n"), "{text}");
+        assert_eq!(NewItemDraft::from_markdown(&text).unwrap(), drafted);
+        assert!(NewItemDraft::from_markdown("+++\ntitle = \"x\"\ntype = \"task\"\n+++\n").is_err());
     }
 
     #[test]
     fn a_new_item_draft_can_hold_the_item_back() {
         let new = NewItemDraft {
-            item_type: TypeName::new("task").unwrap(),
-            state: None,
+            state: ItemState::Open,
             draft: Draft::from_markdown("+++\ntitle = \"x\"\n+++\n").unwrap(),
         };
         let text = new.to_markdown().unwrap();
         assert!(text.contains("\n# state = \"draft\""));
         let held = text.replace("# state = \"draft\"", "state = \"draft\"");
         let parsed = NewItemDraft::from_markdown(&held).unwrap();
-        assert_eq!(parsed.state, Some(ItemState::Draft));
+        assert_eq!(parsed.state, ItemState::Draft);
         assert!(
             parsed
                 .to_markdown()
@@ -354,10 +316,7 @@ mod tests {
         );
         assert!(Draft::from_markdown("+++\ntitle = \"x\"\nstate = \"done\"\n+++\n").is_err());
         assert!(
-            NewItemDraft::from_markdown(
-                "+++\ntitle = \"x\"\ntype = \"task\"\nstate = \"backlog\"\n+++\n"
-            )
-            .is_err()
+            NewItemDraft::from_markdown("+++\ntitle = \"x\"\nstate = \"backlog\"\n+++\n").is_err()
         );
     }
 }

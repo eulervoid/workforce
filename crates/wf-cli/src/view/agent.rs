@@ -237,8 +237,8 @@ mod tests {
                 max_sessions: 2,
             }),
         );
-        let first = apply(&mut state, create("task", "First")).id().into();
-        let second = apply(&mut state, create("task", "Second")).id().into();
+        let first = apply(&mut state, create("First")).id().into();
+        let second = apply(&mut state, create("Second")).id().into();
         let ended = apply(&mut state, start_session("coder", first)).id().into();
         apply(&mut state, end_session(ended, EndReason::Submitted));
         let live: wf_core::id::SessionId = apply(&mut state, start_session("coder", second))

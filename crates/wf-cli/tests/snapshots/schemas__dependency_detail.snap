@@ -3,10 +3,9 @@ source: crates/wf-cli/tests/schemas.rs
 expression: "Envelope::new(&detail)"
 ---
 {
-  "schema": 11,
+  "schema": 12,
   "data": {
-    "id": "n2vg4lqdbdmkpqarrb7wuislbqwmg5dv2hkyfzvgr65esvr3biaq",
-    "type": "task",
+    "id": "3mgisgr3zky33iv3v37zhgxaqnwsbgxcnbonhjmz3tb6sxmkbcba",
     "title": "Pick a hash for event ids",
     "state": "open",
     "priority": "P2",
@@ -15,8 +14,7 @@ expression: "Envelope::new(&detail)"
     "blocked_by": [],
     "blocking": [
       {
-        "id": "2lbfpsoalq4p2o3u4wyylr3p7gehgnkukhykd4y3gxujvsfswoeq",
-        "type": "task",
+        "id": "wxdseewqeuzo763zmjkjvt2d623hxs2uwj5hlqjtysp5gd7bbk2q",
         "title": "Implement feed sync",
         "state": "open",
         "priority": "P1"
@@ -33,7 +31,7 @@ expression: "Envelope::new(&detail)"
     },
     "created": "1970-01-01T00:00:04Z",
     "updated": "1970-01-01T00:00:04Z",
-    "review": null,
+    "review": "none",
     "review_status": null,
     "review_rounds": null,
     "merging": null,
@@ -89,18 +87,16 @@ expression: "Envelope::new(&detail)"
     "depends_on": [],
     "required_by": [
       {
-        "id": "2lbfpsoalq4p2o3u4wyylr3p7gehgnkukhykd4y3gxujvsfswoeq",
-        "type": "task",
+        "id": "wxdseewqeuzo763zmjkjvt2d623hxs2uwj5hlqjtysp5gd7bbk2q",
         "title": "Implement feed sync",
         "state": "open",
         "ignored": false
       }
     ],
-    "supersedes": null,
     "references": [],
     "referenced_by": [
       {
-        "item": "2lbfpsoalq4p2o3u4wyylr3p7gehgnkukhykd4y3gxujvsfswoeq",
+        "item": "wxdseewqeuzo763zmjkjvt2d623hxs2uwj5hlqjtysp5gd7bbk2q",
         "title": "Implement feed sync",
         "comment": null
       }
@@ -126,7 +122,7 @@ expression: "Envelope::new(&detail)"
           "label": "@ada"
         },
         "kind": "referenced_in",
-        "summary": "referenced in #2lbfps",
+        "summary": "referenced in #wxdsee",
         "comment": null,
         "text": null,
         "usage": null
@@ -138,7 +134,7 @@ expression: "Envelope::new(&detail)"
           "label": "@ada"
         },
         "kind": "dependent",
-        "summary": "#2lbfps now depends on this",
+        "summary": "#wxdsee now depends on this",
         "comment": null,
         "text": null,
         "usage": null
@@ -150,7 +146,7 @@ expression: "Envelope::new(&detail)"
           "label": "@ada"
         },
         "kind": "referenced_in",
-        "summary": "referenced in #2lbfps",
+        "summary": "referenced in #wxdsee",
         "comment": null,
         "text": null,
         "usage": null

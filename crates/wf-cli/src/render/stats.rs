@@ -107,14 +107,7 @@ fn items(views: &[ItemStatsView]) -> String {
     for view in views {
         let suffix = if view.archived { " · archived" } else { "" };
         table.add_row([
-            item_label(
-                view.item.id,
-                &view.item.item_type,
-                view.item.state,
-                None,
-                None,
-                suffix,
-            ),
+            item_label(view.item.id, view.item.state, None, None, suffix),
             sessions_cell(view.stats.sessions, &view.stats.usage),
             view.stats.submissions.to_string(),
             view.stats.change_requests.to_string(),

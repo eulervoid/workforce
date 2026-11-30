@@ -51,10 +51,7 @@ impl Scene {
 
     /// A task with a review level, submitted by `coder` at `commit(1)` and now in review.
     fn submitted(&mut self, level: &str) -> ItemId {
-        let item = self
-            .apply(create_reviewed("task", "work", level))
-            .id()
-            .into();
+        let item = self.apply(create_reviewed("work", level)).id().into();
         self.submit(item, commit(1));
         item
     }
@@ -200,7 +197,7 @@ fn agent_step(name: Option<&str>, requires: &[&str], instructions: Option<&str>)
 #[test]
 fn work_without_a_level_has_no_status_until_it_is_merged() {
     let mut scene = Scene::new();
-    let item = scene.apply(create("task", "plain")).id().into();
+    let item = scene.apply(create("plain")).id().into();
     assert_eq!(scene.status(item), None);
     scene.submit(item, commit(1));
     assert_eq!(scene.status(item), None);
@@ -214,7 +211,7 @@ fn work_without_a_level_has_no_status_until_it_is_merged() {
 #[test]
 fn the_latest_merge_is_the_one_recorded_last() {
     let mut scene = Scene::new();
-    let item = scene.apply(create("task", "plain")).id().into();
+    let item = scene.apply(create("plain")).id().into();
     let latest_merge = |state: &State| {
         let Some(crate::item::ItemEntry::Live(live)) = state.item(item) else {
             panic!("the item is live");
@@ -381,9 +378,9 @@ fn submitting_the_same_commit_again_starts_the_level_over() {
 fn approved_work_and_work_without_review_wait_for_the_merge() {
     let mut scene = Scene::new();
     let reviewed = scene.submitted("standard");
-    let unreviewed = scene.apply(create("task", "plain")).id().into();
+    let unreviewed = scene.apply(create("plain")).id().into();
     scene.submit(unreviewed, commit(3));
-    let running = scene.apply(create("task", "still going")).id().into();
+    let running = scene.apply(create("still going")).id().into();
     scene.apply(start_session("coder", running));
 
     let pending = |state: &State| -> Vec<(ItemId, CommitId)> {
@@ -638,7 +635,7 @@ mod inbox {
     #[test]
     fn what_waits_on_a_person_is_listed_newest_first() {
         let mut scene = Scene::new();
-        let asking: ItemId = scene.apply(create("task", "parse durations")).id().into();
+        let asking: ItemId = scene.apply(create("parse durations")).id().into();
 
         let careful = scene.submitted("critical");
         assert!(
@@ -721,7 +718,7 @@ fn a_review_step_nobody_hosted_can_take_is_noticed() {
 fn work_without_commits_is_reviewed_and_finished_by_its_approval() {
     let mut scene = Scene::new();
     let finding = scene
-        .apply(create_reviewed("task", "check the parser", "manual"))
+        .apply(create_reviewed("check the parser", "manual"))
         .id()
         .into();
     let session: SessionId = scene.apply(start_session("coder", finding)).id().into();
@@ -746,7 +743,7 @@ fn work_without_commits_is_reviewed_and_finished_by_its_approval() {
 fn merged_work_is_finished_by_the_daemon_and_waits_on_nobody() {
     let mut scene = Scene::new();
     let item = scene
-        .apply(create_reviewed("task", "parse durations", "standard"))
+        .apply(create_reviewed("parse durations", "standard"))
         .id()
         .into();
     // As the daemon writes a submission: the item moves to review, then the session ends.
@@ -767,18 +764,13 @@ fn merged_work_is_finished_by_the_daemon_and_waits_on_nobody() {
     assert_eq!(scene.state.pending_merges().len(), 1);
     assert!(
         scene.state.inbox(scene.fixture.founder.key()).is_empty(),
-        "merged work waiting to be moved is no proposal"
+        "merged work waiting to be moved waits on no one"
     );
 
     scene.apply(moved(item, ItemState::Open));
     scene.apply(moved(item, ItemState::Review));
-    assert!(scene.state.pending_merges().is_empty());
-    assert_eq!(
-        scene.state.inbox(scene.fixture.founder.key()),
-        [crate::inbox::InboxEntry {
-            item,
-            waiting: crate::inbox::Waiting::Proposal
-        }],
+    assert!(
+        scene.state.pending_merges().is_empty(),
         "moved back into review by hand, it is the principal's to move on"
     );
 }
@@ -787,7 +779,7 @@ fn merged_work_is_finished_by_the_daemon_and_waits_on_nobody() {
 fn approved_work_without_commits_does_not_finish_an_item_that_was_moved_since() {
     let mut scene = Scene::new();
     let finding = scene
-        .apply(create_reviewed("task", "check the parser", "manual"))
+        .apply(create_reviewed("check the parser", "manual"))
         .id()
         .into();
     let session: SessionId = scene.apply(start_session("coder", finding)).id().into();
@@ -1187,10 +1179,7 @@ mod round_limit {
         scene.set_policy(
             "[[review]]\nname = \"bounded\"\nsteps = [{ requires = [\"review\"] }]\nmax_rounds = 2\n",
         );
-        let item = scene
-            .apply(create_reviewed("task", "work", "bounded"))
-            .id()
-            .into();
+        let item = scene.apply(create_reviewed("work", "bounded")).id().into();
         resubmit(&mut scene, item, commit(1));
         (scene, item)
     }
@@ -1401,10 +1390,7 @@ mod round_limit {
              { name = \"style\", requires = [\"review\"] },\n\
              { name = \"security\", requires = [\"review\", \"strong-model\"] },\n]]\n",
         );
-        let item = scene
-            .apply(create_reviewed("task", "work", "pair"))
-            .id()
-            .into();
+        let item = scene.apply(create_reviewed("work", "pair")).id().into();
         resubmit(&mut scene, item, commit(1));
         request_changes_as(&mut scene, "weak", item, commit(1), Some("style"));
         request_changes_as(&mut scene, "reviewer", item, commit(1), Some("security"));
@@ -1427,10 +1413,7 @@ mod round_limit {
              { name = \"style\", requires = [\"review\"] },\n\
              { name = \"security\", requires = [\"review\", \"strong-model\"] },\n]]\n",
         );
-        let item = scene
-            .apply(create_reviewed("task", "work", "pair"))
-            .id()
-            .into();
+        let item = scene.apply(create_reviewed("work", "pair")).id().into();
         resubmit(&mut scene, item, commit(1));
         request_changes_as(&mut scene, "weak", item, commit(1), Some("style"));
         resubmit(&mut scene, item, commit(2));
@@ -1506,10 +1489,7 @@ mod round_limit {
     #[test]
     fn without_max_rounds_every_request_sends_the_work_back() {
         let mut scene = Scene::new();
-        let item = scene
-            .apply(create_reviewed("task", "work", "light"))
-            .id()
-            .into();
+        let item = scene.apply(create_reviewed("work", "light")).id().into();
         for round in 1..=5u8 {
             resubmit(&mut scene, item, commit(round));
             request_changes(&mut scene, item, commit(round));

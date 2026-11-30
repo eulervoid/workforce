@@ -194,7 +194,7 @@ pub enum InboxEntry {
         item: ItemRefView,
         pull_request: view::PullRequestView,
     },
-    /// A proposal, a merge or a recovery step: answered with commands for now.
+    /// A draft, a merge or a recovery step: answered with commands for now.
     Notice {
         item: ItemRefView,
         kind: InboxKind,
@@ -628,13 +628,11 @@ fn waiting(
                 stale,
                 reason,
             },
-            InboxWaiting::Proposal | InboxWaiting::Recovery { .. } | InboxWaiting::Draft => {
-                InboxEntry::Notice {
-                    kind: entry.waiting.kind(),
-                    what: state.what_waits(entry),
-                    item,
-                }
-            }
+            InboxWaiting::Recovery { .. } | InboxWaiting::Draft => InboxEntry::Notice {
+                kind: entry.waiting.kind(),
+                what: state.what_waits(entry),
+                item,
+            },
             // Information, not something that holds work up: listed by `mentions`.
             InboxWaiting::Mention { .. } => continue,
         });

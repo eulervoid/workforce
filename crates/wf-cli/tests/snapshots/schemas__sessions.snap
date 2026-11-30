@@ -3,12 +3,12 @@ source: crates/wf-cli/tests/schemas.rs
 expression: "Envelope::new(&sessions)"
 ---
 {
-  "schema": 11,
+  "schema": 12,
   "data": [
     {
-      "id": "blqxn6zur7ziu245udelfdnkxi32p2ao2sajihlh66x7yzwqeflq",
+      "id": "lys3wokdknbvguptt3la2bgsmt4ybtacyhq7jweiyhamkjgq3hfa",
       "agent": "@ada/coder",
-      "item": "zcipve6a3qzzyk3hectotwlj3ocoqx4szl4zl4r47imhfm54o3lq",
+      "item": "pj6ii7nnv6ywwh2osakvz6eg472sm6kg5dywv5vb2yktj5gdeevq",
       "title": "Implement feed sync",
       "role": "work",
       "status": "live",
@@ -19,9 +19,9 @@ expression: "Envelope::new(&sessions)"
       "steps": null
     },
     {
-      "id": "bvvrhjipz3t3mo6hxto4pnwv4u2ou5ur7waf66ompi6cdvcorv6q",
+      "id": "eet2ubq3zkubezs6khir57nnn2o7t7kvdwwlt75ypxfk4autfafa",
       "agent": "@ada/coder",
-      "item": "zcipve6a3qzzyk3hectotwlj3ocoqx4szl4zl4r47imhfm54o3lq",
+      "item": "pj6ii7nnv6ywwh2osakvz6eg472sm6kg5dywv5vb2yktj5gdeevq",
       "title": "Implement feed sync",
       "role": "work",
       "status": "live",

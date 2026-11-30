@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::crdt::{Lww, Stamp};
-use crate::event::{Change, CommentKind, Event, EventBody, InviteKind, ItemLinked, Link};
+use crate::event::{Change, CommentKind, Event, EventBody, InviteKind, ItemLinked};
 use crate::hold::Hold;
 use crate::id::{CommentId, EventId, ItemId, SessionId};
 use crate::identity::DeviceKey;
@@ -472,24 +472,12 @@ impl State {
                     item.state.set(moved.to, stamp);
                 }
             }
-            EventBody::ItemLinked(ItemLinked { item, link }) => match link {
-                Link::DependsOn(change) => {
-                    if let Some(item) = workforce.items.get_mut(item) {
-                        item.touch(stamp, &content.actor);
-                        item.depends_on.apply(change, stamp);
-                    }
+            EventBody::ItemLinked(ItemLinked { item, depends_on }) => {
+                if let Some(item) = workforce.items.get_mut(item) {
+                    item.touch(stamp, &content.actor);
+                    item.depends_on.apply(depends_on, stamp);
                 }
-                // The target keeps its state: being superseded is derived from the link.
-                Link::Supersedes(target) => {
-                    if let Some(item) = workforce.items.get_mut(item) {
-                        item.touch(stamp, &content.actor);
-                        item.supersedes.set(Some(*target), stamp);
-                    }
-                    if let Some(target) = workforce.items.get_mut(target) {
-                        target.touch(stamp, &content.actor);
-                    }
-                }
-            },
+            }
             EventBody::ItemArchived(reference) => {
                 if let Some(item) = workforce.items.get_mut(&reference.item) {
                     item.touch(stamp, &content.actor);

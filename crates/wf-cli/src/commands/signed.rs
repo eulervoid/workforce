@@ -100,7 +100,7 @@ mod tests {
             let now_ms = wf_store::now_ms();
             if self.interlopers > 0 {
                 self.interlopers -= 1;
-                let landed = create("task", "landed in between");
+                let landed = create("landed in between");
                 self.fixture
                     .apply(&mut self.latest, 1, now_ms + 1_000, landed);
             }

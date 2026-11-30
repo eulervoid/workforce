@@ -19,22 +19,16 @@ use crate::usage::Usage;
 
 const DEVICES: usize = 3;
 
-const CUSTOM_POLICY: &str = concat!(
-    include_str!("../default_policy.toml"),
-    "\n[types.bug]\nlane = \"default\"\nfields = [\"labels\"]\ndepends_on = [\"task\"]\ninitial = \"open\"\n\
-     states = [\"open\", \"done\"]\n"
-);
+/// The default policy, except that tasks are reviewed by an agent: whether a submission waits for
+/// a review depends on which policy a replica has folded.
+fn policy_reviewing_tasks() -> String {
+    crate::policy::DEFAULT_POLICY_TOML.replace("review = \"manual\"\n", "review = \"light\"\n")
+}
 
-/// The default policy, except that tasks never use `open`: a request for changes meets it or
-/// not, depending on which policy a replica has folded.
-fn policy_without_open_tasks() -> String {
-    let default = crate::policy::DEFAULT_POLICY_TOML;
-    let with_open = "initial = \"open\"\nstates = [\"draft\", \"open\", \"active\", \"review\", \"done\", \"cancelled\"]";
-    assert!(default.contains(with_open));
-    default.replace(
-        with_open,
-        "initial = \"draft\"\nstates = [\"draft\", \"active\", \"review\", \"done\", \"cancelled\"]",
-    )
+/// The default policy, except that tasks go to the principal after the first unsuccessful
+/// attempt.
+fn policy_without_retries() -> String {
+    crate::policy::DEFAULT_POLICY_TOML.replace("recovery = \"standard\"\n", "recovery = \"none\"\n")
 }
 
 fn commit(byte: u8) -> CommitId {
@@ -145,19 +139,14 @@ impl Simulation {
         let device = usize::from(device) % DEVICES;
         let item = self.pick_item(device, first);
         let other = self.pick_item(device, second);
-        let types = ["task", "task", "distill", "decision", "bug"];
         let label = Label::new(format!("l{}", second % 3)).unwrap();
         match (operation % 22, item) {
             (0 | 1, _) => {
-                let kind = types[usize::from(first) % types.len()];
                 let body = match other {
                     Some(target) => format!("see #{}", crate::id::HashId::short(&target)),
                     None => String::new(),
                 };
-                self.submit(
-                    device,
-                    create_with_body(kind, &format!("item {first}"), &body),
-                );
+                self.submit(device, create_with_body(&format!("item {first}"), &body));
             }
             (2, Some(item)) => {
                 self.submit(device, edit(item, Change::Title(format!("title {second}"))))
@@ -195,17 +184,7 @@ impl Simulation {
                 );
             }
             (8 | 9, Some(item)) => {
-                let policy = &self.replicas[device].policy().unwrap().policy;
-                let own_states: Vec<ItemState> = policy
-                    .type_config(self.replicas[device].item(item).unwrap().item_type())
-                    .map(|config| config.states.iter().copied().collect())
-                    .unwrap_or_default();
-                // States the type does not use as well, as a peer with another policy writes them.
-                let state = if own_states.is_empty() || second % 11 == 0 {
-                    ItemState::ALL[usize::from(second) % ItemState::ALL.len()]
-                } else {
-                    own_states[usize::from(second) % own_states.len()]
-                };
+                let state = ItemState::ALL[usize::from(second) % ItemState::ALL.len()];
                 self.submit(device, moved(item, state));
             }
             (10, Some(item)) => {
@@ -223,7 +202,7 @@ impl Simulation {
                         device,
                         EventBody::ItemLinked(crate::event::ItemLinked {
                             item,
-                            link: crate::event::Link::DependsOn(removal),
+                            depends_on: removal,
                         }),
                     );
                 }
@@ -391,8 +370,8 @@ impl Simulation {
                 }
                 1 => {
                     let source = match first % 3 {
-                        0 => CUSTOM_POLICY.to_string(),
-                        1 => policy_without_open_tasks(),
+                        0 => policy_reviewing_tasks(),
+                        1 => policy_without_retries(),
                         _ => crate::policy::DEFAULT_POLICY_TOML.to_string(),
                     };
                     // The clock that `submit_event` will read after counting up.
@@ -854,7 +833,7 @@ fn mentions_read_on_two_devices_leave_the_same_inbox_whatever_order_they_arrive_
     let fixture = Fixture::new(2);
     let mut first_device = fixture.state();
     let mut authored = vec![fixture.genesis.clone()];
-    let created = fixture.apply(&mut first_device, 0, 2_000, create("task", "work"));
+    let created = fixture.apply(&mut first_device, 0, 2_000, create("work"));
     let task = ItemId::from(created.id());
     authored.push(created);
     let mut mentions = Vec::new();
@@ -896,7 +875,6 @@ fn mentions_read_on_two_devices_leave_the_same_inbox_whatever_order_they_arrive_
             .filter_map(|entry| match entry.waiting {
                 Waiting::Mention { comment } => Some(comment),
                 Waiting::Blocker { .. }
-                | Waiting::Proposal
                 | Waiting::PrincipalReview { .. }
                 | Waiting::Recovery { .. }
                 | Waiting::Draft => None,

@@ -18,11 +18,11 @@ fn log() -> (Fixture, State, ItemId, Vec<Event>) {
         events.push(event.clone());
         event
     };
-    let item: ItemId = apply(&mut state, create("task", "Parse")).id().into();
+    let item: ItemId = apply(&mut state, create("Parse")).id().into();
     apply(&mut state, comment(item, "first remark"));
     let other: ItemId = apply(
         &mut state,
-        create_with_body("task", "Lex", &format!("Needed by #{}", item.short())),
+        create_with_body("Lex", &format!("Needed by #{}", item.short())),
     )
     .id()
     .into();

@@ -1,7 +1,7 @@
 # The policy
 
-The policy says how the workforce works: the item types and their states, the lanes, the review and
-recovery levels, and where approved work is merged. It is part of the log, signed with your principal
+The policy says how the workforce works: the lanes, what every task has unless it names its own, the
+review and recovery levels, and where approved work is merged. It is part of the log, signed with your principal
 key, so every machine follows the same policy. It is not a file in the repository.
 
 ```sh
@@ -21,10 +21,14 @@ programs outside the agents' sandbox or calling paid APIs, goes in the
 ```toml
 [lanes.default]
 
-[lanes.meta]
-
 # Holds no items: its agents answer and escalate blockers.
 [lanes.supervision]
+
+# What every task has unless it names its own.
+[tasks]
+lane = "default"
+review = "manual"
+recovery = "standard"
 
 [merge]
 mode = "local"
@@ -63,30 +67,6 @@ steps = ["retry", "retry", "principal"]
 [[recovery]]
 name = "diagnose"
 steps = [{ agent = { requires = ["review"] } }, "retry", "principal"]
-
-[types.task]
-review = "manual"
-recovery = "standard"
-lane = "default"
-fields = ["priority", "labels", "requires"]
-depends_on = ["task", "decision"]
-initial = "open"
-states = ["draft", "open", "active", "review", "done", "cancelled"]
-
-[types.decision]
-lane = "default"
-fields = ["labels"]
-depends_on = []
-initial = "review"
-states = ["review", "done", "cancelled"]
-
-[types.distill]
-lane = "meta"
-recovery = "standard"
-fields = ["labels"]
-depends_on = []
-initial = "open"
-states = ["open", "active", "done", "cancelled"]
 ```
 
 ## Presets
@@ -117,24 +97,22 @@ default_agent = "ada"
 
 `wf session start <item> -a <name>` overrides it.
 
-## Types
+## Tasks
 
-Every item has a type. A type says:
+Every item is a task, and every task can have a priority, labels and requirements, uses all six
+states (`draft`, `open`, `active`, `review`, `done` and `cancelled`), starts `open` (or `draft` with
+`wf item add --draft`), and depends only on other tasks. `[tasks]` gives every task the levels and the
+lane it has unless it names its own:
 
-* `lane`: the lane its items go to, unless an item names another;
-* `fields`: which of `priority`, `labels` and `requires` its items may have;
-* `depends_on`: the types its items may depend on;
-* `states`: which of the six states `draft`, `open`, `active`, `review`, `done` and `cancelled` it
-  uses, and `initial`, the one items start in (`wf item add --draft` starts one as a draft instead);
-* `review` and `recovery`: the levels its items get when they name none.
+* `lane`: the lane it goes to (`default`);
+* `review`: its review level (`manual`);
+* `recovery`: its recovery level (`standard`).
 
-The built-in types are `task` (work an agent does), `decision` (a proposal you accept with
-`wf item done` or reject with `wf item cancel`), and `distill` (meta work in its own lane). You can add
-types of your own; the built-in ones cannot be removed.
+A policy with the `[types]` of an earlier version is refused; `[tasks]` takes their place.
 
 ## Lanes
 
-A lane is a queue that agents take items from. An item is in one lane, its type's or its own
+A lane is a queue that agents take items from. An item is in one lane, the one of `[tasks]` or its own
 (`--lane`); an agent takes items from the lanes in its definition (`wf agent add --lane`). The
 `supervision` lane holds no items: agents in it answer the blockers of other agents, or escalate them
 to you.

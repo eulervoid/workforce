@@ -57,27 +57,20 @@ impl Scene {
 }
 
 #[test]
-fn a_work_session_moves_an_item_to_the_active_state_of_its_type() {
+fn a_work_session_moves_its_item_to_active() {
     let mut scene = Scene::new();
-    let task = scene.item(create("task", "work"));
-    let decision = scene.item(create("decision", "why"));
+    let task = scene.item(create("work"));
     let task_session = scene.start(task);
-    let decision_session = scene.start(decision);
     assert_eq!(
         scene.state.start_move(task_session),
         Some((task, ItemState::Active))
-    );
-    assert_eq!(
-        scene.state.start_move(decision_session),
-        None,
-        "a decision has no active state"
     );
 }
 
 #[test]
 fn a_session_stopped_before_its_item_moved_leaves_the_item_where_it_was() {
     let mut scene = Scene::new();
-    let task = scene.item(create("task", "work"));
+    let task = scene.item(create("work"));
     let session = scene.start(task);
     assert_eq!(
         scene.state.after_end(session, EndReason::Cancelled, None),
@@ -91,9 +84,9 @@ fn a_session_stopped_before_its_item_moved_leaves_the_item_where_it_was() {
 #[test]
 fn ending_a_session_moves_its_item_by_why_it_ended() {
     let mut scene = Scene::new();
-    let task = scene.item(create("task", "work"));
-    let reviewed = scene.item(create_reviewed("task", "careful", "standard"));
-    let unreviewed = scene.item(create_reviewed("task", "finding", "none"));
+    let task = scene.item(create("work"));
+    let reviewed = scene.item(create_reviewed("careful", "standard"));
+    let unreviewed = scene.item(create_reviewed("finding", "none"));
     let submitted = EndReason::Submitted;
     let after = |scene: &Scene, session, reason| {
         scene
@@ -130,7 +123,7 @@ fn ending_a_session_moves_its_item_by_why_it_ended() {
     );
     scene.end(session, EndReason::Released);
 
-    let doubted = scene.item(create_reviewed("task", "unsure", "manual"));
+    let doubted = scene.item(create_reviewed("unsure", "manual"));
     let session = scene.start(doubted);
     assert_eq!(
         scene
@@ -165,7 +158,7 @@ fn ending_a_session_moves_its_item_by_why_it_ended() {
 #[test]
 fn an_item_that_is_not_being_worked_on_stays_where_it_is() {
     let mut scene = Scene::new();
-    let task = scene.item(create("task", "work"));
+    let task = scene.item(create("work"));
     let session = scene.start(task);
     scene.apply(moved(task, ItemState::Done));
     assert_eq!(
@@ -178,7 +171,7 @@ fn an_item_that_is_not_being_worked_on_stays_where_it_is() {
 #[test]
 fn an_item_another_session_holds_is_not_reopened() {
     let mut scene = Scene::new();
-    let task = scene.item(create("task", "work"));
+    let task = scene.item(create("work"));
     scene.apply(moved(task, ItemState::Active));
     let _first = scene.start(task);
     let second = scene.start(task);
@@ -192,7 +185,7 @@ fn an_item_another_session_holds_is_not_reopened() {
 #[test]
 fn a_session_that_lost_its_claim_ends_like_an_interruption() {
     let mut scene = Scene::new();
-    let task = scene.item(create("task", "work"));
+    let task = scene.item(create("work"));
     scene.apply(moved(task, ItemState::Active));
     let first = scene.start(task);
     let second = scene.start(task);
@@ -228,7 +221,7 @@ fn a_session_that_lost_its_claim_ends_like_an_interruption() {
 #[test]
 fn a_turn_continues_until_the_nudges_are_used_up() {
     let mut scene = Scene::new();
-    let task = scene.item(create("task", "work"));
+    let task = scene.item(create("work"));
     let session = scene.start(task);
     scene.apply(moved(task, ItemState::Active));
     let outcome = |scene: &Scene, used| scene.state.turn_outcome(session, used, 3, None);
@@ -240,7 +233,7 @@ fn a_turn_continues_until_the_nudges_are_used_up() {
 #[test]
 fn a_turn_closes_when_the_session_ended_or_the_item_is_blocked() {
     let mut scene = Scene::new();
-    let task = scene.item(create("task", "work"));
+    let task = scene.item(create("work"));
     let session = scene.start(task);
     for moved_on in [ItemState::Review, ItemState::Cancelled, ItemState::Draft] {
         scene.apply(moved(task, moved_on));
@@ -269,7 +262,7 @@ fn a_turn_closes_when_the_session_ended_or_the_item_is_blocked() {
 #[test]
 fn an_item_a_live_work_session_holds_cannot_be_opened() {
     let mut scene = Scene::new();
-    let task = scene.item(create("task", "work"));
+    let task = scene.item(create("work"));
     let session = scene.start(task);
     scene.apply(moved(task, ItemState::Active));
     let device = scene.fixture.devices[0].key();
@@ -280,7 +273,7 @@ fn an_item_a_live_work_session_holds_cannot_be_opened() {
         session,
     });
     assert_eq!(scene.state.check_actor(device, &principal, &open), held);
-    let other = scene.item(create("task", "other work"));
+    let other = scene.item(create("other work"));
     let other_session = scene.start(other);
     let agent = scene.fixture.agent_actor("coder", other_session);
     assert_eq!(scene.state.check_actor(device, &agent, &open), held);
@@ -321,7 +314,7 @@ fn an_item_a_live_work_session_holds_cannot_be_opened() {
 #[test]
 fn the_daemon_opens_the_item_of_a_session_that_ends() {
     let mut scene = Scene::new();
-    let task = scene.item(create("task", "work"));
+    let task = scene.item(create("work"));
     scene.start(task);
     scene.apply(moved(task, ItemState::Active));
     let daemon = Actor::Daemon(scene.fixture.founder.key());
@@ -337,10 +330,10 @@ fn the_daemon_opens_the_item_of_a_session_that_ends() {
 #[test]
 fn a_turn_parks_while_the_item_waits_on_a_dependency() {
     let mut scene = Scene::new();
-    let task = scene.item(create("task", "work"));
+    let task = scene.item(create("work"));
     let session = scene.start(task);
     scene.apply(moved(task, ItemState::Active));
-    let first = scene.item(create("task", "pick a database"));
+    let first = scene.item(create("pick a database"));
     scene.apply(depends_on(task, first));
     assert_eq!(
         scene.state.turn_outcome(session, 0, 3, None),
@@ -357,10 +350,10 @@ fn a_turn_parks_while_the_item_waits_on_a_dependency() {
 #[test]
 fn a_parked_session_stays_parked_while_a_hold_stands_and_a_working_one_goes_on() {
     let mut scene = Scene::new();
-    let task = scene.item(create("task", "work"));
+    let task = scene.item(create("work"));
     let session = scene.start(task);
     scene.apply(moved(task, ItemState::Active));
-    let first = scene.item(create("task", "pick a database"));
+    let first = scene.item(create("pick a database"));
     scene.apply(depends_on(task, first));
     let device = scene.fixture.devices[0].key();
     let on_workforce = scene.apply(place_hold(crate::hold::HoldScope::Workforce));
@@ -392,7 +385,7 @@ fn a_parked_session_stays_parked_while_a_hold_stands_and_a_working_one_goes_on()
 #[test]
 fn an_agent_finish_is_written_by_the_agent_and_an_interruption_by_the_daemon() {
     let mut scene = Scene::new();
-    let task = scene.item(create("task", "work"));
+    let task = scene.item(create("work"));
     let session = scene.start(task);
     let by_agent = Actor::Agent {
         agent: scene.state.session(session).unwrap().agent().clone(),
@@ -441,7 +434,7 @@ const MACHINE_FAULTS: [MachineFault; 3] = [
 #[test]
 fn a_fault_of_the_machine_ends_the_session_with_it_and_without_a_comment() {
     let mut scene = Scene::new();
-    let task = scene.item(create("task", "work"));
+    let task = scene.item(create("work"));
     let by_daemon = Actor::Daemon(scene.fixture.founder.key());
     for fault in MACHINE_FAULTS {
         let session = scene.start(task);
@@ -477,7 +470,7 @@ fn a_fault_of_the_machine_ends_the_session_with_it_and_without_a_comment() {
 #[test]
 fn a_turn_on_a_machine_at_fault_ends_the_session_without_using_up_the_nudges() {
     let mut scene = Scene::new();
-    let task = scene.item(create("task", "work"));
+    let task = scene.item(create("work"));
     let session = scene.start(task);
     scene.apply(moved(task, ItemState::Active));
     for fault in MACHINE_FAULTS {
@@ -501,7 +494,7 @@ fn a_turn_on_a_machine_at_fault_ends_the_session_without_using_up_the_nudges() {
 #[test]
 fn giving_up_says_what_was_missing_and_quotes_the_agent_shortened() {
     let mut scene = Scene::new();
-    let task = scene.item(create("task", "work"));
+    let task = scene.item(create("work"));
     let session = scene.start(task);
     let gave_up = |last_message: String| {
         scene
@@ -529,7 +522,7 @@ fn giving_up_says_what_was_missing_and_quotes_the_agent_shortened() {
 #[test]
 fn work_that_conflicts_reopens_and_work_that_may_merge_later_waits_in_review() {
     let mut scene = Scene::new();
-    let task = scene.item(create("task", "work"));
+    let task = scene.item(create("work"));
     assert_eq!(
         scene.state.after_failed_merge(task, MergeFailure::Conflict),
         Some(ItemState::Open)
@@ -545,7 +538,7 @@ fn work_that_conflicts_reopens_and_work_that_may_merge_later_waits_in_review() {
 #[test]
 fn work_rebases_at_submit_until_it_is_approved() {
     let mut scene = Scene::new();
-    let task = scene.item(create_reviewed("task", "careful", "standard"));
+    let task = scene.item(create_reviewed("careful", "standard"));
     let first = scene.start(task);
     assert!(scene.state.rebases_at_submit(first));
     let review = scene
@@ -616,7 +609,7 @@ impl Scene {
 #[test]
 fn failed_checks_send_work_back_twice_before_the_principal_decides() {
     let mut scene = Scene::new();
-    let task = scene.item(create("task", "work"));
+    let task = scene.item(create("work"));
     let back_to_work = AfterFailedChecks::BackToWork {
         to: ItemState::Open,
     };
@@ -645,7 +638,7 @@ fn failed_checks_send_work_back_twice_before_the_principal_decides() {
 #[test]
 fn change_requests_of_others_are_not_failed_checks() {
     let mut scene = Scene::new();
-    let task = scene.item(create("task", "work"));
+    let task = scene.item(create("work"));
     scene.submit_and_fail_checks(task, false);
     let principal = scene.apply(change_request(task, "rename it"));
     scene.apply(resolving(task, "done", &[principal.id().into()]));
@@ -656,7 +649,7 @@ fn change_requests_of_others_are_not_failed_checks() {
 #[test]
 fn work_with_an_open_blocker_waits_to_merge_and_the_inbox_shows_the_blocker() {
     let mut scene = Scene::new();
-    let task = scene.item(create("task", "work"));
+    let task = scene.item(create("work"));
     let session = scene.start(task);
     scene.apply(moved(task, ItemState::Review));
     scene.submit(session);
@@ -684,7 +677,7 @@ fn work_with_an_open_blocker_waits_to_merge_and_the_inbox_shows_the_blocker() {
 #[test]
 fn a_merge_is_planned_from_what_the_item_already_went_through() {
     let mut scene = Scene::new();
-    let task = scene.item(create("task", "work"));
+    let task = scene.item(create("work"));
     let plan = |scene: &Scene| {
         let state = &scene.state;
         let Some(ItemEntry::Live(item)) = state.item(task) else {
@@ -704,7 +697,7 @@ fn a_merge_is_planned_from_what_the_item_already_went_through() {
 #[test]
 fn only_a_live_work_session_with_a_waiting_item_waits() {
     let mut scene = Scene::new();
-    let task = scene.item(create("task", "work"));
+    let task = scene.item(create("work"));
     let session = scene.start(task);
     scene.apply(moved(task, ItemState::Active));
     assert!(
@@ -713,7 +706,7 @@ fn only_a_live_work_session_with_a_waiting_item_waits() {
             .session_waits(session, &scene.state.dependency_graph())
     );
 
-    let first = scene.item(create("task", "pick a database"));
+    let first = scene.item(create("pick a database"));
     scene.apply(depends_on(task, first));
     assert!(
         scene
@@ -736,7 +729,7 @@ fn only_a_live_work_session_with_a_waiting_item_waits() {
 #[test]
 fn a_refusal_names_the_item_short_and_the_session_that_holds_it() {
     let mut scene = Scene::new();
-    let item = scene.item(create("task", "Busy"));
+    let item = scene.item(create("Busy"));
     assert_eq!(
         scene.state.ensure_unclaimed(item, &SessionRole::Work),
         Ok(())
@@ -828,7 +821,7 @@ fn a_session_that_asked_a_blocker_since_it_was_prompted_resumes_as_waiting() {
     use crate::lifecycle::Resume;
     let mut scene = Scene::new();
     let mut texts = Texts(Default::default());
-    let task = scene.item(create("task", "work"));
+    let task = scene.item(create("work"));
     let session = scene.start(task);
     scene.apply(moved(task, ItemState::Active));
     let prompted = scene.clock;
@@ -859,8 +852,8 @@ fn a_session_is_told_what_others_wrote_on_its_item_and_what_mentions_it_elsewher
     let mut scene = Scene::new();
     let mut texts = Texts(Default::default());
     scene.apply(define_agent("other"));
-    let task = scene.item(create("task", "work"));
-    let elsewhere = scene.item(create("task", "elsewhere"));
+    let task = scene.item(create("work"));
+    let elsewhere = scene.item(create("elsewhere"));
     let session = scene.start(task);
     let mut say = |item: ItemId, text: &str| scene.say(&mut texts, comment(item, text), text);
     let on_the_item = say(task, "on the item");
@@ -900,8 +893,8 @@ fn a_session_is_told_what_others_wrote_on_its_item_and_what_mentions_it_elsewher
 fn mentions_of_the_agent_before_its_previous_session_started_are_not_for_the_next() {
     let mut scene = Scene::new();
     let mut texts = Texts(Default::default());
-    let task = scene.item(create("task", "work"));
-    let elsewhere = scene.item(create("task", "elsewhere"));
+    let task = scene.item(create("work"));
+    let elsewhere = scene.item(create("elsewhere"));
     scene.say(
         &mut texts,
         comment(elsewhere, "@coder long ago"),
@@ -921,7 +914,7 @@ fn mentions_of_the_agent_before_its_previous_session_started_are_not_for_the_nex
 fn a_session_without_told_comments_kept_was_told_what_came_before_its_last_prompt() {
     let mut scene = Scene::new();
     let mut texts = Texts(Default::default());
-    let task = scene.item(create("task", "work"));
+    let task = scene.item(create("work"));
     let session = scene.start(task);
     scene.say(&mut texts, comment(task, "before"), "before");
     let prompted = scene.clock;
@@ -938,7 +931,7 @@ fn a_restarted_session_is_told_what_it_was_not_told() {
     use crate::brief::restarted_text;
     let mut scene = Scene::new();
     let mut texts = Texts(Default::default());
-    let task = scene.item(create("task", "work"));
+    let task = scene.item(create("work"));
     let session = scene.start(task);
     scene.say(&mut texts, comment(task, "earlier note"), "earlier note");
     let told = scene.state.told_in_brief(session);
@@ -973,8 +966,8 @@ fn a_resumed_session_is_told_the_answers_and_what_its_dependencies_left() {
     use crate::brief::resumed_text;
     let mut scene = Scene::new();
     let mut texts = Texts(Default::default());
-    let task = scene.item(create("task", "work"));
-    let first = scene.item(create("task", "pick a database"));
+    let task = scene.item(create("work"));
+    let first = scene.item(create("pick a database"));
     scene.apply(depends_on(task, first));
     let session = scene.start(task);
     scene.say(&mut texts, comment(task, "old"), "old");
@@ -1018,8 +1011,8 @@ fn the_prompt_at_the_end_of_a_turn_tells_the_comments_from_elsewhere_by_their_it
     use crate::brief::with_untold;
     let mut scene = Scene::new();
     let mut texts = Texts(Default::default());
-    let task = scene.item(create("task", "work"));
-    let elsewhere = scene.item(create("task", "elsewhere"));
+    let task = scene.item(create("work"));
+    let elsewhere = scene.item(create("elsewhere"));
     let session = scene.start(task);
     assert_eq!(
         with_untold(
@@ -1060,7 +1053,7 @@ fn a_session_is_told_an_edit_of_its_item_body_by_someone_else_once() {
     use crate::event::Change;
     let mut scene = Scene::new();
     let mut texts = Texts(Default::default());
-    let task = scene.item(create("task", "work"));
+    let task = scene.item(create("work"));
     let session = scene.start(task);
     let mut told = scene.state.told_in_brief(session);
     assert!(
@@ -1105,7 +1098,7 @@ fn a_submission_with_something_untold_says_what_it_is() {
     use crate::event::Change;
     let mut scene = Scene::new();
     let mut texts = Texts(Default::default());
-    let task = scene.item(create("task", "work"));
+    let task = scene.item(create("work"));
     let session = scene.start(task);
     let told = scene.state.told_in_brief(session);
     scene.say(&mut texts, comment(task, "also docs"), "also docs");
@@ -1127,8 +1120,8 @@ fn the_brief_lists_the_mentions_of_the_agent_elsewhere() {
     use crate::brief::Brief;
     let mut scene = Scene::new();
     let mut texts = Texts(Default::default());
-    let task = scene.item(create("task", "work"));
-    let elsewhere = scene.item(create("task", "elsewhere"));
+    let task = scene.item(create("work"));
+    let elsewhere = scene.item(create("elsewhere"));
     scene.say(
         &mut texts,
         comment(elsewhere, "@coder mind the API"),
@@ -1151,14 +1144,14 @@ fn a_draft_of_an_agent_waits_in_the_inbox_until_the_principal_acts_on_it() {
     use crate::inbox::Waiting;
     let mut scene = Scene::new();
     let ada = scene.fixture.founder.key();
-    let task = scene.item(create("task", "work"));
+    let task = scene.item(create("work"));
     let session = scene.start(task);
     let mut drafts = Vec::new();
     for title in ["commented", "edited", "opened", "cancelled"] {
-        let created = scene.apply_as_agent(session, create_in("task", title, ItemState::Draft));
+        let created = scene.apply_as_agent(session, create_in(title, ItemState::Draft));
         drafts.push(ItemId::from(created.id()));
     }
-    let own = scene.item(create_in("task", "the principal's own", ItemState::Draft));
+    let own = scene.item(create_in("the principal's own", ItemState::Draft));
     let waiting = |state: &State| {
         state
             .inbox(ada)
@@ -1196,7 +1189,7 @@ fn a_comment_that_mentions_the_principal_waits_in_the_inbox_until_they_act_on_th
     let mut scene = Scene::new();
     let ada = scene.fixture.founder.key();
     let mut texts = Texts(Default::default());
-    let task = scene.item(create("task", "work"));
+    let task = scene.item(create("work"));
     let session = scene.start(task);
     scene.say(
         &mut texts,
@@ -1256,7 +1249,7 @@ fn marking_the_mentions_read_up_to_a_comment_leaves_a_later_mention_waiting() {
     let mut scene = Scene::new();
     let ada = scene.fixture.founder.key();
     let mut texts = Texts(Default::default());
-    let task = scene.item(create("task", "work"));
+    let task = scene.item(create("work"));
     let session = scene.start(task);
     let mentions = |state: &State| {
         state
@@ -1316,9 +1309,9 @@ fn marking_the_mentions_read_up_to_a_comment_leaves_a_later_mention_waiting() {
 impl Scene {
     /// Sets `[merge] mode = "origin"`.
     fn origin_mode(&mut self) {
-        // As the fixture's: without `review = "manual"`, so tasks need no review.
+        // As the fixture's: `review = "none"`, so tasks need no review.
         let source = crate::policy::DEFAULT_POLICY_TOML
-            .replace("review = \"manual\"\n", "")
+            .replace("review = \"manual\"\n", "review = \"none\"\n")
             .replace(
                 "mode = \"local\"",
                 "mode = \"origin\"\nrepository = \"git@github.com:owner/repo.git\"",
@@ -1330,7 +1323,7 @@ impl Scene {
 
     /// A task whose work waits to merge at `commit()`.
     fn approved(&mut self) -> ItemId {
-        let task = self.item(create("task", "work"));
+        let task = self.item(create("work"));
         let session = self.start(task);
         self.apply(moved(task, ItemState::Review));
         self.submit(session);

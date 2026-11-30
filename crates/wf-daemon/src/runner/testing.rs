@@ -214,7 +214,7 @@ impl Scene {
         let founder = self.fixture.founder_actor();
         self.write(0, founder.clone(), define_agent("coder")).await;
         let item: ItemId = self
-            .write(0, founder.clone(), create("task", "work"))
+            .write(0, founder.clone(), create("work"))
             .await
             .id()
             .into();

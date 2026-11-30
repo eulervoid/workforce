@@ -117,7 +117,6 @@ impl Daemon {
             ItemEntry::Live(live) => ItemContext {
                 id: item.to_base32(),
                 title: live.title().to_string(),
-                item_type: live.item_type().to_string(),
                 state: live.state().to_string(),
             },
             ItemEntry::Archived(_) => return Err(SessionError::Archived(item)),

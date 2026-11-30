@@ -4,7 +4,7 @@
 //! feed continuity, authorship and authority. Rules that depend on the current policy or on the
 //! state of an item (`check_policy`) are applied by the author before signing. Peers do not
 //! re-check them, because a concurrent policy change would make acceptance depend on arrival
-//! order; the fold keeps such events, and an item can end up in a state its type no longer uses.
+//! order; the fold keeps such events.
 
 use std::collections::{BTreeSet, VecDeque};
 
@@ -13,16 +13,14 @@ use serde::Serialize;
 use crate::body::{Body, BodyError, StepId};
 use crate::event::{
     AgentDefined, Change, CheckStage, CommentKind, EVENT_VERSION, Event, EventBody, Genesis,
-    InviteKind, ItemCreated, ItemEdited, ItemLinked, ItemMoved, Link, MAX_EVENT_LEN,
-    MemberAccepted,
+    InviteKind, ItemCreated, ItemEdited, ItemLinked, ItemMoved, MAX_EVENT_LEN, MemberAccepted,
 };
 use crate::hlc::HLC_TOLERANCE_MS;
 use crate::hold::HoldScope;
 use crate::id::{CommentId, EventId, HashId, ItemId, SessionId, WorkforceId};
 use crate::identity::{Actor, AgentId, DeviceKey, PrincipalKey, Role, Signed};
 use crate::item::ItemState;
-use crate::name::{Handle, LaneName, RecoveryLevelName, ReviewLevelName, TypeName};
-use crate::policy::Field;
+use crate::name::{Handle, LaneName, RecoveryLevelName, ReviewLevelName};
 use crate::review::ReviewStatus;
 use crate::session::{EndReason, SessionRole, Verdict};
 use crate::state::{
@@ -171,30 +169,10 @@ impl std::fmt::Display for OneOf {
 pub enum PolicyViolation {
     #[error("unknown item {0}")]
     UnknownItem(ItemId),
-    #[error("there is no item type `{name}`; {valid}")]
-    UnknownType { name: TypeName, valid: OneOf },
-    #[error("a `{type_name}` is never `{state}`; {valid}")]
-    StateNotUsed {
-        type_name: TypeName,
-        state: ItemState,
-        valid: OneOf,
-    },
-    #[error("a `{type_name}` is created `{initial}`{or_draft}, not `{state}`")]
-    CreatedInState {
-        type_name: TypeName,
-        state: ItemState,
-        initial: ItemState,
-        or_draft: &'static str,
-    },
-    #[error("type `{type_name}` does not have the `{field:?}` field")]
-    FieldNotAllowed { type_name: TypeName, field: Field },
-    #[error("a `{type_name}` needs a priority")]
-    PriorityRequired { type_name: TypeName },
-    #[error("a `{type_name}` cannot depend on a `{target}`")]
-    DependencyNotAllowed {
-        type_name: TypeName,
-        target: TypeName,
-    },
+    #[error("an item is created `open` or `draft`, not `{0}`")]
+    CreatedInState(ItemState),
+    #[error("an item needs a priority")]
+    PriorityRequired,
     #[error("{0} cannot be linked to itself")]
     LinkToSelf(ItemId),
     #[error("{from} cannot depend on {to}: that would make a cycle")]
@@ -205,10 +183,6 @@ pub enum PolicyViolation {
     AlreadyArchived(ItemId),
     #[error("{0} is not archived")]
     NotArchived(ItemId),
-    #[error("only a decision can supersede another decision")]
-    SupersedesRequiresDecisions,
-    #[error("supersedes cannot be removed")]
-    CannotRemoveSupersedes,
     #[error("there is no lane `{name}`; {valid}")]
     UnknownLane { name: LaneName, valid: OneOf },
     #[error(transparent)]
@@ -243,8 +217,6 @@ pub enum PolicyViolation {
     WrongRoundLimit(ItemId),
     #[error("there is no review level `{name}`; {valid}")]
     UnknownReviewLevel { name: ReviewLevelName, valid: OneOf },
-    #[error("a `{type_name}` is never `review`, so it cannot wait for a review")]
-    ReviewWithoutReviewState { type_name: TypeName },
     #[error("an agent that worked on {0} cannot lower its review level")]
     AgentLowersReview(ItemId),
     #[error("there is no recovery level `{name}`; {valid}")]
@@ -256,6 +228,10 @@ pub enum PolicyViolation {
         "an agent cannot change the recovery level of {0}; the principal decides how much is retried"
     )]
     AgentChangesRecovery(ItemId),
+    #[error(
+        "an agent cannot give a new item a recovery level; the principal decides how much is retried"
+    )]
+    AgentSetsRecovery,
     #[error("a review session comments on the item, not on its steps")]
     StepInReviewComment,
     #[error(
@@ -893,12 +869,11 @@ impl State {
                     .ok_or(Invalid::UnknownHold(lifted.hold))?;
                 self.check_hold_scope(event, hold.scope)
             }
-            EventBody::ItemLinked(ItemLinked { item, link }) => {
+            EventBody::ItemLinked(ItemLinked { item, depends_on }) => {
                 known_item(item)?;
-                let target = match link {
-                    Link::DependsOn(crate::crdt::SetChange::Add(target)) => target,
-                    Link::DependsOn(crate::crdt::SetChange::Remove { value, .. }) => value,
-                    Link::Supersedes(target) => target,
+                let target = match depends_on {
+                    crate::crdt::SetChange::Add(target) => target,
+                    crate::crdt::SetChange::Remove { value, .. } => value,
                 };
                 known_item(target)?;
                 if target == item {
@@ -1217,6 +1192,9 @@ impl State {
                     Ok(())
                 }
             }
+            EventBody::ItemCreated(created) if created.recovery.is_some() => {
+                Err(PolicyViolation::AgentSetsRecovery)
+            }
             EventBody::DeviceProfile(_)
             | EventBody::ItemCreated(_)
             | EventBody::ItemLinked(_)
@@ -1295,14 +1273,9 @@ impl State {
             return false;
         }
         let policy = &workforce.policy.value().policy;
-        // `None` ranks below every level, so removing the review lowers it.
-        let rank = |level: Option<&ReviewLevelName>| {
-            level.and_then(|name| policy.review_rank(name).map(|rank| rank + 1))
-        };
+        // A level the policy no longer has ranks below every level.
+        let rank = |level: &ReviewLevelName| policy.review_rank(level).map(|rank| rank + 1);
         let before = rank(item.effective_review_level(policy));
-        let type_default = policy
-            .type_config(item.item_type())
-            .and_then(|config| config.review.as_ref());
         edited
             .changes
             .iter()
@@ -1310,7 +1283,7 @@ impl State {
                 let Change::ReviewLevel(review) = change else {
                     return None;
                 };
-                Some(review.as_ref().or(type_default))
+                Some(review.as_ref().unwrap_or(&policy.tasks.review))
             })
             .any(|after| rank(after).unwrap_or(0) < before.unwrap_or(0))
     }
@@ -1338,48 +1311,29 @@ impl State {
                 .get(id)
                 .ok_or(PolicyViolation::UnknownItem(*id))
         };
-        let type_of = |type_name: &TypeName| {
-            policy
-                .type_config(type_name)
-                .ok_or_else(|| PolicyViolation::UnknownType {
-                    name: type_name.clone(),
-                    valid: OneOf::new(policy.types.keys()),
-                })
-        };
-        let known_review = |type_name: &TypeName, review: &Option<ReviewLevelName>| {
-            let Some(level) = review else {
-                return Ok(());
-            };
-            if policy.review_level(level).is_none() {
-                return Err(PolicyViolation::UnknownReviewLevel {
+        let known_review = |review: &Option<ReviewLevelName>| match review {
+            Some(level) if policy.review_level(level).is_none() => {
+                Err(PolicyViolation::UnknownReviewLevel {
                     name: level.clone(),
                     valid: OneOf::new(policy.review.iter().map(|level| &level.name)),
-                });
-            }
-            let reviewable = type_of(type_name)?.uses(ItemState::Review);
-            if reviewable {
-                Ok(())
-            } else {
-                Err(PolicyViolation::ReviewWithoutReviewState {
-                    type_name: type_name.clone(),
                 })
             }
+            Some(_) | None => Ok(()),
+        };
+        let known_recovery = |recovery: &Option<RecoveryLevelName>| match recovery {
+            Some(level) if policy.recovery_level(level).is_none() => {
+                Err(PolicyViolation::UnknownRecoveryLevel {
+                    name: level.clone(),
+                    valid: OneOf::new(policy.recovery.iter().map(|level| &level.name)),
+                })
+            }
+            Some(_) | None => Ok(()),
         };
         let because_on = |item: &crate::item::Item, because: Option<CommentId>| match because {
             Some(comment) if !item.comments().contains_key(&comment) => {
                 Err(PolicyViolation::UnknownComment(comment))
             }
             Some(_) | None => Ok(()),
-        };
-        let require_field = |type_name: &TypeName, field: Field| {
-            if type_of(type_name)?.allows_field(field) {
-                Ok(())
-            } else {
-                Err(PolicyViolation::FieldNotAllowed {
-                    type_name: type_name.clone(),
-                    field,
-                })
-            }
         };
 
         match body {
@@ -1481,43 +1435,28 @@ impl State {
             EventBody::AgentDefined(defined) => defined.lanes.iter().try_for_each(known_lane),
             EventBody::AgentRemoved(_) => Ok(()),
             EventBody::ItemCreated(created) => {
-                let type_name = &created.item_type;
-                let config = type_of(type_name)?;
                 if created.title.trim().is_empty() {
                     return Err(PolicyViolation::EmptyTitle);
                 }
-                let state = created.state;
-                let draft = config.uses(ItemState::Draft);
-                if state != config.initial && !(draft && state == ItemState::Draft) {
-                    return Err(PolicyViolation::CreatedInState {
-                        type_name: type_name.clone(),
-                        state,
-                        initial: config.initial,
-                        or_draft: if draft { " or as a `draft`" } else { "" },
-                    });
-                }
-                match created.priority {
-                    Some(_) => require_field(type_name, Field::Priority)?,
-                    None if type_of(type_name)?.allows_field(Field::Priority) => {
-                        return Err(PolicyViolation::PriorityRequired {
-                            type_name: type_name.clone(),
-                        });
+                match created.state {
+                    ItemState::Open | ItemState::Draft => {}
+                    state @ (ItemState::Active
+                    | ItemState::Review
+                    | ItemState::Done
+                    | ItemState::Cancelled) => {
+                        return Err(PolicyViolation::CreatedInState(state));
                     }
-                    None => {}
                 }
-                if !created.labels.is_empty() {
-                    require_field(type_name, Field::Labels)?;
-                }
-                if !created.requires.is_empty() {
-                    require_field(type_name, Field::Requires)?;
+                if created.priority.is_none() {
+                    return Err(PolicyViolation::PriorityRequired);
                 }
                 Body::parse(&created.body)?;
-                known_review(type_name, &created.review)?;
+                known_review(&created.review)?;
+                known_recovery(&created.recovery)?;
                 created.lane.iter().try_for_each(known_lane)
             }
             EventBody::ItemEdited(edited) => {
                 let item = item_of(&edited.item)?;
-                let type_name = item.item_type();
                 for change in &edited.changes {
                     match change {
                         Change::Title(title) => {
@@ -1533,66 +1472,32 @@ impl State {
                                 return Err(PolicyViolation::UnknownStep(*step));
                             }
                         }
-                        Change::Priority(None) => {
-                            if type_of(type_name)?.allows_field(Field::Priority) {
-                                return Err(PolicyViolation::PriorityRequired {
-                                    type_name: type_name.clone(),
-                                });
-                            }
-                        }
-                        Change::Priority(Some(_)) => require_field(type_name, Field::Priority)?,
+                        Change::Priority(None) => return Err(PolicyViolation::PriorityRequired),
+                        Change::Priority(Some(_)) | Change::Labels(_) | Change::Requires(_) => {}
                         Change::Lane(lane) => lane.iter().try_for_each(known_lane)?,
-                        Change::Labels(_) => require_field(type_name, Field::Labels)?,
-                        Change::Requires(_) => require_field(type_name, Field::Requires)?,
-                        Change::ReviewLevel(review) => known_review(type_name, review)?,
-                        Change::RecoveryLevel(Some(level))
-                            if policy.recovery_level(level).is_none() =>
-                        {
-                            return Err(PolicyViolation::UnknownRecoveryLevel {
-                                name: level.clone(),
-                                valid: OneOf::new(policy.recovery.iter().map(|level| &level.name)),
-                            });
-                        }
-                        Change::RecoveryLevel(_) => {}
+                        Change::ReviewLevel(review) => known_review(review)?,
+                        Change::RecoveryLevel(recovery) => known_recovery(recovery)?,
                     }
                 }
                 Ok(())
             }
             EventBody::ItemMoved(moved) => {
                 let item = item_of(&moved.item)?;
-                because_on(item, moved.because)?;
-                let config = type_of(item.item_type())?;
-                let state = moved.to;
-                if config.uses(state) {
-                    Ok(())
-                } else {
-                    Err(PolicyViolation::StateNotUsed {
-                        type_name: item.item_type().clone(),
-                        state,
-                        valid: OneOf::new(&config.states),
-                    })
-                }
+                because_on(item, moved.because)
             }
             EventBody::ItemLinked(linked) => {
-                let item = item_of(&linked.item)?;
-                let target = match &linked.link {
-                    Link::DependsOn(crate::crdt::SetChange::Add(target))
-                    | Link::DependsOn(crate::crdt::SetChange::Remove { value: target, .. })
-                    | Link::Supersedes(target) => target,
+                item_of(&linked.item)?;
+                let target = match &linked.depends_on {
+                    crate::crdt::SetChange::Add(target)
+                    | crate::crdt::SetChange::Remove { value: target, .. } => target,
                 };
                 if *target == linked.item {
                     return Err(PolicyViolation::LinkToSelf(linked.item));
                 }
-                match &linked.link {
-                    Link::DependsOn(crate::crdt::SetChange::Remove { .. }) => Ok(()),
-                    Link::DependsOn(crate::crdt::SetChange::Add(target)) => {
-                        let target_type = item_of(target)?.item_type();
-                        if !type_of(item.item_type())?.allows_dependency_on(target_type) {
-                            return Err(PolicyViolation::DependencyNotAllowed {
-                                type_name: item.item_type().clone(),
-                                target: target_type.clone(),
-                            });
-                        }
+                match &linked.depends_on {
+                    crate::crdt::SetChange::Remove { .. } => Ok(()),
+                    crate::crdt::SetChange::Add(target) => {
+                        item_of(target)?;
                         if self.dependency_graph().reaches(*target, linked.item) {
                             return Err(PolicyViolation::DependencyCycle {
                                 from: linked.item,
@@ -1600,16 +1505,6 @@ impl State {
                             });
                         }
                         Ok(())
-                    }
-                    Link::Supersedes(target) => {
-                        let both_decisions = [item, item_of(target)?]
-                            .iter()
-                            .all(|candidate| *candidate.item_type() == TypeName::decision());
-                        if both_decisions {
-                            Ok(())
-                        } else {
-                            Err(PolicyViolation::SupersedesRequiresDecisions)
-                        }
                     }
                 }
             }

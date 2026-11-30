@@ -795,7 +795,6 @@ pub(super) fn items_heading(app: &App) -> Line<'static> {
         ItemGrouping::State => "state",
         ItemGrouping::Lane => "lane",
         ItemGrouping::Priority => "priority",
-        ItemGrouping::Type => "type",
         ItemGrouping::Label => "label",
         ItemGrouping::Readiness => "readiness",
     };

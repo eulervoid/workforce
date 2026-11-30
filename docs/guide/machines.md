@@ -287,13 +287,13 @@ backup. The keys are not part of an export: back them up yourself.
 ## Moving to a new event version
 
 A wf that writes a new event version refuses the store of an older one and says so: `an event of
-version 1, written by an older wf`. The workforce is signed again, as a new workforce with new ids,
+version 2, written by an older wf`. The workforce is signed again, as a new workforce with new ids,
 on the device that holds its principal key. Keep the older `wf` binary until this is done.
 
-1. With the old binary, rewrite the policy in the current form (`wf policy edit`): the new wf reads
-   only the policy the log ran on last, and refuses one it cannot read. Review steps are `agent` or
-   `principal`, and states are the fixed ones (`draft`, `open`, `active`, `review`, `done`,
-   `cancelled`).
+1. The new wf reads only the policy the log ran on last, and refuses one it cannot read. Its
+   `[types]` become `[tasks]`, which takes the lane, review level and recovery level of the type
+   `task`; if the import refuses the policy anyway, rewrite it with the old binary (`wf policy
+   edit`). Every item becomes a task with its fields and state, and a `supersedes` link is left out.
 2. Let no session be live: `wf session list --live` shows none, then `wf daemon stop`. The import
    refuses an export with a session that has not ended.
 3. With the old binary, export: `wf export > old.jsonl`.
@@ -310,6 +310,5 @@ on the device that holds its principal key. Keep the older `wf` binary until thi
    id>`), with its `principal.key`, somewhere only you can read; nothing reads it any more. A fork
    leaves its parent's directory too: archive that as well.
 
-For the workforce of this repository the old id is `kjfllqz46iuxrcrez4e4kqnmvkuxdtbupjm7t3a5v5bno6qqniva`,
-and its fork `xjj47auggmhowcldvmnac2ggtaxmszsg6k6vv7s5wpfqxa2onmeq` is the one to export and sign
-again.
+For the workforce of this repository the id to export and sign again is
+`7nbtzh3etv3ybxibpahxdd4rgmfac6pev7oaldiqhmvhobdjxruq`.

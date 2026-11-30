@@ -10,13 +10,14 @@ use wf_core::event::{Change, EventBody, ItemEdited};
 use wf_core::id::HashId;
 use wf_core::id::ItemId;
 use wf_core::item::{Item, ItemEntry, ItemState, Priority};
-use wf_core::name::{Label, LaneName};
+use wf_core::name::{Label, LaneName, RecoveryLevelName};
+use wf_core::policy::DEFAULT_POLICY_TOML;
 use wf_core::state::State;
 use wf_core::testing::{Fixture, create, define_agent_with, edit, moved, start_session};
 
-/// A workforce with `#dashboard`, labelled `ui`, another item labelled `cli`, a coder with `rust`
-/// in the default lane and an agent with `gpu` in the lane `meta`; and the dashboard on its Items
-/// tab with `#dashboard` selected.
+/// A workforce with a second lane, `docs`; `#dashboard`, labelled `ui`, another item labelled
+/// `cli`, a coder with `rust` in the default lane and an agent with `gpu` in `docs`; and the
+/// dashboard on its Items tab with `#dashboard` selected.
 struct Workforce {
     fixture: Fixture,
     state: State,
@@ -28,12 +29,15 @@ impl Workforce {
     fn new() -> Self {
         let fixture = Fixture::new(1);
         let mut state = fixture.state();
+        let source = format!("{DEFAULT_POLICY_TOML}\n[lanes.docs]\n");
+        let policy = fixture.policy_set(&state, 0, 1_000, &fixture.founder, &source);
+        fixture.apply(&mut state, 0, 1_000, policy);
         let mut apply = |body| fixture.apply(&mut state, 0, 1_000, body);
         apply(agent_in("coder", "default", "rust"));
-        apply(agent_in("renderer", "meta", "gpu"));
-        let item: ItemId = apply(create("task", "Dashboard")).id().into();
+        apply(agent_in("renderer", "docs", "gpu"));
+        let item: ItemId = apply(create("Dashboard")).id().into();
         apply(edit(item, Change::Labels(SetChange::Add(label("ui")))));
-        let other: ItemId = apply(create("task", "Other")).id().into();
+        let other: ItemId = apply(create("Other")).id().into();
         apply(edit(other, Change::Labels(SetChange::Add(label("cli")))));
         let mut app = app();
         press(&mut app, KeyCode::Char('2'));
@@ -122,8 +126,8 @@ impl Workforce {
 }
 
 /// [`Workforce::new`] with three more items listed after `#dashboard`, which is open: `draft`, a
-/// task in draft; `held`, a task a session of the coder works on; and `decision`, of a type
-/// with no priority that is never open. All four marked.
+/// task in draft; `held`, a task a session of the coder works on; and `docs`, an open task in
+/// the lane `docs` with the recovery level `diagnose`. All four marked.
 fn marked() -> (Workforce, [ItemId; 4]) {
     let mut workforce = Workforce::new();
     let mut apply = |body| {
@@ -131,13 +135,18 @@ fn marked() -> (Workforce, [ItemId; 4]) {
             .fixture
             .apply(&mut workforce.state, 0, 1_000, body)
     };
-    let draft: ItemId = apply(create("task", "Draft")).id().into();
+    let draft: ItemId = apply(create("Draft")).id().into();
     apply(moved(draft, ItemState::Draft));
-    let held: ItemId = apply(create("task", "Held")).id().into();
+    let held: ItemId = apply(create("Held")).id().into();
     apply(start_session("coder", held));
     apply(moved(held, ItemState::Active));
-    let decision: ItemId = apply(create("decision", "Decision")).id().into();
-    let items = [workforce.item, draft, held, decision];
+    let docs: ItemId = apply(create("Docs")).id().into();
+    apply(edit(docs, Change::Lane(Some(lane("docs")))));
+    apply(edit(
+        docs,
+        Change::RecoveryLevel(Some(RecoveryLevelName::new("diagnose").unwrap())),
+    ));
+    let items = [workforce.item, draft, held, docs];
     let mut snapshot = snapshot();
     snapshot.items = vec![ItemGroup {
         group: "open".to_owned(),
@@ -177,6 +186,10 @@ fn agent_in(name: &str, lane: &str, capability: &str) -> EventBody {
     EventBody::AgentDefined(defined)
 }
 
+fn lane(name: &str) -> LaneName {
+    LaneName::new(name).unwrap()
+}
+
 fn label(name: &str) -> Label {
     Label::new(name).unwrap()
 }
@@ -189,19 +202,18 @@ fn e_4_and_a_pick_write_the_lane_change() {
     assert!(workforce.press(KeyCode::Char('4')).is_empty());
     let screen = screen(&mut workforce.app, 60, 16);
     assert!(screen.contains("lane of #"), "{screen}");
-    // It starts on the lane the item is in, of its type.
+    // It starts on the lane the item is in, the policy's for tasks.
     assert!(screen.contains("▐default▌"), "{screen}");
     workforce.press(KeyCode::Char('j'));
     let written = workforce.press(KeyCode::Enter);
-    let meta = LaneName::new("meta").unwrap();
     assert_eq!(
         written,
         [EventBody::ItemEdited(ItemEdited {
             item: workforce.item,
-            changes: vec![Change::Lane(Some(meta.clone()))],
+            changes: vec![Change::Lane(Some(lane("docs")))],
         })]
     );
-    assert_eq!(workforce.live().lane(), Some(&meta));
+    assert_eq!(workforce.live().lane(), Some(&lane("docs")));
     assert!(workforce.app.prompt.is_none());
 }
 
@@ -291,12 +303,12 @@ fn p_writes_the_priority_starting_on_the_current_one() {
 }
 
 #[test]
-fn review_and_recovery_offer_the_types_level() {
+fn review_and_recovery_offer_the_policys_level() {
     let mut workforce = Workforce::new();
     workforce.press(KeyCode::Char('E'));
     workforce.press(KeyCode::Char('5'));
     let screen = screen(&mut workforce.app, 60, 16);
-    assert!(screen.contains("▐the type's: "), "{screen}");
+    assert!(screen.contains("▐the policy's: manual▌"), "{screen}");
     workforce.press(KeyCode::Char('j'));
     let [EventBody::ItemEdited(edited)] = &workforce.press(KeyCode::Enter)[..] else {
         panic!("nothing written");
@@ -312,7 +324,7 @@ fn review_and_recovery_offer_the_types_level() {
             item: workforce.item,
             changes: vec![Change::ReviewLevel(None)],
         })],
-        "the first is the type's"
+        "the first is the policy's"
     );
     assert_eq!(workforce.live().review_level(), None);
 }
@@ -435,7 +447,7 @@ fn a_requirement_no_agent_of_the_lane_has_is_marked() {
 
 #[test]
 fn m_moves_the_marked_items_that_can_take_the_state_and_skips_the_others() {
-    let (mut workforce, [dashboard, draft, held, decision]) = marked();
+    let (mut workforce, [dashboard, draft, held, docs]) = marked();
     workforce.press(KeyCode::Char('m'));
     let Some(Prompt::Choose(Choice::State { states, .. })) = &workforce.app.prompt else {
         panic!("no choice of states: {:?}", workforce.app.prompt);
@@ -465,12 +477,12 @@ fn m_moves_the_marked_items_that_can_take_the_state_and_skips_the_others() {
     assert_eq!(
         did(&workforce.app),
         format!(
-            "moved {} to open; skipped {} (already open), {} (held by a session), {} (a \
-             decision is never open)",
+            "moved {} to open; skipped {} (already open), {} (held by a session), {} (already \
+             open)",
             name(draft),
             name(dashboard),
             name(held),
-            name(decision)
+            name(docs)
         )
     );
     assert!(
@@ -481,7 +493,7 @@ fn m_moves_the_marked_items_that_can_take_the_state_and_skips_the_others() {
 
 #[test]
 fn p_sets_the_priority_of_each_marked_item_with_an_event_each() {
-    let (mut workforce, [dashboard, draft, held, decision]) = marked();
+    let (mut workforce, [dashboard, draft, held, docs]) = marked();
     workforce.press(KeyCode::Char('p'));
     let Some(Prompt::Choose(choice @ Choice::Priority { .. })) = &workforce.app.prompt else {
         panic!("no choice of priorities: {:?}", workforce.app.prompt);
@@ -495,14 +507,11 @@ fn p_sets_the_priority_of_each_marked_item_with_an_event_each() {
             changes: vec![Change::Priority(Some(Priority::P1))],
         })
     };
-    assert_eq!(written, [set_p1(dashboard), set_p1(draft), set_p1(held)]);
     assert_eq!(
-        did(&workforce.app),
-        format!(
-            "set the priority of 3 to P1; skipped {} (a decision has no priority)",
-            name(decision)
-        )
+        written,
+        [set_p1(dashboard), set_p1(draft), set_p1(held), set_p1(docs)]
     );
+    assert_eq!(did(&workforce.app), "set the priority of 4 to P1");
     // Those already there are skipped.
     let (mut workforce, _) = marked();
     workforce.press(KeyCode::Char('p'));
@@ -531,9 +540,9 @@ fn the_edit_menu_of_marked_items_has_no_title_and_says_where_they_differ() {
     assert_eq!(
         value(Field::Lane),
         Some("differs"),
-        "the decision's is its type's"
+        "the docs task has a lane of its own"
     );
-    // Without the decision, under the cursor, the tasks share their type's lane.
+    // Without the docs task, under the cursor, the others share the policy's lane for tasks.
     workforce.press(KeyCode::Esc);
     workforce.press(KeyCode::Char(' '));
     workforce.press(KeyCode::Char('E'));
@@ -541,52 +550,55 @@ fn the_edit_menu_of_marked_items_has_no_title_and_says_where_they_differ() {
         panic!("no edit menu");
     };
     assert!(
-        fields.contains(&(Field::Lane, "default (task's)".to_owned())),
+        fields.contains(&(Field::Lane, "default (the policy's)".to_owned())),
         "{fields:?}"
     );
     workforce.press(KeyCode::Esc);
     workforce.press(KeyCode::Char(' '));
     workforce.press(KeyCode::Char('E'));
-    // 3 is the lane: each item gets it, as none is in it.
+    // 3 is the lane: each item gets it but the docs task, which is in it.
     workforce.press(KeyCode::Char('3'));
     workforce.press(KeyCode::Char('j'));
     let written = workforce.press(KeyCode::Enter);
-    let meta = LaneName::new("meta").unwrap();
-    assert_eq!(written.len(), 4);
+    assert_eq!(written.len(), 3);
     for (event, item) in written.iter().zip(items) {
         assert_eq!(
             *event,
             EventBody::ItemEdited(ItemEdited {
                 item,
-                changes: vec![Change::Lane(Some(meta.clone()))],
+                changes: vec![Change::Lane(Some(lane("docs")))],
             })
         );
     }
-    assert_eq!(did(&workforce.app), "moved 4 to the lane meta");
+    assert_eq!(
+        did(&workforce.app),
+        format!(
+            "moved 3 to the lane docs; skipped {} (already in docs)",
+            name(items[3])
+        )
+    );
 }
 
 #[test]
-fn review_and_recovery_of_marked_items_of_different_types_offer_each_ones_type() {
-    let (mut workforce, [.., decision]) = marked();
+fn review_and_recovery_of_marked_items_offer_the_policys_level() {
+    let (mut workforce, [.., docs]) = marked();
     workforce.press(KeyCode::Char('E'));
     workforce.press(KeyCode::Char('4'));
     let screen = screen(&mut workforce.app, 60, 16);
     assert!(screen.contains("review of 4 items"), "{screen}");
-    assert!(screen.contains("each one's type's"), "{screen}");
-    // Back to the type's: only the decision has a level of its own to drop.
+    assert!(screen.contains("the policy's: manual"), "{screen}");
+    // Back to the policy's: only the docs task has a level of its own to drop.
     workforce.press(KeyCode::Esc);
     let (mut workforce, _) = marked();
     workforce.press(KeyCode::Char('E'));
     workforce.press(KeyCode::Char('5'));
-    workforce.press(KeyCode::Char('j'));
     let written = workforce.press(KeyCode::Enter);
-    assert_eq!(written.len(), 4);
-    assert!(
-        written.iter().any(|event| matches!(
-            event,
-            EventBody::ItemEdited(ItemEdited { item, .. }) if *item == decision
-        )),
-        "a decision has its recovery too"
+    assert_eq!(
+        written,
+        [EventBody::ItemEdited(ItemEdited {
+            item: docs,
+            changes: vec![Change::RecoveryLevel(None)],
+        })]
     );
 }
 
@@ -622,7 +634,7 @@ fn label_changes(event: &EventBody) -> (ItemId, Vec<String>) {
 
 #[test]
 fn the_labels_of_marked_items_show_on_all_on_some_or_on_none_and_each_gets_only_what_changed() {
-    let (mut workforce, [dashboard, draft, held, decision]) = marked();
+    let (mut workforce, [dashboard, draft, held, docs]) = marked();
     workforce.press(KeyCode::Char('E'));
     workforce.press(KeyCode::Char('6'));
     let shown = screen(&mut workforce.app, 60, 14);
@@ -645,7 +657,7 @@ fn the_labels_of_marked_items_show_on_all_on_some_or_on_none_and_each_gets_only_
             (dashboard, add_cli()),
             (draft, add_cli()),
             (held, add_cli()),
-            (decision, add_cli())
+            (docs, add_cli())
         ]
     );
     assert_eq!(did(&workforce.app), "changed the labels of 4");
@@ -654,7 +666,7 @@ fn the_labels_of_marked_items_show_on_all_on_some_or_on_none_and_each_gets_only_
 
 #[test]
 fn a_label_on_some_goes_on_all_then_off_all_then_back_as_each_had_it() {
-    let (mut workforce, [dashboard, draft, held, decision]) = marked();
+    let (mut workforce, [dashboard, draft, held, docs]) = marked();
     workforce.press(KeyCode::Char('E'));
     workforce.press(KeyCode::Char('6'));
     let toggle_ui = |workforce: &mut Workforce| {
@@ -684,14 +696,14 @@ fn a_label_on_some_goes_on_all_then_off_all_then_back_as_each_had_it() {
             name(dashboard),
             name(draft),
             name(held),
-            name(decision)
+            name(docs)
         )
     );
 }
 
 #[test]
-fn a_requirement_set_on_marked_items_skips_those_whose_type_has_none() {
-    let (mut workforce, [dashboard, draft, held, decision]) = marked();
+fn a_requirement_set_on_marked_items_goes_on_each() {
+    let (mut workforce, [dashboard, draft, held, docs]) = marked();
     workforce.press(KeyCode::Char('E'));
     workforce.press(KeyCode::Char('7'));
     let shown = screen(&mut workforce.app, 70, 14);
@@ -706,14 +718,9 @@ fn a_requirement_set_on_marked_items_skips_those_whose_type_has_none() {
         [
             (dashboard, add_rust()),
             (draft, add_rust()),
-            (held, add_rust())
+            (held, add_rust()),
+            (docs, add_rust())
         ]
     );
-    assert_eq!(
-        did(&workforce.app),
-        format!(
-            "changed the requirements of 3; skipped {} (a decision has no requirements)",
-            name(decision)
-        )
-    );
+    assert_eq!(did(&workforce.app), "changed the requirements of 4");
 }

@@ -78,7 +78,7 @@ fn moved_for(item: ItemId, to: ItemState, session: SessionId) -> EventBody {
 #[test]
 fn a_session_shows_the_moves_it_caused_at_its_start_and_end() {
     let mut log = Log::new();
-    let task: ItemId = log.apply(create("task", "work")).id().into();
+    let task: ItemId = log.apply(create("work")).id().into();
     let session: SessionId = log.apply(start_session("coder", task)).id().into();
     log.apply(moved_for(task, ItemState::Active, session));
     log.apply(moved_for(task, ItemState::Done, session));
@@ -111,9 +111,9 @@ fn a_session_shows_the_moves_it_caused_at_its_start_and_end() {
 #[test]
 fn what_other_items_do_shows_where_it_changes_this_one() {
     let mut log = Log::new();
-    let task: ItemId = log.apply(create("task", "work")).id().into();
-    let first: ItemId = log.apply(create("task", "first")).id().into();
-    let later: ItemId = log.apply(create("task", "later")).id().into();
+    let task: ItemId = log.apply(create("work")).id().into();
+    let first: ItemId = log.apply(create("first")).id().into();
+    let later: ItemId = log.apply(create("later")).id().into();
     log.apply(depends_on(task, first));
     log.apply(depends_on(later, task));
     log.apply(comment(later, &format!("after #{}", task.short())));
@@ -141,9 +141,9 @@ fn what_other_items_do_shows_where_it_changes_this_one() {
 #[test]
 fn a_reference_to_a_comment_names_the_comment() {
     let mut log = Log::new();
-    let task: ItemId = log.apply(create("task", "work")).id().into();
+    let task: ItemId = log.apply(create("work")).id().into();
     let said: CommentId = log.apply(comment(task, "use humantime")).id().into();
-    let other: ItemId = log.apply(create("task", "other")).id().into();
+    let other: ItemId = log.apply(create("other")).id().into();
     log.apply(comment(
         other,
         &format!("see #{t}/{c} and #{t}", t = task.short(), c = said.short()),
@@ -169,7 +169,7 @@ fn a_reference_to_a_comment_names_the_comment() {
 fn a_body_edit_that_lost_to_a_concurrent_one_is_kept() {
     let fixture = Fixture::new(2);
     let mut state = fixture.state();
-    let created = fixture.apply(&mut state, 0, 2_000, create("task", "work"));
+    let created = fixture.apply(&mut state, 0, 2_000, create("work"));
     let task: ItemId = created.id().into();
     let body = |text: &str| edit(task, crate::event::Change::Body(text.into()));
     let first = fixture.author(&state, 0, 3_000, body("- [ ] mine"));
@@ -199,11 +199,11 @@ fn a_body_edit_that_lost_to_a_concurrent_one_is_kept() {
 #[test]
 fn the_items_created_around_one_are_not_its_creation_but_may_refer_to_it() {
     let mut log = Log::new();
-    let before: ItemId = log.apply(create("task", "before")).id().into();
-    let task: ItemId = log.apply(create("task", "work")).id().into();
+    let before: ItemId = log.apply(create("before")).id().into();
+    let task: ItemId = log.apply(create("work")).id().into();
     let mentioning = format!("after #{}", task.short());
     let after: ItemId = log
-        .apply(create_with_body("task", "after", &mentioning))
+        .apply(create_with_body("after", &mentioning))
         .id()
         .into();
     log.apply(comment(before, &format!("not #{}", after.short())));
@@ -230,8 +230,8 @@ fn the_items_created_around_one_are_not_its_creation_but_may_refer_to_it() {
 #[test]
 fn an_archived_item_still_shows_its_creation() {
     let mut log = Log::new();
-    log.apply(create("task", "other"));
-    let task: ItemId = log.apply(create("task", "work")).id().into();
+    log.apply(create("other"));
+    let task: ItemId = log.apply(create("work")).id().into();
     log.apply(archive(task));
 
     assert_eq!(log.activity(task)[0], Activity::Created);

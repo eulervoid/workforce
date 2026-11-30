@@ -37,6 +37,7 @@ ssh-key = { version = "0.6.7", features = ["ed25519", "std"] }
 tempfile = "3"
 thiserror = "2"
 toml = "1.2"
+toml_edit = "0.25"
 tokio = { version = "1", features = ["io-util", "macros", "rt", "rt-multi-thread", "signal", "sync", "time", "net"] }
 data-encoding = "2"
 humantime = "2"

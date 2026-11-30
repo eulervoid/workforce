@@ -35,7 +35,8 @@ use common::{DaemonLog, LOG_TAIL, bare_repository_with_main, serving};
 /// The policy of the fixture, whose work needs no review, with a check that writes down the
 /// directory it runs in, the check worktree of the device that runs it, in `runs`.
 fn policy_with_a_check(runs: &Path) -> String {
-    let policy = wf_core::policy::DEFAULT_POLICY_TOML.replace("review = \"manual\"\n", "");
+    let policy = wf_core::policy::DEFAULT_POLICY_TOML
+        .replace("review = \"manual\"\n", "review = \"none\"\n");
     format!(
         "{policy}\n[[merge.check]]\nname = \"counted\"\nrun = [\"sh\", \"-c\", '''pwd >> \"{}\"''']\n",
         runs.display()
@@ -57,7 +58,7 @@ fn submitted_tasks(
     let mut items = Vec::new();
     for (index, commit) in (0..).zip(commits) {
         let at = 3_000 + 10 * index;
-        let created = fixture.apply(&mut state, 0, at, create("task", &format!("work {index}")));
+        let created = fixture.apply(&mut state, 0, at, create(&format!("work {index}")));
         let item: ItemId = created.id().into();
         let started = fixture.apply(&mut state, 0, at + 1, start_session("coder", item));
         let session = SessionId::from(started.id());

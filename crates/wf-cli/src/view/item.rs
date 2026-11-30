@@ -16,8 +16,6 @@ use crate::cli::ItemGrouping;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ItemRefView {
     pub id: ItemId,
-    #[serde(rename = "type")]
-    pub item_type: String,
     pub title: String,
     pub state: ItemState,
     pub priority: Option<Priority>,
@@ -26,8 +24,6 @@ pub struct ItemRefView {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ItemSummary {
     pub id: ItemId,
-    #[serde(rename = "type")]
-    pub item_type: String,
     pub title: String,
     pub state: ItemState,
     pub priority: Option<Priority>,
@@ -39,7 +35,7 @@ pub struct ItemSummary {
     /// Live items waiting on this one, highest priority first.
     pub blocking: Vec<ItemRefView>,
     pub labels: Vec<String>,
-    /// The item's lane, or its type's default lane.
+    /// The item's lane, or the policy's for tasks; none for an archived item.
     pub lane: Option<String>,
     /// How many steps of the body are checked off; `None` without steps.
     pub steps: Option<StepsView>,
@@ -88,7 +84,6 @@ pub fn item_ref_view(view: ItemEntry<'_>) -> ItemRefView {
     };
     ItemRefView {
         id: view.id(),
-        item_type: view.item_type().to_string(),
         title: view.title().to_string(),
         state: view.state(),
         priority,
@@ -205,7 +200,7 @@ pub fn summary(state: &State, graph: &DependencyGraph, view: ItemEntry<'_>) -> I
                 .collect(),
             blocking_views(state, graph, item),
             item.labels().values().map(ToString::to_string).collect(),
-            item.effective_lane(policy).map(ToString::to_string),
+            Some(item.effective_lane(policy).to_string()),
             false,
         ),
         ItemEntry::Archived(_) => (
@@ -221,7 +216,6 @@ pub fn summary(state: &State, graph: &DependencyGraph, view: ItemEntry<'_>) -> I
     };
     ItemSummary {
         id: view.id(),
-        item_type: view.item_type().to_string(),
         title: view.title().to_string(),
         state: view.state(),
         priority,
@@ -320,11 +314,6 @@ fn group_by_label(entries: Vec<ItemSummary>) -> Vec<ItemGroup> {
 pub fn group_items(grouping: ItemGrouping, entries: Vec<ItemSummary>) -> Vec<ItemGroup> {
     match grouping {
         ItemGrouping::Label => group_by_label(entries),
-        ItemGrouping::Type => collect_groups(
-            entries,
-            |summary| summary.item_type.clone(),
-            |item_type| item_type.clone(),
-        ),
         ItemGrouping::Lane => collect_groups(
             entries,
             |summary| Assigned::from(summary.lane.clone()),

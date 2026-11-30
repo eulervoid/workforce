@@ -12,8 +12,7 @@ use wf_core::search::SearchedText;
 use super::chrome::SEPARATOR;
 use super::{KeysAt, Themed, accent, clear, draw_position, highlight, themed};
 use crate::dashboard::app::{
-    App, Choice, Found, HeldBy, Inherited, Prompt, Scroll, SetInput, Starter, Tab, Written,
-    items_filter,
+    App, Choice, Found, HeldBy, Prompt, Scroll, SetInput, Starter, Tab, Written, items_filter,
 };
 use crate::dashboard::hint::HELP;
 use crate::render;
@@ -80,20 +79,20 @@ pub(super) fn draw_choice(
         Choice::Review {
             items,
             levels,
-            of_type,
+            default,
             ..
         } => (
             format!(" review of {} ", named(items)),
-            levels_or_type(levels, of_type.as_ref()),
+            levels_or_default(levels, default),
         ),
         Choice::Recovery {
             items,
             levels,
-            of_type,
+            default,
             ..
         } => (
             format!(" recovery of {} ", named(items)),
-            levels_or_type(levels, of_type.as_ref()),
+            levels_or_default(levels, default),
         ),
 
         Choice::WorkAt { item, comments, .. } => (
@@ -117,17 +116,13 @@ fn named(items: &[ItemId]) -> String {
     }
 }
 
-/// The levels of a choice, `None` as the level of the type, `of_type` when the items share it.
-fn levels_or_type<T: std::fmt::Display>(
-    levels: &[Option<T>],
-    of_type: Option<&Inherited<T>>,
-) -> Vec<String> {
+/// The levels of a choice, `None` as `default`, the policy's for tasks.
+fn levels_or_default<T: std::fmt::Display>(levels: &[Option<T>], default: &T) -> Vec<String> {
     levels
         .iter()
-        .map(|level| match (level, of_type) {
-            (Some(level), _) => level.to_string(),
-            (None, Some(of_type)) => format!("the type's: {}", of_type.describe()),
-            (None, None) => "each one's type's".to_owned(),
+        .map(|level| match level {
+            Some(level) => level.to_string(),
+            None => format!("the policy's: {default}"),
         })
         .collect()
 }

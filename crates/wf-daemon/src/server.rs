@@ -556,7 +556,7 @@ mod tests {
     fn what_a_connection_authors_is_written_by_whom_it_acts_for() {
         let fixture = Fixture::new(1);
         let mut state = fixture.state();
-        let item = fixture.apply(&mut state, 0, 2_000, create("task", "work"));
+        let item = fixture.apply(&mut state, 0, 2_000, create("work"));
         fixture.apply(&mut state, 0, 3_000, define_agent("coder"));
         let started = fixture.apply(
             &mut state,
