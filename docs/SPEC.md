@@ -248,7 +248,7 @@ struct EventContent {
   `wall_ms` (checked arithmetic). No admitted `hlc` has `wall_ms == u64::MAX` or
   `counter == u32::MAX`, so every admitted event has a successor. A device whose floor leaves no
   successor refuses to author (`ClockExhausted`) instead of overflowing.
-* `deps` records events, not item relations: those (`depends_on`, `supersedes`) are links in bodies.
+* `deps` records events, not item relations: those (`depends_on`) are links in bodies.
 * **Unknown body tags** are stored, relayed and ignored by the fold, so newer peers can add bodies.
 * **Equivocation:** two events with the same `(author, seq)` prove misbehaviour, or a machine
   restored from a backup. Both are admitted, stored, relayed and folded, so peers converge whatever
@@ -382,10 +382,10 @@ module, deleted once no log of the older version is left. It writes a new workfo
 * A fork's export carries the history of its parent: it is taken in as part of the one log, and the
   fork point and `ForkAnnounced` are dropped. Dropped too: policy events (the genesis holds the
   policy), invites, binds, and the profiles of other devices.
-* Older bodies are read as they were meant: old state names map to the fixed states (`backlog` →
-  draft, `in_progress` → active, `in_review`/`proposed` → review, `ratified`/`superseded` → done,
-  `dropped`/`rejected` → cancelled), and an item created without a state starts in its type's
-  initial state.
+* Older bodies are read as they were meant: an item of any type becomes a task with its fields and
+  state, a `supersedes` link is dropped, and the policy's `[types.task]` gives `[tasks]` its lane,
+  review level and recovery level (a type without a level gets one that does the same: no review, or
+  the principal after the first attempt). It reads exports of the version before the current one.
 * Before the new store is kept, the old and the new log fold to the same items under the id map
   (title, body, state, step ticks, comments, links, review verdicts, merges, the target chain); the
   import refuses otherwise. It refuses too a log with a session that has not ended, an actor of
@@ -430,16 +430,14 @@ actor's principal; no item links to itself; the comments a `Commented` resolves 
 
 **Authoring checks** (`check_policy` and `check_actor`, run by the author before signing; peers do
 not repeat them, because a concurrent policy change would make acceptance order-dependent): the guards
-of section 5; the type exists and uses the state; a new item starts in its type's initial state or as
-a draft; fields allowed for the type; the lane exists; `depends_on` target type allowed; no dependency
-cycle; archive only from `done` or `cancelled`; `supersedes` only between decisions; verdict rules
-(section 10), including what a verdict records of the round limit. The fold keeps whatever a peer wrote and flags what no longer fits (an unknown type, a
-state its type no longer uses).
+of section 5; a new item starts `open` or as a draft, with a priority; the lane and levels exist; no
+dependency cycle; archive only from `done` or `cancelled`; verdict rules (section 10), including what
+a verdict records of the round limit. The fold keeps whatever a peer wrote.
 
 **Fold:**
 * Concurrent writes order by `(hlc, EventId)`.
 * Last-writer-wins registers: title, body, state, priority, lane, review level, recovery level, each
-  step's tick, `supersedes`, archived.
+  step's tick, archived.
 * Observed-remove sets, add wins: labels, requires, `depends_on`.
 * `depends_on` cycles from concurrent links are resolved at query time: edges in `(hlc, EventId)`
   order, an edge that would close a cycle is ignored and flagged.
@@ -523,18 +521,18 @@ A question is not an item but a blocker on the item it is about (section 11).
 
 ### States
 
-Every item is in one of six fixed states. Built-in behaviour keys on them; a type lists which it uses.
+Every item is in one of six fixed states. Built-in behaviour keys on them.
 
 | State | Meaning | Behaviour |
 |---|---|---|
 | `draft` | held back while it is thought through | nothing starts it |
 | `open` | actionable | ready once dependencies are done and no blocker is open |
 | `active` | a work session holds it | returns to `open` when the session ends without submitting |
-| `review` | submitted work waits for its review steps, or a proposal waits for a decision | not claimable |
+| `review` | submitted work waits for its review steps | not claimable |
 | `done` | finished | terminal; satisfies dependents |
 | `cancelled` | finished without success | terminal; open dependents become stranded |
 
-Items show as `task:open`, `decision:review` and so on. The daemon moves items into `active`,
+Items show their state, as `(open)`. The daemon moves items into `active`,
 `review` and, after the merge, `done`. A principal moves them with verbs: `wf item open` (release a
 draft, reopen), `draft`, `done` (finish without a session), `cancel`. Nothing moves an item by hand
 into `active` or `review`: an `active` item without a session would never return to `open`, and a
@@ -551,7 +549,7 @@ it open.
 | `claimed` | otherwise, and a live work session holds it |
 | `ready` | otherwise |
 
-`wf status` flags stranded items, items in a state their type no longer uses, and unknown types.
+`wf status` flags stranded items.
 
 ### Task config
 
@@ -666,7 +664,7 @@ the state depend on the order of archive, unarchive and edits. Reclaiming their 
 
 | Stored (events) | Computed in the fold | Computed per query |
 |---|---|---|
-| type, title, body, state, priority, lane, labels, requires, review and recovery level, step ticks, `depends_on`, `supersedes`, archived, comments | author, created, updated, superseded by, references, mentions, open blockers and change requests, sessions, flags | readiness, claim holder, session liveness, review status, recovery step, inbox |
+| title, body, state, priority, lane, labels, requires, review and recovery level, step ticks, `depends_on`, archived, comments | author, created, updated, references, mentions, open blockers and change requests, sessions, flags | readiness, claim holder, session liveness, review status, recovery step, inbox |
 
 The fold never reads the clock; whatever depends on "now" is computed per query.
 
@@ -675,7 +673,7 @@ The fold never reads the clock; whatever depends on "now" is computed per query.
 | Axis | Question | Mechanism |
 |---|---|---|
 | scope | who can *see* it | *Planned (M5):* replication filter; v1 has one scope |
-| lane | who may *take* it | an item is in one lane (its type's unless set); an agent takes items from the lanes it lists |
+| lane | who may *take* it | an item is in one lane (the `[tasks]` lane unless set); an agent takes items from the lanes it lists |
 | requires | who is *able* to | the item's or the review step's `requires` against the agent's capabilities plus the device's hardware |
 
 Lanes route; they are not security. The `supervision` lane holds no items: its agents answer
@@ -979,7 +977,7 @@ When a prompt turn returns, the runner checks, in order (`State::turn_outcome`):
 ### Recovery levels
 
 What happens when sessions end without finishing is configured like review: an ordered list of
-levels in the policy, each a list of steps, one taken per unsuccessful attempt. A type names its
+levels in the policy, each a list of steps, one taken per unsuccessful attempt. `[tasks]` names the
 default level; an item can name another (`--recovery`).
 
 | Step | Does |
@@ -996,7 +994,7 @@ default level; an item can name another (`--recovery`).
   the submission and its latest verdict; supervise: since the oldest open blocker), and always since
   the principal last acted on the item (created, edited, moved, linked, commented on or reviewed it).
   So the level can change at any time and applies at once, and the principal's action starts it over.
-* After the last step, or without a level (decisions), the principal decides. Starting a session by
+* After the last step the principal decides. Starting a session by
   hand is not held back by recovery.
 
 ### Resume and faults
@@ -1123,8 +1121,8 @@ step without a name. Steps of one entry with the same name, or both without, are
 `light`, `standard`, `critical` (an agent, then the principal) and `manual` (the principal alone, the
 default for tasks).
 
-* An item's level is its own `review` or its type's; `--review default` goes back to the type's, so
-  `default` is not a level name. A type or item without steps is not reviewed.
+* An item's level is its own `review` or the one of `[tasks]`; `--review default` goes back to that
+  one, so `default` is not a level name. An item whose level has no steps is not reviewed.
 * **Submitting** (`wf work submit`) is refused while a change request is open, or with uncommitted
   changes. `wf work submit` first **rebases** the branch in the agent's repository onto the tip of the
   target (which the daemon tells it), so the reviewer sees the commits as they will land; nobody
@@ -1276,8 +1274,7 @@ request says why.
   so the item waits in `review` with it open, and the merge does not run until it is resolved.
   Mixed results send the work back for its own failures and tell the principal of the others.
 * After two failed runs, at submission or merge, since the principal last acted on the item
-  (`failed_check_runs`: one `CheckFailure` comment is one run), or when its type has no open state,
-  failures go to the principal instead of back to the agent; at submission the session then parks on
+  (`failed_check_runs`: one `CheckFailure` comment is one run), failures go to the principal instead of back to the agent; at submission the session then parks on
   the blocker.
 * A check's output is about one machine's toolchain, so it stays in its log. What a run took goes
   into the log, once the run ended, as a `CheckRun` (section 6): per check its name, outcome and
@@ -1727,16 +1724,11 @@ are counted as of unknown cost.
 
 ### Planned: project decisions and search (M4)
 
-| | Item decisions | Project decisions |
-|---|---|---|
-| Where | reports on the item | `decision` items |
-| Written by | the working agent | agents, distill sessions, principals |
-| Ratified | no | yes: `done` |
-| In agent briefs | when working on that item | always, once ratified and not superseded |
-
-A ratified decision changes only through a new decision that `supersedes` it. Search is local per
-peer: a derived, rebuildable index (tantivy for keywords, a local vector index with a local embedding
-model), fused by reciprocal rank: `wf search "..." --kind decision,comment --since 30d`.
+Decisions an agent makes while working are reports on the item. Decisions of the project, which
+every brief would carry, may come back as a kind of item of their own (`Item = Task | Bundle |
+Decision`, section 8) once there is a use for them; how one replaces another is decided then. Search
+is local per peer: a derived, rebuildable index (tantivy for keywords, a local vector index with a local embedding
+model), fused by reciprocal rank: `wf search "..." --kind comment --since 30d`.
 
 ## 12. Harnesses
 
@@ -1776,7 +1768,7 @@ without a sandbox it is treated as `ask`), and `ask` passes the request through 
 **deciders**, in the machine config's order, until one allows or denies:
 
 * **`rules`** (built in): a command that only runs `wf item show|list|check|path`, `wf comment|work|
-  review|inbox|status|log|mentions`, `wf item add --draft` with no flags but `--title`, `--type`,
+  review|inbox|status|log|mentions`, `wf item add --draft` with no flags but `--title`,
   `--body`, `--priority`, `--lane`, `--label`, `--requires` and `--json` (so `--draft` cannot be
   the value of another flag; `--review` and `--recovery` are passed on, as an agent sets no level), or asks any `wf` command for `--help`, alone or joined by `;` or
   `&&`, optionally piped into `head`, `tail`, `grep`, `rg`, `wc`, `sort`, `uniq`, `cut` or `jq`. A
@@ -1826,7 +1818,7 @@ for dispatch and turn-end decisions uses the same protocol.
 ### Notifications
 
 With `[notify] command` in the machine config, the daemon runs it, without a shell, once for each new
-inbox entry that waits on the principal of its device (section 16, `wf inbox`): a blocker, a proposal, a principal review step, a recovery
+inbox entry that waits on the principal of its device (section 16, `wf inbox`): a blocker, a principal review step, a recovery
 left to the principal, a mention, a draft an agent created, and a held permission request.
 `{kind}`, `{item}`, `{title}` and `{what}` in its arguments are replaced. Entries are announced after
 each dispatcher round, so work about to merge is not announced. What was announced is kept in
@@ -2151,8 +2143,8 @@ an old owner-signed policy written into a new event is refused and cannot roll t
 | Key | Holds |
 |---|---|
 | `default_agent` | the agent `wf session start` uses without `--agent` |
-| `[lanes.<name>]` | the lanes (`default`, `meta`, `supervision` by default) |
-| `[types.<name>]` | `lane`, `fields`, `depends_on`, `states`, `initial`, `review`, `recovery` (section 8) |
+| `[lanes.<name>]` | the lanes (`default` and `supervision` by default) |
+| `[tasks]` | what every task has unless it names its own: `lane` (`default`), `review` (`manual`), `recovery` (`standard`) (section 8) |
 | `[[review]]` | `name`, `steps`: `{ name, requires, instructions }`, `"principal"` or a list of them that run at once, `max_rounds` (optional, positive; section 10) |
 | `[[recovery]]` | `name`, `steps`: `"retry"`, `{ agent = { requires = [...] } }` or `"principal"` (section 9) |
 | `[merge]` | `mode`: `"local"` (default) or `"origin"`, `target` (default `main`), `requires`: what the hardware of a device must offer for it to merge (default none: any device; section 10) |
@@ -2160,8 +2152,9 @@ an old owner-signed policy written into a new event is refused and cannot roll t
 | `[[merge.check]]` | `name` (unique), `run` (argv, no shell, not empty), `timeout` (default 30m); in both modes |
 | `[claims]` | `lease` (default and least `3m`): how long a device may be silent before its claims can be taken over (section 9) |
 
-Validation: the built-in types must be present; level and check names are unique, and `default` is
-reserved; types name existing types and levels; the state rules of section 8; `repository` and
+Validation: the `supervision` lane must be present; level and check names are unique, and `default`
+is reserved; `[tasks]` names an existing lane and levels; `[types]` is refused, pointing to `[tasks]`;
+`repository` and
 `auto_merge` only with `mode = "origin"`, which needs `repository`. A policy that does not
 parse is refused when written, and flagged if it arrives (section 6).
 
@@ -2183,7 +2176,7 @@ wf [--item <item>]                                  # the dashboard at a termina
 wf init | status [--refold] | stats | members | log [--follow] [--item] | export | import <file>
 wf rename <name>                                    # owners
 wf policy show | edit | apply <file>
-wf task add [--draft] [--bundle <bundle>] | list [--sort priority|created|merged] [--group-by bundle|state|readiness|label|type|lane|priority] | search <word>... | show | edit | link | check | archive | unarchive | diff | checkout | path
+wf task add [--draft] [--bundle <bundle>] | list [--sort priority|created|merged] [--group-by bundle|state|readiness|label|lane|priority] | search <word>... | show | edit | link | check | archive | unarchive | diff | checkout | path
 wf task open | draft | done <task>... | cancel <task>       # [--note]
 wf bundle add [--draft] | list | show | edit | archive | unarchive
 wf bundle open | draft | done | cancel <bundle>             # [--note]
@@ -2211,7 +2204,7 @@ wf fork [--exclude <device|@member|member key>]... [--new-principal] | fork acce
   comment texts read from the log, no index. Matching is case-insensitive; every word must occur
   somewhere in the item (title, body or comment texts together), and an item id or its start of at
   least 4 characters, with or without `#`, counts as an occurrence. It takes the filters of `item list`
-  (`--type`, `--state`, `--label`, `--lane`, `--priority`, `--ready`, `--blocked`, `--stranded`,
+  (`--state`, `--label`, `--lane`, `--priority`, `--ready`, `--blocked`, `--stranded`,
   `--archived`). Items named by an id come first, then those with a word in the title, then in the
   body, then only in comments; within each the order of `item list`. The text output is the list row
   with one line under it per field that matched (`body: …`, or the comment's author), the words
@@ -2232,23 +2225,22 @@ wf fork [--exclude <device|@member|member key>]... [--new-principal] | fork acce
   `+++` fences (`title`, `priority`, `lane`, `labels`, `requires`, `review`, `recovery`, `bundle`;
   and a commented `state = "draft"` for new tasks), then the body verbatim. Unknown keys are refused. State
   changes only through the verbs.
-* **`wf inbox`** lists what waits on the principal: `blocker`, `proposal` (an item in `review` without
-  submitted work, such as a decision), `principal_review`, `recovery`, `mention` (a comment that
+* **`wf inbox`** lists what waits on the principal: `blocker`, `principal_review`, `recovery`, `mention` (a comment that
   mentions the principal, section 8), `draft` (an item an agent's session created as a draft, until a
   principal opens, edits, comments on, moves or links it; showing it is not acting on it),
   `permission`, `machine_fault`, `lost_push`, `unrelated_target`, `rewritten_origin` and
   `at_origin` (a pull request that waits on the principal at the origin, with its `url`; section 10),
   each with the command that answers it. With several members, each sees what waits on them: what
-  waits on *a* principal waits on every member (`proposal`, `principal_review`, `recovery`), what
+  waits on *a* principal waits on every member (`principal_review`, `recovery`), what
   names one waits on that one (a `blocker` on the principal it waits on, a `mention` on the principal
   it mentions, a `draft` on the principal of the agent that created it), and what a daemon keeps
   waits on the principal of its device. `wf status` summarises the workforce,
-  flags what needs someone (stranded items, steps no agent can take, unknown states, an unreadable
+  flags what needs someone (stranded items, steps no agent can take, an unreadable
   policy) and says what to do next; its count of what waits on the principal leaves mentions out,
   since they hold nothing up.
 * **`wf mentions read <item>`** marks the mentions on the item read up to the newest one waiting, or
   up to `--up-to <comment>`, with one `MentionsRead` (section 8); it fails when no mention waits.
-* **`--json`** gives `{"schema": 11, "data": ...}` for every command with output to read (not the
+* **`--json`** gives `{"schema": 12, "data": ...}` for every command with output to read (not the
   dashboard or `session watch`; `log --follow` prints one object per line). The number is bumped on
   incompatible changes, and the shapes are snapshot-tested.
 * **Plain output**: lists are borderless tables built by one function in `wf-cli`; times are local;
@@ -2266,7 +2258,7 @@ actions write the same events as the commands. Four tabs, each a list with a det
   approved work in the merge (MERGE CHECKS: the check running and for how long, or the item it waits
   behind, while there is any), the open pull requests in merge mode `origin` (AT ORIGIN: what each
   waits for and its URL; `b` opens it in the browser), and the `wf status` flags.
-* **Items:** grouped by bundle, state, lane, priority or type, filtered by readiness or title. By
+* **Items:** grouped by bundle, state, lane, priority, filtered by readiness or title. By
   bundle, each bundle is a row of its own with its state, priority and progress, its members under
   it; its detail is `wf bundle show`, and the keys that move, edit and comment act on it (`n` on it
   writes a new item in it). A hold on the workforce or the device shows as a line above the tabs.

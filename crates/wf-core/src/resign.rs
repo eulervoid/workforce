@@ -1219,7 +1219,8 @@ mod tests {
     use crate::event::DeviceProfile;
     use crate::testing::{Fixture, comment, create, create_with_body, define_agent, start_session};
 
-    /// The line `wf export` of version 1 wrote for `event`, as far as an import reads it.
+    /// The line `wf export` writes for `event`, marked as of version 2, as far as an import reads
+    /// it: an `ItemCreated` without a type or a recovery level reads as one of a task without one.
     fn exported(event: &Event) -> ExportedEvent {
         struct Payload<'a>(&'a EventBody);
         impl serde::Serialize for Payload<'_> {

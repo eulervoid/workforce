@@ -15,8 +15,8 @@ The default policy has five levels, from least to most strict:
 | `critical` | an agent with `review` and `strong-model`, then you |
 | `manual` | you alone; the default for tasks |
 
-An item gets its type's level unless it names one: `wf item add --review light`, or later
-`wf item edit k3f7 --review critical` (`--review default` goes back to the type's). An agent may raise
+An item gets the level of the policy's `[tasks]` unless it names one: `wf item add --review light`,
+or later `wf item edit k3f7 --review critical` (`--review default` goes back to the policy's). An agent may raise
 the level of the item it works on, never lower it. You can change the levels, or add your own, in the
 [policy](policy.md#review-levels).
 

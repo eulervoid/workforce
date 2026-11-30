@@ -75,8 +75,8 @@ EOF
 ```
 ```
 created #k3f7ab
- ITEM (TYPE:STATE)      PRIORITY  TITLE                      STEPS  BLOCKING
- ○ #k3f7ab (task:open)  P1        Parse durations in policy  0/3
+ ITEM (STATE)      PRIORITY  TITLE                      STEPS  BLOCKING
+ ○ #k3f7ab (open)  P1        Parse durations in policy  0/3
 ```
 
 Within seconds the daemon starts `cecilia` on it. Open the dashboard to follow along:
@@ -149,7 +149,7 @@ wf agent add reviewer --harness codex --capability review    # an agent that can
 wf harness models claude-code                                # the models a harness offers
 wf device edit --max-sessions 3 --agent cecilia=2            # what this machine runs
 wf item add --title "…" --review light                       # reviewed by an agent, not by you
-wf policy edit                   # item types, lanes, review and recovery levels, the merge target
+wf policy edit                   # lanes, task defaults, review and recovery levels, the merge target
 ```
 
 Tasks are reviewed by you by default (`manual`). The other review levels hand the review to an agent

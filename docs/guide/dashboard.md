@@ -52,7 +52,7 @@ Piped, plain `wf` prints the help instead; `wf log --follow` prints the event st
 | Tab | What it shows |
 |---|---|
 | `1 Now` | **Waiting on you**: permission requests (`?`), blockers (`⧗`), reviews (`◎`), and other entries of `wf inbox` (`•`). **Mentions** (`@`): comments that mention you, which you have neither answered nor marked read; they are information, not something that holds work up. **Working**: live sessions (`◆`) and parked ones (`◇`), each with what it is doing right now and how much of its context it has used. **Merge checks**: approved work on its way into the target branch, while there is any: the check running on the merge and for how long (or a check that failed there, running again on the target alone to tell whose fault it is), or the item it waits behind; `enter` opens the item, which says the same on its `merging:` line. An item leaves the section once merged, or once a failing check sent it back with a change request. **At origin**: in merge mode `origin`, the approved items whose pull request is open at the origin, with what it waits for, as far as GitHub says (a required review, a failing check), and its URL; one that waits for you is also under **Waiting on you** (`⇡`), and `b` opens it in the browser. **Needs attention**: the flags of `wf status`, such as stranded items. The tab label counts what waits on you |
-| `2 Items` | the live items, grouped by state (drafts first), lane, priority or type, sorted by priority, creation or merge as `wf item list --sort` does, with their steps and priority |
+| `2 Items` | the live items, grouped by state (drafts first), lane or priority, sorted by priority, creation or merge as `wf item list --sort` does, with their steps and priority |
 | `3 Agents` | this week's numbers, and each agent with its load and its live and latest sessions |
 | `4 Log` | the event stream, as `wf log --follow` prints it |
 
@@ -174,8 +174,7 @@ the list, by a filter or because it was archived, is unmarked, so nothing change
 see.
 
 `m`, `p` and `E` then change every marked item: the choice offers what any of them can take, and an
-item that cannot take what you pick (its type has no such state or field, a session holds it, or it
-is there already) is skipped. In the labels and requirements, `[-]` marks a value some of the items
+item that cannot take what you pick (a session holds it, or it is there already) is skipped. In the labels and requirements, `[-]` marks a value some of the items
 have; each item gets only what you put on or took off. Every item gets its own event, and the footer
 sums it up: `moved 3 to done; skipped #k3f7ab (held by a session)`. The marks go once it ran; `esc`
 clears them before it clears the filter. The keys that act on one item, such as `e`, `c` or `s`,
@@ -261,7 +260,6 @@ The `WHAT` column says what to do. The kinds:
 | Kind | What waits | How to answer |
 |---|---|---|
 | `blocker` | a question or a wait that someone has to resolve | `wf comment <item> "<answer>" --resolve <comment>` |
-| `proposal` | a decision to accept or reject | `wf item done <item>` or `wf item cancel <item>` |
 | `principal_review` | your step of a review, or a review that reached its round limit | `wf item diff <item>`, then `wf review <item> --approve` or `--request-changes` |
 | `recovery` | sessions that did not finish, and the item's recovery level leaves it to you | comment with what to do differently, or `wf session start <item>` |
 | `mention` | a comment that mentions you | `wf comment <item> "<answer>"`, or anything else you do to the item |

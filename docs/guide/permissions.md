@@ -96,7 +96,7 @@ on stdin:
   "hook": "permission",
   "version": 1,
   "workforce": "kjfllqz46iux...",
-  "item": { "id": "k3f7ab...", "title": "Parse durations in policy", "type": "task", "state": "active" },
+  "item": { "id": "k3f7ab...", "title": "Parse durations in policy", "state": "active" },
   "session": "s4k2...",
   "agent": { "name": "coder", "capabilities": ["rust"] },
   "directory": "/Users/ada/.local/share/workforce/.../repos/k3f7ab...",
