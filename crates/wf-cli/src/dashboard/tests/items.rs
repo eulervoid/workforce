@@ -132,7 +132,7 @@ fn an_item_opens_on_its_detail_and_enter_goes_on_to_its_session() {
     let mut snapshot = with_items();
     snapshot.in_view = Some(item_in_view(
         parse,
-        "◐ #aeaqca (task:in_progress) Parse config lazily\n".to_owned(),
+        "◐ #aeaqca (active) Parse config lazily\n".to_owned(),
         Some(coder),
     ));
     app.refresh(snapshot);

@@ -146,10 +146,7 @@ impl Simulation {
                     Some(target) => format!("see #{}", crate::id::HashId::short(&target)),
                     None => String::new(),
                 };
-                self.submit(
-                    device,
-                    create_with_body(&format!("item {first}"), &body),
-                );
+                self.submit(device, create_with_body(&format!("item {first}"), &body));
             }
             (2, Some(item)) => {
                 self.submit(device, edit(item, Change::Title(format!("title {second}"))))

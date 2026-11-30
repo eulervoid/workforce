@@ -5,9 +5,7 @@ use std::collections::HashMap;
 use jiff::Timestamp;
 use serde::Serialize;
 use wf_core::activity::Entry;
-use wf_core::event::{
-    Change, CheckOutcome, CheckRun, CheckStage, Event, EventBody, InviteKind,
-};
+use wf_core::event::{Change, CheckOutcome, CheckRun, CheckStage, Event, EventBody, InviteKind};
 use wf_core::hold::HoldScope;
 use wf_core::id::{CommentId, HashId, ItemId, SessionId};
 use wf_core::item::ItemEntry;

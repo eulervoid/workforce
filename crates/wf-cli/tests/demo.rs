@@ -30,7 +30,11 @@ fn items_are_listed_by_label_lane_and_priority() {
         "bug",
     ]);
     wf.add(&["--title", "Later", "--priority", "P3"]);
-    wf.add(&["--title", "Summary", "--type", "distill"]);
+    let policy = wf.run(&["policy", "show"]);
+    let file = wf.repository.join("policy.toml");
+    std::fs::write(&file, format!("{policy}\n[lanes.docs]\n")).unwrap();
+    wf.run(&["policy", "apply", file.to_str().unwrap()]);
+    wf.add(&["--title", "Summary", "--lane", "docs"]);
     assert_eq!(
         titles(&wf.json(&["item", "list", "--label", "bug"])),
         ["Urgent fix"]
@@ -40,11 +44,11 @@ fn items_are_listed_by_label_lane_and_priority() {
         ["Later"]
     );
     assert_eq!(
-        titles(&wf.json(&["item", "list", "--lane", "meta"])),
+        titles(&wf.json(&["item", "list", "--lane", "docs"])),
         ["Summary"]
     );
     let error = wf.fail(&["item", "list", "--lane", "nowhere"]);
-    assert!(error.contains("valid: `default`, `meta`"), "{error}");
+    assert!(error.contains("valid: `default`, `docs`"), "{error}");
     let error = wf.fail(&["item", "list", "--state", "nowhere"]);
     assert!(error.contains("draft, open, active"), "{error}");
     let draft = wf.add(&["--title", "Think first", "--draft"]);
@@ -172,7 +176,7 @@ fn the_demo_script_works_end_to_end() {
     assert!(link.contains("now depends on"));
     let list = wf.run(&["item", "list"]);
     assert!(
-        list.contains("BLOCKING") && list.contains("(task:open)"),
+        list.contains("BLOCKING") && list.contains("(open)"),
         "{list}"
     );
     assert_eq!(
@@ -304,48 +308,10 @@ fn invalid_requests_fail_with_the_specific_reason() {
     let wf = Sandbox::new();
     wf.run(&["init", "--name", "demo"]);
     let task = wf.add(&["--title", "a task"]);
-    let decision = wf.add(&["--title", "a decision", "--type", "decision"]);
 
-    assert!(
-        wf.fail(&["item", "open", short(&decision)])
-            .contains("a `decision` is never `open`")
-    );
-    assert!(
-        wf.fail(&[
-            "item", "add", "--title", "x", "--type", "decision", "--draft"
-        ])
-        .contains("is created `review`")
-    );
     assert!(
         wf.fail(&["item", "archive", short(&task)])
             .contains("done or cancelled")
-    );
-    assert!(
-        wf.fail(&["item", "add", "--title", "x", "--type", "nonsense"])
-            .contains("no item type")
-    );
-    assert!(
-        wf.fail(&[
-            "item",
-            "add",
-            "--title",
-            "x",
-            "--type",
-            "decision",
-            "--priority",
-            "P1"
-        ])
-        .contains("Priority")
-    );
-    assert!(
-        wf.fail(&[
-            "item",
-            "link",
-            short(&decision),
-            "--depends-on",
-            short(&task)
-        ])
-        .contains("cannot depend")
     );
     assert!(
         wf.fail(&["item", "link", short(&task), "--depends-on", short(&task)])
@@ -486,22 +452,21 @@ fn agents_and_policy() {
     );
 
     let policy = wf.run(&["policy", "show"]);
-    assert!(policy.contains("[types.task]"));
-    let custom = format!(
-        "{policy}\n[types.bug]\nlane = \"default\"\ninitial = \"open\"\nstates = [\"open\", \"done\"]\n"
-    );
+    assert!(policy.contains("[tasks]"));
     let file = wf.repository.join("policy.toml");
+    let custom = policy.replace("review = \"manual\"", "review = \"none\"");
     std::fs::write(&file, &custom).unwrap();
     wf.run(&["policy", "apply", file.to_str().unwrap()]);
-    wf.add(&["--title", "crash", "--type", "bug"]);
+    let crash = wf.add(&["--title", "crash"]);
+    assert_eq!(wf.json(&["item", "show", short(&crash)])["review"], "none");
 
     let old = format!(
-        "{policy}\n[types.bug]\nlane = \"default\"\ninitial = \"new\"\nstates = [{{ name = \"new\", category = \"open\" }}]\n"
+        "{policy}\n[types.task]\nlane = \"default\"\ninitial = \"open\"\nstates = [\"open\"]\n"
     );
     std::fs::write(&file, old).unwrap();
     assert!(
         wf.fail(&["policy", "apply", file.to_str().unwrap()])
-            .contains("`new` is not a state")
+            .contains("`[types]` is gone")
     );
 }
 
@@ -572,7 +537,7 @@ fn item_add_opens_the_editor_on_request_and_asks_for_a_title_otherwise() {
     let editor = wf.bin.join("fake-editor");
     std::fs::write(
         &editor,
-        "#!/bin/sh\n/usr/bin/sed -i.bak -e 's/^title = .*/title = \"From the editor\"/' -e 's/^type = .*/type = \"decision\"/' -e '/^priority = /d' \"$1\"\n",
+        "#!/bin/sh\n/usr/bin/sed -i.bak -e 's/^title = .*/title = \"From the editor\"/' \"$1\"\n",
     )
     .unwrap();
     std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -589,7 +554,7 @@ fn item_add_opens_the_editor_on_request_and_asks_for_a_title_otherwise() {
     );
     let created: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(created["data"]["title"], "From the editor");
-    assert_eq!(created["data"]["type"], "decision");
+    assert_eq!(created["data"]["priority"], "P2");
 }
 
 #[test]
@@ -1761,7 +1726,7 @@ fn items_name_a_review_level_from_the_policy() {
     wf.run(&["item", "edit", short(&task), "--review", "critical"]);
     assert_eq!(review(&wf), "critical");
     wf.run(&["item", "edit", short(&task), "--review", "default"]);
-    assert_eq!(review(&wf), "manual", "the task type's default applies");
+    assert_eq!(review(&wf), "manual", "the policy's for tasks applies");
     wf.run(&["item", "edit", short(&task), "--review", "none"]);
     assert_eq!(review(&wf), "none");
 
@@ -1769,10 +1734,6 @@ fn items_name_a_review_level_from_the_policy() {
     assert!(message.contains("no review level `ghost`"), "{message}");
     let message = wf.fail(&["item", "edit", short(&task), "--review", "ghost"]);
     assert!(message.contains("no review level `ghost`"), "{message}");
-    let message = wf.fail(&[
-        "item", "add", "--type", "distill", "--title", "x", "--review", "light",
-    ]);
-    assert!(message.contains("cannot wait for a review"), "{message}");
 }
 
 #[test]
@@ -1787,7 +1748,7 @@ fn items_name_a_recovery_level_from_the_policy() {
             .contains("recovery=none")
     );
     wf.run(&["item", "edit", short(&task), "--recovery", "default"]);
-    assert_eq!(recovery(&wf), "standard", "the task type's default applies");
+    assert_eq!(recovery(&wf), "standard", "the policy's for tasks applies");
 
     let message = wf.fail(&["item", "add", "--title", "x", "--recovery", "ghost"]);
     assert!(message.contains("no recovery level `ghost`"), "{message}");
@@ -1860,24 +1821,16 @@ fn an_agent_that_starts_automatically_is_hosted_here_and_status_flags_one_that_i
 }
 
 #[test]
-fn archive_by_state_takes_every_finished_item_of_every_type() {
+fn archive_by_state_takes_every_finished_item() {
     let wf = Sandbox::new();
     wf.run(&["init", "--name", "demo"]);
-    let policy = wf.run(&["policy", "show"]);
-    let custom = format!(
-        "{policy}\n[types.bug]\nlane = \"default\"\ninitial = \"open\"\nstates = [\"open\", \"done\", \"cancelled\"]\n"
-    );
-    let file = wf.repository.join("policy.toml");
-    std::fs::write(&file, &custom).unwrap();
-    wf.run(&["policy", "apply", file.to_str().unwrap()]);
-
     let open = wf.add(&["--title", "still open"]);
     let done_task = wf.add(&["--title", "done task"]);
-    let fixed_bug = wf.add(&["--title", "fixed bug", "--type", "bug"]);
+    let fixed_bug = wf.add(&["--title", "fixed bug"]);
     wf.run(&["item", "done", short(&done_task), short(&fixed_bug)]);
     let dropped_task = wf.add(&["--title", "dropped task"]);
     wf.run(&["item", "cancel", short(&dropped_task)]);
-    let wontfix_bug = wf.add(&["--title", "wontfix bug", "--type", "bug"]);
+    let wontfix_bug = wf.add(&["--title", "wontfix bug"]);
     wf.run(&["item", "cancel", short(&wontfix_bug)]);
 
     assert!(

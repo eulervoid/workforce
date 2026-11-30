@@ -308,7 +308,7 @@ pub(super) fn with_links() -> Snapshot {
     snapshot.in_view = Some(item_in_view(
         spans,
         format!(
-            "◐ #{} (task:in_progress) Fix error spans\n  review: merged a8d49484\n\nAfter #{}, ask @ada/coder.\n\n  07:00  @ada/coder/{} · commented\n  07:01  @ada · moved to review\n",
+            "◐ #{} (active) Fix error spans\n  review: merged a8d49484\n\nAfter #{}, ask @ada/coder.\n\n  07:00  @ada/coder/{} · commented\n  07:01  @ada · moved to review\n",
             spans.short(),
             parse.short(),
             coder.short(),

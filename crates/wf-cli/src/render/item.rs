@@ -112,13 +112,7 @@ pub(super) fn item_label(
     )
 }
 
-const ITEM_COLUMNS: [&str; 5] = [
-    "ITEM (STATE)",
-    "PRIORITY",
-    "TITLE",
-    "STEPS",
-    "BLOCKING",
-];
+const ITEM_COLUMNS: [&str; 5] = ["ITEM (STATE)", "PRIORITY", "TITLE", "STEPS", "BLOCKING"];
 
 fn item_row(item: &ItemSummary) -> [String; 5] {
     let suffix = if item.archived { " · archived" } else { "" };
@@ -136,13 +130,7 @@ fn item_row(item: &ItemSummary) -> [String; 5] {
         ),
     };
     [
-        item_label(
-            item.id,
-            item.state,
-            item.readiness,
-            item.waiting,
-            suffix,
-        ),
+        item_label(item.id, item.state, item.readiness, item.waiting, suffix),
         priority,
         item.title.clone(),
         steps_label(item.steps),

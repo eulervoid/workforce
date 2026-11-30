@@ -334,12 +334,7 @@ fn an_items_time_splits_into_before_its_sessions_in_them_waiting_and_up_to_the_m
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
     fixture.apply(&mut state, 0, 0, define_agent("coder"));
-    let item = item_id(&fixture.apply(
-        &mut state,
-        0,
-        HOUR,
-        create_reviewed("work", "manual"),
-    ));
+    let item = item_id(&fixture.apply(&mut state, 0, HOUR, create_reviewed("work", "manual")));
     let session = session_id(&fixture.apply(&mut state, 0, 3 * HOUR, start_session("coder", item)));
     // A blocker that waits on the principal for an hour, while the session runs.
     let blocked = fixture.apply(&mut state, 0, 4 * HOUR, blocker(item, "which one?"));

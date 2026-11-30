@@ -118,11 +118,7 @@ mod tests {
             (PolicyPreset::Automated, "standard"),
         ] {
             let policy = Policy::parse(&super::preset(preset)).unwrap();
-            assert_eq!(
-                policy.tasks.review.to_string(),
-                review,
-                "{preset:?}"
-            );
+            assert_eq!(policy.tasks.review.to_string(), review, "{preset:?}");
         }
     }
 }

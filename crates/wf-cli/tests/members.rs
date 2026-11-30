@@ -187,7 +187,11 @@ async fn owner() -> Machine {
     wf.run(&["init", "--name", "demo", "--device-name", "adas-laptop"]);
     let policy = wf.run(&["policy", "show"]);
     let path = wf.root.path().join("unreviewed-policy.toml");
-    std::fs::write(&path, policy.replace("review = \"manual\"\n", "review = \"none\"\n")).unwrap();
+    std::fs::write(
+        &path,
+        policy.replace("review = \"manual\"\n", "review = \"none\"\n"),
+    )
+    .unwrap();
     wf.run(&["policy", "apply", path.to_str().unwrap()]);
     git_in(&wf.repository, &["add", ".workforce.toml"]);
     git_in(&wf.repository, &["commit", "--quiet", "-m", "workforce"]);

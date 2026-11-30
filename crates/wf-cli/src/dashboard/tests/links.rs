@@ -29,7 +29,7 @@ fn a_click_on_an_item_id_an_agent_or_a_session_opens_it_in_place_and_ctrl_o_come
     // A principal has no detail, and the item on screen is no link to itself.
     let (column, row) = find(&mut app, 60, 24, "@ada ·");
     app.click(column + 1, row);
-    let (column, row) = find(&mut app, 60, 24, "#aibaea (task");
+    let (column, row) = find(&mut app, 60, 24, "#aibaea (active");
     app.click(column + 1, row);
     assert_eq!(app.path(), vec![spans]);
 }

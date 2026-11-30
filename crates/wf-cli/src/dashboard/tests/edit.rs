@@ -572,7 +572,10 @@ fn the_edit_menu_of_marked_items_has_no_title_and_says_where_they_differ() {
     }
     assert_eq!(
         did(&workforce.app),
-        format!("moved 3 to the lane docs; skipped {} (already in docs)", name(items[3]))
+        format!(
+            "moved 3 to the lane docs; skipped {} (already in docs)",
+            name(items[3])
+        )
     );
 }
 

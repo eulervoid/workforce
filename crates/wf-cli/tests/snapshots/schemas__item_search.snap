@@ -7,8 +7,7 @@ expression: "Envelope::new(&found)"
   "data": [
     {
       "item": {
-        "id": "2lbfpsoalq4p2o3u4wyylr3p7gehgnkukhykd4y3gxujvsfswoeq",
-        "type": "task",
+        "id": "wxdseewqeuzo763zmjkjvt2d623hxs2uwj5hlqjtysp5gd7bbk2q",
         "title": "Implement feed sync",
         "state": "open",
         "priority": "P1",
@@ -16,8 +15,7 @@ expression: "Envelope::new(&found)"
         "waiting": null,
         "blocked_by": [
           {
-            "id": "n2vg4lqdbdmkpqarrb7wuislbqwmg5dv2hkyfzvgr65esvr3biaq",
-            "type": "task",
+            "id": "3mgisgr3zky33iv3v37zhgxaqnwsbgxcnbonhjmz3tb6sxmkbcba",
             "title": "Pick a hash for event ids",
             "state": "open",
             "priority": "P2"
@@ -44,12 +42,12 @@ expression: "Envelope::new(&found)"
         },
         {
           "field": "comment",
-          "comment": "sqwemosfllp7pgey4ur4h2zaxx5nyhie3jdp4qnuzmremrqmphra",
+          "comment": "hrlp4p7kqw3wi5sl56iw333ylealhkiogkhwtvrfu6cyofv6mjea",
           "by": {
             "kind": "principal",
             "label": "@ada"
           },
-          "text": "see #n2vg4l, @ada please check",
+          "text": "see #3mgisg, @ada please check",
           "highlights": [
             [
               25,

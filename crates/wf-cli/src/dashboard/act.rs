@@ -22,8 +22,8 @@ use wf_core::state::State;
 use wf_harness::Permission;
 
 use super::app::{
-    Choice, Effect, Field, HeldBy, ItemChange, Member, Prompt, Request, Set, SetInput,
-    Starter, Toggled, Written,
+    Choice, Effect, Field, HeldBy, ItemChange, Member, Prompt, Request, Set, SetInput, Starter,
+    Toggled, Written,
 };
 use super::diff::LineComment;
 use crate::commands::{
@@ -449,18 +449,15 @@ fn field_values(state: &State, item: ItemId, fields: &[Field]) -> Result<Vec<Str
         Field::Priority => live
             .priority()
             .map_or_else(|| "—".to_owned(), |priority| priority.to_string()),
-        Field::Lane => live.lane().map_or_else(
-            || of_policy(&tasks.lane),
-            ToString::to_string,
-        ),
-        Field::Review => live.review_level().map_or_else(
-            || of_policy(&tasks.review),
-            ToString::to_string,
-        ),
-        Field::Recovery => live.recovery_level().map_or_else(
-            || of_policy(&tasks.recovery),
-            ToString::to_string,
-        ),
+        Field::Lane => live
+            .lane()
+            .map_or_else(|| of_policy(&tasks.lane), ToString::to_string),
+        Field::Review => live
+            .review_level()
+            .map_or_else(|| of_policy(&tasks.review), ToString::to_string),
+        Field::Recovery => live
+            .recovery_level()
+            .map_or_else(|| of_policy(&tasks.recovery), ToString::to_string),
         Field::Labels => listed(live.labels().values().map(ToString::to_string).collect()),
         Field::Requires => listed(live.requires().values().map(ToString::to_string).collect()),
     };

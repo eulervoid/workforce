@@ -282,7 +282,7 @@ fn an_item_detail_shows_the_item_as_wf_item_show_prints_it() {
     let mut snapshot = snapshot();
     snapshot.in_view = Some(item_in_view(
         spans,
-        "◐ #cicicicicici (task:in_progress) Fix error spans\n\nThe span is lost.\n".to_owned(),
+        "◐ #cicicicicici (active) Fix error spans\n\nThe span is lost.\n".to_owned(),
         Some(SessionId::from_bytes([12; 32])),
     ));
     app.refresh(snapshot);
@@ -309,9 +309,8 @@ fn enter_on_what_waits_opens_the_item_with_its_notice_in_view() {
     );
     // As `wf item show` renders it, with a long body under the notice.
     let bar = "\x1b[33m┃\x1b[0m";
-    let mut text = format!(
-        "◎ #aqcaqcaqcaqc (draft) Held draft\n\n  {bar} \x1b[1;33mdraft\x1b[0m\n"
-    );
+    let mut text =
+        format!("◎ #aqcaqcaqcaqc (draft) Held draft\n\n  {bar} \x1b[1;33mdraft\x1b[0m\n");
     for line in textwrap::wrap(what, 50) {
         text.push_str(&format!("  {bar} {line}\n"));
     }

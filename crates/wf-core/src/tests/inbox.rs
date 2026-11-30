@@ -178,10 +178,7 @@ fn a_draft_waits_on_the_principal_of_the_agent_that_created_it() {
     let task = scene.item(create("work"));
     let session = scene.start(task);
     let draft: ItemId = scene
-        .by_agent(
-            session,
-            create_in("found on the way", ItemState::Draft),
-        )
+        .by_agent(session, create_in("found on the way", ItemState::Draft))
         .id()
         .into();
 

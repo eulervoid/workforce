@@ -889,10 +889,7 @@ mod tests {
         );
         assert_eq!(policy.merge, MergeConfig::default());
         assert!(policy.lanes.contains_key(&LaneName::supervision()));
-        assert_eq!(
-            policy.tasks.review,
-            ReviewLevelName::new("manual").unwrap()
-        );
+        assert_eq!(policy.tasks.review, ReviewLevelName::new("manual").unwrap());
         assert_eq!(
             policy.review_rank(&ReviewLevelName::new("standard").unwrap()),
             Some(2)

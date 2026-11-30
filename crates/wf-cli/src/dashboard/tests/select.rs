@@ -16,7 +16,7 @@ fn app_with_comment() -> App {
     snapshot.in_view = Some(item_in_view(
         id,
         format!(
-            "◐ #{} (task:active) Copy a path\n\n  07:00  @ada · commented\n         The file is crates/wf-cli/src/dashboard/app/mouse.rs, where the drag goes.\n",
+            "◐ #{} (active) Copy a path\n\n  07:00  @ada · commented\n         The file is crates/wf-cli/src/dashboard/app/mouse.rs, where the drag goes.\n",
             id.short()
         ),
         None,

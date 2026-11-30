@@ -221,12 +221,7 @@ mod tests {
     fn unchanged_drafts_make_no_changes_and_edits_become_changes() {
         let fixture = Fixture::new(1);
         let mut state = fixture.state();
-        let created = fixture.apply(
-            &mut state,
-            0,
-            2_000,
-            create_with_body("Old", "text"),
-        );
+        let created = fixture.apply(&mut state, 0, 2_000, create_with_body("Old", "text"));
         let id = created.id().into();
         let ItemEntry::Live(item) = state.item(id).unwrap() else {
             panic!()
@@ -287,7 +282,10 @@ mod tests {
             draft: Draft::default(),
         };
         let text = new.to_markdown().unwrap();
-        assert!(!text.contains("\nstate ="), "an open item names no state: {text}");
+        assert!(
+            !text.contains("\nstate ="),
+            "an open item names no state: {text}"
+        );
         assert_eq!(NewItemDraft::from_markdown(&text).unwrap(), new);
         let drafted = NewItemDraft {
             state: ItemState::Draft,
@@ -318,10 +316,7 @@ mod tests {
         );
         assert!(Draft::from_markdown("+++\ntitle = \"x\"\nstate = \"done\"\n+++\n").is_err());
         assert!(
-            NewItemDraft::from_markdown(
-                "+++\ntitle = \"x\"\nstate = \"backlog\"\n+++\n"
-            )
-            .is_err()
+            NewItemDraft::from_markdown("+++\ntitle = \"x\"\nstate = \"backlog\"\n+++\n").is_err()
         );
     }
 }

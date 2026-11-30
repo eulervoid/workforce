@@ -35,7 +35,8 @@ use common::{DaemonLog, LOG_TAIL, bare_repository_with_main, serving};
 /// The policy of the fixture, whose work needs no review, with a check that writes down the
 /// directory it runs in, the check worktree of the device that runs it, in `runs`.
 fn policy_with_a_check(runs: &Path) -> String {
-    let policy = wf_core::policy::DEFAULT_POLICY_TOML.replace("review = \"manual\"\n", "review = \"none\"\n");
+    let policy = wf_core::policy::DEFAULT_POLICY_TOML
+        .replace("review = \"manual\"\n", "review = \"none\"\n");
     format!(
         "{policy}\n[[merge.check]]\nname = \"counted\"\nrun = [\"sh\", \"-c\", '''pwd >> \"{}\"''']\n",
         runs.display()

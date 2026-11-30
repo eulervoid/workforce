@@ -131,12 +131,10 @@ fn parent_events_after_the_fork_point_are_never_admitted() {
     fetch_history(&mut state, &scenario.history);
 
     let mut later = scenario.parent.clone();
-    let after = scenario.fixture.apply(
-        &mut later,
-        1,
-        12_000,
-        create("written in the parent later"),
-    );
+    let after =
+        scenario
+            .fixture
+            .apply(&mut later, 1, 12_000, create("written in the parent later"));
     let result = state.receive(after.clone(), Trust::Untrusted);
     assert!(
         matches!(result, Err(Invalid::NotInForkHistory(_))),

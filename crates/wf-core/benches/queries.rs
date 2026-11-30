@@ -48,12 +48,9 @@ fn main() {
     );
     for index in 0..ITEMS {
         let body = "- [ ] first step\n- [ ] second step\n- [ ] third step";
-        let item = apply(
-            &mut state,
-            create_with_body(&format!("item {index}"), body),
-        )
-        .id()
-        .into();
+        let item = apply(&mut state, create_with_body(&format!("item {index}"), body))
+            .id()
+            .into();
         match index % 4 {
             // Never started.
             0 => {}

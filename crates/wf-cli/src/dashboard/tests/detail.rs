@@ -139,12 +139,7 @@ fn a_list_inside_a_step_lines_up_under_the_step_text() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
     let body = "- [ ] Render the item detail of the dashboard for its reader\n  - first a bullet long enough to wrap in the pane of the item\n  - second\n";
-    let created = fixture.apply(
-        &mut state,
-        0,
-        1_000,
-        create_with_body("Steps", body),
-    );
+    let created = fixture.apply(&mut state, 0, 1_000, create_with_body("Steps", body));
     let id: ItemId = created.id().into();
     let mut app = app();
     app.open_item(id);

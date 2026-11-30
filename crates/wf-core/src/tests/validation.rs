@@ -20,9 +20,7 @@ fn forged(
     state: &State,
     forge: impl FnOnce(&mut crate::event::EventContent),
 ) -> Event {
-    let mut content = fixture
-        .author(state, 0, 5_000, create("forged"))
-        .content;
+    let mut content = fixture.author(state, 0, 5_000, create("forged")).content;
     forge(&mut content);
     Event::sign_content(content, &fixture.devices[0]).unwrap()
 }
@@ -217,9 +215,7 @@ fn pending_events_that_turn_out_invalid_are_reported() {
     let mut author = fixture.state();
     let parent = fixture.apply(&mut author, 0, 2_000, create("a"));
     let child = {
-        let mut content = fixture
-            .author(&author, 0, 2_001, create("b"))
-            .content;
+        let mut content = fixture.author(&author, 0, 2_001, create("b")).content;
         content.actor = Actor::Principal(fixture.member.key());
         Event::sign_content(content, &fixture.devices[0]).unwrap()
     };
@@ -334,9 +330,7 @@ fn author_must_be_a_bound_device_acting_for_its_own_principal() {
     let mut state = fixture.state();
 
     let stranger = DeviceSigner::from_bytes(&[55; 32]).unwrap();
-    let mut content = fixture
-        .author(&state, 0, 5_000, create("x"))
-        .content;
+    let mut content = fixture.author(&state, 0, 5_000, create("x")).content;
     content.author = stranger.key();
     content.seq = 1;
     content.prev = None;
@@ -635,11 +629,7 @@ fn items_must_exist() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
     let ghost = ItemId::from(EventId::of(b"ghost"));
-    let real = ItemId::from(
-        fixture
-            .apply(&mut state, 0, 2_000, create("a"))
-            .id(),
-    );
+    let real = ItemId::from(fixture.apply(&mut state, 0, 2_000, create("a")).id());
     for body in [
         moved(ghost, ItemState::Done),
         comment(ghost, "hello"),
@@ -657,11 +647,7 @@ fn items_must_exist() {
 fn an_item_cannot_depend_on_itself() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
-    let real = ItemId::from(
-        fixture
-            .apply(&mut state, 0, 2_000, create("a"))
-            .id(),
-    );
+    let real = ItemId::from(fixture.apply(&mut state, 0, 2_000, create("a")).id());
     let event = fixture.author(&state, 0, 5_000, depends_on(real, real));
     assert_eq!(receive(&mut state, event), Err(Invalid::SelfDependency));
 }
@@ -691,9 +677,7 @@ fn authors_are_checked_against_the_workforce_id() {
     let builder = state
         .builder(fixture.devices[0].key(), fixture.founder_actor(), 5_000)
         .unwrap();
-    let event = builder
-        .sign(&fixture.devices[0], create("x"))
-        .unwrap();
+    let event = builder.sign(&fixture.devices[0], create("x")).unwrap();
     assert_eq!(event.content.workforce, Some(fixture.workforce()));
     assert_eq!(event.content.seq, 2);
     assert_eq!(event.content.prev, Some(fixture.genesis.id()));

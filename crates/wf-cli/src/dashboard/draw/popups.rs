@@ -12,8 +12,7 @@ use wf_core::search::SearchedText;
 use super::chrome::SEPARATOR;
 use super::{KeysAt, Themed, accent, clear, draw_position, highlight, themed};
 use crate::dashboard::app::{
-    App, Choice, Found, HeldBy, Prompt, Scroll, SetInput, Starter, Tab, Written,
-    items_filter,
+    App, Choice, Found, HeldBy, Prompt, Scroll, SetInput, Starter, Tab, Written, items_filter,
 };
 use crate::dashboard::hint::HELP;
 use crate::render;

@@ -419,7 +419,8 @@ fn started_work_goes_before_older_untouched_work_and_after_work_sent_back() {
 fn within_a_group_fewer_unchecked_steps_go_first_then_more_checked_ones() {
     let mut scene = Scene::new();
     scene.apply(agent("coder", &["default"], &[], StartMode::Auto));
-    scene.apply(create_with_body("three to do",
+    scene.apply(create_with_body(
+        "three to do",
         "- [ ] a\n- [ ] b\n- [ ] c\n",
     ));
     scene.apply(create_with_body("one to do", "- [ ] a\n"));
@@ -428,15 +429,14 @@ fn within_a_group_fewer_unchecked_steps_go_first_then_more_checked_ones() {
         .id()
         .into();
     let mostly: ItemId = scene
-        .apply(create_with_body("started, one to do of three",
+        .apply(create_with_body(
+            "started, one to do of three",
             "- [x] a\n- [x] b\n- [ ] c\n",
         ))
         .id()
         .into();
     let long: ItemId = scene
-        .apply(create_with_body("started, two to do",
-            "- [ ] a\n- [ ] b\n",
-        ))
+        .apply(create_with_body("started, two to do", "- [ ] a\n- [ ] b\n"))
         .id()
         .into();
     for item in [barely, mostly, long] {
@@ -466,10 +466,7 @@ fn priority_goes_before_how_far_the_work_got() {
         .id()
         .into();
     scene.send_back(sent_back);
-    scene.apply(with_priority(
-        create("urgent"),
-        crate::item::Priority::P0,
-    ));
+    scene.apply(with_priority(create("urgent"), crate::item::Priority::P0));
     assert_eq!(scene.offered(), ["urgent", "sent back"]);
 }
 

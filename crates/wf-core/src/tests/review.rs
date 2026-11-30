@@ -51,10 +51,7 @@ impl Scene {
 
     /// A task with a review level, submitted by `coder` at `commit(1)` and now in review.
     fn submitted(&mut self, level: &str) -> ItemId {
-        let item = self
-            .apply(create_reviewed("work", level))
-            .id()
-            .into();
+        let item = self.apply(create_reviewed("work", level)).id().into();
         self.submit(item, commit(1));
         item
     }
@@ -1182,10 +1179,7 @@ mod round_limit {
         scene.set_policy(
             "[[review]]\nname = \"bounded\"\nsteps = [{ requires = [\"review\"] }]\nmax_rounds = 2\n",
         );
-        let item = scene
-            .apply(create_reviewed("work", "bounded"))
-            .id()
-            .into();
+        let item = scene.apply(create_reviewed("work", "bounded")).id().into();
         resubmit(&mut scene, item, commit(1));
         (scene, item)
     }
@@ -1396,10 +1390,7 @@ mod round_limit {
              { name = \"style\", requires = [\"review\"] },\n\
              { name = \"security\", requires = [\"review\", \"strong-model\"] },\n]]\n",
         );
-        let item = scene
-            .apply(create_reviewed("work", "pair"))
-            .id()
-            .into();
+        let item = scene.apply(create_reviewed("work", "pair")).id().into();
         resubmit(&mut scene, item, commit(1));
         request_changes_as(&mut scene, "weak", item, commit(1), Some("style"));
         request_changes_as(&mut scene, "reviewer", item, commit(1), Some("security"));
@@ -1422,10 +1413,7 @@ mod round_limit {
              { name = \"style\", requires = [\"review\"] },\n\
              { name = \"security\", requires = [\"review\", \"strong-model\"] },\n]]\n",
         );
-        let item = scene
-            .apply(create_reviewed("work", "pair"))
-            .id()
-            .into();
+        let item = scene.apply(create_reviewed("work", "pair")).id().into();
         resubmit(&mut scene, item, commit(1));
         request_changes_as(&mut scene, "weak", item, commit(1), Some("style"));
         resubmit(&mut scene, item, commit(2));
@@ -1501,10 +1489,7 @@ mod round_limit {
     #[test]
     fn without_max_rounds_every_request_sends_the_work_back() {
         let mut scene = Scene::new();
-        let item = scene
-            .apply(create_reviewed("work", "light"))
-            .id()
-            .into();
+        let item = scene.apply(create_reviewed("work", "light")).id().into();
         for round in 1..=5u8 {
             resubmit(&mut scene, item, commit(round));
             request_changes(&mut scene, item, commit(round));

@@ -267,9 +267,7 @@ impl OldEvent {
                     .statement
                     .name,
             ),
-            "InviteCreated" | "DeviceBound" | "MemberJoined" | "ForkAnnounced" => {
-                OldBody::Dropped
-            }
+            "InviteCreated" | "DeviceBound" | "MemberJoined" | "ForkAnnounced" => OldBody::Dropped,
             "ItemCreated" => {
                 let created: OldItemCreated = from_value(value).map_err(unreadable)?;
                 OldBody::Carried(EventBody::ItemCreated(ItemCreated {
@@ -382,9 +380,8 @@ fn resign(
     }
     let founder = own.founder.principal;
     let aliases = aliases(events);
-    let policy_source =
-        policy_without_types(&latest_policy(events, old_workforce, own))
-            .map_err(ResignError::Policy)?;
+    let policy_source = policy_without_types(&latest_policy(events, old_workforce, own))
+        .map_err(ResignError::Policy)?;
     Policy::parse(&policy_source).map_err(ResignError::Policy)?;
     refuse_live_sessions(events)?;
 
@@ -660,9 +657,8 @@ fn policy_without_types(source: &str) -> Result<String, PolicyError> {
         }
     });
     let recovery = of_task("recovery").unwrap_or_else(|| {
-        let to_the_principal = |level: &&crate::policy::RecoveryLevelConfig| {
-            level.steps == [RecoveryStep::Principal]
-        };
+        let to_the_principal =
+            |level: &&crate::policy::RecoveryLevelConfig| level.steps == [RecoveryStep::Principal];
         match levels.recovery.iter().find(to_the_principal) {
             Some(level) => level.name.to_string(),
             None => add_level("recovery", Array::from_iter(["principal"])),
@@ -1255,12 +1251,7 @@ mod tests {
         let mut state = fixture.state();
         let first = fixture.apply(&mut state, 1, 2_000, create("First"));
         let reference = format!("after #{}", &ItemId::from(first.id()).to_string()[..6]);
-        let second = fixture.apply(
-            &mut state,
-            0,
-            3_000,
-            create_with_body("Second", &reference),
-        );
+        let second = fixture.apply(&mut state, 0, 3_000, create_with_body("Second", &reference));
         let said = fixture.apply(&mut state, 1, 4_000, comment(first.id().into(), "hi"));
         let profile = fixture.apply(
             &mut state,
@@ -1409,18 +1400,27 @@ mod tests {
         );
         let first = by_title(&state, "First");
         let second = by_title(&state, "Second");
-        assert_eq!(second.depends_on().values().collect::<Vec<_>>(), [&first.id()]);
+        assert_eq!(
+            second.depends_on().values().collect::<Vec<_>>(),
+            [&first.id()]
+        );
         assert_eq!(
             second.body().render(),
             format!("after #{}\n\n- [ ] one step", &first.id().to_string()[..6])
         );
         assert_eq!(second.lane().map(LaneName::as_str), Some("meta"));
-        assert_eq!(second.review_level().map(ReviewLevelName::as_str), Some("light"));
+        assert_eq!(
+            second.review_level().map(ReviewLevelName::as_str),
+            Some("light")
+        );
         assert_eq!(second.labels().values().count(), 1);
         assert_eq!(second.requires().values().count(), 1);
         let decision = by_title(&state, "New decision").id();
         assert_eq!(
-            by_title(&state, "Draft").depends_on().values().collect::<Vec<_>>(),
+            by_title(&state, "Draft")
+                .depends_on()
+                .values()
+                .collect::<Vec<_>>(),
             [&decision]
         );
 
@@ -1445,7 +1445,10 @@ mod tests {
                    [types.task]\nlane = \"default\"\nreview = \"manual\"\nrecovery = \"twice\"\n\
                    initial = \"open\"\nstates = [\"open\"]\n";
         let new = policy_without_types(old).unwrap();
-        assert!(!new.contains("types") && !new.contains("A type lists"), "{new}");
+        assert!(
+            !new.contains("types") && !new.contains("A type lists"),
+            "{new}"
+        );
         let policy = Policy::parse(&new).unwrap();
         assert_eq!(policy.tasks.review.as_str(), "manual");
         assert_eq!(policy.tasks.recovery.as_str(), "twice");

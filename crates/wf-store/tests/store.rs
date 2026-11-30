@@ -543,12 +543,7 @@ fn forking_a_workforce_with_20k_events_from_a_local_replica_is_fast() {
     let mut batch = Vec::new();
     let mut state = parent.state().clone();
     for index in 0..20_000u64 {
-        let event = fixture.author(
-            &state,
-            0,
-            2_000 + index,
-            create(&format!("t{index}")),
-        );
+        let event = fixture.author(&state, 0, 2_000 + index, create(&format!("t{index}")));
         state.receive(event.clone(), Trust::Stored).unwrap();
         batch.push(event);
     }

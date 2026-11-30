@@ -69,7 +69,11 @@ impl World {
         wf.run(&["init", "--name", "demo"]);
         let policy = wf.run(&["policy", "show"]);
         let path = wf.root.path().join("unreviewed-policy.toml");
-        std::fs::write(&path, policy.replace("review = \"manual\"\n", "review = \"none\"\n")).unwrap();
+        std::fs::write(
+            &path,
+            policy.replace("review = \"manual\"\n", "review = \"none\"\n"),
+        )
+        .unwrap();
         wf.run(&["policy", "apply", path.to_str().unwrap()]);
         // As the principal commits the workforce file and pushes it to the target. No daemon
         // runs yet to be told; the one started next finds the push as it starts.
@@ -3062,6 +3066,7 @@ async fn review_world(coder: &str, reviewer: &str) -> World {
     world.automate("coder", "default");
     // Out of the lane of the work, so the reviewer only reviews: an item that arrives while a pass
     // of the dispatcher is past the coder would otherwise be worked on by the reviewer.
+    add_lane(&world, "reviews");
     world.wf.run(&[
         "agent",
         "edit",
@@ -3069,7 +3074,7 @@ async fn review_world(coder: &str, reviewer: &str) -> World {
         "--start",
         "auto",
         "--lane",
-        "meta",
+        "reviews",
         "--capability",
         "review",
         "--capability",
@@ -3288,6 +3293,7 @@ async fn wide_review_world(reviewers: [&str; 3]) -> World {
         "coder=1",
     ];
     let hosted = ["alpha=1", "beta=1", "gamma=1"];
+    add_lane(&world, "reviews");
     for (name, hosted) in ["alpha", "beta", "gamma"].into_iter().zip(hosted) {
         world.wf.run(&[
             "agent",
@@ -3296,7 +3302,7 @@ async fn wide_review_world(reviewers: [&str; 3]) -> World {
             "--start",
             "auto",
             "--lane",
-            "meta",
+            "reviews",
             "--capability",
             "review",
         ]);
@@ -4664,6 +4670,14 @@ fn what_the_tests_spawn_inherits_no_descriptor_another_thread_just_opened() {
     // free descriptor.
     let held: Vec<i32> = held.lines().filter_map(|line| line.parse().ok()).collect();
     assert_eq!(held, [0, 1, 2, 3], "the pipe {ends:?} reached the child");
+}
+
+/// Adds the lane `lane` to the policy.
+fn add_lane(world: &World, lane: &str) {
+    let policy = world.wf.run(&["policy", "show"]);
+    let path = world.wf.root.path().join("laned-policy.toml");
+    std::fs::write(&path, format!("{policy}\n[lanes.{lane}]\n")).unwrap();
+    world.wf.run(&["policy", "apply", path.to_str().unwrap()]);
 }
 
 /// Adds `checks`, `[[merge.check]]` tables, to the policy.

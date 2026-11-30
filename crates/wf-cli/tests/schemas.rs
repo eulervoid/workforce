@@ -40,7 +40,8 @@ fn scenario() -> Scenario {
         .into();
     let task: ItemId = apply(
         &mut state,
-        create_with_body("Implement feed sync",
+        create_with_body(
+            "Implement feed sync",
             &format!("blocked on #{}, ask @coder", dependency.short()),
         ),
     )
@@ -196,9 +197,7 @@ fn a_pull_request_at_the_origin() {
         event
     };
     apply(&mut state, define_agent("coder"));
-    let task: ItemId = apply(&mut state, create("Implement feed sync"))
-        .id()
-        .into();
+    let task: ItemId = apply(&mut state, create("Implement feed sync")).id().into();
     let session = apply(&mut state, start_session("coder", task)).id().into();
     apply(&mut state, moved(task, ItemState::Review));
     let reviewed = CommitId::Git("00112233445566778899aabbccddeeff00112233".parse().unwrap());
@@ -277,9 +276,7 @@ fn outcomes_in_the_log() {
         event
     };
     apply(&mut state, define_agent("coder"));
-    let item: ItemId = apply(&mut state, create("Implement feed sync"))
-        .id()
-        .into();
+    let item: ItemId = apply(&mut state, create("Implement feed sync")).id().into();
     let session = apply(&mut state, start_session("coder", item)).id().into();
     let note = apply(&mut state, comment(item, "the relay is down"))
         .id()

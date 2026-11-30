@@ -344,7 +344,8 @@ fn references_mentions_and_backlinks_resolve_against_the_state() {
         &mut state,
         0,
         2_001,
-        create_with_body("Sync",
+        create_with_body(
+            "Sync",
             &format!(
                 "blocked on #{} and `#{}` or #zzzz",
                 question.short(),
@@ -452,7 +453,8 @@ fn comment_references_resolve_among_the_comments_of_their_item() {
         &mut state,
         0,
         2_002,
-        create_with_body("b",
+        create_with_body(
+            "b",
             &format!(
                 "as #{}/{} says, and #{}/zzzz",
                 task.short(),
@@ -513,12 +515,7 @@ fn ticks_change_one_step_and_a_later_body_edit_wins_over_earlier_ticks() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
     let body = "plan #abcd\n\n- [ ] write parser\n- [ ] add tests\n";
-    let task = item_id(&fixture.apply(
-        &mut state,
-        0,
-        2_000,
-        create_with_body("Steps", body),
-    ));
+    let task = item_id(&fixture.apply(&mut state, 0, 2_000, create_with_body("Steps", body)));
     assert_eq!(done_steps(&state, task), [false, false]);
 
     let tick = |done| Change::StepDone {
@@ -588,12 +585,7 @@ fn authors_cannot_write_duplicate_steps_or_tick_missing_ones() {
     use crate::validate::PolicyViolation;
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
-    let task = item_id(&fixture.apply(
-        &mut state,
-        0,
-        2_000,
-        create_with_body("Steps", "- [ ] a"),
-    ));
+    let task = item_id(&fixture.apply(&mut state, 0, 2_000, create_with_body("Steps", "- [ ] a")));
     assert!(matches!(
         state.check_policy(&edit(task, Change::Body("- [ ] x\n- [x] x".into()))),
         Err(PolicyViolation::Body(_))

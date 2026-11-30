@@ -847,16 +847,8 @@ mod tests {
         let fixture = Fixture::new(1);
         let mut state = fixture.state();
         fixture.apply(&mut state, 0, 2_000, define_agent("coder"));
-        let busy = ItemId::from(
-            fixture
-                .apply(&mut state, 0, 2_001, create("Busy"))
-                .id(),
-        );
-        let free = ItemId::from(
-            fixture
-                .apply(&mut state, 0, 2_002, create("Free"))
-                .id(),
-        );
+        let busy = ItemId::from(fixture.apply(&mut state, 0, 2_001, create("Busy")).id());
+        let free = ItemId::from(fixture.apply(&mut state, 0, 2_002, create("Free")).id());
         fixture.apply(&mut state, 0, 3_000, start_session("coder", busy));
         let offered = |scope: Scope| -> Vec<ItemId> {
             state

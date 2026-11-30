@@ -161,9 +161,7 @@ impl State {
                 self.live_items()
                     .filter(|item| self.ready_to_take_over(&graph, item, expired)),
             )
-            .filter(|item| {
-                definition.lanes.contains(item.effective_lane(policy))
-            })
+            .filter(|item| definition.lanes.contains(item.effective_lane(policy)))
             .filter(|item| item.requires().values().all(|need| offered.contains(need)))
             .filter(|item| {
                 self.recovery(item.id(), &SessionRole::Work)

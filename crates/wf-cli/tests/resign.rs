@@ -1,5 +1,5 @@
-//! `wf import --resign`: the export of a fork by event version 1 becomes one plain workforce of
-//! the current version. Delete with `wf_core::resign` once no log of version 1 is left.
+//! `wf import --resign`: the export of a fork by event version 2 becomes one plain workforce of
+//! the current version. Delete with `wf_core::resign` once no log of version 2 is left.
 
 mod common;
 
@@ -67,23 +67,36 @@ fn ended_session(sandbox: &Sandbox, agent: &str, item: ItemId) -> SessionId {
     session
 }
 
-/// What an export by version 1 showed where the current one differs: the version, the kind of
-/// a policy set, an item created without a state, and the old names of states.
-fn as_version_one(export: &str, created_without_state: &str) -> String {
+/// The policy's `[tasks]` as version 2 wrote it, as the type `task`.
+const TASKS: &str = "[tasks]\nlane = \"default\"\nreview = \"manual\"\nrecovery = \"standard\"\n";
+const TASK_TYPE: &str = "[types.task]\nreview = \"manual\"\nrecovery = \"standard\"\n\
+                         lane = \"default\"\nfields = [\"priority\", \"labels\", \"requires\"]\n\
+                         depends_on = [\"task\"]\ninitial = \"open\"\n\
+                         states = [\"draft\", \"open\", \"active\", \"review\", \"done\", \"cancelled\"]\n";
+
+/// What an export by version 2 showed where the current one differs: the version, the type of
+/// an item, its recovery level outside its creation, the link of a dependency, and the types
+/// of the policy.
+fn as_version_two(export: &str) -> String {
     let mut text = String::new();
     for line in export.lines() {
         let mut event: Value = serde_json::from_str(line).unwrap();
-        event["content"]["v"] = 1.into();
-        if event["kind"] == "PolicySet" {
-            event["kind"] = "BoundPolicySet".into();
-        }
+        event["content"]["v"] = 2.into();
         let kind = event["kind"].clone();
         let body = &mut event["content"]["body"];
-        if kind == "ItemCreated" && body["title"] == created_without_state {
-            body.as_object_mut().unwrap().remove("state");
+        if kind == "ItemCreated" {
+            let body = body.as_object_mut().unwrap();
+            assert_eq!(body.remove("recovery"), Some(Value::Null));
+            body.insert("item_type".to_string(), "task".into());
         }
-        if kind == "ItemMoved" && body["to"] == "done" {
-            body["to"] = "ratified".into();
+        if kind == "ItemLinked" {
+            let depends_on = body.as_object_mut().unwrap().remove("depends_on").unwrap();
+            body["link"] = serde_json::json!({ "DependsOn": depends_on });
+        }
+        if kind == "Genesis" || kind == "PolicySet" {
+            let policy = body["statement"]["policy"].as_str().unwrap();
+            assert!(policy.contains(TASKS), "{policy}");
+            body["statement"]["policy"] = policy.replace(TASKS, TASK_TYPE).into();
         }
         text.push_str(&serde_json::to_string(&event).unwrap());
         text.push('\n');
@@ -99,8 +112,8 @@ fn item_by_title<'a>(list: &'a Value, title: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no item {title} in {list}"))
 }
 
-/// Title, type, state and priority of every item, in the order of their titles.
-fn summaries(list: &Value) -> Vec<(String, String, String, String)> {
+/// Title, state, priority and how many items wait on it of every item, in the order of their titles.
+fn summaries(list: &Value) -> Vec<(String, String, String, usize)> {
     let mut summaries: Vec<_> = list
         .as_array()
         .unwrap()
@@ -108,9 +121,9 @@ fn summaries(list: &Value) -> Vec<(String, String, String, String)> {
         .map(|item| {
             (
                 item["title"].as_str().unwrap().to_string(),
-                item["type"].as_str().unwrap().to_string(),
                 item["state"].as_str().unwrap().to_string(),
                 item["priority"].to_string(),
+                item["blocking"].as_array().unwrap().len(),
             )
         })
         .collect();
@@ -145,12 +158,13 @@ fn the_export_of_a_fork_is_signed_again_as_one_workforce_with_its_local_data() {
         .as_str()
         .unwrap()
         .to_string();
-    sandbox.add(&[
+    let third = sandbox.add(&[
         "--title",
         "Third",
         "--body",
         &format!("like #{}", short(&first)),
     ]);
+    sandbox.run(&["item", "link", short(&third), "--depends-on", short(&first)]);
     let policy = sandbox.run(&["policy", "show"]);
     let file = sandbox.root.path().join("policy.toml");
     std::fs::write(&file, format!("{policy}\n# rewritten\n")).unwrap();
@@ -195,7 +209,7 @@ fn the_export_of_a_fork_is_signed_again_as_one_workforce_with_its_local_data() {
     std::fs::create_dir_all(old_directory.join("check-logs")).unwrap();
     std::fs::write(old_directory.join("check-logs").join("tree.log"), "ok\n").unwrap();
 
-    let export = as_version_one(&sandbox.run(&["export"]), "First");
+    let export = as_version_two(&sandbox.run(&["export"]));
     let file = sandbox.root.path().join("export.jsonl");
     std::fs::write(&file, export).unwrap();
     let resigned = sandbox.json(&["import", "--resign", file.to_str().unwrap()]);
@@ -204,10 +218,7 @@ fn the_export_of_a_fork_is_signed_again_as_one_workforce_with_its_local_data() {
     assert_eq!(resigned["old_workforce"], fork.as_str());
     assert_eq!(workforce_id(&sandbox), new, "{resigned}");
     assert_eq!(resigned["dropped_events"]["Genesis"], 2, "{resigned}");
-    assert_eq!(
-        resigned["dropped_events"]["BoundPolicySet"], 1,
-        "{resigned}"
-    );
+    assert_eq!(resigned["dropped_events"]["PolicySet"], 1, "{resigned}");
 
     // One plain workforce, with the items the fork had.
     let status = sandbox.json(&["status"]);

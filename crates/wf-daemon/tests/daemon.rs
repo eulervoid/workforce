@@ -231,10 +231,8 @@ async fn policy_violations_come_back_as_errors() {
     let running = start().await;
     let socket = running.socket.clone();
     let workforce = running.fixture.workforce();
-    let result = blocking(move || {
-        connect(&socket).author(workforce, create_in("x", ItemState::Done))
-    })
-    .await;
+    let result =
+        blocking(move || connect(&socket).author(workforce, create_in("x", ItemState::Done))).await;
     assert!(
         matches!(result, Err(ClientError::Failed(message)) if message.contains("created `open` or `draft`"))
     );
@@ -758,12 +756,7 @@ async fn a_log_longer_than_a_page_arrives_whole_and_in_order() {
     let mut state = replica.state().clone();
     let mut batch = Vec::new();
     for index in 0..(2 * EVENTS_PER_PAGE as u64 + 10) {
-        let event = fixture.author(
-            &state,
-            0,
-            2_000 + index,
-            create(&format!("t{index}")),
-        );
+        let event = fixture.author(&state, 0, 2_000 + index, create(&format!("t{index}")));
         state.receive(event.clone(), Trust::Stored).unwrap();
         batch.push(event);
     }
