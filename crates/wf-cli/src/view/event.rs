@@ -6,7 +6,7 @@ use jiff::Timestamp;
 use serde::Serialize;
 use wf_core::activity::Entry;
 use wf_core::event::{
-    Change, CheckOutcome, CheckRun, CheckStage, Event, EventBody, InviteKind, Link,
+    Change, CheckOutcome, CheckRun, CheckStage, Event, EventBody, InviteKind,
 };
 use wf_core::hold::HoldScope;
 use wf_core::id::{CommentId, HashId, ItemId, SessionId};
@@ -153,7 +153,7 @@ pub fn describe(body: &EventBody) -> String {
         EventBody::MemberJoined(_) => "member joined".to_string(),
         EventBody::DeviceProfile(profile) => format!("device \"{}\"", profile.name),
         EventBody::ForkAnnounced(announced) => format!("forked to {}", announced.statement.to),
-        EventBody::ItemCreated(created) => format!("{} \"{}\"", created.item_type, created.title),
+        EventBody::ItemCreated(created) => format!("task \"{}\"", created.title),
         EventBody::ItemEdited(edited) => {
             let fields: Vec<&str> = edited
                 .changes
@@ -181,19 +181,16 @@ pub fn describe(body: &EventBody) -> String {
             ),
             None => format!("{} -> {}", item(&moved.item), moved.to),
         },
-        EventBody::ItemLinked(linked) => match &linked.link {
-            Link::DependsOn(wf_core::crdt::SetChange::Add(target)) => {
+        EventBody::ItemLinked(linked) => match &linked.depends_on {
+            wf_core::crdt::SetChange::Add(target) => {
                 format!("{} depends on {}", item(&linked.item), item(target))
             }
-            Link::DependsOn(wf_core::crdt::SetChange::Remove { value, .. }) => {
+            wf_core::crdt::SetChange::Remove { value, .. } => {
                 format!(
                     "{} no longer depends on {}",
                     item(&linked.item),
                     item(value)
                 )
-            }
-            Link::Supersedes(target) => {
-                format!("{} supersedes {}", item(&linked.item), item(target))
             }
         },
         EventBody::ItemArchived(reference) => format!("{} archived", item(&reference.item)),

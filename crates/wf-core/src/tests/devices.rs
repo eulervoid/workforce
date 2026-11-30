@@ -41,7 +41,7 @@ fn a_device_joins_with_an_invite_and_its_events_are_admitted() {
     let item = state
         .builder(vm.key(), fixture.founder_actor(), 2_002)
         .unwrap()
-        .sign(&vm, create("task", "from the vm"))
+        .sign(&vm, create("from the vm"))
         .unwrap();
     assert_eq!(receive(&mut state, item), Ok(Disposition::Applied));
 }
@@ -54,7 +54,7 @@ fn an_unbound_device_cannot_write_anything_else() {
     let event = state
         .builder(stranger.key(), fixture.founder_actor(), 2_000)
         .unwrap()
-        .sign(&stranger, create("task", "x"))
+        .sign(&stranger, create("x"))
         .unwrap();
     assert_eq!(
         receive(&mut state, event),

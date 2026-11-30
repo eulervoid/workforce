@@ -25,7 +25,7 @@ fn scenario(new_principal: bool) -> Scenario {
                 "a note from the parent",
             )
         } else {
-            create("task", &format!("task {index}"))
+            create(&format!("task {index}"))
         };
         history.push(fixture.apply(&mut parent, device, 2_000 + index as u64, body));
     }
@@ -135,7 +135,7 @@ fn parent_events_after_the_fork_point_are_never_admitted() {
         &mut later,
         1,
         12_000,
-        create("task", "written in the parent later"),
+        create("written in the parent later"),
     );
     let result = state.receive(after.clone(), Trust::Untrusted);
     assert!(
@@ -179,7 +179,7 @@ fn an_excluded_device_keeps_its_history_but_loses_its_standing() {
     let event = state
         .builder(own.key(), scenario.fixture.founder_actor(), 20_000)
         .unwrap()
-        .sign(&own, create("task", "after the exclusion"))
+        .sign(&own, create("after the exclusion"))
         .unwrap();
     assert_eq!(
         state
@@ -198,7 +198,7 @@ fn remaining_devices_continue_their_feeds_in_the_fork() {
     let event = state
         .builder(device.key(), scenario.fixture.founder_actor(), 20_000)
         .unwrap()
-        .sign(device, create("task", "written in the fork"))
+        .sign(device, create("written in the fork"))
         .unwrap();
     assert_eq!(
         state
@@ -335,7 +335,7 @@ fn what_a_kept_device_writes_waits_for_the_history_and_is_not_lost() {
     let own = writer
         .builder(device.key(), scenario.fixture.founder_actor(), 20_000)
         .unwrap()
-        .sign(device, create("task", "written in the fork"))
+        .sign(device, create("written in the fork"))
         .unwrap();
 
     let mut state = child(&scenario);
@@ -396,7 +396,7 @@ fn keys_that_are_not_bound_cannot_park_events_while_history_is_taken_in() {
     let stranger = DeviceSigner::from_bytes(&[77; 32]).unwrap();
     let actor = scenario.fixture.founder_actor();
 
-    let unbound = forged_for(&state, &stranger, actor.clone(), 1, create("task", "spam"));
+    let unbound = forged_for(&state, &stranger, actor.clone(), 1, create("spam"));
     assert_eq!(
         state.receive(unbound, Trust::Untrusted).unwrap_err(),
         Invalid::UnknownDevice(stranger.key())
@@ -406,7 +406,7 @@ fn keys_that_are_not_bound_cannot_park_events_while_history_is_taken_in() {
         &scenario.fixture.devices[0],
         Actor::Principal(scenario.fixture.member.key()),
         2,
-        create("task", "as someone else"),
+        create("as someone else"),
     );
     assert_eq!(
         state.receive(wrong_actor, Trust::Untrusted).unwrap_err(),
@@ -449,7 +449,7 @@ fn events_waiting_for_history_count_against_the_pending_cap() {
     let device = &scenario.fixture.devices[0];
     let actor = scenario.fixture.founder_actor();
     for seq in 1..=MAX_PENDING as u64 {
-        let event = forged_for(&state, device, actor.clone(), seq, create("task", "wait"));
+        let event = forged_for(&state, device, actor.clone(), seq, create("wait"));
         let received = state.receive(event, Trust::Stored).unwrap();
         assert_eq!(received.disposition, Disposition::Pending);
     }
@@ -458,7 +458,7 @@ fn events_waiting_for_history_count_against_the_pending_cap() {
         device,
         actor,
         MAX_PENDING as u64 + 1,
-        create("task", "one too many"),
+        create("one too many"),
     );
     assert_eq!(
         state.receive(one_more, Trust::Stored).unwrap_err(),
@@ -482,7 +482,7 @@ fn a_history_head_with_an_impossible_feed_position_is_refused() {
             prev,
             deps: vec![],
             hlc: Hlc::next_after(Hlc::ZERO, 8_000).unwrap(),
-            body: create("task", "malformed"),
+            body: create("malformed"),
         };
         Event::sign_content(content, device).unwrap()
     };
@@ -561,7 +561,7 @@ fn fresh_keys_cannot_fill_the_pending_events_with_bindings() {
     );
     // Events of bound devices still have room.
     let device = &scenario.fixture.devices[0];
-    let event = forged_for(&state, device, actor.clone(), 1, create("task", "legit"));
+    let event = forged_for(&state, device, actor.clone(), 1, create("legit"));
     assert_eq!(
         state.receive(event, Trust::Untrusted).unwrap().disposition,
         Disposition::Pending

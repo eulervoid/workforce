@@ -23,7 +23,7 @@ fn write(replica: &SharedReplica<RedbStore>, fixture: &Fixture, device: usize, t
             &fixture.devices[device],
             fixture.founder_actor(),
             now,
-            create("task", title),
+            create(title),
         )
         .unwrap();
 }

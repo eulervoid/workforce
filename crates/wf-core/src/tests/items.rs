@@ -4,7 +4,6 @@ use crate::graph::Readiness;
 use crate::id::{HashId, ItemId};
 use crate::item::{ItemEntry, ItemState, WrittenIn};
 use crate::name::Label;
-use crate::policy::DEFAULT_POLICY_TOML;
 use crate::refs::Mention;
 use crate::resolve::{Backlink, MentionTarget, Reference, Source};
 use crate::state::State;
@@ -23,20 +22,18 @@ fn ready_ids(state: &State) -> Vec<ItemId> {
 }
 
 #[test]
-fn new_items_start_in_the_initial_state_of_their_type() {
+fn new_items_start_open() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
-    let task = item_id(&fixture.apply(&mut state, 0, 2_000, create("task", "Sync feeds")));
-    let decision = item_id(&fixture.apply(&mut state, 0, 2_001, create("decision", "Hash")));
+    let task = item_id(&fixture.apply(&mut state, 0, 2_000, create("Sync feeds")));
     assert_eq!(state_of(&state, task), ItemState::Open);
-    assert_eq!(state_of(&state, decision), ItemState::Review);
 }
 
 #[test]
 fn a_draft_is_never_ready_until_it_is_opened() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
-    let draft = create_in("task", "think first", ItemState::Draft);
+    let draft = create_in("think first", ItemState::Draft);
     assert_eq!(state.check_policy(&draft), Ok(()));
     let task = item_id(&fixture.apply(&mut state, 0, 2_000, draft));
     assert_eq!(state_of(&state, task), ItemState::Draft);
@@ -46,26 +43,32 @@ fn a_draft_is_never_ready_until_it_is_opened() {
 }
 
 #[test]
-fn items_are_created_in_the_initial_state_of_their_type_or_as_drafts() {
+fn items_are_created_open_or_as_drafts() {
     use crate::validate::PolicyViolation;
     let fixture = Fixture::new(1);
     let state = fixture.state();
-    assert!(matches!(
-        state.check_policy(&create_in("task", "a", ItemState::Active)),
-        Err(PolicyViolation::CreatedInState { .. })
-    ));
-    assert!(matches!(
-        state.check_policy(&create_in("decision", "b", ItemState::Draft)),
-        Err(PolicyViolation::CreatedInState { .. })
-    ));
+    for refused in [
+        ItemState::Active,
+        ItemState::Review,
+        ItemState::Done,
+        ItemState::Cancelled,
+    ] {
+        assert_eq!(
+            state.check_policy(&create_in("a", refused)),
+            Err(PolicyViolation::CreatedInState(refused))
+        );
+    }
+    for allowed in [ItemState::Open, ItemState::Draft] {
+        assert_eq!(state.check_policy(&create_in("a", allowed)), Ok(()));
+    }
 }
 
 #[test]
 fn a_task_waits_for_the_task_it_depends_on() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
-    let task = item_id(&fixture.apply(&mut state, 0, 2_000, create("task", "Implement feed sync")));
-    let first = item_id(&fixture.apply(&mut state, 0, 2_001, create("task", "Pick a hash")));
+    let task = item_id(&fixture.apply(&mut state, 0, 2_000, create("Implement feed sync")));
+    let first = item_id(&fixture.apply(&mut state, 0, 2_001, create("Pick a hash")));
     assert_eq!(ready_ids(&state).len(), 2);
 
     fixture.apply(&mut state, 0, 2_002, depends_on(task, first));
@@ -85,7 +88,7 @@ fn a_task_waits_for_the_task_it_depends_on() {
 fn only_open_items_are_ready() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
-    let task = item_id(&fixture.apply(&mut state, 0, 2_000, create("task", "work")));
+    let task = item_id(&fixture.apply(&mut state, 0, 2_000, create("work")));
     for (offset, target) in ItemState::ALL.into_iter().enumerate() {
         fixture.apply(&mut state, 0, 3_000 + offset as u64, moved(task, target));
         assert_eq!(state_of(&state, task), target);
@@ -105,8 +108,8 @@ fn readiness(state: &State, item: ItemId) -> Option<Readiness> {
 fn done_satisfies_dependents_but_cancelled_strands_them() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
-    let part = item_id(&fixture.apply(&mut state, 0, 2_000, create("task", "part")));
-    let whole = item_id(&fixture.apply(&mut state, 0, 2_001, create("task", "whole")));
+    let part = item_id(&fixture.apply(&mut state, 0, 2_000, create("part")));
+    let whole = item_id(&fixture.apply(&mut state, 0, 2_001, create("whole")));
     assert_eq!(readiness(&state, whole), Some(Readiness::Ready));
     fixture.apply(&mut state, 0, 2_002, depends_on(whole, part));
     assert_eq!(readiness(&state, whole), Some(Readiness::Blocked));
@@ -129,8 +132,8 @@ fn done_satisfies_dependents_but_cancelled_strands_them() {
 fn archiving_leaves_a_stub_and_keeps_dependencies_resolving() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
-    let part = item_id(&fixture.apply(&mut state, 0, 2_000, create("task", "part")));
-    let whole = item_id(&fixture.apply(&mut state, 0, 2_001, create("task", "whole")));
+    let part = item_id(&fixture.apply(&mut state, 0, 2_000, create("part")));
+    let whole = item_id(&fixture.apply(&mut state, 0, 2_001, create("whole")));
     fixture.apply(&mut state, 0, 2_002, depends_on(whole, part));
     fixture.apply(&mut state, 0, 2_003, moved(part, ItemState::Done));
     fixture.apply(&mut state, 0, 2_004, archive(part));
@@ -154,7 +157,7 @@ fn archive_rules_are_checked_by_the_author() {
     use crate::validate::PolicyViolation;
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
-    let task = item_id(&fixture.apply(&mut state, 0, 2_000, create("task", "work")));
+    let task = item_id(&fixture.apply(&mut state, 0, 2_000, create("work")));
     assert_eq!(
         state.check_policy(&archive(task)),
         Err(PolicyViolation::ArchiveRequiresTerminal {
@@ -175,112 +178,48 @@ fn archive_rules_are_checked_by_the_author() {
 }
 
 #[test]
-fn a_superseded_decision_keeps_its_state() {
+fn every_item_has_every_field_and_state() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
-    let old = item_id(&fixture.apply(&mut state, 0, 2_000, create("decision", "use sha1")));
-    let new = item_id(&fixture.apply(&mut state, 0, 2_001, create("decision", "use blake3")));
-    fixture.apply(&mut state, 0, 2_002, moved(old, ItemState::Done));
-    assert_eq!(state.check_policy(&supersedes(new, old)), Ok(()));
-    fixture.apply(&mut state, 0, 2_003, supersedes(new, old));
-    assert_eq!(state_of(&state, old), ItemState::Done);
-    let ItemEntry::Live(new_item) = state.item(new).unwrap() else {
-        panic!()
-    };
-    assert_eq!(new_item.supersedes(), Some(old));
+    let task = item_id(&fixture.apply(&mut state, 0, 2_000, create("a")));
+    let other = item_id(&fixture.apply(&mut state, 0, 2_001, create("b")));
+    let label = SetChange::Add(Label::new("area:core").unwrap());
+    for allowed in [
+        edit(task, Change::Priority(Some(crate::item::Priority::P1))),
+        edit(task, Change::Labels(label)),
+        depends_on(task, other),
+    ] {
+        assert_eq!(state.check_policy(&allowed), Ok(()));
+    }
+    for to in ItemState::ALL {
+        assert_eq!(state.check_policy(&moved(task, to)), Ok(()));
+    }
 }
 
 #[test]
-fn supersedes_is_for_decisions_only() {
-    use crate::validate::PolicyViolation;
-    let fixture = Fixture::new(1);
-    let mut state = fixture.state();
-    let task = item_id(&fixture.apply(&mut state, 0, 2_000, create("task", "a")));
-    let decision = item_id(&fixture.apply(&mut state, 0, 2_001, create("decision", "b")));
-    assert_eq!(
-        state.check_policy(&supersedes(task, decision)),
-        Err(PolicyViolation::SupersedesRequiresDecisions)
-    );
-}
-
-#[test]
-fn an_item_keeps_a_state_its_type_stops_using() {
-    use crate::validate::PolicyViolation;
-    let fixture = Fixture::new(1);
-    let mut state = fixture.state();
-    let task = item_id(&fixture.apply(&mut state, 0, 2_000, create("task", "a")));
-    fixture.apply(&mut state, 0, 2_001, moved(task, ItemState::Draft));
-    let shrunk = DEFAULT_POLICY_TOML.replace(
-        r#"states = ["draft", "open", "active", "review", "done", "cancelled"]"#,
-        r#"states = ["open", "active", "review", "done", "cancelled"]"#,
-    );
-    let shrinking = fixture.policy_set(&state, 0, 2_002, &fixture.founder, &shrunk);
-    fixture.apply(&mut state, 0, 2_002, shrinking);
-    assert_eq!(state_of(&state, task), ItemState::Draft);
-    assert!(matches!(
-        state.check_policy(&moved(task, ItemState::Draft)),
-        Err(PolicyViolation::StateNotUsed { .. })
-    ));
-}
-
-#[test]
-fn author_checks_follow_the_policy() {
-    use crate::validate::PolicyViolation;
-    let fixture = Fixture::new(1);
-    let mut state = fixture.state();
-    let task = item_id(&fixture.apply(&mut state, 0, 2_000, create("task", "a")));
-    let decision = item_id(&fixture.apply(&mut state, 0, 2_002, create("decision", "c")));
-
-    assert!(matches!(
-        state.check_policy(&create("nonsense", "x")),
-        Err(PolicyViolation::UnknownType { .. })
-    ));
-    assert!(matches!(
-        state.check_policy(&moved(decision, ItemState::Open)),
-        Err(PolicyViolation::StateNotUsed { .. })
-    ));
-    assert!(matches!(
-        state.check_policy(&depends_on(decision, task)),
-        Err(PolicyViolation::DependencyNotAllowed { .. })
-    ));
-    assert_eq!(state.check_policy(&depends_on(task, decision)), Ok(()));
-    assert!(matches!(
-        state.check_policy(&edit(
-            decision,
-            Change::Priority(Some(crate::item::Priority::P1))
-        )),
-        Err(PolicyViolation::FieldNotAllowed { .. })
-    ));
-}
-
-#[test]
-fn types_with_priorities_need_one() {
+fn items_need_a_priority() {
     use crate::event::EventBody;
     use crate::validate::PolicyViolation;
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
-    let task = item_id(&fixture.apply(&mut state, 0, 2_000, create("task", "a")));
-    let EventBody::ItemCreated(mut created) = create("task", "b") else {
+    let task = item_id(&fixture.apply(&mut state, 0, 2_000, create("a")));
+    let EventBody::ItemCreated(mut created) = create("b") else {
         unreachable!()
     };
     created.priority = None;
     assert!(matches!(
         state.check_policy(&EventBody::ItemCreated(created)),
-        Err(PolicyViolation::PriorityRequired { .. })
+        Err(PolicyViolation::PriorityRequired)
     ));
     assert!(matches!(
         state.check_policy(&edit(task, Change::Priority(None))),
-        Err(PolicyViolation::PriorityRequired { .. })
+        Err(PolicyViolation::PriorityRequired)
     ));
     assert_eq!(
         state.check_policy(&edit(
             task,
             Change::Priority(Some(crate::item::Priority::P0))
         )),
-        Ok(())
-    );
-    assert_eq!(
-        state.check_policy(&create("decision", "no priority")),
         Ok(())
     );
 }
@@ -290,8 +229,8 @@ fn a_local_dependency_cycle_is_refused() {
     use crate::validate::PolicyViolation;
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
-    let first = item_id(&fixture.apply(&mut state, 0, 2_000, create("task", "a")));
-    let second = item_id(&fixture.apply(&mut state, 0, 2_001, create("task", "b")));
+    let first = item_id(&fixture.apply(&mut state, 0, 2_000, create("a")));
+    let second = item_id(&fixture.apply(&mut state, 0, 2_001, create("b")));
     fixture.apply(&mut state, 0, 2_002, depends_on(first, second));
     assert_eq!(
         state.check_policy(&depends_on(second, first)),
@@ -306,8 +245,8 @@ fn a_local_dependency_cycle_is_refused() {
 fn concurrent_links_forming_a_cycle_resolve_the_same_way_everywhere() {
     let fixture = Fixture::new(2);
     let mut left = fixture.state();
-    let first = item_id(&fixture.apply(&mut left, 0, 2_000, create("task", "a")));
-    let second = item_id(&fixture.apply(&mut left, 0, 2_001, create("task", "b")));
+    let first = item_id(&fixture.apply(&mut left, 0, 2_000, create("a")));
+    let second = item_id(&fixture.apply(&mut left, 0, 2_001, create("b")));
     let mut right = left.clone();
 
     let a_on_b = fixture.author(&left, 0, 3_000, depends_on(first, second));
@@ -335,7 +274,7 @@ fn concurrent_links_forming_a_cycle_resolve_the_same_way_everywhere() {
 fn concurrent_label_add_beats_remove() {
     let fixture = Fixture::new(2);
     let mut left = fixture.state();
-    let task = item_id(&fixture.apply(&mut left, 0, 2_000, create("task", "a")));
+    let task = item_id(&fixture.apply(&mut left, 0, 2_000, create("a")));
     let label = Label::new("urgent").unwrap();
     fixture.apply(
         &mut left,
@@ -378,7 +317,7 @@ fn concurrent_label_add_beats_remove() {
 fn concurrent_edits_resolve_by_hlc_then_event_id() {
     let fixture = Fixture::new(2);
     let mut left = fixture.state();
-    let task = item_id(&fixture.apply(&mut left, 0, 2_000, create("task", "a")));
+    let task = item_id(&fixture.apply(&mut left, 0, 2_000, create("a")));
     let mut right = left.clone();
     let first = fixture.author(&left, 0, 3_000, edit(task, Change::Title("first".into())));
     let second = fixture.author(&right, 1, 3_500, edit(task, Change::Title("second".into())));
@@ -400,14 +339,12 @@ fn references_mentions_and_backlinks_resolve_against_the_state() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
     fixture.apply(&mut state, 0, 1_500, define_agent("coder"));
-    let question = item_id(&fixture.apply(&mut state, 0, 2_000, create("task", "Pick a hash")));
+    let question = item_id(&fixture.apply(&mut state, 0, 2_000, create("Pick a hash")));
     let task = item_id(&fixture.apply(
         &mut state,
         0,
         2_001,
-        create_with_body(
-            "task",
-            "Sync",
+        create_with_body("Sync",
             &format!(
                 "blocked on #{} and `#{}` or #zzzz",
                 question.short(),
@@ -490,7 +427,7 @@ fn item_prefixes_resolve_like_git() {
     use crate::id::PrefixError;
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
-    let task = item_id(&fixture.apply(&mut state, 0, 2_000, create("task", "a")));
+    let task = item_id(&fixture.apply(&mut state, 0, 2_000, create("a")));
     let resolver = state.resolver();
     assert_eq!(resolver.item(&task.to_base32()[..6]), Ok(task));
     assert_eq!(resolver.item(&task.to_base32()), Ok(task));
@@ -506,7 +443,7 @@ fn comment_references_resolve_among_the_comments_of_their_item() {
     use crate::id::{CommentId, PrefixError};
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
-    let task = item_id(&fixture.apply(&mut state, 0, 2_000, create("task", "a")));
+    let task = item_id(&fixture.apply(&mut state, 0, 2_000, create("a")));
     let said: CommentId = fixture
         .apply(&mut state, 0, 2_001, comment(task, "use humantime"))
         .id()
@@ -515,9 +452,7 @@ fn comment_references_resolve_among_the_comments_of_their_item() {
         &mut state,
         0,
         2_002,
-        create_with_body(
-            "task",
-            "b",
+        create_with_body("b",
             &format!(
                 "as #{}/{} says, and #{}/zzzz",
                 task.short(),
@@ -582,7 +517,7 @@ fn ticks_change_one_step_and_a_later_body_edit_wins_over_earlier_ticks() {
         &mut state,
         0,
         2_000,
-        create_with_body("task", "Steps", body),
+        create_with_body("Steps", body),
     ));
     assert_eq!(done_steps(&state, task), [false, false]);
 
@@ -617,7 +552,7 @@ fn ticks_do_not_depend_on_arrival_order() {
         &mut author,
         0,
         2_000,
-        create_with_body("task", "Steps", "- [ ] a\n- [ ] b"),
+        create_with_body("Steps", "- [ ] a\n- [ ] b"),
     );
     let task = item_id(&created);
     let tick = fixture.apply(
@@ -657,18 +592,18 @@ fn authors_cannot_write_duplicate_steps_or_tick_missing_ones() {
         &mut state,
         0,
         2_000,
-        create_with_body("task", "Steps", "- [ ] a"),
+        create_with_body("Steps", "- [ ] a"),
     ));
     assert!(matches!(
         state.check_policy(&edit(task, Change::Body("- [ ] x\n- [x] x".into()))),
         Err(PolicyViolation::Body(_))
     ));
     assert!(matches!(
-        state.check_policy(&create_with_body("task", "Dup", "- [ ] x\n- [ ] x")),
+        state.check_policy(&create_with_body("Dup", "- [ ] x\n- [ ] x")),
         Err(PolicyViolation::Body(_))
     ));
     assert!(matches!(
-        state.check_policy(&create_with_body("task", "Numbered", "- [ ] 2. x")),
+        state.check_policy(&create_with_body("Numbered", "- [ ] 2. x")),
         Err(PolicyViolation::Body(_))
     ));
     let missing = StepId::of("not there");
@@ -692,7 +627,7 @@ fn a_peer_body_with_duplicate_steps_folds_as_plain_markdown() {
         &mut state,
         0,
         2_000,
-        create_with_body("task", "Dup", "- [ ] x\n- [ ] x"),
+        create_with_body("Dup", "- [ ] x\n- [ ] x"),
     ));
     assert_eq!(done_steps(&state, task), Vec::<bool>::new());
 }
@@ -701,7 +636,7 @@ fn a_peer_body_with_duplicate_steps_folds_as_plain_markdown() {
 fn the_review_level_of_an_item_is_a_register() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
-    let task = item_id(&fixture.apply(&mut state, 0, 2_000, create("task", "work")));
+    let task = item_id(&fixture.apply(&mut state, 0, 2_000, create("work")));
     let review = |item: &crate::item::Item| item.review_level().map(ToString::to_string);
     let item_of = |state: &State| match state.item(task).unwrap() {
         ItemEntry::Live(item) => review(item),
@@ -717,37 +652,37 @@ fn the_review_level_of_an_item_is_a_register() {
 }
 
 #[test]
-fn the_recovery_level_of_an_item_is_a_register_that_falls_back_to_its_type() {
+fn the_recovery_level_of_an_item_is_a_register_that_falls_back_to_the_policy() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
-    let task = item_id(&fixture.apply(&mut state, 0, 2_000, create("task", "work")));
+    let task = item_id(&fixture.apply(&mut state, 0, 2_000, create("work")));
     let levels = |state: &State| match state.item(task).unwrap() {
         ItemEntry::Live(item) => (
             item.recovery_level().map(ToString::to_string),
             item.effective_recovery_level(&state.policy().unwrap().policy)
-                .map(ToString::to_string),
+                .to_string(),
         ),
         ItemEntry::Archived(_) => panic!("live"),
     };
-    assert_eq!(levels(&state), (None, Some("standard".to_string())));
+    assert_eq!(levels(&state), (None, "standard".to_string()));
 
     let level = |name: Option<&str>| Change::RecoveryLevel(name.map(|name| name.parse().unwrap()));
     fixture.apply(&mut state, 0, 2_001, edit(task, level(Some("none"))));
     assert_eq!(
         levels(&state),
-        (Some("none".to_string()), Some("none".to_string()))
+        (Some("none".to_string()), "none".to_string())
     );
     fixture.apply(&mut state, 0, 2_002, edit(task, level(None)));
-    assert_eq!(levels(&state), (None, Some("standard".to_string())));
+    assert_eq!(levels(&state), (None, "standard".to_string()));
 }
 
 #[test]
 fn an_item_needs_a_title_when_created_and_when_edited() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
-    let task = item_id(&fixture.apply(&mut state, 0, 2_000, create("task", "a")));
+    let task = item_id(&fixture.apply(&mut state, 0, 2_000, create("a")));
     assert_eq!(
-        state.check_policy(&create("task", "  ")),
+        state.check_policy(&create("  ")),
         Err(crate::validate::PolicyViolation::EmptyTitle)
     );
     assert_eq!(

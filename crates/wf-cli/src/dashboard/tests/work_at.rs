@@ -165,7 +165,7 @@ fn workforce() -> (State, Vec<Event>, ItemId, [CommentId; 4]) {
         CommentId::from(event.id())
     };
     let item: ItemId = fixture
-        .apply(&mut state, 0, 1_000, create("task", "Draft the notes"))
+        .apply(&mut state, 0, 1_000, create("Draft the notes"))
         .id()
         .into();
     fixture.apply(&mut state, 0, 1_001, define_agent("coder"));
@@ -215,7 +215,7 @@ fn the_chooser_has_the_comments_that_show_work_the_newest_first_and_none_is_said
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
     let item: ItemId = fixture
-        .apply(&mut state, 0, 1_000, create("task", "Nothing yet"))
+        .apply(&mut state, 0, 1_000, create("Nothing yet"))
         .id()
         .into();
     fixture.apply(&mut state, 0, 1_001, comment(item, "a remark"));

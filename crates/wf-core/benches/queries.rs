@@ -50,7 +50,7 @@ fn main() {
         let body = "- [ ] first step\n- [ ] second step\n- [ ] third step";
         let item = apply(
             &mut state,
-            create_with_body("task", &format!("item {index}"), body),
+            create_with_body(&format!("item {index}"), body),
         )
         .id()
         .into();

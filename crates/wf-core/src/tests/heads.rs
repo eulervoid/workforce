@@ -46,7 +46,7 @@ impl Scene {
     }
 
     fn item(&mut self) -> ItemId {
-        self.apply(create("task", "work")).id().into()
+        self.apply(create("work")).id().into()
     }
 
     fn start(&mut self, item: ItemId, role: SessionRole) -> SessionId {

@@ -2,6 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use tempfile::TempDir;
+use wf_core::item::ItemState;
 use wf_core::session::SessionRole;
 use wf_core::testing::*;
 use wf_daemon::client::{ClientError, DaemonClient};
@@ -63,7 +64,7 @@ async fn start_with(prepare: impl FnOnce(&Path)) -> Running {
             &fixture.devices[0],
             fixture.founder_actor(),
             2_000,
-            create("task", "stored before the daemon"),
+            create("stored before the daemon"),
         )
         .unwrap();
     drop(replica);
@@ -203,7 +204,7 @@ async fn the_daemon_serves_the_state_events_and_authoring() {
         let state = client.state(workforce).unwrap();
         let events = client.events(workforce).unwrap();
         let authored = client
-            .author(workforce, create("task", "through the socket"))
+            .author(workforce, create("through the socket"))
             .unwrap();
         let fetched = client.event(workforce, authored.id()).unwrap();
         assert_eq!(fetched.as_ref(), Some(&authored));
@@ -230,9 +231,13 @@ async fn policy_violations_come_back_as_errors() {
     let running = start().await;
     let socket = running.socket.clone();
     let workforce = running.fixture.workforce();
-    let result =
-        blocking(move || connect(&socket).author(workforce, create("nonsense", "x"))).await;
-    assert!(matches!(result, Err(ClientError::Failed(message)) if message.contains("nonsense")));
+    let result = blocking(move || {
+        connect(&socket).author(workforce, create_in("x", ItemState::Done))
+    })
+    .await;
+    assert!(
+        matches!(result, Err(ClientError::Failed(message)) if message.contains("created `open` or `draft`"))
+    );
 
     let unknown = wf_core::id::WorkforceId::from(wf_core::id::EventId::of(b"unknown"));
     let socket = running.socket.clone();
@@ -413,7 +418,7 @@ async fn daemons_of_two_devices_converge_on_their_own() {
         let socket = laptop_socket.clone();
         blocking(move || {
             connect(&socket)
-                .author(workforce, create("task", "written on the laptop"))
+                .author(workforce, create("written on the laptop"))
                 .unwrap()
         })
         .await
@@ -480,7 +485,7 @@ async fn a_fork_that_cannot_be_founded_leaves_no_store_behind() {
     // A genesis that names heads this daemon does not have.
     let other = Fixture::new(1);
     let mut elsewhere = other.state();
-    other.apply(&mut elsewhere, 0, 3_000, create("task", "only elsewhere"));
+    other.apply(&mut elsewhere, 0, 3_000, create("only elsewhere"));
     let genesis = other.fork(&elsewhere, &founder, 90_000);
     let child: wf_core::id::WorkforceId = genesis.id().into();
 
@@ -518,7 +523,7 @@ async fn a_daemon_follows_a_fork_with_the_history_it_already_has() {
         let mut client = connect(&socket);
         for index in 0..5 {
             client
-                .author(parent, create("task", &format!("task {index}")))
+                .author(parent, create(&format!("task {index}")))
                 .unwrap();
         }
     })
@@ -757,7 +762,7 @@ async fn a_log_longer_than_a_page_arrives_whole_and_in_order() {
             &state,
             0,
             2_000 + index,
-            create("task", &format!("t{index}")),
+            create(&format!("t{index}")),
         );
         state.receive(event.clone(), Trust::Stored).unwrap();
         batch.push(event);
@@ -929,7 +934,7 @@ async fn start_work_session(
         let mut client = connect(&socket);
         client.author(workforce, define_agent("coder")).unwrap();
         let item = client
-            .author(workforce, create("task", "the work shown live"))
+            .author(workforce, create("the work shown live"))
             .unwrap()
             .id()
             .into();
@@ -1027,7 +1032,7 @@ async fn a_session_on_this_device_is_answered_from_its_agent_repository() {
             let mut client = connect(&socket);
             client.author(workforce, define_agent("coder")).unwrap();
             client
-                .author(workforce, create("task", "nobody works on it"))
+                .author(workforce, create("nobody works on it"))
                 .unwrap()
                 .id()
                 .into()
@@ -1441,7 +1446,7 @@ async fn the_transcript_of_a_device_that_cannot_be_reached_says_so() {
                 .author(&vm, actor.clone(), 2_000, define_agent("coder"))
                 .unwrap();
             let created = replica
-                .author(&vm, actor.clone(), 2_001, create("task", "on the vm"))
+                .author(&vm, actor.clone(), 2_001, create("on the vm"))
                 .unwrap();
             replica
                 .author(

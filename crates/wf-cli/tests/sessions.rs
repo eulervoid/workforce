@@ -69,7 +69,7 @@ impl World {
         wf.run(&["init", "--name", "demo"]);
         let policy = wf.run(&["policy", "show"]);
         let path = wf.root.path().join("unreviewed-policy.toml");
-        std::fs::write(&path, policy.replace("review = \"manual\"\n", "")).unwrap();
+        std::fs::write(&path, policy.replace("review = \"manual\"\n", "review = \"none\"\n")).unwrap();
         wf.run(&["policy", "apply", path.to_str().unwrap()]);
         // As the principal commits the workforce file and pushes it to the target. No daemon
         // runs yet to be told; the one started next finds the push as it starts.

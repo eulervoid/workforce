@@ -369,7 +369,7 @@ mod tests {
         let fixture = Fixture::new(1);
         let mut state = fixture.state();
         let events: Vec<Event> = (0..10)
-            .map(|index| fixture.apply(&mut state, 0, 2_000 + index, create("task", "t")))
+            .map(|index| fixture.apply(&mut state, 0, 2_000 + index, create("t")))
             .collect();
         let size = events[0].encode().unwrap().len();
         let sizes =

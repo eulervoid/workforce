@@ -26,7 +26,7 @@ async fn joining_a_workforce_with_100k_events_takes_seconds() {
     let mut items = Vec::new();
     for index in 0..100_000usize {
         let body = match (index % 10, items.last().copied()) {
-            (0..=2, _) | (_, None) => create_with_body("task", &format!("task {index}"), "body"),
+            (0..=2, _) | (_, None) => create_with_body(&format!("task {index}"), "body"),
             (3..=5, Some(item)) => edit(item, Change::Title(format!("renamed {index}"))),
             (6..=7, Some(item)) => comment(item, "progress note"),
             (_, Some(item)) => moved(item, ItemState::Active),

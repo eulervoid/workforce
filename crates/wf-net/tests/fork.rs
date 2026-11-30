@@ -54,7 +54,7 @@ fn forked(history_len: usize) -> Forked {
             &mut parent,
             index % 2,
             2_000 + index as u64,
-            create("task", &format!("task {index}")),
+            create(&format!("task {index}")),
         ));
     }
     let first = parent.items().next().expect("an item exists").id();
@@ -129,7 +129,7 @@ async fn the_fork_continues_on_every_device_after_syncing() {
             &forked.fixture.devices[0],
             forked.fixture.founder_actor(),
             200_000,
-            create("task", "written in the fork"),
+            create("written in the fork"),
         )
         .unwrap();
     sync(&laptop, &forked.forker, forked.child).await;

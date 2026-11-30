@@ -284,8 +284,8 @@ mod tests {
             clock += 1;
             fixture.apply(&mut state, 0, clock, body)
         };
-        let first = write(create("task", "first"));
-        let second = write(create("task", "second"));
+        let first = write(create("first"));
+        let second = write(create("second"));
         let first_item: ItemId = first.id().into();
         let second_item: ItemId = second.id().into();
         let own = write(comment(first_item, "about the first"));

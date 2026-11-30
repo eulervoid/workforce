@@ -32,7 +32,7 @@ impl Scene {
             &mut self.state,
             0,
             self.now_ms,
-            create_with_body("task", title, body),
+            create_with_body(title, body),
         );
         event.id().into()
     }

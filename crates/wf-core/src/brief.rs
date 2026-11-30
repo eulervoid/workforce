@@ -1059,7 +1059,7 @@ mod tests {
         let fixture = Fixture::new(1);
         let mut state = fixture.state();
         let task: ItemId = fixture
-            .apply(&mut state, 0, 2_000, create("task", "Parse durations"))
+            .apply(&mut state, 0, 2_000, create("Parse durations"))
             .id()
             .into();
         fixture.apply(&mut state, 0, 2_001, define_agent("coder"));
@@ -1098,7 +1098,7 @@ mod tests {
         let fixture = Fixture::new(1);
         let mut state = fixture.state();
         let task: ItemId = fixture
-            .apply(&mut state, 0, 2_000, create("task", "work"))
+            .apply(&mut state, 0, 2_000, create("work"))
             .id()
             .into();
         fixture.apply(&mut state, 0, 2_001, check_failure(task, "cargo test"));

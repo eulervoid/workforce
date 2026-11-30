@@ -1,4 +1,4 @@
-//! The workforce policy: item types, lanes and assignment. Stored verbatim as TOML in the log.
+//! The workforce policy: lanes, task defaults, review, recovery and merge. Stored verbatim as TOML in the log.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
@@ -7,10 +7,9 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::item::ItemState;
 use crate::name::{
     AgentName, CommandName, LaneName, RecoveryLevelName, Requirement, ReviewLevelName,
-    ReviewStepName, TypeName,
+    ReviewStepName,
 };
 
 pub const DEFAULT_POLICY_TOML: &str = include_str!("default_policy.toml");
@@ -19,44 +18,27 @@ pub const DEFAULT_POLICY_TOML: &str = include_str!("default_policy.toml");
 pub enum PolicyError {
     #[error("invalid policy: {0}")]
     Parse(String),
-    #[error("built-in type `{0}` is missing")]
-    BuiltinMissing(TypeName),
+    #[error(
+        "`[types]` is gone: tasks have no types, and `[tasks]` sets their `lane`, `review` and \
+         `recovery`"
+    )]
+    Types,
     #[error("built-in lane `{0}` is missing")]
     BuiltinLaneMissing(LaneName),
-    #[error("initial state `{state}` of type `{type_name}` is not one of its states")]
-    InitialNotInStates {
-        type_name: TypeName,
-        state: ItemState,
-    },
-    #[error("type `{0}` uses `active` but not `open`, to return to")]
-    ActiveWithoutOpen(TypeName),
-    #[error("type `{type_name}` may depend on unknown type `{target}`")]
-    UnknownDependencyTarget {
-        type_name: TypeName,
-        target: TypeName,
-    },
-    #[error("type `{type_name}` is in the unknown lane `{lane}`")]
-    UnknownLane { type_name: TypeName, lane: LaneName },
+    #[error("`[tasks]` names the unknown lane `{0}`")]
+    UnknownLane(LaneName),
     #[error("review level `{0}` is defined twice")]
     DuplicateReviewLevel(ReviewLevelName),
-    #[error("`default` is not a review level: it resets an item to the level of its type")]
+    #[error("`default` is not a review level: it resets a task to the level of `[tasks]`")]
     ReservedReviewLevel,
-    #[error("type `{type_name}` has the unknown review level `{level}`")]
-    UnknownReviewLevel {
-        type_name: TypeName,
-        level: ReviewLevelName,
-    },
-    #[error("type `{0}` has a review level but does not use `review`, to wait in")]
-    ReviewWithoutReviewState(TypeName),
+    #[error("`[tasks]` names the unknown review level `{0}`")]
+    UnknownReviewLevel(ReviewLevelName),
     #[error("recovery level `{0}` is defined twice")]
     DuplicateRecoveryLevel(RecoveryLevelName),
-    #[error("`default` is not a recovery level name: it resets an item to the level of its type")]
+    #[error("`default` is not a recovery level name: it resets a task to the level of `[tasks]`")]
     ReservedRecoveryLevel,
-    #[error("type `{type_name}` has the unknown recovery level `{level}`")]
-    UnknownRecoveryLevel {
-        type_name: TypeName,
-        level: RecoveryLevelName,
-    },
+    #[error("`[tasks]` names the unknown recovery level `{0}`")]
+    UnknownRecoveryLevel(RecoveryLevelName),
     #[error("review level `{0}` has an entry without steps")]
     EmptyReviewEntry(ReviewLevelName),
     #[error(
@@ -81,46 +63,23 @@ pub enum PolicyError {
     LeaseTooShort(Duration),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Field {
-    Priority,
-    Labels,
-    Requires,
-}
-
+/// What every task has unless it names its own: `[tasks]`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TypeConfig {
+#[serde(deny_unknown_fields, default)]
+pub struct TaskConfig {
     pub lane: LaneName,
-    #[serde(default)]
-    pub fields: Vec<Field>,
-    #[serde(default)]
-    pub depends_on: Vec<TypeName>,
-    /// The state items of the type are created in, unless they are created as drafts.
-    pub initial: ItemState,
-    /// The states items of the type may be moved to.
-    pub states: BTreeSet<ItemState>,
-    /// The review level of items of this type that do not name one.
-    #[serde(default)]
-    pub review: Option<ReviewLevelName>,
-    /// The recovery level of items of this type that do not name one. Without one, the principal
-    /// decides after the first unsuccessful attempt.
-    #[serde(default)]
-    pub recovery: Option<RecoveryLevelName>,
+    pub review: ReviewLevelName,
+    pub recovery: RecoveryLevelName,
 }
 
-impl TypeConfig {
-    pub fn uses(&self, state: ItemState) -> bool {
-        self.states.contains(&state)
-    }
-
-    pub fn allows_field(&self, field: Field) -> bool {
-        self.fields.contains(&field)
-    }
-
-    pub fn allows_dependency_on(&self, target: &TypeName) -> bool {
-        self.depends_on.contains(target)
+impl Default for TaskConfig {
+    fn default() -> Self {
+        let name = "a built-in name is valid";
+        TaskConfig {
+            lane: LaneName::new("default").expect(name),
+            review: ReviewLevelName::new("manual").expect(name),
+            recovery: RecoveryLevelName::new("standard").expect(name),
+        }
     }
 }
 
@@ -603,9 +562,10 @@ pub struct Policy {
     /// The agent `wf session start` uses when none is given.
     #[serde(default)]
     pub default_agent: Option<AgentName>,
-    pub types: BTreeMap<TypeName, TypeConfig>,
     #[serde(default)]
     pub lanes: BTreeMap<LaneName, LaneConfig>,
+    #[serde(default)]
+    pub tasks: TaskConfig,
     #[serde(default)]
     pub merge: MergeConfig,
     #[serde(default)]
@@ -630,12 +590,18 @@ impl Policy {
     pub fn parse(source: &str) -> Result<Policy, PolicyError> {
         let policy: Policy =
             toml::from_str(source).map_err(|error| PolicyError::Parse(error.to_string()))?;
+        /// Unknown tables are left for later versions, but this one meant something once.
+        #[derive(Deserialize)]
+        struct Removed {
+            types: Option<serde::de::IgnoredAny>,
+        }
+        let removed: Removed =
+            toml::from_str(source).map_err(|error| PolicyError::Parse(error.to_string()))?;
+        if removed.types.is_some() {
+            return Err(PolicyError::Types);
+        }
         policy.validate()?;
         Ok(policy)
-    }
-
-    pub fn type_config(&self, type_name: &TypeName) -> Option<&TypeConfig> {
-        self.types.get(type_name)
     }
 
     pub fn review_level(&self, name: &ReviewLevelName) -> Option<&ReviewLevelConfig> {
@@ -703,64 +669,19 @@ impl Policy {
         if self.claims.lease < ClaimsConfig::MIN_LEASE {
             return Err(PolicyError::LeaseTooShort(self.claims.lease));
         }
-        if let Some(name) = DEFAULT_POLICY
-            .types
-            .keys()
-            .find(|name| !self.types.contains_key(*name))
-        {
-            return Err(PolicyError::BuiltinMissing(name.clone()));
-        }
         if !self.lanes.contains_key(&LaneName::supervision()) {
             return Err(PolicyError::BuiltinLaneMissing(LaneName::supervision()));
         }
-        for (name, config) in &self.types {
-            if !config.uses(config.initial) {
-                return Err(PolicyError::InitialNotInStates {
-                    type_name: name.clone(),
-                    state: config.initial,
-                });
-            }
-            if !self.lanes.contains_key(&config.lane) {
-                return Err(PolicyError::UnknownLane {
-                    type_name: name.clone(),
-                    lane: config.lane.clone(),
-                });
-            }
-            if config.uses(ItemState::Active) && !config.uses(ItemState::Open) {
-                return Err(PolicyError::ActiveWithoutOpen(name.clone()));
-            }
-            if let Some(level) = &config.review {
-                if self.review_level(level).is_none() {
-                    return Err(PolicyError::UnknownReviewLevel {
-                        type_name: name.clone(),
-                        level: level.clone(),
-                    });
-                }
-                let reviews = self
-                    .review_level(level)
-                    .is_some_and(|level| !level.steps.is_empty());
-                if reviews && !config.uses(ItemState::Review) {
-                    return Err(PolicyError::ReviewWithoutReviewState(name.clone()));
-                }
-            }
-            if let Some(level) = &config.recovery
-                && self.recovery_level(level).is_none()
-            {
-                return Err(PolicyError::UnknownRecoveryLevel {
-                    type_name: name.clone(),
-                    level: level.clone(),
-                });
-            }
-            if let Some(target) = config
-                .depends_on
-                .iter()
-                .find(|target| !self.types.contains_key(*target))
-            {
-                return Err(PolicyError::UnknownDependencyTarget {
-                    type_name: name.clone(),
-                    target: target.clone(),
-                });
-            }
+        if !self.lanes.contains_key(&self.tasks.lane) {
+            return Err(PolicyError::UnknownLane(self.tasks.lane.clone()));
+        }
+        if self.review_level(&self.tasks.review).is_none() {
+            return Err(PolicyError::UnknownReviewLevel(self.tasks.review.clone()));
+        }
+        if self.recovery_level(&self.tasks.recovery).is_none() {
+            return Err(PolicyError::UnknownRecoveryLevel(
+                self.tasks.recovery.clone(),
+            ));
         }
         Ok(())
     }
@@ -770,97 +691,44 @@ impl Policy {
 mod tests {
     use super::*;
 
-    fn type_name(name: &str) -> TypeName {
-        TypeName::new(name).unwrap()
-    }
-
     #[test]
     fn default_policy_is_valid() {
         let policy = Policy::parse(DEFAULT_POLICY_TOML).unwrap();
         assert_eq!(&policy, Policy::default_policy());
-        let names: Vec<_> = policy.types.keys().map(|name| name.as_str()).collect();
-        assert_eq!(names, ["decision", "distill", "task"]);
+        assert_eq!(policy.tasks, TaskConfig::default());
     }
 
     #[test]
-    fn the_built_in_types_use_the_states_of_the_proposal() {
-        let policy = Policy::default_policy();
-        let states = |name: &str| {
-            let config = policy.type_config(&type_name(name)).unwrap();
-            (
-                config.initial,
-                config.states.iter().copied().collect::<Vec<_>>(),
-            )
-        };
-        assert_eq!(states("task"), (ItemState::Open, ItemState::ALL.to_vec()));
-        assert_eq!(
-            states("decision"),
-            (
-                ItemState::Review,
-                vec![ItemState::Review, ItemState::Done, ItemState::Cancelled]
-            )
+    fn tasks_take_the_defaults_without_a_tasks_table() {
+        let source = DEFAULT_POLICY_TOML.replace(
+            "[tasks]\nlane = \"default\"\nreview = \"manual\"\nrecovery = \"standard\"\n",
+            "",
         );
-        assert_eq!(
-            states("distill"),
-            (
-                ItemState::Open,
-                vec![
-                    ItemState::Open,
-                    ItemState::Active,
-                    ItemState::Done,
-                    ItemState::Cancelled
-                ]
-            )
+        assert_ne!(source, DEFAULT_POLICY_TOML);
+        assert_eq!(&Policy::parse(&source).unwrap(), Policy::default_policy());
+    }
+
+    #[test]
+    fn types_are_refused() {
+        let source = with_custom(
+            "[types.task]\nlane = \"default\"\ninitial = \"open\"\nstates = [\"open\"]\n",
         );
+        assert_eq!(Policy::parse(&source), Err(PolicyError::Types));
     }
 
     #[test]
     fn stored_policies_with_assignment_and_lane_claims_still_parse() {
         let source = DEFAULT_POLICY_TOML.replace(
-            "[lanes.meta]",
-            "[lanes.meta]\nclaim = [\"member\"]\ntypes = [\"distill\"]",
+            "[lanes.default]",
+            "[lanes.default]\nclaim = [\"member\"]\ntypes = [\"task\"]",
         ) + "\n[assignment]\nmode = \"dispatch\"\nlease = \"30m\"\n";
         assert_eq!(&Policy::parse(&source).unwrap(), Policy::default_policy());
     }
 
     #[test]
-    fn custom_types_are_accepted() {
-        let source = format!(
-            "{DEFAULT_POLICY_TOML}\n[types.bug]\nlane = \"default\"\ninitial = \"open\"\n\
-             states = [\"open\", \"done\"]\n"
-        );
-        let policy = Policy::parse(&source).unwrap();
-        let bug = policy.type_config(&type_name("bug")).unwrap();
-        assert_eq!(bug.initial, ItemState::Open);
-        assert_eq!(
-            bug.states,
-            BTreeSet::from([ItemState::Open, ItemState::Done])
-        );
-    }
-
-    #[test]
-    fn states_named_the_old_way_are_refused() {
-        for custom in [
-            "[types.bug]\nlane = \"default\"\ninitial = \"new\"\n\
-             states = [{ name = \"new\", category = \"open\" }]\n",
-            "[types.bug]\nlane = \"default\"\ninitial = \"open\"\nstates = [\"in_progress\"]\n",
-            "[types.bug]\nlane = \"default\"\ninitial = \"open\"\nstates = [\"open\"]\n\
-             transitions = \"any\"\n",
-        ] {
-            assert!(
-                matches!(
-                    Policy::parse(&with_custom(custom)),
-                    Err(PolicyError::Parse(_))
-                ),
-                "{custom}"
-            );
-        }
-    }
-
-    #[test]
     fn rejects_garbage() {
         assert!(matches!(
-            Policy::parse("types = 3"),
+            Policy::parse("lanes = 3"),
             Err(PolicyError::Parse(_))
         ));
     }
@@ -874,54 +742,16 @@ mod tests {
         );
     }
 
-    #[test]
-    fn rejects_missing_builtin() {
-        let source = DEFAULT_POLICY_TOML.replace("[types.distill]", "[types.distillery]");
-        assert_eq!(
-            Policy::parse(&source),
-            Err(PolicyError::BuiltinMissing(type_name("distill")))
-        );
-    }
-
     fn with_custom(custom: &str) -> String {
         format!("{DEFAULT_POLICY_TOML}\n{custom}")
     }
 
     #[test]
-    fn rejects_an_initial_state_the_type_does_not_use() {
-        let source = with_custom(
-            "[types.bug]\nlane = \"default\"\ninitial = \"draft\"\nstates = [\"open\"]\n",
-        );
-        assert_eq!(
-            Policy::parse(&source),
-            Err(PolicyError::InitialNotInStates {
-                type_name: type_name("bug"),
-                state: ItemState::Draft
-            })
-        );
-    }
-
-    #[test]
-    fn rejects_active_without_open() {
-        let source = with_custom(
-            "[types.bug]\nlane = \"default\"\ninitial = \"active\"\nstates = [\"active\"]\n",
-        );
-        assert_eq!(
-            Policy::parse(&source),
-            Err(PolicyError::ActiveWithoutOpen(type_name("bug")))
-        );
-    }
-
-    #[test]
     fn rejects_an_unknown_lane() {
-        let source =
-            with_custom("[types.bug]\nlane = \"ghost\"\ninitial = \"open\"\nstates = [\"open\"]\n");
+        let source = DEFAULT_POLICY_TOML.replace("lane = \"default\"", "lane = \"ghost\"");
         assert_eq!(
             Policy::parse(&source),
-            Err(PolicyError::UnknownLane {
-                type_name: type_name("bug"),
-                lane: LaneName::new("ghost").unwrap()
-            })
+            Err(PolicyError::UnknownLane(LaneName::new("ghost").unwrap()))
         );
     }
 
@@ -1031,18 +861,6 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unknown_targets() {
-        let unknown_target = with_custom(
-            "[types.bug]\nlane = \"default\"\ninitial = \"open\"\ndepends_on = [\"ghost\"]\n\
-             states = [\"open\"]\n",
-        );
-        assert!(matches!(
-            Policy::parse(&unknown_target),
-            Err(PolicyError::UnknownDependencyTarget { .. })
-        ));
-    }
-
-    #[test]
     fn default_policy_has_ordered_review_levels_and_a_supervision_lane() {
         let policy = Policy::default_policy();
         let names: Vec<_> = policy
@@ -1071,8 +889,10 @@ mod tests {
         );
         assert_eq!(policy.merge, MergeConfig::default());
         assert!(policy.lanes.contains_key(&LaneName::supervision()));
-        let task = policy.type_config(&type_name("task")).unwrap();
-        assert_eq!(task.review, Some(ReviewLevelName::new("manual").unwrap()));
+        assert_eq!(
+            policy.tasks.review,
+            ReviewLevelName::new("manual").unwrap()
+        );
         assert_eq!(
             policy.review_rank(&ReviewLevelName::new("standard").unwrap()),
             Some(2)
@@ -1080,14 +900,16 @@ mod tests {
     }
 
     #[test]
-    fn a_type_names_its_default_review_level() {
+    fn the_tasks_table_names_the_default_review_level() {
         let source = DEFAULT_POLICY_TOML.replace(
-            "[types.task]\nreview = \"manual\"\n",
-            "[types.task]\nreview = \"standard\"\n",
+            "[tasks]\nlane = \"default\"\nreview = \"manual\"\n",
+            "[tasks]\nlane = \"default\"\nreview = \"standard\"\n",
         );
         let policy = Policy::parse(&source).unwrap();
-        let task = policy.type_config(&type_name("task")).unwrap();
-        assert_eq!(task.review, Some(ReviewLevelName::new("standard").unwrap()));
+        assert_eq!(
+            policy.tasks.review,
+            ReviewLevelName::new("standard").unwrap()
+        );
     }
 
     #[test]
@@ -1199,10 +1021,9 @@ mod tests {
                 RecoveryStep::Principal
             ]
         );
-        let task = policy.type_config(&type_name("task")).unwrap();
         assert_eq!(
-            task.recovery,
-            Some(RecoveryLevelName::new("standard").unwrap())
+            policy.tasks.recovery,
+            RecoveryLevelName::new("standard").unwrap()
         );
     }
 
@@ -1226,10 +1047,9 @@ mod tests {
         );
         assert_eq!(
             Policy::parse(&unknown),
-            Err(PolicyError::UnknownRecoveryLevel {
-                type_name: type_name("task"),
-                level: RecoveryLevelName::new("ghost").unwrap()
-            })
+            Err(PolicyError::UnknownRecoveryLevel(
+                RecoveryLevelName::new("ghost").unwrap()
+            ))
         );
     }
 
@@ -1250,18 +1070,9 @@ mod tests {
         let unknown = DEFAULT_POLICY_TOML.replace("review = \"manual\"\n", "review = \"ghost\"\n");
         assert_eq!(
             Policy::parse(&unknown),
-            Err(PolicyError::UnknownReviewLevel {
-                type_name: type_name("task"),
-                level: ReviewLevelName::new("ghost").unwrap()
-            })
-        );
-        let unreviewable = with_custom(
-            "[types.bug]\nlane = \"default\"\ninitial = \"open\"\nreview = \"light\"\n\
-             states = [\"open\", \"done\"]\n",
-        );
-        assert_eq!(
-            Policy::parse(&unreviewable),
-            Err(PolicyError::ReviewWithoutReviewState(type_name("bug")))
+            Err(PolicyError::UnknownReviewLevel(
+                ReviewLevelName::new("ghost").unwrap()
+            ))
         );
     }
 

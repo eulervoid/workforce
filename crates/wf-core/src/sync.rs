@@ -160,9 +160,9 @@ mod tests {
     fn missing_parents_names_only_what_nothing_parked_supplies() {
         let fixture = Fixture::new(1);
         let mut author = fixture.state();
-        let first = fixture.apply(&mut author, 0, 2_000, create("task", "a"));
-        let second = fixture.apply(&mut author, 0, 2_001, create("task", "b"));
-        let third = fixture.apply(&mut author, 0, 2_002, create("task", "c"));
+        let first = fixture.apply(&mut author, 0, 2_000, create("a"));
+        let second = fixture.apply(&mut author, 0, 2_001, create("b"));
+        let third = fixture.apply(&mut author, 0, 2_002, create("c"));
 
         let mut state = fixture.state();
         assert!(state.missing_parents().is_empty());
@@ -178,9 +178,9 @@ mod tests {
     fn causal_order_puts_parents_first() {
         let fixture = Fixture::new(2);
         let mut state = fixture.state();
-        let a = fixture.apply(&mut state, 0, 2_000, create("task", "a"));
-        let b = fixture.apply(&mut state, 1, 2_001, create("task", "b"));
-        let c = fixture.apply(&mut state, 0, 2_002, create("task", "c"));
+        let a = fixture.apply(&mut state, 0, 2_000, create("a"));
+        let b = fixture.apply(&mut state, 1, 2_001, create("b"));
+        let c = fixture.apply(&mut state, 0, 2_002, create("c"));
         let mut events = vec![c.clone(), fixture.genesis.clone(), b.clone(), a.clone()];
         causal_order(&mut events);
         let mut replica = State::new();

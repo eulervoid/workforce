@@ -78,7 +78,7 @@ fn only_new_daemon_moves_from_review_back_to_open_with_a_reason_warn() {
         events.push(event.clone());
         event
     };
-    let created = apply(&mut state, &mut events, create("task", "Conflicts"));
+    let created = apply(&mut state, &mut events, create("Conflicts"));
     let item = ItemId::from(created.id());
     apply(&mut state, &mut events, moved(item, ItemState::Review));
     let daemon = Actor::Daemon(fixture.founder.key());

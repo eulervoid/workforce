@@ -28,7 +28,7 @@ fn open(state: &State, item: ItemId) -> Vec<CommentId> {
 fn with_task() -> (Fixture, State, ItemId) {
     let fixture = Fixture::new(2);
     let mut state = fixture.state();
-    let task = fixture.apply(&mut state, 0, 2_000, create("task", "Parse durations"));
+    let task = fixture.apply(&mut state, 0, 2_000, create("Parse durations"));
     (fixture, state, task.id().into())
 }
 
@@ -83,7 +83,7 @@ fn concurrent_resolutions_agree_on_the_earliest() {
 #[test]
 fn a_comment_resolves_only_open_blockers_and_change_requests_of_its_item() {
     let (fixture, mut state, task) = with_task();
-    let other = fixture.apply(&mut state, 0, 2_001, create("task", "other"));
+    let other = fixture.apply(&mut state, 0, 2_001, create("other"));
     let elsewhere =
         comment_id(&fixture.apply(&mut state, 0, 2_002, blocker(other.id().into(), "not here")));
     let remark = comment_id(&fixture.apply(&mut state, 0, 2_003, comment(task, "a remark")));
@@ -140,7 +140,7 @@ fn a_session_cannot_resolve_its_own_blocker() {
 #[test]
 fn a_move_names_a_comment_of_its_item_as_its_reason() {
     let (fixture, mut state, task) = with_task();
-    let other = fixture.apply(&mut state, 0, 2_001, create("task", "other"));
+    let other = fixture.apply(&mut state, 0, 2_001, create("other"));
     let elsewhere = comment_id(&fixture.apply(
         &mut state,
         0,
@@ -345,7 +345,7 @@ fn a_comment_resolving_or_mentions_read_up_to_what_its_author_has_not_seen_is_re
     let fixture = Fixture::new(2);
     let mut state = fixture.state();
     let mut other = fixture.state();
-    let created = fixture.author(&state, 0, 2_000, create("task", "Parse durations"));
+    let created = fixture.author(&state, 0, 2_000, create("Parse durations"));
     let task: ItemId = created.id().into();
     state.receive(created.clone(), Trust::Stored).unwrap();
     other.receive(created, Trust::Stored).unwrap();

@@ -291,12 +291,12 @@ fn an_item_detail_shows_the_item_as_wf_item_show_prints_it() {
 
 #[test]
 fn enter_on_what_waits_opens_the_item_with_its_notice_in_view() {
-    let held = item(4, "Held proposal");
-    let what = "proposed: accept it with `wf item done 4`, reject it with `wf item cancel 4`";
+    let held = item(4, "Held draft");
+    let what = "drafted by @ada: release it with `wf item open 4`, edit it, or cancel it with `wf item cancel 4`";
     let mut snapshot = snapshot();
     snapshot.waiting = vec![InboxEntry::Notice {
         item: held.clone(),
-        kind: wf_core::inbox::InboxKind::Proposal,
+        kind: wf_core::inbox::InboxKind::Draft,
         what: what.to_owned(),
     }];
     let mut app = App::new(snapshot.clone(), TimeZone::UTC);
@@ -310,7 +310,7 @@ fn enter_on_what_waits_opens_the_item_with_its_notice_in_view() {
     // As `wf item show` renders it, with a long body under the notice.
     let bar = "\x1b[33m┃\x1b[0m";
     let mut text = format!(
-        "◎ #aqcaqcaqcaqc (task:review) Held proposal\n\n  {bar} \x1b[1;33mproposal\x1b[0m\n"
+        "◎ #aqcaqcaqcaqc (draft) Held draft\n\n  {bar} \x1b[1;33mdraft\x1b[0m\n"
     );
     for line in textwrap::wrap(what, 50) {
         text.push_str(&format!("  {bar} {line}\n"));
@@ -322,8 +322,8 @@ fn enter_on_what_waits_opens_the_item_with_its_notice_in_view() {
     snapshot.in_view = Some(item_in_view(held.id, text, None));
     app.refresh(snapshot);
     let shown = screen(&mut app, 60, 16);
-    assert!(shown.contains("┃ proposal"), "{shown}");
-    assert!(shown.contains("┃ it with `wf item cancel 4`"), "{shown}");
+    assert!(shown.contains("┃ draft"), "{shown}");
+    assert!(shown.contains("┃ edit it, or cancel it with"), "{shown}");
     assert!(shown.contains("answered it for a day."), "{shown}");
 }
 

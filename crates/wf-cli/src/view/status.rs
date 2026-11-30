@@ -75,17 +75,6 @@ pub struct AtOriginView {
 /// and its JSON has that line; the dashboard shows its parts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Flag {
-    UnknownType {
-        item: ItemId,
-        title: String,
-        item_type: String,
-    },
-    /// The item is in a state its type no longer uses.
-    UnusedState {
-        item: ItemId,
-        title: String,
-        state: String,
-    },
     Stranded {
         item: ItemId,
         title: String,
@@ -160,8 +149,6 @@ impl Flag {
     /// What kind of trouble it is, in a few words.
     pub fn heading(&self) -> &'static str {
         match self {
-            Flag::UnknownType { .. } => "unknown type",
-            Flag::UnusedState { .. } => "state no longer used",
             Flag::Stranded { .. } => "stranded",
             Flag::UnstaffedReview { .. } => "review no agent can take",
             Flag::AgentWithoutLane { .. } => "agent without a lane",
@@ -178,18 +165,6 @@ impl Flag {
     /// What is wrong, without the command that fixes it.
     pub fn what(&self) -> String {
         match self {
-            Flag::UnknownType {
-                item,
-                title,
-                item_type,
-            } => format!(
-                "#{} \"{title}\" has the unknown type `{item_type}`",
-                item.short()
-            ),
-            Flag::UnusedState { item, title, state } => format!(
-                "#{} \"{title}\" is `{state}`, a state its type no longer uses",
-                item.short()
-            ),
             Flag::Stranded { item, title } => format!(
                 "#{} \"{title}\" is stranded: a dependency was cancelled",
                 item.short()
@@ -249,9 +224,7 @@ impl Flag {
             Flag::GhUnusable {
                 problem: GhProblem::Missing | GhProblem::Failed { .. },
             } => None,
-            Flag::UnknownType { .. }
-            | Flag::UnusedState { .. }
-            | Flag::Stranded { .. }
+            Flag::Stranded { .. }
             | Flag::UnstaffedReview { .. }
             | Flag::IgnoredDependency { .. }
             | Flag::Equivocation { .. } => None,
@@ -261,9 +234,7 @@ impl Flag {
     /// The item it is about, where it is about one.
     pub fn item(&self) -> Option<ItemId> {
         match self {
-            Flag::UnknownType { item, .. }
-            | Flag::UnusedState { item, .. }
-            | Flag::Stranded { item, .. }
+            Flag::Stranded { item, .. }
             | Flag::UnstaffedReview { item, .. }
             | Flag::IgnoredDependency { from: item, .. } => Some(*item),
             Flag::AgentWithoutLane { .. }
@@ -290,8 +261,6 @@ impl fmt::Display for Flag {
             Flag::Fork { .. } => write!(formatter, "{what}; `{command}` follows it"),
             Flag::AgentWithoutLane { .. }
             | Flag::AgentWithoutDevice { .. }
-            | Flag::UnknownType { .. }
-            | Flag::UnusedState { .. }
             | Flag::Stranded { .. }
             | Flag::UnstaffedReview { .. }
             | Flag::IgnoredDependency { .. }
@@ -626,30 +595,17 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
         inbox,
         gh,
     } = context;
-    let policy = &state.policy().expect("a workforce has a policy").policy;
     let mut flagged = Vec::new();
     let mut archived_items = 0;
     for view in state.items() {
         match view {
             ItemEntry::Archived(_) => archived_items += 1,
             ItemEntry::Live(item) => {
-                let config = policy.type_config(item.item_type());
-                let id = item.id();
-                let title = item.title().to_string();
-                if config.is_none() {
-                    flagged.push(Flag::UnknownType {
-                        item: id,
-                        title,
-                        item_type: item.item_type().to_string(),
+                if state.readiness(graph, item) == Some(Readiness::Stranded) {
+                    flagged.push(Flag::Stranded {
+                        item: item.id(),
+                        title: item.title().to_string(),
                     });
-                } else if config.is_some_and(|config| !config.uses(item.state())) {
-                    flagged.push(Flag::UnusedState {
-                        item: id,
-                        title,
-                        state: item.state().to_string(),
-                    });
-                } else if state.readiness(graph, item) == Some(Readiness::Stranded) {
-                    flagged.push(Flag::Stranded { item: id, title });
                 }
             }
         }
@@ -746,7 +702,6 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
                 ))
             }
             Waiting::Blocker { .. }
-            | Waiting::Proposal
             | Waiting::PrincipalReview { .. }
             | Waiting::Mention { .. }
             | Waiting::Draft => None,
@@ -950,8 +905,8 @@ mod tests {
         let mut state = fixture.state();
         fixture.apply(&mut state, 0, 2_000, agent(StartMode::Manual));
         fixture.apply(&mut state, 0, 3_000, hosting_coder());
-        fixture.apply(&mut state, 0, 4_000, create("task", "first"));
-        fixture.apply(&mut state, 0, 5_000, create("task", "second"));
+        fixture.apply(&mut state, 0, 4_000, create("first"));
+        fixture.apply(&mut state, 0, 5_000, create("second"));
         assert_eq!(
             next(&fixture, &state).as_deref(),
             Some(
@@ -969,7 +924,7 @@ mod tests {
         let mut state = fixture.state();
         fixture.apply(&mut state, 0, 2_000, agent(StartMode::Auto));
         fixture.apply(&mut state, 0, 3_000, hosting_coder());
-        fixture.apply(&mut state, 0, 4_000, create("task", "first"));
+        fixture.apply(&mut state, 0, 4_000, create("first"));
         let opencode = HarnessName::new("opencode").unwrap();
         let faults = MachineFaults {
             harnesses: BTreeMap::from([(
@@ -1026,7 +981,7 @@ mod tests {
                 max_sessions: 2,
             }),
         );
-        fixture.apply(&mut state, 0, 4_000, create("task", "first"));
+        fixture.apply(&mut state, 0, 4_000, create("first"));
         let faults = MachineFaults {
             harnesses: BTreeMap::from([(
                 HarnessName::new("claud-code").unwrap(),
@@ -1054,7 +1009,7 @@ mod tests {
         let mut state = fixture.state();
         fixture.apply(&mut state, 0, 2_000, define_agent("coder"));
         let item: wf_core::id::ItemId = fixture
-            .apply(&mut state, 0, 2_001, create("task", "Parse it"))
+            .apply(&mut state, 0, 2_001, create("Parse it"))
             .id()
             .into();
         let started = fixture.apply(&mut state, 1, 2_002, start_session("coder", item));

@@ -21,7 +21,7 @@ fn forged(
     forge: impl FnOnce(&mut crate::event::EventContent),
 ) -> Event {
     let mut content = fixture
-        .author(state, 0, 5_000, create("task", "forged"))
+        .author(state, 0, 5_000, create("forged"))
         .content;
     forge(&mut content);
     Event::sign_content(content, &fixture.devices[0]).unwrap()
@@ -31,7 +31,7 @@ fn forged(
 fn tampered_events_are_rejected() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
-    let mut event = fixture.author(&state, 0, 5_000, create("task", "x"));
+    let mut event = fixture.author(&state, 0, 5_000, create("x"));
     event.content.hlc = Hlc::next_after(event.content.hlc, 9_999).unwrap();
     assert_eq!(receive(&mut state, event), Err(Invalid::BadSignature));
 }
@@ -52,9 +52,9 @@ fn an_event_that_cannot_fit_a_sync_frame_is_refused_even_when_authored_here() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
     let long = "x".repeat(crate::event::MAX_EVENT_LEN);
-    let event = fixture.author(&state, 0, 5_000, create("task", &long));
+    let event = fixture.author(&state, 0, 5_000, create(&long));
     assert_eq!(receive(&mut state, event), Err(Invalid::EventTooLarge));
-    let fitting = fixture.author(&state, 0, 5_000, create("task", "short"));
+    let fitting = fixture.author(&state, 0, 5_000, create("short"));
     assert!(receive(&mut state, fitting).is_ok());
 }
 
@@ -172,7 +172,7 @@ fn genesis_must_be_signed_by_the_founder() {
 fn events_before_genesis_wait_for_it() {
     let fixture = Fixture::new(1);
     let mut reference = fixture.state();
-    let task = fixture.apply(&mut reference, 0, 2_000, create("task", "a"));
+    let task = fixture.apply(&mut reference, 0, 2_000, create("a"));
 
     let mut state = State::new();
     assert_eq!(receive(&mut state, task.clone()), Ok(Disposition::Pending));
@@ -188,9 +188,9 @@ fn events_before_genesis_wait_for_it() {
 fn out_of_order_events_wait_for_their_parents() {
     let fixture = Fixture::new(1);
     let mut author = fixture.state();
-    let first = fixture.apply(&mut author, 0, 2_000, create("task", "a"));
-    let second = fixture.apply(&mut author, 0, 2_001, create("task", "b"));
-    let third = fixture.apply(&mut author, 0, 2_002, create("task", "c"));
+    let first = fixture.apply(&mut author, 0, 2_000, create("a"));
+    let second = fixture.apply(&mut author, 0, 2_001, create("b"));
+    let third = fixture.apply(&mut author, 0, 2_002, create("c"));
 
     let mut state = fixture.state();
     assert_eq!(receive(&mut state, third.clone()), Ok(Disposition::Pending));
@@ -215,10 +215,10 @@ fn out_of_order_events_wait_for_their_parents() {
 fn pending_events_that_turn_out_invalid_are_reported() {
     let fixture = Fixture::new(1);
     let mut author = fixture.state();
-    let parent = fixture.apply(&mut author, 0, 2_000, create("task", "a"));
+    let parent = fixture.apply(&mut author, 0, 2_000, create("a"));
     let child = {
         let mut content = fixture
-            .author(&author, 0, 2_001, create("task", "b"))
+            .author(&author, 0, 2_001, create("b"))
             .content;
         content.actor = Actor::Principal(fixture.member.key());
         Event::sign_content(content, &fixture.devices[0]).unwrap()
@@ -239,7 +239,7 @@ fn pending_events_that_turn_out_invalid_are_reported() {
 fn prev_must_be_the_previous_seq_of_the_same_author() {
     let fixture = Fixture::new(2);
     let mut state = fixture.state();
-    let first = fixture.apply(&mut state, 0, 2_000, create("task", "a"));
+    let first = fixture.apply(&mut state, 0, 2_000, create("a"));
     let author = fixture.devices[0].key();
 
     let skipping = forged(&fixture, &state, |content| content.seq += 1);
@@ -286,7 +286,7 @@ fn prev_must_be_the_previous_seq_of_the_same_author() {
 fn a_forked_feed_is_admitted_on_both_branches_and_flagged() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
-    let first = fixture.apply(&mut state, 0, 2_000, create("task", "a"));
+    let first = fixture.apply(&mut state, 0, 2_000, create("a"));
     assert_eq!(state.equivocations().count(), 0);
 
     let branch = forged(&fixture, &state, |content| {
@@ -335,7 +335,7 @@ fn author_must_be_a_bound_device_acting_for_its_own_principal() {
 
     let stranger = DeviceSigner::from_bytes(&[55; 32]).unwrap();
     let mut content = fixture
-        .author(&state, 0, 5_000, create("task", "x"))
+        .author(&state, 0, 5_000, create("x"))
         .content;
     content.author = stranger.key();
     content.seq = 1;
@@ -378,7 +378,7 @@ fn a_member_may_write_items_but_not_policy() {
             .sign(&fixture.member_device, body)
             .unwrap()
     };
-    let item = build(&state, create("task", "from a member"));
+    let item = build(&state, create("from a member"));
     assert_eq!(receive(&mut state, item), Ok(Disposition::Applied));
 
     let policy = build(
@@ -637,7 +637,7 @@ fn items_must_exist() {
     let ghost = ItemId::from(EventId::of(b"ghost"));
     let real = ItemId::from(
         fixture
-            .apply(&mut state, 0, 2_000, create("task", "a"))
+            .apply(&mut state, 0, 2_000, create("a"))
             .id(),
     );
     for body in [
@@ -647,7 +647,6 @@ fn items_must_exist() {
         EventBody::ItemUnarchived(ItemRef { item: ghost }),
         depends_on(real, ghost),
         depends_on(ghost, real),
-        supersedes(real, ghost),
     ] {
         let event = fixture.author(&state, 0, 5_000, body);
         assert_eq!(receive(&mut state, event), Err(Invalid::UnknownItem(ghost)));
@@ -660,7 +659,7 @@ fn an_item_cannot_depend_on_itself() {
     let mut state = fixture.state();
     let real = ItemId::from(
         fixture
-            .apply(&mut state, 0, 2_000, create("task", "a"))
+            .apply(&mut state, 0, 2_000, create("a"))
             .id(),
     );
     let event = fixture.author(&state, 0, 5_000, depends_on(real, real));
@@ -693,7 +692,7 @@ fn authors_are_checked_against_the_workforce_id() {
         .builder(fixture.devices[0].key(), fixture.founder_actor(), 5_000)
         .unwrap();
     let event = builder
-        .sign(&fixture.devices[0], create("task", "x"))
+        .sign(&fixture.devices[0], create("x"))
         .unwrap();
     assert_eq!(event.content.workforce, Some(fixture.workforce()));
     assert_eq!(event.content.seq, 2);
@@ -768,8 +767,8 @@ fn a_far_future_event_is_refused_before_it_can_wait_for_its_parent() {
     let mut author = fixture.state();
     let now_ms = 10_000;
     let future_ms = now_ms + HLC_TOLERANCE_MS + 10;
-    let parent = fixture.apply(&mut author, 0, future_ms, create("task", "a"));
-    let child = fixture.apply(&mut author, 0, future_ms + 1, create("task", "b"));
+    let parent = fixture.apply(&mut author, 0, future_ms, create("a"));
+    let child = fixture.apply(&mut author, 0, future_ms + 1, create("b"));
 
     let mut state = fixture.state();
     assert_eq!(
@@ -798,8 +797,8 @@ fn a_released_event_is_not_judged_by_the_clock_again() {
     let fixture = Fixture::new(1);
     let mut author = fixture.state();
     let wall_ms = 2 * HLC_TOLERANCE_MS;
-    let parent = fixture.apply(&mut author, 0, 1_000, create("task", "a"));
-    let child = fixture.apply(&mut author, 0, wall_ms, create("task", "b"));
+    let parent = fixture.apply(&mut author, 0, 1_000, create("a"));
+    let child = fixture.apply(&mut author, 0, wall_ms, create("b"));
 
     let mut state = fixture.state();
     assert_eq!(

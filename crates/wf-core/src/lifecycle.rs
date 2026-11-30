@@ -258,8 +258,8 @@ pub enum AfterPullRequest {
     Merged { commit: CommitId },
     /// The merge is written already: move the item to `done`.
     MoveToDone,
-    /// The pull request conflicts with the target: the item goes back to `back_to`, if its type
-    /// uses it, and the next submission rebases the branch.
+    /// The pull request conflicts with the target: the item goes back to `back_to`, if it is
+    /// live, and the next submission rebases the branch.
     Conflicts { back_to: Option<ItemState> },
     /// Closed without merging: the principal reopens it at the origin or cancels the item. Nothing
     /// is pushed again by itself.
@@ -376,11 +376,11 @@ impl State {
 
     /// Where `item` goes when its reviewed work cannot be merged: back to `open` for a conflict,
     /// which the next session resolves as it submits, and otherwise to `review`, where the
-    /// dispatcher tries again. `None` when its type does not use the state.
+    /// dispatcher tries again. `None` when the item is not live.
     pub fn after_failed_merge(&self, item: ItemId, failure: MergeFailure) -> Option<ItemState> {
         match failure {
-            MergeFailure::Conflict => self.state_if_used(item, ItemState::Open),
-            MergeFailure::Transient => self.state_if_used(item, ItemState::Review),
+            MergeFailure::Conflict => self.state_if_live(item, ItemState::Open),
+            MergeFailure::Transient => self.state_if_live(item, ItemState::Review),
         }
     }
 
@@ -459,11 +459,10 @@ impl State {
     }
 
     /// What follows when checks fail on the merge result of `item` by its own fault: back to work,
-    /// unless [`State::failed_check_runs`] reached the limit or its type has no `open` to go back
-    /// to.
+    /// unless [`State::failed_check_runs`] reached the limit or the item is not live.
     pub fn after_failed_checks(&self, item: ItemId) -> AfterFailedChecks {
         let runs = self.failed_check_runs(item);
-        match self.state_if_used(item, ItemState::Open) {
+        match self.state_if_live(item, ItemState::Open) {
             Some(open) if runs < FAILED_CHECK_RUNS_LIMIT => {
                 AfterFailedChecks::BackToWork { to: open }
             }
@@ -488,7 +487,7 @@ impl State {
                 return None;
             };
             policy
-                .review_level(live.effective_review_level(policy)?)?
+                .review_level(live.effective_review_level(policy))?
                 .max_rounds
         });
         match (by, max_rounds) {
@@ -612,14 +611,14 @@ impl State {
     }
 
     /// The state the daemon moves the item of a work session to when the session starts:
-    /// `active`, if its type uses it. `None` for a session that has ended meanwhile: its end left
+    /// `active`, if the item is live. `None` for a session that has ended meanwhile: its end left
     /// the item where it was, and nothing would move it back.
     pub fn start_move(&self, session: SessionId) -> Option<(ItemId, ItemState)> {
         let session = self.session(session)?;
         if session.role() != SessionRole::Work || !session.is_live() {
             return None;
         }
-        let active = self.state_if_used(session.item(), ItemState::Active)?;
+        let active = self.state_if_live(session.item(), ItemState::Active)?;
         Some((session.item(), active))
     }
 
@@ -657,7 +656,7 @@ impl State {
             return Some(AfterEnd::Nothing);
         }
         let item = session.item();
-        let used = |state| self.state_if_used(item, state);
+        let used = |state| self.state_if_live(item, state);
         let move_to = |state: Option<ItemState>| state.map_or(AfterEnd::Nothing, AfterEnd::MoveTo);
         Some(match reason {
             EndReason::Submitted => match (self.needs_review(item), head) {
@@ -812,16 +811,10 @@ impl State {
         }
     }
 
-    /// `state`, when the type of the live `item` uses it.
-    pub(crate) fn state_if_used(&self, item: ItemId, state: ItemState) -> Option<ItemState> {
-        let policy = &self.policy()?.policy;
-        let ItemEntry::Live(item) = self.item(item)? else {
-            return None;
-        };
-        policy
-            .type_config(item.item_type())?
-            .uses(state)
-            .then_some(state)
+    /// `state`, when `item` is live: what the daemon moves an archived or unknown item to is
+    /// nothing.
+    pub(crate) fn state_if_live(&self, item: ItemId, state: ItemState) -> Option<ItemState> {
+        self.live_state(item).map(|_| state)
     }
 
     fn needs_review(&self, item: ItemId) -> bool {

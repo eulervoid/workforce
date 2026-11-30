@@ -641,7 +641,7 @@ mod tests {
         async fn item(&mut self) -> ItemId {
             let founder = self.fixture.founder_actor();
             self.write(0, founder.clone(), define_agent("coder")).await;
-            self.write(0, founder, create("task", "work"))
+            self.write(0, founder, create("work"))
                 .await
                 .id()
                 .into()

@@ -117,7 +117,7 @@ impl Scene {
 #[test]
 fn new_work_is_ranked_by_hash_alike_on_every_device() {
     let mut scene = Scene::new();
-    let task: ItemId = scene.apply(0, create("task", "new")).id().into();
+    let task: ItemId = scene.apply(0, create("new")).id().into();
     let ranked = scene.ranked(task, &SessionRole::Work);
     let mut by_hash: Vec<DeviceKey> = (0..3).map(|index| scene.device(index)).collect();
     by_hash.sort_by_key(|device| std::cmp::Reverse(rendezvous(task, &SessionRole::Work, *device)));
@@ -131,7 +131,7 @@ fn new_work_is_ranked_by_hash_alike_on_every_device() {
 #[test]
 fn work_goes_first_to_the_device_of_the_latest_work_session() {
     let mut scene = Scene::new();
-    let task: ItemId = scene.apply(0, create("task", "started")).id().into();
+    let task: ItemId = scene.apply(0, create("started")).id().into();
     let by_hash = scene.ranked(task, &SessionRole::Work);
     // Each device in turn is where the work last was, whatever the hash says.
     for home in [by_hash[2], by_hash[1], by_hash[0]] {
@@ -151,7 +151,7 @@ fn work_goes_first_to_the_device_of_the_latest_work_session() {
 #[test]
 fn work_does_not_go_to_the_device_that_lost_the_race_for_it() {
     let mut scene = Scene::new();
-    let task: ItemId = scene.apply(0, create("task", "raced")).id().into();
+    let task: ItemId = scene.apply(0, create("raced")).id().into();
     scene.apply(0, start_session("coder", task));
     let lost: SessionId = scene.apply(1, start_session("coder", task)).id().into();
     scene.apply(1, end_session(lost, EndReason::Outclaimed));
@@ -166,7 +166,7 @@ fn a_review_goes_first_to_the_device_that_submitted_the_work() {
     for submitter in 0..3 {
         let mut scene = Scene::new();
         let task: ItemId = scene
-            .apply(0, create_reviewed("task", "reviewed", "light"))
+            .apply(0, create_reviewed("reviewed", "light"))
             .id()
             .into();
         // Worked on elsewhere before, which says nothing about the review.
@@ -191,7 +191,7 @@ fn a_review_goes_first_to_the_device_that_submitted_the_work() {
 fn supervision_goes_first_to_the_device_of_the_session_that_waits() {
     for waiting in 0..3 {
         let mut scene = Scene::new();
-        let task: ItemId = scene.apply(0, create("task", "blocked")).id().into();
+        let task: ItemId = scene.apply(0, create("blocked")).id().into();
         let session: SessionId = scene
             .apply(waiting, start_session("coder", task))
             .id()
@@ -218,7 +218,7 @@ fn supervision_goes_first_to_the_device_of_the_session_that_waits() {
 #[test]
 fn a_diagnosis_has_no_home_and_goes_by_hash() {
     let mut scene = Scene::new();
-    let task: ItemId = scene.apply(0, create("task", "fragile")).id().into();
+    let task: ItemId = scene.apply(0, create("fragile")).id().into();
     scene.interrupted_on(1, task);
     assert_eq!(scene.state.home(task, &SessionRole::Diagnose), None);
     assert_eq!(
@@ -232,7 +232,7 @@ fn left_out_are_devices_without_a_free_slot_or_what_is_required_or_a_lease() {
     let mut scene = Scene::new();
     scene.apply(1, profile("linux x86_64, gpu", 2));
     scene.apply(2, profile("linux x86_64, gpu", 1));
-    let EventBody::ItemCreated(created) = create("task", "needs a gpu") else {
+    let EventBody::ItemCreated(created) = create("needs a gpu") else {
         unreachable!()
     };
     let needs_gpu: ItemId = scene
@@ -252,7 +252,7 @@ fn left_out_are_devices_without_a_free_slot_or_what_is_required_or_a_lease() {
     );
 
     // Device 2 runs one session at most, and now runs one.
-    let busy: ItemId = scene.apply(0, create("task", "other")).id().into();
+    let busy: ItemId = scene.apply(0, create("other")).id().into();
     scene.apply(2, start_session("coder", busy));
     assert_eq!(
         scene.ranked(needs_gpu, &SessionRole::Work),
@@ -264,7 +264,7 @@ fn left_out_are_devices_without_a_free_slot_or_what_is_required_or_a_lease() {
     let lease_ms = u64::try_from(scene.state.lease().as_millis()).unwrap();
     let now_ms = scene.clock + lease_ms + 1;
     let presence = Presence::new(scene.clock, [(scene.device(0), now_ms)]);
-    let task: ItemId = scene.apply(0, create("task", "anywhere")).id().into();
+    let task: ItemId = scene.apply(0, create("anywhere")).id().into();
     let from_device_0 = scene.state.placement(scene.device(0), &presence, now_ms);
     assert!(
         from_device_0
@@ -290,7 +290,7 @@ fn left_out_are_devices_without_a_free_slot_or_what_is_required_or_a_lease() {
 #[test]
 fn a_device_takes_its_turn_only_once_it_heard_from_every_device_ranked_ahead() {
     let mut scene = Scene::new();
-    let task: ItemId = scene.apply(0, create("task", "new")).id().into();
+    let task: ItemId = scene.apply(0, create("new")).id().into();
     let ranked = scene.ranked(task, &SessionRole::Work);
     let placement = scene.placement(0);
     let turn = |heard: &[DeviceKey], device: DeviceKey| {
@@ -315,7 +315,7 @@ fn one_device_is_always_first() {
     fixture.apply(&mut state, 0, 2_000, auto_agent("coder", &["default"], &[]));
     fixture.apply(&mut state, 0, 2_001, profile("linux", 1));
     let task: ItemId = fixture
-        .apply(&mut state, 0, 2_002, create("task", "alone"))
+        .apply(&mut state, 0, 2_002, create("alone"))
         .id()
         .into();
     let device = fixture.devices[0].key();

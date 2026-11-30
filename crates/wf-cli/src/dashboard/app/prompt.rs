@@ -10,7 +10,6 @@ use wf_core::id::{CommentId, ItemId, SessionId};
 use wf_core::item::{ItemState, Priority};
 use wf_core::name::{
     AgentName, Label, LaneName, NameError, RecoveryLevelName, Requirement, ReviewLevelName,
-    TypeName,
 };
 
 use super::effect::{Effect, ItemChange, Toggled};
@@ -102,20 +101,18 @@ pub enum Choice {
         lanes: Vec<LaneName>,
         index: usize,
     },
-    /// The review level of items; `None` for that of each one's type, `of_type` when they all
-    /// have the same.
+    /// The review level of items; `None` for `default`, the policy's for tasks.
     Review {
         items: Vec<ItemId>,
         levels: Vec<Option<ReviewLevelName>>,
-        of_type: Option<Inherited<ReviewLevelName>>,
+        default: ReviewLevelName,
         index: usize,
     },
-    /// The recovery level of items; `None` for that of each one's type, `of_type` when they all
-    /// have the same.
+    /// The recovery level of items; `None` for `default`, the policy's for tasks.
     Recovery {
         items: Vec<ItemId>,
         levels: Vec<Option<RecoveryLevelName>>,
-        of_type: Option<Inherited<RecoveryLevelName>>,
+        default: RecoveryLevelName,
         index: usize,
     },
     /// The comment of an item whose work to look at, of those that show work, the newest first,
@@ -134,23 +131,6 @@ pub(super) enum Picked {
     Effect(Effect),
     /// Opens a detail.
     Open(Detail),
-}
-
-/// What an item without a value of its own has of its type: `level` of the type `item_type`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Inherited<T> {
-    pub item_type: TypeName,
-    pub level: Option<T>,
-}
-
-impl<T: std::fmt::Display> Inherited<T> {
-    /// `task's`, or `standard (task's)`, as the edit menu and the choice say it.
-    pub fn describe(&self) -> String {
-        match &self.level {
-            Some(level) => format!("{level} ({}'s)", self.item_type),
-            None => format!("{}'s", self.item_type),
-        }
-    }
 }
 
 impl Choice {

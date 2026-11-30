@@ -81,7 +81,6 @@ impl Scene {
             .filter_map(|(_, waiting)| match waiting {
                 Waiting::Mention { comment } => Some(comment),
                 Waiting::Blocker { .. }
-                | Waiting::Proposal
                 | Waiting::PrincipalReview { .. }
                 | Waiting::Recovery { .. }
                 | Waiting::Draft => None,
@@ -91,17 +90,14 @@ impl Scene {
 }
 
 #[test]
-fn a_proposal_a_review_and_a_recovery_for_the_principal_wait_on_every_member() {
+fn a_review_and_a_recovery_for_the_principal_wait_on_every_member() {
     let mut scene = Scene::new();
-    let proposed = scene.item(create("task", "a decision"));
-    scene.by_ada(moved(proposed, ItemState::Review));
-
-    let reviewed = scene.item(create_reviewed("task", "check the parser", "manual"));
+    let reviewed = scene.item(create_reviewed("check the parser", "manual"));
     let session = scene.start(reviewed);
     scene.by_ada(moved(reviewed, ItemState::Review));
     scene.by_ada(end_session(session, EndReason::Submitted));
 
-    let failing = scene.item(create("task", "flaky"));
+    let failing = scene.item(create("flaky"));
     for _ in 0..3 {
         let session = scene.start(failing);
         scene.by_ada(end_session(session, EndReason::Released));
@@ -113,7 +109,6 @@ fn a_proposal_a_review_and_a_recovery_for_the_principal_wait_on_every_member() {
         .map(|(item, waiting)| (item, waiting.kind()))
         .collect();
     for expected in [
-        (proposed, InboxKind::Proposal),
         (reviewed, InboxKind::PrincipalReview),
         (failing, InboxKind::Recovery),
     ] {
@@ -125,7 +120,7 @@ fn a_proposal_a_review_and_a_recovery_for_the_principal_wait_on_every_member() {
 #[test]
 fn a_blocker_waits_on_the_principal_it_waits_on() {
     let mut scene = Scene::new();
-    let task = scene.item(create("task", "work"));
+    let task = scene.item(create("work"));
     let session = scene.start(task);
     let to_grace: CommentId = scene
         .by_agent(session, blocker(task, "@grace which crate?"))
@@ -150,7 +145,7 @@ fn a_blocker_waits_on_the_principal_it_waits_on() {
 #[test]
 fn a_mention_waits_on_the_principal_it_mentions_until_they_act_on_the_item() {
     let mut scene = Scene::new();
-    let task = scene.item(create("task", "work"));
+    let task = scene.item(create("work"));
     let session = scene.start(task);
     let from_agent: CommentId = scene
         .by_agent(session, comment(task, "@grace FYI the API changed"))
@@ -180,12 +175,12 @@ fn a_mention_waits_on_the_principal_it_mentions_until_they_act_on_the_item() {
 #[test]
 fn a_draft_waits_on_the_principal_of_the_agent_that_created_it() {
     let mut scene = Scene::new();
-    let task = scene.item(create("task", "work"));
+    let task = scene.item(create("work"));
     let session = scene.start(task);
     let draft: ItemId = scene
         .by_agent(
             session,
-            create_in("task", "found on the way", ItemState::Draft),
+            create_in("found on the way", ItemState::Draft),
         )
         .id()
         .into();

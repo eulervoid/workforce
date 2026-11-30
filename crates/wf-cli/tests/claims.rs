@@ -58,7 +58,7 @@ fn workforce_with_a_task(fixture: &Fixture) -> (Vec<Event>, ItemId) {
         autonomy: Default::default(),
     });
     let defined = fixture.apply(&mut state, 0, 2_000, coder);
-    let created = fixture.apply(&mut state, 0, 2_001, create("task", "claimed twice"));
+    let created = fixture.apply(&mut state, 0, 2_001, create("claimed twice"));
     let item = created.id().into();
     (vec![defined, created], item)
 }
@@ -89,7 +89,7 @@ fn workforce_with_an_auto_agent(fixture: &Fixture) -> (Vec<Event>, ItemId, [usiz
         });
         events.push(fixture.apply(&mut state, device, 2_001, profile));
     }
-    let created = fixture.apply(&mut state, 0, 2_002, create("task", "placed"));
+    let created = fixture.apply(&mut state, 0, 2_002, create("placed"));
     let item = created.id().into();
     events.push(created);
     let presence = wf_core::claims::Presence::new(2_002, []);

@@ -14,7 +14,7 @@ use wf_core::identity::Actor;
 use wf_core::inbox::{InboxEntry, InboxKind, PrincipalReviewReason, Waiting, round_count};
 use wf_core::item::{Item, ItemEntry, ItemState, WrittenIn};
 use wf_core::lifecycle::Rounds;
-use wf_core::policy::{Field, ReviewStep};
+use wf_core::policy::ReviewStep;
 use wf_core::review::{ReviewStatus, step_names};
 use wf_core::session::{CommitId, EndReason, SessionRole, Verdict};
 use wf_core::state::State;
@@ -30,8 +30,6 @@ use super::{ActorView, actor_view, device_name, mention_view, set_change, timest
 #[derive(Serialize)]
 pub struct LinkView {
     pub id: ItemId,
-    #[serde(rename = "type")]
-    pub item_type: String,
     pub title: String,
     pub state: ItemState,
     /// A concurrent link formed a cycle and this edge was dropped.
@@ -42,7 +40,6 @@ fn link_view(state: &State, id: ItemId, ignored: bool) -> LinkView {
     let view = state.item(id).expect("linked items exist");
     LinkView {
         id,
-        item_type: view.item_type().to_string(),
         title: view.title().to_string(),
         state: view.state(),
         ignored,
@@ -157,7 +154,6 @@ pub enum ActivityKind {
     /// A body edit lost to a concurrent one.
     BodyOverwritten,
     DependsOn,
-    Supersedes,
     Archived,
     Unarchived,
     SessionStarted,
@@ -168,7 +164,6 @@ pub enum ActivityKind {
     DependencyFinished,
     /// Another item now depends, or no longer depends, on this one.
     Dependent,
-    SupersededBy,
     ReferencedIn,
     /// An event about the workforce rather than an item, such as a new agent or device; the
     /// summary says what.
@@ -247,8 +242,8 @@ pub struct ItemDetail {
     pub author: ActorView,
     pub created: Timestamp,
     pub updated: Timestamp,
-    /// The review level the item needs: its own, or its type's default.
-    pub review: Option<String>,
+    /// The review level the item needs: its own, or the policy's for tasks.
+    pub review: String,
     /// Where the review of the submitted work stands.
     pub review_status: Option<ReviewStatusView>,
     /// The rounds of changes requested by agent reviews since the principal last acted on the
@@ -257,8 +252,9 @@ pub struct ItemDetail {
     /// Where the approved work is on its way to the target branch, while it is in the merge of
     /// the daemon; set by whoever asked the daemon ([`ItemDetail::set_merging`]).
     pub merging: Option<super::MergingView>,
-    /// What happens when a session ends without finishing: its own level, or its type's.
-    pub recovery: Option<String>,
+    /// What happens when a session ends without finishing: its own level, or the policy's for
+    /// tasks.
+    pub recovery: String,
     /// How many rounds the work went through, and how long it took.
     pub stats: ItemStats,
     /// What about the item waits on the principal, as `wf inbox` lists it, in full.
@@ -266,7 +262,6 @@ pub struct ItemDetail {
     pub requires: Vec<String>,
     pub depends_on: Vec<LinkView>,
     pub required_by: Vec<LinkView>,
-    pub supersedes: Option<LinkView>,
     pub references: Vec<ReferenceView>,
     pub referenced_by: Vec<BacklinkView>,
     pub mentions: Vec<ActorView>,
@@ -379,10 +374,7 @@ pub(super) fn activity_views(state: &State, item: &Item, entries: &[Entry]) -> V
         let by = actor_view(state, &entry.by);
         let at = timestamp(entry.at);
         let (kind, summary) = match &entry.activity {
-            Activity::Created => (
-                ActivityKind::Created,
-                format!("created the {}", item.item_type()),
-            ),
+            Activity::Created => (ActivityKind::Created, "created the task".to_string()),
             Activity::Commented {
                 comment,
                 kind,
@@ -494,10 +486,6 @@ pub(super) fn activity_views(state: &State, item: &Item, entries: &[Entry]) -> V
                 ActivityKind::DependsOn,
                 format!("no longer depends on {}", label(value)),
             ),
-            Activity::Supersedes(target) => (
-                ActivityKind::Supersedes,
-                format!("supersedes {}", label(target)),
-            ),
             Activity::Archived => (ActivityKind::Archived, "archived".to_string()),
             Activity::Unarchived => (ActivityKind::Unarchived, "unarchived".to_string()),
             Activity::SessionStarted { role, .. } => (
@@ -601,10 +589,6 @@ pub(super) fn activity_views(state: &State, item: &Item, entries: &[Entry]) -> V
             Activity::Dependent(SetChange::Remove { value, .. }) => (
                 ActivityKind::Dependent,
                 format!("{} no longer depends on this", label(value)),
-            ),
-            Activity::SupersededBy(other) => (
-                ActivityKind::SupersededBy,
-                format!("superseded by {}", label(other)),
             ),
             Activity::ReferencedIn {
                 item: other,
@@ -761,7 +745,6 @@ fn waiting_views(
                     }
                     ("blocker".to_string(), points_to)
                 }
-                Waiting::Proposal => ("proposal".to_string(), Vec::new()),
                 Waiting::Draft => ("draft".to_string(), Vec::new()),
                 Waiting::Mention { comment } => {
                     let mut points_to = Vec::new();
@@ -844,27 +827,8 @@ pub fn item_detail(
 ) -> ItemDetail {
     let policy = &state.policy().expect("a workforce has a policy").policy;
     let mut flags = Vec::new();
-    match policy.type_config(item.item_type()) {
-        None => flags.push(format!(
-            "unknown type `{}` under the current policy",
-            item.item_type()
-        )),
-        Some(config) if !config.uses(item.state()) => flags.push(format!(
-            "a {} is no longer `{}` under the current policy; move it on",
-            item.item_type(),
-            item.state()
-        )),
-        Some(_) => {}
-    }
-    if item.priority().is_none()
-        && policy
-            .type_config(item.item_type())
-            .is_some_and(|config| config.allows_field(Field::Priority))
-    {
-        flags.push(format!(
-            "a {} needs a priority; set one with `wf item edit --priority`",
-            item.item_type()
-        ));
+    if item.priority().is_none() {
+        flags.push("it needs a priority; set one with `wf item edit --priority`".to_string());
     }
     let mut depends_on = Vec::new();
     for target in item.depends_on().values() {
@@ -919,24 +883,21 @@ pub fn item_detail(
         stats: state
             .item_stats(item.id(), now_ms)
             .expect("a live item of the state has stats"),
-        review: item.effective_review_level(policy).map(ToString::to_string),
+        review: item.effective_review_level(policy).to_string(),
         review_status: state.review_status(item.id()).map(review_status_view),
-        review_rounds: item
-            .effective_review_level(policy)
-            .and_then(|level| policy.review_level(level)?.max_rounds)
+        review_rounds: policy
+            .review_level(item.effective_review_level(policy))
+            .and_then(|level| level.max_rounds)
             .map(|max_rounds| ReviewRoundsView {
                 rounds: state.review_rounds(item.id(), Rounds::All),
                 max_rounds: max_rounds.get(),
             }),
         merging: None,
-        recovery: item
-            .effective_recovery_level(policy)
-            .map(ToString::to_string),
+        recovery: item.effective_recovery_level(policy).to_string(),
         waiting: waiting_views(state, inbox, item, &entries),
         requires: item.requires().values().map(ToString::to_string).collect(),
         depends_on,
         required_by,
-        supersedes: item.supersedes().map(|id| link_view(state, id, false)),
         references: state
             .references_from(item)
             .into_iter()
@@ -1004,7 +965,7 @@ mod tests {
         };
         reviewer.autonomy.start = StartMode::Auto;
         apply(&mut state, EventBody::AgentDefined(reviewer));
-        let item: ItemId = apply(&mut state, create_reviewed("task", "work", "standard"))
+        let item: ItemId = apply(&mut state, create_reviewed("work", "standard"))
             .id()
             .into();
         let session: SessionId = apply(&mut state, start_session("coder", item)).id().into();
@@ -1056,7 +1017,7 @@ mod tests {
         apply(&mut state, &mut events, 0, None, laptop("laptop"));
         apply(&mut state, &mut events, 1, None, laptop("vm"));
         apply(&mut state, &mut events, 0, None, define_agent("coder"));
-        let item: ItemId = apply(&mut state, &mut events, 0, None, create("task", "work"))
+        let item: ItemId = apply(&mut state, &mut events, 0, None, create("work"))
             .id()
             .into();
         let gone: SessionId = apply(

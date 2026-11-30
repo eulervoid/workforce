@@ -109,7 +109,6 @@ fn items(views: &[ItemStatsView]) -> String {
         table.add_row([
             item_label(
                 view.item.id,
-                &view.item.item_type,
                 view.item.state,
                 None,
                 None,

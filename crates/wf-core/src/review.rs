@@ -106,7 +106,10 @@ impl State {
                 commit: merge.commit,
             });
         }
-        let level = policy.review_level(live.effective_review_level(policy)?)?;
+        let level = policy.review_level(live.effective_review_level(policy))?;
+        if level.steps.is_empty() {
+            return None;
+        }
         let mut progress = Progress::new(level.steps.clone());
         let mut verdicts: Vec<_> = live
             .verdicts()
@@ -281,7 +284,7 @@ impl State {
     }
 
     /// Items whose work is ready to merge, approved or needing no review, and waiting in
-    /// `review`, of a type that uses `done`. Work merged already is among them until its item is
+    /// `review`. Work merged already is among them until its item is
     /// moved to `done`, so that only the merge moves it, unless it was moved since.
     pub fn pending_merges(&self) -> Vec<PendingMerge> {
         let Some(policy) = self.policy().map(|document| &document.policy) else {
@@ -308,7 +311,7 @@ impl State {
                 if !ready {
                     return None;
                 }
-                self.state_if_used(item.id(), ItemState::Done)?;
+                self.state_if_live(item.id(), ItemState::Done)?;
                 Some(PendingMerge {
                     item: item.id(),
                     commit,
@@ -320,7 +323,7 @@ impl State {
     /// Items whose review is over and that wait in `review` only to be moved to `done`: approved
     /// work submitted without commits, so there is nothing to merge. Merged work is moved by its
     /// merge, see [`State::pending_merges`]. An item that moved on after the submission was moved
-    /// by someone, and is left where it is. Only items of types that use `done`.
+    /// by someone, and is left where it is.
     pub fn finished_reviews(&self) -> Vec<ItemId> {
         self.live_items()
             .filter(|item| item.state() == ItemState::Review)
@@ -334,7 +337,7 @@ impl State {
                 )
             })
             .filter_map(|item| {
-                self.state_if_used(item.id(), ItemState::Done)
+                self.state_if_live(item.id(), ItemState::Done)
                     .map(|_| item.id())
             })
             .collect()

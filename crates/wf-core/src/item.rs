@@ -1,4 +1,4 @@
-//! The item model: the single universal document behind tasks, questions and decisions.
+//! The item model: a task, worked on by sessions, reviewed and merged.
 
 use std::fmt;
 use std::str::FromStr;
@@ -14,7 +14,7 @@ pub enum Priority {
 }
 
 impl Priority {
-    /// What `wf item add` gives an item of a type that has priorities when none is asked for.
+    /// What `wf item add` gives an item when none is asked for.
     pub const DEFAULT: Priority = Priority::P2;
 }
 
@@ -47,7 +47,7 @@ impl FromStr for Priority {
     }
 }
 
-/// The state of an item. Built-in behaviour keys on it; a type lists the states it uses.
+/// The state of an item. Built-in behaviour keys on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ItemState {
     /// Exists but is not actionable: nothing starts it.
@@ -115,7 +115,7 @@ impl FromStr for ItemState {
     }
 }
 
-/// By name, in every encoding, as events and policies write states.
+/// By name, in every encoding, as events write states.
 impl Serialize for ItemState {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(self.name())
@@ -138,7 +138,7 @@ use crate::event::{CheckRun, CommentKind};
 use crate::hlc::Hlc;
 use crate::id::{CommentId, EventId, ItemId, SessionId};
 use crate::identity::{Actor, DeviceKey, PrincipalKey};
-use crate::name::{Label, LaneName, RecoveryLevelName, Requirement, ReviewLevelName, TypeName};
+use crate::name::{Label, LaneName, RecoveryLevelName, Requirement, ReviewLevelName};
 use crate::policy::Policy;
 use crate::refs::Token;
 use crate::session::{CommitId, Verdict};
@@ -252,7 +252,6 @@ pub(crate) struct WrittenBody {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Item {
     pub(crate) id: ItemId,
-    pub(crate) item_type: TypeName,
     pub(crate) author: Actor,
     pub(crate) created: Hlc,
     pub(crate) updated: Hlc,
@@ -268,7 +267,6 @@ pub struct Item {
     pub(crate) labels: AddWinsSet<Label>,
     pub(crate) requires: AddWinsSet<Requirement>,
     pub(crate) depends_on: AddWinsSet<ItemId>,
-    pub(crate) supersedes: Lww<Option<ItemId>>,
     pub(crate) archived: Lww<Option<Hlc>>,
     pub(crate) comments: BTreeMap<CommentId, Comment>,
     pub(crate) verdicts: BTreeMap<EventId, Review>,
@@ -287,10 +285,6 @@ pub struct Item {
 impl Item {
     pub fn id(&self) -> ItemId {
         self.id
-    }
-
-    pub fn item_type(&self) -> &TypeName {
-        &self.item_type
     }
 
     pub fn author(&self) -> &Actor {
@@ -395,10 +389,6 @@ impl Item {
         &self.depends_on
     }
 
-    pub fn supersedes(&self) -> Option<ItemId> {
-        *self.supersedes.value()
-    }
-
     pub fn archived_at(&self) -> Option<Hlc> {
         *self.archived.value()
     }
@@ -456,35 +446,19 @@ impl Item {
         self.merge_claims.values()
     }
 
-    /// The lane the item is routed to: its own, else its type's.
-    pub fn effective_lane<'a>(&'a self, policy: &'a Policy) -> Option<&'a LaneName> {
-        self.lane().or_else(|| {
-            policy
-                .type_config(&self.item_type)
-                .map(|config| &config.lane)
-        })
+    /// The lane the item is routed to: its own, else the policy's for tasks.
+    pub fn effective_lane<'a>(&'a self, policy: &'a Policy) -> &'a LaneName {
+        self.lane().unwrap_or(&policy.tasks.lane)
     }
 
-    /// The review level the item needs: its own, else its type's. `None` means no review.
-    pub fn effective_review_level<'a>(&'a self, policy: &'a Policy) -> Option<&'a ReviewLevelName> {
-        self.review_level().or_else(|| {
-            policy
-                .type_config(&self.item_type)
-                .and_then(|config| config.review.as_ref())
-        })
+    /// The review level the item needs: its own, else the policy's for tasks.
+    pub fn effective_review_level<'a>(&'a self, policy: &'a Policy) -> &'a ReviewLevelName {
+        self.review_level().unwrap_or(&policy.tasks.review)
     }
 
-    /// The recovery level of the item: its own, else its type's. `None` means the principal
-    /// decides after the first unsuccessful attempt.
-    pub fn effective_recovery_level<'a>(
-        &'a self,
-        policy: &'a Policy,
-    ) -> Option<&'a RecoveryLevelName> {
-        self.recovery_level().or_else(|| {
-            policy
-                .type_config(&self.item_type)
-                .and_then(|config| config.recovery.as_ref())
-        })
+    /// The recovery level of the item: its own, else the policy's for tasks.
+    pub fn effective_recovery_level<'a>(&'a self, policy: &'a Policy) -> &'a RecoveryLevelName {
+        self.recovery_level().unwrap_or(&policy.tasks.recovery)
     }
 
     /// When the item last changed state.
@@ -494,8 +468,8 @@ impl Item {
 
     /// Whether submitted work waits for review steps before it is done.
     pub fn needs_review(&self, policy: &Policy) -> bool {
-        self.effective_review_level(policy)
-            .and_then(|name| policy.review_level(name))
+        policy
+            .review_level(self.effective_review_level(policy))
             .is_some_and(|level| !level.steps.is_empty())
     }
 
@@ -565,7 +539,6 @@ impl Item {
         };
         Self {
             id,
-            item_type: created.item_type.clone(),
             author,
             created: stamp.hlc,
             updated: stamp.hlc,
@@ -576,11 +549,10 @@ impl Item {
             priority: Lww::new(created.priority, stamp),
             lane: Lww::new(created.lane.clone(), stamp),
             review: Lww::new(created.review.clone(), stamp),
-            recovery: Lww::new(None, stamp),
+            recovery: Lww::new(created.recovery.clone(), stamp),
             labels,
             requires,
             depends_on: AddWinsSet::default(),
-            supersedes: Lww::new(None, stamp),
             archived: Lww::new(None, stamp),
             comments: BTreeMap::new(),
             verdicts: BTreeMap::new(),
@@ -609,10 +581,6 @@ pub struct ArchivedStub<'a> {
 impl<'a> ArchivedStub<'a> {
     pub fn id(&self) -> ItemId {
         self.item.id
-    }
-
-    pub fn item_type(&self) -> &'a TypeName {
-        &self.item.item_type
     }
 
     pub fn title(&self) -> &'a str {
@@ -648,13 +616,6 @@ impl<'a> ItemEntry<'a> {
         match self {
             ItemEntry::Live(item) => item.id,
             ItemEntry::Archived(stub) => stub.id(),
-        }
-    }
-
-    pub fn item_type(&self) -> &'a TypeName {
-        match self {
-            ItemEntry::Live(item) => &item.item_type,
-            ItemEntry::Archived(stub) => stub.item_type(),
         }
     }
 

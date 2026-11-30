@@ -8,7 +8,7 @@ use wf_core::graph::Readiness;
 use wf_core::item::{ItemState, Priority};
 use wf_core::name::{
     AgentName, CommandName, HarnessName, Label, LaneName, RecoveryLevelName, Requirement,
-    ReviewLevelName, ReviewStepName, TypeName,
+    ReviewLevelName, ReviewStepName,
 };
 
 #[derive(Parser)]
@@ -111,7 +111,7 @@ pub enum Command {
     /// Manage agent definitions.
     #[command(subcommand)]
     Agent(AgentCommand),
-    /// Create and manage items: tasks, decisions.
+    /// Create and manage items: the tasks sessions work on.
     #[command(subcommand)]
     Item(ItemCommand),
     /// Comment on an item.
@@ -793,11 +793,11 @@ pub enum ItemCommand {
     /// Nothing starts a draft until `wf item open`. A session working on it stops after its
     /// current turn.
     Draft(ItemMoveArgs),
-    /// Finish items without a session. For a proposed decision: accept it.
+    /// Finish items without a session.
     ///
     /// A session working on it stops after its current turn.
     Done(ItemMoveArgs),
-    /// Cancel an item. For a proposed decision: reject it.
+    /// Cancel an item.
     ///
     /// A session working on it stops after its current turn.
     Cancel {
@@ -807,7 +807,7 @@ pub enum ItemCommand {
         #[arg(long)]
         note: Option<String>,
     },
-    /// Add or remove a dependency, or say a decision supersedes another.
+    /// Add or remove a dependency.
     Link(ItemLinkArgs),
     /// Show the work of an item through git.
     ///
@@ -879,16 +879,13 @@ pub struct ItemAddArgs {
     /// What the item is about, in one line.
     #[arg(short, long)]
     pub title: Option<String>,
-    /// A type of the policy, such as `task`, `decision` or `distill`.
-    #[arg(long = "type", default_value = "task")]
-    pub item_type: TypeName,
     /// The description, in markdown; `- [ ]` lines are steps.
     #[arg(long, allow_hyphen_values = true)]
     pub body: Option<String>,
     /// `P0` (most urgent) to `P3`.
     #[arg(long)]
     pub priority: Option<Priority>,
-    /// The lane whose agents take it. Defaults to its type's lane.
+    /// The lane whose agents take it. Defaults to the lane of the policy's `[tasks]`.
     #[arg(long)]
     pub lane: Option<LaneName>,
     /// A label; repeat for several.
@@ -915,16 +912,13 @@ pub struct ItemAddArgs {
 /// The filters `wf item list` and `wf item search` narrow the items with.
 #[derive(Args)]
 pub struct ItemFilterArgs {
-    /// Only items of this type.
-    #[arg(long = "type")]
-    pub item_type: Option<TypeName>,
     /// Only items in these states, such as `draft,open`.
     #[arg(long, value_delimiter = ',', value_parser = item_state_parser())]
     pub state: Vec<ItemState>,
     /// Only items with this label.
     #[arg(long)]
     pub label: Option<Label>,
-    /// Only items in this lane, their own or their type's.
+    /// Only items in this lane, their own or the policy's for tasks.
     #[arg(long)]
     pub lane: Option<LaneName>,
     /// Only items of this priority.
@@ -996,8 +990,6 @@ pub enum ItemGrouping {
     /// By label, alphabetically; an item with several labels appears under each, and items
     /// without one under `unlabeled`.
     Label,
-    /// By item type, alphabetically.
-    Type,
     /// By lane, alphabetically; items without one under `no_lane`.
     Lane,
     /// By priority, `P0` first; items without one under `no_priority`.
@@ -1056,11 +1048,11 @@ pub struct ItemEditArgs {
     #[arg(long = "remove-requires")]
     pub remove_requires: Vec<Requirement>,
     /// The review level the work needs, a name from the policy's `[[review]]` list, or `default`
-    /// for the level of the item's type.
+    /// for the level of the policy's `[tasks]`.
     #[arg(long)]
     pub review: Option<LevelChoice<ReviewLevelName>>,
     /// What happens when a session on it ends without finishing, a name from the policy's
-    /// `[[recovery]]` list, or `default` for the level of the item's type.
+    /// `[[recovery]]` list, or `default` for the level of the policy's `[tasks]`.
     #[arg(long)]
     pub recovery: Option<LevelChoice<RecoveryLevelName>>,
 }
@@ -1068,7 +1060,7 @@ pub struct ItemEditArgs {
 /// What `wf item edit --review` and `--recovery` set.
 #[derive(Clone, Debug)]
 pub enum LevelChoice<Name> {
-    /// The item follows the level of its type.
+    /// The item follows the level of the policy's `[tasks]`.
     Default,
     Level(Name),
 }
@@ -1085,7 +1077,7 @@ impl<Name: std::str::FromStr> std::str::FromStr for LevelChoice<Name> {
 }
 
 impl<Name> LevelChoice<Name> {
-    /// The level the item names itself: none when it follows its type.
+    /// The level the item names itself: none when it follows the policy's `[tasks]`.
     pub fn into_level(self) -> Option<Name> {
         match self {
             LevelChoice::Default => None,
@@ -1122,7 +1114,7 @@ pub struct ItemCheckArgs {
 }
 
 #[derive(Args)]
-#[command(group(ArgGroup::new("link").args(["depends_on", "remove_depends_on", "supersedes"])))]
+#[command(group(ArgGroup::new("link").args(["depends_on", "remove_depends_on"])))]
 pub struct ItemLinkArgs {
     /// The start of an item id. Without one, pick at a terminal.
     pub item: Option<String>,
@@ -1132,10 +1124,6 @@ pub struct ItemLinkArgs {
     /// Remove a dependency.
     #[arg(long)]
     pub remove_depends_on: Option<String>,
-    /// For decisions: this one replaces the target, which keeps its state and shows as
-    /// superseded.
-    #[arg(long)]
-    pub supersedes: Option<String>,
 }
 
 #[derive(Subcommand)]

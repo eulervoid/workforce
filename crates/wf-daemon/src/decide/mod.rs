@@ -52,8 +52,6 @@ impl Default for HookHeader {
 pub struct ItemContext {
     pub id: String,
     pub title: String,
-    #[serde(rename = "type")]
-    pub item_type: String,
     pub state: String,
 }
 
@@ -295,7 +293,6 @@ pub(crate) mod tests {
             item: ItemContext {
                 id: "k3f7".into(),
                 title: "t".into(),
-                item_type: "task".into(),
                 state: "active".into(),
             },
             session: "s".into(),

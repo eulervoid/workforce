@@ -73,7 +73,7 @@ pub fn item_icon_style(
     }
 }
 
-/// `○ #7ph6ds (task:open)  Title`. Pickers take plain text, so nothing is colored.
+/// `○ #7ph6ds (open)  Title`. Pickers take plain text, so nothing is colored.
 pub fn item_choice(summary: &ItemSummary) -> String {
     let state = if summary.archived {
         "archived"
@@ -81,20 +81,18 @@ pub fn item_choice(summary: &ItemSummary) -> String {
         summary.state.name()
     };
     format!(
-        "{} #{} ({}:{state})  {}",
+        "{} #{} ({state})  {}",
         item_icon(summary.state, summary.readiness, summary.waiting),
         summary.id.short(),
-        summary.item_type,
         summary.title,
     )
 }
 
-/// `○ #q7x2 (task:open) `, the icon and state colored by the state. An item that waits on a
+/// `○ #q7x2 (open) `, the icon and state colored by the state. An item that waits on a
 /// blocker, on change requests or on a cancelled dependency gets that icon instead
 /// ([`item_icon`]). `suffix` follows the state.
 pub(super) fn item_label(
     id: ItemId,
-    item_type: &str,
     state: ItemState,
     readiness: Option<Readiness>,
     waiting: Option<Waiting>,
@@ -107,7 +105,7 @@ pub(super) fn item_label(
             item_icon(state, readiness, waiting)
         ),
         id_label(id),
-        paint(theme::text_dimmed(), format!("({item_type}:")),
+        paint(theme::text_dimmed(), "("),
         paint(theme::state(state), state.name()),
         paint(theme::text_dimmed(), suffix),
         paint(theme::text_dimmed(), ")"),
@@ -115,7 +113,7 @@ pub(super) fn item_label(
 }
 
 const ITEM_COLUMNS: [&str; 5] = [
-    "ITEM (TYPE:STATE)",
+    "ITEM (STATE)",
     "PRIORITY",
     "TITLE",
     "STEPS",
@@ -140,7 +138,6 @@ fn item_row(item: &ItemSummary) -> [String; 5] {
     [
         item_label(
             item.id,
-            &item.item_type,
             item.state,
             item.readiness,
             item.waiting,
@@ -232,7 +229,7 @@ fn group_heading(grouping: ItemGrouping, group: &ItemGroup) -> String {
             Some(readiness) => (readiness_icon(readiness), theme::readiness(readiness)),
             None => ("·", theme::text_dimmed()),
         },
-        ItemGrouping::Label | ItemGrouping::Type | ItemGrouping::Lane | ItemGrouping::Priority => {
+        ItemGrouping::Label | ItemGrouping::Lane | ItemGrouping::Priority => {
             ("·", theme::text_dimmed())
         }
     };
@@ -282,7 +279,6 @@ pub fn item_detail_for(detail: &ItemDetail, width: Option<usize>, format: Format
     let archived = if summary.archived { "[archived]" } else { "" };
     let label = item_label(
         summary.id,
-        &summary.item_type,
         summary.state,
         summary.readiness,
         summary.waiting,
@@ -334,12 +330,14 @@ fn status_line(detail: &ItemDetail) -> Option<String> {
     if let Some(lane) = &summary.lane {
         status.push(paint(theme::text_dimmed(), format!("lane={lane}")));
     }
-    if let Some(review) = &detail.review {
-        status.push(paint(theme::text_dimmed(), format!("review={review}")));
-    }
-    if let Some(recovery) = &detail.recovery {
-        status.push(paint(theme::text_dimmed(), format!("recovery={recovery}")));
-    }
+    status.push(paint(
+        theme::text_dimmed(),
+        format!("review={}", detail.review),
+    ));
+    status.push(paint(
+        theme::text_dimmed(),
+        format!("recovery={}", detail.recovery),
+    ));
     if !summary.labels.is_empty() {
         status.push(paint(
             theme::text_dimmed(),
@@ -483,14 +481,13 @@ fn open_comments_line(detail: &ItemDetail) -> Option<String> {
     ))
 }
 
-/// One `↳` line for each link of the item: what it depends on, requires and supersedes, what it
+/// One `↳` line for each link of the item: what it depends on and requires, what it
 /// references and is referenced by, and who it mentions.
 fn link_lines(detail: &ItemDetail) -> Vec<String> {
     let mut lines = Vec::new();
     for (label, links) in [
         ("depends on", detail.depends_on.as_slice()),
         ("required by", &detail.required_by),
-        ("supersedes", detail.supersedes.as_slice()),
     ] {
         for link in links {
             let ignored = if link.ignored {
@@ -500,7 +497,7 @@ fn link_lines(detail: &ItemDetail) -> Vec<String> {
             };
             lines.push(format!(
                 "  ↳ {label} {} \"{}\"{ignored}",
-                item_label(link.id, &link.item_type, link.state, None, None, ""),
+                item_label(link.id, link.state, None, None, ""),
                 link.title,
             ));
         }
@@ -513,7 +510,7 @@ fn link_lines(detail: &ItemDetail) -> Vec<String> {
         };
         lines.push(format!(
             "  ↳ references {what}{} \"{}\"",
-            item_label(link.id, &link.item_type, link.state, None, None, ""),
+            item_label(link.id, link.state, None, None, ""),
             link.title,
         ));
     }
@@ -553,7 +550,6 @@ pub(super) fn notices(detail: &ItemDetail, width: Option<usize>, format: Format)
                         | InboxKind::UnrelatedTarget
                         | InboxKind::RewrittenOrigin => theme::error(),
                         InboxKind::Blocker
-                        | InboxKind::Proposal
                         | InboxKind::PrincipalReview
                         | InboxKind::Mention
                         | InboxKind::Draft
@@ -709,14 +705,14 @@ mod tests {
             now += 1_000;
             fixture.apply(state, 0, now, body)
         };
-        let target: ItemId = apply(&mut state, create("task", "Target")).id().into();
+        let target: ItemId = apply(&mut state, create("Target")).id().into();
         let note = apply(&mut state, comment(target, "a note to point at"));
         let note = CommentId::from(note.id()).short();
         let mention = format!("see #{}", target.short());
         let mut referencing = |title: &str, body: Option<&str>, comments: &[&str]| -> ItemId {
             let created = match body {
-                Some(body) => create_with_body("task", title, body),
-                None => create("task", title),
+                Some(body) => create_with_body(title, body),
+                None => create(title),
             };
             let item: ItemId = apply(&mut state, created).id().into();
             for text in comments {
@@ -806,7 +802,6 @@ mod tests {
         ItemDetail {
             summary: crate::view::ItemSummary {
                 id: test_id("dm3q4j"),
-                item_type: "task".to_string(),
                 title: title.to_string(),
                 state: ItemState::Open,
                 priority: None,
@@ -823,21 +818,19 @@ mod tests {
             author,
             created: jiff::Timestamp::UNIX_EPOCH,
             updated: jiff::Timestamp::UNIX_EPOCH,
-            review: None,
+            review: "manual".to_string(),
             review_status: None,
             review_rounds: None,
             merging: None,
-            recovery: None,
+            recovery: "standard".to_string(),
             stats: Default::default(),
             waiting: Vec::new(),
             requires: Vec::new(),
             depends_on: Vec::new(),
             required_by: Vec::new(),
-            supersedes: None,
             references: vec![crate::view::ReferenceView {
                 item: crate::view::LinkView {
                     id: test_id("kvb7vj"),
-                    item_type: "task".to_string(),
                     title: referenced.to_string(),
                     state: ItemState::Open,
                     ignored: false,
@@ -866,14 +859,15 @@ mod tests {
         assert_eq!(
             shown,
             format!(
-                "○ #dm3q4j (task:open) Wrap the header of\n\
-                 \x20                     wf item show under\n\
-                 \x20                     its indent\n\
+                "○ #dm3q4j (open) Wrap the header of wf\n\
+                 \x20                item show under its\n\
+                 \x20                indent\n\
+                 \x20 review=manual  recovery=standard\n\
                  \x20 @ada/coder/bh2m · created {date}\n\
                  \x20 {clock} · updated {time}\n\
-                 \x20 ↳ references ○ #kvb7vj (task:open)\n\
-                 \x20   \"Wrap long activity lines under\n\
-                 \x20   their indent\"\n"
+                 \x20 ↳ references ○ #kvb7vj (open) \"Wrap\n\
+                 \x20   long activity lines under their\n\
+                 \x20   indent\"\n"
             )
         );
         let shown =
@@ -881,9 +875,10 @@ mod tests {
         assert_eq!(
             shown,
             format!(
-                "○ #dm3q4j (task:open) Wrap the header of wf item show under its indent\n\
+                "○ #dm3q4j (open) Wrap the header of wf item show under its indent\n\
+                 \x20 review=manual  recovery=standard\n\
                  \x20 @ada/coder/bh2m · created {time} · updated {time}\n\
-                 \x20 ↳ references ○ #kvb7vj (task:open) \"Wrap long activity lines under their indent\"\n"
+                 \x20 ↳ references ○ #kvb7vj (open) \"Wrap long activity lines under their indent\"\n"
             )
         );
     }
@@ -1021,7 +1016,7 @@ mod tests {
 
         let fixture = Fixture::new(1);
         let mut state = fixture.state();
-        let created = fixture.apply(&mut state, 0, 2_000, create("task", "Blocked"));
+        let created = fixture.apply(&mut state, 0, 2_000, create("Blocked"));
         let item: ItemId = created.id().into();
         let blocked = fixture.apply(
             &mut state,
@@ -1068,7 +1063,7 @@ mod tests {
             fixture.apply(state, 0, now, body)
         };
         let mut item = |state: &mut wf_core::state::State, title: &str, to: ItemState| {
-            let item: ItemId = apply(state, create("task", title)).id().into();
+            let item: ItemId = apply(state, create(title)).id().into();
             apply(state, moved(item, to));
             item
         };

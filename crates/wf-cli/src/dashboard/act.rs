@@ -15,14 +15,14 @@ use wf_core::event::{
 };
 use wf_core::id::{CommentId, HashId, ItemId, SessionId};
 use wf_core::item::{Item, ItemEntry, ItemState, Priority};
-use wf_core::name::{AgentName, Label, LaneName, Requirement, TypeName};
-use wf_core::policy::{Field as PolicyField, Policy, TypeConfig};
+use wf_core::name::{AgentName, Label, LaneName, Requirement};
+use wf_core::policy::Policy;
 use wf_core::session::{CommitId, SessionRole, Verdict};
 use wf_core::state::State;
 use wf_harness::Permission;
 
 use super::app::{
-    Choice, Effect, Field, HeldBy, Inherited, ItemChange, Member, Prompt, Request, Set, SetInput,
+    Choice, Effect, Field, HeldBy, ItemChange, Member, Prompt, Request, Set, SetInput,
     Starter, Toggled, Written,
 };
 use super::diff::LineComment;
@@ -243,18 +243,14 @@ const MOVABLE: [ItemState; 4] = [
     ItemState::Cancelled,
 ];
 
-/// Why the principal cannot move `live` to `to`, if they cannot: it is there already, its type
-/// does not use the state, or the state is `open` while a work session holds it, which waits
-/// until none does.
-fn unmovable(state: &State, live: &Item, config: &TypeConfig, to: ItemState) -> Option<String> {
+/// Why the principal cannot move `live` to `to`, if they cannot: it is there already, or the
+/// state is `open` while a work session holds it, which waits until none does.
+fn unmovable(state: &State, live: &Item, to: ItemState) -> Option<String> {
     if to == live.state() {
         return Some(format!("already {to}"));
     }
     if !MOVABLE.contains(&to) {
         return Some(format!("only its sessions move it to {to}"));
-    }
-    if !config.uses(to) {
-        return Some(format!("a {} is never {to}", live.item_type()));
     }
     if to == ItemState::Open && state.holder(live.id(), &SessionRole::Work).is_some() {
         return Some("held by a session".to_owned());
@@ -305,17 +301,12 @@ fn united<T: Clone + PartialEq>(
 /// The states `item` can be moved to, of [`MOVABLE`].
 fn state_offer(state: &State, item: ItemId) -> Result<Offer<ItemState>, String> {
     let live = live_or_why(state, item)?;
-    let config = type_config(state, live)?;
     let options: Vec<ItemState> = MOVABLE
         .into_iter()
-        .filter(|to| unmovable(state, live, config, *to).is_none())
+        .filter(|to| unmovable(state, live, *to).is_none())
         .collect();
     if options.is_empty() {
-        return Err(format!(
-            "a {} that is {} cannot be moved",
-            live.item_type(),
-            live.state()
-        ));
+        return Err(format!("an item that is {} cannot be moved", live.state()));
     }
     Ok(Offer {
         options,
@@ -404,26 +395,6 @@ fn policy(state: &State) -> &Policy {
     &state.policy().expect("a workforce has a policy").policy
 }
 
-fn type_config<'a>(state: &'a State, live: &Item) -> Result<&'a TypeConfig, String> {
-    policy(state)
-        .type_config(live.item_type())
-        .ok_or_else(|| format!("no item type `{}` in the policy", live.item_type()))
-}
-
-/// Why `live` cannot have `field`, if its type does not have it.
-fn not_allowed(config: &TypeConfig, live: &Item, field: PolicyField) -> Option<String> {
-    (!config.allows_field(field))
-        .then(|| format!("a {} has no {}", live.item_type(), policy_field_name(field)))
-}
-
-fn policy_field_name(field: PolicyField) -> &'static str {
-    match field {
-        PolicyField::Priority => "priority",
-        PolicyField::Labels => "labels",
-        PolicyField::Requires => "requirements",
-    }
-}
-
 /// The edit menu of `items`: each field with what it is now, or `differs` where they differ. The
 /// title and body are edited one item at a time.
 pub(super) fn fields(state: &State, items: &[ItemId]) -> anyhow::Result<Choice> {
@@ -463,14 +434,8 @@ pub(super) fn fields(state: &State, items: &[ItemId]) -> anyhow::Result<Choice> 
 /// What each of `fields` of `item` is now.
 fn field_values(state: &State, item: ItemId, fields: &[Field]) -> Result<Vec<String>, String> {
     let live = live_or_why(state, item)?;
-    let config = type_config(state, live)?;
-    let of_type = |level: Option<String>| {
-        Inherited {
-            item_type: live.item_type().clone(),
-            level,
-        }
-        .describe()
-    };
+    let tasks = &policy(state).tasks;
+    let of_policy = |level: &dyn std::fmt::Display| format!("{level} (the policy's)");
     let listed = |values: Vec<String>| {
         if values.is_empty() {
             "—".to_owned()
@@ -478,41 +443,26 @@ fn field_values(state: &State, item: ItemId, fields: &[Field]) -> Result<Vec<Str
             values.join(", ")
         }
     };
-    let unless_allowed = |field: PolicyField, value: String| {
-        if config.allows_field(field) {
-            value
-        } else {
-            format!("a {} has none", live.item_type())
-        }
-    };
     let value = |field: Field| match field {
         Field::Text => "in $EDITOR".to_owned(),
         Field::State => live.state().to_string(),
-        Field::Priority => unless_allowed(
-            PolicyField::Priority,
-            live.priority()
-                .map_or_else(|| "—".to_owned(), |priority| priority.to_string()),
-        ),
+        Field::Priority => live
+            .priority()
+            .map_or_else(|| "—".to_owned(), |priority| priority.to_string()),
         Field::Lane => live.lane().map_or_else(
-            || of_type(Some(config.lane.to_string())),
+            || of_policy(&tasks.lane),
             ToString::to_string,
         ),
         Field::Review => live.review_level().map_or_else(
-            || of_type(config.review.as_ref().map(ToString::to_string)),
+            || of_policy(&tasks.review),
             ToString::to_string,
         ),
         Field::Recovery => live.recovery_level().map_or_else(
-            || of_type(config.recovery.as_ref().map(ToString::to_string)),
+            || of_policy(&tasks.recovery),
             ToString::to_string,
         ),
-        Field::Labels => unless_allowed(
-            PolicyField::Labels,
-            listed(live.labels().values().map(ToString::to_string).collect()),
-        ),
-        Field::Requires => unless_allowed(
-            PolicyField::Requires,
-            listed(live.requires().values().map(ToString::to_string).collect()),
-        ),
+        Field::Labels => listed(live.labels().values().map(ToString::to_string).collect()),
+        Field::Requires => listed(live.requires().values().map(ToString::to_string).collect()),
     };
     Ok(fields.iter().map(|field| value(*field)).collect())
 }
@@ -557,9 +507,6 @@ pub(super) fn asked(
 fn priorities(state: &State, items: &[ItemId]) -> anyhow::Result<Choice> {
     let (priorities, index) = united(items, |item| {
         let live = live_or_why(state, item)?;
-        if let Some(why) = not_allowed(type_config(state, live)?, live, PolicyField::Priority) {
-            return Err(why);
-        }
         Ok(Offer {
             options: vec![
                 Some(Priority::P0),
@@ -585,7 +532,7 @@ fn lanes(state: &State, items: &[ItemId]) -> anyhow::Result<Choice> {
         let live = live_or_why(state, item)?;
         Ok(Offer {
             options: policy.lanes.keys().cloned().collect(),
-            current: live.effective_lane(policy).cloned(),
+            current: Some(live.effective_lane(policy).clone()),
         })
     })?;
     Ok(Choice::Lane {
@@ -595,34 +542,7 @@ fn lanes(state: &State, items: &[ItemId]) -> anyhow::Result<Choice> {
     })
 }
 
-/// What `item` has of its type for a level, as `level` reads it from its type's config.
-fn inherited<T: Clone>(
-    state: &State,
-    item: ItemId,
-    level: impl Fn(&TypeConfig) -> &Option<T>,
-) -> Option<Inherited<T>> {
-    let live = live_or_why(state, item).ok()?;
-    let config = type_config(state, live).ok()?;
-    Some(Inherited {
-        item_type: live.item_type().clone(),
-        level: level(config).clone(),
-    })
-}
-
-/// What all `items` have of their types for a level; `None` when they have different.
-fn shared<T: Clone + PartialEq>(
-    state: &State,
-    items: &[ItemId],
-    level: impl Fn(&TypeConfig) -> &Option<T>,
-) -> Option<Inherited<T>> {
-    let mut each = items
-        .iter()
-        .filter_map(|item| inherited(state, *item, &level));
-    let first = each.next()?;
-    each.all(|other| other == first).then_some(first)
-}
-
-/// The types' review level, then those of the policy, starting on the items' when they have the
+/// The policy's review level for tasks, then all of its, starting on the items' when they have the
 /// same.
 fn review_levels(state: &State, items: &[ItemId]) -> anyhow::Result<Choice> {
     let (levels, index) = united(items, |item| {
@@ -643,11 +563,11 @@ fn review_levels(state: &State, items: &[ItemId]) -> anyhow::Result<Choice> {
         items: items.to_vec(),
         index,
         levels,
-        of_type: shared(state, items, |config| &config.review),
+        default: policy(state).tasks.review.clone(),
     })
 }
 
-/// The types' recovery level, then those of the policy, starting on the items' when they have
+/// The policy's recovery level for tasks, then all of its, starting on the items' when they have
 /// the same.
 fn recovery_levels(state: &State, items: &[ItemId]) -> anyhow::Result<Choice> {
     let (levels, index) = united(items, |item| {
@@ -668,7 +588,7 @@ fn recovery_levels(state: &State, items: &[ItemId]) -> anyhow::Result<Choice> {
         items: items.to_vec(),
         index,
         levels,
-        of_type: shared(state, items, |config| &config.recovery),
+        default: policy(state).tasks.recovery.clone(),
     })
 }
 
@@ -680,30 +600,20 @@ fn position<T: PartialEq>(options: &[T], value: &T) -> usize {
         .unwrap_or_default()
 }
 
-/// Those of `items` whose type has `field`; fails when none has, with why for each.
-fn having<'a>(
-    state: &'a State,
-    items: &[ItemId],
-    field: PolicyField,
-) -> anyhow::Result<Vec<&'a Item>> {
-    let mut having = Vec::new();
+/// Those of `items` that are live; fails when none is, with why for each.
+fn live_of<'a>(state: &'a State, items: &[ItemId]) -> anyhow::Result<Vec<&'a Item>> {
+    let mut live = Vec::new();
     let mut refusals = Vec::new();
     for &item in items {
-        let live = live_or_why(state, item).and_then(|live| {
-            match not_allowed(type_config(state, live)?, live, field) {
-                Some(why) => Err(why),
-                None => Ok(live),
-            }
-        });
-        match live {
-            Ok(live) => having.push(live),
+        match live_or_why(state, item) {
+            Ok(item) => live.push(item),
             Err(why) => refusals.push(format!("#{}: {why}", item.short())),
         }
     }
-    if having.is_empty() {
+    if live.is_empty() {
         bail!("{}", refusals.join("; "));
     }
-    Ok(having)
+    Ok(live)
 }
 
 /// Which of `items` hold a value, `holds` says for each.
@@ -717,7 +627,7 @@ fn held(items: &[&Item], holds: impl Fn(&Item) -> bool) -> HeldBy {
 
 /// The labels of the live items, each marked by which of `items` have it.
 fn labels(state: &State, items: &[ItemId]) -> anyhow::Result<SetInput> {
-    let having = having(state, items, PolicyField::Labels)?;
+    let having = live_of(state, items)?;
     let known: BTreeSet<&Label> = state
         .live_items()
         .flat_map(|item| item.labels().values())
@@ -735,10 +645,10 @@ fn labels(state: &State, items: &[ItemId]) -> anyhow::Result<SetInput> {
 }
 
 /// What the agents of `lane` offer, on the devices of their principal.
-fn offered_in(state: &State, lane: Option<&LaneName>) -> BTreeSet<Requirement> {
+fn offered_in(state: &State, lane: &LaneName) -> BTreeSet<Requirement> {
     state
         .agents()
-        .filter(|(_, agent)| lane.is_some_and(|lane| agent.lanes.contains(lane)))
+        .filter(|(_, agent)| agent.lanes.contains(lane))
         .flat_map(|(id, agent)| {
             let hardware = state
                 .devices()
@@ -753,7 +663,7 @@ fn offered_in(state: &State, lane: Option<&LaneName>) -> BTreeSet<Requirement> {
 /// The capabilities of the agents and the requirements of the live items, each marked by which
 /// of `items` require it; with what the agents of the lane of every one of them offer.
 fn requirements(state: &State, items: &[ItemId]) -> anyhow::Result<SetInput> {
-    let having = having(state, items, PolicyField::Requires)?;
+    let having = live_of(state, items)?;
     let offered = having
         .iter()
         .map(|item| offered_in(state, item.effective_lane(policy(state))))
@@ -817,15 +727,13 @@ fn stop_session(workspace: &mut Workspace, session: SessionId) -> anyhow::Result
 }
 
 /// The event that makes `change` to `item`, by the rules its choice offers by; or why `item`
-/// is skipped: it is gone or archived, its type has no such state or field, or it is there
-/// already.
+/// is skipped: it is gone or archived, or it is there already.
 pub(super) fn change_event(
     state: &State,
     item: ItemId,
     change: &ItemChange,
 ) -> Result<EventBody, String> {
     let live = live_or_why(state, item)?;
-    let config = type_config(state, live)?;
     let already = |is_there: bool, value: String| {
         if is_there {
             Err(format!("already {value}"))
@@ -833,10 +741,10 @@ pub(super) fn change_event(
             Ok(())
         }
     };
-    let of_type = "its type's".to_owned();
+    let of_policy = "the policy's".to_owned();
     let edit = match change {
         ItemChange::Move(to) => {
-            if let Some(why) = unmovable(state, live, config, *to) {
+            if let Some(why) = unmovable(state, live, *to) {
                 return Err(why);
             }
             return Ok(EventBody::ItemMoved(ItemMoved {
@@ -847,9 +755,6 @@ pub(super) fn change_event(
             }));
         }
         ItemChange::Priority(priority) => {
-            if let Some(why) = not_allowed(config, live, PolicyField::Priority) {
-                return Err(why);
-            }
             already(
                 live.priority() == *priority,
                 priority.map_or_else(|| "without a priority".to_owned(), |p| p.to_string()),
@@ -858,7 +763,7 @@ pub(super) fn change_event(
         }
         ItemChange::Lane(lane) => {
             already(
-                live.effective_lane(policy(state)) == Some(lane),
+                live.effective_lane(policy(state)) == lane,
                 format!("in {lane}"),
             )?;
             Change::Lane(Some(lane.clone()))
@@ -866,30 +771,24 @@ pub(super) fn change_event(
         ItemChange::Review(level) => {
             already(
                 live.review_level() == level.as_ref(),
-                level.as_ref().map_or(of_type, ToString::to_string),
+                level.as_ref().map_or(of_policy, ToString::to_string),
             )?;
             Change::ReviewLevel(level.clone())
         }
         ItemChange::Recovery(level) => {
             already(
                 live.recovery_level() == level.as_ref(),
-                level.as_ref().map_or(of_type, ToString::to_string),
+                level.as_ref().map_or(of_policy, ToString::to_string),
             )?;
             Change::RecoveryLevel(level.clone())
         }
         ItemChange::Labels(toggled) => {
-            let changes = set_changes(config, live, PolicyField::Labels, live.labels(), toggled)?;
+            let changes = set_changes(live.labels(), toggled, "labels")?;
             let changes = changes.into_iter().map(Change::Labels).collect();
             return Ok(EventBody::ItemEdited(ItemEdited { item, changes }));
         }
         ItemChange::Requires(toggled) => {
-            let changes = set_changes(
-                config,
-                live,
-                PolicyField::Requires,
-                live.requires(),
-                toggled,
-            )?;
+            let changes = set_changes(live.requires(), toggled, "requirements")?;
             let changes = changes.into_iter().map(Change::Requires).collect();
             return Ok(EventBody::ItemEdited(ItemEdited { item, changes }));
         }
@@ -900,19 +799,14 @@ pub(super) fn change_event(
     }))
 }
 
-/// What `toggled` changes of `set`, the `field` of `live`: the values put on that it lacks, and
-/// those taken off that it has, as of the adds it has of them. Why `live` is skipped when its
-/// type has no such field, or nothing changes.
+/// What `toggled` changes of `set`, an item's `field`: the values put on that it lacks, and
+/// those taken off that it has, as of the adds it has of them. Why the item is skipped when
+/// nothing changes.
 fn set_changes<T: Clone + Ord>(
-    config: &TypeConfig,
-    live: &Item,
-    field: PolicyField,
     set: &AddWinsSet<T>,
     toggled: &[Toggled<T>],
+    field: &str,
 ) -> Result<Vec<SetChange<T>>, String> {
-    if let Some(why) = not_allowed(config, live, field) {
-        return Err(why);
-    }
     let changes: Vec<SetChange<T>> = toggled
         .iter()
         .filter_map(|toggled| match toggled {
@@ -924,7 +818,7 @@ fn set_changes<T: Clone + Ord>(
         })
         .collect();
     if changes.is_empty() {
-        return Err(format!("its {} are so already", policy_field_name(field)));
+        return Err(format!("its {field} are so already"));
     }
     Ok(changes)
 }
@@ -994,7 +888,7 @@ pub(super) fn summary(change: &ItemChange, fates: Vec<(ItemId, Fate)>) -> anyhow
         [one] => one.clone(),
         many => many.len().to_string(),
     };
-    let level = |level: Option<String>| level.unwrap_or_else(|| "their type's".to_owned());
+    let level = |level: Option<String>| level.unwrap_or_else(|| "the policy's".to_owned());
     let mut parts = vec![match change {
         ItemChange::Move(to) => format!("moved {who} to {to}"),
         ItemChange::Priority(priority) => format!(
@@ -1032,11 +926,10 @@ pub(super) fn summary(change: &ItemChange, fates: Vec<(ItemId, Fate)>) -> anyhow
 /// creates nothing.
 fn add_item(workspace: &mut Workspace, terminal: &mut DefaultTerminal) -> anyhow::Result<String> {
     let mut new_item = NewItemDraft {
-        item_type: TypeName::task(),
-        state: None,
+        state: ItemState::Open,
         draft: Draft::default(),
     };
-    preset_priority(workspace, &mut new_item);
+    preset_priority(&mut new_item);
     let markdown = new_item.to_markdown()?;
     let new_item = suspended(terminal, || {
         edit_until_valid(&markdown, ".md", NewItemDraft::from_markdown)
@@ -1454,7 +1347,7 @@ mod tests {
         let mut state = fixture.state();
         let apply = |state: &mut State, body| fixture.apply(state, 0, 1_000, body);
         apply(&mut state, define_agent("coder"));
-        let item = apply(&mut state, create("task", "Work")).id().into();
+        let item = apply(&mut state, create("Work")).id().into();
         assert!(submitted(&state, item, None).is_err(), "nothing submitted");
 
         let session = apply(&mut state, start_session("coder", item)).id().into();
@@ -1480,7 +1373,7 @@ mod tests {
         let mut state = fixture.state();
         let apply = |state: &mut State, body| fixture.apply(state, 0, 1_000, body);
         apply(&mut state, define_agent("coder"));
-        let item = apply(&mut state, create("task", "Work")).id().into();
+        let item = apply(&mut state, create("Work")).id().into();
         let session = apply(&mut state, start_session("coder", item)).id().into();
         apply(&mut state, moved(item, ItemState::Active));
         let offered = |state: &State| {
@@ -1545,7 +1438,7 @@ mod tests {
         let fixture = Fixture::new(1);
         let mut state = fixture.state();
         fixture
-            .apply(&mut state, 0, 1_000, create("task", "Work"))
+            .apply(&mut state, 0, 1_000, create("Work"))
             .id()
             .into()
     }

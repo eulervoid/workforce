@@ -8,7 +8,7 @@ use crate::crdt::SetChange;
 use crate::event::{
     AgentDefined, Change, CommentKind, Commented, DeviceBound, DeviceProfile, Event, EventBody,
     EventBuilder, ForkAnnounced, ForkPoint, Genesis, HoldLifted, HoldPlaced, InviteCreated,
-    InviteKind, ItemCreated, ItemEdited, ItemLinked, ItemMoved, ItemRef, Link, MemberAccepted,
+    InviteKind, ItemCreated, ItemEdited, ItemLinked, ItemMoved, ItemRef, MemberAccepted,
     MemberJoined, MentionsRead, PolicySet, SessionEnded, SessionStarted, SessionUsage,
     WorkforceRenamed,
 };
@@ -19,8 +19,8 @@ use crate::identity::{
 };
 pub use crate::item::ItemState;
 use crate::item::Priority;
-use crate::name::{AgentName, Handle, HarnessName, LaneName, ReviewLevelName, TypeName};
-use crate::policy::{DEFAULT_POLICY_TOML, Policy};
+use crate::name::{AgentName, Handle, HarnessName, LaneName, ReviewLevelName};
+use crate::policy::DEFAULT_POLICY_TOML;
 use crate::session::{CommitId, EndReason, SessionRole, Verdict};
 use crate::state::{State, Trust};
 use crate::usage::{Tokens, Usage};
@@ -64,7 +64,7 @@ impl Fixture {
                 devices: vec![member_device.key()],
                 previous: vec![],
             }],
-            policy: DEFAULT_POLICY_TOML.replace("review = \"manual\"\n", ""),
+            policy: DEFAULT_POLICY_TOML.replace("review = \"manual\"\n", "review = \"none\"\n"),
             forked_from: None,
         };
         let body = EventBody::Genesis(Signed::sign(&founder, None, genesis).unwrap());
@@ -385,33 +385,30 @@ impl Fixture {
     }
 }
 
-pub fn create(item_type: &str, title: &str) -> EventBody {
+pub fn create(title: &str) -> EventBody {
     EventBody::ItemCreated(ItemCreated {
-        item_type: TypeName::new(item_type).unwrap(),
         title: title.into(),
         body: String::new(),
-        priority: (item_type == "task").then_some(Priority::DEFAULT),
+        priority: Some(Priority::DEFAULT),
         lane: None,
         labels: vec![],
         requires: vec![],
         review: None,
-        // An unknown type has no initial state: such an item is written by hand or by a newer peer.
-        state: Policy::default_policy()
-            .type_config(&TypeName::new(item_type).unwrap())
-            .map_or(ItemState::Open, |config| config.initial),
+        recovery: None,
+        state: ItemState::Open,
     })
 }
 
-pub fn create_in(item_type: &str, title: &str, state: ItemState) -> EventBody {
-    let EventBody::ItemCreated(mut created) = create(item_type, title) else {
+pub fn create_in(title: &str, state: ItemState) -> EventBody {
+    let EventBody::ItemCreated(mut created) = create(title) else {
         unreachable!()
     };
     created.state = state;
     EventBody::ItemCreated(created)
 }
 
-pub fn create_with_body(item_type: &str, title: &str, body: &str) -> EventBody {
-    let EventBody::ItemCreated(mut created) = create(item_type, title) else {
+pub fn create_with_body(title: &str, body: &str) -> EventBody {
+    let EventBody::ItemCreated(mut created) = create(title) else {
         unreachable!()
     };
     created.body = body.into();
@@ -430,14 +427,7 @@ pub fn moved(item: ItemId, to: ItemState) -> EventBody {
 pub fn depends_on(item: ItemId, target: ItemId) -> EventBody {
     EventBody::ItemLinked(ItemLinked {
         item,
-        link: Link::DependsOn(SetChange::Add(target)),
-    })
-}
-
-pub fn supersedes(item: ItemId, target: ItemId) -> EventBody {
-    EventBody::ItemLinked(ItemLinked {
-        item,
-        link: Link::Supersedes(target),
+        depends_on: SetChange::Add(target),
     })
 }
 
@@ -579,8 +569,8 @@ pub fn on_step(item: ItemId, text: &str, step: StepId) -> EventBody {
 }
 
 /// An item that needs the review level `review`.
-pub fn create_reviewed(item_type: &str, title: &str, review: &str) -> EventBody {
-    let EventBody::ItemCreated(mut created) = create(item_type, title) else {
+pub fn create_reviewed(title: &str, review: &str) -> EventBody {
+    let EventBody::ItemCreated(mut created) = create(title) else {
         unreachable!("`create` makes an `ItemCreated`")
     };
     created.review = Some(ReviewLevelName::new(review).unwrap());
@@ -711,21 +701,18 @@ pub fn golden_state() -> State {
         &mut parent,
         0,
         2_000,
-        create_with_body("task", "Parse durations", &format!("- [ ] {step_text}\n")),
+        create_with_body("Parse durations", &format!("- [ ] {step_text}\n")),
     )
     .id()
     .into();
-    let other: ItemId = apply(&mut parent, 0, 2_001, create("task", "Print durations"))
+    let other: ItemId = apply(&mut parent, 0, 2_001, create("Print durations"))
         .id()
         .into();
-    let archived: ItemId = apply(&mut parent, 1, 2_002, create("task", "Forgotten"))
+    let archived: ItemId = apply(&mut parent, 1, 2_002, create("Forgotten"))
         .id()
         .into();
-    let replaced: ItemId = apply(&mut parent, 1, 2_003, create("task", "Old way"))
-        .id()
-        .into();
+    apply(&mut parent, 1, 2_003, create("Old way"));
     apply(&mut parent, 0, 2_004, depends_on(task, other));
-    apply(&mut parent, 0, 2_005, supersedes(task, replaced));
     apply(&mut parent, 0, 2_006, comment(task, "Start with seconds"));
     apply(&mut parent, 0, 2_007, blocker(task, "Which units?"));
     apply(&mut parent, 0, 2_008, change_request(other, "Add tests"));
@@ -817,7 +804,7 @@ pub fn golden_state() -> State {
         &mut state,
         0,
         7_000,
-        create_reviewed("task", "Reviewed work", "critical"),
+        create_reviewed("Reviewed work", "critical"),
     )
     .id()
     .into();

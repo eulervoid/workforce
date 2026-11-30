@@ -118,15 +118,9 @@ mod tests {
             (PolicyPreset::Automated, "standard"),
         ] {
             let policy = Policy::parse(&super::preset(preset)).unwrap();
-            let task = policy
-                .types
-                .iter()
-                .find(|(name, _)| name.to_string() == "task")
-                .map(|(_, task)| task)
-                .unwrap();
             assert_eq!(
-                task.review.as_ref().map(ToString::to_string).as_deref(),
-                Some(review),
+                policy.tasks.review.to_string(),
+                review,
                 "{preset:?}"
             );
         }

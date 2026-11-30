@@ -7,10 +7,9 @@ use anyhow::{Context, bail};
 use jiff::Timestamp;
 use serde::Serialize;
 use wf_core::crdt::SetChange;
-use wf_core::event::{Change, EventBody, ItemCreated, ItemLinked, ItemMoved, ItemRef, Link};
+use wf_core::event::{Change, EventBody, ItemCreated, ItemLinked, ItemMoved, ItemRef};
 use wf_core::id::{HashId, ItemId};
 use wf_core::item::{Item, ItemEntry, ItemState, Merge, Priority};
-use wf_core::policy::Field;
 use wf_core::search::{Query, SearchScope, SearchedText, search as search_state};
 use wf_core::session::SessionRole;
 use wf_core::state::State;
@@ -126,48 +125,18 @@ pub(crate) fn choose_item(
     }
 }
 
-/// Gives `new_item` the default priority when its type has priorities and none is set, as
-/// `wf item add` presets it.
-pub(crate) fn preset_priority(workspace: &Workspace, new_item: &mut NewItemDraft) {
-    let has_priorities = workspace
-        .state()
-        .policy()
-        .and_then(|document| document.policy.type_config(&new_item.item_type))
-        .is_some_and(|config| config.allows_field(Field::Priority));
-    if has_priorities && new_item.draft.priority.is_none() {
-        new_item.draft.priority = Some(Priority::DEFAULT);
-    }
+/// Gives `new_item` the default priority when none is set, as `wf item add` presets it.
+pub(crate) fn preset_priority(new_item: &mut NewItemDraft) {
+    new_item.draft.priority.get_or_insert(Priority::DEFAULT);
 }
 
-/// Creates the item `new_item` describes, in the initial state of its type unless it says
-/// another.
+/// Creates the item `new_item` describes.
 pub(crate) fn create_item(
     workspace: &mut Workspace,
     new_item: NewItemDraft,
 ) -> anyhow::Result<ItemId> {
     let draft = new_item.draft;
-    let initial = workspace
-        .state()
-        .policy()
-        .and_then(|document| document.policy.type_config(&new_item.item_type))
-        .map(|config| config.initial);
-    let state = new_item
-        .state
-        .or(initial)
-        .with_context(|| format!("there is no item type `{}`", new_item.item_type))?;
-    if let Some(recovery) = &draft.recovery {
-        let policy = &workspace
-            .state()
-            .policy()
-            .expect("a workforce has a policy")
-            .policy;
-        if policy.recovery_level(recovery).is_none() {
-            let valid = OneOf::new(policy.recovery.iter().map(|level| &level.name));
-            bail!("there is no recovery level `{recovery}`, so nothing was created; {valid}");
-        }
-    }
-    let event = workspace.author_without_refresh(EventBody::ItemCreated(ItemCreated {
-        item_type: new_item.item_type,
+    let event = workspace.author(EventBody::ItemCreated(ItemCreated {
         title: draft.title,
         body: draft.body,
         priority: draft.priority,
@@ -175,18 +144,10 @@ pub(crate) fn create_item(
         labels: draft.labels.into_iter().collect(),
         requires: draft.requires.into_iter().collect(),
         review: draft.review,
-        state,
+        recovery: draft.recovery,
+        state: new_item.state,
     }))?;
-    let id = ItemId::from(event.id());
-    // The recovery level is no field of a new item, so that events keep their layout.
-    if let Some(recovery) = draft.recovery {
-        workspace.author_without_refresh(EventBody::ItemEdited(wf_core::event::ItemEdited {
-            item: id,
-            changes: vec![Change::RecoveryLevel(Some(recovery))],
-        }))?;
-    }
-    workspace.refresh()?;
-    Ok(id)
+    Ok(ItemId::from(event.id()))
 }
 
 pub(super) fn item(
@@ -202,8 +163,10 @@ pub(super) fn item(
                 bail!("missing --title; run at a terminal to write the item in your editor");
             }
             let mut new_item = NewItemDraft {
-                item_type: args.item_type,
-                state: args.draft.then_some(ItemState::Draft),
+                state: match args.draft {
+                    true => ItemState::Draft,
+                    false => ItemState::Open,
+                },
                 draft: Draft {
                     title: args.title.unwrap_or_default(),
                     body: args.body.unwrap_or_default(),
@@ -215,7 +178,7 @@ pub(super) fn item(
                     recovery: args.recovery,
                 },
             };
-            preset_priority(workspace, &mut new_item);
+            preset_priority(&mut new_item);
             if wants_editor {
                 new_item =
                     edit_until_valid(&new_item.to_markdown()?, ".md", NewItemDraft::from_markdown)?;
@@ -681,17 +644,9 @@ fn check(json: bool, workspace: &mut Workspace, args: ItemCheckArgs) -> anyhow::
     done(json, message, &event, Some(id))
 }
 
-/// Refuses a `--type` or `--lane` that no item can have, instead of listing nothing.
+/// Refuses a `--lane` that no item can have, instead of listing nothing.
 fn check_list_filters(state: &State, args: &ItemFilterArgs) -> anyhow::Result<()> {
     let policy = &state.policy().expect("a workforce has a policy").policy;
-    if let Some(name) = &args.item_type
-        && policy.type_config(name).is_none()
-    {
-        bail!(
-            "there is no item type `{name}`; {}",
-            OneOf::new(policy.types.keys())
-        );
-    }
     if let Some(lane) = &args.lane
         && !policy.lanes.contains_key(lane)
     {
@@ -735,11 +690,7 @@ fn passes_filters(
     filters: &ItemFilterArgs,
     dispatchable: Option<&BTreeSet<ItemId>>,
 ) -> bool {
-    filters
-        .item_type
-        .as_ref()
-        .is_none_or(|wanted| summary.item_type == wanted.as_str())
-        && (filters.state.is_empty() || filters.state.contains(&summary.state))
+    (filters.state.is_empty() || filters.state.contains(&summary.state))
         && filters.accepts(summary.readiness)
         && filters
             .label
@@ -787,14 +738,12 @@ fn link(
     args: ItemLinkArgs,
 ) -> anyhow::Result<()> {
     let id = choose_item(workspace, mode, args.item, Scope::Live)?;
-    let (link, message) = if let Some(target) = args.depends_on {
+    let (depends_on_change, message) = if let Some(target) = args.depends_on {
         depends_on(id, workspace.resolve_item(&target)?)
     } else if let Some(target) = args.remove_depends_on {
         remove_depends_on(workspace, id, workspace.resolve_item(&target)?)?
-    } else if let Some(target) = args.supersedes {
-        supersedes(id, workspace.resolve_item(&target)?)
     } else if mode == Mode::Scripted {
-        bail!("missing link; pass --depends-on, --remove-depends-on or --supersedes");
+        bail!("missing link; pass --depends-on or --remove-depends-on");
     } else {
         match pick_link_action()? {
             LinkAction::DependsOn => {
@@ -805,13 +754,12 @@ fn link(
                 let target = pick_dependency(workspace, id)?;
                 remove_depends_on(workspace, id, target)?
             }
-            LinkAction::Supersedes => supersedes(
-                id,
-                pick_item(workspace, mode, Scope::Live, "item to supersede")?,
-            ),
         }
     };
-    let event = workspace.author(EventBody::ItemLinked(ItemLinked { item: id, link }))?;
+    let event = workspace.author(EventBody::ItemLinked(ItemLinked {
+        item: id,
+        depends_on: depends_on_change,
+    }))?;
     done(json, message, &event, Some(id))
 }
 
@@ -820,21 +768,15 @@ fn link(
 enum LinkAction {
     DependsOn,
     RemoveDependsOn,
-    Supersedes,
 }
 
 impl LinkAction {
-    const ALL: [LinkAction; 3] = [
-        LinkAction::DependsOn,
-        LinkAction::RemoveDependsOn,
-        LinkAction::Supersedes,
-    ];
+    const ALL: [LinkAction; 2] = [LinkAction::DependsOn, LinkAction::RemoveDependsOn];
 
     fn label(self) -> &'static str {
         match self {
             LinkAction::DependsOn => "depends on",
             LinkAction::RemoveDependsOn => "no longer depends on",
-            LinkAction::Supersedes => "supersedes",
         }
     }
 }
@@ -856,9 +798,9 @@ fn pick_link_action() -> anyhow::Result<LinkAction> {
         .expect("the picker returns one of its choices"))
 }
 
-fn depends_on(id: ItemId, target: ItemId) -> (Link, String) {
+fn depends_on(id: ItemId, target: ItemId) -> (SetChange<ItemId>, String) {
     (
-        Link::DependsOn(SetChange::Add(target)),
+        SetChange::Add(target),
         format!("#{} now depends on #{}", id.short(), target.short()),
     )
 }
@@ -867,22 +809,15 @@ fn remove_depends_on(
     workspace: &Workspace,
     id: ItemId,
     target: ItemId,
-) -> anyhow::Result<(Link, String)> {
+) -> anyhow::Result<(SetChange<ItemId>, String)> {
     let removal = match workspace.state().item(id).expect("resolved ids exist") {
         ItemEntry::Live(item) => item.depends_on().removal(&target),
         ItemEntry::Archived(_) => bail!("#{} is archived; unarchive it first", id.short()),
     };
     Ok((
-        Link::DependsOn(removal),
+        removal,
         format!("#{} no longer depends on #{}", id.short(), target.short()),
     ))
-}
-
-fn supersedes(id: ItemId, target: ItemId) -> (Link, String) {
-    (
-        Link::Supersedes(target),
-        format!("#{} supersedes #{}", id.short(), target.short()),
-    )
 }
 
 fn pick_dependency(workspace: &Workspace, id: ItemId) -> anyhow::Result<ItemId> {
@@ -914,12 +849,12 @@ mod tests {
         fixture.apply(&mut state, 0, 2_000, define_agent("coder"));
         let busy = ItemId::from(
             fixture
-                .apply(&mut state, 0, 2_001, create("task", "Busy"))
+                .apply(&mut state, 0, 2_001, create("Busy"))
                 .id(),
         );
         let free = ItemId::from(
             fixture
-                .apply(&mut state, 0, 2_002, create("task", "Free"))
+                .apply(&mut state, 0, 2_002, create("Free"))
                 .id(),
         );
         fixture.apply(&mut state, 0, 3_000, start_session("coder", busy));
@@ -949,7 +884,7 @@ mod tests {
             fixture.apply(state, 0, clock, body)
         };
         let mut add = |state: &mut State, title: &str, priority: Option<Priority>| {
-            let id = ItemId::from(apply(state, create("task", title)).id());
+            let id = ItemId::from(apply(state, create(title)).id());
             apply(state, edit(id, Change::Priority(priority)));
             id
         };

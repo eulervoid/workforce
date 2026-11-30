@@ -143,7 +143,7 @@ fn a_list_inside_a_step_lines_up_under_the_step_text() {
         &mut state,
         0,
         1_000,
-        create_with_body("task", "Steps", body),
+        create_with_body("Steps", body),
     );
     let id: ItemId = created.id().into();
     let mut app = app();
@@ -186,7 +186,7 @@ fn a_line_too_wide_for_the_view_continues_under_its_indent() {
 
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
-    let created = fixture.apply(&mut state, 0, 1_000, create("task", "Format"));
+    let created = fixture.apply(&mut state, 0, 1_000, create("Format"));
     let id: ItemId = created.id().into();
     // As `cargo fmt` says it: a path and a line of code, each wider than the view.
     let path = "Diff in /Users/ada/workforce/crates/wf-cli/src/dashboard/draw/mod.rs:649:";

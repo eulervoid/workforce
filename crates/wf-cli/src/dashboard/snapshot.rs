@@ -628,7 +628,7 @@ fn waiting(
                 stale,
                 reason,
             },
-            InboxWaiting::Proposal | InboxWaiting::Recovery { .. } | InboxWaiting::Draft => {
+            InboxWaiting::Recovery { .. } | InboxWaiting::Draft => {
                 InboxEntry::Notice {
                     kind: entry.waiting.kind(),
                     what: state.what_waits(entry),

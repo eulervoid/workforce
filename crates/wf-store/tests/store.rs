@@ -26,7 +26,7 @@ fn add(replica: &mut Replica<RedbStore>, fixture: &Fixture, count: usize) -> Vec
                     &fixture.devices[0],
                     fixture.founder_actor(),
                     now,
-                    create("task", &format!("task {index}")),
+                    create(&format!("task {index}")),
                 )
                 .unwrap();
             event.id()
@@ -108,9 +108,9 @@ fn one_commit_stores_events_pending_events_and_the_snapshot_together() {
     let directory = TempDir::new().unwrap();
     let fixture = Fixture::new(1);
     let mut author = fixture.state();
-    let first = fixture.apply(&mut author, 0, 2_000, create("task", "a"));
-    let second = fixture.apply(&mut author, 0, 2_001, create("task", "b"));
-    let third = fixture.apply(&mut author, 0, 2_002, create("task", "c"));
+    let first = fixture.apply(&mut author, 0, 2_000, create("a"));
+    let second = fixture.apply(&mut author, 0, 2_001, create("b"));
+    let third = fixture.apply(&mut author, 0, 2_002, create("c"));
 
     let snapshot = vec![1];
     {
@@ -260,8 +260,8 @@ fn out_of_order_events_are_parked_and_survive_restarts() {
     let directory = TempDir::new().unwrap();
     let fixture = Fixture::new(1);
     let mut author = fixture.state();
-    let first = fixture.apply(&mut author, 0, 2_000, create("task", "a"));
-    let second = fixture.apply(&mut author, 0, 2_001, create("task", "b"));
+    let first = fixture.apply(&mut author, 0, 2_000, create("a"));
+    let second = fixture.apply(&mut author, 0, 2_001, create("b"));
 
     {
         let mut replica = new_replica(&directory, &fixture);
@@ -295,7 +295,7 @@ fn duplicates_are_idempotent() {
             &fixture.devices[0],
             fixture.founder_actor(),
             2_000,
-            create("task", "a"),
+            create("a"),
         )
         .unwrap();
     let before = replica.state().clone();
@@ -310,7 +310,7 @@ fn invalid_events_are_refused_and_not_stored() {
     let directory = TempDir::new().unwrap();
     let fixture = Fixture::new(1);
     let mut replica = new_replica(&directory, &fixture);
-    let mut forged = fixture.author(replica.state(), 0, 2_000, create("task", "a"));
+    let mut forged = fixture.author(replica.state(), 0, 2_000, create("a"));
     forged.content.hlc = wf_core::hlc::Hlc::next_after(forged.content.hlc, 99_999).unwrap();
     assert!(replica.receive(forged).is_err());
     assert_eq!(replica.store().log_since(0).unwrap().len(), 1);
@@ -319,7 +319,7 @@ fn invalid_events_are_refused_and_not_stored() {
         &fixture.devices[0],
         fixture.founder_actor(),
         2_001,
-        create("nonsense", "a"),
+        create("  "),
     );
     assert!(matches!(violation, Err(wf_store::AuthorError::Policy(_))));
     assert_eq!(replica.store().log_since(0).unwrap().len(), 1);
@@ -370,7 +370,7 @@ fn startup_with_100k_events_and_a_snapshot_is_fast() {
         now += 1;
         let body = match (index % 10, items.last().copied()) {
             (0..=2, _) | (_, None) => {
-                create_with_body("task", &format!("task {index}"), "see #zzzz and @ada")
+                create_with_body(&format!("task {index}"), "see #zzzz and @ada")
             }
             (3..=5, Some(item)) => edit(item, Change::Title(format!("renamed {index}"))),
             (6..=7, Some(item)) => comment(item, "progress note @ada"),
@@ -419,9 +419,9 @@ fn both_branches_of_a_forked_feed_are_stored_and_replayed() {
     let fixture = Fixture::new(1);
     let mut replica = new_replica(&directory, &fixture);
     let mut branch_state = fixture.state();
-    let branch_a = fixture.apply(&mut branch_state, 0, 2_000, create("task", "a"));
+    let branch_a = fixture.apply(&mut branch_state, 0, 2_000, create("a"));
     let mut other_state = fixture.state();
-    let branch_b = fixture.apply(&mut other_state, 0, 2_001, create("task", "b"));
+    let branch_b = fixture.apply(&mut other_state, 0, 2_001, create("b"));
     replica.receive(branch_a.clone()).unwrap();
     replica.receive(branch_b.clone()).unwrap();
 
@@ -442,14 +442,14 @@ fn a_replica_refuses_to_write_on_a_forked_own_feed() {
     let fixture = Fixture::new(1);
     let mut replica = new_replica(&directory, &fixture);
     let mut other_state = fixture.state();
-    let branch = fixture.apply(&mut other_state, 0, 2_001, create("task", "elsewhere"));
+    let branch = fixture.apply(&mut other_state, 0, 2_001, create("elsewhere"));
     add(&mut replica, &fixture, 1);
     replica.receive(branch).unwrap();
     let result = replica.author(
         &fixture.devices[0],
         fixture.founder_actor(),
         9_000,
-        create("task", "more"),
+        create("more"),
     );
     assert!(matches!(
         result,
@@ -547,7 +547,7 @@ fn forking_a_workforce_with_20k_events_from_a_local_replica_is_fast() {
             &state,
             0,
             2_000 + index,
-            create("task", &format!("t{index}")),
+            create(&format!("t{index}")),
         );
         state.receive(event.clone(), Trust::Stored).unwrap();
         batch.push(event);
@@ -625,7 +625,7 @@ fn a_failed_write_marks_the_replica_for_reopening() {
         &fixture.devices[0],
         fixture.founder_actor(),
         2_000,
-        create("task", "never stored"),
+        create("never stored"),
     );
     assert!(result.is_err());
     assert!(replica.failed_write().is_some());
@@ -637,14 +637,14 @@ fn opening_with_many_pending_events_commits_them_together() {
     const PENDING: usize = 2_000;
     let fixture = Fixture::new(1);
     let mut author = fixture.state();
-    let _missing = fixture.apply(&mut author, 0, 2_000, create("task", "missing"));
+    let _missing = fixture.apply(&mut author, 0, 2_000, create("missing"));
     let waiting: Vec<Event> = (0..PENDING)
         .map(|index| {
             fixture.apply(
                 &mut author,
                 0,
                 2_001 + index as u64,
-                create("task", &format!("task {index}")),
+                create(&format!("task {index}")),
             )
         })
         .collect();
@@ -688,7 +688,7 @@ fn own_events_are_not_judged_by_the_clock_after_it_went_back() {
                 &fixture.devices[0],
                 fixture.founder_actor(),
                 now,
-                create("task", "a"),
+                create("a"),
             )
             .unwrap();
     }

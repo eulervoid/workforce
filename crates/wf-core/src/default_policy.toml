@@ -1,9 +1,13 @@
 [lanes.default]
 
-[lanes.meta]
-
 # Holds no items: its agents answer and escalate blockers.
 [lanes.supervision]
+
+# What every task has unless it names its own.
+[tasks]
+lane = "default"
+review = "manual"
+recovery = "standard"
 
 [merge]
 mode = "local"
@@ -42,29 +46,3 @@ steps = ["retry", "retry", "principal"]
 [[recovery]]
 name = "diagnose"
 steps = [{ agent = { requires = ["review"] } }, "retry", "principal"]
-
-# A type lists the states it uses, from draft, open, active, review, done and cancelled, and the
-# one its items start in. `wf item add --draft` starts an item as a draft instead.
-[types.task]
-review = "manual"
-recovery = "standard"
-lane = "default"
-fields = ["priority", "labels", "requires"]
-depends_on = ["task", "decision"]
-initial = "open"
-states = ["draft", "open", "active", "review", "done", "cancelled"]
-
-[types.decision]
-lane = "default"
-fields = ["labels"]
-depends_on = []
-initial = "review"
-states = ["review", "done", "cancelled"]
-
-[types.distill]
-lane = "meta"
-recovery = "standard"
-fields = ["labels"]
-depends_on = []
-initial = "open"
-states = ["open", "active", "done", "cancelled"]

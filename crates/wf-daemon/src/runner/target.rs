@@ -1232,7 +1232,7 @@ mod tests {
         let founder = scene.fixture.founder_actor();
         scene.write(0, founder.clone(), define_agent("coder")).await;
         let item: ItemId = scene
-            .write(0, founder.clone(), create("task", "work"))
+            .write(0, founder.clone(), create("work"))
             .await
             .id()
             .into();
@@ -1289,7 +1289,7 @@ mod tests {
         let founder = scene.fixture.founder_actor();
         scene.write(0, founder.clone(), define_agent("coder")).await;
         let item: ItemId = scene
-            .write(0, founder.clone(), create("task", "work"))
+            .write(0, founder.clone(), create("work"))
             .await
             .id()
             .into();
@@ -1350,7 +1350,7 @@ mod tests {
         let founder = scene.fixture.founder_actor();
         scene.write(0, founder.clone(), define_agent("coder")).await;
         let item: ItemId = scene
-            .write(0, founder.clone(), create("task", "work"))
+            .write(0, founder.clone(), create("work"))
             .await
             .id()
             .into();
@@ -1420,7 +1420,7 @@ mod tests {
         let mut scene = Scene::new().await;
         let founder = scene.fixture.founder_actor();
         let item: ItemId = scene
-            .write(0, founder, create("task", "work"))
+            .write(0, founder, create("work"))
             .await
             .id()
             .into();
@@ -1459,7 +1459,7 @@ mod tests {
         let mut scene = Scene::new().await;
         let founder = scene.fixture.founder_actor();
         let item: ItemId = scene
-            .write(0, founder, create("task", "work"))
+            .write(0, founder, create("work"))
             .await
             .id()
             .into();

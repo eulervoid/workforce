@@ -24,8 +24,8 @@ fn stats_count_what_was_done_lately_and_how_attempts_ended() {
     let mut state = fixture.state();
     let start = 10 * RECENT_MS;
     fixture.apply(&mut state, 0, start, define_agent("coder"));
-    let old = item_id(&fixture.apply(&mut state, 0, start, create("task", "old")));
-    let new = item_id(&fixture.apply(&mut state, 0, start, create("task", "new")));
+    let old = item_id(&fixture.apply(&mut state, 0, start, create("old")));
+    let new = item_id(&fixture.apply(&mut state, 0, start, create("new")));
     // `old` was done long ago.
     let first = session_id(&fixture.apply(&mut state, 0, start, start_session("coder", old)));
     fixture.apply(
@@ -62,7 +62,7 @@ fn stats_count_what_was_done_lately_and_how_attempts_ended() {
         end_session(done, EndReason::Submitted),
     );
     fixture.apply(&mut state, 0, now - HOUR, moved(new, ItemState::Done));
-    let live = item_id(&fixture.apply(&mut state, 0, now, create("task", "live")));
+    let live = item_id(&fixture.apply(&mut state, 0, now, create("live")));
     fixture.apply(&mut state, 0, now, start_session("coder", live));
 
     let project = state.project_stats(now);
@@ -89,7 +89,7 @@ fn item_stats_count_rounds_and_the_time_to_done() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
     fixture.apply(&mut state, 0, HOUR, define_agent("coder"));
-    let item = item_id(&fixture.apply(&mut state, 0, HOUR, create("task", "work")));
+    let item = item_id(&fixture.apply(&mut state, 0, HOUR, create("work")));
     let first = session_id(&fixture.apply(&mut state, 0, 2 * HOUR, start_session("coder", item)));
     fixture.apply(
         &mut state,
@@ -139,7 +139,7 @@ fn item_stats_count_rounds_and_the_time_to_done() {
 fn check_failures_count_as_change_requests() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
-    let item = item_id(&fixture.apply(&mut state, 0, HOUR, create("task", "work")));
+    let item = item_id(&fixture.apply(&mut state, 0, HOUR, create("work")));
     fixture.apply(&mut state, 0, 2 * HOUR, change_request(item, "rename"));
     fixture.apply(&mut state, 0, 2 * HOUR, check_failure(item, "cargo test"));
     assert_eq!(state.item_stats(item, 0).unwrap().change_requests, 2);
@@ -166,7 +166,7 @@ fn usage_sums_the_counts_of_every_session_of_any_device_and_leaves_out_what_is_u
     fixture.apply(&mut state, 0, now - 9 * HOUR, define_agent("reviewer"));
     // `whole` is done with a work session on the first device and a review on the second, both
     // counted with every turn's cost.
-    let whole = item_id(&fixture.apply(&mut state, 0, now - 8 * HOUR, create("task", "whole")));
+    let whole = item_id(&fixture.apply(&mut state, 0, now - 8 * HOUR, create("whole")));
     let work =
         session_id(&fixture.apply(&mut state, 0, now - 8 * HOUR, start_session("coder", whole)));
     fixture.apply(
@@ -201,7 +201,7 @@ fn usage_sums_the_counts_of_every_session_of_any_device_and_leaves_out_what_is_u
     );
     fixture.apply(&mut state, 0, now - 6 * HOUR, moved(whole, ItemState::Done));
     // `partial` is done with a session whose harness left the cost of a turn out.
-    let partial = item_id(&fixture.apply(&mut state, 0, now - 5 * HOUR, create("task", "partial")));
+    let partial = item_id(&fixture.apply(&mut state, 0, now - 5 * HOUR, create("partial")));
     let unreported = session_id(&fixture.apply(
         &mut state,
         1,
@@ -227,7 +227,7 @@ fn usage_sums_the_counts_of_every_session_of_any_device_and_leaves_out_what_is_u
         moved(partial, ItemState::Done),
     );
     // `live` has a session not counted yet.
-    let live = item_id(&fixture.apply(&mut state, 0, now - HOUR, create("task", "live")));
+    let live = item_id(&fixture.apply(&mut state, 0, now - HOUR, create("live")));
     fixture.apply(&mut state, 0, now - HOUR, start_session("coder", live));
 
     let usage = state.item_stats(whole, 0).unwrap().usage;
@@ -267,7 +267,7 @@ fn a_done_item_whose_sessions_had_no_turn_has_no_cost_to_know() {
     let mut state = fixture.state();
     let now = 10 * RECENT_MS;
     fixture.apply(&mut state, 0, now - 2 * HOUR, define_agent("coder"));
-    let item = item_id(&fixture.apply(&mut state, 0, now - 2 * HOUR, create("task", "work")));
+    let item = item_id(&fixture.apply(&mut state, 0, now - 2 * HOUR, create("work")));
     let session =
         session_id(&fixture.apply(&mut state, 0, now - 2 * HOUR, start_session("coder", item)));
     fixture.apply(
@@ -294,7 +294,7 @@ fn costs_in_different_currencies_are_not_added_up() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
     fixture.apply(&mut state, 0, HOUR, define_agent("coder"));
-    let item = item_id(&fixture.apply(&mut state, 0, HOUR, create("task", "work")));
+    let item = item_id(&fixture.apply(&mut state, 0, HOUR, create("work")));
     for currency in ["USD", "EUR"] {
         let session = session_id(&fixture.apply(&mut state, 0, HOUR, start_session("coder", item)));
         fixture.apply(
@@ -338,7 +338,7 @@ fn an_items_time_splits_into_before_its_sessions_in_them_waiting_and_up_to_the_m
         &mut state,
         0,
         HOUR,
-        create_reviewed("task", "work", "manual"),
+        create_reviewed("work", "manual"),
     ));
     let session = session_id(&fixture.apply(&mut state, 0, 3 * HOUR, start_session("coder", item)));
     // A blocker that waits on the principal for an hour, while the session runs.
@@ -424,7 +424,7 @@ fn a_review_that_waits_for_the_principal_counts_up_to_now() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
     fixture.apply(&mut state, 0, 0, define_agent("coder"));
-    let item = item_id(&fixture.apply(&mut state, 0, 0, create_reviewed("task", "work", "manual")));
+    let item = item_id(&fixture.apply(&mut state, 0, 0, create_reviewed("work", "manual")));
     let session = session_id(&fixture.apply(&mut state, 0, HOUR, start_session("coder", item)));
     fixture.apply(&mut state, 0, 2 * HOUR, submit_session(session, commit(1)));
     fixture.apply(&mut state, 0, 2 * HOUR, moved(item, ItemState::Review));
@@ -440,7 +440,7 @@ fn the_time_of_sessions_sums_those_whose_count_splits_it() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
     fixture.apply(&mut state, 0, 0, define_agent("coder"));
-    let item = item_id(&fixture.apply(&mut state, 0, 0, create("task", "work")));
+    let item = item_id(&fixture.apply(&mut state, 0, 0, create("work")));
     let timed = session_id(&fixture.apply(&mut state, 0, HOUR, start_session("coder", item)));
     let older = session_id(&fixture.apply(&mut state, 0, HOUR, start_session("coder", item)));
     for session in [timed, older] {
