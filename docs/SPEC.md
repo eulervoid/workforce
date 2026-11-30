@@ -307,11 +307,11 @@ statement cannot be replayed into another workforce; an invite proof covers `wf/
 | 7 | `DeviceProfile` | `name`, `hardware` (requirements in one string, comma or space separated), `agents: {agent → max_sessions}`, `max_sessions` |
 | 8 | `ForkAnnounced` | `Signed<ForkAnnounced>`: `to: WorkforceId`, `members` |
 | 9 | `ItemCreated` | `item_type`, `title`, `body`, `priority`, `lane`, `labels`, `requires`, `review`, `state` |
-| 10 | `ItemEdited` | `item`, `changes`: `Title`, `Body`, `Priority`, `Lane`, `Labels`, `Requires` (set changes), `ReviewLevel`, `StepDone{step, done}`, `RecoveryLevel` |
+| 10 | `ItemEdited` | `item`, `changes`: `Title`, `Body`, `Priority`, `Lane`, `Labels`, `Requires` (set changes), `ReviewLevel`, `StepDone{step, done}`, `RecoveryLevel`, `Bundle(Option<BundleId>)` |
 | 11 | `ItemMoved` | `item`, `to: ItemState`, `by_session: Option<SessionId>`, `because: Option<CommentId>` |
 | 12 | `ItemLinked` | `item`, `link`: `DependsOn(SetChange<ItemId>)` or `Supersedes(ItemId)` |
 | 13, 14 | `ItemArchived`, `ItemUnarchived` | `item` |
-| 15 | `Commented` | `item`, `text`, `kind` (`Plain`, `Blocker`, `ChangeRequest`, `CheckFailure`), `resolves: Vec<CommentId>`, `step: Option<StepId>`, `lines: Option<LineAnchor>`, the lines of the diff it is about (section 11), `head: Option<CommitId>`, where the branch of the work session that comments was (section 10) |
+| 15 | `Commented` | `topic`, an item or a bundle (section 8, Topics), `text`, `kind` (`Plain`, `Blocker`, `ChangeRequest`, `CheckFailure`), `resolves: Vec<CommentId>`, `step: Option<StepId>`, `lines: Option<LineAnchor>`, the lines of the diff it is about (section 11), `head: Option<CommitId>`, where the branch of the work session that comments was (section 10) |
 | 16 | `SessionStarted` | `agent`, `item`, `role`: `Work`, `Review{commit: Option, step: Option<name>}`, `Supervise`, `Diagnose` |
 | 17 | `SessionEnded` | `session`, `reason` (section 9), `because: Option<CommentId>`, the comment that says why, `head: Option<CommitId>`, where the branch of the work session was when it ended (section 10) |
 | 18 | `Reviewed` | `item`, `commit: Option` (none: submitted without commits), `verdict` (`Approve`, `RequestChanges`, `Escalate`), `because: Option<CommentId>`, `round_limit_reached: Option<u32>`, for a `RequestChanges` at the round limit of its level (section 10) |
@@ -320,10 +320,15 @@ statement cannot be replayed into another workforce; an invite proof covers `wf/
 | 21 | `MergeClaimed` | `item`, `commit`: the device that writes it makes the merge of the approved `commit` (section 10) |
 | 22 | `WorkforceRenamed` | `Signed<WorkforceRenamed>`: `name`, and the `hlc` of the event that carries it, as for `PolicySet`, so an old rename cannot roll the name back. The id, items, members and devices stay |
 | 23 | `SessionUsage` | `session`, `usage`: what the session used, as its daemon counted it from the transcript (section 13): `counting`, the version of the counting; `tokens`, per model (`model: Option`, none when the harness does not say), `input`, `output`, `thought`, `cache_read`, `cache_write`; `cost: {currency → millionths}`; `turns`, `turns_without_tokens`, `turns_without_cost`; `turn_time_ms`, prompt to response, summed over turns; `tool_calls`, `failed_tool_calls` |
-| 24 | `MentionsRead` | `item`, `up_to: CommentId`: a principal read the mentions on the item up to that comment, that one included, without answering them (section 8). Admitted when `up_to` is in the causal past of the event |
+| 24 | `MentionsRead` | `topic`, `up_to: CommentId`: a principal read the mentions on the item or bundle up to that comment, that one included, without answering them (section 8). Admitted when `up_to` is in the causal past of the event |
 | 25 | `MemberJoined` | `invite: EventId`, a `Member` invite; `proof` by the invite key, as for `DeviceBound`; `accepted: Signed<MemberAccepted>`: `invite`, `device`, signed by the new member's principal key, the event's actor. Binds the author device to the new member, whose handle is the invite's (section 14) |
 | 26 | `SessionTime` | `session`, `tool_time`: where the time of the session's turns went, counted with its `SessionUsage` from the same pass over the transcript (section 13): `counting`, the same as the usage's; `total_ms`, the union of its tool calls' intervals within turns; `by_kind: {ToolKind → ms}` (ACP's kinds: `read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode`, `other`); `by_command: {key → ms}` for `execute` calls, each a union as `total_ms` is |
 | 27 | `CheckRun` | `item`, `stage` (`Submission{session}`, `Merge`), `waited_ms`, how long the run waited for the check worktree, and `checks`, per check of the policy in its order its `name` and `outcome`: `Passed{ms}`, `Failed{ms, target_ms: Option}` (its run on the target's own tree, none when it did not run there), `TimedOut{ms}`, or `Skipped`, as it passed on the same tree before. Written by the daemon that ran the checks once the run ended (section 10) |
+| 28 | `BundleCreated` | `title`, `body`, `priority: Option`, `state` (`Draft` or `Open`) (section 8, Bundles) |
+| 29 | `BundleEdited` | `bundle`, `changes`: `Title`, `Body`, `Priority`, `Archived(bool)` |
+| 30 | `BundleMoved` | `bundle`, `to: BundleState` (`Draft`, `Open`, `Done`, `Cancelled`), `because: Option<CommentId>` |
+| 31 | `HoldPlaced` | `scope` (`Workforce`, `Device(DeviceId)`), `note: Option<String>` (section 9, Holds) |
+| 32 | `HoldLifted` | `hold: EventId`, the `HoldPlaced` it lifts |
 
 * `Signed<T>` = `statement`, `signer: PrincipalKey`, `signature`.
 * `MemberSeed` = `principal`, `handle`, `devices`, `previous: Vec<PrincipalKey>` (keys the member
@@ -507,8 +512,10 @@ non-owner forks; archiving the old workforce locally; importing a fork from an e
 
 ## 8. Items
 
-The item is the single universal document: tasks, decisions and meta work are items, and differ only
-in their type's configuration, so comments, references, mentions and the inbox work the same for all.
+The item is the unit of work: tasks, decisions and meta work are items, and differ only in their
+type's configuration. Items are grouped into **bundles** (below), the unit a principal plans, runs and
+follows. Items and bundles are both **topics**: what has a title, a markdown body and comments, so
+comments, references, mentions and the inbox work the same for both.
 A question is not an item but a blocker on the item it is about (section 11).
 
 ### States
@@ -536,6 +543,7 @@ it open.
 | Readiness | When |
 |---|---|
 | `stranded` | some dependency is `cancelled`: waiting will not free it; someone removes the dependency or cancels the item |
+| `held` | otherwise, its bundle is not `open`, or a workforce hold stands (section 9, Holds): nothing starts a session on it until that changes |
 | `blocked` | some dependency is not done, or a blocker on the item is open |
 | `claimed` | otherwise, and a live work session holds it |
 | `ready` | otherwise |
@@ -579,8 +587,9 @@ last until one is set. `item list` orders by priority, then creation, then id (`
 | references | `#k3f7a2` or `#k3f7a2/c7f2` in body and comments | backlinks to an item or a comment |
 | mentions | `@ada`, `@ada/coder`, `@ada/coder/s4k2` in body and comments | `wf mentions`; delivered (below); a blocker goes to the first one it names |
 
-* No parent/child: decomposition is "the big task depends on its parts", which makes it ready for
-  integration exactly when the parts are done. `item show` lists dependents as "required by".
+* No parent/child among items: decomposition is "the big task depends on its parts", which makes it
+  ready for integration exactly when the parts are done. A bundle groups items to run and follow them
+  together; it does not decompose anything, and is done when a principal says so. `item show` lists dependents as "required by".
 * `depends_on` is never derived from text: a stray `#ref` must not block work.
 * References and mentions are parsed with `pulldown-cmark`, skipping code, by a versioned parser in
   the fold; a better parser means a refold. Item ids take any unique prefix of at least 4 characters.
@@ -604,6 +613,54 @@ last until one is set. `item list` orders by priority, then creation, then id (`
   one, it waits in the agent's inbox, which is `wf mentions @ada/coder`; the brief of the agent's next
   session lists the mentions written since its previous session started.
 * `@ada/coder/s4k2`: that session is told, while it is live.
+
+### Bundles
+
+A **bundle** is a piece of work planned, run and followed as one, such as "several principals": a
+record of its own, not an item. It has a title, a body (the goal, and the plan while it is drafted),
+comments, a priority and a state, and holds items of any type. An item is in at most one bundle, and
+bundles do not nest.
+
+| State | Meaning | Its open members |
+|---|---|---|
+| `draft` | being planned: items are added and thought through | `held` |
+| `open` | running | as their own state and readiness say |
+| `done` | finished | `held`; `wf status` flags them |
+| `cancelled` | dropped | `held`; `wf status` flags them |
+
+* **The bundle's state gates its members; it never moves them.** Only principals move a bundle
+  (`wf bundle open`, `draft`, `done`, `cancel`), with one `BundleMoved`, whatever it holds. A done
+  member stays done; an active one keeps its session until that ends, and is then open and held; a
+  member in review waits there, as nothing starts its review. `wf bundle add --draft` creates a
+  bundle in `draft`, so a plan can be written into it and released at once.
+* **Membership** is a field of the item, `bundle`: a register set by the `ItemEdited` change
+  `Bundle(Option<BundleId>)`, the latest by `(hlc, EventId)` winning, so an item is in one bundle
+  without a rule to keep. It is admitted when the bundle is in the causal past and not archived.
+  `wf item add --bundle` writes it after the `ItemCreated`, as for the recovery level, so
+  `ItemCreated` keeps its layout.
+* **Priority** ranks bundles: the dispatch order (section 9) sorts by the priority of an item's
+  bundle first, then by the item's own; an item without a bundle counts its own priority for both.
+  So everything in a `P1` bundle comes before a `P2` bundle, whatever the members' priorities.
+* **Progress** is computed: the members by state, with their steps. `wf bundle show` lists them.
+* **Archiving** works as for items (below): only `done` or `cancelled` bundles, and the members are
+  not archived with it.
+* Bundles have no type, lane, review or recovery level, steps or sessions: no agent works on a
+  bundle, only on its members. *Planned:* a bundle that merges as one, through a branch of its own.
+
+### Topics
+
+An item and a bundle are both **topics**, and share what makes a written, discussed thing: the title,
+the body with its references and mentions, the comments, the marks of read mentions, and when each
+principal last acted on it. In `wf-core` that is one type that `Item` and `Bundle` both hold, and code
+about comments, mentions, references, search and the `$EDITOR` draft takes a topic, not an item.
+
+* A topic is named by the id of the event that created it, so items and bundles share one id space:
+  `#k3f7a2` and `wf comment k3f7` resolve to either. `Commented` and `MentionsRead` name a `topic`;
+  the id is encoded as before, so the logs written before stay valid.
+* A comment on a bundle is `Plain`, without `resolves`, `step`, `lines` or `head`: blockers, change
+  requests and check failures are about work, and work happens on items.
+* Mentions in a bundle's comments wait in the inbox as on an item, until the principal acts on the
+  bundle (comments, edits, moves it) or marks them read.
 
 ### Archiving
 
@@ -742,7 +799,8 @@ head for, section 10), which is why agents commit small.
 
 Each daemon dispatches for the agents its device hosts, woken by new events, ended sessions and a
 30 s tick. A round first queues approved work for the merge task and finishes approved work without
-commits. Then, for each agent with `start = auto` and a free slot, it starts the first of:
+commits. Then, for each agent with `start = auto` and a free slot, it starts the first of the
+following that no hold covers (Holds, below):
 
 1. a **review** of an item waiting on a step the agent can take: its capabilities meet the step's
    `requires`, it never worked on the item, and no live review session holds the step. The steps of
@@ -759,7 +817,8 @@ harness is at fault wait, all agents wait while the disk is full, and a start th
 retried for that item and agent for 10 minutes.
 
 **Dispatch order** finishes started work before starting new work, so branches do not go stale.
-Priority first (`P0` first, none last); within a priority: work sent back by review with change
+Priority first (`P0` first, none last): that of the item's bundle, then the item's own (Bundles,
+section 8); within a priority: work sent back by review with change
 requests still open, then other started work, then work never started; within each, fewer unchecked
 steps first (more checked steps first when equal), then oldest, then id. A plain sort key, no weights.
 `wf item list --ready` keeps its own order; `--for <agent>` applies the dispatcher's filter.
@@ -809,6 +868,25 @@ commit not yet here) makes it skip the thing, and the next device takes over aft
 sooner. A ranking that is wrong costs a delay or a race the claims resolve, never correctness. With
 one device nothing waits; a daemon that just started counts every device as present, so it waits
 out the lease for one that is not there. Ranking is pure (`wf-core`); waiting is the dispatcher's.
+
+### Holds
+
+A **hold** pauses work without touching an item. While one covers an item, no dispatcher starts a
+session on it in any role (work, review, supervise, diagnose) or nudges a parked one. Sessions running
+when it is placed go on until they end, approved work still merges, and `wf session start` by hand
+still starts one, as the principal decides.
+
+| Scope | Covers | Placed and lifted by |
+|---|---|---|
+| workforce | every item: its open items read `held` | any member |
+| device | what that device's dispatcher would start; other devices go on | the device's principal |
+| bundle | its members, while the bundle is not `open` (Bundles, section 8) | moving the bundle |
+
+`HoldPlaced{scope, note}` places one and `HoldLifted{hold}` lifts it by its id, so concurrent places
+and lifts never cancel the wrong one. Several holds can stand at once, and work goes on when the last
+is lifted. `wf hold [--device <device>] [--note <text>] [--stop]` places one; `--stop` also stops the
+live sessions it covers, as `wf session stop` does. `wf resume [--device <device>]` lifts every hold
+of the scope. `wf status` and the dashboard say which holds stand, by whom, since when and why.
 
 ### Briefs
 
@@ -1524,12 +1602,12 @@ Every move of the target names the tip it moved from, so every device agrees whe
 
 ## 11. Comments
 
-All text about an item is a comment: discussion, questions, change requests, the reasons for a move
+All text about a topic, an item or a bundle (section 8), is a comment: discussion, questions, change requests, the reasons for a move
 or a verdict, and what the working agent reports. There is no second kind of note.
 
 ```rust
 struct Comment {
-    item: ItemId,
+    topic: TopicId,                 // the item or bundle it is on
     text: String,
     kind: CommentKind,              // Plain | Blocker | ChangeRequest
     resolves: Vec<CommentId>,       // blockers and change requests this comment resolves
@@ -2111,9 +2189,12 @@ wf [--item <item>]                                  # the dashboard at a termina
 wf init | status [--refold] | stats | members | log [--follow] [--item] | export | import <file>
 wf rename <name>                                    # owners
 wf policy show | edit | apply <file>
-wf item add [--draft] | list [--sort priority|created|merged] [--group-by state|readiness|label|type|lane|priority] | search <word>... | show | edit | link | check | archive | unarchive | diff | checkout | path
+wf item add [--draft] | list [--sort priority|created|merged] [--group-by bundle|state|readiness|label|type|lane|priority] | search <word>... | show | edit | link | check | archive | unarchive | diff | checkout | path
 wf item open | draft | done <item>... | cancel <item>       # [--note]
-wf comment <item> [<text>] [--block | --request-change] [--resolve <c>... | --resolve-blockers |
+wf bundle add [--draft] | list | show | edit | archive | unarchive
+wf bundle open | draft | done | cancel <bundle>             # [--note]
+wf hold [--device <device>] [--note <text>] [--stop] | resume [--device <device>]
+wf comment <topic> [<text>] [--block | --request-change] [--resolve <c>... | --resolve-blockers |
            --resolve-change-requests] [--step <n> [--done]]
 wf mentions <@handle | @handle/agent> | mentions read <item> [--up-to <comment>]
 wf review <item> --approve | --request-changes | --escalate [--note]
@@ -2154,8 +2235,8 @@ wf fork [--exclude <device|@member|member key>]... [--new-principal] | fork acce
   `waits_on_you` (`merging: waits at origin · a review is required · <url>`), `checking_target` with `check` and
   `for_ms`), null otherwise. Without a daemon nothing merges, and there is no line.
 * **`wf item add` and `edit`** without flags open a draft in `$EDITOR`: TOML front matter between
-  `+++` fences (`title`, `priority`, `lane`, `labels`, `requires`, `review`, `recovery`; `type` and a
-  commented `state = "draft"` for new items), then the body verbatim. Unknown keys are refused. State
+  `+++` fences (`title`, `priority`, `lane`, `labels`, `requires`, `review`, `recovery`, `bundle`;
+  `type` and a commented `state = "draft"` for new items), then the body verbatim. Unknown keys are refused. State
   changes only through the verbs.
 * **`wf inbox`** lists what waits on the principal: `blocker`, `proposal` (an item in `review` without
   submitted work, such as a decision), `principal_review`, `recovery`, `mention` (a comment that
@@ -2191,7 +2272,10 @@ actions write the same events as the commands. Four tabs, each a list with a det
   approved work in the merge (MERGE CHECKS: the check running and for how long, or the item it waits
   behind, while there is any), the open pull requests in merge mode `origin` (AT ORIGIN: what each
   waits for and its URL; `b` opens it in the browser), and the `wf status` flags.
-* **Items:** grouped by state, lane, priority or type, filtered by readiness or title.
+* **Items:** grouped by bundle, state, lane, priority or type, filtered by readiness or title. By
+  bundle, each bundle is a row of its own with its state, priority and progress, its members under
+  it; its detail is `wf bundle show`, and the keys that move, edit and comment act on it (`n` on it
+  writes a new item in it). A hold on the workforce or the device shows as a line above the tabs.
 * **Agents:** this week's numbers, and each agent's load and sessions.
 * **Log:** `wf log --follow`.
 
@@ -2234,6 +2318,7 @@ when the daemon sends approved work back after a conflict. Keys are in `docs/gui
 | M2.2 | Daily use on one machine (**stage 1**): recovery levels, machine faults, resume after restart, daemon management, export and import, network off for one device, notifications | built |
 | M2.3 | The dashboard | built |
 | — | Since: merge checks and `wf check`, rebase at submit, fixed states with verbs, commit signing, storage budget, `[theme]`, `wf stats` | built |
+| M2.4 | Bundles, topics shared by items and bundles, holds on the workforce, a device and a bundle | next |
 | M3 | Sessions across devices (**stage 2**): claims and leases, placement, repositories across devices (`wf/git/1`, `<wf>/git`), mention delivery, overlap notifications from touched files, secret brokering, redaction, merge mode `origin` | next |
 | M4 | Decision ratification, distill items, hybrid search | |
 | M5 | Several principals (**stage 3**): member invites, the inbox per principal | next |
