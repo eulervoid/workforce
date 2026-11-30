@@ -2798,6 +2798,59 @@ async fn nothing_is_started_for_agents_the_device_does_not_host() {
         .await;
 }
 
+/// `wf hold --stop` stops what runs here and the dispatcher starts nothing while it stands; a
+/// session started by hand still starts, and `wf resume` lets the dispatcher go on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hold_starts_nothing_until_it_is_lifted_and_stop_ends_what_runs() {
+    let world = World::new("hang\n").await;
+    world.automate("coder", "default");
+    world.wf.run(&[
+        "device",
+        "edit",
+        "--agent",
+        "coder=2",
+        "--max-sessions",
+        "2",
+    ]);
+    let first = world.wf.add(&["--title", "Running"]);
+    world
+        .wait("a session working on it", |world| {
+            world.item(&first)["state"] == "active"
+        })
+        .await;
+
+    let held = world
+        .wf
+        .run(&["hold", "--note", "the release is cut", "--stop"]);
+    assert!(held.contains("held the workforce"), "{held}");
+    assert!(held.contains("stopped 1 session of this machine"), "{held}");
+    assert_eq!(world.ended_session().await["status"], "cancelled");
+    let second = world.wf.add(&["--title", "Waiting"]);
+    world
+        .dispatched(|world| {
+            world
+                .wf
+                .run(&["comment", short(&second), "wake the dispatcher"]);
+        })
+        .await;
+    assert_eq!(world.sessions().len(), 1, "nothing started under the hold");
+    assert_eq!(world.item(&first)["readiness"], "held");
+
+    start_session(&world, &second);
+    assert_eq!(world.sessions().len(), 2, "a start by hand still starts");
+
+    let resumed = world.wf.run(&["resume"]);
+    assert!(
+        resumed.contains("lifted the hold on the workforce"),
+        "{resumed}"
+    );
+    world
+        .wait("the dispatcher to start the first again", |world| {
+            world.sessions().len() == 3
+        })
+        .await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_supervisor_answers_the_blocker_of_a_coder_and_the_coder_goes_on() {
     let coder = "\

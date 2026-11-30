@@ -14,7 +14,7 @@ use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Clear, Paragraph};
 
 use self::chrome::{
-    counts_line, draw_header, draw_hints, draw_rule, draw_tip, draw_warning, latest_line,
+    counts_line, draw_header, draw_hints, draw_rule, draw_tip, draw_warning, held_line, latest_line,
 };
 use self::detail::{draw_detail, draw_log, draw_notice};
 use self::lists::{
@@ -170,7 +170,10 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
 pub(super) fn draw_all(frame: &mut Frame, app: &App) -> Drawn {
     let area = frame.area();
     frame.buffer_mut().set_style(area, app.base);
-    let [header, counts, rule, body, rule_below, latest, keys] = Layout::vertical([
+    // A line above the tabs while a hold keeps this device from starting anything.
+    let held_height = u16::from(!app.snapshot.holds.is_empty());
+    let [held, header, counts, rule, body, rule_below, latest, keys] = Layout::vertical([
+        Constraint::Length(held_height),
         Constraint::Length(1),
         Constraint::Length(1),
         Constraint::Length(1),
@@ -180,6 +183,7 @@ pub(super) fn draw_all(frame: &mut Frame, app: &App) -> Drawn {
         Constraint::Length(1),
     ])
     .areas(frame.area());
+    frame.render_widget(Paragraph::new(held_line(app)), held);
     let tabs = draw_header(frame, app, header);
     frame.render_widget(Paragraph::new(counts_line(app)), counts);
     draw_rule(frame, rule);

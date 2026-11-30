@@ -327,7 +327,7 @@ statement cannot be replayed into another workforce; an invite proof covers `wf/
 | 28 | `BundleCreated` | `title`, `body`, `priority: Option`, `state` (`Draft` or `Open`) (section 8, Bundles) |
 | 29 | `BundleEdited` | `bundle`, `changes`: `Title`, `Body`, `Priority` |
 | 30 | `BundleMoved` | `bundle`, `to: BundleState` (`Draft`, `Open`, `Done`, `Cancelled`), `because: Option<CommentId>` |
-| 31 | `HoldPlaced` | `scope` (`Workforce`, `Device(DeviceId)`), `note: Option<String>` (section 9, Holds) |
+| 31 | `HoldPlaced` | `scope` (`Workforce`, `Device(DeviceKey)`), `note: Option<String>` (section 9, Holds) |
 | 32 | `HoldLifted` | `hold: EventId`, the `HoldPlaced` it lifts |
 
 * `Signed<T>` = `statement`, `signer: PrincipalKey`, `signature`.
@@ -877,9 +877,10 @@ still starts one, as the principal decides.
 
 `HoldPlaced{scope, note}` places one and `HoldLifted{hold}` lifts it by its id, so concurrent places
 and lifts never cancel the wrong one. Several holds can stand at once, and work goes on when the last
-is lifted. `wf hold [--device <device>] [--note <text>] [--stop]` places one; `--stop` also stops the
-live sessions it covers, as `wf session stop` does. `wf resume [--device <device>]` lifts every hold
-of the scope. `wf status` and the dashboard say which holds stand, by whom, since when and why.
+is lifted. `wf hold [--device [<device>]] [--note <text>] [--stop]` places one, on this device for a
+bare `--device`; `--stop` also stops the live sessions of this device it covers, as `wf session stop`
+does (a device stops only its own sessions). `wf resume [--device [<device>]]` lifts every hold of the
+scope. `wf status` and the dashboard say which holds stand, by whom, since when and why.
 
 ### Briefs
 
@@ -2186,7 +2187,7 @@ wf task add [--draft] [--bundle <bundle>] | list [--sort priority|created|merged
 wf task open | draft | done <task>... | cancel <task>       # [--note]
 wf bundle add [--draft] | list | show | edit | archive | unarchive
 wf bundle open | draft | done | cancel <bundle>             # [--note]
-wf hold [--device <device>] [--note <text>] [--stop] | resume [--device <device>]
+wf hold [--device [<device>]] [--note <text>] [--stop] | resume [--device [<device>]]
 wf comment <item> [<text>] [--block | --request-change] [--resolve <c>... | --resolve-blockers |
            --resolve-change-requests] [--step <n> [--done]]
 wf mentions <@handle | @handle/agent> | mentions read <item> [--up-to <comment>]

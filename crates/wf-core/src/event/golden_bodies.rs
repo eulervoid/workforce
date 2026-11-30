@@ -14,7 +14,7 @@ const FIXTURE: &str = include_str!("golden_bodies.txt");
 
 /// Every tag of `mod tag`. A tag missing here is not covered; the test below fails for one that
 /// has no line.
-const ALL_TAGS: [u16; 27] = [
+const ALL_TAGS: [u16; 29] = [
     tag::GENESIS,
     tag::POLICY_SET,
     tag::AGENT_DEFINED,
@@ -42,6 +42,8 @@ const ALL_TAGS: [u16; 27] = [
     tag::MEMBER_JOINED,
     tag::SESSION_TIME,
     tag::CHECK_RUN,
+    tag::HOLD_PLACED,
+    tag::HOLD_LIFTED,
 ];
 
 fn fixture_lines() -> Vec<(u16, Vec<u8>)> {
@@ -384,6 +386,17 @@ fn bodies() -> Vec<EventBody> {
                     target_ms: None,
                 },
             }],
+        }),
+        EventBody::HoldPlaced(HoldPlaced {
+            scope: HoldScope::Workforce,
+            note: Some("the release is cut".to_string()),
+        }),
+        EventBody::HoldPlaced(HoldPlaced {
+            scope: HoldScope::Device(device.key()),
+            note: None,
+        }),
+        EventBody::HoldLifted(HoldLifted {
+            hold: EventId::of(b"hold"),
         }),
     ]
 }

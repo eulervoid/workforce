@@ -828,6 +828,7 @@ pub(super) fn item_row_lines(item: &ItemSummary, row: RowLines) -> Vec<Line<'sta
     let mut annotations = Vec::new();
     match item.readiness {
         Some(Readiness::Blocked) => annotations.push("blocked".to_owned()),
+        Some(Readiness::Held(_)) => annotations.push("held".to_owned()),
         Some(Readiness::Stranded) => annotations.push("stranded".to_owned()),
         Some(Readiness::Ready | Readiness::Claimed) | None => {}
     }

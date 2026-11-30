@@ -17,6 +17,7 @@ use crate::event::{
     MemberAccepted,
 };
 use crate::hlc::HLC_TOLERANCE_MS;
+use crate::hold::HoldScope;
 use crate::id::{CommentId, EventId, HashId, ItemId, SessionId, WorkforceId};
 use crate::identity::{Actor, AgentId, DeviceKey, PrincipalKey, Role, Signed};
 use crate::item::ItemState;
@@ -137,6 +138,10 @@ pub enum Invalid {
     SelfDependency,
     #[error("{0} is not a comment of the item in the causal past of the event")]
     CommentOutsideCausalPast(CommentId),
+    #[error("{0} is not a hold in the causal past of the event")]
+    UnknownHold(EventId),
+    #[error("only the principal of device {0} places or lifts a hold on it")]
+    HoldOnAnotherPrincipalsDevice(DeviceKey),
     #[error("too many events are waiting for missing parents")]
     PendingFull,
 }
@@ -524,6 +529,8 @@ impl State {
             | EventBody::SessionUsage(_)
             | EventBody::SessionTime(_)
             | EventBody::MentionsRead(_)
+            | EventBody::HoldPlaced(_)
+            | EventBody::HoldLifted(_)
             | EventBody::Unknown { .. } => self.check_author(event)?,
         }
         self.check_body(event, trust)?;
@@ -877,6 +884,15 @@ impl State {
                     Err(Invalid::CommentOutsideCausalPast(read.up_to))
                 }
             }
+            EventBody::HoldPlaced(placed) => self.check_hold_scope(event, placed.scope),
+            EventBody::HoldLifted(lifted) => {
+                let hold = workforce
+                    .holds
+                    .get(&lifted.hold)
+                    .filter(|_| self.in_causal_past(event, lifted.hold))
+                    .ok_or(Invalid::UnknownHold(lifted.hold))?;
+                self.check_hold_scope(event, hold.scope)
+            }
             EventBody::ItemLinked(ItemLinked { item, link }) => {
                 known_item(item)?;
                 let target = match link {
@@ -889,6 +905,24 @@ impl State {
                     return Err(Invalid::SelfDependency);
                 }
                 Ok(())
+            }
+        }
+    }
+
+    /// Any member places and lifts a hold on the workforce; only its principal one on a device.
+    fn check_hold_scope(&self, event: &Event, scope: HoldScope) -> Result<(), Invalid> {
+        match scope {
+            HoldScope::Workforce => Ok(()),
+            HoldScope::Device(device) => {
+                let workforce = self.workforce.as_ref().expect("checked by the caller");
+                let principal = self
+                    .principal_of(&device)
+                    .ok_or(Invalid::UnknownDevice(device))?;
+                if principal == workforce.canonical(&event.content.actor.principal()) {
+                    Ok(())
+                } else {
+                    Err(Invalid::HoldOnAnotherPrincipalsDevice(device))
+                }
             }
         }
     }
@@ -1067,6 +1101,8 @@ impl State {
                 | EventBody::SessionUsage(_)
                 | EventBody::SessionTime(_)
                 | EventBody::MentionsRead(_)
+                | EventBody::HoldPlaced(_)
+                | EventBody::HoldLifted(_)
                 | EventBody::Unknown { .. } => Ok(()),
             };
         };
@@ -1110,7 +1146,9 @@ impl State {
             | EventBody::CheckRun(_)
             | EventBody::SessionUsage(_)
             | EventBody::SessionTime(_)
-            | EventBody::MentionsRead(_) => Err(PolicyViolation::AgentCannotWrite(body.name())),
+            | EventBody::MentionsRead(_)
+            | EventBody::HoldPlaced(_)
+            | EventBody::HoldLifted(_) => Err(PolicyViolation::AgentCannotWrite(body.name())),
             EventBody::SessionEnded(ended) if ended.session != *session => {
                 Err(PolicyViolation::SessionEndsAnother)
             }
@@ -1348,6 +1386,8 @@ impl State {
             EventBody::Genesis(_)
             | EventBody::PolicySet(_)
             | EventBody::WorkforceRenamed(_)
+            | EventBody::HoldPlaced(_)
+            | EventBody::HoldLifted(_)
             | EventBody::Unknown { .. } => Ok(()),
             EventBody::Commented(comment) => {
                 if comment.text.trim().is_empty() && comment.resolves.is_empty() {

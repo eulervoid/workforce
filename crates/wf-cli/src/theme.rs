@@ -326,11 +326,13 @@ pub fn state(state: ItemState) -> Style {
     }
 }
 
-/// How an item stands among the others: ready and claimed look like the states they lead to.
+/// How an item stands among the others: ready and claimed look like the states they lead to,
+/// and held like a draft, which is held back too.
 pub fn readiness(readiness: Readiness) -> Style {
     match readiness {
         Readiness::Ready => state(ItemState::Open),
         Readiness::Claimed => state(ItemState::Active),
+        Readiness::Held(_) => state(ItemState::Draft),
         Readiness::Blocked => get().readiness_blocked,
         Readiness::Stranded => get().readiness_stranded,
     }

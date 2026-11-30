@@ -4,6 +4,20 @@ use super::text::*;
 use crate::view::*;
 use wf_core::id::HashId;
 
+/// `held: the workforce by @ada since 2026-11-30 14:02: the release is cut`.
+pub fn hold_line(hold: &HoldView) -> String {
+    let mut line = format!(
+        "held: {} by {} since {}",
+        hold.scope_name(),
+        hold.by,
+        short_time(hold.since)
+    );
+    if let Some(note) = &hold.note {
+        line.push_str(&format!(": {note}"));
+    }
+    line
+}
+
 pub fn status(view: &StatusView) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "workforce \"{}\" {}", view.name, view.id);
@@ -39,6 +53,9 @@ pub fn status(view: &StatusView) -> String {
     let _ = writeln!(out, "devices: {}", devices.join(", "));
     let daemon = if view.daemon { "running" } else { "stopped" };
     let _ = writeln!(out, "daemon: {daemon}");
+    for hold in &view.holds {
+        let _ = writeln!(out, "{}", hold_line(hold));
+    }
     let _ = writeln!(
         out,
         "sessions: {} live, {} parked",
@@ -143,6 +160,7 @@ mod tests {
             forked_from: None,
             devices: Vec::new(),
             daemon: true,
+            holds: Vec::new(),
             ready_items: 6,
             live_sessions: 2,
             parked_sessions: 0,

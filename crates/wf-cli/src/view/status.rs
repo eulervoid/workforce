@@ -36,6 +36,8 @@ pub struct StatusView {
     pub devices: Vec<DeviceStatus>,
     /// Whether this command was answered by the daemon of this machine, which starts the agents.
     pub daemon: bool,
+    /// The holds that stand, the oldest first.
+    pub holds: Vec<super::HoldView>,
     pub ready_items: usize,
     pub live_sessions: usize,
     /// Live work sessions whose item waits on a dependency or an open blocker.
@@ -775,6 +777,8 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
     let warned = checkout_target.as_ref().filter(|target| target.warns());
     let next = if let Some(target) = warned {
         Some(target.to_string())
+    } else if own.is_some_and(|device| state.held_on(device)) {
+        Some("work here is held: `wf resume` lets it go on".to_string())
     } else if state.agents().next().is_none() {
         Some("add an agent: `wf agent add`".to_string())
     } else if !daemon && auto_agents {
@@ -822,6 +826,7 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
         forked_from: state.fork_point().map(|(parent, _)| parent.to_string()),
         devices,
         daemon,
+        holds: super::hold_views(state),
         ready_items,
         live_sessions: live.len(),
         parked_sessions,

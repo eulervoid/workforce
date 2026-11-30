@@ -1,6 +1,6 @@
 ---
 source: crates/wf-cli/tests/schemas.rs
-expression: "Envelope::new(view::status(&scenario.state,\n&scenario.state.dependency_graph(), view::StatusContext\n{\n    machine_faults: &Default::default(), merges: &[], awaited: &[], own: None,\n    presence: None, now_ms: 0, daemon: false, waiting_on_you: 0, refolded:\n    false, caches: None, checkout_target:\n    view::CheckoutTarget::new(\"main\", wf_vcs::TargetStanding::Behind\n    { commits: 2 }, wf_vcs::Upstream::Wf), gh:\n    Some(view::GhProblem::NotLoggedIn),\n}))"
+expression: "Envelope::new(view::status(&scenario.state,\n&scenario.state.dependency_graph(), view::StatusContext\n{\n    machine_faults: &Default::default(), merges: &[], awaited: &[], own: None,\n    presence: None, now_ms: 0, daemon: false, waiting_on_you: 0, refolded:\n    false, caches: None, checkout_target:\n    view::CheckoutTarget::new(\"main\", wf_vcs::TargetStanding::Behind\n    { commits: 2 }, wf_vcs::Upstream::Wf), inbox:\n    &scenario.state.inbox(scenario.principal), gh:\n    Some(view::GhProblem::NotLoggedIn),\n}))"
 ---
 {
   "schema": 11,
@@ -28,6 +28,7 @@ expression: "Envelope::new(view::status(&scenario.state,\n&scenario.state.depend
       }
     ],
     "daemon": false,
+    "holds": [],
     "ready_items": 1,
     "live_sessions": 0,
     "parked_sessions": 0,

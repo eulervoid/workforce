@@ -123,6 +123,25 @@ takes the `--full` and `--raw` of `wf session watch`.
 wf session stop s4k2             # stop it; the item goes back to open
 ```
 
+## Pausing work
+
+A hold pauses work without touching any item: while it stands, no daemon starts a session in any
+role or wakes a parked one where it covers. Sessions that run go on until they end, approved work
+still merges, and `wf session start` by hand still starts one.
+
+```sh
+wf hold --note "cutting the release"     # every machine; open items read `held`
+wf hold --device                         # only this machine; others go on
+wf hold --device laptop                  # another machine of yours, by name or key
+wf hold --stop                           # also stop the sessions of this machine, as `wf session stop`
+wf resume                                # lift every hold on the workforce
+wf resume --device                       # lift every hold on this machine
+```
+
+Any member holds the workforce; only its principal holds a machine. Several holds can stand at
+once, and work goes on once the last is lifted. `wf status` and a line above the dashboard's tabs
+say which stand, by whom, since when and why.
+
 ## What happens in a session
 
 The daemon creates a repository of the agent's own for the item and starts the agent there, on the

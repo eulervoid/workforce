@@ -370,3 +370,56 @@ fn the_hash_spreads_things_evenly_and_a_device_that_leaves_takes_only_its_own() 
         .count();
     assert_eq!(differs, items.len());
 }
+
+#[test]
+fn a_workforce_hold_starts_nothing_in_any_role_and_a_device_hold_nothing_on_that_device() {
+    let mut scene = Scene::new();
+    let task: ItemId = scene.apply(0, create("task", "new")).id().into();
+    let reviewed: ItemId = scene
+        .apply(0, create_reviewed("task", "reviewed", "light"))
+        .id()
+        .into();
+    let session: SessionId = scene.apply(0, start_session("coder", reviewed)).id().into();
+    scene.apply(0, moved(reviewed, ItemState::Review));
+    scene.apply(0, submit_session(session, commit(1)));
+    let review = SessionRole::Review {
+        commit: Some(commit(1)),
+        step: None,
+    };
+    let everywhere: Vec<DeviceKey> = (0..3).map(|index| scene.device(index)).collect();
+    let devices = |scene: &Scene, item, role: &SessionRole| {
+        let mut ranked = scene.ranked(item, role);
+        ranked.sort();
+        ranked
+    };
+    let mut all = everywhere.clone();
+    all.sort();
+    assert_eq!(devices(&scene, task, &SessionRole::Work), all);
+    assert_eq!(devices(&scene, reviewed, &review), all);
+
+    let held = scene.apply(2, place_hold(crate::hold::HoldScope::Workforce));
+    for index in 0..3 {
+        assert!(
+            scene
+                .placement(index)
+                .ranked(task, &SessionRole::Work)
+                .is_empty()
+        );
+        assert!(scene.placement(index).ranked(reviewed, &review).is_empty());
+    }
+    scene.apply(0, lift_hold(&held));
+
+    let on_device = scene.apply(
+        0,
+        place_hold(crate::hold::HoldScope::Device(scene.device(1))),
+    );
+    let others: Vec<DeviceKey> = all
+        .iter()
+        .copied()
+        .filter(|device| *device != scene.device(1))
+        .collect();
+    assert_eq!(devices(&scene, task, &SessionRole::Work), others);
+    assert_eq!(devices(&scene, reviewed, &review), others);
+    scene.apply(1, lift_hold(&on_device));
+    assert_eq!(devices(&scene, task, &SessionRole::Work), all);
+}

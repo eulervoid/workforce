@@ -640,11 +640,13 @@ async fn first_prompt(
     let machine_fault = daemon.faults.blocking_all();
     let Ok((outcome, resume, live)) = daemon
         .read(loaded, move |state| {
-            (
-                state.turn_outcome(session, 0, nudges, machine_fault),
-                state.resume_after_restart(session, prompted_ms),
-                session_is_live(state, session),
-            )
+            let resume = state.resume_after_restart(session, prompted_ms);
+            // One that waited when the daemon stopped waits on while a hold stands.
+            let outcome = match resume {
+                Resume::AfterWait => state.parked_outcome(session, nudges, machine_fault),
+                Resume::AfterRestart => state.turn_outcome(session, 0, nudges, machine_fault),
+            };
+            (outcome, resume, session_is_live(state, session))
         })
         .await
     else {
@@ -876,7 +878,7 @@ async fn park(
         let Ok((outcome, live)) = daemon
             .read(loaded, move |state| {
                 (
-                    state.turn_outcome(session, 0, nudges, None),
+                    state.parked_outcome(session, nudges, None),
                     session_is_live(state, session),
                 )
             })

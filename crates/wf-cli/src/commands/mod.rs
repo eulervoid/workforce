@@ -3,6 +3,7 @@
 mod agent;
 mod check;
 mod comment;
+mod hold;
 mod init;
 mod item;
 mod log;
@@ -39,6 +40,7 @@ use crate::workspace::{Movable, Workspace};
 use agent::agent;
 use check::check;
 use comment::{comment, mentions, mentions_read};
+use hold::{hold, resume};
 use init::init;
 use item::item;
 use log::log;
@@ -228,6 +230,8 @@ pub fn run(cli: Cli, data: DataDir, cwd: &Path) -> anyhow::Result<()> {
             emit(json, &policy::preset(preset), |source| source.clone())
         }
         Command::Policy(command) => policy(json, command, &mut open(json, movable, data, cwd)?),
+        Command::Hold(args) => hold(json, &mut open(json, movable, data, cwd)?, args),
+        Command::Resume { device } => resume(json, &mut open(json, movable, data, cwd)?, device),
         Command::Rename { name } => rename(json, &name, &mut open(json, movable, data, cwd)?),
         Command::Log(args) => log(json, mode, &mut open(json, movable, data, cwd)?, args),
         Command::Stats => {

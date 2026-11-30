@@ -91,6 +91,8 @@ impl ActivityIndex {
             | EventBody::SessionUsage(_)
             | EventBody::SessionTime(_)
             | EventBody::MentionsRead(_)
+            | EventBody::HoldPlaced(_)
+            | EventBody::HoldLifted(_)
             | EventBody::Unknown { .. } => None,
         };
         self.entries.push(Entry { items, text });

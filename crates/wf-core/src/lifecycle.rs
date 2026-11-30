@@ -741,6 +741,28 @@ impl State {
         }
     }
 
+    /// What a parked session does next: as after a turn ([`State::turn_outcome`]), except that it
+    /// stays parked while a hold on the workforce or on its device stands, which wakes nothing.
+    pub fn parked_outcome(
+        &self,
+        session: SessionId,
+        nudges_allowed: u32,
+        machine_fault: Option<MachineFault>,
+    ) -> TurnOutcome {
+        let outcome = self.turn_outcome(session, 0, nudges_allowed, machine_fault);
+        let held = self
+            .session(session)
+            .is_some_and(|folded| self.held_on(folded.device()));
+        match outcome {
+            TurnOutcome::Continue | TurnOutcome::GiveUp if held => TurnOutcome::Park,
+            TurnOutcome::Close
+            | TurnOutcome::Park
+            | TurnOutcome::Continue
+            | TurnOutcome::GiveUp
+            | TurnOutcome::MachineFault(_) => outcome,
+        }
+    }
+
     /// Whether `session` is a live work session whose item waits on a dependency or on an open
     /// blocker, such as the session's own question. The runner parks such a session after its
     /// turn, and the dashboards show it as parked. `graph` is the dependency graph of this state,

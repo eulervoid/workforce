@@ -42,7 +42,15 @@ const COMMAND_GROUPS: &[&[&str]] = &[
         "fork", "target",
     ],
     &["item", "comment", "mentions", "review", "check", "inbox"],
-    &["agent", "harness", "session", "work", "permissions"],
+    &[
+        "agent",
+        "harness",
+        "session",
+        "work",
+        "permissions",
+        "hold",
+        "resume",
+    ],
     &["daemon", "sync", "invite", "join", "device"],
 ];
 
@@ -126,6 +134,21 @@ pub enum Command {
     Rename {
         /// The new name.
         name: String,
+    },
+    /// Pause work on the workforce, or with `--device` on one machine, without touching items.
+    ///
+    /// While a hold stands, no dispatcher starts a session in any role or wakes a parked one where
+    /// it covers. Running sessions go on until they end, approved work still merges, and `wf
+    /// session start` still starts one. `wf resume` lifts it.
+    Hold(HoldArgs),
+    /// Lift every hold on the workforce, or with `--device` on one machine.
+    ///
+    /// Work goes on once no hold covers it any more.
+    Resume {
+        /// Lift the holds on this machine, or on the one named: its name or the start of its key,
+        /// as `wf device list` shows them.
+        #[arg(long, num_args = 0..=1, value_name = "DEVICE")]
+        device: Option<Option<String>>,
     },
     /// Show or change the policy.
     #[command(subcommand)]
@@ -224,6 +247,21 @@ pub enum Command {
     /// output to the socket the daemon handed git for the fetch, as descriptor 3.
     #[command(hide = true)]
     GitBridge,
+}
+
+#[derive(Args)]
+pub struct HoldArgs {
+    /// Hold only this machine, or the one named: its name or the start of its key, as `wf device
+    /// list` shows them. Other machines go on. Only its principal holds a machine.
+    #[arg(long, num_args = 0..=1, value_name = "DEVICE")]
+    pub device: Option<Option<String>>,
+    /// Why, for whoever sees the hold.
+    #[arg(long)]
+    pub note: Option<String>,
+    /// Also stop the live sessions of this machine that the hold covers, as `wf session stop`
+    /// does: their items go back to open.
+    #[arg(long)]
+    pub stop: bool,
 }
 
 #[derive(Args)]
@@ -907,6 +945,9 @@ pub struct ItemFilterArgs {
     /// Only open items with a cancelled dependency; someone has to act to free them.
     #[arg(long)]
     pub stranded: bool,
+    /// Only open items that a hold on the workforce keeps sessions from starting on.
+    #[arg(long)]
+    pub held: bool,
 }
 
 #[derive(Args)]
@@ -950,7 +991,7 @@ pub enum ItemOrder {
 pub enum ItemGrouping {
     /// By state, in the order `draft`, `open`, `active`, `review`, `done`, `cancelled`.
     State,
-    /// Open items by `ready`, `claimed`, `blocked` and `stranded`; the rest as `not_open`.
+    /// Open items by `ready`, `claimed`, `blocked`, `held` and `stranded`; the rest as `not_open`.
     Readiness,
     /// By label, alphabetically; an item with several labels appears under each, and items
     /// without one under `unlabeled`.
@@ -964,16 +1005,17 @@ pub enum ItemGrouping {
 }
 
 impl ItemFilterArgs {
-    /// Whether an item passes the `--ready`, `--blocked` and `--stranded` filters; given together
-    /// they match any of them.
+    /// Whether an item passes the `--ready`, `--blocked`, `--held` and `--stranded` filters;
+    /// given together they match any of them.
     pub fn accepts(&self, readiness: Option<Readiness>) -> bool {
-        if !(self.ready || self.blocked || self.stranded) {
+        if !(self.ready || self.blocked || self.held || self.stranded) {
             return true;
         }
         match readiness {
             Some(Readiness::Ready) => self.ready,
             Some(Readiness::Claimed) => false,
             Some(Readiness::Blocked) => self.blocked,
+            Some(Readiness::Held(_)) => self.held,
             Some(Readiness::Stranded) => self.stranded,
             None => false,
         }

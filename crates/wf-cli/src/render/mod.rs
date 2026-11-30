@@ -16,6 +16,6 @@ pub use item::{
     item_icon_style, item_list, machine_notice_for, merging_label, search_hits,
 };
 pub use stats::{item_stats, stats, this_week, usage_stats};
-pub use status::{session, session_choice, status};
+pub use status::{hold_line, session, session_choice, status};
 pub use table::{agents, devices, inbox, log, members, mentions, sessions};
 pub(crate) use text::paint;

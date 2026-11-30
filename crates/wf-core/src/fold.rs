@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::crdt::{Lww, Stamp};
 use crate::event::{Change, CommentKind, Event, EventBody, InviteKind, ItemLinked, Link};
+use crate::hold::Hold;
 use crate::id::{CommentId, EventId, ItemId, SessionId};
 use crate::identity::DeviceKey;
 use crate::identity::{Actor, AgentId, Role};
@@ -107,6 +108,8 @@ impl State {
                     .map(|point| ForkState::starting_at(point.workforce, point.heads.clone())),
                 aliases,
                 announcements: BTreeMap::new(),
+                holds: BTreeMap::new(),
+                lifted_holds: BTreeSet::new(),
             });
             return;
         }
@@ -195,6 +198,8 @@ impl State {
                     | EventBody::TargetMoved(_)
                     | EventBody::MergeClaimed(_)
                     | EventBody::CheckRun(_)
+                    | EventBody::HoldPlaced(_)
+                    | EventBody::HoldLifted(_)
                     | EventBody::Unknown { .. }
             )
         {
@@ -496,6 +501,21 @@ impl State {
                     item.touch(stamp, &content.actor);
                     item.archived.set(None, stamp);
                 }
+            }
+            EventBody::HoldPlaced(placed) => {
+                workforce.holds.insert(
+                    id,
+                    Hold {
+                        id,
+                        scope: placed.scope,
+                        note: placed.note.clone(),
+                        by: workforce.canonical(&content.actor.principal()),
+                        placed: content.hlc,
+                    },
+                );
+            }
+            EventBody::HoldLifted(lifted) => {
+                workforce.lifted_holds.insert(lifted.hold);
             }
             EventBody::MentionsRead(read) => {
                 // Only a principal is mentioned in the inbox; what an agent or a daemon writes
