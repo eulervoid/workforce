@@ -4,6 +4,7 @@
 mod agent;
 mod detail;
 mod event;
+mod hold;
 mod inbox;
 mod item;
 mod merge;
@@ -14,6 +15,7 @@ mod status;
 pub use agent::*;
 pub use detail::*;
 pub use event::*;
+pub use hold::*;
 pub use inbox::*;
 pub use item::*;
 pub use merge::*;

@@ -127,6 +127,21 @@ pub enum Command {
         /// The new name.
         name: String,
     },
+    /// Pause work on the workforce, or with `--device` on one machine, without touching items.
+    ///
+    /// While a hold stands, no dispatcher starts a session in any role or wakes a parked one where
+    /// it covers. Running sessions go on until they end, approved work still merges, and `wf
+    /// session start` still starts one. `wf resume` lifts it.
+    Hold(HoldArgs),
+    /// Lift every hold on the workforce, or with `--device` on one machine.
+    ///
+    /// Work goes on once no hold covers it any more.
+    Resume {
+        /// Lift the holds on this machine, or on the one named: its name or the start of its key,
+        /// as `wf device list` shows them.
+        #[arg(long, num_args = 0..=1, value_name = "DEVICE")]
+        device: Option<Option<String>>,
+    },
     /// Show or change the policy.
     #[command(subcommand)]
     Policy(PolicyCommand),
@@ -224,6 +239,21 @@ pub enum Command {
     /// output to the socket the daemon handed git for the fetch, as descriptor 3.
     #[command(hide = true)]
     GitBridge,
+}
+
+#[derive(Args)]
+pub struct HoldArgs {
+    /// Hold only this machine, or the one named: its name or the start of its key, as `wf device
+    /// list` shows them. Other machines go on. Only its principal holds a machine.
+    #[arg(long, num_args = 0..=1, value_name = "DEVICE")]
+    pub device: Option<Option<String>>,
+    /// Why, for whoever sees the hold.
+    #[arg(long)]
+    pub note: Option<String>,
+    /// Also stop the live sessions of this machine that the hold covers, as `wf session stop`
+    /// does: their items go back to open.
+    #[arg(long)]
+    pub stop: bool,
 }
 
 #[derive(Args)]
