@@ -83,15 +83,15 @@ pub enum Turn {
 impl State {
     /// What `agent` would start on `device`, in the order the dispatcher takes it: reviews, then
     /// blockers to supervise, then work to diagnose, then work in dispatch order. Nothing when the
-    /// device or the agent has no free slot. What only `expired` sessions hold is free to take
-    /// over.
+    /// device or the agent has no free slot, or a hold on the workforce or the device stands.
+    /// What only `expired` sessions hold is free to take over.
     pub fn startable(
         &self,
         device: DeviceKey,
         agent: &AgentId,
         expired: &BTreeSet<SessionId>,
     ) -> Vec<(ItemId, SessionRole)> {
-        if !self.has_free_slot(device, agent) {
+        if self.held_on(device) || !self.has_free_slot(device, agent) {
             return Vec::new();
         }
         let reviews = self

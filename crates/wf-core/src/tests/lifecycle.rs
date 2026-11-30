@@ -341,6 +341,41 @@ fn a_turn_parks_while_the_item_waits_on_a_dependency() {
 }
 
 #[test]
+fn a_parked_session_stays_parked_while_a_hold_stands_and_a_working_one_goes_on() {
+    let mut scene = Scene::new();
+    let task = scene.item(create("task", "work"));
+    let session = scene.start(task);
+    scene.apply(moved(task, ItemState::Active));
+    let first = scene.item(create("task", "pick a database"));
+    scene.apply(depends_on(task, first));
+    let device = scene.fixture.devices[0].key();
+    let on_workforce = scene.apply(place_hold(crate::hold::HoldScope::Workforce));
+    let on_device = scene.apply(place_hold(crate::hold::HoldScope::Device(device)));
+
+    scene.apply(moved(first, ItemState::Done));
+    assert_eq!(
+        scene.state.turn_outcome(session, 0, 3, None),
+        TurnOutcome::Continue,
+        "a turn that ends under a hold goes on"
+    );
+    assert_eq!(
+        scene.state.parked_outcome(session, 3, None),
+        TurnOutcome::Park,
+        "nothing wakes a parked one"
+    );
+    scene.apply(lift_hold(&on_workforce));
+    assert_eq!(
+        scene.state.parked_outcome(session, 3, None),
+        TurnOutcome::Park
+    );
+    scene.apply(lift_hold(&on_device));
+    assert_eq!(
+        scene.state.parked_outcome(session, 3, None),
+        TurnOutcome::Continue
+    );
+}
+
+#[test]
 fn an_agent_finish_is_written_by_the_agent_and_an_interruption_by_the_daemon() {
     let mut scene = Scene::new();
     let task = scene.item(create("task", "work"));
