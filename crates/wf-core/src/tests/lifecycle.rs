@@ -350,10 +350,10 @@ fn a_turn_parks_while_the_item_waits_on_a_dependency() {
 #[test]
 fn a_parked_session_stays_parked_while_a_hold_stands_and_a_working_one_goes_on() {
     let mut scene = Scene::new();
-    let task = scene.item(create("task", "work"));
+    let task = scene.item(create("work"));
     let session = scene.start(task);
     scene.apply(moved(task, ItemState::Active));
-    let first = scene.item(create("task", "pick a database"));
+    let first = scene.item(create("pick a database"));
     scene.apply(depends_on(task, first));
     let device = scene.fixture.devices[0].key();
     let on_workforce = scene.apply(place_hold(crate::hold::HoldScope::Workforce));

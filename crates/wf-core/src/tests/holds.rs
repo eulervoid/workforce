@@ -106,7 +106,7 @@ fn a_hold_on_an_unbound_device_is_refused() {
 fn a_lift_names_a_hold_in_its_causal_past() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
-    let item = fixture.apply(&mut state, 0, 2_000, create("task", "not a hold"));
+    let item = fixture.apply(&mut state, 0, 2_000, create("not a hold"));
     let event = fixture.author(&state, 0, 2_001, lift_hold(&item));
     assert_eq!(
         receive(&mut state, event),
@@ -138,9 +138,9 @@ fn open_items_read_held_while_a_workforce_hold_stands_and_a_device_hold_is_no_re
         let item = state.item_including_archived(item.id().into()).unwrap();
         state.readiness(&state.dependency_graph(), item)
     };
-    let task = fixture.apply(&mut state, 0, 2_000, create("task", "work"));
-    let gone = fixture.apply(&mut state, 0, 2_001, create("task", "dropped"));
-    let stranded = fixture.apply(&mut state, 0, 2_002, create("task", "after dropped"));
+    let task = fixture.apply(&mut state, 0, 2_000, create("work"));
+    let gone = fixture.apply(&mut state, 0, 2_001, create("dropped"));
+    let stranded = fixture.apply(&mut state, 0, 2_002, create("after dropped"));
     fixture.apply(
         &mut state,
         0,

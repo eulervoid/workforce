@@ -374,9 +374,9 @@ fn the_hash_spreads_things_evenly_and_a_device_that_leaves_takes_only_its_own() 
 #[test]
 fn a_workforce_hold_starts_nothing_in_any_role_and_a_device_hold_nothing_on_that_device() {
     let mut scene = Scene::new();
-    let task: ItemId = scene.apply(0, create("task", "new")).id().into();
+    let task: ItemId = scene.apply(0, create("new")).id().into();
     let reviewed: ItemId = scene
-        .apply(0, create_reviewed("task", "reviewed", "light"))
+        .apply(0, create_reviewed("reviewed", "light"))
         .id()
         .into();
     let session: SessionId = scene.apply(0, start_session("coder", reviewed)).id().into();
