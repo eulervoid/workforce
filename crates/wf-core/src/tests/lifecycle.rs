@@ -75,6 +75,20 @@ fn a_work_session_moves_an_item_to_the_active_state_of_its_type() {
 }
 
 #[test]
+fn a_session_stopped_before_its_item_moved_leaves_the_item_where_it_was() {
+    let mut scene = Scene::new();
+    let task = scene.item(create("task", "work"));
+    let session = scene.start(task);
+    assert_eq!(
+        scene.state.after_end(session, EndReason::Cancelled, None),
+        Some(AfterEnd::Nothing)
+    );
+    scene.end(session, EndReason::Cancelled);
+    assert_eq!(scene.state.start_move(session), None);
+    assert_eq!(scene.state.live_state(task), Some(ItemState::Open));
+}
+
+#[test]
 fn ending_a_session_moves_its_item_by_why_it_ended() {
     let mut scene = Scene::new();
     let task = scene.item(create("task", "work"));
