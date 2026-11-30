@@ -645,13 +645,13 @@ fn edit_summary(body: &Body, change: &Change) -> (String, Option<String>) {
         Change::Priority(Some(priority)) => format!("set priority {priority}"),
         Change::Priority(None) => "cleared the priority".to_string(),
         Change::Lane(Some(lane)) => format!("moved it to lane {lane}"),
-        Change::Lane(None) => "moved it to its type's lane".to_string(),
+        Change::Lane(None) => "moved it to the policy's lane for tasks".to_string(),
         Change::Labels(change) => format!("labels {}", set_change(change)),
         Change::Requires(change) => format!("requires {}", set_change(change)),
         Change::ReviewLevel(Some(level)) => format!("review → {level}"),
-        Change::ReviewLevel(None) => "review → its type's level".to_string(),
+        Change::ReviewLevel(None) => "review → the policy's level for tasks".to_string(),
         Change::RecoveryLevel(Some(level)) => format!("recovery → {level}"),
-        Change::RecoveryLevel(None) => "recovery → its type's level".to_string(),
+        Change::RecoveryLevel(None) => "recovery → the policy's level for tasks".to_string(),
         Change::StepDone { step, done } => {
             let verb = if *done { "checked" } else { "unchecked" };
             return match step_ref(body, *step) {
