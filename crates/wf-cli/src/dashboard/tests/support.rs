@@ -170,6 +170,7 @@ pub(super) fn snapshot() -> Snapshot {
     };
     Snapshot {
         name: "workforce".to_owned(),
+        holds: Vec::new(),
         now_ms: NOW_MS,
         counts: Counts {
             live_sessions: 3,

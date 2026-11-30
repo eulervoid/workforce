@@ -42,7 +42,15 @@ const COMMAND_GROUPS: &[&[&str]] = &[
         "fork", "target",
     ],
     &["item", "comment", "mentions", "review", "check", "inbox"],
-    &["agent", "harness", "session", "work", "permissions"],
+    &[
+        "agent",
+        "harness",
+        "session",
+        "work",
+        "permissions",
+        "hold",
+        "resume",
+    ],
     &["daemon", "sync", "invite", "join", "device"],
 ];
 

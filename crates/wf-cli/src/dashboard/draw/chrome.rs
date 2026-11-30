@@ -96,6 +96,31 @@ pub(super) fn active_tab(label: String, app: &App) -> Vec<Span<'static>> {
     }
 }
 
+/// `⏸ the workforce held by @ada for 2h05m: the release is cut`: the holds on the workforce and
+/// this device that stand, one after the other.
+pub(super) fn held_line(app: &App) -> Line<'static> {
+    let now_ms = app.snapshot.now_ms;
+    let holds: Vec<String> = app
+        .snapshot
+        .holds
+        .iter()
+        .map(|hold| {
+            let placed_ms = u64::try_from(hold.since.as_millisecond()).unwrap_or(0);
+            let mut text = format!(
+                "{} held by {} for {}",
+                hold.scope_name(),
+                hold.by,
+                crate::text::duration(now_ms.saturating_sub(placed_ms))
+            );
+            if let Some(note) = &hold.note {
+                text.push_str(&format!(": {note}"));
+            }
+            text
+        })
+        .collect();
+    Line::from(format!(" ⏸ {}", holds.join(" · "))).style(theme::warning())
+}
+
 /// Draws the name of the project and the tabs; returns where the label of each tab went.
 pub(super) fn draw_header(frame: &mut Frame, app: &App, area: Rect) -> Vec<(Tab, Rect)> {
     let mut tabs = Vec::new();

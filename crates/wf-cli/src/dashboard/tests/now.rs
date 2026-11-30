@@ -4,7 +4,7 @@ use super::support::*;
 use crate::dashboard::app::{App, Effect, NowRow, Prompt, STATUS_LASTS_MS, Scroll, Tab};
 use crate::dashboard::snapshot::{Detail, InView, InboxEntry, MentionEntry, Snapshot};
 use crate::render;
-use crate::view::Flag;
+use crate::view::{Flag, HoldScopeView, HoldView};
 use jiff::tz::TimeZone;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use wf_core::id::{CommentId, HashId, ItemId, SessionId};
@@ -783,4 +783,47 @@ fn a_machine_fault_cut_short_in_its_row_is_in_full_in_the_detail_pane() {
         "{shown}"
     );
     assert!(shown.contains("resets at nine tomorrow"), "{shown}");
+}
+
+#[test]
+fn a_hold_on_the_workforce_or_this_device_shows_as_a_line_above_the_tabs() {
+    let since = |ago_ms: u64| jiff::Timestamp::from_millisecond((NOW_MS - ago_ms) as i64).unwrap();
+    let mut app = App::new(
+        Snapshot {
+            holds: vec![
+                HoldView {
+                    id: "h1".to_owned(),
+                    scope: HoldScopeView::Workforce,
+                    by: "@ada".to_owned(),
+                    since: since(2 * 60 * 60 * 1000),
+                    note: Some("the release is cut".to_owned()),
+                },
+                HoldView {
+                    id: "h2".to_owned(),
+                    scope: HoldScopeView::Device {
+                        device: "k3f9".to_owned(),
+                        name: "laptop".to_owned(),
+                    },
+                    by: "@ada".to_owned(),
+                    since: since(5 * 60 * 1000),
+                    note: None,
+                },
+            ],
+            ..snapshot()
+        },
+        TimeZone::UTC,
+    );
+    let shown = screen(&mut app, 100, 10);
+    let lines: Vec<&str> = shown.lines().collect();
+    assert!(
+        lines[0].contains(
+            "⏸ the workforce held by @ada for 2h00m: the release is cut · device laptop held by @ada for 5m"
+        ),
+        "{shown}"
+    );
+    assert!(lines[1].contains("workforce"), "the tabs below it: {shown}");
+
+    let mut app = App::new(snapshot(), TimeZone::UTC);
+    let shown = screen(&mut app, 100, 10);
+    assert!(!shown.contains('⏸'), "{shown}");
 }

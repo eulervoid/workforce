@@ -4,6 +4,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use wf_core::event::{Event, EventBody};
 use wf_core::graph::{DependencyGraph, Readiness};
+use wf_core::hold::HoldScope;
 use wf_core::id::{CommentId, EventId, HashId, ItemId, SessionId};
 use wf_core::identity::AgentId;
 use wf_core::identity::{Actor, DeviceKey};
@@ -47,6 +48,8 @@ pub struct Snapshot {
     pub flagged: Vec<Flag>,
     /// The other devices, with whether each is there.
     pub devices: Vec<view::DeviceStatus>,
+    /// The holds on the workforce or this device that stand, the oldest first.
+    pub holds: Vec<view::HoldView>,
     /// What waits for a commit that has not arrived from another device, one line each.
     pub awaiting_commits: Vec<String>,
     /// How the target branch of the principal's checkout differs from wf's, if it does.
@@ -507,6 +510,15 @@ impl Snapshot {
             flagged,
             awaiting_commits: view::awaiting_lines(state, awaited),
             devices,
+            holds: state
+                .holds()
+                .into_iter()
+                .filter(|hold| match hold.scope {
+                    HoldScope::Workforce => true,
+                    HoldScope::Device(device) => device == own,
+                })
+                .map(|hold| view::hold_view(state, hold))
+                .collect(),
             checkout_target,
             agents: match wanted.listing {
                 Some(Listing::Agents) => agents(state, graph, own),

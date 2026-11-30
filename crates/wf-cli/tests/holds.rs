@@ -22,8 +22,23 @@ fn holds_are_placed_and_lifted_by_scope_and_open_items_read_held_under_a_workfor
             .is_empty()
     );
 
+    let status = wf.run(&["status"]);
+    assert!(
+        status.contains("held: the workforce by @") && status.contains(": the release is cut"),
+        "{status}"
+    );
+    assert!(
+        status.contains("next: work here is held: `wf resume` lets it go on"),
+        "{status}"
+    );
+
     let on_device = wf.run(&["hold", "--device"]);
     assert!(on_device.contains("held device"), "{on_device}");
+    let holds = wf.json(&["status"])["holds"].clone();
+    assert_eq!(holds[0]["scope"], "workforce");
+    assert_eq!(holds[0]["note"], "the release is cut");
+    assert_eq!(holds[1]["scope"], "device");
+    assert!(holds[1]["device"].is_string(), "{holds}");
     let resumed = wf.run(&["resume"]);
     assert!(
         resumed.contains("lifted the hold on the workforce"),

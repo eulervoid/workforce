@@ -56,6 +56,9 @@ Piped, plain `wf` prints the help instead; `wf log --follow` prints the event st
 | `3 Agents` | this week's numbers, and each agent with its load and its live and latest sessions |
 | `4 Log` | the event stream, as `wf log --follow` prints it |
 
+While a hold on the workforce or this machine stands, a line above the tabs says so, with who
+placed it, for how long it has stood and why ([Pausing work](agents.md#pausing-work)).
+
 Each tab is a list with a detail. From 120 columns the detail sits right of the list and follows the
 selection; narrower, `enter` opens it and `esc` goes back. An item's detail shows its body, steps,
 comments and history; a session's detail is its live transcript, fetched from the machine it runs
@@ -287,6 +290,8 @@ next: 2 waiting on you: `wf inbox`
 
 It also flags what needs someone: stranded items, review steps no agent can take, items in a state
 the policy does not know.
+A `held:` line names each hold that stands ([Pausing work](agents.md#pausing-work)), by whom,
+since when and why.
 
 `wf status` first fast-forwards your checkout's `main` to merged work, as every command does. Under the
 workforce, a `target:` line says when your checkout's `main` and wf's still differ, with the git
