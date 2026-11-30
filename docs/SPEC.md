@@ -306,7 +306,7 @@ statement cannot be replayed into another workforce; an invite proof covers `wf/
 | 6 | `DeviceBound` | `invite: EventId`, `proof` by the invite key |
 | 7 | `DeviceProfile` | `name`, `hardware` (requirements in one string, comma or space separated), `agents: {agent → max_sessions}`, `max_sessions` |
 | 8 | `ForkAnnounced` | `Signed<ForkAnnounced>`: `to: WorkforceId`, `members` |
-| 9 | `TaskCreated` | `title`, `body`, `priority`, `lane`, `labels`, `requires`, `review`, `recovery`, `bundle`, `state` (*was `ItemCreated` with `item_type`, M2.4*) |
+| 9 | `TaskCreated` | `title`, `body`, `priority`, `lane`, `labels`, `requires`, `review`, `recovery`, `state` (*was `ItemCreated` with `item_type` and without `recovery`, M2.4*) |
 | 10 | `TaskEdited` | `task`, `changes`: `Title`, `Body`, `Priority`, `Lane`, `Labels`, `Requires` (set changes), `ReviewLevel`, `StepDone{step, done}`, `RecoveryLevel`, `Bundle(Option<BundleId>)` |
 | 11 | `TaskMoved` | `task`, `to: ItemState`, `by_session: Option<SessionId>`, `because: Option<CommentId>` |
 | 12 | `TaskLinked` | `task`, `depends_on: SetChange<TaskId>` |
@@ -626,8 +626,9 @@ not nest.
   member stays done; an active one keeps its session until that ends, and is then open and held; a
   member in review waits there, as nothing starts its review. `wf bundle add --draft` creates a
   bundle in `draft`, so a plan can be written into it and released at once.
-* **Membership** is a field of the task, `bundle`: a register set by `TaskCreated` and by the
-  `TaskEdited` change `Bundle(Option<BundleId>)`, the latest by `(hlc, EventId)` winning, so a task
+* **Membership** is a field of the task, `bundle`: a register set by the `TaskEdited` change
+  `Bundle(Option<BundleId>)` (`wf task add --bundle` writes it right after the `TaskCreated`, so
+  bundles need no second change of its layout), the latest by `(hlc, EventId)` winning, so a task
   is in one bundle without a rule to keep. It is admitted when the bundle is in the causal past and
   not archived.
 * **Priority** ranks bundles: the dispatch order (section 9) sorts by the priority of an item's
