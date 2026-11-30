@@ -3,7 +3,7 @@ source: crates/wf-cli/tests/schemas.rs
 expression: "Envelope::new(&found)"
 ---
 {
-  "schema": 11,
+  "schema": 12,
   "data": [
     {
       "item": {

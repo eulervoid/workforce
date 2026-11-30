@@ -22,7 +22,6 @@ const ITEM_SUBCOMMANDS: &[&str] = &["show", "list", "check", "path"];
 const DRAFT_VALUED_FLAGS: &[&str] = &[
     "--title",
     "-t",
-    "--type",
     "--body",
     "--priority",
     "--lane",
