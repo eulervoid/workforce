@@ -70,7 +70,7 @@ fn a_work_session_moves_its_item_to_active() {
 #[test]
 fn a_session_stopped_before_its_item_moved_leaves_the_item_where_it_was() {
     let mut scene = Scene::new();
-    let task = scene.item(create("task", "work"));
+    let task = scene.item(create("work"));
     let session = scene.start(task);
     assert_eq!(
         scene.state.after_end(session, EndReason::Cancelled, None),
