@@ -1,4 +1,5 @@
 use crate::event::{Event, EventBody, HoldPlaced};
+use crate::graph::{HeldBy, Readiness};
 use crate::hold::HoldScope;
 use crate::id::EventId;
 use crate::identity::Actor;
@@ -127,4 +128,49 @@ fn concurrent_lifts_of_one_hold_are_both_admitted_in_either_order() {
         }
         assert!(state.holds().is_empty());
     }
+}
+
+#[test]
+fn open_items_read_held_while_a_workforce_hold_stands_and_a_device_hold_is_no_readiness() {
+    let fixture = Fixture::new(1);
+    let mut state = fixture.state();
+    let readiness = |state: &State, item: &Event| {
+        let item = state.item_including_archived(item.id().into()).unwrap();
+        state.readiness(&state.dependency_graph(), item)
+    };
+    let task = fixture.apply(&mut state, 0, 2_000, create("task", "work"));
+    let gone = fixture.apply(&mut state, 0, 2_001, create("task", "dropped"));
+    let stranded = fixture.apply(&mut state, 0, 2_002, create("task", "after dropped"));
+    fixture.apply(
+        &mut state,
+        0,
+        2_003,
+        depends_on(stranded.id().into(), gone.id().into()),
+    );
+    fixture.apply(
+        &mut state,
+        0,
+        2_004,
+        moved(gone.id().into(), ItemState::Cancelled),
+    );
+    let device = fixture.devices[0].key();
+    let on_device = fixture.apply(&mut state, 0, 2_005, place_hold(HoldScope::Device(device)));
+    assert_eq!(readiness(&state, &task), Some(Readiness::Ready));
+
+    let on_workforce = fixture.apply(&mut state, 0, 2_006, place_hold(HoldScope::Workforce));
+    assert_eq!(
+        readiness(&state, &task),
+        Some(Readiness::Held(HeldBy::Workforce))
+    );
+    assert!(state.ready_items().is_empty());
+    assert_eq!(readiness(&state, &stranded), Some(Readiness::Stranded));
+    assert_eq!(
+        readiness(&state, &gone),
+        None,
+        "only open items have a readiness"
+    );
+
+    fixture.apply(&mut state, 0, 2_007, lift_hold(&on_workforce));
+    fixture.apply(&mut state, 0, 2_008, lift_hold(&on_device));
+    assert_eq!(readiness(&state, &task), Some(Readiness::Ready));
 }

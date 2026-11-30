@@ -31,6 +31,7 @@ fn readiness_icon(readiness: Readiness) -> &'static str {
         Readiness::Ready => "○",
         Readiness::Claimed => "◐",
         Readiness::Blocked => "⊘",
+        Readiness::Held(_) => "⏸",
         Readiness::Stranded => "⚠",
     }
 }
@@ -46,9 +47,11 @@ pub fn item_icon(
         (Some(Waiting::Blocker), _) => "⧗",
         (Some(Waiting::ChangeRequests), _) => "△",
         (None, Some(Readiness::Stranded)) => "⚠",
-        (None, Some(Readiness::Ready | Readiness::Claimed | Readiness::Blocked) | None) => {
-            state_icon(state)
-        }
+        (
+            None,
+            Some(Readiness::Ready | Readiness::Claimed | Readiness::Blocked | Readiness::Held(_))
+            | None,
+        ) => state_icon(state),
     }
 }
 
@@ -62,9 +65,11 @@ pub fn item_icon_style(
         (Some(Waiting::Blocker), _) => theme::attention(),
         (Some(Waiting::ChangeRequests), _) => theme::warning(),
         (None, Some(Readiness::Stranded)) => theme::readiness(Readiness::Stranded),
-        (None, Some(Readiness::Ready | Readiness::Claimed | Readiness::Blocked) | None) => {
-            theme::state(state)
-        }
+        (
+            None,
+            Some(Readiness::Ready | Readiness::Claimed | Readiness::Blocked | Readiness::Held(_))
+            | None,
+        ) => theme::state(state),
     }
 }
 

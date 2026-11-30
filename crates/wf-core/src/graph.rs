@@ -36,8 +36,7 @@ pub struct UnfinishedDependency {
 }
 
 /// What an open item is waiting for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Readiness {
     /// Every dependency is done and no session works on the item.
     Ready,
@@ -46,8 +45,37 @@ pub enum Readiness {
     /// Some dependency is not done yet, or a blocker on the item is open; no dependency was
     /// cancelled.
     Blocked,
+    /// Nothing starts a session on the item until what holds it changes; no dependency was
+    /// cancelled.
+    Held(HeldBy),
     /// Some dependency was cancelled, so waiting will not free the item; someone has to act.
     Stranded,
+}
+
+/// What holds an open item, so that no session starts on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum HeldBy {
+    /// A hold on the workforce stands (SPEC §9, Holds).
+    Workforce,
+}
+
+impl Readiness {
+    /// The name in `wf item list --group-by readiness` and in JSON.
+    pub fn name(self) -> &'static str {
+        match self {
+            Readiness::Ready => "ready",
+            Readiness::Claimed => "claimed",
+            Readiness::Blocked => "blocked",
+            Readiness::Held(_) => "held",
+            Readiness::Stranded => "stranded",
+        }
+    }
+}
+
+impl Serialize for Readiness {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.name())
+    }
 }
 
 impl DependencyGraph {
@@ -151,6 +179,8 @@ impl State {
                 .any(|dependency| dependency.state == Some(ItemState::Cancelled))
             {
                 Readiness::Stranded
+            } else if self.workforce_held() {
+                Readiness::Held(HeldBy::Workforce)
             } else if !unfinished.is_empty() || item.has_open_blocker() {
                 Readiness::Blocked
             } else if self.holder(item.id(), &SessionRole::Work).is_some() {
@@ -162,7 +192,7 @@ impl State {
     }
 
     /// `ready(i) ⇔ cat(i) = open ∧ every dependency is done ∧ no open blocker on i ∧ no live
-    /// session holds i`.
+    /// session holds i ∧ no workforce hold stands`.
     pub fn is_ready(&self, graph: &DependencyGraph, item: &Item) -> bool {
         self.readiness(graph, item) == Some(Readiness::Ready)
     }

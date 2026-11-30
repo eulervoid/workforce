@@ -907,6 +907,9 @@ pub struct ItemFilterArgs {
     /// Only open items with a cancelled dependency; someone has to act to free them.
     #[arg(long)]
     pub stranded: bool,
+    /// Only open items that a hold on the workforce keeps sessions from starting on.
+    #[arg(long)]
+    pub held: bool,
 }
 
 #[derive(Args)]
@@ -950,7 +953,7 @@ pub enum ItemOrder {
 pub enum ItemGrouping {
     /// By state, in the order `draft`, `open`, `active`, `review`, `done`, `cancelled`.
     State,
-    /// Open items by `ready`, `claimed`, `blocked` and `stranded`; the rest as `not_open`.
+    /// Open items by `ready`, `claimed`, `blocked`, `held` and `stranded`; the rest as `not_open`.
     Readiness,
     /// By label, alphabetically; an item with several labels appears under each, and items
     /// without one under `unlabeled`.
@@ -964,16 +967,17 @@ pub enum ItemGrouping {
 }
 
 impl ItemFilterArgs {
-    /// Whether an item passes the `--ready`, `--blocked` and `--stranded` filters; given together
-    /// they match any of them.
+    /// Whether an item passes the `--ready`, `--blocked`, `--held` and `--stranded` filters;
+    /// given together they match any of them.
     pub fn accepts(&self, readiness: Option<Readiness>) -> bool {
-        if !(self.ready || self.blocked || self.stranded) {
+        if !(self.ready || self.blocked || self.held || self.stranded) {
             return true;
         }
         match readiness {
             Some(Readiness::Ready) => self.ready,
             Some(Readiness::Claimed) => false,
             Some(Readiness::Blocked) => self.blocked,
+            Some(Readiness::Held(_)) => self.held,
             Some(Readiness::Stranded) => self.stranded,
             None => false,
         }
