@@ -194,6 +194,13 @@ impl App {
             });
             return Acted::Handled;
         }
+        // On the selected mention, whether its item is a task or a bundle.
+        if key.code == KeyCode::Char('M') {
+            return Acted::from(
+                self.mentions_to_read()
+                    .map(|(item, up_to)| Effect::MarkMentionsRead { item, up_to }),
+            );
+        }
         if self.marked_items().is_empty()
             && let Some(bundle) = self.bundle_subject()
         {
@@ -287,10 +294,6 @@ impl App {
                     url: url.to_owned(),
                 }))
             }
-            KeyCode::Char('M') => Acted::from(
-                self.mentions_to_read()
-                    .map(|(item, up_to)| Effect::MarkMentionsRead { item, up_to }),
-            ),
             KeyCode::Char('x') => {
                 let Some(session) = self.session_subject() else {
                     return Acted::Unhandled;

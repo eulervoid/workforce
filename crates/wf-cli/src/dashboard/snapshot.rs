@@ -233,10 +233,34 @@ pub enum InboxEntry {
 /// A comment that mentions a principal, who has not answered it or marked it read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MentionEntry {
-    pub item: ItemRefView,
+    pub item: Mentioned,
     pub comment: CommentId,
     pub by: String,
     pub text: String,
+}
+
+/// The item a mention is on: a task, or a bundle.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Mentioned {
+    Task(ItemRefView),
+    Bundle(view::BundleRefView),
+}
+
+impl Mentioned {
+    pub fn id(&self) -> ItemId {
+        match self {
+            Mentioned::Task(task) => task.id.into(),
+            Mentioned::Bundle(bundle) => bundle.id.into(),
+        }
+    }
+
+    /// The detail that opens the item.
+    pub fn detail(&self) -> Detail {
+        match self {
+            Mentioned::Task(task) => Detail::Item(task.id),
+            Mentioned::Bundle(bundle) => Detail::Bundle(bundle.id),
+        }
+    }
 }
 
 /// What tells an entry that waits apart from the others, across refreshes.
@@ -746,7 +770,13 @@ fn mentions(
             let InboxWaiting::Mention { comment } = entry.waiting else {
                 return None;
             };
-            let item = item_ref(state, entry.item)?;
+            let item = match (state.task_id(entry.item), state.bundle_id(entry.item)) {
+                (Some(_), _) => Mentioned::Task(item_ref(state, entry.item)?),
+                (None, Some(bundle)) => {
+                    Mentioned::Bundle(view::bundle_ref_view(state.bundle(bundle)?))
+                }
+                (None, None) => return None,
+            };
             let (by, text) = event(EventId::from(comment))
                 .map(|event| {
                     // A mention is a comment; anything else has no text to quote.

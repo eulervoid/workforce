@@ -1466,13 +1466,10 @@ fn comment(workspace: &mut Workspace, item: ItemId, text: String) -> anyhow::Res
 
 fn mark_mentions_read(
     workspace: &mut Workspace,
-    item: TaskId,
+    item: ItemId,
     up_to: CommentId,
 ) -> anyhow::Result<String> {
-    workspace.author(EventBody::MentionsRead(MentionsRead {
-        item: item.into(),
-        up_to,
-    }))?;
+    workspace.author(EventBody::MentionsRead(MentionsRead { item, up_to }))?;
     Ok(format!("marked the mentions on #{} read", item.short()))
 }
 

@@ -8,7 +8,7 @@ use ratatui::layout::Position;
 use ratatui::style::Style;
 use ratatui::text::Line;
 use wf_core::graph::Readiness;
-use wf_core::id::{BundleId, CommentId, SessionId, TaskId};
+use wf_core::id::{BundleId, CommentId, ItemId, SessionId, TaskId};
 use wf_core::search::{Query, SearchedText};
 use wf_core::session::{CommitId, GitOid};
 use wf_daemon::proto::TranscriptCopy;
@@ -31,7 +31,7 @@ use crate::cli::{TaskGrouping, TaskOrder};
 use crate::dashboard::diff::{Changes, DiffPane, LineComment};
 use crate::dashboard::draw;
 use crate::dashboard::snapshot::{
-    Detail, InView, InboxEntry, InboxKey, ItemListing, Listing, MentionEntry, MovedBack,
+    Detail, InView, InboxEntry, InboxKey, ItemListing, Listing, MentionEntry, Mentioned, MovedBack,
     SessionInfo, Snapshot, Wanted,
 };
 use crate::dashboard::transcript_lines::{self, TranscriptLines};
@@ -915,7 +915,7 @@ impl App {
                 | InboxEntry::UnrelatedTarget { .. }
                 | InboxEntry::RewrittenOrigin { .. } => None,
             },
-            NowRow::Mention(comment) => Some(Detail::Item(self.mention(*comment)?.item.id)),
+            NowRow::Mention(comment) => Some(self.mention(*comment)?.item.detail()),
             NowRow::Session(session) => Some(
                 self.session_info(*session)
                     .map_or(Detail::Session(*session), |info| Detail::Item(info.item)),
@@ -998,19 +998,19 @@ impl App {
     /// The mentions the key that marks them read acts on, while the list has the keys and a
     /// mention is selected on the Now tab: its item, and the newest mention listed on it, which
     /// they are marked read up to. One written since the snapshot still waits.
-    pub fn mentions_to_read(&self) -> Option<(TaskId, CommentId)> {
+    pub fn mentions_to_read(&self) -> Option<(ItemId, CommentId)> {
         if self.tab != Tab::Now || !self.list_has_keys() {
             return None;
         }
         let NowRow::Mention(comment) = self.now.selection.get()? else {
             return None;
         };
-        let item = self.mention(*comment)?.item.id;
+        let item = self.mention(*comment)?.item.id();
         let newest = self
             .snapshot
             .mentions
             .iter()
-            .rfind(|mention| mention.item.id == item)?;
+            .rfind(|mention| mention.item.id() == item)?;
         Some((item, newest.comment))
     }
 
@@ -1193,7 +1193,15 @@ impl App {
                 | InboxEntry::UnrelatedTarget { .. }
                 | InboxEntry::RewrittenOrigin { .. } => None,
             })
-            .chain(snapshot.mentions.iter().map(|mention| &mention.item))
+            .chain(
+                snapshot
+                    .mentions
+                    .iter()
+                    .filter_map(|mention| match &mention.item {
+                        Mentioned::Task(task) => Some(task),
+                        Mentioned::Bundle(_) => None,
+                    }),
+            )
             .map(|item| (item.id, item.title.as_str()));
         let listed = snapshot
             .items

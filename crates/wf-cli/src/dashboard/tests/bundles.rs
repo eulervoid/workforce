@@ -5,17 +5,18 @@ use std::collections::BTreeMap;
 use super::support::*;
 use crate::cli::TaskGrouping;
 use crate::dashboard::act;
-use crate::dashboard::app::{App, BundleField, Effect, ItemRow, Prompt};
+use crate::dashboard::app::{App, BundleField, Effect, ItemRow, NowRow, Prompt};
 use crate::dashboard::snapshot::{Detail, InView, Snapshot, Sources};
 use crate::view::{BundleRefView, BundleSummary, ItemGroup, ItemSummary, ProgressView};
 use ratatui::crossterm::event::KeyCode;
 use wf_core::event::{BundleChange, BundleCreated, BundleEdited, BundleMoved, Change, EventBody};
 use wf_core::graph::{HeldBy, Readiness};
-use wf_core::id::HashId;
 use wf_core::id::{BundleId, TaskId};
+use wf_core::id::{CommentId, HashId};
+use wf_core::identity::Actor;
 use wf_core::item::{BundleState, Priority, TaskState};
-use wf_core::state::State;
-use wf_core::testing::{Fixture, create, edit};
+use wf_core::state::{State, Trust};
+use wf_core::testing::{Fixture, comment, create, edit};
 
 fn bundle_id(seed: u8) -> BundleId {
     BundleId::from_bytes([seed; 32])
@@ -469,5 +470,46 @@ fn the_edit_menu_of_a_task_takes_it_out_of_its_bundle_and_puts_it_back() {
             wf_core::item::TaskEntry::Archived(_) => None,
         }),
         Some(Some(planned.bundle))
+    );
+}
+
+#[test]
+fn a_mention_on_a_bundle_shows_in_the_inbox_names_the_bundle_and_opens_it() {
+    let mut planned = Planned::new();
+    let daemon = Actor::Daemon(planned.fixture.founder.key());
+    let mention = planned.fixture.author_as(
+        &planned.state,
+        0,
+        daemon,
+        2_000,
+        comment(planned.bundle, "@ada the plan needs a decision"),
+    );
+    let comment = CommentId::from(mention.id());
+    planned.state.receive(mention, Trust::Untrusted).unwrap();
+    planned.refresh();
+    press(&mut planned.app, KeyCode::Char('1'));
+    let shown = screen(&mut planned.app, 72, 20);
+    assert!(
+        shown.contains(&format!("@ bundle #{}", planned.bundle.short())),
+        "{shown}"
+    );
+
+    assert_eq!(
+        planned.app.now_rows(),
+        vec![NowRow::Mention(comment)],
+        "the mention is all that waits"
+    );
+    press(&mut planned.app, KeyCode::Char('g'));
+    assert_eq!(
+        press(&mut planned.app, KeyCode::Char('M')),
+        Some(Effect::MarkMentionsRead {
+            item: planned.bundle.into(),
+            up_to: comment,
+        })
+    );
+    press(&mut planned.app, KeyCode::Enter);
+    assert_eq!(
+        planned.app.wanted().detail,
+        Some(Detail::Bundle(planned.bundle))
     );
 }
