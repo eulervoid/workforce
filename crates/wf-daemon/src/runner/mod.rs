@@ -44,6 +44,7 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 use wf_core::claims::ItemClaimed;
 use wf_core::event::{Event, EventBody};
+use wf_core::graph::Blocked;
 use wf_core::id::{HashId, SessionId, TaskId, WorkforceId};
 use wf_core::identity::Actor;
 use wf_core::lifecycle::Interruption;
@@ -87,6 +88,8 @@ pub enum SessionError {
     Archived(TaskId),
     #[error(transparent)]
     Claimed(#[from] ItemClaimed),
+    #[error(transparent)]
+    Blocked(#[from] Blocked),
     #[error("a {} session is already starting on #{}", .1.name(), .0.short())]
     Starting(TaskId, SessionRole),
     #[error("commit {} has not arrived from the device that has it yet", .0.short())]
@@ -177,6 +180,7 @@ impl SessionError {
             | Self::UnknownItem(_)
             | Self::Archived(_)
             | Self::Claimed(_)
+            | Self::Blocked(_)
             | Self::Starting(..)
             | Self::AwaitingCommit(_)
             | Self::UnknownSession(_)

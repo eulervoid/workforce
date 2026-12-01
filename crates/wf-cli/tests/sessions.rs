@@ -4552,6 +4552,30 @@ async fn an_item_with_a_live_session_is_not_started_twice() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_task_that_waits_for_its_dependency_is_not_started_by_hand() {
+    let world = World::new("hang\n").await;
+    let first = world.wf.add(&["--title", "Pick a hash", "--draft"]);
+    let task = world.wf.add(&["--title", "Sync feeds", "--draft"]);
+    world
+        .wf
+        .run(&["task", "link", short(&task), "--depends-on", short(&first)]);
+    world.wf.run(&["task", "open", short(&task)]);
+    let message = world
+        .wf
+        .fail(&["session", "start", short(&task), "--agent", "coder"]);
+    assert!(
+        message.contains(&format!(
+            "#{} is blocked: it depends on #{} (draft), which is not done",
+            short(&task),
+            short(&first)
+        )),
+        "{message}"
+    );
+    assert!(world.sessions().is_empty());
+    assert_eq!(world.item(&task)["state"], "open");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_session_token_acts_for_the_session_and_never_for_the_principal() {
     use wf_core::event::{Commented, EventBody, Reviewed, TaskMoved};
     use wf_core::identity::Actor;

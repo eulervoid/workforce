@@ -175,6 +175,9 @@ impl Daemon {
             .ok_or_else(|| SessionError::Starting(item, role.clone()))?;
         drop(self.starts_held.read().await);
         let state = self.snapshot(loaded).await?;
+        if role == SessionRole::Work {
+            state.ensure_unblocked(item)?;
+        }
         let setup = self.setup(&state, workforce, agent, item, &role)?;
         let presence = self.presence_now();
         let takeover =

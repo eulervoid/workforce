@@ -816,7 +816,11 @@ steps first (more checked steps first when equal), then oldest, then id. A plain
 default the policy's `default_agent`): a review when the task awaits one, otherwise work. The review
 is of the step named by `--step`; without it, of the only open step that no live session holds, or
 else of the unnamed one. When several are open and none fits, a terminal offers them in a picker, and
-a script is told the open steps. Supervision and diagnosis need hosted `start = auto` agents.
+a script is told the open steps. Supervision and diagnosis need hosted `start = auto` agents. Work
+does not start on a blocked task, not even by hand, since its session would only wait: the daemon
+refuses it while a dependency is not done or a blocker on it is open, naming which
+(`State::ensure_unblocked`), and the dashboard says so at once, or offers a blocked draft only for
+release to the dispatcher. A hold does not refuse a start by hand (section 9).
 
 **Placement across devices.** The dispatch target stays an agent; any device that hosts it with a
 free slot may run it. Claims (above) keep two devices from working on one thing for long, and

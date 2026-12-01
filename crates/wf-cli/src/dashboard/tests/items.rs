@@ -10,7 +10,7 @@ use crate::theme;
 use crate::view::{ItemGroup, ItemSummary, Waiting};
 use ratatui::crossterm::event::KeyCode;
 use ratatui::style::{Color, Modifier, Style};
-use wf_core::id::{SessionId, TaskId};
+use wf_core::id::{HashId, SessionId, TaskId};
 use wf_core::item::{Priority, TaskState};
 use wf_core::name::AgentName;
 
@@ -785,5 +785,44 @@ fn an_item_row_shows_an_open_blocker_and_open_change_requests_in_place_of_its_st
     assert_eq!(
         icon_of("Cache the policy"),
         ("◐", look(Style::from(theme::state(TaskState::Active))))
+    );
+}
+
+#[test]
+fn s_on_a_blocked_task_says_so_and_offers_a_blocked_draft_only_for_release() {
+    use crate::dashboard::act;
+    use wf_core::testing::{Fixture, create, depends_on, moved};
+
+    let fixture = Fixture::new(1);
+    let mut state = fixture.state();
+    let first: TaskId = fixture
+        .apply(&mut state, 0, 1_000, create("Pick a hash"))
+        .id()
+        .into();
+    let task: TaskId = fixture
+        .apply(&mut state, 0, 1_001, create("Sync feeds"))
+        .id()
+        .into();
+    fixture.apply(&mut state, 0, 1_002, depends_on(task, first));
+    let (device, principal) = (fixture.devices[0].key(), fixture.founder.key());
+
+    let refused = act::starters(&state, device, principal, task).unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        format!(
+            "#{} is blocked: it depends on #{} (open), which is not done",
+            task.short(),
+            first.short()
+        )
+    );
+
+    fixture.apply(&mut state, 0, 1_003, moved(task, TaskState::Draft));
+    assert_eq!(
+        act::starters(&state, device, principal, task).unwrap(),
+        Choice::Start {
+            item: task,
+            starters: vec![Starter::Dispatcher],
+            index: 0,
+        }
     );
 }

@@ -1,6 +1,6 @@
 use crate::crdt::SetChange;
 use crate::event::Change;
-use crate::graph::Readiness;
+use crate::graph::{Blocked, Readiness, UnfinishedDependency};
 use crate::id::{HashId, TaskId};
 use crate::item::{TaskEntry, TaskState, WrittenIn};
 use crate::name::Label;
@@ -82,6 +82,50 @@ fn a_task_waits_for_the_task_it_depends_on() {
 
     fixture.apply(&mut state, 0, 2_003, moved(first, TaskState::Done));
     assert_eq!(ready_ids(&state), vec![task]);
+}
+
+#[test]
+fn no_work_starts_on_a_blocked_task() {
+    let fixture = Fixture::new(1);
+    let mut state = fixture.state();
+    let task = item_id(&fixture.apply(&mut state, 0, 2_000, create("Implement feed sync")));
+    let first = item_id(&fixture.apply(&mut state, 0, 2_001, create("Pick a hash")));
+    fixture.apply(&mut state, 0, 2_002, depends_on(task, first));
+    let refused = state.ensure_unblocked(task);
+    assert_eq!(
+        refused,
+        Err(Blocked::Dependencies {
+            task,
+            unfinished: vec![UnfinishedDependency {
+                item: first,
+                state: Some(TaskState::Open),
+            }],
+        })
+    );
+    assert_eq!(
+        refused.unwrap_err().to_string(),
+        format!(
+            "#{} is blocked: it depends on #{} (open), which is not done",
+            task.short(),
+            first.short()
+        )
+    );
+
+    fixture.apply(&mut state, 0, 2_003, moved(first, TaskState::Done));
+    assert_eq!(state.ensure_unblocked(task), Ok(()));
+
+    let question = fixture.apply(&mut state, 0, 2_004, blocker(task, "which hash?"));
+    assert_eq!(
+        state.ensure_unblocked(task),
+        Err(Blocked::OpenBlocker { task })
+    );
+    fixture.apply(
+        &mut state,
+        0,
+        2_005,
+        resolving(task, "blake3", &[question.id().into()]),
+    );
+    assert_eq!(state.ensure_unblocked(task), Ok(()));
 }
 
 #[test]

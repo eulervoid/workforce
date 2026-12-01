@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 
 use crate::crdt::Stamp;
-use crate::id::{BundleId, TaskId};
-use crate::item::{Task, TaskState};
+use crate::id::{BundleId, HashId, TaskId};
+use crate::item::{Task, TaskEntry, TaskState};
 use crate::session::SessionRole;
 use crate::state::State;
 
@@ -33,6 +33,40 @@ pub struct UnfinishedDependency {
     pub item: TaskId,
     /// `None` when the dependency has not arrived yet.
     pub state: Option<TaskState>,
+}
+
+/// Why no work session starts on a task, not even by hand: it would only wait for what others
+/// have to do first.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum Blocked {
+    #[error(
+        "#{} is blocked: it depends on {}, which {} not done",
+        .task.short(),
+        dependency_list(.unfinished),
+        if .unfinished.len() == 1 { "is" } else { "are" }
+    )]
+    Dependencies {
+        task: TaskId,
+        unfinished: Vec<UnfinishedDependency>,
+    },
+    #[error(
+        "#{} is blocked: a blocker on it is open; answer it with `wf comment {} --resolve-blockers`",
+        .task.short(),
+        .task.short()
+    )]
+    OpenBlocker { task: TaskId },
+}
+
+/// `#a (draft), #b (cancelled)`.
+fn dependency_list(unfinished: &[UnfinishedDependency]) -> String {
+    unfinished
+        .iter()
+        .map(|dependency| {
+            let state = dependency.state.map_or("not here yet", TaskState::name);
+            format!("#{} ({state})", dependency.item.short())
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// What an open item is waiting for.
@@ -167,6 +201,24 @@ impl State {
                 })
             })
             .collect()
+    }
+
+    /// Refuses a work session on `task` while a dependency is not done or a blocker on it is open,
+    /// for a session there would only wait ([`State::session_waits`]). A hold does not refuse it:
+    /// a start by hand goes on under a hold, as the principal decides.
+    pub fn ensure_unblocked(&self, task: TaskId) -> Result<(), Blocked> {
+        let unfinished = self.unfinished_dependencies(&self.dependency_graph(), task);
+        if !unfinished.is_empty() {
+            return Err(Blocked::Dependencies { task, unfinished });
+        }
+        let blocker_open = match self.task(task) {
+            Some(TaskEntry::Live(live)) => live.item().has_open_blocker(),
+            Some(TaskEntry::Archived(_)) | None => false,
+        };
+        if blocker_open {
+            return Err(Blocked::OpenBlocker { task });
+        }
+        Ok(())
     }
 
     /// Where an open item stands with its dependencies; `None` for items that are not open.

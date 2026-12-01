@@ -15,6 +15,7 @@ use wf_core::event::{
     MentionsRead, TaskEdited, TaskMoved,
 };
 use wf_core::id::{BundleId, CommentId, HashId, ItemId, SessionId, TaskId};
+use wf_core::identity::{DeviceKey, PrincipalKey};
 use wf_core::item::{Bundle, BundleState, Priority, Task, TaskEntry, TaskState};
 use wf_core::name::{AgentName, Label, LaneName, Requirement};
 use wf_core::policy::Policy;
@@ -89,9 +90,12 @@ pub fn carry_out(
             )?;
             Ok(Outcome::Did(copied(&text)))
         }
-        Effect::ChooseStart { item } => {
-            Ok(Outcome::Ask(Prompt::Choose(starters(workspace, item)?)))
-        }
+        Effect::ChooseStart { item } => Ok(Outcome::Ask(Prompt::Choose(starters(
+            workspace.state(),
+            workspace.device_key(),
+            workspace.principal(),
+            item,
+        )?))),
         Effect::ChooseField { items } => Ok(Outcome::Ask(Prompt::Choose(fields(
             workspace.state(),
             &items,
@@ -221,17 +225,26 @@ pub fn carry_out(
 }
 
 /// The agents of the principal of this machine, the policy's default agent first. A draft can be
-/// released for the dispatcher too, which comes first. An item that a live session holds is
+/// released for the dispatcher too, which comes first. A blocked item is refused right away, or
+/// for a draft only released ([`State::ensure_unblocked`]). An item that a live session holds is
 /// refused right away, before a starter is picked for nothing, unless the daemon could take it
 /// over: whether its device is gone, the daemon answers.
-fn starters(workspace: &Workspace, item: TaskId) -> anyhow::Result<Choice> {
-    let state = workspace.state();
-    state.ensure_takeable(item, &SessionRole::Work, workspace.device_key())?;
+pub(super) fn starters(
+    state: &State,
+    device: DeviceKey,
+    principal: PrincipalKey,
+    item: TaskId,
+) -> anyhow::Result<Choice> {
+    state.ensure_takeable(item, &SessionRole::Work, device)?;
     let draft = matches!(
         state.task(item),
         Some(TaskEntry::Live(live)) if live.state() == TaskState::Draft
     );
-    let principal = workspace.principal();
+    // A blocked draft can still be released: the dispatcher starts it once it is free.
+    let blocked = state.ensure_unblocked(item);
+    if !draft {
+        blocked.clone()?;
+    }
     let default = state
         .policy()
         .and_then(|stored| stored.policy.default_agent.clone());
@@ -241,6 +254,9 @@ fn starters(workspace: &Workspace, item: TaskId) -> anyhow::Result<Choice> {
         .map(|(id, _)| id.name.clone())
         .collect();
     agents.sort_by_key(|agent| Some(agent) != default.as_ref());
+    if blocked.is_err() {
+        agents.clear();
+    }
     if agents.is_empty() && !draft {
         bail!("you have no agents; add one with `wf agent add`");
     }
