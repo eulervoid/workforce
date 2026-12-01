@@ -15,7 +15,7 @@ use crate::dashboard::app::{
     AgentRow, App, ClickableList, FirstRow, Heading, ItemRow, NowRow, Spot, Target,
 };
 use crate::dashboard::snapshot::{
-    AgentInfo, InboxEntry, MentionEntry, MergingEntry, Place, SessionInfo,
+    AgentInfo, InboxEntry, MentionEntry, Mentioned, MergingEntry, Place, SessionInfo,
 };
 use crate::render;
 use crate::text::{self, duration, prefix_within};
@@ -391,13 +391,19 @@ pub(super) fn right_start(first: &Line, right: &str) -> usize {
         .saturating_sub(textwrap::core::display_width(right) + 1)
 }
 
-/// `@ #spans from coder` with the key that marks it read, over the first line of the comment.
+/// `@ #spans from coder`, or `@ bundle #parser from coder` on a bundle, with the key that marks
+/// it read, over the first line of the comment.
 pub(super) fn mention_lines(mention: &MentionEntry, row: RowLines) -> Vec<Line<'static>> {
-    let first = vec![
-        themed("@ ", theme::text_dimmed()),
-        themed(format!("#{}", mention.item.id.short()), theme::id()),
-        Span::raw(format!(" from {}", mention.by)),
-    ];
+    let mut first = vec![themed("@ ", theme::text_dimmed())];
+    let id = match &mention.item {
+        Mentioned::Task(task) => task.id.short(),
+        Mentioned::Bundle(bundle) => {
+            first.push(themed("bundle ", theme::text_dimmed()));
+            bundle.id.short()
+        }
+    };
+    first.push(themed(format!("#{id}"), theme::id()));
+    first.push(Span::raw(format!(" from {}", mention.by)));
     row.lines(
         first,
         row.keys("M").map(Line::from),

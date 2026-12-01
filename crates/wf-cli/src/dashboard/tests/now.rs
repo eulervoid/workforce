@@ -2,7 +2,7 @@
 
 use super::support::*;
 use crate::dashboard::app::{App, Effect, NowRow, Prompt, STATUS_LASTS_MS, Scroll, Tab};
-use crate::dashboard::snapshot::{Detail, InView, InboxEntry, MentionEntry, Snapshot};
+use crate::dashboard::snapshot::{Detail, InView, InboxEntry, MentionEntry, Mentioned, Snapshot};
 use crate::render;
 use crate::view::{Flag, HoldScopeView, HoldView};
 use jiff::tz::TimeZone;
@@ -21,7 +21,7 @@ fn the_now_tab_shows_what_waits_what_works_and_what_is_flagged() {
 /// [`snapshot`] with two mentions on `#spans`, the newer second, and one on `#parse`.
 fn with_mentions() -> Snapshot {
     let mention = |item_seed: u8, title: &str, comment: u8, text: &str| MentionEntry {
-        item: item(item_seed, title),
+        item: Mentioned::Task(item(item_seed, title)),
         comment: CommentId::from_bytes([comment; 32]),
         by: "coder".to_owned(),
         text: text.to_owned(),
@@ -76,7 +76,7 @@ fn m_marks_the_mentions_on_the_selected_mentions_item_read_up_to_the_newest_list
     assert_eq!(
         press(&mut app, KeyCode::Char('M')),
         Some(Effect::MarkMentionsRead {
-            item: spans,
+            item: spans.into(),
             up_to: CommentId::from_bytes([32; 32]),
         })
     );
@@ -85,7 +85,7 @@ fn m_marks_the_mentions_on_the_selected_mentions_item_read_up_to_the_newest_list
     assert_eq!(
         press(&mut app, KeyCode::Char('M')),
         Some(Effect::MarkMentionsRead {
-            item: item(1, "Parse config lazily").id,
+            item: item(1, "Parse config lazily").id.into(),
             up_to: CommentId::from_bytes([33; 32]),
         })
     );

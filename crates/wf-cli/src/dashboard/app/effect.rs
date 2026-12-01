@@ -126,7 +126,7 @@ pub enum Effect {
     },
     /// Marks the mentions on `item` read up to the comment `up_to`, that one included.
     MarkMentionsRead {
-        item: TaskId,
+        item: ItemId,
         up_to: CommentId,
     },
     /// Opens the pull request at `url` in the browser.
