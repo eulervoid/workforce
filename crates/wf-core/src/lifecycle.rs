@@ -744,7 +744,8 @@ impl State {
     }
 
     /// What a parked session does next: as after a turn ([`State::turn_outcome`]), except that it
-    /// stays parked while a hold on the workforce or on its device stands, which wakes nothing.
+    /// stays parked while a hold on the workforce or on its device stands, or its task's bundle
+    /// holds it, which wakes nothing.
     pub fn parked_outcome(
         &self,
         session: SessionId,
@@ -752,9 +753,12 @@ impl State {
         machine_fault: Option<MachineFault>,
     ) -> TurnOutcome {
         let outcome = self.turn_outcome(session, 0, nudges_allowed, machine_fault);
-        let held = self
-            .session(session)
-            .is_some_and(|folded| self.held_on(folded.device()));
+        let held = self.session(session).is_some_and(|folded| {
+            self.held_on(folded.device())
+                || self
+                    .task_including_archived(folded.task())
+                    .is_some_and(|task| self.held_by_bundle(task).is_some())
+        });
         match outcome {
             TurnOutcome::Continue | TurnOutcome::GiveUp if held => TurnOutcome::Park,
             TurnOutcome::Close

@@ -6,10 +6,11 @@ use crate::autonomy::Autonomy;
 use crate::body::StepId;
 use crate::crdt::SetChange;
 use crate::event::{
-    AgentDefined, BundleChange, BundleCreated, BundleEdited, BundleMoved, Change, CommentKind, Commented, DeviceBound, DeviceProfile, Event, EventBody,
-    EventBuilder, ForkAnnounced, ForkPoint, Genesis, HoldLifted, HoldPlaced, InviteCreated,
-    InviteKind, ItemRef, MemberAccepted, MemberJoined, MentionsRead, PolicySet, SessionEnded,
-    SessionStarted, SessionUsage, TaskCreated, TaskEdited, TaskLinked, TaskMoved, WorkforceRenamed,
+    AgentDefined, BundleChange, BundleCreated, BundleEdited, BundleMoved, Change, CommentKind,
+    Commented, DeviceBound, DeviceProfile, Event, EventBody, EventBuilder, ForkAnnounced,
+    ForkPoint, Genesis, HoldLifted, HoldPlaced, InviteCreated, InviteKind, ItemRef, MemberAccepted,
+    MemberJoined, MentionsRead, PolicySet, SessionEnded, SessionStarted, SessionUsage, TaskCreated,
+    TaskEdited, TaskLinked, TaskMoved, WorkforceRenamed,
 };
 use crate::hold::HoldScope;
 use crate::id::{BundleId, CommentId, EventId, ItemId, SessionId, TaskId, WorkforceId};
@@ -776,7 +777,12 @@ pub fn golden_state() -> State {
     .id()
     .into();
     apply(&mut parent, 0, 2_015, put_in_bundle(task, Some(bundle)));
-    apply(&mut parent, 0, 2_016, bundle_moved(bundle, BundleState::Open));
+    apply(
+        &mut parent,
+        0,
+        2_016,
+        bundle_moved(bundle, BundleState::Open),
+    );
 
     // A new principal founds the fork, so the old one becomes an alias.
     let fork_founder = PrincipalSigner::from_bytes(&[200; 32]).unwrap();

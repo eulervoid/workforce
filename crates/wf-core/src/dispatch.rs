@@ -112,9 +112,10 @@ impl State {
         }
     }
 
-    /// The order the dispatcher takes ready items in: priority (`P0` first, none last), then
-    /// [`Progress`], then fewer unchecked steps, then, for started work, more checked steps, so
-    /// what finishes soonest goes first; then creation time and id.
+    /// The order the dispatcher takes ready items in: priority (`P0` first, none last), that of
+    /// the task's bundle first and then the task's own, a task without a bundle counting its own
+    /// for both; then [`Progress`], then fewer unchecked steps, then, for started work, more
+    /// checked steps, so what finishes soonest goes first; then creation time and id.
     pub fn dispatch_order(&self, item: &Task) -> impl Ord + use<> {
         let progress = self.progress(item);
         let checked = item.steps().filter(|step| step.done).count();
@@ -123,7 +124,13 @@ impl State {
             Progress::Started => checked,
             Progress::SentBack | Progress::NeverStarted => 0,
         };
+        let bundle_priority = match self.bundle_of(item) {
+            Some(bundle) => bundle.priority(),
+            None => item.priority(),
+        };
         (
+            bundle_priority.is_none(),
+            bundle_priority,
             item.priority().is_none(),
             item.priority(),
             progress,

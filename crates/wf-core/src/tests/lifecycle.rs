@@ -1481,3 +1481,32 @@ fn work_that_no_longer_waits_to_merge_is_followed_only_for_a_merge_at_the_origin
     );
     assert_eq!(scene.state.work_at_origin(), [work]);
 }
+
+#[test]
+fn a_parked_session_stays_parked_while_its_bundle_is_not_open() {
+    let mut scene = Scene::new();
+    let task = scene.item(create("work"));
+    let session = scene.start(task);
+    scene.apply(moved(task, TaskState::Active));
+    let bundle = scene
+        .apply(create_bundle("plan", BundleState::Open))
+        .id()
+        .into();
+    scene.apply(put_in_bundle(task, Some(bundle)));
+    scene.apply(bundle_moved(bundle, BundleState::Draft));
+    assert_eq!(
+        scene.state.turn_outcome(session, 0, 3, None),
+        TurnOutcome::Continue,
+        "a session that runs keeps going"
+    );
+    assert_eq!(
+        scene.state.parked_outcome(session, 3, None),
+        TurnOutcome::Park,
+        "nothing wakes a parked one"
+    );
+    scene.apply(bundle_moved(bundle, BundleState::Open));
+    assert_eq!(
+        scene.state.parked_outcome(session, 3, None),
+        TurnOutcome::Continue
+    );
+}

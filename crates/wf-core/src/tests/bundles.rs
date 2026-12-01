@@ -15,10 +15,7 @@ fn task_id(event: &Event) -> TaskId {
 }
 
 fn members(state: &State, bundle: BundleId) -> Vec<TaskId> {
-    state
-        .bundle_members(bundle)
-        .map(|task| task.id())
-        .collect()
+    state.bundle_members(bundle).map(|task| task.id()).collect()
 }
 
 #[test]
@@ -43,7 +40,12 @@ fn a_bundle_is_created_edited_and_moved_and_is_an_item() {
         2_002,
         edit_bundle(bundle, BundleChange::Title("Many principals".into())),
     );
-    fixture.apply(&mut state, 0, 2_003, bundle_moved(bundle, BundleState::Open));
+    fixture.apply(
+        &mut state,
+        0,
+        2_003,
+        bundle_moved(bundle, BundleState::Open),
+    );
 
     let folded = state.bundle(bundle).unwrap();
     assert_eq!(folded.title(), "Many principals");
@@ -51,7 +53,10 @@ fn a_bundle_is_created_edited_and_moved_and_is_an_item() {
     assert_eq!(folded.state(), BundleState::Open);
     assert_eq!(state.bundle_id(bundle.into()), Some(bundle));
     assert_eq!(state.task_id(bundle.into()), None);
-    assert_eq!(state.item(bundle.into()).unwrap().title(), "Many principals");
+    assert_eq!(
+        state.item(bundle.into()).unwrap().title(),
+        "Many principals"
+    );
     assert!(state.task(TaskId::from_bytes(*bundle.as_bytes())).is_none());
 }
 
@@ -172,7 +177,12 @@ fn the_author_checks_bundle_states_archiving_and_membership() {
         })
     );
     fixture.apply(&mut state, 0, 2_002, put_in_bundle(task, Some(bundle)));
-    fixture.apply(&mut state, 0, 2_003, bundle_moved(bundle, BundleState::Done));
+    fixture.apply(
+        &mut state,
+        0,
+        2_003,
+        bundle_moved(bundle, BundleState::Done),
+    );
     fixture.apply(&mut state, 0, 2_004, archive(bundle));
     // Its members are not archived with it.
     assert!(state.live_tasks().any(|live| live.id() == task));
@@ -181,5 +191,46 @@ fn the_author_checks_bundle_states_archiving_and_membership() {
         Err(PolicyViolation::BundleArchived(bundle))
     );
     fixture.apply(&mut state, 0, 2_005, unarchive(bundle));
-    assert_eq!(state.check_policy(&put_in_bundle(task, Some(bundle))), Ok(()));
+    assert_eq!(
+        state.check_policy(&put_in_bundle(task, Some(bundle))),
+        Ok(())
+    );
+}
+
+#[test]
+fn a_bundle_that_is_not_open_holds_its_open_members() {
+    use crate::graph::{HeldBy, Readiness};
+
+    let fixture = Fixture::new(1);
+    let mut state = fixture.state();
+    let task = task_id(&fixture.apply(&mut state, 0, 2_000, create("a")));
+    let bundle = bundle_id(&fixture.apply(
+        &mut state,
+        0,
+        2_001,
+        create_bundle("plan", BundleState::Draft),
+    ));
+    let readiness =
+        |state: &State| state.readiness(&state.dependency_graph(), task_ref(state, task));
+    assert_eq!(readiness(&state), Some(Readiness::Ready));
+    fixture.apply(&mut state, 0, 2_002, put_in_bundle(task, Some(bundle)));
+    assert_eq!(
+        readiness(&state),
+        Some(Readiness::Held(HeldBy::Bundle(bundle)))
+    );
+    assert!(state.ready_items().is_empty());
+    fixture.apply(
+        &mut state,
+        0,
+        2_003,
+        bundle_moved(bundle, BundleState::Open),
+    );
+    assert_eq!(readiness(&state), Some(Readiness::Ready));
+    for terminal in [BundleState::Done, BundleState::Cancelled] {
+        fixture.apply(&mut state, 0, 2_004, bundle_moved(bundle, terminal));
+        assert_eq!(
+            readiness(&state),
+            Some(Readiness::Held(HeldBy::Bundle(bundle)))
+        );
+    }
 }

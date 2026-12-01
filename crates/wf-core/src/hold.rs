@@ -5,8 +5,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::hlc::Hlc;
-use crate::id::EventId;
+use crate::id::{BundleId, EventId};
 use crate::identity::{DeviceKey, PrincipalKey};
+use crate::item::{BundleState, Task};
 use crate::state::State;
 
 /// What a hold covers.
@@ -57,6 +58,16 @@ impl State {
         self.holds()
             .iter()
             .any(|hold| hold.scope == HoldScope::Workforce)
+    }
+
+    /// The bundle of `task` when it holds the task: while the bundle is not `open`, nothing starts
+    /// a session on its members or wakes a parked one (SPEC §8, Bundles).
+    pub fn held_by_bundle(&self, task: &Task) -> Option<BundleId> {
+        let bundle = self.bundle_of(task)?;
+        match bundle.state() {
+            BundleState::Open => None,
+            BundleState::Draft | BundleState::Done | BundleState::Cancelled => Some(bundle.id()),
+        }
     }
 
     /// Whether a hold stands that keeps the dispatcher of `device` from starting or waking

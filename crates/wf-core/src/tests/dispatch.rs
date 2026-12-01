@@ -482,3 +482,48 @@ fn work_sent_back_with_an_open_check_failure_goes_before_older_untouched_work() 
     scene.send_back_with(sent_back, check_failure(sent_back, "cargo test"));
     assert_eq!(scene.offered(), ["sent back", "untouched"]);
 }
+
+#[test]
+fn the_priority_of_a_bundle_goes_before_the_priority_of_its_members() {
+    use crate::item::Priority;
+
+    let mut scene = Scene::new();
+    scene.apply(agent("coder", &["default"], &[], StartMode::Auto));
+    let first = scene
+        .apply(EventBody::BundleCreated(crate::event::BundleCreated {
+            title: "urgent bundle".into(),
+            body: String::new(),
+            priority: Some(Priority::P1),
+            state: BundleState::Open,
+        }))
+        .id()
+        .into();
+    let last = scene
+        .apply(EventBody::BundleCreated(crate::event::BundleCreated {
+            title: "later bundle".into(),
+            body: String::new(),
+            priority: Some(Priority::P3),
+            state: BundleState::Open,
+        }))
+        .id()
+        .into();
+    let low: TaskId = scene
+        .apply(with_priority(create("low in urgent bundle"), Priority::P3))
+        .id()
+        .into();
+    let high: TaskId = scene
+        .apply(with_priority(create("high in later bundle"), Priority::P0))
+        .id()
+        .into();
+    scene.apply(with_priority(create("loose"), Priority::P2));
+    scene.apply(put_in_bundle(low, Some(first)));
+    scene.apply(put_in_bundle(high, Some(last)));
+    assert_eq!(
+        scene.offered(),
+        ["low in urgent bundle", "loose", "high in later bundle"]
+    );
+
+    // A bundle that is not open holds its members.
+    scene.apply(bundle_moved(first, BundleState::Draft));
+    assert_eq!(scene.offered(), ["loose", "high in later bundle"]);
+}

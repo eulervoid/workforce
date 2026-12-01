@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 
 use crate::crdt::Stamp;
-use crate::id::TaskId;
+use crate::id::{BundleId, TaskId};
 use crate::item::{Task, TaskState};
 use crate::session::SessionRole;
 use crate::state::State;
@@ -55,6 +55,8 @@ pub enum Readiness {
 /// What holds an open item, so that no session starts on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum HeldBy {
+    /// Its bundle is not `open` (SPEC §8, Bundles).
+    Bundle(BundleId),
     /// A hold on the workforce stands (SPEC §9, Holds).
     Workforce,
 }
@@ -179,6 +181,8 @@ impl State {
                 .any(|dependency| dependency.state == Some(TaskState::Cancelled))
             {
                 Readiness::Stranded
+            } else if let Some(bundle) = self.held_by_bundle(item) {
+                Readiness::Held(HeldBy::Bundle(bundle))
             } else if self.workforce_held() {
                 Readiness::Held(HeldBy::Workforce)
             } else if !unfinished.is_empty() || item.item().has_open_blocker() {
@@ -192,7 +196,7 @@ impl State {
     }
 
     /// `ready(i) ⇔ cat(i) = open ∧ every dependency is done ∧ no open blocker on i ∧ no live
-    /// session holds i ∧ no workforce hold stands`.
+    /// session holds i ∧ i's bundle, if any, is open ∧ no workforce hold stands`.
     pub fn is_ready(&self, graph: &DependencyGraph, item: &Task) -> bool {
         self.readiness(graph, item) == Some(Readiness::Ready)
     }

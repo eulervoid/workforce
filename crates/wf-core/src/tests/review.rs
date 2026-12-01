@@ -1498,3 +1498,35 @@ mod round_limit {
         }
     }
 }
+
+#[test]
+fn no_review_starts_on_a_member_of_a_bundle_that_is_not_open() {
+    use crate::event::DeviceProfile;
+
+    let mut scene = Scene::new();
+    let item = scene.submitted("standard");
+    scene.apply(EventBody::DeviceProfile(DeviceProfile {
+        name: "laptop".into(),
+        hardware: String::new(),
+        agents: [(AgentName::new("reviewer").unwrap(), 1)].into(),
+        max_sessions: 1,
+    }));
+    let started = |scene: &Scene| {
+        scene
+            .state
+            .startable(scene.device(), &scene.agent("reviewer"), &BTreeSet::new())
+    };
+    assert_eq!(started(&scene).len(), 1);
+    let bundle = scene
+        .apply(create_bundle("plan", BundleState::Open))
+        .id()
+        .into();
+    scene.apply(put_in_bundle(item, Some(bundle)));
+    assert_eq!(started(&scene).len(), 1);
+    scene.apply(bundle_moved(bundle, BundleState::Draft));
+    assert!(started(&scene).is_empty(), "the member waits in review");
+    assert_eq!(
+        scene.state.task_including_archived(item).unwrap().state(),
+        TaskState::Review
+    );
+}
