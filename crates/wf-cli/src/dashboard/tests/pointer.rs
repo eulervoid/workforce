@@ -4,12 +4,12 @@ use super::support::*;
 use crate::dashboard::app::{AgentRow, Effect, Prompt, Tab, Wheel};
 use crate::dashboard::snapshot::{Detail, ItemListing};
 use ratatui::crossterm::event::KeyCode;
-use wf_core::id::{ItemId, SessionId};
+use wf_core::id::{SessionId, TaskId};
 
 #[test]
 fn the_wheel_scrolls_the_list_and_leaves_the_selection() {
     let mut app = long_item_list();
-    let first = Some(ItemId::from_bytes([1; 32]));
+    let first = Some(TaskId::from_bytes([1; 32]));
     let detail = app.wanted().detail;
     screen(&mut app, 130, 14);
     for _ in 0..4 {
@@ -46,7 +46,7 @@ fn a_key_after_scrolling_moves_the_selection_and_shows_it() {
         screen(&mut app, 130, 14);
     }
     press(&mut app, KeyCode::Char('j'));
-    assert_eq!(selected_item(&app), Some(ItemId::from_bytes([2; 32])));
+    assert_eq!(selected_item(&app), Some(TaskId::from_bytes([2; 32])));
     let shown = screen(&mut app, 130, 14);
     assert!(shown.contains("Item 1 "));
     assert!(shown.contains("Item 2 "));
@@ -64,7 +64,7 @@ fn a_refresh_that_moves_the_selection_shows_it() {
     let mut snapshot = app.snapshot.clone();
     snapshot.items[0].items.remove(0);
     app.refresh(snapshot);
-    assert_eq!(selected_item(&app), Some(ItemId::from_bytes([2; 32])));
+    assert_eq!(selected_item(&app), Some(TaskId::from_bytes([2; 32])));
     assert!(screen(&mut app, 130, 14).contains("Item 2 "));
 }
 
@@ -81,7 +81,7 @@ fn a_click_on_a_scrolled_list_selects_the_row_under_it() {
         .position(|line| line.contains("Item 15 "))
         .unwrap();
     app.click(10, u16::try_from(row).unwrap());
-    assert_eq!(selected_item(&app), Some(ItemId::from_bytes([15; 32])));
+    assert_eq!(selected_item(&app), Some(TaskId::from_bytes([15; 32])));
     // The list stays where it was, the new selection on screen.
     assert_eq!(
         screen(&mut app, 130, 14)
@@ -130,8 +130,8 @@ fn the_list_behind_an_open_detail_takes_no_keys() {
     assert_eq!(
         item_listing(&app),
         Some(ItemListing {
-            grouping: crate::cli::ItemGrouping::State,
-            order: crate::cli::ItemOrder::Priority,
+            grouping: crate::cli::TaskGrouping::State,
+            order: crate::cli::TaskOrder::Priority,
             search: None,
         })
     );
@@ -177,9 +177,9 @@ fn a_click_on_an_entry_selects_it_and_a_second_opens_it() {
     let mut app = app();
     press(&mut app, KeyCode::Char('2'));
     app.refresh(with_items());
-    let dashboard = ItemId::from_bytes([4; 32]);
-    let blocked = ItemId::from_bytes([5; 32]);
-    let parse = ItemId::from_bytes([1; 32]);
+    let dashboard = TaskId::from_bytes([4; 32]);
+    let blocked = TaskId::from_bytes([5; 32]);
+    let parse = TaskId::from_bytes([1; 32]);
     // Four lines of the list are on screen, scrolled down to its last item.
     press(&mut app, KeyCode::Char('G'));
     let (_, row) = find(&mut app, 60, 11, "Session subscription");
@@ -216,7 +216,7 @@ fn a_click_below_the_last_entry_does_nothing() {
     let (_, row) = find(&mut app, 60, 24, "Parse config lazily");
     app.click(20, row + 1);
     app.click(20, row + 5);
-    let dashboard = ItemId::from_bytes([4; 32]);
+    let dashboard = TaskId::from_bytes([4; 32]);
     assert_eq!(app.items.list.selection.get(), Some(&dashboard));
     assert_eq!(app.wanted().detail, None);
 }

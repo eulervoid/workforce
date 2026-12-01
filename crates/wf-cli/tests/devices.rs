@@ -157,7 +157,7 @@ async fn a_head_named_on_one_device_is_fetched_by_the_other_over_wf_git() {
         "authoring on the vm",
         blocking(move || {
             client.author(workforce, define_agent("coder")).unwrap();
-            let item: wf_core::id::ItemId = client
+            let item: wf_core::id::TaskId = client
                 .author(workforce, create("work on the vm"))
                 .unwrap()
                 .id()

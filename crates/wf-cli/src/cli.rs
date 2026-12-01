@@ -5,7 +5,7 @@ use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{ArgGroup, Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use wf_core::autonomy::{Autonomy, PermissionMode, StartMode};
 use wf_core::graph::Readiness;
-use wf_core::item::{ItemState, Priority};
+use wf_core::item::{Priority, TaskState};
 use wf_core::name::{
     AgentName, CommandName, HarnessName, Label, LaneName, RecoveryLevelName, Requirement,
     ReviewLevelName, ReviewStepName,
@@ -41,7 +41,9 @@ const COMMAND_GROUPS: &[&[&str]] = &[
         "init", "status", "rename", "policy", "log", "stats", "export", "import", "members",
         "fork", "target",
     ],
-    &["item", "comment", "mentions", "review", "check", "inbox"],
+    &[
+        "task", "bundle", "comment", "mentions", "review", "check", "inbox",
+    ],
     &[
         "agent",
         "harness",
@@ -111,10 +113,13 @@ pub enum Command {
     /// Manage agent definitions.
     #[command(subcommand)]
     Agent(AgentCommand),
-    /// Create and manage items: the tasks sessions work on.
+    /// Create and manage tasks: what sessions work on.
     #[command(subcommand)]
-    Item(ItemCommand),
-    /// Comment on an item.
+    Task(TaskCommand),
+    /// Plan, run and follow tasks as one: bundles.
+    #[command(subcommand)]
+    Bundle(BundleCommand),
+    /// Comment on an item: a task or a bundle.
     ///
     /// Without text, opens the editor when run at a terminal.
     Comment(CommentArgs),
@@ -614,7 +619,7 @@ pub struct CommentArgs {
     /// Resolve every open change request of the item.
     #[arg(long)]
     pub resolve_change_requests: bool,
-    /// The step the comment is about, numbered as `wf item show` prints them.
+    /// The step the comment is about, numbered as `wf task show` prints them.
     #[arg(long, value_name = "NUMBER")]
     pub step: Option<NonZeroUsize>,
     /// The comment concludes the step, so it is checked off too.
@@ -758,63 +763,63 @@ pub struct AgentEditArgs {
 }
 
 #[derive(Subcommand)]
-pub enum ItemCommand {
-    /// Create an item; without `--title`, in `$VISUAL` or `$EDITOR`.
+pub enum TaskCommand {
+    /// Create a task; without `--title`, in `$VISUAL` or `$EDITOR`.
     ///
     /// Without `--title`, write it in `$VISUAL` or `$EDITOR` at a terminal.
-    Add(ItemAddArgs),
-    /// List the live items, filtered and grouped.
-    List(ItemListArgs),
-    /// Find items by words in their title, body and comments.
-    Search(ItemSearchArgs),
-    /// Show an item: its comments, links, review and what happened to it.
+    Add(TaskAddArgs),
+    /// List the live tasks, filtered and grouped.
+    List(TaskListArgs),
+    /// Find tasks by words in their title, body and comments.
+    Search(TaskSearchArgs),
+    /// Show a task: its comments, links, review and what happened to it.
     Show {
-        /// The start of an item id. Without one, pick at a terminal.
-        item: Option<String>,
+        /// The start of a task id. Without one, pick at a terminal.
+        task: Option<String>,
     },
-    /// Change an item; without flags, in `$VISUAL` or `$EDITOR`.
+    /// Change a task; without flags, in `$VISUAL` or `$EDITOR`.
     ///
     /// Without flags, edit it in `$VISUAL` or `$EDITOR` at a terminal.
-    Edit(ItemEditArgs),
-    /// Tick steps of an item: `wf item check k3f 1 3`.
+    Edit(TaskEditArgs),
+    /// Tick steps of a task: `wf task check k3f 1 3`.
     ///
-    /// The steps are numbered as `wf item show` prints them. `wf check` runs the policy's checks
+    /// The steps are numbered as `wf task show` prints them. `wf check` runs the policy's checks
     /// instead.
-    Check(ItemCheckArgs),
-    /// Release drafts or reopen items: `wf item open k3f a8c`.
+    Check(TaskCheckArgs),
+    /// Release drafts or reopen tasks: `wf task open k3f a8c`.
     ///
-    /// Released drafts go to the dispatcher. An item a live work session holds cannot be opened
-    /// until the session ends. From any machine, `wf item draft` or `wf item cancel` stops the
-    /// session after its current turn, then `wf item open` once it ended; `wf session stop
+    /// Released drafts go to the dispatcher. A task a live work session holds cannot be opened
+    /// until the session ends. From any machine, `wf task draft` or `wf task cancel` stops the
+    /// session after its current turn, then `wf task open` once it ended; `wf session stop
     /// <session>` stops it at once, but only on the session's machine.
-    Open(ItemMoveArgs),
-    /// Hold items back as drafts, until `wf item open`.
+    Open(TaskMoveArgs),
+    /// Hold tasks back as drafts, until `wf task open`.
     ///
-    /// Nothing starts a draft until `wf item open`. A session working on it stops after its
+    /// Nothing starts a draft until `wf task open`. A session working on it stops after its
     /// current turn.
-    Draft(ItemMoveArgs),
-    /// Finish items without a session.
+    Draft(TaskMoveArgs),
+    /// Finish tasks without a session.
     ///
     /// A session working on it stops after its current turn.
-    Done(ItemMoveArgs),
-    /// Cancel an item.
+    Done(TaskMoveArgs),
+    /// Cancel a task.
     ///
     /// A session working on it stops after its current turn.
     Cancel {
-        /// The start of an item id. Without one, pick at a terminal.
-        item: Option<String>,
+        /// The start of a task id. Without one, pick at a terminal.
+        task: Option<String>,
         /// Why, kept with the move.
         #[arg(long)]
         note: Option<String>,
     },
     /// Add or remove a dependency.
-    Link(ItemLinkArgs),
-    /// Show the work of an item through git.
+    Link(TaskLinkArgs),
+    /// Show the work of a task through git.
     ///
     /// The pager, colors and diff settings of git apply.
     Diff {
-        /// The start of an item id. Without one, pick at a terminal.
-        item: Option<String>,
+        /// The start of a task id. Without one, pick at a terminal.
+        task: Option<String>,
         /// The work at a comment instead, as the device of its session had it: the start of the
         /// id of a comment by a work session, or of one that resolves a blocker a work session
         /// parked on.
@@ -824,58 +829,58 @@ pub enum ItemCommand {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         git_args: Vec<String>,
     },
-    /// Check out the work of an item in the main checkout; `-` goes back.
+    /// Check out the work of a task in the main checkout; `-` goes back.
     ///
     /// The work is checked out detached.
     Checkout {
-        /// The item, or `-` for where the checkout was before.
-        item: Option<String>,
+        /// The task, or `-` for where the checkout was before.
+        task: Option<String>,
     },
-    /// Print the directory of the agent repository of an item, as in `cd $(wf item path k3f7)`.
+    /// Print the directory of the agent repository of a task, as in `cd $(wf task path k3f7)`.
     Path {
-        /// The start of an item id. Without one, pick at a terminal.
-        item: Option<String>,
+        /// The start of a task id. Without one, pick at a terminal.
+        task: Option<String>,
     },
-    /// Hide an item from lists; its history stays.
+    /// Hide a task from lists; its history stays.
     ///
-    /// `--done` and `--cancelled` archive every live item that is done or cancelled.
+    /// `--done` and `--cancelled` archive every live task that is done or cancelled.
     Archive {
-        /// The start of an item id. Without one, pick at a terminal.
+        /// The start of a task id. Without one, pick at a terminal.
         #[arg(conflicts_with_all = ["done", "cancelled"])]
-        item: Option<String>,
-        /// Archive every live item that is done.
+        task: Option<String>,
+        /// Archive every live task that is done.
         #[arg(long)]
         done: bool,
-        /// Archive every live item that is cancelled.
+        /// Archive every live task that is cancelled.
         #[arg(long)]
         cancelled: bool,
     },
-    /// Bring an archived item back.
+    /// Bring an archived task back.
     Unarchive {
-        /// The start of an item id. Without one, pick at a terminal.
-        item: Option<String>,
+        /// The start of a task id. Without one, pick at a terminal.
+        task: Option<String>,
     },
 }
 
 #[derive(Args)]
-pub struct ItemMoveArgs {
-    /// The starts of item ids. Without any, pick one at a terminal.
-    pub items: Vec<String>,
+pub struct TaskMoveArgs {
+    /// The starts of task ids. Without any, pick one at a terminal.
+    pub tasks: Vec<String>,
     /// Why, kept with each move.
     #[arg(long)]
     pub note: Option<String>,
 }
 
 /// The states, as `--state` takes them: the values complete and show in `--help`.
-fn item_state_parser() -> impl TypedValueParser<Value = ItemState> {
-    PossibleValuesParser::new(ItemState::ALL.map(ItemState::name))
+fn item_state_parser() -> impl TypedValueParser<Value = TaskState> {
+    PossibleValuesParser::new(TaskState::ALL.map(TaskState::name))
         .map(|name| name.parse().expect("every possible value is a state"))
 }
 
 /// Without `--title`, opens a new item as markdown with TOML front matter in `$VISUAL` or
 /// `$EDITOR` when run at a terminal.
 #[derive(Args)]
-pub struct ItemAddArgs {
+pub struct TaskAddArgs {
     /// What the item is about, in one line.
     #[arg(short, long)]
     pub title: Option<String>,
@@ -901,20 +906,23 @@ pub struct ItemAddArgs {
     /// `[[recovery]]` list.
     #[arg(long)]
     pub recovery: Option<RecoveryLevelName>,
-    /// Create it as a draft: nothing starts it until `wf item open`.
+    /// Create it as a draft: nothing starts it until `wf task open`.
     #[arg(long)]
     pub draft: bool,
+    /// The bundle to put it in: the start of its id.
+    #[arg(long)]
+    pub bundle: Option<String>,
     /// Open the item in the editor before creating it, filled in with the flags given.
     #[arg(long)]
     pub edit: bool,
 }
 
-/// The filters `wf item list` and `wf item search` narrow the items with.
+/// The filters `wf task list` and `wf task search` narrow the items with.
 #[derive(Args)]
-pub struct ItemFilterArgs {
+pub struct TaskFilterArgs {
     /// Only items in these states, such as `draft,open`.
     #[arg(long, value_delimiter = ',', value_parser = item_state_parser())]
-    pub state: Vec<ItemState>,
+    pub state: Vec<TaskState>,
     /// Only items with this label.
     #[arg(long)]
     pub label: Option<Label>,
@@ -939,37 +947,41 @@ pub struct ItemFilterArgs {
     /// Only open items with a cancelled dependency; someone has to act to free them.
     #[arg(long)]
     pub stranded: bool,
-    /// Only open items that a hold on the workforce keeps sessions from starting on.
+    /// Only open items that a hold on the workforce or their bundle keeps sessions from
+    /// starting on.
     #[arg(long)]
     pub held: bool,
+    /// Only the tasks in this bundle: the start of its id.
+    #[arg(long)]
+    pub bundle: Option<String>,
 }
 
 #[derive(Args)]
-pub struct ItemListArgs {
+pub struct TaskListArgs {
     #[command(flatten)]
-    pub filters: ItemFilterArgs,
+    pub filters: TaskFilterArgs,
     /// Show the items in groups.
     #[arg(long, value_enum)]
-    pub group_by: Option<ItemGrouping>,
+    pub group_by: Option<TaskGrouping>,
     /// The order of the items, within each group.
-    #[arg(long, value_enum, default_value_t = ItemOrder::Priority)]
-    pub sort: ItemOrder,
+    #[arg(long, value_enum, default_value_t = TaskOrder::Priority)]
+    pub sort: TaskOrder,
 }
 
 #[derive(Args)]
-pub struct ItemSearchArgs {
+pub struct TaskSearchArgs {
     /// The words to find, in any order and case. An item must have all of them in its title, body
     /// and comments together; an item id or its start (`#7ph6ds`) finds that item.
     #[arg(required = true)]
     pub query: Vec<String>,
     #[command(flatten)]
-    pub filters: ItemFilterArgs,
+    pub filters: TaskFilterArgs,
 }
 
-/// What `wf item list --sort` orders by. Archived items come after the live ones, by when they
+/// What `wf task list --sort` orders by. Archived items come after the live ones, by when they
 /// were archived.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
-pub enum ItemOrder {
+pub enum TaskOrder {
     /// By priority, `P0` first and items without one last, then by creation.
     #[default]
     Priority,
@@ -980,9 +992,9 @@ pub enum ItemOrder {
     Merged,
 }
 
-/// What `wf item list --group-by` groups by.
+/// What `wf task list --group-by` groups by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
-pub enum ItemGrouping {
+pub enum TaskGrouping {
     /// By state, in the order `draft`, `open`, `active`, `review`, `done`, `cancelled`.
     State,
     /// Open items by `ready`, `claimed`, `blocked`, `held` and `stranded`; the rest as `not_open`.
@@ -994,9 +1006,11 @@ pub enum ItemGrouping {
     Lane,
     /// By priority, `P0` first; items without one under `no_priority`.
     Priority,
+    /// By bundle, most urgent first; items without one under `no_bundle`.
+    Bundle,
 }
 
-impl ItemFilterArgs {
+impl TaskFilterArgs {
     /// Whether an item passes the `--ready`, `--blocked`, `--held` and `--stranded` filters;
     /// given together they match any of them.
     pub fn accepts(&self, readiness: Option<Readiness>) -> bool {
@@ -1017,7 +1031,7 @@ impl ItemFilterArgs {
 /// Without an item, picks one at a terminal. Without any flag, opens the item as markdown with TOML front matter in `$VISUAL` or `$EDITOR`
 /// when run at a terminal.
 #[derive(Args)]
-pub struct ItemEditArgs {
+pub struct TaskEditArgs {
     /// The start of an item id. Without one, pick at a terminal.
     pub item: Option<String>,
     /// Open the item in the editor after applying the flags given.
@@ -1055,9 +1069,104 @@ pub struct ItemEditArgs {
     /// `[[recovery]]` list, or `default` for the level of the policy's `[tasks]`.
     #[arg(long)]
     pub recovery: Option<LevelChoice<RecoveryLevelName>>,
+    /// Put it in this bundle, the start of its id, out of the one it is in.
+    #[arg(long, conflicts_with = "no_bundle")]
+    pub bundle: Option<String>,
+    /// Take it out of its bundle.
+    #[arg(long)]
+    pub no_bundle: bool,
 }
 
-/// What `wf item edit --review` and `--recovery` set.
+#[derive(Subcommand)]
+pub enum BundleCommand {
+    /// Create a bundle; without `--title`, in `$VISUAL` or `$EDITOR`.
+    ///
+    /// Put tasks in it with `wf task add --bundle` or `wf task edit --bundle`.
+    Add(BundleAddArgs),
+    /// List the live bundles with their progress, most urgent first.
+    List {
+        /// Include archived bundles.
+        #[arg(long)]
+        archived: bool,
+    },
+    /// Show a bundle: its tasks, comments and what happened to it.
+    Show {
+        /// The start of a bundle id. Without one, pick at a terminal.
+        bundle: Option<String>,
+    },
+    /// Change a bundle; without flags, in `$VISUAL` or `$EDITOR`.
+    Edit(BundleEditArgs),
+    /// Run a bundle: its open tasks go as their own state and readiness say.
+    Open(BundleMoveArgs),
+    /// Hold a bundle back while it is planned: nothing starts its tasks until `wf bundle open`.
+    Draft(BundleMoveArgs),
+    /// Finish a bundle. Its tasks stay where they are; nothing starts the open ones.
+    Done(BundleMoveArgs),
+    /// Drop a bundle. Its tasks stay where they are; nothing starts the open ones.
+    Cancel(BundleMoveArgs),
+    /// Hide a done or cancelled bundle from lists; its tasks stay.
+    Archive {
+        /// The start of a bundle id. Without one, pick at a terminal.
+        bundle: Option<String>,
+    },
+    /// Bring an archived bundle back.
+    Unarchive {
+        /// The start of a bundle id. Without one, pick at a terminal.
+        bundle: Option<String>,
+    },
+}
+
+/// Without `--title`, opens a new bundle as markdown with TOML front matter in `$VISUAL` or
+/// `$EDITOR` when run at a terminal.
+#[derive(Args)]
+pub struct BundleAddArgs {
+    /// What the bundle is about, in one line.
+    #[arg(short, long)]
+    pub title: Option<String>,
+    /// The goal, and the plan while it is drafted, in markdown.
+    #[arg(long, allow_hyphen_values = true)]
+    pub body: Option<String>,
+    /// `P0` (most urgent) to `P3`: its tasks go before those of less urgent bundles.
+    #[arg(long)]
+    pub priority: Option<Priority>,
+    /// Create it as a draft: nothing starts its tasks until `wf bundle open`.
+    #[arg(long)]
+    pub draft: bool,
+    /// Open the bundle in the editor before creating it, filled in with the flags given.
+    #[arg(long)]
+    pub edit: bool,
+}
+
+/// Without any flag, opens the bundle as markdown with TOML front matter in `$VISUAL` or
+/// `$EDITOR` when run at a terminal.
+#[derive(Args)]
+pub struct BundleEditArgs {
+    /// The start of a bundle id. Without one, pick at a terminal.
+    pub bundle: Option<String>,
+    /// Open the bundle in the editor after applying the flags given.
+    #[arg(long)]
+    pub edit: bool,
+    /// Replaces the title.
+    #[arg(short, long)]
+    pub title: Option<String>,
+    /// Replaces the body.
+    #[arg(long, allow_hyphen_values = true)]
+    pub body: Option<String>,
+    /// `P0` (most urgent) to `P3`.
+    #[arg(long)]
+    pub priority: Option<Priority>,
+}
+
+#[derive(Args)]
+pub struct BundleMoveArgs {
+    /// The start of a bundle id. Without one, pick at a terminal.
+    pub bundle: Option<String>,
+    /// Why, kept with the move.
+    #[arg(long)]
+    pub note: Option<String>,
+}
+
+/// What `wf task edit --review` and `--recovery` set.
 #[derive(Clone, Debug)]
 pub enum LevelChoice<Name> {
     /// The item follows the level of the policy's `[tasks]`.
@@ -1086,7 +1195,7 @@ impl<Name> LevelChoice<Name> {
     }
 }
 
-impl ItemEditArgs {
+impl TaskEditArgs {
     pub fn has_changes(&self) -> bool {
         self.title.is_some()
             || self.body.is_some()
@@ -1098,11 +1207,13 @@ impl ItemEditArgs {
             || !self.remove_labels.is_empty()
             || !self.add_requires.is_empty()
             || !self.remove_requires.is_empty()
+            || self.bundle.is_some()
+            || self.no_bundle
     }
 }
 
 #[derive(Args)]
-pub struct ItemCheckArgs {
+pub struct TaskCheckArgs {
     /// The start of an item id.
     pub item: String,
     /// The numbers of the steps.
@@ -1115,7 +1226,7 @@ pub struct ItemCheckArgs {
 
 #[derive(Args)]
 #[command(group(ArgGroup::new("link").args(["depends_on", "remove_depends_on"])))]
-pub struct ItemLinkArgs {
+pub struct TaskLinkArgs {
     /// The start of an item id. Without one, pick at a terminal.
     pub item: Option<String>,
     /// The item cannot start before this one is done.
@@ -1204,17 +1315,17 @@ mod tests {
     }
 
     #[test]
-    fn the_comment_of_a_diff_is_wfs_before_or_after_the_item_and_git_args_follow() {
+    fn the_comment_of_a_diff_is_wfs_before_or_after_the_task_and_git_args_follow() {
         for args in [
-            ["wf", "item", "diff", "--at", "c7", "k3f", "--stat"],
-            ["wf", "item", "diff", "k3f", "--at", "c7", "--stat"],
+            ["wf", "task", "diff", "--at", "c7", "k3f", "--stat"],
+            ["wf", "task", "diff", "k3f", "--at", "c7", "--stat"],
         ] {
             let cli = Cli::try_parse_from(args).unwrap();
-            let Some(Command::Item(ItemCommand::Diff { item, at, git_args })) = cli.command else {
-                panic!("wf item diff");
+            let Some(Command::Task(TaskCommand::Diff { task, at, git_args })) = cli.command else {
+                panic!("wf task diff");
             };
             assert_eq!(
-                (item.as_deref(), at.as_deref(), git_args),
+                (task.as_deref(), at.as_deref(), git_args),
                 (Some("k3f"), Some("c7"), vec!["--stat".to_string()]),
                 "{args:?}"
             );

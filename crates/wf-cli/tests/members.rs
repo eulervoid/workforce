@@ -274,14 +274,14 @@ async fn a_member_joins_and_their_agent_works_an_item_of_the_owner_into_the_owne
         "--harness-unknown-here",
     ])
     .await;
-    let item = ada.json(&["item", "add", "--title", "Add hello"]).await["id"]
+    let item = ada.json(&["task", "add", "--title", "Add hello"]).await["id"]
         .as_str()
         .unwrap()
         .to_string();
     ada.json(&["sync"]).await;
     let (ada, bob, item) = (&ada, &bob, item.as_str());
     wait_for("the item reaches bob", || async move {
-        bob.json(&["item", "list"])
+        bob.json(&["task", "list"])
             .await
             .as_array()
             .unwrap()
@@ -301,7 +301,7 @@ async fn a_member_joins_and_their_agent_works_an_item_of_the_owner_into_the_owne
         .await;
     assert!(started["session"].is_string(), "{started}");
     wait_for("the owner sees the item merged", || async move {
-        ada.json(&["item", "show", short(item)]).await["state"] == "done"
+        ada.json(&["task", "show", short(item)]).await["state"] == "done"
     })
     .await;
     wait_for("the owner's target has bob's work", || async move {
@@ -314,7 +314,7 @@ async fn a_member_joins_and_their_agent_works_an_item_of_the_owner_into_the_owne
     })
     .await;
 
-    let shown = ada.json(&["item", "show", short(item)]).await;
+    let shown = ada.json(&["task", "show", short(item)]).await;
     let agents: Vec<&str> = shown["activity"]
         .as_array()
         .unwrap()

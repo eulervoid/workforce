@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use tempfile::TempDir;
-use wf_core::item::ItemState;
+use wf_core::item::TaskState;
 use wf_core::session::SessionRole;
 use wf_core::testing::*;
 use wf_daemon::client::{ClientError, DaemonClient};
@@ -232,7 +232,7 @@ async fn policy_violations_come_back_as_errors() {
     let socket = running.socket.clone();
     let workforce = running.fixture.workforce();
     let result =
-        blocking(move || connect(&socket).author(workforce, create_in("x", ItemState::Done))).await;
+        blocking(move || connect(&socket).author(workforce, create_in("x", TaskState::Done))).await;
     assert!(
         matches!(result, Err(ClientError::Failed(message)) if message.contains("created `open` or `draft`"))
     );
@@ -467,7 +467,7 @@ async fn the_daemon_founds_a_fork_from_its_own_replica() {
     .await;
     assert_eq!(child_state.workforce_id(), Some(child));
     assert!(!child_state.history_incomplete());
-    assert_eq!(child_state.items().count(), parent_state.items().count());
+    assert_eq!(child_state.tasks().count(), parent_state.tasks().count());
     assert_eq!(child_state.event_count(), parent_state.event_count() + 1);
 
     running.shutdown.send(()).unwrap();
@@ -570,7 +570,7 @@ async fn a_daemon_follows_a_fork_with_the_history_it_already_has() {
     }
     assert!(!followed.history_incomplete());
     assert_eq!(followed.event_count(), forker_state.event_count());
-    assert_eq!(followed.items().count(), 5);
+    assert_eq!(followed.tasks().count(), 5);
 }
 
 async fn start_empty(
@@ -899,7 +899,7 @@ async fn a_join_with_an_invite_for_another_workforce_leaves_no_store_behind() {
 fn give_work(
     directory: &Path,
     workforce: wf_core::id::WorkforceId,
-    item: wf_core::id::ItemId,
+    item: wf_core::id::TaskId,
     repository: &wf_vcs::testing::TestRepository,
 ) -> wf_core::session::CommitId {
     let data_dir = DataDir::new(directory.to_path_buf());
@@ -921,7 +921,7 @@ fn give_work(
 async fn start_work_session(
     socket: &Path,
     workforce: wf_core::id::WorkforceId,
-) -> wf_core::id::ItemId {
+) -> wf_core::id::TaskId {
     let socket = socket.to_path_buf();
     blocking(move || {
         let mut client = connect(&socket);
@@ -942,7 +942,7 @@ async fn start_work_session(
 async fn live_diff(
     socket: &Path,
     workforce: wf_core::id::WorkforceId,
-    item: wf_core::id::ItemId,
+    item: wf_core::id::TaskId,
     since: Option<wf_net::WorkAt>,
 ) -> wf_daemon::proto::LiveDiff {
     let socket = socket.to_path_buf();
@@ -952,7 +952,7 @@ async fn live_diff(
 async fn snapshot_diff(
     socket: &Path,
     workforce: wf_core::id::WorkforceId,
-    item: wf_core::id::ItemId,
+    item: wf_core::id::TaskId,
     at: wf_core::session::CommentSnapshot,
 ) -> wf_daemon::proto::SnapshotDiff {
     let socket = socket.to_path_buf();
@@ -962,7 +962,7 @@ async fn snapshot_diff(
 async fn snapshot_changes(
     socket: &Path,
     workforce: wf_core::id::WorkforceId,
-    item: wf_core::id::ItemId,
+    item: wf_core::id::TaskId,
     session: wf_core::id::SessionId,
     (against, snapshot): (wf_core::session::GitOid, wf_core::session::GitOid),
 ) -> wf_daemon::proto::ChangesDiff {
@@ -982,7 +982,7 @@ async fn snapshot_changes(
 fn snapshot_at_comment(
     directory: &Path,
     workforce: wf_core::id::WorkforceId,
-    item: wf_core::id::ItemId,
+    item: wf_core::id::TaskId,
     session: wf_core::id::SessionId,
     comment: wf_core::id::CommentId,
     head: wf_core::session::CommitId,
@@ -1303,7 +1303,7 @@ async fn wait_for_session(
 async fn work_session(
     socket: &Path,
     workforce: wf_core::id::WorkforceId,
-    item: wf_core::id::ItemId,
+    item: wf_core::id::TaskId,
 ) -> wf_core::id::SessionId {
     let socket = socket.to_path_buf();
     blocking(move || {

@@ -1,4 +1,4 @@
-//! One item in full, as `wf item show` shows it: its body, links, comments and activity.
+//! One item in full, as `wf task show` shows it: its body, links, comments and activity.
 
 use std::collections::BTreeMap;
 
@@ -7,12 +7,12 @@ use serde::Serialize;
 use wf_core::activity::{Activity, Entry};
 use wf_core::body::{Body, BodyPart, StepId};
 use wf_core::crdt::SetChange;
-use wf_core::event::{Change, CommentKind, Event};
+use wf_core::event::{BundleChange, Change, CommentKind, Event};
 use wf_core::graph::{DependencyGraph, Readiness};
 use wf_core::id::{CommentId, HashId, ItemId};
 use wf_core::identity::Actor;
 use wf_core::inbox::{InboxEntry, InboxKind, PrincipalReviewReason, Waiting, round_count};
-use wf_core::item::{Item, ItemEntry, ItemState, WrittenIn};
+use wf_core::item::{BundleState, Item, Task, TaskEntry, TaskState, WrittenIn};
 use wf_core::lifecycle::Rounds;
 use wf_core::policy::ReviewStep;
 use wf_core::review::{ReviewStatus, step_names};
@@ -31,17 +31,39 @@ use super::{ActorView, actor_view, device_name, mention_view, set_change, timest
 pub struct LinkView {
     pub id: ItemId,
     pub title: String,
-    pub state: ItemState,
+    pub state: ItemStateView,
     /// A concurrent link formed a cycle and this edge was dropped.
     pub ignored: bool,
 }
 
-fn link_view(state: &State, id: ItemId, ignored: bool) -> LinkView {
-    let view = state.item(id).expect("linked items exist");
+/// The state of a task or of a bundle, by its name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum ItemStateView {
+    Task(TaskState),
+    Bundle(BundleState),
+}
+
+fn link_view(state: &State, id: impl Into<ItemId>, ignored: bool) -> LinkView {
+    let id = id.into();
+    let (title, item_state) = match (state.task_id(id), state.bundle_id(id)) {
+        (Some(task), _) => {
+            let view = state.task(task).expect("linked items exist");
+            (view.title().to_string(), ItemStateView::Task(view.state()))
+        }
+        (None, Some(bundle)) => {
+            let bundle = state.bundle(bundle).expect("linked items exist");
+            (
+                bundle.title().to_string(),
+                ItemStateView::Bundle(bundle.state()),
+            )
+        }
+        (None, None) => unreachable!("linked items exist"),
+    };
     LinkView {
         id,
-        title: view.title().to_string(),
-        state: view.state(),
+        title,
+        state: item_state,
         ignored,
     }
 }
@@ -65,7 +87,7 @@ pub struct BacklinkView {
 }
 
 /// One [`BacklinkView`] per referencing item and comment of this item referenced.
-fn backlink_views(state: &State, target: ItemId) -> Vec<BacklinkView> {
+pub(super) fn backlink_views(state: &State, target: ItemId) -> Vec<BacklinkView> {
     let mut views = BTreeMap::new();
     for backlink in state.backlinks(target) {
         views
@@ -74,7 +96,7 @@ fn backlink_views(state: &State, target: ItemId) -> Vec<BacklinkView> {
                 item: backlink.from.item,
                 title: state
                     .item(backlink.from.item)
-                    .map(|view| view.title().to_string())
+                    .map(|item| item.title().to_string())
                     .unwrap_or_default(),
                 comment: backlink.comment.map(|comment| comment.short()),
             });
@@ -95,7 +117,7 @@ pub fn source_view(state: &State, source: &wf_core::resolve::Source) -> SourceVi
         item: source.item,
         title: state
             .item(source.item)
-            .map(|view| view.title().to_string())
+            .map(|item| item.title().to_string())
             .unwrap_or_default(),
         in_comment: match source.written_in {
             WrittenIn::Body => None,
@@ -209,7 +231,7 @@ pub enum BodyPartView {
         text: String,
     },
     Step {
-        /// What `wf item check` takes.
+        /// What `wf task check` takes.
         number: usize,
         done: bool,
         text: String,
@@ -365,16 +387,27 @@ fn review_status_view(status: ReviewStatus) -> ReviewStatusView {
     }
 }
 
-pub(super) fn activity_views(state: &State, item: &Item, entries: &[Entry]) -> Vec<ActivityView> {
+/// The activity of `item`, whose body with its ticks is `body`.
+pub(super) fn activity_views(
+    state: &State,
+    item: &Item,
+    body: &Body,
+    entries: &[Entry],
+) -> Vec<ActivityView> {
     let short_commit = |commit: &CommitId| commit.short();
-    let label = |id: &ItemId| format!("#{}", id.short());
-    let body = item.body();
     let mut views: Vec<ActivityView> = Vec::new();
     for entry in entries {
         let by = actor_view(state, &entry.by);
         let at = timestamp(entry.at);
         let (kind, summary) = match &entry.activity {
-            Activity::Created => (ActivityKind::Created, "created the task".to_string()),
+            Activity::Created => (
+                ActivityKind::Created,
+                match state.bundle_id(item.id()) {
+                    Some(_) => "created the bundle",
+                    None => "created the task",
+                }
+                .to_string(),
+            ),
             Activity::Commented {
                 comment,
                 kind,
@@ -394,7 +427,7 @@ pub(super) fn activity_views(state: &State, item: &Item, entries: &[Entry]) -> V
                         .and_then(|folded| folded.session())
                         .and_then(|session| state.session(session))
                         .map(session_label),
-                    step: step.map(|step| step_ref(&body, step)),
+                    step: step.map(|step| step_ref(body, step)),
                     resolves: resolves.iter().map(HashId::short).collect(),
                     resolved_by: item
                         .comments()
@@ -427,6 +460,29 @@ pub(super) fn activity_views(state: &State, item: &Item, entries: &[Entry]) -> V
                 views.push(view);
                 continue;
             }
+            Activity::BundleMoved { to, because } => {
+                let mut view = ActivityView {
+                    at,
+                    by,
+                    kind: ActivityKind::Moved,
+                    summary: format!("moved to {to}"),
+                    comment: None,
+                    text: None,
+                    usage: None,
+                };
+                attach_reason(&mut views, &mut view, *because);
+                views.push(view);
+                continue;
+            }
+            Activity::BundleEdited(change) => (
+                ActivityKind::Edited,
+                match change {
+                    BundleChange::Title(title) => format!("renamed it to \"{title}\""),
+                    BundleChange::Body(_) => "edited the body".to_string(),
+                    BundleChange::Priority(Some(priority)) => format!("set priority {priority}"),
+                    BundleChange::Priority(None) => "cleared the priority".to_string(),
+                },
+            ),
             Activity::Reviewed {
                 commit,
                 verdict,
@@ -454,7 +510,7 @@ pub(super) fn activity_views(state: &State, item: &Item, entries: &[Entry]) -> V
                 continue;
             }
             Activity::Edited(change) => {
-                let (summary, text) = edit_summary(&body, change);
+                let (summary, text) = edit_summary(body, change);
                 views.push(ActivityView {
                     at,
                     by,
@@ -480,11 +536,11 @@ pub(super) fn activity_views(state: &State, item: &Item, entries: &[Entry]) -> V
             }
             Activity::DependsOn(SetChange::Add(target)) => (
                 ActivityKind::DependsOn,
-                format!("now depends on {}", label(target)),
+                format!("now depends on {}", item_label(target)),
             ),
             Activity::DependsOn(SetChange::Remove { value, .. }) => (
                 ActivityKind::DependsOn,
-                format!("no longer depends on {}", label(value)),
+                format!("no longer depends on {}", item_label(value)),
             ),
             Activity::Archived => (ActivityKind::Archived, "archived".to_string()),
             Activity::Unarchived => (ActivityKind::Unarchived, "unarchived".to_string()),
@@ -572,23 +628,23 @@ pub(super) fn activity_views(state: &State, item: &Item, entries: &[Entry]) -> V
             Activity::DependencyFinished { item, to } => (
                 ActivityKind::DependencyFinished,
                 match to {
-                    ItemState::Cancelled => {
-                        format!("{} {to} · this item is stranded", label(item))
+                    TaskState::Cancelled => {
+                        format!("{} {to} · this item is stranded", item_label(item))
                     }
-                    ItemState::Draft
-                    | ItemState::Open
-                    | ItemState::Active
-                    | ItemState::Review
-                    | ItemState::Done => format!("{} {to}", label(item)),
+                    TaskState::Draft
+                    | TaskState::Open
+                    | TaskState::Active
+                    | TaskState::Review
+                    | TaskState::Done => format!("{} {to}", item_label(item)),
                 },
             ),
             Activity::Dependent(SetChange::Add(dependent)) => (
                 ActivityKind::Dependent,
-                format!("{} now depends on this", label(dependent)),
+                format!("{} now depends on this", item_label(dependent)),
             ),
             Activity::Dependent(SetChange::Remove { value, .. }) => (
                 ActivityKind::Dependent,
-                format!("{} no longer depends on this", label(value)),
+                format!("{} no longer depends on this", item_label(value)),
             ),
             Activity::ReferencedIn {
                 item: other,
@@ -596,8 +652,10 @@ pub(super) fn activity_views(state: &State, item: &Item, entries: &[Entry]) -> V
             } => (
                 ActivityKind::ReferencedIn,
                 match comment {
-                    Some(comment) => format!("{} referenced in {}", comment.short(), label(other)),
-                    None => format!("referenced in {}", label(other)),
+                    Some(comment) => {
+                        format!("{} referenced in {}", comment.short(), item_label(other))
+                    }
+                    None => format!("referenced in {}", item_label(other)),
                 },
             ),
         };
@@ -652,6 +710,8 @@ fn edit_summary(body: &Body, change: &Change) -> (String, Option<String>) {
         Change::ReviewLevel(None) => "review → the policy's level for tasks".to_string(),
         Change::RecoveryLevel(Some(level)) => format!("recovery → {level}"),
         Change::RecoveryLevel(None) => "recovery → the policy's level for tasks".to_string(),
+        Change::Bundle(Some(bundle)) => format!("put it in bundle {}", item_label(bundle)),
+        Change::Bundle(None) => "took it out of its bundle".to_string(),
         Change::StepDone { step, done } => {
             let verb = if *done { "checked" } else { "unchecked" };
             return match step_ref(body, *step) {
@@ -707,7 +767,7 @@ fn at_origin_waiting(pull_request: &super::PullRequestView) -> WaitingView {
 fn waiting_views(
     state: &State,
     inbox: &[InboxEntry],
-    item: &Item,
+    item: &Task,
     entries: &[Entry],
 ) -> Vec<WaitingView> {
     let comments = || {
@@ -765,7 +825,7 @@ fn waiting_views(
                     // The change requests the principal decides over.
                     let mut points_to = Vec::new();
                     for (entry, _, text) in comments().filter(|(_, id, _)| {
-                        item.comments().get(id).is_some_and(|comment| {
+                        item.item().comments().get(id).is_some_and(|comment| {
                             comment.kind.is_change_request() && comment.is_open()
                         })
                     }) {
@@ -821,14 +881,14 @@ pub fn item_detail(
     state: &State,
     graph: &DependencyGraph,
     inbox: &[InboxEntry],
-    item: &Item,
+    item: &Task,
     events: &[Event],
     now_ms: u64,
 ) -> ItemDetail {
     let policy = &state.policy().expect("a workforce has a policy").policy;
     let mut flags = Vec::new();
     if item.priority().is_none() {
-        flags.push("it needs a priority; set one with `wf item edit --priority`".to_string());
+        flags.push("it needs a priority; set one with `wf task edit --priority`".to_string());
     }
     let mut depends_on = Vec::new();
     for target in item.depends_on().values() {
@@ -847,7 +907,7 @@ pub fn item_detail(
         .collect();
     if state.readiness(graph, item) == Some(Readiness::Stranded) {
         flags.push(
-            "stranded: a dependency was cancelled; `wf item link --remove-depends-on` frees it"
+            "stranded: a dependency was cancelled; `wf task link --remove-depends-on` frees it"
                 .to_string(),
         );
     }
@@ -862,9 +922,10 @@ pub fn item_detail(
         ));
     }
 
-    let entries = state.activity(item.id(), events);
-    let activity = activity_views(state, item, &entries);
+    let entries = state.activity(item.id().into(), events);
+    let activity = activity_views(state, item.item(), &item.body(), &entries);
     let open = item
+        .item()
         .open_comments()
         .into_iter()
         .map(|(id, comment)| OpenCommentView {
@@ -875,7 +936,7 @@ pub fn item_detail(
         .collect();
 
     ItemDetail {
-        summary: summary(state, graph, ItemEntry::Live(item)),
+        summary: summary(state, graph, TaskEntry::Live(item)),
         body: body_parts(&item.body()),
         author: actor_view(state, item.author()),
         created: timestamp(item.created()),
@@ -899,16 +960,16 @@ pub fn item_detail(
         depends_on,
         required_by,
         references: state
-            .references_from(item)
+            .references_from(item.item())
             .into_iter()
             .map(|reference| ReferenceView {
                 item: link_view(state, reference.item(), false),
                 comment: reference.comment().map(|comment| comment.short()),
             })
             .collect(),
-        referenced_by: backlink_views(state, item.id()),
+        referenced_by: backlink_views(state, item.id().into()),
         mentions: state
-            .mentions_in(item)
+            .mentions_in(item.item())
             .iter()
             .map(|target| mention_view(state, target))
             .collect(),
@@ -924,9 +985,16 @@ pub struct MentionsView {
     pub sources: Vec<SourceView>,
 }
 
+/// `#k3f7a2`: an item, a task or a bundle, as text names it.
+fn item_label(id: &impl HashId) -> String {
+    format!("#{}", id.short())
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+
+    use wf_core::id::TaskId;
 
     use wf_core::autonomy::StartMode;
     use wf_core::event::{DeviceProfile, Event, EventBody};
@@ -940,8 +1008,8 @@ mod tests {
     const UNSTAFFED: &str =
         "the review waits for an agent step that no agent started on this workforce can take";
 
-    fn flags(state: &State, item: ItemId) -> Vec<String> {
-        let ItemEntry::Live(item) = state.item(item).unwrap() else {
+    fn flags(state: &State, item: TaskId) -> Vec<String> {
+        let TaskEntry::Live(item) = state.task(item).unwrap() else {
             unreachable!("the item is live")
         };
         let inbox = state.inbox(item.author().principal());
@@ -965,11 +1033,11 @@ mod tests {
         };
         reviewer.autonomy.start = StartMode::Auto;
         apply(&mut state, EventBody::AgentDefined(reviewer));
-        let item: ItemId = apply(&mut state, create_reviewed("work", "standard"))
+        let item: TaskId = apply(&mut state, create_reviewed("work", "standard"))
             .id()
             .into();
         let session: SessionId = apply(&mut state, start_session("coder", item)).id().into();
-        apply(&mut state, moved(item, ItemState::Review));
+        apply(&mut state, moved(item, TaskState::Review));
         apply(&mut state, end_session(session, EndReason::Submitted));
         assert_eq!(state.unstaffed_reviews(), [(item, Vec::new())]);
         assert!(flags(&state, item).contains(&UNSTAFFED.to_string()));
@@ -1017,7 +1085,7 @@ mod tests {
         apply(&mut state, &mut events, 0, None, laptop("laptop"));
         apply(&mut state, &mut events, 1, None, laptop("vm"));
         apply(&mut state, &mut events, 0, None, define_agent("coder"));
-        let item: ItemId = apply(&mut state, &mut events, 0, None, create("work"))
+        let item: TaskId = apply(&mut state, &mut events, 0, None, create("work"))
             .id()
             .into();
         let gone: SessionId = apply(
@@ -1038,7 +1106,7 @@ mod tests {
             end_session(gone, EndReason::LeaseExpired),
         );
         let summaries = |state: &State, events: &[Event]| {
-            let ItemEntry::Live(live) = state.item(item).unwrap() else {
+            let TaskEntry::Live(live) = state.task(item).unwrap() else {
                 unreachable!("the item is live")
             };
             item_detail(

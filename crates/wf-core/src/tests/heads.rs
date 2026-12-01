@@ -1,8 +1,8 @@
 use crate::commits::Naming;
 use crate::event::{Commented, EventBody};
-use crate::id::{HashId, ItemId, SessionId};
+use crate::id::{HashId, SessionId, TaskId};
 use crate::identity::Actor;
-use crate::item::ItemState;
+use crate::item::TaskState;
 use crate::session::{CommitId, EndReason, SessionRole, Verdict};
 use crate::state::{State, Trust};
 use crate::testing::*;
@@ -45,11 +45,11 @@ impl Scene {
         self.state.receive(event, Trust::Untrusted).map(|_| ())
     }
 
-    fn item(&mut self) -> ItemId {
+    fn item(&mut self) -> TaskId {
         self.apply(create("work")).id().into()
     }
 
-    fn start(&mut self, item: ItemId, role: SessionRole) -> SessionId {
+    fn start(&mut self, item: TaskId, role: SessionRole) -> SessionId {
         self.apply(start_session_as("coder", item, role))
             .id()
             .into()
@@ -66,17 +66,17 @@ impl Scene {
         Actor::Daemon(self.fixture.founder.key())
     }
 
-    fn comment_naming(&mut self, session: SessionId, item: ItemId, head: CommitId) {
+    fn comment_naming(&mut self, session: SessionId, item: TaskId, head: CommitId) {
         let actor = self.agent(session);
         self.try_as(0, actor, comment_with_head(item, head))
             .unwrap();
     }
 }
 
-fn comment_with_head(item: ItemId, head: CommitId) -> EventBody {
+fn comment_with_head(item: TaskId, head: CommitId) -> EventBody {
     EventBody::Commented(Commented {
         head: Some(head),
-        ..Commented::plain(item, "step done")
+        ..Commented::plain(item.into(), "step done")
     })
 }
 
@@ -224,7 +224,7 @@ fn the_log_names_the_heads_and_the_submission_with_the_device_that_wrote_them() 
     );
 
     scene.apply(submit_session(session, commit(1)));
-    scene.apply(moved(item, ItemState::Review));
+    scene.apply(moved(item, TaskState::Review));
     scene.apply(verdict(item, commit(1), Verdict::Approve));
     assert_eq!(
         named(&scene),
@@ -250,7 +250,7 @@ fn a_commit_no_ref_keeps_is_not_named() {
     let session = scene.start(item, SessionRole::Work);
     scene.comment_naming(session, item, commit(1));
     scene.apply(submit_session(session, commit(1)));
-    scene.apply(moved(item, ItemState::Review));
+    scene.apply(moved(item, TaskState::Review));
     // A verdict on a commit that was rebased away since is not wanted from anyone.
     scene.apply(verdict(item, commit(9), Verdict::RequestChanges));
     assert!(
@@ -267,10 +267,10 @@ fn a_finished_item_names_no_commits() {
     let session = scene.start(item, SessionRole::Work);
     scene.comment_naming(session, item, commit(1));
     scene.apply(submit_session(session, commit(1)));
-    scene.apply(moved(item, ItemState::Review));
+    scene.apply(moved(item, TaskState::Review));
     assert_eq!(named(&scene).len(), 2);
     scene.apply(merged(item, commit(1), commit(2)));
-    scene.apply(moved(item, ItemState::Done));
+    scene.apply(moved(item, TaskState::Done));
     assert_eq!(named(&scene), vec![]);
 }
 
@@ -281,7 +281,7 @@ fn a_cancelled_item_names_no_commits() {
     let session = scene.start(item, SessionRole::Work);
     scene.comment_naming(session, item, commit(1));
     assert_eq!(named(&scene).len(), 1);
-    scene.apply(moved(item, ItemState::Cancelled));
+    scene.apply(moved(item, TaskState::Cancelled));
     assert_eq!(named(&scene), vec![]);
 }
 
@@ -348,7 +348,7 @@ fn the_branch_is_at_the_head_of_the_session_holding_the_claim_and_the_others_are
 fn a_finished_item_says_so() {
     let mut scene = Scene::new();
     let item = scene.item();
-    scene.apply(moved(item, ItemState::Cancelled));
+    scene.apply(moved(item, TaskState::Cancelled));
     assert!(scene.state.item_heads()[0].finished);
 }
 
@@ -359,13 +359,13 @@ fn an_item_whose_head_is_merged_is_finished_before_it_is_moved_to_done() {
     let session = scene.start(item, SessionRole::Work);
     scene.comment_naming(session, item, commit(1));
     scene.apply(submit_session(session, commit(1)));
-    scene.apply(moved(item, ItemState::Review));
+    scene.apply(moved(item, TaskState::Review));
     assert!(!scene.state.item_heads()[0].finished);
     scene.apply(merged(item, commit(1), commit(2)));
     assert!(scene.state.item_heads()[0].finished);
 
     // Work after the merge has a head of its own, which is not merged.
-    scene.apply(moved(item, ItemState::Open));
+    scene.apply(moved(item, TaskState::Open));
     let again = scene.start(item, SessionRole::Work);
     scene.comment_naming(again, item, commit(3));
     assert!(!scene.state.item_heads()[0].finished);
@@ -379,7 +379,7 @@ impl crate::brief::Sources for Apart {
         None
     }
 
-    fn branch(&self, _: ItemId) -> String {
+    fn branch(&self, _: TaskId) -> String {
         "wf/item".into()
     }
 

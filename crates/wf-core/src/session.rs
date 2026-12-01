@@ -7,7 +7,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::crdt::{Lww, Stamp};
-use crate::id::{HashVisitor, ItemId, SessionId};
+use crate::id::{HashVisitor, SessionId, TaskId};
 use crate::identity::{Actor, AgentId, DeviceKey};
 use crate::name::ReviewStepName;
 use crate::usage::{ToolTime, Usage};
@@ -356,7 +356,7 @@ impl Ended {
 pub struct Session {
     pub(crate) id: SessionId,
     pub(crate) agent: AgentId,
-    pub(crate) item: ItemId,
+    pub(crate) task: TaskId,
     pub(crate) role: SessionRole,
     pub(crate) device: DeviceKey,
     pub(crate) started: Stamp,
@@ -385,8 +385,8 @@ impl Session {
         &self.agent
     }
 
-    pub fn item(&self) -> ItemId {
-        self.item
+    pub fn task(&self) -> TaskId {
+        self.task
     }
 
     /// Who acts in the session: its agent, as this session.

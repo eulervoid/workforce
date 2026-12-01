@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use wf_core::event::{Event, EventBody};
-use wf_core::id::{EventId, ItemId, SessionId, WorkforceId};
+use wf_core::id::{BundleId, EventId, HashId, ItemId, SessionId, TaskId, WorkforceId};
 use wf_core::identity::{Actor, AgentId, DeviceKey, DeviceSigner, PrincipalKey, PrincipalSigner};
 use wf_core::lifecycle::Finish;
 use wf_core::session::CommitId;
@@ -519,7 +519,7 @@ impl Workspace {
     pub fn start_session(
         &mut self,
         agent: wf_core::name::AgentName,
-        item: ItemId,
+        item: TaskId,
         step: Option<wf_core::name::ReviewStepName>,
     ) -> anyhow::Result<SessionId> {
         let workforce = self.workforce;
@@ -550,7 +550,7 @@ impl Workspace {
     /// `None` without a daemon. `since` is where the work was in the answer the caller last had.
     pub fn live_diff(
         &self,
-        item: ItemId,
+        item: TaskId,
         since: Option<wf_net::WorkAt>,
     ) -> anyhow::Result<Option<LiveDiff>> {
         match &self.source {
@@ -567,7 +567,7 @@ impl Workspace {
     /// its session for; `None` without a daemon.
     pub fn snapshot_diff(
         &self,
-        item: ItemId,
+        item: TaskId,
         at: wf_core::session::CommentSnapshot,
     ) -> anyhow::Result<Option<SnapshotDiff>> {
         match &self.source {
@@ -584,7 +584,7 @@ impl Workspace {
     /// daemon asks the device of the session for; `None` without a daemon.
     pub fn snapshot_changes(
         &self,
-        item: ItemId,
+        item: TaskId,
         session: SessionId,
         against: wf_core::session::GitOid,
         snapshot: wf_core::session::GitOid,
@@ -735,7 +735,24 @@ impl Workspace {
         Ok(signer)
     }
 
+    /// The item, a task or a bundle, whose id starts with `text`.
     pub fn resolve_item(&self, text: &str) -> anyhow::Result<ItemId> {
         Ok(self.state().resolver().item(text.trim_start_matches('#'))?)
+    }
+
+    /// The task whose id starts with `text`.
+    pub fn resolve_task(&self, text: &str) -> anyhow::Result<TaskId> {
+        let item = self.resolve_item(text)?;
+        self.state()
+            .task_id(item)
+            .ok_or_else(|| anyhow!("#{} is not a task", item.short()))
+    }
+
+    /// The bundle whose id starts with `text`.
+    pub fn resolve_bundle(&self, text: &str) -> anyhow::Result<BundleId> {
+        let item = self.resolve_item(text)?;
+        self.state()
+            .bundle_id(item)
+            .ok_or_else(|| anyhow!("#{} is not a bundle", item.short()))
     }
 }

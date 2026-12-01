@@ -1,7 +1,7 @@
 //! What a key asks of the workforce or the terminal.
 
-use wf_core::id::{CommentId, ItemId, SessionId};
-use wf_core::item::{ItemState, Priority};
+use wf_core::id::{CommentId, SessionId, TaskId};
+use wf_core::item::{Priority, TaskState};
 use wf_core::name::{AgentName, Label, LaneName, RecoveryLevelName, Requirement, ReviewLevelName};
 use wf_core::session::CommitId;
 use wf_harness::Permission;
@@ -24,20 +24,20 @@ pub enum Effect {
     },
     /// A comment that resolves a blocker.
     Resolve {
-        item: ItemId,
+        item: TaskId,
         blocker: CommentId,
         text: String,
     },
     /// Writes the comment that resolves a blocker in `$EDITOR`, starting from `text`.
     ResolveInEditor {
-        item: ItemId,
+        item: TaskId,
         blocker: CommentId,
         text: String,
     },
     /// Posts the comments on lines of the review, then approves the work as of `reviewed`, which
     /// is refused when that is not what was submitted.
     Approve {
-        item: ItemId,
+        item: TaskId,
         reviewed: Option<CommitId>,
         comments: Vec<LineComment>,
     },
@@ -45,66 +45,66 @@ pub enum Effect {
     /// request among them, writes the change requests in `$EDITOR` first, one per line. Refused
     /// like [`Effect::Approve`] when `reviewed` is not what was submitted.
     RequestChanges {
-        item: ItemId,
+        item: TaskId,
         reviewed: Option<CommitId>,
         comments: Vec<LineComment>,
     },
     /// Posts a comment about lines of the diff, while no review waits.
     PostLineComment {
-        item: ItemId,
+        item: TaskId,
         comment: LineComment,
     },
     /// Writes a comment about lines of the diff in `$EDITOR`, starting from its text.
     LineCommentInEditor {
-        item: ItemId,
+        item: TaskId,
         comment: LineComment,
         then: Written,
     },
     /// The work of an item through git, in its pager, for those who read diffs with their own
     /// tools, such as delta.
     PageDiff {
-        item: ItemId,
+        item: TaskId,
     },
     /// Asks who starts work on an item: an agent, or the dispatcher for a draft.
     ChooseStart {
-        item: ItemId,
+        item: TaskId,
     },
     /// Asks which field of the items to edit: the edit menu.
     ChooseField {
-        items: Vec<ItemId>,
+        items: Vec<TaskId>,
     },
     /// Asks which comment of an item to look at the work at, of those that show work.
     ChooseWorkAt {
-        item: ItemId,
+        item: TaskId,
     },
-    /// Writes a new item in `$EDITOR`, from the draft `wf item add` opens, then creates it.
+    /// Writes a new item in `$EDITOR`, from the draft `wf task add` opens, then creates it.
     AddItem,
-    /// Edits a field of the items: the title and body of one in `$EDITOR`, as `wf item edit`
+    /// Edits a field of the items: the title and body of one in `$EDITOR`, as `wf task edit`
     /// does; any other by asking for its new value.
     Edit {
-        items: Vec<ItemId>,
+        items: Vec<TaskId>,
         field: Field,
     },
     /// Makes `change` to each of `items` that can take it, with an event of its own, and skips
     /// the others.
     Change {
-        items: Vec<ItemId>,
+        items: Vec<TaskId>,
         change: ItemChange,
     },
     StartSession {
-        item: ItemId,
+        item: TaskId,
         agent: AgentName,
     },
     StopSession {
         session: SessionId,
     },
     Comment {
-        item: ItemId,
+        item: TaskId,
         text: String,
     },
     /// Marks the mentions on `item` read up to the comment `up_to`, that one included.
     MarkMentionsRead {
-        item: ItemId,
+        item: TaskId,
         up_to: CommentId,
     },
     /// Opens the pull request at `url` in the browser.
@@ -113,7 +113,7 @@ pub enum Effect {
     },
     /// Writes a comment in `$EDITOR`, starting from `text`, then posts it.
     CommentInEditor {
-        item: ItemId,
+        item: TaskId,
         text: String,
     },
 }
@@ -121,7 +121,7 @@ pub enum Effect {
 /// A change the principal makes to one item or to several at once, the same for each.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ItemChange {
-    Move(ItemState),
+    Move(TaskState),
     /// `None` for none.
     Priority(Option<Priority>),
     Lane(LaneName),

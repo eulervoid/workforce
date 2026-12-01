@@ -1,0 +1,125 @@
+---
+source: crates/wf-cli/tests/schemas.rs
+expression: "Envelope::new(&detail)"
+---
+{
+  "schema": 13,
+  "data": {
+    "id": "btvjby3fjqnbaapmnh3eomlwl6mcxenvkmrt25bcw2muivfmolxa",
+    "title": "Sync",
+    "state": "open",
+    "priority": "P2",
+    "progress": {
+      "tasks": {
+        "open": 1,
+        "done": 1
+      },
+      "steps": null
+    },
+    "archived": false,
+    "body": [],
+    "author": {
+      "kind": "principal",
+      "label": "@ada"
+    },
+    "created": "1970-01-01T00:00:12Z",
+    "updated": "1970-01-01T00:00:16Z",
+    "tasks": [
+      {
+        "id": "wxdseewqeuzo763zmjkjvt2d623hxs2uwj5hlqjtysp5gd7bbk2q",
+        "title": "Implement feed sync",
+        "state": "open",
+        "priority": "P1",
+        "readiness": "blocked",
+        "waiting": null,
+        "blocked_by": [
+          {
+            "id": "3mgisgr3zky33iv3v37zhgxaqnwsbgxcnbonhjmz3tb6sxmkbcba",
+            "title": "Pick a hash for event ids",
+            "state": "open",
+            "priority": "P2"
+          }
+        ],
+        "blocking": [],
+        "labels": [],
+        "lane": "default",
+        "steps": null,
+        "bundle": {
+          "id": "btvjby3fjqnbaapmnh3eomlwl6mcxenvkmrt25bcw2muivfmolxa",
+          "title": "Sync",
+          "state": "open",
+          "priority": "P2"
+        },
+        "archived": false
+      },
+      {
+        "id": "gewefu2l4cckekarympt7go2rs4idl4jia4eulmseqbhoeyg3noa",
+        "title": "Write spec",
+        "state": "done",
+        "priority": null,
+        "readiness": null,
+        "waiting": null,
+        "blocked_by": [],
+        "blocking": [],
+        "labels": [],
+        "lane": null,
+        "steps": null,
+        "bundle": null,
+        "archived": true
+      }
+    ],
+    "referenced_by": [],
+    "activity": [
+      {
+        "at": "1970-01-01T00:00:12Z",
+        "by": {
+          "kind": "principal",
+          "label": "@ada"
+        },
+        "kind": "created",
+        "summary": "created the bundle",
+        "comment": null,
+        "text": null,
+        "usage": null
+      },
+      {
+        "at": "1970-01-01T00:00:15Z",
+        "by": {
+          "kind": "principal",
+          "label": "@ada"
+        },
+        "kind": "comment",
+        "summary": "comment",
+        "comment": {
+          "id": "rym7sphfcisdhwn4ruqsp27hzo37nijpvt3dffodggaiqunavqqa",
+          "short": "rym7",
+          "kind": "comment",
+          "by": {
+            "kind": "principal",
+            "label": "@ada"
+          },
+          "at": "1970-01-01T00:00:15Z",
+          "session": null,
+          "step": null,
+          "resolves": [],
+          "resolved_by": null
+        },
+        "text": "Feed sync first",
+        "usage": null
+      },
+      {
+        "at": "1970-01-01T00:00:16Z",
+        "by": {
+          "kind": "principal",
+          "label": "@ada"
+        },
+        "kind": "moved",
+        "summary": "moved to open",
+        "comment": null,
+        "text": null,
+        "usage": null
+      }
+    ],
+    "flags": []
+  }
+}

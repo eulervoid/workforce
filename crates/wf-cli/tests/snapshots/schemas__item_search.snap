@@ -3,7 +3,7 @@ source: crates/wf-cli/tests/schemas.rs
 expression: "Envelope::new(&found)"
 ---
 {
-  "schema": 12,
+  "schema": 13,
   "data": [
     {
       "item": {
@@ -25,6 +25,12 @@ expression: "Envelope::new(&found)"
         "labels": [],
         "lane": "default",
         "steps": null,
+        "bundle": {
+          "id": "btvjby3fjqnbaapmnh3eomlwl6mcxenvkmrt25bcw2muivfmolxa",
+          "title": "Sync",
+          "state": "open",
+          "priority": "P2"
+        },
         "archived": false
       },
       "matches": [

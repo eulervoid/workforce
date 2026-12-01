@@ -10,8 +10,8 @@ use crate::theme;
 use crate::view::{ItemGroup, ItemSummary, Waiting};
 use ratatui::crossterm::event::KeyCode;
 use ratatui::style::{Color, Modifier, Style};
-use wf_core::id::{ItemId, SessionId};
-use wf_core::item::{ItemState, Priority};
+use wf_core::id::{SessionId, TaskId};
+use wf_core::item::{Priority, TaskState};
 use wf_core::name::AgentName;
 
 #[test]
@@ -20,7 +20,7 @@ fn the_items_tab_lists_items_by_state_and_filters_them() {
     press(&mut app, KeyCode::Char('2'));
     assert_eq!(
         item_listing(&app).map(|listing| listing.grouping),
-        Some(crate::cli::ItemGrouping::State)
+        Some(crate::cli::TaskGrouping::State)
     );
     app.refresh(with_items());
     insta::assert_snapshot!("items", screen(&mut app, 60, 14));
@@ -75,27 +75,27 @@ fn the_items_tab_lists_items_by_state_and_filters_them() {
     press(&mut app, KeyCode::Char('o'));
     assert_eq!(
         item_listing(&app).map(|listing| listing.grouping),
-        Some(crate::cli::ItemGrouping::Lane)
+        Some(crate::cli::TaskGrouping::Lane)
     );
 }
 
 #[test]
 fn the_items_tab_cycles_its_order_and_shows_it_in_its_title() {
-    use crate::cli::ItemOrder;
+    use crate::cli::TaskOrder;
     let mut app = app();
     press(&mut app, KeyCode::Char('2'));
     app.refresh(with_items());
     let order = |app: &App| item_listing(app).map(|listing| listing.order);
-    assert_eq!(order(&app), Some(ItemOrder::Priority));
+    assert_eq!(order(&app), Some(TaskOrder::Priority));
     assert!(screen(&mut app, 60, 14).contains("by state · sorted by priority"));
     press(&mut app, KeyCode::Char('O'));
-    assert_eq!(order(&app), Some(ItemOrder::Created));
+    assert_eq!(order(&app), Some(TaskOrder::Created));
     assert!(screen(&mut app, 60, 14).contains("sorted by creation"));
     press(&mut app, KeyCode::Char('O'));
-    assert_eq!(order(&app), Some(ItemOrder::Merged));
+    assert_eq!(order(&app), Some(TaskOrder::Merged));
     assert!(screen(&mut app, 60, 14).contains("sorted by merge"));
     press(&mut app, KeyCode::Char('O'));
-    assert_eq!(order(&app), Some(ItemOrder::Priority));
+    assert_eq!(order(&app), Some(TaskOrder::Priority));
 }
 
 #[test]
@@ -126,7 +126,7 @@ fn an_item_opens_on_its_detail_and_enter_goes_on_to_its_session() {
     app.refresh(with_items());
     press(&mut app, KeyCode::Char('G'));
     press(&mut app, KeyCode::Enter);
-    let parse = ItemId::from_bytes([1; 32]);
+    let parse = TaskId::from_bytes([1; 32]);
     assert_eq!(app.wanted().detail, Some(Detail::Item(parse)));
     let coder = SessionId::from_bytes([11; 32]);
     let mut snapshot = with_items();
@@ -154,7 +154,7 @@ fn a_move_of_the_selection_takes_in_only_the_new_detail() {
     press(&mut app, KeyCode::Char('2'));
     app.refresh(with_items());
     press(&mut app, KeyCode::Char('j'));
-    let subscription = ItemId::from_bytes([5; 32]);
+    let subscription = TaskId::from_bytes([5; 32]);
     assert_eq!(app.wanted().detail, Some(Detail::Item(subscription)));
     let in_view = item_in_view(
         subscription,
@@ -237,7 +237,7 @@ fn with_one_pane_the_list_comes_back_to_the_item_where_it_was() {
 fn going_back_from_a_session_opened_on_an_item_leaves_the_item_as_it_was() {
     let mut app = app();
     press(&mut app, KeyCode::Char('2'));
-    let parse = ItemId::from_bytes([1; 32]);
+    let parse = TaskId::from_bytes([1; 32]);
     let coder = SessionId::from_bytes([11; 32]);
     let mut snapshot = with_items();
     snapshot.in_view = Some(item_in_view(
@@ -267,7 +267,7 @@ fn item_keys_act_on_the_selected_item() {
     let mut app = app();
     press(&mut app, KeyCode::Char('2'));
     app.refresh(with_items());
-    let dashboard = ItemId::from_bytes([4; 32]);
+    let dashboard = TaskId::from_bytes([4; 32]);
     assert_eq!(
         press(&mut app, KeyCode::Char('s')),
         Some(Effect::ChooseStart { item: dashboard })
@@ -298,7 +298,7 @@ fn item_keys_act_on_the_selected_item() {
     );
     app.ask(Prompt::Choose(Choice::State {
         items: vec![dashboard],
-        states: vec![ItemState::Draft, ItemState::Done, ItemState::Cancelled],
+        states: vec![TaskState::Draft, TaskState::Done, TaskState::Cancelled],
         index: 0,
     }));
     press(&mut app, KeyCode::Char('j'));
@@ -306,7 +306,7 @@ fn item_keys_act_on_the_selected_item() {
         press(&mut app, KeyCode::Enter),
         Some(Effect::Change {
             items: vec![dashboard],
-            change: ItemChange::Move(ItemState::Done)
+            change: ItemChange::Move(TaskState::Done)
         })
     );
     app.ask(Prompt::Choose(Choice::Start {
@@ -322,7 +322,7 @@ fn item_keys_act_on_the_selected_item() {
         press(&mut app, KeyCode::Enter),
         Some(Effect::Change {
             items: vec![dashboard],
-            change: ItemChange::Move(ItemState::Open)
+            change: ItemChange::Move(TaskState::Open)
         }),
         "s enter releases a draft"
     );
@@ -484,15 +484,15 @@ fn the_keys_show_in_sections_in_order_general_at_the_top_left() {
 }
 
 /// The Items tab of [`with_items`]: `Dashboard`, `Session subscription`, `Parse config lazily`.
-fn items_app() -> (App, [ItemId; 3]) {
+fn items_app() -> (App, [TaskId; 3]) {
     let mut app = app();
     press(&mut app, KeyCode::Char('2'));
     app.refresh(with_items());
-    let rows = [4, 5, 1].map(|seed| ItemId::from_bytes([seed; 32]));
+    let rows = [4, 5, 1].map(|seed| TaskId::from_bytes([seed; 32]));
     (app, rows)
 }
 
-fn marked(app: &App) -> Vec<ItemId> {
+fn marked(app: &App) -> Vec<TaskId> {
     app.marked_items()
 }
 
@@ -740,9 +740,9 @@ fn an_item_row_shows_an_open_blocker_and_open_change_requests_in_place_of_its_st
             items: vec![
                 ItemSummary {
                     waiting: Some(Waiting::Blocker),
-                    ..item_row(1, "Parse config lazily", ItemState::Active)
+                    ..item_row(1, "Parse config lazily", TaskState::Active)
                 },
-                item_row(2, "Cache the policy", ItemState::Active),
+                item_row(2, "Cache the policy", TaskState::Active),
             ],
         },
         ItemGroup {
@@ -750,9 +750,9 @@ fn an_item_row_shows_an_open_blocker_and_open_change_requests_in_place_of_its_st
             items: vec![
                 ItemSummary {
                     waiting: Some(Waiting::ChangeRequests),
-                    ..item_row(3, "Session subscription", ItemState::Review)
+                    ..item_row(3, "Session subscription", TaskState::Review)
                 },
-                item_row(4, "Dashboard", ItemState::Review),
+                item_row(4, "Dashboard", TaskState::Review),
             ],
         },
     ];
@@ -776,6 +776,6 @@ fn an_item_row_shows_an_open_blocker_and_open_change_requests_in_place_of_its_st
     );
     assert_eq!(
         icon_of("Cache the policy"),
-        ("◐", look(Style::from(theme::state(ItemState::Active))))
+        ("◐", look(Style::from(theme::state(TaskState::Active))))
     );
 }

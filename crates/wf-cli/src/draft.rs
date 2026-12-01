@@ -1,4 +1,5 @@
-//! The markdown draft that `wf item edit` opens in `$EDITOR`, and how it turns into events.
+//! The markdown drafts that `wf task edit` and `wf bundle edit` open in `$EDITOR`, and how they
+//! turn into events.
 //!
 //! A draft is TOML front matter between `+++` fences followed by the body as plain markdown.
 
@@ -8,8 +9,9 @@ use anyhow::{Context, bail};
 
 use serde::{Deserialize, Serialize};
 use wf_core::crdt::SetChange;
-use wf_core::event::Change;
-use wf_core::item::{Item, ItemState, Priority};
+use wf_core::event::{BundleChange, Change};
+use wf_core::id::HashId;
+use wf_core::item::{Bundle, BundleState, Priority, Task, TaskState};
 use wf_core::name::{Label, LaneName, RecoveryLevelName, Requirement, ReviewLevelName};
 
 const FENCE: &str = "+++";
@@ -26,6 +28,9 @@ pub struct Draft {
     pub review: Option<ReviewLevelName>,
     /// The item's own recovery level, not the one it gets from the policy's `[tasks]`.
     pub recovery: Option<RecoveryLevelName>,
+    /// The bundle it is in, as written: the start of its id. The command resolves it, as only the
+    /// state knows the bundles.
+    pub bundle: Option<String>,
 }
 
 /// Everything in a draft except the body, which is the markdown after the front matter.
@@ -33,10 +38,10 @@ pub struct Draft {
 #[serde(deny_unknown_fields)]
 struct FrontMatter {
     title: String,
-    /// Only for a new item; an existing one is moved with `wf item open`, `draft`, `done` and
+    /// Only for a new item; an existing one is moved with `wf task open`, `draft`, `done` and
     /// `cancel`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    state: Option<ItemState>,
+    state: Option<TaskState>,
     #[serde(default)]
     priority: Option<Priority>,
     #[serde(default)]
@@ -49,10 +54,12 @@ struct FrontMatter {
     review: Option<ReviewLevelName>,
     #[serde(default)]
     recovery: Option<RecoveryLevelName>,
+    #[serde(default)]
+    bundle: Option<String>,
 }
 
 impl Draft {
-    pub fn of(item: &Item) -> Self {
+    pub fn of(item: &Task) -> Self {
         Self {
             title: item.title().to_string(),
             body: item.body().render(),
@@ -62,6 +69,7 @@ impl Draft {
             requires: item.requires().values().cloned().collect(),
             review: item.review_level().cloned(),
             recovery: item.recovery_level().cloned(),
+            bundle: item.bundle().map(|bundle| bundle.short()),
         }
     }
 
@@ -73,7 +81,7 @@ impl Draft {
         let (state, draft) = Self::parse(text)?;
         if state.is_some() {
             bail!(
-                "the state of an existing item is not edited; move it with `wf item open`, `wf item draft`, `wf item done` or `wf item cancel`"
+                "the state of an existing item is not edited; move it with `wf task open`, `wf task draft`, `wf task done` or `wf task cancel`"
             );
         }
         Ok(draft)
@@ -84,7 +92,7 @@ impl Draft {
         let mut front_matter = toml::to_string(&FrontMatter {
             state: new
                 .map(|new| new.state)
-                .filter(|state| *state != ItemState::Open),
+                .filter(|state| *state != TaskState::Open),
             title: self.title.clone(),
             priority: self.priority,
             lane: self.lane.clone(),
@@ -92,6 +100,7 @@ impl Draft {
             requires: self.requires.clone(),
             review: self.review.clone(),
             recovery: self.recovery.clone(),
+            bundle: self.bundle.clone(),
         })?;
         if self.priority.is_none() {
             front_matter.push_str("# priority = \"P2\"  # P0, P1, P2 or P3\n");
@@ -105,9 +114,12 @@ impl Draft {
         if self.recovery.is_none() {
             front_matter.push_str("# recovery = \"standard\"\n");
         }
-        if new.is_some_and(|new| new.state == ItemState::Open) {
+        if self.bundle.is_none() {
+            front_matter.push_str("# bundle = \"k3f7a2\"  # the start of a bundle's id\n");
+        }
+        if new.is_some_and(|new| new.state == TaskState::Open) {
             front_matter
-                .push_str("# state = \"draft\"  # nothing starts a draft until `wf item open`\n");
+                .push_str("# state = \"draft\"  # nothing starts a draft until `wf task open`\n");
         }
         Ok(format!(
             "{FENCE}\n{front_matter}{FENCE}\n\n{}\n",
@@ -116,26 +128,8 @@ impl Draft {
     }
 
     /// The draft, and the state its front matter names, which only a new item has.
-    fn parse(text: &str) -> anyhow::Result<(Option<ItemState>, Self)> {
-        let mut lines = text.split_inclusive('\n');
-        if lines.next().map(str::trim_end) != Some(FENCE) {
-            bail!("the draft must start with a `{FENCE}` line before the TOML front matter");
-        }
-        let mut front_matter = String::new();
-        let mut closed = false;
-        let mut body = String::new();
-        for line in lines {
-            if closed {
-                body.push_str(line);
-            } else if line.trim_end() == FENCE {
-                closed = true;
-            } else {
-                front_matter.push_str(line);
-            }
-        }
-        if !closed {
-            bail!("the front matter is not closed by a `{FENCE}` line");
-        }
+    fn parse(text: &str) -> anyhow::Result<(Option<TaskState>, Self)> {
+        let (front_matter, body) = split(text)?;
         let front_matter: FrontMatter =
             toml::from_str(&front_matter).context("invalid front matter")?;
         let draft = Self {
@@ -147,12 +141,14 @@ impl Draft {
             requires: front_matter.requires,
             review: front_matter.review,
             recovery: front_matter.recovery,
+            bundle: front_matter.bundle,
         };
         Ok((front_matter.state, draft))
     }
 
-    /// The edits that turn `item` into this draft. Removals name the adds the item currently has.
-    pub fn changes(&self, item: &Item) -> Vec<Change> {
+    /// The edits that turn `item` into this draft, but for its bundle, which the command
+    /// resolves. Removals name the adds the item currently has.
+    pub fn changes(&self, item: &Task) -> Vec<Change> {
         let current = Draft::of(item);
         let mut changes = Vec::new();
         if self.title != current.title {
@@ -189,11 +185,150 @@ impl Draft {
     }
 }
 
+/// The front matter of a draft, and its body after the closing fence.
+fn split(text: &str) -> anyhow::Result<(String, String)> {
+    let mut lines = text.split_inclusive('\n');
+    if lines.next().map(str::trim_end) != Some(FENCE) {
+        bail!("the draft must start with a `{FENCE}` line before the TOML front matter");
+    }
+    let mut front_matter = String::new();
+    let mut closed = false;
+    let mut body = String::new();
+    for line in lines {
+        if closed {
+            body.push_str(line);
+        } else if line.trim_end() == FENCE {
+            closed = true;
+        } else {
+            front_matter.push_str(line);
+        }
+    }
+    if !closed {
+        bail!("the front matter is not closed by a `{FENCE}` line");
+    }
+    Ok((front_matter, body))
+}
+
+/// The draft of a bundle: its title, priority and body.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BundleDraft {
+    pub title: String,
+    pub body: String,
+    pub priority: Option<Priority>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BundleFrontMatter {
+    title: String,
+    /// Only for a new bundle; an existing one is moved with `wf bundle open`, `draft`, `done`
+    /// and `cancel`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    state: Option<BundleState>,
+    #[serde(default)]
+    priority: Option<Priority>,
+}
+
+impl BundleDraft {
+    pub fn of(bundle: &Bundle) -> Self {
+        Self {
+            title: bundle.title().to_string(),
+            body: bundle.item().written_body().render(),
+            priority: bundle.priority(),
+        }
+    }
+
+    pub fn to_markdown(&self) -> anyhow::Result<String> {
+        self.render(None)
+    }
+
+    pub fn from_markdown(text: &str) -> anyhow::Result<Self> {
+        let (state, draft) = Self::parse(text)?;
+        if state.is_some() {
+            bail!(
+                "the state of an existing bundle is not edited; move it with `wf bundle open`, `wf bundle draft`, `wf bundle done` or `wf bundle cancel`"
+            );
+        }
+        Ok(draft)
+    }
+
+    fn render(&self, state: Option<BundleState>) -> anyhow::Result<String> {
+        let mut front_matter = toml::to_string(&BundleFrontMatter {
+            title: self.title.clone(),
+            state: state.filter(|state| *state != BundleState::Open),
+            priority: self.priority,
+        })?;
+        if self.priority.is_none() {
+            front_matter.push_str("# priority = \"P2\"  # P0, P1, P2 or P3\n");
+        }
+        if state == Some(BundleState::Open) {
+            front_matter.push_str(
+                "# state = \"draft\"  # nothing starts its tasks until `wf bundle open`\n",
+            );
+        }
+        Ok(format!(
+            "{FENCE}\n{front_matter}{FENCE}\n\n{}\n",
+            self.body.trim_end()
+        ))
+    }
+
+    fn parse(text: &str) -> anyhow::Result<(Option<BundleState>, Self)> {
+        let (front_matter, body) = split(text)?;
+        let front_matter: BundleFrontMatter =
+            toml::from_str(&front_matter).context("invalid front matter")?;
+        let draft = Self {
+            title: front_matter.title,
+            body: body.trim().to_string(),
+            priority: front_matter.priority,
+        };
+        Ok((front_matter.state, draft))
+    }
+
+    /// The edits that turn `bundle` into this draft.
+    pub fn changes(&self, bundle: &Bundle) -> Vec<BundleChange> {
+        let current = BundleDraft::of(bundle);
+        let mut changes = Vec::new();
+        if self.title != current.title {
+            changes.push(BundleChange::Title(self.title.clone()));
+        }
+        if self.body.trim_end() != current.body.trim_end() {
+            changes.push(BundleChange::Body(self.body.clone()));
+        }
+        if self.priority != current.priority {
+            changes.push(BundleChange::Priority(self.priority));
+        }
+        changes
+    }
+}
+
+/// A draft of a bundle that does not exist yet: `open`, or `draft` to plan it first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewBundleDraft {
+    pub state: BundleState,
+    pub draft: BundleDraft,
+}
+
+impl NewBundleDraft {
+    pub fn to_markdown(&self) -> anyhow::Result<String> {
+        self.draft.render(Some(self.state))
+    }
+
+    pub fn from_markdown(text: &str) -> anyhow::Result<Self> {
+        let (state, draft) = BundleDraft::parse(text)?;
+        match state.unwrap_or(BundleState::Open) {
+            state @ (BundleState::Draft | BundleState::Open) => Ok(Self { state, draft }),
+            state @ (BundleState::Done | BundleState::Cancelled) => {
+                bail!("a bundle is created `open` or `draft`, not `{state}`")
+            }
+        }
+    }
+}
+
 /// A draft of an item that does not exist yet, so it also says in what state to create it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewItemDraft {
     /// `open`, or `draft` to hold it back.
-    pub state: ItemState,
+    pub state: TaskState,
     pub draft: Draft,
 }
 
@@ -205,7 +340,7 @@ impl NewItemDraft {
     pub fn from_markdown(text: &str) -> anyhow::Result<Self> {
         let (state, draft) = Draft::parse(text)?;
         Ok(Self {
-            state: state.unwrap_or(ItemState::Open),
+            state: state.unwrap_or(TaskState::Open),
             draft,
         })
     }
@@ -214,7 +349,7 @@ impl NewItemDraft {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wf_core::item::ItemEntry;
+    use wf_core::item::TaskEntry;
     use wf_core::testing::*;
 
     #[test]
@@ -223,7 +358,7 @@ mod tests {
         let mut state = fixture.state();
         let created = fixture.apply(&mut state, 0, 2_000, create_with_body("Old", "text"));
         let id = created.id().into();
-        let ItemEntry::Live(item) = state.item(id).unwrap() else {
+        let TaskEntry::Live(item) = state.task(id).unwrap() else {
             panic!()
         };
         let draft = Draft::of(item);
@@ -278,7 +413,7 @@ mod tests {
     #[test]
     fn new_item_drafts_have_no_type() {
         let new = NewItemDraft {
-            state: ItemState::Open,
+            state: TaskState::Open,
             draft: Draft::default(),
         };
         let text = new.to_markdown().unwrap();
@@ -288,7 +423,7 @@ mod tests {
         );
         assert_eq!(NewItemDraft::from_markdown(&text).unwrap(), new);
         let drafted = NewItemDraft {
-            state: ItemState::Draft,
+            state: TaskState::Draft,
             ..new
         };
         let text = drafted.to_markdown().unwrap();
@@ -300,14 +435,14 @@ mod tests {
     #[test]
     fn a_new_item_draft_can_hold_the_item_back() {
         let new = NewItemDraft {
-            state: ItemState::Open,
+            state: TaskState::Open,
             draft: Draft::from_markdown("+++\ntitle = \"x\"\n+++\n").unwrap(),
         };
         let text = new.to_markdown().unwrap();
         assert!(text.contains("\n# state = \"draft\""));
         let held = text.replace("# state = \"draft\"", "state = \"draft\"");
         let parsed = NewItemDraft::from_markdown(&held).unwrap();
-        assert_eq!(parsed.state, ItemState::Draft);
+        assert_eq!(parsed.state, TaskState::Draft);
         assert!(
             parsed
                 .to_markdown()

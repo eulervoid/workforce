@@ -6,19 +6,19 @@ use crate::autonomy::Autonomy;
 use crate::body::StepId;
 use crate::crdt::SetChange;
 use crate::event::{
-    AgentDefined, Change, CommentKind, Commented, DeviceBound, DeviceProfile, Event, EventBody,
-    EventBuilder, ForkAnnounced, ForkPoint, Genesis, HoldLifted, HoldPlaced, InviteCreated,
-    InviteKind, ItemCreated, ItemEdited, ItemLinked, ItemMoved, ItemRef, MemberAccepted,
-    MemberJoined, MentionsRead, PolicySet, SessionEnded, SessionStarted, SessionUsage,
-    WorkforceRenamed,
+    AgentDefined, BundleChange, BundleCreated, BundleEdited, BundleMoved, Change, CommentKind,
+    Commented, DeviceBound, DeviceProfile, Event, EventBody, EventBuilder, ForkAnnounced,
+    ForkPoint, Genesis, HoldLifted, HoldPlaced, InviteCreated, InviteKind, ItemRef, MemberAccepted,
+    MemberJoined, MentionsRead, PolicySet, SessionEnded, SessionStarted, SessionUsage, TaskCreated,
+    TaskEdited, TaskLinked, TaskMoved, WorkforceRenamed,
 };
 use crate::hold::HoldScope;
-use crate::id::{CommentId, EventId, ItemId, SessionId, WorkforceId};
+use crate::id::{BundleId, CommentId, EventId, ItemId, SessionId, TaskId, WorkforceId};
 use crate::identity::{
     Actor, AgentId, DeviceSigner, InviteSigner, MemberSeed, PrincipalSigner, Signed,
 };
-pub use crate::item::ItemState;
 use crate::item::Priority;
+pub use crate::item::{BundleState, TaskState};
 use crate::name::{AgentName, Handle, HarnessName, LaneName, ReviewLevelName};
 use crate::policy::DEFAULT_POLICY_TOML;
 use crate::session::{CommitId, EndReason, SessionRole, Verdict};
@@ -386,7 +386,7 @@ impl Fixture {
 }
 
 pub fn create(title: &str) -> EventBody {
-    EventBody::ItemCreated(ItemCreated {
+    EventBody::TaskCreated(TaskCreated {
         title: title.into(),
         body: String::new(),
         priority: Some(Priority::DEFAULT),
@@ -395,64 +395,96 @@ pub fn create(title: &str) -> EventBody {
         requires: vec![],
         review: None,
         recovery: None,
-        state: ItemState::Open,
+        state: TaskState::Open,
     })
 }
 
-pub fn create_in(title: &str, state: ItemState) -> EventBody {
-    let EventBody::ItemCreated(mut created) = create(title) else {
+pub fn create_in(title: &str, state: TaskState) -> EventBody {
+    let EventBody::TaskCreated(mut created) = create(title) else {
         unreachable!()
     };
     created.state = state;
-    EventBody::ItemCreated(created)
+    EventBody::TaskCreated(created)
 }
 
 pub fn create_with_body(title: &str, body: &str) -> EventBody {
-    let EventBody::ItemCreated(mut created) = create(title) else {
+    let EventBody::TaskCreated(mut created) = create(title) else {
         unreachable!()
     };
     created.body = body.into();
-    EventBody::ItemCreated(created)
+    EventBody::TaskCreated(created)
 }
 
-pub fn moved(item: ItemId, to: ItemState) -> EventBody {
-    EventBody::ItemMoved(ItemMoved {
-        item,
+pub fn moved(item: TaskId, to: TaskState) -> EventBody {
+    EventBody::TaskMoved(TaskMoved {
+        task: item,
         to,
         by_session: None,
         because: None,
     })
 }
 
-pub fn depends_on(item: ItemId, target: ItemId) -> EventBody {
-    EventBody::ItemLinked(ItemLinked {
-        item,
+pub fn depends_on(item: TaskId, target: TaskId) -> EventBody {
+    EventBody::TaskLinked(TaskLinked {
+        task: item,
         depends_on: SetChange::Add(target),
     })
 }
 
-pub fn edit(item: ItemId, change: Change) -> EventBody {
-    EventBody::ItemEdited(ItemEdited {
-        item,
+pub fn edit(item: TaskId, change: Change) -> EventBody {
+    EventBody::TaskEdited(TaskEdited {
+        task: item,
         changes: vec![change],
     })
 }
 
-pub fn archive(item: ItemId) -> EventBody {
-    EventBody::ItemArchived(ItemRef { item })
+pub fn create_bundle(title: &str, state: BundleState) -> EventBody {
+    EventBody::BundleCreated(BundleCreated {
+        title: title.into(),
+        body: String::new(),
+        priority: Some(Priority::DEFAULT),
+        state,
+    })
 }
 
-pub fn unarchive(item: ItemId) -> EventBody {
-    EventBody::ItemUnarchived(ItemRef { item })
+pub fn bundle_moved(bundle: BundleId, to: BundleState) -> EventBody {
+    EventBody::BundleMoved(BundleMoved {
+        bundle,
+        to,
+        because: None,
+    })
 }
 
-pub fn comment(item: ItemId, text: &str) -> EventBody {
-    EventBody::Commented(Commented::plain(item, text))
+pub fn edit_bundle(bundle: BundleId, change: BundleChange) -> EventBody {
+    EventBody::BundleEdited(BundleEdited {
+        bundle,
+        changes: vec![change],
+    })
+}
+
+/// Puts `task` in `bundle`, or takes it out of its bundle for `None`.
+pub fn put_in_bundle(task: TaskId, bundle: Option<BundleId>) -> EventBody {
+    edit(task, Change::Bundle(bundle))
+}
+
+pub fn archive(item: impl Into<ItemId>) -> EventBody {
+    EventBody::ItemArchived(ItemRef { item: item.into() })
+}
+
+pub fn unarchive(item: impl Into<ItemId>) -> EventBody {
+    EventBody::ItemUnarchived(ItemRef { item: item.into() })
+}
+
+pub fn comment(item: impl Into<ItemId>, text: &str) -> EventBody {
+    EventBody::Commented(Commented::plain(item.into(), text))
 }
 
 /// The principal has read the mentions on `item` up to the comment `up_to`.
-pub fn mentions_read(item: ItemId, up_to: CommentId) -> EventBody {
-    EventBody::MentionsRead(MentionsRead { item, up_to })
+pub fn mentions_read(item: impl Into<ItemId>, up_to: CommentId) -> EventBody {
+    EventBody::MentionsRead(MentionsRead {
+        item: item.into(),
+        up_to,
+    })
 }
 
 /// Places a hold on `scope`, without a note.
@@ -465,24 +497,24 @@ pub fn lift_hold(hold: &Event) -> EventBody {
     EventBody::HoldLifted(HoldLifted { hold: hold.id() })
 }
 
-pub fn blocker(item: ItemId, text: &str) -> EventBody {
+pub fn blocker(item: TaskId, text: &str) -> EventBody {
     EventBody::Commented(Commented {
         kind: CommentKind::Blocker,
-        ..Commented::plain(item, text)
+        ..Commented::plain(item.into(), text)
     })
 }
 
-pub fn change_request(item: ItemId, text: &str) -> EventBody {
+pub fn change_request(item: TaskId, text: &str) -> EventBody {
     EventBody::Commented(Commented {
         kind: CommentKind::ChangeRequest,
-        ..Commented::plain(item, text)
+        ..Commented::plain(item.into(), text)
     })
 }
 
-pub fn resolving(item: ItemId, text: &str, resolves: &[CommentId]) -> EventBody {
+pub fn resolving(item: TaskId, text: &str, resolves: &[CommentId]) -> EventBody {
     EventBody::Commented(Commented {
         resolves: resolves.to_vec(),
-        ..Commented::plain(item, text)
+        ..Commented::plain(item.into(), text)
     })
 }
 
@@ -498,14 +530,14 @@ pub fn define_agent(name: &str) -> EventBody {
     })
 }
 
-pub fn start_session(agent: &str, item: ItemId) -> EventBody {
+pub fn start_session(agent: &str, item: TaskId) -> EventBody {
     start_session_as(agent, item, SessionRole::Work)
 }
 
-pub fn start_session_as(agent: &str, item: ItemId, role: SessionRole) -> EventBody {
+pub fn start_session_as(agent: &str, item: TaskId, role: SessionRole) -> EventBody {
     EventBody::SessionStarted(SessionStarted {
         agent: AgentName::new(agent).unwrap(),
-        item,
+        task: item,
         role,
     })
 }
@@ -561,20 +593,20 @@ pub fn submit_session(session: SessionId, commit: CommitId) -> EventBody {
 }
 
 /// A comment about a step of the item's body: a report, when a session writes it.
-pub fn on_step(item: ItemId, text: &str, step: StepId) -> EventBody {
+pub fn on_step(item: TaskId, text: &str, step: StepId) -> EventBody {
     EventBody::Commented(Commented {
         step: Some(step),
-        ..Commented::plain(item, text)
+        ..Commented::plain(item.into(), text)
     })
 }
 
 /// An item that needs the review level `review`.
 pub fn create_reviewed(title: &str, review: &str) -> EventBody {
-    let EventBody::ItemCreated(mut created) = create(title) else {
-        unreachable!("`create` makes an `ItemCreated`")
+    let EventBody::TaskCreated(mut created) = create(title) else {
+        unreachable!("`create` makes an `TaskCreated`")
     };
     created.review = Some(ReviewLevelName::new(review).unwrap());
-    EventBody::ItemCreated(created)
+    EventBody::TaskCreated(created)
 }
 
 /// An agent in the `supervision` lane.
@@ -586,7 +618,7 @@ pub fn define_supervisor(name: &str) -> EventBody {
     EventBody::AgentDefined(defined)
 }
 
-pub fn review_of(item: ItemId, review: Option<&str>) -> EventBody {
+pub fn review_of(item: TaskId, review: Option<&str>) -> EventBody {
     edit(
         item,
         Change::ReviewLevel(review.map(|name| ReviewLevelName::new(name).unwrap())),
@@ -606,20 +638,20 @@ pub fn define_agent_with(name: &str, capabilities: &[&str]) -> EventBody {
 }
 
 /// A session of `agent` that reviews `commit` of `item`, for the step without a name.
-pub fn start_review(agent: &str, item: ItemId, commit: impl Into<Option<CommitId>>) -> EventBody {
+pub fn start_review(agent: &str, item: TaskId, commit: impl Into<Option<CommitId>>) -> EventBody {
     start_review_step(agent, item, commit, None)
 }
 
 /// A session of `agent` that reviews `commit` of `item`, for the step called `step`.
 pub fn start_review_step(
     agent: &str,
-    item: ItemId,
+    item: TaskId,
     commit: impl Into<Option<CommitId>>,
     step: Option<&str>,
 ) -> EventBody {
     EventBody::SessionStarted(SessionStarted {
         agent: AgentName::new(agent).unwrap(),
-        item,
+        task: item,
         role: SessionRole::Review {
             commit: commit.into(),
             step: step.map(|name| crate::name::ReviewStepName::new(name).unwrap()),
@@ -627,9 +659,9 @@ pub fn start_review_step(
     })
 }
 
-pub fn verdict(item: ItemId, commit: impl Into<Option<CommitId>>, verdict: Verdict) -> EventBody {
+pub fn verdict(item: TaskId, commit: impl Into<Option<CommitId>>, verdict: Verdict) -> EventBody {
     EventBody::Reviewed(crate::event::Reviewed {
-        item,
+        task: item,
         commit: commit.into(),
         verdict,
         because: None,
@@ -637,9 +669,9 @@ pub fn verdict(item: ItemId, commit: impl Into<Option<CommitId>>, verdict: Verdi
     })
 }
 
-pub fn merged(item: ItemId, reviewed: CommitId, commit: CommitId) -> EventBody {
+pub fn merged(item: TaskId, reviewed: CommitId, commit: CommitId) -> EventBody {
     EventBody::Merged(crate::event::Merged {
-        item,
+        task: item,
         reviewed,
         commit,
         onto: None,
@@ -648,13 +680,13 @@ pub fn merged(item: ItemId, reviewed: CommitId, commit: CommitId) -> EventBody {
 
 /// A merge that moved the target from `onto` to `commit`.
 pub fn merged_onto(
-    item: ItemId,
+    item: TaskId,
     reviewed: CommitId,
     commit: CommitId,
     onto: CommitId,
 ) -> EventBody {
     EventBody::Merged(crate::event::Merged {
-        item,
+        task: item,
         reviewed,
         commit,
         onto: Some(onto),
@@ -665,14 +697,14 @@ pub fn target_moved(commit: CommitId, onto: CommitId) -> EventBody {
     EventBody::TargetMoved(crate::event::TargetMoved { commit, onto })
 }
 
-pub fn merge_claimed(item: ItemId, commit: CommitId) -> EventBody {
-    EventBody::MergeClaimed(crate::event::MergeClaimed { item, commit })
+pub fn merge_claimed(item: TaskId, commit: CommitId) -> EventBody {
+    EventBody::MergeClaimed(crate::event::MergeClaimed { task: item, commit })
 }
 
-pub fn check_failure(item: ItemId, text: &str) -> EventBody {
+pub fn check_failure(item: TaskId, text: &str) -> EventBody {
     EventBody::Commented(Commented {
         kind: CommentKind::CheckFailure,
-        ..Commented::plain(item, text)
+        ..Commented::plain(item.into(), text)
     })
 }
 
@@ -697,7 +729,7 @@ pub fn golden_state() -> State {
         event
     };
     let step_text = "Pick the units";
-    let task: ItemId = apply(
+    let task: TaskId = apply(
         &mut parent,
         0,
         2_000,
@@ -705,10 +737,10 @@ pub fn golden_state() -> State {
     )
     .id()
     .into();
-    let other: ItemId = apply(&mut parent, 0, 2_001, create("Print durations"))
+    let other: TaskId = apply(&mut parent, 0, 2_001, create("Print durations"))
         .id()
         .into();
-    let archived: ItemId = apply(&mut parent, 1, 2_002, create("Forgotten"))
+    let archived: TaskId = apply(&mut parent, 1, 2_002, create("Forgotten"))
         .id()
         .into();
     apply(&mut parent, 1, 2_003, create("Old way"));
@@ -723,7 +755,7 @@ pub fn golden_state() -> State {
         2_010,
         edit(task, Change::Title("Parse durations (units)".into())),
     );
-    apply(&mut parent, 0, 2_011, moved(other, ItemState::Open));
+    apply(&mut parent, 0, 2_011, moved(other, TaskState::Open));
     apply(&mut parent, 0, 2_012, archive(archived));
     apply(
         &mut parent,
@@ -735,6 +767,21 @@ pub fn golden_state() -> State {
             agents: BTreeMap::from([(AgentName::new("coder").unwrap(), 2)]),
             max_sessions: 3,
         }),
+    );
+    let bundle: BundleId = apply(
+        &mut parent,
+        0,
+        2_014,
+        create_bundle("Durations", BundleState::Draft),
+    )
+    .id()
+    .into();
+    apply(&mut parent, 0, 2_015, put_in_bundle(task, Some(bundle)));
+    apply(
+        &mut parent,
+        0,
+        2_016,
+        bundle_moved(bundle, BundleState::Open),
     );
 
     // A new principal founds the fork, so the old one becomes an alias.
@@ -800,7 +847,7 @@ pub fn golden_state() -> State {
     );
     act(&mut state, 0, 6_007, count_usage(session, usage(2, 1_000)));
 
-    let reviewed: ItemId = act(
+    let reviewed: TaskId = act(
         &mut state,
         0,
         7_000,
@@ -811,7 +858,7 @@ pub fn golden_state() -> State {
     let coding: SessionId = act(&mut state, 0, 7_001, start_session("coder", reviewed))
         .id()
         .into();
-    act(&mut state, 0, 7_002, moved(reviewed, ItemState::Review));
+    act(&mut state, 0, 7_002, moved(reviewed, TaskState::Review));
     act(
         &mut state,
         0,
@@ -1052,7 +1099,7 @@ mod tests {
             state
                 .review_status(
                     state
-                        .items()
+                        .tasks()
                         .find(|item| item.title() == "Reviewed work")
                         .unwrap()
                         .id()

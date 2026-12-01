@@ -57,7 +57,7 @@ fn forked(history_len: usize) -> Forked {
             create(&format!("task {index}")),
         ));
     }
-    let first = parent.items().next().expect("an item exists").id();
+    let first = parent.tasks().next().expect("an item exists").id();
     history.push(fixture.apply(
         &mut parent,
         0,
@@ -99,10 +99,10 @@ async fn a_new_device_takes_in_a_fork_and_its_history() {
     sync(&device, &forked.forker, forked.child).await;
     assert!(device.missing_parents().await.unwrap().is_empty());
     assert_eq!(encoded(&device), encoded(&forked.forker));
-    assert_eq!(device.lock().state().items().count(), 40);
+    assert_eq!(device.lock().state().tasks().count(), 40);
     let items = |state: &wf_core::state::State| -> Vec<(String, Option<wf_core::item::Priority>)> {
         state
-            .live_items()
+            .live_tasks()
             .map(|item| (item.title().to_string(), item.priority()))
             .collect()
     };
@@ -135,7 +135,7 @@ async fn the_fork_continues_on_every_device_after_syncing() {
     sync(&laptop, &forked.forker, forked.child).await;
     assert_eq!(encoded(&laptop), encoded(&forked.forker));
     assert_eq!(laptop.lock().state().equivocations().count(), 0);
-    assert_eq!(laptop.lock().state().items().count(), 11);
+    assert_eq!(laptop.lock().state().tasks().count(), 11);
 }
 
 #[tokio::test]

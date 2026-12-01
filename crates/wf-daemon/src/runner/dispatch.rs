@@ -5,10 +5,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use wf_core::claims::Presence;
-use wf_core::id::{HashId, ItemId, WorkforceId};
+use wf_core::id::{HashId, TaskId, WorkforceId};
 use wf_core::identity::AgentId;
 use wf_core::identity::DeviceKey;
-use wf_core::item::ItemState;
+use wf_core::item::TaskState;
 use wf_core::name::{AgentName, HarnessName};
 use wf_core::placement::{Placement, Turn};
 use wf_core::review::PendingMerge;
@@ -31,7 +31,7 @@ const DISPATCH_TICK: Duration = Duration::from_secs(30);
 const RETRY_FAILED_START: Duration = Duration::from_secs(10 * 60);
 
 /// When each agent last failed to start on an item.
-type FailedStarts = std::collections::BTreeMap<(ItemId, AgentName), Instant>;
+type FailedStarts = std::collections::BTreeMap<(TaskId, AgentName), Instant>;
 
 /// When this device first saw each claimable thing, an item in a role, with its turn come, so that
 /// it waits as long as its rank asks ([`Placement::delay`]) from then on. A thing it no longer
@@ -39,14 +39,14 @@ type FailedStarts = std::collections::BTreeMap<(ItemId, AgentName), Instant>;
 /// to hear from a device ranked ahead for, so its wait starts over once it is claimable again.
 #[derive(Debug, Default)]
 struct Waits {
-    since: BTreeMap<(ItemId, SessionRole), Instant>,
-    seen: BTreeSet<(ItemId, SessionRole)>,
+    since: BTreeMap<(TaskId, SessionRole), Instant>,
+    seen: BTreeSet<(TaskId, SessionRole)>,
 }
 
 impl Waits {
     /// Whether this device may start `item` in `role` at `now`, at `turn` for it, and otherwise
     /// when it may.
-    fn due(&mut self, item: ItemId, role: &SessionRole, turn: Turn, now: Instant) -> Due {
+    fn due(&mut self, item: TaskId, role: &SessionRole, turn: Turn, now: Instant) -> Due {
         let rank = match turn {
             Turn::Rank(rank) => rank,
             // Not seen, so its wait is forgotten at the end of the pass.
@@ -63,7 +63,7 @@ impl Waits {
     /// order it takes them: the first, once it is due. Until then it waits for it, rather than
     /// fill its slot with something less urgent that this device ranks first. The rest count as
     /// seen, so their waits run meanwhile.
-    fn choose(&mut self, candidates: Vec<(ItemId, SessionRole, Turn)>, now: Instant) -> Choice {
+    fn choose(&mut self, candidates: Vec<(TaskId, SessionRole, Turn)>, now: Instant) -> Choice {
         let mut choice = Choice::Nothing;
         for (index, (item, role, turn)) in candidates.into_iter().enumerate() {
             let due = self.due(item, &role, turn, now);
@@ -97,12 +97,12 @@ enum Due {
 /// What an agent does next ([`Waits::choose`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Choice {
-    Start(ItemId, SessionRole),
+    Start(TaskId, SessionRole),
     /// Its first candidate, this item, is due at this instant.
-    Wait(ItemId, Instant),
+    Wait(TaskId, Instant),
     /// Its first candidate, this item, waits for this device to hear from this other device,
     /// ranked ahead, which the next pass looks at again.
-    Hear(ItemId, DeviceKey),
+    Hear(TaskId, DeviceKey),
     Nothing,
 }
 
@@ -267,7 +267,7 @@ async fn dispatch_once(
             continue;
         };
         if let Err(error) = daemon
-            .move_item(loaded, principal, item, ItemState::Done, None, None)
+            .move_item(loaded, principal, item, TaskState::Done, None, None)
             .await
         {
             tracing::warn!(
@@ -308,7 +308,7 @@ async fn dispatch_once(
     let mut next = None;
     for agent in agents {
         loop {
-            let skipped: BTreeSet<ItemId> = failed
+            let skipped: BTreeSet<TaskId> = failed
                 .keys()
                 .filter(|(_, name)| *name == agent.name)
                 .map(|(item, _)| *item)
@@ -383,10 +383,10 @@ fn ranked_starts(
     state: &State,
     device: DeviceKey,
     agent: &AgentId,
-    skipped: &BTreeSet<ItemId>,
+    skipped: &BTreeSet<TaskId>,
     presence: &Presence,
     now_ms: u64,
-) -> Vec<(ItemId, SessionRole, Turn)> {
+) -> Vec<(TaskId, SessionRole, Turn)> {
     let expired = state.expired(device, presence, now_ms);
     let startable: Vec<_> = state
         .startable(device, agent, &expired)
@@ -438,7 +438,7 @@ mod tests {
 
     use super::*;
 
-    fn item(seed: u8) -> ItemId {
+    fn item(seed: u8) -> TaskId {
         EventId::of(&[seed]).into()
     }
 
@@ -575,7 +575,7 @@ mod tests {
         let mut scene = super::super::testing::Scene::new().await;
         scene.machine_config("[notify]\ncommand = [\"true\"]\n");
         let founder = scene.fixture.founder_actor();
-        let item: ItemId = scene
+        let item: TaskId = scene
             .write(0, founder.clone(), create("work"))
             .await
             .id()
@@ -596,7 +596,7 @@ mod tests {
         )
         .unwrap();
         let blocker_entry = |comment: &wf_core::event::Event| InboxEntry {
-            item,
+            item: item.into(),
             waiting: Waiting::Blocker {
                 comment: comment.id().into(),
             },

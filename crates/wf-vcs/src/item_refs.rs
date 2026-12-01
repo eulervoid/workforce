@@ -1,7 +1,7 @@
 //! The refs that follow the heads the log names: the branch of an item, and the work of sessions
 //! that lost the claim, kept apart from it.
 
-use wf_core::id::{HashId, ItemId, SessionId};
+use wf_core::id::{HashId, SessionId, TaskId};
 use wf_core::session::CommitId;
 
 use crate::{GitCli, VcsError, item_branch};
@@ -21,7 +21,7 @@ impl GitCli {
     /// something else moved it meanwhile. Returns whether it moved.
     pub fn move_item_branch(
         &self,
-        item: ItemId,
+        item: TaskId,
         expected: Option<CommitId>,
         commit: CommitId,
     ) -> Result<bool, VcsError> {
@@ -61,7 +61,7 @@ impl GitCli {
     /// Makes the branch of `item` contain `head`: moves it there when it is missing or does not
     /// reach it, and leaves it when it is at `head` or ahead. A branch moved by someone else
     /// meanwhile is looked at again.
-    pub fn bring_item_branch_to(&self, item: ItemId, head: CommitId) -> Result<(), VcsError> {
+    pub fn bring_item_branch_to(&self, item: TaskId, head: CommitId) -> Result<(), VcsError> {
         loop {
             let branch = match self.branch_head(&item_branch(item)) {
                 Ok(branch) => Some(branch),
@@ -184,7 +184,7 @@ mod tests {
         let first = repository.commit_id("HEAD", &directory);
         repository.write(&directory, "file.txt", "changed\n");
         let second = repository.commit(&directory, "second");
-        let item = ItemId::from_bytes([3; 32]);
+        let item = TaskId::from_bytes([3; 32]);
         let git = &repository.git;
         assert!(git.move_item_branch(item, None, first).unwrap());
         assert_eq!(git.branch_head(&item_branch(item)).unwrap(), first);
@@ -195,7 +195,7 @@ mod tests {
         assert!(!git.move_item_branch(item, Some(first), first).unwrap());
         assert!(!git.move_item_branch(item, None, first).unwrap());
         assert_eq!(git.branch_head(&item_branch(item)).unwrap(), second);
-        let other = ItemId::from_bytes([4; 32]);
+        let other = TaskId::from_bytes([4; 32]);
         assert!(!git.move_item_branch(other, Some(first), second).unwrap());
         assert!(git.branch_head(&item_branch(other)).is_err());
     }
@@ -207,7 +207,7 @@ mod tests {
         let first = repository.commit_id("HEAD", &directory);
         repository.write(&directory, "file.txt", "changed\n");
         let second = repository.commit(&directory, "second");
-        let item = ItemId::from_bytes([3; 32]);
+        let item = TaskId::from_bytes([3; 32]);
         let git = &repository.git;
         git.bring_item_branch_to(item, first).unwrap();
         assert_eq!(git.branch_head(&item_branch(item)).unwrap(), first);

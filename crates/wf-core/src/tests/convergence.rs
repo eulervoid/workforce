@@ -8,9 +8,9 @@ use proptest::prelude::*;
 use crate::crdt::SetChange;
 use crate::event::{Change, CommentKind, Commented, Event, EventBody, InviteKind, SessionEnded};
 use crate::hlc::Hlc;
-use crate::id::{EventId, ItemId, SessionId};
+use crate::id::{EventId, SessionId, TaskId};
 use crate::identity::{Actor, DeviceSigner, InviteSigner, PrincipalSigner};
-use crate::item::{ItemEntry, ItemState, Priority};
+use crate::item::{Priority, TaskEntry, TaskState};
 use crate::name::{Label, Requirement};
 use crate::session::{CommitId, EndReason, SessionRole, Verdict};
 use crate::state::{Disposition, Joined, State, Trust};
@@ -77,9 +77,9 @@ impl Simulation {
         self.clock / 2
     }
 
-    fn pick_item(&self, device: usize, choice: u8) -> Option<ItemId> {
-        let ids: Vec<ItemId> = self.replicas[device]
-            .items()
+    fn pick_item(&self, device: usize, choice: u8) -> Option<TaskId> {
+        let ids: Vec<TaskId> = self.replicas[device]
+            .tasks()
             .map(|view| view.id())
             .collect();
         (!ids.is_empty()).then(|| ids[usize::from(choice) % ids.len()])
@@ -170,8 +170,8 @@ impl Simulation {
                 self.submit(device, edit(item, Change::Labels(SetChange::Add(label))))
             }
             (6, Some(item)) => {
-                let removal = match self.replicas[device].item(item) {
-                    Some(ItemEntry::Live(live)) => live.labels().removal(&label),
+                let removal = match self.replicas[device].task(item) {
+                    Some(TaskEntry::Live(live)) => live.labels().removal(&label),
                     _ => return,
                 };
                 self.submit(device, edit(item, Change::Labels(removal)));
@@ -184,7 +184,7 @@ impl Simulation {
                 );
             }
             (8 | 9, Some(item)) => {
-                let state = ItemState::ALL[usize::from(second) % ItemState::ALL.len()];
+                let state = TaskState::ALL[usize::from(second) % TaskState::ALL.len()];
                 self.submit(device, moved(item, state));
             }
             (10, Some(item)) => {
@@ -194,14 +194,14 @@ impl Simulation {
             }
             (11, Some(item)) if second % 2 == 1 => {
                 if let Some(target) = other {
-                    let removal = match self.replicas[device].item(item) {
-                        Some(ItemEntry::Live(live)) => live.depends_on().removal(&target),
+                    let removal = match self.replicas[device].task(item) {
+                        Some(TaskEntry::Live(live)) => live.depends_on().removal(&target),
                         _ => return,
                     };
                     self.submit(
                         device,
-                        EventBody::ItemLinked(crate::event::ItemLinked {
-                            item,
+                        EventBody::TaskLinked(crate::event::TaskLinked {
+                            task: item,
                             depends_on: removal,
                         }),
                     );
@@ -211,7 +211,7 @@ impl Simulation {
                 // Link the reverse of an edge another device made: a concurrent cycle once merged.
                 let other_device = (device + 1 + usize::from(first) % (DEVICES - 1)) % DEVICES;
                 let reverse = self.replicas[other_device]
-                    .live_items()
+                    .live_tasks()
                     .flat_map(|item| {
                         item.depends_on()
                             .values()
@@ -219,8 +219,8 @@ impl Simulation {
                             .collect::<Vec<_>>()
                     })
                     .find(|(from, to)| {
-                        self.replicas[device].item(*from).is_some()
-                            && self.replicas[device].item(*to).is_some()
+                        self.replicas[device].task(*from).is_some()
+                            && self.replicas[device].task(*to).is_some()
                             && !self.replicas[device].dependency_graph().reaches(*from, *to)
                     });
                 if let Some((from, to)) = reverse {
@@ -228,12 +228,12 @@ impl Simulation {
                 }
             }
             (12, Some(_)) => {
-                let eligible: Vec<ItemId> = self.replicas[device]
-                    .items()
+                let eligible: Vec<TaskId> = self.replicas[device]
+                    .tasks()
                     .filter(|view| match view {
-                        ItemEntry::Live(item) if second % 2 == 0 => item.state().is_terminal(),
-                        ItemEntry::Archived(_) => second % 2 == 1,
-                        ItemEntry::Live(_) => false,
+                        TaskEntry::Live(item) if second % 2 == 0 => item.state().is_terminal(),
+                        TaskEntry::Archived(_) => second % 2 == 1,
+                        TaskEntry::Live(_) => false,
                     })
                     .map(|view| view.id())
                     .collect();
@@ -247,8 +247,8 @@ impl Simulation {
                 }
             }
             (13, Some(item)) if second % 2 == 0 => {
-                let steps: Vec<_> = match self.replicas[device].item(item) {
-                    Some(ItemEntry::Live(live)) => {
+                let steps: Vec<_> = match self.replicas[device].task(item) {
+                    Some(TaskEntry::Live(live)) => {
                         live.body().steps().map(|step| step.id).collect()
                     }
                     _ => return,
@@ -266,7 +266,7 @@ impl Simulation {
                 let working = self.replicas[device]
                     .live_sessions()
                     .find(|session| {
-                        session.item() == item
+                        session.task() == item
                             && session.role() == SessionRole::Work
                             && session.device() == self.fixture.devices[device].key()
                     })
@@ -275,7 +275,7 @@ impl Simulation {
                     Some(actor) => {
                         let body = EventBody::Commented(Commented {
                             head: Some(commit(first % 3)),
-                            ..Commented::plain(item, format!("step {second} done"))
+                            ..Commented::plain(item.into(), format!("step {second} done"))
                         });
                         self.submit_event_as(device, actor, body);
                     }
@@ -347,7 +347,7 @@ impl Simulation {
             (14, _) if second % 4 == 1 => {
                 let items: Vec<_> = self.replicas[device]
                     .sessions()
-                    .map(|session| session.item())
+                    .map(|session| session.task())
                     .collect();
                 if !items.is_empty() {
                     let item = items[usize::from(first) % items.len()];
@@ -396,18 +396,21 @@ impl Simulation {
                 self.submit(device, body);
             }
             (16, Some(item)) => {
-                let open: Vec<_> = match self.replicas[device].item(item) {
-                    Some(ItemEntry::Live(live)) => {
-                        live.open_comments().into_iter().map(|(id, _)| id).collect()
-                    }
+                let open: Vec<_> = match self.replicas[device].task(item) {
+                    Some(TaskEntry::Live(live)) => live
+                        .item()
+                        .open_comments()
+                        .into_iter()
+                        .map(|(id, _)| id)
+                        .collect(),
                     _ => return,
                 };
                 if !open.is_empty() {
                     let target = open[usize::from(first) % open.len()];
                     self.submit(device, resolving(item, "done", &[target]));
-                } else if let Some(ItemEntry::Live(live)) = self.replicas[device].item(item) {
+                } else if let Some(TaskEntry::Live(live)) = self.replicas[device].task(item) {
                     // Marks the mentions read up to one of the comments, as a principal does.
-                    let comments: Vec<_> = live.comments().keys().copied().collect();
+                    let comments: Vec<_> = live.item().comments().keys().copied().collect();
                     if !comments.is_empty() {
                         let up_to = comments[usize::from(second) % comments.len()];
                         self.submit(device, mentions_read(item, up_to));
@@ -426,7 +429,7 @@ impl Simulation {
                 let Some(session) = self.submit_event(device, start_session("coder", item)) else {
                     return;
                 };
-                self.submit(device, moved(item, ItemState::Review));
+                self.submit(device, moved(item, TaskState::Review));
                 self.submit(device, submit_session(session.into(), commit(second % 2)));
             }
             (18, Some(item)) => {
@@ -434,8 +437,9 @@ impl Simulation {
                     return;
                 };
                 // Only some verdicts are valid at a time: ask for changes when there are requests.
-                let changes_requested = match self.replicas[device].item(item) {
-                    Some(ItemEntry::Live(live)) => live
+                let changes_requested = match self.replicas[device].task(item) {
+                    Some(TaskEntry::Live(live)) => live
+                        .item()
                         .open_comments()
                         .iter()
                         .any(|(_, comment)| comment.kind == CommentKind::ChangeRequest),
@@ -711,12 +715,12 @@ fn the_generator_exercises_real_histories() {
     let transitions = simulation
         .authored
         .iter()
-        .filter(|event| matches!(event.content.body, EventBody::ItemMoved(_)))
+        .filter(|event| matches!(event.content.body, EventBody::TaskMoved(_)))
         .count();
     assert!(transitions > 30);
     let archived = state
-        .items()
-        .filter(|view| matches!(view, ItemEntry::Archived(_)))
+        .tasks()
+        .filter(|view| matches!(view, TaskEntry::Archived(_)))
         .count();
     let graph = state.dependency_graph();
     assert!(
@@ -724,7 +728,7 @@ fn the_generator_exercises_real_histories() {
         "{} events",
         simulation.authored.len()
     );
-    assert!(state.items().count() > 20);
+    assert!(state.tasks().count() > 20);
     let unarchive_events = simulation
         .authored
         .iter()
@@ -736,12 +740,12 @@ fn the_generator_exercises_real_histories() {
     );
     assert!(
         state
-            .live_items()
+            .live_tasks()
             .any(|item| item.depends_on().values().count() > 0)
     );
     assert!(
         state
-            .live_items()
+            .live_tasks()
             .any(|item| item.labels().values().count() > 0)
     );
     assert!(!graph.ignored().is_empty(), "concurrent cycles occur");
@@ -821,7 +825,7 @@ fn the_generator_exercises_real_histories() {
     eprintln!(
         "events={} items={} archived={} ignored_edges={}",
         simulation.authored.len(),
-        state.items().count(),
+        state.tasks().count(),
         archived,
         graph.ignored().len()
     );
@@ -834,7 +838,7 @@ fn mentions_read_on_two_devices_leave_the_same_inbox_whatever_order_they_arrive_
     let mut first_device = fixture.state();
     let mut authored = vec![fixture.genesis.clone()];
     let created = fixture.apply(&mut first_device, 0, 2_000, create("work"));
-    let task = ItemId::from(created.id());
+    let task = TaskId::from(created.id());
     authored.push(created);
     let mut mentions = Vec::new();
     for index in 0..3 {

@@ -1,6 +1,6 @@
-use crate::id::{HashId, ItemId, SessionId};
+use crate::id::{HashId, SessionId, TaskId};
 use crate::identity::Actor;
-use crate::item::{ItemEntry, ItemState};
+use crate::item::{TaskEntry, TaskState};
 use crate::lifecycle::{
     AfterEnd, AfterFailedChecks, AfterPullRequest, AtOrigin, Closing, Finish, Interruption,
     MergeFailure, MergePlan, Mergeable, OriginWait, OriginWork, PullRequestState, SessionEnd,
@@ -39,11 +39,11 @@ impl Scene {
         self.fixture.apply(&mut self.state, 0, self.clock, body)
     }
 
-    fn item(&mut self, body: crate::event::EventBody) -> ItemId {
+    fn item(&mut self, body: crate::event::EventBody) -> TaskId {
         self.apply(body).id().into()
     }
 
-    fn start(&mut self, item: ItemId) -> SessionId {
+    fn start(&mut self, item: TaskId) -> SessionId {
         self.apply(start_session("coder", item)).id().into()
     }
 
@@ -63,7 +63,7 @@ fn a_work_session_moves_its_item_to_active() {
     let task_session = scene.start(task);
     assert_eq!(
         scene.state.start_move(task_session),
-        Some((task, ItemState::Active))
+        Some((task, TaskState::Active))
     );
 }
 
@@ -78,7 +78,7 @@ fn a_session_stopped_before_its_item_moved_leaves_the_item_where_it_was() {
     );
     scene.end(session, EndReason::Cancelled);
     assert_eq!(scene.state.start_move(session), None);
-    assert_eq!(scene.state.live_state(task), Some(ItemState::Open));
+    assert_eq!(scene.state.live_state(task), Some(TaskState::Open));
 }
 
 #[test]
@@ -96,12 +96,12 @@ fn ending_a_session_moves_its_item_by_why_it_ended() {
     };
 
     let session = scene.start(task);
-    scene.apply(moved(task, ItemState::Active));
+    scene.apply(moved(task, TaskState::Active));
     assert_eq!(
         after(&scene, session, submitted),
         AfterEnd::MergeThenDone {
             commit: commit(),
-            wait_in: Some(ItemState::Review)
+            wait_in: Some(TaskState::Review)
         }
     );
     scene.submit(session);
@@ -109,7 +109,7 @@ fn ending_a_session_moves_its_item_by_why_it_ended() {
     let session = scene.start(reviewed);
     assert_eq!(
         after(&scene, session, submitted),
-        AfterEnd::MoveTo(ItemState::Review)
+        AfterEnd::MoveTo(TaskState::Review)
     );
     scene.submit(session);
 
@@ -119,7 +119,7 @@ fn ending_a_session_moves_its_item_by_why_it_ended() {
             .state
             .after_end(session, EndReason::Submitted, None)
             .unwrap(),
-        AfterEnd::MoveTo(ItemState::Done)
+        AfterEnd::MoveTo(TaskState::Done)
     );
     scene.end(session, EndReason::Released);
 
@@ -130,7 +130,7 @@ fn ending_a_session_moves_its_item_by_why_it_ended() {
             .state
             .after_end(session, EndReason::Submitted, None)
             .unwrap(),
-        AfterEnd::MoveTo(ItemState::Review),
+        AfterEnd::MoveTo(TaskState::Review),
         "work without commits under review is not done yet"
     );
     scene.end(session, EndReason::Released);
@@ -142,10 +142,10 @@ fn ending_a_session_moves_its_item_by_why_it_ended() {
         EndReason::Failed,
         EndReason::Cancelled,
     ] {
-        scene.apply(moved(task, ItemState::Active));
+        scene.apply(moved(task, TaskState::Active));
         assert_eq!(
             after(&scene, blocked, reason),
-            AfterEnd::MoveTo(ItemState::Open),
+            AfterEnd::MoveTo(TaskState::Open),
             "{reason:?}"
         );
     }
@@ -160,7 +160,7 @@ fn an_item_that_is_not_being_worked_on_stays_where_it_is() {
     let mut scene = Scene::new();
     let task = scene.item(create("work"));
     let session = scene.start(task);
-    scene.apply(moved(task, ItemState::Done));
+    scene.apply(moved(task, TaskState::Done));
     assert_eq!(
         scene.state.after_end(session, EndReason::Failed, None),
         Some(AfterEnd::Nothing),
@@ -172,7 +172,7 @@ fn an_item_that_is_not_being_worked_on_stays_where_it_is() {
 fn an_item_another_session_holds_is_not_reopened() {
     let mut scene = Scene::new();
     let task = scene.item(create("work"));
-    scene.apply(moved(task, ItemState::Active));
+    scene.apply(moved(task, TaskState::Active));
     let _first = scene.start(task);
     let second = scene.start(task);
     assert_eq!(
@@ -186,7 +186,7 @@ fn an_item_another_session_holds_is_not_reopened() {
 fn a_session_that_lost_its_claim_ends_like_an_interruption() {
     let mut scene = Scene::new();
     let task = scene.item(create("work"));
-    scene.apply(moved(task, ItemState::Active));
+    scene.apply(moved(task, TaskState::Active));
     let first = scene.start(task);
     let second = scene.start(task);
     assert_eq!(
@@ -199,7 +199,7 @@ fn a_session_that_lost_its_claim_ends_like_an_interruption() {
         scene
             .state
             .after_end(first, EndReason::LeaseExpired, Some(commit())),
-        Some(AfterEnd::MoveTo(ItemState::Open)),
+        Some(AfterEnd::MoveTo(TaskState::Open)),
         "nothing holds the work once it is taken over"
     );
     let closing = scene
@@ -223,7 +223,7 @@ fn a_turn_continues_until_the_nudges_are_used_up() {
     let mut scene = Scene::new();
     let task = scene.item(create("work"));
     let session = scene.start(task);
-    scene.apply(moved(task, ItemState::Active));
+    scene.apply(moved(task, TaskState::Active));
     let outcome = |scene: &Scene, used| scene.state.turn_outcome(session, used, 3, None);
     assert_eq!(outcome(&scene, 0), TurnOutcome::Continue);
     assert_eq!(outcome(&scene, 3), TurnOutcome::Continue);
@@ -235,7 +235,7 @@ fn a_turn_closes_when_the_session_ended_or_the_item_is_blocked() {
     let mut scene = Scene::new();
     let task = scene.item(create("work"));
     let session = scene.start(task);
-    for moved_on in [ItemState::Review, ItemState::Cancelled, ItemState::Draft] {
+    for moved_on in [TaskState::Review, TaskState::Cancelled, TaskState::Draft] {
         scene.apply(moved(task, moved_on));
         assert_eq!(
             scene.state.turn_outcome(session, 0, 3, None),
@@ -244,7 +244,7 @@ fn a_turn_closes_when_the_session_ended_or_the_item_is_blocked() {
         );
     }
 
-    scene.apply(moved(task, ItemState::Active));
+    scene.apply(moved(task, TaskState::Active));
     assert_eq!(
         scene.state.turn_outcome(session, 0, 3, None),
         TurnOutcome::Continue
@@ -264,10 +264,10 @@ fn an_item_a_live_work_session_holds_cannot_be_opened() {
     let mut scene = Scene::new();
     let task = scene.item(create("work"));
     let session = scene.start(task);
-    scene.apply(moved(task, ItemState::Active));
+    scene.apply(moved(task, TaskState::Active));
     let device = scene.fixture.devices[0].key();
     let principal = Actor::Principal(scene.fixture.founder.key());
-    let open = moved(task, ItemState::Open);
+    let open = moved(task, TaskState::Open);
     let held = Err(PolicyViolation::OpenWhileHeld {
         item: task,
         session,
@@ -277,7 +277,7 @@ fn an_item_a_live_work_session_holds_cannot_be_opened() {
     let other_session = scene.start(other);
     let agent = scene.fixture.agent_actor("coder", other_session);
     assert_eq!(scene.state.check_actor(device, &agent, &open), held);
-    for to in [ItemState::Draft, ItemState::Done, ItemState::Cancelled] {
+    for to in [TaskState::Draft, TaskState::Done, TaskState::Cancelled] {
         assert_eq!(
             scene
                 .state
@@ -287,7 +287,7 @@ fn an_item_a_live_work_session_holds_cannot_be_opened() {
         );
     }
 
-    scene.apply(moved(task, ItemState::Draft));
+    scene.apply(moved(task, TaskState::Draft));
     assert_eq!(
         scene.state.check_actor(device, &principal, &open),
         held,
@@ -316,13 +316,13 @@ fn the_daemon_opens_the_item_of_a_session_that_ends() {
     let mut scene = Scene::new();
     let task = scene.item(create("work"));
     scene.start(task);
-    scene.apply(moved(task, ItemState::Active));
+    scene.apply(moved(task, TaskState::Active));
     let daemon = Actor::Daemon(scene.fixture.founder.key());
     let device = scene.fixture.devices[0].key();
     assert_eq!(
         scene
             .state
-            .check_actor(device, &daemon, &moved(task, ItemState::Open)),
+            .check_actor(device, &daemon, &moved(task, TaskState::Open)),
         Ok(())
     );
 }
@@ -332,7 +332,7 @@ fn a_turn_parks_while_the_item_waits_on_a_dependency() {
     let mut scene = Scene::new();
     let task = scene.item(create("work"));
     let session = scene.start(task);
-    scene.apply(moved(task, ItemState::Active));
+    scene.apply(moved(task, TaskState::Active));
     let first = scene.item(create("pick a database"));
     scene.apply(depends_on(task, first));
     assert_eq!(
@@ -340,7 +340,7 @@ fn a_turn_parks_while_the_item_waits_on_a_dependency() {
         TurnOutcome::Park
     );
 
-    scene.apply(moved(first, ItemState::Done));
+    scene.apply(moved(first, TaskState::Done));
     assert_eq!(
         scene.state.turn_outcome(session, 0, 3, None),
         TurnOutcome::Continue
@@ -352,14 +352,14 @@ fn a_parked_session_stays_parked_while_a_hold_stands_and_a_working_one_goes_on()
     let mut scene = Scene::new();
     let task = scene.item(create("work"));
     let session = scene.start(task);
-    scene.apply(moved(task, ItemState::Active));
+    scene.apply(moved(task, TaskState::Active));
     let first = scene.item(create("pick a database"));
     scene.apply(depends_on(task, first));
     let device = scene.fixture.devices[0].key();
     let on_workforce = scene.apply(place_hold(crate::hold::HoldScope::Workforce));
     let on_device = scene.apply(place_hold(crate::hold::HoldScope::Device(device)));
 
-    scene.apply(moved(first, ItemState::Done));
+    scene.apply(moved(first, TaskState::Done));
     assert_eq!(
         scene.state.turn_outcome(session, 0, 3, None),
         TurnOutcome::Continue,
@@ -438,7 +438,7 @@ fn a_fault_of_the_machine_ends_the_session_with_it_and_without_a_comment() {
     let by_daemon = Actor::Daemon(scene.fixture.founder.key());
     for fault in MACHINE_FAULTS {
         let session = scene.start(task);
-        scene.apply(moved(task, ItemState::Active));
+        scene.apply(moved(task, TaskState::Active));
         let closing = scene
             .state
             .closing(
@@ -459,11 +459,11 @@ fn a_fault_of_the_machine_ends_the_session_with_it_and_without_a_comment() {
         );
         assert_eq!(
             scene.state.after_end(session, closing.reason, closing.head),
-            Some(AfterEnd::MoveTo(ItemState::Open)),
+            Some(AfterEnd::MoveTo(TaskState::Open)),
             "{fault:?}"
         );
         scene.end(session, closing.reason);
-        scene.apply(moved(task, ItemState::Open));
+        scene.apply(moved(task, TaskState::Open));
     }
 }
 
@@ -472,7 +472,7 @@ fn a_turn_on_a_machine_at_fault_ends_the_session_without_using_up_the_nudges() {
     let mut scene = Scene::new();
     let task = scene.item(create("work"));
     let session = scene.start(task);
-    scene.apply(moved(task, ItemState::Active));
+    scene.apply(moved(task, TaskState::Active));
     for fault in MACHINE_FAULTS {
         for used in [1, 4] {
             assert_eq!(
@@ -481,7 +481,7 @@ fn a_turn_on_a_machine_at_fault_ends_the_session_without_using_up_the_nudges() {
             );
         }
     }
-    scene.apply(moved(task, ItemState::Review));
+    scene.apply(moved(task, TaskState::Review));
     assert_eq!(
         scene
             .state
@@ -525,13 +525,13 @@ fn work_that_conflicts_reopens_and_work_that_may_merge_later_waits_in_review() {
     let task = scene.item(create("work"));
     assert_eq!(
         scene.state.after_failed_merge(task, MergeFailure::Conflict),
-        Some(ItemState::Open)
+        Some(TaskState::Open)
     );
     assert_eq!(
         scene
             .state
             .after_failed_merge(task, MergeFailure::Transient),
-        Some(ItemState::Review)
+        Some(TaskState::Review)
     );
 }
 
@@ -549,7 +549,7 @@ fn work_rebases_at_submit_until_it_is_approved() {
         !scene.state.rebases_at_submit(review),
         "only work is rebased"
     );
-    scene.apply(moved(task, ItemState::Review));
+    scene.apply(moved(task, TaskState::Review));
     assert!(
         !scene.state.rebases_at_submit(first),
         "work that was moved on to review is not rewritten"
@@ -558,10 +558,10 @@ fn work_rebases_at_submit_until_it_is_approved() {
 
     // Sent back by its review.
     scene.apply(verdict(task, commit(), Verdict::RequestChanges));
-    scene.apply(moved(task, ItemState::Open));
+    scene.apply(moved(task, TaskState::Open));
     let again = scene.start(task);
     assert!(scene.state.rebases_at_submit(again));
-    scene.apply(moved(task, ItemState::Review));
+    scene.apply(moved(task, TaskState::Review));
     scene.submit(again);
 
     // Approved, it waits in review for its merge and is never rewritten.
@@ -571,7 +571,7 @@ fn work_rebases_at_submit_until_it_is_approved() {
     scene.end(waiting, EndReason::Released);
 
     // Sent back by the merge's conflict, it is rebased at the next submit.
-    scene.apply(moved(task, ItemState::Open));
+    scene.apply(moved(task, TaskState::Open));
     let after_conflict = scene.start(task);
     assert!(scene.state.rebases_at_submit(after_conflict));
 }
@@ -591,7 +591,7 @@ impl Scene {
     }
 
     /// A submission of work, whose checks then fail if `failed_run`.
-    fn submit_and_fail_checks(&mut self, item: ItemId, failed_run: bool) {
+    fn submit_and_fail_checks(&mut self, item: TaskId, failed_run: bool) {
         let session = self
             .apply_by_daemon(start_session("coder", item))
             .id()
@@ -611,7 +611,7 @@ fn failed_checks_send_work_back_twice_before_the_principal_decides() {
     let mut scene = Scene::new();
     let task = scene.item(create("work"));
     let back_to_work = AfterFailedChecks::BackToWork {
-        to: ItemState::Open,
+        to: TaskState::Open,
     };
     assert_eq!(scene.state.failed_check_runs(task), 0);
     assert_eq!(scene.state.after_failed_checks(task), back_to_work);
@@ -651,7 +651,7 @@ fn work_with_an_open_blocker_waits_to_merge_and_the_inbox_shows_the_blocker() {
     let mut scene = Scene::new();
     let task = scene.item(create("work"));
     let session = scene.start(task);
-    scene.apply(moved(task, ItemState::Review));
+    scene.apply(moved(task, TaskState::Review));
     scene.submit(session);
     assert_eq!(scene.state.pending_merges().len(), 1);
 
@@ -680,7 +680,7 @@ fn a_merge_is_planned_from_what_the_item_already_went_through() {
     let task = scene.item(create("work"));
     let plan = |scene: &Scene| {
         let state = &scene.state;
-        let Some(ItemEntry::Live(item)) = state.item(task) else {
+        let Some(TaskEntry::Live(item)) = state.task(task) else {
             panic!("the item is live");
         };
         MergePlan::of(item, commit())
@@ -690,7 +690,7 @@ fn a_merge_is_planned_from_what_the_item_already_went_through() {
     scene.apply(merged(task, commit(), commit()));
     assert_eq!(plan(&scene), MergePlan::MoveToDone);
 
-    scene.apply(moved(task, ItemState::Done));
+    scene.apply(moved(task, TaskState::Done));
     assert_eq!(plan(&scene), MergePlan::Nothing);
 }
 
@@ -699,7 +699,7 @@ fn only_a_live_work_session_with_a_waiting_item_waits() {
     let mut scene = Scene::new();
     let task = scene.item(create("work"));
     let session = scene.start(task);
-    scene.apply(moved(task, ItemState::Active));
+    scene.apply(moved(task, TaskState::Active));
     assert!(
         !scene
             .state
@@ -763,7 +763,7 @@ impl crate::brief::Sources for Texts {
         self.0.get(&comment).cloned()
     }
 
-    fn branch(&self, _item: ItemId) -> String {
+    fn branch(&self, _item: TaskId) -> String {
         String::new()
     }
 
@@ -823,7 +823,7 @@ fn a_session_that_asked_a_blocker_since_it_was_prompted_resumes_as_waiting() {
     let mut texts = Texts(Default::default());
     let task = scene.item(create("work"));
     let session = scene.start(task);
-    scene.apply(moved(task, ItemState::Active));
+    scene.apply(moved(task, TaskState::Active));
     let prompted = scene.clock;
     assert_eq!(
         scene.state.resume_after_restart(session, prompted),
@@ -855,7 +855,7 @@ fn a_session_is_told_what_others_wrote_on_its_item_and_what_mentions_it_elsewher
     let task = scene.item(create("work"));
     let elsewhere = scene.item(create("elsewhere"));
     let session = scene.start(task);
-    let mut say = |item: ItemId, text: &str| scene.say(&mut texts, comment(item, text), text);
+    let mut say = |item: TaskId, text: &str| scene.say(&mut texts, comment(item, text), text);
     let on_the_item = say(task, "on the item");
     let mentions_agent = say(elsewhere, "@ada/coder see this");
     let mentions_session = say(
@@ -1148,16 +1148,16 @@ fn a_draft_of_an_agent_waits_in_the_inbox_until_the_principal_acts_on_it() {
     let session = scene.start(task);
     let mut drafts = Vec::new();
     for title in ["commented", "edited", "opened", "cancelled"] {
-        let created = scene.apply_as_agent(session, create_in(title, ItemState::Draft));
-        drafts.push(ItemId::from(created.id()));
+        let created = scene.apply_as_agent(session, create_in(title, TaskState::Draft));
+        drafts.push(TaskId::from(created.id()));
     }
-    let own = scene.item(create_in("the principal's own", ItemState::Draft));
+    let own = scene.item(create_in("the principal's own", TaskState::Draft));
     let waiting = |state: &State| {
         state
             .inbox(ada)
             .into_iter()
             .filter(|entry| entry.waiting == Waiting::Draft)
-            .map(|entry| entry.item)
+            .filter_map(|entry| state.task_id(entry.item))
             .collect::<std::collections::BTreeSet<_>>()
     };
     assert_eq!(waiting(&scene.state), drafts.iter().copied().collect());
@@ -1174,8 +1174,8 @@ fn a_draft_of_an_agent_waits_in_the_inbox_until_the_principal_acts_on_it() {
     // Showing an item writes nothing; acting on it does.
     scene.apply(comment(drafts[0], "Good catch"));
     scene.apply(edit(drafts[1], Change::Title("clearer".into())));
-    scene.apply(moved(drafts[2], ItemState::Open));
-    scene.apply(moved(drafts[3], ItemState::Cancelled));
+    scene.apply(moved(drafts[2], TaskState::Open));
+    scene.apply(moved(drafts[3], TaskState::Cancelled));
     assert!(
         waiting(&scene.state).is_empty(),
         "{:?}",
@@ -1263,9 +1263,9 @@ fn marking_the_mentions_read_up_to_a_comment_leaves_a_later_mention_waiting() {
             })
             .collect::<Vec<_>>()
     };
-    let touched = |state: &State| match state.item(task) {
-        Some(ItemEntry::Live(live)) => live.principal_touched(),
-        Some(ItemEntry::Archived(_)) | None => None,
+    let touched = |state: &State| match state.task(task) {
+        Some(TaskEntry::Live(live)) => live.item().principal_touched(),
+        Some(TaskEntry::Archived(_)) | None => None,
     };
     scene.say_as_agent(&mut texts, session, comment(task, "@ada first"), "first");
     scene.say_as_agent(&mut texts, session, comment(task, "@ada second"), "second");
@@ -1322,10 +1322,10 @@ impl Scene {
     }
 
     /// A task whose work waits to merge at `commit()`.
-    fn approved(&mut self) -> ItemId {
+    fn approved(&mut self) -> TaskId {
         let task = self.item(create("work"));
         let session = self.start(task);
-        self.apply(moved(task, ItemState::Review));
+        self.apply(moved(task, TaskState::Review));
         self.submit(session);
         task
     }
@@ -1385,7 +1385,7 @@ fn approved_work_is_opened_pushed_again_and_waits_while_its_pull_request_may_mer
     assert_eq!(
         after(at_origin(open(Mergeable::Conflicting), Some(commit()))),
         AfterPullRequest::Conflicts {
-            back_to: Some(ItemState::Open)
+            back_to: Some(TaskState::Open)
         }
     );
     assert_eq!(
@@ -1424,7 +1424,7 @@ fn a_merge_at_the_origin_finishes_the_item_once_the_target_has_it() {
         scene.state.after_pull_request(work, &found),
         AfterPullRequest::MoveToDone
     );
-    scene.apply_by_daemon(moved(task, ItemState::Done));
+    scene.apply_by_daemon(moved(task, TaskState::Done));
     assert_eq!(
         scene.state.after_pull_request(work, &found),
         AfterPullRequest::Nothing
@@ -1440,7 +1440,7 @@ fn work_that_no_longer_waits_to_merge_is_followed_only_for_a_merge_at_the_origin
     scene.origin_mode();
     let task = scene.approved();
     scene.apply_by_daemon(merge_claimed(task, commit()));
-    scene.apply_by_daemon(moved(task, ItemState::Open));
+    scene.apply_by_daemon(moved(task, TaskState::Open));
     let work = OriginWork {
         item: task,
         commit: commit(),
@@ -1470,7 +1470,7 @@ fn work_that_no_longer_waits_to_merge_is_followed_only_for_a_merge_at_the_origin
     );
 
     // Closed: the blocker keeps it from waiting to merge, and from being told again.
-    scene.apply_by_daemon(moved(task, ItemState::Review));
+    scene.apply_by_daemon(moved(task, TaskState::Review));
     scene.apply_by_daemon(blocker(task, "the pull request was closed"));
     assert_eq!(
         scene.state.after_pull_request(
@@ -1480,4 +1480,33 @@ fn work_that_no_longer_waits_to_merge_is_followed_only_for_a_merge_at_the_origin
         AfterPullRequest::Nothing
     );
     assert_eq!(scene.state.work_at_origin(), [work]);
+}
+
+#[test]
+fn a_parked_session_stays_parked_while_its_bundle_is_not_open() {
+    let mut scene = Scene::new();
+    let task = scene.item(create("work"));
+    let session = scene.start(task);
+    scene.apply(moved(task, TaskState::Active));
+    let bundle = scene
+        .apply(create_bundle("plan", BundleState::Open))
+        .id()
+        .into();
+    scene.apply(put_in_bundle(task, Some(bundle)));
+    scene.apply(bundle_moved(bundle, BundleState::Draft));
+    assert_eq!(
+        scene.state.turn_outcome(session, 0, 3, None),
+        TurnOutcome::Continue,
+        "a session that runs keeps going"
+    );
+    assert_eq!(
+        scene.state.parked_outcome(session, 3, None),
+        TurnOutcome::Park,
+        "nothing wakes a parked one"
+    );
+    scene.apply(bundle_moved(bundle, BundleState::Open));
+    assert_eq!(
+        scene.state.parked_outcome(session, 3, None),
+        TurnOutcome::Continue
+    );
 }

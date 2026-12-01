@@ -7,13 +7,13 @@ use crate::dashboard::diff::{Changes, ItemWork, UncommittedFiles};
 use crate::dashboard::snapshot::{Detail, InView};
 use ratatui::crossterm::event::KeyCode;
 use wf_core::event::Event;
-use wf_core::id::{CommentId, HashId, ItemId, SessionId};
+use wf_core::id::{CommentId, HashId, SessionId, TaskId};
 use wf_core::session::GitOid;
 use wf_core::state::{State, Trust};
 use wf_core::testing::{Fixture, blocker, comment, create, define_agent, resolving, start_session};
 
-fn spans() -> ItemId {
-    ItemId::from_bytes([2; 32])
+fn spans() -> TaskId {
+    TaskId::from_bytes([2; 32])
 }
 
 /// The comment of `#spans` in the snapshot of [`with_links`], which shows work.
@@ -155,7 +155,7 @@ fn the_id_of_a_comment_that_shows_work_links_to_the_work_at_it() {
 
 /// A workforce with a work session on an item that reported, asked a blocker the principal
 /// answered, and a remark of the principal; the events in the order written.
-fn workforce() -> (State, Vec<Event>, ItemId, [CommentId; 4]) {
+fn workforce() -> (State, Vec<Event>, TaskId, [CommentId; 4]) {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
     let mut events = Vec::new();
@@ -164,7 +164,7 @@ fn workforce() -> (State, Vec<Event>, ItemId, [CommentId; 4]) {
         events.push(event.clone());
         CommentId::from(event.id())
     };
-    let item: ItemId = fixture
+    let item: TaskId = fixture
         .apply(&mut state, 0, 1_000, create("Draft the notes"))
         .id()
         .into();
@@ -214,7 +214,7 @@ fn the_chooser_has_the_comments_that_show_work_the_newest_first_and_none_is_said
 
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
-    let item: ItemId = fixture
+    let item: TaskId = fixture
         .apply(&mut state, 0, 1_000, create("Nothing yet"))
         .id()
         .into();

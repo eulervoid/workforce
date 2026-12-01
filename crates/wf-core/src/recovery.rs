@@ -4,9 +4,9 @@
 use std::collections::BTreeSet;
 
 use crate::hlc::Hlc;
-use crate::id::{ItemId, SessionId};
+use crate::id::{SessionId, TaskId};
 use crate::identity::{AgentId, DeviceKey};
-use crate::item::{Item, ItemEntry};
+use crate::item::{Task, TaskEntry};
 use crate::name::Requirement;
 use crate::policy::RecoveryStep;
 use crate::session::{Outcome, Session, SessionRole};
@@ -56,10 +56,10 @@ impl State {
     /// latest verdict, for supervision since its open blockers were written. Each failure takes
     /// the next step of the level, and so does each diagnosis; after the last step the principal
     /// decides. The commit and step of a review role do not matter.
-    pub fn recovery(&self, item: ItemId, role: &SessionRole) -> Recovery {
-        let (Some(policy), Some(ItemEntry::Live(live))) = (
+    pub fn recovery(&self, item: TaskId, role: &SessionRole) -> Recovery {
+        let (Some(policy), Some(TaskEntry::Live(live))) = (
             self.policy().map(|document| &document.policy),
-            self.item(item),
+            self.task(item),
         ) else {
             return Recovery::Fresh;
         };
@@ -129,13 +129,13 @@ impl State {
         device: DeviceKey,
         agent: &AgentId,
         expired: &BTreeSet<SessionId>,
-    ) -> Vec<ItemId> {
+    ) -> Vec<TaskId> {
         let Some(definition) = self.agent(&agent.name, agent.principal) else {
             return Vec::new();
         };
         let offered = self.offered(device, definition);
-        let mut found: Vec<&Item> = self
-            .live_items()
+        let mut found: Vec<&Task> = self
+            .live_tasks()
             .filter(|item| {
                 let Recovery::Diagnose { requires, .. } =
                     self.recovery(item.id(), &SessionRole::Work)
@@ -148,11 +148,11 @@ impl State {
             })
             .collect();
         found.sort_by_key(|item| (item.created(), item.id()));
-        found.into_iter().map(Item::id).collect()
+        found.into_iter().map(Task::id).collect()
     }
 
     /// Since when the sessions of `role` on `item` count for its recovery.
-    fn moved_on(&self, item: &Item, role: &SessionRole) -> Option<Hlc> {
+    fn moved_on(&self, item: &Task, role: &SessionRole) -> Option<Hlc> {
         let submitted = self.submission(item.id()).map(|(_, stamp)| stamp.hlc);
         let by_role = match role {
             SessionRole::Work | SessionRole::Diagnose => submitted,
@@ -165,13 +165,14 @@ impl State {
                 submitted.max(verdict)
             }
             SessionRole::Supervise => item
+                .item()
                 .open_comments()
                 .into_iter()
                 .filter(|(_, comment)| comment.kind == crate::event::CommentKind::Blocker)
                 .map(|(_, comment)| comment.at)
                 .min(),
         };
-        item.principal_touched().max(by_role)
+        item.item().principal_touched().max(by_role)
     }
 }
 

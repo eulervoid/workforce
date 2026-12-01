@@ -4,9 +4,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::brief::speaker;
 use crate::event::CommentKind;
-use crate::id::{CommentId, HashId, ItemId, SessionId};
+use crate::id::{CommentId, HashId, ItemId, SessionId, TaskId};
 use crate::identity::{Actor, PrincipalKey};
-use crate::item::{Item, ItemEntry, ItemState};
+use crate::item::{Item, TaskEntry, TaskState};
 use crate::policy::ReviewStep;
 use crate::recovery::Recovery;
 use crate::refs::Token;
@@ -124,6 +124,7 @@ impl Waiting {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InboxEntry {
+    /// The task, or for a mention also the bundle, it waits on.
     pub item: ItemId,
     pub waiting: Waiting,
 }
@@ -144,8 +145,8 @@ impl State {
     /// are held by the daemon and are not part of the state.
     pub fn inbox(&self, principal: PrincipalKey) -> Vec<InboxEntry> {
         let mut entries: Vec<_> = self
-            .live_items()
-            .filter(|item| item.state() == ItemState::Review)
+            .live_tasks()
+            .filter(|item| item.state() == TaskState::Review)
             .filter_map(|item| {
                 let waiting = match self.review_status(item.id()) {
                     // Agent steps that are open come first: the principal is waited for only
@@ -182,18 +183,18 @@ impl State {
                 Some((
                     item.updated(),
                     InboxEntry {
-                        item: item.id(),
+                        item: item.id().into(),
                         waiting,
                     },
                 ))
             })
             .collect();
-        for item in self.live_items() {
+        for item in self.live_tasks() {
             let roles = match item.state() {
-                ItemState::Open | ItemState::Active => {
+                TaskState::Open | TaskState::Active => {
                     vec![SessionRole::Work, SessionRole::Supervise]
                 }
-                ItemState::Review => {
+                TaskState::Review => {
                     vec![
                         SessionRole::Review {
                             commit: None,
@@ -202,7 +203,7 @@ impl State {
                         SessionRole::Supervise,
                     ]
                 }
-                ItemState::Draft | ItemState::Done | ItemState::Cancelled => Vec::new(),
+                TaskState::Draft | TaskState::Done | TaskState::Cancelled => Vec::new(),
             };
             for role in roles {
                 if let Recovery::WaitsForPrincipal { failures, last } =
@@ -211,7 +212,7 @@ impl State {
                     entries.push((
                         item.updated(),
                         InboxEntry {
-                            item: item.id(),
+                            item: item.id().into(),
                             waiting: Waiting::Recovery {
                                 role,
                                 failures,
@@ -224,13 +225,13 @@ impl State {
         }
         for blocker in self.open_blockers() {
             if blocker.waits_on == WaitsOn::Principal(principal) {
-                let Some(crate::item::ItemEntry::Live(item)) = self.item(blocker.item) else {
+                let Some(crate::item::TaskEntry::Live(item)) = self.task(blocker.item) else {
                     continue;
                 };
                 entries.push((
                     item.updated(),
                     InboxEntry {
-                        item: blocker.item,
+                        item: blocker.item.into(),
                         waiting: Waiting::Blocker {
                             comment: blocker.comment,
                         },
@@ -250,15 +251,15 @@ impl State {
                 ));
             }
         }
-        for item in self.live_items() {
-            let agents_draft = item.state() == ItemState::Draft
+        for item in self.live_tasks() {
+            let agents_draft = item.state() == TaskState::Draft
                 && matches!(item.author(), Actor::Agent { agent, .. } if agent.principal == principal)
-                && item.principal_touched().is_none();
+                && item.item().principal_touched().is_none();
             if agents_draft {
                 entries.push((
                     item.updated(),
                     InboxEntry {
-                        item: item.id(),
+                        item: item.id().into(),
                         waiting: Waiting::Draft,
                     },
                 ));
@@ -306,7 +307,7 @@ fn waiting_mentions(item: &Item, principal: PrincipalKey, resolver: &Resolver) -
     mentions.into_iter().map(|(_, id)| id).collect()
 }
 
-/// A number of review rounds, as the inbox and `wf item show` say it.
+/// A number of review rounds, as the inbox and `wf task show` say it.
 pub fn round_count(rounds: u32) -> String {
     match rounds {
         1 => "1 round".to_string(),
@@ -324,8 +325,8 @@ impl State {
     /// The title the inbox shows for an item.
     pub fn inbox_title(&self, item: ItemId) -> String {
         match self.item(item) {
-            Some(ItemEntry::Live(live)) => live.title().to_string(),
-            Some(ItemEntry::Archived(_)) | None => "(archived)".to_string(),
+            Some(live) if live.archived_at().is_none() => live.title().to_string(),
+            Some(_) | None => "(archived)".to_string(),
         }
     }
 
@@ -348,7 +349,7 @@ impl State {
             } => {
                 let review = match (reason, commit) {
                     (PrincipalReviewReason::Step, Some(commit)) => format!(
-                        "review of {}: `wf item diff`, then `wf review`",
+                        "review of {}: `wf task diff`, then `wf review`",
                         commit.short()
                     ),
                     (PrincipalReviewReason::Step, None) => {
@@ -373,14 +374,15 @@ impl State {
                 role,
                 failures,
                 last,
-            } => self.recovery_waits(entry.item, role, *failures, *last),
+            } => match self.task_id(entry.item) {
+                Some(task) => self.recovery_waits(task, role, *failures, *last),
+                None => String::new(),
+            },
             Waiting::Mention { comment } => {
                 let by = self
                     .item(entry.item)
-                    .and_then(|item| match item {
-                        ItemEntry::Live(item) => item.comments().get(comment),
-                        ItemEntry::Archived(_) => None,
-                    })
+                    .filter(|item| item.archived_at().is_none())
+                    .and_then(|item| item.comments().get(comment))
                     .map_or_else(
                         || "someone".to_string(),
                         |written| speaker(self, &written.by),
@@ -394,14 +396,15 @@ impl State {
             }
             Waiting::Draft => {
                 let by = self
-                    .item(entry.item)
+                    .task_id(entry.item)
+                    .and_then(|task| self.task(task))
                     .and_then(|item| match item {
-                        ItemEntry::Live(item) => Some(speaker(self, item.author())),
-                        ItemEntry::Archived(_) => None,
+                        TaskEntry::Live(item) => Some(speaker(self, item.author())),
+                        TaskEntry::Archived(_) => None,
                     })
                     .unwrap_or_else(|| "an agent".to_string());
                 format!(
-                    "drafted by {by}: release it with `wf item open {}`, edit it, or cancel it with `wf item cancel {}`",
+                    "drafted by {by}: release it with `wf task open {}`, edit it, or cancel it with `wf task cancel {}`",
                     entry.item.short(),
                     entry.item.short()
                 )
@@ -413,7 +416,7 @@ impl State {
     /// to do.
     pub fn recovery_waits(
         &self,
-        item: ItemId,
+        item: TaskId,
         role: &SessionRole,
         failures: usize,
         last: SessionId,

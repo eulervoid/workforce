@@ -193,7 +193,7 @@ mod tests {
 
     #[test]
     fn status_says_what_waits_at_the_origin_with_the_pull_request() {
-        let item = wf_core::id::ItemId::from_bytes([6; 32]);
+        let item = wf_core::id::TaskId::from_bytes([6; 32]);
         let pull_request = |waits_for, waits_on_you| crate::view::PullRequestView {
             url: "https://github.com/owner/repo/pull/12".to_string(),
             waits_for,
@@ -273,7 +273,7 @@ mod tests {
             let view = SessionView {
                 id: wf_core::id::SessionId::from_bytes([3; 32]),
                 agent: "@ada/coder".to_string(),
-                item: wf_core::id::ItemId::from_bytes([1; 32]),
+                item: wf_core::id::TaskId::from_bytes([1; 32]),
                 title: "Parse".to_string(),
                 role: wf_core::session::SessionRole::Work,
                 status: SessionStatus::Ended { reason, at },

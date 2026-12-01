@@ -5,9 +5,9 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 
 use crate::event::{CheckOutcome, CheckStage, CommentKind};
-use crate::id::ItemId;
+use crate::id::TaskId;
 use crate::identity::{Actor, AgentId};
-use crate::item::{Item, ItemState};
+use crate::item::{Task, TaskState};
 use crate::name::CommandName;
 use crate::review::ReviewStatus;
 use crate::session::{EndReason, Outcome, Session, SessionRole, Verdict};
@@ -244,9 +244,9 @@ impl State {
         let mut stats = ProjectStats::default();
         let mut leads = Vec::new();
         let mut costs: BTreeMap<String, Vec<u64>> = BTreeMap::new();
-        for item in self.items_including_archived() {
+        for item in self.tasks_including_archived() {
             let done_at = item.state.stamp().hlc.wall_ms();
-            let done = item.state() == ItemState::Done;
+            let done = item.state() == TaskState::Done;
             if done && now_ms.saturating_sub(done_at) <= RECENT_MS {
                 stats.done_lately += 1;
                 leads.extend(self.lead_ms(item));
@@ -263,6 +263,7 @@ impl State {
             if item.merges().next().is_some() {
                 stats.merged += 1;
                 stats.change_requests += item
+                    .item()
                     .comments()
                     .values()
                     .filter(|comment| comment.kind.is_change_request())
@@ -296,11 +297,12 @@ impl State {
 
     /// How the work on `item` went, archived or not, at `now_ms`. `None` for an item that does
     /// not exist.
-    pub fn item_stats(&self, item: ItemId, now_ms: u64) -> Option<ItemStats> {
-        let item = self.workforce.as_ref()?.items.get(&item)?;
+    pub fn item_stats(&self, item: TaskId, now_ms: u64) -> Option<ItemStats> {
+        let item = self.workforce.as_ref()?.tasks.get(&item)?;
         let mut stats = ItemStats {
             lead_ms: self.lead_ms(item),
             change_requests: item
+                .item()
                 .comments()
                 .values()
                 .filter(|comment| comment.kind.is_change_request())
@@ -322,7 +324,7 @@ impl State {
     }
 
     /// What the sessions of `item` used.
-    fn usage_of(&self, item: ItemId) -> UsageStats {
+    fn usage_of(&self, item: TaskId) -> UsageStats {
         let mut usage = UsageStats::default();
         for session in self.sessions_of(item) {
             usage.add(session);
@@ -332,8 +334,8 @@ impl State {
 
     /// From the start of the first work session of `item` to its move to done; `None` unless it
     /// is done and was worked on.
-    fn lead_ms(&self, item: &Item) -> Option<u64> {
-        if item.state() != ItemState::Done {
+    fn lead_ms(&self, item: &Task) -> Option<u64> {
+        if item.state() != TaskState::Done {
             return None;
         }
         let first_work = self
@@ -367,7 +369,7 @@ impl State {
     }
 }
 
-fn check_stats(item: &Item) -> CheckStats {
+fn check_stats(item: &Task) -> CheckStats {
     let mut stats = CheckStats::default();
     for run in item.check_runs() {
         match run.stage {
@@ -390,10 +392,10 @@ fn check_stats(item: &Item) -> CheckStats {
 }
 
 impl State {
-    fn item_time(&self, item: &Item, now_ms: u64) -> ItemTime {
+    fn item_time(&self, item: &Task, now_ms: u64) -> ItemTime {
         let end_ms = match item.state() {
-            ItemState::Done | ItemState::Cancelled => item.state.stamp().hlc.wall_ms(),
-            ItemState::Draft | ItemState::Open | ItemState::Active | ItemState::Review => now_ms,
+            TaskState::Done | TaskState::Cancelled => item.state.stamp().hlc.wall_ms(),
+            TaskState::Draft | TaskState::Open | TaskState::Active | TaskState::Review => now_ms,
         };
         let created_ms = item.created().wall_ms();
         let sessions: Vec<(u64, u64)> = self
@@ -407,7 +409,7 @@ impl State {
         let before_sessions_ms = first_session.unwrap_or(end_ms).saturating_sub(created_ms);
 
         let mut waiting = Vec::new();
-        for comment in item.comments().values() {
+        for comment in item.item().comments().values() {
             if comment.kind != CommentKind::Blocker
                 || !matches!(self.waits_on(comment), WaitsOn::Principal(_))
             {
@@ -438,7 +440,7 @@ impl State {
             .map(|review| review.stamp.hlc.wall_ms())
             .collect();
         by_principal.sort_unstable();
-        let waits_for_principal = item.state() == ItemState::Review
+        let waits_for_principal = item.state() == TaskState::Review
             && match self.review_status(item.id()) {
                 Some(ReviewStatus::Awaiting { steps, .. }) => steps
                     .iter()

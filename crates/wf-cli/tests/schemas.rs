@@ -5,9 +5,9 @@ use std::collections::HashMap;
 
 use wf_cli::view::{self, Envelope};
 use wf_core::event::{Change, Event, EventBody, Reviewed, SessionEnded};
-use wf_core::id::{EventId, HashId, ItemId};
+use wf_core::id::{BundleId, EventId, HashId, TaskId};
 use wf_core::identity::PrincipalKey;
-use wf_core::item::{ItemEntry, Priority};
+use wf_core::item::{Priority, TaskEntry};
 use wf_core::session::{CommitId, EndReason, Verdict};
 use wf_core::state::State;
 use wf_core::testing::*;
@@ -17,9 +17,10 @@ struct Scenario {
     /// The founder, whose inbox is shown.
     principal: PrincipalKey,
     events: HashMap<EventId, Event>,
-    task: ItemId,
-    dependency: ItemId,
-    done: ItemId,
+    task: TaskId,
+    dependency: TaskId,
+    done: TaskId,
+    bundle: BundleId,
 }
 
 fn scenario() -> Scenario {
@@ -35,10 +36,10 @@ fn scenario() -> Scenario {
     };
 
     apply(&mut state, define_agent("coder"));
-    let dependency: ItemId = apply(&mut state, create("Pick a hash for event ids"))
+    let dependency: TaskId = apply(&mut state, create("Pick a hash for event ids"))
         .id()
         .into();
-    let task: ItemId = apply(
+    let task: TaskId = apply(
         &mut state,
         create_with_body(
             "Implement feed sync",
@@ -47,7 +48,7 @@ fn scenario() -> Scenario {
     )
     .id()
     .into();
-    let done: ItemId = apply(&mut state, create("Write spec")).id().into();
+    let done: TaskId = apply(&mut state, create("Write spec")).id().into();
     apply(&mut state, edit(task, Change::Priority(Some(Priority::P1))));
     apply(&mut state, depends_on(task, dependency));
     apply(
@@ -57,8 +58,15 @@ fn scenario() -> Scenario {
             &format!("see #{}, @ada please check", dependency.short()),
         ),
     );
-    apply(&mut state, moved(done, ItemState::Done));
+    apply(&mut state, moved(done, TaskState::Done));
     apply(&mut state, archive(done));
+    let bundle: BundleId = apply(&mut state, create_bundle("Sync", BundleState::Draft))
+        .id()
+        .into();
+    apply(&mut state, put_in_bundle(task, Some(bundle)));
+    apply(&mut state, put_in_bundle(done, Some(bundle)));
+    apply(&mut state, comment(bundle, "Feed sync first"));
+    apply(&mut state, bundle_moved(bundle, BundleState::Open));
     Scenario {
         state,
         principal: fixture.founder.key(),
@@ -66,7 +74,23 @@ fn scenario() -> Scenario {
         task,
         dependency,
         done,
+        bundle,
     }
+}
+
+#[test]
+fn bundle_list_and_detail() {
+    let scenario = scenario();
+    let state = &scenario.state;
+    insta::assert_json_snapshot!("bundle_list", Envelope::new(view::bundle_list(state, true)));
+    let events: Vec<_> = scenario.events.values().cloned().collect();
+    let detail = view::bundle_detail(
+        state,
+        &state.dependency_graph(),
+        state.bundle(scenario.bundle).unwrap(),
+        &events,
+    );
+    insta::assert_json_snapshot!("bundle_detail", Envelope::new(&detail));
 }
 
 #[test]
@@ -75,7 +99,7 @@ fn item_lists() {
     let state = &scenario.state;
     let graph = state.dependency_graph();
     let all: Vec<_> = state
-        .items()
+        .tasks()
         .map(|view| view::summary(state, &graph, view))
         .collect();
     insta::assert_json_snapshot!("item_list", Envelope::new(&all));
@@ -108,7 +132,7 @@ fn item_search() {
 fn live_item_detail() {
     let scenario = scenario();
     let state = &scenario.state;
-    let ItemEntry::Live(item) = state.item(scenario.task).unwrap() else {
+    let TaskEntry::Live(item) = state.task(scenario.task).unwrap() else {
         panic!()
     };
     let events: Vec<_> = scenario.events.values().cloned().collect();
@@ -127,7 +151,7 @@ fn live_item_detail() {
 fn dependency_detail_shows_backlinks_and_dependents() {
     let scenario = scenario();
     let state = &scenario.state;
-    let ItemEntry::Live(item) = state.item(scenario.dependency).unwrap() else {
+    let TaskEntry::Live(item) = state.task(scenario.dependency).unwrap() else {
         panic!()
     };
     let events: Vec<_> = scenario.events.values().cloned().collect();
@@ -197,9 +221,9 @@ fn a_pull_request_at_the_origin() {
         event
     };
     apply(&mut state, define_agent("coder"));
-    let task: ItemId = apply(&mut state, create("Implement feed sync")).id().into();
+    let task: TaskId = apply(&mut state, create("Implement feed sync")).id().into();
     let session = apply(&mut state, start_session("coder", task)).id().into();
-    apply(&mut state, moved(task, ItemState::Review));
+    apply(&mut state, moved(task, TaskState::Review));
     let reviewed = CommitId::Git("00112233445566778899aabbccddeeff00112233".parse().unwrap());
     apply(&mut state, submit_session(session, reviewed));
     apply(&mut state, verdict(task, reviewed, Verdict::Approve));
@@ -210,7 +234,7 @@ fn a_pull_request_at_the_origin() {
             waits_for: wf_core::lifecycle::OriginWait::Review,
         },
     }];
-    let ItemEntry::Live(item) = state.item(task).unwrap() else {
+    let TaskEntry::Live(item) = state.task(task).unwrap() else {
         panic!()
     };
     let mut detail = view::item_detail(
@@ -276,7 +300,7 @@ fn outcomes_in_the_log() {
         event
     };
     apply(&mut state, define_agent("coder"));
-    let item: ItemId = apply(&mut state, create("Implement feed sync")).id().into();
+    let item: TaskId = apply(&mut state, create("Implement feed sync")).id().into();
     let session = apply(&mut state, start_session("coder", item)).id().into();
     let note = apply(&mut state, comment(item, "the relay is down"))
         .id()
@@ -295,7 +319,7 @@ fn outcomes_in_the_log() {
     apply(
         &mut state,
         EventBody::Reviewed(Reviewed {
-            item,
+            task: item,
             commit: Some(commit),
             verdict: Verdict::RequestChanges,
             because: Some(why),
@@ -320,7 +344,7 @@ fn sessions() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
     fixture.apply(&mut state, 0, 2_000, define_agent("coder"));
-    let item: ItemId = fixture
+    let item: TaskId = fixture
         .apply(&mut state, 0, 3_000, create("Implement feed sync"))
         .id()
         .into();
@@ -342,7 +366,7 @@ fn agent_detail() {
     };
     apply(&mut state, 2_000, define_agent("coder"));
     apply(&mut state, 3_000, define_agent_with("coder", &["rust"]));
-    let item: ItemId = fixture
+    let item: TaskId = fixture
         .apply(&mut state, 0, 4_000, create("Implement feed sync"))
         .id()
         .into();

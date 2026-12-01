@@ -4,9 +4,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::id::{ItemId, SessionId};
+use crate::id::{SessionId, TaskId};
 use crate::identity::DeviceKey;
-use crate::item::ItemState;
+use crate::item::TaskState;
 use crate::session::{CommitId, SessionRole};
 use crate::state::State;
 
@@ -15,9 +15,9 @@ use crate::state::State;
 pub enum Naming {
     /// The head of a work session of an item that is not finished, named by one of its comments or
     /// by its end: the branch of the item, or work set apart from it.
-    Head { item: ItemId, session: SessionId },
+    Head { item: TaskId, session: SessionId },
     /// The commit an item in review was submitted at, which a review and the merge start on.
-    Submitted { item: ItemId },
+    Submitted { item: TaskId },
     /// The tip of the target branch, the end of its chain in the log.
     Target,
 }
@@ -61,7 +61,7 @@ pub struct HeadOf {
 /// The heads the log names for the work on an item.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ItemHeads {
-    pub item: ItemId,
+    pub item: TaskId,
     /// The item is done or cancelled, or the holder's head is merged: its refs and its agent
     /// repository are no longer needed. Merged counts before the item is moved to done, or a
     /// device would bring back the branch the merge removed in between.
@@ -95,13 +95,13 @@ impl State {
                 });
             }
         }
-        for item in self.live_items() {
+        for item in self.live_tasks() {
             let id = item.id();
             let state = item.state();
             if state.is_terminal() {
                 continue;
             }
-            if state == ItemState::Review
+            if state == TaskState::Review
                 && let Some((session, _)) = self.submitting_session(id)
                 && let Some(commit) = session.head()
             {
@@ -124,7 +124,7 @@ impl State {
 
     /// Where the work on each item that is not archived stands, as the log names the heads.
     pub fn item_heads(&self) -> Vec<ItemHeads> {
-        self.live_items()
+        self.live_tasks()
             .map(|item| {
                 let head_of = |session: &crate::session::Session| {
                     session.head().map(|commit| HeadOf {

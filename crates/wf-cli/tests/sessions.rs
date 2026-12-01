@@ -219,7 +219,7 @@ impl World {
     }
 
     fn item(&self, id: &str) -> Value {
-        self.wf(&["item", "show", short(id)])
+        self.wf(&["task", "show", short(id)])
     }
 
     fn sessions(&self) -> Vec<Value> {
@@ -695,7 +695,7 @@ wf work submit --note \"all done\"
         .as_array()
         .unwrap()
         .iter()
-        .filter(|event| event["kind"] == "ItemMoved")
+        .filter(|event| event["kind"] == "TaskMoved")
         .map(|event| event["summary"].as_str().unwrap().to_string())
         .collect();
     let for_session = format!("for session {}", short(session["id"].as_str().unwrap()));
@@ -1089,7 +1089,7 @@ async fn a_session_counted_without_its_time_gets_it_when_the_daemon_starts() {
         )
     };
     assert_eq!(counts(&world), (1, 0));
-    let shown = world.wf.run(&["item", "show", &item]);
+    let shown = world.wf.run(&["task", "show", &item]);
     assert!(
         shown.contains("time not counted yet for 1 session"),
         "{shown}"
@@ -1456,7 +1456,7 @@ wf work release --note \"later\"
     let item = world.wf.add(&["--title", "Open with an agent repository"]);
     start_session(&world, &item);
     world.ended_session().await;
-    let agent_repository = PathBuf::from(world.wf.run(&["item", "path", short(&item)]).trim());
+    let agent_repository = PathBuf::from(world.wf.run(&["task", "path", short(&item)]).trim());
     let repositories = agent_repository.parent().unwrap().to_path_buf();
     let stray_checkout = repositories.join("stray-12345678");
     std::fs::create_dir_all(stray_checkout.join(".git")).unwrap();
@@ -1496,7 +1496,7 @@ async fn the_prepare_command_runs_once_in_a_new_agent_repository_with_the_agents
     start_session(&world, &item);
     world.ended_session().await;
     let prepared =
-        PathBuf::from(world.wf.run(&["item", "path", short(&item)]).trim()).join("prepared.txt");
+        PathBuf::from(world.wf.run(&["task", "path", short(&item)]).trim()).join("prepared.txt");
     assert_eq!(
         std::fs::read_to_string(&prepared).unwrap(),
         "from the config, check\n"
@@ -1535,7 +1535,7 @@ async fn a_prepare_command_that_fails_fails_the_start_with_the_end_of_its_output
     world.machine_config("[prepare]\nrun = [\"touch\", \"prepared.txt\"]\n");
     start_session(&world, &item);
     let prepared =
-        PathBuf::from(world.wf.run(&["item", "path", short(&item)]).trim()).join("prepared.txt");
+        PathBuf::from(world.wf.run(&["task", "path", short(&item)]).trim()).join("prepared.txt");
     assert!(prepared.is_file(), "the next start prepares the repository");
 }
 
@@ -1694,7 +1694,7 @@ async fn a_lapsed_login_ends_sessions_for_the_machine_and_the_inbox_says_so_once
             .starts_with("log in to fake-coder again"),
         "{entries:?}"
     );
-    let shown = world.wf.run(&["item", "show", short(&item)]);
+    let shown = world.wf.run(&["task", "show", short(&item)]);
     assert!(
         shown.contains("was ended by the machine: login lapsed → open"),
         "{shown}"
@@ -1906,21 +1906,21 @@ async fn a_session_left_live_by_an_earlier_daemon_is_interrupted_when_the_next_o
         let data = wf_daemon::DataDir::new(setup.wf.data.join("workforce"));
         let mut workspace =
             wf_cli::workspace::Workspace::open(data, &setup.wf.repository, false).unwrap();
-        let id = workspace.resolve_item(short(&item)).unwrap();
+        let id = workspace.resolve_task(short(&item)).unwrap();
         workspace
             .author(wf_core::event::EventBody::SessionStarted(
                 wf_core::event::SessionStarted {
                     agent: wf_core::name::AgentName::new("coder").unwrap(),
-                    item: id,
+                    task: id,
                     role: wf_core::session::SessionRole::Work,
                 },
             ))
             .unwrap();
         workspace
-            .author(wf_core::event::EventBody::ItemMoved(
-                wf_core::event::ItemMoved {
-                    item: id,
-                    to: wf_core::item::ItemState::Active,
+            .author(wf_core::event::EventBody::TaskMoved(
+                wf_core::event::TaskMoved {
+                    task: id,
+                    to: wf_core::item::TaskState::Active,
                     by_session: None,
                     because: None,
                 },
@@ -2053,7 +2053,7 @@ wf work submit
         })
         .await;
     // A starting daemon removes stray repositories once it has resumed its sessions.
-    let item_repository = PathBuf::from(world.wf.run(&["item", "path", short(&item)]).trim());
+    let item_repository = PathBuf::from(world.wf.run(&["task", "path", short(&item)]).trim());
     let stray = item_repository.parent().unwrap().join("stray-12345678");
     std::fs::create_dir_all(&stray).unwrap();
     world.restart().await;
@@ -2165,7 +2165,7 @@ wf work submit
         .run(&["comment", short(&item), "Change of plan: mind the docs"]);
     world
         .wf
-        .run(&["item", "edit", short(&item), "--body", "Use humantime."]);
+        .run(&["task", "edit", short(&item), "--body", "Use humantime."]);
     std::fs::write(world.wf.data.join("go"), "").unwrap();
     let ended = world.ended_session().await;
     assert_eq!(ended["status"], "submitted", "{ended}");
@@ -2404,7 +2404,7 @@ wf comment {item} \"which crate?\" --block
                 && inbox(world).iter().any(|entry| entry["kind"] == "blocker")
         })
         .await;
-    world.wf.run(&["item", "show", short(&item)]);
+    world.wf.run(&["task", "show", short(&item)]);
     assert_eq!(
         mentions(&world).len(),
         2,
@@ -2506,7 +2506,7 @@ async fn cancelling_an_item_stops_its_session() {
         .await;
     world
         .wf
-        .run(&["item", "cancel", short(&item), "--note", "done elsewhere"]);
+        .run(&["task", "cancel", short(&item), "--note", "done elsewhere"]);
     let session = world.ended_session().await;
     assert_eq!(session["status"], "cancelled", "{session}");
     assert_eq!(world.item(&item)["state"], "cancelled");
@@ -2524,25 +2524,25 @@ async fn an_item_a_session_works_on_is_held_back_but_not_opened() {
             !world.item(&item)["open"].as_array().unwrap().is_empty()
         })
         .await;
-    let error = world.wf.fail(&["item", "open", short(&item)]);
+    let error = world.wf.fail(&["task", "open", short(&item)]);
     assert!(
         error.contains(&format!("wf session stop {}", short(&session))),
         "{error}"
     );
     assert!(
-        error.contains(&format!("`wf item draft {}`", short(&item)))
-            && error.contains(&format!("`wf item cancel {}`", short(&item)))
+        error.contains(&format!("`wf task draft {}`", short(&item)))
+            && error.contains(&format!("`wf task cancel {}`", short(&item)))
             && error.contains("from any machine")
             && error.contains("on the session's machine"),
         "{error}"
     );
     assert_eq!(world.item(&item)["state"], "active");
 
-    world.wf.run(&["item", "draft", short(&item)]);
+    world.wf.run(&["task", "draft", short(&item)]);
     let ended = world.ended_session().await;
     assert_eq!(ended["status"], "cancelled", "{ended}");
     assert_eq!(world.item(&item)["state"], "draft");
-    world.wf.run(&["item", "open", short(&item)]);
+    world.wf.run(&["task", "open", short(&item)]);
     assert_eq!(world.item(&item)["state"], "open");
 }
 
@@ -2666,7 +2666,7 @@ async fn a_daemon_note_of_an_earlier_session_with_the_same_text_does_not_count_f
 async fn ending_a_session_whose_item_is_in_the_target_state_already_still_ends_it() {
     // The item is done before the session submits: the move that follows is skipped.
     let script = "\
-wf item done {item}
+wf task done {item}
 wf work submit --note \"Already done\"
 ";
     let world = World::new(script).await;
@@ -2722,7 +2722,7 @@ async fn a_submission_whose_move_failed_to_be_written_is_finished_by_the_retry()
     // The move fails before the end is written: the session stays live, and the retry writes
     // the move and the end, and the note only once.
     let (world, item) =
-        submit_with_a_failing_write(|body| matches!(body, EventBody::ItemMoved(_))).await;
+        submit_with_a_failing_write(|body| matches!(body, EventBody::TaskMoved(_))).await;
     let shown = world.item(&item);
     assert_eq!(shown["state"], "done", "{shown}");
     assert_eq!(
@@ -2767,7 +2767,7 @@ wf work submit
     );
     // What the daemon does by itself is not written in the name of the principal.
     let log = world.wf.run(&["log"]);
-    for kind in ["SessionStarted", "Merged", "ItemMoved"] {
+    for kind in ["SessionStarted", "Merged", "TaskMoved"] {
         let lines: Vec<&str> = log.lines().filter(|line| line.contains(kind)).collect();
         assert!(!lines.is_empty(), "{kind}: {log}");
         assert!(
@@ -2960,7 +2960,7 @@ async fn a_diagnosis_comes_before_the_retry_and_the_principal_decides_after() {
             "\"work\" \"released\""
         ]
     );
-    let shown = world.wf.run(&["item", "show", short(&item)]);
+    let shown = world.wf.run(&["task", "show", short(&item)]);
     assert!(shown.contains("vendor the package"), "{shown}");
     assert!(
         shown.contains("! 2 sessions failed: 2 sessions did not finish"),
@@ -3037,7 +3037,7 @@ async fn only_the_items_an_agent_would_be_given_are_listed_for_it() {
         .wf
         .add(&["--title", "Needs a gpu", "--requires", "gpu"]);
     world.wf.run(&["device", "edit", "--hardware", "linux"]);
-    let listed = world.wf(&["item", "list", "--ready", "--for", "coder"]);
+    let listed = world.wf(&["task", "list", "--ready", "--for", "coder"]);
     let titles: Vec<&str> = listed
         .as_array()
         .unwrap()
@@ -3047,7 +3047,7 @@ async fn only_the_items_an_agent_would_be_given_are_listed_for_it() {
     assert_eq!(titles, ["Plain"]);
     let message = world
         .wf
-        .fail(&["item", "list", "--ready", "--for", "ghost"]);
+        .fail(&["task", "list", "--ready", "--for", "ghost"]);
     assert!(message.contains("not an agent of yours"), "{message}");
 }
 
@@ -3723,7 +3723,7 @@ wf review --approve
     {
         use wf_core::event::EventBody;
         use wf_core::id::CommentId;
-        use wf_core::item::ItemState;
+        use wf_core::item::TaskState;
         let socket = world.wf.root.path().join("run/workforce/daemon.sock");
         let (_, workforce) = wf_cli::workspace::find_workforce(&world.wf.repository).unwrap();
         let token = wf_daemon::DataDir::new(world.wf.data.join("workforce")).read_principal_token();
@@ -3741,10 +3741,10 @@ wf review --approve
         let moved = events[conflict..]
             .iter()
             .find_map(|event| {
-                let EventBody::ItemMoved(moved) = &event.content.body else {
+                let EventBody::TaskMoved(moved) = &event.content.body else {
                     return None;
                 };
-                (moved.to == ItemState::Open).then_some(moved)
+                (moved.to == TaskState::Open).then_some(moved)
             })
             .expect("the move back to open");
         assert_eq!(moved.because, Some(CommentId::from(events[conflict].id())));
@@ -3858,18 +3858,18 @@ wf work release --note later
     start_session(&world, &item);
     world.ended_session().await;
 
-    let stat = world.wf.run(&["item", "diff", short(&item), "--stat"]);
+    let stat = world.wf.run(&["task", "diff", short(&item), "--stat"]);
     assert!(stat.contains("file.txt | 1 +"), "{stat}");
     let diff = world
         .wf
-        .json(&["item", "diff", short(&item), "--", "file.txt"]);
+        .json(&["task", "diff", short(&item), "--", "file.txt"]);
     assert!(
         diff["committed"].as_str().unwrap().contains("+four"),
         "{diff}"
     );
     // An option's separate value is not taken for a path.
     let wide = world.wf.json(&[
-        "item",
+        "task",
         "diff",
         short(&item),
         "--diff-algorithm",
@@ -3882,13 +3882,13 @@ wf work release --note later
         "{wide}"
     );
 
-    let path = world.wf.run(&["item", "path", short(&item)]);
+    let path = world.wf.run(&["task", "path", short(&item)]);
     assert!(
         std::path::Path::new(path.trim()).join("file.txt").is_file(),
         "{path}"
     );
 
-    let checkout = world.wf.json(&["item", "checkout", short(&item)]);
+    let checkout = world.wf.json(&["task", "checkout", short(&item)]);
     let head = git_in(&world.wf.repository, &["rev-parse", "HEAD"]);
     assert_eq!(checkout["commit"], head);
     assert!(
@@ -3896,7 +3896,7 @@ wf work release --note later
             .unwrap()
             .contains("four")
     );
-    world.wf.run(&["item", "checkout", "-"]);
+    world.wf.run(&["task", "checkout", "-"]);
     assert_eq!(
         git_in(&world.wf.repository, &["rev-parse", "--abbrev-ref", "HEAD"]),
         "main"
@@ -3909,13 +3909,13 @@ async fn the_diff_says_when_the_agent_has_not_made_any_commits() {
     let item = world.wf.add(&["--title", "Still thinking"]);
     start_session(&world, &item);
 
-    let text = world.wf.run(&["item", "diff", short(&item)]);
+    let text = world.wf.run(&["task", "diff", short(&item)]);
     assert!(text == "the agent has not made any commits\n", "{text}");
-    let diff = world.wf.json(&["item", "diff", short(&item)]);
+    let diff = world.wf.json(&["task", "diff", short(&item)]);
     assert!(diff["committed"].is_null(), "{diff}");
 
     // Commits that change nothing are an empty diff.
-    let path = world.wf.run(&["item", "path", short(&item)]);
+    let path = world.wf.run(&["task", "path", short(&item)]);
     git_in(
         Path::new(path.trim()),
         &[
@@ -3930,7 +3930,7 @@ async fn the_diff_says_when_the_agent_has_not_made_any_commits() {
     );
     world
         .wait("the commit to be copied", |world| {
-            world.wf.json(&["item", "diff", short(&item)])["committed"] == ""
+            world.wf.json(&["task", "diff", short(&item)])["committed"] == ""
         })
         .await;
 }
@@ -3941,7 +3941,7 @@ async fn the_diff_of_a_working_item_follows_the_commits_the_daemon_copies_and_ha
     let world = World::importing_often("hang\n").await;
     let item = world.wf.add(&["--title", "Working"]);
     start_session(&world, &item);
-    let path = world.wf.run(&["item", "path", short(&item)]);
+    let path = world.wf.run(&["task", "path", short(&item)]);
     let repository = Path::new(path.trim());
 
     // Edits and a new file are not shown: the session took no snapshot of them, and wf runs no
@@ -3950,7 +3950,7 @@ async fn the_diff_of_a_working_item_follows_the_commits_the_daemon_copies_and_ha
     let mut text = std::fs::read_to_string(repository.join("file.txt")).unwrap();
     text.push_str("edited\n");
     std::fs::write(repository.join("file.txt"), text).unwrap();
-    let diff = world.wf.json(&["item", "diff", short(&item)]);
+    let diff = world.wf.json(&["task", "diff", short(&item)]);
     assert!(diff["committed"].is_null(), "{diff}");
     assert!(diff.get("uncommitted").is_none(), "{diff}");
 
@@ -3962,7 +3962,7 @@ async fn the_diff_of_a_working_item_follows_the_commits_the_daemon_copies_and_ha
     );
     world
         .wait("the commit to be copied", |world| {
-            world.wf.json(&["item", "diff", short(&item)])["committed"]
+            world.wf.json(&["task", "diff", short(&item)])["committed"]
                 .as_str()
                 .is_some_and(|committed| {
                     committed.contains("+edited") && committed.contains("+brand new")
@@ -3978,7 +3978,7 @@ async fn the_diff_of_a_working_item_follows_the_commits_the_daemon_copies_and_ha
         short(world.sessions()[0]["id"].as_str().unwrap()),
     ]);
     world.ended_session().await;
-    let diff = world.wf.json(&["item", "diff", short(&item)]);
+    let diff = world.wf.json(&["task", "diff", short(&item)]);
     assert!(diff["committed"].as_str().unwrap().contains("+edited"));
     assert!(diff.get("uncommitted").is_none(), "{diff}");
 }
@@ -4020,15 +4020,15 @@ hang
     // The snapshot at a comment is recorded once the comment is in the log.
     world
         .wait("the snapshot at the comment after the park", |world| {
-            let diff = world.wf.json(&["item", "diff", short(&item)]);
+            let diff = world.wf.json(&["task", "diff", short(&item)]);
             diff["uncommitted"]
                 .as_str()
                 .is_some_and(|uncommitted| uncommitted.contains("+three"))
         })
         .await;
-    let diff = world.wf.json(&["item", "diff", short(&item)]);
+    let diff = world.wf.json(&["task", "diff", short(&item)]);
     assert!(diff["committed"].is_null(), "{diff}");
-    let text = world.wf.run(&["item", "diff", short(&item)]);
+    let text = world.wf.run(&["task", "diff", short(&item)]);
     assert!(
         text.starts_with("the agent has not made any commits\n\nuncommitted, against "),
         "{text}"
@@ -4039,7 +4039,7 @@ hang
         let comment = comment(text).unwrap();
         world
             .wf
-            .json(&["item", "diff", "--at", &comment[..8], short(&item)])
+            .json(&["task", "diff", "--at", &comment[..8], short(&item)])
     };
     for (text, written) in [
         ("drafting", "+one"),
@@ -4053,7 +4053,7 @@ hang
         assert!(uncommitted.contains(written), "{text}: {diff}");
     }
     let text = world.wf.run(&[
-        "item",
+        "task",
         "diff",
         "--at",
         &comment("drafting").unwrap()[..8],
@@ -4063,7 +4063,7 @@ hang
     assert!(text.contains("+one"), "{text}");
     world.wf.run(&["comment", short(&item), "a remark"]);
     let error = world.wf.fail(&[
-        "item",
+        "task",
         "diff",
         "--at",
         &comment("a remark").unwrap()[..8],
@@ -4085,17 +4085,17 @@ hang
     start_session(&world, &item);
     world
         .wait("the snapshot at the comment", |world| {
-            world.wf.json(&["item", "diff", short(&item)])["uncommitted"]
+            world.wf.json(&["task", "diff", short(&item)])["uncommitted"]
                 .as_str()
                 .is_some_and(|uncommitted| uncommitted.contains("+kept"))
         })
         .await;
 
-    let diff = world.wf.json(&["item", "diff", short(&item), "--stat"]);
+    let diff = world.wf.json(&["task", "diff", short(&item), "--stat"]);
     let uncommitted = diff["uncommitted"].as_str().unwrap();
     assert!(uncommitted.contains("src/kept.txt | "), "{diff}");
     assert!(!uncommitted.contains("+kept"), "{diff}");
-    let diff = world.wf.json(&["item", "diff", short(&item), "--", "src/"]);
+    let diff = world.wf.json(&["task", "diff", short(&item), "--", "src/"]);
     let uncommitted = diff["uncommitted"].as_str().unwrap();
     assert!(uncommitted.contains("+kept"), "{diff}");
     assert!(!uncommitted.contains("other.txt"), "{diff}");
@@ -4135,7 +4135,7 @@ wf work submit
         let comment = comment(text);
         world
             .wf
-            .json(&["item", "diff", "--at", &comment[..8], short(&item)])
+            .json(&["task", "diff", "--at", &comment[..8], short(&item)])
     };
 
     let diff = at("wrote hello");
@@ -4167,16 +4167,16 @@ wf work submit
     world.pull();
     world.push_file("later.txt", "later\n", "later");
 
-    let diff = world.wf.json(&["item", "diff", short(&item)]);
+    let diff = world.wf.json(&["task", "diff", short(&item)]);
     assert_eq!(diff["commit"], session["commit"], "{diff}");
     assert_eq!(diff["merge"], merge.as_str(), "{diff}");
     let text = diff["committed"].as_str().unwrap();
     assert!(text.contains("+hi"), "{diff}");
     assert!(!text.contains("later"), "{diff}");
 
-    let checkout = world.wf.json(&["item", "checkout", short(&item)]);
+    let checkout = world.wf.json(&["task", "checkout", short(&item)]);
     assert_eq!(checkout["commit"], session["commit"]);
-    world.wf.run(&["item", "checkout", "-"]);
+    world.wf.run(&["task", "checkout", "-"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -4236,7 +4236,7 @@ async fn log_follow_prints_events_as_they_arrive() {
 #[tokio::test(flavor = "multi_thread")]
 async fn running_wf_is_allowed_without_asking_anyone() {
     let script = "\
-permission wf item show {item} 2>&1 | head -40
+permission wf task show {item} 2>&1 | head -40
 wf work submit
 ";
     let world = World::new(script).await;
@@ -4254,8 +4254,8 @@ wf work submit
 #[tokio::test(flavor = "multi_thread")]
 async fn a_session_writes_what_it_noticed_beside_its_item_as_a_draft_task() {
     let script = "\
-permission wf item add --draft --title \"The network tests need a run outside Fence\" --body \"Seen in #{item}\"
-wf item add --draft --title \"The network tests need a run outside Fence\" --body \"Seen in #{item}\"
+permission wf task add --draft --title \"The network tests need a run outside Fence\" --body \"Seen in #{item}\"
+wf task add --draft --title \"The network tests need a run outside Fence\" --body \"Seen in #{item}\"
 wf work submit
 ";
     let world = World::new(script).await;
@@ -4268,7 +4268,7 @@ wf work submit
         .run(&["session", "watch", short(&item), "--no-follow"]);
     assert!(transcript.contains("allowed by rules"), "{transcript}");
 
-    let drafts = world.wf(&["item", "list", "--state", "draft"]);
+    let drafts = world.wf(&["task", "list", "--state", "draft"]);
     let drafts = drafts.as_array().unwrap();
     assert_eq!(drafts.len(), 1, "{drafts:?}");
     let draft = world.item(drafts[0]["id"].as_str().unwrap());
@@ -4297,7 +4297,7 @@ wf work submit
     );
     world
         .wf
-        .run(&["item", "open", draft["id"].as_str().unwrap()]);
+        .run(&["task", "open", draft["id"].as_str().unwrap()]);
     assert_eq!(drafts_waiting(&world), Vec::<Value>::new());
 }
 
@@ -4553,9 +4553,9 @@ async fn an_item_with_a_live_session_is_not_started_twice() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_session_token_acts_for_the_session_and_never_for_the_principal() {
-    use wf_core::event::{Commented, EventBody, ItemMoved, Reviewed};
+    use wf_core::event::{Commented, EventBody, Reviewed, TaskMoved};
     use wf_core::identity::Actor;
-    use wf_core::item::ItemState;
+    use wf_core::item::TaskState;
     use wf_core::session::Verdict;
     use wf_daemon::caller::{Caller, Token};
     use wf_daemon::client::{ClientError, DaemonClient};
@@ -4576,7 +4576,7 @@ hang
     let token: Token = std::fs::read_to_string(&leaked).unwrap().parse().unwrap();
     let socket = world.wf.root.path().join("run/workforce/daemon.sock");
     let (_, workforce) = wf_cli::workspace::find_workforce(&world.wf.repository).unwrap();
-    let item = item_text.parse().unwrap();
+    let item: wf_core::id::TaskId = item_text.parse().unwrap();
     let session_text = world.sessions()[0]["id"].as_str().unwrap().to_string();
     let session = session_text.parse().unwrap();
 
@@ -4590,7 +4590,7 @@ hang
     let comment = client
         .author(
             workforce,
-            EventBody::Commented(Commented::plain(item, "as the agent")),
+            EventBody::Commented(Commented::plain(item.into(), "as the agent")),
         )
         .unwrap();
     assert!(
@@ -4599,7 +4599,7 @@ hang
         comment.content.actor
     );
     let approve = EventBody::Reviewed(Reviewed {
-        item,
+        task: item,
         commit: None,
         verdict: Verdict::Approve,
         because: None,
@@ -4607,9 +4607,9 @@ hang
     });
     let refused = client.author(workforce, approve).unwrap_err();
     assert!(refused.to_string().contains("review"), "{refused}");
-    let finish = EventBody::ItemMoved(ItemMoved {
-        item,
-        to: ItemState::Done,
+    let finish = EventBody::TaskMoved(TaskMoved {
+        task: item,
+        to: TaskState::Done,
         by_session: None,
         because: None,
     });
@@ -4824,7 +4824,7 @@ async fn the_item_says_which_merge_check_runs_while_it_runs_and_nothing_once_mer
         (&"held".into(), &1.into(), &1.into()),
         "{merging}"
     );
-    let shown = world.wf.run(&["item", "show", short(&item)]);
+    let shown = world.wf.run(&["task", "show", short(&item)]);
     assert!(
         shown.contains("merging: checks running · held (1 of 1), "),
         "{shown}"
@@ -4835,7 +4835,7 @@ async fn the_item_says_which_merge_check_runs_while_it_runs_and_nothing_once_mer
         .wait("the merge", |world| world.item(&item)["state"] == "done")
         .await;
     assert!(world.item(&item)["merging"].is_null());
-    let shown = world.wf.run(&["item", "show", short(&item)]);
+    let shown = world.wf.run(&["task", "show", short(&item)]);
     assert!(!shown.contains("merging:"), "{shown}");
 }
 
@@ -4875,7 +4875,7 @@ async fn the_item_says_a_failed_check_runs_again_on_the_target_while_it_does() {
         })
         .await;
     assert_eq!(world.item(&item)["merging"]["check"], "flaky");
-    let shown = world.wf.run(&["item", "show", short(&item)]);
+    let shown = world.wf.run(&["task", "show", short(&item)]);
     assert!(
         shown.contains("merging: checks running · flaky on the target alone, "),
         "{shown}"
@@ -4976,7 +4976,7 @@ wf work submit
             (CheckStage::Merge, CheckOutcome::Skipped)
         ]
     );
-    let shown = world.wf.run(&["item", "show", &item]);
+    let shown = world.wf.run(&["task", "show", &item]);
     assert!(
         shown.contains("checks 3 runs in ")
             && shown.contains("(2 at submission, 1 at the merge): unbroken "),
@@ -5671,7 +5671,7 @@ async fn a_session_stops_what_it_left_running_at_its_end_and_not_a_live_sessions
 
     // A starting daemon removes stray repositories only once it has stopped what ended sessions
     // left running.
-    let item_repository = PathBuf::from(world.wf.run(&["item", "path", short(&kept_item)]).trim());
+    let item_repository = PathBuf::from(world.wf.run(&["task", "path", short(&kept_item)]).trim());
     let stray = item_repository.parent().unwrap().join("stray-12345678");
     std::fs::create_dir_all(&stray).unwrap();
     world.restart().await;

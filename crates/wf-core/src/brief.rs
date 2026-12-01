@@ -4,9 +4,9 @@
 use std::fmt::Write;
 
 use crate::event::CommentKind;
-use crate::id::{CommentId, HashId, ItemId, SessionId};
+use crate::id::{CommentId, HashId, SessionId, TaskId};
 use crate::identity::Actor;
-use crate::item::{Item, ItemEntry};
+use crate::item::{Task, TaskEntry};
 use crate::name::ReviewStepName;
 use crate::policy::ReviewStep;
 use crate::review::ReviewStatus;
@@ -21,7 +21,7 @@ pub trait Sources {
     /// [`crate::event::Commented::text_with_lines`] writes them.
     fn text(&self, comment: CommentId) -> Option<String>;
     /// The branch the work on `item` is committed to.
-    fn branch(&self, item: ItemId) -> String;
+    fn branch(&self, item: TaskId) -> String;
     /// What `commit` changes against `target`.
     fn diff(&self, target: &str, commit: CommitId) -> String;
     /// The ref this device keeps the head of `session` under, when its work was set apart from
@@ -43,7 +43,7 @@ impl Brief {
     /// The brief of `session`, or `None` when the session or its item is not known or archived.
     pub fn of(state: &State, session: SessionId, sources: &impl Sources) -> Option<Self> {
         let session = state.session(session)?;
-        let Some(ItemEntry::Live(item)) = state.item(session.item()) else {
+        let Some(TaskEntry::Live(item)) = state.task(session.task()) else {
             return None;
         };
         let merge = &state.policy()?.policy.merge;
@@ -96,7 +96,7 @@ impl Brief {
                     .filter(|blocker| state.answers(agent, blocker))
                     .map(|blocker| OpenComment {
                         comment: blocker.comment.short(),
-                        by: speaker(state, &item.comments()[&blocker.comment].by),
+                        by: speaker(state, &item.item().comments()[&blocker.comment].by),
                         text: sources.text(blocker.comment).unwrap_or_default(),
                     })
                     .collect();
@@ -189,7 +189,7 @@ pub fn resumed_text(
         text.push_str("\nContinue.");
         return text;
     };
-    let item = folded.item();
+    let item = folded.task();
     let lines = told_lines(state, item, untold, sources);
     if !lines.is_empty() {
         text.push_str("\nWritten for you meanwhile:");
@@ -197,7 +197,7 @@ pub fn resumed_text(
     }
     let graph = state.dependency_graph();
     for dependency in graph.depends_on(item) {
-        let Some(ItemEntry::Live(dependency)) = state.item(dependency) else {
+        let Some(TaskEntry::Live(dependency)) = state.task(dependency) else {
             continue;
         };
         if let Some(note) = last_comment(dependency, sources) {
@@ -226,7 +226,7 @@ pub fn restarted_text(
          may not have finished; check before you go on.",
     );
     if let Some(folded) = state.session(session) {
-        let lines = told_lines(state, folded.item(), untold, sources);
+        let lines = told_lines(state, folded.task(), untold, sources);
         if !lines.is_empty() {
             text.push_str("\nWritten for you since:");
         }
@@ -248,7 +248,7 @@ pub fn with_untold(
     let Some(folded) = state.session(session) else {
         return prompt;
     };
-    let lines = told_lines(state, folded.item(), untold, sources);
+    let lines = told_lines(state, folded.task(), untold, sources);
     if lines.is_empty() {
         return prompt;
     }
@@ -272,7 +272,7 @@ pub fn untold_at_submit(
          you were not told it yet:",
     );
     if let Some(folded) = state.session(session) {
-        told_lines(state, folded.item(), untold, sources)
+        told_lines(state, folded.task(), untold, sources)
             .iter()
             .for_each(|line| text.push_str(line));
     }
@@ -286,12 +286,12 @@ pub fn untold_at_submit(
 /// What is `untold`, each as a line of a list: a comment with who wrote it, its kind and its id,
 /// and the item when it is on another one than `own`, the item of the session; an edit of the
 /// body with who made it and the body as it is now.
-fn told_lines(state: &State, own: ItemId, untold: &Untold, sources: &impl Sources) -> Vec<String> {
+fn told_lines(state: &State, own: TaskId, untold: &Untold, sources: &impl Sources) -> Vec<String> {
     let comments = untold.comments.iter().filter_map(|written| {
-        let Some(ItemEntry::Live(item)) = state.item(written.item) else {
+        let Some(TaskEntry::Live(item)) = state.task(written.item) else {
             return None;
         };
-        let comment = item.comments().get(&written.comment)?;
+        let comment = item.item().comments().get(&written.comment)?;
         let text = sources.text(written.comment)?;
         let on = if written.item == own {
             String::new()
@@ -316,7 +316,7 @@ fn told_lines(state: &State, own: ItemId, untold: &Untold, sources: &impl Source
 /// is one it sees, and an edit that won over another does not read as a change from a version
 /// the agent never saw.
 fn body_edited(state: &State, edit: BodyEdit) -> Option<String> {
-    let Some(ItemEntry::Live(item)) = state.item(edit.item) else {
+    let Some(TaskEntry::Live(item)) = state.task(edit.item) else {
         return None;
     };
     let body = item.body().render_numbered();
@@ -327,7 +327,7 @@ fn body_edited(state: &State, edit: BodyEdit) -> Option<String> {
     };
     Some(format!(
         "\n- {} edited the body of #{}; it reads now:{body}",
-        speaker(state, item.body_by()),
+        speaker(state, item.item().body_by()),
         HashId::short(&item.id()),
     ))
 }
@@ -336,11 +336,12 @@ fn body_edited(state: &State, edit: BodyEdit) -> Option<String> {
 /// `listed` are the open comments the brief shows on their own, which are left out here.
 fn earlier(
     state: &State,
-    item: &Item,
+    item: &Task,
     sources: &impl Sources,
     listed: &[OpenComment],
 ) -> Vec<Earlier> {
     let mut comments: Vec<_> = item
+        .item()
         .comments()
         .iter()
         .filter(|(id, _)| listed.iter().all(|open| open.comment != id.short()))
@@ -363,7 +364,7 @@ fn earlier(
 fn mentioned(
     state: &State,
     session: SessionId,
-    own: ItemId,
+    own: TaskId,
     sources: &impl Sources,
 ) -> Vec<Mentioned> {
     state
@@ -371,10 +372,10 @@ fn mentioned(
         .into_iter()
         .filter(|written| written.item != own)
         .filter_map(|written| {
-            let Some(ItemEntry::Live(item)) = state.item(written.item) else {
+            let Some(TaskEntry::Live(item)) = state.task(written.item) else {
                 return None;
             };
-            let comment = item.comments().get(&written.comment)?;
+            let comment = item.item().comments().get(&written.comment)?;
             Some(Mentioned {
                 by: speaker(state, &comment.by),
                 item: HashId::short(&item.id()),
@@ -386,8 +387,9 @@ fn mentioned(
 }
 
 /// The change requests on the item nothing has resolved yet, oldest first.
-fn open_change_requests(state: &State, item: &Item, sources: &impl Sources) -> Vec<OpenComment> {
+fn open_change_requests(state: &State, item: &Task, sources: &impl Sources) -> Vec<OpenComment> {
     let mut open: Vec<_> = item
+        .item()
         .comments()
         .iter()
         .filter(|(_, comment)| comment.kind.is_change_request() && comment.is_open())
@@ -403,7 +405,7 @@ fn open_change_requests(state: &State, item: &Item, sources: &impl Sources) -> V
 }
 
 /// The work of the other sessions on the item that this device keeps apart from its branch.
-fn diverged(state: &State, item: &Item, sources: &impl Sources) -> Vec<Diverged> {
+fn diverged(state: &State, item: &Task, sources: &impl Sources) -> Vec<Diverged> {
     // What the branch holds is not set apart from it, whatever a ref left over says.
     let branch = state
         .item_heads()
@@ -435,21 +437,22 @@ fn diverged(state: &State, item: &Item, sources: &impl Sources) -> Vec<Diverged>
 }
 
 /// The latest plain comment on an item: the answer, for a question.
-pub fn last_comment(item: &Item, sources: &impl Sources) -> Option<String> {
-    item.comments()
+pub fn last_comment(item: &Task, sources: &impl Sources) -> Option<String> {
+    item.item()
+        .comments()
         .iter()
         .filter(|(_, comment)| comment.kind == CommentKind::Plain)
         .max_by_key(|(id, comment)| (comment.at, **id))
         .and_then(|(id, _)| sources.text(*id))
 }
 
-fn dependencies(state: &State, item: &Item, sources: &impl Sources) -> Vec<Dependency> {
+fn dependencies(state: &State, item: &Task, sources: &impl Sources) -> Vec<Dependency> {
     let graph = state.dependency_graph();
     graph
         .depends_on(item.id())
-        .filter_map(|dependency| match state.item(dependency) {
-            Some(ItemEntry::Live(dependency)) => Some(dependency),
-            Some(ItemEntry::Archived(_)) | None => None,
+        .filter_map(|dependency| match state.task(dependency) {
+            Some(TaskEntry::Live(dependency)) => Some(dependency),
+            Some(TaskEntry::Archived(_)) | None => None,
         })
         .map(|dependency| Dependency {
             item: HashId::short(&dependency.id()),
@@ -462,7 +465,7 @@ fn dependencies(state: &State, item: &Item, sources: &impl Sources) -> Vec<Depen
 
 /// Which step of the review level a review session is: the open step of its name, and how many
 /// run with it.
-fn review_step(state: &State, item: ItemId, name: &Option<ReviewStepName>) -> StepBrief {
+fn review_step(state: &State, item: TaskId, name: &Option<ReviewStepName>) -> StepBrief {
     let (requires, instructions, at_once) = match state.review_status(item) {
         Some(ReviewStatus::Awaiting { steps, .. }) => {
             let own = steps.iter().find_map(|step| match step {
@@ -612,7 +615,7 @@ impl WorkBrief {
             "## How to work\n\n\
              - You are in your own clone of the repository, on the branch `{branch}`, started from `{target}`. Work only here.\n\
              - Commit small and often: only commits carry over to a later session.\n\
-             - Tick each step as soon as it is done, not all at the end: `wf item check {item} <number>`\n\
+             - Tick each step as soon as it is done, not all at the end: `wf task check {item} <number>`\n\
              - Report while you work: `wf comment {item} \"<what you chose, what you rejected, and why>\" --step <number>`\n  \
              - Add `--done` to also tick the step; leave out `--step` to report on the whole item.\n  \
              - Each report must make sense on its own. Write markdown: `code` for names, paths and commands.\n\
@@ -909,7 +912,7 @@ impl DiagnoseBrief {
 
 /// The prompt that goes out when a turn ended and the session on `item` is still going: how a
 /// session of `role` ends.
-pub fn nudge(item: ItemId, role: SessionRole) -> String {
+pub fn nudge(item: TaskId, role: SessionRole) -> String {
     let item = HashId::short(&item);
     match role {
         SessionRole::Work => format!(
@@ -940,7 +943,7 @@ pub fn nudge(item: ItemId, role: SessionRole) -> String {
 /// The prompt that goes out when a turn of a work session on `item` ended with the rebase of its
 /// branch onto `target` stopped at a commit that conflicts in `paths`, as a refused submission
 /// left it.
-pub fn rebase_nudge(item: ItemId, target: &str, paths: &[String]) -> String {
+pub fn rebase_nudge(item: TaskId, target: &str, paths: &[String]) -> String {
     format!(
         "Your submission rebases the branch onto {target}, and the rebase is stopped at a commit \
          that conflicts in {}. Resolve the conflicts in these files, then submit again: `wf work submit` \
@@ -955,7 +958,7 @@ pub fn rebase_nudge(item: ItemId, target: &str, paths: &[String]) -> String {
 /// The prompt that goes out when the checks of the policy failed on the merge of the work of
 /// `item` as it was submitted: `failures` says which and how, `comment` is the short id of the
 /// change request that tells the same, and the agent fixes them and submits again.
-pub fn checks_failed_nudge(item: ItemId, comment: &str, failures: &str) -> String {
+pub fn checks_failed_nudge(item: TaskId, comment: &str, failures: &str) -> String {
     format!(
         "Your submission was not sent to review: its checks failed.\n\n{failures}\n\n\
          Fix them, resolve the change request with `wf comment {item} \"<what you did>\" --resolve {comment}`, \
@@ -968,7 +971,7 @@ pub fn checks_failed_nudge(item: ItemId, comment: &str, failures: &str) -> Strin
 /// How the work and review briefs tell to write down what lies beside the item, so that the
 /// principal reads it before anything starts.
 const DRAFT_TASK: &str = "Write it down as a draft task, one for each thing, which waits for your \
-     principal: `wf item add --draft --title '<what is wrong>' --body '<what someone without your \
+     principal: `wf task add --draft --title '<what is wrong>' --body '<what someone without your \
      context needs to act on it>'`.";
 
 /// The last rule of every brief.
@@ -1058,7 +1061,7 @@ mod tests {
 
         let fixture = Fixture::new(1);
         let mut state = fixture.state();
-        let task: ItemId = fixture
+        let task: TaskId = fixture
             .apply(&mut state, 0, 2_000, create("Parse durations"))
             .id()
             .into();
@@ -1087,7 +1090,7 @@ mod tests {
             fn text(&self, _: CommentId) -> Option<String> {
                 Some("cargo test failed".into())
             }
-            fn branch(&self, _: ItemId) -> String {
+            fn branch(&self, _: TaskId) -> String {
                 String::new()
             }
             fn diff(&self, _: &str, _: CommitId) -> String {
@@ -1097,12 +1100,12 @@ mod tests {
 
         let fixture = Fixture::new(1);
         let mut state = fixture.state();
-        let task: ItemId = fixture
+        let task: TaskId = fixture
             .apply(&mut state, 0, 2_000, create("work"))
             .id()
             .into();
         fixture.apply(&mut state, 0, 2_001, check_failure(task, "cargo test"));
-        let Some(ItemEntry::Live(item)) = state.item(task) else {
+        let Some(TaskEntry::Live(item)) = state.task(task) else {
             unreachable!("the item is live")
         };
         let open = open_change_requests(&state, item, &Texts);
@@ -1145,13 +1148,13 @@ mod tests {
         assert!(!text.contains("change request"), "{text}");
         assert!(!text.contains("wf check"), "{text}");
         for command in [
-            "wf item check k3f9ab",
+            "wf task check k3f9ab",
             "wf comment k3f9ab",
             "wf work submit",
             "--block",
             "wf work release",
             "wf work brief",
-            "wf item add --draft",
+            "wf task add --draft",
         ] {
             assert!(text.contains(command), "{command}");
         }
@@ -1246,7 +1249,7 @@ mod tests {
             "--approve",
             "--request-changes",
             "--escalate",
-            "wf item add --draft",
+            "wf task add --draft",
         ] {
             assert!(text.contains(command), "{command}");
         }

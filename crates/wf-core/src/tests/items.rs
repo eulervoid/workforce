@@ -1,23 +1,23 @@
 use crate::crdt::SetChange;
 use crate::event::Change;
 use crate::graph::Readiness;
-use crate::id::{HashId, ItemId};
-use crate::item::{ItemEntry, ItemState, WrittenIn};
+use crate::id::{HashId, TaskId};
+use crate::item::{TaskEntry, TaskState, WrittenIn};
 use crate::name::Label;
 use crate::refs::Mention;
 use crate::resolve::{Backlink, MentionTarget, Reference, Source};
 use crate::state::State;
 use crate::testing::*;
 
-fn item_id(event: &crate::event::Event) -> ItemId {
+fn item_id(event: &crate::event::Event) -> TaskId {
     event.id().into()
 }
 
-fn state_of(state: &State, item: ItemId) -> ItemState {
-    state.item(item).unwrap().state()
+fn state_of(state: &State, item: TaskId) -> TaskState {
+    state.task(item).unwrap().state()
 }
 
-fn ready_ids(state: &State) -> Vec<ItemId> {
+fn ready_ids(state: &State) -> Vec<TaskId> {
     state.ready_items().iter().map(|item| item.id()).collect()
 }
 
@@ -26,19 +26,19 @@ fn new_items_start_open() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
     let task = item_id(&fixture.apply(&mut state, 0, 2_000, create("Sync feeds")));
-    assert_eq!(state_of(&state, task), ItemState::Open);
+    assert_eq!(state_of(&state, task), TaskState::Open);
 }
 
 #[test]
 fn a_draft_is_never_ready_until_it_is_opened() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
-    let draft = create_in("think first", ItemState::Draft);
+    let draft = create_in("think first", TaskState::Draft);
     assert_eq!(state.check_policy(&draft), Ok(()));
     let task = item_id(&fixture.apply(&mut state, 0, 2_000, draft));
-    assert_eq!(state_of(&state, task), ItemState::Draft);
+    assert_eq!(state_of(&state, task), TaskState::Draft);
     assert!(ready_ids(&state).is_empty());
-    fixture.apply(&mut state, 0, 2_001, moved(task, ItemState::Open));
+    fixture.apply(&mut state, 0, 2_001, moved(task, TaskState::Open));
     assert_eq!(ready_ids(&state), vec![task]);
 }
 
@@ -48,17 +48,17 @@ fn items_are_created_open_or_as_drafts() {
     let fixture = Fixture::new(1);
     let state = fixture.state();
     for refused in [
-        ItemState::Active,
-        ItemState::Review,
-        ItemState::Done,
-        ItemState::Cancelled,
+        TaskState::Active,
+        TaskState::Review,
+        TaskState::Done,
+        TaskState::Cancelled,
     ] {
         assert_eq!(
             state.check_policy(&create_in("a", refused)),
             Err(PolicyViolation::CreatedInState(refused))
         );
     }
-    for allowed in [ItemState::Open, ItemState::Draft] {
+    for allowed in [TaskState::Open, TaskState::Draft] {
         assert_eq!(state.check_policy(&create_in("a", allowed)), Ok(()));
     }
 }
@@ -77,10 +77,10 @@ fn a_task_waits_for_the_task_it_depends_on() {
     let unfinished = state.unfinished_dependencies(&graph, task);
     assert_eq!(unfinished.len(), 1);
     assert_eq!(unfinished[0].item, first);
-    assert_eq!(unfinished[0].state, Some(ItemState::Open));
+    assert_eq!(unfinished[0].state, Some(TaskState::Open));
     assert_eq!(graph.dependents(first).collect::<Vec<_>>(), vec![task]);
 
-    fixture.apply(&mut state, 0, 2_003, moved(first, ItemState::Done));
+    fixture.apply(&mut state, 0, 2_003, moved(first, TaskState::Done));
     assert_eq!(ready_ids(&state), vec![task]);
 }
 
@@ -89,16 +89,16 @@ fn only_open_items_are_ready() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
     let task = item_id(&fixture.apply(&mut state, 0, 2_000, create("work")));
-    for (offset, target) in ItemState::ALL.into_iter().enumerate() {
+    for (offset, target) in TaskState::ALL.into_iter().enumerate() {
         fixture.apply(&mut state, 0, 3_000 + offset as u64, moved(task, target));
         assert_eq!(state_of(&state, task), target);
-        let ready = target == ItemState::Open;
+        let ready = target == TaskState::Open;
         assert_eq!(ready_ids(&state).contains(&task), ready, "{target}");
     }
 }
 
-fn readiness(state: &State, item: ItemId) -> Option<Readiness> {
-    let ItemEntry::Live(live) = state.item(item).unwrap() else {
+fn readiness(state: &State, item: TaskId) -> Option<Readiness> {
+    let TaskEntry::Live(live) = state.task(item).unwrap() else {
         panic!("live")
     };
     state.readiness(&state.dependency_graph(), live)
@@ -114,16 +114,16 @@ fn done_satisfies_dependents_but_cancelled_strands_them() {
     fixture.apply(&mut state, 0, 2_002, depends_on(whole, part));
     assert_eq!(readiness(&state, whole), Some(Readiness::Blocked));
 
-    fixture.apply(&mut state, 0, 2_003, moved(part, ItemState::Cancelled));
+    fixture.apply(&mut state, 0, 2_003, moved(part, TaskState::Cancelled));
     let graph = state.dependency_graph();
     let unfinished = state.unfinished_dependencies(&graph, whole);
     assert_eq!(unfinished.len(), 1);
-    assert_eq!(unfinished[0].state, Some(ItemState::Cancelled));
+    assert_eq!(unfinished[0].state, Some(TaskState::Cancelled));
     assert!(!ready_ids(&state).contains(&whole));
     assert_eq!(readiness(&state, whole), Some(Readiness::Stranded));
     assert_eq!(readiness(&state, part), None);
 
-    fixture.apply(&mut state, 0, 2_004, moved(part, ItemState::Done));
+    fixture.apply(&mut state, 0, 2_004, moved(part, TaskState::Done));
     assert!(ready_ids(&state).contains(&whole));
     assert_eq!(readiness(&state, whole), Some(Readiness::Ready));
 }
@@ -135,21 +135,21 @@ fn archiving_leaves_a_stub_and_keeps_dependencies_resolving() {
     let part = item_id(&fixture.apply(&mut state, 0, 2_000, create("part")));
     let whole = item_id(&fixture.apply(&mut state, 0, 2_001, create("whole")));
     fixture.apply(&mut state, 0, 2_002, depends_on(whole, part));
-    fixture.apply(&mut state, 0, 2_003, moved(part, ItemState::Done));
+    fixture.apply(&mut state, 0, 2_003, moved(part, TaskState::Done));
     fixture.apply(&mut state, 0, 2_004, archive(part));
 
-    let ItemEntry::Archived(stub) = state.item(part).unwrap() else {
+    let TaskEntry::Archived(stub) = state.task(part).unwrap() else {
         panic!("archived items are stubs")
     };
     assert_eq!(stub.title(), "part");
-    assert_eq!(state.live_items().count(), 1);
+    assert_eq!(state.live_tasks().count(), 1);
     assert!(
         ready_ids(&state).contains(&whole),
         "done dependency still counts"
     );
 
     fixture.apply(&mut state, 0, 2_005, unarchive(part));
-    assert!(matches!(state.item(part).unwrap(), ItemEntry::Live(_)));
+    assert!(matches!(state.task(part).unwrap(), TaskEntry::Live(_)));
 }
 
 #[test]
@@ -161,19 +161,19 @@ fn archive_rules_are_checked_by_the_author() {
     assert_eq!(
         state.check_policy(&archive(task)),
         Err(PolicyViolation::ArchiveRequiresTerminal {
-            state: ItemState::Open
+            state: TaskState::Open
         })
     );
     assert_eq!(
         state.check_policy(&unarchive(task)),
-        Err(PolicyViolation::NotArchived(task))
+        Err(PolicyViolation::NotArchived(task.into()))
     );
-    fixture.apply(&mut state, 0, 2_001, moved(task, ItemState::Cancelled));
+    fixture.apply(&mut state, 0, 2_001, moved(task, TaskState::Cancelled));
     assert_eq!(state.check_policy(&archive(task)), Ok(()));
     fixture.apply(&mut state, 0, 2_002, archive(task));
     assert_eq!(
         state.check_policy(&archive(task)),
-        Err(PolicyViolation::AlreadyArchived(task))
+        Err(PolicyViolation::AlreadyArchived(task.into()))
     );
 }
 
@@ -191,7 +191,7 @@ fn every_item_has_every_field_and_state() {
     ] {
         assert_eq!(state.check_policy(&allowed), Ok(()));
     }
-    for to in ItemState::ALL {
+    for to in TaskState::ALL {
         assert_eq!(state.check_policy(&moved(task, to)), Ok(()));
     }
 }
@@ -203,12 +203,12 @@ fn items_need_a_priority() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
     let task = item_id(&fixture.apply(&mut state, 0, 2_000, create("a")));
-    let EventBody::ItemCreated(mut created) = create("b") else {
+    let EventBody::TaskCreated(mut created) = create("b") else {
         unreachable!()
     };
     created.priority = None;
     assert!(matches!(
-        state.check_policy(&EventBody::ItemCreated(created)),
+        state.check_policy(&EventBody::TaskCreated(created)),
         Err(PolicyViolation::PriorityRequired)
     ));
     assert!(matches!(
@@ -285,7 +285,7 @@ fn concurrent_label_add_beats_remove() {
     let mut right = left.clone();
 
     let removal = {
-        let ItemEntry::Live(item) = left.item(task).unwrap() else {
+        let TaskEntry::Live(item) = left.task(task).unwrap() else {
             panic!()
         };
         item.labels().removal(&label)
@@ -307,7 +307,7 @@ fn concurrent_label_add_beats_remove() {
             .unwrap();
     }
     assert_eq!(left, right);
-    let ItemEntry::Live(item) = left.item(task).unwrap() else {
+    let TaskEntry::Live(item) = left.task(task).unwrap() else {
         panic!()
     };
     assert!(item.labels().contains(&label));
@@ -331,7 +331,7 @@ fn concurrent_edits_resolve_by_hlc_then_event_id() {
             .unwrap();
     }
     assert_eq!(left, right);
-    assert_eq!(left.item(task).unwrap().title(), "second");
+    assert_eq!(left.task(task).unwrap().title(), "second");
 }
 
 #[test]
@@ -366,28 +366,28 @@ fn references_mentions_and_backlinks_resolve_against_the_state() {
         ),
     );
 
-    let ItemEntry::Live(task_item) = state.item(task).unwrap() else {
+    let TaskEntry::Live(task_item) = state.task(task).unwrap() else {
         panic!()
     };
     assert_eq!(
-        state.references_from(task_item),
-        [Reference::Item(question)].into()
+        state.references_from(task_item.item()),
+        [Reference::Item(question.into())].into()
     );
 
-    let backlinks = state.backlinks(question);
+    let backlinks = state.backlinks(question.into());
     assert_eq!(
         backlinks,
         vec![
             Backlink {
                 from: Source {
-                    item: task,
+                    item: task.into(),
                     written_in: WrittenIn::Body
                 },
                 comment: None
             },
             Backlink {
                 from: Source {
-                    item: task,
+                    item: task.into(),
                     written_in: WrittenIn::Comment(note.id().into())
                 },
                 comment: None
@@ -395,7 +395,7 @@ fn references_mentions_and_backlinks_resolve_against_the_state() {
         ]
     );
 
-    let mentioned = state.mentions_in(task_item);
+    let mentioned = state.mentions_in(task_item.item());
     let ada = fixture.founder.key();
     assert!(mentioned.contains(&MentionTarget::Principal(ada)));
     assert!(mentioned.iter().any(
@@ -407,7 +407,7 @@ fn references_mentions_and_backlinks_resolve_against_the_state() {
     assert_eq!(
         sources,
         vec![Source {
-            item: task,
+            item: task.into(),
             written_in: WrittenIn::Comment(note.id().into())
         }]
     );
@@ -430,8 +430,8 @@ fn item_prefixes_resolve_like_git() {
     let mut state = fixture.state();
     let task = item_id(&fixture.apply(&mut state, 0, 2_000, create("a")));
     let resolver = state.resolver();
-    assert_eq!(resolver.item(&task.to_base32()[..6]), Ok(task));
-    assert_eq!(resolver.item(&task.to_base32()), Ok(task));
+    assert_eq!(resolver.item(&task.to_base32()[..6]), Ok(task.into()));
+    assert_eq!(resolver.item(&task.to_base32()), Ok(task.into()));
     assert!(matches!(resolver.item("ab"), Err(PrefixError::TooShort(_))));
     assert!(matches!(
         resolver.item("2222222"),
@@ -467,7 +467,7 @@ fn comment_references_resolve_among_the_comments_of_their_item() {
     let resolver = state.resolver();
     assert_eq!(
         resolver.comment(&task.short(), &said.short()),
-        Ok((task, said))
+        Ok((task.into(), said))
     );
     assert!(matches!(
         resolver.comment(&task.short(), "zzzz"),
@@ -478,23 +478,23 @@ fn comment_references_resolve_among_the_comments_of_their_item() {
         Err(PrefixError::NotFound(_))
     ));
 
-    let ItemEntry::Live(other_item) = state.item(other).unwrap() else {
+    let TaskEntry::Live(other_item) = state.task(other).unwrap() else {
         panic!()
     };
     assert_eq!(
-        state.references_from(other_item),
+        state.references_from(other_item.item()),
         [Reference::Comment {
-            item: task,
+            item: task.into(),
             comment: said
         }]
         .into(),
         "a comment that does not resolve is plain text"
     );
     assert_eq!(
-        state.backlinks(task),
+        state.backlinks(task.into()),
         vec![Backlink {
             from: Source {
-                item: other,
+                item: other.into(),
                 written_in: WrittenIn::Body
             },
             comment: Some(said)
@@ -502,8 +502,8 @@ fn comment_references_resolve_among_the_comments_of_their_item() {
     );
 }
 
-fn done_steps(state: &State, item: ItemId) -> Vec<bool> {
-    let ItemEntry::Live(item) = state.item(item).unwrap() else {
+fn done_steps(state: &State, item: TaskId) -> Vec<bool> {
+    let TaskEntry::Live(item) = state.task(item).unwrap() else {
         panic!("live")
     };
     item.body().steps().map(|step| step.done).collect()
@@ -629,10 +629,10 @@ fn the_review_level_of_an_item_is_a_register() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
     let task = item_id(&fixture.apply(&mut state, 0, 2_000, create("work")));
-    let review = |item: &crate::item::Item| item.review_level().map(ToString::to_string);
-    let item_of = |state: &State| match state.item(task).unwrap() {
-        ItemEntry::Live(item) => review(item),
-        ItemEntry::Archived(_) => panic!("live"),
+    let review = |item: &crate::item::Task| item.review_level().map(ToString::to_string);
+    let item_of = |state: &State| match state.task(task).unwrap() {
+        TaskEntry::Live(item) => review(item),
+        TaskEntry::Archived(_) => panic!("live"),
     };
     assert_eq!(item_of(&state), None);
 
@@ -648,13 +648,13 @@ fn the_recovery_level_of_an_item_is_a_register_that_falls_back_to_the_policy() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
     let task = item_id(&fixture.apply(&mut state, 0, 2_000, create("work")));
-    let levels = |state: &State| match state.item(task).unwrap() {
-        ItemEntry::Live(item) => (
+    let levels = |state: &State| match state.task(task).unwrap() {
+        TaskEntry::Live(item) => (
             item.recovery_level().map(ToString::to_string),
             item.effective_recovery_level(&state.policy().unwrap().policy)
                 .to_string(),
         ),
-        ItemEntry::Archived(_) => panic!("live"),
+        TaskEntry::Archived(_) => panic!("live"),
     };
     assert_eq!(levels(&state), (None, "standard".to_string()));
 

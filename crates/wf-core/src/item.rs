@@ -1,4 +1,4 @@
-//! The item model: a task, worked on by sessions, reviewed and merged.
+//! The item model: an item, and its kind, a task worked on by sessions, reviewed and merged.
 
 use std::fmt;
 use std::str::FromStr;
@@ -14,7 +14,7 @@ pub enum Priority {
 }
 
 impl Priority {
-    /// What `wf item add` gives an item when none is asked for.
+    /// What `wf task add` gives an item when none is asked for.
     pub const DEFAULT: Priority = Priority::P2;
 }
 
@@ -49,7 +49,7 @@ impl FromStr for Priority {
 
 /// The state of an item. Built-in behaviour keys on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum ItemState {
+pub enum TaskState {
     /// Exists but is not actionable: nothing starts it.
     Draft,
     /// Actionable: ready once its dependencies are done.
@@ -64,37 +64,37 @@ pub enum ItemState {
     Cancelled,
 }
 
-impl ItemState {
+impl TaskState {
     /// Every state, in the order they are listed and grouped in.
-    pub const ALL: [ItemState; 6] = [
-        ItemState::Draft,
-        ItemState::Open,
-        ItemState::Active,
-        ItemState::Review,
-        ItemState::Done,
-        ItemState::Cancelled,
+    pub const ALL: [TaskState; 6] = [
+        TaskState::Draft,
+        TaskState::Open,
+        TaskState::Active,
+        TaskState::Review,
+        TaskState::Done,
+        TaskState::Cancelled,
     ];
 
     pub fn name(self) -> &'static str {
         match self {
-            ItemState::Draft => "draft",
-            ItemState::Open => "open",
-            ItemState::Active => "active",
-            ItemState::Review => "review",
-            ItemState::Done => "done",
-            ItemState::Cancelled => "cancelled",
+            TaskState::Draft => "draft",
+            TaskState::Open => "open",
+            TaskState::Active => "active",
+            TaskState::Review => "review",
+            TaskState::Done => "done",
+            TaskState::Cancelled => "cancelled",
         }
     }
 
     pub fn is_terminal(self) -> bool {
         match self {
-            ItemState::Done | ItemState::Cancelled => true,
-            ItemState::Draft | ItemState::Open | ItemState::Active | ItemState::Review => false,
+            TaskState::Done | TaskState::Cancelled => true,
+            TaskState::Draft | TaskState::Open | TaskState::Active | TaskState::Review => false,
         }
     }
 }
 
-impl fmt::Display for ItemState {
+impl fmt::Display for TaskState {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(self.name())
     }
@@ -102,27 +102,102 @@ impl fmt::Display for ItemState {
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 #[error("`{0}` is not a state; one of draft, open, active, review, done, cancelled")]
-pub struct ItemStateError(pub String);
+pub struct TaskStateError(pub String);
 
-impl FromStr for ItemState {
-    type Err = ItemStateError;
+impl FromStr for TaskState {
+    type Err = TaskStateError;
 
-    fn from_str(text: &str) -> Result<Self, ItemStateError> {
-        ItemState::ALL
+    fn from_str(text: &str) -> Result<Self, TaskStateError> {
+        TaskState::ALL
             .into_iter()
             .find(|state| state.name() == text)
-            .ok_or_else(|| ItemStateError(text.to_string()))
+            .ok_or_else(|| TaskStateError(text.to_string()))
     }
 }
 
 /// By name, in every encoding, as events write states.
-impl Serialize for ItemState {
+impl Serialize for TaskState {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(self.name())
     }
 }
 
-impl<'de> Deserialize<'de> for ItemState {
+impl<'de> Deserialize<'de> for TaskState {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer)?
+            .parse()
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+/// The state of a bundle. It gates the bundle's members and never moves them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum BundleState {
+    /// Being planned: its open members are held.
+    Draft,
+    /// Running: its members go as their own state and readiness say.
+    Open,
+    /// Finished: its open members are held, and flagged.
+    Done,
+    /// Dropped: its open members are held, and flagged.
+    Cancelled,
+}
+
+impl BundleState {
+    /// Every state, in the order they are listed in.
+    pub const ALL: [BundleState; 4] = [
+        BundleState::Draft,
+        BundleState::Open,
+        BundleState::Done,
+        BundleState::Cancelled,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            BundleState::Draft => "draft",
+            BundleState::Open => "open",
+            BundleState::Done => "done",
+            BundleState::Cancelled => "cancelled",
+        }
+    }
+
+    pub fn is_terminal(self) -> bool {
+        match self {
+            BundleState::Done | BundleState::Cancelled => true,
+            BundleState::Draft | BundleState::Open => false,
+        }
+    }
+}
+
+impl fmt::Display for BundleState {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.name())
+    }
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[error("`{0}` is not a state of a bundle; one of draft, open, done, cancelled")]
+pub struct BundleStateError(pub String);
+
+impl FromStr for BundleState {
+    type Err = BundleStateError;
+
+    fn from_str(text: &str) -> Result<Self, BundleStateError> {
+        BundleState::ALL
+            .into_iter()
+            .find(|state| state.name() == text)
+            .ok_or_else(|| BundleStateError(text.to_string()))
+    }
+}
+
+/// By name, in every encoding, as for [`TaskState`].
+impl Serialize for BundleState {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.name())
+    }
+}
+
+impl<'de> Deserialize<'de> for BundleState {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         String::deserialize(deserializer)?
             .parse()
@@ -136,7 +211,7 @@ use crate::body::{Body, Step, StepId};
 use crate::crdt::{AddWinsSet, Lww, Stamp};
 use crate::event::{CheckRun, CommentKind};
 use crate::hlc::Hlc;
-use crate::id::{CommentId, EventId, ItemId, SessionId};
+use crate::id::{BundleId, CommentId, EventId, HashId, ItemId, SessionId, TaskId};
 use crate::identity::{Actor, DeviceKey, PrincipalKey};
 use crate::name::{Label, LaneName, RecoveryLevelName, Requirement, ReviewLevelName};
 use crate::policy::Policy;
@@ -248,7 +323,9 @@ pub(crate) struct WrittenBody {
     pub(crate) by: Actor,
 }
 
-/// A folded item. Registers merge by [`Stamp`], sets are add-wins; see `crdt`.
+/// What every item has, whatever its kind: the title, the body with its references and mentions,
+/// the comments, the marks of read mentions, and when each principal last acted on it. Registers
+/// merge by [`Stamp`]; see `crdt`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Item {
     pub(crate) id: ItemId,
@@ -257,23 +334,8 @@ pub struct Item {
     pub(crate) updated: Hlc,
     pub(crate) title: Lww<String>,
     pub(crate) body: Lww<WrittenBody>,
-    /// Ticks of steps. One counts only while it is newer than the body it was made against.
-    pub(crate) step_marks: BTreeMap<StepId, Lww<bool>>,
-    pub(crate) state: Lww<ItemState>,
-    pub(crate) priority: Lww<Option<Priority>>,
-    pub(crate) lane: Lww<Option<LaneName>>,
-    pub(crate) review: Lww<Option<ReviewLevelName>>,
-    pub(crate) recovery: Lww<Option<RecoveryLevelName>>,
-    pub(crate) labels: AddWinsSet<Label>,
-    pub(crate) requires: AddWinsSet<Requirement>,
-    pub(crate) depends_on: AddWinsSet<ItemId>,
     pub(crate) archived: Lww<Option<Hlc>>,
     pub(crate) comments: BTreeMap<CommentId, Comment>,
-    pub(crate) verdicts: BTreeMap<EventId, Review>,
-    pub(crate) merges: BTreeMap<EventId, Merge>,
-    pub(crate) merge_claims: BTreeMap<EventId, MergeClaim>,
-    /// What each run of the checks on the merge of its work took, by the event that says it.
-    pub(crate) check_runs: BTreeMap<EventId, CheckRun>,
     /// When each principal last did something to the item. Any of them starts its recovery level
     /// again; only the mentioned one answers a mention.
     pub(crate) touched: BTreeMap<PrincipalKey, Hlc>,
@@ -283,6 +345,29 @@ pub struct Item {
 }
 
 impl Item {
+    pub(crate) fn new(id: ItemId, author: Actor, stamp: Stamp, title: &str, body: &str) -> Self {
+        let touched = match &author {
+            Actor::Principal(principal) => BTreeMap::from([(*principal, stamp.hlc)]),
+            Actor::Agent { .. } | Actor::Daemon(_) => BTreeMap::new(),
+        };
+        let body = WrittenBody {
+            body: body_of(body),
+            by: author.clone(),
+        };
+        Self {
+            id,
+            author,
+            created: stamp.hlc,
+            updated: stamp.hlc,
+            title: Lww::new(title.to_string(), stamp),
+            body: Lww::new(body, stamp),
+            archived: Lww::new(None, stamp),
+            comments: BTreeMap::new(),
+            touched,
+            mentions_read: BTreeMap::new(),
+        }
+    }
+
     pub fn id(&self) -> ItemId {
         self.id
     }
@@ -303,46 +388,9 @@ impl Item {
         self.title.value()
     }
 
-    /// The order of `wf item list`: by priority, `P0` first and items without one last, then by
-    /// creation.
-    pub fn cmp_by_priority(&self, other: &Item) -> std::cmp::Ordering {
-        let key = |item: &Item| {
-            (
-                item.priority().is_none(),
-                item.priority(),
-                item.created(),
-                item.id(),
-            )
-        };
-        key(self).cmp(&key(other))
-    }
-
-    /// The body with the steps ticked as of the latest ticks.
-    pub fn body(&self) -> Body {
-        let body_stamp = self.body.stamp();
-        self.body.value().body.clone().with_done(|step| {
-            self.step_marks
-                .get(&step)
-                .filter(|mark| mark.stamp() > body_stamp)
-                .map(|mark| *mark.value())
-        })
-    }
-
-    /// The steps of the body ticked as of the latest ticks, without copying the body.
-    pub fn steps(&self) -> impl Iterator<Item = Step<'_>> {
-        let body_stamp = self.body.stamp();
-        self.body.value().body.steps().map(move |step| Step {
-            done: self
-                .step_marks
-                .get(&step.id)
-                .filter(|mark| mark.stamp() > body_stamp)
-                .map_or(step.done, |mark| *mark.value()),
-            ..step
-        })
-    }
-
-    pub fn step(&self, id: StepId) -> Option<Step<'_>> {
-        self.steps().find(|step| step.id == id)
+    /// The body as it was written, without the ticks of a task's steps.
+    pub fn written_body(&self) -> &Body {
+        &self.body.value().body
     }
 
     pub fn body_tokens(&self) -> &Vec<Token> {
@@ -357,36 +405,6 @@ impl Item {
     /// Who wrote the body as it is.
     pub fn body_by(&self) -> &Actor {
         &self.body.value().by
-    }
-
-    pub fn priority(&self) -> Option<Priority> {
-        *self.priority.value()
-    }
-
-    pub fn lane(&self) -> Option<&LaneName> {
-        self.lane.value().as_ref()
-    }
-
-    /// The review level the item needs, if any.
-    pub fn review_level(&self) -> Option<&ReviewLevelName> {
-        self.review.value().as_ref()
-    }
-
-    /// The recovery level the item names, if any.
-    pub fn recovery_level(&self) -> Option<&RecoveryLevelName> {
-        self.recovery.value().as_ref()
-    }
-
-    pub fn labels(&self) -> &AddWinsSet<Label> {
-        &self.labels
-    }
-
-    pub fn requires(&self) -> &AddWinsSet<Requirement> {
-        &self.requires
-    }
-
-    pub fn depends_on(&self) -> &AddWinsSet<ItemId> {
-        &self.depends_on
     }
 
     pub fn archived_at(&self) -> Option<Hlc> {
@@ -414,67 +432,6 @@ impl Item {
         self.comments
             .values()
             .any(|comment| comment.is_open() && comment.kind == CommentKind::Blocker)
-    }
-
-    pub fn verdicts(&self) -> &BTreeMap<EventId, Review> {
-        &self.verdicts
-    }
-
-    /// The merges of the item's work that are in the target branch: those that did not lose a
-    /// fork of it.
-    pub fn merges(&self) -> impl Iterator<Item = &Merge> {
-        self.merges.values().filter(|merge| !merge.lost)
-    }
-
-    /// What each run of the checks on the merge of the item's work took, in no particular order.
-    pub fn check_runs(&self) -> impl Iterator<Item = &CheckRun> {
-        self.check_runs.values()
-    }
-
-    /// Every merge of the item's work the log names, those that lost a fork of the target too.
-    pub fn all_merges(&self) -> impl Iterator<Item = &Merge> {
-        self.merges.values()
-    }
-
-    /// The latest merge of the item's work into the target branch, if any.
-    pub fn latest_merge(&self) -> Option<&Merge> {
-        self.merges().max_by_key(|merge| merge.stamp)
-    }
-
-    /// The claims of devices on the merge of the item's work.
-    pub fn merge_claims(&self) -> impl Iterator<Item = &MergeClaim> {
-        self.merge_claims.values()
-    }
-
-    /// The lane the item is routed to: its own, else the policy's for tasks.
-    pub fn effective_lane<'a>(&'a self, policy: &'a Policy) -> &'a LaneName {
-        self.lane().unwrap_or(&policy.tasks.lane)
-    }
-
-    /// The review level the item needs: its own, else the policy's for tasks.
-    pub fn effective_review_level<'a>(&'a self, policy: &'a Policy) -> &'a ReviewLevelName {
-        self.review_level().unwrap_or(&policy.tasks.review)
-    }
-
-    /// The recovery level of the item: its own, else the policy's for tasks.
-    pub fn effective_recovery_level<'a>(&'a self, policy: &'a Policy) -> &'a RecoveryLevelName {
-        self.recovery_level().unwrap_or(&policy.tasks.recovery)
-    }
-
-    /// When the item last changed state.
-    pub fn moved(&self) -> Stamp {
-        self.state.stamp()
-    }
-
-    /// Whether submitted work waits for review steps before it is done.
-    pub fn needs_review(&self, policy: &Policy) -> bool {
-        policy
-            .review_level(self.effective_review_level(policy))
-            .is_some_and(|level| !level.steps.is_empty())
-    }
-
-    pub fn state(&self) -> ItemState {
-        *self.state.value()
     }
 
     /// When a principal, any of them, last did something to the item: created, edited, moved,
@@ -514,17 +471,202 @@ impl Item {
         let read = self.mentions_read.entry(principal).or_insert((at, comment));
         *read = (*read).max((at, comment));
     }
+}
+
+/// A folded task: the item, and what work on it needs. Registers merge by [`Stamp`], sets are
+/// add-wins; see `crdt`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Task {
+    pub(crate) item: Item,
+    /// Ticks of steps. One counts only while it is newer than the body it was made against.
+    pub(crate) step_marks: BTreeMap<StepId, Lww<bool>>,
+    pub(crate) state: Lww<TaskState>,
+    pub(crate) priority: Lww<Option<Priority>>,
+    pub(crate) lane: Lww<Option<LaneName>>,
+    pub(crate) review: Lww<Option<ReviewLevelName>>,
+    pub(crate) recovery: Lww<Option<RecoveryLevelName>>,
+    pub(crate) labels: AddWinsSet<Label>,
+    pub(crate) requires: AddWinsSet<Requirement>,
+    pub(crate) depends_on: AddWinsSet<TaskId>,
+    pub(crate) verdicts: BTreeMap<EventId, Review>,
+    pub(crate) merges: BTreeMap<EventId, Merge>,
+    pub(crate) merge_claims: BTreeMap<EventId, MergeClaim>,
+    /// What each run of the checks on the merge of its work took, by the event that says it.
+    pub(crate) check_runs: BTreeMap<EventId, CheckRun>,
+    /// The bundle it is in, if any.
+    pub(crate) bundle: Lww<Option<BundleId>>,
+}
+
+impl Task {
+    /// What it shares with every item: title, body, comments, marks.
+    pub fn item(&self) -> &Item {
+        &self.item
+    }
+
+    pub fn id(&self) -> TaskId {
+        TaskId::from_bytes(*self.item.id.as_bytes())
+    }
+
+    pub fn author(&self) -> &Actor {
+        &self.item.author
+    }
+
+    pub fn created(&self) -> Hlc {
+        self.item.created
+    }
+
+    pub fn updated(&self) -> Hlc {
+        self.item.updated
+    }
+
+    pub fn title(&self) -> &str {
+        self.item.title()
+    }
+
+    /// The order of `wf task list`: by priority, `P0` first and tasks without one last, then by
+    /// creation.
+    pub fn cmp_by_priority(&self, other: &Task) -> std::cmp::Ordering {
+        let key = |task: &Task| {
+            (
+                task.priority().is_none(),
+                task.priority(),
+                task.created(),
+                task.id(),
+            )
+        };
+        key(self).cmp(&key(other))
+    }
+
+    /// The body with the steps ticked as of the latest ticks.
+    pub fn body(&self) -> Body {
+        let body_stamp = self.item.body.stamp();
+        self.item.written_body().clone().with_done(|step| {
+            self.step_marks
+                .get(&step)
+                .filter(|mark| mark.stamp() > body_stamp)
+                .map(|mark| *mark.value())
+        })
+    }
+
+    /// The steps of the body ticked as of the latest ticks, without copying the body.
+    pub fn steps(&self) -> impl Iterator<Item = Step<'_>> {
+        let body_stamp = self.item.body.stamp();
+        self.item.written_body().steps().map(move |step| Step {
+            done: self
+                .step_marks
+                .get(&step.id)
+                .filter(|mark| mark.stamp() > body_stamp)
+                .map_or(step.done, |mark| *mark.value()),
+            ..step
+        })
+    }
+
+    pub fn step(&self, id: StepId) -> Option<Step<'_>> {
+        self.steps().find(|step| step.id == id)
+    }
+
+    pub fn priority(&self) -> Option<Priority> {
+        *self.priority.value()
+    }
+
+    pub fn lane(&self) -> Option<&LaneName> {
+        self.lane.value().as_ref()
+    }
+
+    /// The review level the task needs, if any.
+    pub fn review_level(&self) -> Option<&ReviewLevelName> {
+        self.review.value().as_ref()
+    }
+
+    /// The recovery level the task names, if any.
+    pub fn recovery_level(&self) -> Option<&RecoveryLevelName> {
+        self.recovery.value().as_ref()
+    }
+
+    pub fn labels(&self) -> &AddWinsSet<Label> {
+        &self.labels
+    }
+
+    pub fn requires(&self) -> &AddWinsSet<Requirement> {
+        &self.requires
+    }
+
+    pub fn depends_on(&self) -> &AddWinsSet<TaskId> {
+        &self.depends_on
+    }
+
+    /// The bundle the task is in, if any.
+    pub fn bundle(&self) -> Option<BundleId> {
+        *self.bundle.value()
+    }
+
+    pub fn verdicts(&self) -> &BTreeMap<EventId, Review> {
+        &self.verdicts
+    }
+
+    /// The merges of the task's work that are in the target branch: those that did not lose a
+    /// fork of it.
+    pub fn merges(&self) -> impl Iterator<Item = &Merge> {
+        self.merges.values().filter(|merge| !merge.lost)
+    }
+
+    /// What each run of the checks on the merge of the task's work took, in no particular order.
+    pub fn check_runs(&self) -> impl Iterator<Item = &CheckRun> {
+        self.check_runs.values()
+    }
+
+    /// Every merge of the task's work the log names, those that lost a fork of the target too.
+    pub fn all_merges(&self) -> impl Iterator<Item = &Merge> {
+        self.merges.values()
+    }
+
+    /// The latest merge of the task's work into the target branch, if any.
+    pub fn latest_merge(&self) -> Option<&Merge> {
+        self.merges().max_by_key(|merge| merge.stamp)
+    }
+
+    /// The claims of devices on the merge of the task's work.
+    pub fn merge_claims(&self) -> impl Iterator<Item = &MergeClaim> {
+        self.merge_claims.values()
+    }
+
+    /// The lane the task is routed to: its own, else the policy's for tasks.
+    pub fn effective_lane<'a>(&'a self, policy: &'a Policy) -> &'a LaneName {
+        self.lane().unwrap_or(&policy.tasks.lane)
+    }
+
+    /// The review level the task needs: its own, else the policy's for tasks.
+    pub fn effective_review_level<'a>(&'a self, policy: &'a Policy) -> &'a ReviewLevelName {
+        self.review_level().unwrap_or(&policy.tasks.review)
+    }
+
+    /// The recovery level of the task: its own, else the policy's for tasks.
+    pub fn effective_recovery_level<'a>(&'a self, policy: &'a Policy) -> &'a RecoveryLevelName {
+        self.recovery_level().unwrap_or(&policy.tasks.recovery)
+    }
+
+    /// When the task last changed state.
+    pub fn moved(&self) -> Stamp {
+        self.state.stamp()
+    }
+
+    /// Whether submitted work waits for review steps before it is done.
+    pub fn needs_review(&self, policy: &Policy) -> bool {
+        policy
+            .review_level(self.effective_review_level(policy))
+            .is_some_and(|level| !level.steps.is_empty())
+    }
+
+    pub fn state(&self) -> TaskState {
+        *self.state.value()
+    }
 
     pub(crate) fn new(
-        id: ItemId,
+        id: TaskId,
         author: Actor,
         stamp: Stamp,
-        created: &crate::event::ItemCreated,
+        created: &crate::event::TaskCreated,
     ) -> Self {
-        let touched = match &author {
-            Actor::Principal(principal) => BTreeMap::from([(*principal, stamp.hlc)]),
-            Actor::Agent { .. } | Actor::Daemon(_) => BTreeMap::new(),
-        };
         let mut labels = AddWinsSet::default();
         for label in &created.labels {
             labels.add(label.clone(), stamp);
@@ -533,17 +675,8 @@ impl Item {
         for requirement in &created.requires {
             requires.add(requirement.clone(), stamp);
         }
-        let body = WrittenBody {
-            body: body_of(&created.body),
-            by: author.clone(),
-        };
         Self {
-            id,
-            author,
-            created: stamp.hlc,
-            updated: stamp.hlc,
-            title: Lww::new(created.title.clone(), stamp),
-            body: Lww::new(body, stamp),
+            item: Item::new(id.into(), author, stamp, &created.title, &created.body),
             step_marks: BTreeMap::new(),
             state: Lww::new(created.state, stamp),
             priority: Lww::new(created.priority, stamp),
@@ -553,15 +686,79 @@ impl Item {
             labels,
             requires,
             depends_on: AddWinsSet::default(),
-            archived: Lww::new(None, stamp),
-            comments: BTreeMap::new(),
             verdicts: BTreeMap::new(),
             merges: BTreeMap::new(),
             merge_claims: BTreeMap::new(),
             check_runs: BTreeMap::new(),
-            touched,
-            mentions_read: BTreeMap::new(),
+            bundle: Lww::new(None, stamp),
         }
+    }
+}
+
+/// A folded bundle: the item, its priority and its state. It holds no list of its members: a
+/// task names its bundle.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Bundle {
+    pub(crate) item: Item,
+    pub(crate) state: Lww<BundleState>,
+    pub(crate) priority: Lww<Option<Priority>>,
+}
+
+impl Bundle {
+    pub(crate) fn new(
+        id: BundleId,
+        author: Actor,
+        stamp: Stamp,
+        created: &crate::event::BundleCreated,
+    ) -> Self {
+        Self {
+            item: Item::new(id.into(), author, stamp, &created.title, &created.body),
+            state: Lww::new(created.state, stamp),
+            priority: Lww::new(created.priority, stamp),
+        }
+    }
+
+    /// What it shares with every item: title, body, comments, marks.
+    pub fn item(&self) -> &Item {
+        &self.item
+    }
+
+    pub fn id(&self) -> BundleId {
+        BundleId::from_bytes(*self.item.id.as_bytes())
+    }
+
+    pub fn title(&self) -> &str {
+        self.item.title()
+    }
+
+    pub fn created(&self) -> Hlc {
+        self.item.created
+    }
+
+    pub fn state(&self) -> BundleState {
+        *self.state.value()
+    }
+
+    pub fn priority(&self) -> Option<Priority> {
+        *self.priority.value()
+    }
+
+    /// When the bundle last changed state.
+    pub fn moved(&self) -> Stamp {
+        self.state.stamp()
+    }
+
+    /// The order of `wf bundle list`, as [`Task::cmp_by_priority`].
+    pub fn cmp_by_priority(&self, other: &Bundle) -> std::cmp::Ordering {
+        let key = |bundle: &Bundle| {
+            (
+                bundle.priority().is_none(),
+                bundle.priority(),
+                bundle.created(),
+                bundle.id(),
+            )
+        };
+        key(self).cmp(&key(other))
     }
 }
 
@@ -571,65 +768,65 @@ pub(crate) fn body_of(text: &str) -> Body {
     Body::parse(text).unwrap_or_else(|_| Body::plain(text))
 }
 
-/// The few fields kept visible for an archived item.
+/// The few fields kept visible for an archived task.
 #[derive(Clone, Copy, Debug)]
 pub struct ArchivedStub<'a> {
-    item: &'a Item,
+    task: &'a Task,
     archived_at: Hlc,
 }
 
 impl<'a> ArchivedStub<'a> {
-    pub fn id(&self) -> ItemId {
-        self.item.id
+    pub fn id(&self) -> TaskId {
+        self.task.id()
     }
 
     pub fn title(&self) -> &'a str {
-        self.item.title.value()
+        self.task.title()
     }
 
     pub fn archived_at(&self) -> Hlc {
         self.archived_at
     }
 
-    pub fn state(&self) -> ItemState {
-        self.item.state()
+    pub fn state(&self) -> TaskState {
+        self.task.state()
     }
 }
 
-/// What a reader may see of an item. Archived items expose only a stub; their body, notes and
+/// What a reader may see of a task. Archived tasks expose only a stub; their body, notes and
 /// history are loaded from the log on demand, so code cannot read them by accident.
 #[derive(Clone, Copy, Debug)]
-pub enum ItemEntry<'a> {
-    Live(&'a Item),
+pub enum TaskEntry<'a> {
+    Live(&'a Task),
     Archived(ArchivedStub<'a>),
 }
 
-impl<'a> ItemEntry<'a> {
-    pub fn of(item: &'a Item) -> Self {
-        match item.archived_at() {
-            Some(archived_at) => ItemEntry::Archived(ArchivedStub { item, archived_at }),
-            None => ItemEntry::Live(item),
+impl<'a> TaskEntry<'a> {
+    pub fn of(task: &'a Task) -> Self {
+        match task.item.archived_at() {
+            Some(archived_at) => TaskEntry::Archived(ArchivedStub { task, archived_at }),
+            None => TaskEntry::Live(task),
         }
     }
 
-    pub fn id(&self) -> ItemId {
+    pub fn id(&self) -> TaskId {
         match self {
-            ItemEntry::Live(item) => item.id,
-            ItemEntry::Archived(stub) => stub.id(),
+            TaskEntry::Live(task) => task.id(),
+            TaskEntry::Archived(stub) => stub.id(),
         }
     }
 
     pub fn title(&self) -> &'a str {
         match self {
-            ItemEntry::Live(item) => item.title.value(),
-            ItemEntry::Archived(stub) => stub.title(),
+            TaskEntry::Live(task) => task.title(),
+            TaskEntry::Archived(stub) => stub.title(),
         }
     }
 
-    pub fn state(&self) -> ItemState {
+    pub fn state(&self) -> TaskState {
         match self {
-            ItemEntry::Live(item) => item.state(),
-            ItemEntry::Archived(stub) => stub.state(),
+            TaskEntry::Live(task) => task.state(),
+            TaskEntry::Archived(stub) => stub.state(),
         }
     }
 }
@@ -648,7 +845,7 @@ mod tests {
 
     #[test]
     fn states_parse_by_their_names() {
-        assert!("in_progress".parse::<ItemState>().is_err());
-        assert_eq!("cancelled".parse(), Ok(ItemState::Cancelled));
+        assert!("in_progress".parse::<TaskState>().is_err());
+        assert_eq!("cancelled".parse(), Ok(TaskState::Cancelled));
     }
 }

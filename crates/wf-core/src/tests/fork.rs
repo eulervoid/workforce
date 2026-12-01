@@ -2,7 +2,7 @@ use crate::event::{Change, EVENT_VERSION, Event, EventBody, EventContent};
 use crate::hlc::Hlc;
 use crate::id::WorkforceId;
 use crate::identity::{Actor, DeviceSigner, PrincipalSigner, Signed};
-use crate::item::ItemState;
+use crate::item::TaskState;
 use crate::state::{Disposition, MAX_PENDING, MAX_PENDING_BINDINGS, State, Trust};
 use crate::testing::*;
 use crate::validate::Invalid;
@@ -21,7 +21,7 @@ fn scenario(new_principal: bool) -> Scenario {
     for (index, device) in [0usize, 1, 0, 1, 0].into_iter().enumerate() {
         let body = if index == 2 {
             comment(
-                parent.items().next().expect("an item exists").id(),
+                parent.tasks().next().expect("an item exists").id(),
                 "a note from the parent",
             )
         } else {
@@ -29,11 +29,11 @@ fn scenario(new_principal: bool) -> Scenario {
         };
         history.push(fixture.apply(&mut parent, device, 2_000 + index as u64, body));
     }
-    let first = parent.items().next().expect("an item exists").id();
-    let second = parent.items().nth(1).expect("two items exist").id();
+    let first = parent.tasks().next().expect("an item exists").id();
+    let second = parent.tasks().nth(1).expect("two items exist").id();
     let later = [
         edit(first, Change::Title("renamed in the parent".into())),
-        moved(second, ItemState::Done),
+        moved(second, TaskState::Done),
         depends_on(first, second),
         comment(second, "a second note"),
         archive(second),
@@ -63,8 +63,8 @@ fn child(scenario: &Scenario) -> State {
     state
 }
 
-fn items_of(state: &State) -> Vec<&crate::item::Item> {
-    state.items_including_archived().collect()
+fn items_of(state: &State) -> Vec<&crate::item::Task> {
+    state.tasks_including_archived().collect()
 }
 
 /// Hands the state what it asks for, newest first, until it asks for nothing.
@@ -102,7 +102,7 @@ fn a_fork_takes_in_the_history_it_names_by_descent() {
     );
 
     fetch_history(&mut state, &scenario.history);
-    assert_eq!(state.items().count(), 4);
+    assert_eq!(state.tasks().count(), 4);
     assert_eq!(items_of(&state), items_of(&scenario.parent));
     assert_eq!(state.event_count(), scenario.history.len() + 1);
     assert_eq!(state.heads().len(), 1, "history is not a head of the fork");
@@ -286,7 +286,7 @@ fn the_items_of_a_fork_are_those_of_the_parent_as_they_were_written() {
     assert_eq!(items_of(&state), items_of(&scenario.parent));
     let notes: usize = items_of(&state)
         .iter()
-        .map(|item| item.comments().len())
+        .map(|item| item.item().comments().len())
         .sum();
     assert_eq!(notes, 2, "both comments carry over");
     assert!(
@@ -343,7 +343,7 @@ fn what_a_kept_device_writes_waits_for_the_history_and_is_not_lost() {
     fetch_history(&mut state, &scenario.history);
     assert!(!state.history_incomplete());
     assert!(state.contains(&own.id()), "released once the history is in");
-    assert_eq!(state.items().count(), 5);
+    assert_eq!(state.tasks().count(), 5);
     assert_eq!(state.equivocations().count(), 0);
 }
 

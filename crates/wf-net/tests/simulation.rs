@@ -7,7 +7,7 @@ use common::SharedReplica;
 
 use proptest::prelude::*;
 use wf_core::event::{Change, Event};
-use wf_core::id::ItemId;
+use wf_core::id::TaskId;
 use wf_core::item::Priority;
 use wf_core::state::State;
 use wf_core::testing::*;
@@ -80,7 +80,7 @@ impl Cluster {
 
     fn write(&mut self, peer: usize, kind: u8, choice: u8) {
         let mut replica = self.peers[peer].replica.lock();
-        let items: Vec<ItemId> = replica.state().items().map(|view| view.id()).collect();
+        let items: Vec<TaskId> = replica.state().tasks().map(|view| view.id()).collect();
         let item = (!items.is_empty()).then(|| items[usize::from(choice) % items.len()]);
         let body = match (kind % 4, item) {
             (1, Some(item)) => comment(item, "noted"),
@@ -92,7 +92,7 @@ impl Cluster {
                     Priority::P3
                 })),
             ),
-            (3, Some(item)) => moved(item, ItemState::Done),
+            (3, Some(item)) => moved(item, TaskState::Done),
             _ => create(&format!("task {}", self.clock)),
         };
         self.clock += 1;

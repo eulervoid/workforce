@@ -1,4 +1,4 @@
-//! What sessions used, read back through `wf item show` and `wf stats`: summed over the sessions
+//! What sessions used, read back through `wf task show` and `wf stats`: summed over the sessions
 //! of every role and device, with what is not known said to be not known.
 
 mod common;
@@ -8,7 +8,7 @@ use std::path::Path;
 use common::{Sandbox, short};
 use serde_json::Value;
 use wf_core::event::{DeviceBound, Event, EventBody, InviteCreated, InviteKind};
-use wf_core::id::{ItemId, SessionId, WorkforceId};
+use wf_core::id::{SessionId, TaskId, WorkforceId};
 use wf_core::identity::{Actor, DeviceSigner, InviteSigner, PrincipalSigner, Signed};
 use wf_core::session::{EndReason, SessionRole};
 use wf_core::testing::{count_usage, end_session, start_session, start_session_as};
@@ -155,7 +155,7 @@ fn what_the_sessions_of_an_item_used_is_summed_over_its_devices_and_says_what_is
     sandbox.run(&["agent", "add", "coder", "--harness", "opencode"]);
     sandbox.run(&["agent", "add", "reviewer", "--harness", "opencode"]);
     let item = sandbox.add(&["--title", "Count the cost"]);
-    let id: ItemId = item.parse().unwrap();
+    let id: TaskId = item.parse().unwrap();
 
     let mut store = Store::open(&sandbox);
     let other = store.bind_another_device();
@@ -178,7 +178,7 @@ fn what_the_sessions_of_an_item_used_is_summed_over_its_devices_and_says_what_is
     ));
     drop(store);
 
-    let shown = sandbox.json(&["item", "show", short(&item)]);
+    let shown = sandbox.json(&["task", "show", short(&item)]);
     let usage = &shown["stats"]["usage"];
     assert_eq!(
         (&usage["counted"], &usage["uncounted"]),
@@ -206,7 +206,7 @@ fn what_the_sessions_of_an_item_used_is_summed_over_its_devices_and_says_what_is
     assert_eq!(counted.len(), 2, "{shown}");
     assert_eq!(counted[1]["turns_without_cost"], 2, "{counted:?}");
 
-    let text = sandbox.run(&["item", "show", short(&item)]);
+    let text = sandbox.run(&["task", "show", short(&item)]);
     assert!(
         text.contains(
             "3 sessions · 1 submission · 0 change requests · 1M tokens · $6.12 estimated, 2 turns \
@@ -265,8 +265,8 @@ fn the_median_cost_of_a_done_item_leaves_out_items_whose_cost_is_not_known() {
         store.here(count_usage(session, used(3, without_cost, 3_000_000, 5)));
     }
     drop(store);
-    sandbox.run(&["item", "done", short(&whole)]);
-    sandbox.run(&["item", "done", short(&partial)]);
+    sandbox.run(&["task", "done", short(&whole)]);
+    sandbox.run(&["task", "done", short(&partial)]);
 
     let stats = sandbox.json(&["stats"]);
     let workforce = &stats["workforce"];

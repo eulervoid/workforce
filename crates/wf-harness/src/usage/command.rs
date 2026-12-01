@@ -5,17 +5,18 @@
 /// brief`. A test of `wf-cli` checks it against its commands.
 pub const WF_COMMAND_GROUPS: &[&str] = &[
     "agent",
+    "bundle",
     "daemon",
     "device",
     "fork",
     "harness",
     "invite",
-    "item",
     "mentions",
     "permissions",
     "policy",
     "session",
     "target",
+    "task",
     "work",
 ];
 
@@ -259,7 +260,7 @@ mod tests {
             ("git log --oneline -8", "git"),
             ("/usr/bin/git status", "git"),
             ("wf work submit --note 'done'", "wf work submit"),
-            ("./target/debug/wf item check n4yf3g 1", "wf item check"),
+            ("./target/debug/wf task check n4yf3g 1", "wf task check"),
             ("wf comment n4yf3g 'text' --step 1", "wf comment"),
             ("wf mentions @ada", "wf mentions"),
             ("wf stats --json", "wf stats"),

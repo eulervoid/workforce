@@ -7,7 +7,7 @@ use std::path::Path;
 use serde::de::DeserializeOwned;
 use wf_core::claims::Presence;
 use wf_core::event::{DeviceProfile, Event, EventBody, MemberAccepted};
-use wf_core::id::{EventId, ItemId, SessionId, WorkforceId};
+use wf_core::id::{EventId, ItemId, SessionId, TaskId, WorkforceId};
 use wf_core::identity::{AgentId, DeviceKey, Signed};
 use wf_core::invite::InviteCode;
 use wf_core::lifecycle::Finish;
@@ -221,7 +221,7 @@ impl DaemonClient {
         &mut self,
         workforce: WorkforceId,
         agent: AgentName,
-        item: ItemId,
+        item: TaskId,
         step: Option<ReviewStepName>,
     ) -> Result<SessionId, ClientError> {
         let call = Call::StartSession { agent, item, step };
@@ -268,7 +268,7 @@ impl DaemonClient {
     pub fn live_diff(
         &mut self,
         workforce: WorkforceId,
-        item: ItemId,
+        item: TaskId,
         since: Option<wf_net::WorkAt>,
     ) -> Result<crate::proto::LiveDiff, ClientError> {
         self.call(workforce, Call::LiveDiff { item, since })
@@ -278,7 +278,7 @@ impl DaemonClient {
     pub fn snapshot_diff(
         &mut self,
         workforce: WorkforceId,
-        item: ItemId,
+        item: TaskId,
         at: wf_core::session::CommentSnapshot,
     ) -> Result<crate::proto::SnapshotDiff, ClientError> {
         self.call(workforce, Call::SnapshotDiff { item, at })
@@ -289,7 +289,7 @@ impl DaemonClient {
     pub fn snapshot_changes(
         &mut self,
         workforce: WorkforceId,
-        item: ItemId,
+        item: TaskId,
         session: wf_core::id::SessionId,
         against: wf_core::session::GitOid,
         snapshot: wf_core::session::GitOid,

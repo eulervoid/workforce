@@ -1,31 +1,32 @@
-//! Items in lists: one summary per item, grouped as `wf item list` shows them.
+//! Items in lists: one summary per item, grouped as `wf task list` shows them.
 
 use std::collections::BTreeMap;
 
 use serde::Serialize;
 use wf_core::graph::{DependencyGraph, Readiness};
-use wf_core::id::ItemId;
+use wf_core::id::{BundleId, TaskId};
 use wf_core::identity::AgentId;
-use wf_core::item::{Item, ItemEntry, ItemState, Priority};
+use wf_core::item::{Priority, Task, TaskEntry, TaskState};
 use wf_core::resolve::MentionTarget;
 use wf_core::state::State;
 use wf_core::stats::{AgentStats, ItemStats, ProjectStats};
 
-use crate::cli::ItemGrouping;
+use super::bundle::{BundleRefView, bundle_label, bundle_ref_view};
+use crate::cli::TaskGrouping;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ItemRefView {
-    pub id: ItemId,
+    pub id: TaskId,
     pub title: String,
-    pub state: ItemState,
+    pub state: TaskState,
     pub priority: Option<Priority>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ItemSummary {
-    pub id: ItemId,
+    pub id: TaskId,
     pub title: String,
-    pub state: ItemState,
+    pub state: TaskState,
     pub priority: Option<Priority>,
     /// `None` unless the item is open.
     pub readiness: Option<Readiness>,
@@ -39,6 +40,8 @@ pub struct ItemSummary {
     pub lane: Option<String>,
     /// How many steps of the body are checked off; `None` without steps.
     pub steps: Option<StepsView>,
+    /// The bundle it is in; none for an archived item.
+    pub bundle: Option<BundleRefView>,
     pub archived: bool,
 }
 
@@ -53,15 +56,16 @@ pub enum Waiting {
 }
 
 /// An open blocker comes first: it waits for an answer before anything else goes on.
-fn waiting(item: &Item) -> Option<Waiting> {
-    if item.has_open_blocker() {
+fn waiting(item: &Task) -> Option<Waiting> {
+    if item.item().has_open_blocker() {
         return Some(Waiting::Blocker);
     }
     let changes_open = item
+        .item()
         .comments()
         .values()
         .any(|comment| comment.kind.is_change_request() && comment.is_open());
-    (item.state() == ItemState::Review && changes_open).then_some(Waiting::ChangeRequests)
+    (item.state() == TaskState::Review && changes_open).then_some(Waiting::ChangeRequests)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -70,17 +74,17 @@ pub struct StepsView {
     pub total: usize,
 }
 
-pub(super) fn steps_view(item: &Item) -> Option<StepsView> {
+pub(super) fn steps_view(item: &Task) -> Option<StepsView> {
     let (done, total) = item.steps().fold((0, 0), |(done, total), step| {
         (done + usize::from(step.done), total + 1)
     });
     (total > 0).then_some(StepsView { done, total })
 }
 
-pub fn item_ref_view(view: ItemEntry<'_>) -> ItemRefView {
+pub fn item_ref_view(view: TaskEntry<'_>) -> ItemRefView {
     let priority = match view {
-        ItemEntry::Live(item) => item.priority(),
-        ItemEntry::Archived(_) => None,
+        TaskEntry::Live(item) => item.priority(),
+        TaskEntry::Archived(_) => None,
     };
     ItemRefView {
         id: view.id(),
@@ -140,12 +144,12 @@ pub struct ItemStatsView {
 /// then the most change requests.
 pub fn item_stats_views(state: &State, now_ms: u64) -> Vec<ItemStatsView> {
     let mut views: Vec<ItemStatsView> = state
-        .items()
+        .tasks()
         .filter_map(|view| {
             let stats = state.item_stats(view.id(), now_ms)?;
             (stats.sessions > 0).then(|| ItemStatsView {
                 item: item_ref_view(view),
-                archived: matches!(view, ItemEntry::Archived(_)),
+                archived: matches!(view, TaskEntry::Archived(_)),
                 stats,
             })
         })
@@ -158,12 +162,12 @@ pub fn item_stats_views(state: &State, now_ms: u64) -> Vec<ItemStatsView> {
     views
 }
 
-fn blocking_views(state: &State, graph: &DependencyGraph, item: &Item) -> Vec<ItemRefView> {
-    let mut waiting: Vec<&Item> = graph
+fn blocking_views(state: &State, graph: &DependencyGraph, item: &Task) -> Vec<ItemRefView> {
+    let mut waiting: Vec<&Task> = graph
         .dependents(item.id())
-        .filter_map(|id| match state.item(id) {
-            Some(ItemEntry::Live(waiting)) => Some(waiting),
-            Some(ItemEntry::Archived(_)) | None => None,
+        .filter_map(|id| match state.task(id) {
+            Some(TaskEntry::Live(waiting)) => Some(waiting),
+            Some(TaskEntry::Archived(_)) | None => None,
         })
         .collect();
     waiting.sort_by_key(|waiting| {
@@ -176,18 +180,22 @@ fn blocking_views(state: &State, graph: &DependencyGraph, item: &Item) -> Vec<It
     });
     waiting
         .into_iter()
-        .map(|waiting| item_ref_view(ItemEntry::Live(waiting)))
+        .map(|waiting| item_ref_view(TaskEntry::Live(waiting)))
         .collect()
 }
 
-pub fn summary(state: &State, graph: &DependencyGraph, view: ItemEntry<'_>) -> ItemSummary {
+pub fn summary(state: &State, graph: &DependencyGraph, view: TaskEntry<'_>) -> ItemSummary {
     let policy = &state.policy().expect("a workforce has a policy").policy;
     let steps = match view {
-        ItemEntry::Live(item) => steps_view(item),
-        ItemEntry::Archived(_) => None,
+        TaskEntry::Live(item) => steps_view(item),
+        TaskEntry::Archived(_) => None,
+    };
+    let bundle = match view {
+        TaskEntry::Live(item) => state.bundle_of(item).map(bundle_ref_view),
+        TaskEntry::Archived(_) => None,
     };
     let (priority, readiness, waiting, blocked_by, blocking, labels, lane, archived) = match view {
-        ItemEntry::Live(item) => (
+        TaskEntry::Live(item) => (
             item.priority(),
             state.readiness(graph, item),
             waiting(item),
@@ -195,7 +203,7 @@ pub fn summary(state: &State, graph: &DependencyGraph, view: ItemEntry<'_>) -> I
                 .unfinished_dependencies(graph, item.id())
                 .iter()
                 .map(|dependency| {
-                    item_ref_view(state.item(dependency.item).expect("dependencies exist"))
+                    item_ref_view(state.task(dependency.item).expect("dependencies exist"))
                 })
                 .collect(),
             blocking_views(state, graph, item),
@@ -203,7 +211,7 @@ pub fn summary(state: &State, graph: &DependencyGraph, view: ItemEntry<'_>) -> I
             Some(item.effective_lane(policy).to_string()),
             false,
         ),
-        ItemEntry::Archived(_) => (
+        TaskEntry::Archived(_) => (
             None,
             None,
             None,
@@ -226,11 +234,12 @@ pub fn summary(state: &State, graph: &DependencyGraph, view: ItemEntry<'_>) -> I
         labels,
         lane,
         steps,
+        bundle,
         archived,
     }
 }
 
-/// One group of `wf item list --group-by`; `group` names the state, readiness or label the items share.
+/// One group of `wf task list --group-by`; `group` names the state, readiness or label the items share.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ItemGroup {
     pub group: String,
@@ -310,24 +319,67 @@ fn group_by_label(entries: Vec<ItemSummary>) -> Vec<ItemGroup> {
         .collect()
 }
 
+/// By bundle, the most urgent first as the dispatcher takes them, then by creation; items without
+/// one last.
+fn group_by_bundle(entries: Vec<ItemSummary>) -> Vec<ItemGroup> {
+    let mut groups: BTreeMap<Assigned<BundleKey>, Vec<ItemSummary>> = BTreeMap::new();
+    for summary in entries {
+        let key = Assigned::from(summary.bundle.clone().map(BundleKey));
+        groups.entry(key).or_default().push(summary);
+    }
+    groups
+        .into_iter()
+        .map(|(key, items)| ItemGroup {
+            group: match key {
+                Assigned::Value(BundleKey(bundle)) => bundle_label(&bundle),
+                Assigned::Unassigned => "no_bundle".to_string(),
+            },
+            items,
+        })
+        .collect()
+}
+
+/// A bundle as `wf task list --group-by bundle` orders them: by priority, none last, then by id.
+#[derive(PartialEq, Eq)]
+struct BundleKey(BundleRefView);
+
+impl BundleKey {
+    fn order(&self) -> (bool, Option<Priority>, BundleId) {
+        (self.0.priority.is_none(), self.0.priority, self.0.id)
+    }
+}
+
+impl PartialOrd for BundleKey {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for BundleKey {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.order().cmp(&other.order())
+    }
+}
+
 /// Groups `entries`, keeping their order inside each group.
-pub fn group_items(grouping: ItemGrouping, entries: Vec<ItemSummary>) -> Vec<ItemGroup> {
+pub fn group_items(grouping: TaskGrouping, entries: Vec<ItemSummary>) -> Vec<ItemGroup> {
     match grouping {
-        ItemGrouping::Label => group_by_label(entries),
-        ItemGrouping::Lane => collect_groups(
+        TaskGrouping::Bundle => group_by_bundle(entries),
+        TaskGrouping::Label => group_by_label(entries),
+        TaskGrouping::Lane => collect_groups(
             entries,
             |summary| Assigned::from(summary.lane.clone()),
             |lane| assigned_name(lane, "no_lane"),
         ),
-        ItemGrouping::Priority => collect_groups(
+        TaskGrouping::Priority => collect_groups(
             entries,
             |summary| Assigned::from(summary.priority.map(|priority| priority.to_string())),
             |priority| assigned_name(priority, "no_priority"),
         ),
-        ItemGrouping::State => {
+        TaskGrouping::State => {
             collect_groups(entries, |summary| summary.state, |state| state.to_string())
         }
-        ItemGrouping::Readiness => collect_groups(
+        TaskGrouping::Readiness => collect_groups(
             entries,
             |summary| match summary.readiness {
                 Some(readiness) => ReadinessGroup::Open(readiness),

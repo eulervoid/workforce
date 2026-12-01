@@ -4,14 +4,14 @@ use std::time::Duration;
 
 use crate::transcript::{self, Format, Printer, Verbosity};
 use anyhow::{anyhow, bail};
-use wf_core::id::{HashId, ItemId, SessionId};
+use wf_core::id::{HashId, SessionId, TaskId};
 use wf_core::name::ReviewStepName;
 use wf_core::review::step_names;
 use wf_daemon::proto::TranscriptCopy;
 use wf_harness::Permission;
 
 use crate::cli::{SessionCommand, SessionStartArgs};
-use crate::commands::{Scope, choose_item, emit};
+use crate::commands::{Scope, choose_task, emit};
 use crate::interactive::{self, Choice, Mode};
 use crate::render;
 use crate::view;
@@ -197,7 +197,7 @@ fn choose_session_or_item(
                 .map_err(|_| session_error)?;
             state
                 .sessions()
-                .filter(|session| session.item() == item)
+                .filter(|session| session.task() == item)
                 .max_by_key(|session| session.started())
                 .map(|session| session.id())
                 .ok_or_else(|| anyhow!("#{} has no sessions", item.short()))
@@ -224,7 +224,7 @@ fn start(
                 anyhow!("missing --agent; pass one, or set `default_agent` in the policy")
             })?,
     };
-    let item = choose_item(workspace, mode, args.item, Scope::Unclaimed)?;
+    let item = choose_task(workspace, mode, args.item, Scope::Unclaimed)?;
     let step = match args.step {
         Some(step) => Some(step),
         None => pick_review_step(workspace, mode, item)?,
@@ -263,7 +263,7 @@ fn start(
 fn pick_review_step(
     workspace: &Workspace,
     mode: Mode,
-    item: ItemId,
+    item: TaskId,
 ) -> anyhow::Result<Option<ReviewStepName>> {
     let Some((_, open)) = workspace.state().startable_reviews(item) else {
         return Ok(None);

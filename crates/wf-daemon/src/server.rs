@@ -539,7 +539,7 @@ mod tests {
             Call::Follow(Vec::new()),
             Call::StartSession {
                 agent: wf_core::name::AgentName::new("coder").unwrap(),
-                item: wf_core::id::ItemId::from(EventId::of(b"item")),
+                item: wf_core::id::TaskId::from(EventId::of(b"item")),
                 step: None,
             },
         ];

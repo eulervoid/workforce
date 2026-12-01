@@ -4,25 +4,24 @@ use super::activity::*;
 use super::stats::item_stats_lines;
 use super::table::table;
 use super::text::*;
-use crate::cli::ItemGrouping;
+use crate::cli::TaskGrouping;
 use crate::markdown;
 use crate::theme;
 use crate::transcript::Format;
 use crate::view::*;
 use wf_core::graph::Readiness;
 use wf_core::id::HashId;
-use wf_core::id::ItemId;
 use wf_core::inbox::InboxKind;
-use wf_core::item::ItemState;
+use wf_core::item::{BundleState, TaskState};
 
-pub(crate) fn state_icon(state: ItemState) -> &'static str {
+pub(crate) fn state_icon(state: TaskState) -> &'static str {
     match state {
-        ItemState::Draft => "◌",
-        ItemState::Open => "○",
-        ItemState::Active => "◐",
-        ItemState::Review => "◎",
-        ItemState::Done => "✓",
-        ItemState::Cancelled => "✗",
+        TaskState::Draft => "◌",
+        TaskState::Open => "○",
+        TaskState::Active => "◐",
+        TaskState::Review => "◎",
+        TaskState::Done => "✓",
+        TaskState::Cancelled => "✗",
     }
 }
 
@@ -39,7 +38,7 @@ fn readiness_icon(readiness: Readiness) -> &'static str {
 /// The icon of an item: its state's icon, or one for what it waits on: `⧗` an open blocker, `△`
 /// open change requests in review, `⚠` a cancelled dependency.
 pub fn item_icon(
-    state: ItemState,
+    state: TaskState,
     readiness: Option<Readiness>,
     waiting: Option<Waiting>,
 ) -> &'static str {
@@ -57,7 +56,7 @@ pub fn item_icon(
 
 /// The style of [`item_icon`]: its state's, or that of what the item waits on.
 pub fn item_icon_style(
-    state: ItemState,
+    state: TaskState,
     readiness: Option<Readiness>,
     waiting: Option<Waiting>,
 ) -> anstyle::Style {
@@ -92,8 +91,8 @@ pub fn item_choice(summary: &ItemSummary) -> String {
 /// blocker, on change requests or on a cancelled dependency gets that icon instead
 /// ([`item_icon`]). `suffix` follows the state.
 pub(super) fn item_label(
-    id: ItemId,
-    state: ItemState,
+    id: impl HashId,
+    state: TaskState,
     readiness: Option<Readiness>,
     waiting: Option<Waiting>,
     suffix: &str,
@@ -112,7 +111,38 @@ pub(super) fn item_label(
     )
 }
 
-const ITEM_COLUMNS: [&str; 5] = ["ITEM (STATE)", "PRIORITY", "TITLE", "STEPS", "BLOCKING"];
+/// `✓ #k3f7a2 (done)`: a task or a bundle that an item links to.
+fn link_label(link: &LinkView) -> String {
+    match link.state {
+        ItemStateView::Task(state) => item_label(link.id, state, None, None, ""),
+        ItemStateView::Bundle(state) => bundle_state_label(link.id, state, " · bundle"),
+    }
+}
+
+/// `○ #k3f7a2 (open)` for a bundle: the icon and color of the task state of the same name.
+pub(super) fn bundle_state_label(id: impl HashId, state: BundleState, suffix: &str) -> String {
+    let style = theme::bundle_state(state);
+    format!(
+        "{} {} {}{}{}{}",
+        paint(style, bundle_state_icon(state)),
+        id_label(id),
+        paint(theme::text_dimmed(), "("),
+        paint(style, state.name()),
+        paint(theme::text_dimmed(), suffix),
+        paint(theme::text_dimmed(), ")"),
+    )
+}
+
+pub(crate) fn bundle_state_icon(state: BundleState) -> &'static str {
+    match state {
+        BundleState::Draft => state_icon(TaskState::Draft),
+        BundleState::Open => state_icon(TaskState::Open),
+        BundleState::Done => state_icon(TaskState::Done),
+        BundleState::Cancelled => state_icon(TaskState::Cancelled),
+    }
+}
+
+const ITEM_COLUMNS: [&str; 5] = ["TASK (STATE)", "PRIORITY", "TITLE", "STEPS", "BLOCKING"];
 
 fn item_row(item: &ItemSummary) -> [String; 5] {
     let suffix = if item.archived { " · archived" } else { "" };
@@ -207,17 +237,24 @@ fn highlighted(text: &str, highlights: &[[usize; 2]]) -> String {
 }
 
 /// `◐ active (3)`: the group's icon and name, with the number of items.
-fn group_heading(grouping: ItemGrouping, group: &ItemGroup) -> String {
+fn group_heading(grouping: TaskGrouping, group: &ItemGroup) -> String {
     let Some(first) = group.items.first() else {
         return group.group.clone();
     };
     let (icon, heading_style) = match grouping {
-        ItemGrouping::State => (state_icon(first.state), theme::state(first.state)),
-        ItemGrouping::Readiness => match first.readiness {
+        TaskGrouping::State => (state_icon(first.state), theme::state(first.state)),
+        TaskGrouping::Readiness => match first.readiness {
             Some(readiness) => (readiness_icon(readiness), theme::readiness(readiness)),
             None => ("·", theme::text_dimmed()),
         },
-        ItemGrouping::Label | ItemGrouping::Lane | ItemGrouping::Priority => {
+        TaskGrouping::Bundle => match &first.bundle {
+            Some(bundle) => (
+                bundle_state_icon(bundle.state),
+                theme::bundle_state(bundle.state),
+            ),
+            None => ("·", theme::text_dimmed()),
+        },
+        TaskGrouping::Label | TaskGrouping::Lane | TaskGrouping::Priority => {
             ("·", theme::text_dimmed())
         }
     };
@@ -229,7 +266,7 @@ fn group_heading(grouping: ItemGrouping, group: &ItemGroup) -> String {
 }
 
 /// One table, so columns line up across groups; each group starts with a heading row.
-pub fn item_groups(grouping: ItemGrouping, groups: &[ItemGroup]) -> String {
+pub fn item_groups(grouping: TaskGrouping, groups: &[ItemGroup]) -> String {
     if groups.is_empty() {
         return "no items\n".to_string();
     }
@@ -485,7 +522,7 @@ fn link_lines(detail: &ItemDetail) -> Vec<String> {
             };
             lines.push(format!(
                 "  ↳ {label} {} \"{}\"{ignored}",
-                item_label(link.id, link.state, None, None, ""),
+                link_label(link),
                 link.title,
             ));
         }
@@ -498,7 +535,7 @@ fn link_lines(detail: &ItemDetail) -> Vec<String> {
         };
         lines.push(format!(
             "  ↳ references {what}{} \"{}\"",
-            item_label(link.id, link.state, None, None, ""),
+            link_label(link),
             link.title,
         ));
     }
@@ -682,8 +719,8 @@ mod tests {
 
     #[test]
     fn an_item_that_references_this_one_several_times_is_listed_once() {
-        use wf_core::id::{CommentId, HashId, ItemId};
-        use wf_core::item::ItemEntry;
+        use wf_core::id::{CommentId, HashId, TaskId};
+        use wf_core::item::TaskEntry;
         use wf_core::testing::*;
 
         let fixture = Fixture::new(1);
@@ -693,16 +730,16 @@ mod tests {
             now += 1_000;
             fixture.apply(state, 0, now, body)
         };
-        let target: ItemId = apply(&mut state, create("Target")).id().into();
+        let target: TaskId = apply(&mut state, create("Target")).id().into();
         let note = apply(&mut state, comment(target, "a note to point at"));
         let note = CommentId::from(note.id()).short();
         let mention = format!("see #{}", target.short());
-        let mut referencing = |title: &str, body: Option<&str>, comments: &[&str]| -> ItemId {
+        let mut referencing = |title: &str, body: Option<&str>, comments: &[&str]| -> TaskId {
             let created = match body {
                 Some(body) => create_with_body(title, body),
                 None => create(title),
             };
-            let item: ItemId = apply(&mut state, created).id().into();
+            let item: wf_core::id::TaskId = apply(&mut state, created).id().into();
             for text in comments {
                 apply(&mut state, comment(item, text));
             }
@@ -718,7 +755,7 @@ mod tests {
             &[&format!("see #{}/{note}", target.short())],
         );
 
-        let ItemEntry::Live(item) = state.item(target).unwrap() else {
+        let TaskEntry::Live(item) = state.task(target).unwrap() else {
             panic!()
         };
         let detail = crate::view::item_detail(
@@ -737,7 +774,7 @@ mod tests {
             .map(str::trim)
             .collect();
         backlinks.sort();
-        let line = |item: ItemId, rest: &str| format!("↳ referenced by #{}{rest}", item.short());
+        let line = |item: TaskId, rest: &str| format!("↳ referenced by #{}{rest}", item.short());
         let mut expected = vec![
             line(body_only, " \"Body only\""),
             line(everywhere, " \"Everywhere\""),
@@ -778,7 +815,7 @@ mod tests {
     }
 
     /// An item id that starts with `prefix`.
-    fn test_id(prefix: &str) -> ItemId {
+    fn test_id(prefix: &str) -> wf_core::id::TaskId {
         format!("{prefix:a<52}").parse().unwrap()
     }
 
@@ -791,7 +828,7 @@ mod tests {
             summary: crate::view::ItemSummary {
                 id: test_id("dm3q4j"),
                 title: title.to_string(),
-                state: ItemState::Open,
+                state: TaskState::Open,
                 priority: None,
                 readiness: None,
                 waiting: None,
@@ -800,6 +837,7 @@ mod tests {
                 labels: Vec::new(),
                 lane: None,
                 steps: None,
+                bundle: None,
                 archived: false,
             },
             body: Vec::new(),
@@ -818,9 +856,9 @@ mod tests {
             required_by: Vec::new(),
             references: vec![crate::view::ReferenceView {
                 item: crate::view::LinkView {
-                    id: test_id("kvb7vj"),
+                    id: test_id("kvb7vj").into(),
                     title: referenced.to_string(),
-                    state: ItemState::Open,
+                    state: ItemStateView::Task(TaskState::Open),
                     ignored: false,
                 },
                 comment: None,
@@ -836,7 +874,7 @@ mod tests {
     #[test]
     fn header_lines_continue_under_their_text() {
         let detail = detail_with_a_reference(
-            "Wrap the header of wf item show under its indent",
+            "Wrap the header of wf task show under its indent",
             "Wrap long activity lines under their indent",
         );
         let shown =
@@ -848,7 +886,7 @@ mod tests {
             shown,
             format!(
                 "○ #dm3q4j (open) Wrap the header of wf\n\
-                 \x20                item show under its\n\
+                 \x20                task show under its\n\
                  \x20                indent\n\
                  \x20 review=manual  recovery=standard\n\
                  \x20 @ada/coder/bh2m · created {date}\n\
@@ -863,7 +901,7 @@ mod tests {
         assert_eq!(
             shown,
             format!(
-                "○ #dm3q4j (open) Wrap the header of wf item show under its indent\n\
+                "○ #dm3q4j (open) Wrap the header of wf task show under its indent\n\
                  \x20 review=manual  recovery=standard\n\
                  \x20 @ada/coder/bh2m · created {time} · updated {time}\n\
                  \x20 ↳ references ○ #kvb7vj (open) \"Wrap long activity lines under their indent\"\n"
@@ -998,14 +1036,14 @@ mod tests {
 
     #[test]
     fn a_blocker_is_its_markdown_under_the_bar_alone() {
-        use wf_core::id::ItemId;
-        use wf_core::item::ItemEntry;
+        use wf_core::id::TaskId;
+        use wf_core::item::TaskEntry;
         use wf_core::testing::*;
 
         let fixture = Fixture::new(1);
         let mut state = fixture.state();
         let created = fixture.apply(&mut state, 0, 2_000, create("Blocked"));
-        let item: ItemId = created.id().into();
+        let item: TaskId = created.id().into();
         let blocked = fixture.apply(
             &mut state,
             0,
@@ -1014,7 +1052,7 @@ mod tests {
         );
         let events = [created, blocked];
 
-        let ItemEntry::Live(live) = state.item(item).unwrap() else {
+        let TaskEntry::Live(live) = state.task(item).unwrap() else {
             panic!()
         };
         let detail = crate::view::item_detail(
@@ -1050,16 +1088,16 @@ mod tests {
             now += 1_000;
             fixture.apply(state, 0, now, body)
         };
-        let mut item = |state: &mut wf_core::state::State, title: &str, to: ItemState| {
-            let item: ItemId = apply(state, create(title)).id().into();
+        let mut item = |state: &mut wf_core::state::State, title: &str, to: TaskState| {
+            let item: wf_core::id::TaskId = apply(state, create(title)).id().into();
             apply(state, moved(item, to));
             item
         };
-        let blocked = item(&mut state, "Asks which database", ItemState::Active);
-        let sent_back = item(&mut state, "Changes requested", ItemState::Review);
-        let answered = item(&mut state, "Blocker answered", ItemState::Active);
-        let reviewed = item(&mut state, "Changes resolved", ItemState::Review);
-        item(&mut state, "Nothing open", ItemState::Review);
+        let blocked = item(&mut state, "Asks which database", TaskState::Active);
+        let sent_back = item(&mut state, "Changes requested", TaskState::Review);
+        let answered = item(&mut state, "Blocker answered", TaskState::Active);
+        let reviewed = item(&mut state, "Changes resolved", TaskState::Review);
+        item(&mut state, "Nothing open", TaskState::Review);
         apply(&mut state, blocker(blocked, "Which database?"));
         apply(&mut state, change_request(sent_back, "Add a test"));
         let question = apply(&mut state, blocker(answered, "Which database?"));
@@ -1075,7 +1113,7 @@ mod tests {
 
         let graph = state.dependency_graph();
         let items: Vec<ItemSummary> = state
-            .items()
+            .tasks()
             .map(|view| summary(&state, &graph, view))
             .collect();
         let mut icons: Vec<(&str, &str)> = items

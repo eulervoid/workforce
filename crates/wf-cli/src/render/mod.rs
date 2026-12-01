@@ -2,6 +2,7 @@
 
 mod activity;
 mod agent;
+mod bundle;
 mod item;
 mod stats;
 mod status;
@@ -10,6 +11,7 @@ mod text;
 
 pub use activity::{event_line, event_line_for};
 pub use agent::{agent_detail, agent_detail_for};
+pub use bundle::{bundle_choice, bundle_detail, bundle_detail_for, bundle_list};
 pub(crate) use item::state_icon;
 pub use item::{
     flag_detail_for, item_choice, item_detail, item_detail_for, item_groups, item_icon,

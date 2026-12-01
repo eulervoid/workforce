@@ -3,7 +3,7 @@
 use std::sync::{Arc, Weak};
 
 use n0_future::boxed::BoxFuture;
-use wf_core::id::{ItemId, SessionId, WorkforceId};
+use wf_core::id::{SessionId, TaskId, WorkforceId};
 use wf_core::session::CommentSnapshot;
 use wf_net::{ChangesAnswer, ChangesRequest, DiffAnswer, SourceError, TranscriptAnswer, WorkAt};
 
@@ -26,7 +26,7 @@ impl wf_net::QuerySource for QueryResponder {
     fn diff(
         &self,
         workforce: WorkforceId,
-        item: ItemId,
+        item: TaskId,
         since: Option<WorkAt>,
     ) -> BoxFuture<Result<DiffAnswer, SourceError>> {
         let daemon = self.0.clone();
@@ -39,7 +39,7 @@ impl wf_net::QuerySource for QueryResponder {
     fn snapshot(
         &self,
         workforce: WorkforceId,
-        item: ItemId,
+        item: TaskId,
         at: CommentSnapshot,
     ) -> BoxFuture<Result<DiffAnswer, SourceError>> {
         let daemon = self.0.clone();

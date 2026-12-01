@@ -71,7 +71,7 @@ the origin's CI decides (they still run when the agent submits).
 
 While the pull request is open, the item stays in `review` and **waits at origin**:
 
-- `wf item show` says `merging: waits at origin · <what it waits for> · <url>`;
+- `wf task show` says `merging: waits at origin · <what it waits for> · <url>`;
 - `wf status` lists each open pull request with its item;
 - the dashboard lists them under AT ORIGIN on the Now tab, and `b` on one, or on its item, opens it
   in the browser.

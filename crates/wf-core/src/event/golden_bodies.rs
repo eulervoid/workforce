@@ -14,7 +14,7 @@ const FIXTURE: &str = include_str!("golden_bodies.txt");
 
 /// Every tag of `mod tag`. A tag missing here is not covered; the test below fails for one that
 /// has no line.
-const ALL_TAGS: [u16; 29] = [
+const ALL_TAGS: [u16; 32] = [
     tag::GENESIS,
     tag::POLICY_SET,
     tag::AGENT_DEFINED,
@@ -23,10 +23,10 @@ const ALL_TAGS: [u16; 29] = [
     tag::DEVICE_BOUND,
     tag::DEVICE_PROFILE,
     tag::FORK_ANNOUNCED,
-    tag::ITEM_CREATED,
-    tag::ITEM_EDITED,
-    tag::ITEM_MOVED,
-    tag::ITEM_LINKED,
+    tag::TASK_CREATED,
+    tag::TASK_EDITED,
+    tag::TASK_MOVED,
+    tag::TASK_LINKED,
     tag::ITEM_ARCHIVED,
     tag::ITEM_UNARCHIVED,
     tag::COMMENTED,
@@ -42,6 +42,9 @@ const ALL_TAGS: [u16; 29] = [
     tag::MEMBER_JOINED,
     tag::SESSION_TIME,
     tag::CHECK_RUN,
+    tag::BUNDLE_CREATED,
+    tag::BUNDLE_EDITED,
+    tag::BUNDLE_MOVED,
     tag::HOLD_PLACED,
     tag::HOLD_LIFTED,
 ];
@@ -101,8 +104,9 @@ fn bodies() -> Vec<EventBody> {
     let device = DeviceSigner::from_bytes(&[2; 32]).unwrap();
     let invite = InviteSigner::generate([6; 32]);
     let workforce = WorkforceId::from(EventId::of(b"workforce"));
-    let item = ItemId::from_bytes([1; 32]);
+    let item = TaskId::from_bytes([1; 32]);
     let session = SessionId::from_bytes([2; 32]);
+    let bundle = BundleId::from_bytes([7; 32]);
     let comment = CommentId::from_bytes([3; 32]);
     let commit = CommitId::Git("00112233445566778899aabbccddeeff00112233".parse().unwrap());
     let agent = AgentName::new("coder").unwrap();
@@ -186,7 +190,7 @@ fn bodies() -> Vec<EventBody> {
                 members: vec![principal.key()],
             },
         )),
-        EventBody::ItemCreated(ItemCreated {
+        EventBody::TaskCreated(TaskCreated {
             title: "t".into(),
             body: "- [ ] step".into(),
             priority: Some(Priority::P2),
@@ -195,29 +199,29 @@ fn bodies() -> Vec<EventBody> {
             requires: vec![Requirement::new("gpu").unwrap()],
             review: Some(ReviewLevelName::new("strict").unwrap()),
             recovery: Some(RecoveryLevelName::new("diagnose").unwrap()),
-            state: ItemState::Draft,
+            state: TaskState::Draft,
         }),
-        EventBody::ItemEdited(ItemEdited {
-            item,
+        EventBody::TaskEdited(TaskEdited {
+            task: item,
             changes: vec![Change::Title("new".into()), Change::Priority(None)],
         }),
-        EventBody::ItemMoved(ItemMoved {
-            item,
-            to: ItemState::Active,
+        EventBody::TaskMoved(TaskMoved {
+            task: item,
+            to: TaskState::Active,
             by_session: Some(session),
             because: Some(comment),
         }),
-        EventBody::ItemLinked(ItemLinked {
-            item,
+        EventBody::TaskLinked(TaskLinked {
+            task: item,
             depends_on: SetChange::Remove {
-                value: ItemId::from_bytes([4; 32]),
+                value: TaskId::from_bytes([4; 32]),
                 observed: vec![EventId::from_bytes([5; 32])],
             },
         }),
-        EventBody::ItemArchived(ItemRef { item }),
-        EventBody::ItemUnarchived(ItemRef { item }),
+        EventBody::ItemArchived(ItemRef { item: item.into() }),
+        EventBody::ItemUnarchived(ItemRef { item: item.into() }),
         EventBody::Commented(Commented {
-            item,
+            item: item.into(),
             text: "why".into(),
             kind: CommentKind::ChangeRequest,
             resolves: vec![comment],
@@ -234,7 +238,7 @@ fn bodies() -> Vec<EventBody> {
         }),
         EventBody::SessionStarted(SessionStarted {
             agent: agent.clone(),
-            item,
+            task: item,
             role: SessionRole::Review {
                 commit: Some(commit),
                 step: Some(ReviewStepName::new("security").unwrap()),
@@ -247,14 +251,14 @@ fn bodies() -> Vec<EventBody> {
             head: Some(commit),
         }),
         EventBody::Reviewed(Reviewed {
-            item,
+            task: item,
             commit: Some(commit),
             verdict: Verdict::RequestChanges,
             because: Some(comment),
             round_limit_reached: Some(3),
         }),
         EventBody::Merged(Merged {
-            item,
+            task: item,
             reviewed: commit,
             commit,
             onto: Some(commit),
@@ -263,7 +267,7 @@ fn bodies() -> Vec<EventBody> {
             commit,
             onto: commit,
         }),
-        EventBody::MergeClaimed(MergeClaimed { item, commit }),
+        EventBody::MergeClaimed(MergeClaimed { task: item, commit }),
         EventBody::WorkforceRenamed(signed_by(
             &principal,
             workforce,
@@ -308,7 +312,7 @@ fn bodies() -> Vec<EventBody> {
             },
         }),
         EventBody::MentionsRead(MentionsRead {
-            item,
+            item: item.into(),
             up_to: comment,
         }),
         EventBody::InviteCreated(signed_by(
@@ -353,7 +357,7 @@ fn bodies() -> Vec<EventBody> {
             },
         }),
         EventBody::CheckRun(CheckRun {
-            item,
+            task: item,
             stage: CheckStage::Submission { session },
             waited_ms: 30_000,
             checks: vec![
@@ -379,7 +383,7 @@ fn bodies() -> Vec<EventBody> {
             ],
         }),
         EventBody::CheckRun(CheckRun {
-            item,
+            task: item,
             stage: CheckStage::Merge,
             waited_ms: 0,
             checks: vec![CheckTime {
@@ -400,6 +404,29 @@ fn bodies() -> Vec<EventBody> {
         }),
         EventBody::HoldLifted(HoldLifted {
             hold: EventId::of(b"hold"),
+        }),
+        EventBody::BundleCreated(BundleCreated {
+            title: "Several principals".into(),
+            body: "The goal".into(),
+            priority: Some(Priority::P1),
+            state: BundleState::Draft,
+        }),
+        EventBody::BundleEdited(BundleEdited {
+            bundle,
+            changes: vec![
+                BundleChange::Title("new".into()),
+                BundleChange::Body("plan".into()),
+                BundleChange::Priority(None),
+            ],
+        }),
+        EventBody::BundleMoved(BundleMoved {
+            bundle,
+            to: BundleState::Cancelled,
+            because: Some(comment),
+        }),
+        EventBody::TaskEdited(TaskEdited {
+            task: item,
+            changes: vec![Change::Bundle(Some(bundle)), Change::Bundle(None)],
         }),
     ]
 }

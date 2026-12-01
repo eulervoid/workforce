@@ -64,7 +64,7 @@ it; when they diverge, it says what to run.
 Add an item. The `- [ ]` lines are **steps** the agent ticks off and reports on:
 
 ```sh
-wf item add --title "Parse durations in policy" --priority P1 --body "$(cat <<'EOF'
+wf task add --title "Parse durations in policy" --priority P1 --body "$(cat <<'EOF'
 Accept `2h`, `30m` and `1h30m` wherever the policy takes a duration.
 
 - [ ] Parse durations with humantime
@@ -75,7 +75,7 @@ EOF
 ```
 ```
 created #k3f7ab
- ITEM (STATE)      PRIORITY  TITLE                      STEPS  BLOCKING
+ TASK (STATE)      PRIORITY  TITLE                      STEPS  BLOCKING
  ○ #k3f7ab (open)  P1        Parse durations in policy  0/3
 ```
 
@@ -97,14 +97,14 @@ wf inbox
 ```
 ```
  WAITING           ITEM     TITLE                      WHAT
- principal_review  #k3f7ab  Parse durations in policy  review of 3e8a1c4f: `wf item diff`, then `wf review`
+ principal_review  #k3f7ab  Parse durations in policy  review of 3e8a1c4f: `wf task diff`, then `wf review`
 ```
 
 Look at the work, then approve it or send it back:
 
 ```sh
-wf item show k3f7                # the item, its comments, the agent's reports
-wf item diff k3f7                # the diff, in your pager
+wf task show k3f7                # the item, its comments, the agent's reports
+wf task diff k3f7                # the diff, in your pager
 
 wf review k3f7 --approve         # merged into main as `Merge #k3f7ab: Parse durations in policy`
 
@@ -125,9 +125,9 @@ wf status                        # a summary, and what to do next
 wf log --follow                  # the events as they arrive; --item for one item
 
 # Items
-wf item list --ready             # what can be worked on now
-wf item add --draft --title "…"  # held back until `wf item open`
-wf item link k3f7 --depends-on x7k2      # k3f7 starts once x7k2 is done
+wf task list --ready             # what can be worked on now
+wf task add --draft --title "…"  # held back until `wf task open`
+wf task link k3f7 --depends-on x7k2      # k3f7 starts once x7k2 is done
 wf comment k3f7 "Use PolicyError." --resolve q4tz    # answer a blocker
 
 # Sessions
@@ -148,7 +148,7 @@ out the item or session, and prints machine-readable output with `--json`.
 wf agent add reviewer --harness codex --capability review    # an agent that can review
 wf harness models claude-code                                # the models a harness offers
 wf device edit --max-sessions 3 --agent cecilia=2            # what this machine runs
-wf item add --title "…" --review light                       # reviewed by an agent, not by you
+wf task add --title "…" --review light                       # reviewed by an agent, not by you
 wf policy edit                   # lanes, task defaults, review and recovery levels, the merge target
 ```
 
@@ -179,7 +179,7 @@ See [machines.md](docs/guide/machines.md#adding-a-member) for how a member diffe
 
 ## Guides
 
-- [items.md](docs/guide/items.md): states, steps, dependencies, comments, blockers, change requests
+- [tasks.md](docs/guide/tasks.md): states, steps, dependencies, comments, blockers, change requests
 - [agents.md](docs/guide/agents.md): harnesses, defining agents, reviewers and supervisors, sessions
 - [review-and-merge.md](docs/guide/review-and-merge.md): review levels, your review, the merge, recovery
 - [dashboard.md](docs/guide/dashboard.md): the dashboard and its keys, `wf inbox`, `wf status`, `wf log`

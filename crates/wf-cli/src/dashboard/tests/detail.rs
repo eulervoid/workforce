@@ -3,12 +3,12 @@
 use super::support::*;
 use crate::dashboard::app::{App, NowRow};
 use ratatui::crossterm::event::KeyCode;
-use wf_core::id::{ItemId, SessionId};
+use wf_core::id::{SessionId, TaskId};
 
 #[test]
 fn a_long_item_shows_how_far_down_it_is_scrolled_and_keeps_off_the_right_edge() {
     let mut app = app();
-    let spans = ItemId::from_bytes([2; 32]);
+    let spans = TaskId::from_bytes([2; 32]);
     app.open_item(spans);
     let mut snapshot = snapshot();
     // A word too long for the pane, then twelve short lines.
@@ -45,7 +45,7 @@ fn a_long_item_shows_how_far_down_it_is_scrolled_and_keeps_off_the_right_edge() 
 #[test]
 fn a_line_as_wide_as_the_laid_out_item_stays_one_line() {
     let mut app = app();
-    let spans = ItemId::from_bytes([2; 32]);
+    let spans = TaskId::from_bytes([2; 32]);
     app.open_item(spans);
     screen(&mut app, 60, 10);
     // Words filling exactly the width the item is laid out for.
@@ -64,7 +64,7 @@ fn a_line_as_wide_as_the_laid_out_item_stays_one_line() {
 #[test]
 fn rendered_markdown_is_laid_out_at_the_width_it_was_rendered_for() {
     let mut app = app();
-    let spans = ItemId::from_bytes([2; 32]);
+    let spans = TaskId::from_bytes([2; 32]);
     app.open_item(spans);
     screen(&mut app, 60, 10);
     // Bold words fill each line up to the width; their escape codes take no columns.
@@ -85,7 +85,7 @@ fn rendered_markdown_is_laid_out_at_the_width_it_was_rendered_for() {
 #[test]
 fn an_item_that_fits_shows_no_position() {
     let mut app = app();
-    let spans = ItemId::from_bytes([2; 32]);
+    let spans = TaskId::from_bytes([2; 32]);
     app.open_item(spans);
     let mut snapshot = snapshot();
     snapshot.in_view = Some(item_in_view(spans, "line 1\nline 2\n".to_owned(), None));
@@ -133,18 +133,18 @@ fn an_indicator_on_the_selection_has_its_background() {
 
 #[test]
 fn a_list_inside_a_step_lines_up_under_the_step_text() {
-    use wf_core::item::ItemEntry;
+    use wf_core::item::TaskEntry;
     use wf_core::testing::*;
 
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
     let body = "- [ ] Render the item detail of the dashboard for its reader\n  - first a bullet long enough to wrap in the pane of the item\n  - second\n";
     let created = fixture.apply(&mut state, 0, 1_000, create_with_body("Steps", body));
-    let id: ItemId = created.id().into();
+    let id: TaskId = created.id().into();
     let mut app = app();
     app.open_item(id);
     screen(&mut app, 60, 20);
-    let ItemEntry::Live(item) = state.item(id).unwrap() else {
+    let TaskEntry::Live(item) = state.task(id).unwrap() else {
         panic!()
     };
     let text = crate::render::item_detail_for(
@@ -176,13 +176,13 @@ fn a_list_inside_a_step_lines_up_under_the_step_text() {
 #[test]
 fn a_line_too_wide_for_the_view_continues_under_its_indent() {
     use wf_core::identity::Actor;
-    use wf_core::item::ItemEntry;
+    use wf_core::item::TaskEntry;
     use wf_core::testing::*;
 
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
     let created = fixture.apply(&mut state, 0, 1_000, create("Format"));
-    let id: ItemId = created.id().into();
+    let id: TaskId = created.id().into();
     // As `cargo fmt` says it: a path and a line of code, each wider than the view.
     let path = "Diff in /Users/ada/workforce/crates/wf-cli/src/dashboard/draw/mod.rs:649:";
     let code = "-    let rows = break_line(line, width).into_iter().collect::<Vec<_>>();";
@@ -209,7 +209,7 @@ fn a_line_too_wide_for_the_view_continues_under_its_indent() {
     let mut app = app();
     app.open_item(id);
     screen(&mut app, 60, 60);
-    let ItemEntry::Live(item) = state.item(id).unwrap() else {
+    let TaskEntry::Live(item) = state.task(id).unwrap() else {
         panic!()
     };
     let text = crate::render::item_detail_for(

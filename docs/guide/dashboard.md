@@ -52,7 +52,7 @@ Piped, plain `wf` prints the help instead; `wf log --follow` prints the event st
 | Tab | What it shows |
 |---|---|
 | `1 Now` | **Waiting on you**: permission requests (`?`), blockers (`⧗`), reviews (`◎`), and other entries of `wf inbox` (`•`). **Mentions** (`@`): comments that mention you, which you have neither answered nor marked read; they are information, not something that holds work up. **Working**: live sessions (`◆`) and parked ones (`◇`), each with what it is doing right now and how much of its context it has used. **Merge checks**: approved work on its way into the target branch, while there is any: the check running on the merge and for how long (or a check that failed there, running again on the target alone to tell whose fault it is), or the item it waits behind; `enter` opens the item, which says the same on its `merging:` line. An item leaves the section once merged, or once a failing check sent it back with a change request. **At origin**: in merge mode `origin`, the approved items whose pull request is open at the origin, with what it waits for, as far as GitHub says (a required review, a failing check), and its URL; one that waits for you is also under **Waiting on you** (`⇡`), and `b` opens it in the browser. **Needs attention**: the flags of `wf status`, such as stranded items. The tab label counts what waits on you |
-| `2 Items` | the live items, grouped by state (drafts first), lane or priority, sorted by priority, creation or merge as `wf item list --sort` does, with their steps and priority |
+| `2 Items` | the live items, grouped by state (drafts first), lane or priority, sorted by priority, creation or merge as `wf task list --sort` does, with their steps and priority |
 | `3 Agents` | this week's numbers, and each agent with its load and its live and latest sessions |
 | `4 Log` | the event stream, as `wf log --follow` prints it |
 
@@ -63,7 +63,7 @@ Each tab is a list with a detail. From 120 columns the detail sits right of the 
 selection; narrower, `enter` opens it and `esc` goes back. An item's detail shows its body, steps,
 comments and history; a session's detail is its live transcript, fetched from the machine it runs
 on when that is another of yours; one further right is the diff of the
-item's work, as `wf item diff` computes it, against the target or, once merged, as its merge brought
+item's work, as `wf task diff` computes it, against the target or, once merged, as its merge brought
 it in: a header for each file with what it adds and removes, then its hunks, each line with its
 numbers before and after.
 
@@ -143,7 +143,7 @@ session that is open.
 | `e` | edit the item in `$EDITOR` |
 | `i` | on a session or a diff: open its item |
 | `f` | on a session: the full transcript, without the abridged tool output |
-| `o` / `O` / `F` / `/` | on the Items tab: grouping, order, readiness filter (ready, blocked, stranded), search the items as you type: every word in the title, or the start of an id (`#` optional); start with `//` to search the full text, the title, body and comments, as `wf item search` does. The footer shows `/` or `//` before the words, and while you type, what is searched; `esc` clears |
+| `o` / `O` / `F` / `/` | on the Items tab: grouping, order, readiness filter (ready, blocked, stranded), search the items as you type: every word in the title, or the start of an id (`#` optional); start with `//` to search the full text, the title, body and comments, as `wf task search` does. The footer shows `/` or `//` before the words, and while you type, what is searched; `esc` clears |
 | `space`, `J` / `K` (or `shift ↑/↓`) | on the Items tab: mark the item under the cursor, or every item passed over; see [Changing several items](#changing-several-items) |
 | `/` | on the Log tab: filter the events |
 | `ctrl+g` | carry what you are typing in the footer to `$EDITOR` |
@@ -189,7 +189,7 @@ drops it, and the verdict (`R`, or `v` on the item) sends them all with it, so t
 review. Change requests on lines take the place of the ones written in `$EDITOR`; approving is refused
 while there are some. With no review waiting, a comment on lines is posted at once.
 
-A comment on lines names the commit, the file and the lines, and quotes them; `wf item show`, `wf log`
+A comment on lines names the commit, the file and the lines, and quotes them; `wf task show`, `wf log`
 and the agent's brief show it as `src/lib.rs:12-14 at a8d49484` with the lines above its text. In the
 diff, comments of the log show under their lines, or, when they are about an earlier commit, under the
 header of their file, outdated, with the lines they quote.
@@ -251,7 +251,7 @@ What waits on you, as a table:
 ```
 $ wf inbox
  WAITING           ITEM     TITLE                          WHAT
- principal_review  #rz7rl6  Disk budget for build caches   review of c0e32354: `wf item diff`, then `wf review`
+ principal_review  #rz7rl6  Disk budget for build caches   review of c0e32354: `wf task diff`, then `wf review`
  blocker           #x7k2ab  Fix error spans                blocker q4tz: answer with `wf comment x7k2ab "..." --resolve q4tz`
 ```
 
@@ -260,10 +260,10 @@ The `WHAT` column says what to do. The kinds:
 | Kind | What waits | How to answer |
 |---|---|---|
 | `blocker` | a question or a wait that someone has to resolve | `wf comment <item> "<answer>" --resolve <comment>` |
-| `principal_review` | your step of a review, or a review that reached its round limit | `wf item diff <item>`, then `wf review <item> --approve` or `--request-changes` |
+| `principal_review` | your step of a review, or a review that reached its round limit | `wf task diff <item>`, then `wf review <item> --approve` or `--request-changes` |
 | `recovery` | sessions that did not finish, and the item's recovery level leaves it to you | comment with what to do differently, or `wf session start <item>` |
 | `mention` | a comment that mentions you | `wf comment <item> "<answer>"`, or anything else you do to the item |
-| `draft` | a draft an agent wrote down beside its item | `wf item open <item>` to release it, edit or comment on it, or `wf item cancel <item>` |
+| `draft` | a draft an agent wrote down beside its item | `wf task open <item>` to release it, edit or comment on it, or `wf task cancel <item>` |
 | `permission` | an agent waits for an answer | `wf session allow <session>` or `deny` |
 
 `wf inbox` shows permission requests while the daemon runs. These are the entries the dashboard's Now tab
@@ -313,7 +313,7 @@ time from start to done, the median cost of a done item, the attempts that faile
 requests a merge. Then it lists each agent that had sessions, with what they used, and each item
 that had sessions, archived ones included: its sessions, its submissions (each a round of review),
 its change requests, the time from its first work session to done, and its tokens and cost. The
-items with the most rounds come first. `wf item show` prints the same for one item, and each
+items with the most rounds come first. `wf task show` prints the same for one item, and each
 session's own count on the line of its end in the activity.
 
 What sessions used is counted by the daemon of the machine that ran them once they end, so a
@@ -337,7 +337,7 @@ it and the parts can add up to more than the tools. `wf stats` shows the model, 
 top three commands of each agent. Sessions counted before wf counted tool time are counted again
 when the daemon starts; until then they are `time not counted yet`, not time without tools.
 
-`wf item show` also says what the merge checks took, from each run the daemon wrote at submission
+`wf task show` also says what the merge checks took, from each run the daemon wrote at submission
 and at the merge: `checks 3 runs in 12m (2 at submission, 1 at the merge): test 10m, clippy 2m ·
 2 skipped, passed on the same tree · 1m waiting for the check worktree`. A failed check's run on
 the target's own tree counts with it. And it says where the item's own time went: `item 2h00m

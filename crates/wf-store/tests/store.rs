@@ -374,11 +374,11 @@ fn startup_with_100k_events_and_a_snapshot_is_fast() {
             }
             (3..=5, Some(item)) => edit(item, Change::Title(format!("renamed {index}"))),
             (6..=7, Some(item)) => comment(item, "progress note @ada"),
-            (_, Some(item)) => moved(item, ItemState::Active),
+            (_, Some(item)) => moved(item, TaskState::Active),
         };
         let event = fixture.author(&state, 0, now, body);
         state.receive(event.clone(), Trust::Stored).unwrap();
-        if matches!(event.content.body, EventBody::ItemCreated(_)) {
+        if matches!(event.content.body, EventBody::TaskCreated(_)) {
             items.push(event.id().into());
         }
         batch.push(event);
@@ -512,7 +512,7 @@ fn a_fork_is_created_complete_from_the_replica_it_was_made_from() {
 
     let reopened = Replica::open(open(&child_directory), genesis.id().into()).unwrap();
     assert!(!reopened.state().history_incomplete());
-    assert_eq!(reopened.state().items().count(), 20);
+    assert_eq!(reopened.state().tasks().count(), 20);
 }
 
 #[test]

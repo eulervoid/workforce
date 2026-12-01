@@ -6,7 +6,7 @@ use std::path::Path;
 
 use jiff::Timestamp;
 use wf_core::event::{Event, EventBody};
-use wf_core::id::{CommentId, HashId, ItemId, SessionId, WorkforceId};
+use wf_core::id::{CommentId, HashId, SessionId, TaskId, WorkforceId};
 use wf_core::session::{CommentSnapshot, CommitId, GitOid, SessionRole, SnapshotChanges};
 use wf_harness::{Direction, TranscriptEntry};
 use wf_vcs::{GitCli, Snapshot};
@@ -150,7 +150,7 @@ fn is_prompt(entry: &TranscriptEntry) -> bool {
 /// commit the session started on; `None` when it did not keep that.
 fn changes(
     workforce_directory: &Path,
-    item: ItemId,
+    item: TaskId,
     session: SessionId,
     snapshot: &Snapshot,
 ) -> Result<Option<SnapshotChanges>, wf_vcs::VcsError> {
@@ -192,7 +192,7 @@ impl Daemon {
         &self,
         workforce: WorkforceId,
         loaded: &Loaded,
-        item: ItemId,
+        item: TaskId,
         session: SessionId,
         point: SnapshotPoint,
     ) {
@@ -257,7 +257,7 @@ impl Daemon {
     pub(super) async fn record_start(
         &self,
         workforce: WorkforceId,
-        item: ItemId,
+        item: TaskId,
         session: SessionId,
         head: CommitId,
     ) {
@@ -293,12 +293,12 @@ impl Daemon {
         let Some(folded) = state.session(session) else {
             return;
         };
-        if folded.role() != SessionRole::Work || folded.item() != comment.item || !folded.is_live()
+        if folded.role() != SessionRole::Work || folded.task() != comment.item || !folded.is_live()
         {
             return;
         }
         let point = SnapshotPoint::Comment(CommentId::from(event.id()));
-        self.snapshot_work(workforce, loaded, comment.item, session, point)
+        self.snapshot_work(workforce, loaded, folded.task(), session, point)
             .await;
     }
 }

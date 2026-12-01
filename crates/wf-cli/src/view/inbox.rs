@@ -57,9 +57,9 @@ pub fn inbox_views(state: &State, own: DeviceKey, kept: DaemonKept) -> Vec<Inbox
     entries.extend(super::waiting_at_origin(state, merges).into_iter().map(
         |(item, pull_request)| InboxEntryView {
             kind: InboxKind::AtOrigin,
-            item: Some(item),
+            item: Some(item.into()),
             session: None,
-            title: state.inbox_title(item),
+            title: state.inbox_title(item.into()),
             what: pull_request.what_waits(),
             passed: Vec::new(),
             url: Some(pull_request.url),
@@ -80,9 +80,11 @@ pub fn inbox_views(state: &State, own: DeviceKey, kept: DaemonKept) -> Vec<Inbox
         let session = state.session(request.session);
         InboxEntryView {
             kind: InboxKind::Permission,
-            item: session.map(|session| session.item()),
+            item: session.map(|session| session.task().into()),
             session: Some(request.session),
-            title: session.map_or_else(String::new, |session| state.inbox_title(session.item())),
+            title: session.map_or_else(String::new, |session| {
+                state.inbox_title(session.task().into())
+            }),
             what: permission_waits(
                 session.map(|session| session.agent().name.as_str()),
                 &request.what,

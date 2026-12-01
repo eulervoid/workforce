@@ -359,7 +359,7 @@ priority.p1 = "bold yellow"
 
 `background` and `text` apply to the dashboard only: printed output stays in the terminal's own
 colours, where a background would break as soon as it scrolls. Without a terminal, wf prints no
-colours at all, whatever the theme. `wf item diff` uses git's own colours.
+colours at all, whatever the theme. `wf task diff` uses git's own colours.
 
 `wf` reads `[theme]` when it starts, so a change shows in the next command or dashboard. Unlike the
 rest of the file, a mistake in it does not stop `wf`: it warns, naming the key, and uses the

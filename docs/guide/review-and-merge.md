@@ -15,8 +15,8 @@ The default policy has five levels, from least to most strict:
 | `critical` | an agent with `review` and `strong-model`, then you |
 | `manual` | you alone; the default for tasks |
 
-An item gets the level of the policy's `[tasks]` unless it names one: `wf item add --review light`,
-or later `wf item edit k3f7 --review critical` (`--review default` goes back to the policy's). An agent may raise
+An item gets the level of the policy's `[tasks]` unless it names one: `wf task add --review light`,
+or later `wf task edit k3f7 --review critical` (`--review default` goes back to the policy's). An agent may raise
 the level of the item it works on, never lower it. You can change the levels, or add your own, in the
 [policy](policy.md#review-levels).
 
@@ -28,7 +28,7 @@ says so, and names the step when it has a name.
 
 When a level has an entry of several steps, the daemon starts one review session for each open step,
 as agents and machines have room, so three steps need three agents (an agent never takes two steps of
-one entry). `wf item show` and the dashboard tell where they stand:
+one entry). `wf task show` and the dashboard tell where they stand:
 
 ```
 review: awaiting security, style; general approved
@@ -49,22 +49,22 @@ A step of yours waits in `wf inbox` and on the dashboard's first tab:
 
 ```
  WAITING           ITEM     TITLE                      WHAT
- principal_review  #k3f7ab  Parse durations in policy  review of 3e8a1c4f: `wf item diff`, then `wf review`
+ principal_review  #k3f7ab  Parse durations in policy  review of 3e8a1c4f: `wf task diff`, then `wf review`
 ```
 
 Look at the work:
 
 ```sh
-wf item show k3f7                # what the agent reported, step by step
-wf item diff k3f7                # the diff, through git: your pager, colors and diff config apply
-wf item diff k3f7 --stat         # anything after the item goes to `git diff`, such as `-- src/`
-wf item checkout k3f7            # fetch the work and put your main checkout on it, detached, to build and try it
-wf item checkout -               # and back to where it was
-cd $(wf item path k3f7)          # or go to the repository its agent works in
+wf task show k3f7                # what the agent reported, step by step
+wf task diff k3f7                # the diff, through git: your pager, colors and diff config apply
+wf task diff k3f7 --stat         # anything after the item goes to `git diff`, such as `-- src/`
+wf task checkout k3f7            # fetch the work and put your main checkout on it, detached, to build and try it
+wf task checkout -               # and back to where it was
+cd $(wf task path k3f7)          # or go to the repository its agent works in
 ```
 
-`wf item diff` shows what the work changes since it left the target. Once the item is merged, it shows
-what the merge brought into the target, however far the target moved since, and `wf item checkout`
+`wf task diff` shows what the work changes since it left the target. Once the item is merged, it shows
+what the merge brought into the target, however far the target moved since, and `wf task checkout`
 still checks out the work itself. While the branch has no commits ahead of the target, it says the
 agent has not made any commits; with `--json`, `committed` is then `null`, where commits that change nothing
 give an empty one.
@@ -78,7 +78,7 @@ through your pager in turn, the committed part first. Only commits carry over to
 and are what review and merge see.
 
 ```sh
-wf item diff k3f7 --at 5mq2      # the work when comment 5mq2 was written, committed and uncommitted apart
+wf task diff k3f7 --at 5mq2      # the work when comment 5mq2 was written, committed and uncommitted apart
 ```
 
 `--at` shows the work at a comment: for a comment by the agent's work session, its files as they
@@ -86,7 +86,7 @@ were when it wrote it; for a comment that resolves a blocker the session parked 
 when it parked, which is what the one answering saw. The machine the session ran on answers, as for
 the live diff.
 
-When the agent's session runs on another of your machines, `wf item diff` asks that machine through
+When the agent's session runs on another of your machines, `wf task diff` asks that machine through
 the daemon and prints what it has committed and its uncommitted part, saying which device it came from; `--json` has the
 device in `device`. Git's own options and pager do not apply to it. A machine that cannot be reached is
 said as such, not as a missing branch; the diff of an item with no running session is read here.
@@ -126,7 +126,7 @@ last acted on it, the next request for changes leaves it in review, and `wf inbo
  principal_review  #k3f7ab  Parse durations in policy  changes requested again after 3 rounds, the round limit: approve with `wf review --approve`, send it back with `wf review --request-changes`, or edit or cancel it
 ```
 
-`wf item show` quotes the open change requests. Approving merges the work as it is and resolves the
+`wf task show` quotes the open change requests. Approving merges the work as it is and resolves the
 agents' open change requests, since you overruled them, so that work the merge sends back (a check
 that fails, a conflict) is not held up by them:
 
@@ -158,7 +158,7 @@ follow each other on their own, where one fast-forwards the other:
   a hint in `wf status` and the dashboard's header, until you commit or stash them, or run
   `git pull`. With another branch checked out, `main` moves alone.
 * **Ahead**, your `main` has commits wf's lacks: the commands that lead to agents starting from it,
-  `wf item add`, `wf item open`, `wf session start`, and the dashboard when it starts or opens an
+  `wf task add`, `wf task open`, `wf session start`, and the dashboard when it starts or opens an
   item, push it to `wf` first, as `git push wf main` would: `main: pushed 2 commits to wf`. Other
   commands warn on stderr until then, `wf status` says it first in `next:`, and the dashboard's header
   has it.
@@ -234,7 +234,7 @@ again.
 `wf check clippy` runs one. It prints `✓` or `✗` per check, with the end of the output of each that
 failed and where its log is, and fails when one does. Agents are told not to run the whole suite
 while they work, since submitting runs it; `wf check` is for when it is worth it. Not to be mixed up
-with `wf item check`, which ticks steps.
+with `wf task check`, which ticks steps.
 
 The merge commit is signed as your git config says, or as the machine config chooses; see
 [machine-config.md](machine-config.md#commits-and-signatures).
@@ -250,7 +250,7 @@ A session that releases its item, runs out of nudges or time, or fails, did not 
 | `standard` | try again, try again, then it waits for you; the default for tasks |
 | `diagnose` | a reviewer agent says what went wrong, then one more try, then it waits for you |
 
-Set it with `wf item add --recovery diagnose` or `wf item edit --recovery`. An item that waits for you
+Set it with `wf task add --recovery diagnose` or `wf task edit --recovery`. An item that waits for you
 shows in `wf inbox` as `recovery`, with how the last session ended. Comment with what to do
 differently: whatever you do to the item starts its recovery level over, so the daemon tries again,
 and the next brief carries your comment. Or start a session yourself with `wf session start <item>`,

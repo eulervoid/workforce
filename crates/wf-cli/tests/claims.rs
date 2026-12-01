@@ -12,7 +12,7 @@ use std::time::Duration;
 use tempfile::TempDir;
 use tracing::instrument::WithSubscriber;
 use wf_core::event::{AgentDefined, Event, EventBody};
-use wf_core::id::{HashId, ItemId, SessionId, WorkforceId};
+use wf_core::id::{HashId, SessionId, TaskId, WorkforceId};
 use wf_core::identity::DeviceKey;
 use wf_core::name::{AgentName, HarnessName};
 use wf_core::session::{CommitId, EndReason, SessionRole};
@@ -46,7 +46,7 @@ fn fake_agent() -> PathBuf {
 }
 
 /// The agent `coder` on the fake harness, and a task for it.
-fn workforce_with_a_task(fixture: &Fixture) -> (Vec<Event>, ItemId) {
+fn workforce_with_a_task(fixture: &Fixture) -> (Vec<Event>, TaskId) {
     let mut state = fixture.state();
     let coder = EventBody::AgentDefined(AgentDefined {
         name: AgentName::new("coder").unwrap(),
@@ -65,7 +65,7 @@ fn workforce_with_a_task(fixture: &Fixture) -> (Vec<Event>, ItemId) {
 
 /// The agent `coder`, started by the dispatcher, hosted by both devices, and a task for it; with
 /// the two devices in the order they rank for the task.
-fn workforce_with_an_auto_agent(fixture: &Fixture) -> (Vec<Event>, ItemId, [usize; 2]) {
+fn workforce_with_an_auto_agent(fixture: &Fixture) -> (Vec<Event>, TaskId, [usize; 2]) {
     let mut state = fixture.state();
     let coder = EventBody::AgentDefined(AgentDefined {
         name: AgentName::new("coder").unwrap(),
@@ -105,7 +105,7 @@ fn workforce_with_an_auto_agent(fixture: &Fixture) -> (Vec<Event>, ItemId, [usiz
 }
 
 /// The work sessions on `item`, with the device of each.
-fn work_sessions(state: &State, item: ItemId) -> Vec<(SessionId, DeviceKey)> {
+fn work_sessions(state: &State, item: TaskId) -> Vec<(SessionId, DeviceKey)> {
     state
         .sessions_of(item)
         .filter(|session| session.role() == SessionRole::Work)
@@ -229,7 +229,7 @@ impl Device {
     async fn start_session(
         &self,
         workforce: WorkforceId,
-        item: ItemId,
+        item: TaskId,
     ) -> Result<SessionId, String> {
         let mut client = self.client().await;
         within(
@@ -264,7 +264,7 @@ impl Device {
     }
 
     /// Waits until the agent working on `item` here has made its commit.
-    async fn committed(&self, workforce: WorkforceId, item: ItemId) {
+    async fn committed(&self, workforce: WorkforceId, item: TaskId) {
         let repository = wf_vcs::item_repository(
             &DataDir::new(self.directory.path().to_path_buf()).workforce(&workforce),
             item,
@@ -344,7 +344,7 @@ async fn a_takeover_whose_start_fails_leaves_the_item_open_for_the_next_start() 
     }
     let started = fixture.apply(&mut state, 1, 3_000, start_session("coder", item));
     let on_vm = SessionId::from(started.id());
-    let active = fixture.apply(&mut state, 1, 3_001, moved(item, ItemState::Active));
+    let active = fixture.apply(&mut state, 1, 3_001, moved(item, TaskState::Active));
     events.extend([started, active]);
     let repository = TestRepository::new();
     let laptop = within(
@@ -366,12 +366,12 @@ async fn a_takeover_whose_start_fails_leaves_the_item_open_for_the_next_start() 
         .expect_err("the write of the start fails");
     let state = laptop.state(workforce).await;
     assert_eq!(reason(&state, on_vm), Some(EndReason::LeaseExpired));
-    assert_eq!(state.live_state(item), Some(ItemState::Open));
+    assert_eq!(state.live_state(item), Some(TaskState::Open));
 
     let on_laptop = laptop.start_session(workforce, item).await.unwrap();
     let state = laptop.state(workforce).await;
     assert!(state.session(on_laptop).unwrap().is_live());
-    assert_eq!(state.live_state(item), Some(ItemState::Active));
+    assert_eq!(state.live_state(item), Some(TaskState::Active));
     laptop.daemon.halt().await;
 }
 
@@ -487,10 +487,10 @@ async fn a_silent_device_is_taken_over_after_the_lease_and_stops_its_session_whe
     assert_eq!(reason(&state, on_vm), Some(EndReason::LeaseExpired));
     assert!(state.session(on_laptop).unwrap().is_live());
     let note = state
-        .item(item)
+        .task(item)
         .and_then(|entry| match entry {
-            wf_core::item::ItemEntry::Live(live) => Some(live.comments().len()),
-            wf_core::item::ItemEntry::Archived(_) => None,
+            wf_core::item::TaskEntry::Live(live) => Some(live.item().comments().len()),
+            wf_core::item::TaskEntry::Archived(_) => None,
         })
         .unwrap();
     assert!(note > 0, "the takeover says why");

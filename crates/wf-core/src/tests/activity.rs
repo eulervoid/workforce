@@ -1,8 +1,8 @@
 use crate::activity::Activity;
 use crate::activity_index::ActivityIndex;
-use crate::event::{Event, EventBody, ItemMoved};
-use crate::id::{CommentId, HashId, ItemId, SessionId};
-use crate::item::ItemState;
+use crate::event::{Event, EventBody, TaskMoved};
+use crate::id::{CommentId, HashId, SessionId, TaskId};
+use crate::item::TaskState;
 use crate::session::EndReason;
 use crate::state::State;
 use crate::testing::*;
@@ -36,11 +36,11 @@ impl Log {
     }
 
     /// The activity of `item`; it must not depend on the events a reader may leave out.
-    fn activity(&self, item: ItemId) -> Vec<Activity> {
+    fn activity(&self, item: TaskId) -> Vec<Activity> {
         let candidates: Vec<Event> = self
             .events
             .iter()
-            .filter(|event| self.state.can_be_activity_of(item, event))
+            .filter(|event| self.state.can_be_activity_of(item.into(), event))
             .cloned()
             .collect();
         let mut index = ActivityIndex::default();
@@ -48,15 +48,15 @@ impl Log {
             index.push(&self.state, event);
         }
         let indexed: Vec<Event> = index
-            .candidates(&self.state, &[item])
+            .candidates(&self.state, &[item.into()])
             .into_iter()
             .map(|position| self.events[position as usize].clone())
-            .filter(|event| self.state.can_be_activity_of(item, event))
+            .filter(|event| self.state.can_be_activity_of(item.into(), event))
             .collect();
         assert_eq!(indexed, candidates, "the index leaves out an event");
         let activity = |events: &[Event]| -> Vec<Activity> {
             self.state
-                .activity(item, events)
+                .activity(item.into(), events)
                 .into_iter()
                 .map(|entry| entry.activity)
                 .collect()
@@ -66,9 +66,9 @@ impl Log {
     }
 }
 
-fn moved_for(item: ItemId, to: ItemState, session: SessionId) -> EventBody {
-    EventBody::ItemMoved(ItemMoved {
-        item,
+fn moved_for(item: TaskId, to: TaskState, session: SessionId) -> EventBody {
+    EventBody::TaskMoved(TaskMoved {
+        task: item,
         to,
         by_session: Some(session),
         because: None,
@@ -78,12 +78,12 @@ fn moved_for(item: ItemId, to: ItemState, session: SessionId) -> EventBody {
 #[test]
 fn a_session_shows_the_moves_it_caused_at_its_start_and_end() {
     let mut log = Log::new();
-    let task: ItemId = log.apply(create("work")).id().into();
+    let task: TaskId = log.apply(create("work")).id().into();
     let session: SessionId = log.apply(start_session("coder", task)).id().into();
-    log.apply(moved_for(task, ItemState::Active, session));
-    log.apply(moved_for(task, ItemState::Done, session));
+    log.apply(moved_for(task, TaskState::Active, session));
+    log.apply(moved_for(task, TaskState::Done, session));
     log.apply(end_session(session, EndReason::Submitted));
-    log.apply(moved(task, ItemState::Open));
+    log.apply(moved(task, TaskState::Open));
 
     assert_eq!(
         log.activity(task),
@@ -96,12 +96,12 @@ fn a_session_shows_the_moves_it_caused_at_its_start_and_end() {
             Activity::SessionEnded {
                 session,
                 reason: EndReason::Submitted,
-                moved_to: Some(ItemState::Done),
+                moved_to: Some(TaskState::Done),
                 because: None,
                 head: None,
             },
             Activity::Moved {
-                to: ItemState::Open,
+                to: TaskState::Open,
                 because: None
             },
         ]
@@ -111,14 +111,14 @@ fn a_session_shows_the_moves_it_caused_at_its_start_and_end() {
 #[test]
 fn what_other_items_do_shows_where_it_changes_this_one() {
     let mut log = Log::new();
-    let task: ItemId = log.apply(create("work")).id().into();
-    let first: ItemId = log.apply(create("first")).id().into();
-    let later: ItemId = log.apply(create("later")).id().into();
+    let task: TaskId = log.apply(create("work")).id().into();
+    let first: TaskId = log.apply(create("first")).id().into();
+    let later: TaskId = log.apply(create("later")).id().into();
     log.apply(depends_on(task, first));
     log.apply(depends_on(later, task));
     log.apply(comment(later, &format!("after #{}", task.short())));
-    log.apply(moved(first, ItemState::Active));
-    log.apply(moved(first, ItemState::Done));
+    log.apply(moved(first, TaskState::Active));
+    log.apply(moved(first, TaskState::Done));
 
     let activity = log.activity(task);
     assert_eq!(
@@ -127,12 +127,12 @@ fn what_other_items_do_shows_where_it_changes_this_one() {
             Activity::DependsOn(crate::crdt::SetChange::Add(first)),
             Activity::Dependent(crate::crdt::SetChange::Add(later)),
             Activity::ReferencedIn {
-                item: later,
+                item: later.into(),
                 comment: None
             },
             Activity::DependencyFinished {
                 item: first,
-                to: ItemState::Done,
+                to: TaskState::Done,
             },
         ]
     );
@@ -141,9 +141,9 @@ fn what_other_items_do_shows_where_it_changes_this_one() {
 #[test]
 fn a_reference_to_a_comment_names_the_comment() {
     let mut log = Log::new();
-    let task: ItemId = log.apply(create("work")).id().into();
+    let task: TaskId = log.apply(create("work")).id().into();
     let said: CommentId = log.apply(comment(task, "use humantime")).id().into();
-    let other: ItemId = log.apply(create("other")).id().into();
+    let other: TaskId = log.apply(create("other")).id().into();
     log.apply(comment(
         other,
         &format!("see #{t}/{c} and #{t}", t = task.short(), c = said.short()),
@@ -154,11 +154,11 @@ fn a_reference_to_a_comment_names_the_comment() {
         activity[2..],
         [
             Activity::ReferencedIn {
-                item: other,
+                item: other.into(),
                 comment: None
             },
             Activity::ReferencedIn {
-                item: other,
+                item: other.into(),
                 comment: Some(said)
             },
         ]
@@ -170,7 +170,7 @@ fn a_body_edit_that_lost_to_a_concurrent_one_is_kept() {
     let fixture = Fixture::new(2);
     let mut state = fixture.state();
     let created = fixture.apply(&mut state, 0, 2_000, create("work"));
-    let task: ItemId = created.id().into();
+    let task: TaskId = created.id().into();
     let body = |text: &str| edit(task, crate::event::Change::Body(text.into()));
     let first = fixture.author(&state, 0, 3_000, body("- [ ] mine"));
     let second = fixture.author(&state, 1, 3_001, body("- [ ] theirs"));
@@ -181,7 +181,7 @@ fn a_body_edit_that_lost_to_a_concurrent_one_is_kept() {
     }
     let events = [created, first, second];
     let activity: Vec<Activity> = state
-        .activity(task, &events)
+        .activity(task.into(), &events)
         .into_iter()
         .map(|entry| entry.activity)
         .collect();
@@ -199,10 +199,10 @@ fn a_body_edit_that_lost_to_a_concurrent_one_is_kept() {
 #[test]
 fn the_items_created_around_one_are_not_its_creation_but_may_refer_to_it() {
     let mut log = Log::new();
-    let before: ItemId = log.apply(create("before")).id().into();
-    let task: ItemId = log.apply(create("work")).id().into();
+    let before: TaskId = log.apply(create("before")).id().into();
+    let task: TaskId = log.apply(create("work")).id().into();
     let mentioning = format!("after #{}", task.short());
-    let after: ItemId = log
+    let after: TaskId = log
         .apply(create_with_body("after", &mentioning))
         .id()
         .into();
@@ -215,11 +215,11 @@ fn the_items_created_around_one_are_not_its_creation_but_may_refer_to_it() {
         [
             Activity::Created,
             Activity::ReferencedIn {
-                item: after,
+                item: after.into(),
                 comment: None
             },
             Activity::ReferencedIn {
-                item: before,
+                item: before.into(),
                 comment: None
             },
             Activity::Edited(crate::event::Change::Body("- [ ] one".into())),
@@ -231,7 +231,7 @@ fn the_items_created_around_one_are_not_its_creation_but_may_refer_to_it() {
 fn an_archived_item_still_shows_its_creation() {
     let mut log = Log::new();
     log.apply(create("other"));
-    let task: ItemId = log.apply(create("work")).id().into();
+    let task: TaskId = log.apply(create("work")).id().into();
     log.apply(archive(task));
 
     assert_eq!(log.activity(task)[0], Activity::Created);

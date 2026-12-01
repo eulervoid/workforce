@@ -8,7 +8,7 @@ use tokio::time::Instant;
 use wf_core::event::{
     CheckOutcome, CheckRun, CheckStage, CheckTime, CommentKind, Commented, EventBody,
 };
-use wf_core::id::{CommentId, ItemId, WorkforceId};
+use wf_core::id::{CommentId, TaskId, WorkforceId};
 use wf_core::identity::{Actor, PrincipalKey};
 use wf_core::lifecycle::AfterFailedChecks;
 use wf_core::policy::CheckConfig;
@@ -240,7 +240,7 @@ impl Daemon {
         &self,
         workforce: WorkforceId,
         loaded: &Loaded,
-        item: ItemId,
+        item: TaskId,
         repository: &Path,
         checks: &[CheckConfig],
         base: CommitId,
@@ -385,7 +385,7 @@ impl Daemon {
             loaded,
             Actor::Daemon(principal),
             EventBody::CheckRun(CheckRun {
-                item,
+                task: item,
                 stage,
                 waited_ms,
                 checks: times,
@@ -404,7 +404,7 @@ impl Daemon {
         loaded: &Loaded,
         state: &State,
         principal: PrincipalKey,
-        item: ItemId,
+        item: TaskId,
         kind: CommentKind,
         text: String,
     ) -> Result<CommentId, SessionError> {
@@ -418,7 +418,7 @@ impl Daemon {
                 Actor::Daemon(principal),
                 EventBody::Commented(Commented {
                     kind,
-                    ..Commented::plain(item, text)
+                    ..Commented::plain(item.into(), text)
                 }),
             )
             .await?;
@@ -433,7 +433,7 @@ impl Daemon {
         &self,
         loaded: &Loaded,
         principal: PrincipalKey,
-        item: ItemId,
+        item: TaskId,
         attempt: Attempt,
         target: &str,
         failed: Vec<FailedCheck>,
@@ -446,7 +446,7 @@ impl Daemon {
                 Actor::Daemon(principal),
                 EventBody::Commented(Commented {
                     kind,
-                    ..Commented::plain(item, text)
+                    ..Commented::plain(item.into(), text)
                 }),
             )
         };

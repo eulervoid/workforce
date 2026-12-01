@@ -206,7 +206,7 @@ impl Body {
         self.render_steps(false)
     }
 
-    /// Like [`Body::render`], with each step's number before its text, as `wf item check`
+    /// Like [`Body::render`], with each step's number before its text, as `wf task check`
     /// takes it: `- [ ] 1. write parser`.
     pub fn render_numbered(&self) -> String {
         self.render_steps(true)

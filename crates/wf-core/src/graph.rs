@@ -9,30 +9,30 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 
 use crate::crdt::Stamp;
-use crate::id::ItemId;
-use crate::item::{Item, ItemState};
+use crate::id::{BundleId, TaskId};
+use crate::item::{Task, TaskState};
 use crate::session::SessionRole;
 use crate::state::State;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Edge {
-    pub from: ItemId,
-    pub to: ItemId,
+    pub from: TaskId,
+    pub to: TaskId,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct DependencyGraph {
-    accepted: BTreeMap<ItemId, BTreeSet<ItemId>>,
-    dependents: BTreeMap<ItemId, BTreeSet<ItemId>>,
+    accepted: BTreeMap<TaskId, BTreeSet<TaskId>>,
+    dependents: BTreeMap<TaskId, BTreeSet<TaskId>>,
     ignored: Vec<Edge>,
 }
 
 /// Why a dependency is not satisfied yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UnfinishedDependency {
-    pub item: ItemId,
+    pub item: TaskId,
     /// `None` when the dependency has not arrived yet.
-    pub state: Option<ItemState>,
+    pub state: Option<TaskState>,
 }
 
 /// What an open item is waiting for.
@@ -55,12 +55,14 @@ pub enum Readiness {
 /// What holds an open item, so that no session starts on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum HeldBy {
+    /// Its bundle is not `open` (SPEC §8, Bundles).
+    Bundle(BundleId),
     /// A hold on the workforce stands (SPEC §9, Holds).
     Workforce,
 }
 
 impl Readiness {
-    /// The name in `wf item list --group-by readiness` and in JSON.
+    /// The name in `wf task list --group-by readiness` and in JSON.
     pub fn name(self) -> &'static str {
         match self {
             Readiness::Ready => "ready",
@@ -79,12 +81,12 @@ impl Serialize for Readiness {
 }
 
 impl DependencyGraph {
-    pub fn depends_on(&self, item: ItemId) -> impl Iterator<Item = ItemId> + '_ {
+    pub fn depends_on(&self, item: TaskId) -> impl Iterator<Item = TaskId> + '_ {
         self.accepted.get(&item).into_iter().flatten().copied()
     }
 
     /// Items that depend on `item` ("required by").
-    pub fn dependents(&self, item: ItemId) -> impl Iterator<Item = ItemId> + '_ {
+    pub fn dependents(&self, item: TaskId) -> impl Iterator<Item = TaskId> + '_ {
         self.dependents.get(&item).into_iter().flatten().copied()
     }
 
@@ -93,12 +95,12 @@ impl DependencyGraph {
         &self.ignored
     }
 
-    pub fn is_ignored(&self, from: ItemId, to: ItemId) -> bool {
+    pub fn is_ignored(&self, from: TaskId, to: TaskId) -> bool {
         self.ignored.contains(&Edge { from, to })
     }
 
     /// Whether `from` depends on `to`, directly or through other items.
-    pub fn reaches(&self, from: ItemId, to: ItemId) -> bool {
+    pub fn reaches(&self, from: TaskId, to: TaskId) -> bool {
         let mut stack = vec![from];
         let mut seen = BTreeSet::new();
         while let Some(current) = stack.pop() {
@@ -116,7 +118,7 @@ impl DependencyGraph {
 impl State {
     pub fn dependency_graph(&self) -> DependencyGraph {
         let mut edges: Vec<(Stamp, Edge)> = Vec::new();
-        for item in self.items_including_archived() {
+        for item in self.tasks_including_archived() {
             for target in item.depends_on().values() {
                 let stamp = item
                     .depends_on()
@@ -153,13 +155,13 @@ impl State {
     pub fn unfinished_dependencies(
         &self,
         graph: &DependencyGraph,
-        item: ItemId,
+        item: TaskId,
     ) -> Vec<UnfinishedDependency> {
         graph
             .depends_on(item)
             .filter_map(|dependency| {
-                let state = self.item(dependency).map(|view| view.state());
-                (state != Some(ItemState::Done)).then_some(UnfinishedDependency {
+                let state = self.task(dependency).map(|view| view.state());
+                (state != Some(TaskState::Done)).then_some(UnfinishedDependency {
                     item: dependency,
                     state,
                 })
@@ -168,20 +170,22 @@ impl State {
     }
 
     /// Where an open item stands with its dependencies; `None` for items that are not open.
-    pub fn readiness(&self, graph: &DependencyGraph, item: &Item) -> Option<Readiness> {
-        if item.archived_at().is_some() || item.state() != ItemState::Open {
+    pub fn readiness(&self, graph: &DependencyGraph, item: &Task) -> Option<Readiness> {
+        if item.item().archived_at().is_some() || item.state() != TaskState::Open {
             return None;
         }
         let unfinished = self.unfinished_dependencies(graph, item.id());
         Some(
             if unfinished
                 .iter()
-                .any(|dependency| dependency.state == Some(ItemState::Cancelled))
+                .any(|dependency| dependency.state == Some(TaskState::Cancelled))
             {
                 Readiness::Stranded
+            } else if let Some(bundle) = self.held_by_bundle(item) {
+                Readiness::Held(HeldBy::Bundle(bundle))
             } else if self.workforce_held() {
                 Readiness::Held(HeldBy::Workforce)
-            } else if !unfinished.is_empty() || item.has_open_blocker() {
+            } else if !unfinished.is_empty() || item.item().has_open_blocker() {
                 Readiness::Blocked
             } else if self.holder(item.id(), &SessionRole::Work).is_some() {
                 Readiness::Claimed
@@ -192,17 +196,17 @@ impl State {
     }
 
     /// `ready(i) ⇔ cat(i) = open ∧ every dependency is done ∧ no open blocker on i ∧ no live
-    /// session holds i ∧ no workforce hold stands`.
-    pub fn is_ready(&self, graph: &DependencyGraph, item: &Item) -> bool {
+    /// session holds i ∧ i's bundle, if any, is open ∧ no workforce hold stands`.
+    pub fn is_ready(&self, graph: &DependencyGraph, item: &Task) -> bool {
         self.readiness(graph, item) == Some(Readiness::Ready)
     }
 
     /// Ready items, most urgent first, oldest first within a priority. Items without a priority,
     /// because their type has none, come last.
-    pub fn ready_items(&self) -> Vec<&Item> {
+    pub fn ready_items(&self) -> Vec<&Task> {
         let graph = self.dependency_graph();
-        let mut ready: Vec<&Item> = self
-            .live_items()
+        let mut ready: Vec<&Task> = self
+            .live_tasks()
             .filter(|item| self.is_ready(&graph, item))
             .collect();
         ready.sort_by_key(|item| {

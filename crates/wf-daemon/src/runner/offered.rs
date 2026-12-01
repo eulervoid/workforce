@@ -5,10 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use wf_core::event::{CommentKind, Commented, EventBody};
-use wf_core::id::{CommentId, HashId, ItemId};
+use wf_core::id::{CommentId, HashId, TaskId};
 use wf_core::identity::Actor;
 use wf_core::inbox::Stale;
-use wf_core::item::ItemState;
+use wf_core::item::TaskState;
 use wf_core::lifecycle::MergeFailure;
 use wf_core::policy::ReviewStep;
 use wf_core::session::CommitId;
@@ -22,11 +22,11 @@ use crate::{Daemon, Loaded};
 /// keeps the ones that conflict in the inbox as stale instead of sending them back to work.
 /// Only principal steps are remembered: an agent step never waits in the inbox.
 pub(super) struct CheckedReviews {
-    seen: BTreeSet<(ItemId, CommitId)>,
+    seen: BTreeSet<(TaskId, CommitId)>,
     /// What merging an offered commit into the target made, and the head of the target it was
     /// made against. It only changes when the commit or the head does, so `merge-tree` runs once
     /// for each pair.
-    merges: BTreeMap<(ItemId, CommitId), (CommitId, MergeTree)>,
+    merges: BTreeMap<(TaskId, CommitId), (CommitId, MergeTree)>,
     first_pass: bool,
 }
 
@@ -42,13 +42,13 @@ impl CheckedReviews {
 
 /// An offered review with what the check needs to know of its item.
 struct Offer {
-    item: ItemId,
+    item: TaskId,
     commit: CommitId,
     step: ReviewStep,
     /// The open change request of the daemon that says the work stopped merging.
     stale: Option<Stale>,
     /// Where the item goes back to when its work does not merge.
-    after_conflict: Option<ItemState>,
+    after_conflict: Option<TaskState>,
 }
 
 impl Daemon {
@@ -103,7 +103,7 @@ impl Daemon {
             }
         };
         let after_restart = std::mem::take(&mut checked.first_pass);
-        let is_offered = |item: ItemId, commit: CommitId| {
+        let is_offered = |item: TaskId, commit: CommitId| {
             offers
                 .iter()
                 .any(|offer| offer.item == item && offer.commit == commit)
@@ -153,7 +153,10 @@ impl Daemon {
                             Actor::Daemon(principal),
                             EventBody::Commented(Commented {
                                 resolves: vec![stale.comment],
-                                ..Commented::plain(item, format!("Merges into {target} again."))
+                                ..Commented::plain(
+                                    item.into(),
+                                    format!("Merges into {target} again."),
+                                )
                             }),
                         )
                         .await?;
@@ -193,7 +196,7 @@ impl Daemon {
                     Actor::Daemon(principal),
                     EventBody::Commented(Commented {
                         kind: CommentKind::ChangeRequest,
-                        ..Commented::plain(item, text)
+                        ..Commented::plain(item.into(), text)
                     }),
                 )
                 .await?;

@@ -2,6 +2,7 @@
 //! versioned [`Envelope`], text output is rendered from the same struct in `render`.
 
 mod agent;
+mod bundle;
 mod detail;
 mod event;
 mod hold;
@@ -13,6 +14,7 @@ mod session;
 mod status;
 
 pub use agent::*;
+pub use bundle::*;
 pub use detail::*;
 pub use event::*;
 pub use hold::*;
@@ -31,7 +33,7 @@ use wf_core::resolve::MentionTarget;
 use wf_core::state::State;
 
 /// Bump when a view changes shape incompatibly. Snapshot tests pin the current shapes.
-pub const SCHEMA_VERSION: u32 = 12;
+pub const SCHEMA_VERSION: u32 = 13;
 
 #[derive(Serialize)]
 pub struct Envelope<T> {
@@ -144,7 +146,7 @@ pub fn mention_label(state: &State, target: &MentionTarget) -> String {
     }
 }
 
-/// A history line for `wf item show --history`: like [`event_view`] but with the values written,
+/// A history line for `wf task show --history`: like [`event_view`] but with the values written,
 /// so an edit that lost a concurrent write is still readable.
 fn set_change<T: std::fmt::Display>(change: &wf_core::crdt::SetChange<T>) -> String {
     match change {

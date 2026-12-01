@@ -10,7 +10,7 @@ use iroh::address_lookup::memory::MemoryLookup;
 use iroh::endpoint::{Connection, presets};
 use iroh::protocol::{AcceptError, ProtocolHandler, Router};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, SecretKey};
-use wf_core::id::{ItemId, SessionId, WorkforceId};
+use wf_core::id::{SessionId, TaskId, WorkforceId};
 use wf_core::identity::{DeviceKey, DeviceSigner};
 use wf_core::invite::{InviteCode, JoinRefusal};
 use wf_core::session::CommentSnapshot;
@@ -650,7 +650,7 @@ impl<L: SyncLog + Clone + 'static> Node<L> {
         &self,
         peer: impl Into<EndpointAddr>,
         workforce: WorkforceId,
-        item: ItemId,
+        item: TaskId,
         since: Option<WorkAt>,
     ) -> Result<DiffAnswer, NetError> {
         let request = DiffRequest {
@@ -666,7 +666,7 @@ impl<L: SyncLog + Clone + 'static> Node<L> {
         &self,
         peer: impl Into<EndpointAddr>,
         workforce: WorkforceId,
-        item: ItemId,
+        item: TaskId,
         at: CommentSnapshot,
     ) -> Result<DiffAnswer, NetError> {
         let request = SnapshotRequest {

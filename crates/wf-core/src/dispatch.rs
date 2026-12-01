@@ -1,4 +1,4 @@
-//! Which agent takes which item: the selection the dispatcher makes, and `wf item list --ready
+//! Which agent takes which item: the selection the dispatcher makes, and `wf task list --ready
 //! --for` shows. Pure functions of the state and the device the agent runs on.
 
 use std::cmp::Reverse;
@@ -10,7 +10,7 @@ use crate::event::DeviceProfile;
 use crate::graph::DependencyGraph;
 use crate::id::SessionId;
 use crate::identity::{AgentId, DeviceKey};
-use crate::item::{Item, ItemState};
+use crate::item::{Task, TaskState};
 use crate::name::Requirement;
 use crate::review::ReviewStatus;
 use crate::session::SessionRole;
@@ -93,8 +93,9 @@ impl State {
     }
 
     /// How far the work on `item` got.
-    pub fn progress(&self, item: &Item) -> Progress {
+    pub fn progress(&self, item: &Task) -> Progress {
         let changes_open = item
+            .item()
             .comments()
             .values()
             .any(|comment| comment.kind.is_change_request() && comment.is_open());
@@ -111,10 +112,11 @@ impl State {
         }
     }
 
-    /// The order the dispatcher takes ready items in: priority (`P0` first, none last), then
-    /// [`Progress`], then fewer unchecked steps, then, for started work, more checked steps, so
-    /// what finishes soonest goes first; then creation time and id.
-    pub fn dispatch_order(&self, item: &Item) -> impl Ord + use<> {
+    /// The order the dispatcher takes ready items in: priority (`P0` first, none last), that of
+    /// the task's bundle first and then the task's own, a task without a bundle counting its own
+    /// for both; then [`Progress`], then fewer unchecked steps, then, for started work, more
+    /// checked steps, so what finishes soonest goes first; then creation time and id.
+    pub fn dispatch_order(&self, item: &Task) -> impl Ord + use<> {
         let progress = self.progress(item);
         let checked = item.steps().filter(|step| step.done).count();
         let unchecked = item.steps().count() - checked;
@@ -122,7 +124,13 @@ impl State {
             Progress::Started => checked,
             Progress::SentBack | Progress::NeverStarted => 0,
         };
+        let bundle_priority = match self.bundle_of(item) {
+            Some(bundle) => bundle.priority(),
+            None => item.priority(),
+        };
         (
+            bundle_priority.is_none(),
+            bundle_priority,
             item.priority().is_none(),
             item.priority(),
             progress,
@@ -144,7 +152,7 @@ impl State {
         device: DeviceKey,
         agent: &AgentId,
         expired: &BTreeSet<SessionId>,
-    ) -> Vec<&Item> {
+    ) -> Vec<&Task> {
         let Some(definition) = self.agent(&agent.name, agent.principal) else {
             return Vec::new();
         };
@@ -154,11 +162,11 @@ impl State {
         let offered = self.offered(device, definition);
 
         let graph = self.dependency_graph();
-        let mut dispatchable: Vec<&Item> = self
+        let mut dispatchable: Vec<&Task> = self
             .ready_items()
             .into_iter()
             .chain(
-                self.live_items()
+                self.live_tasks()
                     .filter(|item| self.ready_to_take_over(&graph, item, expired)),
             )
             .filter(|item| definition.lanes.contains(item.effective_lane(policy)))
@@ -177,7 +185,7 @@ impl State {
     fn ready_to_take_over(
         &self,
         graph: &DependencyGraph,
-        item: &Item,
+        item: &Task,
         expired: &BTreeSet<SessionId>,
     ) -> bool {
         let mut claimants = self
@@ -187,9 +195,9 @@ impl State {
             .next()
             .is_some_and(|first| expired.contains(&first.id()))
             && claimants.all(|claimant| expired.contains(&claimant.id()));
-        item.state() == ItemState::Active
+        item.state() == TaskState::Active
             && held_only_by_expired
-            && !item.has_open_blocker()
+            && !item.item().has_open_blocker()
             && self.unfinished_dependencies(graph, item.id()).is_empty()
     }
 }

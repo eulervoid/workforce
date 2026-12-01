@@ -64,7 +64,7 @@ async fn two_endpoints_exchange_their_writes() {
     let state = |replica: &SharedReplica<RedbStore>| replica.lock().state().clone();
     assert_eq!(state(&first), state(&second));
     assert_eq!(state(&first), state(&third));
-    assert_eq!(state(&third).items().count(), 2);
+    assert_eq!(state(&third).tasks().count(), 2);
 
     for node in [laptop, vm, desktop] {
         node.shutdown().await;
@@ -148,7 +148,7 @@ async fn a_node_is_reached_at_each_address_it_names_while_another_socket_holds_i
         let result = laptop.sync_with(fixture.workforce(), alone).await;
         laptop.shutdown().await;
         result.unwrap_or_else(|error| panic!("{ip}: {error}"));
-        assert_eq!(dialing.lock().state().items().count(), 1);
+        assert_eq!(dialing.lock().state().tasks().count(), 1);
     }
 
     vm.shutdown().await;
@@ -282,7 +282,7 @@ mod joining {
 
         let state = local.lock().state().clone();
         assert_eq!(state.principal_of(&vm.key()), Some(fixture.founder.key()));
-        assert_eq!(state.items().count(), 1);
+        assert_eq!(state.tasks().count(), 1);
         let member_state = invited.member_replica.lock().state().clone();
         assert_eq!(
             member_state.principal_of(&vm.key()),

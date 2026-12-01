@@ -8,9 +8,9 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use wf_core::event::{CheckStage, Commented, EventBody, MergeClaimed, Merged};
-use wf_core::id::{CommentId, HashId, ItemId, SessionId, WorkforceId};
+use wf_core::id::{CommentId, HashId, SessionId, TaskId, WorkforceId};
 use wf_core::identity::{Actor, DeviceKey, PrincipalKey};
-use wf_core::item::{ItemEntry, ItemState};
+use wf_core::item::{TaskEntry, TaskState};
 use wf_core::lifecycle::{MergeFailure, MergePlan, OriginWait};
 use wf_core::name::CommandName;
 use wf_core::policy::MergeMode;
@@ -51,7 +51,7 @@ impl Attempt {
 /// Reviewed work to merge into the target branch, and what to do with its item afterwards.
 #[derive(Clone)]
 pub(super) struct MergeRequest {
-    pub(super) item: ItemId,
+    pub(super) item: TaskId,
     /// The reviewed commit.
     pub(super) commit: CommitId,
     /// The comment that says why, for that move.
@@ -62,7 +62,7 @@ pub(super) struct MergeRequest {
 /// An item whose approved work is on its way to the target branch, and where it is on the way.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MergeProgress {
-    pub item: ItemId,
+    pub item: TaskId,
     pub step: MergeStep,
 }
 
@@ -72,7 +72,7 @@ pub struct MergeProgress {
 pub enum MergeStep {
     /// Waits for its turn: `behind` is the item merged or queued just before it, none when it is
     /// next and the merge task has not taken it yet.
-    Queued { behind: Option<ItemId> },
+    Queued { behind: Option<TaskId> },
     /// The merge task has taken it: it makes, claims or writes the merge, around its checks.
     Merging,
     /// Its checks wait for the check worktree, which the checks of a submission hold, since
@@ -104,12 +104,12 @@ pub(crate) struct MergeQueue {
 #[derive(Default)]
 struct Queued {
     /// The merge the merge task makes now, and its step.
-    current: Option<(ItemId, MergeStep)>,
+    current: Option<(TaskId, MergeStep)>,
     /// At most one request per item, in the order they came.
     requests: VecDeque<MergeRequest>,
     /// The items whose session is ending and will queue the first attempt: no retry of them is
     /// queued meanwhile.
-    reserved: BTreeSet<ItemId>,
+    reserved: BTreeSet<TaskId>,
 }
 
 /// The first attempt at merging the work of a session that is ending, kept from the queue until
@@ -188,7 +188,7 @@ impl MergeQueue {
     }
 
     /// Says that the current merge, of `item`, is at `step` now.
-    pub(super) fn step(&self, item: ItemId, step: MergeStep) {
+    pub(super) fn step(&self, item: TaskId, step: MergeStep) {
         if let Some((current, at)) = &mut self.lock().current
             && *current == item
         {
@@ -288,7 +288,7 @@ impl Daemon {
             attempt,
         } = request;
         let state = self.snapshot(loaded).await?;
-        let ItemEntry::Live(live) = state.item(item).ok_or(SessionError::UnknownItem(item))? else {
+        let TaskEntry::Live(live) = state.task(item).ok_or(SessionError::UnknownItem(item))? else {
             return Err(SessionError::Archived(item));
         };
         let policy = &state.policy().ok_or(SessionError::NoPolicy)?.policy;
@@ -303,7 +303,7 @@ impl Daemon {
             return Ok(());
         }
         // The submission's checks, or anyone, left a blocker for the principal: it waits for them.
-        if live.has_open_blocker() {
+        if live.item().has_open_blocker() {
             return Ok(());
         }
         let principal = self.principal_of_device(&state)?;
@@ -312,7 +312,7 @@ impl Daemon {
                 loaded,
                 principal,
                 item,
-                ItemState::Done,
+                TaskState::Done,
                 because,
                 attempt.by_session(),
             )
@@ -332,7 +332,7 @@ impl Daemon {
             self.author(
                 loaded,
                 Actor::Daemon(principal),
-                EventBody::Commented(Commented::plain(item, body)),
+                EventBody::Commented(Commented::plain(item.into(), body)),
             )
         };
         // What cannot start claims nothing: a claim would say a merge is under way, and hold up
@@ -512,7 +512,7 @@ impl Daemon {
                     loaded,
                     Actor::Daemon(principal),
                     EventBody::Merged(Merged {
-                        item,
+                        task: item,
                         reviewed: commit,
                         commit: merged,
                         onto,
@@ -527,7 +527,7 @@ impl Daemon {
                     loaded,
                     principal,
                     item,
-                    ItemState::Done,
+                    TaskState::Done,
                     because,
                     attempt.by_session(),
                 )
@@ -572,7 +572,7 @@ impl Daemon {
         workforce: WorkforceId,
         loaded: &Loaded,
         principal: PrincipalKey,
-        item: ItemId,
+        item: TaskId,
         commit: CommitId,
         claiming: Claiming,
     ) -> Result<bool, SessionError> {
@@ -604,7 +604,7 @@ impl Daemon {
                 self.author(
                     loaded,
                     Actor::Daemon(principal),
-                    EventBody::MergeClaimed(MergeClaimed { item, commit }),
+                    EventBody::MergeClaimed(MergeClaimed { task: item, commit }),
                 )
                 .await?;
                 // Another device that is there may have claimed it just now, earlier, and not be
@@ -622,7 +622,7 @@ impl Daemon {
     async fn merge_holder(
         &self,
         loaded: &Loaded,
-        item: ItemId,
+        item: TaskId,
         commit: CommitId,
     ) -> Result<(Option<DeviceKey>, bool), SessionError> {
         let (own, presence, now_ms) = (self.device(), self.presence_now(), wf_store::now_ms());
@@ -703,14 +703,14 @@ mod tests {
     use std::time::Duration;
 
     use tokio::sync::{Notify, mpsc};
-    use wf_core::id::{ItemId, SessionId};
+    use wf_core::id::{SessionId, TaskId};
     use wf_core::session::CommitId;
 
     use super::{Attempt, MergeProgress, MergeQueue, MergeRequest, MergeStep};
 
     fn request(seed: u8, attempt: Attempt) -> MergeRequest {
         MergeRequest {
-            item: ItemId::from_bytes([seed; 32]),
+            item: TaskId::from_bytes([seed; 32]),
             commit: CommitId::Git("00112233445566778899aabbccddeeff00112233".parse().unwrap()),
             because: None,
             attempt,
@@ -738,7 +738,7 @@ mod tests {
         });
 
         queue.push(request(1, Attempt::Retry));
-        assert_eq!(starts.recv().await, Some(ItemId::from_bytes([1; 32])));
+        assert_eq!(starts.recv().await, Some(TaskId::from_bytes([1; 32])));
         // The dispatcher only queues: it goes on while the first merge has not ended.
         queue.push(request(2, Attempt::Retry));
         queue.push(request(2, Attempt::Retry));
@@ -746,7 +746,7 @@ mod tests {
         assert!(starts.try_recv().is_err(), "the second waits for the first");
 
         release.notify_one();
-        assert_eq!(starts.recv().await, Some(ItemId::from_bytes([2; 32])));
+        assert_eq!(starts.recv().await, Some(TaskId::from_bytes([2; 32])));
         release.notify_one();
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert!(starts.try_recv().is_err(), "an item is queued once");
@@ -778,14 +778,14 @@ mod tests {
             .await;
         assert_eq!(
             merged.into_inner().unwrap(),
-            [ItemId::from_bytes([1; 32]), ItemId::from_bytes([2; 32])]
+            [TaskId::from_bytes([1; 32]), TaskId::from_bytes([2; 32])]
         );
     }
 
     #[tokio::test(start_paused = true)]
     async fn the_queue_says_which_merge_runs_which_check_and_what_waits_behind_it() {
         let queue = Arc::new(MergeQueue::default());
-        let (first, second) = (ItemId::from_bytes([1; 32]), ItemId::from_bytes([2; 32]));
+        let (first, second) = (TaskId::from_bytes([1; 32]), TaskId::from_bytes([2; 32]));
         queue.push(request(1, Attempt::Retry));
         queue.push(request(2, Attempt::Retry));
         assert_eq!(

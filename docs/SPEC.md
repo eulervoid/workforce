@@ -281,7 +281,7 @@ received bytes (the decoder does not insist on minimal varints).
 | strings, bytes, `Vec`, `BTreeMap`, `BTreeSet` | varint length, then elements; maps and sets in key order; hash maps are never encoded |
 | `Option<T>` | `0` or `1`, then `T` |
 | enums | varint variant index, then fields; variants are append-only |
-| ids (`EventId`, `WorkforceId`, `ItemId`, `SessionId`, `CommentId`) | 32-byte BLAKE3 hash, length-prefixed; shown as lowercase base32 |
+| ids (`EventId`, `WorkforceId`, `ItemId`, `TaskId`, `BundleId`, `SessionId`, `CommentId`) | 32-byte BLAKE3 hash, length-prefixed; shown as lowercase base32 |
 | `PrincipalKey`, `DeviceKey` | 32 bytes, length-prefixed, not checked as curve points (a bad point never verifies) |
 | `Signature` | 64 bytes, no prefix |
 | `Duration` | `(secs: u64, nanos: u32)` |
@@ -306,24 +306,24 @@ statement cannot be replayed into another workforce; an invite proof covers `wf/
 | 6 | `DeviceBound` | `invite: EventId`, `proof` by the invite key |
 | 7 | `DeviceProfile` | `name`, `hardware` (requirements in one string, comma or space separated), `agents: {agent → max_sessions}`, `max_sessions` |
 | 8 | `ForkAnnounced` | `Signed<ForkAnnounced>`: `to: WorkforceId`, `members` |
-| 9 | `TaskCreated` | `title`, `body`, `priority`, `lane`, `labels`, `requires`, `review`, `recovery`, `state` (*was `ItemCreated` with `item_type` and without `recovery`, M2.4*) |
+| 9 | `TaskCreated` | `title`, `body`, `priority`, `lane`, `labels`, `requires`, `review`, `recovery`, `state` (*was `TaskCreated` with `item_type` and without `recovery`, M2.4*) |
 | 10 | `TaskEdited` | `task`, `changes`: `Title`, `Body`, `Priority`, `Lane`, `Labels`, `Requires` (set changes), `ReviewLevel`, `StepDone{step, done}`, `RecoveryLevel`, `Bundle(Option<BundleId>)` |
-| 11 | `TaskMoved` | `task`, `to: ItemState`, `by_session: Option<SessionId>`, `because: Option<CommentId>` |
+| 11 | `TaskMoved` | `task`, `to: TaskState`, `by_session: Option<SessionId>`, `because: Option<CommentId>` |
 | 12 | `TaskLinked` | `task`, `depends_on: SetChange<TaskId>` |
 | 13, 14 | `ItemArchived`, `ItemUnarchived` | `item`: a task or a bundle |
 | 15 | `Commented` | `item`, a task or a bundle (section 8, Items), `text`, `kind` (`Plain`, `Blocker`, `ChangeRequest`, `CheckFailure`), `resolves: Vec<CommentId>`, `step: Option<StepId>`, `lines: Option<LineAnchor>`, the lines of the diff it is about (section 11), `head: Option<CommitId>`, where the branch of the work session that comments was (section 10) |
-| 16 | `SessionStarted` | `agent`, `item`, `role`: `Work`, `Review{commit: Option, step: Option<name>}`, `Supervise`, `Diagnose` |
+| 16 | `SessionStarted` | `agent`, `task`, `role`: `Work`, `Review{commit: Option, step: Option<name>}`, `Supervise`, `Diagnose` |
 | 17 | `SessionEnded` | `session`, `reason` (section 9), `because: Option<CommentId>`, the comment that says why, `head: Option<CommitId>`, where the branch of the work session was when it ended (section 10) |
-| 18 | `Reviewed` | `item`, `commit: Option` (none: submitted without commits), `verdict` (`Approve`, `RequestChanges`, `Escalate`), `because: Option<CommentId>`, `round_limit_reached: Option<u32>`, for a `RequestChanges` at the round limit of its level (section 10) |
-| 19 | `Merged` | `item`, `reviewed`, `commit`, `onto: Option<CommitId>`, the tip of the target it moved from (section 10); none for a merge found landed in the target, which moved nothing |
+| 18 | `Reviewed` | `task`, `commit: Option` (none: submitted without commits), `verdict` (`Approve`, `RequestChanges`, `Escalate`), `because: Option<CommentId>`, `round_limit_reached: Option<u32>`, for a `RequestChanges` at the round limit of its level (section 10) |
+| 19 | `Merged` | `task`, `reviewed`, `commit`, `onto: Option<CommitId>`, the tip of the target it moved from (section 10); none for a merge found landed in the target, which moved nothing |
 | 20 | `TargetMoved` | `commit`, `onto`: the principal pushed the target from `onto` to `commit` (section 10) |
-| 21 | `MergeClaimed` | `item`, `commit`: the device that writes it makes the merge of the approved `commit` (section 10) |
+| 21 | `MergeClaimed` | `task`, `commit`: the device that writes it makes the merge of the approved `commit` (section 10) |
 | 22 | `WorkforceRenamed` | `Signed<WorkforceRenamed>`: `name`, and the `hlc` of the event that carries it, as for `PolicySet`, so an old rename cannot roll the name back. The id, items, members and devices stay |
 | 23 | `SessionUsage` | `session`, `usage`: what the session used, as its daemon counted it from the transcript (section 13): `counting`, the version of the counting; `tokens`, per model (`model: Option`, none when the harness does not say), `input`, `output`, `thought`, `cache_read`, `cache_write`; `cost: {currency → millionths}`; `turns`, `turns_without_tokens`, `turns_without_cost`; `turn_time_ms`, prompt to response, summed over turns; `tool_calls`, `failed_tool_calls` |
 | 24 | `MentionsRead` | `item`, `up_to: CommentId`: a principal read the mentions on the item up to that comment, that one included, without answering them (section 8). Admitted when `up_to` is in the causal past of the event |
 | 25 | `MemberJoined` | `invite: EventId`, a `Member` invite; `proof` by the invite key, as for `DeviceBound`; `accepted: Signed<MemberAccepted>`: `invite`, `device`, signed by the new member's principal key, the event's actor. Binds the author device to the new member, whose handle is the invite's (section 14) |
 | 26 | `SessionTime` | `session`, `tool_time`: where the time of the session's turns went, counted with its `SessionUsage` from the same pass over the transcript (section 13): `counting`, the same as the usage's; `total_ms`, the union of its tool calls' intervals within turns; `by_kind: {ToolKind → ms}` (ACP's kinds: `read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode`, `other`); `by_command: {key → ms}` for `execute` calls, each a union as `total_ms` is |
-| 27 | `CheckRun` | `item`, `stage` (`Submission{session}`, `Merge`), `waited_ms`, how long the run waited for the check worktree, and `checks`, per check of the policy in its order its `name` and `outcome`: `Passed{ms}`, `Failed{ms, target_ms: Option}` (its run on the target's own tree, none when it did not run there), `TimedOut{ms}`, or `Skipped`, as it passed on the same tree before. Written by the daemon that ran the checks once the run ended (section 10) |
+| 27 | `CheckRun` | `task`, `stage` (`Submission{session}`, `Merge`), `waited_ms`, how long the run waited for the check worktree, and `checks`, per check of the policy in its order its `name` and `outcome`: `Passed{ms}`, `Failed{ms, target_ms: Option}` (its run on the target's own tree, none when it did not run there), `TimedOut{ms}`, or `Skipped`, as it passed on the same tree before. Written by the daemon that ran the checks once the run ended (section 10) |
 | 28 | `BundleCreated` | `title`, `body`, `priority: Option`, `state` (`Draft` or `Open`) (section 8, Bundles) |
 | 29 | `BundleEdited` | `bundle`, `changes`: `Title`, `Body`, `Priority` |
 | 30 | `BundleMoved` | `bundle`, `to: BundleState` (`Draft`, `Open`, `Done`, `Cancelled`), `because: Option<CommentId>` |
@@ -336,7 +336,7 @@ statement cannot be replayed into another workforce; an invite proof covers `wf/
   seeds are `member`.
 * `SetChange<T>` = `Add(T)` or `Remove{value, observed: Vec<EventId>}`: a removal lists the adds its
   author saw, so a concurrent add survives (add wins) without an ancestry index.
-* An item id is the id of its `ItemCreated`; a session id that of its `SessionStarted`; a comment id
+* An item id is the id of its `TaskCreated` or `BundleCreated`; a session id that of its `SessionStarted`; a comment id
   that of its `Commented`.
 * Policy travels as TOML text, so the stored policy is exactly what the owner wrote. Peers do not
   parse it to admit it: a policy that does not parse (from a newer version) is flagged in `wf status`,
@@ -515,13 +515,11 @@ and merge it. A bundle groups tasks into what a principal plans, runs and follow
 Both have a title, a markdown body and comments, so comments, references, mentions and the inbox work
 the same for both (Items, below); more kinds of item can be added the same way when they are needed.
 
-*Planned (M2.4):* until bundles are built, every item is a task, and where this spec says item about
-work (states, sessions, review, merge), it means a task. The text follows the code as it changes.
 A question is not an item but a blocker on the item it is about (section 11).
 
 ### States
 
-Every item is in one of six fixed states. Built-in behaviour keys on them.
+Every task is in one of six fixed states (a bundle has its own four, Bundles, below). Built-in behaviour keys on them.
 
 | State | Meaning | Behaviour |
 |---|---|---|
@@ -532,24 +530,24 @@ Every item is in one of six fixed states. Built-in behaviour keys on them.
 | `done` | finished | terminal; satisfies dependents |
 | `cancelled` | finished without success | terminal; open dependents become stranded |
 
-Items show their state, as `(open)`. The daemon moves items into `active`,
-`review` and, after the merge, `done`. A principal moves them with verbs: `wf item open` (release a
-draft, reopen), `draft`, `done` (finish without a session), `cancel`. Nothing moves an item by hand
-into `active` or `review`: an `active` item without a session would never return to `open`, and a
-review needs a submitted commit. `wf item add --draft` creates a draft in the one `ItemCreated`, so the dispatcher never sees
+Tasks show their state, as `(open)`. The daemon moves tasks into `active`,
+`review` and, after the merge, `done`. A principal moves them with verbs: `wf task open` (release a
+draft, reopen), `draft`, `done` (finish without a session), `cancel`. Nothing moves a task by hand
+into `active` or `review`: an `active` task without a session would never return to `open`, and a
+review needs a submitted commit. `wf task add --draft` creates a draft in the one `TaskCreated`, so the dispatcher never sees
 it open.
 
-**Readiness** is computed for open, unarchived items, never stored:
+**Readiness** is computed for open, unarchived tasks, never stored:
 
 | Readiness | When |
 |---|---|
-| `stranded` | some dependency is `cancelled`: waiting will not free it; someone removes the dependency or cancels the item |
+| `stranded` | some dependency is `cancelled`: waiting will not free it; someone removes the dependency or cancels the task |
 | `held` | otherwise, its bundle is not `open`, or a workforce hold stands (section 9, Holds): nothing starts a session on it until that changes |
-| `blocked` | some dependency is not done, or a blocker on the item is open |
+| `blocked` | some dependency is not done, or a blocker on the task is open |
 | `claimed` | otherwise, and a live work session holds it |
 | `ready` | otherwise |
 
-`wf status` flags stranded items.
+`wf status` flags stranded tasks.
 
 ### Task config
 
@@ -567,7 +565,7 @@ link is dropped.
 ### Priority
 
 A field of every task: `P0` (drop everything), `P1` (this cycle), `P2` (normal, the default), `P3`
-(when nothing else waits). `item list` orders by priority, then creation, then id (`--sort`, section
+(when nothing else waits). `task list` orders by priority, then creation, then id (`--sort`, section
 16). *Not decided:* inheriting the highest priority of the items an item blocks.
 
 ### Relations
@@ -580,7 +578,7 @@ A field of every task: `P0` (drop everything), `P1` (this cycle), `P2` (normal, 
 
 * No parent/child among items: decomposition is "the big task depends on its parts", which makes it
   ready for integration exactly when the parts are done. A bundle groups items to run and follow them
-  together; it does not decompose anything, and is done when a principal says so. `item show` lists dependents as "required by".
+  together; it does not decompose anything, and is done when a principal says so. `task show` lists dependents as "required by".
 * `depends_on` is never derived from text: a stray `#ref` must not block work.
 * References and mentions are parsed with `pulldown-cmark`, skipping code, by a versioned parser in
   the fold; a better parser means a refold. Item ids take any unique prefix of at least 4 characters.
@@ -627,8 +625,8 @@ not nest.
 * **Membership** is a field of the task, `bundle`: a register set by the `TaskEdited` change
   `Bundle(Option<BundleId>)` (`wf task add --bundle` writes it right after the `TaskCreated`, so
   bundles need no second change of its layout), the latest by `(hlc, EventId)` winning, so a task
-  is in one bundle without a rule to keep. It is admitted when the bundle is in the causal past and
-  not archived.
+  is in one bundle without a rule to keep. It is admitted when the bundle is in the causal past; the
+  author refuses a bundle that is archived, as whether it is depends on what else arrived.
 * **Priority** ranks bundles: the dispatch order (section 9) sorts by the priority of an item's
   bundle first, then by the task's own; a task without a bundle counts its own priority for both.
   So everything in a `P1` bundle comes before a `P2` bundle, whatever the members' priorities.
@@ -682,17 +680,17 @@ agents create, split, order and unblock items, and the dispatcher follows the da
 
 ## 9. Sessions
 
-A **session** is one attempt by one agent on one device at **exactly one item**, in one role:
+A **session** is one attempt by one agent on one device at **exactly one task**, in one role:
 
 | Role | Does | Runs in |
 |---|---|---|
-| `Work` | does the item; holds its claim | the item's own repository, on branch `wf/<item>` |
+| `Work` | does the task; holds its claim | the task's own repository, on branch `wf/<task>` |
 | `Review{commit, step}` | takes one review step, by its name, on one submitted commit | a throwaway repository with that commit checked out, detached |
 | `Supervise` | answers or escalates blockers waiting on its agent | an empty directory |
 | `Diagnose` | says why earlier attempts failed (a recovery step) | an empty directory |
 
-Items are sized for a session: steps inside one are a checklist in the body. Work is split into
-items only where parts can run in parallel, need another review level, or other capabilities.
+Tasks are sized for a session: steps inside one are a checklist in the body. Work is split into
+tasks only where parts can run in parallel, need another review level, or other capabilities.
 
 ### Agents and devices
 
@@ -718,8 +716,8 @@ it with one session.
 
 ### Lifecycle
 
-* `SessionStarted{agent, item, role}`, written by `@daemon`. A work start moves the item to
-  `active` (`ItemMoved{by_session}`).
+* `SessionStarted{agent, task, role}`, written by `@daemon`. A work start moves the task to
+  `active` (`TaskMoved{by_session}`).
 * `SessionEnded{session, reason, because}`. `because` names the comment that says why, written just
   before (the agent's note, or how it failed).
 
@@ -730,26 +728,26 @@ it with one session.
 | `Released` | `wf work release`, or the nudges ran out |
 | `TimedOut` | `park_timeout` or `max_duration` passed |
 | `Failed` | the harness failed or went silent |
-| `Cancelled` | the principal stopped it, or its item moved on (cancelled, done, drafted, archived) |
+| `Cancelled` | the principal stopped it, or its task moved on (cancelled, done, drafted, archived) |
 | `Interrupted` | the daemon stopped and could not resume it |
 | `MachineFault` | `LoginLapsed`, `UsageLimit`, `NoSpace` or `HarnessUnreachable`: the machine, not the attempt |
 | `LeaseExpired` | another device took over what the session claimed, after the lease of the session's device ran out |
 | `Outclaimed` | an earlier claim on the same thing arrived |
 
-**Ending moves the item first.** `after_end` in `wf-core::lifecycle` says what happens to the item:
+**Ending moves the task first.** `after_end` in `wf-core::lifecycle` says what happens to the task:
 back to open, to review, merge then done, or nothing. The daemon writes that move while the session
-still holds the item (as `ItemMoved{by_session}`), then `SessionEnded`, so the dispatcher never sees
-an open item without its session in between. Only work sessions move items, and a stale end never
-reopens an item that moved on. Ends are split by who decides them: a `Finish` (submit, release,
+still holds the task (as `TaskMoved{by_session}`), then `SessionEnded`, so the dispatcher never sees
+an open task without its session in between. Only work sessions move tasks, and a stale end never
+reopens a task that moved on. Ends are split by who decides them: a `Finish` (submit, release,
 verdict, answer, diagnosis) is the agent's, and waits up to 20 s for its turn to end, since the
 command it ran waits for the answer; an `Interruption` (stop, moved on, timeout, failure, giving up,
 machine fault) is the daemon's and acts at once.
 
-**Claims.** A session claims what it alone may work on: a work session the item's work, a review
-session its step of the submitted commit, a supervise session the item's open blockers, a diagnose
-session the item's diagnosis (`wf-core::claims`). Its `SessionStarted` is the claim; no other
+**Claims.** A session claims what it alone may work on: a work session the task's work, a review
+session its step of the submitted commit, a supervise session the task's open blockers, a diagnose
+session the task's diagnosis (`wf-core::claims`). Its `SessionStarted` is the claim; no other
 event is written for it. Of two live claims on the same thing, the earliest by `(hlc, EventId)`
-holds it. Starts take a per-item lock and refuse what a live session already claims. A session is
+holds it. Starts take a per-task lock and refuse what a live session already claims. A session is
 live until its `SessionEnded`, so liveness is read from the log alone, the same on every device.
 
 **Leases.** Across devices nothing coordinates a start. Two devices that claim one thing before they
@@ -764,12 +762,12 @@ lost announcements do not expire it) counts as gone, once the receiver's daemon 
 long, so a daemon that just started does not count every device as gone. Nothing is written per
 renewal; `State::claimable` takes the presence of devices and the time as parameters, and the
 dispatcher's candidates take the sessions whose leases expired (`State::expired`), so it is offered
-what only they hold, an active item among them.
+what only they hold, an active task among them.
 
 A device that would claim what a gone device's session claims first ends that session
-`LeaseExpired`, with a comment saying which device was gone and since when, and moves the item back
+`LeaseExpired`, with a comment saying which device was gone and since when, and moves the task back
 to open as after any interruption, then writes its own `SessionStarted`, under the same lock, which
-moves it on again; a start that fails in between leaves the item ready. A start by hand does the
+moves it on again; a start that fails in between leaves the task ready. A start by hand does the
 same; the dashboard refuses at once only what no takeover could free (a session of its own device or
 of another principal) and leaves the rest to the daemon (`State::ensure_takeable`). The end is the
 takeover, so every device agrees on who holds what, whatever it heard from whom. Only a daemon of
@@ -781,8 +779,8 @@ itself), so what they committed reaches every device (section 10) and the brief 
 names it, to rebase onto. The overlap is accepted, not prevented: for a few minutes two sessions may
 work on one thing. `LeaseExpired` and `Outclaimed`, like `Interrupted`, cost no recovery step.
 
-One branch per item: every work session on it (after a release, a crash or requested changes)
-continues `wf/<item>`. Context carries over within a session in the conversation, and across sessions
+One branch per task: every work session on it (after a release, a crash or requested changes)
+continues `wf/<task>`. Context carries over within a session in the conversation, and across sessions
 through comments. Reassignment carries only what was committed (across devices: what the log names a
 head for, section 10), which is why agents commit small.
 
@@ -793,29 +791,29 @@ Each daemon dispatches for the agents its device hosts, woken by new events, end
 commits. Then, for each agent with `start = auto` and a free slot, it starts the first of the
 following that no hold covers (Holds, below):
 
-1. a **review** of an item waiting on a step the agent can take: its capabilities meet the step's
-   `requires`, it never worked on the item, and no live review session holds the step. The steps of
+1. a **review** of a task waiting on a step the agent can take: its capabilities meet the step's
+   `requires`, it never worked on the task, and no live review session holds the step. The steps of
    an entry that run at once are started one session each, on as many agents and devices as have a
-   slot; an agent that gave a verdict on the commit is not offered the item again;
-2. a **supervise** session for a blocker waiting on the agent (section 11), on an item it never
+   slot; an agent that gave a verdict on the commit is not offered the task again;
+2. a **supervise** session for a blocker waiting on the agent (section 11), on a task it never
    worked on and without a live supervise session;
-3. a **diagnose** session for an item whose recovery level asks for one the agent can take;
-4. a **work** session on the first ready item in its lanes whose `requires` the agent and device
+3. a **diagnose** session for a task whose recovery level asks for one the agent can take;
+4. a **work** session on the first ready task in its lanes whose `requires` the agent and device
    meet, in dispatch order.
 
-Every start also needs the item's recovery level to allow another attempt of that role. Agents whose
+Every start also needs the task's recovery level to allow another attempt of that role. Agents whose
 harness is at fault wait, all agents wait while the disk is full, and a start that failed is not
-retried for that item and agent for 10 minutes.
+retried for that task and agent for 10 minutes.
 
 **Dispatch order** finishes started work before starting new work, so branches do not go stale.
-Priority first (`P0` first, none last): that of the item's bundle, then the item's own (Bundles,
+Priority first (`P0` first, none last): that of the task's bundle, then the task's own (Bundles,
 section 8); within a priority: work sent back by review with change
 requests still open, then other started work, then work never started; within each, fewer unchecked
 steps first (more checked steps first when equal), then oldest, then id. A plain sort key, no weights.
-`wf item list --ready` keeps its own order; `--for <agent>` applies the dispatcher's filter.
+`wf task list --ready` keeps its own order; `--for <agent>` applies the dispatcher's filter.
 
-`wf session start <item> [--agent] [--step <name>]` starts a session by hand, for any agent (by
-default the policy's `default_agent`): a review when the item awaits one, otherwise work. The review
+`wf session start <task> [--agent] [--step <name>]` starts a session by hand, for any agent (by
+default the policy's `default_agent`): a review when the task awaits one, otherwise work. The review
 is of the step named by `--step`; without it, of the only open step that no live session holds, or
 else of the unnamed one. When several are open and none fits, a terminal offers them in a picker, and
 a script is told the open steps. Supervision and diagnosis need hosted `start = auto` agents.
@@ -823,13 +821,13 @@ a script is told the open steps. Supervision and diagnosis need hosted `start = 
 **Placement across devices.** The dispatch target stays an agent; any device that hosts it with a
 free slot may run it. Claims (above) keep two devices from working on one thing for long, and
 **placement** makes it rare that they try: every device ranks, by the same rules, the devices that
-could take a claimable thing (an item in a role, as claims count it), and only the first starts at
+could take a claimable thing (a task in a role, as claims count it), and only the first starts at
 once (`State::placement`, `wf-core::placement`). Ranked are the devices with a hosted `start = auto`
 agent that has a free slot and would be offered the thing, as the log says (lanes, `requires`
-against capabilities and hardware, recovery, never worked on the item); left out are those whose
+against capabilities and hardware, recovery, never worked on the task); left out are those whose
 lease ran out, though a device never leaves itself out. The rest rank by, first to last:
 
-1. **where the work is**: the next work session of an item goes to the device of its latest one,
+1. **where the work is**: the next work session of a task goes to the device of its latest one,
    which has its agent repository, branch and build caches; one that ended `Outclaimed` does not
    count, as the loser of a race does not have the winning branch;
 2. **where it was written**: a review goes to the device of the work session that submitted it,
@@ -862,14 +860,14 @@ out the lease for one that is not there. Ranking is pure (`wf-core`); waiting is
 
 ### Holds
 
-A **hold** pauses work without touching an item. While one covers an item, no dispatcher starts a
+A **hold** pauses work without touching a task. While one covers a task, no dispatcher starts a
 session on it in any role (work, review, supervise, diagnose) or nudges a parked one. Sessions running
 when it is placed go on until they end, approved work still merges, and `wf session start` by hand
 still starts one, as the principal decides.
 
 | Scope | Covers | Placed and lifted by |
 |---|---|---|
-| workforce | every item: its open items read `held` | any member |
+| workforce | every task: its open tasks read `held` | any member |
 | device | what that device's dispatcher would start; other devices go on | the device's principal |
 | bundle | its members, while the bundle is not `open` (Bundles, section 8) | moving the bundle |
 
@@ -882,41 +880,41 @@ scope. `wf status` and the dashboard say which holds stand, by whom, since when 
 
 ### Briefs
 
-The first prompt is the brief (`wf work brief` prints it again): the agent's instructions, the item
+The first prompt is the brief (`wf work brief` prints it again): the agent's instructions, the task
 with its numbered steps, every earlier comment with its kind, and the comments elsewhere that
 mention the agent and were written since its previous session started (the agent's inbox, section
 8). By role it adds:
 
 * **Work:** dependencies with their last comment; open change requests, each to resolve; the rules:
-  commit small on the branch, tick steps (`wf item check`), report per step (`wf comment --step
+  commit small on the branch, tick steps (`wf task check`), report per step (`wf comment --step
   [--done]`), build and run the tests near the change while working and leave the whole suite to the
   submission, which runs the policy's checks and says what failed (`wf check` stays for when it is
   worth it), ask with a blocker and end the turn, and end with `wf work submit --note` or
-  `release --note`. Trouble outside the item (a flaky test, a tool in the way, a wrong or outdated
+  `release --note`. Trouble outside the task (a flaky test, a tool in the way, a wrong or outdated
   doc, a bug found on the way) becomes a draft task, not a fix on the side or a note; departing from
   the brief in a protocol, an event or a file format is a blocker to the principal first, not a note
   at submission.
 * **Review:** the commit and its diff (inline up to 60 kB), the step in words, change nothing,
   request changes for what must change before the merge, even when small, give exactly one verdict. A
   point that should not hold the work back (a follow-up, a limit the work disclosed, tests the
-  reviewer's sandbox cannot run) is no change request but a draft task that names the item and says
+  reviewer's sandbox cannot run) is no change request but a draft task that names the task and says
   what is left; the approval's note lists the drafts. The checks passed in the sandbox before the
   review; tests the reviewer's sandbox cannot run are not a reason to escalate.
 * **Supervise:** the blockers waiting on the agent: answer with `--resolve`, or escalate with a
   blocker mentioning the principal that resolves the old one.
 * **Diagnose:** the attempts that did not finish, with their reasons and last words.
 
-Both work and review briefs say how to write a **draft task**: `wf item add --draft`, one for each
+Both work and review briefs say how to write a **draft task**: `wf task add --draft`, one for each
 thing, with a title that says what is wrong and a body that someone without the session's context
 can act on. A draft starts nothing, and it waits in `wf inbox` until the principal reads it and acts
-(section 16), so what a session notices beside its item is neither lost nor started unseen.
+(section 16), so what a session notices beside its task is neither lost nor started unseen.
 
 ### What a session is told
 
-A live session is told what is written **for it**: every comment on its item by someone else
-(a principal, another session or `@daemon`), every comment on another item that mentions the
+A live session is told what is written **for it**: every comment on its task by someone else
+(a principal, another session or `@daemon`), every comment on another task that mentions the
 session, and every one there that mentions its agent and was written since the agent's previous
-session started (section 8); and an edit of its item's body by someone else, as who made it and the
+session started (section 8); and an edit of its task's body by someone else, as who made it and the
 whole body as it is now. The whole body rather than what changed: its steps are numbered in it, so
 the agent ticks the steps it sees, the log keeps no older body to compare with, and an edit that won
 over another would read as a change from a body the agent never saw. Never what it wrote or edited
@@ -944,7 +942,7 @@ turn that does the work and submits, the common case, would otherwise never hear
   `Submitted` once it submits with nothing untold. The blockers that passed checks write to the
   principal (section 10) are not for the session and count as told without being shown.
 
-A parked session is not woken by a comment, only by its item being ready. `State::untold(session,
+A parked session is not woken by a comment, only by its task being ready. `State::untold(session,
 told)` in `wf-core` says what to tell, from the state and what the session was told already (the
 comments, and the version of the body by the event that wrote it); the daemon sends it and adds it
 to what was told.
@@ -968,9 +966,9 @@ When a prompt turn returns, the runner checks, in order (`State::turn_outcome`):
 | Situation | Next |
 |---|---|
 | the session ended | close the harness |
-| a work session's item moved on (review, done, cancelled, draft, archived) | end `Cancelled` |
+| a work session's task moved on (review, done, cancelled, draft, archived) | end `Cancelled` |
 | the machine is at fault | end `MachineFault` |
-| a work session's item has an open blocker or an unfinished dependency | **park**: keep the harness and its conversation; once the item is ready, prompt again with what is untold; end `TimedOut` after `park_timeout` |
+| a work session's task has an open blocker or an unfinished dependency | **park**: keep the harness and its conversation; once the task is ready, prompt again with what is untold; end `TimedOut` after `park_timeout` |
 | `nudges` turns in a row without a new commit on the branch (for other roles: without a verdict, answer or diagnosis) | end `Released`, by `@daemon`, with the agent's last words |
 | otherwise | nudge: what is untold, then a role-specific "continue"; with a rebase stopped by a refused submission, name its files |
 
@@ -978,21 +976,21 @@ When a prompt turn returns, the runner checks, in order (`State::turn_outcome`):
 
 What happens when sessions end without finishing is configured like review: an ordered list of
 levels in the policy, each a list of steps, one taken per unsuccessful attempt. `[tasks]` names the
-default level; an item can name another (`--recovery`).
+default level; a task can name another (`--recovery`).
 
 | Step | Does |
 |---|---|
-| `"retry"` | any agent that can take the item may start again |
+| `"retry"` | any agent that can take the task may start again |
 | `{ agent = { requires = [...] } }` | a diagnose session says what went wrong before the next step (for work; for other roles it acts as a retry) |
-| `"principal"` | the item waits in `wf inbox` with how the last attempt ended |
+| `"principal"` | the task waits in `wf inbox` with how the last attempt ended |
 
 * **Attempts:** a session ending `Released`, `TimedOut` or `Failed` takes the next step, as does a
   finished diagnosis. `Interrupted`, `Cancelled` and `MachineFault` never do: they say nothing about
   the attempt.
-* **Computed, not stored** (`State::recovery(item, role)`): the step is the number of unsuccessful
-  attempts of the role since the item last moved on (work: since the last submission; review: since
+* **Computed, not stored** (`State::recovery(task, role)`): the step is the number of unsuccessful
+  attempts of the role since the task last moved on (work: since the last submission; review: since
   the submission and its latest verdict; supervise: since the oldest open blocker), and always since
-  the principal last acted on the item (created, edited, moved, linked, commented on or reviewed it).
+  the principal last acted on the task (created, edited, moved, linked, commented on or reviewed it).
   So the level can change at any time and applies at once, and the principal's action starts it over.
 * After the last step the principal decides. Starting a session by
   hand is not held back by recovery.
@@ -1004,14 +1002,14 @@ default level; an item can name another (`--recovery`).
   last prompt, the model and the comments the session was told. The next daemon resumes each session
   in the agent's own conversation (ACP `session/resume`, else `session/load` with the replayed history
   left out of the transcript): a working session is told that wf restarted and what is untold, a
-  parked one parks again, and `max_duration` counts from the resume. A session whose item moved on
+  parked one parks again, and `max_duration` counts from the resume. A session whose task moved on
   ends `Cancelled`; one the agent cannot resume ends `Interrupted`, which costs no recovery step.
 * **No silent stalls.** A harness has 3 minutes to start, else `HarnessUnreachable`; a turn silent for
   20 minutes with no permission request pending ends the session `Failed`; ACP `AuthRequired` is
   `LoginLapsed`; an error with `errorKind: "rate_limit"` is `UsageLimit`; a write that fails for lack
   of space is `NoSpace`. A machine fault ends the session without using a recovery step, holds the
   harness's agents for 10 minutes (all agents while the disk is full, probed each round), and shows
-  once in `wf inbox` as `machine_fault` rather than as a comment on every item. A `UsageLimit` holds
+  once in `wf inbox` as `machine_fault` rather than as a comment on every task. A `UsageLimit` holds
   them until the reset its message gives (`resets 7:50pm (Europe/Berlin)`); the 10 minutes are the
   fallback when no reset is given. A session end that cannot be written is retried.
 * **Processes end with the session.** When a session ends, for any reason (`Outclaimed`,
@@ -1026,7 +1024,7 @@ default level; an item can name another (`--recovery`).
   `sleep`, `yes`); such a process is the session's only if it is an orphan (its parent is
   `launchd`), its working directory is inside the session's directory (canonical, compared by
   path component) and it started while the session was live, and no live session's directory and
-  time hold it as well, since the work sessions of an item run in one repository one after the
+  time hold it as well, since the work sessions of a task run in one repository one after the
   other. Nothing outside the session's directory counts, not even a worktree registered in its
   repository: every mark of one is something the agent can write, so it could point the rule at a
   directory of the principal's, and stopping the principal's processes is worse than missing an
@@ -1048,9 +1046,9 @@ default level; an item can name another (`--recovery`).
   `core.hooksPath=/dev/null`, `core.fsmonitor=false`, `LC_ALL=C` and no terminal prompt. Commit ids
   are a `vcs` enum with one variant, so jj can be added without a format change.
 * **wf's own repository.** Each device keeps a bare repository, `<wf>/git`, with only the target and
-  the item branches. Agent repositories take their alternates from it; imports, rebases, the check
+  the task branches. Agent repositories take their alternates from it; imports, rebases, the check
   worktree and merges work in it; in the principal's checkout wf only keeps the target in step, below,
-  and fetches for `wf item checkout`. `wf init`
+  and fetches for `wf task checkout`. `wf init`
   makes it: from the checkout it is run in (when that is a git repository) it starts with the target
   and the `wf/*` branches the checkout has, and takes the checkout's own `user.*` and signing config,
   which is what the merge commits are made and signed by (`[commits] merge_signing =
@@ -1064,7 +1062,7 @@ default level; an item can name another (`--recovery`).
   prunes). The merge moves the target by compare-and-swap, so a push that landed first is not
   overwritten, and the merge is made again on top of it. A daemon that loads a workforce without
   `<wf>/git` makes it once, from the `<wf>/repository` an earlier version left (which it then
-  removes), or empty. `wf item checkout` fetches from `wf` (the branches, else the commit itself)
+  removes), or empty. `wf task checkout` fetches from `wf` (the branches, else the commit itself)
   before it checks the work out.
 * **The checkout follows `<wf>/git`.** The CLI, never the daemon, which does not know the checkout,
   compares the checkout's target with `<wf>/git`'s directly, without a fetch, and moves whichever is
@@ -1072,8 +1070,8 @@ default level; an item can name another (`--recovery`).
   checkout, and the dashboard when the standing it shows changes, fast-forwards the checkout's target,
   with `git merge --ff-only` when it is checked out (which refuses to touch uncommitted changes), and
   otherwise by a fetch into the branch, which only fast-forwards and refuses a branch another worktree
-  has checked out or is rebasing. Ahead: `wf item add`, `wf item open`, `wf session start`, and the
-  dashboard when it starts or opens an item, push it to `<wf>/git`, unforced, which the daemon writes
+  has checked out or is rebasing. Ahead: `wf task add`, `wf task open`, `wf session start`, and the
+  dashboard when it starts or opens a task, push it to `<wf>/git`, unforced, which the daemon writes
   as `TargetMoved` like any push. Either keeps `wf/<target>` in step and is said in one line
   (`main: pushed 2 commits to wf`). Diverged, a move that failed, and ahead for the other commands:
   every command warns on stderr (not with `--json`), `wf status` has a `target:` line with the git
@@ -1082,29 +1080,29 @@ default level; an item can name another (`--recovery`).
   only warns, and the commands named push to and rebase onto `origin` (`git push origin main`). Nothing rebases,
   merges or force-pushes the principal's work. No machine config turns it off: it only does what
   `git pull --ff-only` and `git push` would, and what it cannot do it leaves as it was.
-* One branch per item, `wf/<item>`, where `<item>` is the first 12 characters of the item id, and one
-  **agent repository** per item, `<wf>/repos/<item>`: a repository of the agent's own, outside the
+* One branch per task, `wf/<task>`, where `<task>` is the first 12 characters of the task id, and one
+  **agent repository** per task, `<wf>/repos/<task>`: a repository of the agent's own, outside the
   principal's. Its `objects/info/alternates` points at `<wf>/git/objects`, it has no
-  remote, and its branch starts at the tip of the target (at `wf/<item>` after a change request) and
+  remote, and its branch starts at the tip of the target (at `wf/<task>` after a change request) and
   is checked out. The daemon runs git there only while it creates it, before the agent touches it.
   The agent can write all of it and none of `<wf>/git`, so no rule about which
   parts of a `.git` it may write exists (and any sandbox that cannot express per-ref write rules,
-  such as a container, works the same way). Later sessions on the item continue in the same
-  repository; it is removed once the item is merged, done or cancelled (a session that submits
-  without commits makes it done), and the item's snapshots of the work stay. A review gets a throwaway repository of the same kind with the commit
-  checked out, detached, in `<item>-review-<session>` (an empty `<item>-review-<session>` directory
+  such as a container, works the same way). Later sessions on the task continue in the same
+  repository; it is removed once the task is merged, done or cancelled (a session that submits
+  without commits makes it done), and the task's snapshots of the work stay. A review gets a throwaway repository of the same kind with the commit
+  checked out, detached, in `<task>-review-<session>` (an empty `<task>-review-<session>` directory
   for a submission without commits), removed when it ends.
 * **Import.** The daemon copies the agent's commits into `<wf>/git` at the end of
-  every turn of a work session (so that `wf item diff` and the live diff follow the work) and when
+  every turn of a work session (so that `wf task diff` and the live diff follow the work) and when
   it submits. It reads the agent's ref from the file (or `packed-refs`) itself, accepting only a
   regular file holding a commit id, and in `<wf>/git`, with
   `GIT_ALTERNATE_OBJECT_DIRECTORIES=<agent repo>/.git/objects`, runs
-  `git rev-list --objects <commit> --not <target> [wf/<item>] | git pack-objects .git/objects/pack/pack`
-  and then `git update-ref refs/heads/wf/<item>`. A submission must name a commit that contains the
+  `git rev-list --objects <commit> --not <target> [wf/<task>] | git pack-objects .git/objects/pack/pack`
+  and then `git update-ref refs/heads/wf/<task>`. A submission must name a commit that contains the
   tip of the target, else it is refused and the agent rebases again; work in progress is copied as it
   is. No git process runs with the agent repository's config, hooks or attributes, and the objects
   copied are only those the commit reaches, so an edited `alternates` file adds nothing. Review,
-  checks and merge see only `wf/<item>` in `<wf>/git`.
+  checks and merge see only `wf/<task>` in `<wf>/git`.
 * If the target is rewritten behind the agent's base (wf never does and a push cannot, but a direct
   write of the ref can: see [the target is a chain in the log](#the-target-is-a-chain-in-the-log)), the objects
   that agent repository got through its alternates can be pruned and git there fails with missing
@@ -1121,8 +1119,8 @@ step without a name. Steps of one entry with the same name, or both without, are
 `light`, `standard`, `critical` (an agent, then the principal) and `manual` (the principal alone, the
 default for tasks).
 
-* An item's level is its own `review` or the one of `[tasks]`; `--review default` goes back to that
-  one, so `default` is not a level name. An item whose level has no steps is not reviewed.
+* A task's level is its own `review` or the one of `[tasks]`; `--review default` goes back to that
+  one, so `default` is not a level name. A task whose level has no steps is not reviewed.
 * **Submitting** (`wf work submit`) is refused while a change request is open, or with uncommitted
   changes. `wf work submit` first **rebases** the branch in the agent's repository onto the tip of the
   target (which the daemon tells it), so the reviewer sees the commits as they will land; nobody
@@ -1131,14 +1129,14 @@ default for tasks).
   rebase stays stopped in the repository, the agent resolves the files and submits again, and
   `wf work submit` continues the rebase. A rebase left stopped when the turn ends is named in the
   next prompt. Once the rebase is through and the daemon has imported the commits, the session ends
-  `Submitted` and the item moves to `review`.
+  `Submitted` and the task moves to `review`.
 * Entries run in order, the steps of one at once. A review session records the name of the step it
   was started for, and its verdict counts for an open step of that name in the current entry. The
   status (`Awaiting{steps, approved}` with the steps of the entry still open and those that approved,
   `ChangesRequested`, `Approved`, `Merged`) is
   computed from the latest submitted commit, the level and the verdicts on that commit. A new
   submission starts the level over; what was reviewed is what gets merged.
-* **Verdicts** (`wf review <item>`; in a review session it also ends the session `Reviewed`) name the
+* **Verdicts** (`wf review <task>`; in a review session it also ends the session `Reviewed`) name the
   commit and are refused on any other one:
   * `Approve` moves on to the next step; refused while a change request is open, unless a step of
     this round requested changes: the other steps' sessions finish their reviews, and their approvals
@@ -1147,10 +1145,10 @@ default for tasks).
     An agent verdict that cannot satisfy the current step (an `Approve` or `Escalate` on a principal
     step, as from review sessions started concurrently on two devices) is ignored, not counted for a
     later step.
-  * `RequestChanges` needs an open change request (written first, one comment each) and moves the item
+  * `RequestChanges` needs an open change request (written first, one comment each) and moves the task
     back to its open state in the same event. The next work session continues the branch and resolves
     them; a resolution the reviewer does not accept gets a new change request. At the round limit of
-    the level an agent's `RequestChanges` does not move the item (below).
+    the level an agent's `RequestChanges` does not move the task (below).
   * `Escalate` (agents only) inserts a principal step after the current entry.
   * `RequestChanges` from any step of an entry sends the work back. The other review sessions on
     that commit are not stopped: they finish, and their change requests go to the next work session
@@ -1160,17 +1158,17 @@ default for tasks).
   * A verdict may carry a plain comment as its `because`.
 * **Round limit.** A level's optional `max_rounds` bounds how often agent reviews send the work
   back. A round is a submission that an agent's `RequestChanges` sent back since the principal last
-  acted on the item (`State::review_rounds`); several steps requesting changes on one submission
+  acted on the task (`State::review_rounds`); several steps requesting changes on one submission
   make one round, and the requests of the principal and of `@daemon` make none. This is apart from
   recovery (section 9), which counts attempts without a result, not results that are rejected. An
   agent's `RequestChanges` after `max_rounds` rounds records `round_limit_reached` with the count
   (`State::after_changes_requested` in `lifecycle`; the author check refuses a verdict that records
-  otherwise, and a principal's records nothing), and the fold leaves the item in review, so the
-  fold does not read the policy. The status is then `RoundLimitReached{rounds}`: the item waits in
+  otherwise, and a principal's records nothing), and the fold leaves the task in review, so the
+  fold does not read the policy. The status is then `RoundLimitReached{rounds}`: the task waits in
   `wf inbox` as `principal_review` with that reason and its open change requests, and the other
   steps' verdicts on the commit count for nothing. The principal approves (over the open change
   requests; it decides the entry as at any step), sends the work back with their own
-  `RequestChanges`, edits or cancels the item. An approval at the limit overrules the agents' open
+  `RequestChanges`, edits or cancels the task. An approval at the limit overrules the agents' open
   change requests: `wf review` and the dashboard resolve them with a comment right after the
   verdict (`State::overruled_change_requests`), so that a merge that fails its checks or conflicts
   sends the work back without requests the next session would have to resolve before it can submit.
@@ -1185,15 +1183,15 @@ default for tasks).
   (the inbox and the dashboard both show it). When the work merges again the daemon resolves that
   change request. A daemon that restarted cannot tell which principal reviews it offered, so its
   first check keeps the conflicting ones in the inbox as stale rather than sending them back.
-* `wf item show` and the dashboard show an entry of several steps as the open ones and those that
+* `wf task show` and the dashboard show an entry of several steps as the open ones and those that
   approved: `awaiting security, style; general approved`. The flag for a review no hosted agent can
   take names the steps.
-* Principal steps wait in `wf inbox` as `principal_review`. `wf item diff` shows the work through git
-  (the principal's pager and diff settings apply) from `<wf>/git`; `wf item checkout` fetches it from
-  the remote `wf` and puts the main checkout on it, detached, since the item's agent repository may
+* Principal steps wait in `wf inbox` as `principal_review`. `wf task diff` shows the work through git
+  (the principal's pager and diff settings apply) from `<wf>/git`; `wf task checkout` fetches it from
+  the remote `wf` and puts the main checkout on it, detached, since the task's agent repository may
   have it checked out.
-* When the last step approves, the item is merged and then done, which unblocks its dependents. An
-  item someone moved after the submission is left where it is.
+* When the last step approves, the task is merged and then done, which unblocks its dependents. An
+  task someone moved after the submission is left where it is.
 
 *Planned:* `wf review --annotate`, turning annotations made in a diff tool (such as lumen) into change
 requests; a comment naming a file and lines as data.
@@ -1202,31 +1200,31 @@ requests; a comment naming a file and lines as data.
 
 `[merge] mode = "local"` merges approved work into `[merge] target` in `<wf>/git`. Any device that
 meets the policy's `[merge] requires` (its checks run there) merges: on each, one **merge task** per
-workforce merges one item at a time, outside the dispatch loop; the dispatcher and session ends only
+workforce merges one task at a time, outside the dispatch loop; the dispatcher and session ends only
 queue work for it. Work without a review level waits in `review` while queued.
 
-1. Claim the merge once the approved commit is here: `MergeClaimed{item, commit}`, unless another
+1. Claim the merge once the approved commit is here: `MergeClaimed{task, commit}`, unless another
    claim holds it (below). Then sync with the other devices that are there and meet `[merge]
    requires` (5 s at most), so that a claim one of them wrote at the same time is seen, and go on
    only if this claim still holds.
 2. Build the merge with `git merge-tree --write-tree` on the target's tip in the log (below).
 3. Run the policy's checks on that tree (below), unless they passed on it already.
-4. Commit it (`Merge #<item>: <title>`) with `git commit-tree`, and advance the target by
+4. Commit it (`Merge #<task>: <title>`) with `git commit-tree`, and advance the target by
    compare-and-swap with `git update-ref`, if the claim still holds. A target that moved meanwhile
    (a push of the principal, say) is tried again on top of the new tip (3 times, then one comment).
-5. Write `Merged{item, reviewed, commit, onto}`, remove the branch and the agent repository, move the
-   item to done.
+5. Write `Merged{task, reviewed, commit, onto}`, remove the branch and the agent repository, move the
+   task to done.
 
 * **The claim.** The earliest `MergeClaimed` by `(hlc, EventId)` for the approved commit holds the
   merge, among those of devices that meet `[merge] requires` and are there: its lease is its device's
   presence (section 9), so the claim of a device gone for longer than the lease passes to the next.
   No event ends a claim; a device writes one only when none holds the merge. Devices that reach each
-  other therefore never merge the same item at once; only devices cut off from each other can.
+  other therefore never merge the same task at once; only devices cut off from each other can.
 
-* A **conflict** sends the item back to its open state with a comment naming the files; approved work
+* A **conflict** sends the task back to its open state with a comment naming the files; approved work
   is never rewritten. The next session's submission rebases it.
-* Any other failure comments once and leaves the item in `review` to retry. A reviewed commit that
-  already landed only moves the item to done.
+* Any other failure comments once and leaves the task in `review` to retry. A reviewed commit that
+  already landed only moves the task to done.
 
 **Checks.** `[[merge.check]]` commands (section 15) must pass on the merge result twice: when the work
 is submitted, before anyone reviews it, and before the target moves (in `local` mode; in `origin`
@@ -1243,14 +1241,14 @@ worktree: a waiting merge goes before a waiting submission, since its work is ap
 moves the target under the merges behind it; merges keep the merge queue's order, submissions the
 order they came in.
 
-**Where a merge is.** The merge task keeps, in memory and not in the log, the item it merges and the
-step it is at, and the items queued behind it: queued (behind which item), making the merge, its
+**Where a merge is.** The merge task keeps, in memory and not in the log, the task it merges and the
+step it is at, and the tasks queued behind it: queued (behind which task), making the merge, its
 checks waiting for the worktree a submission holds (since when), running the check *n* of *m*
 (its name, since when), or running a check that failed on the merge again on the target's own tree,
-to tell whose fault it is (its name, since when). The daemon answers `Call::Merges` with that, in the order the items are
-merged, as it answers machine faults; `wf item show` and the dashboard read it (section 16). It names
+to tell whose fault it is (its name, since when). The daemon answers `Call::Merges` with that, in the order the tasks are
+merged, as it answers machine faults; `wf task show` and the dashboard read it (section 16). It names
 what this machine's merge task does; under `mode = "origin"` it names, after them, the open pull
-requests this machine follows (below). An item is gone from it once merged, or sent back by a failing check, whose change
+requests this machine follows (below). A task is gone from it once merged, or sent back by a failing check, whose change
 request says why.
 
 * **At submission.** After the submit rebase the daemon builds the merge of the branch into the target
@@ -1260,7 +1258,7 @@ request says why.
   the session's next prompt: each failed check's name, command, tree, the end of its output and its
   log's path, also written as one change request by `@daemon` for the run, which the session resolves
   before it submits again. When all pass, the session ends `Submitted` as the agent said and the
-  item moves to review, unless something was written for it meanwhile (What a session is told,
+  task moves to review, unless something was written for it meanwhile (What a session is told,
   section 9): then it is prompted with that, and a new submission of the same commit runs no check. A submission with open change requests is refused before anything runs; a
   new submission while the checks run is refused; stopping the session stops them. A daemon that
   restarts loses the run, and the resumed session submits again.
@@ -1268,12 +1266,12 @@ request says why.
   when the target moved.
 * **A check fails:** it runs on the target's own tree too. If it passes there, the work broke it: one
   change request by `@daemon` for the run (per failed check: name, command, tree, the end of the
-  output, the log's path). At submission it goes back to the session; at the merge the item goes back
+  output, the log's path). At submission it goes back to the session; at the merge the task goes back
   to open. If it fails there too, or timed out, it is not the work's fault: a blocker to the principal
   and it does not hold the work back at submission. The blocker is written before the session ends,
-  so the item waits in `review` with it open, and the merge does not run until it is resolved.
+  so the task waits in `review` with it open, and the merge does not run until it is resolved.
   Mixed results send the work back for its own failures and tell the principal of the others.
-* After two failed runs, at submission or merge, since the principal last acted on the item
+* After two failed runs, at submission or merge, since the principal last acted on the task
   (`failed_check_runs`: one `CheckFailure` comment is one run), failures go to the principal instead of back to the agent; at submission the session then parks on
   the blocker.
 * A check's output is about one machine's toolchain, so it stays in its log. What a run took goes
@@ -1296,8 +1294,8 @@ reach each other (below). The origin's target is the truth, and `<wf>/git` mirro
 * **The remote.** `<wf>/git` has the policy's `repository` as its remote `origin`. Git runs there
   as everywhere else (no hooks, no prompt), with the machine's credentials (an ssh agent, a
   credential helper). `wf-vcs` fetches the origin's target into `refs/remotes/origin/<target>`,
-  forced so that a rewrite is seen as one, and pushes `wf/<item>` with `--force-with-lease`
-  against what `<wf>/git` last pushed of it (`refs/remotes/origin/wf/<item>`), since a later
+  forced so that a rewrite is seen as one, and pushes `wf/<task>` with `--force-with-lease`
+  against what `<wf>/git` last pushed of it (`refs/remotes/origin/wf/<task>`), since a later
   submission rebases: a branch someone else moved at the origin is not overwritten.
 * **Following.** Each device that meets `[merge] requires` fetches the origin's target every 60 s,
   and at once when the policy names another origin. A target at the origin that goes on from the
@@ -1311,10 +1309,10 @@ reach each other (below). The origin's target is the truth, and `<wf>/git` mirro
   (`rewritten_origin`, with both commits), and `wf target adopt <commit>` takes it as it takes a
   rewrite of `<wf>/git`'s target; or the principal pushes the tip back to the origin.
 * **An origin that cannot be reached**, for the network, the credentials or a repository that is
-  not there, is one fault of the machine in `wf inbox` (`machine_fault`), not a comment per item,
+  not there, is one fault of the machine in `wf inbox` (`machine_fault`), not a comment per task,
   until a fetch goes through.
 * **The principal's checkout tracks `origin`.** A repository made for a checkout in this mode
-  (by a fork, as `wf init` founds in `local`) gets `wf` as a remote, for `wf item checkout`, and
+  (by a fork, as `wf init` founds in `local`) gets `wf` as a remote, for `wf task checkout`, and
   leaves `branch.<target>.remote` alone; nothing pushes the checkout's target to `wf` (above).
   Merged work reaches the checkout with `git pull` from the origin. A commit pushed to `wf`'s target
   anyway is not written: the daemon puts the branch back at the tip, and the push waits in `wf
@@ -1323,44 +1321,44 @@ reach each other (below). The origin's target is the truth, and `<wf>/git` mirro
   origin's next move.
 
 * **The merge task.** Approved work is claimed as in `local` mode (`MergeClaimed`, by a device that
-  meets `requires`). The device that holds the claim pushes `wf/<item>` at the reviewed commit to
+  meets `requires`). The device that holds the claim pushes `wf/<task>` at the reviewed commit to
   the origin and opens a pull request into the target with the `gh` CLI (wf reaches the forge only
-  through it): titled `#<item>: <title>`, with the item's body and a line naming the reviewed commit
-  and who approved it. It comments the pull request's URL on the item as `@daemon`, once, and turns
+  through it): titled `#<task>: <title>`, with the task's body and a line naming the reviewed commit
+  and who approved it. It comments the pull request's URL on the task as `@daemon`, once, and turns
   on the origin's auto-merge if `[merge] auto_merge` says so.
 * `wf status` on a device that may make merges flags it when `gh` is missing there or has no
   account (`gh auth token` fails); it does not ask GitHub.
 * No checks run at the merge: the origin's decide. `[[merge.check]]` still runs at submission.
 * **Following the pull request.** The device that holds the claim asks the forge every 60 s while
   there is work at the origin, and when the log's target moves, which is how the origin's merges
-  arrive. What follows for the item is a pure function of the item and the pull request's state
+  arrive. What follows for the task is a pure function of the task and the pull request's state
   (`State::after_pull_request`):
   * **Merged:** once the target, as the log has it, has the origin's merge commit (fetched and
-    written as `TargetMoved`, above), the device writes `Merged{item, reviewed, commit, onto:
+    written as `TargetMoved`, above), the device writes `Merged{task, reviewed, commit, onto:
     None}` with that commit, so squash and rebase merges count; `onto` is `None` because the
-    origin's own move is the link of the chain. The item moves to `done`, and its branch is
+    origin's own move is the link of the chain. The task moves to `done`, and its branch is
     removed at the origin as the refs pass removes it and the agent repository here.
-  * **Conflicting:** the item goes back to open with a comment naming the pull request, as a
+  * **Conflicting:** the task goes back to open with a comment naming the pull request, as a
     conflict does in `local` mode. The next submission rebases; once approved, the same branch is
     pushed with its lease and the same pull request goes on.
-  * **Closed without merging:** a blocker to the principal on the item, who reopens it at the
-    origin or cancels the item; nothing is pushed again by itself.
-  * **Open:** nothing; the item waits in `review`. The device keeps, in memory, the pull request's
+  * **Closed without merging:** a blocker to the principal on the task, who reopens it at the
+    origin or cancels the task; nothing is pushed again by itself.
+  * **Open:** nothing; the task waits in `review`. The device keeps, in memory, the pull request's
     URL and what it waits for as the forge says (`OriginWait`: the origin itself, as while its
     checks run; nothing, so it merges once merged there; a required review; changes requested; a
     failing check; a branch behind the target; a draft), from `gh pr view`'s `mergeStateStatus`,
     `reviewDecision` and whether a check of `statusCheckRollup` failed, not which. It answers
-    `Call::Merges` with it as `AtOrigin`, which `wf inbox`, `wf status`, `wf item show` and the
+    `Call::Merges` with it as `AtOrigin`, which `wf inbox`, `wf status`, `wf task show` and the
     dashboard read: *waits at origin*. What does not move on by itself waits on the principal, an
     `at_origin` entry of `wf inbox` with the URL: all but the origin's own work, and a pull request
     that may merge while `auto_merge` is off.
 * **The origin decides.** A pull request merged at the origin ends as `Merged` also for work that
-  was not approved in wf, as when someone merges it by hand after a conflict sent the item back:
-  the device follows the pull request of every open, active or in-review item that had a merge
+  was not approved in wf, as when someone merges it by hand after a conflict sent the task back:
+  the device follows the pull request of every open, active or in-review task that had a merge
   claimed, at the commit of its latest claim.
 * **Taking over.** The claim lasts as long as its device is there, as in `local` mode; another
   device that meets `requires` then claims it and follows the pull request, which it finds by the
-  item's branch. Its first push leases against the branch as it fetches it from the origin; a push
+  task's branch. Its first push leases against the branch as it fetches it from the origin; a push
   the lease refuses is a blocker to the principal, and nothing is overwritten.
 * **A forge that cannot be asked** (no `gh`, not logged in, the network, a repository its account
   may not use) is one fault of the machine in `wf inbox` (`machine_fault`), until a pass over the
@@ -1372,7 +1370,7 @@ reach each other (below). The origin's target is the truth, and `<wf>/git` mirro
 * `[[merge.after]]`: a command after a merge (release, deploy), run only by the device the policy
   names for it (`[merge] after_device`), since across devices a merge can still lose a fork (below),
   outside the sandbox with secrets from the broker. Its failure goes to the inbox and never reopens the
-  item. wf does not become a CI system: no jobs, artifacts or matrices.
+  task. wf does not become a CI system: no jobs, artifacts or matrices.
 
 ### The log names the commits
 
@@ -1380,7 +1378,7 @@ reach each other (below). The origin's target is the truth, and `<wf>/git` mirro
 is, so that the log says every commit another device needs.
 
 * On `Commented`, the daemon sets it, never the agent (a head the agent brings is dropped): when a
-  work session comments on its item and its head moved since the log last named one for the
+  work session comments on its task and its head moved since the log last named one for the
   session, the daemon imports first, so the commit exists in the principal's repository when the
   event is written. Step reports make this about once per step. A comment is not held up by commits
   that cannot be imported.
@@ -1389,14 +1387,14 @@ is, so that the log says every commit another device needs.
   commit: the submission is the `head` of the session's end, so the two cannot disagree, and
   `None` is work submitted without commits.
 * Admission: a `head` is accepted only from the device that runs the work session, and only on a
-  comment on the session's item or on the end of a work session; any other event naming one is
+  comment on the session's task or on the end of a work session; any other event naming one is
   invalid.
-* Fold: a session's head is the last one named, by `(hlc, EventId)`; the item's head
+* Fold: a session's head is the last one named, by `(hlc, EventId)`; the task's head
   (`State::work_head`) is that of its latest work session that named one (the session holding the
   claim, once claims across devices exist).
 
 With the submission (the `head` of a submitted end) these are every commit another device needs.
-Item heads get no event of their own and stay out of gossip.
+Task heads get no event of their own and stay out of gossip.
 
 ### Snapshots of the work
 
@@ -1409,11 +1407,11 @@ was when it was written.
   * a **block**: the agent writes text again after one or more tool calls (the first message chunk
     after them), so each snapshot holds what one run of tool calls changed, shell commands
     included; and after every 50 tool calls without text in between;
-  * a **comment** by the session on its item, after the import that sets its `head`;
+  * a **comment** by the session on its task, after the import that sets its `head`;
   * the **end of a turn**, which is also where a session parks on a blocker.
-* **How:** in the item's snapshot repository, `<wf>/snapshots/<item>`, a bare repository of the
+* **How:** in the task's snapshot repository, `<wf>/snapshots/<task>`, a bare repository of the
   daemon's own whose alternates point at `<wf>/git/objects`, git runs with `--work-tree=<agent
-  repository>` and an index of the session's own (`<wf>/snapshots/<item>/<session>.index`, kept
+  repository>` and an index of the session's own (`<wf>/snapshots/<task>/<session>.index`, kept
   between snapshots so only changed files are read; its latest recorded tree is the reference
   `refs/snapshots/<session>` there, moved only once the entry is in the transcript; where the branch
   was when the session started is `refs/started/<session>`): `add -A`, then `write-tree`. No git
@@ -1423,7 +1421,7 @@ was when it was written.
 * **Recorded** in the session's transcript as an entry written by wf (`{"snapshot": <tree>, "head":
   <commit>?, "base": <commit>?, "at": "block" | "comment" | "turn_end", "comment": <id>?,
   "left_out": [<path>, ...], "changes": {"against": <tree or commit>, "files": [{"path", "change",
-  "added", "removed"}, ...]}}`, `head` where the item's branch was, `base` its merge base with the
+  "added", "removed"}, ...]}}`, `head` where the task's branch was, `base` its merge base with the
   target then, `changes` the files it changed against the session's previous recorded snapshot, the
   first against where the branch was when the session started), at a comment always, so that the
   comment finds it, and otherwise only when the tree differs from the session's previous recorded
@@ -1440,10 +1438,10 @@ was when it was written.
   it was) and uncommitted (against its `head`) apart. A comment resolving a blocker that parked a
   session shows the snapshot the session parked on, which is the work as the one who resolved it saw
   it, as a parked session changes nothing. The live diff's uncommitted part is the latest snapshot
-  against the head. In the dashboard, `w` on an item opens a chooser of its comments that show work,
-  the newest first, and in the item's detail the id of such a comment is a link; either opens the
-  work at it, read-only. `wf item diff --at <comment>` prints the same.
-* The snapshot repository is kept as long as the transcripts of the item's sessions; the daemon
+  against the head. In the dashboard, `w` on a task opens a chooser of its comments that show work,
+  the newest first, and in the task's detail the id of such a comment is a link; either opens the
+  work at it, read-only. `wf task diff --at <comment>` prints the same.
+* The snapshot repository is kept as long as the transcripts of the task's sessions; the daemon
   never packs or prunes it.
 
 ### Repositories across devices
@@ -1469,9 +1467,9 @@ devices, nothing new for the principal to run.
   device. No path leads to the socket, so no other process, an agent's included, can take the
   bridge's place.
 * **What is fetched.** A device fetches the commits something still needs: the head of the session
-  holding each live item's claim, the heads of its other work sessions (to keep apart), and the
-  submitted commit of an item in review, which its reviews and its merge start on. Not the history
-  of done or cancelled items, nor verdicts on heads rebased away since. Each is fetched as its event
+  holding each live task's claim, the heads of its other work sessions (to keep apart), and the
+  submitted commit of a task in review, which its reviews and its merge start on. Not the history
+  of done or cancelled tasks, nor verdicts on heads rebased away since. Each is fetched as its event
   arrives, from its author's device first, else from any other bound device, four at a time, beside
   everything else the daemon does: a fetch that hangs holds up no other fetch, no ref and no start.
   A device that has a commit serves it, so an always-on device relays for those asleep. A commit
@@ -1479,26 +1477,26 @@ devices, nothing new for the principal to run.
   and shown once as such (which device named it, since when) rather than as an open wait. What is
   still missing is `Call::AwaitedCommits`, which `wf status` (`waiting: ...` lines, or `... is
   unavailable: ...`) and the Now tab of the dashboard (`WAITING FOR COMMITS`) show.
-* **Waiting.** A work session starts only once the head the log names for its item is present, a
+* **Waiting.** A work session starts only once the head the log names for its task is present, a
   review only once its commit is, and a merge only once the reviewed commit is; until then the
-  dispatcher leaves that item alone (it is not a failed start), and the rest goes on; it looks
-  again when commits arrive. A work session that starts moves `wf/<item>` to the named head, if the
+  dispatcher leaves that task alone (it is not a failed start), and the rest goes on; it looks
+  again when commits arrive. A work session that starts moves `wf/<task>` to the named head, if the
   branch does not contain it, once its `SessionStarted` is written: a start refused for the claim
   moves nothing.
-* **Item branches.** `wf/<item>` in `<wf>/git` is at the latest head named by the session holding
-  the item's claim (when none holds it, the latest head any of its work sessions named, by when it
+* **Task branches.** `wf/<task>` in `<wf>/git` is at the latest head named by the session holding
+  the task's claim (when none holds it, the latest head any of its work sessions named, by when it
   was named). Every move is a compare-and-swap from where the branch was read, and none happens
-  while a work session of the device runs on the item: the daemon's import keeps that branch, even
+  while a work session of the device runs on the task: the daemon's import keeps that branch, even
   for a session that lost the claim after a partition. A head of another work session, if neither
   the holder's nor an ancestor of it, is kept under `refs/wf/diverged/<session>` and named in the
   brief of the next work session; the ref goes once its session holds the claim or its head is in
-  the branch. When the item is merged, done or cancelled every device removes the refs and its
+  the branch. When the task is merged, done or cancelled every device removes the refs and its
   agent repository (unless one of its sessions still runs there). The pass that moves the refs is
   the only one that removes them, and the imports and starts that move a branch take turns with
   it: it reads the log only once none is under way, so it never brings back a branch on a reading
   older than the removal.
 * **Joining.** A device that joins starts with the repository the daemon makes, then fetches the
-  branches of the device it joined through, so it has the target and the item branches at once:
+  branches of the device it joined through, so it has the target and the task branches at once:
   into a repository without branches they are taken as they are, and a branch the repository has
   already (made from a checkout) only moves forward. `wf join` prints where the repository is and
   how to point a checkout at it: `git remote add wf <wf>/git` and `git fetch wf`. Without a daemon
@@ -1532,7 +1530,7 @@ Every move of the target names the tip it moved from, so every device agrees whe
 * **Following.** Each daemon moves its `<wf>/git` target to the tip once the commit is there,
   forward or back by compare-and-swap; this resets a move that lost to the winner (wf's ref, not the
   principal's checkout), and it puts back a target the principal rewound without pushing anything new.
-* **A lost merge** no longer counts: the device that made it moves its item back to `review` with a
+* **A lost merge** no longer counts: the device that made it moves its task back to `review` with a
   comment from `@daemon`, or any device of its principal once it is gone (its lease, as for merge
   claims), and it waits for its merge again, which runs on the new tip, checks included.
 * **A lost push** of the principal waits in their inbox (`lost_push`), the latest of each device,
@@ -1559,7 +1557,7 @@ Every move of the target names the tip it moved from, so every device agrees whe
   A rewrite of the **whole history** (`git filter-branch` from the root, or a wrong repository)
   written to the target ref has no merge base with the tip to be a push from, and it never comes to
   one by itself, so the daemon leaves it where it is: no merge starts and none is claimed, a first
-  attempt says so on the item, the daemon warns once per branch and tip, and the principal is told
+  attempt says so on the task, the daemon warns once per branch and tip, and the principal is told
   by `wf inbox` (`unrelated_target`), `wf status` and the dashboard. That is kept by the daemon of
   the device, not in the log, as only that device's `<wf>/git` is wrong. The principal adopts the
   commit the branch is at, which must still be where it is, so that what they looked at is what is
@@ -1569,7 +1567,7 @@ Every move of the target names the tip it moved from, so every device agrees whe
 
   Work on the old history cannot be merged afterwards: work that has no history in common with the
   target, or has a commit the chain was at that the target no longer has, would bring the old
-  history back. Its item goes back to `open` with a comment, like a conflict, and the agent's
+  history back. Its task goes back to `open` with a comment, like a conflict, and the agent's
   submission refuses a rebase, which would replay the old history too, and says to take its own
   commits across with `git rebase --onto`. Merged work stays done, and its recorded commits stay
   readable while their objects are there. A checkout on the old history diverges, as any does.
@@ -1643,7 +1641,7 @@ Both stay **open** until a later comment resolves them.
 
 A comment can be about lines of the diff of the item's work, as the dashboard's diff writes them. The
 anchor names the commit the diff was of, so it means the same once the branch has moved on, and it
-quotes the lines, so it reads without git: everywhere a comment's text is shown (`wf item show`,
+quotes the lines, so it reads without git: everywhere a comment's text is shown (`wf task show`,
 `wf log`, a brief) the anchor goes above it, as `src/lib.rs:12-14 at a8d49484` and the lines indented
 under it. The dashboard's diff shows each under the last line it is about. One about lines of a commit other
 than the one on screen is outdated: it shows under the header of its file with the lines it quotes,
@@ -1666,16 +1664,16 @@ A report is a comment by a work session: progress, what was chosen and rejected,
 to its session, so an item's activity shows which attempt said what. Reports are asked for, never
 required; nothing depends on commit messages.
 
-* Steps are the `- [ ]` lines of the body. `--step <n>` takes the number `wf item show` prints,
+* Steps are the `- [ ]` lines of the body. `--step <n>` takes the number `wf task show` prints,
   checked against the body when written, and stores the step's id (the hash of its text). If the text
   changes later, the comment keeps pointing at a hash no longer in the body and shows without a step.
-* Ticks are their own edit (`StepDone{step, done}`), written by `wf item check` or `--step <n> --done`,
+* Ticks are their own edit (`StepDone{step, done}`), written by `wf task check` or `--step <n> --done`,
   so a comment never becomes invalid because a step changed. Review sessions do not comment on steps.
 * *Planned (M3):* comments of agent sessions pass redaction before signing (section 13).
 
 ### Activity
 
-`wf item show` ends with the item's **activity**: one timeline of everything that happened to it, in
+`wf task show` ends with the item's **activity**: one timeline of everything that happened to it, in
 fold order, replacing a separate history.
 
 * Comments get a header (time, actor, kind, what they resolve, id) and their text; change requests
@@ -1688,7 +1686,7 @@ fold order, replacing a separate history.
 * A body edit that lost to a concurrent edit is shown with its text, so nothing disappears silently.
 * The header lists what is open: blockers with whom they wait on, and change requests.
 
-`wf item show` and `wf stats` also count each item's sessions, submissions (review rounds), change
+`wf task show` and `wf stats` also count each item's sessions, submissions (review rounds), change
 requests and the time from its first work session to done, and what its sessions used: the latest
 `SessionUsage` of each of its sessions (section 13), of every role and on every device, summed.
 
@@ -1767,14 +1765,14 @@ An agent's `permissions` decide its harness's requests: `deny` refuses, `allow` 
 without a sandbox it is treated as `ask`), and `ask` passes the request through a chain of
 **deciders**, in the machine config's order, until one allows or denies:
 
-* **`rules`** (built in): a command that only runs `wf item show|list|check|path`, `wf comment|work|
-  review|inbox|status|log|mentions`, `wf item add --draft` with no flags but `--title`,
+* **`rules`** (built in): a command that only runs `wf task show|list|check|path`, `wf comment|work|
+  review|inbox|status|log|mentions`, `wf task add --draft` with no flags but `--title`,
   `--body`, `--priority`, `--lane`, `--label`, `--requires` and `--json` (so `--draft` cannot be
   the value of another flag; `--review` and `--recovery` are passed on, as an agent sets no level), or asks any `wf` command for `--help`, alone or joined by `;` or
   `&&`, optionally piped into `head`, `tail`, `grep`, `rg`, `wc`, `sort`, `uniq`, `cut` or `jq`. A
   filter takes only flags from a short list per filter and, for `grep`, `rg` and `jq`, one pattern or
   program: no file, and no flag that reads, writes or runs (`-o`, `-f`, `--pre`, `-r`, `-e`; a jq
-  program that imports or reads the environment). `wf item checkout` and `wf item diff` are not
+  program that imports or reads the environment). `wf task checkout` and `wf task diff` are not
   among them. Nothing that changes
   devices, agents, policy or permissions, so an agent cannot widen its own rights. Whatever it does not
   fully understand it passes on.
@@ -2200,20 +2198,20 @@ wf fork [--exclude <device|@member|member key>]... [--new-principal] | fork acce
 * **Ids** print as 6 characters of base32 for items (any unique prefix of at least 4 is accepted,
   with or without `#`) and 4 for comments. Missing item or session arguments open a picker at a
   terminal; a missing text opens `$EDITOR`.
-* **`wf item search <word>...`** finds items by text with a plain scan of the folded state and the
+* **`wf task search <word>...`** finds items by text with a plain scan of the folded state and the
   comment texts read from the log, no index. Matching is case-insensitive; every word must occur
   somewhere in the item (title, body or comment texts together), and an item id or its start of at
-  least 4 characters, with or without `#`, counts as an occurrence. It takes the filters of `item list`
+  least 4 characters, with or without `#`, counts as an occurrence. It takes the filters of `task list`
   (`--state`, `--label`, `--lane`, `--priority`, `--ready`, `--blocked`, `--stranded`,
   `--archived`). Items named by an id come first, then those with a word in the title, then in the
-  body, then only in comments; within each the order of `item list`. The text output is the list row
+  body, then only in comments; within each the order of `task list`. The text output is the list row
   with one line under it per field that matched (`body: …`, or the comment's author), the words
   highlighted. `--json` gives, per item, `item` (the list summary) and `matches`: each with `field`
   (`title`, `body`, `comment`), `comment` and `by` for a comment, `text` (the first line of the field
   with a word in it, cropped) and `highlights` (byte ranges in `text`). The matching is
   `wf_core::search`, a pure function over `State` that the dashboard shares; hybrid search (section
   11, M4) can replace what is behind it without changing the command or the shape.
-* **`wf item show`** says, while the item's approved work is in the merge of the daemon (Where a
+* **`wf task show`** says, while the item's approved work is in the merge of the daemon (Where a
   merge is, section 10), where it is, under the status line: `merging: checks running · test (2 of
   4), 2m`, `merging: queued behind #abc123`, `merging: checks wait for a submission's checks, 1m`,
   `merging: checks running · test on the target alone, 3m` or `merging: making the merge`. `--json`
@@ -2221,7 +2219,7 @@ wf fork [--exclude <device|@member|member key>]... [--new-principal] | fork acce
   `checking` with `check`, `number`, `of` and `for_ms`, `at_origin` with `url`, `waits_for` and
   `waits_on_you` (`merging: waits at origin · a review is required · <url>`), `checking_target` with `check` and
   `for_ms`), null otherwise. Without a daemon nothing merges, and there is no line.
-* **`wf item add` and `edit`** without flags open a draft in `$EDITOR`: TOML front matter between
+* **`wf task add` and `edit`** without flags open a draft in `$EDITOR`: TOML front matter between
   `+++` fences (`title`, `priority`, `lane`, `labels`, `requires`, `review`, `recovery`, `bundle`;
   and a commented `state = "draft"` for new tasks), then the body verbatim. Unknown keys are refused. State
   changes only through the verbs.
@@ -2240,7 +2238,7 @@ wf fork [--exclude <device|@member|member key>]... [--new-principal] | fork acce
   since they hold nothing up.
 * **`wf mentions read <item>`** marks the mentions on the item read up to the newest one waiting, or
   up to `--up-to <comment>`, with one `MentionsRead` (section 8); it fails when no mention waits.
-* **`--json`** gives `{"schema": 12, "data": ...}` for every command with output to read (not the
+* **`--json`** gives `{"schema": 13, "data": ...}` for every command with output to read (not the
   dashboard or `session watch`; `log --follow` prints one object per line). The number is bumped on
   incompatible changes, and the shapes are snapshot-tested.
 * **Plain output**: lists are borderless tables built by one function in `wf-cli`; times are local;
@@ -2265,7 +2263,7 @@ actions write the same events as the commands. Four tabs, each a list with a det
 * **Agents:** this week's numbers, and each agent's load and sessions.
 * **Log:** `wf log --follow`.
 
-An item's detail is `wf item show`, with its `merging:` line while it is in the merge; a session's is its live transcript, of a session on any device:
+An item's detail is `wf task show`, with its `merging:` line while it is in the merge; a session's is its live transcript, of a session on any device:
 another device's comes from the copy the daemon keeps while it is on screen, under a line that says
 when that device cannot be reached. Keys answer what waits in place (allow or deny a request, answer a blocker, approve or request
 changes, mark a mention's item read, start, stop, move, comment, edit), the mouse selects and follows links, and a footer warns
@@ -2280,7 +2278,7 @@ when the daemon sends approved work back after a conflict. Keys are in `docs/gui
    gossip (section 9); the overlap after a lost device returns is accepted rather than fenced off.
    This keeps compaction at M6.
 3. With several principals (M5), can a review step require a principal other than the author?
-4. Merging without the checks: `wf item merge --unchecked`, or edit the policy for a moment?
+4. Merging without the checks: `wf task merge --unchecked`, or edit the policy for a moment?
 5. Should the limit of two failed check runs be part of the recovery level?
 6. Batching several approved items into one checked merge, if checks get slow. Not before it hurts.
 7. *Settled:* one tag per body, in its current layout; no version byte per body and no tags kept for
@@ -2300,7 +2298,7 @@ when the daemon sends approved work back after a conflict. Keys are in `docs/gui
 | M0 | Signed event log, identity, item model, fold, redb store with snapshots; one peer | built |
 | M1 | iroh sync, equivocation, device invites and `wf join`, device profiles, daemon, gossip, `wf fork` | built |
 | M2 | Agents on one machine: sessions, agent repositories, ACP runner, turn end and parking, dispatcher, blockers, change requests, supervisors, review levels, local merge, permission modes, inbox, steps, reports, activity | built |
-| M2.1 | Machine config, permission deciders, `wf item diff`, `checkout`, `path` | built |
+| M2.1 | Machine config, permission deciders, `wf task diff`, `checkout`, `path` | built |
 | M2.2 | Daily use on one machine (**stage 1**): recovery levels, machine faults, resume after restart, daemon management, export and import, network off for one device, notifications | built |
 | M2.3 | The dashboard | built |
 | — | Since: merge checks and `wf check`, rebase at submit, fixed states with verbs, commit signing, storage budget, `[theme]`, `wf stats` | built |

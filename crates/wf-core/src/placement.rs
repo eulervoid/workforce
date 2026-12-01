@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use crate::claims::Presence;
-use crate::id::{HashId, ItemId, SessionId};
+use crate::id::{HashId, SessionId, TaskId};
 use crate::identity::{Actor, AgentId, DeviceKey};
 use crate::session::{EndReason, SessionRole};
 use crate::state::State;
@@ -23,13 +23,13 @@ pub const RANK_DELAY: Duration = Duration::from_secs(15);
 /// The devices that could take each claimable thing, best first.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Placement {
-    ranked: BTreeMap<(ItemId, SessionRole), Vec<DeviceKey>>,
+    ranked: BTreeMap<(TaskId, SessionRole), Vec<DeviceKey>>,
 }
 
 impl Placement {
     /// The rank of `device` for `item` in `role`: 0 for the device that starts at once. A device
     /// that is not among those that could take it comes after all of them.
-    pub fn rank(&self, item: ItemId, role: &SessionRole, device: DeviceKey) -> usize {
+    pub fn rank(&self, item: TaskId, role: &SessionRole, device: DeviceKey) -> usize {
         let ranked = self.ranked(item, role);
         ranked
             .iter()
@@ -38,7 +38,7 @@ impl Placement {
     }
 
     /// The devices that could take `item` in `role`, best first.
-    pub fn ranked(&self, item: ItemId, role: &SessionRole) -> &[DeviceKey] {
+    pub fn ranked(&self, item: TaskId, role: &SessionRole) -> &[DeviceKey] {
         self.ranked
             .get(&(item, role.clone()))
             .map_or(&[], Vec::as_slice)
@@ -54,7 +54,7 @@ impl Placement {
     /// ahead of it, since a claim of one it has not heard from could not have reached it yet.
     pub fn turn(
         &self,
-        item: ItemId,
+        item: TaskId,
         role: &SessionRole,
         device: DeviceKey,
         presence: &Presence,
@@ -83,14 +83,15 @@ pub enum Turn {
 impl State {
     /// What `agent` would start on `device`, in the order the dispatcher takes it: reviews, then
     /// blockers to supervise, then work to diagnose, then work in dispatch order. Nothing when the
-    /// device or the agent has no free slot, or a hold on the workforce or the device stands.
+    /// device or the agent has no free slot, or a hold on the workforce or the device stands, and
+    /// nothing on a task whose bundle holds it.
     /// What only `expired` sessions hold is free to take over.
     pub fn startable(
         &self,
         device: DeviceKey,
         agent: &AgentId,
         expired: &BTreeSet<SessionId>,
-    ) -> Vec<(ItemId, SessionRole)> {
+    ) -> Vec<(TaskId, SessionRole)> {
         if self.held_on(device) || !self.has_free_slot(device, agent) {
             return Vec::new();
         }
@@ -114,6 +115,10 @@ impl State {
             .chain(supervisions)
             .chain(diagnoses)
             .chain(work)
+            .filter(|(item, _)| {
+                self.task_including_archived(*item)
+                    .is_none_or(|task| self.held_by_bundle(task).is_none())
+            })
             .collect()
     }
 
@@ -125,7 +130,7 @@ impl State {
     pub fn placement(&self, here: DeviceKey, presence: &Presence, now_ms: u64) -> Placement {
         let lease = self.lease();
         let expired = self.expired(here, presence, now_ms);
-        let mut ranked: BTreeMap<(ItemId, SessionRole), Vec<DeviceKey>> = BTreeMap::new();
+        let mut ranked: BTreeMap<(TaskId, SessionRole), Vec<DeviceKey>> = BTreeMap::new();
         for info in self.devices() {
             let device = info.device;
             if device != here && presence.gone(device, lease, now_ms) {
@@ -158,7 +163,7 @@ impl State {
     /// session that submitted it, where the commit is and the checks just ran); for supervision,
     /// where it waits (the device of the session that wrote the oldest blocker an agent answers,
     /// a supervisor or the agent it names). A diagnosis has none.
-    pub fn home(&self, item: ItemId, role: &SessionRole) -> Option<DeviceKey> {
+    pub fn home(&self, item: TaskId, role: &SessionRole) -> Option<DeviceKey> {
         match role {
             SessionRole::Work => self
                 .sessions_of(item)
@@ -175,7 +180,7 @@ impl State {
                 .submitting_session(item)
                 .map(|(session, _)| session.device()),
             SessionRole::Supervise => {
-                let crate::item::ItemEntry::Live(live) = self.item(item)? else {
+                let crate::item::TaskEntry::Live(live) = self.task(item)? else {
                     return None;
                 };
                 self.open_blockers_of(live)
@@ -184,7 +189,7 @@ impl State {
                         WaitsOn::Supervisor | WaitsOn::Agent(_) => true,
                         WaitsOn::Principal(_) => false,
                     })
-                    .filter_map(|blocker| live.comments().get(&blocker.comment))
+                    .filter_map(|blocker| live.item().comments().get(&blocker.comment))
                     .min_by_key(|comment| comment.at)
                     .and_then(|comment| match comment.by {
                         Actor::Agent { session, .. } => self.session(session),
@@ -199,7 +204,7 @@ impl State {
 
 /// The score of `device` for `item` in `role`: the highest takes it. The same on every device, and
 /// for each thing an independent draw, so things spread evenly over devices.
-pub(crate) fn rendezvous(item: ItemId, role: &SessionRole, device: DeviceKey) -> u64 {
+pub(crate) fn rendezvous(item: TaskId, role: &SessionRole, device: DeviceKey) -> u64 {
     let mut hasher = blake3::Hasher::new();
     hasher.update(b"wf placement\0");
     hasher.update(item.as_bytes());

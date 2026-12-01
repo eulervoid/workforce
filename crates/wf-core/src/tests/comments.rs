@@ -1,15 +1,15 @@
 use crate::event::EventBody;
-use crate::id::{CommentId, ItemId, SessionId};
-use crate::item::{Item, ItemEntry, ItemState};
+use crate::id::{CommentId, SessionId, TaskId};
+use crate::item::{Task, TaskEntry, TaskState};
 use crate::state::{State, Trust};
 use crate::testing::*;
 use crate::validate::PolicyViolation;
 use std::collections::BTreeSet;
 
-fn live(state: &State, item: ItemId) -> &Item {
-    match state.item(item).unwrap() {
-        ItemEntry::Live(item) => item,
-        ItemEntry::Archived(_) => panic!("live"),
+fn live(state: &State, item: TaskId) -> &Task {
+    match state.task(item).unwrap() {
+        TaskEntry::Live(item) => item,
+        TaskEntry::Archived(_) => panic!("live"),
     }
 }
 
@@ -17,15 +17,16 @@ fn comment_id(event: &crate::event::Event) -> CommentId {
     event.id().into()
 }
 
-fn open(state: &State, item: ItemId) -> Vec<CommentId> {
+fn open(state: &State, item: TaskId) -> Vec<CommentId> {
     live(state, item)
+        .item()
         .open_comments()
         .into_iter()
         .map(|(id, _)| id)
         .collect()
 }
 
-fn with_task() -> (Fixture, State, ItemId) {
+fn with_task() -> (Fixture, State, TaskId) {
     let fixture = Fixture::new(2);
     let mut state = fixture.state();
     let task = fixture.apply(&mut state, 0, 2_000, create("Parse durations"));
@@ -39,7 +40,7 @@ fn blockers_and_change_requests_stay_open_until_resolved() {
     let change = comment_id(&fixture.apply(&mut state, 0, 2_002, change_request(task, "empty")));
     fixture.apply(&mut state, 0, 2_003, comment(task, "a remark"));
     assert_eq!(open(&state, task), [question, change]);
-    assert!(live(&state, task).has_open_blocker());
+    assert!(live(&state, task).item().has_open_blocker());
 
     let answer = comment_id(&fixture.apply(
         &mut state,
@@ -48,8 +49,8 @@ fn blockers_and_change_requests_stay_open_until_resolved() {
         resolving(task, "humantime", &[question]),
     ));
     assert_eq!(open(&state, task), [change]);
-    assert!(!live(&state, task).has_open_blocker());
-    let note = &live(&state, task).comments()[&question];
+    assert!(!live(&state, task).item().has_open_blocker());
+    let note = &live(&state, task).item().comments()[&question];
     assert_eq!(note.resolved().map(|resolved| resolved.by), Some(answer));
 
     fixture.apply(&mut state, 0, 2_005, resolving(task, "", &[change]));
@@ -72,7 +73,7 @@ fn concurrent_resolutions_agree_on_the_earliest() {
         other.receive(event.clone(), Trust::Untrusted).unwrap();
     }
     for state in [&one, &other] {
-        let note = &live(state, task).comments()[&question];
+        let note = &live(state, task).item().comments()[&question];
         assert_eq!(
             note.resolved().map(|resolved| resolved.by),
             Some(comment_id(&first))
@@ -145,14 +146,14 @@ fn a_move_names_a_comment_of_its_item_as_its_reason() {
         &mut state,
         0,
         2_002,
-        comment(other.id().into(), "not about this one"),
+        comment(crate::id::TaskId::from(other.id()), "not about this one"),
     ));
     let why = comment_id(&fixture.apply(&mut state, 0, 2_003, comment(task, "not needed")));
     let move_because = |because| {
-        let EventBody::ItemMoved(moved) = moved(task, ItemState::Cancelled) else {
-            unreachable!("`moved` builds an ItemMoved")
+        let EventBody::TaskMoved(moved) = moved(task, TaskState::Cancelled) else {
+            unreachable!("`moved` builds an TaskMoved")
         };
-        EventBody::ItemMoved(crate::event::ItemMoved {
+        EventBody::TaskMoved(crate::event::TaskMoved {
             because: Some(because),
             ..moved
         })
@@ -189,7 +190,7 @@ fn an_open_blocker_holds_up_the_work_until_it_is_resolved() {
         3_002,
         end_session(session, crate::session::EndReason::TimedOut),
     );
-    fixture.apply(&mut state, 0, 3_003, moved(task, ItemState::Open));
+    fixture.apply(&mut state, 0, 3_003, moved(task, TaskState::Open));
     assert!(
         !ready(&state),
         "an open blocker keeps the item from being ready"
@@ -217,7 +218,7 @@ mod supervision {
         }
     }
 
-    fn waits_on(state: &State, item: ItemId) -> Vec<WaitsOn> {
+    fn waits_on(state: &State, item: TaskId) -> Vec<WaitsOn> {
         state
             .open_blockers_of(live(state, item))
             .into_iter()
@@ -292,7 +293,7 @@ mod supervision {
             2_006,
             EventBody::SessionStarted(crate::event::SessionStarted {
                 agent: AgentName::new("boss").unwrap(),
-                item: task,
+                task,
                 role: crate::session::SessionRole::Supervise,
             }),
         );
@@ -346,7 +347,7 @@ fn a_comment_resolving_or_mentions_read_up_to_what_its_author_has_not_seen_is_re
     let mut state = fixture.state();
     let mut other = fixture.state();
     let created = fixture.author(&state, 0, 2_000, create("Parse durations"));
-    let task: ItemId = created.id().into();
+    let task: TaskId = created.id().into();
     state.receive(created.clone(), Trust::Stored).unwrap();
     other.receive(created, Trust::Stored).unwrap();
     let question = comment_id(&fixture.apply(&mut state, 0, 2_001, blocker(task, "which crate?")));

@@ -101,7 +101,7 @@ default_agent = "ada"
 
 Every item is a task, and every task can have a priority, labels and requirements, uses all six
 states (`draft`, `open`, `active`, `review`, `done` and `cancelled`), starts `open` (or `draft` with
-`wf item add --draft`), and depends only on other tasks. `[tasks]` gives every task the levels and the
+`wf task add --draft`), and depends only on other tasks. `[tasks]` gives every task the levels and the
 lane it has unless it names its own:
 
 * `lane`: the lane it goes to (`default`);
@@ -163,7 +163,7 @@ reviewer requesting changes sends the work back; your approval satisfies the who
 
 The daemon starts one session for each step of the entry, so this level needs three agents that can
 review; the others finish their reviews after one asked for changes, and their approvals count for
-nothing. `wf item show` says `awaiting security, style; general approved`, and `wf status` names the
+nothing. `wf task show` says `awaiting security, style; general approved`, and `wf status` names the
 steps no agent can take. See [steps at once](review-and-merge.md#steps-at-once).
 
 ### Limiting the rounds
@@ -247,7 +247,7 @@ origin's CI decides (they still run when work is submitted). Once GitHub merges 
 merged, the item is done. A pull request that conflicts sends the item back to open, and the
 rebased work goes to the same pull request once approved; one closed without merging waits for you
 as a blocker: reopen it on GitHub and resolve the blocker, or cancel the item. While it is open,
-`wf status`, `wf item show` and the dashboard say it waits at origin, and `wf inbox` lists what
+`wf status`, `wf task show` and the dashboard say it waits at origin, and `wf inbox` lists what
 GitHub waits for you to do. See [origin.md](origin.md) for setting it up, and
 [SPEC section 10](../SPEC.md#merge).
 

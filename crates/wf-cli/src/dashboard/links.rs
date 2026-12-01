@@ -3,7 +3,7 @@
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use wf_core::id::{HashId, ItemId, SHORT_COMMENT_ID_LEN};
+use wf_core::id::{HashId, SHORT_COMMENT_ID_LEN, TaskId};
 
 use super::app::{Spot, Target};
 use super::snapshot::{Detail, Links};
@@ -24,7 +24,7 @@ struct Word {
 pub fn find(
     buffer: &Buffer,
     area: Rect,
-    item: Option<ItemId>,
+    item: Option<TaskId>,
     shown: Option<&Detail>,
     links: &Links,
 ) -> Vec<Spot> {
@@ -35,7 +35,7 @@ pub fn find(
         let row_items = words
             .iter()
             .filter_map(|word| item_of(word, links).map(|(id, _)| id));
-        let about: Vec<ItemId> = item.into_iter().chain(row_items).collect();
+        let about: Vec<TaskId> = item.into_iter().chain(row_items).collect();
         for (index, word) in words.iter().enumerate() {
             let before = |back: usize| {
                 index
@@ -93,7 +93,7 @@ fn words(buffer: &Buffer, area: Rect, row: u16) -> Vec<Word> {
 }
 
 /// The item `#k3f9ab` names, with how it is written; also `#k3f9ab/znft`, a comment of it.
-fn item_of(word: &Word, links: &Links) -> Option<(ItemId, String)> {
+fn item_of(word: &Word, links: &Links) -> Option<(TaskId, String)> {
     let short = word.text.strip_prefix('#')?.split('/').next()?;
     let item = links.items.get(short)?;
     Some((*item, format!("#{short}")))
@@ -104,7 +104,7 @@ fn resolve(
     word: &Word,
     previous: Option<&str>,
     before_previous: Option<&str>,
-    about: &[ItemId],
+    about: &[TaskId],
     shown: Option<&Detail>,
     links: &Links,
 ) -> Option<Target> {

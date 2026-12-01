@@ -1,7 +1,7 @@
 //! Member invites: a new principal joins with a key of their own (SPEC §14, Joining).
 
 use crate::event::{DeviceBound, Event, EventBody, MemberJoined};
-use crate::id::WorkforceId;
+use crate::id::{TaskId, WorkforceId};
 use crate::identity::{Actor, DeviceSigner, InviteSigner, PrincipalSigner, Role, Signed};
 use crate::refs::Mention;
 use crate::resolve::MentionTarget;
@@ -74,8 +74,8 @@ fn a_joined_member_writes_events_and_invites_their_own_devices() {
     let item = author(&state, &laptop, &hopper, 2_002, create("by hopper"));
     assert_eq!(receive(&mut state, item.clone()), Ok(Disposition::Applied));
     let written = state
-        .live_items()
-        .find(|written| written.id() == item.id().into())
+        .live_tasks()
+        .find(|written| written.id() == TaskId::from(item.id()))
         .unwrap();
     assert_eq!(*written.author(), Actor::Principal(hopper.key()));
 
@@ -137,7 +137,7 @@ fn a_join_that_arrives_before_its_invite_waits_for_it() {
     assert_eq!(receive(&mut late, invite), Ok(Disposition::Applied));
     assert_eq!(late.pending_events().count(), 0);
     assert_eq!(late.principal_of(&laptop.key()), Some(hopper.key()));
-    assert!(late.item(item.id().into()).is_some());
+    assert!(late.task(item.id().into()).is_some());
 }
 
 #[test]

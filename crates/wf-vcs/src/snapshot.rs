@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use wf_core::id::{HashId, ItemId, SessionId};
+use wf_core::id::{HashId, SessionId, TaskId};
 use wf_core::session::{CommitId, GitOid};
 
 use crate::git::{show_diff_in, spawn, spawn_with_input};
@@ -24,7 +24,7 @@ pub fn snapshots(workforce_directory: &Path) -> PathBuf {
 /// The snapshot repository of `item`: bare, with the objects of the workforce's bare repository
 /// as alternates, so that what is committed there is not stored twice. It is kept as long as the
 /// transcripts of the item's sessions, and never packed or pruned.
-pub fn snapshot_repository(workforce_directory: &Path, item: ItemId) -> PathBuf {
+pub fn snapshot_repository(workforce_directory: &Path, item: TaskId) -> PathBuf {
     snapshots(workforce_directory).join(item_name(item))
 }
 
@@ -46,7 +46,7 @@ pub struct Snapshot {
 /// `.gitignore` and `.gitattributes` among the files apply as in a commit.
 pub fn take_snapshot(
     workforce_directory: &Path,
-    item: ItemId,
+    item: TaskId,
     session: SessionId,
 ) -> Result<Snapshot, VcsError> {
     let repository = snapshot_repository(workforce_directory, item);
@@ -142,7 +142,7 @@ pub fn take_snapshot(
 /// [`take_snapshot`] compares with.
 pub fn record_snapshot(
     workforce_directory: &Path,
-    item: ItemId,
+    item: TaskId,
     session: SessionId,
     tree: GitOid,
 ) -> Result<(), VcsError> {
@@ -168,7 +168,7 @@ fn latest_snapshot_ref(session: SessionId) -> String {
 /// The tree of the latest recorded snapshot of `session` on `item`; `None` when it recorded none.
 pub fn latest_snapshot(
     workforce_directory: &Path,
-    item: ItemId,
+    item: TaskId,
     session: SessionId,
 ) -> Result<Option<GitOid>, VcsError> {
     let repository = snapshot_repository(workforce_directory, item);
@@ -196,7 +196,7 @@ pub fn latest_snapshot(
 /// changed is against it. Makes the snapshot repository on first use.
 pub fn record_start(
     workforce_directory: &Path,
-    item: ItemId,
+    item: TaskId,
     session: SessionId,
     head: CommitId,
 ) -> Result<(), VcsError> {
@@ -214,7 +214,7 @@ pub fn record_start(
 /// Where the branch of `item` was when `session` started, as [`record_start`] kept it.
 pub fn started_on(
     workforce_directory: &Path,
-    item: ItemId,
+    item: TaskId,
     session: SessionId,
 ) -> Result<Option<CommitId>, VcsError> {
     let repository = snapshot_repository(workforce_directory, item);
@@ -240,7 +240,7 @@ fn started_ref(session: SessionId) -> String {
 /// commit its session started on, in the form [`crate::diff::parse`] reads.
 pub fn snapshot_changes(
     workforce_directory: &Path,
-    item: ItemId,
+    item: TaskId,
     against: GitOid,
     tree: GitOid,
 ) -> Result<String, VcsError> {
@@ -260,7 +260,7 @@ pub fn snapshot_changes(
 /// [`crate::diff::parse`] reads.
 pub fn snapshot_diff(
     workforce_directory: &Path,
-    item: ItemId,
+    item: TaskId,
     commit: CommitId,
     tree: GitOid,
 ) -> Result<String, VcsError> {
@@ -272,7 +272,7 @@ pub fn snapshot_diff(
 /// [`crate::GitCli::diff`] takes them.
 pub fn snapshot_diff_with(
     workforce_directory: &Path,
-    item: ItemId,
+    item: TaskId,
     commit: CommitId,
     tree: GitOid,
     args: &[String],
@@ -292,7 +292,7 @@ pub fn snapshot_diff_with(
 /// [`crate::GitCli::show_diff`] does.
 pub fn show_snapshot_diff(
     workforce_directory: &Path,
-    item: ItemId,
+    item: TaskId,
     commit: CommitId,
     tree: GitOid,
     args: &[String],
@@ -326,7 +326,7 @@ fn parse_tree(command: &str, output: &str) -> Result<GitOid, VcsError> {
 
 /// Points the snapshot repository of `item`, copied in from another workforce's data, at the
 /// objects of this workforce's bare repository, which has those of the other.
-pub fn adopt_snapshot_repository(workforce_directory: &Path, item: ItemId) -> Result<(), VcsError> {
+pub fn adopt_snapshot_repository(workforce_directory: &Path, item: TaskId) -> Result<(), VcsError> {
     set_alternates(
         &snapshot_repository(workforce_directory, item),
         &bare_repository(workforce_directory),
@@ -362,7 +362,7 @@ mod tests {
 
     struct Workforce {
         root: tempfile::TempDir,
-        item: ItemId,
+        item: TaskId,
         session: SessionId,
     }
 
@@ -376,7 +376,7 @@ mod tests {
             git_in(&bare, &["init", "--bare", "--quiet"]);
             let workforce = Self {
                 root,
-                item: ItemId::from_bytes([1; 32]),
+                item: TaskId::from_bytes([1; 32]),
                 session: SessionId::from_bytes([2; 32]),
             };
             std::fs::create_dir_all(workforce.agent()).unwrap();

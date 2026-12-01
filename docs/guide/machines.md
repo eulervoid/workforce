@@ -198,10 +198,10 @@ Devices find each other through iroh, with the public relays and address lookup 
 
 ## Seeing the work of another machine
 
-An item whose session runs on another machine has its agent repository only there. `wf item diff`
+An item whose session runs on another machine has its agent repository only there. `wf task diff`
 and the dashboard's diff ask that machine, through the daemon, for the work it has committed and
 the latest snapshot of what it has not, so you can follow an agent from your laptop while it works
-on a desktop. `wf item diff --at` and the dashboard ask it the same way for the work at a comment. Both machines need to be
+on a desktop. `wf task diff --at` and the dashboard ask it the same way for the work at a comment. Both machines need to be
 online and have synced; a machine that cannot be reached is said so, and the dashboard keeps the
 last diff it had, with its age. The answer is asked for when you look and is not stored or synced.
 
@@ -304,7 +304,7 @@ on the device that holds its principal key. Keep the older `wf` binary until thi
    records and check logs. A map
    of every old id to its new one, `resigned-ids.tsv`, is beside the new store. The checkout's
    `.workforce.toml` and its remote `wf` now name the new workforce.
-5. Start the daemon (`wf daemon start`) and look around: `wf status`, `wf item list`.
+5. Start the daemon (`wf daemon start`) and look around: `wf status`, `wf task list`.
 6. Other devices join the new workforce again: `wf invite device` here, `wf join` there.
 7. Archive the old workforce's directory under the data directory (`~/.local/share/workforce/<old
    id>`), with its `principal.key`, somewhere only you can read; nothing reads it any more. A fork

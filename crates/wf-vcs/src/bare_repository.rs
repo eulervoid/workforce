@@ -22,7 +22,7 @@ pub enum Upstream {
     /// to it with `git push` (merge mode `local`).
     Wf,
     /// The origin, as the checkout has it already (merge mode `origin`): the checkout's upstream
-    /// of the target is left as it is, and `wf` only serves `wf item checkout`.
+    /// of the target is left as it is, and `wf` only serves `wf task checkout`.
     Origin,
 }
 
@@ -260,7 +260,7 @@ mod tests {
     use super::*;
     use crate::testing::{TestRepository, git_in};
     use crate::{Import, ImportMode, item_branch};
-    use wf_core::id::ItemId;
+    use wf_core::id::TaskId;
     use wf_core::session::CommitId;
 
     fn branches(directory: &Path) -> Vec<String> {
@@ -446,7 +446,7 @@ mod tests {
             git_in(&checkout, &["rev-parse", "--abbrev-ref", "main@{upstream}"]),
             "origin/main"
         );
-        // `wf item checkout` still fetches from it, and a stray push to it carries the target
+        // `wf task checkout` still fetches from it, and a stray push to it carries the target
         // alone.
         assert_eq!(
             git_in(&checkout, &["config", "remote.wf.push"]),
@@ -595,7 +595,7 @@ mod tests {
         let bare =
             GitCli::create_bare_repository(&path, "main", Some(&repo.directory()), Upstream::Wf)
                 .unwrap();
-        let item = ItemId::from_bytes([7; 32]);
+        let item = TaskId::from_bytes([7; 32]);
         let branch = item_branch(item);
         let agent = repo.root.path().join("repos").join("agent");
         let start = bare.starting_commit(item, "main").unwrap();
@@ -664,7 +664,7 @@ mod tests {
             Upstream::Wf,
         )
         .unwrap();
-        let (old_item, new_item) = (ItemId::from_bytes([7; 32]), ItemId::from_bytes([9; 32]));
+        let (old_item, new_item) = (TaskId::from_bytes([7; 32]), TaskId::from_bytes([9; 32]));
         let old_agent = repo.root.path().join("old-repos").join("agent");
         old.create_agent_repository(&old_agent, &item_branch(old_item), repo.main())
             .unwrap();

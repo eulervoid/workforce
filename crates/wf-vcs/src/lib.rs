@@ -19,7 +19,7 @@ mod transfer;
 
 use std::path::{Path, PathBuf};
 
-use wf_core::id::{HashId, ItemId, SessionId};
+use wf_core::id::{HashId, SessionId, TaskId};
 use wf_core::session::{CommitId, GitOid, SessionRole};
 
 pub use agent_repository::{agent_branch_head, remove_agent_repository};
@@ -100,7 +100,7 @@ const NAME_LEN: usize = 12;
 const ITEM_BRANCH_PREFIX: &str = "wf/";
 
 /// The name of the branch that holds the work of an item. Sessions continue it.
-pub fn item_branch(item: ItemId) -> String {
+pub fn item_branch(item: TaskId) -> String {
     format!("{ITEM_BRANCH_PREFIX}{}", item_name(item))
 }
 
@@ -112,7 +112,7 @@ pub fn bare_repository(workforce_directory: &Path) -> PathBuf {
 }
 
 /// The name of the directory of the agent repository of an item.
-pub fn item_name(item: ItemId) -> String {
+pub fn item_name(item: TaskId) -> String {
     item.to_base32()[..NAME_LEN].to_string()
 }
 
@@ -124,7 +124,7 @@ pub fn repositories(workforce_directory: &Path) -> PathBuf {
 
 /// The repository of the agent that works on an item. It is the agent's own, with the principal's
 /// objects as alternates, and the daemon copies the commits it submits into the principal's.
-pub fn item_repository(workforce_directory: &Path, item: ItemId) -> PathBuf {
+pub fn item_repository(workforce_directory: &Path, item: TaskId) -> PathBuf {
     repositories(workforce_directory).join(item_name(item))
 }
 
@@ -133,7 +133,7 @@ pub fn item_repository(workforce_directory: &Path, item: ItemId) -> PathBuf {
 /// after one cannot remove what the next on the same item uses.
 pub fn session_directory(
     workforce_directory: &Path,
-    item: ItemId,
+    item: TaskId,
     session: SessionId,
     role: &SessionRole,
 ) -> PathBuf {
@@ -326,7 +326,7 @@ mod tests {
     #[test]
     fn sessions_other_than_work_have_directories_of_their_own() {
         let workforce = Path::new("/workforce");
-        let item = ItemId::from_bytes([1; 32]);
+        let item = TaskId::from_bytes([1; 32]);
         let (first, second) = (
             SessionId::from_bytes([2; 32]),
             SessionId::from_bytes([3; 32]),

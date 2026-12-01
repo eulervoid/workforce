@@ -4,7 +4,7 @@ use crate::markdown;
 use crate::theme;
 use crate::transcript::Format;
 use crate::view::ActorView;
-use wf_core::id::{HashId, ItemId};
+use wf_core::id::HashId;
 
 pub(crate) fn paint(style: anstyle::Style, text: impl std::fmt::Display) -> String {
     format!("{style}{text}{style:#}")
@@ -27,7 +27,7 @@ pub(super) fn local_time(timestamp: jiff::Timestamp, format: &str) -> String {
         .to_string()
 }
 
-pub(super) fn id_label(id: ItemId) -> String {
+pub(super) fn id_label(id: impl HashId) -> String {
     paint(theme::id(), format!("#{}", id.short()))
 }
 

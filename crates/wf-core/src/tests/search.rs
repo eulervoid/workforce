@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::event::Change;
-use crate::id::{CommentId, HashId, ItemId};
+use crate::id::{CommentId, HashId, TaskId};
 use crate::item::Priority;
 use crate::search::{MatchedField, Query, SearchScope, SearchedText, search};
 use crate::state::State;
@@ -26,7 +26,7 @@ impl Scene {
         }
     }
 
-    fn item(&mut self, title: &str, body: &str) -> ItemId {
+    fn item(&mut self, title: &str, body: &str) -> TaskId {
         self.now_ms += 1;
         let event = self.fixture.apply(
             &mut self.state,
@@ -37,7 +37,7 @@ impl Scene {
         event.id().into()
     }
 
-    fn comment(&mut self, item: ItemId, text: &str) -> CommentId {
+    fn comment(&mut self, item: TaskId, text: &str) -> CommentId {
         self.now_ms += 1;
         let event = self
             .fixture
@@ -47,7 +47,7 @@ impl Scene {
         id
     }
 
-    fn found(&self, query: &str, scope: SearchScope) -> Vec<ItemId> {
+    fn found(&self, query: &str, scope: SearchScope) -> Vec<TaskId> {
         let query = Query::parse(query, SearchedText::FullText).unwrap();
         search(&self.state, &query, &self.texts, scope)
             .iter()
@@ -55,7 +55,7 @@ impl Scene {
             .collect()
     }
 
-    fn live(&self, query: &str) -> Vec<ItemId> {
+    fn live(&self, query: &str) -> Vec<TaskId> {
         self.found(query, SearchScope::Live)
     }
 }
@@ -189,7 +189,7 @@ fn a_title_query_looks_only_at_titles_and_ids() {
     scene.comment(in_body, "parser");
     let in_comment = scene.item("c", "");
     scene.comment(in_comment, "nudges");
-    let titles = |text: &str| -> Vec<ItemId> {
+    let titles = |text: &str| -> Vec<TaskId> {
         let query = Query::parse(text, SearchedText::Title).unwrap();
         search(&scene.state, &query, &scene.texts, SearchScope::Live)
             .iter()

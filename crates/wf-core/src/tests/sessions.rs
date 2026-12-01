@@ -1,14 +1,14 @@
 use crate::event::Event;
-use crate::id::{ItemId, SessionId};
+use crate::id::{SessionId, TaskId};
 use crate::identity::Actor;
-use crate::item::{ItemEntry, ItemState};
+use crate::item::{TaskEntry, TaskState};
 use crate::name::ReviewLevelName;
 use crate::session::{EndReason, SessionRole};
 use crate::state::{State, Trust};
 use crate::testing::*;
 use crate::validate::Invalid;
 
-fn item_id(event: &Event) -> ItemId {
+fn item_id(event: &Event) -> TaskId {
     event.id().into()
 }
 
@@ -17,7 +17,7 @@ fn session_id(event: &Event) -> SessionId {
 }
 
 /// A state with an agent `coder` and one task.
-fn with_task() -> (Fixture, State, ItemId) {
+fn with_task() -> (Fixture, State, TaskId) {
     let fixture = Fixture::new(2);
     let mut state = fixture.state();
     fixture.apply(&mut state, 0, 2_000, define_agent("coder"));
@@ -33,7 +33,7 @@ fn a_session_is_live_until_it_ends() {
     {
         let folded = state.session(session).unwrap();
         assert!(folded.is_live());
-        assert_eq!(folded.item(), task);
+        assert_eq!(folded.task(), task);
         assert_eq!(folded.agent().name.as_str(), "coder");
         assert_eq!(folded.device(), fixture.devices[0].key());
     }
@@ -216,11 +216,11 @@ fn sessions_need_a_defined_agent_and_a_known_item() {
         state.receive(unknown_agent, Trust::Untrusted).unwrap_err(),
         Invalid::UnknownAgent
     );
-    let missing = ItemId::from(crate::id::EventId::of(b"missing"));
+    let missing = TaskId::from(crate::id::EventId::of(b"missing"));
     let unknown_item = fixture.author(&state, 0, 3_000, start_session("coder", missing));
     assert_eq!(
         state.receive(unknown_item, Trust::Untrusted).unwrap_err(),
-        Invalid::UnknownItem(missing)
+        Invalid::UnknownTask(missing)
     );
 }
 
@@ -241,7 +241,7 @@ fn an_item_held_by_a_live_session_is_not_ready() {
 
     let (fixture, mut state, task) = with_task();
     let readiness = |state: &State| {
-        let ItemEntry::Live(item) = state.item(task).unwrap() else {
+        let TaskEntry::Live(item) = state.task(task).unwrap() else {
             panic!("live")
         };
         state.readiness(&state.dependency_graph(), item)
@@ -269,7 +269,7 @@ mod actors {
     use crate::validate::PolicyViolation;
 
     /// A state where `coder` has a live session on device 0 working on the returned task.
-    fn working() -> (Fixture, State, ItemId, SessionId) {
+    fn working() -> (Fixture, State, TaskId, SessionId) {
         let (fixture, mut state, task) = with_task();
         let session =
             session_id(&fixture.apply(&mut state, 0, 3_000, start_session("coder", task)));
@@ -369,7 +369,7 @@ mod actors {
         let (fixture, mut state, task, session) = working();
         let other = item_id(&fixture.apply(&mut state, 0, 3_002, create("other")));
         assert_eq!(
-            check(&fixture, &state, 0, session, &moved(task, ItemState::Done)),
+            check(&fixture, &state, 0, session, &moved(task, TaskState::Done)),
             Err(PolicyViolation::SessionFinishesItsItem)
         );
         assert_eq!(
@@ -378,12 +378,12 @@ mod actors {
                 &state,
                 0,
                 session,
-                &moved(task, ItemState::Review)
+                &moved(task, TaskState::Review)
             ),
             Ok(())
         );
         assert_eq!(
-            check(&fixture, &state, 0, session, &moved(other, ItemState::Done)),
+            check(&fixture, &state, 0, session, &moved(other, TaskState::Done)),
             Ok(())
         );
     }
@@ -471,7 +471,7 @@ mod reports {
     const STEP: &str = "pick storage";
 
     /// A coder working a task with one step, and the session it holds.
-    fn working() -> (Fixture, State, ItemId, SessionId) {
+    fn working() -> (Fixture, State, TaskId, SessionId) {
         let fixture = Fixture::new(2);
         let mut state = fixture.state();
         fixture.apply(&mut state, 0, 2_000, define_agent("coder"));
@@ -500,11 +500,12 @@ mod reports {
     }
 
     /// The steps the comments of sessions on the item are about.
-    fn reports(state: &State, task: ItemId) -> Vec<(Option<SessionId>, Option<StepId>)> {
-        let ItemEntry::Live(item) = state.item(task).unwrap() else {
+    fn reports(state: &State, task: TaskId) -> Vec<(Option<SessionId>, Option<StepId>)> {
+        let TaskEntry::Live(item) = state.task(task).unwrap() else {
             panic!("live")
         };
-        item.comments()
+        item.item()
+            .comments()
             .values()
             .filter(|comment| comment.session().is_some())
             .map(|comment| (comment.session(), comment.step))
@@ -561,7 +562,7 @@ mod reports {
                 crate::event::Change::Body("- [ ] pick a database\n".into()),
             ),
         );
-        let ItemEntry::Live(item) = state.item(task).unwrap() else {
+        let TaskEntry::Live(item) = state.task(task).unwrap() else {
             panic!("live")
         };
         assert!(item.body().step(step).is_none());
@@ -594,7 +595,7 @@ mod reports {
             3_003,
             EventBody::SessionStarted(SessionStarted {
                 agent: AgentName::new("coder").unwrap(),
-                item: task,
+                task,
                 role: SessionRole::Review {
                     commit: Some(commit),
                     step: None,
@@ -618,7 +619,7 @@ mod review_levels {
     use super::*;
     use crate::validate::PolicyViolation;
 
-    fn setup() -> (Fixture, State, ItemId) {
+    fn setup() -> (Fixture, State, TaskId) {
         let fixture = Fixture::new(2);
         let mut state = fixture.state();
         fixture.apply(&mut state, 0, 2_000, define_agent("coder"));
@@ -651,7 +652,7 @@ mod review_levels {
         let (_, state, task) = setup();
         let ghost = ReviewLevelName::new("ghost").unwrap();
         let mut created = create("x");
-        if let crate::event::EventBody::ItemCreated(created) = &mut created {
+        if let crate::event::EventBody::TaskCreated(created) = &mut created {
             created.review = Some(ghost.clone());
         }
         let unknown = || PolicyViolation::UnknownReviewLevel {
@@ -701,11 +702,11 @@ mod review_levels {
             check_as(&fixture, &state, "coder", session, &recovery(Some("none"))),
             Err(PolicyViolation::AgentChangesRecovery(task))
         );
-        let crate::event::EventBody::ItemCreated(mut created) = create("split off") else {
+        let crate::event::EventBody::TaskCreated(mut created) = create("split off") else {
             unreachable!()
         };
         created.recovery = Some("none".parse().unwrap());
-        let created = crate::event::EventBody::ItemCreated(created);
+        let created = crate::event::EventBody::TaskCreated(created);
         assert_eq!(state.check_policy(&created), Ok(()));
         assert_eq!(
             check_as(&fixture, &state, "coder", session, &created),

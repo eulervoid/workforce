@@ -6,8 +6,8 @@ use crate::dashboard::snapshot::{Detail, InView, MergingEntry, Snapshot, Sources
 use crate::view::MergingView;
 use jiff::tz::TimeZone;
 use ratatui::crossterm::event::KeyCode;
-use wf_core::id::{HashId, ItemId};
-use wf_core::item::ItemState;
+use wf_core::id::{HashId, TaskId};
+use wf_core::item::TaskState;
 use wf_core::name::CommandName;
 use wf_core::testing::*;
 use wf_daemon::{MergeProgress, MergeStep};
@@ -53,7 +53,7 @@ fn merge_checks_list_the_check_running_and_what_waits_its_turn_below_working() {
     assert!(
         below.contains(&format!(
             "queued behind #{}",
-            ItemId::from_bytes([1; 32]).short()
+            TaskId::from_bytes([1; 32]).short()
         )),
         "{shown}"
     );
@@ -97,15 +97,15 @@ fn the_snapshot_shows_the_merges_of_items_in_review_and_their_line_in_the_item_d
             .unwrap();
         event
     };
-    let in_review = |state: &mut wf_core::state::State, title: &str| -> ItemId {
-        let id: ItemId = apply(state, create(title)).id().into();
-        apply(state, moved(id, ItemState::Review));
+    let in_review = |state: &mut wf_core::state::State, title: &str| -> TaskId {
+        let id: TaskId = apply(state, create(title)).id().into();
+        apply(state, moved(id, TaskState::Review));
         id
     };
     let checked = in_review(&mut state, "Checked");
     let queued = in_review(&mut state, "Queued");
     let merged = in_review(&mut state, "Merged");
-    apply(&mut state, moved(merged, ItemState::Done));
+    apply(&mut state, moved(merged, TaskState::Done));
     // The daemon still names the merged item, as it would just after writing the merge.
     let merges = [
         MergeProgress {
@@ -147,7 +147,7 @@ fn the_snapshot_shows_the_merges_of_items_in_review_and_their_line_in_the_item_d
         listing: None,
     };
     let snapshot = Snapshot::take(&sources, &[], &Default::default(), &[], None, None, wanted);
-    let listed: Vec<(ItemId, &MergingView)> = snapshot
+    let listed: Vec<(TaskId, &MergingView)> = snapshot
         .merging
         .iter()
         .map(|entry| (entry.item.id, &entry.merging))

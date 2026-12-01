@@ -11,11 +11,11 @@ use crate::crdt::SetChange;
 use crate::encoding::{self, EncodingError};
 use crate::hlc::Hlc;
 use crate::hold::HoldScope;
-use crate::id::{CommentId, EventId, ItemId, SessionId, WorkforceId};
+use crate::id::{BundleId, CommentId, EventId, ItemId, SessionId, TaskId, WorkforceId};
 use crate::identity::{
     Actor, DeviceKey, DeviceSigner, InviteKey, KeyError, MemberSeed, PrincipalKey, Signed,
 };
-use crate::item::{ItemState, Priority};
+use crate::item::{BundleState, Priority, TaskState};
 use crate::name::{
     AgentName, CommandName, Handle, HarnessName, Label, LaneName, NameError, RecoveryLevelName,
     Requirement, ReviewLevelName,
@@ -183,7 +183,7 @@ pub struct ForkAnnounced {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ItemCreated {
+pub struct TaskCreated {
     pub title: String,
     pub body: String,
     pub priority: Option<Priority>,
@@ -194,7 +194,7 @@ pub struct ItemCreated {
     pub review: Option<ReviewLevelName>,
     /// The recovery level of the item; `None` for the policy's for tasks.
     pub recovery: Option<RecoveryLevelName>,
-    pub state: ItemState,
+    pub state: TaskState,
 }
 
 /// One edit to an item field.
@@ -215,18 +215,20 @@ pub enum Change {
     },
     /// The recovery level of the item; `None` goes back to the policy's for tasks.
     RecoveryLevel(Option<RecoveryLevelName>),
+    /// The bundle the task is in, if any: a register, so a task is in one bundle at most.
+    Bundle(Option<BundleId>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ItemEdited {
-    pub item: ItemId,
+pub struct TaskEdited {
+    pub task: TaskId,
     pub changes: Vec<Change>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ItemMoved {
-    pub item: ItemId,
-    pub to: ItemState,
+pub struct TaskMoved {
+    pub task: TaskId,
+    pub to: TaskState,
     /// The session whose start or end this move carries out, when the daemon makes it for one.
     pub by_session: Option<SessionId>,
     /// The comment on the item that says why, written just before.
@@ -236,9 +238,43 @@ pub struct ItemMoved {
 /// The one relation that changes behaviour. Informational relations are derived from text
 /// instead.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ItemLinked {
-    pub item: ItemId,
-    pub depends_on: SetChange<ItemId>,
+pub struct TaskLinked {
+    pub task: TaskId,
+    pub depends_on: SetChange<TaskId>,
+}
+
+/// Creates a bundle: tasks planned, run and followed as one (SPEC §8, Bundles).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BundleCreated {
+    pub title: String,
+    pub body: String,
+    pub priority: Option<Priority>,
+    /// `Draft` or `Open`.
+    pub state: BundleState,
+}
+
+/// One edit to a bundle field.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BundleChange {
+    Title(String),
+    Body(String),
+    Priority(Option<Priority>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BundleEdited {
+    pub bundle: BundleId,
+    pub changes: Vec<BundleChange>,
+}
+
+/// A principal moved a bundle. Its members stay where they are; the bundle's state only gates
+/// them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BundleMoved {
+    pub bundle: BundleId,
+    pub to: BundleState,
+    /// The comment on the bundle that says why, written just before.
+    pub because: Option<CommentId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -248,6 +284,7 @@ pub struct ItemRef {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Commented {
+    /// The task or bundle it is on.
     pub item: ItemId,
     pub text: String,
     pub kind: CommentKind,
@@ -385,7 +422,7 @@ impl CommentKind {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionStarted {
     pub agent: AgentName,
-    pub item: ItemId,
+    pub task: TaskId,
     pub role: SessionRole,
 }
 
@@ -422,7 +459,7 @@ pub struct SessionTime {
 /// toolchain, and stays in its log there.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CheckRun {
-    pub item: ItemId,
+    pub task: TaskId,
     pub stage: CheckStage,
     /// How long the run waited for the check worktree, which another run held.
     pub waited_ms: u64,
@@ -483,7 +520,7 @@ impl CheckOutcome {
 /// The verdict of a review session or of a principal on the work submitted for an item.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reviewed {
-    pub item: ItemId,
+    pub task: TaskId,
     /// The submitted commit, or `None` for work submitted without commits.
     pub commit: Option<CommitId>,
     pub verdict: Verdict,
@@ -498,7 +535,7 @@ pub struct Reviewed {
 /// The reviewed commit of an item went into the target branch as `commit`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Merged {
-    pub item: ItemId,
+    pub task: TaskId,
     pub reviewed: CommitId,
     pub commit: CommitId,
     /// The tip of the target the merge moved it from: a link of the target's chain. `None` for a
@@ -519,7 +556,7 @@ pub struct TargetMoved {
 /// it, the earliest by `(hlc, EventId)` whose device is still there makes the merge.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MergeClaimed {
-    pub item: ItemId,
+    pub task: TaskId,
     pub commit: CommitId,
 }
 
@@ -555,10 +592,10 @@ pub enum EventBody {
     DeviceBound(DeviceBound),
     DeviceProfile(DeviceProfile),
     ForkAnnounced(Signed<ForkAnnounced>),
-    ItemCreated(ItemCreated),
-    ItemEdited(ItemEdited),
-    ItemMoved(ItemMoved),
-    ItemLinked(ItemLinked),
+    TaskCreated(TaskCreated),
+    TaskEdited(TaskEdited),
+    TaskMoved(TaskMoved),
+    TaskLinked(TaskLinked),
     ItemArchived(ItemRef),
     ItemUnarchived(ItemRef),
     Commented(Commented),
@@ -574,6 +611,9 @@ pub enum EventBody {
     MemberJoined(MemberJoined),
     SessionTime(SessionTime),
     CheckRun(CheckRun),
+    BundleCreated(BundleCreated),
+    BundleEdited(BundleEdited),
+    BundleMoved(BundleMoved),
     HoldPlaced(HoldPlaced),
     HoldLifted(HoldLifted),
     /// A body from a newer peer. Stored and relayed, ignored by the fold.
@@ -594,10 +634,10 @@ mod tag {
     pub const DEVICE_BOUND: u16 = 6;
     pub const DEVICE_PROFILE: u16 = 7;
     pub const FORK_ANNOUNCED: u16 = 8;
-    pub const ITEM_CREATED: u16 = 9;
-    pub const ITEM_EDITED: u16 = 10;
-    pub const ITEM_MOVED: u16 = 11;
-    pub const ITEM_LINKED: u16 = 12;
+    pub const TASK_CREATED: u16 = 9;
+    pub const TASK_EDITED: u16 = 10;
+    pub const TASK_MOVED: u16 = 11;
+    pub const TASK_LINKED: u16 = 12;
     pub const ITEM_ARCHIVED: u16 = 13;
     pub const ITEM_UNARCHIVED: u16 = 14;
     pub const COMMENTED: u16 = 15;
@@ -613,7 +653,9 @@ mod tag {
     pub const MEMBER_JOINED: u16 = 25;
     pub const SESSION_TIME: u16 = 26;
     pub const CHECK_RUN: u16 = 27;
-    // 28 to 30 are for bundles (SPEC §6).
+    pub const BUNDLE_CREATED: u16 = 28;
+    pub const BUNDLE_EDITED: u16 = 29;
+    pub const BUNDLE_MOVED: u16 = 30;
     pub const HOLD_PLACED: u16 = 31;
     pub const HOLD_LIFTED: u16 = 32;
 }
@@ -637,10 +679,10 @@ impl EventBody {
             EventBody::DeviceBound(_) => "DeviceBound",
             EventBody::DeviceProfile(_) => "DeviceProfile",
             EventBody::ForkAnnounced(_) => "ForkAnnounced",
-            EventBody::ItemCreated(_) => "ItemCreated",
-            EventBody::ItemEdited(_) => "ItemEdited",
-            EventBody::ItemMoved(_) => "ItemMoved",
-            EventBody::ItemLinked(_) => "ItemLinked",
+            EventBody::TaskCreated(_) => "TaskCreated",
+            EventBody::TaskEdited(_) => "TaskEdited",
+            EventBody::TaskMoved(_) => "TaskMoved",
+            EventBody::TaskLinked(_) => "TaskLinked",
             EventBody::ItemArchived(_) => "ItemArchived",
             EventBody::ItemUnarchived(_) => "ItemUnarchived",
             EventBody::Commented(_) => "Commented",
@@ -656,6 +698,9 @@ impl EventBody {
             EventBody::CheckRun(_) => "CheckRun",
             EventBody::MentionsRead(_) => "MentionsRead",
             EventBody::MemberJoined(_) => "MemberJoined",
+            EventBody::BundleCreated(_) => "BundleCreated",
+            EventBody::BundleEdited(_) => "BundleEdited",
+            EventBody::BundleMoved(_) => "BundleMoved",
             EventBody::HoldPlaced(_) => "HoldPlaced",
             EventBody::HoldLifted(_) => "HoldLifted",
             EventBody::Unknown { .. } => "Unknown",
@@ -674,10 +719,10 @@ impl EventBody {
             | EventBody::InviteCreated(_)
             | EventBody::DeviceProfile(_)
             | EventBody::ForkAnnounced(_)
-            | EventBody::ItemCreated(_)
-            | EventBody::ItemEdited(_)
-            | EventBody::ItemMoved(_)
-            | EventBody::ItemLinked(_)
+            | EventBody::TaskCreated(_)
+            | EventBody::TaskEdited(_)
+            | EventBody::TaskMoved(_)
+            | EventBody::TaskLinked(_)
             | EventBody::ItemArchived(_)
             | EventBody::ItemUnarchived(_)
             | EventBody::Commented(_)
@@ -692,6 +737,9 @@ impl EventBody {
             | EventBody::SessionUsage(_)
             | EventBody::SessionTime(_)
             | EventBody::MentionsRead(_)
+            | EventBody::BundleCreated(_)
+            | EventBody::BundleEdited(_)
+            | EventBody::BundleMoved(_)
             | EventBody::HoldPlaced(_)
             | EventBody::HoldLifted(_)
             | EventBody::Unknown { .. } => None,
@@ -710,10 +758,10 @@ impl EventBody {
             | EventBody::DeviceBound(_)
             | EventBody::DeviceProfile(_)
             | EventBody::ForkAnnounced(_)
-            | EventBody::ItemCreated(_)
-            | EventBody::ItemEdited(_)
-            | EventBody::ItemMoved(_)
-            | EventBody::ItemLinked(_)
+            | EventBody::TaskCreated(_)
+            | EventBody::TaskEdited(_)
+            | EventBody::TaskMoved(_)
+            | EventBody::TaskLinked(_)
             | EventBody::ItemArchived(_)
             | EventBody::ItemUnarchived(_)
             | EventBody::Commented(_)
@@ -728,6 +776,9 @@ impl EventBody {
             | EventBody::SessionTime(_)
             | EventBody::MentionsRead(_)
             | EventBody::MemberJoined(_)
+            | EventBody::BundleCreated(_)
+            | EventBody::BundleEdited(_)
+            | EventBody::BundleMoved(_)
             | EventBody::HoldPlaced(_)
             | EventBody::HoldLifted(_)
             | EventBody::Unknown { .. } => None,
@@ -749,10 +800,10 @@ impl EventBody {
             EventBody::DeviceBound(body) => body.serialize(serializer),
             EventBody::DeviceProfile(body) => body.serialize(serializer),
             EventBody::ForkAnnounced(body) => body.serialize(serializer),
-            EventBody::ItemCreated(body) => body.serialize(serializer),
-            EventBody::ItemEdited(body) => body.serialize(serializer),
-            EventBody::ItemMoved(body) => body.serialize(serializer),
-            EventBody::ItemLinked(body) => body.serialize(serializer),
+            EventBody::TaskCreated(body) => body.serialize(serializer),
+            EventBody::TaskEdited(body) => body.serialize(serializer),
+            EventBody::TaskMoved(body) => body.serialize(serializer),
+            EventBody::TaskLinked(body) => body.serialize(serializer),
             EventBody::ItemArchived(body) => body.serialize(serializer),
             EventBody::ItemUnarchived(body) => body.serialize(serializer),
             EventBody::Commented(body) => body.serialize(serializer),
@@ -768,6 +819,9 @@ impl EventBody {
             EventBody::MemberJoined(body) => body.serialize(serializer),
             EventBody::SessionTime(body) => body.serialize(serializer),
             EventBody::CheckRun(body) => body.serialize(serializer),
+            EventBody::BundleCreated(body) => body.serialize(serializer),
+            EventBody::BundleEdited(body) => body.serialize(serializer),
+            EventBody::BundleMoved(body) => body.serialize(serializer),
             EventBody::HoldPlaced(body) => body.serialize(serializer),
             EventBody::HoldLifted(body) => body.serialize(serializer),
             EventBody::Unknown { tag, payload } => (tag, payload).serialize(serializer),
@@ -784,10 +838,10 @@ impl EventBody {
             EventBody::DeviceBound(body) => (tag::DEVICE_BOUND, encoding::encode(body)?),
             EventBody::DeviceProfile(body) => (tag::DEVICE_PROFILE, encoding::encode(body)?),
             EventBody::ForkAnnounced(body) => (tag::FORK_ANNOUNCED, encoding::encode(body)?),
-            EventBody::ItemCreated(body) => (tag::ITEM_CREATED, encoding::encode(body)?),
-            EventBody::ItemEdited(body) => (tag::ITEM_EDITED, encoding::encode(body)?),
-            EventBody::ItemMoved(body) => (tag::ITEM_MOVED, encoding::encode(body)?),
-            EventBody::ItemLinked(body) => (tag::ITEM_LINKED, encoding::encode(body)?),
+            EventBody::TaskCreated(body) => (tag::TASK_CREATED, encoding::encode(body)?),
+            EventBody::TaskEdited(body) => (tag::TASK_EDITED, encoding::encode(body)?),
+            EventBody::TaskMoved(body) => (tag::TASK_MOVED, encoding::encode(body)?),
+            EventBody::TaskLinked(body) => (tag::TASK_LINKED, encoding::encode(body)?),
             EventBody::ItemArchived(body) => (tag::ITEM_ARCHIVED, encoding::encode(body)?),
             EventBody::ItemUnarchived(body) => (tag::ITEM_UNARCHIVED, encoding::encode(body)?),
             EventBody::Commented(body) => (tag::COMMENTED, encoding::encode(body)?),
@@ -803,6 +857,9 @@ impl EventBody {
             EventBody::MemberJoined(body) => (tag::MEMBER_JOINED, encoding::encode(body)?),
             EventBody::SessionTime(body) => (tag::SESSION_TIME, encoding::encode(body)?),
             EventBody::CheckRun(body) => (tag::CHECK_RUN, encoding::encode(body)?),
+            EventBody::BundleCreated(body) => (tag::BUNDLE_CREATED, encoding::encode(body)?),
+            EventBody::BundleEdited(body) => (tag::BUNDLE_EDITED, encoding::encode(body)?),
+            EventBody::BundleMoved(body) => (tag::BUNDLE_MOVED, encoding::encode(body)?),
             EventBody::HoldPlaced(body) => (tag::HOLD_PLACED, encoding::encode(body)?),
             EventBody::HoldLifted(body) => (tag::HOLD_LIFTED, encoding::encode(body)?),
             EventBody::Unknown { tag, payload } => (*tag, payload.clone()),
@@ -821,10 +878,10 @@ impl EventBody {
             tag::DEVICE_BOUND => EventBody::DeviceBound(encoding::decode(payload)?),
             tag::DEVICE_PROFILE => EventBody::DeviceProfile(encoding::decode(payload)?),
             tag::FORK_ANNOUNCED => EventBody::ForkAnnounced(encoding::decode(payload)?),
-            tag::ITEM_CREATED => EventBody::ItemCreated(encoding::decode(payload)?),
-            tag::ITEM_EDITED => EventBody::ItemEdited(encoding::decode(payload)?),
-            tag::ITEM_MOVED => EventBody::ItemMoved(encoding::decode(payload)?),
-            tag::ITEM_LINKED => EventBody::ItemLinked(encoding::decode(payload)?),
+            tag::TASK_CREATED => EventBody::TaskCreated(encoding::decode(payload)?),
+            tag::TASK_EDITED => EventBody::TaskEdited(encoding::decode(payload)?),
+            tag::TASK_MOVED => EventBody::TaskMoved(encoding::decode(payload)?),
+            tag::TASK_LINKED => EventBody::TaskLinked(encoding::decode(payload)?),
             tag::ITEM_ARCHIVED => EventBody::ItemArchived(encoding::decode(payload)?),
             tag::ITEM_UNARCHIVED => EventBody::ItemUnarchived(encoding::decode(payload)?),
             tag::COMMENTED => EventBody::Commented(encoding::decode(payload)?),
@@ -840,6 +897,9 @@ impl EventBody {
             tag::MEMBER_JOINED => EventBody::MemberJoined(encoding::decode(payload)?),
             tag::SESSION_TIME => EventBody::SessionTime(encoding::decode(payload)?),
             tag::CHECK_RUN => EventBody::CheckRun(encoding::decode(payload)?),
+            tag::BUNDLE_CREATED => EventBody::BundleCreated(encoding::decode(payload)?),
+            tag::BUNDLE_EDITED => EventBody::BundleEdited(encoding::decode(payload)?),
+            tag::BUNDLE_MOVED => EventBody::BundleMoved(encoding::decode(payload)?),
             tag::HOLD_PLACED => EventBody::HoldPlaced(encoding::decode(payload)?),
             tag::HOLD_LIFTED => EventBody::HoldLifted(encoding::decode(payload)?),
             tag => EventBody::Unknown {

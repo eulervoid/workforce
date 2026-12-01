@@ -9,7 +9,7 @@ use std::path::Path;
 
 use anyhow::{Context, bail};
 use serde::Serialize;
-use wf_core::id::{ItemId, SessionId};
+use wf_core::id::{SessionId, TaskId};
 use wf_core::resign::{Export, ExportedEvent, Resigned};
 use wf_store::{RedbStore, Replica};
 
@@ -244,7 +244,7 @@ fn move_repository(
         checkout,
         wf_vcs::Upstream::from(&merge.mode),
     )?;
-    for (old_item, new_item) in resigned.items() {
+    for (old_item, new_item) in resigned.tasks() {
         new.rename_branch(
             &wf_vcs::item_branch(old_item),
             &wf_vcs::item_branch(new_item),
@@ -267,8 +267,8 @@ fn move_agent_repositories(
     if !from.is_dir() {
         return Ok(());
     }
-    let items: BTreeMap<String, (ItemId, ItemId)> = resigned
-        .items()
+    let items: BTreeMap<String, (TaskId, TaskId)> = resigned
+        .tasks()
         .map(|(old, new)| (wf_vcs::item_name(old), (old, new)))
         .collect();
     let bare = wf_vcs::GitCli::open(&wf_vcs::bare_repository(
@@ -316,8 +316,8 @@ fn move_snapshot_repositories(
     if !from.is_dir() {
         return Ok(());
     }
-    let items: BTreeMap<String, ItemId> = resigned
-        .items()
+    let items: BTreeMap<String, TaskId> = resigned
+        .tasks()
         .map(|(old, new)| (wf_vcs::item_name(old), new))
         .collect();
     let has_repository = wf_vcs::bare_repository(&new).join("HEAD").is_file();

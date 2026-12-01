@@ -106,7 +106,7 @@ impl Daemon {
         if folded.role() != SessionRole::Work {
             return Ok(());
         }
-        let item = folded.item();
+        let item = folded.task();
         let head = self
             .import_commits(workforce, loaded, &state, item, ImportMode::InProgress)
             .await?;
@@ -122,7 +122,7 @@ impl Daemon {
             folded.actor(),
             EventBody::Commented(Commented {
                 head: Some(head),
-                ..Commented::plain(item, note)
+                ..Commented::plain(item.into(), note)
             }),
         )
         .await?;

@@ -1,4 +1,4 @@
-//! The diff detail: the work of an item against its target, as `wf item diff` computes it, in
+//! The diff detail: the work of an item against its target, as `wf task diff` computes it, in
 //! files of hunks of lines, with a cursor line, a selection of lines, and the comments on lines
 //! under the lines they are about. Pure: the loop reads the diff, drawing shows it.
 

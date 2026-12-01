@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use n0_future::boxed::BoxFuture;
-use wf_core::id::{CommentId, EventId, ItemId, SessionId, WorkforceId};
+use wf_core::id::{CommentId, EventId, SessionId, TaskId, WorkforceId};
 use wf_core::identity::DeviceSigner;
 use wf_core::session::{CommentSnapshot, CommitId, GitOid};
 use wf_core::testing::*;
@@ -23,8 +23,8 @@ use wf_net::{
 };
 use wf_store::{RedbStore, Replica};
 
-fn item() -> ItemId {
-    ItemId::from(EventId::of(b"item"))
+fn item() -> TaskId {
+    TaskId::from(EventId::of(b"item"))
 }
 
 fn commit(byte: u8) -> CommitId {
@@ -84,7 +84,7 @@ impl QuerySource for AgentRepository {
     fn diff(
         &self,
         _: WorkforceId,
-        _: ItemId,
+        _: TaskId,
         since: Option<WorkAt>,
     ) -> BoxFuture<Result<DiffAnswer, SourceError>> {
         let answer = match &self.work {
@@ -98,7 +98,7 @@ impl QuerySource for AgentRepository {
     fn snapshot(
         &self,
         _: WorkforceId,
-        _: ItemId,
+        _: TaskId,
         at: CommentSnapshot,
     ) -> BoxFuture<Result<DiffAnswer, SourceError>> {
         let answer = match self.snapshots.iter().find(|(taken, _)| *taken == at) {

@@ -8,7 +8,7 @@
 use std::path::Path;
 use std::process::Stdio;
 
-use wf_core::id::ItemId;
+use wf_core::id::TaskId;
 use wf_core::session::{CommitId, GitOid};
 
 use crate::git::{GitCli, git};
@@ -89,7 +89,7 @@ impl GitCli {
 
     /// The commit an agent starts the work on `item` at: where its branch is when the principal's
     /// repository has it already, otherwise the tip of `target`.
-    pub fn starting_commit(&self, item: ItemId, target: &str) -> Result<CommitId, VcsError> {
+    pub fn starting_commit(&self, item: TaskId, target: &str) -> Result<CommitId, VcsError> {
         match self.branch_head(&item_branch(item)) {
             Err(VcsError::NoBranch(_)) => self.branch_head(target),
             found => found,
@@ -98,7 +98,7 @@ impl GitCli {
 
     /// Makes the branch of `item` at `commit`, unless the principal's repository has it already,
     /// so that the item has a branch from the start of its first session.
-    pub fn ensure_item_branch(&self, item: ItemId, commit: CommitId) -> Result<(), VcsError> {
+    pub fn ensure_item_branch(&self, item: TaskId, commit: CommitId) -> Result<(), VcsError> {
         let branch = item_branch(item);
         if !self.branch_exists(&branch)? {
             let reference = format!("refs/heads/{branch}");
@@ -141,8 +141,8 @@ impl GitCli {
     pub fn adopt_agent_repository(
         &self,
         path: &Path,
-        old: ItemId,
-        new: ItemId,
+        old: TaskId,
+        new: TaskId,
     ) -> Result<(), VcsError> {
         let git_directory = path.join(".git");
         if !std::fs::symlink_metadata(&git_directory).is_ok_and(|metadata| metadata.is_dir()) {
@@ -194,7 +194,7 @@ impl GitCli {
     pub fn import_commits(
         &self,
         agent_repository: &Path,
-        item: ItemId,
+        item: TaskId,
         target: &str,
         mode: ImportMode,
     ) -> Result<Import, VcsError> {

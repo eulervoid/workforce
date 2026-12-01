@@ -4,7 +4,7 @@ use super::support::*;
 use crate::dashboard::app::{AgentRow, App, Effect, NowRow, Wheel};
 use crate::dashboard::snapshot::{Detail, Listing, Snapshot};
 use ratatui::crossterm::event::KeyCode;
-use wf_core::id::{ItemId, SessionId};
+use wf_core::id::{SessionId, TaskId};
 use wf_harness::Permission;
 
 #[test]
@@ -52,7 +52,7 @@ fn top_of_detail(app: &mut App, width: u16) -> String {
 }
 
 /// `snapshot` with the item `id` in view, forty lines long.
-fn with_long_item(mut snapshot: Snapshot, id: ItemId) -> Snapshot {
+fn with_long_item(mut snapshot: Snapshot, id: TaskId) -> Snapshot {
     snapshot.in_view = Some(item_in_view(
         id,
         (1..=40).map(|line| format!("line {line}\n")).collect(),
@@ -65,9 +65,9 @@ fn with_long_item(mut snapshot: Snapshot, id: ItemId) -> Snapshot {
 fn the_wheel_moves_what_is_under_the_pointer() {
     let mut app = app();
     app.resize(130, 24);
-    let dashboard = ItemId::from_bytes([4; 32]);
+    let dashboard = TaskId::from_bytes([4; 32]);
     let item = Detail::Item(dashboard);
-    let blocked = Detail::Item(ItemId::from_bytes([5; 32]));
+    let blocked = Detail::Item(TaskId::from_bytes([5; 32]));
     // Over the detail beside the list, the wheel scrolls it and leaves the keys with the list.
     // The coder's permission request is selected, beside it the coder's item.
     let parse = app.snapshot.working[0].item;

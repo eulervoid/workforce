@@ -6,10 +6,10 @@ use crate::dashboard::app::{App, Choice, Effect, Field, Prompt, Status};
 use crate::view::{ItemGroup, ItemSummary};
 use ratatui::crossterm::event::KeyCode;
 use wf_core::crdt::SetChange;
-use wf_core::event::{Change, EventBody, ItemEdited};
+use wf_core::event::{Change, EventBody, TaskEdited};
 use wf_core::id::HashId;
-use wf_core::id::ItemId;
-use wf_core::item::{Item, ItemEntry, ItemState, Priority};
+use wf_core::id::TaskId;
+use wf_core::item::{Priority, Task, TaskEntry, TaskState};
 use wf_core::name::{Label, LaneName, RecoveryLevelName};
 use wf_core::policy::DEFAULT_POLICY_TOML;
 use wf_core::state::State;
@@ -21,7 +21,7 @@ use wf_core::testing::{Fixture, create, define_agent_with, edit, moved, start_se
 struct Workforce {
     fixture: Fixture,
     state: State,
-    item: ItemId,
+    item: TaskId,
     app: App,
 }
 
@@ -35,9 +35,9 @@ impl Workforce {
         let mut apply = |body| fixture.apply(&mut state, 0, 1_000, body);
         apply(agent_in("coder", "default", "rust"));
         apply(agent_in("renderer", "docs", "gpu"));
-        let item: ItemId = apply(create("Dashboard")).id().into();
+        let item: TaskId = apply(create("Dashboard")).id().into();
         apply(edit(item, Change::Labels(SetChange::Add(label("ui")))));
-        let other: ItemId = apply(create("Other")).id().into();
+        let other: TaskId = apply(create("Other")).id().into();
         apply(edit(other, Change::Labels(SetChange::Add(label("cli")))));
         let mut app = app();
         press(&mut app, KeyCode::Char('2'));
@@ -46,7 +46,7 @@ impl Workforce {
             group: "open".to_owned(),
             items: vec![ItemSummary {
                 id: item,
-                ..item_row(4, "Dashboard", ItemState::Open)
+                ..item_row(4, "Dashboard", TaskState::Open)
             }],
         }];
         app.refresh(snapshot);
@@ -109,9 +109,9 @@ impl Workforce {
         }
     }
 
-    fn live(&self) -> &Item {
-        match self.state.item(self.item) {
-            Some(ItemEntry::Live(item)) => item,
+    fn live(&self) -> &Task {
+        match self.state.task(self.item) {
+            Some(TaskEntry::Live(item)) => item,
             other => panic!("not live: {other:?}"),
         }
     }
@@ -128,19 +128,19 @@ impl Workforce {
 /// [`Workforce::new`] with three more items listed after `#dashboard`, which is open: `draft`, a
 /// task in draft; `held`, a task a session of the coder works on; and `docs`, an open task in
 /// the lane `docs` with the recovery level `diagnose`. All four marked.
-fn marked() -> (Workforce, [ItemId; 4]) {
+fn marked() -> (Workforce, [TaskId; 4]) {
     let mut workforce = Workforce::new();
     let mut apply = |body| {
         workforce
             .fixture
             .apply(&mut workforce.state, 0, 1_000, body)
     };
-    let draft: ItemId = apply(create("Draft")).id().into();
-    apply(moved(draft, ItemState::Draft));
-    let held: ItemId = apply(create("Held")).id().into();
+    let draft: TaskId = apply(create("Draft")).id().into();
+    apply(moved(draft, TaskState::Draft));
+    let held: TaskId = apply(create("Held")).id().into();
     apply(start_session("coder", held));
-    apply(moved(held, ItemState::Active));
-    let docs: ItemId = apply(create("Docs")).id().into();
+    apply(moved(held, TaskState::Active));
+    let docs: TaskId = apply(create("Docs")).id().into();
     apply(edit(docs, Change::Lane(Some(lane("docs")))));
     apply(edit(
         docs,
@@ -154,7 +154,7 @@ fn marked() -> (Workforce, [ItemId; 4]) {
             .iter()
             .map(|id| ItemSummary {
                 id: *id,
-                ..item_row(4, "Item", ItemState::Open)
+                ..item_row(4, "Item", TaskState::Open)
             })
             .collect(),
     }];
@@ -166,7 +166,7 @@ fn marked() -> (Workforce, [ItemId; 4]) {
     (workforce, items)
 }
 
-fn name(item: ItemId) -> String {
+fn name(item: TaskId) -> String {
     format!("#{}", item.short())
 }
 
@@ -208,8 +208,8 @@ fn e_4_and_a_pick_write_the_lane_change() {
     let written = workforce.press(KeyCode::Enter);
     assert_eq!(
         written,
-        [EventBody::ItemEdited(ItemEdited {
-            item: workforce.item,
+        [EventBody::TaskEdited(TaskEdited {
+            task: workforce.item,
             changes: vec![Change::Lane(Some(lane("docs")))],
         })]
     );
@@ -276,7 +276,7 @@ fn e_m_and_p_act_on_the_item_at_once_and_p_pages_a_diff() {
     assert_eq!(
         press(&mut app, KeyCode::Char('p')),
         Some(Effect::PageDiff {
-            item: ItemId::from_bytes([3; 32])
+            item: TaskId::from_bytes([3; 32])
         })
     );
 }
@@ -294,8 +294,8 @@ fn p_writes_the_priority_starting_on_the_current_one() {
     let written = workforce.press(KeyCode::Enter);
     assert_eq!(
         written,
-        [EventBody::ItemEdited(ItemEdited {
-            item: workforce.item,
+        [EventBody::TaskEdited(TaskEdited {
+            task: workforce.item,
             changes: vec![Change::Priority(Some(Priority::P1))],
         })]
     );
@@ -310,7 +310,7 @@ fn review_and_recovery_offer_the_policys_level() {
     let screen = screen(&mut workforce.app, 60, 16);
     assert!(screen.contains("▐the policy's: manual▌"), "{screen}");
     workforce.press(KeyCode::Char('j'));
-    let [EventBody::ItemEdited(edited)] = &workforce.press(KeyCode::Enter)[..] else {
+    let [EventBody::TaskEdited(edited)] = &workforce.press(KeyCode::Enter)[..] else {
         panic!("nothing written");
     };
     assert!(matches!(edited.changes[..], [Change::ReviewLevel(Some(_))]));
@@ -320,8 +320,8 @@ fn review_and_recovery_offer_the_policys_level() {
     let written = workforce.press(KeyCode::Enter);
     assert_eq!(
         written,
-        [EventBody::ItemEdited(ItemEdited {
-            item: workforce.item,
+        [EventBody::TaskEdited(TaskEdited {
+            task: workforce.item,
             changes: vec![Change::ReviewLevel(None)],
         })],
         "the first is the policy's"
@@ -366,10 +366,10 @@ fn the_set_input_marks_unmarks_and_creates_labels_and_applies_them_as_one_edit()
     for _ in 0.."Not A Label".len() {
         workforce.press(KeyCode::Backspace);
     }
-    let [EventBody::ItemEdited(edited)] = &workforce.press(KeyCode::Enter)[..] else {
+    let [EventBody::TaskEdited(edited)] = &workforce.press(KeyCode::Enter)[..] else {
         panic!("enter with no text writes nothing");
     };
-    assert_eq!(edited.item, workforce.item);
+    assert_eq!(edited.task, workforce.item);
     assert!(matches!(
         &edited.changes[..],
         [
@@ -391,7 +391,7 @@ fn the_set_input_creates_a_value_that_is_part_of_another() {
     // `cli`, then `c` to create.
     workforce.press(KeyCode::Down);
     workforce.press(KeyCode::Enter);
-    let [EventBody::ItemEdited(edited)] = &workforce.press(KeyCode::Enter)[..] else {
+    let [EventBody::TaskEdited(edited)] = &workforce.press(KeyCode::Enter)[..] else {
         panic!("nothing written");
     };
     assert!(matches!(
@@ -440,7 +440,7 @@ fn a_requirement_no_agent_of_the_lane_has_is_marked() {
     let written = workforce.press(KeyCode::Enter);
     assert!(matches!(
         &written[..],
-        [EventBody::ItemEdited(ItemEdited { changes, .. })]
+        [EventBody::TaskEdited(TaskEdited { changes, .. })]
             if matches!(&changes[..], [Change::Requires(SetChange::Add(_))])
     ));
 }
@@ -456,10 +456,10 @@ fn m_moves_the_marked_items_that_can_take_the_state_and_skips_the_others() {
     assert_eq!(
         states,
         &[
-            ItemState::Draft,
-            ItemState::Open,
-            ItemState::Done,
-            ItemState::Cancelled
+            TaskState::Draft,
+            TaskState::Open,
+            TaskState::Done,
+            TaskState::Cancelled
         ]
     );
     assert!(screen(&mut workforce.app, 60, 14).contains("move 4 items to"));
@@ -467,9 +467,9 @@ fn m_moves_the_marked_items_that_can_take_the_state_and_skips_the_others() {
     let written = workforce.press(KeyCode::Enter);
     assert_eq!(
         written,
-        [EventBody::ItemMoved(wf_core::event::ItemMoved {
-            item: draft,
-            to: ItemState::Open,
+        [EventBody::TaskMoved(wf_core::event::TaskMoved {
+            task: draft,
+            to: TaskState::Open,
             by_session: None,
             because: None,
         })]
@@ -502,8 +502,8 @@ fn p_sets_the_priority_of_each_marked_item_with_an_event_each() {
     workforce.press(KeyCode::Char('k'));
     let written = workforce.press(KeyCode::Enter);
     let set_p1 = |item| {
-        EventBody::ItemEdited(ItemEdited {
-            item,
+        EventBody::TaskEdited(TaskEdited {
+            task: item,
             changes: vec![Change::Priority(Some(Priority::P1))],
         })
     };
@@ -564,8 +564,8 @@ fn the_edit_menu_of_marked_items_has_no_title_and_says_where_they_differ() {
     for (event, item) in written.iter().zip(items) {
         assert_eq!(
             *event,
-            EventBody::ItemEdited(ItemEdited {
-                item,
+            EventBody::TaskEdited(TaskEdited {
+                task: item,
                 changes: vec![Change::Lane(Some(lane("docs")))],
             })
         );
@@ -595,8 +595,8 @@ fn review_and_recovery_of_marked_items_offer_the_policys_level() {
     let written = workforce.press(KeyCode::Enter);
     assert_eq!(
         written,
-        [EventBody::ItemEdited(ItemEdited {
-            item: docs,
+        [EventBody::TaskEdited(TaskEdited {
+            task: docs,
             changes: vec![Change::RecoveryLevel(None)],
         })]
     );
@@ -616,8 +616,12 @@ fn esc_in_a_choice_for_the_marked_items_keeps_the_marks() {
     clippy::wildcard_enum_match_arm,
     reason = "these tests change only sets"
 )]
-fn label_changes(event: &EventBody) -> (ItemId, Vec<String>) {
-    let EventBody::ItemEdited(ItemEdited { item, changes }) = event else {
+fn label_changes(event: &EventBody) -> (TaskId, Vec<String>) {
+    let EventBody::TaskEdited(TaskEdited {
+        task: item,
+        changes,
+    }) = event
+    else {
         panic!("not an edit: {event:?}");
     };
     let changes = changes

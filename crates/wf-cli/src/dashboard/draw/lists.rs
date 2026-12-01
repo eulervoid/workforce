@@ -10,7 +10,7 @@ use wf_core::id::HashId;
 
 use super::chrome::button;
 use super::{KeysAt, SPINNER, Themed, accent, list_top, selection_bar, themed};
-use crate::cli::{ItemGrouping, ItemOrder};
+use crate::cli::{TaskGrouping, TaskOrder};
 use crate::dashboard::app::{AgentRow, App, ClickableList, FirstRow, NowRow, Spot, Target};
 use crate::dashboard::snapshot::{
     AgentInfo, InboxEntry, MentionEntry, MergingEntry, Place, SessionInfo,
@@ -20,7 +20,7 @@ use crate::text::{self, duration, prefix_within};
 use crate::theme;
 use crate::transcript::{self, Now, Transcript};
 use crate::view::{AgentView, DevicePresence, DeviceStatus, ItemSummary, SessionStatus};
-use wf_core::id::ItemId;
+use wf_core::id::TaskId;
 use wf_core::inbox::PrincipalReviewReason;
 use wf_core::stats::ProjectStats;
 use wf_harness::UsageUpdate;
@@ -214,7 +214,7 @@ pub(super) enum Look {
 impl Look {
     /// The look of an item's row: the selection's while no item is marked; while some are, the
     /// marked rows have it, and the cursor is hollow.
-    fn of_item(app: &App, item: ItemId) -> Self {
+    fn of_item(app: &App, item: TaskId) -> Self {
         let under_cursor = app.items.list.selection.get() == Some(&item);
         if app.items.marked.is_empty() {
             return if under_cursor {
@@ -365,7 +365,7 @@ pub(super) fn cut_spans(spans: Vec<Span<'static>>, room: usize) -> Vec<Span<'sta
     kept
 }
 
-pub(super) fn item_spans(id: ItemId, title: &str) -> Vec<Span<'static>> {
+pub(super) fn item_spans(id: TaskId, title: &str) -> Vec<Span<'static>> {
     vec![
         themed(format!("#{}", id.short()), theme::id()),
         Span::raw(" "),
@@ -792,16 +792,17 @@ fn device_line(device: &DeviceStatus, names: usize, now_ms: u64) -> Line<'static
 /// readiness. The footer shows the text filter.
 pub(super) fn items_heading(app: &App) -> Line<'static> {
     let grouping = match app.items.grouping {
-        ItemGrouping::State => "state",
-        ItemGrouping::Lane => "lane",
-        ItemGrouping::Priority => "priority",
-        ItemGrouping::Label => "label",
-        ItemGrouping::Readiness => "readiness",
+        TaskGrouping::State => "state",
+        TaskGrouping::Lane => "lane",
+        TaskGrouping::Priority => "priority",
+        TaskGrouping::Label => "label",
+        TaskGrouping::Readiness => "readiness",
+        TaskGrouping::Bundle => "bundle",
     };
     let order = match app.items.order {
-        ItemOrder::Priority => "sorted by priority",
-        ItemOrder::Created => "sorted by creation",
-        ItemOrder::Merged => "sorted by merge",
+        TaskOrder::Priority => "sorted by priority",
+        TaskOrder::Created => "sorted by creation",
+        TaskOrder::Merged => "sorted by merge",
     };
     let mut parts = vec![format!("by {grouping}"), order.to_owned()];
     if let Some(readiness) = app.items.readiness.name() {
@@ -834,7 +835,7 @@ pub(super) fn item_row_lines(item: &ItemSummary, row: RowLines) -> Vec<Line<'sta
     if let Some(crate::view::StepsView { done, total }) = item.steps {
         annotations.push(format!("{done}/{total}"));
     }
-    // The annotations dim, the priority in its own style, as `wf item list` shows it.
+    // The annotations dim, the priority in its own style, as `wf task list` shows it.
     let mut right = Vec::new();
     if !annotations.is_empty() {
         right.push(Span::raw(annotations.join(" ")).themed(theme::text_dimmed()));

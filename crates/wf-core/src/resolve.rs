@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::id::{CommentId, ItemId, PrefixError, PrefixIndex, SessionId, resolve_prefix};
+use crate::id::{CommentId, ItemId, PrefixError, PrefixIndex, SessionId, TaskId, resolve_prefix};
 use crate::identity::{AgentId, PrincipalKey};
 use crate::item::{Item, WrittenIn};
 use crate::refs::{Mention, Token};
@@ -68,7 +68,7 @@ impl State {
     pub fn resolver(&self) -> Resolver<'_> {
         Resolver {
             state: self,
-            items: PrefixIndex::new(self.items_including_archived().map(Item::id)),
+            items: PrefixIndex::new(self.items().map(Item::id)),
             sessions: PrefixIndex::new(self.sessions().map(Session::id)),
         }
     }
@@ -129,6 +129,15 @@ impl Resolver<'_> {
         self.items.resolve(prefix)
     }
 
+    /// Resolves the id prefix of a task, as [`Resolver::item`] does; an item that is not a task
+    /// matches nothing here.
+    pub fn task(&self, prefix: &str) -> Result<TaskId, PrefixError> {
+        let item = self.item(prefix)?;
+        self.state
+            .task_id(item)
+            .ok_or_else(|| PrefixError::NotFound(prefix.to_ascii_lowercase()))
+    }
+
     /// Resolves a session id prefix the same way.
     pub fn session(&self, prefix: &str) -> Result<SessionId, PrefixError> {
         self.sessions.resolve(prefix)
@@ -144,7 +153,7 @@ impl Resolver<'_> {
         let item = self.item(item_prefix)?;
         let comments = self
             .state
-            .item_including_archived(item)
+            .item(item)
             .into_iter()
             .flat_map(|item| item.comments().keys().copied());
         let comment = resolve_prefix(comment_prefix, comments)?;
