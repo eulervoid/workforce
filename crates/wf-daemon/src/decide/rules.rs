@@ -16,6 +16,9 @@ const SESSION_COMMANDS: &[&str] = &[
 /// checkout and `diff` hands its arguments to git, so neither is among them.
 const TASK_SUBCOMMANDS: &[&str] = &["show", "list", "check", "path"];
 
+/// The `wf bundle` subcommands that only read.
+const BUNDLE_SUBCOMMANDS: &[&str] = &["show", "list"];
+
 /// The flags of `wf task add` that take a value and that a draft may be given. `--review` and
 /// `--recovery` are not among them, as the principal sets a task's levels, nor `--edit`, which
 /// starts an editor.
@@ -27,6 +30,7 @@ const DRAFT_VALUED_FLAGS: &[&str] = &[
     "--lane",
     "--label",
     "--requires",
+    "--bundle",
 ];
 
 /// A command that may follow `wf` in a pipe: it only filters what `wf` prints, so it takes no file
@@ -276,6 +280,13 @@ fn allowed_pipeline(pipeline: &[Vec<String>]) -> Option<String> {
         {
             Some(format!("`wf task {subcommand}` reports to wf"))
         }
+        [wf, bundle, subcommand, ..]
+            if wf == "wf"
+                && bundle == "bundle"
+                && BUNDLE_SUBCOMMANDS.contains(&subcommand.as_str()) =>
+        {
+            Some(format!("`wf bundle {subcommand}` reports to wf"))
+        }
         [wf, subcommand, ..] if wf == "wf" && SESSION_COMMANDS.contains(&subcommand.as_str()) => {
             Some(format!("`wf {subcommand}` reports to wf"))
         }
@@ -431,6 +442,8 @@ mod tests {
             "wf task show k3f7; wf work brief | head -20",
             "wf task path k3f7",
             "wf task check k3f7 1 2",
+            "wf bundle show k3f7",
+            "wf bundle list --json",
             "wf status | head -5",
             "wf status | tail -n 20",
             "wf status | head -n20",
@@ -451,6 +464,7 @@ mod tests {
             "wf task add --draft --title 'Run the network tests outside Fence' --body 'Seen in #k3f7'",
             "wf task add -t 'Flaky test' --label flaky --draft --json",
             "wf task add --title='Flaky test' --priority P3 --draft",
+            "wf task add --draft --title 'Next part' --bundle k3f7",
             "wf task add --draft --title x --body '--edit'",
         ] {
             assert!(allows(&request(command)).is_some(), "{command}");
@@ -500,6 +514,8 @@ mod tests {
             "wf task checkout k3f7",
             "wf task diff k3f7 --output=/tmp/x",
             "wf task edit k3f7",
+            "wf bundle open k3f7",
+            "wf bundle add --title x",
             "wf task",
             "wf search foo",
             "wf status | head /home/u/.ssh/id_ed25519",

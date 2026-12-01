@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use wf_cli::view::{self, Envelope};
 use wf_core::event::{Change, Event, EventBody, Reviewed, SessionEnded};
-use wf_core::id::{EventId, HashId, TaskId};
+use wf_core::id::{BundleId, EventId, HashId, TaskId};
 use wf_core::identity::PrincipalKey;
 use wf_core::item::{Priority, TaskEntry};
 use wf_core::session::{CommitId, EndReason, Verdict};
@@ -20,6 +20,7 @@ struct Scenario {
     task: TaskId,
     dependency: TaskId,
     done: TaskId,
+    bundle: BundleId,
 }
 
 fn scenario() -> Scenario {
@@ -59,6 +60,13 @@ fn scenario() -> Scenario {
     );
     apply(&mut state, moved(done, TaskState::Done));
     apply(&mut state, archive(done));
+    let bundle: BundleId = apply(&mut state, create_bundle("Sync", BundleState::Draft))
+        .id()
+        .into();
+    apply(&mut state, put_in_bundle(task, Some(bundle)));
+    apply(&mut state, put_in_bundle(done, Some(bundle)));
+    apply(&mut state, comment(bundle, "Feed sync first"));
+    apply(&mut state, bundle_moved(bundle, BundleState::Open));
     Scenario {
         state,
         principal: fixture.founder.key(),
@@ -66,7 +74,23 @@ fn scenario() -> Scenario {
         task,
         dependency,
         done,
+        bundle,
     }
+}
+
+#[test]
+fn bundle_list_and_detail() {
+    let scenario = scenario();
+    let state = &scenario.state;
+    insta::assert_json_snapshot!("bundle_list", Envelope::new(view::bundle_list(state, true)));
+    let events: Vec<_> = scenario.events.values().cloned().collect();
+    let detail = view::bundle_detail(
+        state,
+        &state.dependency_graph(),
+        state.bundle(scenario.bundle).unwrap(),
+        &events,
+    );
+    insta::assert_json_snapshot!("bundle_detail", Envelope::new(&detail));
 }
 
 #[test]

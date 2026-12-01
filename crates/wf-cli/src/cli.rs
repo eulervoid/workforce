@@ -41,7 +41,9 @@ const COMMAND_GROUPS: &[&[&str]] = &[
         "init", "status", "rename", "policy", "log", "stats", "export", "import", "members",
         "fork", "target",
     ],
-    &["task", "comment", "mentions", "review", "check", "inbox"],
+    &[
+        "task", "bundle", "comment", "mentions", "review", "check", "inbox",
+    ],
     &[
         "agent",
         "harness",
@@ -114,6 +116,9 @@ pub enum Command {
     /// Create and manage tasks: what sessions work on.
     #[command(subcommand)]
     Task(TaskCommand),
+    /// Plan, run and follow tasks as one: bundles.
+    #[command(subcommand)]
+    Bundle(BundleCommand),
     /// Comment on an item: a task or a bundle.
     ///
     /// Without text, opens the editor when run at a terminal.
@@ -904,6 +909,9 @@ pub struct TaskAddArgs {
     /// Create it as a draft: nothing starts it until `wf task open`.
     #[arg(long)]
     pub draft: bool,
+    /// The bundle to put it in: the start of its id.
+    #[arg(long)]
+    pub bundle: Option<String>,
     /// Open the item in the editor before creating it, filled in with the flags given.
     #[arg(long)]
     pub edit: bool,
@@ -939,9 +947,13 @@ pub struct TaskFilterArgs {
     /// Only open items with a cancelled dependency; someone has to act to free them.
     #[arg(long)]
     pub stranded: bool,
-    /// Only open items that a hold on the workforce keeps sessions from starting on.
+    /// Only open items that a hold on the workforce or their bundle keeps sessions from
+    /// starting on.
     #[arg(long)]
     pub held: bool,
+    /// Only the tasks in this bundle: the start of its id.
+    #[arg(long)]
+    pub bundle: Option<String>,
 }
 
 #[derive(Args)]
@@ -994,6 +1006,8 @@ pub enum TaskGrouping {
     Lane,
     /// By priority, `P0` first; items without one under `no_priority`.
     Priority,
+    /// By bundle, most urgent first; items without one under `no_bundle`.
+    Bundle,
 }
 
 impl TaskFilterArgs {
@@ -1055,6 +1069,101 @@ pub struct TaskEditArgs {
     /// `[[recovery]]` list, or `default` for the level of the policy's `[tasks]`.
     #[arg(long)]
     pub recovery: Option<LevelChoice<RecoveryLevelName>>,
+    /// Put it in this bundle, the start of its id, out of the one it is in.
+    #[arg(long, conflicts_with = "no_bundle")]
+    pub bundle: Option<String>,
+    /// Take it out of its bundle.
+    #[arg(long)]
+    pub no_bundle: bool,
+}
+
+#[derive(Subcommand)]
+pub enum BundleCommand {
+    /// Create a bundle; without `--title`, in `$VISUAL` or `$EDITOR`.
+    ///
+    /// Put tasks in it with `wf task add --bundle` or `wf task edit --bundle`.
+    Add(BundleAddArgs),
+    /// List the live bundles with their progress, most urgent first.
+    List {
+        /// Include archived bundles.
+        #[arg(long)]
+        archived: bool,
+    },
+    /// Show a bundle: its tasks, comments and what happened to it.
+    Show {
+        /// The start of a bundle id. Without one, pick at a terminal.
+        bundle: Option<String>,
+    },
+    /// Change a bundle; without flags, in `$VISUAL` or `$EDITOR`.
+    Edit(BundleEditArgs),
+    /// Run a bundle: its open tasks go as their own state and readiness say.
+    Open(BundleMoveArgs),
+    /// Hold a bundle back while it is planned: nothing starts its tasks until `wf bundle open`.
+    Draft(BundleMoveArgs),
+    /// Finish a bundle. Its tasks stay where they are; nothing starts the open ones.
+    Done(BundleMoveArgs),
+    /// Drop a bundle. Its tasks stay where they are; nothing starts the open ones.
+    Cancel(BundleMoveArgs),
+    /// Hide a done or cancelled bundle from lists; its tasks stay.
+    Archive {
+        /// The start of a bundle id. Without one, pick at a terminal.
+        bundle: Option<String>,
+    },
+    /// Bring an archived bundle back.
+    Unarchive {
+        /// The start of a bundle id. Without one, pick at a terminal.
+        bundle: Option<String>,
+    },
+}
+
+/// Without `--title`, opens a new bundle as markdown with TOML front matter in `$VISUAL` or
+/// `$EDITOR` when run at a terminal.
+#[derive(Args)]
+pub struct BundleAddArgs {
+    /// What the bundle is about, in one line.
+    #[arg(short, long)]
+    pub title: Option<String>,
+    /// The goal, and the plan while it is drafted, in markdown.
+    #[arg(long, allow_hyphen_values = true)]
+    pub body: Option<String>,
+    /// `P0` (most urgent) to `P3`: its tasks go before those of less urgent bundles.
+    #[arg(long)]
+    pub priority: Option<Priority>,
+    /// Create it as a draft: nothing starts its tasks until `wf bundle open`.
+    #[arg(long)]
+    pub draft: bool,
+    /// Open the bundle in the editor before creating it, filled in with the flags given.
+    #[arg(long)]
+    pub edit: bool,
+}
+
+/// Without any flag, opens the bundle as markdown with TOML front matter in `$VISUAL` or
+/// `$EDITOR` when run at a terminal.
+#[derive(Args)]
+pub struct BundleEditArgs {
+    /// The start of a bundle id. Without one, pick at a terminal.
+    pub bundle: Option<String>,
+    /// Open the bundle in the editor after applying the flags given.
+    #[arg(long)]
+    pub edit: bool,
+    /// Replaces the title.
+    #[arg(short, long)]
+    pub title: Option<String>,
+    /// Replaces the body.
+    #[arg(long, allow_hyphen_values = true)]
+    pub body: Option<String>,
+    /// `P0` (most urgent) to `P3`.
+    #[arg(long)]
+    pub priority: Option<Priority>,
+}
+
+#[derive(Args)]
+pub struct BundleMoveArgs {
+    /// The start of a bundle id. Without one, pick at a terminal.
+    pub bundle: Option<String>,
+    /// Why, kept with the move.
+    #[arg(long)]
+    pub note: Option<String>,
 }
 
 /// What `wf task edit --review` and `--recovery` set.
@@ -1098,6 +1207,8 @@ impl TaskEditArgs {
             || !self.remove_labels.is_empty()
             || !self.add_requires.is_empty()
             || !self.remove_requires.is_empty()
+            || self.bundle.is_some()
+            || self.no_bundle
     }
 }
 

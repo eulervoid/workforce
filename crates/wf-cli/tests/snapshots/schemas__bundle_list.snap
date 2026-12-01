@@ -1,0 +1,23 @@
+---
+source: crates/wf-cli/tests/schemas.rs
+expression: "Envelope::new(view::bundle_list(state, true))"
+---
+{
+  "schema": 13,
+  "data": [
+    {
+      "id": "btvjby3fjqnbaapmnh3eomlwl6mcxenvkmrt25bcw2muivfmolxa",
+      "title": "Sync",
+      "state": "open",
+      "priority": "P2",
+      "progress": {
+        "tasks": {
+          "open": 1,
+          "done": 1
+        },
+        "steps": null
+      },
+      "archived": false
+    }
+  ]
+}

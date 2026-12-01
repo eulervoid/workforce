@@ -8,7 +8,7 @@ use jiff::Timestamp;
 use serde::Serialize;
 use wf_core::crdt::SetChange;
 use wf_core::event::{Change, EventBody, ItemRef, TaskCreated, TaskLinked, TaskMoved};
-use wf_core::id::{HashId, TaskId};
+use wf_core::id::{BundleId, HashId, TaskId};
 use wf_core::item::{Merge, Priority, Task, TaskEntry, TaskState};
 use wf_core::search::{Query, SearchScope, SearchedText, search as search_state};
 use wf_core::session::SessionRole;
@@ -130,12 +130,18 @@ pub(crate) fn preset_priority(new_item: &mut NewItemDraft) {
     new_item.draft.priority.get_or_insert(Priority::DEFAULT);
 }
 
-/// Creates the item `new_item` describes.
+/// Creates the item `new_item` describes, and puts it in its bundle right after.
 pub(crate) fn create_task(
     workspace: &mut Workspace,
     new_item: NewItemDraft,
 ) -> anyhow::Result<TaskId> {
     let draft = new_item.draft;
+    // Resolved first, so a typo creates nothing.
+    let bundle = draft
+        .bundle
+        .as_deref()
+        .map(|bundle| workspace.resolve_bundle(bundle))
+        .transpose()?;
     let event = workspace.author(EventBody::TaskCreated(TaskCreated {
         title: draft.title,
         body: draft.body,
@@ -147,7 +153,32 @@ pub(crate) fn create_task(
         recovery: draft.recovery,
         state: new_item.state,
     }))?;
-    Ok(TaskId::from(event.id()))
+    let task = TaskId::from(event.id());
+    if let Some(bundle) = bundle {
+        workspace.author(EventBody::TaskEdited(wf_core::event::TaskEdited {
+            task,
+            changes: vec![Change::Bundle(Some(bundle))],
+        }))?;
+    }
+    Ok(task)
+}
+
+/// The edits that turn `item` into `draft`, its bundle resolved.
+pub(crate) fn draft_changes(
+    workspace: &Workspace,
+    item: &Task,
+    draft: &Draft,
+) -> anyhow::Result<Vec<Change>> {
+    let mut changes = draft.changes(item);
+    let bundle = draft
+        .bundle
+        .as_deref()
+        .map(|bundle| workspace.resolve_bundle(bundle))
+        .transpose()?;
+    if bundle != item.bundle() {
+        changes.push(Change::Bundle(bundle));
+    }
+    Ok(changes)
 }
 
 pub(super) fn task(
@@ -176,6 +207,7 @@ pub(super) fn task(
                     requires: args.requires.into_iter().collect(),
                     review: args.review,
                     recovery: args.recovery,
+                    bundle: args.bundle,
                 },
             };
             preset_priority(&mut new_item);
@@ -209,10 +241,13 @@ pub(super) fn task(
                 args.sort,
             );
             let dispatchable = dispatchable_items(workspace, &args.filters)?;
+            let bundle = bundle_filter(workspace, &args.filters)?;
             let entries: Vec<ItemSummary> = views
                 .into_iter()
                 .map(|view| view::summary(state, &graph, view))
-                .filter(|summary| passes_filters(summary, &args.filters, dispatchable.as_ref()))
+                .filter(|summary| {
+                    passes_filters(summary, &args.filters, dispatchable.as_ref(), bundle)
+                })
                 .collect();
             match args.group_by {
                 None => emit(json, &entries, |items| render::item_list(items)),
@@ -554,10 +589,16 @@ fn edit(
         for requirement in &args.remove_requires {
             draft.requires.remove(requirement);
         }
+        if args.bundle.is_some() {
+            draft.bundle = args.bundle;
+        }
+        if args.no_bundle {
+            draft.bundle = None;
+        }
         if wants_editor {
             draft = edit_until_valid(&draft.to_markdown()?, ".md", Draft::from_markdown)?;
         }
-        draft.changes(item)
+        draft_changes(workspace, item, &draft)?
     };
     if changes.is_empty() {
         return emit(
@@ -703,6 +744,7 @@ fn passes_filters(
     summary: &ItemSummary,
     filters: &TaskFilterArgs,
     dispatchable: Option<&BTreeSet<TaskId>>,
+    bundle: Option<BundleId>,
 ) -> bool {
     (filters.state.is_empty() || filters.state.contains(&summary.state))
         && filters.accepts(summary.readiness)
@@ -718,6 +760,24 @@ fn passes_filters(
             .priority
             .is_none_or(|wanted| summary.priority == Some(wanted))
         && dispatchable.is_none_or(|offered| offered.contains(&summary.id))
+        && bundle.is_none_or(|wanted| {
+            summary
+                .bundle
+                .as_ref()
+                .is_some_and(|bundle| bundle.id == wanted)
+        })
+}
+
+/// The bundle `--bundle` names, if it names one.
+fn bundle_filter(
+    workspace: &Workspace,
+    filters: &TaskFilterArgs,
+) -> anyhow::Result<Option<BundleId>> {
+    filters
+        .bundle
+        .as_deref()
+        .map(|bundle| workspace.resolve_bundle(bundle))
+        .transpose()
 }
 
 fn search(json: bool, workspace: &Workspace, args: TaskSearchArgs) -> anyhow::Result<()> {
@@ -726,6 +786,7 @@ fn search(json: bool, workspace: &Workspace, args: TaskSearchArgs) -> anyhow::Re
     let query = Query::parse(&args.query.join(" "), SearchedText::FullText)
         .context("give at least one word to search for")?;
     let dispatchable = dispatchable_items(workspace, &args.filters)?;
+    let bundle = bundle_filter(workspace, &args.filters)?;
     let comment_texts = view::comment_texts(&workspace.events()?);
     let graph = state.dependency_graph();
     let hits: Vec<SearchHitView> = search_state(
@@ -740,7 +801,7 @@ fn search(json: bool, workspace: &Workspace, args: TaskSearchArgs) -> anyhow::Re
     )
     .iter()
     .map(|hit| view::search_hit_view(state, &graph, hit))
-    .filter(|hit| passes_filters(&hit.item, &args.filters, dispatchable.as_ref()))
+    .filter(|hit| passes_filters(&hit.item, &args.filters, dispatchable.as_ref(), bundle))
     .collect();
     emit(json, &hits, |hits| render::search_hits(hits))
 }

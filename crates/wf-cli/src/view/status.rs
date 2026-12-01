@@ -9,10 +9,10 @@ use wf_core::brief::speaker;
 use wf_core::claims::Presence;
 use wf_core::commits::{AwaitedCommit, Fetching, Naming};
 use wf_core::graph::{DependencyGraph, Readiness};
-use wf_core::id::{HashId, TaskId};
+use wf_core::id::{BundleId, HashId, TaskId};
 use wf_core::identity::{Actor, DeviceKey};
 use wf_core::inbox::{InboxEntry, Waiting};
-use wf_core::item::TaskEntry;
+use wf_core::item::{BundleState, TaskEntry, TaskState};
 use wf_core::name::{AgentName, ReviewStepName};
 use wf_core::session::HarnessFault;
 use wf_core::state::State;
@@ -78,6 +78,14 @@ pub enum Flag {
     Stranded {
         item: TaskId,
         title: String,
+    },
+    /// A task that is not finished, in a bundle that is: nothing starts it.
+    InFinishedBundle {
+        item: TaskId,
+        title: String,
+        state: TaskState,
+        bundle: BundleId,
+        bundle_state: BundleState,
     },
     /// The review of the item waits for a step no agent that starts by itself can take.
     UnstaffedReview {
@@ -150,6 +158,7 @@ impl Flag {
     pub fn heading(&self) -> &'static str {
         match self {
             Flag::Stranded { .. } => "stranded",
+            Flag::InFinishedBundle { .. } => "in a finished bundle",
             Flag::UnstaffedReview { .. } => "review no agent can take",
             Flag::AgentWithoutLane { .. } => "agent without a lane",
             Flag::AgentWithoutDevice { .. } => "agent no device hosts",
@@ -168,6 +177,17 @@ impl Flag {
             Flag::Stranded { item, title } => format!(
                 "#{} \"{title}\" is stranded: a dependency was cancelled",
                 item.short()
+            ),
+            Flag::InFinishedBundle {
+                item,
+                title,
+                state,
+                bundle,
+                bundle_state,
+            } => format!(
+                "#{} \"{title}\" is {state}, but its bundle #{} is {bundle_state}, so nothing starts it",
+                item.short(),
+                bundle.short()
             ),
             Flag::UnstaffedReview { item, steps } => format!(
                 "the review of #{} waits for {} that no agent started on this workforce can take",
@@ -218,6 +238,9 @@ impl Flag {
             Flag::UnreadablePolicy { .. } => Some("wf policy edit".to_string()),
             Flag::InviteUsedTwice { .. } => Some("wf fork --exclude".to_string()),
             Flag::Fork { to, .. } => Some(format!("wf fork accept {to}")),
+            Flag::InFinishedBundle { item, .. } => {
+                Some(format!("wf task edit {} --no-bundle", item.short()))
+            }
             Flag::GhUnusable {
                 problem: GhProblem::NotLoggedIn,
             } => Some("gh auth login".to_string()),
@@ -235,6 +258,7 @@ impl Flag {
     pub fn item(&self) -> Option<TaskId> {
         match self {
             Flag::Stranded { item, .. }
+            | Flag::InFinishedBundle { item, .. }
             | Flag::UnstaffedReview { item, .. }
             | Flag::IgnoredDependency { from: item, .. } => Some(*item),
             Flag::AgentWithoutLane { .. }
@@ -259,6 +283,9 @@ impl fmt::Display for Flag {
             Flag::UnreadablePolicy { .. } => write!(formatter, "{what} with `{command}`"),
             Flag::InviteUsedTwice { .. } => write!(formatter, "{what}; `{command}` removes one"),
             Flag::Fork { .. } => write!(formatter, "{what}; `{command}` follows it"),
+            Flag::InFinishedBundle { .. } => {
+                write!(formatter, "{what}; finish or cancel it, or `{command}`")
+            }
             Flag::AgentWithoutLane { .. }
             | Flag::AgentWithoutDevice { .. }
             | Flag::Stranded { .. }
@@ -605,6 +632,18 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
                     flagged.push(Flag::Stranded {
                         item: item.id(),
                         title: item.title().to_string(),
+                    });
+                }
+                if let Some(bundle) = state.bundle_of(item)
+                    && bundle.state().is_terminal()
+                    && !item.state().is_terminal()
+                {
+                    flagged.push(Flag::InFinishedBundle {
+                        item: item.id(),
+                        title: item.title().to_string(),
+                        state: item.state(),
+                        bundle: bundle.id(),
+                        bundle_state: bundle.state(),
                     });
                 }
             }

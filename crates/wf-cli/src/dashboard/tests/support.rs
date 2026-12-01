@@ -476,6 +476,7 @@ pub(super) fn item_row(seed: u8, title: &str, state: TaskState) -> ItemSummary {
         labels: Vec::new(),
         lane: None,
         steps: None,
+        bundle: None,
         archived: false,
     }
 }

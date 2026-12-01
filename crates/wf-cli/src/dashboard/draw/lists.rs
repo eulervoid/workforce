@@ -797,6 +797,7 @@ pub(super) fn items_heading(app: &App) -> Line<'static> {
         TaskGrouping::Priority => "priority",
         TaskGrouping::Label => "label",
         TaskGrouping::Readiness => "readiness",
+        TaskGrouping::Bundle => "bundle",
     };
     let order = match app.items.order {
         TaskOrder::Priority => "sorted by priority",

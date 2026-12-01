@@ -12,7 +12,7 @@ expression: "Envelope::new(view::status(&scenario.state,\n&scenario.state.depend
       "@ada (owner)"
     ],
     "agents": 1,
-    "events": 10,
+    "events": 15,
     "pending": 0,
     "heads": 1,
     "archived_items": 1,

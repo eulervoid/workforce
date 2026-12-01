@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 
 use anstyle::{AnsiColor, Color, RgbColor, Style};
 use wf_core::graph::Readiness;
-use wf_core::item::{Priority, TaskState};
+use wf_core::item::{BundleState, Priority, TaskState};
 
 use wf_daemon::machine_config::MachineConfig;
 
@@ -311,6 +311,16 @@ pub fn actor(kind: ActorKind) -> Style {
         ActorKind::Principal => principal(),
         ActorKind::Agent => agent(),
         ActorKind::Daemon => daemon(),
+    }
+}
+
+/// A bundle in the color of the task state of the same name.
+pub fn bundle_state(state: BundleState) -> Style {
+    match state {
+        BundleState::Draft => self::state(TaskState::Draft),
+        BundleState::Open => self::state(TaskState::Open),
+        BundleState::Done => self::state(TaskState::Done),
+        BundleState::Cancelled => self::state(TaskState::Cancelled),
     }
 }
 

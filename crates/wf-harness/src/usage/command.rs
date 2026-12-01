@@ -5,6 +5,7 @@
 /// brief`. A test of `wf-cli` checks it against its commands.
 pub const WF_COMMAND_GROUPS: &[&str] = &[
     "agent",
+    "bundle",
     "daemon",
     "device",
     "fork",

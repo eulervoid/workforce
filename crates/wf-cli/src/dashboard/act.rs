@@ -27,8 +27,8 @@ use super::app::{
 };
 use super::diff::LineComment;
 use crate::commands::{
-    create_task, edit_in_editor, edit_until_valid, item_work, preset_priority, resolving,
-    write_verdict,
+    create_task, draft_changes, edit_in_editor, edit_until_valid, item_work, preset_priority,
+    resolving, write_verdict,
 };
 use crate::draft::{Draft, NewItemDraft};
 use crate::view::TargetFollowed;
@@ -966,7 +966,7 @@ fn edit_item(
         edit_until_valid(&markdown, ".md", Draft::from_markdown)
     })??;
     let changes = match workspace.state().task(item) {
-        Some(TaskEntry::Live(live)) => draft.changes(live),
+        Some(TaskEntry::Live(live)) => draft_changes(workspace, live, &draft)?,
         Some(TaskEntry::Archived(_)) | None => bail!("#{} is gone", item.short()),
     };
     if changes.is_empty() {

@@ -103,7 +103,8 @@ only in comments; a task id (`#k3f7`) in the query finds that task. Under each t
 of each field that matched, with the words highlighted, and the author for a comment. Archived tasks
 are included with `--archived`.
 
-`--group-by` takes `state`, `readiness`, `label`, `lane` or `priority`.
+`--group-by` takes `state`, `readiness`, `label`, `lane`, `priority` or `bundle`, and `--bundle k3f7`
+lists the tasks of one bundle.
 
 `--sort` orders the tasks within each group, and `--json` lists them in that order:
 
@@ -114,6 +115,36 @@ are included with `--archived`.
 
 Archived tasks, with `--archived`, come after the live ones in every order, by when they were
 archived.
+
+## Bundles
+
+A bundle plans, runs and follows several tasks as one: a feature that takes five tasks, say. It has a
+title, a body (the goal, and the plan while it is drafted), comments, a priority and a state of its
+own: `draft`, `open`, `done` or `cancelled`. A task is in one bundle at most.
+
+```sh
+wf bundle add --draft --title "Several principals" --priority P1   # plan it first
+wf task add --title "Invite flow" --bundle k3f7                      # a task in the bundle
+wf task edit a8c2 --bundle k3f7                                      # move a task into it
+wf task edit a8c2 --no-bundle                                        # and out again
+wf bundle open k3f7 --note "the plan is written"                     # release its tasks at once
+wf bundle list                                                       # the bundles and their progress
+wf bundle show k3f7                                                  # its tasks, comments and history
+wf bundle done k3f7                                                  # or draft, cancel
+wf bundle archive k3f7                                               # once done or cancelled
+```
+
+Only the open state of a bundle lets its tasks run: while it is a draft, done or cancelled, its open
+tasks read `held` and nothing starts a session on them, and a task in review waits there. Moving a
+bundle never moves its tasks: a done task stays done, and a session on one ends as it would. `wf
+status` flags the tasks of a done or cancelled bundle that are not finished.
+
+The dispatcher takes the tasks of a more urgent bundle first: everything in a `P1` bundle comes
+before a `P2` bundle, whatever the tasks' own priorities, which order the tasks within it. A task
+without a bundle counts its own priority for both.
+
+A comment on a bundle is plain: blockers, change requests and steps are about work, which happens on
+its tasks. Mentions in it wait in the inbox as on a task.
 
 ## Comments
 

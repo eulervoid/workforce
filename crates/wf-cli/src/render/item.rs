@@ -12,7 +12,7 @@ use crate::view::*;
 use wf_core::graph::Readiness;
 use wf_core::id::HashId;
 use wf_core::inbox::InboxKind;
-use wf_core::item::TaskState;
+use wf_core::item::{BundleState, TaskState};
 
 pub(crate) fn state_icon(state: TaskState) -> &'static str {
     match state {
@@ -109,6 +109,37 @@ pub(super) fn item_label(
         paint(theme::text_dimmed(), suffix),
         paint(theme::text_dimmed(), ")"),
     )
+}
+
+/// `✓ #k3f7a2 (done)`: a task or a bundle that an item links to.
+fn link_label(link: &LinkView) -> String {
+    match link.state {
+        ItemStateView::Task(state) => item_label(link.id, state, None, None, ""),
+        ItemStateView::Bundle(state) => bundle_state_label(link.id, state, " · bundle"),
+    }
+}
+
+/// `○ #k3f7a2 (open)` for a bundle: the icon and color of the task state of the same name.
+pub(super) fn bundle_state_label(id: impl HashId, state: BundleState, suffix: &str) -> String {
+    let style = theme::bundle_state(state);
+    format!(
+        "{} {} {}{}{}{}",
+        paint(style, bundle_state_icon(state)),
+        id_label(id),
+        paint(theme::text_dimmed(), "("),
+        paint(style, state.name()),
+        paint(theme::text_dimmed(), suffix),
+        paint(theme::text_dimmed(), ")"),
+    )
+}
+
+pub(crate) fn bundle_state_icon(state: BundleState) -> &'static str {
+    match state {
+        BundleState::Draft => state_icon(TaskState::Draft),
+        BundleState::Open => state_icon(TaskState::Open),
+        BundleState::Done => state_icon(TaskState::Done),
+        BundleState::Cancelled => state_icon(TaskState::Cancelled),
+    }
 }
 
 const ITEM_COLUMNS: [&str; 5] = ["TASK (STATE)", "PRIORITY", "TITLE", "STEPS", "BLOCKING"];
@@ -214,6 +245,13 @@ fn group_heading(grouping: TaskGrouping, group: &ItemGroup) -> String {
         TaskGrouping::State => (state_icon(first.state), theme::state(first.state)),
         TaskGrouping::Readiness => match first.readiness {
             Some(readiness) => (readiness_icon(readiness), theme::readiness(readiness)),
+            None => ("·", theme::text_dimmed()),
+        },
+        TaskGrouping::Bundle => match &first.bundle {
+            Some(bundle) => (
+                bundle_state_icon(bundle.state),
+                theme::bundle_state(bundle.state),
+            ),
             None => ("·", theme::text_dimmed()),
         },
         TaskGrouping::Label | TaskGrouping::Lane | TaskGrouping::Priority => {
@@ -484,7 +522,7 @@ fn link_lines(detail: &ItemDetail) -> Vec<String> {
             };
             lines.push(format!(
                 "  ↳ {label} {} \"{}\"{ignored}",
-                item_label(link.id, link.state, None, None, ""),
+                link_label(link),
                 link.title,
             ));
         }
@@ -497,7 +535,7 @@ fn link_lines(detail: &ItemDetail) -> Vec<String> {
         };
         lines.push(format!(
             "  ↳ references {what}{} \"{}\"",
-            item_label(link.id, link.state, None, None, ""),
+            link_label(link),
             link.title,
         ));
     }
@@ -799,6 +837,7 @@ mod tests {
                 labels: Vec::new(),
                 lane: None,
                 steps: None,
+                bundle: None,
                 archived: false,
             },
             body: Vec::new(),
@@ -819,7 +858,7 @@ mod tests {
                 item: crate::view::LinkView {
                     id: test_id("kvb7vj").into(),
                     title: referenced.to_string(),
-                    state: TaskState::Open,
+                    state: ItemStateView::Task(TaskState::Open),
                     ignored: false,
                 },
                 comment: None,

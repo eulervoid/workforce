@@ -23,6 +23,7 @@ expression: "Envelope::new(&detail)"
     "labels": [],
     "lane": "default",
     "steps": null,
+    "bundle": null,
     "archived": false,
     "body": [],
     "author": {

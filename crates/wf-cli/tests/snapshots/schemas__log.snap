@@ -1,6 +1,5 @@
 ---
 source: crates/wf-cli/tests/schemas.rs
-assertion_line: 154
 expression: "Envelope::new(&events)"
 ---
 {
@@ -133,6 +132,71 @@ expression: "Envelope::new(&events)"
       "item": "gewefu2l4cckekarympt7go2rs4idl4jia4eulmseqbhoeyg3noa",
       "title": "Write spec",
       "summary": "#gewefu archived",
+      "outcome": null,
+      "verified": true
+    },
+    {
+      "id": "btvjby3fjqnbaapmnh3eomlwl6mcxenvkmrt25bcw2muivfmolxa",
+      "seq": 11,
+      "device": "43a72e7144",
+      "actor": "@ada",
+      "at": "1970-01-01T00:00:12Z",
+      "kind": "BundleCreated",
+      "item": "btvjby3fjqnbaapmnh3eomlwl6mcxenvkmrt25bcw2muivfmolxa",
+      "title": "Sync",
+      "summary": "bundle \"Sync\"",
+      "outcome": null,
+      "verified": true
+    },
+    {
+      "id": "aqkzqx6xul2us5ucwnh3mcunxelbp5a2oroihc3mvvb4katmt4xa",
+      "seq": 12,
+      "device": "43a72e7144",
+      "actor": "@ada",
+      "at": "1970-01-01T00:00:13Z",
+      "kind": "TaskEdited",
+      "item": "wxdseewqeuzo763zmjkjvt2d623hxs2uwj5hlqjtysp5gd7bbk2q",
+      "title": "Implement feed sync",
+      "summary": "#wxdsee bundle",
+      "outcome": null,
+      "verified": true
+    },
+    {
+      "id": "mty4qbduexpr3abhvle3eu5pfsw24ejqflf6ngxjhveyrlodnvzq",
+      "seq": 13,
+      "device": "43a72e7144",
+      "actor": "@ada",
+      "at": "1970-01-01T00:00:14Z",
+      "kind": "TaskEdited",
+      "item": "gewefu2l4cckekarympt7go2rs4idl4jia4eulmseqbhoeyg3noa",
+      "title": "Write spec",
+      "summary": "#gewefu bundle",
+      "outcome": null,
+      "verified": true
+    },
+    {
+      "id": "rym7sphfcisdhwn4ruqsp27hzo37nijpvt3dffodggaiqunavqqa",
+      "seq": 14,
+      "device": "43a72e7144",
+      "actor": "@ada",
+      "at": "1970-01-01T00:00:15Z",
+      "kind": "Commented",
+      "item": "btvjby3fjqnbaapmnh3eomlwl6mcxenvkmrt25bcw2muivfmolxa",
+      "title": "Sync",
+      "summary": "#btvjby commented",
+      "outcome": null,
+      "verified": true
+    },
+    {
+      "id": "pa7zoj7i3jqbajhtgg65o63gtqdg5ok6bxl5dlo7q2b5u2pn7yka",
+      "seq": 15,
+      "device": "43a72e7144",
+      "actor": "@ada",
+      "at": "1970-01-01T00:00:16Z",
+      "kind": "BundleMoved",
+      "item": "btvjby3fjqnbaapmnh3eomlwl6mcxenvkmrt25bcw2muivfmolxa",
+      "title": "Sync",
+      "summary": "#btvjby -> open",
       "outcome": null,
       "verified": true
     }

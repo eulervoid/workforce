@@ -2,7 +2,7 @@
 
 use anyhow::{anyhow, bail};
 use wf_core::event::{Change, CommentKind, Commented, EventBody, MentionsRead};
-use wf_core::id::{BundleId, CommentId, HashId, TaskId};
+use wf_core::id::{BundleId, CommentId, HashId, ItemId, TaskId};
 use wf_core::item::{Task, TaskEntry};
 use wf_core::lifecycle::Finish;
 use wf_core::refs::{self, Mention, Token};
@@ -160,7 +160,7 @@ fn step_numbered(
 /// to name.
 pub(super) fn comment_why(
     workspace: &mut Workspace,
-    item: TaskId,
+    item: impl Into<ItemId>,
     why: Option<String>,
 ) -> anyhow::Result<Option<CommentId>> {
     let Some(why) = why.filter(|why| !why.trim().is_empty()) else {

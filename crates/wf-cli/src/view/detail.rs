@@ -9,10 +9,10 @@ use wf_core::body::{Body, BodyPart, StepId};
 use wf_core::crdt::SetChange;
 use wf_core::event::{BundleChange, Change, CommentKind, Event};
 use wf_core::graph::{DependencyGraph, Readiness};
-use wf_core::id::{CommentId, HashId, ItemId, TaskId};
+use wf_core::id::{CommentId, HashId, ItemId};
 use wf_core::identity::Actor;
 use wf_core::inbox::{InboxEntry, InboxKind, PrincipalReviewReason, Waiting, round_count};
-use wf_core::item::{Task, TaskEntry, TaskState, WrittenIn};
+use wf_core::item::{BundleState, Item, Task, TaskEntry, TaskState, WrittenIn};
 use wf_core::lifecycle::Rounds;
 use wf_core::policy::ReviewStep;
 use wf_core::review::{ReviewStatus, step_names};
@@ -31,21 +31,39 @@ use super::{ActorView, actor_view, device_name, mention_view, set_change, timest
 pub struct LinkView {
     pub id: ItemId,
     pub title: String,
-    pub state: TaskState,
+    pub state: ItemStateView,
     /// A concurrent link formed a cycle and this edge was dropped.
     pub ignored: bool,
 }
 
+/// The state of a task or of a bundle, by its name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum ItemStateView {
+    Task(TaskState),
+    Bundle(BundleState),
+}
+
 fn link_view(state: &State, id: impl Into<ItemId>, ignored: bool) -> LinkView {
     let id = id.into();
-    let view = state
-        .task_id(id)
-        .and_then(|task| state.task(task))
-        .expect("linked items exist");
+    let (title, item_state) = match (state.task_id(id), state.bundle_id(id)) {
+        (Some(task), _) => {
+            let view = state.task(task).expect("linked items exist");
+            (view.title().to_string(), ItemStateView::Task(view.state()))
+        }
+        (None, Some(bundle)) => {
+            let bundle = state.bundle(bundle).expect("linked items exist");
+            (
+                bundle.title().to_string(),
+                ItemStateView::Bundle(bundle.state()),
+            )
+        }
+        (None, None) => unreachable!("linked items exist"),
+    };
     LinkView {
         id,
-        title: view.title().to_string(),
-        state: view.state(),
+        title,
+        state: item_state,
         ignored,
     }
 }
@@ -69,9 +87,9 @@ pub struct BacklinkView {
 }
 
 /// One [`BacklinkView`] per referencing item and comment of this item referenced.
-fn backlink_views(state: &State, target: TaskId) -> Vec<BacklinkView> {
+pub(super) fn backlink_views(state: &State, target: ItemId) -> Vec<BacklinkView> {
     let mut views = BTreeMap::new();
-    for backlink in state.backlinks(target.into()) {
+    for backlink in state.backlinks(target) {
         views
             .entry((backlink.from.item, backlink.comment))
             .or_insert_with(|| BacklinkView {
@@ -369,15 +387,27 @@ fn review_status_view(status: ReviewStatus) -> ReviewStatusView {
     }
 }
 
-pub(super) fn activity_views(state: &State, item: &Task, entries: &[Entry]) -> Vec<ActivityView> {
+/// The activity of `item`, whose body with its ticks is `body`.
+pub(super) fn activity_views(
+    state: &State,
+    item: &Item,
+    body: &Body,
+    entries: &[Entry],
+) -> Vec<ActivityView> {
     let short_commit = |commit: &CommitId| commit.short();
-    let body = item.body();
     let mut views: Vec<ActivityView> = Vec::new();
     for entry in entries {
         let by = actor_view(state, &entry.by);
         let at = timestamp(entry.at);
         let (kind, summary) = match &entry.activity {
-            Activity::Created => (ActivityKind::Created, "created the task".to_string()),
+            Activity::Created => (
+                ActivityKind::Created,
+                match state.bundle_id(item.id()) {
+                    Some(_) => "created the bundle",
+                    None => "created the task",
+                }
+                .to_string(),
+            ),
             Activity::Commented {
                 comment,
                 kind,
@@ -392,16 +422,14 @@ pub(super) fn activity_views(state: &State, item: &Task, entries: &[Entry]) -> V
                     by: by.clone(),
                     at,
                     session: item
-                        .item()
                         .comments()
                         .get(comment)
                         .and_then(|folded| folded.session())
                         .and_then(|session| state.session(session))
                         .map(session_label),
-                    step: step.map(|step| step_ref(&body, step)),
+                    step: step.map(|step| step_ref(body, step)),
                     resolves: resolves.iter().map(HashId::short).collect(),
                     resolved_by: item
-                        .item()
                         .comments()
                         .get(comment)
                         .and_then(|folded| folded.resolved())
@@ -482,7 +510,7 @@ pub(super) fn activity_views(state: &State, item: &Task, entries: &[Entry]) -> V
                 continue;
             }
             Activity::Edited(change) => {
-                let (summary, text) = edit_summary(&body, change);
+                let (summary, text) = edit_summary(body, change);
                 views.push(ActivityView {
                     at,
                     by,
@@ -895,7 +923,7 @@ pub fn item_detail(
     }
 
     let entries = state.activity(item.id().into(), events);
-    let activity = activity_views(state, item, &entries);
+    let activity = activity_views(state, item.item(), &item.body(), &entries);
     let open = item
         .item()
         .open_comments()
@@ -939,7 +967,7 @@ pub fn item_detail(
                 comment: reference.comment().map(|comment| comment.short()),
             })
             .collect(),
-        referenced_by: backlink_views(state, item.id()),
+        referenced_by: backlink_views(state, item.id().into()),
         mentions: state
             .mentions_in(item.item())
             .iter()
@@ -965,6 +993,8 @@ fn item_label(id: &impl HashId) -> String {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+
+    use wf_core::id::TaskId;
 
     use wf_core::autonomy::StartMode;
     use wf_core::event::{DeviceProfile, Event, EventBody};

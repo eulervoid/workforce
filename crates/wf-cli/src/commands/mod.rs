@@ -1,6 +1,7 @@
 //! The commands of `wf`: `run` hands each to its module; the output helpers they share live here.
 
 mod agent;
+mod bundle;
 mod check;
 mod comment;
 mod hold;
@@ -15,7 +16,9 @@ mod vcs;
 mod work;
 
 pub(crate) use review::{resolving, review, write_verdict};
-pub(crate) use task::{Scope, choose_task, create_task, preset_priority, sorted_views};
+pub(crate) use task::{
+    Scope, choose_task, create_task, draft_changes, preset_priority, sorted_views,
+};
 pub(crate) use vcs::{
     DeviceDiff, ItemDiff, comment_work, item_diff, item_work, snapshot_changes, snapshot_here,
     uncommitted_here,
@@ -38,6 +41,7 @@ use crate::render;
 use crate::view::{self, Envelope};
 use crate::workspace::{Movable, Workspace};
 use agent::agent;
+use bundle::bundle;
 use check::check;
 use comment::{comment, mentions, mentions_read};
 use hold::{hold, resume};
@@ -124,6 +128,7 @@ pub fn run(cli: Cli, data: DataDir, cwd: &Path) -> anyhow::Result<()> {
     let movable = if matches!(
         &command,
         Command::Task(TaskCommand::Add(_) | TaskCommand::Open(_))
+            | Command::Bundle(BundleCommand::Open(_))
             | Command::Session(SessionCommand::Start(_))
     ) {
         Movable::Both
@@ -212,6 +217,9 @@ pub fn run(cli: Cli, data: DataDir, cwd: &Path) -> anyhow::Result<()> {
         }
         Command::Agent(command) => agent(json, command, &mut open(json, movable, data, cwd)?),
         Command::Task(command) => task(json, mode, command, &mut open(json, movable, data, cwd)?),
+        Command::Bundle(command) => {
+            bundle(json, mode, command, &mut open(json, movable, data, cwd)?)
+        }
         Command::Comment(args) => comment(json, mode, &mut open(json, movable, data, cwd)?, args),
         Command::Mentions {
             command: Some(MentionsCommand::Read { item, up_to }),

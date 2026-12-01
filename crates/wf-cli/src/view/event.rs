@@ -42,25 +42,25 @@ pub fn event_lines<'a>(
     for event in new {
         let live = state
             .item_of(event)
-            .and_then(|id| match state.task(state.task_id(id)?) {
-                Some(TaskEntry::Live(item)) => Some(item),
-                Some(TaskEntry::Archived(_)) | None => None,
-            });
+            .and_then(|id| state.item(id))
+            .filter(|item| item.archived_at().is_none());
         match live {
             Some(item) => {
                 let entries: Vec<Entry> = activities
-                    .entry(item.id().into())
-                    .or_insert_with(|| {
-                        state.activity(item.id().into(), item_events(item.id().into()))
-                    })
+                    .entry(item.id())
+                    .or_insert_with(|| state.activity(item.id(), item_events(item.id())))
                     .iter()
                     .filter(|entry| entry.event == event.id())
                     .cloned()
                     .collect();
-                for activity in activity_views(state, item, &entries) {
+                let body = match state.task_id(item.id()).and_then(|task| state.task(task)) {
+                    Some(TaskEntry::Live(task)) => task.body(),
+                    Some(TaskEntry::Archived(_)) | None => item.written_body().clone(),
+                };
+                for activity in activity_views(state, item, &body, &entries) {
                     lines.push(EventLineView {
                         event: event.id().to_string(),
-                        item: Some(item.id().into()),
+                        item: Some(item.id()),
                         title: Some(item.title().to_string()),
                         activity,
                     });

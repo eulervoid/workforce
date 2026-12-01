@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use wf_core::event::{Event, EventBody};
-use wf_core::id::{EventId, HashId, ItemId, SessionId, TaskId, WorkforceId};
+use wf_core::id::{BundleId, EventId, HashId, ItemId, SessionId, TaskId, WorkforceId};
 use wf_core::identity::{Actor, AgentId, DeviceKey, DeviceSigner, PrincipalKey, PrincipalSigner};
 use wf_core::lifecycle::Finish;
 use wf_core::session::CommitId;
@@ -746,5 +746,13 @@ impl Workspace {
         self.state()
             .task_id(item)
             .ok_or_else(|| anyhow!("#{} is not a task", item.short()))
+    }
+
+    /// The bundle whose id starts with `text`.
+    pub fn resolve_bundle(&self, text: &str) -> anyhow::Result<BundleId> {
+        let item = self.resolve_item(text)?;
+        self.state()
+            .bundle_id(item)
+            .ok_or_else(|| anyhow!("#{} is not a bundle", item.short()))
     }
 }

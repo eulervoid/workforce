@@ -17,6 +17,7 @@ expression: "Envelope::new(&all)"
       "labels": [],
       "lane": null,
       "steps": null,
+      "bundle": null,
       "archived": true
     },
     {
@@ -38,6 +39,12 @@ expression: "Envelope::new(&all)"
       "labels": [],
       "lane": "default",
       "steps": null,
+      "bundle": {
+        "id": "btvjby3fjqnbaapmnh3eomlwl6mcxenvkmrt25bcw2muivfmolxa",
+        "title": "Sync",
+        "state": "open",
+        "priority": "P2"
+      },
       "archived": false
     },
     {
@@ -59,6 +66,7 @@ expression: "Envelope::new(&all)"
       "labels": [],
       "lane": "default",
       "steps": null,
+      "bundle": null,
       "archived": false
     }
   ]

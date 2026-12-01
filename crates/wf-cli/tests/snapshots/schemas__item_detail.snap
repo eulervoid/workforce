@@ -23,6 +23,12 @@ expression: "Envelope::new(&detail)"
     "labels": [],
     "lane": "default",
     "steps": null,
+    "bundle": {
+      "id": "btvjby3fjqnbaapmnh3eomlwl6mcxenvkmrt25bcw2muivfmolxa",
+      "title": "Sync",
+      "state": "open",
+      "priority": "P2"
+    },
     "archived": false,
     "body": [
       {
@@ -35,7 +41,7 @@ expression: "Envelope::new(&detail)"
       "label": "@ada"
     },
     "created": "1970-01-01T00:00:05Z",
-    "updated": "1970-01-01T00:00:09Z",
+    "updated": "1970-01-01T00:00:13Z",
     "review": "none",
     "review_status": null,
     "review_rounds": null,
@@ -178,6 +184,18 @@ expression: "Envelope::new(&detail)"
           "resolved_by": null
         },
         "text": "see #3mgisg, @ada please check",
+        "usage": null
+      },
+      {
+        "at": "1970-01-01T00:00:13Z",
+        "by": {
+          "kind": "principal",
+          "label": "@ada"
+        },
+        "kind": "edited",
+        "summary": "put it in bundle #btvjby",
+        "comment": null,
+        "text": null,
         "usage": null
       }
     ],

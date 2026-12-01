@@ -4,13 +4,14 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 use wf_core::graph::{DependencyGraph, Readiness};
-use wf_core::id::TaskId;
+use wf_core::id::{BundleId, TaskId};
 use wf_core::identity::AgentId;
 use wf_core::item::{Priority, Task, TaskEntry, TaskState};
 use wf_core::resolve::MentionTarget;
 use wf_core::state::State;
 use wf_core::stats::{AgentStats, ItemStats, ProjectStats};
 
+use super::bundle::{BundleRefView, bundle_label, bundle_ref_view};
 use crate::cli::TaskGrouping;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -39,6 +40,8 @@ pub struct ItemSummary {
     pub lane: Option<String>,
     /// How many steps of the body are checked off; `None` without steps.
     pub steps: Option<StepsView>,
+    /// The bundle it is in; none for an archived item.
+    pub bundle: Option<BundleRefView>,
     pub archived: bool,
 }
 
@@ -187,6 +190,10 @@ pub fn summary(state: &State, graph: &DependencyGraph, view: TaskEntry<'_>) -> I
         TaskEntry::Live(item) => steps_view(item),
         TaskEntry::Archived(_) => None,
     };
+    let bundle = match view {
+        TaskEntry::Live(item) => state.bundle_of(item).map(bundle_ref_view),
+        TaskEntry::Archived(_) => None,
+    };
     let (priority, readiness, waiting, blocked_by, blocking, labels, lane, archived) = match view {
         TaskEntry::Live(item) => (
             item.priority(),
@@ -227,6 +234,7 @@ pub fn summary(state: &State, graph: &DependencyGraph, view: TaskEntry<'_>) -> I
         labels,
         lane,
         steps,
+        bundle,
         archived,
     }
 }
@@ -311,9 +319,52 @@ fn group_by_label(entries: Vec<ItemSummary>) -> Vec<ItemGroup> {
         .collect()
 }
 
+/// By bundle, the most urgent first as the dispatcher takes them, then by creation; items without
+/// one last.
+fn group_by_bundle(entries: Vec<ItemSummary>) -> Vec<ItemGroup> {
+    let mut groups: BTreeMap<Assigned<BundleKey>, Vec<ItemSummary>> = BTreeMap::new();
+    for summary in entries {
+        let key = Assigned::from(summary.bundle.clone().map(BundleKey));
+        groups.entry(key).or_default().push(summary);
+    }
+    groups
+        .into_iter()
+        .map(|(key, items)| ItemGroup {
+            group: match key {
+                Assigned::Value(BundleKey(bundle)) => bundle_label(&bundle),
+                Assigned::Unassigned => "no_bundle".to_string(),
+            },
+            items,
+        })
+        .collect()
+}
+
+/// A bundle as `wf task list --group-by bundle` orders them: by priority, none last, then by id.
+#[derive(PartialEq, Eq)]
+struct BundleKey(BundleRefView);
+
+impl BundleKey {
+    fn order(&self) -> (bool, Option<Priority>, BundleId) {
+        (self.0.priority.is_none(), self.0.priority, self.0.id)
+    }
+}
+
+impl PartialOrd for BundleKey {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for BundleKey {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.order().cmp(&other.order())
+    }
+}
+
 /// Groups `entries`, keeping their order inside each group.
 pub fn group_items(grouping: TaskGrouping, entries: Vec<ItemSummary>) -> Vec<ItemGroup> {
     match grouping {
+        TaskGrouping::Bundle => group_by_bundle(entries),
         TaskGrouping::Label => group_by_label(entries),
         TaskGrouping::Lane => collect_groups(
             entries,
