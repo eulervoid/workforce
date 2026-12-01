@@ -1,6 +1,6 @@
 //! What the dashboard tests share: snapshots and apps made by hand, and the drawn screen.
 
-use crate::dashboard::app::{App, Effect, Opened, Request, Scroll};
+use crate::dashboard::app::{App, Effect, ItemRow, Opened, Request, Scroll};
 use crate::dashboard::draw;
 use crate::dashboard::snapshot::{
     AgentInfo, Counts, Detail, InView, InboxEntry, ItemListing, Links, Listing, MovedBack, Place,
@@ -211,6 +211,7 @@ pub(super) fn snapshot() -> Snapshot {
         checkout_target: None,
         in_view: None,
         items: Vec::new(),
+        bundles: Vec::new(),
         agents: Vec::new(),
         stats: ProjectStats::default(),
         links: Links::default(),
@@ -660,7 +661,10 @@ pub(super) fn long_item_list() -> App {
 }
 
 pub(super) fn selected_item(app: &App) -> Option<TaskId> {
-    app.items.list.selection.get().copied()
+    match app.items.list.selection.get()? {
+        ItemRow::Task(task) => Some(*task),
+        ItemRow::Bundle(_) => None,
+    }
 }
 
 /// A session of `coder` as `wf agent show` lists it, `minutes` old, or ended `minutes` ago.

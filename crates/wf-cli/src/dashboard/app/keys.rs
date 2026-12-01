@@ -9,7 +9,7 @@ use wf_harness::Permission;
 use super::effect::Effect;
 use super::nav::{Navigated, Opened, Pane, Scroll};
 use super::prompt::{Field, Filtered, Prompt, Written};
-use super::{App, Extending, GROUPINGS, ORDERS, Split, Status, Tab};
+use super::{App, Extending, GROUPINGS, ItemRow, ORDERS, Split, Status, Tab};
 use crate::dashboard::snapshot::{Detail, InView};
 use crate::dashboard::transcript_lines::TranscriptLines;
 use crate::transcript::Verbosity;
@@ -305,7 +305,8 @@ impl App {
                 (None, successor.as_ref().map(|successor| successor.id))
             }
             Some(
-                InView::Agent { .. }
+                InView::Bundle { .. }
+                | InView::Agent { .. }
                 | InView::Flag { .. }
                 | InView::Diff { .. }
                 | InView::WorkAt { .. },
@@ -550,10 +551,10 @@ impl App {
         }
         match key.code {
             KeyCode::Char(' ') => {
-                if let Some(item) = self.item_under_cursor()
-                    && !self.items.marked.remove(&item)
+                if let Some(ItemRow::Task(task)) = self.row_under_cursor()
+                    && !self.items.marked.remove(&task)
                 {
-                    self.items.marked.insert(item);
+                    self.items.marked.insert(task);
                 }
             }
             KeyCode::Esc if !self.items.marked.is_empty() => self.items.marked.clear(),
@@ -562,11 +563,11 @@ impl App {
         true
     }
 
-    /// Moves the cursor one row `towards` and marks the items from where the run started to it,
+    /// Moves the cursor one row `towards` and marks the tasks from where the run started to it,
     /// besides those marked before the run; the run starts at the cursor when none goes on, or its
-    /// item is no longer listed.
+    /// row is no longer listed. A bundle's row is passed over, its tasks are not.
     fn extend_marks(&mut self, towards: KeyCode) {
-        let Some(start) = self.item_under_cursor() else {
+        let Some(start) = self.row_under_cursor() else {
             return;
         };
         let rows = self.item_rows();
@@ -580,19 +581,21 @@ impl App {
         self.move_selection(KeyEvent::from(towards));
         let (Some(anchor), Some(cursor)) = (
             rows.iter().position(|row| *row == extending.anchor),
-            self.item_under_cursor()
-                .and_then(|item| rows.iter().position(|row| *row == item)),
+            self.row_under_cursor()
+                .and_then(|cursor| rows.iter().position(|row| *row == cursor)),
         ) else {
             return;
         };
         let range = &rows[anchor.min(cursor)..=anchor.max(cursor)];
         self.items.marked = extending.before.clone();
-        self.items.marked.extend(range.iter().copied());
+        self.items
+            .marked
+            .extend(range.iter().copied().filter_map(ItemRow::task));
         self.items.extending = Some(extending);
     }
 
-    /// The item the cursor of the Items tab is on, kept to the rows listed.
-    fn item_under_cursor(&mut self) -> Option<TaskId> {
+    /// The row the cursor of the Items tab is on, kept to the rows listed.
+    fn row_under_cursor(&mut self) -> Option<ItemRow> {
         let rows = self.item_rows();
         self.items.list.selection.update(&rows);
         self.items.list.selection.get().copied()

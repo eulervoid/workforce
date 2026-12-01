@@ -153,7 +153,7 @@ impl Target {
                 name,
             } => format!("open the work at comment {name}"),
             Target::Open {
-                detail: Detail::Item(_) | Detail::Agent(_) | Detail::Flag(_),
+                detail: Detail::Item(_) | Detail::Bundle(_) | Detail::Agent(_) | Detail::Flag(_),
                 name,
             } => format!("open {name}"),
             Target::Diff { commit, .. } => {

@@ -62,6 +62,14 @@ pub(super) fn draw_detail(
             let shown = draw_scrolled(frame, text, opened.scroll, body, app.base, selection);
             (DrawnDetail::Text(shown.scroll), shown, Some(*id))
         }
+        Detail::Bundle(_) => {
+            let Some(InView::Bundle { text, .. }) = in_view else {
+                return;
+            };
+            let text = ansi_text(text);
+            let shown = draw_scrolled(frame, text, opened.scroll, body, app.base, selection);
+            (DrawnDetail::Text(shown.scroll), shown, None)
+        }
         Detail::Agent(_) => {
             let Some(InView::Agent { text, .. }) = in_view else {
                 return;

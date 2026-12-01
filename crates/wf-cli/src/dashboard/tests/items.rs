@@ -75,7 +75,7 @@ fn the_items_tab_lists_items_by_state_and_filters_them() {
     press(&mut app, KeyCode::Char('o'));
     assert_eq!(
         item_listing(&app).map(|listing| listing.grouping),
-        Some(crate::cli::TaskGrouping::Lane)
+        Some(crate::cli::TaskGrouping::Bundle)
     );
 }
 

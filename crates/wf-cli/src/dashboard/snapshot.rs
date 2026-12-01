@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use wf_core::event::{Event, EventBody};
 use wf_core::graph::{DependencyGraph, Readiness};
 use wf_core::hold::HoldScope;
-use wf_core::id::{CommentId, EventId, HashId, ItemId, SessionId, TaskId};
+use wf_core::id::{BundleId, CommentId, EventId, HashId, ItemId, SessionId, TaskId};
 use wf_core::identity::AgentId;
 use wf_core::identity::{Actor, DeviceKey};
 use wf_core::inbox::{InboxKind, PrincipalReviewReason, Stale, Waiting as InboxWaiting};
@@ -24,7 +24,7 @@ use super::diff::{LineComment, PostedComment};
 use crate::cli::{TaskGrouping, TaskOrder};
 use crate::commands::sorted_views;
 use crate::transcript::Format;
-use crate::view::{Flag, ItemGroup, ItemRefView};
+use crate::view::{BundleSummary, Flag, ItemGroup, ItemRefView};
 use crate::{render, view};
 
 /// Everything the dashboard draws besides transcripts, as plain data: the loop takes one at each
@@ -58,6 +58,9 @@ pub struct Snapshot {
     pub in_view: Option<InView>,
     /// The live items in groups, when the Items tab is on screen.
     pub items: Vec<ItemGroup>,
+    /// The bundles the Items tab lists while it groups by bundle: the live ones as `wf bundle
+    /// list` orders them, then the archived ones a listed task is still in.
+    pub bundles: Vec<BundleSummary>,
     /// The agents, when the Agents tab is on screen.
     pub agents: Vec<AgentInfo>,
     /// How the workforce is doing, when the Agents tab is on screen.
@@ -321,6 +324,8 @@ pub enum InView {
         /// The session `enter` opens: the live one, else the latest.
         session: Option<SessionId>,
     },
+    /// The bundle as `wf bundle show` prints it.
+    Bundle { id: BundleId, text: String },
     /// Boxed, as a session is several times larger than what the other variants hold.
     Session {
         info: Box<SessionInfo>,
@@ -350,6 +355,7 @@ impl InView {
     pub fn is_of(&self, detail: &Detail) -> bool {
         match (self, detail) {
             (Self::Item { id, .. }, Detail::Item(wanted)) => id == wanted,
+            (Self::Bundle { id, .. }, Detail::Bundle(wanted)) => id == wanted,
             (Self::Session { info, .. }, Detail::Session(wanted)) => info.view.id == *wanted,
             (Self::Diff { id, .. }, Detail::Diff(wanted)) => id == wanted,
             (
@@ -363,6 +369,7 @@ impl InView {
             (Self::Flag { flag, .. }, Detail::Flag(wanted)) => flag == wanted,
             (
                 Self::Item { .. }
+                | Self::Bundle { .. }
                 | Self::Session { .. }
                 | Self::Diff { .. }
                 | Self::WorkAt { .. }
@@ -405,6 +412,7 @@ pub struct ItemListing {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Detail {
     Item(TaskId),
+    Bundle(BundleId),
     Session(SessionId),
     /// The work of an item against its target, read from git by the loop rather than taken
     /// with the snapshot.
@@ -489,6 +497,22 @@ impl Snapshot {
         live.sort_by_key(|session| std::cmp::Reverse(session.started()));
         let status = view::status(state, graph, context);
         let flagged = status.flagged;
+        let (items, bundles) = match &wanted.listing {
+            Some(Listing::Items(listing)) => {
+                let grouping = listing.grouping;
+                let items = item_groups(sources, listing.clone());
+                let bundles = match grouping {
+                    TaskGrouping::Bundle => listed_bundles(state, &items),
+                    TaskGrouping::State
+                    | TaskGrouping::Readiness
+                    | TaskGrouping::Label
+                    | TaskGrouping::Lane
+                    | TaskGrouping::Priority => Vec::new(),
+                };
+                (items, bundles)
+            }
+            Some(Listing::Agents) | None => (Vec::new(), Vec::new()),
+        };
         let devices = status
             .devices
             .into_iter()
@@ -530,10 +554,8 @@ impl Snapshot {
                 Some(Listing::Agents) => state.project_stats(now_ms),
                 Some(Listing::Items(_)) | None => ProjectStats::default(),
             },
-            items: match wanted.listing {
-                Some(Listing::Items(listing)) => item_groups(sources, listing),
-                Some(Listing::Agents) | None => Vec::new(),
-            },
+            items,
+            bundles,
             links: Links::take(state),
         }
     }
@@ -800,6 +822,17 @@ impl InView {
                 let session = item_session(state, id).map(Session::id);
                 Some(InView::Item { id, text, session })
             }
+            Detail::Bundle(id) => {
+                let detail = view::bundle_detail(state, graph, state.bundle(id)?, events);
+                Some(InView::Bundle {
+                    id,
+                    text: render::bundle_detail_for(
+                        &detail,
+                        Some(usize::from(width).min(100)),
+                        Format::Styled,
+                    ),
+                })
+            }
             Detail::Session(id) => {
                 let session = state.session(id)?;
                 let successor = state
@@ -946,6 +979,19 @@ fn item_groups(sources: &Sources, listing: ItemListing) -> Vec<ItemGroup> {
     view::group_items(listing.grouping, summaries)
 }
 
+/// The bundles to list with `items`: the live ones, then the archived ones a listed task is in.
+fn listed_bundles(state: &State, items: &[ItemGroup]) -> Vec<BundleSummary> {
+    let held: HashSet<BundleId> = items
+        .iter()
+        .flat_map(|group| &group.items)
+        .filter_map(|item| item.bundle.as_ref().map(|bundle| bundle.id))
+        .collect();
+    view::bundle_list(state, true)
+        .into_iter()
+        .filter(|bundle| !bundle.archived || held.contains(&bundle.id))
+        .collect()
+}
+
 /// Work the daemon moved from `review` back to `open`, as when approved work conflicts with the
 /// target: the principal did not make the move, and may miss it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1028,6 +1074,7 @@ impl Detail {
     pub(super) fn start(&self) -> Scroll {
         match self {
             Detail::Item(_)
+            | Detail::Bundle(_)
             | Detail::Agent(_)
             | Detail::Flag(_)
             | Detail::Diff(_)
