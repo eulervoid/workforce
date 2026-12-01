@@ -632,7 +632,7 @@ fn ctrl_g_carries_what_is_typed_into_the_editor() {
     assert_eq!(
         app.key(ctrl_g),
         Some(Effect::CommentInEditor {
-            item: TaskId::from_bytes([2; 32]),
+            item: TaskId::from_bytes([2; 32]).into(),
             text: "Longer than a line".to_owned(),
         })
     );

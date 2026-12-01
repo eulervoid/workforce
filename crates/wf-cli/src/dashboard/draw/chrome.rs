@@ -484,6 +484,9 @@ pub(super) fn hints(app: &App) -> Vec<Hint> {
             }
         }
     }
+    if app.marked_items().is_empty() && app.bundle_subject().is_some() {
+        acts.extend([MOVE_MARKED, EDIT_MARKED, COMMENT]);
+    }
     // A detail kept while the list has the keys takes none.
     let opened = app.stack().last().filter(|_| !app.list_has_keys());
     let item_session = matches!(

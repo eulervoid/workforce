@@ -46,30 +46,46 @@ pub(super) fn draw_choice(
                 .map(|state| format!("{} {state}", render::state_icon(*state)))
                 .collect(),
         ),
-        Choice::Field { items, fields, .. } => {
-            let width = fields
-                .iter()
-                .map(|(field, _)| field.name().chars().count())
-                .max()
-                .unwrap_or_default();
-            (
-                format!(" edit {} ", named(items)),
-                fields
-                    .iter()
-                    .enumerate()
-                    .map(|(index, (field, value))| {
-                        format!("{}  {:<width$}  {value}", index + 1, field.name())
-                    })
-                    .collect(),
-            )
-        }
+        Choice::Field { items, fields, .. } => (
+            format!(" edit {} ", named(items)),
+            menu(fields.iter().map(|(field, value)| (field.name(), value))),
+        ),
+        Choice::BundleField { bundle, fields, .. } => (
+            format!(" edit #{} ", bundle.short()),
+            menu(fields.iter().map(|(field, value)| (field.name(), value))),
+        ),
         Choice::Priority {
             items, priorities, ..
         } => (
             format!(" priority of {} ", named(items)),
-            priorities
+            priority_options(priorities),
+        ),
+        Choice::BundlePriority {
+            bundle, priorities, ..
+        } => (
+            format!(" priority of #{} ", bundle.short()),
+            priority_options(priorities),
+        ),
+        Choice::BundleState { bundle, states, .. } => (
+            format!(" move #{} to ", bundle.short()),
+            states
                 .iter()
-                .map(|priority| priority.map_or_else(|| "none".to_owned(), |p| p.to_string()))
+                .map(|state| format!("{} {state}", render::bundle_state_icon(*state)))
+                .collect(),
+        ),
+        Choice::Bundle { items, bundles, .. } => (
+            format!(" bundle of {} ", named(items)),
+            bundles
+                .iter()
+                .map(|bundle| match bundle {
+                    Some(bundle) => format!(
+                        "{} #{} {}",
+                        render::bundle_state_icon(bundle.state),
+                        bundle.id.short(),
+                        bundle.title
+                    ),
+                    None => "none".to_owned(),
+                })
                 .collect(),
         ),
         Choice::Lane { items, lanes, .. } => (
@@ -106,6 +122,27 @@ pub(super) fn draw_choice(
         .map(|(index, option)| option_line(option, index == choice.index(), accent))
         .collect();
     draw_popup(frame, title, lines, body, base)
+}
+
+/// The options of an edit menu, numbered, each field with what it is now.
+fn menu<'a>(fields: impl Iterator<Item = (&'static str, &'a String)> + Clone) -> Vec<String> {
+    let width = fields
+        .clone()
+        .map(|(name, _)| name.chars().count())
+        .max()
+        .unwrap_or_default();
+    fields
+        .enumerate()
+        .map(|(index, (name, value))| format!("{}  {name:<width$}  {value}", index + 1))
+        .collect()
+}
+
+/// The priorities of a choice, `None` as `none`.
+fn priority_options(priorities: &[Option<wf_core::item::Priority>]) -> Vec<String> {
+    priorities
+        .iter()
+        .map(|priority| priority.map_or_else(|| "none".to_owned(), |p| p.to_string()))
+        .collect()
 }
 
 /// `#abc` for one item, `3 items` for more.

@@ -6,8 +6,8 @@ use tui_input::backend::crossterm::EventHandler;
 use tui_input::{Input, InputRequest};
 
 use wf_core::event::{CommentKind, LineAnchor};
-use wf_core::id::{CommentId, SessionId, TaskId};
-use wf_core::item::{Priority, TaskState};
+use wf_core::id::{BundleId, CommentId, ItemId, SessionId, TaskId};
+use wf_core::item::{BundleState, Priority, TaskState};
 use wf_core::name::{
     AgentName, Label, LaneName, NameError, RecoveryLevelName, Requirement, ReviewLevelName,
 };
@@ -17,6 +17,7 @@ use super::nav::Scroll;
 use super::{App, Status};
 use crate::dashboard::diff::LineComment;
 use crate::dashboard::snapshot::Detail;
+use crate::view::BundleRefView;
 
 /// Who starts work on an item.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,10 +39,11 @@ pub enum Field {
     Recovery,
     Labels,
     Requires,
+    Bundle,
 }
 
 impl Field {
-    pub const ALL: [Field; 8] = [
+    pub const ALL: [Field; 9] = [
         Field::Text,
         Field::State,
         Field::Priority,
@@ -50,6 +52,7 @@ impl Field {
         Field::Recovery,
         Field::Labels,
         Field::Requires,
+        Field::Bundle,
     ];
 
     /// The field as the edit menu names it.
@@ -63,6 +66,30 @@ impl Field {
             Field::Recovery => "recovery",
             Field::Labels => "labels",
             Field::Requires => "requires",
+            Field::Bundle => "bundle",
+        }
+    }
+}
+
+/// What of a bundle the principal edits, in the order of its edit menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BundleField {
+    /// The title and the body, in `$EDITOR`.
+    Text,
+    State,
+    Priority,
+}
+
+impl BundleField {
+    pub const ALL: [BundleField; 3] =
+        [BundleField::Text, BundleField::State, BundleField::Priority];
+
+    /// The field as the edit menu names it.
+    pub fn name(self) -> &'static str {
+        match self {
+            BundleField::Text => "title, body",
+            BundleField::State => "move",
+            BundleField::Priority => "priority",
         }
     }
 }
@@ -115,6 +142,30 @@ pub enum Choice {
         default: RecoveryLevelName,
         index: usize,
     },
+    /// The bundle to put items in; `None` to take them out of theirs.
+    Bundle {
+        items: Vec<TaskId>,
+        bundles: Vec<Option<BundleRefView>>,
+        index: usize,
+    },
+    /// The edit menu of a bundle: which field to edit, each with what it is now.
+    BundleField {
+        bundle: BundleId,
+        fields: Vec<(BundleField, String)>,
+        index: usize,
+    },
+    /// The state to move a bundle to.
+    BundleState {
+        bundle: BundleId,
+        states: Vec<BundleState>,
+        index: usize,
+    },
+    /// The priority of a bundle; `None` for none.
+    BundlePriority {
+        bundle: BundleId,
+        priorities: Vec<Option<Priority>>,
+        index: usize,
+    },
     /// The comment of an item whose work to look at, of those that show work, the newest first,
     /// each with what it reads as in the list.
     WorkAt {
@@ -143,6 +194,10 @@ impl Choice {
             Choice::Lane { lanes, .. } => lanes.len(),
             Choice::Review { levels, .. } => levels.len(),
             Choice::Recovery { levels, .. } => levels.len(),
+            Choice::Bundle { bundles, .. } => bundles.len(),
+            Choice::BundleField { fields, .. } => fields.len(),
+            Choice::BundleState { states, .. } => states.len(),
+            Choice::BundlePriority { priorities, .. } => priorities.len(),
             Choice::WorkAt { comments, .. } => comments.len(),
         }
     }
@@ -156,6 +211,10 @@ impl Choice {
             | Choice::Lane { index, .. }
             | Choice::Review { index, .. }
             | Choice::Recovery { index, .. }
+            | Choice::Bundle { index, .. }
+            | Choice::BundleField { index, .. }
+            | Choice::BundleState { index, .. }
+            | Choice::BundlePriority { index, .. }
             | Choice::WorkAt { index, .. } => *index,
         }
     }
@@ -169,6 +228,10 @@ impl Choice {
             | Choice::Lane { index, .. }
             | Choice::Review { index, .. }
             | Choice::Recovery { index, .. }
+            | Choice::Bundle { index, .. }
+            | Choice::BundleField { index, .. }
+            | Choice::BundleState { index, .. }
+            | Choice::BundlePriority { index, .. }
             | Choice::WorkAt { index, .. } => index,
         }
     }
@@ -176,8 +239,11 @@ impl Choice {
     /// Whether its options are numbered, to be picked with their number.
     pub fn is_numbered(&self) -> bool {
         match self {
-            Choice::Field { .. } => true,
+            Choice::Field { .. } | Choice::BundleField { .. } => true,
             Choice::Start { .. }
+            | Choice::Bundle { .. }
+            | Choice::BundleState { .. }
+            | Choice::BundlePriority { .. }
             | Choice::State { .. }
             | Choice::Priority { .. }
             | Choice::Lane { .. }
@@ -204,7 +270,11 @@ impl Choice {
             | Choice::Priority { .. }
             | Choice::Lane { .. }
             | Choice::Review { .. }
-            | Choice::Recovery { .. } => self.asked().map(Picked::Effect),
+            | Choice::Recovery { .. }
+            | Choice::Bundle { .. }
+            | Choice::BundleField { .. }
+            | Choice::BundleState { .. }
+            | Choice::BundlePriority { .. } => self.asked().map(Picked::Effect),
         }
     }
 
@@ -264,6 +334,38 @@ impl Choice {
                 items,
                 ItemChange::Recovery(levels.into_iter().nth(index)?),
             )),
+            Choice::Bundle {
+                items,
+                bundles,
+                index,
+            } => Some(change(
+                items,
+                ItemChange::Bundle(bundles.get(index)?.as_ref().map(|bundle| bundle.id)),
+            )),
+            Choice::BundleField {
+                bundle,
+                fields,
+                index,
+            } => Some(Effect::EditBundle {
+                bundle,
+                field: fields.get(index)?.0,
+            }),
+            Choice::BundleState {
+                bundle,
+                states,
+                index,
+            } => Some(Effect::MoveBundle {
+                bundle,
+                to: *states.get(index)?,
+            }),
+            Choice::BundlePriority {
+                bundle,
+                priorities,
+                index,
+            } => Some(Effect::SetBundlePriority {
+                bundle,
+                priority: *priorities.get(index)?,
+            }),
             Choice::WorkAt { .. } => None,
         }
     }
@@ -469,8 +571,9 @@ pub enum Prompt {
     Verdict {
         item: TaskId,
     },
+    /// A comment on a task or a bundle.
     Comment {
-        item: TaskId,
+        item: ItemId,
         input: Input,
     },
     /// A comment or change request about lines of the diff of an item.
@@ -514,7 +617,7 @@ pub enum Filtered {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Unsent {
     Comment {
-        item: TaskId,
+        item: ItemId,
     },
     Answer {
         item: TaskId,

@@ -1,13 +1,13 @@
 //! What a key asks of the workforce or the terminal.
 
-use wf_core::id::{CommentId, SessionId, TaskId};
-use wf_core::item::{Priority, TaskState};
+use wf_core::id::{BundleId, CommentId, ItemId, SessionId, TaskId};
+use wf_core::item::{BundleState, Priority, TaskState};
 use wf_core::name::{AgentName, Label, LaneName, RecoveryLevelName, Requirement, ReviewLevelName};
 use wf_core::session::CommitId;
 use wf_harness::Permission;
 
 use super::clickable::Request;
-use super::prompt::{Field, Written};
+use super::prompt::{BundleField, Field, Written};
 use crate::dashboard::diff::LineComment;
 
 /// What a key asks of the workforce or the terminal.
@@ -77,8 +77,11 @@ pub enum Effect {
     ChooseWorkAt {
         item: TaskId,
     },
-    /// Writes a new item in `$EDITOR`, from the draft `wf task add` opens, then creates it.
-    AddItem,
+    /// Writes a new task in `$EDITOR`, from the draft `wf task add` opens, in `bundle` if one is
+    /// given, then creates it.
+    AddTask {
+        bundle: Option<BundleId>,
+    },
     /// Edits a field of the items: the title and body of one in `$EDITOR`, as `wf task edit`
     /// does; any other by asking for its new value.
     Edit {
@@ -91,6 +94,25 @@ pub enum Effect {
         items: Vec<TaskId>,
         change: ItemChange,
     },
+    /// Asks which field of a bundle to edit: its edit menu.
+    ChooseBundleField {
+        bundle: BundleId,
+    },
+    /// Edits a field of a bundle: its title and body in `$EDITOR`, as `wf bundle edit` does; its
+    /// state or priority by asking for the new one.
+    EditBundle {
+        bundle: BundleId,
+        field: BundleField,
+    },
+    /// Moves a bundle, as `wf bundle open`, `draft`, `done` and `cancel` do.
+    MoveBundle {
+        bundle: BundleId,
+        to: BundleState,
+    },
+    SetBundlePriority {
+        bundle: BundleId,
+        priority: Option<Priority>,
+    },
     StartSession {
         item: TaskId,
         agent: AgentName,
@@ -99,7 +121,7 @@ pub enum Effect {
         session: SessionId,
     },
     Comment {
-        item: TaskId,
+        item: ItemId,
         text: String,
     },
     /// Marks the mentions on `item` read up to the comment `up_to`, that one included.
@@ -113,7 +135,7 @@ pub enum Effect {
     },
     /// Writes a comment in `$EDITOR`, starting from `text`, then posts it.
     CommentInEditor {
-        item: TaskId,
+        item: ItemId,
         text: String,
     },
 }
@@ -134,6 +156,8 @@ pub enum ItemChange {
     Labels(Vec<Toggled<Label>>),
     /// As [`ItemChange::Labels`], for the requirements.
     Requires(Vec<Toggled<Requirement>>),
+    /// `None` to take items out of their bundle.
+    Bundle(Option<BundleId>),
 }
 
 /// A value of a set the principal puts on every item changed, or takes off every one.

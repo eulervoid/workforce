@@ -128,7 +128,8 @@ pub const HELP: &[Section] = &[
             Hint::keys("", "mod is option in Terminal.app, iTerm2,"),
             Hint::keys("", "shift elsewhere"),
             Hint::keys("ctrl+o", "back to where a link was followed"),
-            Hint::keys("n", "a new item in $EDITOR, from a list"),
+            Hint::keys("n", "a new task in $EDITOR, from a list;"),
+            Hint::keys("", "on a bundle or its task, in the bundle"),
             Hint::keys("q", "quit"),
             Hint::keys("tmux", "focus-events on: dims when unfocused"),
         ],
@@ -142,6 +143,13 @@ pub const HELP: &[Section] = &[
             Hint::keys("J/K", "mark the items passed, also shift ↑/↓"),
             Hint::keys("", "m p E then change every marked item"),
             Hint::keys("esc", "unmark them all, else clear the filter"),
+        ],
+    },
+    Section {
+        title: "selected bundle",
+        hints: &[
+            Hint::keys("m p", "move, priority"),
+            Hint::keys("e E c", "$EDITOR, the edit menu, comment"),
         ],
     },
     Section {
@@ -159,7 +167,7 @@ pub const HELP: &[Section] = &[
             Hint::keys("e", "title and body in $EDITOR"),
             Hint::keys("m p", "move, priority"),
             Hint::keys("E", "the edit menu: every field"),
-            Hint::keys("", "pick with j/k enter, 1-8 or a click"),
+            Hint::keys("", "pick with j/k enter, 1-9 or a click"),
             Hint::keys("labels", "type to search, enter marks or creates"),
             Hint::keys("", "enter with no text applies, esc drops"),
             Hint::keys("D", "the diff"),

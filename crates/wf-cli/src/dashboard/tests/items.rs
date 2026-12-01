@@ -333,7 +333,7 @@ fn item_keys_act_on_the_selected_item() {
     assert_eq!(
         press(&mut app, KeyCode::Enter),
         Some(Effect::Comment {
-            item: dashboard,
+            item: dashboard.into(),
             text: "Start with the Now tab".to_owned()
         })
     );
@@ -433,6 +433,7 @@ fn the_keys_show_in_sections_in_order_general_at_the_top_left() {
         let titles = [
             "general",
             "item list",
+            "selected bundle",
             "item view",
             "selected item",
             "now",
@@ -459,6 +460,7 @@ fn the_keys_show_in_sections_in_order_general_at_the_top_left() {
     let expected = [
         "general",
         "item list",
+        "selected bundle",
         "item view",
         "selected item",
         "now",
@@ -719,10 +721,16 @@ fn the_hints_show_the_keys_of_the_marks_while_items_are_marked() {
 #[test]
 fn n_writes_a_new_item_from_a_list_but_not_from_a_detail() {
     let mut app = app();
-    assert_eq!(press(&mut app, KeyCode::Char('n')), Some(Effect::AddItem));
+    assert_eq!(
+        press(&mut app, KeyCode::Char('n')),
+        Some(Effect::AddTask { bundle: None })
+    );
     press(&mut app, KeyCode::Char('2'));
     app.refresh(with_items());
-    assert_eq!(press(&mut app, KeyCode::Char('n')), Some(Effect::AddItem));
+    assert_eq!(
+        press(&mut app, KeyCode::Char('n')),
+        Some(Effect::AddTask { bundle: None })
+    );
     press(&mut app, KeyCode::Char('G'));
     press(&mut app, KeyCode::Enter);
     assert!(app.wanted().detail.is_some());

@@ -4,13 +4,18 @@ use std::collections::BTreeMap;
 
 use super::support::*;
 use crate::cli::TaskGrouping;
-use crate::dashboard::app::{App, ItemRow};
-use crate::dashboard::snapshot::Snapshot;
+use crate::dashboard::act;
+use crate::dashboard::app::{App, BundleField, Effect, ItemRow, Prompt};
+use crate::dashboard::snapshot::{Detail, InView, Snapshot, Sources};
 use crate::view::{BundleRefView, BundleSummary, ItemGroup, ItemSummary, ProgressView};
 use ratatui::crossterm::event::KeyCode;
+use wf_core::event::{BundleChange, BundleCreated, BundleEdited, BundleMoved, Change, EventBody};
 use wf_core::graph::{HeldBy, Readiness};
+use wf_core::id::HashId;
 use wf_core::id::{BundleId, TaskId};
 use wf_core::item::{BundleState, Priority, TaskState};
+use wf_core::state::State;
+use wf_core::testing::{Fixture, create, edit};
 
 fn bundle_id(seed: u8) -> BundleId {
     BundleId::from_bytes([seed; 32])
@@ -168,79 +173,301 @@ fn space_marks_tasks_and_passes_over_bundles() {
     assert_eq!(app.marked_items(), vec![task_id(4), task_id(5)]);
 }
 
-#[test]
-fn enter_on_a_bundle_opens_it_as_wf_bundle_show_prints_it() {
-    use crate::cli::TaskOrder;
-    use crate::dashboard::snapshot::{
-        Detail, InView, ItemListing, Listing, Snapshot, Sources, Wanted,
-    };
-    use wf_core::event::Change;
-    use wf_core::testing::{Fixture, create, create_bundle, edit};
+/// A workforce with the bundle `Several principals`, open at `P2`, and the task `Member
+/// invites` in it; and the dashboard on its Items tab, grouped by bundle, with the bundle
+/// selected.
+struct Planned {
+    fixture: Fixture,
+    state: State,
+    bundle: BundleId,
+    task: TaskId,
+    app: App,
+}
 
-    let fixture = Fixture::new(1);
-    let mut state = fixture.state();
-    let bundle: BundleId = fixture
-        .apply(
-            &mut state,
-            0,
-            1_000,
-            create_bundle("Several principals", BundleState::Open),
-        )
+impl Planned {
+    fn new() -> Self {
+        let fixture = Fixture::new(1);
+        let mut state = fixture.state();
+        let mut apply = |body| fixture.apply(&mut state, 0, 1_000, body);
+        let bundle: BundleId = apply(EventBody::BundleCreated(BundleCreated {
+            title: "Several principals".to_owned(),
+            body: String::new(),
+            priority: Some(Priority::P2),
+            state: BundleState::Open,
+        }))
         .id()
         .into();
-    let task: TaskId = fixture
-        .apply(&mut state, 0, 1_000, create("Member invites"))
-        .id()
-        .into();
-    fixture.apply(
-        &mut state,
-        0,
-        1_000,
-        edit(task, Change::Bundle(Some(bundle))),
-    );
-    let mut app = app();
-    press(&mut app, KeyCode::Char('2'));
-    press(&mut app, KeyCode::Char('o'));
-    let take = |wanted: Wanted| {
-        let graph = state.dependency_graph();
-        let inbox = state.inbox(fixture.founder.key());
+        let task: TaskId = apply(create("Member invites")).id().into();
+        apply(edit(task, Change::Bundle(Some(bundle))));
+        let mut app = app();
+        press(&mut app, KeyCode::Char('2'));
+        press(&mut app, KeyCode::Char('o'));
+        let mut planned = Self {
+            fixture,
+            state,
+            bundle,
+            task,
+            app,
+        };
+        planned.refresh();
+        planned
+    }
+
+    /// Takes what the dashboard wants of the state, as the loop does.
+    fn refresh(&mut self) {
+        let graph = self.state.dependency_graph();
+        let inbox = self.state.inbox(self.fixture.founder.key());
         let sources = Sources {
-            state: &state,
+            state: &self.state,
             graph: &graph,
             inbox: &inbox,
             detail_events: &[],
             comment_texts: &Default::default(),
             event: &|_| None,
-            own: fixture.devices[0].key(),
+            own: self.fixture.devices[0].key(),
             merges: &[],
             now_ms: NOW_MS,
             detail_width: 80,
         };
-        Snapshot::take(&sources, &[], &Default::default(), &[], None, None, wanted)
-    };
+        let snapshot = Snapshot::take(
+            &sources,
+            &[],
+            &Default::default(),
+            &[],
+            None,
+            None,
+            self.app.wanted(),
+        );
+        self.app.refresh(snapshot);
+    }
+
+    /// Presses `code`, and carries out what it asks as the loop does, but for `$EDITOR`: opens
+    /// what it asks for, or writes the event, which it returns.
+    fn press(&mut self, code: KeyCode) -> Option<EventBody> {
+        let effect = press(&mut self.app, code)?;
+        self.carry_out(effect)
+    }
+
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "the keys of these tests ask only for these"
+    )]
+    fn carry_out(&mut self, effect: Effect) -> Option<EventBody> {
+        let event = match effect {
+            Effect::ChooseBundleField { bundle } => {
+                let menu = act::bundle_fields(&self.state, bundle).unwrap();
+                self.app.ask(Prompt::Choose(menu));
+                return None;
+            }
+            Effect::EditBundle { bundle, field } => {
+                let prompt = act::bundle_asked(&self.state, bundle, field).unwrap();
+                self.app.ask(prompt.expect("a field asked for in place"));
+                return None;
+            }
+            Effect::ChooseField { items } => {
+                let menu = act::fields(&self.state, &items).unwrap();
+                self.app.ask(Prompt::Choose(menu));
+                return None;
+            }
+            Effect::Edit { items, field } => {
+                let prompt = act::asked(&self.state, &items, field).unwrap();
+                self.app.ask(prompt.expect("a field asked for in place"));
+                return None;
+            }
+            Effect::MoveBundle { bundle, to } => {
+                act::move_bundle_event(&self.state, bundle, to).unwrap()
+            }
+            Effect::SetBundlePriority { bundle, priority } => {
+                act::bundle_priority_event(&self.state, bundle, priority).unwrap()
+            }
+            Effect::Change { items, change } => {
+                let [item] = items[..] else {
+                    panic!("one item: {items:?}");
+                };
+                act::change_event(&self.state, item, &change).unwrap()
+            }
+            other => panic!("not carried out here: {other:?}"),
+        };
+        self.fixture.apply(&mut self.state, 0, 2_000, event.clone());
+        self.refresh();
+        Some(event)
+    }
+}
+
+#[test]
+fn enter_on_a_bundle_opens_it_as_wf_bundle_show_prints_it() {
+    let mut planned = Planned::new();
     assert_eq!(
-        app.wanted().listing,
-        Some(Listing::Items(ItemListing {
-            grouping: TaskGrouping::Bundle,
-            order: TaskOrder::Priority,
-            search: None,
-        }))
+        planned.app.item_rows(),
+        vec![ItemRow::Bundle(planned.bundle), ItemRow::Task(planned.task)]
     );
-    app.refresh(take(app.wanted()));
+    press(&mut planned.app, KeyCode::Enter);
     assert_eq!(
-        app.item_rows(),
-        vec![ItemRow::Bundle(bundle), ItemRow::Task(task)]
+        planned.app.wanted().detail,
+        Some(Detail::Bundle(planned.bundle))
     );
-    press(&mut app, KeyCode::Enter);
-    assert_eq!(app.wanted().detail, Some(Detail::Bundle(bundle)));
-    let snapshot = take(app.wanted());
-    let Some(InView::Bundle { id, text }) = &snapshot.in_view else {
-        panic!("not a bundle: {:?}", snapshot.in_view);
+    planned.refresh();
+    let Some(InView::Bundle { id, text }) = &planned.app.snapshot.in_view else {
+        panic!("not a bundle: {:?}", planned.app.snapshot.in_view);
     };
-    assert_eq!(*id, bundle);
+    assert_eq!(*id, planned.bundle);
     assert!(text.contains("Several principals"), "{text}");
     assert!(text.contains("Member invites"), "{text}");
-    app.refresh(snapshot);
-    let shown = screen(&mut app, 120, 20);
+    let shown = screen(&mut planned.app, 120, 20);
     assert!(shown.contains("Member invites"), "{shown}");
+}
+
+#[test]
+fn m_on_a_bundle_moves_it_and_its_task_shows_as_held() {
+    let mut planned = Planned::new();
+    assert_eq!(planned.press(KeyCode::Char('m')), None);
+    let shown = screen(&mut planned.app, 72, 20);
+    assert!(shown.contains("move #"), "{shown}");
+    // Its own state is not offered: draft comes first.
+    let moved = planned.press(KeyCode::Enter);
+    assert_eq!(
+        moved,
+        Some(EventBody::BundleMoved(BundleMoved {
+            bundle: planned.bundle,
+            to: BundleState::Draft,
+            because: None,
+        }))
+    );
+    let shown = screen(&mut planned.app, 72, 20);
+    let task = shown
+        .lines()
+        .find(|line| line.contains("Member invites"))
+        .unwrap();
+    assert!(task.contains("held: bundle draft"), "{task}");
+}
+
+#[test]
+fn p_and_the_edit_menu_on_a_bundle_set_its_priority() {
+    let mut planned = Planned::new();
+    planned.press(KeyCode::Char('p'));
+    // It starts on the bundle's own.
+    assert!(screen(&mut planned.app, 72, 20).contains("▐P2▌"));
+    planned.press(KeyCode::Char('k'));
+    assert_eq!(
+        planned.press(KeyCode::Enter),
+        Some(EventBody::BundleEdited(BundleEdited {
+            bundle: planned.bundle,
+            changes: vec![BundleChange::Priority(Some(Priority::P1))],
+        }))
+    );
+    planned.press(KeyCode::Char('E'));
+    let shown = screen(&mut planned.app, 72, 20);
+    assert!(shown.contains("edit #"), "{shown}");
+    let priority = shown
+        .lines()
+        .find(|line| line.contains("3  priority"))
+        .unwrap();
+    assert!(priority.contains("P1"), "{priority}");
+    // The first is the editor, as `e` is.
+    assert_eq!(
+        press(&mut planned.app, KeyCode::Char('1')),
+        Some(Effect::EditBundle {
+            bundle: planned.bundle,
+            field: BundleField::Text,
+        })
+    );
+    planned.press(KeyCode::Char('E'));
+    planned.press(KeyCode::Char('3'));
+    planned.press(KeyCode::Char('j'));
+    assert_eq!(
+        planned.press(KeyCode::Enter),
+        Some(EventBody::BundleEdited(BundleEdited {
+            bundle: planned.bundle,
+            changes: vec![BundleChange::Priority(Some(Priority::P2))],
+        }))
+    );
+}
+
+#[test]
+fn c_on_a_bundle_comments_on_the_bundle() {
+    let mut planned = Planned::new();
+    press(&mut planned.app, KeyCode::Char('c'));
+    type_text(&mut planned.app, "Plan the invites first");
+    assert_eq!(
+        press(&mut planned.app, KeyCode::Enter),
+        Some(Effect::Comment {
+            item: planned.bundle.into(),
+            text: "Plan the invites first".to_owned(),
+        })
+    );
+}
+
+#[test]
+fn keys_that_belong_to_tasks_do_nothing_on_a_bundle() {
+    let mut planned = Planned::new();
+    for key in ['s', 'w', 'D', 'x'] {
+        assert_eq!(press(&mut planned.app, KeyCode::Char(key)), None, "{key}");
+        assert!(planned.app.prompt.is_none(), "{key}");
+    }
+}
+
+#[test]
+fn n_on_a_bundle_or_one_of_its_tasks_writes_a_new_task_in_the_bundle() {
+    let mut planned = Planned::new();
+    let in_bundle = Some(Effect::AddTask {
+        bundle: Some(planned.bundle),
+    });
+    assert_eq!(press(&mut planned.app, KeyCode::Char('n')), in_bundle);
+    press(&mut planned.app, KeyCode::Char('j'));
+    assert_eq!(press(&mut planned.app, KeyCode::Char('n')), in_bundle);
+    let draft = act::new_task(Some(planned.bundle)).to_markdown().unwrap();
+    assert!(
+        draft.contains(&format!("bundle = \"{}\"", planned.bundle.short())),
+        "{draft}"
+    );
+    // Grouped otherwise, a new task is in no bundle.
+    press(&mut planned.app, KeyCode::Char('o'));
+    planned.refresh();
+    assert_eq!(
+        press(&mut planned.app, KeyCode::Char('n')),
+        Some(Effect::AddTask { bundle: None })
+    );
+}
+
+#[test]
+fn the_edit_menu_of_a_task_takes_it_out_of_its_bundle_and_puts_it_back() {
+    let mut planned = Planned::new();
+    press(&mut planned.app, KeyCode::Char('j'));
+    planned.press(KeyCode::Char('E'));
+    let shown = screen(&mut planned.app, 72, 24);
+    let line = shown
+        .lines()
+        .find(|line| line.contains("9  bundle"))
+        .unwrap();
+    assert!(
+        line.contains(&format!("#{} Several principals", planned.bundle.short())),
+        "{line}"
+    );
+    planned.press(KeyCode::Char('9'));
+    // The live bundles, then none; it starts on the task's.
+    let shown = screen(&mut planned.app, 72, 24);
+    assert!(shown.contains("bundle of #"), "{shown}");
+    assert!(shown.contains("Several principals▌"), "{shown}");
+    planned.press(KeyCode::Char('j'));
+    assert_eq!(
+        planned.press(KeyCode::Enter),
+        Some(edit(planned.task, Change::Bundle(None)))
+    );
+    // Out of its bundle, it is listed after the bundles; the cursor stays on it.
+    assert_eq!(
+        planned.app.item_rows(),
+        vec![ItemRow::Bundle(planned.bundle), ItemRow::Task(planned.task)]
+    );
+    assert!(screen(&mut planned.app, 72, 24).contains("no_bundle (1)"));
+    planned.press(KeyCode::Char('E'));
+    planned.press(KeyCode::Char('9'));
+    planned.press(KeyCode::Char('k'));
+    planned.press(KeyCode::Enter);
+    assert_eq!(
+        planned.state.task(planned.task).map(|task| match task {
+            wf_core::item::TaskEntry::Live(live) => live.bundle(),
+            wf_core::item::TaskEntry::Archived(_) => None,
+        }),
+        Some(Some(planned.bundle))
+    );
 }

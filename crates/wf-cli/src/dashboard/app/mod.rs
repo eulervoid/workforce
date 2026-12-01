@@ -1348,6 +1348,39 @@ impl App {
         }
     }
 
+    /// The bundle the bundle keys act on: of the open or selected detail.
+    pub fn bundle_subject(&self) -> Option<BundleId> {
+        match self.detail_for_keys()? {
+            Detail::Bundle(bundle) => Some(bundle),
+            Detail::Item(_)
+            | Detail::Session(_)
+            | Detail::Diff(_)
+            | Detail::WorkAt { .. }
+            | Detail::Agent(_)
+            | Detail::Flag(_) => None,
+        }
+    }
+
+    /// The bundle `n` writes a new task in: the one selected on the Items tab, or that of the
+    /// task selected under it, while the tab groups by bundle.
+    pub fn bundle_of_selection(&self) -> Option<BundleId> {
+        if self.tab != Tab::Items {
+            return None;
+        }
+        let selected = *self.items.list.selection.get()?;
+        self.item_groups().into_iter().find_map(|group| {
+            let Heading::Bundle(bundle) = group.heading else {
+                return None;
+            };
+            let in_group = selected == ItemRow::Bundle(bundle.id)
+                || group
+                    .tasks
+                    .iter()
+                    .any(|task| selected == ItemRow::Task(task.id));
+            in_group.then_some(bundle.id)
+        })
+    }
+
     /// The items the keys that change items act on: those marked, else the one the item keys
     /// act on.
     pub fn items_subject(&self) -> Option<Vec<TaskId>> {
