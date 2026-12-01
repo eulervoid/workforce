@@ -12,11 +12,11 @@ fn holds_are_placed_and_lifted_by_scope_and_open_items_read_held_under_a_workfor
 
     let held = wf.run(&["hold", "--note", "the release is cut"]);
     assert!(held.contains("held the workforce"), "{held}");
-    let listed = wf.json(&["item", "list", "--held"]);
+    let listed = wf.json(&["task", "list", "--held"]);
     assert_eq!(listed[0]["id"], item.as_str());
     assert_eq!(listed[0]["readiness"], "held");
     assert!(
-        wf.json(&["item", "list", "--ready"])
+        wf.json(&["task", "list", "--ready"])
             .as_array()
             .unwrap()
             .is_empty()
@@ -48,7 +48,7 @@ fn holds_are_placed_and_lifted_by_scope_and_open_items_read_held_under_a_workfor
         resumed.contains("work here stays held by the hold on device"),
         "{resumed}"
     );
-    assert_eq!(wf.json(&["item", "show", &item])["readiness"], "ready");
+    assert_eq!(wf.json(&["task", "show", &item])["readiness"], "ready");
     assert!(
         wf.run(&["resume"])
             .contains("no hold on the workforce stands")

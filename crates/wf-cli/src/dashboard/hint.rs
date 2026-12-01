@@ -194,7 +194,7 @@ pub const HELP: &[Section] = &[
             Hint::keys("c r", "comment, request a change on them"),
             Hint::keys("e d", "edit, drop a comment of the review"),
             Hint::keys("R", "review, as v does elsewhere"),
-            Hint::keys("p", "in git's pager, as `wf item diff`"),
+            Hint::keys("p", "in git's pager, as `wf task diff`"),
             Hint::keys("i", "the item"),
         ],
     },

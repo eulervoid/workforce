@@ -244,7 +244,7 @@ fn move_repository(
         checkout,
         wf_vcs::Upstream::from(&merge.mode),
     )?;
-    for (old_item, new_item) in resigned.items() {
+    for (old_item, new_item) in resigned.tasks() {
         new.rename_branch(
             &wf_vcs::item_branch(old_item),
             &wf_vcs::item_branch(new_item),
@@ -268,7 +268,7 @@ fn move_agent_repositories(
         return Ok(());
     }
     let items: BTreeMap<String, (TaskId, TaskId)> = resigned
-        .items()
+        .tasks()
         .map(|(old, new)| (wf_vcs::item_name(old), (old, new)))
         .collect();
     let bare = wf_vcs::GitCli::open(&wf_vcs::bare_repository(
@@ -317,7 +317,7 @@ fn move_snapshot_repositories(
         return Ok(());
     }
     let items: BTreeMap<String, TaskId> = resigned
-        .items()
+        .tasks()
         .map(|(old, new)| (wf_vcs::item_name(old), new))
         .collect();
     let has_repository = wf_vcs::bare_repository(&new).join("HEAD").is_file();

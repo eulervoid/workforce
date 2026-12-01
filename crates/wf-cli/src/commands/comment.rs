@@ -8,7 +8,7 @@ use wf_core::lifecycle::Finish;
 use wf_core::refs::{self, Mention, Token};
 use wf_core::session::SessionRole;
 
-use super::item::{Scope, choose_item};
+use super::task::{Scope, choose_task};
 use super::{done, edit_in_editor, emit};
 use crate::cli::*;
 use crate::interactive::Mode;
@@ -22,7 +22,7 @@ pub(super) fn comment(
     workspace: &mut Workspace,
     args: CommentArgs,
 ) -> anyhow::Result<()> {
-    let id = choose_item(workspace, mode, args.item.clone(), Scope::Any)?;
+    let id = choose_task(workspace, mode, args.item.clone(), Scope::Any)?;
     let resolves = comments_to_resolve(workspace, id, &args)?;
     let mut text = args.text.join(" ");
     if args.edit || (text.is_empty() && resolves.is_empty() && mode == Mode::Interactive) {
@@ -92,7 +92,7 @@ pub(super) fn comment(
     done(json, message, &event, Some(id))
 }
 
-/// The id of a step of the item's body, numbered as `wf item show` prints them.
+/// The id of a step of the item's body, numbered as `wf task show` prints them.
 fn step_numbered(
     workspace: &Workspace,
     item: TaskId,

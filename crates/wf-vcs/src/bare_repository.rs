@@ -22,7 +22,7 @@ pub enum Upstream {
     /// to it with `git push` (merge mode `local`).
     Wf,
     /// The origin, as the checkout has it already (merge mode `origin`): the checkout's upstream
-    /// of the target is left as it is, and `wf` only serves `wf item checkout`.
+    /// of the target is left as it is, and `wf` only serves `wf task checkout`.
     Origin,
 }
 
@@ -446,7 +446,7 @@ mod tests {
             git_in(&checkout, &["rev-parse", "--abbrev-ref", "main@{upstream}"]),
             "origin/main"
         );
-        // `wf item checkout` still fetches from it, and a stray push to it carries the target
+        // `wf task checkout` still fetches from it, and a stray push to it carries the target
         // alone.
         assert_eq!(
             git_in(&checkout, &["config", "remote.wf.push"]),

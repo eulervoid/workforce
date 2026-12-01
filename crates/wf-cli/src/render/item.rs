@@ -4,7 +4,7 @@ use super::activity::*;
 use super::stats::item_stats_lines;
 use super::table::table;
 use super::text::*;
-use crate::cli::ItemGrouping;
+use crate::cli::TaskGrouping;
 use crate::markdown;
 use crate::theme;
 use crate::transcript::Format;
@@ -111,7 +111,7 @@ pub(super) fn item_label(
     )
 }
 
-const ITEM_COLUMNS: [&str; 5] = ["ITEM (STATE)", "PRIORITY", "TITLE", "STEPS", "BLOCKING"];
+const ITEM_COLUMNS: [&str; 5] = ["TASK (STATE)", "PRIORITY", "TITLE", "STEPS", "BLOCKING"];
 
 fn item_row(item: &ItemSummary) -> [String; 5] {
     let suffix = if item.archived { " · archived" } else { "" };
@@ -206,17 +206,17 @@ fn highlighted(text: &str, highlights: &[[usize; 2]]) -> String {
 }
 
 /// `◐ active (3)`: the group's icon and name, with the number of items.
-fn group_heading(grouping: ItemGrouping, group: &ItemGroup) -> String {
+fn group_heading(grouping: TaskGrouping, group: &ItemGroup) -> String {
     let Some(first) = group.items.first() else {
         return group.group.clone();
     };
     let (icon, heading_style) = match grouping {
-        ItemGrouping::State => (state_icon(first.state), theme::state(first.state)),
-        ItemGrouping::Readiness => match first.readiness {
+        TaskGrouping::State => (state_icon(first.state), theme::state(first.state)),
+        TaskGrouping::Readiness => match first.readiness {
             Some(readiness) => (readiness_icon(readiness), theme::readiness(readiness)),
             None => ("·", theme::text_dimmed()),
         },
-        ItemGrouping::Label | ItemGrouping::Lane | ItemGrouping::Priority => {
+        TaskGrouping::Label | TaskGrouping::Lane | TaskGrouping::Priority => {
             ("·", theme::text_dimmed())
         }
     };
@@ -228,7 +228,7 @@ fn group_heading(grouping: ItemGrouping, group: &ItemGroup) -> String {
 }
 
 /// One table, so columns line up across groups; each group starts with a heading row.
-pub fn item_groups(grouping: ItemGrouping, groups: &[ItemGroup]) -> String {
+pub fn item_groups(grouping: TaskGrouping, groups: &[ItemGroup]) -> String {
     if groups.is_empty() {
         return "no items\n".to_string();
     }
@@ -835,7 +835,7 @@ mod tests {
     #[test]
     fn header_lines_continue_under_their_text() {
         let detail = detail_with_a_reference(
-            "Wrap the header of wf item show under its indent",
+            "Wrap the header of wf task show under its indent",
             "Wrap long activity lines under their indent",
         );
         let shown =
@@ -847,7 +847,7 @@ mod tests {
             shown,
             format!(
                 "○ #dm3q4j (open) Wrap the header of wf\n\
-                 \x20                item show under its\n\
+                 \x20                task show under its\n\
                  \x20                indent\n\
                  \x20 review=manual  recovery=standard\n\
                  \x20 @ada/coder/bh2m · created {date}\n\
@@ -862,7 +862,7 @@ mod tests {
         assert_eq!(
             shown,
             format!(
-                "○ #dm3q4j (open) Wrap the header of wf item show under its indent\n\
+                "○ #dm3q4j (open) Wrap the header of wf task show under its indent\n\
                  \x20 review=manual  recovery=standard\n\
                  \x20 @ada/coder/bh2m · created {time} · updated {time}\n\
                  \x20 ↳ references ○ #kvb7vj (open) \"Wrap long activity lines under their indent\"\n"

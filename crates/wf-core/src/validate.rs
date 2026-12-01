@@ -204,7 +204,7 @@ pub enum PolicyViolation {
     #[error("a session cannot move its own item to `done`; it submits the work instead")]
     SessionFinishesItsItem,
     #[error(
-        "#{} is held by the live work session {}, so it cannot be opened until that session ends; `wf item draft {}` or `wf item cancel {}` stops it after its current turn from any machine, then `wf item open {}`; `wf session stop {}` stops it at once, on the session's machine", .item.short(), .session.short(), .item.short(), .item.short(), .item.short(), .session.short()
+        "#{} is held by the live work session {}, so it cannot be opened until that session ends; `wf task draft {}` or `wf task cancel {}` stops it after its current turn from any machine, then `wf task open {}`; `wf session stop {}` stops it at once, on the session's machine", .item.short(), .session.short(), .item.short(), .item.short(), .item.short(), .session.short()
     )]
     OpenWhileHeld { item: TaskId, session: SessionId },
     #[error(

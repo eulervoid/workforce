@@ -1,4 +1,4 @@
-//! One item in full, as `wf item show` shows it: its body, links, comments and activity.
+//! One item in full, as `wf task show` shows it: its body, links, comments and activity.
 
 use std::collections::BTreeMap;
 
@@ -213,7 +213,7 @@ pub enum BodyPartView {
         text: String,
     },
     Step {
-        /// What `wf item check` takes.
+        /// What `wf task check` takes.
         number: usize,
         done: bool,
         text: String,
@@ -835,7 +835,7 @@ pub fn item_detail(
     let policy = &state.policy().expect("a workforce has a policy").policy;
     let mut flags = Vec::new();
     if item.priority().is_none() {
-        flags.push("it needs a priority; set one with `wf item edit --priority`".to_string());
+        flags.push("it needs a priority; set one with `wf task edit --priority`".to_string());
     }
     let mut depends_on = Vec::new();
     for target in item.depends_on().values() {
@@ -854,7 +854,7 @@ pub fn item_detail(
         .collect();
     if state.readiness(graph, item) == Some(Readiness::Stranded) {
         flags.push(
-            "stranded: a dependency was cancelled; `wf item link --remove-depends-on` frees it"
+            "stranded: a dependency was cancelled; `wf task link --remove-depends-on` frees it"
                 .to_string(),
         );
     }
@@ -930,6 +930,11 @@ pub fn item_detail(
 pub struct MentionsView {
     pub target: String,
     pub sources: Vec<SourceView>,
+}
+
+/// `#k3f7a2`: an item, a task or a bundle, as text names it.
+fn item_label(id: &impl HashId) -> String {
+    format!("#{}", id.short())
 }
 
 #[cfg(test)]
@@ -1102,9 +1107,4 @@ mod tests {
         let after = summaries(&state, &events);
         assert!(after.contains(&outclaimed), "{after:?}");
     }
-}
-
-/// `#k3f7a2`: an item, a task or a bundle, as text names it.
-fn item_label(id: &impl HashId) -> String {
-    format!("#{}", id.short())
 }

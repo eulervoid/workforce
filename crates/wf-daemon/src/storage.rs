@@ -135,7 +135,7 @@ impl StorageHandle {
                 .filter(|event| {
                     items
                         .iter()
-                        .any(|item| replica.state().can_be_activity_of((*item).into(), event))
+                        .any(|item| replica.state().can_be_activity_of(*item, event))
                 })
                 .collect())
         })

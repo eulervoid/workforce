@@ -1,9 +1,10 @@
 ---
 source: crates/wf-cli/tests/schemas.rs
+assertion_line: 154
 expression: "Envelope::new(&events)"
 ---
 {
-  "schema": 12,
+  "schema": 13,
   "data": [
     {
       "id": "xjckc6lcilhypjeqx2gym2hnihh7tx6foqpkr72zjgsm6kmiqaha",
@@ -37,7 +38,7 @@ expression: "Envelope::new(&events)"
       "device": "43a72e7144",
       "actor": "@ada",
       "at": "1970-01-01T00:00:04Z",
-      "kind": "ItemCreated",
+      "kind": "TaskCreated",
       "item": "3mgisgr3zky33iv3v37zhgxaqnwsbgxcnbonhjmz3tb6sxmkbcba",
       "title": "Pick a hash for event ids",
       "summary": "task \"Pick a hash for event ids\"",
@@ -50,7 +51,7 @@ expression: "Envelope::new(&events)"
       "device": "43a72e7144",
       "actor": "@ada",
       "at": "1970-01-01T00:00:05Z",
-      "kind": "ItemCreated",
+      "kind": "TaskCreated",
       "item": "wxdseewqeuzo763zmjkjvt2d623hxs2uwj5hlqjtysp5gd7bbk2q",
       "title": "Implement feed sync",
       "summary": "task \"Implement feed sync\"",
@@ -63,7 +64,7 @@ expression: "Envelope::new(&events)"
       "device": "43a72e7144",
       "actor": "@ada",
       "at": "1970-01-01T00:00:06Z",
-      "kind": "ItemCreated",
+      "kind": "TaskCreated",
       "item": "gewefu2l4cckekarympt7go2rs4idl4jia4eulmseqbhoeyg3noa",
       "title": "Write spec",
       "summary": "task \"Write spec\"",
@@ -76,7 +77,7 @@ expression: "Envelope::new(&events)"
       "device": "43a72e7144",
       "actor": "@ada",
       "at": "1970-01-01T00:00:07Z",
-      "kind": "ItemEdited",
+      "kind": "TaskEdited",
       "item": "wxdseewqeuzo763zmjkjvt2d623hxs2uwj5hlqjtysp5gd7bbk2q",
       "title": "Implement feed sync",
       "summary": "#wxdsee priority",
@@ -89,7 +90,7 @@ expression: "Envelope::new(&events)"
       "device": "43a72e7144",
       "actor": "@ada",
       "at": "1970-01-01T00:00:08Z",
-      "kind": "ItemLinked",
+      "kind": "TaskLinked",
       "item": "wxdseewqeuzo763zmjkjvt2d623hxs2uwj5hlqjtysp5gd7bbk2q",
       "title": "Implement feed sync",
       "summary": "#wxdsee depends on #3mgisg",
@@ -115,7 +116,7 @@ expression: "Envelope::new(&events)"
       "device": "43a72e7144",
       "actor": "@ada",
       "at": "1970-01-01T00:00:10Z",
-      "kind": "ItemMoved",
+      "kind": "TaskMoved",
       "item": "gewefu2l4cckekarympt7go2rs4idl4jia4eulmseqbhoeyg3noa",
       "title": "Write spec",
       "summary": "#gewefu -> done",

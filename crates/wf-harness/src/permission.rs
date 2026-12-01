@@ -189,10 +189,10 @@ mod tests {
         let fields = ToolCallUpdateFields::new()
             .kind(ToolKind::Execute)
             .title("Terminal".to_string())
-            .raw_input(serde_json::json!({"command": "wf item show k3f7"}));
+            .raw_input(serde_json::json!({"command": "wf task show k3f7"}));
         let request = PermissionRequest::of(&fields);
         assert_eq!(request.kind, Some(ToolKind::Execute));
         assert_eq!(request.title, "Terminal");
-        assert_eq!(request.command(), Some("wf item show k3f7"));
+        assert_eq!(request.command(), Some("wf task show k3f7"));
     }
 }

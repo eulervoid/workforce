@@ -44,7 +44,7 @@ pub(crate) fn target_of(state: &State) -> Option<String> {
 
 impl Daemon {
     /// The work of `item` as this device has it: the head of its branch against the target, read
-    /// the way `wf item diff` reads it, and the latest snapshot of its work session against the
+    /// the way `wf task diff` reads it, and the latest snapshot of its work session against the
     /// head. [`DiffAnswer::NotHere`] when there is no agent repository or branch of the item here,
     /// and [`DiffAnswer::Unchanged`] while the work is at `since`.
     pub(crate) async fn diff_here(

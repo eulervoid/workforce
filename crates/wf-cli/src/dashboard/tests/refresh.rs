@@ -298,8 +298,8 @@ fn the_items_list_holds_the_items_found_in_titles_or_after_slashes_in_the_full_t
         let wanted = Wanted {
             detail: None,
             listing: Some(Listing::Items(ItemListing {
-                grouping: crate::cli::ItemGrouping::State,
-                order: crate::cli::ItemOrder::Priority,
+                grouping: crate::cli::TaskGrouping::State,
+                order: crate::cli::TaskOrder::Priority,
                 search: {
                     let (searched, words) = crate::dashboard::app::items_filter(search);
                     Query::parse(words, searched)

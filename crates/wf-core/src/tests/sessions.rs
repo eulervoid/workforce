@@ -595,7 +595,7 @@ mod reports {
             3_003,
             EventBody::SessionStarted(SessionStarted {
                 agent: AgentName::new("coder").unwrap(),
-                task: task,
+                task,
                 role: SessionRole::Review {
                     commit: Some(commit),
                     step: None,

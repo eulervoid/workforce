@@ -1,4 +1,4 @@
-//! Items in lists: one summary per item, grouped as `wf item list` shows them.
+//! Items in lists: one summary per item, grouped as `wf task list` shows them.
 
 use std::collections::BTreeMap;
 
@@ -11,7 +11,7 @@ use wf_core::resolve::MentionTarget;
 use wf_core::state::State;
 use wf_core::stats::{AgentStats, ItemStats, ProjectStats};
 
-use crate::cli::ItemGrouping;
+use crate::cli::TaskGrouping;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ItemRefView {
@@ -231,7 +231,7 @@ pub fn summary(state: &State, graph: &DependencyGraph, view: TaskEntry<'_>) -> I
     }
 }
 
-/// One group of `wf item list --group-by`; `group` names the state, readiness or label the items share.
+/// One group of `wf task list --group-by`; `group` names the state, readiness or label the items share.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ItemGroup {
     pub group: String,
@@ -312,23 +312,23 @@ fn group_by_label(entries: Vec<ItemSummary>) -> Vec<ItemGroup> {
 }
 
 /// Groups `entries`, keeping their order inside each group.
-pub fn group_items(grouping: ItemGrouping, entries: Vec<ItemSummary>) -> Vec<ItemGroup> {
+pub fn group_items(grouping: TaskGrouping, entries: Vec<ItemSummary>) -> Vec<ItemGroup> {
     match grouping {
-        ItemGrouping::Label => group_by_label(entries),
-        ItemGrouping::Lane => collect_groups(
+        TaskGrouping::Label => group_by_label(entries),
+        TaskGrouping::Lane => collect_groups(
             entries,
             |summary| Assigned::from(summary.lane.clone()),
             |lane| assigned_name(lane, "no_lane"),
         ),
-        ItemGrouping::Priority => collect_groups(
+        TaskGrouping::Priority => collect_groups(
             entries,
             |summary| Assigned::from(summary.priority.map(|priority| priority.to_string())),
             |priority| assigned_name(priority, "no_priority"),
         ),
-        ItemGrouping::State => {
+        TaskGrouping::State => {
             collect_groups(entries, |summary| summary.state, |state| state.to_string())
         }
-        ItemGrouping::Readiness => collect_groups(
+        TaskGrouping::Readiness => collect_groups(
             entries,
             |summary| match summary.readiness {
                 Some(readiness) => ReadinessGroup::Open(readiness),

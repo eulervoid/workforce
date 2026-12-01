@@ -743,7 +743,7 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
     } else if !live.is_empty() {
         Some("follow the agents: `wf`".to_string())
     } else if ready_items == 0 {
-        Some("add an item: `wf item add`".to_string())
+        Some("add an item: `wf task add`".to_string())
     } else if !an_agent_starts_here {
         let items = if ready_items == 1 { "item" } else { "items" };
         if unknown_harness_stops_some {

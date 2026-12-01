@@ -1,10 +1,10 @@
-# Items
+# Tasks
 
-An item is a task: a piece of work, written so that an agent can take it from start to
-submission in one session. Everything about it lives on the item: its description and steps, the
+A task is a piece of work, written so that an agent can take it from start to
+submission in one session. Everything about it lives on the task: its description and steps, the
 comments and questions, the sessions that worked on it, the review, the merge.
 
-## Adding items
+## Adding tasks
 
 ```sh
 wf task add                      # write it in $VISUAL or $EDITOR
@@ -20,17 +20,17 @@ EOF
 
 ```
 created #k3f7ab
- ITEM (STATE)      PRIORITY  TITLE                      STEPS  BLOCKING
+ TASK (STATE)      PRIORITY  TITLE                      STEPS  BLOCKING
  ○ #k3f7ab (open)  P1        Parse durations in policy  0/3
 ```
 
 The body is markdown. Every `- [ ]` line is a **step**: the agent ticks them off as it goes, and
-reports on each. Size an item for one session; split work into several items only where the parts
+reports on each. Size a task for one session; split work into several tasks only where the parts
 can run in parallel, need a different review level or different capabilities.
 
 | Flag | Says |
 |---|---|
-| `--title`, `--body` | what the item is about; the body in markdown |
+| `--title`, `--body` | what the task is about; the body in markdown |
 | `--priority` | `P0` (most urgent) to `P3`; `P2` unless given |
 | `--label` | a label; repeat for several |
 | `--lane` | the lane whose agents take it, instead of the policy's for tasks |
@@ -40,15 +40,15 @@ can run in parallel, need a different review level or different capabilities.
 | `--draft` | hold it back: nothing starts it until `wf task open` |
 | `--edit` | open the editor, filled in with the flags given |
 
-`wf task edit <item>` changes an item, in the editor or with the same flags (`--add-label`,
+`wf task edit <task>` changes a task, in the editor or with the same flags (`--add-label`,
 `--remove-requires`, `--review default` and so on).
 
-Items are named by the start of their id, as `#k3f7ab` (`k3f7` is enough while it is unique). Every
-command that takes an item offers a picker at a terminal when you leave it out.
+Tasks, like every item, are named by the start of their id, as `#k3f7ab` (`k3f7` is enough while it
+is unique). Every command that takes one offers a picker at a terminal when you leave it out.
 
 ## States
 
-Every item is in one of six states:
+Every task is in one of six states:
 
 | State | Meaning |
 |---|---|
@@ -59,11 +59,11 @@ Every item is in one of six states:
 | `done` ✓ | finished; what depends on it can start |
 | `cancelled` ✗ | finished without success |
 
-Agents and the daemon move items into `active` and `review` and, after the merge, to `done`. You move
+Agents and the daemon move tasks into `active` and `review` and, after the merge, to `done`. You move
 them with verbs:
 
 ```sh
-wf task open k3f7 a8c2           # release drafts, or reopen items
+wf task open k3f7 a8c2           # release drafts, or reopen tasks
 wf task draft k3f7               # hold back as a draft
 wf task done k3f7                # finish without a session
 wf task cancel k3f7              # cancel; a session on it stops after its turn
@@ -78,14 +78,14 @@ wf task link k3f7 --depends-on a8c2         # k3f7 cannot start before a8c2 is d
 wf task link k3f7 --remove-depends-on a8c2
 ```
 
-An open item is **ready** when all its dependencies are done and no blocker is open. It is
+An open task is **ready** when all its dependencies are done and no blocker is open. It is
 **blocked** while some are not, and **stranded** when a dependency was cancelled: then someone has
-to remove the dependency or cancel the item.
+to remove the dependency or cancel the task.
 
-## Finding items
+## Finding tasks
 
 ```sh
-wf task list                     # the live items
+wf task list                     # the live tasks
 wf task list --ready             # what can be worked on now
 wf task list --ready --for ada   # what agent ada would be given on this machine
 wf task list --blocked           # waiting on dependencies; --stranded: a dependency was cancelled
@@ -93,31 +93,31 @@ wf task list --state draft,open --label parser --group-by priority
 wf task list --state done --sort merged   # what went into the target last, at the bottom
 wf task search packed-refs       # by words in titles, bodies and comments; all words must occur
 wf task search nudges --state open --label parser   # narrowed by the list's filters
-wf task show k3f7                # the item, its comments, links, review and history
+wf task show k3f7                # the task, its comments, links, review and history
 wf mentions @ada/grace           # where someone is mentioned
 wf mentions read k3f7            # read, nothing to do: its mentions leave your inbox
 ```
 
-`wf task search` ignores case. Items with the words in the title come first, then in the body, then
-only in comments; an item id (`#k3f7`) in the query finds that item. Under each item it shows the line
-of each field that matched, with the words highlighted, and the author for a comment. Archived items
+`wf task search` ignores case. Tasks with the words in the title come first, then in the body, then
+only in comments; a task id (`#k3f7`) in the query finds that task. Under each task it shows the line
+of each field that matched, with the words highlighted, and the author for a comment. Archived tasks
 are included with `--archived`.
 
 `--group-by` takes `state`, `readiness`, `label`, `lane` or `priority`.
 
-`--sort` orders the items within each group, and `--json` lists them in that order:
+`--sort` orders the tasks within each group, and `--json` lists them in that order:
 
-- `priority`, the default: `P0` first and items without a priority last, then by creation
+- `priority`, the default: `P0` first and tasks without a priority last, then by creation
 - `created`: the oldest first
-- `merged`: in the order their work went into the target, by the latest merge; items not merged
+- `merged`: in the order their work went into the target, by the latest merge; tasks not merged
   come after them, by priority
 
-Archived items, with `--archived`, come after the live ones in every order, by when they were
+Archived tasks, with `--archived`, come after the live ones in every order, by when they were
 archived.
 
 ## Comments
 
-All text about an item is a comment: discussion, questions, reports, the reasons for a verdict.
+All text about a task is a comment: discussion, questions, reports, the reasons for a verdict.
 
 ```sh
 wf comment k3f7 "Keep the old syntax working too."
@@ -125,14 +125,14 @@ wf comment k3f7                                   # write it in the editor
 wf comment k3f7 "Done with the parser." --step 1 --done   # about step 1, and tick it
 ```
 
-`#a8c2` in a comment refers to an item, `@ada/grace` mentions someone. A comment id, such as `q4tz`,
+`#a8c2` in a comment refers to a task, `@ada/grace` mentions someone. A comment id, such as `q4tz`,
 is shown next to each comment.
 
 Comments reach the sessions they are for while they work, at the end of their current turn: a
-session is told every comment on its item, and every comment elsewhere that mentions its agent
-(`@ada/coder`) or the session itself (`@ada/coder/s4k2`). So a change of plan written on the item
+session is told every comment on its task, and every comment elsewhere that mentions its agent
+(`@ada/coder`) or the session itself (`@ada/coder/s4k2`). So a change of plan written on the task
 needs no restart. An agent with no live session finds the mentions in the brief of its next one. A
-comment that mentions you (`@ada`) waits in `wf inbox` until you act on its item: comment, edit or
+comment that mentions you (`@ada`) waits in `wf inbox` until you act on its task: comment, edit or
 move it.
 
 `wf task check k3f7 1 3` ticks steps 1 and 3 without a comment; `--remove` unticks them.
@@ -141,7 +141,7 @@ move it.
 
 Two kinds of comments stay **open** until a later comment resolves them:
 
-* A **blocker** says the work cannot start or go on until someone answers or acts. The item is not
+* A **blocker** says the work cannot start or go on until someone answers or acts. The task is not
   ready while it is open, and a session working on it **parks**: it waits, and continues once the
   blocker is resolved. An agent asks its questions this way. A blocker that mentions someone goes to
   them; otherwise to a supervisor agent (one in the `supervision` lane), and without one, to you.
@@ -161,8 +161,8 @@ Blockers that wait on you are in `wf inbox` and the dashboard, where `r` answers
 ## Archiving
 
 ```sh
-wf task archive k3f7             # hide a done or cancelled item from lists; its history stays
-wf task archive --done           # archive every done item; --cancelled for the cancelled ones
-wf task list --archived          # the live items, then the archived
+wf task archive k3f7             # hide a done or cancelled task from lists; its history stays
+wf task archive --done           # archive every done task; --cancelled for the cancelled ones
+wf task list --archived          # the live tasks, then the archived
 wf task unarchive k3f7
 ```

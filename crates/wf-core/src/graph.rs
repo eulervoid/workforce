@@ -60,7 +60,7 @@ pub enum HeldBy {
 }
 
 impl Readiness {
-    /// The name in `wf item list --group-by readiness` and in JSON.
+    /// The name in `wf task list --group-by readiness` and in JSON.
     pub fn name(self) -> &'static str {
         match self {
             Readiness::Ready => "ready",

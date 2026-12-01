@@ -38,7 +38,7 @@ fn item_events(state: &State, items: &[ItemId], events: &[Event]) -> Vec<Event> 
         .filter(|event| {
             items
                 .iter()
-                .any(|item| state.can_be_activity_of((*item).into(), event))
+                .any(|item| state.can_be_activity_of(*item, event))
         })
         .cloned()
         .collect()

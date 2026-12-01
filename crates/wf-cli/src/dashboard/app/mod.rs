@@ -27,7 +27,7 @@ pub use self::effect::*;
 pub use self::nav::*;
 pub use self::prompt::*;
 
-use crate::cli::{ItemGrouping, ItemOrder};
+use crate::cli::{TaskGrouping, TaskOrder};
 use crate::dashboard::diff::{Changes, DiffPane, LineComment};
 use crate::dashboard::draw;
 use crate::dashboard::snapshot::{
@@ -130,12 +130,12 @@ impl ReadinessFilter {
     }
 }
 
-/// `wf item list --group-by --sort`.
+/// `wf task list --group-by --sort`.
 #[derive(Clone, Debug)]
 pub struct ItemsTab {
     pub list: ListTab<TaskId>,
-    pub grouping: ItemGrouping,
-    pub order: ItemOrder,
+    pub grouping: TaskGrouping,
+    pub order: TaskOrder,
     /// Only items with all the words of this text in their title are listed, and the item whose
     /// id it starts; after [`FULL_TEXT`], with the words in their title, body or comments.
     pub filter: String,
@@ -170,14 +170,14 @@ pub fn items_filter(filter: &str) -> (SearchedText, &str) {
 }
 
 /// The groupings `o` goes through, in order.
-const GROUPINGS: [ItemGrouping; 3] = [
-    ItemGrouping::State,
-    ItemGrouping::Lane,
-    ItemGrouping::Priority,
+const GROUPINGS: [TaskGrouping; 3] = [
+    TaskGrouping::State,
+    TaskGrouping::Lane,
+    TaskGrouping::Priority,
 ];
 
 /// The orders `O` goes through, in order.
-const ORDERS: [ItemOrder; 3] = [ItemOrder::Priority, ItemOrder::Created, ItemOrder::Merged];
+const ORDERS: [TaskOrder; 3] = [TaskOrder::Priority, TaskOrder::Created, TaskOrder::Merged];
 
 /// How many lines of the event stream are kept.
 const LOG_LINES: usize = 1000;
@@ -312,8 +312,8 @@ impl App {
             now: ListTab::default(),
             items: ItemsTab {
                 list: ListTab::default(),
-                grouping: ItemGrouping::State,
-                order: ItemOrder::Priority,
+                grouping: TaskGrouping::State,
+                order: TaskOrder::Priority,
                 filter: String::new(),
                 readiness: ReadinessFilter::All,
                 marked: BTreeSet::new(),
@@ -745,7 +745,7 @@ impl App {
     }
 
     /// The groups of the Items tab with the items that pass its readiness filter; empty groups
-    /// are left out. The text filter is applied when the snapshot is taken, as `wf item search`
+    /// are left out. The text filter is applied when the snapshot is taken, as `wf task search`
     /// does.
     pub fn item_groups(&self) -> Vec<(&str, Vec<&ItemSummary>)> {
         self.snapshot

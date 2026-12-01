@@ -488,6 +488,11 @@ pub fn comment_texts(events: &[Event]) -> HashMap<CommentId, String> {
         .collect()
 }
 
+/// `#k3f7a2`: an item, a task or a bundle, as text names it.
+fn item_label(id: &impl HashId) -> String {
+    format!("#{}", id.short())
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -533,9 +538,4 @@ mod tests {
             "1 turn in 0.0s, tokens not reported, cost not reported, 0 tool calls"
         );
     }
-}
-
-/// `#k3f7a2`: an item, a task or a bundle, as text names it.
-fn item_label(id: &impl HashId) -> String {
-    format!("#{}", id.short())
 }

@@ -27,7 +27,7 @@ use super::app::{
 };
 use super::diff::LineComment;
 use crate::commands::{
-    create_item, edit_in_editor, edit_until_valid, item_work, preset_priority, resolving,
+    create_task, edit_in_editor, edit_until_valid, item_work, preset_priority, resolving,
     write_verdict,
 };
 use crate::draft::{Draft, NewItemDraft};
@@ -926,7 +926,7 @@ pub(super) fn summary(change: &ItemChange, fates: Vec<(TaskId, Fate)>) -> anyhow
     Ok(what)
 }
 
-/// Writes a new item in `$EDITOR`, as `wf item add` does without a title. An empty title
+/// Writes a new item in `$EDITOR`, as `wf task add` does without a title. An empty title
 /// creates nothing.
 fn add_item(workspace: &mut Workspace, terminal: &mut DefaultTerminal) -> anyhow::Result<String> {
     let mut new_item = NewItemDraft {
@@ -941,11 +941,11 @@ fn add_item(workspace: &mut Workspace, terminal: &mut DefaultTerminal) -> anyhow
     if new_item.draft.title.trim().is_empty() {
         return Ok("nothing created: the title is empty".to_owned());
     }
-    let item = create_item(workspace, new_item)?;
+    let item = create_task(workspace, new_item)?;
     Ok(format!("created #{}", item.short()))
 }
 
-/// Edits `item` in `$EDITOR`, as `wf item edit` does.
+/// Edits `item` in `$EDITOR`, as `wf task edit` does.
 fn edit_item(
     workspace: &mut Workspace,
     terminal: &mut DefaultTerminal,

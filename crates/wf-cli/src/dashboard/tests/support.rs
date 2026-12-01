@@ -113,7 +113,7 @@ pub(super) fn session(seed: u8, agent: &str, item: ItemRefView, minutes: u64) ->
     }
 }
 
-/// The item `id` as `wf item show` prints it, `text`, in view with its latest `session`.
+/// The item `id` as `wf task show` prints it, `text`, in view with its latest `session`.
 pub(super) fn item_in_view(id: TaskId, text: String, session: Option<SessionId>) -> InView {
     InView::Item { id, text, session }
 }

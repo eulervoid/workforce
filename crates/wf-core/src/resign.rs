@@ -125,9 +125,9 @@ impl Resigned {
         renamed(&self.renamed, old)
     }
 
-    /// Every item, by its old id and its new one.
-    pub fn items(&self) -> impl Iterator<Item = (TaskId, TaskId)> + '_ {
-        self.of_kind("ItemCreated")
+    /// Every task, by its old id and its new one.
+    pub fn tasks(&self) -> impl Iterator<Item = (TaskId, TaskId)> + '_ {
+        self.of_kind("TaskCreated")
     }
 
     /// Every session, by its old id and its new one.

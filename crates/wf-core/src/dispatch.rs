@@ -1,4 +1,4 @@
-//! Which agent takes which item: the selection the dispatcher makes, and `wf item list --ready
+//! Which agent takes which item: the selection the dispatcher makes, and `wf task list --ready
 //! --for` shows. Pure functions of the state and the device the agent runs on.
 
 use std::cmp::Reverse;

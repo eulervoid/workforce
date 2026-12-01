@@ -293,7 +293,7 @@ mod supervision {
             2_006,
             EventBody::SessionStarted(crate::event::SessionStarted {
                 agent: AgentName::new("boss").unwrap(),
-                task: task,
+                task,
                 role: crate::session::SessionRole::Supervise,
             }),
         );

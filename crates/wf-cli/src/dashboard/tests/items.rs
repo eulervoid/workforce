@@ -20,7 +20,7 @@ fn the_items_tab_lists_items_by_state_and_filters_them() {
     press(&mut app, KeyCode::Char('2'));
     assert_eq!(
         item_listing(&app).map(|listing| listing.grouping),
-        Some(crate::cli::ItemGrouping::State)
+        Some(crate::cli::TaskGrouping::State)
     );
     app.refresh(with_items());
     insta::assert_snapshot!("items", screen(&mut app, 60, 14));
@@ -75,27 +75,27 @@ fn the_items_tab_lists_items_by_state_and_filters_them() {
     press(&mut app, KeyCode::Char('o'));
     assert_eq!(
         item_listing(&app).map(|listing| listing.grouping),
-        Some(crate::cli::ItemGrouping::Lane)
+        Some(crate::cli::TaskGrouping::Lane)
     );
 }
 
 #[test]
 fn the_items_tab_cycles_its_order_and_shows_it_in_its_title() {
-    use crate::cli::ItemOrder;
+    use crate::cli::TaskOrder;
     let mut app = app();
     press(&mut app, KeyCode::Char('2'));
     app.refresh(with_items());
     let order = |app: &App| item_listing(app).map(|listing| listing.order);
-    assert_eq!(order(&app), Some(ItemOrder::Priority));
+    assert_eq!(order(&app), Some(TaskOrder::Priority));
     assert!(screen(&mut app, 60, 14).contains("by state · sorted by priority"));
     press(&mut app, KeyCode::Char('O'));
-    assert_eq!(order(&app), Some(ItemOrder::Created));
+    assert_eq!(order(&app), Some(TaskOrder::Created));
     assert!(screen(&mut app, 60, 14).contains("sorted by creation"));
     press(&mut app, KeyCode::Char('O'));
-    assert_eq!(order(&app), Some(ItemOrder::Merged));
+    assert_eq!(order(&app), Some(TaskOrder::Merged));
     assert!(screen(&mut app, 60, 14).contains("sorted by merge"));
     press(&mut app, KeyCode::Char('O'));
-    assert_eq!(order(&app), Some(ItemOrder::Priority));
+    assert_eq!(order(&app), Some(TaskOrder::Priority));
 }
 
 #[test]

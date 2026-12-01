@@ -36,34 +36,34 @@ fn items_are_listed_by_label_lane_and_priority() {
     wf.run(&["policy", "apply", file.to_str().unwrap()]);
     wf.add(&["--title", "Summary", "--lane", "docs"]);
     assert_eq!(
-        titles(&wf.json(&["item", "list", "--label", "bug"])),
+        titles(&wf.json(&["task", "list", "--label", "bug"])),
         ["Urgent fix"]
     );
     assert_eq!(
-        titles(&wf.json(&["item", "list", "--priority", "P3"])),
+        titles(&wf.json(&["task", "list", "--priority", "P3"])),
         ["Later"]
     );
     assert_eq!(
-        titles(&wf.json(&["item", "list", "--lane", "docs"])),
+        titles(&wf.json(&["task", "list", "--lane", "docs"])),
         ["Summary"]
     );
-    let error = wf.fail(&["item", "list", "--lane", "nowhere"]);
+    let error = wf.fail(&["task", "list", "--lane", "nowhere"]);
     assert!(error.contains("valid: `default`, `docs`"), "{error}");
-    let error = wf.fail(&["item", "list", "--state", "nowhere"]);
+    let error = wf.fail(&["task", "list", "--state", "nowhere"]);
     assert!(error.contains("draft, open, active"), "{error}");
     let draft = wf.add(&["--title", "Think first", "--draft"]);
     assert_eq!(
-        titles(&wf.json(&["item", "list", "--state", "draft"])),
+        titles(&wf.json(&["task", "list", "--state", "draft"])),
         ["Think first"]
     );
-    assert!(!titles(&wf.json(&["item", "list", "--ready"])).contains(&"Think first".to_string()));
+    assert!(!titles(&wf.json(&["task", "list", "--ready"])).contains(&"Think first".to_string()));
     assert_eq!(
-        titles(&wf.json(&["item", "list", "--state", "draft,open", "--priority", "P3"])),
+        titles(&wf.json(&["task", "list", "--state", "draft,open", "--priority", "P3"])),
         ["Later"]
     );
-    let opened = wf.run(&["item", "open", short(&draft)]);
+    let opened = wf.run(&["task", "open", short(&draft)]);
     assert!(opened.contains("opened #"), "{opened}");
-    assert!(titles(&wf.json(&["item", "list", "--state", "draft"])).is_empty());
+    assert!(titles(&wf.json(&["task", "list", "--state", "draft"])).is_empty());
 }
 
 #[test]
@@ -128,20 +128,20 @@ fn items_are_listed_by_priority_creation_or_merge() {
     wf.add(&["--title", "Later", "--priority", "P3"]);
     wf.add(&["--title", "Urgent", "--priority", "P0"]);
     wf.add(&["--title", "Soon", "--priority", "P1", "--draft"]);
-    let sorted = |order: &str| titles(&wf.json(&["item", "list", "--sort", order]));
+    let sorted = |order: &str| titles(&wf.json(&["task", "list", "--sort", order]));
     assert_eq!(sorted("priority"), ["Urgent", "Soon", "Later"]);
     assert_eq!(
-        titles(&wf.json(&["item", "list"])),
+        titles(&wf.json(&["task", "list"])),
         sorted("priority"),
         "by priority unless asked"
     );
     assert_eq!(sorted("created"), ["Later", "Urgent", "Soon"]);
     // Nothing is merged, so all come by priority.
     assert_eq!(sorted("merged"), ["Urgent", "Soon", "Later"]);
-    let by_state = wf.json(&["item", "list", "--group-by", "state", "--sort", "created"]);
+    let by_state = wf.json(&["task", "list", "--group-by", "state", "--sort", "created"]);
     assert_eq!(titles(&by_state[0]["items"]), ["Soon"]);
     assert_eq!(titles(&by_state[1]["items"]), ["Later", "Urgent"]);
-    let listed = wf.run(&["item", "list", "--sort", "created"]);
+    let listed = wf.run(&["task", "list", "--sort", "created"]);
     assert!(
         listed.find("Later").unwrap() < listed.find("Urgent").unwrap(),
         "{listed}"
@@ -172,37 +172,37 @@ fn the_demo_script_works_end_to_end() {
     let task = wf.add(&["--title", "Implement feed sync", "--priority", "P1"]);
     let first = wf.add(&["--title", "Pick a hash for event ids"]);
 
-    let link = wf.run(&["item", "link", short(&task), "--depends-on", short(&first)]);
+    let link = wf.run(&["task", "link", short(&task), "--depends-on", short(&first)]);
     assert!(link.contains("now depends on"));
-    let list = wf.run(&["item", "list"]);
+    let list = wf.run(&["task", "list"]);
     assert!(
         list.contains("BLOCKING") && list.contains("(open)"),
         "{list}"
     );
     assert_eq!(
-        titles(&wf.json(&["item", "list", "--ready"])),
+        titles(&wf.json(&["task", "list", "--ready"])),
         ["Pick a hash for event ids"]
     );
-    let ready = wf.run(&["item", "list", "-r"]);
+    let ready = wf.run(&["task", "list", "-r"]);
     assert!(ready.contains("BLOCKING"), "{ready}");
     assert_eq!(
-        titles(&wf.json(&["item", "list", "--blocked"])),
+        titles(&wf.json(&["task", "list", "--blocked"])),
         ["Implement feed sync"]
     );
-    assert!(titles(&wf.json(&["item", "list", "--stranded"])).is_empty());
+    assert!(titles(&wf.json(&["task", "list", "--stranded"])).is_empty());
     assert_eq!(
-        titles(&wf.json(&["item", "list", "--ready", "--blocked"])).len(),
+        titles(&wf.json(&["task", "list", "--ready", "--blocked"])).len(),
         2
     );
 
-    wf.run(&["item", "cancel", short(&first)]);
+    wf.run(&["task", "cancel", short(&first)]);
     assert_eq!(
-        titles(&wf.json(&["item", "list", "--stranded"])),
+        titles(&wf.json(&["task", "list", "--stranded"])),
         ["Implement feed sync"]
     );
-    assert!(titles(&wf.json(&["item", "list", "--blocked"])).is_empty());
-    assert!(wf.run(&["item", "list", "--stranded"]).contains('⚠'));
-    let by_readiness = wf.json(&["item", "list", "--group-by", "readiness"]);
+    assert!(titles(&wf.json(&["task", "list", "--blocked"])).is_empty());
+    assert!(wf.run(&["task", "list", "--stranded"]).contains('⚠'));
+    let by_readiness = wf.json(&["task", "list", "--group-by", "readiness"]);
     let groups: Vec<&str> = by_readiness
         .as_array()
         .unwrap()
@@ -211,16 +211,16 @@ fn the_demo_script_works_end_to_end() {
         .collect();
     assert_eq!(groups, ["stranded", "not_open"]);
     assert_eq!(titles(&by_readiness[0]["items"]), ["Implement feed sync"]);
-    let by_state = wf.run(&["item", "list", "--group-by", "state"]);
+    let by_state = wf.run(&["task", "list", "--group-by", "state"]);
     assert!(
         by_state.contains("open (1)") && by_state.contains("cancelled (1)"),
         "{by_state}"
     );
-    wf.run(&["item", "open", short(&first)]);
+    wf.run(&["task", "open", short(&first)]);
 
-    wf.run(&["item", "done", short(&first)]);
+    wf.run(&["task", "done", short(&first)]);
     assert_eq!(
-        titles(&wf.json(&["item", "list", "--ready"])),
+        titles(&wf.json(&["task", "list", "--ready"])),
         ["Implement feed sync"]
     );
 
@@ -229,7 +229,7 @@ fn the_demo_script_works_end_to_end() {
         short(&task),
         &format!("see #{}, @coder please keep it small", short(&first)),
     ]);
-    let shown = wf.json(&["item", "show", short(&task)]);
+    let shown = wf.json(&["task", "show", short(&task)]);
     assert_eq!(shown["references"][0]["id"], first);
     assert_eq!(shown["mentions"][0]["label"], "@ada/coder");
     assert_eq!(
@@ -237,21 +237,21 @@ fn the_demo_script_works_end_to_end() {
         format!("see #{}, @coder please keep it small", short(&first))
     );
     assert_eq!(
-        wf.json(&["item", "show", short(&first)])["referenced_by"][0]["item"],
+        wf.json(&["task", "show", short(&first)])["referenced_by"][0]["item"],
         task
     );
     let mentions = wf.run(&["mentions", "@coder"]);
     assert!(mentions.contains("Implement feed sync"), "{mentions}");
 
-    wf.run(&["item", "done", short(&task)]);
-    wf.run(&["item", "archive", short(&task)]);
+    wf.run(&["task", "done", short(&task)]);
+    wf.run(&["task", "archive", short(&task)]);
     assert_eq!(
-        titles(&wf.json(&["item", "list"])),
+        titles(&wf.json(&["task", "list"])),
         ["Pick a hash for event ids"]
     );
-    let with_archived = wf.json(&["item", "list", "--archived"]);
+    let with_archived = wf.json(&["task", "list", "--archived"]);
     assert_eq!(titles(&with_archived).len(), 2);
-    let stub = wf.run(&["item", "show", short(&task)]);
+    let stub = wf.run(&["task", "show", short(&task)]);
     assert!(stub.contains("archived"), "{stub}");
 
     let log = wf.run(&["log"]);
@@ -267,10 +267,10 @@ fn the_demo_script_works_end_to_end() {
             .all(|event| event["verified"] == true)
     );
 
-    let before = wf.json(&["item", "list", "--archived"]);
+    let before = wf.json(&["task", "list", "--archived"]);
     let status = wf.run(&["status", "--refold"]);
     assert!(status.contains("refolded"), "{status}");
-    assert_eq!(wf.json(&["item", "list", "--archived"]), before);
+    assert_eq!(wf.json(&["task", "list", "--archived"]), before);
     assert_eq!(wf.json(&["status"])["events"], events);
 }
 
@@ -310,18 +310,18 @@ fn invalid_requests_fail_with_the_specific_reason() {
     let task = wf.add(&["--title", "a task"]);
 
     assert!(
-        wf.fail(&["item", "archive", short(&task)])
+        wf.fail(&["task", "archive", short(&task)])
             .contains("done or cancelled")
     );
     assert!(
-        wf.fail(&["item", "link", short(&task), "--depends-on", short(&task)])
+        wf.fail(&["task", "link", short(&task), "--depends-on", short(&task)])
             .contains("itself")
     );
     assert!(
-        wf.fail(&["item", "show", "zzzzzz"])
+        wf.fail(&["task", "show", "zzzzzz"])
             .contains("matches nothing")
     );
-    assert!(wf.fail(&["item", "show", "ab"]).contains("too short"));
+    assert!(wf.fail(&["task", "show", "ab"]).contains("too short"));
     assert!(
         wf.fail(&["mentions", "@ghost"])
             .contains("does not name anyone")
@@ -335,7 +335,7 @@ fn item_edit_by_flags_and_by_editor() {
     let task = wf.add(&["--title", "Old title", "--label", "keep", "--label", "drop"]);
 
     wf.run(&[
-        "item",
+        "task",
         "edit",
         short(&task),
         "--title",
@@ -347,7 +347,7 @@ fn item_edit_by_flags_and_by_editor() {
         "--remove-label",
         "drop",
     ]);
-    let shown = wf.json(&["item", "show", short(&task)]);
+    let shown = wf.json(&["task", "show", short(&task)]);
     assert_eq!(shown["title"], "New title");
     assert_eq!(shown["priority"], "P0");
     assert_eq!(shown["labels"], serde_json::json!(["fresh", "keep"]));
@@ -360,7 +360,7 @@ fn item_edit_by_flags_and_by_editor() {
     .unwrap();
     std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o755)).unwrap();
     let output = wf
-        .command(&["item", "edit", short(&task), "--edit"])
+        .command(&["task", "edit", short(&task), "--edit"])
         .env("EDITOR", &editor)
         .env("VISUAL", &editor)
         .output()
@@ -370,7 +370,7 @@ fn item_edit_by_flags_and_by_editor() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let shown = wf.json(&["item", "show", short(&task)]);
+    let shown = wf.json(&["task", "show", short(&task)]);
     assert_eq!(shown["title"], "Edited in editor");
     assert_eq!(shown["priority"], "P0");
     let activity = shown["activity"].as_array().unwrap();
@@ -389,7 +389,7 @@ fn item_edit_by_flags_and_by_editor() {
     .unwrap();
     std::fs::set_permissions(&remover, std::fs::Permissions::from_mode(0o755)).unwrap();
     let output = wf
-        .command(&["item", "edit", short(&task), "--edit"])
+        .command(&["task", "edit", short(&task), "--edit"])
         .env("EDITOR", &remover)
         .env("VISUAL", &remover)
         .output()
@@ -398,7 +398,7 @@ fn item_edit_by_flags_and_by_editor() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("needs a priority"));
 
     assert!(
-        wf.run(&["item", "edit", short(&task), "--title", "Edited in editor"])
+        wf.run(&["task", "edit", short(&task), "--title", "Edited in editor"])
             .contains("nothing changed")
     );
 }
@@ -458,7 +458,7 @@ fn agents_and_policy() {
     std::fs::write(&file, &custom).unwrap();
     wf.run(&["policy", "apply", file.to_str().unwrap()]);
     let crash = wf.add(&["--title", "crash"]);
-    assert_eq!(wf.json(&["item", "show", short(&crash)])["review"], "none");
+    assert_eq!(wf.json(&["task", "show", short(&crash)])["review"], "none");
 
     let old = format!(
         "{policy}\n[types.task]\nlane = \"default\"\ninitial = \"open\"\nstates = [\"open\"]\n"
@@ -493,10 +493,10 @@ fn daemon_log_without_a_terminal_prints_the_log() {
 fn item_opens_the_dashboard_and_takes_no_command() {
     let wf = Sandbox::new();
     assert!(
-        wf.fail(&["--item", "x", "item", "list"])
+        wf.fail(&["--item", "x", "task", "list"])
             .contains("takes no command")
     );
-    assert!(wf.fail(&["item", "list", "--item", "x"]).contains("--item"));
+    assert!(wf.fail(&["task", "list", "--item", "x"]).contains("--item"));
 }
 
 #[test]
@@ -522,7 +522,7 @@ fn log_item_prints_only_the_events_of_the_item() {
 #[test]
 fn commands_outside_a_workforce_explain_what_to_do() {
     let wf = Sandbox::new();
-    assert!(wf.fail(&["item", "list"]).contains("wf init"));
+    assert!(wf.fail(&["task", "list"]).contains("wf init"));
 }
 
 #[test]
@@ -530,7 +530,7 @@ fn item_add_opens_the_editor_on_request_and_asks_for_a_title_otherwise() {
     let wf = Sandbox::new();
     wf.run(&["init", "--name", "demo"]);
     assert!(
-        wf.fail(&["item", "add"])
+        wf.fail(&["task", "add"])
             .contains("missing --title; run at a terminal")
     );
 
@@ -542,7 +542,7 @@ fn item_add_opens_the_editor_on_request_and_asks_for_a_title_otherwise() {
     .unwrap();
     std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o755)).unwrap();
     let output = wf
-        .command(&["item", "add", "--edit", "--json"])
+        .command(&["task", "add", "--edit", "--json"])
         .env("EDITOR", &editor)
         .env("VISUAL", &editor)
         .output()
@@ -585,7 +585,7 @@ fn comments_need_text_or_the_editor() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let shown = wf.json(&["item", "show", short(&task)]);
+    let shown = wf.json(&["task", "show", short(&task)]);
     assert!(shown.to_string().contains("written in the editor"));
 }
 
@@ -612,19 +612,19 @@ fn blockers_and_change_requests_stay_open_until_a_comment_resolves_them() {
             .map(|comment| comment["kind"].as_str().unwrap().to_string())
             .collect()
     };
-    let shown = wf.json(&["item", "show", short(&task)]);
+    let shown = wf.json(&["task", "show", short(&task)]);
     assert_eq!(
         open(&shown),
         ["blocker", "change_request", "change_request"],
         "{shown}"
     );
-    let printed = wf.run(&["item", "show", short(&task)]);
+    let printed = wf.run(&["task", "show", short(&task)]);
     assert!(printed.contains("3 open:"), "{printed}");
     assert!(printed.contains("⧗ blocker"), "{printed}");
 
     comment(&["Use humantime", "--resolve", &blocker[..4]]);
     assert_eq!(
-        open(&wf.json(&["item", "show", short(&task)])),
+        open(&wf.json(&["task", "show", short(&task)])),
         ["change_request", "change_request"]
     );
     assert!(
@@ -637,7 +637,7 @@ fn blockers_and_change_requests_stay_open_until_a_comment_resolves_them() {
     );
 
     comment(&["--resolve-change-requests"]);
-    let shown = wf.json(&["item", "show", short(&task)]);
+    let shown = wf.json(&["task", "show", short(&task)]);
     assert!(open(&shown).is_empty(), "{shown}");
     let resolving = comments(&shown).as_array().unwrap().last().unwrap().clone();
     assert_eq!(
@@ -653,13 +653,13 @@ fn missing_items_and_states_are_errors_without_a_terminal() {
     wf.run(&["init", "--name", "demo"]);
     let task = wf.add(&["--title", "a task"]);
     for args in [
-        &["item", "show"][..],
-        &["item", "edit"],
-        &["item", "open"],
-        &["item", "done"],
-        &["item", "archive"],
-        &["item", "unarchive"],
-        &["item", "link", "--depends-on", short(&task)],
+        &["task", "show"][..],
+        &["task", "edit"],
+        &["task", "open"],
+        &["task", "done"],
+        &["task", "archive"],
+        &["task", "unarchive"],
+        &["task", "link", "--depends-on", short(&task)],
         &["comment"],
     ] {
         assert!(
@@ -668,7 +668,7 @@ fn missing_items_and_states_are_errors_without_a_terminal() {
         );
     }
     assert!(
-        wf.fail(&["item", "link", short(&task)])
+        wf.fail(&["task", "link", short(&task)])
             .contains("missing link")
     );
 }
@@ -825,14 +825,14 @@ fn the_cli_gives_the_same_output_through_the_daemon_as_through_the_store() {
     let daemon = sandbox.start_daemon();
     let through_daemon =
         sandbox.add(&["--title", "Written through the daemon", "--priority", "P2"]);
-    let list = sandbox.json(&["item", "list"]);
+    let list = sandbox.json(&["task", "list"]);
     let status = sandbox.json(&["status"]);
-    let item = sandbox.json(&["item", "show", short(&through_daemon)]);
+    let item = sandbox.json(&["task", "show", short(&through_daemon)]);
     let log = sandbox.json(&["log"]);
     let devices = sandbox.json(&["device", "list"]);
     daemon.stop();
 
-    assert_eq!(sandbox.json(&["item", "list"]), list);
+    assert_eq!(sandbox.json(&["task", "list"]), list);
     // Only whether the daemon answered differs.
     let without_daemon = |mut status: serde_json::Value| {
         status["daemon"].take();
@@ -850,7 +850,7 @@ fn the_cli_gives_the_same_output_through_the_daemon_as_through_the_store() {
         item
     };
     assert_eq!(
-        without_time(sandbox.json(&["item", "show", short(&through_daemon)])),
+        without_time(sandbox.json(&["task", "show", short(&through_daemon)])),
         without_time(item)
     );
     assert_eq!(sandbox.json(&["log"]), log);
@@ -884,7 +884,7 @@ fn a_workspace_reads_again_after_it_reconnects_to_a_restarted_daemon() {
     let _second = RunningDaemon::start(daemon_run(), &socket);
     workspace.reconnect().unwrap();
     let added = common::output(&mut without_runtime_directory(&[
-        "item",
+        "task",
         "add",
         "--title",
         "Written after the restart",
@@ -909,7 +909,7 @@ fn an_export_restores_a_store_that_was_lost() {
     sandbox.run(&["init", "--name", "demo"]);
     let item = sandbox.add(&["--title", "Keep me", "--priority", "P1"]);
     sandbox.run(&["comment", short(&item), "worth keeping"]);
-    let list = sandbox.json(&["item", "list"]);
+    let list = sandbox.json(&["task", "list"]);
     let log = sandbox.json(&["log"]);
 
     let export = sandbox.run(&["export"]);
@@ -936,7 +936,7 @@ fn an_export_restores_a_store_that_was_lost() {
     std::fs::rename(&store, store.with_extension("lost")).unwrap();
     let imported = sandbox.json(&["import", file.to_str().unwrap()]);
     assert_eq!(imported["applied"], lines.len(), "{imported}");
-    assert_eq!(sandbox.json(&["item", "list"]), list);
+    assert_eq!(sandbox.json(&["task", "list"]), list);
     assert_eq!(sandbox.json(&["log"]), log);
 
     let again = sandbox.json(&["import", file.to_str().unwrap()]);
@@ -990,13 +990,13 @@ fn the_daemon_starts_in_the_background_and_stops() {
     let second = in_elsewhere(&["init", "--name", "second", "--json"]);
     assert_eq!(second["name"], "second");
     in_elsewhere(&[
-        "item",
+        "task",
         "add",
         "--title",
         "In the second workforce",
         "--json",
     ]);
-    let items = in_elsewhere(&["item", "list", "--json"]);
+    let items = in_elsewhere(&["task", "list", "--json"]);
     let titles: Vec<_> = items
         .as_array()
         .unwrap()
@@ -1017,7 +1017,7 @@ fn the_daemon_starts_in_the_background_and_stops() {
     let log = std::fs::read_to_string(started["log"].as_str().unwrap()).unwrap();
     assert!(log.contains("the daemon runs"), "{log}");
     assert!(log.contains("the daemon stops"), "{log}");
-    assert_eq!(sandbox.json(&["item", "list"]).as_array().unwrap().len(), 1);
+    assert_eq!(sandbox.json(&["task", "list"]).as_array().unwrap().len(), 1);
 }
 
 /// A `wf` that runs in a terminal of its own, as the session leader of it, so that it sees what
@@ -1205,7 +1205,7 @@ fn restarting_replaces_a_running_daemon_and_starts_one_when_none_runs() {
     assert_eq!(second["running"], true);
     assert_ne!(second["pid"].as_u64().unwrap(), first_pid);
     sandbox.add(&["--title", "Written through the new daemon"]);
-    assert_eq!(sandbox.json(&["item", "list"]).as_array().unwrap().len(), 2);
+    assert_eq!(sandbox.json(&["task", "list"]).as_array().unwrap().len(), 2);
 
     let log = std::fs::read_to_string(second["log"].as_str().unwrap()).unwrap();
     assert_eq!(log.matches("the daemon runs").count(), 2, "{log}");
@@ -1353,7 +1353,7 @@ mod forking {
         let status = sandbox.json(&["status"]);
         assert_eq!(status["name"], "demo v2");
         assert_eq!(status["forked_from"], parent.as_str());
-        let items = sandbox.json(&["item", "list"]);
+        let items = sandbox.json(&["task", "list"]);
         assert_eq!(items.as_array().unwrap().len(), 1);
         assert_eq!(items[0]["title"], "Try sync");
         let list = sandbox.json(&["fork", "list"]);
@@ -1361,7 +1361,7 @@ mod forking {
 
         // Writing on in the fork continues the history.
         sandbox.add(&["--title", "After the fork", "--priority", "P2"]);
-        assert_eq!(sandbox.json(&["item", "list"]).as_array().unwrap().len(), 2);
+        assert_eq!(sandbox.json(&["task", "list"]).as_array().unwrap().len(), 2);
 
         // The parent knows about the fork, and stays as it was.
         std::fs::write(sandbox.repository.join(".workforce.toml"), parent_file).unwrap();
@@ -1370,7 +1370,7 @@ mod forking {
             status.contains(&format!("wf fork accept {child}")),
             "{status}"
         );
-        assert_eq!(sandbox.json(&["item", "list"]).as_array().unwrap().len(), 1);
+        assert_eq!(sandbox.json(&["task", "list"]).as_array().unwrap().len(), 1);
         let list = sandbox.json(&["fork", "list"]);
         assert_eq!(list["forks"][0]["workforce"], child.as_str());
     }
@@ -1380,13 +1380,13 @@ mod forking {
         let sandbox = Sandbox::new();
         sandbox.run(&["init", "--name", "demo"]);
         let item = sandbox.add(&["--title", "Original", "--priority", "P1"]);
-        sandbox.run(&["item", "edit", short(&item), "--title", "Renamed"]);
+        sandbox.run(&["task", "edit", short(&item), "--title", "Renamed"]);
         sandbox.run(&["comment", short(&item), "A note"]);
 
         let daemon = sandbox.start_daemon();
         let fork = sandbox.json(&["fork"]);
         let child = fork["workforce"].as_str().unwrap().to_string();
-        let through_daemon = sandbox.json(&["item", "show", short(&item)]);
+        let through_daemon = sandbox.json(&["task", "show", short(&item)]);
         assert_eq!(through_daemon["title"], "Renamed");
         assert_eq!(comments(&through_daemon).as_array().unwrap().len(), 1);
         sandbox.add(&["--title", "After the fork", "--priority", "P2"]);
@@ -1403,9 +1403,9 @@ mod forking {
 
         // The same through the store of the fork, which the daemon had created.
         assert_eq!(sandbox.json(&["status"])["id"], child.as_str());
-        let from_store = sandbox.json(&["item", "show", short(&item)]);
+        let from_store = sandbox.json(&["task", "show", short(&item)]);
         assert_eq!(from_store["title"], "Renamed");
-        assert_eq!(sandbox.json(&["item", "list"]).as_array().unwrap().len(), 2);
+        assert_eq!(sandbox.json(&["task", "list"]).as_array().unwrap().len(), 2);
     }
 
     #[test]
@@ -1429,7 +1429,7 @@ mod forking {
         let devices = sandbox.json(&["device", "list"]);
         assert_eq!(devices.as_array().unwrap().len(), 1);
         assert_eq!(devices[0]["name"], "laptop");
-        assert_eq!(sandbox.json(&["item", "list"]).as_array().unwrap().len(), 1);
+        assert_eq!(sandbox.json(&["task", "list"]).as_array().unwrap().len(), 1);
     }
 
     #[test]
@@ -1459,9 +1459,9 @@ mod forking {
         assert_ne!(old_key, key_of(&child));
         assert_eq!(old_key, key_of(&parent), "the parent keeps its key");
 
-        let item = sandbox.json(&["item", "list"]);
+        let item = sandbox.json(&["task", "list"]);
         let id = item[0]["id"].as_str().unwrap().to_string();
-        let shown = sandbox.run(&["item", "show", short(&id)]);
+        let shown = sandbox.run(&["task", "show", short(&id)]);
         assert!(shown.contains("@ada"), "{shown}");
         let members = sandbox.json(&["members"]);
         assert_eq!(members[0]["handle"], "@ada");
@@ -1514,7 +1514,7 @@ fn steps_are_checked_and_unchecked_by_number() {
         "## Plan\n\n- [ ] write parser\n- [ ] add tests\n- [ ] ship",
     ]);
     let steps = |wf: &Sandbox| -> Vec<bool> {
-        wf.json(&["item", "show", short(&task)])["body"]
+        wf.json(&["task", "show", short(&task)])["body"]
             .as_array()
             .unwrap()
             .iter()
@@ -1524,33 +1524,33 @@ fn steps_are_checked_and_unchecked_by_number() {
     };
     assert_eq!(steps(&wf), [false, false, false]);
 
-    let output = wf.run(&["item", "check", short(&task), "1", "3"]);
+    let output = wf.run(&["task", "check", short(&task), "1", "3"]);
     assert!(output.contains("checked [1] write parser, [3] ship (2/3 done)"));
     assert_eq!(steps(&wf), [true, false, true]);
 
-    let output = wf.run(&["item", "check", short(&task), "1"]);
+    let output = wf.run(&["task", "check", short(&task), "1"]);
     assert!(output.contains("nothing changed: [1] write parser already checked"));
 
-    let output = wf.run(&["item", "check", short(&task), "3", "--remove"]);
+    let output = wf.run(&["task", "check", short(&task), "3", "--remove"]);
     assert!(output.contains("unchecked [3] ship (1/3 done)"));
     assert_eq!(steps(&wf), [true, false, false]);
 
-    let shown = wf.run(&["item", "show", short(&task)]);
+    let shown = wf.run(&["task", "show", short(&task)]);
     assert!(shown.contains("- [x] write parser") && shown.contains("- [ ] add tests"));
     assert!(shown.contains("steps 1/3"), "{shown}");
-    let listed = wf.run(&["item", "list"]);
+    let listed = wf.run(&["task", "list"]);
     assert!(listed.contains("1/3"), "{listed}");
-    let json = wf.json(&["item", "list"]);
+    let json = wf.json(&["task", "list"]);
     assert_eq!(json[0]["steps"]["done"], 1);
     assert_eq!(json[0]["steps"]["total"], 3);
 
     assert!(
-        wf.fail(&["item", "check", short(&task), "4"])
+        wf.fail(&["task", "check", short(&task), "4"])
             .contains("has 3 steps, there is no step 4")
     );
     assert!(
         wf.fail(&[
-            "item",
+            "task",
             "edit",
             short(&task),
             "--body",
@@ -1645,7 +1645,7 @@ mod work {
             String::from_utf8_lossy(&output.stderr)
         );
 
-        let shown = wf.json(&["item", "show", short(&task)]);
+        let shown = wf.json(&["task", "show", short(&task)]);
         let steps: Vec<bool> = shown["body"]
             .as_array()
             .unwrap()
@@ -1675,17 +1675,17 @@ mod work {
                 .starts_with("coder work")
         );
 
-        let text = wf.run(&["item", "show", short(&task)]);
+        let text = wf.run(&["task", "show", short(&task)]);
         assert!(text.contains("on step 1"), "{text}");
 
         wf.run(&[
-            "item",
+            "task",
             "edit",
             short(&task),
             "--body",
             "- [ ] pick a database",
         ]);
-        let text = wf.run(&["item", "show", short(&task)]);
+        let text = wf.run(&["task", "show", short(&task)]);
         assert!(text.contains("chose redb over sqlite"), "{text}");
         assert!(text.contains("a step since edited"), "{text}");
     }
@@ -1716,23 +1716,23 @@ fn items_name_a_review_level_from_the_policy() {
     let wf = Sandbox::new();
     wf.run(&["init", "--name", "demo"]);
     let task = wf.add(&["--title", "Careful", "--review", "standard"]);
-    let review = |wf: &Sandbox| wf.json(&["item", "show", short(&task)])["review"].clone();
+    let review = |wf: &Sandbox| wf.json(&["task", "show", short(&task)])["review"].clone();
     assert_eq!(review(&wf), "standard");
     assert!(
-        wf.run(&["item", "show", short(&task)])
+        wf.run(&["task", "show", short(&task)])
             .contains("review=standard")
     );
 
-    wf.run(&["item", "edit", short(&task), "--review", "critical"]);
+    wf.run(&["task", "edit", short(&task), "--review", "critical"]);
     assert_eq!(review(&wf), "critical");
-    wf.run(&["item", "edit", short(&task), "--review", "default"]);
+    wf.run(&["task", "edit", short(&task), "--review", "default"]);
     assert_eq!(review(&wf), "manual", "the policy's for tasks applies");
-    wf.run(&["item", "edit", short(&task), "--review", "none"]);
+    wf.run(&["task", "edit", short(&task), "--review", "none"]);
     assert_eq!(review(&wf), "none");
 
-    let message = wf.fail(&["item", "add", "--title", "x", "--review", "ghost"]);
+    let message = wf.fail(&["task", "add", "--title", "x", "--review", "ghost"]);
     assert!(message.contains("no review level `ghost`"), "{message}");
-    let message = wf.fail(&["item", "edit", short(&task), "--review", "ghost"]);
+    let message = wf.fail(&["task", "edit", short(&task), "--review", "ghost"]);
     assert!(message.contains("no review level `ghost`"), "{message}");
 }
 
@@ -1741,25 +1741,25 @@ fn items_name_a_recovery_level_from_the_policy() {
     let wf = Sandbox::new();
     wf.run(&["init", "--name", "demo"]);
     let task = wf.add(&["--title", "Fragile", "--recovery", "none"]);
-    let recovery = |wf: &Sandbox| wf.json(&["item", "show", short(&task)])["recovery"].clone();
+    let recovery = |wf: &Sandbox| wf.json(&["task", "show", short(&task)])["recovery"].clone();
     assert_eq!(recovery(&wf), "none");
     assert!(
-        wf.run(&["item", "show", short(&task)])
+        wf.run(&["task", "show", short(&task)])
             .contains("recovery=none")
     );
-    wf.run(&["item", "edit", short(&task), "--recovery", "default"]);
+    wf.run(&["task", "edit", short(&task), "--recovery", "default"]);
     assert_eq!(recovery(&wf), "standard", "the policy's for tasks applies");
 
-    let message = wf.fail(&["item", "add", "--title", "x", "--recovery", "ghost"]);
+    let message = wf.fail(&["task", "add", "--title", "x", "--recovery", "ghost"]);
     assert!(message.contains("no recovery level `ghost`"), "{message}");
-    let message = wf.fail(&["item", "edit", short(&task), "--recovery", "ghost"]);
+    let message = wf.fail(&["task", "edit", short(&task), "--recovery", "ghost"]);
     assert!(message.contains("no recovery level `ghost`"), "{message}");
 }
 
 #[test]
 fn permissions_test_runs_the_deciders_of_the_machine_config() {
     let wf = Sandbox::new();
-    let allowed = wf.json(&["permissions", "test", "--command", "wf item list | head"]);
+    let allowed = wf.json(&["permissions", "test", "--command", "wf task list | head"]);
     assert_eq!(allowed["permission"], "allow");
     assert_eq!(allowed["by"]["kind"], "rules");
 
@@ -1827,18 +1827,18 @@ fn archive_by_state_takes_every_finished_item() {
     let open = wf.add(&["--title", "still open"]);
     let done_task = wf.add(&["--title", "done task"]);
     let fixed_bug = wf.add(&["--title", "fixed bug"]);
-    wf.run(&["item", "done", short(&done_task), short(&fixed_bug)]);
+    wf.run(&["task", "done", short(&done_task), short(&fixed_bug)]);
     let dropped_task = wf.add(&["--title", "dropped task"]);
-    wf.run(&["item", "cancel", short(&dropped_task)]);
+    wf.run(&["task", "cancel", short(&dropped_task)]);
     let wontfix_bug = wf.add(&["--title", "wontfix bug"]);
-    wf.run(&["item", "cancel", short(&wontfix_bug)]);
+    wf.run(&["task", "cancel", short(&wontfix_bug)]);
 
     assert!(
-        wf.fail(&["item", "archive", short(&open), "--done"])
+        wf.fail(&["task", "archive", short(&open), "--done"])
             .contains("cannot be used with")
     );
 
-    let archived = wf.json(&["item", "archive", "--done"]);
+    let archived = wf.json(&["task", "archive", "--done"]);
     let mut items: Vec<&str> = archived["items"]
         .as_array()
         .unwrap()
@@ -1851,13 +1851,13 @@ fn archive_by_state_takes_every_finished_item() {
     assert_eq!(items, expected);
     assert_eq!(archived["events"].as_array().unwrap().len(), 2);
 
-    let message = wf.run(&["item", "archive", "--cancelled"]);
+    let message = wf.run(&["task", "archive", "--cancelled"]);
     assert!(message.starts_with("archived 2 items: #"), "{message}");
     assert!(message.contains(short(&dropped_task)), "{message}");
     assert!(message.contains(short(&wontfix_bug)), "{message}");
 
-    assert_eq!(titles(&wf.json(&["item", "list"])), ["still open"]);
-    let nothing = wf.run(&["item", "archive", "--done", "--cancelled"]);
+    assert_eq!(titles(&wf.json(&["task", "list"])), ["still open"]);
+    let nothing = wf.run(&["task", "archive", "--done", "--cancelled"]);
     assert!(
         nothing.contains("nothing to archive: no live item is done or cancelled"),
         "{nothing}"
@@ -1886,19 +1886,19 @@ fn the_checkout_and_wfs_repository_follow_each_other_where_one_fast_forwards_the
         &wf_daemon::DataDir::new(wf.data.join("workforce")).workforce(&workforce),
     );
     let tip = |directory: &std::path::Path| git_in(directory, &["rev-parse", "main"]);
-    assert_eq!(stderr(&["item", "list"]), "");
+    assert_eq!(stderr(&["task", "list"]), "");
     assert!(wf.json(&["status"])["checkout_target"].is_null());
 
     // Ahead: commands that start no agent warn, those that lead to one push.
     commit("own.txt", "own\n");
-    let warned = stderr(&["item", "list"]);
+    let warned = stderr(&["task", "list"]);
     assert!(
         warned.starts_with("warning: main here has 1 commit that wf's repository lacks"),
         "{warned}"
     );
     assert!(warned.ends_with("`git push wf main`\n"), "{warned}");
     assert_eq!(warned.lines().count(), 1, "{warned}");
-    assert_eq!(stderr(&["item", "list", "--json"]), "", "not with --json");
+    assert_eq!(stderr(&["task", "list", "--json"]), "", "not with --json");
     let status = wf.run(&["status"]);
     let lines: Vec<&str> = status.lines().collect();
     assert!(
@@ -1917,11 +1917,11 @@ fn the_checkout_and_wfs_repository_follow_each_other_where_one_fast_forwards_the
     );
     commit("more.txt", "more\n");
     assert_eq!(
-        stderr(&["item", "add", "--title", "Started"]),
+        stderr(&["task", "add", "--title", "Started"]),
         "main: pushed 2 commits to wf\n"
     );
     assert_eq!(tip(&bare), tip(&wf.repository));
-    assert_eq!(stderr(&["item", "list"]), "");
+    assert_eq!(stderr(&["task", "list"]), "");
     assert!(!wf.run(&["status"]).contains("target:"));
 
     // Behind, as after merges: every command fast-forwards the checkout, files and all.
@@ -1929,7 +1929,7 @@ fn the_checkout_and_wfs_repository_follow_each_other_where_one_fast_forwards_the
     git_in(&wf.repository, &["push", "--quiet", "wf", "main"]);
     git_in(&wf.repository, &["reset", "--quiet", "--hard", "HEAD~1"]);
     assert_eq!(
-        stderr(&["item", "list"]),
+        stderr(&["task", "list"]),
         "main: fast-forwarded 1 merged commit from wf\n"
     );
     assert_eq!(tip(&wf.repository), tip(&bare));
@@ -1939,7 +1939,7 @@ fn the_checkout_and_wfs_repository_follow_each_other_where_one_fast_forwards_the
     // Not over uncommitted changes it would touch: the status says what to run.
     git_in(&wf.repository, &["reset", "--quiet", "--hard", "HEAD~1"]);
     std::fs::write(&file, "mine\n").unwrap();
-    assert_eq!(stderr(&["item", "list"]), "");
+    assert_eq!(stderr(&["task", "list"]), "");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "mine\n");
     let status = wf.run(&["status"]);
     assert!(
@@ -1960,7 +1960,7 @@ fn the_checkout_and_wfs_repository_follow_each_other_where_one_fast_forwards_the
         &["branch", "--quiet", "--force", "main", "HEAD~1"],
     );
     assert_eq!(
-        stderr(&["item", "list"]),
+        stderr(&["task", "list"]),
         "main: fast-forwarded 1 merged commit from wf\n"
     );
     assert_eq!(tip(&wf.repository), tip(&bare));
@@ -1975,8 +1975,8 @@ fn the_checkout_and_wfs_repository_follow_each_other_where_one_fast_forwards_the
     commit("other.txt", "other\n");
     let (checkout_tip, bare_tip) = (tip(&wf.repository), tip(&bare));
     for args in [
-        &["item", "list"][..],
-        &["item", "add", "--title", "Diverged"],
+        &["task", "list"][..],
+        &["task", "add", "--title", "Diverged"],
     ] {
         let warned = stderr(args);
         assert!(warned.contains("have diverged"), "{warned}");
@@ -2029,7 +2029,7 @@ fn in_merge_mode_origin_the_checkout_is_not_pushed_to_wf_and_the_hints_say_origi
     std::fs::write(wf.repository.join("own.txt"), "own\n").unwrap();
     git_in(&wf.repository, &["add", "own.txt"]);
     git_in(&wf.repository, &["commit", "--quiet", "-m", "own"]);
-    let warned = stderr(&["item", "add", "--title", "Started"]);
+    let warned = stderr(&["task", "add", "--title", "Started"]);
     assert!(
         warned.starts_with("warning: main here has 1 commit that wf's repository lacks"),
         "{warned}"
@@ -2044,7 +2044,7 @@ fn in_merge_mode_origin_the_checkout_is_not_pushed_to_wf_and_the_hints_say_origi
         &["commit-tree", "main^{tree}", "-p", "main", "-m", "merged"],
     );
     git_in(&bare, &["update-ref", "refs/heads/main", &merged]);
-    let warned = stderr(&["item", "list"]);
+    let warned = stderr(&["task", "list"]);
     assert!(
         warned.contains("`git pull --rebase origin main`"),
         "{warned}"
@@ -2092,7 +2092,7 @@ fn a_rewritten_target_is_adopted_by_its_name_or_waits_in_the_inbox_until_the_pri
     git_in(&wf.repository, &["add", "own.txt"]);
     git_in(&wf.repository, &["commit", "--quiet", "-m", "own"]);
     // Pushed by `wf`, which tells the daemon.
-    wf.run(&["item", "add", "--title", "Pushes"]);
+    wf.run(&["task", "add", "--title", "Pushes"]);
     wait_for("the push is written", &|| moves() == 1);
 
     // The last commit rewritten with a new message, the history below it kept, and adopted by the
@@ -2329,7 +2329,7 @@ fn items_are_found_by_words_in_title_body_and_comments() {
     wf.add(&["--title", "About packed-refs", "--priority", "P3"]);
     wf.add(&["--title", "Unrelated"]);
 
-    let found = wf.json(&["item", "search", "PACKED-refs"]);
+    let found = wf.json(&["task", "search", "PACKED-refs"]);
     assert_eq!(
         titles(&found_items(&found)),
         ["About packed-refs", "Body", "Plain"]
@@ -2346,7 +2346,7 @@ fn items_are_found_by_words_in_title_body_and_comments() {
     // Several words, all of them; and the list filters.
     assert_eq!(
         titles(&found_items(&wf.json(&[
-            "item",
+            "task",
             "search",
             "file",
             "packed-refs"
@@ -2355,7 +2355,7 @@ fn items_are_found_by_words_in_title_body_and_comments() {
     );
     assert_eq!(
         titles(&found_items(&wf.json(&[
-            "item",
+            "task",
             "search",
             "packed-refs",
             "--priority",
@@ -2365,7 +2365,7 @@ fn items_are_found_by_words_in_title_body_and_comments() {
     );
     assert_eq!(
         titles(&found_items(&wf.json(&[
-            "item",
+            "task",
             "search",
             "packed-refs",
             "--label",
@@ -2375,15 +2375,15 @@ fn items_are_found_by_words_in_title_body_and_comments() {
     );
 
     // An id finds the item; archived items only on request.
-    let by_id = wf.json(&["item", "search", &format!("#{}", short(&in_comment))]);
+    let by_id = wf.json(&["task", "search", &format!("#{}", short(&in_comment))]);
     assert_eq!(titles(&found_items(&by_id)), ["Plain"]);
     assert_eq!(by_id[0]["matches"], serde_json::json!([]));
-    wf.run(&["item", "done", short(&in_comment)]);
-    wf.run(&["item", "archive", short(&in_comment)]);
-    assert_eq!(wf.json(&["item", "search", "file"]), serde_json::json!([]));
+    wf.run(&["task", "done", short(&in_comment)]);
+    wf.run(&["task", "archive", short(&in_comment)]);
+    assert_eq!(wf.json(&["task", "search", "file"]), serde_json::json!([]));
     assert_eq!(
         titles(&found_items(&wf.json(&[
-            "item",
+            "task",
             "search",
             "file",
             "--archived"
@@ -2391,14 +2391,14 @@ fn items_are_found_by_words_in_title_body_and_comments() {
         ["Plain"]
     );
 
-    let text = wf.run(&["item", "search", "packed-refs"]);
+    let text = wf.run(&["task", "search", "packed-refs"]);
     assert!(text.contains("About packed-refs"), "{text}");
     assert!(text.contains("body: reads packed-refs here"), "{text}");
     assert_eq!(
-        wf.run(&["item", "search", "nothing-like-it"]),
+        wf.run(&["task", "search", "nothing-like-it"]),
         "no items found\n"
     );
-    assert!(wf.fail(&["item", "search"]).contains("QUERY"));
+    assert!(wf.fail(&["task", "search"]).contains("QUERY"));
 }
 
 fn found_items(found: &serde_json::Value) -> serde_json::Value {

@@ -1,4 +1,4 @@
-//! The markdown draft that `wf item edit` opens in `$EDITOR`, and how it turns into events.
+//! The markdown draft that `wf task edit` opens in `$EDITOR`, and how it turns into events.
 //!
 //! A draft is TOML front matter between `+++` fences followed by the body as plain markdown.
 
@@ -33,7 +33,7 @@ pub struct Draft {
 #[serde(deny_unknown_fields)]
 struct FrontMatter {
     title: String,
-    /// Only for a new item; an existing one is moved with `wf item open`, `draft`, `done` and
+    /// Only for a new item; an existing one is moved with `wf task open`, `draft`, `done` and
     /// `cancel`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     state: Option<TaskState>,
@@ -73,7 +73,7 @@ impl Draft {
         let (state, draft) = Self::parse(text)?;
         if state.is_some() {
             bail!(
-                "the state of an existing item is not edited; move it with `wf item open`, `wf item draft`, `wf item done` or `wf item cancel`"
+                "the state of an existing item is not edited; move it with `wf task open`, `wf task draft`, `wf task done` or `wf task cancel`"
             );
         }
         Ok(draft)
@@ -107,7 +107,7 @@ impl Draft {
         }
         if new.is_some_and(|new| new.state == TaskState::Open) {
             front_matter
-                .push_str("# state = \"draft\"  # nothing starts a draft until `wf item open`\n");
+                .push_str("# state = \"draft\"  # nothing starts a draft until `wf task open`\n");
         }
         Ok(format!(
             "{FENCE}\n{front_matter}{FENCE}\n\n{}\n",

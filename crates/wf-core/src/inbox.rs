@@ -308,7 +308,7 @@ fn waiting_mentions(item: &Task, principal: PrincipalKey, resolver: &Resolver) -
     mentions.into_iter().map(|(_, id)| id).collect()
 }
 
-/// A number of review rounds, as the inbox and `wf item show` say it.
+/// A number of review rounds, as the inbox and `wf task show` say it.
 pub fn round_count(rounds: u32) -> String {
     match rounds {
         1 => "1 round".to_string(),
@@ -350,7 +350,7 @@ impl State {
             } => {
                 let review = match (reason, commit) {
                     (PrincipalReviewReason::Step, Some(commit)) => format!(
-                        "review of {}: `wf item diff`, then `wf review`",
+                        "review of {}: `wf task diff`, then `wf review`",
                         commit.short()
                     ),
                     (PrincipalReviewReason::Step, None) => {
@@ -403,7 +403,7 @@ impl State {
                     })
                     .unwrap_or_else(|| "an agent".to_string());
                 format!(
-                    "drafted by {by}: release it with `wf item open {}`, edit it, or cancel it with `wf item cancel {}`",
+                    "drafted by {by}: release it with `wf task open {}`, edit it, or cancel it with `wf task cancel {}`",
                     entry.item.short(),
                     entry.item.short()
                 )

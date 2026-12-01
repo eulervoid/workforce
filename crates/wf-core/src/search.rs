@@ -95,7 +95,7 @@ enum Strength {
 
 /// The items with all the words of `query`: those whose title matches first, then those whose
 /// body does, then those with a match in comments only. An item named by the id in the query
-/// comes before all of them. Within each, the order of `wf item list`: live items by priority,
+/// comes before all of them. Within each, the order of `wf task list`: live items by priority,
 /// then creation, archived ones after them by when they were archived.
 pub fn search<'a>(
     state: &'a State,

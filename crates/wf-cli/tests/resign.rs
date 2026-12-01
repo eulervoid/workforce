@@ -74,9 +74,9 @@ const TASK_TYPE: &str = "[types.task]\nreview = \"manual\"\nrecovery = \"standar
                          depends_on = [\"task\"]\ninitial = \"open\"\n\
                          states = [\"draft\", \"open\", \"active\", \"review\", \"done\", \"cancelled\"]\n";
 
-/// What an export by version 2 showed where the current one differs: the version, the type of
-/// an item, its recovery level outside its creation, the link of a dependency, and the types
-/// of the policy.
+/// What an export by version 2 showed where the current one differs: the version, the names of
+/// the bodies of tasks and the `item` that names a task, the type of an item, its recovery level
+/// outside its creation, the link of a dependency, and the types of the policy.
 fn as_version_two(export: &str) -> String {
     let mut text = String::new();
     for line in export.lines() {
@@ -93,6 +93,13 @@ fn as_version_two(export: &str) -> String {
             let depends_on = body.as_object_mut().unwrap().remove("depends_on").unwrap();
             body["link"] = serde_json::json!({ "DependsOn": depends_on });
         }
+        if let Some(task) = body.as_object_mut().and_then(|body| body.remove("task")) {
+            body["item"] = task;
+        }
+        if let Some(rest) = kind.as_str().and_then(|kind| kind.strip_prefix("Task")) {
+            event["kind"] = format!("Item{rest}").into();
+        }
+        let body = &mut event["content"]["body"];
         if kind == "Genesis" || kind == "PolicySet" {
             let policy = body["statement"]["policy"].as_str().unwrap();
             assert!(policy.contains(TASKS), "{policy}");
@@ -144,7 +151,7 @@ fn the_export_of_a_fork_is_signed_again_as_one_workforce_with_its_local_data() {
         "--body",
         &format!("after #{}\n\n- [ ] one step", short(&first)),
     ]);
-    sandbox.run(&["item", "done", short(&second)]);
+    sandbox.run(&["task", "done", short(&second)]);
     let session = ended_session(&sandbox, "coder", first.parse().unwrap());
 
     sandbox.run(&["fork", "--name", "demo v2"]);
@@ -154,7 +161,7 @@ fn the_export_of_a_fork_is_signed_again_as_one_workforce_with_its_local_data() {
         short(&first),
         &format!("see #{}", short(&second)),
     ]);
-    let comment = comments(&sandbox.json(&["item", "show", short(&first)]))[0]["id"]
+    let comment = comments(&sandbox.json(&["task", "show", short(&first)]))[0]["id"]
         .as_str()
         .unwrap()
         .to_string();
@@ -164,12 +171,12 @@ fn the_export_of_a_fork_is_signed_again_as_one_workforce_with_its_local_data() {
         "--body",
         &format!("like #{}", short(&first)),
     ]);
-    sandbox.run(&["item", "link", short(&third), "--depends-on", short(&first)]);
+    sandbox.run(&["task", "link", short(&third), "--depends-on", short(&first)]);
     let policy = sandbox.run(&["policy", "show"]);
     let file = sandbox.root.path().join("policy.toml");
     std::fs::write(&file, format!("{policy}\n# rewritten\n")).unwrap();
     sandbox.run(&["policy", "apply", file.to_str().unwrap()]);
-    let items = sandbox.json(&["item", "list"]);
+    let items = sandbox.json(&["task", "list"]);
 
     // What this machine keeps of the fork by id.
     let old_directory = workforce_directory(&sandbox, &fork);
@@ -224,7 +231,7 @@ fn the_export_of_a_fork_is_signed_again_as_one_workforce_with_its_local_data() {
     let status = sandbox.json(&["status"]);
     assert_eq!(status["name"], "demo v2");
     assert_eq!(status["forked_from"], Value::Null, "{status}");
-    let resigned_items = sandbox.json(&["item", "list"]);
+    let resigned_items = sandbox.json(&["task", "list"]);
     assert_eq!(summaries(&resigned_items), summaries(&items));
     assert!(
         sandbox.run(&["policy", "show"]).contains("# rewritten"),
@@ -240,13 +247,13 @@ fn the_export_of_a_fork_is_signed_again_as_one_workforce_with_its_local_data() {
         .as_str()
         .unwrap()
         .to_string();
-    let shown = sandbox.json(&["item", "show", short(&new_second)]);
+    let shown = sandbox.json(&["task", "show", short(&new_second)]);
     assert_eq!(
         shown["body"][0]["text"],
         format!("after #{}", short(&new_first))
     );
     assert_eq!(shown["body"][1]["text"], "one step");
-    let shown = comments(&sandbox.json(&["item", "show", short(&new_first)]));
+    let shown = comments(&sandbox.json(&["task", "show", short(&new_first)]));
     assert_eq!(shown[0]["text"], format!("see #{}", short(&new_second)));
     let new_comment = shown[0]["id"].as_str().unwrap();
 
@@ -258,7 +265,7 @@ fn the_export_of_a_fork_is_signed_again_as_one_workforce_with_its_local_data() {
         "{map}"
     );
     assert!(
-        map.contains(&format!("{first}\t{new_first}\tItemCreated\n")),
+        map.contains(&format!("{first}\t{new_first}\tTaskCreated\n")),
         "{map}"
     );
     let new_session = map

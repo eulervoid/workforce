@@ -10,7 +10,7 @@ use wf_daemon::proto::{ChangesDiff, LiveDiff, SnapshotDiff};
 use wf_net::{ChangesAnswer, DiffAnswer, Uncommitted, WorkAt};
 
 use super::emit;
-use super::item::{Scope, choose_item};
+use super::task::{Scope, choose_task};
 use crate::interactive::Mode;
 use crate::workspace::Workspace;
 
@@ -350,7 +350,7 @@ pub(super) fn diff(
     }
 }
 
-/// `wf item diff --at <comment>`: the work at the snapshot the comment shows, as its session's
+/// `wf task diff --at <comment>`: the work at the snapshot the comment shows, as its session's
 /// device has it. Git's own options and pager do not apply to a diff read there.
 pub(super) fn diff_at(
     json: bool,
@@ -406,7 +406,7 @@ fn device_diff(
     emit(json, &view, |_| text)
 }
 
-/// What `wf item diff` shows of the diff read from `device`, called `label`: the data for
+/// What `wf task diff` shows of the diff read from `device`, called `label`: the data for
 /// `--json` and the text.
 fn device_view(
     id: TaskId,
@@ -469,7 +469,7 @@ pub(super) fn checkout(
             "back where the checkout was before\n".to_string()
         });
     }
-    let id = choose_item(workspace, mode, item, Scope::Live)?;
+    let id = choose_task(workspace, mode, item, Scope::Live)?;
     let commit = item_work(workspace, &workspace.repository()?, id)?.commit();
     checkout.checkout_detached(commit)?;
     let view = CheckoutView {
@@ -478,7 +478,7 @@ pub(super) fn checkout(
     };
     emit(json, &view, |view| {
         format!(
-            "checked out the work of #{} at {}, detached; `wf item checkout -` goes back\n",
+            "checked out the work of #{} at {}, detached; `wf task checkout -` goes back\n",
             id.short(),
             wf_core::session::short_commit(view.commit.as_deref().unwrap_or_default())
         )
@@ -497,7 +497,7 @@ pub(super) fn path(
     workspace: &Workspace,
     item: Option<String>,
 ) -> anyhow::Result<()> {
-    let id = choose_item(workspace, mode, item, Scope::Live)?;
+    let id = choose_task(workspace, mode, item, Scope::Live)?;
     let path = wf_vcs::item_repository(&workspace.data.workforce(&workspace.workforce()), id);
     if !path.is_dir() {
         let merged = match workspace.state().review_status(id) {

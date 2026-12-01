@@ -75,7 +75,7 @@ EOF
 ```
 ```
 created #k3f7ab
- ITEM (STATE)      PRIORITY  TITLE                      STEPS  BLOCKING
+ TASK (STATE)      PRIORITY  TITLE                      STEPS  BLOCKING
  ○ #k3f7ab (open)  P1        Parse durations in policy  0/3
 ```
 
@@ -179,7 +179,7 @@ See [machines.md](docs/guide/machines.md#adding-a-member) for how a member diffe
 
 ## Guides
 
-- [items.md](docs/guide/items.md): states, steps, dependencies, comments, blockers, change requests
+- [tasks.md](docs/guide/tasks.md): states, steps, dependencies, comments, blockers, change requests
 - [agents.md](docs/guide/agents.md): harnesses, defining agents, reviewers and supervisors, sessions
 - [review-and-merge.md](docs/guide/review-and-merge.md): review levels, your review, the merge, recovery
 - [dashboard.md](docs/guide/dashboard.md): the dashboard and its keys, `wf inbox`, `wf status`, `wf log`

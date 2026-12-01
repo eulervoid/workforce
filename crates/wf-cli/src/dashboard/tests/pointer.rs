@@ -130,8 +130,8 @@ fn the_list_behind_an_open_detail_takes_no_keys() {
     assert_eq!(
         item_listing(&app),
         Some(ItemListing {
-            grouping: crate::cli::ItemGrouping::State,
-            order: crate::cli::ItemOrder::Priority,
+            grouping: crate::cli::TaskGrouping::State,
+            order: crate::cli::TaskOrder::Priority,
             search: None,
         })
     );

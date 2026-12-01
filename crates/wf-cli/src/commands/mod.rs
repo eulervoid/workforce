@@ -5,17 +5,17 @@ mod check;
 mod comment;
 mod hold;
 mod init;
-mod item;
 mod log;
 mod policy;
 mod rename;
 mod review;
 mod signed;
+mod task;
 mod vcs;
 mod work;
 
-pub(crate) use item::{Scope, choose_item, create_item, preset_priority, sorted_views};
 pub(crate) use review::{resolving, review, write_verdict};
+pub(crate) use task::{Scope, choose_task, create_task, preset_priority, sorted_views};
 pub(crate) use vcs::{
     DeviceDiff, ItemDiff, comment_work, item_diff, item_work, snapshot_changes, snapshot_here,
     uncommitted_here,
@@ -42,10 +42,10 @@ use check::check;
 use comment::{comment, mentions, mentions_read};
 use hold::{hold, resume};
 use init::init;
-use item::item;
 use log::log;
 use policy::policy;
 use rename::rename;
+use task::task;
 use wf_daemon::DataDir;
 use work::work;
 
@@ -123,7 +123,7 @@ pub fn run(cli: Cli, data: DataDir, cwd: &Path) -> anyhow::Result<()> {
     // The commands that lead to agents starting from the target push the principal's commits.
     let movable = if matches!(
         &command,
-        Command::Item(ItemCommand::Add(_) | ItemCommand::Open(_))
+        Command::Task(TaskCommand::Add(_) | TaskCommand::Open(_))
             | Command::Session(SessionCommand::Start(_))
     ) {
         Movable::Both
@@ -211,7 +211,7 @@ pub fn run(cli: Cli, data: DataDir, cwd: &Path) -> anyhow::Result<()> {
             emit(json, &views, |views| render::inbox(views))
         }
         Command::Agent(command) => agent(json, command, &mut open(json, movable, data, cwd)?),
-        Command::Item(command) => item(json, mode, command, &mut open(json, movable, data, cwd)?),
+        Command::Task(command) => task(json, mode, command, &mut open(json, movable, data, cwd)?),
         Command::Comment(args) => comment(json, mode, &mut open(json, movable, data, cwd)?, args),
         Command::Mentions {
             command: Some(MentionsCommand::Read { item, up_to }),

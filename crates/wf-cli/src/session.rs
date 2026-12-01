@@ -11,7 +11,7 @@ use wf_daemon::proto::TranscriptCopy;
 use wf_harness::Permission;
 
 use crate::cli::{SessionCommand, SessionStartArgs};
-use crate::commands::{Scope, choose_item, emit};
+use crate::commands::{Scope, choose_task, emit};
 use crate::interactive::{self, Choice, Mode};
 use crate::render;
 use crate::view;
@@ -224,7 +224,7 @@ fn start(
                 anyhow!("missing --agent; pass one, or set `default_agent` in the policy")
             })?,
     };
-    let item = choose_item(workspace, mode, args.item, Scope::Unclaimed)?;
+    let item = choose_task(workspace, mode, args.item, Scope::Unclaimed)?;
     let step = match args.step {
         Some(step) => Some(step),
         None => pick_review_step(workspace, mode, item)?,

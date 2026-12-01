@@ -6,7 +6,7 @@ use wf_core::state::State;
 
 use super::{ActorView, ItemSummary, actor_view, summary};
 
-/// An item found by `wf item search`, with where the words occur in it.
+/// An item found by `wf task search`, with where the words occur in it.
 #[derive(Clone, Serialize)]
 pub struct SearchHitView {
     pub item: ItemSummary,

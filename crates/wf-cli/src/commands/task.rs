@@ -1,4 +1,4 @@
-//! `wf item`: creating, showing, editing, moving and linking items.
+//! `wf task`: creating, showing, editing, moving and linking items.
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
@@ -27,7 +27,7 @@ use crate::workspace::Workspace;
 
 /// The items, the live ones in `order` and the archived ones after them by when they were
 /// archived.
-pub(crate) fn sorted_views(state: &State, scope: Scope, order: ItemOrder) -> Vec<TaskEntry<'_>> {
+pub(crate) fn sorted_views(state: &State, scope: Scope, order: TaskOrder) -> Vec<TaskEntry<'_>> {
     let mut views: Vec<TaskEntry<'_>> = state
         .tasks()
         .filter(|view| scope.includes(state, view))
@@ -43,12 +43,12 @@ pub(crate) fn sorted_views(state: &State, scope: Scope, order: ItemOrder) -> Vec
     views
 }
 
-fn compare_items(order: ItemOrder, first: &Task, second: &Task) -> Ordering {
+fn compare_items(order: TaskOrder, first: &Task, second: &Task) -> Ordering {
     let by_priority = |first: &Task, second: &Task| first.cmp_by_priority(second);
     match order {
-        ItemOrder::Priority => by_priority(first, second),
-        ItemOrder::Created => (first.created(), first.id()).cmp(&(second.created(), second.id())),
-        ItemOrder::Merged => {
+        TaskOrder::Priority => by_priority(first, second),
+        TaskOrder::Created => (first.created(), first.id()).cmp(&(second.created(), second.id())),
+        TaskOrder::Merged => {
             let merged_at = |item: &Task| item.latest_merge().map(Merge::merged_at);
             match (merged_at(first), merged_at(second)) {
                 (Some(first_at), Some(second_at)) => {
@@ -105,7 +105,7 @@ fn pick_item(
     }
     let state = workspace.state();
     let graph = state.dependency_graph();
-    let choices = sorted_views(state, scope, ItemOrder::Priority)
+    let choices = sorted_views(state, scope, TaskOrder::Priority)
         .into_iter()
         .map(|view| item_choice(&view::summary(state, &graph, view)))
         .collect();
@@ -113,7 +113,7 @@ fn pick_item(
     workspace.resolve_task(&picked)
 }
 
-pub(crate) fn choose_item(
+pub(crate) fn choose_task(
     workspace: &Workspace,
     mode: Mode,
     given: Option<String>,
@@ -125,13 +125,13 @@ pub(crate) fn choose_item(
     }
 }
 
-/// Gives `new_item` the default priority when none is set, as `wf item add` presets it.
+/// Gives `new_item` the default priority when none is set, as `wf task add` presets it.
 pub(crate) fn preset_priority(new_item: &mut NewItemDraft) {
     new_item.draft.priority.get_or_insert(Priority::DEFAULT);
 }
 
 /// Creates the item `new_item` describes.
-pub(crate) fn create_item(
+pub(crate) fn create_task(
     workspace: &mut Workspace,
     new_item: NewItemDraft,
 ) -> anyhow::Result<TaskId> {
@@ -150,14 +150,14 @@ pub(crate) fn create_item(
     Ok(TaskId::from(event.id()))
 }
 
-pub(super) fn item(
+pub(super) fn task(
     json: bool,
     mode: Mode,
-    command: ItemCommand,
+    command: TaskCommand,
     workspace: &mut Workspace,
 ) -> anyhow::Result<()> {
     match command {
-        ItemCommand::Add(args) => {
+        TaskCommand::Add(args) => {
             let wants_editor = args.edit || (args.title.is_none() && mode == Mode::Interactive);
             if args.title.is_none() && !wants_editor {
                 bail!("missing --title; run at a terminal to write the item in your editor");
@@ -183,7 +183,7 @@ pub(super) fn item(
                 new_item =
                     edit_until_valid(&new_item.to_markdown()?, ".md", NewItemDraft::from_markdown)?;
             }
-            let id = create_item(workspace, new_item)?;
+            let id = create_task(workspace, new_item)?;
             let state = workspace.state();
             let graph = state.dependency_graph();
             let created = view::summary(state, &graph, state.task(id).expect("just created"));
@@ -195,7 +195,7 @@ pub(super) fn item(
                 )
             })
         }
-        ItemCommand::List(args) => {
+        TaskCommand::List(args) => {
             let state = workspace.state();
             check_list_filters(state, &args.filters)?;
             let graph = state.dependency_graph();
@@ -224,43 +224,47 @@ pub(super) fn item(
                 }
             }
         }
-        ItemCommand::Search(args) => search(json, workspace, args),
-        ItemCommand::Show { item } => {
-            let id = choose_item(workspace, mode, item, Scope::Any)?;
+        TaskCommand::Search(args) => search(json, workspace, args),
+        TaskCommand::Show { task: item } => {
+            let id = choose_task(workspace, mode, item, Scope::Any)?;
             show(json, mode, workspace, id)
         }
-        ItemCommand::Edit(args) => edit(json, mode, workspace, args),
-        ItemCommand::Check(args) => check(json, workspace, args),
-        ItemCommand::Open(args) => move_items(json, mode, workspace, args, TaskState::Open),
-        ItemCommand::Draft(args) => move_items(json, mode, workspace, args, TaskState::Draft),
-        ItemCommand::Done(args) => move_items(json, mode, workspace, args, TaskState::Done),
-        ItemCommand::Cancel { item, note } => {
-            let args = ItemMoveArgs {
-                items: item.into_iter().collect(),
+        TaskCommand::Edit(args) => edit(json, mode, workspace, args),
+        TaskCommand::Check(args) => check(json, workspace, args),
+        TaskCommand::Open(args) => move_items(json, mode, workspace, args, TaskState::Open),
+        TaskCommand::Draft(args) => move_items(json, mode, workspace, args, TaskState::Draft),
+        TaskCommand::Done(args) => move_items(json, mode, workspace, args, TaskState::Done),
+        TaskCommand::Cancel { task: item, note } => {
+            let args = TaskMoveArgs {
+                tasks: item.into_iter().collect(),
                 note,
             };
             move_items(json, mode, workspace, args, TaskState::Cancelled)
         }
-        ItemCommand::Link(args) => link(json, mode, workspace, args),
-        ItemCommand::Diff { item, at, git_args } => {
+        TaskCommand::Link(args) => link(json, mode, workspace, args),
+        TaskCommand::Diff {
+            task: item,
+            at,
+            git_args,
+        } => {
             // `--json` after the item is wf's, not git's, though clap passes it on.
             let (json_flags, mut git_args): (Vec<String>, Vec<String>) =
                 git_args.into_iter().partition(|arg| arg == "--json");
-            // Clap takes a leading `--` (`wf item diff k3f -- src/`) for itself; git needs it.
+            // Clap takes a leading `--` (`wf task diff k3f -- src/`) for itself; git needs it.
             if git_args.first().is_some_and(|arg| !arg.starts_with('-')) {
                 git_args.insert(0, "--".to_string());
             }
             let json = json || !json_flags.is_empty();
             let mode = if json { Mode::Scripted } else { mode };
-            let id = choose_item(workspace, mode, item, Scope::Live)?;
+            let id = choose_task(workspace, mode, item, Scope::Live)?;
             match at {
                 Some(comment) => diff_at(json, workspace, id, &comment),
                 None => diff(json, mode, workspace, id, &git_args),
             }
         }
-        ItemCommand::Checkout { item } => checkout(json, mode, workspace, item),
-        ItemCommand::Path { item } => path(json, mode, workspace, item),
-        ItemCommand::Archive {
+        TaskCommand::Checkout { task: item } => checkout(json, mode, workspace, item),
+        TaskCommand::Path { task: item } => path(json, mode, workspace, item),
+        TaskCommand::Archive {
             done: archive_done,
             cancelled,
             ..
@@ -274,13 +278,13 @@ pub(super) fn item(
             .collect();
             archive_finished(json, workspace, &states)
         }
-        ItemCommand::Archive { item, .. } => {
-            let id = choose_item(workspace, mode, item, Scope::Live)?;
+        TaskCommand::Archive { task: item, .. } => {
+            let id = choose_task(workspace, mode, item, Scope::Live)?;
             let event = workspace.author(EventBody::ItemArchived(ItemRef { item: id.into() }))?;
             done(json, format!("archived #{}", id.short()), &event, Some(id))
         }
-        ItemCommand::Unarchive { item } => {
-            let id = choose_item(workspace, mode, item, Scope::Archived)?;
+        TaskCommand::Unarchive { task: item } => {
+            let id = choose_task(workspace, mode, item, Scope::Archived)?;
             let event = workspace.author(EventBody::ItemUnarchived(ItemRef { item: id.into() }))?;
             done(
                 json,
@@ -320,14 +324,14 @@ fn move_items(
     json: bool,
     mode: Mode,
     workspace: &mut Workspace,
-    args: ItemMoveArgs,
+    args: TaskMoveArgs,
     to: TaskState,
 ) -> anyhow::Result<()> {
-    let ids: Vec<TaskId> = if args.items.is_empty() {
-        vec![choose_item(workspace, mode, None, Scope::Live)?]
+    let ids: Vec<TaskId> = if args.tasks.is_empty() {
+        vec![choose_task(workspace, mode, None, Scope::Live)?]
     } else {
         let mut ids = Vec::new();
-        for item in &args.items {
+        for item in &args.tasks {
             let id = workspace.resolve_task(item)?;
             if !ids.contains(&id) {
                 ids.push(id);
@@ -415,7 +419,7 @@ fn archive_finished(
 ) -> anyhow::Result<()> {
     let ids: Vec<TaskId> = {
         let state = workspace.state();
-        sorted_views(state, Scope::Live, ItemOrder::Priority)
+        sorted_views(state, Scope::Live, TaskOrder::Priority)
             .into_iter()
             .filter(|view| states.contains(&view.state()))
             .map(|view| view.id())
@@ -469,7 +473,7 @@ fn show(json: bool, mode: Mode, workspace: &Workspace, id: TaskId) -> anyhow::Re
             let shown = ArchivedShown {
                 summary: view::summary(state, &graph, TaskEntry::Archived(stub)),
                 archived_at: view::timestamp(stub.archived_at()),
-                note: "archived: body and discussion load from the log on demand; `wf item unarchive` restores the item",
+                note: "archived: body and discussion load from the log on demand; `wf task unarchive` restores the item",
             };
             emit_paged(json, mode, &shown, |archived| {
                 format!(
@@ -505,9 +509,9 @@ fn edit(
     json: bool,
     mode: Mode,
     workspace: &mut Workspace,
-    args: ItemEditArgs,
+    args: TaskEditArgs,
 ) -> anyhow::Result<()> {
-    let id = choose_item(workspace, mode, args.item.clone(), Scope::Live)?;
+    let id = choose_task(workspace, mode, args.item.clone(), Scope::Live)?;
     let changes = {
         let state = workspace.state();
         let TaskEntry::Live(item) = state.task(id).expect("resolved ids exist") else {
@@ -569,7 +573,7 @@ fn edit(
     done(json, format!("edited #{}", id.short()), &event, Some(id))
 }
 
-fn check(json: bool, workspace: &mut Workspace, args: ItemCheckArgs) -> anyhow::Result<()> {
+fn check(json: bool, workspace: &mut Workspace, args: TaskCheckArgs) -> anyhow::Result<()> {
     let id = workspace.resolve_task(&args.item)?;
     let ticked = !args.remove;
     let (changes, message) = {
@@ -645,7 +649,7 @@ fn check(json: bool, workspace: &mut Workspace, args: ItemCheckArgs) -> anyhow::
 }
 
 /// Refuses a `--lane` that no item can have, instead of listing nothing.
-fn check_list_filters(state: &State, args: &ItemFilterArgs) -> anyhow::Result<()> {
+fn check_list_filters(state: &State, args: &TaskFilterArgs) -> anyhow::Result<()> {
     let policy = &state.policy().expect("a workforce has a policy").policy;
     if let Some(lane) = &args.lane
         && !policy.lanes.contains_key(lane)
@@ -661,7 +665,7 @@ fn check_list_filters(state: &State, args: &ItemFilterArgs) -> anyhow::Result<()
 /// The items the `--for` agent would be given, when the filters name one.
 fn dispatchable_items(
     workspace: &Workspace,
-    filters: &ItemFilterArgs,
+    filters: &TaskFilterArgs,
 ) -> anyhow::Result<Option<BTreeSet<TaskId>>> {
     let Some(name) = &filters.for_agent else {
         return Ok(None);
@@ -687,7 +691,7 @@ fn dispatchable_items(
 
 fn passes_filters(
     summary: &ItemSummary,
-    filters: &ItemFilterArgs,
+    filters: &TaskFilterArgs,
     dispatchable: Option<&BTreeSet<TaskId>>,
 ) -> bool {
     (filters.state.is_empty() || filters.state.contains(&summary.state))
@@ -706,7 +710,7 @@ fn passes_filters(
         && dispatchable.is_none_or(|offered| offered.contains(&summary.id))
 }
 
-fn search(json: bool, workspace: &Workspace, args: ItemSearchArgs) -> anyhow::Result<()> {
+fn search(json: bool, workspace: &Workspace, args: TaskSearchArgs) -> anyhow::Result<()> {
     let state = workspace.state();
     check_list_filters(state, &args.filters)?;
     let query = Query::parse(&args.query.join(" "), SearchedText::FullText)
@@ -735,9 +739,9 @@ fn link(
     json: bool,
     mode: Mode,
     workspace: &mut Workspace,
-    args: ItemLinkArgs,
+    args: TaskLinkArgs,
 ) -> anyhow::Result<()> {
-    let id = choose_item(workspace, mode, args.item, Scope::Live)?;
+    let id = choose_task(workspace, mode, args.item, Scope::Live)?;
     let (depends_on_change, message) = if let Some(target) = args.depends_on {
         depends_on(id, workspace.resolve_task(&target)?)
     } else if let Some(target) = args.remove_depends_on {
@@ -763,7 +767,7 @@ fn link(
     done(json, message, &event, Some(id))
 }
 
-/// What `wf item link` can do, when the picker asks.
+/// What `wf task link` can do, when the picker asks.
 #[derive(Clone, Copy)]
 enum LinkAction {
     DependsOn,
@@ -884,30 +888,30 @@ mod tests {
         let urgent = add(&mut state, "Urgent", Some(Priority::P0));
         let unprioritized = add(&mut state, "Unprioritized", None);
         let high = add(&mut state, "High", Some(Priority::P1));
-        let sorted = |state: &State, order: ItemOrder| -> Vec<TaskId> {
+        let sorted = |state: &State, order: TaskOrder| -> Vec<TaskId> {
             sorted_views(state, Scope::Live, order)
                 .into_iter()
                 .map(|view| view.id())
                 .collect()
         };
         assert_eq!(
-            sorted(&state, ItemOrder::Priority),
+            sorted(&state, TaskOrder::Priority),
             [urgent, high, low, unprioritized]
         );
         assert_eq!(
-            sorted(&state, ItemOrder::Created),
+            sorted(&state, TaskOrder::Created),
             [low, urgent, unprioritized, high]
         );
         apply(&mut state, merged(high, commit(1), commit(2)));
         apply(&mut state, merged(low, commit(3), commit(4)));
         assert_eq!(
-            sorted(&state, ItemOrder::Merged),
+            sorted(&state, TaskOrder::Merged),
             [high, low, urgent, unprioritized],
             "merged items in the order they went in, the rest by priority"
         );
         apply(&mut state, merged(high, commit(5), commit(6)));
         assert_eq!(
-            sorted(&state, ItemOrder::Merged),
+            sorted(&state, TaskOrder::Merged),
             [low, high, urgent, unprioritized],
             "by the latest merge"
         );

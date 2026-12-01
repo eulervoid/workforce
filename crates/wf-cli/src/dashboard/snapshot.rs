@@ -21,7 +21,7 @@ use wf_daemon::proto::HeldPermission;
 
 use super::app::{Request, Scroll};
 use super::diff::{LineComment, PostedComment};
-use crate::cli::{ItemGrouping, ItemOrder};
+use crate::cli::{TaskGrouping, TaskOrder};
 use crate::commands::sorted_views;
 use crate::transcript::Format;
 use crate::view::{Flag, ItemGroup, ItemRefView};
@@ -314,7 +314,7 @@ impl std::ops::Deref for SessionInfo {
 pub enum InView {
     /// The definition of an agent and how it is doing.
     Agent { id: AgentId, text: String },
-    /// The item as `wf item show` prints it.
+    /// The item as `wf task show` prints it.
     Item {
         id: TaskId,
         text: String,
@@ -391,12 +391,12 @@ pub enum Listing {
     Agents,
 }
 
-/// How the items are listed: `wf item list --group-by --sort`, or `wf item search` when there
+/// How the items are listed: `wf task list --group-by --sort`, or `wf task search` when there
 /// is something to search for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ItemListing {
-    pub grouping: ItemGrouping,
-    pub order: ItemOrder,
+    pub grouping: TaskGrouping,
+    pub order: TaskOrder,
     /// Only the items with all of its words are listed.
     pub search: Option<Query>,
 }

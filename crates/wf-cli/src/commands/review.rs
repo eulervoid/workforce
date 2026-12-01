@@ -8,7 +8,7 @@ use wf_core::session::{CommitId, SessionRole, Verdict};
 
 use super::comment::comment_why;
 use super::done;
-use super::item::{Scope, choose_item};
+use super::task::{Scope, choose_task};
 use crate::cli::*;
 use crate::interactive::Mode;
 use crate::workspace::Workspace;
@@ -28,7 +28,7 @@ pub(crate) fn review(
     let item = match (&args.item, &own_session) {
         (Some(text), _) => workspace.resolve_task(text)?,
         (None, Some((_, item, _))) => *item,
-        (None, None) => choose_item(workspace, mode, None, Scope::Live)?,
+        (None, None) => choose_task(workspace, mode, None, Scope::Live)?,
     };
     let commit = match &own_session {
         Some((_, own, SessionRole::Review { commit, .. })) if *own == item => *commit,

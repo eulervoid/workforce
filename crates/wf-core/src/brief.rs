@@ -615,7 +615,7 @@ impl WorkBrief {
             "## How to work\n\n\
              - You are in your own clone of the repository, on the branch `{branch}`, started from `{target}`. Work only here.\n\
              - Commit small and often: only commits carry over to a later session.\n\
-             - Tick each step as soon as it is done, not all at the end: `wf item check {item} <number>`\n\
+             - Tick each step as soon as it is done, not all at the end: `wf task check {item} <number>`\n\
              - Report while you work: `wf comment {item} \"<what you chose, what you rejected, and why>\" --step <number>`\n  \
              - Add `--done` to also tick the step; leave out `--step` to report on the whole item.\n  \
              - Each report must make sense on its own. Write markdown: `code` for names, paths and commands.\n\
@@ -971,7 +971,7 @@ pub fn checks_failed_nudge(item: TaskId, comment: &str, failures: &str) -> Strin
 /// How the work and review briefs tell to write down what lies beside the item, so that the
 /// principal reads it before anything starts.
 const DRAFT_TASK: &str = "Write it down as a draft task, one for each thing, which waits for your \
-     principal: `wf item add --draft --title '<what is wrong>' --body '<what someone without your \
+     principal: `wf task add --draft --title '<what is wrong>' --body '<what someone without your \
      context needs to act on it>'`.";
 
 /// The last rule of every brief.
@@ -1148,13 +1148,13 @@ mod tests {
         assert!(!text.contains("change request"), "{text}");
         assert!(!text.contains("wf check"), "{text}");
         for command in [
-            "wf item check k3f9ab",
+            "wf task check k3f9ab",
             "wf comment k3f9ab",
             "wf work submit",
             "--block",
             "wf work release",
             "wf work brief",
-            "wf item add --draft",
+            "wf task add --draft",
         ] {
             assert!(text.contains(command), "{command}");
         }
@@ -1249,7 +1249,7 @@ mod tests {
             "--approve",
             "--request-changes",
             "--escalate",
-            "wf item add --draft",
+            "wf task add --draft",
         ] {
             assert!(text.contains(command), "{command}");
         }

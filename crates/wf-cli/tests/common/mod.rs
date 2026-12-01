@@ -115,7 +115,7 @@ impl Sandbox {
     }
 
     pub fn add(&self, args: &[&str]) -> String {
-        let mut all = vec!["item", "add"];
+        let mut all = vec!["task", "add"];
         all.extend_from_slice(args);
         self.json(&all)["id"].as_str().unwrap().to_string()
     }
@@ -178,7 +178,7 @@ pub fn short(id: &str) -> &str {
     &id[..6]
 }
 
-/// The comments in the activity of an item `wf item show --json` printed, oldest first: comments
+/// The comments in the activity of an item `wf task show --json` printed, oldest first: comments
 /// of their own and the reasons given with moves and verdicts, each with the text of its entry.
 pub fn comments(shown: &Value) -> Value {
     Value::Array(
