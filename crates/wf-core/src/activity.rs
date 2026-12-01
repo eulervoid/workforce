@@ -7,12 +7,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::body::StepId;
 use crate::crdt::SetChange;
 use crate::event::{
-    Change, CommentKind, Event, EventBody, SessionEnded, SessionTime, SessionUsage,
+    BundleChange, Change, CommentKind, Event, EventBody, SessionEnded, SessionTime, SessionUsage,
 };
 use crate::hlc::Hlc;
 use crate::id::{CommentId, EventId, HashId, ItemId, MIN_PREFIX_LEN, SessionId, TaskId};
 use crate::identity::Actor;
-use crate::item::{TaskEntry, TaskState};
+use crate::item::{BundleState, TaskEntry, TaskState};
 use crate::refs;
 use crate::session::{CommitId, EndReason, SessionRole, Verdict};
 use crate::state::State;
@@ -49,6 +49,12 @@ pub enum Activity {
         body: String,
     },
     DependsOn(SetChange<TaskId>),
+    /// A move of a bundle; it gates its members and never moves them.
+    BundleMoved {
+        to: BundleState,
+        because: Option<CommentId>,
+    },
+    BundleEdited(BundleChange),
     Archived,
     Unarchived,
     SessionStarted {
@@ -166,6 +172,42 @@ impl State {
                     referenced_in(event.id().into(), referenced_here(&created.body));
                     continue;
                 }
+                EventBody::BundleCreated(_) if ItemId::from(event.id()) == item => {
+                    Activity::Created
+                }
+                EventBody::BundleCreated(created) => {
+                    referenced_in(event.id().into(), referenced_here(&created.body));
+                    continue;
+                }
+                EventBody::BundleEdited(edited) if ItemId::from(edited.bundle) == item => {
+                    for change in &edited.changes {
+                        entries.push(Entry {
+                            event: event.id(),
+                            at: content.hlc,
+                            by: by.clone(),
+                            activity: Activity::BundleEdited(change.clone()),
+                        });
+                    }
+                    continue;
+                }
+                EventBody::BundleEdited(edited) => {
+                    let referenced = edited
+                        .changes
+                        .iter()
+                        .flat_map(|change| match change {
+                            BundleChange::Body(body) => referenced_here(body),
+                            BundleChange::Title(_) | BundleChange::Priority(_) => BTreeSet::new(),
+                        })
+                        .collect();
+                    referenced_in(edited.bundle.into(), referenced);
+                    continue;
+                }
+                EventBody::BundleMoved(moved) if ItemId::from(moved.bundle) == item => {
+                    Activity::BundleMoved {
+                        to: moved.to,
+                        because: moved.because,
+                    }
+                }
                 EventBody::Commented(comment) if comment.item == item => Activity::Commented {
                     comment: event.id().into(),
                     kind: comment.kind,
@@ -211,7 +253,8 @@ impl State {
                             | Change::Requires(_)
                             | Change::ReviewLevel(_)
                             | Change::StepDone { .. }
-                            | Change::RecoveryLevel(_) => Activity::Edited(change.clone()),
+                            | Change::RecoveryLevel(_)
+                            | Change::Bundle(_) => Activity::Edited(change.clone()),
                         };
                         entries.push(Entry {
                             event: event.id(),
@@ -235,7 +278,8 @@ impl State {
                             | Change::Requires(_)
                             | Change::ReviewLevel(_)
                             | Change::StepDone { .. }
-                            | Change::RecoveryLevel(_) => BTreeSet::new(),
+                            | Change::RecoveryLevel(_)
+                            | Change::Bundle(_) => BTreeSet::new(),
                         })
                         .collect();
                     referenced_in(edited.task.into(), referenced);
@@ -306,6 +350,7 @@ impl State {
                 | EventBody::SessionEnded(_)
                 | EventBody::Reviewed(_)
                 | EventBody::Merged(_)
+                | EventBody::BundleMoved(_)
                 | EventBody::TargetMoved(_)
                 | EventBody::MergeClaimed(_)
                 | EventBody::CheckRun(_)
@@ -347,6 +392,16 @@ impl State {
             EventBody::TaskCreated(created) => {
                 ItemId::from(event.id()) == item || mentions(&created.body)
             }
+            EventBody::BundleCreated(created) => {
+                ItemId::from(event.id()) == item || mentions(&created.body)
+            }
+            EventBody::BundleEdited(edited) => {
+                ItemId::from(edited.bundle) == item
+                    || edited.changes.iter().any(|change| match change {
+                        BundleChange::Body(body) => mentions(body),
+                        BundleChange::Title(_) | BundleChange::Priority(_) => false,
+                    })
+            }
             EventBody::Commented(comment) => comment.item == item || mentions(&comment.text),
             EventBody::TaskEdited(edited) => {
                 ItemId::from(edited.task) == item
@@ -359,7 +414,8 @@ impl State {
                         | Change::Requires(_)
                         | Change::ReviewLevel(_)
                         | Change::StepDone { .. }
-                        | Change::RecoveryLevel(_) => false,
+                        | Change::RecoveryLevel(_)
+                        | Change::Bundle(_) => false,
                     })
             }
             EventBody::TaskMoved(moved) => {
@@ -384,7 +440,8 @@ impl State {
             | EventBody::SessionEnded(_)
             | EventBody::Reviewed(_)
             | EventBody::Merged(_)
-            | EventBody::MergeClaimed(_) => self.item_of(event) == Some(item),
+            | EventBody::MergeClaimed(_)
+            | EventBody::BundleMoved(_) => self.item_of(event) == Some(item),
             EventBody::Genesis(_)
             | EventBody::TargetMoved(_)
             | EventBody::PolicySet(_)
@@ -409,7 +466,9 @@ impl State {
     /// The item an event is about, if it is about one.
     pub fn item_of(&self, event: &Event) -> Option<ItemId> {
         match &event.content.body {
-            EventBody::TaskCreated(_) => Some(event.id().into()),
+            EventBody::TaskCreated(_) | EventBody::BundleCreated(_) => Some(event.id().into()),
+            EventBody::BundleEdited(edited) => Some(edited.bundle.into()),
+            EventBody::BundleMoved(moved) => Some(moved.bundle.into()),
             EventBody::Commented(comment) => Some(comment.item),
             EventBody::TaskMoved(moved) => Some(moved.task.into()),
             EventBody::TaskEdited(edited) => Some(edited.task.into()),

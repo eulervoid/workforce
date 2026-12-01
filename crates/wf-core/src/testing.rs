@@ -6,18 +6,18 @@ use crate::autonomy::Autonomy;
 use crate::body::StepId;
 use crate::crdt::SetChange;
 use crate::event::{
-    AgentDefined, Change, CommentKind, Commented, DeviceBound, DeviceProfile, Event, EventBody,
+    AgentDefined, BundleChange, BundleCreated, BundleEdited, BundleMoved, Change, CommentKind, Commented, DeviceBound, DeviceProfile, Event, EventBody,
     EventBuilder, ForkAnnounced, ForkPoint, Genesis, HoldLifted, HoldPlaced, InviteCreated,
     InviteKind, ItemRef, MemberAccepted, MemberJoined, MentionsRead, PolicySet, SessionEnded,
     SessionStarted, SessionUsage, TaskCreated, TaskEdited, TaskLinked, TaskMoved, WorkforceRenamed,
 };
 use crate::hold::HoldScope;
-use crate::id::{CommentId, EventId, ItemId, SessionId, TaskId, WorkforceId};
+use crate::id::{BundleId, CommentId, EventId, ItemId, SessionId, TaskId, WorkforceId};
 use crate::identity::{
     Actor, AgentId, DeviceSigner, InviteSigner, MemberSeed, PrincipalSigner, Signed,
 };
 use crate::item::Priority;
-pub use crate::item::TaskState;
+pub use crate::item::{BundleState, TaskState};
 use crate::name::{AgentName, Handle, HarnessName, LaneName, ReviewLevelName};
 use crate::policy::DEFAULT_POLICY_TOML;
 use crate::session::{CommitId, EndReason, SessionRole, Verdict};
@@ -437,6 +437,35 @@ pub fn edit(item: TaskId, change: Change) -> EventBody {
     })
 }
 
+pub fn create_bundle(title: &str, state: BundleState) -> EventBody {
+    EventBody::BundleCreated(BundleCreated {
+        title: title.into(),
+        body: String::new(),
+        priority: Some(Priority::DEFAULT),
+        state,
+    })
+}
+
+pub fn bundle_moved(bundle: BundleId, to: BundleState) -> EventBody {
+    EventBody::BundleMoved(BundleMoved {
+        bundle,
+        to,
+        because: None,
+    })
+}
+
+pub fn edit_bundle(bundle: BundleId, change: BundleChange) -> EventBody {
+    EventBody::BundleEdited(BundleEdited {
+        bundle,
+        changes: vec![change],
+    })
+}
+
+/// Puts `task` in `bundle`, or takes it out of its bundle for `None`.
+pub fn put_in_bundle(task: TaskId, bundle: Option<BundleId>) -> EventBody {
+    edit(task, Change::Bundle(bundle))
+}
+
 pub fn archive(item: impl Into<ItemId>) -> EventBody {
     EventBody::ItemArchived(ItemRef { item: item.into() })
 }
@@ -738,6 +767,16 @@ pub fn golden_state() -> State {
             max_sessions: 3,
         }),
     );
+    let bundle: BundleId = apply(
+        &mut parent,
+        0,
+        2_014,
+        create_bundle("Durations", BundleState::Draft),
+    )
+    .id()
+    .into();
+    apply(&mut parent, 0, 2_015, put_in_bundle(task, Some(bundle)));
+    apply(&mut parent, 0, 2_016, bundle_moved(bundle, BundleState::Open));
 
     // A new principal founds the fork, so the old one becomes an alias.
     let fork_founder = PrincipalSigner::from_bytes(&[200; 32]).unwrap();

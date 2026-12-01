@@ -1,4 +1,5 @@
 mod activity;
+mod bundles;
 mod claims;
 mod comments;
 mod convergence;

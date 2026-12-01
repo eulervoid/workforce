@@ -14,7 +14,7 @@ pub enum Priority {
 }
 
 impl Priority {
-    /// What `wf item add` gives an item when none is asked for.
+    /// What `wf task add` gives an item when none is asked for.
     pub const DEFAULT: Priority = Priority::P2;
 }
 
@@ -130,13 +130,88 @@ impl<'de> Deserialize<'de> for TaskState {
     }
 }
 
+/// The state of a bundle. It gates the bundle's members and never moves them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum BundleState {
+    /// Being planned: its open members are held.
+    Draft,
+    /// Running: its members go as their own state and readiness say.
+    Open,
+    /// Finished: its open members are held, and flagged.
+    Done,
+    /// Dropped: its open members are held, and flagged.
+    Cancelled,
+}
+
+impl BundleState {
+    /// Every state, in the order they are listed in.
+    pub const ALL: [BundleState; 4] = [
+        BundleState::Draft,
+        BundleState::Open,
+        BundleState::Done,
+        BundleState::Cancelled,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            BundleState::Draft => "draft",
+            BundleState::Open => "open",
+            BundleState::Done => "done",
+            BundleState::Cancelled => "cancelled",
+        }
+    }
+
+    pub fn is_terminal(self) -> bool {
+        match self {
+            BundleState::Done | BundleState::Cancelled => true,
+            BundleState::Draft | BundleState::Open => false,
+        }
+    }
+}
+
+impl fmt::Display for BundleState {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.name())
+    }
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[error("`{0}` is not a state of a bundle; one of draft, open, done, cancelled")]
+pub struct BundleStateError(pub String);
+
+impl FromStr for BundleState {
+    type Err = BundleStateError;
+
+    fn from_str(text: &str) -> Result<Self, BundleStateError> {
+        BundleState::ALL
+            .into_iter()
+            .find(|state| state.name() == text)
+            .ok_or_else(|| BundleStateError(text.to_string()))
+    }
+}
+
+/// By name, in every encoding, as for [`TaskState`].
+impl Serialize for BundleState {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.name())
+    }
+}
+
+impl<'de> Deserialize<'de> for BundleState {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer)?
+            .parse()
+            .map_err(serde::de::Error::custom)
+    }
+}
+
 use std::collections::BTreeMap;
 
 use crate::body::{Body, Step, StepId};
 use crate::crdt::{AddWinsSet, Lww, Stamp};
 use crate::event::{CheckRun, CommentKind};
 use crate::hlc::Hlc;
-use crate::id::{CommentId, EventId, HashId, ItemId, SessionId, TaskId};
+use crate::id::{BundleId, CommentId, EventId, HashId, ItemId, SessionId, TaskId};
 use crate::identity::{Actor, DeviceKey, PrincipalKey};
 use crate::name::{Label, LaneName, RecoveryLevelName, Requirement, ReviewLevelName};
 use crate::policy::Policy;
@@ -418,6 +493,8 @@ pub struct Task {
     pub(crate) merge_claims: BTreeMap<EventId, MergeClaim>,
     /// What each run of the checks on the merge of its work took, by the event that says it.
     pub(crate) check_runs: BTreeMap<EventId, CheckRun>,
+    /// The bundle it is in, if any.
+    pub(crate) bundle: Lww<Option<BundleId>>,
 }
 
 impl Task {
@@ -446,7 +523,7 @@ impl Task {
         self.item.title()
     }
 
-    /// The order of `wf item list`: by priority, `P0` first and tasks without one last, then by
+    /// The order of `wf task list`: by priority, `P0` first and tasks without one last, then by
     /// creation.
     pub fn cmp_by_priority(&self, other: &Task) -> std::cmp::Ordering {
         let key = |task: &Task| {
@@ -516,6 +593,11 @@ impl Task {
 
     pub fn depends_on(&self) -> &AddWinsSet<TaskId> {
         &self.depends_on
+    }
+
+    /// The bundle the task is in, if any.
+    pub fn bundle(&self) -> Option<BundleId> {
+        *self.bundle.value()
     }
 
     pub fn verdicts(&self) -> &BTreeMap<EventId, Review> {
@@ -608,7 +690,75 @@ impl Task {
             merges: BTreeMap::new(),
             merge_claims: BTreeMap::new(),
             check_runs: BTreeMap::new(),
+            bundle: Lww::new(None, stamp),
         }
+    }
+}
+
+/// A folded bundle: the item, its priority and its state. It holds no list of its members: a
+/// task names its bundle.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Bundle {
+    pub(crate) item: Item,
+    pub(crate) state: Lww<BundleState>,
+    pub(crate) priority: Lww<Option<Priority>>,
+}
+
+impl Bundle {
+    pub(crate) fn new(
+        id: BundleId,
+        author: Actor,
+        stamp: Stamp,
+        created: &crate::event::BundleCreated,
+    ) -> Self {
+        Self {
+            item: Item::new(id.into(), author, stamp, &created.title, &created.body),
+            state: Lww::new(created.state, stamp),
+            priority: Lww::new(created.priority, stamp),
+        }
+    }
+
+    /// What it shares with every item: title, body, comments, marks.
+    pub fn item(&self) -> &Item {
+        &self.item
+    }
+
+    pub fn id(&self) -> BundleId {
+        BundleId::from_bytes(*self.item.id.as_bytes())
+    }
+
+    pub fn title(&self) -> &str {
+        self.item.title()
+    }
+
+    pub fn created(&self) -> Hlc {
+        self.item.created
+    }
+
+    pub fn state(&self) -> BundleState {
+        *self.state.value()
+    }
+
+    pub fn priority(&self) -> Option<Priority> {
+        *self.priority.value()
+    }
+
+    /// When the bundle last changed state.
+    pub fn moved(&self) -> Stamp {
+        self.state.stamp()
+    }
+
+    /// The order of `wf bundle list`, as [`Task::cmp_by_priority`].
+    pub fn cmp_by_priority(&self, other: &Bundle) -> std::cmp::Ordering {
+        let key = |bundle: &Bundle| {
+            (
+                bundle.priority().is_none(),
+                bundle.priority(),
+                bundle.created(),
+                bundle.id(),
+            )
+        };
+        key(self).cmp(&key(other))
     }
 }
 

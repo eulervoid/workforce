@@ -18,8 +18,8 @@ use serde_json::Value;
 use crate::body::{Body, StepId};
 use crate::crdt::SetChange;
 use crate::event::{
-    Change, EVENT_VERSION, Event, EventBody, EventBuilder, EventContent, EventError, Genesis,
-    ItemRef, TaskCreated, TaskLinked, TaskMoved,
+    BundleChange, Change, EVENT_VERSION, Event, EventBody, EventBuilder, EventContent, EventError,
+    Genesis, ItemRef, TaskCreated, TaskLinked, TaskMoved,
 };
 use crate::hlc::Hlc;
 use crate::id::{
@@ -799,6 +799,7 @@ fn rename_body(body: &EventBody, rename: &impl Fn(EventId) -> EventId) -> EventB
         | EventBody::ForkAnnounced(_)
         | EventBody::TaskCreated(_)
         | EventBody::TargetMoved(_)
+        | EventBody::BundleCreated(_)
         | EventBody::HoldPlaced(_)
         | EventBody::Unknown { .. } => body.clone(),
         EventBody::HoldLifted(lifted) => EventBody::HoldLifted(crate::event::HoldLifted {
@@ -822,6 +823,9 @@ fn rename_body(body: &EventBody, rename: &impl Fn(EventId) -> EventId) -> EventB
                     | Change::ReviewLevel(_)
                     | Change::StepDone { .. }
                     | Change::RecoveryLevel(_) => {}
+                    Change::Bundle(bundle) => {
+                        *bundle = bundle.map(|bundle| rename_id(bundle, rename));
+                    }
                 }
             }
             EventBody::TaskEdited(edited)
@@ -887,6 +891,15 @@ fn rename_body(body: &EventBody, rename: &impl Fn(EventId) -> EventId) -> EventB
             claimed.task = item(claimed.task);
             EventBody::MergeClaimed(claimed)
         }
+        EventBody::BundleEdited(edited) => EventBody::BundleEdited(crate::event::BundleEdited {
+            bundle: rename_id(edited.bundle, rename),
+            changes: edited.changes.clone(),
+        }),
+        EventBody::BundleMoved(moved) => EventBody::BundleMoved(crate::event::BundleMoved {
+            bundle: rename_id(moved.bundle, rename),
+            to: moved.to,
+            because: moved.because.map(|comment| rename_id(comment, rename)),
+        }),
         EventBody::CheckRun(run) => EventBody::CheckRun(crate::event::CheckRun {
             task: item(run.task),
             stage: match run.stage {
@@ -917,7 +930,9 @@ impl Rewriter {
         let mut comments: BTreeMap<ItemId, Vec<CommentId>> = BTreeMap::new();
         for event in events {
             match &event.body {
-                OldBody::Carried(EventBody::TaskCreated(_)) => items.push(ItemId::from(event.id)),
+                OldBody::Carried(EventBody::TaskCreated(_) | EventBody::BundleCreated(_)) => {
+                    items.push(ItemId::from(event.id))
+                }
                 OldBody::Carried(EventBody::Commented(comment)) => comments
                     .entry(comment.item)
                     .or_default()
@@ -966,10 +981,27 @@ impl Rewriter {
                         | Change::Labels(_)
                         | Change::Requires(_)
                         | Change::ReviewLevel(_)
-                        | Change::RecoveryLevel(_) => {}
+                        | Change::RecoveryLevel(_)
+                        | Change::Bundle(_) => {}
                     }
                 }
                 EventBody::TaskEdited(edited)
+            }
+            EventBody::BundleCreated(mut created) => {
+                created.title = self.text(&created.title);
+                created.body = self.text(&created.body);
+                EventBody::BundleCreated(created)
+            }
+            EventBody::BundleEdited(mut edited) => {
+                for change in &mut edited.changes {
+                    match change {
+                        BundleChange::Title(text) | BundleChange::Body(text) => {
+                            *text = self.text(text)
+                        }
+                        BundleChange::Priority(_) => {}
+                    }
+                }
+                EventBody::BundleEdited(edited)
             }
             EventBody::Commented(mut comment) => {
                 comment.text = self.text(&comment.text);
@@ -998,6 +1030,7 @@ impl Rewriter {
             | EventBody::Merged(_)
             | EventBody::TargetMoved(_)
             | EventBody::MergeClaimed(_)
+            | EventBody::BundleMoved(_)
             | EventBody::CheckRun(_)
             | EventBody::MentionsRead(_)
             | EventBody::HoldPlaced(_)

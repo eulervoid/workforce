@@ -9,9 +9,9 @@ use crate::crdt::{Lww, Stamp};
 use crate::event::{AgentDefined, DeviceProfile, Event, EventBody, EventBuilder, InviteKind};
 use crate::hlc::Hlc;
 use crate::hold::Hold;
-use crate::id::{EventId, HashId, ItemId, SessionId, TaskId, WorkforceId};
+use crate::id::{BundleId, EventId, HashId, ItemId, SessionId, TaskId, WorkforceId};
 use crate::identity::{Actor, AgentId, DeviceKey, InviteKey, PrincipalKey, Role};
-use crate::item::{Item, Task, TaskEntry};
+use crate::item::{Bundle, Item, Task, TaskEntry};
 use crate::name::{AgentName, Handle, HarnessName, LaneName, Requirement};
 use crate::policy::{DEFAULT_POLICY_TOML, Policy, PolicyError};
 use crate::session::{CommitId, Session, SessionRole};
@@ -303,6 +303,7 @@ pub(crate) struct Workforce {
     /// `None` once removed, so events of its sessions stay valid in any order.
     pub(crate) agents: BTreeMap<AgentId, Lww<Option<AgentDefinition>>>,
     pub(crate) tasks: BTreeMap<TaskId, Task>,
+    pub(crate) bundles: BTreeMap<BundleId, Bundle>,
     pub(crate) sessions: BTreeMap<SessionId, Session>,
     /// The ids of the sessions of each item, kept by the fold next to `sessions`.
     pub(crate) sessions_by_item: BTreeMap<TaskId, BTreeSet<SessionId>>,
@@ -732,15 +733,59 @@ impl State {
             .then_some(task)
     }
 
+    /// The bundle an item id names, if the item is a bundle, checked once as
+    /// [`State::task_id`] checks a task.
+    pub fn bundle_id(&self, item: ItemId) -> Option<BundleId> {
+        let bundle = BundleId::from_bytes(*item.as_bytes());
+        self.workforce
+            .as_ref()?
+            .bundles
+            .contains_key(&bundle)
+            .then_some(bundle)
+    }
+
+    /// A bundle, also when it is archived.
+    pub fn bundle(&self, id: BundleId) -> Option<&Bundle> {
+        self.workforce.as_ref()?.bundles.get(&id)
+    }
+
+    /// Every bundle, the archived ones too, ordered by id.
+    pub fn bundles(&self) -> impl Iterator<Item = &Bundle> {
+        self.workforce
+            .iter()
+            .flat_map(|workforce| workforce.bundles.values())
+    }
+
+    /// The bundles that are not archived.
+    pub fn live_bundles(&self) -> impl Iterator<Item = &Bundle> {
+        self.bundles()
+            .filter(|bundle| bundle.item().archived_at().is_none())
+    }
+
+    /// The tasks in `bundle`, archived ones too, ordered by id.
+    pub fn bundle_members(&self, bundle: BundleId) -> impl Iterator<Item = &Task> {
+        self.tasks_including_archived()
+            .filter(move |task| task.bundle() == Some(bundle))
+    }
+
+    /// The bundle `task` is in, if it is in one that exists.
+    pub fn bundle_of(&self, task: &Task) -> Option<&Bundle> {
+        self.bundle(task.bundle()?)
+    }
+
     /// The item with this id, whatever its kind, also when it is archived.
     pub fn item(&self, id: ItemId) -> Option<&Item> {
-        let task = self.task_id(id)?;
-        self.task_including_archived(task).map(Task::item)
+        match self.task_id(id) {
+            Some(task) => self.task_including_archived(task).map(Task::item),
+            None => self.bundle(self.bundle_id(id)?).map(Bundle::item),
+        }
     }
 
     /// Every item, whatever its kind, also the archived ones.
     pub fn items(&self) -> impl Iterator<Item = &Item> {
-        self.tasks_including_archived().map(Task::item)
+        self.tasks_including_archived()
+            .map(Task::item)
+            .chain(self.bundles().map(Bundle::item))
     }
 
     /// Every item that is not archived, whatever its kind.

@@ -7,7 +7,7 @@ use serde::Serialize;
 use wf_core::activity::{Activity, Entry};
 use wf_core::body::{Body, BodyPart, StepId};
 use wf_core::crdt::SetChange;
-use wf_core::event::{Change, CommentKind, Event};
+use wf_core::event::{BundleChange, Change, CommentKind, Event};
 use wf_core::graph::{DependencyGraph, Readiness};
 use wf_core::id::{CommentId, HashId, ItemId, TaskId};
 use wf_core::identity::Actor;
@@ -432,6 +432,29 @@ pub(super) fn activity_views(state: &State, item: &Task, entries: &[Entry]) -> V
                 views.push(view);
                 continue;
             }
+            Activity::BundleMoved { to, because } => {
+                let mut view = ActivityView {
+                    at,
+                    by,
+                    kind: ActivityKind::Moved,
+                    summary: format!("moved to {to}"),
+                    comment: None,
+                    text: None,
+                    usage: None,
+                };
+                attach_reason(&mut views, &mut view, *because);
+                views.push(view);
+                continue;
+            }
+            Activity::BundleEdited(change) => (
+                ActivityKind::Edited,
+                match change {
+                    BundleChange::Title(title) => format!("renamed it to \"{title}\""),
+                    BundleChange::Body(_) => "edited the body".to_string(),
+                    BundleChange::Priority(Some(priority)) => format!("set priority {priority}"),
+                    BundleChange::Priority(None) => "cleared the priority".to_string(),
+                },
+            ),
             Activity::Reviewed {
                 commit,
                 verdict,
@@ -659,6 +682,8 @@ fn edit_summary(body: &Body, change: &Change) -> (String, Option<String>) {
         Change::ReviewLevel(None) => "review → the policy's level for tasks".to_string(),
         Change::RecoveryLevel(Some(level)) => format!("recovery → {level}"),
         Change::RecoveryLevel(None) => "recovery → the policy's level for tasks".to_string(),
+        Change::Bundle(Some(bundle)) => format!("put it in bundle {}", item_label(bundle)),
+        Change::Bundle(None) => "took it out of its bundle".to_string(),
         Change::StepDone { step, done } => {
             let verb = if *done { "checked" } else { "unchecked" };
             return match step_ref(body, *step) {

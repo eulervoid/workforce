@@ -14,7 +14,7 @@ const FIXTURE: &str = include_str!("golden_bodies.txt");
 
 /// Every tag of `mod tag`. A tag missing here is not covered; the test below fails for one that
 /// has no line.
-const ALL_TAGS: [u16; 29] = [
+const ALL_TAGS: [u16; 32] = [
     tag::GENESIS,
     tag::POLICY_SET,
     tag::AGENT_DEFINED,
@@ -42,6 +42,9 @@ const ALL_TAGS: [u16; 29] = [
     tag::MEMBER_JOINED,
     tag::SESSION_TIME,
     tag::CHECK_RUN,
+    tag::BUNDLE_CREATED,
+    tag::BUNDLE_EDITED,
+    tag::BUNDLE_MOVED,
     tag::HOLD_PLACED,
     tag::HOLD_LIFTED,
 ];
@@ -103,6 +106,7 @@ fn bodies() -> Vec<EventBody> {
     let workforce = WorkforceId::from(EventId::of(b"workforce"));
     let item = TaskId::from_bytes([1; 32]);
     let session = SessionId::from_bytes([2; 32]);
+    let bundle = BundleId::from_bytes([7; 32]);
     let comment = CommentId::from_bytes([3; 32]);
     let commit = CommitId::Git("00112233445566778899aabbccddeeff00112233".parse().unwrap());
     let agent = AgentName::new("coder").unwrap();
@@ -400,6 +404,29 @@ fn bodies() -> Vec<EventBody> {
         }),
         EventBody::HoldLifted(HoldLifted {
             hold: EventId::of(b"hold"),
+        }),
+        EventBody::BundleCreated(BundleCreated {
+            title: "Several principals".into(),
+            body: "The goal".into(),
+            priority: Some(Priority::P1),
+            state: BundleState::Draft,
+        }),
+        EventBody::BundleEdited(BundleEdited {
+            bundle,
+            changes: vec![
+                BundleChange::Title("new".into()),
+                BundleChange::Body("plan".into()),
+                BundleChange::Priority(None),
+            ],
+        }),
+        EventBody::BundleMoved(BundleMoved {
+            bundle,
+            to: BundleState::Cancelled,
+            because: Some(comment),
+        }),
+        EventBody::TaskEdited(TaskEdited {
+            task: item,
+            changes: vec![Change::Bundle(Some(bundle)), Change::Bundle(None)],
         }),
     ]
 }

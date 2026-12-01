@@ -12,14 +12,15 @@ use serde::Serialize;
 
 use crate::body::{Body, BodyError, StepId};
 use crate::event::{
-    AgentDefined, Change, CheckStage, CommentKind, EVENT_VERSION, Event, EventBody, Genesis,
-    InviteKind, MAX_EVENT_LEN, MemberAccepted, TaskCreated, TaskEdited, TaskLinked, TaskMoved,
+    AgentDefined, BundleChange, Change, CheckStage, CommentKind, EVENT_VERSION, Event, EventBody,
+    Genesis, InviteKind, MAX_EVENT_LEN, MemberAccepted, TaskCreated, TaskEdited, TaskLinked,
+    TaskMoved,
 };
 use crate::hlc::HLC_TOLERANCE_MS;
 use crate::hold::HoldScope;
-use crate::id::{CommentId, EventId, HashId, ItemId, SessionId, TaskId, WorkforceId};
+use crate::id::{BundleId, CommentId, EventId, HashId, ItemId, SessionId, TaskId, WorkforceId};
 use crate::identity::{Actor, AgentId, DeviceKey, PrincipalKey, Role, Signed};
-use crate::item::TaskState;
+use crate::item::{BundleState, TaskState};
 use crate::name::{Handle, LaneName, RecoveryLevelName, ReviewLevelName};
 use crate::review::ReviewStatus;
 use crate::session::{EndReason, SessionRole, Verdict};
@@ -120,6 +121,12 @@ pub enum Invalid {
     UnknownItem(ItemId),
     #[error("unknown task {0}")]
     UnknownTask(TaskId),
+    #[error("unknown bundle {0}")]
+    UnknownBundle(BundleId),
+    #[error("{0} is not a bundle in the causal past of the event")]
+    BundleOutsideCausalPast(BundleId),
+    #[error("only a principal moves a bundle")]
+    BundleMovedNotByPrincipal,
     #[error("unknown session {0}")]
     UnknownSession(SessionId),
     #[error("session {0} is of another item")]
@@ -173,16 +180,26 @@ pub enum PolicyViolation {
     UnknownItem(ItemId),
     #[error("unknown task {0}")]
     UnknownTask(TaskId),
+    #[error("unknown bundle {0}")]
+    UnknownBundle(BundleId),
     #[error("a task is created `open` or `draft`, not `{0}`")]
     CreatedInState(TaskState),
+    #[error("a bundle is created `open` or `draft`, not `{0}`")]
+    BundleCreatedInState(BundleState),
+    #[error("an agent creates a bundle as a draft; the principal opens it")]
+    AgentOpensBundle,
+    #[error("#{} is archived; unarchive it to add tasks to it", .0.short())]
+    BundleArchived(BundleId),
     #[error("an item needs a priority")]
     PriorityRequired,
     #[error("{0} cannot be linked to itself")]
     LinkToSelf(TaskId),
     #[error("{from} cannot depend on {to}: that would make a cycle")]
     DependencyCycle { from: TaskId, to: TaskId },
-    #[error("only done or cancelled items can be archived, not a `{state}` one")]
+    #[error("only done or cancelled tasks can be archived, not a `{state}` one")]
     ArchiveRequiresTerminal { state: TaskState },
+    #[error("only done or cancelled bundles can be archived, not a `{state}` one")]
+    BundleArchiveRequiresTerminal { state: BundleState },
     #[error("{0} is already archived")]
     AlreadyArchived(ItemId),
     #[error("{0} is not archived")]
@@ -499,6 +516,9 @@ impl State {
             | EventBody::ItemArchived(_)
             | EventBody::ItemUnarchived(_)
             | EventBody::Commented(_)
+            | EventBody::BundleCreated(_)
+            | EventBody::BundleEdited(_)
+            | EventBody::BundleMoved(_)
             | EventBody::SessionStarted(_)
             | EventBody::SessionEnded(_)
             | EventBody::Reviewed(_)
@@ -723,6 +743,13 @@ impl State {
                 Err(Invalid::UnknownTask(*task))
             }
         };
+        let known_bundle = |bundle: &BundleId| {
+            if workforce.bundles.contains_key(bundle) {
+                Ok(())
+            } else {
+                Err(Invalid::UnknownBundle(*bundle))
+            }
+        };
         let known_item = |item: &ItemId| {
             if self.item(*item).is_some() {
                 Ok(())
@@ -767,7 +794,17 @@ impl State {
             | EventBody::MemberJoined(_)
             | EventBody::DeviceProfile(_)
             | EventBody::Unknown { .. } => Ok(()),
-            EventBody::TaskCreated(TaskCreated { .. }) => Ok(()),
+            EventBody::TaskCreated(TaskCreated { .. }) | EventBody::BundleCreated(_) => Ok(()),
+            EventBody::BundleEdited(edited) => known_bundle(&edited.bundle),
+            EventBody::BundleMoved(moved) => {
+                known_bundle(&moved.bundle)?;
+                match event.content.actor {
+                    Actor::Principal(_) => Ok(()),
+                    Actor::Agent { .. } | Actor::Daemon(_) => {
+                        Err(Invalid::BundleMovedNotByPrincipal)
+                    }
+                }
+            }
             EventBody::SessionStarted(started) => {
                 let agent = AgentId {
                     principal: workforce.canonical(&event.content.actor.principal()),
@@ -834,8 +871,30 @@ impl State {
                 }
             }
             EventBody::TargetMoved(_) => Ok(()),
-            EventBody::TaskEdited(TaskEdited { task, .. })
-            | EventBody::TaskMoved(TaskMoved { task, .. }) => known_task(task),
+            EventBody::TaskEdited(TaskEdited { task, changes }) => {
+                known_task(task)?;
+                // Whether the bundle is folded here must not decide: only what the author had seen
+                // does.
+                changes.iter().try_for_each(|change| match change {
+                    Change::Bundle(Some(bundle))
+                        if !self.in_causal_past(event, EventId::from(*bundle)) =>
+                    {
+                        Err(Invalid::BundleOutsideCausalPast(*bundle))
+                    }
+                    Change::Bundle(Some(bundle)) => known_bundle(bundle),
+                    Change::Title(_)
+                    | Change::Body(_)
+                    | Change::Priority(_)
+                    | Change::Lane(_)
+                    | Change::Labels(_)
+                    | Change::Requires(_)
+                    | Change::ReviewLevel(_)
+                    | Change::StepDone { .. }
+                    | Change::RecoveryLevel(_)
+                    | Change::Bundle(None) => Ok(()),
+                })
+            }
+            EventBody::TaskMoved(TaskMoved { task, .. }) => known_task(task),
             EventBody::ItemArchived(crate::event::ItemRef { item })
             | EventBody::ItemUnarchived(crate::event::ItemRef { item }) => known_item(item),
             EventBody::Commented(comment) => {
@@ -1079,6 +1138,9 @@ impl State {
                 | EventBody::TaskEdited(_)
                 | EventBody::TaskMoved(_)
                 | EventBody::TaskLinked(_)
+                | EventBody::BundleCreated(_)
+                | EventBody::BundleEdited(_)
+                | EventBody::BundleMoved(_)
                 | EventBody::ItemArchived(_)
                 | EventBody::ItemUnarchived(_)
                 | EventBody::Commented(_)
@@ -1139,7 +1201,14 @@ impl State {
             | EventBody::SessionTime(_)
             | EventBody::MentionsRead(_)
             | EventBody::HoldPlaced(_)
-            | EventBody::HoldLifted(_) => Err(PolicyViolation::AgentCannotWrite(body.name())),
+            | EventBody::HoldLifted(_)
+            | EventBody::BundleMoved(_) => Err(PolicyViolation::AgentCannotWrite(body.name())),
+            EventBody::BundleCreated(created) => match created.state {
+                BundleState::Draft => Ok(()),
+                BundleState::Open | BundleState::Done | BundleState::Cancelled => {
+                    Err(PolicyViolation::AgentOpensBundle)
+                }
+            },
             EventBody::SessionEnded(ended) if ended.session != *session => {
                 Err(PolicyViolation::SessionEndsAnother)
             }
@@ -1217,6 +1286,7 @@ impl State {
             EventBody::DeviceProfile(_)
             | EventBody::TaskCreated(_)
             | EventBody::TaskLinked(_)
+            | EventBody::BundleEdited(_)
             | EventBody::ItemArchived(_)
             | EventBody::ItemUnarchived(_)
             | EventBody::SessionEnded(_)
@@ -1335,6 +1405,12 @@ impl State {
             self.task_id(*id)
                 .and_then(|task| workforce.tasks.get(&task))
                 .ok_or(PolicyViolation::UnknownItem(*id))
+        };
+        let bundle_of = |id: &BundleId| {
+            workforce
+                .bundles
+                .get(id)
+                .ok_or(PolicyViolation::UnknownBundle(*id))
         };
         let known_review = |review: &Option<ReviewLevelName>| match review {
             Some(level) if policy.review_level(level).is_none() => {
@@ -1503,6 +1579,12 @@ impl State {
                         Change::Lane(lane) => lane.iter().try_for_each(known_lane)?,
                         Change::ReviewLevel(review) => known_review(review)?,
                         Change::RecoveryLevel(recovery) => known_recovery(recovery)?,
+                        Change::Bundle(Some(bundle)) => {
+                            if bundle_of(bundle)?.item().archived_at().is_some() {
+                                return Err(PolicyViolation::BundleArchived(*bundle));
+                            }
+                        }
+                        Change::Bundle(None) => {}
                     }
                 }
                 Ok(())
@@ -1510,6 +1592,37 @@ impl State {
             EventBody::TaskMoved(moved) => {
                 let item = item_of(&moved.task)?;
                 because_on(item, moved.because)
+            }
+            EventBody::BundleCreated(created) => {
+                if created.title.trim().is_empty() {
+                    return Err(PolicyViolation::EmptyTitle);
+                }
+                match created.state {
+                    BundleState::Draft | BundleState::Open => Ok(()),
+                    state @ (BundleState::Done | BundleState::Cancelled) => {
+                        Err(PolicyViolation::BundleCreatedInState(state))
+                    }
+                }
+            }
+            EventBody::BundleEdited(edited) => {
+                bundle_of(&edited.bundle)?;
+                edited.changes.iter().try_for_each(|change| match change {
+                    BundleChange::Title(title) if title.trim().is_empty() => {
+                        Err(PolicyViolation::EmptyTitle)
+                    }
+                    BundleChange::Title(_) | BundleChange::Body(_) | BundleChange::Priority(_) => {
+                        Ok(())
+                    }
+                })
+            }
+            EventBody::BundleMoved(moved) => {
+                let bundle = bundle_of(&moved.bundle)?;
+                match moved.because {
+                    Some(comment) if !bundle.item().comments().contains_key(&comment) => {
+                        Err(PolicyViolation::UnknownComment(comment))
+                    }
+                    Some(_) | None => Ok(()),
+                }
             }
             EventBody::TaskLinked(linked) => {
                 item_of(&linked.task)?;
@@ -1535,20 +1648,36 @@ impl State {
                 }
             }
             EventBody::ItemArchived(reference) => {
-                let item = task_of_item(&reference.item)?;
-                if item.item().archived_at().is_some() {
+                let item = self
+                    .item(reference.item)
+                    .ok_or(PolicyViolation::UnknownItem(reference.item))?;
+                if item.archived_at().is_some() {
                     return Err(PolicyViolation::AlreadyArchived(reference.item));
                 }
-                let state = item.state();
-                if state.is_terminal() {
-                    Ok(())
-                } else {
-                    Err(PolicyViolation::ArchiveRequiresTerminal { state })
+                match (self.task_id(reference.item), self.bundle_id(reference.item)) {
+                    (Some(task), _) => {
+                        let state = item_of(&task)?.state();
+                        if state.is_terminal() {
+                            Ok(())
+                        } else {
+                            Err(PolicyViolation::ArchiveRequiresTerminal { state })
+                        }
+                    }
+                    (None, Some(bundle)) => {
+                        let state = bundle_of(&bundle)?.state();
+                        if state.is_terminal() {
+                            Ok(())
+                        } else {
+                            Err(PolicyViolation::BundleArchiveRequiresTerminal { state })
+                        }
+                    }
+                    (None, None) => Err(PolicyViolation::UnknownItem(reference.item)),
                 }
             }
             EventBody::ItemUnarchived(reference) => {
-                if task_of_item(&reference.item)?
-                    .item()
+                if self
+                    .item(reference.item)
+                    .ok_or(PolicyViolation::UnknownItem(reference.item))?
                     .archived_at()
                     .is_some()
                 {

@@ -625,8 +625,8 @@ not nest.
 * **Membership** is a field of the task, `bundle`: a register set by the `TaskEdited` change
   `Bundle(Option<BundleId>)` (`wf task add --bundle` writes it right after the `TaskCreated`, so
   bundles need no second change of its layout), the latest by `(hlc, EventId)` winning, so a task
-  is in one bundle without a rule to keep. It is admitted when the bundle is in the causal past and
-  not archived.
+  is in one bundle without a rule to keep. It is admitted when the bundle is in the causal past; the
+  author refuses a bundle that is archived, as whether it is depends on what else arrived.
 * **Priority** ranks bundles: the dispatch order (section 9) sorts by the priority of an item's
   bundle first, then by the task's own; a task without a bundle counts its own priority for both.
   So everything in a `P1` bundle comes before a `P2` bundle, whatever the members' priorities.

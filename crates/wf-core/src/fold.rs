@@ -4,12 +4,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::crdt::{Lww, Stamp};
-use crate::event::{Change, CommentKind, Event, EventBody, InviteKind, TaskLinked};
+use crate::event::{BundleChange, Change, CommentKind, Event, EventBody, InviteKind, TaskLinked};
 use crate::hold::Hold;
-use crate::id::{CommentId, EventId, HashId, ItemId, SessionId, TaskId};
+use crate::id::{BundleId, CommentId, EventId, HashId, ItemId, SessionId, TaskId};
 use crate::identity::DeviceKey;
 use crate::identity::{Actor, AgentId, Role};
-use crate::item::{Comment, Merge, MergeClaim, Resolved, Review, Task, TaskState};
+use crate::item::{Bundle, Comment, Merge, MergeClaim, Resolved, Review, Task, TaskState};
 use crate::refs;
 use crate::session::CommitId;
 use crate::session::{Ended, Session, Verdict};
@@ -95,6 +95,7 @@ impl State {
                 policy: Lww::new(policy, stamp),
                 agents: BTreeMap::new(),
                 tasks: BTreeMap::new(),
+                bundles: BTreeMap::new(),
                 sessions: BTreeMap::new(),
                 sessions_by_item: BTreeMap::new(),
                 target_moves: BTreeMap::new(),
@@ -493,6 +494,27 @@ impl State {
                     item.archived.set(None, stamp);
                 }
             }
+            EventBody::BundleCreated(created) => {
+                let bundle = BundleId::from(id);
+                workforce.bundles.insert(
+                    bundle,
+                    Bundle::new(bundle, content.actor.clone(), stamp, created),
+                );
+            }
+            EventBody::BundleEdited(edited) => {
+                if let Some(bundle) = workforce.bundles.get_mut(&edited.bundle) {
+                    bundle.item.touch(stamp, &content.actor);
+                    for change in &edited.changes {
+                        apply_bundle_change(bundle, change, stamp, &content.actor);
+                    }
+                }
+            }
+            EventBody::BundleMoved(moved) => {
+                if let Some(bundle) = workforce.bundles.get_mut(&moved.bundle) {
+                    bundle.item.touch(stamp, &content.actor);
+                    bundle.state.set(moved.to, stamp);
+                }
+            }
             EventBody::HoldPlaced(placed) => {
                 workforce.holds.insert(
                     id,
@@ -560,7 +582,11 @@ impl Workforce {
     /// The item with this id, whatever its kind.
     fn item_mut(&mut self, id: ItemId) -> Option<&mut crate::item::Item> {
         let task = TaskId::from_bytes(*id.as_bytes());
-        self.tasks.get_mut(&task).map(|task| &mut task.item)
+        let bundle = BundleId::from_bytes(*id.as_bytes());
+        match self.tasks.get_mut(&task) {
+            Some(task) => Some(&mut task.item),
+            None => self.bundles.get_mut(&bundle).map(|bundle| &mut bundle.item),
+        }
     }
 
     /// Binds `device` to the principal of `binding`, unless an earlier binding bound it already.
@@ -674,5 +700,26 @@ fn apply_change(item: &mut Task, change: &Change, stamp: Stamp, actor: &Actor) {
         }
         Change::Labels(change) => item.labels.apply(change, stamp),
         Change::Requires(change) => item.requires.apply(change, stamp),
+        Change::Bundle(bundle) => {
+            item.bundle.set(*bundle, stamp);
+        }
+    }
+}
+
+fn apply_bundle_change(bundle: &mut Bundle, change: &BundleChange, stamp: Stamp, actor: &Actor) {
+    match change {
+        BundleChange::Title(title) => {
+            bundle.item.title.set(title.clone(), stamp);
+        }
+        BundleChange::Body(body) => {
+            let written = crate::item::WrittenBody {
+                body: crate::item::body_of(body),
+                by: actor.clone(),
+            };
+            bundle.item.body.set(written, stamp);
+        }
+        BundleChange::Priority(priority) => {
+            bundle.priority.set(*priority, stamp);
+        }
     }
 }

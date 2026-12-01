@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 
 use crate::crdt::SetChange;
-use crate::event::{Change, Event, EventBody};
+use crate::event::{BundleChange, Change, Event, EventBody};
 use crate::id::{HashId, ItemId, MIN_PREFIX_LEN};
 use crate::item::TaskEntry;
 use crate::state::State;
@@ -40,6 +40,18 @@ impl ActivityIndex {
         let mut items: Vec<ItemId> = state.item_of(event).into_iter().collect();
         let text = match &event.content.body {
             EventBody::TaskCreated(created) => Some(created.body.clone()),
+            EventBody::BundleCreated(created) => Some(created.body.clone()),
+            EventBody::BundleEdited(edited) => {
+                let bodies: Vec<&str> = edited
+                    .changes
+                    .iter()
+                    .filter_map(|change| match change {
+                        BundleChange::Body(body) => Some(body.as_str()),
+                        BundleChange::Title(_) | BundleChange::Priority(_) => None,
+                    })
+                    .collect();
+                (!bodies.is_empty()).then(|| bodies.join("\n"))
+            }
             EventBody::Commented(comment) => Some(comment.text.clone()),
             EventBody::TaskEdited(edited) => {
                 let bodies: Vec<&str> = edited
@@ -54,7 +66,8 @@ impl ActivityIndex {
                         | Change::Requires(_)
                         | Change::ReviewLevel(_)
                         | Change::StepDone { .. }
-                        | Change::RecoveryLevel(_) => None,
+                        | Change::RecoveryLevel(_)
+                        | Change::Bundle(_) => None,
                     })
                     .collect();
                 (!bodies.is_empty()).then(|| bodies.join("\n"))
@@ -75,6 +88,7 @@ impl ActivityIndex {
             | EventBody::Reviewed(_)
             | EventBody::Merged(_)
             | EventBody::MergeClaimed(_)
+            | EventBody::BundleMoved(_)
             | EventBody::CheckRun(_)
             | EventBody::Genesis(_)
             | EventBody::TargetMoved(_)

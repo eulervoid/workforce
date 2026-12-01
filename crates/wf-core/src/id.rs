@@ -169,6 +169,10 @@ hash_id!(
     TaskId
 );
 hash_id!(
+    /// The id of an item that is a bundle, checked as a [`TaskId`] is.
+    BundleId
+);
+hash_id!(
     /// A session is identified by the event that started it.
     SessionId
 );
@@ -208,6 +212,24 @@ impl From<TaskId> for ItemId {
     }
 }
 
+impl From<EventId> for BundleId {
+    fn from(created_by: EventId) -> Self {
+        Self(created_by.0)
+    }
+}
+
+impl From<BundleId> for ItemId {
+    fn from(bundle: BundleId) -> Self {
+        Self(bundle.0)
+    }
+}
+
+impl PartialEq<BundleId> for ItemId {
+    fn eq(&self, bundle: &BundleId) -> bool {
+        self.0 == bundle.0
+    }
+}
+
 /// A task's id is the id of its item.
 impl PartialEq<TaskId> for ItemId {
     fn eq(&self, task: &TaskId) -> bool {
@@ -236,6 +258,12 @@ impl From<EventId> for CommentId {
 impl From<CommentId> for EventId {
     fn from(comment: CommentId) -> Self {
         Self(comment.0)
+    }
+}
+
+impl From<BundleId> for EventId {
+    fn from(bundle: BundleId) -> Self {
+        Self(bundle.0)
     }
 }
 

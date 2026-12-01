@@ -5,7 +5,9 @@ use std::collections::HashMap;
 use jiff::Timestamp;
 use serde::Serialize;
 use wf_core::activity::Entry;
-use wf_core::event::{Change, CheckOutcome, CheckRun, CheckStage, Event, EventBody, InviteKind};
+use wf_core::event::{
+    BundleChange, Change, CheckOutcome, CheckRun, CheckStage, Event, EventBody, InviteKind,
+};
 use wf_core::hold::HoldScope;
 use wf_core::id::{CommentId, HashId, ItemId, SessionId};
 use wf_core::item::TaskEntry;
@@ -169,6 +171,7 @@ pub fn describe(body: &EventBody) -> String {
                     Change::ReviewLevel(_) => "review",
                     Change::RecoveryLevel(_) => "recovery",
                     Change::StepDone { .. } => "step",
+                    Change::Bundle(_) => "bundle",
                 })
                 .collect();
             format!("{} {}", item_label(&edited.task), fields.join(", "))
@@ -198,6 +201,20 @@ pub fn describe(body: &EventBody) -> String {
                 )
             }
         },
+        EventBody::BundleCreated(created) => format!("bundle \"{}\"", created.title),
+        EventBody::BundleEdited(edited) => {
+            let fields: Vec<&str> = edited
+                .changes
+                .iter()
+                .map(|change| match change {
+                    BundleChange::Title(_) => "title",
+                    BundleChange::Body(_) => "body",
+                    BundleChange::Priority(_) => "priority",
+                })
+                .collect();
+            format!("{} {}", item_label(&edited.bundle), fields.join(", "))
+        }
+        EventBody::BundleMoved(moved) => format!("{} -> {}", item_label(&moved.bundle), moved.to),
         EventBody::ItemArchived(reference) => format!("{} archived", item_label(&reference.item)),
         EventBody::ItemUnarchived(reference) => {
             format!("{} unarchived", item_label(&reference.item))
@@ -443,6 +460,9 @@ pub fn event_view(
         | EventBody::TaskEdited(_)
         | EventBody::TaskMoved(_)
         | EventBody::TaskLinked(_)
+        | EventBody::BundleCreated(_)
+        | EventBody::BundleEdited(_)
+        | EventBody::BundleMoved(_)
         | EventBody::ItemArchived(_)
         | EventBody::ItemUnarchived(_)
         | EventBody::Commented(_)
