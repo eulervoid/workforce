@@ -653,11 +653,11 @@ mod inbox {
             scene.state.inbox(scene.fixture.founder.key()),
             [
                 InboxEntry {
-                    item: asking,
+                    item: asking.into(),
                     waiting: Waiting::Blocker { comment: question }
                 },
                 InboxEntry {
-                    item: careful,
+                    item: careful.into(),
                     waiting: Waiting::PrincipalReview {
                         commit: Some(commit(1)),
                         stale: None,
@@ -1282,7 +1282,7 @@ mod round_limit {
         );
         assert_eq!(scene.state.offered_reviews(), []);
         let entry = crate::inbox::InboxEntry {
-            item,
+            item: item.into(),
             waiting: waiting[0].clone(),
         };
         assert_eq!(

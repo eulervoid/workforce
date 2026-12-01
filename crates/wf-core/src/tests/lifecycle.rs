@@ -1157,7 +1157,7 @@ fn a_draft_of_an_agent_waits_in_the_inbox_until_the_principal_acts_on_it() {
             .inbox(ada)
             .into_iter()
             .filter(|entry| entry.waiting == Waiting::Draft)
-            .map(|entry| entry.item)
+            .filter_map(|entry| state.task_id(entry.item))
             .collect::<std::collections::BTreeSet<_>>()
     };
     assert_eq!(waiting(&scene.state), drafts.iter().copied().collect());

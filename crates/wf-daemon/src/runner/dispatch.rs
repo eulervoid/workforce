@@ -596,7 +596,7 @@ mod tests {
         )
         .unwrap();
         let blocker_entry = |comment: &wf_core::event::Event| InboxEntry {
-            item,
+            item: item.into(),
             waiting: Waiting::Blocker {
                 comment: comment.id().into(),
             },

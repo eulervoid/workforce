@@ -2,7 +2,7 @@
 
 use anyhow::{anyhow, bail};
 use wf_core::event::{Change, CommentKind, Commented, EventBody, MentionsRead};
-use wf_core::id::{CommentId, HashId, TaskId};
+use wf_core::id::{BundleId, CommentId, HashId, TaskId};
 use wf_core::item::{Task, TaskEntry};
 use wf_core::lifecycle::Finish;
 use wf_core::refs::{self, Mention, Token};
@@ -22,6 +22,11 @@ pub(super) fn comment(
     workspace: &mut Workspace,
     args: CommentArgs,
 ) -> anyhow::Result<()> {
+    if let Some(prefix) = &args.item
+        && let Some(bundle) = workspace.state().bundle_id(workspace.resolve_item(prefix)?)
+    {
+        return comment_on_bundle(json, mode, workspace, bundle, args);
+    }
     let id = choose_task(workspace, mode, args.item.clone(), Scope::Any)?;
     let resolves = comments_to_resolve(workspace, id, &args)?;
     let mut text = args.text.join(" ");
@@ -89,7 +94,44 @@ pub(super) fn comment(
     if diagnosing.is_some() {
         workspace.end_session(Finish::Diagnosed)?;
     }
-    done(json, message, &event, Some(id))
+    done(json, message, &event, Some(id.into()))
+}
+
+/// A comment on a bundle: plain, as blockers, change requests and steps are about work, which
+/// happens on tasks.
+fn comment_on_bundle(
+    json: bool,
+    mode: Mode,
+    workspace: &mut Workspace,
+    bundle: BundleId,
+    args: CommentArgs,
+) -> anyhow::Result<()> {
+    let about_work = args.kind() != CommentKind::Plain
+        || !args.resolve.is_empty()
+        || args.resolve_blockers
+        || args.resolve_change_requests
+        || args.step.is_some();
+    if about_work {
+        bail!(
+            "#{} is a bundle: a comment on it is plain, without blockers, change requests, resolves or steps; those go on its tasks",
+            bundle.short()
+        );
+    }
+    let mut text = args.text.join(" ");
+    if args.edit || (text.is_empty() && mode == Mode::Interactive) {
+        text = edit_in_editor(&text, ".md")?;
+    }
+    let text = text.trim();
+    if text.is_empty() {
+        bail!("the comment is empty; nothing was sent");
+    }
+    let event = workspace.author(EventBody::Commented(Commented::plain(bundle.into(), text)))?;
+    let message = format!(
+        "wrote comment {} on #{}",
+        CommentId::from(event.id()).short(),
+        bundle.short()
+    );
+    done(json, message, &event, Some(bundle.into()))
 }
 
 /// The id of a step of the item's body, numbered as `wf task show` prints them.
@@ -218,31 +260,26 @@ pub(super) fn mentions_read(
     item: &str,
     up_to: Option<String>,
 ) -> anyhow::Result<()> {
-    let id = workspace.resolve_task(item)?;
+    let id = workspace.resolve_item(item)?;
     let state = workspace.state();
-    let Some(TaskEntry::Live(live)) = state.task(id) else {
+    let Some(live) = state.item(id).filter(|item| item.archived_at().is_none()) else {
         bail!("#{} is archived", id.short());
     };
     let up_to = match up_to {
-        Some(prefix) => {
-            wf_core::id::resolve_prefix(&prefix, live.item().comments().keys().copied())?
-        }
+        Some(prefix) => wf_core::id::resolve_prefix(&prefix, live.comments().keys().copied())?,
         None => state
             .waiting_mentions(live, workspace.principal())
             .last()
             .copied()
             .ok_or_else(|| anyhow!("no mention waits on #{}", id.short()))?,
     };
-    let event = workspace.author(EventBody::MentionsRead(MentionsRead {
-        item: id.into(),
-        up_to,
-    }))?;
+    let event = workspace.author(EventBody::MentionsRead(MentionsRead { item: id, up_to }))?;
     let message = format!(
         "marked the mentions on #{} read up to {}",
         id.short(),
         up_to.short()
     );
-    done(json, message, &event, Some(id))
+    done(json, message, &event, Some(id.into()))
 }
 
 impl CommentArgs {

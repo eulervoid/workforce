@@ -557,8 +557,12 @@ fn counts(state: &State, graph: &DependencyGraph) -> Counts {
     counts
 }
 
-fn item_ref(state: &State, id: TaskId) -> Option<ItemRefView> {
-    state.task(id).map(view::item_ref_view)
+/// `None` for an item that is not a task: the dashboard shows tasks only.
+fn item_ref(state: &State, id: impl Into<ItemId>) -> Option<ItemRefView> {
+    state
+        .task_id(id.into())
+        .and_then(|task| state.task(task))
+        .map(view::item_ref_view)
 }
 
 /// `coder` for an agent, `@ada` for a principal.

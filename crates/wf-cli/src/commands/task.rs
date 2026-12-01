@@ -281,7 +281,12 @@ pub(super) fn task(
         TaskCommand::Archive { task: item, .. } => {
             let id = choose_task(workspace, mode, item, Scope::Live)?;
             let event = workspace.author(EventBody::ItemArchived(ItemRef { item: id.into() }))?;
-            done(json, format!("archived #{}", id.short()), &event, Some(id))
+            done(
+                json,
+                format!("archived #{}", id.short()),
+                &event,
+                Some(id.into()),
+            )
         }
         TaskCommand::Unarchive { task: item } => {
             let id = choose_task(workspace, mode, item, Scope::Archived)?;
@@ -290,7 +295,7 @@ pub(super) fn task(
                 json,
                 format!("unarchived #{}", id.short()),
                 &event,
-                Some(id),
+                Some(id.into()),
             )
         }
     }
@@ -570,7 +575,12 @@ fn edit(
         task: id,
         changes,
     }))?;
-    done(json, format!("edited #{}", id.short()), &event, Some(id))
+    done(
+        json,
+        format!("edited #{}", id.short()),
+        &event,
+        Some(id.into()),
+    )
 }
 
 fn check(json: bool, workspace: &mut Workspace, args: TaskCheckArgs) -> anyhow::Result<()> {
@@ -645,7 +655,7 @@ fn check(json: bool, workspace: &mut Workspace, args: TaskCheckArgs) -> anyhow::
         task: id,
         changes,
     }))?;
-    done(json, message, &event, Some(id))
+    done(json, message, &event, Some(id.into()))
 }
 
 /// Refuses a `--lane` that no item can have, instead of listing nothing.
@@ -764,7 +774,7 @@ fn link(
         task: id,
         depends_on: depends_on_change,
     }))?;
-    done(json, message, &event, Some(id))
+    done(json, message, &event, Some(id.into()))
 }
 
 /// What `wf task link` can do, when the picker asks.

@@ -234,3 +234,53 @@ fn a_bundle_that_is_not_open_holds_its_open_members() {
         );
     }
 }
+
+#[test]
+fn a_comment_on_a_bundle_is_plain_and_references_resolve_to_bundles() {
+    let fixture = Fixture::new(1);
+    let mut state = fixture.state();
+    let task = task_id(&fixture.apply(&mut state, 0, 2_000, create("a")));
+    let bundle = bundle_id(&fixture.apply(
+        &mut state,
+        0,
+        2_001,
+        create_bundle("plan", BundleState::Open),
+    ));
+    let said: crate::id::CommentId = fixture
+        .apply(
+            &mut state,
+            0,
+            2_002,
+            comment(bundle, "Start with the parser"),
+        )
+        .id()
+        .into();
+    assert!(
+        state
+            .item(bundle.into())
+            .unwrap()
+            .comments()
+            .contains_key(&said)
+    );
+
+    let blocker = fixture.author(&state, 0, 2_003, {
+        let crate::event::EventBody::Commented(mut on_bundle) = comment(bundle, "stop") else {
+            unreachable!()
+        };
+        on_bundle.kind = crate::event::CommentKind::Blocker;
+        crate::event::EventBody::Commented(on_bundle)
+    });
+    assert_eq!(
+        state.receive(blocker, Trust::Untrusted).map(|_| ()),
+        Err(Invalid::BundleCommentNotPlain)
+    );
+
+    let text = format!("Part of #{}", bundle.short());
+    fixture.apply(&mut state, 0, 2_004, comment(task, &text));
+    let backlinks: Vec<_> = state
+        .backlinks(bundle.into())
+        .into_iter()
+        .map(|link| link.from.item)
+        .collect();
+    assert_eq!(backlinks, [crate::id::ItemId::from(task)]);
+}

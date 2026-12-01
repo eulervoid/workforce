@@ -62,7 +62,7 @@ pub(crate) fn review(
         },
         Verdict::Escalate => format!("escalated #{} to the principal", item.short()),
     };
-    done(json, message, &event, Some(item))
+    done(json, message, &event, Some(item.into()))
 }
 
 /// What [`write_verdict`] wrote.

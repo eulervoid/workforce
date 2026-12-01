@@ -691,14 +691,12 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
                 failures,
                 last,
             } => {
-                let title = match state.task(entry.item) {
-                    Some(TaskEntry::Live(item)) => item.title().to_string(),
-                    Some(TaskEntry::Archived(_)) | None => "(archived)".to_string(),
-                };
+                let task = state.task_id(entry.item)?;
                 Some(format!(
-                    "#{} \"{title}\": {}",
+                    "#{} \"{}\": {}",
                     entry.item.short(),
-                    state.recovery_waits(entry.item, role, failures, last)
+                    state.inbox_title(entry.item),
+                    state.recovery_waits(task, role, failures, last)
                 ))
             }
             Waiting::Blocker { .. }
@@ -797,7 +795,7 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
             .filter_map(|(item, merging)| match merging {
                 MergingView::AtOrigin(pull_request) => Some(AtOriginView {
                     item,
-                    title: state.inbox_title(item),
+                    title: state.inbox_title(item.into()),
                     pull_request,
                 }),
                 MergingView::Queued { .. }

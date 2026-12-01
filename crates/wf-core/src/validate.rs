@@ -127,6 +127,10 @@ pub enum Invalid {
     BundleOutsideCausalPast(BundleId),
     #[error("only a principal moves a bundle")]
     BundleMovedNotByPrincipal,
+    #[error(
+        "a comment on a bundle is plain, without resolves, a step, lines or a head: blockers, change requests and check failures are about work, which happens on tasks"
+    )]
+    BundleCommentNotPlain,
     #[error("unknown session {0}")]
     UnknownSession(SessionId),
     #[error("session {0} is of another item")]
@@ -899,6 +903,14 @@ impl State {
             | EventBody::ItemUnarchived(crate::event::ItemRef { item }) => known_item(item),
             EventBody::Commented(comment) => {
                 known_item(&comment.item)?;
+                let plain = comment.kind == CommentKind::Plain
+                    && comment.resolves.is_empty()
+                    && comment.step.is_none()
+                    && comment.lines.is_none()
+                    && comment.head.is_none();
+                if self.bundle_id(comment.item).is_some() && !plain {
+                    return Err(Invalid::BundleCommentNotPlain);
+                }
                 if comment.head.is_some() {
                     let of_its_work_session = match &event.content.actor {
                         Actor::Agent { session, .. } => {
@@ -1400,12 +1412,7 @@ impl State {
                 .get(id)
                 .ok_or(PolicyViolation::UnknownTask(*id))
         };
-        // Until bundles take comments, every item is a task.
-        let task_of_item = |id: &ItemId| {
-            self.task_id(*id)
-                .and_then(|task| workforce.tasks.get(&task))
-                .ok_or(PolicyViolation::UnknownItem(*id))
-        };
+        let known_item = |id: &ItemId| self.item(*id).ok_or(PolicyViolation::UnknownItem(*id));
         let bundle_of = |id: &BundleId| {
             workforce
                 .bundles
@@ -1430,8 +1437,8 @@ impl State {
             }
             Some(_) | None => Ok(()),
         };
-        let because_on = |item: &crate::item::Task, because: Option<CommentId>| match because {
-            Some(comment) if !item.item().comments().contains_key(&comment) => {
+        let because_on = |item: &crate::item::Item, because: Option<CommentId>| match because {
+            Some(comment) if !item.comments().contains_key(&comment) => {
                 Err(PolicyViolation::UnknownComment(comment))
             }
             Some(_) | None => Ok(()),
@@ -1456,10 +1463,9 @@ impl State {
                         last: lines.last,
                     });
                 }
-                let item = task_of_item(&comment.item)?;
+                let item = known_item(&comment.item)?;
                 for resolved in &comment.resolves {
                     let target = item
-                        .item()
                         .comments()
                         .get(resolved)
                         .filter(|target| target.kind != CommentKind::Plain)
@@ -1468,11 +1474,15 @@ impl State {
                         return Err(PolicyViolation::AlreadyResolved(*resolved));
                     }
                 }
-                match comment.step {
-                    Some(step) if item.step(step).is_none() => {
+                // A bundle has no steps; admission refuses a step on one.
+                let task = self
+                    .task_id(comment.item)
+                    .and_then(|task| workforce.tasks.get(&task));
+                match (comment.step, task) {
+                    (Some(step), Some(task)) if task.step(step).is_none() => {
                         Err(PolicyViolation::UnknownStep(step))
                     }
-                    Some(_) | None => Ok(()),
+                    (Some(_) | None, _) => Ok(()),
                 }
             }
             EventBody::InviteCreated(_)
@@ -1487,10 +1497,7 @@ impl State {
             | EventBody::CheckRun(_)
             | EventBody::SessionUsage(_)
             | EventBody::SessionTime(_) => Ok(()),
-            EventBody::MentionsRead(read) => {
-                let item = task_of_item(&read.item)?;
-                because_on(item, Some(read.up_to))
-            }
+            EventBody::MentionsRead(read) => because_on(known_item(&read.item)?, Some(read.up_to)),
             EventBody::SessionEnded(ended) => {
                 let submitted = matches!(ended.reason, crate::session::EndReason::Submitted);
                 let item = workforce
@@ -1506,7 +1513,7 @@ impl State {
             }
             EventBody::Reviewed(review) => {
                 let item = item_of(&review.task)?;
-                because_on(item, review.because)?;
+                because_on(item.item(), review.because)?;
                 match self.submission(review.task) {
                     Some((commit, _)) if commit == review.commit => {}
                     Some(_) | None => return Err(PolicyViolation::StaleReview(review.task)),
@@ -1589,10 +1596,7 @@ impl State {
                 }
                 Ok(())
             }
-            EventBody::TaskMoved(moved) => {
-                let item = item_of(&moved.task)?;
-                because_on(item, moved.because)
-            }
+            EventBody::TaskMoved(moved) => because_on(item_of(&moved.task)?.item(), moved.because),
             EventBody::BundleCreated(created) => {
                 if created.title.trim().is_empty() {
                     return Err(PolicyViolation::EmptyTitle);
@@ -1616,13 +1620,7 @@ impl State {
                 })
             }
             EventBody::BundleMoved(moved) => {
-                let bundle = bundle_of(&moved.bundle)?;
-                match moved.because {
-                    Some(comment) if !bundle.item().comments().contains_key(&comment) => {
-                        Err(PolicyViolation::UnknownComment(comment))
-                    }
-                    Some(_) | None => Ok(()),
-                }
+                because_on(bundle_of(&moved.bundle)?.item(), moved.because)
             }
             EventBody::TaskLinked(linked) => {
                 item_of(&linked.task)?;

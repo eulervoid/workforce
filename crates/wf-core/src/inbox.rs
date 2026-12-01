@@ -4,9 +4,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::brief::speaker;
 use crate::event::CommentKind;
-use crate::id::{CommentId, HashId, SessionId, TaskId};
+use crate::id::{CommentId, HashId, ItemId, SessionId, TaskId};
 use crate::identity::{Actor, PrincipalKey};
-use crate::item::{Task, TaskEntry, TaskState};
+use crate::item::{Item, TaskEntry, TaskState};
 use crate::policy::ReviewStep;
 use crate::recovery::Recovery;
 use crate::refs::Token;
@@ -124,7 +124,8 @@ impl Waiting {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InboxEntry {
-    pub item: TaskId,
+    /// The task, or for a mention also the bundle, it waits on.
+    pub item: ItemId,
     pub waiting: Waiting,
 }
 
@@ -182,7 +183,7 @@ impl State {
                 Some((
                     item.updated(),
                     InboxEntry {
-                        item: item.id(),
+                        item: item.id().into(),
                         waiting,
                     },
                 ))
@@ -211,7 +212,7 @@ impl State {
                     entries.push((
                         item.updated(),
                         InboxEntry {
-                            item: item.id(),
+                            item: item.id().into(),
                             waiting: Waiting::Recovery {
                                 role,
                                 failures,
@@ -230,7 +231,7 @@ impl State {
                 entries.push((
                     item.updated(),
                     InboxEntry {
-                        item: blocker.item,
+                        item: blocker.item.into(),
                         waiting: Waiting::Blocker {
                             comment: blocker.comment,
                         },
@@ -239,12 +240,12 @@ impl State {
             }
         }
         let resolver = self.resolver();
-        for item in self.live_tasks() {
+        for item in self.live_items() {
             for comment in waiting_mentions(item, principal, &resolver) {
                 entries.push((
                     item.updated(),
                     InboxEntry {
-                        item: item.id(),
+                        item: item.id().into(),
                         waiting: Waiting::Mention { comment },
                     },
                 ));
@@ -258,7 +259,7 @@ impl State {
                 entries.push((
                     item.updated(),
                     InboxEntry {
-                        item: item.id(),
+                        item: item.id().into(),
                         waiting: Waiting::Draft,
                     },
                 ));
@@ -274,26 +275,24 @@ impl State {
     /// not act on the item after them and did not mark them read. Writing a comment touches the
     /// item at the comment's own stamp for its writer only, so a principal's comment that mentions
     /// another waits on the other. A blocker waits in the inbox as a blocker.
-    pub fn waiting_mentions(&self, item: &Task, principal: PrincipalKey) -> Vec<CommentId> {
+    pub fn waiting_mentions(&self, item: &Item, principal: PrincipalKey) -> Vec<CommentId> {
         waiting_mentions(item, principal, &self.resolver())
     }
 }
 
 /// [`State::waiting_mentions`], with the mentions resolved by `resolver`, which is costly to build
 /// and so is built once for all the items.
-fn waiting_mentions(item: &Task, principal: PrincipalKey, resolver: &Resolver) -> Vec<CommentId> {
+fn waiting_mentions(item: &Item, principal: PrincipalKey, resolver: &Resolver) -> Vec<CommentId> {
     let mut mentions: Vec<_> = item
-        .item()
         .comments()
         .iter()
         .filter(|(_, comment)| comment.kind != CommentKind::Blocker)
         .filter(|(_, comment)| comment.by != Actor::Principal(principal))
         .filter(|(_, comment)| {
-            item.item()
-                .touched_by(principal)
+            item.touched_by(principal)
                 .is_none_or(|touched| touched <= comment.at)
         })
-        .filter(|(id, comment)| !item.item().mention_read(principal, comment.at, **id))
+        .filter(|(id, comment)| !item.mention_read(principal, comment.at, **id))
         .filter(|(_, comment)| {
             comment.tokens.iter().any(|token| match token {
                 Token::Mention(mention) => {
@@ -324,10 +323,10 @@ pub fn timestamp(at_ms: u64) -> String {
 
 impl State {
     /// The title the inbox shows for an item.
-    pub fn inbox_title(&self, item: TaskId) -> String {
-        match self.task(item) {
-            Some(TaskEntry::Live(live)) => live.title().to_string(),
-            Some(TaskEntry::Archived(_)) | None => "(archived)".to_string(),
+    pub fn inbox_title(&self, item: ItemId) -> String {
+        match self.item(item) {
+            Some(live) if live.archived_at().is_none() => live.title().to_string(),
+            Some(_) | None => "(archived)".to_string(),
         }
     }
 
@@ -375,14 +374,15 @@ impl State {
                 role,
                 failures,
                 last,
-            } => self.recovery_waits(entry.item, role, *failures, *last),
+            } => match self.task_id(entry.item) {
+                Some(task) => self.recovery_waits(task, role, *failures, *last),
+                None => String::new(),
+            },
             Waiting::Mention { comment } => {
                 let by = self
-                    .task(entry.item)
-                    .and_then(|item| match item {
-                        TaskEntry::Live(item) => item.item().comments().get(comment),
-                        TaskEntry::Archived(_) => None,
-                    })
+                    .item(entry.item)
+                    .filter(|item| item.archived_at().is_none())
+                    .and_then(|item| item.comments().get(comment))
                     .map_or_else(
                         || "someone".to_string(),
                         |written| speaker(self, &written.by),
@@ -396,7 +396,8 @@ impl State {
             }
             Waiting::Draft => {
                 let by = self
-                    .task(entry.item)
+                    .task_id(entry.item)
+                    .and_then(|task| self.task(task))
                     .and_then(|item| match item {
                         TaskEntry::Live(item) => Some(speaker(self, item.author())),
                         TaskEntry::Archived(_) => None,

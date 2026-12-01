@@ -71,7 +71,7 @@ impl Scene {
         self.state
             .inbox(principal)
             .into_iter()
-            .map(|entry| (entry.item, entry.waiting))
+            .map(|entry| (self.state.task_id(entry.item).unwrap(), entry.waiting))
             .collect()
     }
 
@@ -184,4 +184,33 @@ fn a_draft_waits_on_the_principal_of_the_agent_that_created_it() {
 
     assert_eq!(scene.waiting(scene.ada()), [(draft, Waiting::Draft)]);
     assert!(scene.waiting(scene.grace()).is_empty());
+}
+
+#[test]
+fn a_mention_on_a_bundle_waits_until_the_principal_acts_on_the_bundle() {
+    let mut scene = Scene::new();
+    let bundle: crate::id::BundleId = scene
+        .by_ada(create_bundle("plan", BundleState::Draft))
+        .id()
+        .into();
+    let mention: CommentId = scene
+        .by_ada(comment(bundle, "@grace does this plan hold?"))
+        .id()
+        .into();
+    let on_bundle = |scene: &Scene| {
+        scene
+            .state
+            .inbox(scene.grace())
+            .into_iter()
+            .filter(|entry| entry.item == bundle)
+            .map(|entry| entry.waiting)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(on_bundle(&scene), [Waiting::Mention { comment: mention }]);
+    assert_eq!(scene.state.inbox_title(bundle.into()), "plan");
+    scene.by_grace(bundle_moved(bundle, BundleState::Open));
+    assert!(
+        on_bundle(&scene).is_empty(),
+        "moving the bundle is acting on it"
+    );
 }

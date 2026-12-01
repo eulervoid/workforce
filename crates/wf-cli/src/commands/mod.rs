@@ -26,7 +26,7 @@ use std::path::Path;
 use anyhow::{Context, bail};
 use serde::Serialize;
 use wf_core::event::Event;
-use wf_core::id::{HashId, TaskId};
+use wf_core::id::{HashId, ItemId};
 use wf_core::identity::DeviceKey;
 use wf_core::name::Handle;
 use wf_core::state::State;
@@ -101,7 +101,7 @@ pub struct Done {
     pub item: Option<String>,
 }
 
-fn done(json: bool, message: String, event: &Event, item: Option<TaskId>) -> anyhow::Result<()> {
+fn done(json: bool, message: String, event: &Event, item: Option<ItemId>) -> anyhow::Result<()> {
     emit(
         json,
         &Done {
