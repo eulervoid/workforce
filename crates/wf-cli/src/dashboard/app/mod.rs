@@ -8,7 +8,7 @@ use ratatui::layout::Position;
 use ratatui::style::Style;
 use ratatui::text::Line;
 use wf_core::graph::Readiness;
-use wf_core::id::{CommentId, SessionId, TaskId};
+use wf_core::id::{BundleId, CommentId, SessionId, TaskId};
 use wf_core::search::{Query, SearchedText};
 use wf_core::session::{CommitId, GitOid};
 use wf_daemon::proto::TranscriptCopy;
@@ -37,7 +37,7 @@ use crate::dashboard::snapshot::{
 use crate::dashboard::transcript_lines::{self, TranscriptLines};
 use crate::theme;
 use crate::transcript::{self, Format, Transcript, Verbosity};
-use crate::view::{ItemSummary, SessionStatus};
+use crate::view::{BundleSummary, ItemSummary, SessionStatus};
 
 /// From this width the detail sits right of the list, instead of in its place.
 pub const WIDE: u16 = 120;
@@ -130,10 +130,41 @@ impl ReadinessFilter {
     }
 }
 
+/// A row of the Items tab: a task, or while they are grouped by bundle, a bundle above its tasks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ItemRow {
+    Task(TaskId),
+    Bundle(BundleId),
+}
+
+impl ItemRow {
+    pub(super) fn task(self) -> Option<TaskId> {
+        match self {
+            ItemRow::Task(task) => Some(task),
+            ItemRow::Bundle(_) => None,
+        }
+    }
+}
+
+/// A group of the Items tab: its tasks under a heading, or under the row of their bundle.
+#[derive(Debug)]
+pub struct ListedGroup<'a> {
+    pub heading: Heading<'a>,
+    pub tasks: Vec<&'a ItemSummary>,
+}
+
+#[derive(Debug)]
+pub enum Heading<'a> {
+    /// The state, lane or priority the tasks share, or `no bundle`.
+    Named(&'a str),
+    /// The bundle the tasks are in, a row of its own.
+    Bundle(&'a BundleSummary),
+}
+
 /// `wf task list --group-by --sort`.
 #[derive(Clone, Debug)]
 pub struct ItemsTab {
-    pub list: ListTab<TaskId>,
+    pub list: ListTab<ItemRow>,
     pub grouping: TaskGrouping,
     pub order: TaskOrder,
     /// Only items with all the words of this text in their title are listed, and the item whose
@@ -152,8 +183,8 @@ pub struct ItemsTab {
 /// what it marked.
 #[derive(Clone, Debug)]
 pub struct Extending {
-    /// The item the cursor was on when the run started.
-    pub anchor: TaskId,
+    /// The row the cursor was on when the run started.
+    pub anchor: ItemRow,
     /// What was marked before the run.
     pub before: BTreeSet<TaskId>,
 }
@@ -172,9 +203,9 @@ pub fn items_filter(filter: &str) -> (SearchedText, &str) {
 /// The groupings `o` goes through, in order.
 const GROUPINGS: [TaskGrouping; 4] = [
     TaskGrouping::State,
+    TaskGrouping::Bundle,
     TaskGrouping::Lane,
     TaskGrouping::Priority,
-    TaskGrouping::Bundle,
 ];
 
 /// The orders `O` goes through, in order.
@@ -693,7 +724,7 @@ impl App {
                 passing: self
                     .item_groups()
                     .iter()
-                    .map(|(_, items)| items.len())
+                    .map(|group| group.tasks.len())
                     .sum(),
                 total: self.snapshot.counts.live_items,
             }),
@@ -745,46 +776,107 @@ impl App {
             .collect()
     }
 
-    /// The groups of the Items tab with the items that pass its readiness filter; empty groups
-    /// are left out. The text filter is applied when the snapshot is taken, as `wf task search`
-    /// does.
-    pub fn item_groups(&self) -> Vec<(&str, Vec<&ItemSummary>)> {
-        self.snapshot
-            .items
-            .iter()
-            .map(|group| {
-                let items = group
+    /// The groups of the Items tab with the tasks that pass its readiness filter; empty groups
+    /// are left out, but for the bundles while nothing is filtered, so that a new one is there
+    /// to write tasks into. The text filter is applied when the snapshot is taken, as `wf task
+    /// search` does.
+    pub fn item_groups(&self) -> Vec<ListedGroup<'_>> {
+        let readiness = self.items.readiness;
+        fn passing(tasks: &[ItemSummary], readiness: ReadinessFilter) -> Vec<&ItemSummary> {
+            tasks
+                .iter()
+                .filter(|task| readiness.accepts(task.readiness))
+                .collect()
+        }
+        let named = |name, tasks| ListedGroup {
+            heading: Heading::Named(name),
+            tasks,
+        };
+        let mut groups: Vec<ListedGroup<'_>> = match self.items.grouping {
+            TaskGrouping::Bundle => {
+                let mut tasks: Vec<&ItemSummary> = self
+                    .snapshot
                     .items
                     .iter()
-                    .filter(|item| self.items.readiness.accepts(item.readiness))
+                    .flat_map(|group| passing(&group.items, readiness))
                     .collect();
-                (group.group.as_str(), items)
-            })
-            .filter(|(_, items): &(&str, Vec<&ItemSummary>)| !items.is_empty())
-            .collect()
+                let filtered = readiness != ReadinessFilter::All || self.items_search().is_some();
+                let mut groups: Vec<ListedGroup<'_>> = self
+                    .snapshot
+                    .bundles
+                    .iter()
+                    .map(|bundle| {
+                        let (members, others) = tasks.iter().partition(|task| {
+                            task.bundle.as_ref().map(|of| of.id) == Some(bundle.id)
+                        });
+                        tasks = others;
+                        ListedGroup {
+                            heading: Heading::Bundle(bundle),
+                            tasks: members,
+                        }
+                    })
+                    .filter(|group| !filtered || !group.tasks.is_empty())
+                    .collect();
+                groups.push(named("no_bundle", tasks));
+                groups
+            }
+            TaskGrouping::State
+            | TaskGrouping::Readiness
+            | TaskGrouping::Label
+            | TaskGrouping::Lane
+            | TaskGrouping::Priority => self
+                .snapshot
+                .items
+                .iter()
+                .map(|group| named(&group.group, passing(&group.items, readiness)))
+                .collect(),
+        };
+        groups.retain(|group| match group.heading {
+            Heading::Named(_) => !group.tasks.is_empty(),
+            Heading::Bundle(_) => true,
+        });
+        groups
     }
 
-    /// Unmarks the items that are not among `rows`, the items listed: an action never touches an
-    /// item the principal cannot see.
-    fn keep_marks(&mut self, rows: &[TaskId]) {
-        self.items.marked.retain(|item| rows.contains(item));
+    /// What the Items tab searches for, when there is something to search for.
+    fn items_search(&self) -> Option<Query> {
+        let (searched, words) = items_filter(&self.items.filter);
+        Query::parse(words, searched)
     }
 
-    /// The marked items, in the order of the list; none off the Items tab.
+    /// Unmarks the tasks that are not among `rows`, those listed: an action never touches a task
+    /// the principal cannot see.
+    fn keep_marks(&mut self, rows: &[ItemRow]) {
+        self.items
+            .marked
+            .retain(|task| rows.contains(&ItemRow::Task(*task)));
+    }
+
+    /// The marked tasks, in the order of the list; none off the Items tab.
     pub fn marked_items(&self) -> Vec<TaskId> {
         if self.tab != Tab::Items {
             return Vec::new();
         }
         self.item_rows()
             .into_iter()
-            .filter(|item| self.items.marked.contains(item))
+            .filter_map(ItemRow::task)
+            .filter(|task| self.items.marked.contains(task))
             .collect()
     }
 
-    fn item_rows(&self) -> Vec<TaskId> {
+    /// The rows of the Items tab: each bundle above its tasks, and the tasks of the other groups.
+    pub fn item_rows(&self) -> Vec<ItemRow> {
         self.item_groups()
             .into_iter()
-            .flat_map(|(_, items)| items.into_iter().map(|item| item.id))
+            .flat_map(|group| {
+                let bundle = match group.heading {
+                    Heading::Bundle(bundle) => Some(ItemRow::Bundle(bundle.id)),
+                    Heading::Named(_) => None,
+                };
+                bundle
+                    .into_iter()
+                    .chain(group.tasks.into_iter().map(|task| ItemRow::Task(task.id)))
+            })
             .collect()
     }
 
@@ -1121,7 +1213,10 @@ impl App {
     fn selected_detail(&self) -> Option<Detail> {
         match self.tab {
             Tab::Now => self.detail_of(self.now.selection.get()?),
-            Tab::Items => self.items.list.selection.get().copied().map(Detail::Item),
+            Tab::Items => Some(match *self.items.list.selection.get()? {
+                ItemRow::Task(task) => Detail::Item(task),
+                ItemRow::Bundle(bundle) => Detail::Bundle(bundle),
+            }),
             Tab::Agents => Some(match self.agents.selection.get()? {
                 AgentRow::Agent(agent) => Detail::Agent(agent.clone()),
                 AgentRow::Session(session) => Detail::Session(*session),
@@ -1188,10 +1283,7 @@ impl App {
                 Tab::Items => Some(Listing::Items(ItemListing {
                     grouping: self.items.grouping,
                     order: self.items.order,
-                    search: {
-                        let (searched, words) = items_filter(&self.items.filter);
-                        Query::parse(words, searched)
-                    },
+                    search: self.items_search(),
                 })),
                 Tab::Agents => Some(Listing::Agents),
                 Tab::Now | Tab::Log => None,
@@ -1241,7 +1333,8 @@ impl App {
 | InboxEntry::RewrittenOrigin { .. } | InboxEntry::AtOrigin { .. } => false,
                 })
                 .collect(),
-            Some(Detail::Agent(_) | Detail::Flag(_) | Detail::WorkAt { .. }) | None => Vec::new(),
+            Some(Detail::Bundle(_) | Detail::Agent(_) | Detail::Flag(_) | Detail::WorkAt { .. })
+            | None => Vec::new(),
         }
     }
 
@@ -1251,8 +1344,41 @@ impl App {
             Detail::Item(item) | Detail::Diff(item) => Some(item),
             Detail::Session(session) => self.session_info(session).map(|info| info.item),
             // The work at a comment is only read.
-            Detail::Agent(_) | Detail::Flag(_) | Detail::WorkAt { .. } => None,
+            Detail::Bundle(_) | Detail::Agent(_) | Detail::Flag(_) | Detail::WorkAt { .. } => None,
         }
+    }
+
+    /// The bundle the bundle keys act on: of the open or selected detail.
+    pub fn bundle_subject(&self) -> Option<BundleId> {
+        match self.detail_for_keys()? {
+            Detail::Bundle(bundle) => Some(bundle),
+            Detail::Item(_)
+            | Detail::Session(_)
+            | Detail::Diff(_)
+            | Detail::WorkAt { .. }
+            | Detail::Agent(_)
+            | Detail::Flag(_) => None,
+        }
+    }
+
+    /// The bundle `n` writes a new task in: the one selected on the Items tab, or that of the
+    /// task selected under it, while the tab groups by bundle.
+    pub fn bundle_of_selection(&self) -> Option<BundleId> {
+        if self.tab != Tab::Items {
+            return None;
+        }
+        let selected = *self.items.list.selection.get()?;
+        self.item_groups().into_iter().find_map(|group| {
+            let Heading::Bundle(bundle) = group.heading else {
+                return None;
+            };
+            let in_group = selected == ItemRow::Bundle(bundle.id)
+                || group
+                    .tasks
+                    .iter()
+                    .any(|task| selected == ItemRow::Task(task.id));
+            in_group.then_some(bundle.id)
+        })
     }
 
     /// The items the keys that change items act on: those marked, else the one the item keys
@@ -1277,6 +1403,7 @@ impl App {
                 })
                 .map(|info| info.id),
             Detail::Item(_)
+            | Detail::Bundle(_)
             | Detail::Agent(_)
             | Detail::Flag(_)
             | Detail::Diff(_)
@@ -1290,6 +1417,7 @@ impl App {
             Some(InView::Session { info, .. }) => Some(&**info),
             Some(
                 InView::Item { .. }
+                | InView::Bundle { .. }
                 | InView::Agent { .. }
                 | InView::Flag { .. }
                 | InView::Diff { .. }
@@ -1384,7 +1512,11 @@ impl App {
             Detail::WorkAt { item, comment } => {
                 self.work_at.entry((*item, *comment)).or_default();
             }
-            Detail::Item(_) | Detail::Session(_) | Detail::Agent(_) | Detail::Flag(_) => {}
+            Detail::Item(_)
+            | Detail::Bundle(_)
+            | Detail::Session(_)
+            | Detail::Agent(_)
+            | Detail::Flag(_) => {}
         }
     }
 
@@ -1429,7 +1561,11 @@ impl App {
         match self.stack().last()?.detail {
             Detail::Diff(item) => self.diffs.get(&item),
             Detail::WorkAt { item, comment } => self.work_at.get(&(item, comment)),
-            Detail::Item(_) | Detail::Session(_) | Detail::Agent(_) | Detail::Flag(_) => None,
+            Detail::Item(_)
+            | Detail::Bundle(_)
+            | Detail::Session(_)
+            | Detail::Agent(_)
+            | Detail::Flag(_) => None,
         }
     }
 
@@ -1438,7 +1574,11 @@ impl App {
         match self.stack().last()?.detail {
             Detail::Diff(item) => self.diffs.get_mut(&item),
             Detail::WorkAt { item, comment } => self.work_at.get_mut(&(item, comment)),
-            Detail::Item(_) | Detail::Session(_) | Detail::Agent(_) | Detail::Flag(_) => None,
+            Detail::Item(_)
+            | Detail::Bundle(_)
+            | Detail::Session(_)
+            | Detail::Agent(_)
+            | Detail::Flag(_) => None,
         }
     }
 

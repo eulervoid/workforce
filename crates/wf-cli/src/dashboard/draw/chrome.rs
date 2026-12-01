@@ -231,6 +231,9 @@ pub(super) fn draw_breadcrumb(frame: &mut Frame, app: &App, area: Rect) -> Vec<S
             Detail::Item(item) => {
                 crumbs.push((vec![Span::raw(format!("#{}", item.short()))], depth));
             }
+            Detail::Bundle(bundle) => {
+                crumbs.push((vec![Span::raw(format!("#{}", bundle.short()))], depth));
+            }
             Detail::Agent(agent) => crumbs.push((vec![Span::raw(agent.name.to_string())], depth)),
             Detail::Flag(flag) => crumbs.push((vec![Span::raw(flag.heading())], depth)),
             Detail::Diff(item) => {
@@ -243,7 +246,7 @@ pub(super) fn draw_breadcrumb(frame: &mut Frame, app: &App, area: Rect) -> Vec<S
                     Detail::Session(session) => app
                         .session_info(*session)
                         .is_some_and(|session| session.item == *item),
-                    Detail::Agent(_) | Detail::Flag(_) => false,
+                    Detail::Bundle(_) | Detail::Agent(_) | Detail::Flag(_) => false,
                 });
                 if !through_item {
                     crumbs.push((vec![Span::raw(name)], None));
@@ -481,6 +484,9 @@ pub(super) fn hints(app: &App) -> Vec<Hint> {
             }
         }
     }
+    if app.marked_items().is_empty() && app.bundle_subject().is_some() {
+        acts.extend([MOVE_MARKED, EDIT_MARKED, COMMENT]);
+    }
     // A detail kept while the list has the keys takes none.
     let opened = app.stack().last().filter(|_| !app.list_has_keys());
     let item_session = matches!(
@@ -509,7 +515,9 @@ pub(super) fn hints(app: &App) -> Vec<Hint> {
         },
         (_, Some(Detail::WorkAt { .. })) => &[BACK, MOVE, FILE, FOLD],
         (_, Some(Detail::Item(_))) if item_session => &[BACK, SCROLL, OPEN_SESSION],
-        (_, Some(Detail::Item(_) | Detail::Agent(_) | Detail::Flag(_))) => &[BACK, SCROLL],
+        (_, Some(Detail::Item(_) | Detail::Bundle(_) | Detail::Agent(_) | Detail::Flag(_))) => {
+            &[BACK, SCROLL]
+        }
         (Tab::Now, None) => &[OPEN, MOVE],
         (Tab::Items, None) if !app.marked_items().is_empty() => {
             &[MARK, MARK_OVER, MOVE_MARKED, PRIORITY, EDIT_MARKED, UNMARK]
@@ -527,6 +535,7 @@ pub(super) fn hints(app: &App) -> Vec<Hint> {
         (_, Some(opened)) => match opened.detail {
             Detail::Session(_) => Some(opened.scroll),
             Detail::Item(_)
+            | Detail::Bundle(_)
             | Detail::Agent(_)
             | Detail::Flag(_)
             | Detail::Diff(_)

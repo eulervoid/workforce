@@ -37,7 +37,7 @@ fn the_wheel_scrolls_the_detail_while_a_comment_is_written_and_a_click_does_noth
     assert_eq!(
         press(&mut app, KeyCode::Enter),
         Some(Effect::Comment {
-            item: TaskId::from_bytes([1; 32]),
+            item: TaskId::from_bytes([1; 32]).into(),
             text: "As line 30 says".to_owned(),
         })
     );
@@ -59,7 +59,7 @@ fn a_comment_left_with_esc_comes_back_with_up_until_it_is_sent() {
     assert_eq!(
         press(&mut app, KeyCode::Enter),
         Some(Effect::Comment {
-            item: parse,
+            item: parse.into(),
             text: "Half a thought, finished".to_owned(),
         })
     );

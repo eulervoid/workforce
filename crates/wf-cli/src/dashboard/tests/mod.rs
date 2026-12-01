@@ -4,6 +4,7 @@ mod accent;
 mod agent_detail;
 mod agents;
 mod at_origin;
+mod bundles;
 mod changes;
 mod context;
 mod detail;

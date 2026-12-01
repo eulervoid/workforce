@@ -3,13 +3,13 @@
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use tui_input::Input;
 use wf_core::event::CommentKind;
-use wf_core::id::{SessionId, TaskId};
+use wf_core::id::{BundleId, SessionId, TaskId};
 use wf_harness::Permission;
 
 use super::effect::Effect;
 use super::nav::{Navigated, Opened, Pane, Scroll};
-use super::prompt::{Field, Filtered, Prompt, Written};
-use super::{App, Extending, GROUPINGS, ORDERS, Split, Status, Tab};
+use super::prompt::{BundleField, Field, Filtered, Prompt, Written};
+use super::{App, Extending, GROUPINGS, ItemRow, ORDERS, Split, Status, Tab};
 use crate::dashboard::snapshot::{Detail, InView};
 use crate::dashboard::transcript_lines::TranscriptLines;
 use crate::transcript::Verbosity;
@@ -115,7 +115,11 @@ impl App {
             }
             KeyCode::Char('q') => return Some(Effect::Quit),
             // In a transcript, `n` goes to the next session.
-            KeyCode::Char('n') if self.list_has_keys() => return Some(Effect::AddItem),
+            KeyCode::Char('n') if self.list_has_keys() => {
+                return Some(Effect::AddTask {
+                    bundle: self.bundle_of_selection(),
+                });
+            }
             KeyCode::Char('?') => {
                 self.prompt = Some(Prompt::Keys {
                     scroll: Scroll::At(0),
@@ -189,6 +193,11 @@ impl App {
                 at_ms: self.snapshot.now_ms,
             });
             return Acted::Handled;
+        }
+        if self.marked_items().is_empty()
+            && let Some(bundle) = self.bundle_subject()
+        {
+            return self.bundle_key(bundle, key);
         }
         let subjects = self.subjects();
         let permission = subjects.iter().find_map(|entry| entry.request());
@@ -268,7 +277,7 @@ impl App {
                     return Acted::Unhandled;
                 };
                 self.prompt = Some(Prompt::Comment {
-                    item,
+                    item: item.into(),
                     input: Input::default(),
                 });
                 Acted::Handled
@@ -293,6 +302,30 @@ impl App {
         }
     }
 
+    /// The keys that act on a bundle: `m` moves it, `p` sets its priority, `e` edits its title
+    /// and body, `E` opens its edit menu and `c` comments on it.
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "crossterm's `KeyCode` has keys no binding uses"
+    )]
+    fn bundle_key(&mut self, bundle: BundleId, key: KeyEvent) -> Acted {
+        let edit = |field| Acted::Effect(Effect::EditBundle { bundle, field });
+        match key.code {
+            KeyCode::Char('m') => edit(BundleField::State),
+            KeyCode::Char('p') => edit(BundleField::Priority),
+            KeyCode::Char('e') => edit(BundleField::Text),
+            KeyCode::Char('E') => Acted::Effect(Effect::ChooseBundleField { bundle }),
+            KeyCode::Char('c') => {
+                self.prompt = Some(Prompt::Comment {
+                    item: bundle.into(),
+                    input: Input::default(),
+                });
+                Acted::Handled
+            }
+            _ => Acted::Unhandled,
+        }
+    }
+
     /// The keys of the open detail.
     pub(super) fn detail_key(&mut self, key: KeyEvent) -> Option<Effect> {
         let (item_session, successor) = match self
@@ -305,7 +338,8 @@ impl App {
                 (None, successor.as_ref().map(|successor| successor.id))
             }
             Some(
-                InView::Agent { .. }
+                InView::Bundle { .. }
+                | InView::Agent { .. }
                 | InView::Flag { .. }
                 | InView::Diff { .. }
                 | InView::WorkAt { .. },
@@ -550,10 +584,10 @@ impl App {
         }
         match key.code {
             KeyCode::Char(' ') => {
-                if let Some(item) = self.item_under_cursor()
-                    && !self.items.marked.remove(&item)
+                if let Some(ItemRow::Task(task)) = self.row_under_cursor()
+                    && !self.items.marked.remove(&task)
                 {
-                    self.items.marked.insert(item);
+                    self.items.marked.insert(task);
                 }
             }
             KeyCode::Esc if !self.items.marked.is_empty() => self.items.marked.clear(),
@@ -562,11 +596,11 @@ impl App {
         true
     }
 
-    /// Moves the cursor one row `towards` and marks the items from where the run started to it,
+    /// Moves the cursor one row `towards` and marks the tasks from where the run started to it,
     /// besides those marked before the run; the run starts at the cursor when none goes on, or its
-    /// item is no longer listed.
+    /// row is no longer listed. A bundle's row is passed over, its tasks are not.
     fn extend_marks(&mut self, towards: KeyCode) {
-        let Some(start) = self.item_under_cursor() else {
+        let Some(start) = self.row_under_cursor() else {
             return;
         };
         let rows = self.item_rows();
@@ -580,19 +614,21 @@ impl App {
         self.move_selection(KeyEvent::from(towards));
         let (Some(anchor), Some(cursor)) = (
             rows.iter().position(|row| *row == extending.anchor),
-            self.item_under_cursor()
-                .and_then(|item| rows.iter().position(|row| *row == item)),
+            self.row_under_cursor()
+                .and_then(|cursor| rows.iter().position(|row| *row == cursor)),
         ) else {
             return;
         };
         let range = &rows[anchor.min(cursor)..=anchor.max(cursor)];
         self.items.marked = extending.before.clone();
-        self.items.marked.extend(range.iter().copied());
+        self.items
+            .marked
+            .extend(range.iter().copied().filter_map(ItemRow::task));
         self.items.extending = Some(extending);
     }
 
-    /// The item the cursor of the Items tab is on, kept to the rows listed.
-    fn item_under_cursor(&mut self) -> Option<TaskId> {
+    /// The row the cursor of the Items tab is on, kept to the rows listed.
+    fn row_under_cursor(&mut self) -> Option<ItemRow> {
         let rows = self.item_rows();
         self.items.list.selection.update(&rows);
         self.items.list.selection.get().copied()

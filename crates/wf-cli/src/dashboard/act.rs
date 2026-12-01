@@ -11,10 +11,11 @@ use std::collections::BTreeSet;
 use tui_input::Input;
 use wf_core::crdt::{AddWinsSet, SetChange};
 use wf_core::event::{
-    Change, CommentKind, Commented, EventBody, MentionsRead, TaskEdited, TaskMoved,
+    BundleChange, BundleEdited, BundleMoved, Change, CommentKind, Commented, EventBody,
+    MentionsRead, TaskEdited, TaskMoved,
 };
-use wf_core::id::{CommentId, HashId, SessionId, TaskId};
-use wf_core::item::{Priority, Task, TaskEntry, TaskState};
+use wf_core::id::{BundleId, CommentId, HashId, ItemId, SessionId, TaskId};
+use wf_core::item::{Bundle, BundleState, Priority, Task, TaskEntry, TaskState};
 use wf_core::name::{AgentName, Label, LaneName, Requirement};
 use wf_core::policy::Policy;
 use wf_core::session::{CommitId, SessionRole, Verdict};
@@ -22,16 +23,16 @@ use wf_core::state::State;
 use wf_harness::Permission;
 
 use super::app::{
-    Choice, Effect, Field, HeldBy, ItemChange, Member, Prompt, Request, Set, SetInput, Starter,
-    Toggled, Written,
+    BundleField, Choice, Effect, Field, HeldBy, ItemChange, Member, Prompt, Request, Set, SetInput,
+    Starter, Toggled, Written,
 };
 use super::diff::LineComment;
 use crate::commands::{
     create_task, draft_changes, edit_in_editor, edit_until_valid, item_work, preset_priority,
     resolving, write_verdict,
 };
-use crate::draft::{Draft, NewItemDraft};
-use crate::view::TargetFollowed;
+use crate::draft::{BundleDraft, Draft, NewItemDraft};
+use crate::view::{BundleRefView, TargetFollowed, bundle_ref_view};
 use crate::workspace::{Movable, Workspace};
 
 /// What is written above this line in `$EDITOR` counts; what is below is there to read.
@@ -103,7 +104,28 @@ pub fn carry_out(
                 item,
             )?)))
         }
-        Effect::AddItem => add_item(workspace, terminal).map(Outcome::Did),
+        Effect::AddTask { bundle } => add_task(workspace, terminal, bundle).map(Outcome::Did),
+        Effect::ChooseBundleField { bundle } => Ok(Outcome::Ask(Prompt::Choose(bundle_fields(
+            workspace.state(),
+            bundle,
+        )?))),
+        Effect::EditBundle { bundle, field } => edit_bundle(workspace, terminal, bundle, field),
+        Effect::MoveBundle { bundle, to } => {
+            let event =
+                move_bundle_event(workspace.state(), bundle, to).map_err(|why| anyhow!(why))?;
+            workspace.author(event)?;
+            Ok(Outcome::Did(format!("moved #{} to {to}", bundle.short())))
+        }
+        Effect::SetBundlePriority { bundle, priority } => {
+            let event = bundle_priority_event(workspace.state(), bundle, priority)
+                .map_err(|why| anyhow!(why))?;
+            workspace.author(event)?;
+            Ok(Outcome::Did(format!(
+                "set the priority of #{} to {}",
+                bundle.short(),
+                priority.map_or_else(|| "none".to_owned(), |p| p.to_string())
+            )))
+        }
         Effect::Edit { items, field } => edit(workspace, terminal, &items, field),
         Effect::Change { items, change } => {
             let what = change_items(workspace, &items, &change)?;
@@ -461,6 +483,10 @@ fn field_values(state: &State, item: TaskId, fields: &[Field]) -> Result<Vec<Str
             .map_or_else(|| of_policy(&tasks.recovery), ToString::to_string),
         Field::Labels => listed(live.labels().values().map(ToString::to_string).collect()),
         Field::Requires => listed(live.requires().values().map(ToString::to_string).collect()),
+        Field::Bundle => state.bundle_of(live).map_or_else(
+            || "—".to_owned(),
+            |bundle| format!("#{} {}", bundle.id().short(), bundle.title()),
+        ),
     };
     Ok(fields.iter().map(|field| value(*field)).collect())
 }
@@ -498,7 +524,174 @@ pub(super) fn asked(
         Field::Recovery => Prompt::Choose(recovery_levels(state, items)?),
         Field::Labels => Prompt::Set(labels(state, items)?),
         Field::Requires => Prompt::Set(requirements(state, items)?),
+        Field::Bundle => Prompt::Choose(bundles(state, items)?),
     }))
+}
+
+/// The live bundles, most urgent first, and none, starting on the items' when they share one.
+fn bundles(state: &State, items: &[TaskId]) -> anyhow::Result<Choice> {
+    let listed: Vec<Option<BundleRefView>> = crate::view::bundle_list(state, false)
+        .iter()
+        .filter_map(|summary| state.bundle(summary.id))
+        .map(|bundle| Some(bundle_ref_view(bundle)))
+        .chain([None])
+        .collect();
+    let (bundles, index) = united(items, |item| {
+        let live = live_or_why(state, item)?;
+        Ok(Offer {
+            options: listed.clone(),
+            current: Some(state.bundle_of(live).map(bundle_ref_view)),
+        })
+    })?;
+    Ok(Choice::Bundle {
+        items: items.to_vec(),
+        bundles,
+        index,
+    })
+}
+
+/// The bundles move between these states, in this order.
+const BUNDLE_STATES: [BundleState; 4] = [
+    BundleState::Draft,
+    BundleState::Open,
+    BundleState::Done,
+    BundleState::Cancelled,
+];
+
+/// `bundle`, unless it is gone or archived.
+fn live_bundle(state: &State, bundle: BundleId) -> Result<&Bundle, String> {
+    let found = state
+        .bundle(bundle)
+        .ok_or_else(|| format!("#{} is gone", bundle.short()))?;
+    if found.item().archived_at().is_some() {
+        return Err(format!(
+            "#{} is archived; unarchive it first",
+            bundle.short()
+        ));
+    }
+    Ok(found)
+}
+
+/// The edit menu of `bundle`: each field with what it is now.
+pub(super) fn bundle_fields(state: &State, bundle: BundleId) -> anyhow::Result<Choice> {
+    let live = live_bundle(state, bundle).map_err(|why| anyhow!(why))?;
+    let fields = BundleField::ALL
+        .into_iter()
+        .map(|field| {
+            let value = match field {
+                BundleField::Text => "in $EDITOR".to_owned(),
+                BundleField::State => live.state().to_string(),
+                BundleField::Priority => live
+                    .priority()
+                    .map_or_else(|| "—".to_owned(), |priority| priority.to_string()),
+            };
+            (field, value)
+        })
+        .collect();
+    Ok(Choice::BundleField {
+        bundle,
+        fields,
+        index: 0,
+    })
+}
+
+/// What asks for the new value of `field` of `bundle`: the states it can move to, or the
+/// priorities starting on its own. `None` for the title and body, written in `$EDITOR`.
+pub(super) fn bundle_asked(
+    state: &State,
+    bundle: BundleId,
+    field: BundleField,
+) -> anyhow::Result<Option<Prompt>> {
+    let live = live_bundle(state, bundle).map_err(|why| anyhow!(why))?;
+    Ok(Some(Prompt::Choose(match field {
+        BundleField::Text => return Ok(None),
+        BundleField::State => Choice::BundleState {
+            bundle,
+            states: BUNDLE_STATES
+                .into_iter()
+                .filter(|to| *to != live.state())
+                .collect(),
+            index: 0,
+        },
+        BundleField::Priority => {
+            let priorities = vec![
+                Some(Priority::P0),
+                Some(Priority::P1),
+                Some(Priority::P2),
+                Some(Priority::P3),
+                None,
+            ];
+            let index = position(&priorities, &live.priority());
+            Choice::BundlePriority {
+                bundle,
+                priorities,
+                index,
+            }
+        }
+    })))
+}
+
+/// The event that moves `bundle` to `to`, as `wf bundle open`, `draft`, `done` and `cancel`
+/// write it; or why not.
+pub(super) fn move_bundle_event(
+    state: &State,
+    bundle: BundleId,
+    to: BundleState,
+) -> Result<EventBody, String> {
+    let live = live_bundle(state, bundle)?;
+    if live.state() == to {
+        return Err(format!("#{} is already {to}", bundle.short()));
+    }
+    Ok(EventBody::BundleMoved(BundleMoved {
+        bundle,
+        to,
+        because: None,
+    }))
+}
+
+/// The event that sets the priority of `bundle`; or why not.
+pub(super) fn bundle_priority_event(
+    state: &State,
+    bundle: BundleId,
+    priority: Option<Priority>,
+) -> Result<EventBody, String> {
+    let live = live_bundle(state, bundle)?;
+    if live.priority() == priority {
+        return Err(format!(
+            "#{} is already {}",
+            bundle.short(),
+            priority.map_or_else(|| "without a priority".to_owned(), |p| p.to_string())
+        ));
+    }
+    Ok(EventBody::BundleEdited(BundleEdited {
+        bundle,
+        changes: vec![BundleChange::Priority(priority)],
+    }))
+}
+
+/// Asks for the new value of `field` of `bundle`, or edits its title and body in `$EDITOR`.
+fn edit_bundle(
+    workspace: &mut Workspace,
+    terminal: &mut DefaultTerminal,
+    bundle: BundleId,
+    field: BundleField,
+) -> anyhow::Result<Outcome> {
+    if let Some(prompt) = bundle_asked(workspace.state(), bundle, field)? {
+        return Ok(Outcome::Ask(prompt));
+    }
+    let markdown =
+        BundleDraft::of(live_bundle(workspace.state(), bundle).map_err(|why| anyhow!(why))?)
+            .to_markdown()?;
+    let draft = suspended(terminal, || {
+        edit_until_valid(&markdown, ".md", BundleDraft::from_markdown)
+    })??;
+    let changes =
+        draft.changes(live_bundle(workspace.state(), bundle).map_err(|why| anyhow!(why))?);
+    if changes.is_empty() {
+        return Ok(Outcome::Did("nothing changed".to_owned()));
+    }
+    workspace.author(EventBody::BundleEdited(BundleEdited { bundle, changes }))?;
+    Ok(Outcome::Did(format!("edited #{}", bundle.short())))
 }
 
 /// The priorities, and none, starting on the items' when they have the same.
@@ -780,6 +973,16 @@ pub(super) fn change_event(
             )?;
             Change::RecoveryLevel(level.clone())
         }
+        ItemChange::Bundle(bundle) => {
+            already(
+                live.bundle() == *bundle,
+                bundle.map_or_else(
+                    || "in no bundle".to_owned(),
+                    |bundle| format!("in #{}", bundle.short()),
+                ),
+            )?;
+            Change::Bundle(*bundle)
+        }
         ItemChange::Labels(toggled) => {
             let changes = set_changes(live.labels(), toggled, "labels")?;
             let changes = changes.into_iter().map(Change::Labels).collect();
@@ -910,6 +1113,8 @@ pub(super) fn summary(change: &ItemChange, fates: Vec<(TaskId, Fate)>) -> anyhow
         ),
         ItemChange::Labels(_) => format!("changed the labels of {who}"),
         ItemChange::Requires(_) => format!("changed the requirements of {who}"),
+        ItemChange::Bundle(Some(bundle)) => format!("put {who} in #{}", bundle.short()),
+        ItemChange::Bundle(None) => format!("took {who} out of its bundle"),
     }];
     if !skipped.is_empty() {
         parts.push(format!("skipped {}", skipped.join(", ")));
@@ -926,13 +1131,14 @@ pub(super) fn summary(change: &ItemChange, fates: Vec<(TaskId, Fate)>) -> anyhow
     Ok(what)
 }
 
-/// Writes a new item in `$EDITOR`, as `wf task add` does without a title. An empty title
-/// creates nothing.
-fn add_item(workspace: &mut Workspace, terminal: &mut DefaultTerminal) -> anyhow::Result<String> {
-    let mut new_item = NewItemDraft {
-        state: TaskState::Open,
-        draft: Draft::default(),
-    };
+/// Writes a new task in `$EDITOR`, as `wf task add` does without a title, with `bundle` in its
+/// front matter if one is given. An empty title creates nothing.
+fn add_task(
+    workspace: &mut Workspace,
+    terminal: &mut DefaultTerminal,
+    bundle: Option<BundleId>,
+) -> anyhow::Result<String> {
+    let mut new_item = new_task(bundle);
     preset_priority(&mut new_item);
     let markdown = new_item.to_markdown()?;
     let new_item = suspended(terminal, || {
@@ -946,6 +1152,17 @@ fn add_item(workspace: &mut Workspace, terminal: &mut DefaultTerminal) -> anyhow
 }
 
 /// Edits `item` in `$EDITOR`, as `wf task edit` does.
+/// The draft of a new task `n` opens, in `bundle` if one is given.
+pub(super) fn new_task(bundle: Option<BundleId>) -> NewItemDraft {
+    NewItemDraft {
+        state: TaskState::Open,
+        draft: Draft {
+            bundle: bundle.map(|bundle| bundle.short()),
+            ..Draft::default()
+        },
+    }
+}
+
 fn edit_item(
     workspace: &mut Workspace,
     terminal: &mut DefaultTerminal,
@@ -996,13 +1213,13 @@ fn permit(
 fn comment_in_editor(
     workspace: &mut Workspace,
     terminal: &mut DefaultTerminal,
-    item: TaskId,
+    item: ItemId,
     text: String,
 ) -> anyhow::Result<String> {
     let title = workspace
         .state()
-        .task(item)
-        .map(|view| format!(" \"{}\"", view.title()))
+        .item(item)
+        .map(|found| format!(" \"{}\"", found.title()))
         .unwrap_or_default();
     let template = format!(
         "{text}\n{SCISSORS}\nYour comment on #{}{title}\n",
@@ -1242,8 +1459,8 @@ fn post_line_comment(
     ))
 }
 
-fn comment(workspace: &mut Workspace, item: TaskId, text: String) -> anyhow::Result<String> {
-    workspace.author(EventBody::Commented(Commented::plain(item.into(), text)))?;
+fn comment(workspace: &mut Workspace, item: ItemId, text: String) -> anyhow::Result<String> {
+    workspace.author(EventBody::Commented(Commented::plain(item, text)))?;
     Ok(format!("commented on #{}", item.short()))
 }
 

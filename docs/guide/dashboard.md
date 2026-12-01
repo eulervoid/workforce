@@ -52,7 +52,7 @@ Piped, plain `wf` prints the help instead; `wf log --follow` prints the event st
 | Tab | What it shows |
 |---|---|
 | `1 Now` | **Waiting on you**: permission requests (`?`), blockers (`⧗`), reviews (`◎`), and other entries of `wf inbox` (`•`). **Mentions** (`@`): comments that mention you, which you have neither answered nor marked read; they are information, not something that holds work up. **Working**: live sessions (`◆`) and parked ones (`◇`), each with what it is doing right now and how much of its context it has used. **Merge checks**: approved work on its way into the target branch, while there is any: the check running on the merge and for how long (or a check that failed there, running again on the target alone to tell whose fault it is), or the item it waits behind; `enter` opens the item, which says the same on its `merging:` line. An item leaves the section once merged, or once a failing check sent it back with a change request. **At origin**: in merge mode `origin`, the approved items whose pull request is open at the origin, with what it waits for, as far as GitHub says (a required review, a failing check), and its URL; one that waits for you is also under **Waiting on you** (`⇡`), and `b` opens it in the browser. **Needs attention**: the flags of `wf status`, such as stranded items. The tab label counts what waits on you |
-| `2 Items` | the live items, grouped by state (drafts first), lane or priority, sorted by priority, creation or merge as `wf task list --sort` does, with their steps and priority |
+| `2 Items` | the live tasks, grouped by state (drafts first), bundle, lane or priority, sorted by priority, creation or merge as `wf task list --sort` does, with their steps and priority. By bundle, each bundle is a row of its own, most urgent first, with its state, how many of its tasks are finished of all (and a bar), and its priority; its tasks are under it, and those without a bundle come last. Without a filter, a bundle without tasks is listed too. A held task says what holds it: `held: bundle draft`, `held: workforce` |
 | `3 Agents` | this week's numbers, and each agent with its load and its live and latest sessions |
 | `4 Log` | the event stream, as `wf log --follow` prints it |
 
@@ -141,11 +141,13 @@ session that is open.
 | `m` | move the item to another state (pick it) |
 | `c` | comment on the item |
 | `e` | edit the item in `$EDITOR` |
+| `E` | the edit menu: every field of the item, its bundle too |
 | `i` | on a session or a diff: open its item |
 | `f` | on a session: the full transcript, without the abridged tool output |
 | `o` / `O` / `F` / `/` | on the Items tab: grouping, order, readiness filter (ready, blocked, stranded), search the items as you type: every word in the title, or the start of an id (`#` optional); start with `//` to search the full text, the title, body and comments, as `wf task search` does. The footer shows `/` or `//` before the words, and while you type, what is searched; `esc` clears |
 | `space`, `J` / `K` (or `shift ↑/↓`) | on the Items tab: mark the item under the cursor, or every item passed over; see [Changing several items](#changing-several-items) |
 | `/` | on the Log tab: filter the events |
+| `n` | from a list: write a new task in `$EDITOR`; on a bundle, or on one of its tasks, while grouped by bundle, the draft starts with `bundle = "…"` |
 | `ctrl+g` | carry what you are typing in the footer to `$EDITOR` |
 | `q`, `ctrl+c` | quit |
 
@@ -162,6 +164,11 @@ draft as it was and keeps nothing else.
 `p` keeps `less` open however short the diff is, so quitting it goes straight back to the
 dashboard: it runs without the `F` of your `LESS`, or with `LESS=RX` when you have not set it. A
 pager other than less has to stay open on its own, or a short diff closes at once.
+
+On a bundle, `enter` opens it as `wf bundle show` prints it (its body, its tasks by state, its
+comments), and the keys act on the bundle: `m` moves it (open, draft, done, cancelled, as `wf bundle
+open`, `draft`, `done` and `cancel` do), `p` sets its priority, `e` edits its title and body in
+`$EDITOR`, `E` opens its edit menu and `c` comments on it.
 
 ### Changing several items
 

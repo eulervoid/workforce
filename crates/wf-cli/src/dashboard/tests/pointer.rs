@@ -185,16 +185,16 @@ fn a_click_on_an_entry_selects_it_and_a_second_opens_it() {
     let (_, row) = find(&mut app, 60, 11, "Session subscription");
     assert!(!screen(&mut app, 60, 11).contains("Dashboard"));
     app.click(20, row);
-    assert_eq!(app.items.list.selection.get(), Some(&blocked));
+    assert_eq!(selected_item(&app), Some(blocked));
     assert_eq!(app.wanted().detail, None);
     // A heading or a blank line is no entry.
     let (_, heading) = find(&mut app, 60, 11, "active (1)");
     app.click(20, heading);
     app.click(20, heading - 1);
-    assert_eq!(app.items.list.selection.get(), Some(&blocked));
+    assert_eq!(selected_item(&app), Some(blocked));
     // The keys move on from the entry clicked.
     press(&mut app, KeyCode::Char('j'));
-    assert_eq!(app.items.list.selection.get(), Some(&parse));
+    assert_eq!(selected_item(&app), Some(parse));
     // A click on the selection opens it, as enter would.
     let (_, row) = find(&mut app, 60, 11, "Parse config lazily");
     app.click(20, row);
@@ -205,7 +205,7 @@ fn a_click_on_an_entry_selects_it_and_a_second_opens_it() {
     assert_eq!(app.path(), vec![Detail::Item(parse)]);
     press(&mut app, KeyCode::Esc);
     press(&mut app, KeyCode::Char('g'));
-    assert_eq!(app.items.list.selection.get(), Some(&dashboard));
+    assert_eq!(selected_item(&app), Some(dashboard));
 }
 
 #[test]
@@ -217,7 +217,7 @@ fn a_click_below_the_last_entry_does_nothing() {
     app.click(20, row + 1);
     app.click(20, row + 5);
     let dashboard = TaskId::from_bytes([4; 32]);
-    assert_eq!(app.items.list.selection.get(), Some(&dashboard));
+    assert_eq!(selected_item(&app), Some(dashboard));
     assert_eq!(app.wanted().detail, None);
 }
 

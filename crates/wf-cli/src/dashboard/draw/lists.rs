@@ -5,13 +5,15 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
-use wf_core::graph::Readiness;
+use wf_core::graph::{HeldBy, Readiness};
 use wf_core::id::HashId;
 
 use super::chrome::button;
 use super::{KeysAt, SPINNER, Themed, accent, list_top, selection_bar, themed};
 use crate::cli::{TaskGrouping, TaskOrder};
-use crate::dashboard::app::{AgentRow, App, ClickableList, FirstRow, NowRow, Spot, Target};
+use crate::dashboard::app::{
+    AgentRow, App, ClickableList, FirstRow, Heading, ItemRow, NowRow, Spot, Target,
+};
 use crate::dashboard::snapshot::{
     AgentInfo, InboxEntry, MentionEntry, MergingEntry, Place, SessionInfo,
 };
@@ -19,7 +21,9 @@ use crate::render;
 use crate::text::{self, duration, prefix_within};
 use crate::theme;
 use crate::transcript::{self, Now, Transcript};
-use crate::view::{AgentView, DevicePresence, DeviceStatus, ItemSummary, SessionStatus};
+use crate::view::{
+    AgentView, BundleSummary, DevicePresence, DeviceStatus, ItemSummary, SessionStatus,
+};
 use wf_core::id::TaskId;
 use wf_core::inbox::PrincipalReviewReason;
 use wf_core::stats::ProjectStats;
@@ -212,10 +216,10 @@ pub(super) enum Look {
 }
 
 impl Look {
-    /// The look of an item's row: the selection's while no item is marked; while some are, the
-    /// marked rows have it, and the cursor is hollow.
-    fn of_item(app: &App, item: TaskId) -> Self {
-        let under_cursor = app.items.list.selection.get() == Some(&item);
+    /// The look of a row of the Items tab: the selection's while no task is marked; while some
+    /// are, the marked rows have it, and the cursor is hollow.
+    fn of_item(app: &App, row: ItemRow) -> Self {
+        let under_cursor = app.items.list.selection.get() == Some(&row);
         if app.items.marked.is_empty() {
             return if under_cursor {
                 Look::Selected
@@ -223,7 +227,10 @@ impl Look {
                 Look::Plain
             };
         }
-        match (app.items.marked.contains(&item), under_cursor) {
+        let marked = row
+            .task()
+            .is_some_and(|task| app.items.marked.contains(&task));
+        match (marked, under_cursor) {
             (true, true) => Look::MarkedCursor,
             (true, false) => Look::Marked,
             (false, true) => Look::Cursor,
@@ -814,9 +821,14 @@ pub(super) fn items_heading(app: &App) -> Line<'static> {
     Line::from(format!(" {}", parts.join(" · "))).themed(theme::text_dimmed())
 }
 
-pub(super) fn item_row_lines(item: &ItemSummary, row: RowLines) -> Vec<Line<'static>> {
+pub(super) fn item_row_lines(
+    item: &ItemSummary,
+    indent: &'static str,
+    row: RowLines,
+) -> Vec<Line<'static>> {
     let icon = render::item_icon(item.state, item.readiness, item.waiting);
     let first = vec![
+        Span::raw(indent),
         themed(
             format!("{icon} "),
             render::item_icon_style(item.state, item.readiness, item.waiting),
@@ -828,7 +840,7 @@ pub(super) fn item_row_lines(item: &ItemSummary, row: RowLines) -> Vec<Line<'sta
     let mut annotations = Vec::new();
     match item.readiness {
         Some(Readiness::Blocked) => annotations.push("blocked".to_owned()),
-        Some(Readiness::Held(_)) => annotations.push("held".to_owned()),
+        Some(Readiness::Held(held_by)) => annotations.push(held(held_by, item)),
         Some(Readiness::Stranded) => annotations.push("stranded".to_owned()),
         Some(Readiness::Ready | Readiness::Claimed) | None => {}
     }
@@ -848,6 +860,55 @@ pub(super) fn item_row_lines(item: &ItemSummary, row: RowLines) -> Vec<Line<'sta
     }
     let right = (!right.is_empty()).then(|| Line::from(right));
     row.lines(first, right, Vec::new())
+}
+
+/// `held: bundle draft`, `held: workforce`: what holds a task.
+fn held(held_by: HeldBy, item: &ItemSummary) -> String {
+    match held_by {
+        HeldBy::Bundle(_) => match &item.bundle {
+            Some(bundle) => format!("held: bundle {}", bundle.state),
+            None => "held: bundle".to_owned(),
+        },
+        HeldBy::Workforce => "held: workforce".to_owned(),
+    }
+}
+
+/// How many cells the bar of a bundle's progress has.
+const PROGRESS_CELLS: usize = 5;
+
+/// `▣ #k3f7a2 Several principals    open 2/5 ▰▰▱▱▱ P1`: a bundle above its tasks, with its state,
+/// how many of its tasks are finished, and its priority.
+pub(super) fn bundle_row_lines(bundle: &BundleSummary, row: RowLines) -> Vec<Line<'static>> {
+    let state = theme::bundle_state(bundle.state);
+    let first = vec![
+        themed(
+            format!("{} ", render::bundle_state_icon(bundle.state)),
+            state,
+        ),
+        themed(format!("#{}", bundle.id.short()), theme::id()),
+        Span::raw(" "),
+        Span::raw(bundle.title.clone()).themed(theme::text_bold()),
+    ];
+    let mut right = vec![themed(bundle.state.name(), state)];
+    let (finished, total) = (bundle.progress.finished(), bundle.progress.total());
+    if let Some(filled) = (finished * PROGRESS_CELLS).checked_div(total) {
+        right.push(
+            Span::raw(format!(
+                " {finished}/{total} {}{}",
+                "▰".repeat(filled),
+                "▱".repeat(PROGRESS_CELLS - filled)
+            ))
+            .themed(theme::text_dimmed()),
+        );
+    }
+    if bundle.archived {
+        right.push(Span::raw(" archived").themed(theme::text_dimmed()));
+    }
+    if let Some(priority) = bundle.priority {
+        right.push(Span::raw(" "));
+        right.push(themed(priority.to_string(), theme::priority(priority)));
+    }
+    row.lines(first, Some(Line::from(right)), Vec::new())
 }
 
 /// `this week: 5 done · 3h05m start to done · 2 of 9 attempts failed · 0.5 change requests a
@@ -955,17 +1016,30 @@ pub(super) fn agents_lines(app: &App, width: u16) -> ListText {
     list
 }
 
-/// The items in their groups under how they are grouped.
+/// The tasks in their groups under how they are grouped; by bundle, under the row of their
+/// bundle.
 pub(super) fn items_lines(app: &App, width: u16) -> ListText {
     let selected = app.items.list.selection.get();
     let mut list = ListText::default();
     list.push(items_heading(app));
-    for (name, items) in app.item_groups() {
+    for group in app.item_groups() {
         list.push(Line::default());
-        list.push(section(&format!("{name} ({})", items.len())));
-        for item in items {
-            let row = RowLines::with_look(app, Look::of_item(app, item.id), width);
-            list.entry(item_row_lines(item, row), selected == Some(&item.id));
+        let indent = match group.heading {
+            Heading::Named(name) => {
+                list.push(section(&format!("{name} ({})", group.tasks.len())));
+                ""
+            }
+            Heading::Bundle(bundle) => {
+                let row = ItemRow::Bundle(bundle.id);
+                let look = RowLines::with_look(app, Look::of_item(app, row), width);
+                list.entry(bundle_row_lines(bundle, look), selected == Some(&row));
+                "  "
+            }
+        };
+        for task in group.tasks {
+            let row = ItemRow::Task(task.id);
+            let look = RowLines::with_look(app, Look::of_item(app, row), width);
+            list.entry(item_row_lines(task, indent, look), selected == Some(&row));
         }
     }
     if list.lines.len() == 1 {

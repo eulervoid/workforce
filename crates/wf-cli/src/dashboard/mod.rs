@@ -453,6 +453,10 @@ impl KeptEvents {
                 self.read(workspace, &[(*item).into()])?;
                 Ok(self.of((*item).into()))
             }
+            Some(Detail::Bundle(bundle)) => {
+                self.read(workspace, &[(*bundle).into()])?;
+                Ok(self.of((*bundle).into()))
+            }
             Some(Detail::Agent(agent)) => {
                 let kept = match self.agent.take() {
                     Some((kept, events)) if kept == *agent => (kept, events),
