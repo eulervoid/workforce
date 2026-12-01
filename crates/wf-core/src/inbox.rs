@@ -245,7 +245,7 @@ impl State {
                 entries.push((
                     item.updated(),
                     InboxEntry {
-                        item: item.id().into(),
+                        item: item.id(),
                         waiting: Waiting::Mention { comment },
                     },
                 ));

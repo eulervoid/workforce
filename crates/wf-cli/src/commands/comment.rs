@@ -279,7 +279,7 @@ pub(super) fn mentions_read(
         id.short(),
         up_to.short()
     );
-    done(json, message, &event, Some(id.into()))
+    done(json, message, &event, Some(id))
 }
 
 impl CommentArgs {
