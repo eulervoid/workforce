@@ -9,7 +9,7 @@ use wf_core::brief::speaker;
 use wf_core::claims::Presence;
 use wf_core::commits::{AwaitedCommit, Fetching, Naming};
 use wf_core::graph::{DependencyGraph, Readiness};
-use wf_core::id::{HashId, ItemId};
+use wf_core::id::{HashId, TaskId};
 use wf_core::identity::{Actor, DeviceKey};
 use wf_core::inbox::{InboxEntry, Waiting};
 use wf_core::item::TaskEntry;
@@ -65,7 +65,7 @@ pub struct StatusView {
 /// An approved item whose pull request is open at the origin, which merges it.
 #[derive(Serialize)]
 pub struct AtOriginView {
-    pub item: ItemId,
+    pub item: TaskId,
     pub title: String,
     #[serde(flatten)]
     pub pull_request: PullRequestView,
@@ -76,12 +76,12 @@ pub struct AtOriginView {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Flag {
     Stranded {
-        item: ItemId,
+        item: TaskId,
         title: String,
     },
     /// The review of the item waits for a step no agent that starts by itself can take.
     UnstaffedReview {
-        item: ItemId,
+        item: TaskId,
         /// The named steps nobody can take.
         steps: Vec<ReviewStepName>,
     },
@@ -96,8 +96,8 @@ pub enum Flag {
     },
     /// A dependency of `from` on `to` that would close a cycle.
     IgnoredDependency {
-        from: ItemId,
-        to: ItemId,
+        from: TaskId,
+        to: TaskId,
     },
     /// A device wrote two different events with one sequence number.
     Equivocation {
@@ -232,7 +232,7 @@ impl Flag {
     }
 
     /// The item it is about, where it is about one.
-    pub fn item(&self) -> Option<ItemId> {
+    pub fn item(&self) -> Option<TaskId> {
         match self {
             Flag::Stranded { item, .. }
             | Flag::UnstaffedReview { item, .. }
@@ -519,7 +519,7 @@ pub fn awaiting_lines(state: &State, awaited: &[AwaitedCommit]) -> Vec<String> {
 }
 
 /// `#abc123 "Title"`, as a line of what waits for commits names the item.
-fn item_label(state: &State, item: ItemId) -> String {
+fn item_label(state: &State, item: TaskId) -> String {
     let title = match state.task(item) {
         Some(TaskEntry::Live(live)) => live.title().to_string(),
         Some(TaskEntry::Archived(_)) | None => "(archived)".to_string(),
@@ -1008,7 +1008,7 @@ mod tests {
         let fixture = Fixture::new(2);
         let mut state = fixture.state();
         fixture.apply(&mut state, 0, 2_000, define_agent("coder"));
-        let item: wf_core::id::ItemId = fixture
+        let item: wf_core::id::TaskId = fixture
             .apply(&mut state, 0, 2_001, create("Parse it"))
             .id()
             .into();

@@ -3,7 +3,7 @@
 use jiff::Timestamp;
 use serde::{Serialize, Serializer};
 use wf_core::graph::DependencyGraph;
-use wf_core::id::{HashId, ItemId, SessionId};
+use wf_core::id::{HashId, SessionId, TaskId};
 use wf_core::identity::AgentId;
 use wf_core::item::TaskEntry;
 use wf_core::resolve::MentionTarget;
@@ -119,7 +119,7 @@ fn serialize_role_name<S: Serializer>(
 pub struct SessionView {
     pub id: SessionId,
     pub agent: String,
-    pub item: ItemId,
+    pub item: TaskId,
     pub title: String,
     /// Written as its name: `work`, `review`, `supervise` or `diagnose`.
     pub role: SessionRole,
@@ -143,7 +143,7 @@ impl Serialize for SessionView {
         struct Wire<'a> {
             id: SessionId,
             agent: &'a str,
-            item: ItemId,
+            item: TaskId,
             title: &'a str,
             #[serde(serialize_with = "serialize_role_name")]
             role: SessionRole,
@@ -197,7 +197,7 @@ pub fn session_view(
     session: &Session,
     model: Option<String>,
 ) -> SessionView {
-    let title = match state.task(session.item()) {
+    let title = match state.task(session.task()) {
         Some(TaskEntry::Live(item)) => item.title().to_string(),
         Some(TaskEntry::Archived(_)) | None => "(archived)".to_string(),
     };
@@ -208,14 +208,14 @@ pub fn session_view(
         }
         (SessionRole::Work | SessionRole::Supervise | SessionRole::Diagnose, _) => None,
     };
-    let steps = match state.task(session.item()) {
+    let steps = match state.task(session.task()) {
         Some(TaskEntry::Live(item)) => steps_view(item),
         Some(TaskEntry::Archived(_)) | None => None,
     };
     SessionView {
         id: session.id(),
         agent: mention_label(state, &MentionTarget::Agent(session.agent().clone())),
-        item: session.item(),
+        item: session.task(),
         title,
         role: session.role(),
         status: session_status(state, graph, session),

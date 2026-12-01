@@ -39,9 +39,9 @@ impl ActivityIndex {
     pub fn push(&mut self, state: &State, event: &Event) {
         let mut items: Vec<ItemId> = state.item_of(event).into_iter().collect();
         let text = match &event.content.body {
-            EventBody::ItemCreated(created) => Some(created.body.clone()),
+            EventBody::TaskCreated(created) => Some(created.body.clone()),
             EventBody::Commented(comment) => Some(comment.text.clone()),
-            EventBody::ItemEdited(edited) => {
+            EventBody::TaskEdited(edited) => {
                 let bodies: Vec<&str> = edited
                     .changes
                     .iter()
@@ -59,15 +59,15 @@ impl ActivityIndex {
                     .collect();
                 (!bodies.is_empty()).then(|| bodies.join("\n"))
             }
-            EventBody::ItemLinked(linked) => {
+            EventBody::TaskLinked(linked) => {
                 match &linked.depends_on {
                     SetChange::Add(target) | SetChange::Remove { value: target, .. } => {
-                        items.push(*target);
+                        items.push((*target).into());
                     }
                 }
                 None
             }
-            EventBody::ItemMoved(_)
+            EventBody::TaskMoved(_)
             | EventBody::ItemArchived(_)
             | EventBody::ItemUnarchived(_)
             | EventBody::SessionStarted(_)
@@ -103,8 +103,10 @@ impl ActivityIndex {
     pub fn candidates(&self, state: &State, items: &[ItemId]) -> Vec<u64> {
         let mut concerned: BTreeSet<ItemId> = items.iter().copied().collect();
         for item in items {
-            if let Some(TaskEntry::Live(live)) = state.task(*item) {
-                concerned.extend(live.depends_on().values().copied());
+            if let Some(TaskEntry::Live(live)) =
+                state.task_id(*item).and_then(|task| state.task(task))
+            {
+                concerned.extend(live.depends_on().values().map(|task| ItemId::from(*task)));
             }
         }
         let starts: Vec<String> = items

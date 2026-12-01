@@ -13,9 +13,9 @@ use std::sync::{Arc, Weak};
 
 use wf_core::claims::Presence;
 use wf_core::event::{Commented, EventBody, TargetMoved};
-use wf_core::id::{CommentId, ItemId, WorkforceId};
+use wf_core::id::{CommentId, TaskId, WorkforceId};
 use wf_core::identity::{Actor, DeviceKey, PrincipalKey};
-use wf_core::item::ItemState;
+use wf_core::item::TaskState;
 use wf_core::session::CommitId;
 use wf_core::state::State;
 use wf_vcs::{GitCli, VcsError};
@@ -115,7 +115,7 @@ struct Reading {
     been_at: BTreeSet<CommitId>,
     principal: Option<PrincipalKey>,
     /// The items whose merge lost a fork that this device sends back, with the commit it made.
-    lost_merges: Vec<(ItemId, CommitId)>,
+    lost_merges: Vec<(TaskId, CommitId)>,
     mover: Mover,
 }
 
@@ -276,7 +276,7 @@ struct Watched {
     target: Option<String>,
     tip: Option<CommitId>,
     moves: usize,
-    lost_merges: Vec<ItemId>,
+    lost_merges: Vec<TaskId>,
     mover: Option<Mover>,
 }
 
@@ -575,11 +575,11 @@ impl Daemon {
                 .author(
                     loaded,
                     Actor::Daemon(principal),
-                    EventBody::Commented(Commented::plain(*item, text)),
+                    EventBody::Commented(Commented::plain((*item).into(), text)),
                 )
                 .await?;
             let because = Some(CommentId::from(comment.id()));
-            self.move_item(loaded, principal, *item, ItemState::Review, because, None)
+            self.move_item(loaded, principal, *item, TaskState::Review, because, None)
                 .await?;
         }
         Ok(())
@@ -931,13 +931,13 @@ mod tests {
         let (item, _) = scene.submitted(reviewed).await;
         let state = scene
             .wait_for("the dispatcher merges it", |state| {
-                state.live_state(item) == Some(ItemState::Done)
+                state.live_state(item) == Some(TaskState::Done)
             })
             .await;
         let tip = state.target_tip().unwrap();
         assert_eq!(
             (tip.onto, tip.cause),
-            (rewritten, MoveCause::Merge { item }),
+            (rewritten, MoveCause::Merge { task: item }),
             "the merge went onto the rewrite"
         );
         assert_eq!(scene.main(), tip.commit);
@@ -985,7 +985,7 @@ mod tests {
         let (item, _) = scene.submitted(reviewed).await;
         let state = scene
             .wait_for("the dispatcher sends it back", |state| {
-                state.live_state(item) == Some(ItemState::Open)
+                state.live_state(item) == Some(TaskState::Open)
             })
             .await;
         let Some(wf_core::item::TaskEntry::Live(live)) = state.task(item) else {
@@ -1097,7 +1097,7 @@ mod tests {
             panic!("the item is live");
         };
         assert_eq!(live.merge_claims().count(), 0, "a merge that cannot start");
-        assert_eq!(live.state(), ItemState::Review);
+        assert_eq!(live.state(), TaskState::Review);
         assert_eq!(
             live.item().comments().len(),
             1,
@@ -1108,13 +1108,13 @@ mod tests {
         scene.adopt(rewritten).await.unwrap();
         let state = scene
             .wait_for("the dispatcher merges it", |state| {
-                state.live_state(item) == Some(ItemState::Done)
+                state.live_state(item) == Some(TaskState::Done)
             })
             .await;
         let tip = state.target_tip().unwrap();
         assert_eq!(
             (tip.onto, tip.cause),
-            (rewritten, MoveCause::Merge { item }),
+            (rewritten, MoveCause::Merge { task: item }),
             "the merge went onto the rewrite"
         );
     }
@@ -1131,7 +1131,7 @@ mod tests {
         let (item, _) = scene.submitted(reviewed).await;
         let state = scene
             .wait_for("the dispatcher sends it back", |state| {
-                state.live_state(item) == Some(ItemState::Open)
+                state.live_state(item) == Some(TaskState::Open)
             })
             .await;
         let Some(wf_core::item::TaskEntry::Live(live)) = state.task(item) else {
@@ -1231,7 +1231,7 @@ mod tests {
 
         let founder = scene.fixture.founder_actor();
         scene.write(0, founder.clone(), define_agent("coder")).await;
-        let item: ItemId = scene
+        let item: TaskId = scene
             .write(0, founder.clone(), create("work"))
             .await
             .id()
@@ -1242,7 +1242,7 @@ mod tests {
             .id()
             .into();
         scene
-            .write(0, founder.clone(), moved(item, ItemState::Review))
+            .write(0, founder.clone(), moved(item, TaskState::Review))
             .await;
         let reviewed = scene.commit("reviewed");
         // Claimed already, so that the merge writes nothing before it reads the target.
@@ -1255,7 +1255,7 @@ mod tests {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
         let state = loop {
             let state = scene.state().await;
-            if state.live_state(item) == Some(ItemState::Done) {
+            if state.live_state(item) == Some(TaskState::Done) {
                 break state;
             }
             assert!(
@@ -1275,7 +1275,7 @@ mod tests {
         let tip = state.target_tip().unwrap();
         assert_eq!(
             (tip.onto, tip.cause),
-            (pushed, MoveCause::Merge { item }),
+            (pushed, MoveCause::Merge { task: item }),
             "the merge went onto the push"
         );
         assert!(state.lost_pushes(scene.fixture.founder.key()).is_empty());
@@ -1288,7 +1288,7 @@ mod tests {
         let main = scene.tip_at_main().await;
         let founder = scene.fixture.founder_actor();
         scene.write(0, founder.clone(), define_agent("coder")).await;
-        let item: ItemId = scene
+        let item: TaskId = scene
             .write(0, founder.clone(), create("work"))
             .await
             .id()
@@ -1299,7 +1299,7 @@ mod tests {
             .id()
             .into();
         scene
-            .write(0, founder.clone(), moved(item, ItemState::Review))
+            .write(0, founder.clone(), moved(item, TaskState::Review))
             .await;
         // Not here, so that the dispatcher does not merge it again behind the test's back.
         let reviewed = CommitId::Git("00112233445566778899aabbccddeeff00112233".parse().unwrap());
@@ -1320,15 +1320,15 @@ mod tests {
             .await;
         *seen = Some(merge);
         drop(seen);
-        scene.write(0, founder, moved(item, ItemState::Done)).await;
+        scene.write(0, founder, moved(item, TaskState::Done)).await;
         assert_eq!(scene.follow().await, Some(merge));
-        assert_eq!(scene.state().await.live_state(item), Some(ItemState::Done));
+        assert_eq!(scene.state().await.live_state(item), Some(TaskState::Done));
 
         scene.receive(apart).await;
         assert_eq!(scene.follow().await, Some(winner));
         assert_eq!(scene.main(), winner);
         let state = scene.state().await;
-        assert_eq!(state.live_state(item), Some(ItemState::Review));
+        assert_eq!(state.live_state(item), Some(TaskState::Review));
         let own = scene.fixture.devices[0].key();
         assert!(
             state
@@ -1349,7 +1349,7 @@ mod tests {
         let main = scene.tip_at_main().await;
         let founder = scene.fixture.founder_actor();
         scene.write(0, founder.clone(), define_agent("coder")).await;
-        let item: ItemId = scene
+        let item: TaskId = scene
             .write(0, founder.clone(), create("work"))
             .await
             .id()
@@ -1360,7 +1360,7 @@ mod tests {
             .id()
             .into();
         scene
-            .write(0, founder.clone(), moved(item, ItemState::Review))
+            .write(0, founder.clone(), moved(item, TaskState::Review))
             .await;
         let reviewed = CommitId::Git("00112233445566778899aabbccddeeff00112233".parse().unwrap());
         scene
@@ -1374,12 +1374,12 @@ mod tests {
         scene
             .write(1, daemon, merged_onto(item, reviewed, lost, main))
             .await;
-        scene.write(1, founder, moved(item, ItemState::Done)).await;
+        scene.write(1, founder, moved(item, TaskState::Done)).await;
         scene.receive(apart).await;
         assert_eq!(scene.follow().await, Some(winner));
         assert_eq!(
             scene.state().await.live_state(item),
-            Some(ItemState::Done),
+            Some(TaskState::Done),
             "device 1 may still send it back itself"
         );
 
@@ -1390,14 +1390,14 @@ mod tests {
         assert_eq!(scene.follow().await, Some(winner));
         assert_eq!(
             scene.state().await.live_state(item),
-            Some(ItemState::Review)
+            Some(TaskState::Review)
         );
     }
 
     async fn hold(
         scene: &Scene,
         principal: PrincipalKey,
-        item: ItemId,
+        item: TaskId,
         reviewed: CommitId,
         claiming: Claiming,
     ) -> bool {
@@ -1419,7 +1419,7 @@ mod tests {
     async fn the_earliest_claim_of_a_device_that_is_there_holds_a_merge() {
         let mut scene = Scene::new().await;
         let founder = scene.fixture.founder_actor();
-        let item: ItemId = scene.write(0, founder, create("work")).await.id().into();
+        let item: TaskId = scene.write(0, founder, create("work")).await.id().into();
         let reviewed = scene.repository.main();
         let principal = scene.fixture.founder.key();
         assert!(!hold(&scene, principal, item, reviewed, Claiming::Keep).await);
@@ -1454,7 +1454,7 @@ mod tests {
     async fn a_device_claims_no_merge_before_it_has_the_commit() {
         let mut scene = Scene::new().await;
         let founder = scene.fixture.founder_actor();
-        let item: ItemId = scene.write(0, founder, create("work")).await.id().into();
+        let item: TaskId = scene.write(0, founder, create("work")).await.id().into();
         let principal = scene.fixture.founder.key();
         let reviewed = scene.repository.work("reviewed", "reviewed.txt", "x\n");
         assert!(!hold(&scene, principal, item, reviewed, Claiming::Claim).await);

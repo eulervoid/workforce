@@ -2,7 +2,7 @@
 //! on them.
 
 use crate::event::{Event, EventBody};
-use crate::id::{CommentId, ItemId, SessionId};
+use crate::id::{CommentId, SessionId, TaskId};
 use crate::identity::PrincipalKey;
 use crate::inbox::{InboxKind, Waiting};
 use crate::session::EndReason;
@@ -59,15 +59,15 @@ impl Scene {
         written
     }
 
-    fn item(&mut self, body: EventBody) -> ItemId {
+    fn item(&mut self, body: EventBody) -> TaskId {
         self.by_ada(body).id().into()
     }
 
-    fn start(&mut self, item: ItemId) -> SessionId {
+    fn start(&mut self, item: TaskId) -> SessionId {
         self.by_ada(start_session("coder", item)).id().into()
     }
 
-    fn waiting(&self, principal: PrincipalKey) -> Vec<(ItemId, Waiting)> {
+    fn waiting(&self, principal: PrincipalKey) -> Vec<(TaskId, Waiting)> {
         self.state
             .inbox(principal)
             .into_iter()
@@ -94,7 +94,7 @@ fn a_review_and_a_recovery_for_the_principal_wait_on_every_member() {
     let mut scene = Scene::new();
     let reviewed = scene.item(create_reviewed("check the parser", "manual"));
     let session = scene.start(reviewed);
-    scene.by_ada(moved(reviewed, ItemState::Review));
+    scene.by_ada(moved(reviewed, TaskState::Review));
     scene.by_ada(end_session(session, EndReason::Submitted));
 
     let failing = scene.item(create("flaky"));
@@ -177,8 +177,8 @@ fn a_draft_waits_on_the_principal_of_the_agent_that_created_it() {
     let mut scene = Scene::new();
     let task = scene.item(create("work"));
     let session = scene.start(task);
-    let draft: ItemId = scene
-        .by_agent(session, create_in("found on the way", ItemState::Draft))
+    let draft: TaskId = scene
+        .by_agent(session, create_in("found on the way", TaskState::Draft))
         .id()
         .into();
 

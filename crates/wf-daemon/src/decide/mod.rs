@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use wf_core::id::{HashId, ItemId, SessionId, WorkforceId};
+use wf_core::id::{HashId, SessionId, TaskId, WorkforceId};
 use wf_core::inbox::{InboxKind, permission_waits};
 use wf_core::name::AgentName;
 use wf_harness::{Decider, Decision, Permission, PermissionRequest, Permissions};
@@ -211,7 +211,7 @@ pub(crate) fn read_answer(text: &str) -> Outcome {
 pub(crate) struct Deciding {
     pub(crate) held: Arc<Held>,
     pub(crate) workforce: WorkforceId,
-    pub(crate) item: ItemId,
+    pub(crate) item: TaskId,
     pub(crate) session: SessionId,
     /// The config is read for each request, so changes apply without restarting the daemon.
     pub(crate) machine_config: Option<PathBuf>,

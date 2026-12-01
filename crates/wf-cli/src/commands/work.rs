@@ -4,7 +4,7 @@ use anyhow::{anyhow, bail};
 use serde::Serialize;
 use wf_core::brief::{Brief, Sources};
 use wf_core::event::EventBody;
-use wf_core::id::{CommentId, HashId, ItemId, SessionId};
+use wf_core::id::{CommentId, HashId, SessionId, TaskId};
 use wf_core::lifecycle::Finish;
 use wf_core::session::CommitId;
 
@@ -80,7 +80,7 @@ impl Sources for Here<'_> {
         Some(written.text_with_lines())
     }
 
-    fn branch(&self, item: ItemId) -> String {
+    fn branch(&self, item: TaskId) -> String {
         wf_vcs::item_branch(item)
     }
 
@@ -111,7 +111,7 @@ fn rebase_onto_target(workspace: &mut Workspace, session: SessionId) -> anyhow::
         .state()
         .session(session)
         .expect("the session was resolved when the workspace was opened")
-        .item();
+        .task();
     let target = workspace
         .state()
         .policy()
@@ -156,7 +156,7 @@ fn end(
         .state()
         .session(session)
         .expect("the session was resolved when the workspace was opened")
-        .item();
+        .task();
     let message = match workspace.end_session(finish)? {
         EndAnswer::Ended => format!("{verb} #{}", item.short()),
         EndAnswer::Checking { checks } => format!(

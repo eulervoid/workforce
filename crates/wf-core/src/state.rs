@@ -9,9 +9,9 @@ use crate::crdt::{Lww, Stamp};
 use crate::event::{AgentDefined, DeviceProfile, Event, EventBody, EventBuilder, InviteKind};
 use crate::hlc::Hlc;
 use crate::hold::Hold;
-use crate::id::{EventId, HashId, ItemId, SessionId, WorkforceId};
+use crate::id::{EventId, HashId, ItemId, SessionId, TaskId, WorkforceId};
 use crate::identity::{Actor, AgentId, DeviceKey, InviteKey, PrincipalKey, Role};
-use crate::item::{Task, TaskEntry};
+use crate::item::{Item, Task, TaskEntry};
 use crate::name::{AgentName, Handle, HarnessName, LaneName, Requirement};
 use crate::policy::{DEFAULT_POLICY_TOML, Policy, PolicyError};
 use crate::session::{CommitId, Session, SessionRole};
@@ -302,10 +302,10 @@ pub(crate) struct Workforce {
     pub(crate) policy: Lww<PolicyDoc>,
     /// `None` once removed, so events of its sessions stay valid in any order.
     pub(crate) agents: BTreeMap<AgentId, Lww<Option<AgentDefinition>>>,
-    pub(crate) tasks: BTreeMap<ItemId, Task>,
+    pub(crate) tasks: BTreeMap<TaskId, Task>,
     pub(crate) sessions: BTreeMap<SessionId, Session>,
     /// The ids of the sessions of each item, kept by the fold next to `sessions`.
-    pub(crate) sessions_by_item: BTreeMap<ItemId, BTreeSet<SessionId>>,
+    pub(crate) sessions_by_item: BTreeMap<TaskId, BTreeSet<SessionId>>,
     /// Every move of the target branch that names the tip it moved from.
     pub(crate) target_moves: BTreeMap<EventId, TargetMove>,
     /// The moves of the target's chain, oldest first, made again by the fold from
@@ -631,7 +631,7 @@ impl State {
     }
 
     /// The sessions of one item, live or ended, ordered by id.
-    pub fn sessions_of(&self, item: ItemId) -> impl Iterator<Item = &Session> {
+    pub fn sessions_of(&self, item: TaskId) -> impl Iterator<Item = &Session> {
         self.workforce.iter().flat_map(move |workforce| {
             workforce
                 .sessions_by_item
@@ -647,7 +647,7 @@ impl State {
     }
 
     /// The work session of an item that named a head last, by when it did.
-    pub(crate) fn latest_head_session(&self, item: ItemId) -> Option<&Session> {
+    pub(crate) fn latest_head_session(&self, item: TaskId) -> Option<&Session> {
         self.sessions_of(item)
             .filter(|session| session.role() == SessionRole::Work)
             .filter(|session| session.head().is_some())
@@ -657,7 +657,7 @@ impl State {
     /// Where the work on an item is, as the log last named it: the latest head any of its work
     /// sessions named. Meant to be that of the session holding the claim, once claims across
     /// devices exist.
-    pub fn work_head(&self, item: ItemId) -> Option<crate::session::CommitId> {
+    pub fn work_head(&self, item: TaskId) -> Option<crate::session::CommitId> {
         self.latest_head_session(item).and_then(Session::head)
     }
 
@@ -666,7 +666,7 @@ impl State {
     /// a blocker the comment resolves (the latest such blocker). `None` for any other comment.
     pub fn comment_snapshot(
         &self,
-        item: ItemId,
+        item: TaskId,
         comment: crate::id::CommentId,
     ) -> Option<crate::session::CommentSnapshot> {
         use crate::event::CommentKind;
@@ -675,7 +675,7 @@ impl State {
         let comments = self.task_including_archived(item)?.item().comments();
         let works_on_item = |session: SessionId| {
             self.session(session).is_some_and(|session| {
-                session.role() == SessionRole::Work && session.item() == item
+                session.role() == SessionRole::Work && session.task() == item
             })
         };
         if let Some(session) = comments.get(&comment)?.session()
@@ -697,7 +697,7 @@ impl State {
             .map(|(blocker, _, session)| CommentSnapshot::Parked { session, blocker })
     }
 
-    pub fn task(&self, id: ItemId) -> Option<TaskEntry<'_>> {
+    pub fn task(&self, id: TaskId) -> Option<TaskEntry<'_>> {
         self.workforce.as_ref()?.tasks.get(&id).map(TaskEntry::of)
     }
 
@@ -717,8 +717,35 @@ impl State {
     }
 
     /// A task with all its data, also when it is archived and [`State::task`] shows a stub.
-    pub(crate) fn task_including_archived(&self, id: ItemId) -> Option<&Task> {
+    pub(crate) fn task_including_archived(&self, id: TaskId) -> Option<&Task> {
         self.workforce.as_ref()?.tasks.get(&id)
+    }
+
+    /// The task an item id names, if the item is a task: where only a task will do, the id is
+    /// checked once here.
+    pub fn task_id(&self, item: ItemId) -> Option<TaskId> {
+        let task = TaskId::from_bytes(*item.as_bytes());
+        self.workforce
+            .as_ref()?
+            .tasks
+            .contains_key(&task)
+            .then_some(task)
+    }
+
+    /// The item with this id, whatever its kind, also when it is archived.
+    pub fn item(&self, id: ItemId) -> Option<&Item> {
+        let task = self.task_id(id)?;
+        self.task_including_archived(task).map(Task::item)
+    }
+
+    /// Every item, whatever its kind, also the archived ones.
+    pub fn items(&self) -> impl Iterator<Item = &Item> {
+        self.tasks_including_archived().map(Task::item)
+    }
+
+    /// Every item that is not archived, whatever its kind.
+    pub fn live_items(&self) -> impl Iterator<Item = &Item> {
+        self.items().filter(|item| item.archived_at().is_none())
     }
 
     pub(crate) fn tasks_including_archived(&self) -> impl Iterator<Item = &Task> {

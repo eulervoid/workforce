@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use tempfile::TempDir;
 use wf_core::event::{AgentDefined, Event, EventBody};
-use wf_core::id::{ItemId, SessionId, WorkforceId};
+use wf_core::id::{SessionId, TaskId, WorkforceId};
 use wf_core::name::{AgentName, HarnessName};
 use wf_core::state::State;
 use wf_core::testing::*;
@@ -34,7 +34,7 @@ fn fake_agent() -> PathBuf {
 }
 
 /// The agent `coder` on the fake harness, a task for it and another item.
-fn workforce_with_two_items(fixture: &Fixture) -> (Vec<Event>, ItemId, ItemId) {
+fn workforce_with_two_items(fixture: &Fixture) -> (Vec<Event>, TaskId, TaskId) {
     let mut state = fixture.state();
     let coder = EventBody::AgentDefined(AgentDefined {
         name: AgentName::new("coder").unwrap(),
@@ -165,7 +165,7 @@ impl Device {
     }
 
     /// Starts a session of `coder` on `item` as `wf session start` does.
-    async fn start_session(&self, workforce: WorkforceId, item: ItemId) -> SessionId {
+    async fn start_session(&self, workforce: WorkforceId, item: TaskId) -> SessionId {
         let mut client = self.client().await;
         within(
             "starting a session",
@@ -227,7 +227,7 @@ async fn connect(one: &Device, other: &Device) {
 }
 
 /// How many comments `item` has.
-fn comments_on(state: &State, item: ItemId) -> usize {
+fn comments_on(state: &State, item: TaskId) -> usize {
     match state.task(item) {
         Some(wf_core::item::TaskEntry::Live(item)) => item.item().comments().len(),
         Some(wf_core::item::TaskEntry::Archived(_)) | None => 0,

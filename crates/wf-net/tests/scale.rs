@@ -29,11 +29,11 @@ async fn joining_a_workforce_with_100k_events_takes_seconds() {
             (0..=2, _) | (_, None) => create_with_body(&format!("task {index}"), "body"),
             (3..=5, Some(item)) => edit(item, Change::Title(format!("renamed {index}"))),
             (6..=7, Some(item)) => comment(item, "progress note"),
-            (_, Some(item)) => moved(item, ItemState::Active),
+            (_, Some(item)) => moved(item, TaskState::Active),
         };
         let event = fixture.author(&state, 0, 2_000 + index as u64, body);
         state.receive(event.clone(), Trust::Stored).unwrap();
-        if matches!(event.content.body, EventBody::ItemCreated(_)) {
+        if matches!(event.content.body, EventBody::TaskCreated(_)) {
             items.push(event.id().into());
         }
         batch.push(event);

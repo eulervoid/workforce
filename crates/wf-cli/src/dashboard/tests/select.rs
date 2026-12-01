@@ -5,12 +5,12 @@ use super::support::*;
 use crate::dashboard::app::{App, Effect};
 use crate::dashboard::snapshot::Detail;
 use ratatui::crossterm::event::KeyCode;
-use wf_core::id::{HashId, ItemId};
+use wf_core::id::{HashId, TaskId};
 
 /// The app with an item open whose comment is indented under its time and wraps.
 fn app_with_comment() -> App {
     let mut app = app();
-    let id = ItemId::from_bytes([2; 32]);
+    let id = TaskId::from_bytes([2; 32]);
     app.open_item(id);
     let mut snapshot = snapshot();
     snapshot.in_view = Some(item_in_view(
@@ -85,7 +85,7 @@ fn a_click_without_a_drag_still_opens_a_link_and_lets_go_of_the_selection() {
     let mut app = app_with_links();
     let (column, row) = find(&mut app, 60, 24, "Fix error spans");
     assert!(drag(&mut app, (column, row), (column + 8, row)).is_some());
-    let parse = Detail::Item(ItemId::from_bytes([1; 32]));
+    let parse = Detail::Item(TaskId::from_bytes([1; 32]));
     let (column, row) = find(&mut app, 60, 24, "#aeaqca");
     // A drag from the link selects it rather than opening it.
     let copied = drag(&mut app, (column, row), (column + 6, row));

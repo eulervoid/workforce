@@ -306,7 +306,7 @@ statement cannot be replayed into another workforce; an invite proof covers `wf/
 | 6 | `DeviceBound` | `invite: EventId`, `proof` by the invite key |
 | 7 | `DeviceProfile` | `name`, `hardware` (requirements in one string, comma or space separated), `agents: {agent → max_sessions}`, `max_sessions` |
 | 8 | `ForkAnnounced` | `Signed<ForkAnnounced>`: `to: WorkforceId`, `members` |
-| 9 | `TaskCreated` | `title`, `body`, `priority`, `lane`, `labels`, `requires`, `review`, `recovery`, `state` (*was `ItemCreated` with `item_type` and without `recovery`, M2.4*) |
+| 9 | `TaskCreated` | `title`, `body`, `priority`, `lane`, `labels`, `requires`, `review`, `recovery`, `state` (*was `TaskCreated` with `item_type` and without `recovery`, M2.4*) |
 | 10 | `TaskEdited` | `task`, `changes`: `Title`, `Body`, `Priority`, `Lane`, `Labels`, `Requires` (set changes), `ReviewLevel`, `StepDone{step, done}`, `RecoveryLevel`, `Bundle(Option<BundleId>)` |
 | 11 | `TaskMoved` | `task`, `to: ItemState`, `by_session: Option<SessionId>`, `because: Option<CommentId>` |
 | 12 | `TaskLinked` | `task`, `depends_on: SetChange<TaskId>` |
@@ -336,7 +336,7 @@ statement cannot be replayed into another workforce; an invite proof covers `wf/
   seeds are `member`.
 * `SetChange<T>` = `Add(T)` or `Remove{value, observed: Vec<EventId>}`: a removal lists the adds its
   author saw, so a concurrent add survives (add wins) without an ancestry index.
-* An item id is the id of its `ItemCreated`; a session id that of its `SessionStarted`; a comment id
+* An item id is the id of its `TaskCreated`; a session id that of its `SessionStarted`; a comment id
   that of its `Commented`.
 * Policy travels as TOML text, so the stored policy is exactly what the owner wrote. Peers do not
   parse it to admit it: a policy that does not parse (from a newer version) is flagged in `wf status`,
@@ -533,10 +533,10 @@ Every item is in one of six fixed states. Built-in behaviour keys on them.
 | `cancelled` | finished without success | terminal; open dependents become stranded |
 
 Items show their state, as `(open)`. The daemon moves items into `active`,
-`review` and, after the merge, `done`. A principal moves them with verbs: `wf item open` (release a
+`review` and, after the merge, `done`. A principal moves them with verbs: `wf task open` (release a
 draft, reopen), `draft`, `done` (finish without a session), `cancel`. Nothing moves an item by hand
 into `active` or `review`: an `active` item without a session would never return to `open`, and a
-review needs a submitted commit. `wf item add --draft` creates a draft in the one `ItemCreated`, so the dispatcher never sees
+review needs a submitted commit. `wf task add --draft` creates a draft in the one `TaskCreated`, so the dispatcher never sees
 it open.
 
 **Readiness** is computed for open, unarchived items, never stored:
@@ -567,7 +567,7 @@ link is dropped.
 ### Priority
 
 A field of every task: `P0` (drop everything), `P1` (this cycle), `P2` (normal, the default), `P3`
-(when nothing else waits). `item list` orders by priority, then creation, then id (`--sort`, section
+(when nothing else waits). `task list` orders by priority, then creation, then id (`--sort`, section
 16). *Not decided:* inheriting the highest priority of the items an item blocks.
 
 ### Relations
@@ -580,7 +580,7 @@ A field of every task: `P0` (drop everything), `P1` (this cycle), `P2` (normal, 
 
 * No parent/child among items: decomposition is "the big task depends on its parts", which makes it
   ready for integration exactly when the parts are done. A bundle groups items to run and follow them
-  together; it does not decompose anything, and is done when a principal says so. `item show` lists dependents as "required by".
+  together; it does not decompose anything, and is done when a principal says so. `task show` lists dependents as "required by".
 * `depends_on` is never derived from text: a stray `#ref` must not block work.
 * References and mentions are parsed with `pulldown-cmark`, skipping code, by a versioned parser in
   the fold; a better parser means a refold. Item ids take any unique prefix of at least 4 characters.
@@ -719,7 +719,7 @@ it with one session.
 ### Lifecycle
 
 * `SessionStarted{agent, item, role}`, written by `@daemon`. A work start moves the item to
-  `active` (`ItemMoved{by_session}`).
+  `active` (`TaskMoved{by_session}`).
 * `SessionEnded{session, reason, because}`. `because` names the comment that says why, written just
   before (the agent's note, or how it failed).
 
@@ -738,7 +738,7 @@ it with one session.
 
 **Ending moves the item first.** `after_end` in `wf-core::lifecycle` says what happens to the item:
 back to open, to review, merge then done, or nothing. The daemon writes that move while the session
-still holds the item (as `ItemMoved{by_session}`), then `SessionEnded`, so the dispatcher never sees
+still holds the item (as `TaskMoved{by_session}`), then `SessionEnded`, so the dispatcher never sees
 an open item without its session in between. Only work sessions move items, and a stale end never
 reopens an item that moved on. Ends are split by who decides them: a `Finish` (submit, release,
 verdict, answer, diagnosis) is the agent's, and waits up to 20 s for its turn to end, since the
@@ -812,7 +812,7 @@ Priority first (`P0` first, none last): that of the item's bundle, then the item
 section 8); within a priority: work sent back by review with change
 requests still open, then other started work, then work never started; within each, fewer unchecked
 steps first (more checked steps first when equal), then oldest, then id. A plain sort key, no weights.
-`wf item list --ready` keeps its own order; `--for <agent>` applies the dispatcher's filter.
+`wf task list --ready` keeps its own order; `--for <agent>` applies the dispatcher's filter.
 
 `wf session start <item> [--agent] [--step <name>]` starts a session by hand, for any agent (by
 default the policy's `default_agent`): a review when the item awaits one, otherwise work. The review
@@ -888,7 +888,7 @@ mention the agent and were written since its previous session started (the agent
 8). By role it adds:
 
 * **Work:** dependencies with their last comment; open change requests, each to resolve; the rules:
-  commit small on the branch, tick steps (`wf item check`), report per step (`wf comment --step
+  commit small on the branch, tick steps (`wf task check`), report per step (`wf comment --step
   [--done]`), build and run the tests near the change while working and leave the whole suite to the
   submission, which runs the policy's checks and says what failed (`wf check` stays for when it is
   worth it), ask with a blocker and end the turn, and end with `wf work submit --note` or
@@ -906,7 +906,7 @@ mention the agent and were written since its previous session started (the agent
   blocker mentioning the principal that resolves the old one.
 * **Diagnose:** the attempts that did not finish, with their reasons and last words.
 
-Both work and review briefs say how to write a **draft task**: `wf item add --draft`, one for each
+Both work and review briefs say how to write a **draft task**: `wf task add --draft`, one for each
 thing, with a title that says what is wrong and a body that someone without the session's context
 can act on. A draft starts nothing, and it waits in `wf inbox` until the principal reads it and acts
 (section 16), so what a session notices beside its item is neither lost nor started unseen.
@@ -1050,7 +1050,7 @@ default level; an item can name another (`--recovery`).
 * **wf's own repository.** Each device keeps a bare repository, `<wf>/git`, with only the target and
   the item branches. Agent repositories take their alternates from it; imports, rebases, the check
   worktree and merges work in it; in the principal's checkout wf only keeps the target in step, below,
-  and fetches for `wf item checkout`. `wf init`
+  and fetches for `wf task checkout`. `wf init`
   makes it: from the checkout it is run in (when that is a git repository) it starts with the target
   and the `wf/*` branches the checkout has, and takes the checkout's own `user.*` and signing config,
   which is what the merge commits are made and signed by (`[commits] merge_signing =
@@ -1064,7 +1064,7 @@ default level; an item can name another (`--recovery`).
   prunes). The merge moves the target by compare-and-swap, so a push that landed first is not
   overwritten, and the merge is made again on top of it. A daemon that loads a workforce without
   `<wf>/git` makes it once, from the `<wf>/repository` an earlier version left (which it then
-  removes), or empty. `wf item checkout` fetches from `wf` (the branches, else the commit itself)
+  removes), or empty. `wf task checkout` fetches from `wf` (the branches, else the commit itself)
   before it checks the work out.
 * **The checkout follows `<wf>/git`.** The CLI, never the daemon, which does not know the checkout,
   compares the checkout's target with `<wf>/git`'s directly, without a fetch, and moves whichever is
@@ -1072,7 +1072,7 @@ default level; an item can name another (`--recovery`).
   checkout, and the dashboard when the standing it shows changes, fast-forwards the checkout's target,
   with `git merge --ff-only` when it is checked out (which refuses to touch uncommitted changes), and
   otherwise by a fetch into the branch, which only fast-forwards and refuses a branch another worktree
-  has checked out or is rebasing. Ahead: `wf item add`, `wf item open`, `wf session start`, and the
+  has checked out or is rebasing. Ahead: `wf task add`, `wf task open`, `wf session start`, and the
   dashboard when it starts or opens an item, push it to `<wf>/git`, unforced, which the daemon writes
   as `TargetMoved` like any push. Either keeps `wf/<target>` in step and is said in one line
   (`main: pushed 2 commits to wf`). Diverged, a move that failed, and ahead for the other commands:
@@ -1095,7 +1095,7 @@ default level; an item can name another (`--recovery`).
   checked out, detached, in `<item>-review-<session>` (an empty `<item>-review-<session>` directory
   for a submission without commits), removed when it ends.
 * **Import.** The daemon copies the agent's commits into `<wf>/git` at the end of
-  every turn of a work session (so that `wf item diff` and the live diff follow the work) and when
+  every turn of a work session (so that `wf task diff` and the live diff follow the work) and when
   it submits. It reads the agent's ref from the file (or `packed-refs`) itself, accepting only a
   regular file holding a commit id, and in `<wf>/git`, with
   `GIT_ALTERNATE_OBJECT_DIRECTORIES=<agent repo>/.git/objects`, runs
@@ -1185,11 +1185,11 @@ default for tasks).
   (the inbox and the dashboard both show it). When the work merges again the daemon resolves that
   change request. A daemon that restarted cannot tell which principal reviews it offered, so its
   first check keeps the conflicting ones in the inbox as stale rather than sending them back.
-* `wf item show` and the dashboard show an entry of several steps as the open ones and those that
+* `wf task show` and the dashboard show an entry of several steps as the open ones and those that
   approved: `awaiting security, style; general approved`. The flag for a review no hosted agent can
   take names the steps.
-* Principal steps wait in `wf inbox` as `principal_review`. `wf item diff` shows the work through git
-  (the principal's pager and diff settings apply) from `<wf>/git`; `wf item checkout` fetches it from
+* Principal steps wait in `wf inbox` as `principal_review`. `wf task diff` shows the work through git
+  (the principal's pager and diff settings apply) from `<wf>/git`; `wf task checkout` fetches it from
   the remote `wf` and puts the main checkout on it, detached, since the item's agent repository may
   have it checked out.
 * When the last step approves, the item is merged and then done, which unblocks its dependents. An
@@ -1248,7 +1248,7 @@ step it is at, and the items queued behind it: queued (behind which item), makin
 checks waiting for the worktree a submission holds (since when), running the check *n* of *m*
 (its name, since when), or running a check that failed on the merge again on the target's own tree,
 to tell whose fault it is (its name, since when). The daemon answers `Call::Merges` with that, in the order the items are
-merged, as it answers machine faults; `wf item show` and the dashboard read it (section 16). It names
+merged, as it answers machine faults; `wf task show` and the dashboard read it (section 16). It names
 what this machine's merge task does; under `mode = "origin"` it names, after them, the open pull
 requests this machine follows (below). An item is gone from it once merged, or sent back by a failing check, whose change
 request says why.
@@ -1314,7 +1314,7 @@ reach each other (below). The origin's target is the truth, and `<wf>/git` mirro
   not there, is one fault of the machine in `wf inbox` (`machine_fault`), not a comment per item,
   until a fetch goes through.
 * **The principal's checkout tracks `origin`.** A repository made for a checkout in this mode
-  (by a fork, as `wf init` founds in `local`) gets `wf` as a remote, for `wf item checkout`, and
+  (by a fork, as `wf init` founds in `local`) gets `wf` as a remote, for `wf task checkout`, and
   leaves `branch.<target>.remote` alone; nothing pushes the checkout's target to `wf` (above).
   Merged work reaches the checkout with `git pull` from the origin. A commit pushed to `wf`'s target
   anyway is not written: the daemon puts the branch back at the tip, and the push waits in `wf
@@ -1350,7 +1350,7 @@ reach each other (below). The origin's target is the truth, and `<wf>/git` mirro
     checks run; nothing, so it merges once merged there; a required review; changes requested; a
     failing check; a branch behind the target; a draft), from `gh pr view`'s `mergeStateStatus`,
     `reviewDecision` and whether a check of `statusCheckRollup` failed, not which. It answers
-    `Call::Merges` with it as `AtOrigin`, which `wf inbox`, `wf status`, `wf item show` and the
+    `Call::Merges` with it as `AtOrigin`, which `wf inbox`, `wf status`, `wf task show` and the
     dashboard read: *waits at origin*. What does not move on by itself waits on the principal, an
     `at_origin` entry of `wf inbox` with the URL: all but the origin's own work, and a pull request
     that may merge while `auto_merge` is off.
@@ -1442,7 +1442,7 @@ was when it was written.
   it, as a parked session changes nothing. The live diff's uncommitted part is the latest snapshot
   against the head. In the dashboard, `w` on an item opens a chooser of its comments that show work,
   the newest first, and in the item's detail the id of such a comment is a link; either opens the
-  work at it, read-only. `wf item diff --at <comment>` prints the same.
+  work at it, read-only. `wf task diff --at <comment>` prints the same.
 * The snapshot repository is kept as long as the transcripts of the item's sessions; the daemon
   never packs or prunes it.
 
@@ -1643,7 +1643,7 @@ Both stay **open** until a later comment resolves them.
 
 A comment can be about lines of the diff of the item's work, as the dashboard's diff writes them. The
 anchor names the commit the diff was of, so it means the same once the branch has moved on, and it
-quotes the lines, so it reads without git: everywhere a comment's text is shown (`wf item show`,
+quotes the lines, so it reads without git: everywhere a comment's text is shown (`wf task show`,
 `wf log`, a brief) the anchor goes above it, as `src/lib.rs:12-14 at a8d49484` and the lines indented
 under it. The dashboard's diff shows each under the last line it is about. One about lines of a commit other
 than the one on screen is outdated: it shows under the header of its file with the lines it quotes,
@@ -1666,16 +1666,16 @@ A report is a comment by a work session: progress, what was chosen and rejected,
 to its session, so an item's activity shows which attempt said what. Reports are asked for, never
 required; nothing depends on commit messages.
 
-* Steps are the `- [ ]` lines of the body. `--step <n>` takes the number `wf item show` prints,
+* Steps are the `- [ ]` lines of the body. `--step <n>` takes the number `wf task show` prints,
   checked against the body when written, and stores the step's id (the hash of its text). If the text
   changes later, the comment keeps pointing at a hash no longer in the body and shows without a step.
-* Ticks are their own edit (`StepDone{step, done}`), written by `wf item check` or `--step <n> --done`,
+* Ticks are their own edit (`StepDone{step, done}`), written by `wf task check` or `--step <n> --done`,
   so a comment never becomes invalid because a step changed. Review sessions do not comment on steps.
 * *Planned (M3):* comments of agent sessions pass redaction before signing (section 13).
 
 ### Activity
 
-`wf item show` ends with the item's **activity**: one timeline of everything that happened to it, in
+`wf task show` ends with the item's **activity**: one timeline of everything that happened to it, in
 fold order, replacing a separate history.
 
 * Comments get a header (time, actor, kind, what they resolve, id) and their text; change requests
@@ -1688,7 +1688,7 @@ fold order, replacing a separate history.
 * A body edit that lost to a concurrent edit is shown with its text, so nothing disappears silently.
 * The header lists what is open: blockers with whom they wait on, and change requests.
 
-`wf item show` and `wf stats` also count each item's sessions, submissions (review rounds), change
+`wf task show` and `wf stats` also count each item's sessions, submissions (review rounds), change
 requests and the time from its first work session to done, and what its sessions used: the latest
 `SessionUsage` of each of its sessions (section 13), of every role and on every device, summed.
 
@@ -1767,14 +1767,14 @@ An agent's `permissions` decide its harness's requests: `deny` refuses, `allow` 
 without a sandbox it is treated as `ask`), and `ask` passes the request through a chain of
 **deciders**, in the machine config's order, until one allows or denies:
 
-* **`rules`** (built in): a command that only runs `wf item show|list|check|path`, `wf comment|work|
-  review|inbox|status|log|mentions`, `wf item add --draft` with no flags but `--title`,
+* **`rules`** (built in): a command that only runs `wf task show|list|check|path`, `wf comment|work|
+  review|inbox|status|log|mentions`, `wf task add --draft` with no flags but `--title`,
   `--body`, `--priority`, `--lane`, `--label`, `--requires` and `--json` (so `--draft` cannot be
   the value of another flag; `--review` and `--recovery` are passed on, as an agent sets no level), or asks any `wf` command for `--help`, alone or joined by `;` or
   `&&`, optionally piped into `head`, `tail`, `grep`, `rg`, `wc`, `sort`, `uniq`, `cut` or `jq`. A
   filter takes only flags from a short list per filter and, for `grep`, `rg` and `jq`, one pattern or
   program: no file, and no flag that reads, writes or runs (`-o`, `-f`, `--pre`, `-r`, `-e`; a jq
-  program that imports or reads the environment). `wf item checkout` and `wf item diff` are not
+  program that imports or reads the environment). `wf task checkout` and `wf task diff` are not
   among them. Nothing that changes
   devices, agents, policy or permissions, so an agent cannot widen its own rights. Whatever it does not
   fully understand it passes on.
@@ -2200,20 +2200,20 @@ wf fork [--exclude <device|@member|member key>]... [--new-principal] | fork acce
 * **Ids** print as 6 characters of base32 for items (any unique prefix of at least 4 is accepted,
   with or without `#`) and 4 for comments. Missing item or session arguments open a picker at a
   terminal; a missing text opens `$EDITOR`.
-* **`wf item search <word>...`** finds items by text with a plain scan of the folded state and the
+* **`wf task search <word>...`** finds items by text with a plain scan of the folded state and the
   comment texts read from the log, no index. Matching is case-insensitive; every word must occur
   somewhere in the item (title, body or comment texts together), and an item id or its start of at
-  least 4 characters, with or without `#`, counts as an occurrence. It takes the filters of `item list`
+  least 4 characters, with or without `#`, counts as an occurrence. It takes the filters of `task list`
   (`--state`, `--label`, `--lane`, `--priority`, `--ready`, `--blocked`, `--stranded`,
   `--archived`). Items named by an id come first, then those with a word in the title, then in the
-  body, then only in comments; within each the order of `item list`. The text output is the list row
+  body, then only in comments; within each the order of `task list`. The text output is the list row
   with one line under it per field that matched (`body: …`, or the comment's author), the words
   highlighted. `--json` gives, per item, `item` (the list summary) and `matches`: each with `field`
   (`title`, `body`, `comment`), `comment` and `by` for a comment, `text` (the first line of the field
   with a word in it, cropped) and `highlights` (byte ranges in `text`). The matching is
   `wf_core::search`, a pure function over `State` that the dashboard shares; hybrid search (section
   11, M4) can replace what is behind it without changing the command or the shape.
-* **`wf item show`** says, while the item's approved work is in the merge of the daemon (Where a
+* **`wf task show`** says, while the item's approved work is in the merge of the daemon (Where a
   merge is, section 10), where it is, under the status line: `merging: checks running · test (2 of
   4), 2m`, `merging: queued behind #abc123`, `merging: checks wait for a submission's checks, 1m`,
   `merging: checks running · test on the target alone, 3m` or `merging: making the merge`. `--json`
@@ -2221,7 +2221,7 @@ wf fork [--exclude <device|@member|member key>]... [--new-principal] | fork acce
   `checking` with `check`, `number`, `of` and `for_ms`, `at_origin` with `url`, `waits_for` and
   `waits_on_you` (`merging: waits at origin · a review is required · <url>`), `checking_target` with `check` and
   `for_ms`), null otherwise. Without a daemon nothing merges, and there is no line.
-* **`wf item add` and `edit`** without flags open a draft in `$EDITOR`: TOML front matter between
+* **`wf task add` and `edit`** without flags open a draft in `$EDITOR`: TOML front matter between
   `+++` fences (`title`, `priority`, `lane`, `labels`, `requires`, `review`, `recovery`, `bundle`;
   and a commented `state = "draft"` for new tasks), then the body verbatim. Unknown keys are refused. State
   changes only through the verbs.
@@ -2265,7 +2265,7 @@ actions write the same events as the commands. Four tabs, each a list with a det
 * **Agents:** this week's numbers, and each agent's load and sessions.
 * **Log:** `wf log --follow`.
 
-An item's detail is `wf item show`, with its `merging:` line while it is in the merge; a session's is its live transcript, of a session on any device:
+An item's detail is `wf task show`, with its `merging:` line while it is in the merge; a session's is its live transcript, of a session on any device:
 another device's comes from the copy the daemon keeps while it is on screen, under a line that says
 when that device cannot be reached. Keys answer what waits in place (allow or deny a request, answer a blocker, approve or request
 changes, mark a mention's item read, start, stop, move, comment, edit), the mouse selects and follows links, and a footer warns
@@ -2280,7 +2280,7 @@ when the daemon sends approved work back after a conflict. Keys are in `docs/gui
    gossip (section 9); the overlap after a lost device returns is accepted rather than fenced off.
    This keeps compaction at M6.
 3. With several principals (M5), can a review step require a principal other than the author?
-4. Merging without the checks: `wf item merge --unchecked`, or edit the policy for a moment?
+4. Merging without the checks: `wf task merge --unchecked`, or edit the policy for a moment?
 5. Should the limit of two failed check runs be part of the recovery level?
 6. Batching several approved items into one checked merge, if checks get slow. Not before it hurts.
 7. *Settled:* one tag per body, in its current layout; no version byte per body and no tags kept for
@@ -2300,7 +2300,7 @@ when the daemon sends approved work back after a conflict. Keys are in `docs/gui
 | M0 | Signed event log, identity, item model, fold, redb store with snapshots; one peer | built |
 | M1 | iroh sync, equivocation, device invites and `wf join`, device profiles, daemon, gossip, `wf fork` | built |
 | M2 | Agents on one machine: sessions, agent repositories, ACP runner, turn end and parking, dispatcher, blockers, change requests, supervisors, review levels, local merge, permission modes, inbox, steps, reports, activity | built |
-| M2.1 | Machine config, permission deciders, `wf item diff`, `checkout`, `path` | built |
+| M2.1 | Machine config, permission deciders, `wf task diff`, `checkout`, `path` | built |
 | M2.2 | Daily use on one machine (**stage 1**): recovery levels, machine faults, resume after restart, daemon management, export and import, network off for one device, notifications | built |
 | M2.3 | The dashboard | built |
 | — | Since: merge checks and `wf check`, rebase at submit, fixed states with verbs, commit signing, storage budget, `[theme]`, `wf stats` | built |

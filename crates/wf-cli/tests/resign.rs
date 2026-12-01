@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use common::{Sandbox, comments, short};
 use serde_json::Value;
-use wf_core::id::{ItemId, SessionId};
+use wf_core::id::{SessionId, TaskId};
 use wf_core::identity::{Actor, DeviceSigner, PrincipalSigner};
 use wf_core::session::EndReason;
 use wf_store::{RedbStore, Replica};
@@ -33,7 +33,7 @@ fn workforce_directory(sandbox: &Sandbox, id: &str) -> PathBuf {
 
 /// Starts and ends a session of `agent` on `item` by writing the events the daemon would,
 /// straight into the store of the sandbox.
-fn ended_session(sandbox: &Sandbox, agent: &str, item: ItemId) -> SessionId {
+fn ended_session(sandbox: &Sandbox, agent: &str, item: TaskId) -> SessionId {
     let id = workforce_id(sandbox);
     let directory = workforce_directory(sandbox, &id);
     let principal =
@@ -84,12 +84,12 @@ fn as_version_two(export: &str) -> String {
         event["content"]["v"] = 2.into();
         let kind = event["kind"].clone();
         let body = &mut event["content"]["body"];
-        if kind == "ItemCreated" {
+        if kind == "TaskCreated" {
             let body = body.as_object_mut().unwrap();
             assert_eq!(body.remove("recovery"), Some(Value::Null));
             body.insert("item_type".to_string(), "task".into());
         }
-        if kind == "ItemLinked" {
+        if kind == "TaskLinked" {
             let depends_on = body.as_object_mut().unwrap().remove("depends_on").unwrap();
             body["link"] = serde_json::json!({ "DependsOn": depends_on });
         }
@@ -176,7 +176,7 @@ fn the_export_of_a_fork_is_signed_again_as_one_workforce_with_its_local_data() {
     let first_name = &first[..12];
     let bare = wf_vcs::GitCli::open(&old_directory.join("git")).unwrap();
     let main = bare.branch_head("main").unwrap();
-    let first_item: ItemId = first.parse().unwrap();
+    let first_item: TaskId = first.parse().unwrap();
     bare.create_agent_repository(
         &old_directory.join("repos").join(first_name),
         &wf_vcs::item_branch(first_item),

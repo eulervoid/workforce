@@ -2,7 +2,7 @@
 
 use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::{Position, Rect};
-use wf_core::id::{ItemId, SessionId};
+use wf_core::id::{SessionId, TaskId};
 
 use super::Tab;
 use super::nav::Scroll;
@@ -103,7 +103,7 @@ pub enum Target {
     /// Opens a detail; `name` is how it was written: `#k3f9ab`, `@ada/grace`.
     Open { detail: Detail, name: String },
     /// Opens the diff of an item, as `D` does, from one of its commits.
-    Diff { item: ItemId, commit: String },
+    Diff { item: TaskId, commit: String },
     /// A key hint of the footer: does what its key does.
     Key {
         code: KeyCode,

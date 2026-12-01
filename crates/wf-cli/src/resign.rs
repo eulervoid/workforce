@@ -9,7 +9,7 @@ use std::path::Path;
 
 use anyhow::{Context, bail};
 use serde::Serialize;
-use wf_core::id::{ItemId, SessionId};
+use wf_core::id::{SessionId, TaskId};
 use wf_core::resign::{Export, ExportedEvent, Resigned};
 use wf_store::{RedbStore, Replica};
 
@@ -267,7 +267,7 @@ fn move_agent_repositories(
     if !from.is_dir() {
         return Ok(());
     }
-    let items: BTreeMap<String, (ItemId, ItemId)> = resigned
+    let items: BTreeMap<String, (TaskId, TaskId)> = resigned
         .items()
         .map(|(old, new)| (wf_vcs::item_name(old), (old, new)))
         .collect();
@@ -316,7 +316,7 @@ fn move_snapshot_repositories(
     if !from.is_dir() {
         return Ok(());
     }
-    let items: BTreeMap<String, ItemId> = resigned
+    let items: BTreeMap<String, TaskId> = resigned
         .items()
         .map(|(old, new)| (wf_vcs::item_name(old), new))
         .collect();

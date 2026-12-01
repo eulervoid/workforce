@@ -1,8 +1,8 @@
 //! Where approved work is on its way to the target branch, as the merge task of the daemon says.
 
 use serde::Serialize;
-use wf_core::id::ItemId;
-use wf_core::item::{ItemState, TaskEntry};
+use wf_core::id::TaskId;
+use wf_core::item::{TaskEntry, TaskState};
 use wf_core::lifecycle::OriginWait;
 use wf_core::policy::MergeMode;
 use wf_core::state::State;
@@ -14,7 +14,7 @@ use wf_daemon::{MergeProgress, MergeStep};
 pub enum MergingView {
     /// Waits for its turn: `behind` is the item merged or queued just before it, none when it is
     /// next.
-    Queued { behind: Option<ItemId> },
+    Queued { behind: Option<TaskId> },
     /// The merge is made, claimed or written, around its checks.
     Merging,
     /// Its checks wait, for `for_ms`, for the checks of a submission to end.
@@ -80,7 +80,7 @@ pub fn merging_views(
     state: &State,
     merges: &[MergeProgress],
     now_ms: u64,
-) -> Vec<(ItemId, MergingView)> {
+) -> Vec<(TaskId, MergingView)> {
     let auto_merge = state
         .policy()
         .is_some_and(|document| match document.policy.merge.mode {
@@ -90,7 +90,7 @@ pub fn merging_views(
     merges
         .iter()
         .filter(|merge| {
-            matches!(state.task(merge.item), Some(TaskEntry::Live(live)) if live.state() == ItemState::Review)
+            matches!(state.task(merge.item), Some(TaskEntry::Live(live)) if live.state() == TaskState::Review)
         })
         .map(|merge| (merge.item, merging_view(&merge.step, now_ms, auto_merge)))
         .collect()
@@ -100,7 +100,7 @@ pub fn merging_views(
 pub fn waiting_at_origin(
     state: &State,
     merges: &[MergeProgress],
-) -> Vec<(ItemId, PullRequestView)> {
+) -> Vec<(TaskId, PullRequestView)> {
     merging_views(state, merges, 0)
         .into_iter()
         .filter_map(|(item, merging)| match merging {
@@ -121,7 +121,7 @@ pub fn waiting_at_origin(
 pub fn merging(
     state: &State,
     merges: &[MergeProgress],
-    item: ItemId,
+    item: TaskId,
     now_ms: u64,
 ) -> Option<MergingView> {
     merging_views(state, merges, now_ms)

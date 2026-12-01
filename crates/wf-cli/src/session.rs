@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use crate::transcript::{self, Format, Printer, Verbosity};
 use anyhow::{anyhow, bail};
-use wf_core::id::{HashId, ItemId, SessionId};
+use wf_core::id::{HashId, SessionId, TaskId};
 use wf_core::name::ReviewStepName;
 use wf_core::review::step_names;
 use wf_daemon::proto::TranscriptCopy;
@@ -197,7 +197,7 @@ fn choose_session_or_item(
                 .map_err(|_| session_error)?;
             state
                 .sessions()
-                .filter(|session| session.item() == item)
+                .filter(|session| session.task() == item)
                 .max_by_key(|session| session.started())
                 .map(|session| session.id())
                 .ok_or_else(|| anyhow!("#{} has no sessions", item.short()))
@@ -263,7 +263,7 @@ fn start(
 fn pick_review_step(
     workspace: &Workspace,
     mode: Mode,
-    item: ItemId,
+    item: TaskId,
 ) -> anyhow::Result<Option<ReviewStepName>> {
     let Some((_, open)) = workspace.state().startable_reviews(item) else {
         return Ok(None);

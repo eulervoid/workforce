@@ -14,7 +14,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use wf_core::encoding;
 use wf_core::event::{DeviceProfile, Event, EventBody, MemberAccepted};
-use wf_core::id::{EventId, ItemId, SessionId, WorkforceId};
+use wf_core::id::{EventId, ItemId, SessionId, TaskId, WorkforceId};
 use wf_core::identity::{AgentId, DeviceKey, Signed};
 use wf_core::lifecycle::Finish;
 use wf_core::name::{AgentName, ReviewStepName};
@@ -136,7 +136,7 @@ pub enum Call {
     /// session in the item's agent repository otherwise. Answered with its `SessionId`.
     StartSession {
         agent: AgentName,
-        item: ItemId,
+        item: TaskId,
         step: Option<ReviewStepName>,
     },
     /// Ends the session the connection acts for after the agent's turn, as the agent says, and
@@ -168,10 +168,10 @@ pub enum Call {
     /// The work of an item as the device of its live work session shows it, for the principal;
     /// answered with a [`LiveDiff`]. `since` is where the work was in the last answer, which work
     /// still there is answered with [`DiffAnswer::Unchanged`].
-    LiveDiff { item: ItemId, since: Option<WorkAt> },
+    LiveDiff { item: TaskId, since: Option<WorkAt> },
     /// The work on an item at the snapshot a comment shows, as the device of the snapshot's
     /// session has it, for the principal; answered with a [`SnapshotDiff`].
-    SnapshotDiff { item: ItemId, at: CommentSnapshot },
+    SnapshotDiff { item: TaskId, at: CommentSnapshot },
     /// The commit the target branch is at, for the session to rebase its work onto before it
     /// submits; answered with a `CommitId`.
     TargetCommit,
@@ -187,7 +187,7 @@ pub enum Call {
     /// or the commit the session started on, as the device of the session has it, for the
     /// principal; answered with a [`ChangesDiff`].
     SnapshotChanges {
-        item: ItemId,
+        item: TaskId,
         session: SessionId,
         against: GitOid,
         snapshot: GitOid,
@@ -337,7 +337,7 @@ mod tests {
                 outcome: PeerOutcome::Unreachable("timed out".into()),
             },
         ];
-        let (item, other) = (ItemId::from_bytes([6; 32]), ItemId::from_bytes([7; 32]));
+        let (item, other) = (TaskId::from_bytes([6; 32]), TaskId::from_bytes([7; 32]));
         let merges = vec![
             MergeProgress {
                 item,
@@ -528,7 +528,7 @@ mod tests {
 
         let fixture = Fixture::new(2);
         let state = fixture.state();
-        let item = ItemId::from_bytes([1; 32]);
+        let item = TaskId::from_bytes([1; 32]);
         let device = DeviceSigner::from_bytes(&[2; 32]).unwrap().key();
         let fork = fixture.fork(&state, &PrincipalSigner::generate([9; 32]), 3_000);
         let profile = DeviceProfile {
@@ -541,7 +541,7 @@ mod tests {
             Call::State,
             Call::Event(EventId::from_bytes([4; 32])),
             Call::Events { from: 7 },
-            Call::ItemEvents(vec![item]),
+            Call::ItemEvents(vec![item.into()]),
             Call::AgentEvents(AgentId {
                 principal: PrincipalSigner::generate([9; 32]).key(),
                 name: AgentName::new("claude").unwrap(),

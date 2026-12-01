@@ -3,7 +3,7 @@
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use tui_input::Input;
 use wf_core::event::CommentKind;
-use wf_core::id::{ItemId, SessionId};
+use wf_core::id::{SessionId, TaskId};
 use wf_harness::Permission;
 
 use super::effect::Effect;
@@ -446,7 +446,7 @@ impl App {
         clippy::wildcard_enum_match_arm,
         reason = "crossterm's `KeyCode` has keys no binding uses"
     )]
-    pub(super) fn diff_key(&mut self, item: ItemId, key: KeyEvent) -> Option<Effect> {
+    pub(super) fn diff_key(&mut self, item: TaskId, key: KeyEvent) -> Option<Effect> {
         let page = self.page();
         match key.code {
             KeyCode::Char('i') => self.open_item_of_top(item),
@@ -592,7 +592,7 @@ impl App {
     }
 
     /// The item the cursor of the Items tab is on, kept to the rows listed.
-    fn item_under_cursor(&mut self) -> Option<ItemId> {
+    fn item_under_cursor(&mut self) -> Option<TaskId> {
         let rows = self.item_rows();
         self.items.list.selection.update(&rows);
         self.items.list.selection.get().copied()

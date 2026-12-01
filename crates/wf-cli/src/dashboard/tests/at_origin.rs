@@ -9,8 +9,8 @@ use crate::dashboard::snapshot::{
 use crate::view::{MergingView, PullRequestView};
 use jiff::tz::TimeZone;
 use ratatui::crossterm::event::KeyCode;
-use wf_core::id::ItemId;
-use wf_core::item::ItemState;
+use wf_core::id::TaskId;
+use wf_core::item::TaskState;
 use wf_core::lifecycle::OriginWait;
 use wf_core::session::{CommitId, Verdict};
 use wf_core::testing::*;
@@ -137,10 +137,10 @@ fn the_snapshot_has_what_waits_at_the_origin_and_the_item_says_it_in_its_notices
         event
     };
     apply(&mut state, define_agent("coder"));
-    let mut approved = |state: &mut wf_core::state::State, title: &str| -> ItemId {
-        let id: ItemId = apply(state, create(title)).id().into();
+    let mut approved = |state: &mut wf_core::state::State, title: &str| -> TaskId {
+        let id: TaskId = apply(state, create(title)).id().into();
         let session = apply(state, start_session("coder", id)).id().into();
-        apply(state, moved(id, ItemState::Review));
+        apply(state, moved(id, TaskState::Review));
         let reviewed = CommitId::Git("00112233445566778899aabbccddeeff00112233".parse().unwrap());
         apply(state, submit_session(session, reviewed));
         apply(state, verdict(id, reviewed, Verdict::Approve));
@@ -178,7 +178,7 @@ fn the_snapshot_has_what_waits_at_the_origin_and_the_item_says_it_in_its_notices
         listing: None,
     };
     let snapshot = Snapshot::take(&sources, &[], &Default::default(), &[], None, None, wanted);
-    let waiting: Vec<(ItemId, &str)> = snapshot
+    let waiting: Vec<(TaskId, &str)> = snapshot
         .waiting
         .iter()
         .filter_map(|entry| {

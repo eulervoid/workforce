@@ -8,9 +8,9 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, Weak};
 
 use wf_core::event::{CommentKind, Commented, EventBody, Merged};
-use wf_core::id::{CommentId, HashId, ItemId, WorkforceId};
+use wf_core::id::{CommentId, HashId, TaskId, WorkforceId};
 use wf_core::identity::{Actor, PrincipalKey};
-use wf_core::item::{ItemState, TaskEntry};
+use wf_core::item::{TaskEntry, TaskState};
 use wf_core::lifecycle::{AfterPullRequest, AtOrigin, OriginWait, OriginWork, PullRequestState};
 use wf_core::policy::{MergeMode, RemoteUrl};
 use wf_core::session::{CommitId, Verdict};
@@ -26,7 +26,7 @@ use crate::{Daemon, Loaded};
 /// what the principal sees of them while they wait at the origin.
 #[derive(Default)]
 pub(crate) struct PullRequests {
-    open: Mutex<BTreeMap<ItemId, OpenPullRequest>>,
+    open: Mutex<BTreeMap<TaskId, OpenPullRequest>>,
 }
 
 struct OpenPullRequest {
@@ -38,7 +38,7 @@ impl PullRequests {
     /// Remembers what `pull_request` of `item` is, or forgets it unless it is open.
     fn found(
         &self,
-        item: ItemId,
+        item: TaskId,
         pull_request: Option<&PullRequest>,
         state: Option<&PullRequestState>,
     ) {
@@ -54,13 +54,13 @@ impl PullRequests {
     }
 
     /// Remembers that `pull_request` of `item` is open and waits for `waits_for`.
-    fn open(&self, item: ItemId, pull_request: &PullRequest, waits_for: OriginWait) {
+    fn open(&self, item: TaskId, pull_request: &PullRequest, waits_for: OriginWait) {
         let url = pull_request.url.clone();
         self.lock().insert(item, OpenPullRequest { url, waits_for });
     }
 
     /// Forgets the pull requests of the items `followed` says no.
-    fn retain(&self, followed: impl Fn(ItemId) -> bool) {
+    fn retain(&self, followed: impl Fn(TaskId) -> bool) {
         self.lock().retain(|item, _| followed(*item));
     }
 
@@ -78,7 +78,7 @@ impl PullRequests {
             .collect()
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<ItemId, OpenPullRequest>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<TaskId, OpenPullRequest>> {
         self.open
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -221,7 +221,7 @@ impl Daemon {
                 .author(
                     loaded,
                     Actor::Daemon(principal),
-                    EventBody::Commented(Commented::plain(item, text)),
+                    EventBody::Commented(Commented::plain(item.into(), text)),
                 )
                 .await?;
             Ok::<_, SessionError>(CommentId::from(written.id()))
@@ -285,7 +285,7 @@ impl Daemon {
                     loaded,
                     Actor::Daemon(principal),
                     EventBody::Merged(Merged {
-                        item,
+                        task: item,
                         reviewed: commit,
                         commit: merged,
                         // The origin's target moved there with a move of its own.
@@ -331,7 +331,7 @@ impl Daemon {
         git: &GitCli,
         work: OriginWork,
     ) -> Result<(), SessionError> {
-        self.move_item(loaded, principal, work.item, ItemState::Done, None, None)
+        self.move_item(loaded, principal, work.item, TaskState::Done, None, None)
             .await?;
         let (git, branch) = (git.clone(), wf_vcs::item_branch(work.item));
         if let Err(error) = blocking(move || git.delete_origin_branch(&branch)).await? {
@@ -414,8 +414,8 @@ mod tests {
     use std::time::Duration;
 
     use wf_core::event::CommentKind;
-    use wf_core::id::{HashId, ItemId};
-    use wf_core::item::{ItemState, TaskEntry};
+    use wf_core::id::{HashId, TaskId};
+    use wf_core::item::{TaskEntry, TaskState};
     use wf_core::lifecycle::{Mergeable, OriginWait, PullRequestState};
 
     use super::super::merge::{MergeProgress, MergeStep};
@@ -454,14 +454,14 @@ mod tests {
         }
 
         /// Work on a new item, submitted at a commit of `branch` and approved by the principal.
-        async fn approved(&mut self, branch: &str) -> (ItemId, CommitId) {
+        async fn approved(&mut self, branch: &str) -> (TaskId, CommitId) {
             let reviewed = self.scene.commit(branch);
             let (item, _) = self.scene.submitted(reviewed).await;
             self.approve(item, reviewed).await;
             (item, reviewed)
         }
 
-        async fn approve(&mut self, item: ItemId, reviewed: CommitId) {
+        async fn approve(&mut self, item: TaskId, reviewed: CommitId) {
             let founder = self.scene.fixture.founder_actor();
             self.scene
                 .write(0, founder, verdict(item, reviewed, Verdict::Approve))
@@ -486,7 +486,7 @@ mod tests {
         }
 
         /// Waits until the item has a comment of `kind` that contains `text`.
-        async fn commented(&self, item: ItemId, kind: CommentKind, text: &str) {
+        async fn commented(&self, item: TaskId, kind: CommentKind, text: &str) {
             let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
             while !self
                 .scene
@@ -500,7 +500,7 @@ mod tests {
             }
         }
 
-        async fn said(&self, item: ItemId, text: &str) -> usize {
+        async fn said(&self, item: TaskId, text: &str) -> usize {
             self.scene
                 .comments(item)
                 .await
@@ -594,7 +594,7 @@ mod tests {
         }
     }
 
-    fn branch_of(item: ItemId) -> String {
+    fn branch_of(item: TaskId) -> String {
         wf_vcs::item_branch(item)
     }
 
@@ -648,7 +648,7 @@ mod tests {
             .await;
 
         let state = origin.scene.state().await;
-        assert_eq!(state.live_state(item), Some(ItemState::Review));
+        assert_eq!(state.live_state(item), Some(TaskState::Review));
         let Some(TaskEntry::Live(live)) = state.task(item) else {
             panic!("the item is live");
         };
@@ -679,7 +679,7 @@ mod tests {
         let state = origin
             .scene
             .wait_for("the item is done", |state| {
-                state.live_state(item) == Some(ItemState::Done)
+                state.live_state(item) == Some(TaskState::Done)
             })
             .await;
         let Some(TaskEntry::Live(live)) = state.task(item) else {
@@ -718,7 +718,7 @@ mod tests {
         origin
             .scene
             .wait_for("the item is open again", |state| {
-                state.live_state(item) == Some(ItemState::Open)
+                state.live_state(item) == Some(TaskState::Open)
             })
             .await;
         origin
@@ -746,7 +746,7 @@ mod tests {
             .into();
         origin
             .scene
-            .write(0, founder.clone(), moved(item, ItemState::Review))
+            .write(0, founder.clone(), moved(item, TaskState::Review))
             .await;
         origin
             .scene
@@ -765,7 +765,7 @@ mod tests {
         assert_eq!(origin.said(item, "Opened the pull request").await, 1);
         assert_eq!(
             origin.scene.state().await.live_state(item),
-            Some(ItemState::Review)
+            Some(TaskState::Review)
         );
     }
 
@@ -783,7 +783,7 @@ mod tests {
             .commented(item, CommentKind::Blocker, "was closed without merging")
             .await;
         let state = origin.scene.state().await;
-        assert_eq!(state.live_state(item), Some(ItemState::Review));
+        assert_eq!(state.live_state(item), Some(TaskState::Review));
         assert!(
             state.pending_merges().is_empty(),
             "it waits for the principal"
@@ -884,7 +884,7 @@ mod tests {
         let state = origin
             .scene
             .wait_for("the item is done", |state| {
-                state.live_state(item) == Some(ItemState::Done)
+                state.live_state(item) == Some(TaskState::Done)
             })
             .await;
         let Some(TaskEntry::Live(live)) = state.task(item) else {

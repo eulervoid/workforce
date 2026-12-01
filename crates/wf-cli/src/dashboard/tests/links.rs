@@ -4,14 +4,14 @@ use super::support::*;
 use crate::dashboard::app::{App, Prompt, Target};
 use crate::dashboard::snapshot::Detail;
 use ratatui::crossterm::event::KeyCode;
-use wf_core::id::{CommentId, HashId, ItemId, SessionId};
+use wf_core::id::{CommentId, HashId, SessionId, TaskId};
 
 #[test]
 fn a_click_on_an_item_id_an_agent_or_a_session_opens_it_in_place_and_ctrl_o_comes_back() {
     let mut app = app_with_links();
-    let spans = Detail::Item(ItemId::from_bytes([2; 32]));
+    let spans = Detail::Item(TaskId::from_bytes([2; 32]));
     let opens = [
-        ("#aeaqca", Detail::Item(ItemId::from_bytes([1; 32]))),
+        ("#aeaqca", Detail::Item(TaskId::from_bytes([1; 32]))),
         ("@ada/coder.", Detail::Agent(coder_agent())),
         (
             "@ada/coder/",
@@ -41,7 +41,7 @@ fn a_click_on_a_commit_shows_the_diff_of_its_item() {
     assert_eq!(app.click(column, row), None);
     assert_eq!(
         app.wanted().detail,
-        Some(Detail::Diff(ItemId::from_bytes([2; 32])))
+        Some(Detail::Diff(TaskId::from_bytes([2; 32])))
     );
 }
 
@@ -56,7 +56,7 @@ fn a_link_in_the_log_opens_in_its_place_and_esc_goes_back_to_the_log() {
     // A comment is about the item on its line.
     let (column, row) = find(&mut app, 60, 24, &comment);
     app.click(column, row);
-    let spans = Detail::Item(ItemId::from_bytes([2; 32]));
+    let spans = Detail::Item(TaskId::from_bytes([2; 32]));
     assert_eq!(app.wanted().detail, Some(spans.clone()));
     assert!(screen(&mut app, 60, 24).contains("Log ›▐#aibaea"));
     press(&mut app, KeyCode::Esc);
@@ -86,7 +86,7 @@ fn h_on_a_detail_opened_from_the_log_closes_it_as_the_log_has_no_pane_to_keep_it
 #[test]
 fn a_click_on_a_key_hint_does_what_its_key_does() {
     let mut app = app();
-    let archive = ItemId::from_bytes([3; 32]);
+    let archive = TaskId::from_bytes([3; 32]);
     press(&mut app, KeyCode::Char('j'));
     press(&mut app, KeyCode::Char('j'));
     let (column, row) = find(&mut app, 60, 24, "v review");
@@ -112,12 +112,12 @@ fn a_click_on_a_key_hint_does_what_its_key_does() {
 #[test]
 fn a_click_on_a_part_of_the_breadcrumb_goes_back_to_it() {
     let mut app = app_with_links();
-    let spans = Detail::Item(ItemId::from_bytes([2; 32]));
+    let spans = Detail::Item(TaskId::from_bytes([2; 32]));
     let open_diff = |app: &mut App| {
         press(app, KeyCode::Char('l'));
         assert_eq!(
             app.path(),
-            vec![spans.clone(), Detail::Diff(ItemId::from_bytes([2; 32]))]
+            vec![spans.clone(), Detail::Diff(TaskId::from_bytes([2; 32]))]
         );
     };
     open_diff(&mut app);
@@ -138,8 +138,8 @@ fn a_click_on_a_part_of_the_breadcrumb_goes_back_to_it() {
 #[test]
 fn after_a_link_esc_goes_back_along_l_and_ctrl_o_through_the_links_followed() {
     let mut app = app_with_links();
-    let spans = Detail::Item(ItemId::from_bytes([2; 32]));
-    let parse = Detail::Item(ItemId::from_bytes([1; 32]));
+    let spans = Detail::Item(TaskId::from_bytes([2; 32]));
+    let parse = Detail::Item(TaskId::from_bytes([1; 32]));
     let (column, row) = find(&mut app, 60, 24, "#aeaqca,");
     app.click(column, row);
     assert_eq!(app.path(), vec![parse.clone()]);

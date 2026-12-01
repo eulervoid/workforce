@@ -29,13 +29,13 @@ To make multi-device git sync (`wf/git/1`) clean and avoid touching the principa
 - When an agent's work is approved and merged, it merges into `<wf>/git`, **not** the principal's checkout. The principal must remember to `git pull` to see merged work, and `git push` to make their own local commits visible to agents.
 - If the principal commits locally on `main` and adds an item without running `git push`, the agent branches off the stale `main` in `<wf>/git`! The dashboard (`checkout_target` warning) only warns *after* the fact.
 - **Recommendation:** Question whether `<wf>/git` should automatically fast-forward from/to the local checkout when on the same machine:
-  1. When starting a session or rebasing at submit, if a local checkout is known and ahead of `<wf>/git`'s target (fast-forwardable), `wf` could automatically fetch the target from the local checkout (or warn prominently on `wf item add` / `wf session start`).
+  1. When starting a session or rebasing at submit, if a local checkout is known and ahead of `<wf>/git`'s target (fast-forwardable), `wf` could automatically fetch the target from the local checkout (or warn prominently on `wf task add` / `wf session start`).
   2. When a merge completes in `<wf>/git`, if the local checkout has `target` checked out and is clean (`is_clean`), `wf` could fast-forward the checkout automatically (or via a `git update-ref` + worktree update when clean).
 
 ### 1.3 In-Memory Full Log & `State` Cloning Over IPC
 Every CLI invocation and every dashboard refresh (every 500 ms) serializes and sends the **entire** `State` over the Unix socket (`Call::State`), and the dashboard also loads **every `Event` since genesis** into `Feed::events: Vec<Event>` (`crates/wf-cli/src/dashboard/mod.rs:309, 363`) and keeps it in memory forever!
 - Even worse, inside the daemon (`crates/wf-daemon/src/runner/mod.rs:358`), `daemon.snapshot(loaded)` clones the entire `State` (all items, all bodies, all sessions, all known event metadata `BTreeMap<EventId, Known>`, all CRDT stamps) on the storage thread before returning it to the async caller. This happens multiple times per session start, turn end, comment, and merge.
-- And in `wf item show` / dashboard `InView::take` (`crates/wf-cli/src/dashboard/snapshot.rs:563, 603`), rendering an item detail or diff scans the entire `events: &[Event]` slice linearly.
+- And in `wf task show` / dashboard `InView::take` (`crates/wf-cli/src/dashboard/snapshot.rs:563, 603`), rendering an item detail or diff scans the entire `events: &[Event]` slice linearly.
 - **Recommendation:**
   1. Wrap `State` inside `Replica` in an `Arc<State>` (using `Arc::make_mut` on mutation in `apply`). Then `daemon.snapshot()` is an `O(1)` `Arc::clone` instead of deep-cloning tens of megabytes of `BTreeMap`s on the single storage thread!
   2. The dashboard does not need `self.events: Vec<Event>` holding the entire history of the workforce in RAM. It only needs the last `BACKLOG` (200) events for the Log tab, and `workspace.item_events(id)` (or an index in `RedbStore`) for the currently viewed item.

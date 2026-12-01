@@ -6,7 +6,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 use tui_input::Input;
-use wf_core::id::{HashId, ItemId};
+use wf_core::id::{HashId, TaskId};
 use wf_core::search::SearchedText;
 
 use super::chrome::SEPARATOR;
@@ -27,7 +27,7 @@ pub(super) fn draw_choice(
     body: Rect,
     base: Style,
 ) -> Rect {
-    let short = |item: &ItemId| item.short();
+    let short = |item: &TaskId| item.short();
     let (title, options): (String, Vec<String>) = match choice {
         Choice::Start { item, starters, .. } => (
             format!(" start #{} ", item.short()),
@@ -109,7 +109,7 @@ pub(super) fn draw_choice(
 }
 
 /// `#abc` for one item, `3 items` for more.
-fn named(items: &[ItemId]) -> String {
+fn named(items: &[TaskId]) -> String {
     match items {
         [item] => format!("#{}", item.short()),
         items => format!("{} items", items.len()),

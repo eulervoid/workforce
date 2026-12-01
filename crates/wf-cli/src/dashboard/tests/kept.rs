@@ -38,7 +38,7 @@ fn item_events(state: &State, items: &[ItemId], events: &[Event]) -> Vec<Event> 
         .filter(|event| {
             items
                 .iter()
-                .any(|item| state.can_be_activity_of(*item, event))
+                .any(|item| state.can_be_activity_of((*item).into(), event))
         })
         .cloned()
         .collect()
@@ -90,7 +90,7 @@ fn an_item_kept_up_with_since_it_was_opened_shows_what_the_whole_log_did() {
             now_ms: 9_000,
             detail_width: 80,
         };
-        match InView::take(&sources, &[], Detail::Item(item)) {
+        match InView::take(&sources, &[], Detail::Item(state.task_id(item).unwrap())) {
             Some(InView::Item { text, .. }) => text,
             other => panic!("{other:?}"),
         }

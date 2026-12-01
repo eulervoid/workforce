@@ -4,7 +4,7 @@
 use std::fmt::Write;
 
 use crate::event::CommentKind;
-use crate::id::{CommentId, HashId, ItemId, SessionId};
+use crate::id::{CommentId, HashId, SessionId, TaskId};
 use crate::identity::Actor;
 use crate::item::{Task, TaskEntry};
 use crate::name::ReviewStepName;
@@ -21,7 +21,7 @@ pub trait Sources {
     /// [`crate::event::Commented::text_with_lines`] writes them.
     fn text(&self, comment: CommentId) -> Option<String>;
     /// The branch the work on `item` is committed to.
-    fn branch(&self, item: ItemId) -> String;
+    fn branch(&self, item: TaskId) -> String;
     /// What `commit` changes against `target`.
     fn diff(&self, target: &str, commit: CommitId) -> String;
     /// The ref this device keeps the head of `session` under, when its work was set apart from
@@ -43,7 +43,7 @@ impl Brief {
     /// The brief of `session`, or `None` when the session or its item is not known or archived.
     pub fn of(state: &State, session: SessionId, sources: &impl Sources) -> Option<Self> {
         let session = state.session(session)?;
-        let Some(TaskEntry::Live(item)) = state.task(session.item()) else {
+        let Some(TaskEntry::Live(item)) = state.task(session.task()) else {
             return None;
         };
         let merge = &state.policy()?.policy.merge;
@@ -189,7 +189,7 @@ pub fn resumed_text(
         text.push_str("\nContinue.");
         return text;
     };
-    let item = folded.item();
+    let item = folded.task();
     let lines = told_lines(state, item, untold, sources);
     if !lines.is_empty() {
         text.push_str("\nWritten for you meanwhile:");
@@ -226,7 +226,7 @@ pub fn restarted_text(
          may not have finished; check before you go on.",
     );
     if let Some(folded) = state.session(session) {
-        let lines = told_lines(state, folded.item(), untold, sources);
+        let lines = told_lines(state, folded.task(), untold, sources);
         if !lines.is_empty() {
             text.push_str("\nWritten for you since:");
         }
@@ -248,7 +248,7 @@ pub fn with_untold(
     let Some(folded) = state.session(session) else {
         return prompt;
     };
-    let lines = told_lines(state, folded.item(), untold, sources);
+    let lines = told_lines(state, folded.task(), untold, sources);
     if lines.is_empty() {
         return prompt;
     }
@@ -272,7 +272,7 @@ pub fn untold_at_submit(
          you were not told it yet:",
     );
     if let Some(folded) = state.session(session) {
-        told_lines(state, folded.item(), untold, sources)
+        told_lines(state, folded.task(), untold, sources)
             .iter()
             .for_each(|line| text.push_str(line));
     }
@@ -286,7 +286,7 @@ pub fn untold_at_submit(
 /// What is `untold`, each as a line of a list: a comment with who wrote it, its kind and its id,
 /// and the item when it is on another one than `own`, the item of the session; an edit of the
 /// body with who made it and the body as it is now.
-fn told_lines(state: &State, own: ItemId, untold: &Untold, sources: &impl Sources) -> Vec<String> {
+fn told_lines(state: &State, own: TaskId, untold: &Untold, sources: &impl Sources) -> Vec<String> {
     let comments = untold.comments.iter().filter_map(|written| {
         let Some(TaskEntry::Live(item)) = state.task(written.item) else {
             return None;
@@ -364,7 +364,7 @@ fn earlier(
 fn mentioned(
     state: &State,
     session: SessionId,
-    own: ItemId,
+    own: TaskId,
     sources: &impl Sources,
 ) -> Vec<Mentioned> {
     state
@@ -465,7 +465,7 @@ fn dependencies(state: &State, item: &Task, sources: &impl Sources) -> Vec<Depen
 
 /// Which step of the review level a review session is: the open step of its name, and how many
 /// run with it.
-fn review_step(state: &State, item: ItemId, name: &Option<ReviewStepName>) -> StepBrief {
+fn review_step(state: &State, item: TaskId, name: &Option<ReviewStepName>) -> StepBrief {
     let (requires, instructions, at_once) = match state.review_status(item) {
         Some(ReviewStatus::Awaiting { steps, .. }) => {
             let own = steps.iter().find_map(|step| match step {
@@ -912,7 +912,7 @@ impl DiagnoseBrief {
 
 /// The prompt that goes out when a turn ended and the session on `item` is still going: how a
 /// session of `role` ends.
-pub fn nudge(item: ItemId, role: SessionRole) -> String {
+pub fn nudge(item: TaskId, role: SessionRole) -> String {
     let item = HashId::short(&item);
     match role {
         SessionRole::Work => format!(
@@ -943,7 +943,7 @@ pub fn nudge(item: ItemId, role: SessionRole) -> String {
 /// The prompt that goes out when a turn of a work session on `item` ended with the rebase of its
 /// branch onto `target` stopped at a commit that conflicts in `paths`, as a refused submission
 /// left it.
-pub fn rebase_nudge(item: ItemId, target: &str, paths: &[String]) -> String {
+pub fn rebase_nudge(item: TaskId, target: &str, paths: &[String]) -> String {
     format!(
         "Your submission rebases the branch onto {target}, and the rebase is stopped at a commit \
          that conflicts in {}. Resolve the conflicts in these files, then submit again: `wf work submit` \
@@ -958,7 +958,7 @@ pub fn rebase_nudge(item: ItemId, target: &str, paths: &[String]) -> String {
 /// The prompt that goes out when the checks of the policy failed on the merge of the work of
 /// `item` as it was submitted: `failures` says which and how, `comment` is the short id of the
 /// change request that tells the same, and the agent fixes them and submits again.
-pub fn checks_failed_nudge(item: ItemId, comment: &str, failures: &str) -> String {
+pub fn checks_failed_nudge(item: TaskId, comment: &str, failures: &str) -> String {
     format!(
         "Your submission was not sent to review: its checks failed.\n\n{failures}\n\n\
          Fix them, resolve the change request with `wf comment {item} \"<what you did>\" --resolve {comment}`, \
@@ -1061,7 +1061,7 @@ mod tests {
 
         let fixture = Fixture::new(1);
         let mut state = fixture.state();
-        let task: ItemId = fixture
+        let task: TaskId = fixture
             .apply(&mut state, 0, 2_000, create("Parse durations"))
             .id()
             .into();
@@ -1090,7 +1090,7 @@ mod tests {
             fn text(&self, _: CommentId) -> Option<String> {
                 Some("cargo test failed".into())
             }
-            fn branch(&self, _: ItemId) -> String {
+            fn branch(&self, _: TaskId) -> String {
                 String::new()
             }
             fn diff(&self, _: &str, _: CommitId) -> String {
@@ -1100,7 +1100,7 @@ mod tests {
 
         let fixture = Fixture::new(1);
         let mut state = fixture.state();
-        let task: ItemId = fixture
+        let task: TaskId = fixture
             .apply(&mut state, 0, 2_000, create("work"))
             .id()
             .into();

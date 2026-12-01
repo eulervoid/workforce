@@ -13,7 +13,7 @@ use std::time::Duration;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite};
-use wf_core::id::{ItemId, SessionId, WorkforceId};
+use wf_core::id::{SessionId, TaskId, WorkforceId};
 use wf_core::session::{CommentSnapshot, CommitId, GitOid};
 
 use crate::frame::{FrameError, MAX_FRAME_LEN, read_frame_within, write_frame_within};
@@ -50,7 +50,7 @@ pub enum Query {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiffRequest {
     pub workforce: WorkforceId,
-    pub item: ItemId,
+    pub item: TaskId,
     pub since: Option<WorkAt>,
 }
 
@@ -59,7 +59,7 @@ pub struct DiffRequest {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SnapshotRequest {
     pub workforce: WorkforceId,
-    pub item: ItemId,
+    pub item: TaskId,
     pub at: CommentSnapshot,
 }
 
@@ -69,7 +69,7 @@ pub struct SnapshotRequest {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChangesRequest {
     pub workforce: WorkforceId,
-    pub item: ItemId,
+    pub item: TaskId,
     pub session: SessionId,
     pub against: GitOid,
     pub snapshot: GitOid,
@@ -251,7 +251,7 @@ pub trait QuerySource: Send + Sync {
     fn diff(
         &self,
         workforce: WorkforceId,
-        item: ItemId,
+        item: TaskId,
         since: Option<WorkAt>,
     ) -> n0_future::boxed::BoxFuture<Result<DiffAnswer, SourceError>>;
 
@@ -260,7 +260,7 @@ pub trait QuerySource: Send + Sync {
     fn snapshot(
         &self,
         workforce: WorkforceId,
-        item: ItemId,
+        item: TaskId,
         at: CommentSnapshot,
     ) -> n0_future::boxed::BoxFuture<Result<DiffAnswer, SourceError>>;
 

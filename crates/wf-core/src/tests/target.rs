@@ -1,8 +1,8 @@
 use crate::claims::Presence;
 use crate::event::{Event, EventBody};
-use crate::id::{EventId, ItemId};
+use crate::id::{EventId, TaskId};
 use crate::identity::Actor;
-use crate::item::{ItemState, TaskEntry};
+use crate::item::{TaskEntry, TaskState};
 use crate::review::{PendingMerge, ReviewStatus};
 use crate::session::CommitId;
 use crate::state::{State, Trust};
@@ -17,11 +17,11 @@ fn commit(byte: u8) -> CommitId {
 
 /// Two devices of `@ada` and a task submitted at `commit(1)`, which needs no review: it waits in
 /// `review` for its merge.
-fn submitted() -> (Fixture, State, ItemId) {
+fn submitted() -> (Fixture, State, TaskId) {
     let fixture = Fixture::new(2);
     let mut state = fixture.state();
     fixture.apply(&mut state, 0, 2_000, define_agent("coder"));
-    let task: ItemId = fixture
+    let task: TaskId = fixture
         .apply(&mut state, 0, 2_001, create("work"))
         .id()
         .into();
@@ -29,7 +29,7 @@ fn submitted() -> (Fixture, State, ItemId) {
         .apply(&mut state, 0, 2_002, start_session("coder", task))
         .id()
         .into();
-    fixture.apply(&mut state, 0, 2_003, moved(task, ItemState::Review));
+    fixture.apply(&mut state, 0, 2_003, moved(task, TaskState::Review));
     fixture.apply(&mut state, 0, 2_004, submit_session(session, commit(1)));
     (fixture, state, task)
 }
@@ -59,7 +59,7 @@ fn received(state: &State, events: &[&Event]) -> State {
     state
 }
 
-fn merge_of(state: &State, item: ItemId) -> Option<ReviewStatus> {
+fn merge_of(state: &State, item: TaskId) -> Option<ReviewStatus> {
     state.review_status(item)
 }
 
@@ -83,10 +83,7 @@ fn the_target_is_the_end_of_the_chain_of_moves() {
         merged_onto(task, commit(1), commit(12), commit(11)),
     );
     assert_eq!(state.target(), Some(commit(12)));
-    assert_eq!(
-        state.target_tip().unwrap().cause,
-        MoveCause::Merge { item: task }
-    );
+    assert_eq!(state.target_tip().unwrap().cause, MoveCause::Merge { task });
     // A merge that found the work landed already moved nothing.
     write(
         &fixture,
@@ -268,7 +265,7 @@ fn a_merge_that_lost_a_fork_waits_for_its_merge_again() {
         5_000,
         merged_onto(task, commit(1), commit(12), commit(11)),
     );
-    fixture.apply(&mut state, 1, 5_001, moved(task, ItemState::Done));
+    fixture.apply(&mut state, 1, 5_001, moved(task, TaskState::Done));
     let device = fixture.devices[1].key();
     let there = everyone_there(&fixture);
     let lost_merges = |state: &State, device| state.lost_merges(device, &there, NOW_MS);
@@ -294,7 +291,7 @@ fn a_merge_that_lost_a_fork_waits_for_its_merge_again() {
     );
 
     // Its daemon moves it back to review, and it waits for its merge again.
-    fixture.apply(&mut state, 1, 6_000, moved(task, ItemState::Review));
+    fixture.apply(&mut state, 1, 6_000, moved(task, TaskState::Review));
     assert!(lost_merges(&state, device).is_empty());
     assert_eq!(
         state.pending_merges(),
@@ -351,7 +348,7 @@ fn a_device_of_the_principal_sends_back_a_lost_merge_once_its_maker_is_gone() {
         5_000,
         merged_onto(task, commit(1), commit(12), commit(11)),
     );
-    fixture.apply(&mut state, 1, 5_001, moved(task, ItemState::Done));
+    fixture.apply(&mut state, 1, 5_001, moved(task, TaskState::Done));
     state.receive(push, Trust::Untrusted).unwrap();
     let [other, maker] = [0, 1].map(|index| fixture.devices[index].key());
 

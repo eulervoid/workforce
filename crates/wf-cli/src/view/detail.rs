@@ -9,10 +9,10 @@ use wf_core::body::{Body, BodyPart, StepId};
 use wf_core::crdt::SetChange;
 use wf_core::event::{Change, CommentKind, Event};
 use wf_core::graph::{DependencyGraph, Readiness};
-use wf_core::id::{CommentId, HashId, ItemId};
+use wf_core::id::{CommentId, HashId, ItemId, TaskId};
 use wf_core::identity::Actor;
 use wf_core::inbox::{InboxEntry, InboxKind, PrincipalReviewReason, Waiting, round_count};
-use wf_core::item::{ItemState, Task, TaskEntry, WrittenIn};
+use wf_core::item::{Task, TaskEntry, TaskState, WrittenIn};
 use wf_core::lifecycle::Rounds;
 use wf_core::policy::ReviewStep;
 use wf_core::review::{ReviewStatus, step_names};
@@ -31,13 +31,17 @@ use super::{ActorView, actor_view, device_name, mention_view, set_change, timest
 pub struct LinkView {
     pub id: ItemId,
     pub title: String,
-    pub state: ItemState,
+    pub state: TaskState,
     /// A concurrent link formed a cycle and this edge was dropped.
     pub ignored: bool,
 }
 
-fn link_view(state: &State, id: ItemId, ignored: bool) -> LinkView {
-    let view = state.task(id).expect("linked items exist");
+fn link_view(state: &State, id: impl Into<ItemId>, ignored: bool) -> LinkView {
+    let id = id.into();
+    let view = state
+        .task_id(id)
+        .and_then(|task| state.task(task))
+        .expect("linked items exist");
     LinkView {
         id,
         title: view.title().to_string(),
@@ -65,16 +69,16 @@ pub struct BacklinkView {
 }
 
 /// One [`BacklinkView`] per referencing item and comment of this item referenced.
-fn backlink_views(state: &State, target: ItemId) -> Vec<BacklinkView> {
+fn backlink_views(state: &State, target: TaskId) -> Vec<BacklinkView> {
     let mut views = BTreeMap::new();
-    for backlink in state.backlinks(target) {
+    for backlink in state.backlinks(target.into()) {
         views
             .entry((backlink.from.item, backlink.comment))
             .or_insert_with(|| BacklinkView {
                 item: backlink.from.item,
                 title: state
-                    .task(backlink.from.item)
-                    .map(|view| view.title().to_string())
+                    .item(backlink.from.item)
+                    .map(|item| item.title().to_string())
                     .unwrap_or_default(),
                 comment: backlink.comment.map(|comment| comment.short()),
             });
@@ -94,8 +98,8 @@ pub fn source_view(state: &State, source: &wf_core::resolve::Source) -> SourceVi
     SourceView {
         item: source.item,
         title: state
-            .task(source.item)
-            .map(|view| view.title().to_string())
+            .item(source.item)
+            .map(|item| item.title().to_string())
             .unwrap_or_default(),
         in_comment: match source.written_in {
             WrittenIn::Body => None,
@@ -367,7 +371,6 @@ fn review_status_view(status: ReviewStatus) -> ReviewStatusView {
 
 pub(super) fn activity_views(state: &State, item: &Task, entries: &[Entry]) -> Vec<ActivityView> {
     let short_commit = |commit: &CommitId| commit.short();
-    let label = |id: &ItemId| format!("#{}", id.short());
     let body = item.body();
     let mut views: Vec<ActivityView> = Vec::new();
     for entry in entries {
@@ -482,11 +485,11 @@ pub(super) fn activity_views(state: &State, item: &Task, entries: &[Entry]) -> V
             }
             Activity::DependsOn(SetChange::Add(target)) => (
                 ActivityKind::DependsOn,
-                format!("now depends on {}", label(target)),
+                format!("now depends on {}", item_label(target)),
             ),
             Activity::DependsOn(SetChange::Remove { value, .. }) => (
                 ActivityKind::DependsOn,
-                format!("no longer depends on {}", label(value)),
+                format!("no longer depends on {}", item_label(value)),
             ),
             Activity::Archived => (ActivityKind::Archived, "archived".to_string()),
             Activity::Unarchived => (ActivityKind::Unarchived, "unarchived".to_string()),
@@ -574,23 +577,23 @@ pub(super) fn activity_views(state: &State, item: &Task, entries: &[Entry]) -> V
             Activity::DependencyFinished { item, to } => (
                 ActivityKind::DependencyFinished,
                 match to {
-                    ItemState::Cancelled => {
-                        format!("{} {to} · this item is stranded", label(item))
+                    TaskState::Cancelled => {
+                        format!("{} {to} · this item is stranded", item_label(item))
                     }
-                    ItemState::Draft
-                    | ItemState::Open
-                    | ItemState::Active
-                    | ItemState::Review
-                    | ItemState::Done => format!("{} {to}", label(item)),
+                    TaskState::Draft
+                    | TaskState::Open
+                    | TaskState::Active
+                    | TaskState::Review
+                    | TaskState::Done => format!("{} {to}", item_label(item)),
                 },
             ),
             Activity::Dependent(SetChange::Add(dependent)) => (
                 ActivityKind::Dependent,
-                format!("{} now depends on this", label(dependent)),
+                format!("{} now depends on this", item_label(dependent)),
             ),
             Activity::Dependent(SetChange::Remove { value, .. }) => (
                 ActivityKind::Dependent,
-                format!("{} no longer depends on this", label(value)),
+                format!("{} no longer depends on this", item_label(value)),
             ),
             Activity::ReferencedIn {
                 item: other,
@@ -598,8 +601,10 @@ pub(super) fn activity_views(state: &State, item: &Task, entries: &[Entry]) -> V
             } => (
                 ActivityKind::ReferencedIn,
                 match comment {
-                    Some(comment) => format!("{} referenced in {}", comment.short(), label(other)),
-                    None => format!("referenced in {}", label(other)),
+                    Some(comment) => {
+                        format!("{} referenced in {}", comment.short(), item_label(other))
+                    }
+                    None => format!("referenced in {}", item_label(other)),
                 },
             ),
         };
@@ -864,7 +869,7 @@ pub fn item_detail(
         ));
     }
 
-    let entries = state.activity(item.id(), events);
+    let entries = state.activity(item.id().into(), events);
     let activity = activity_views(state, item, &entries);
     let open = item
         .item()
@@ -902,7 +907,7 @@ pub fn item_detail(
         depends_on,
         required_by,
         references: state
-            .references_from(item)
+            .references_from(item.item())
             .into_iter()
             .map(|reference| ReferenceView {
                 item: link_view(state, reference.item(), false),
@@ -911,7 +916,7 @@ pub fn item_detail(
             .collect(),
         referenced_by: backlink_views(state, item.id()),
         mentions: state
-            .mentions_in(item)
+            .mentions_in(item.item())
             .iter()
             .map(|target| mention_view(state, target))
             .collect(),
@@ -943,7 +948,7 @@ mod tests {
     const UNSTAFFED: &str =
         "the review waits for an agent step that no agent started on this workforce can take";
 
-    fn flags(state: &State, item: ItemId) -> Vec<String> {
+    fn flags(state: &State, item: TaskId) -> Vec<String> {
         let TaskEntry::Live(item) = state.task(item).unwrap() else {
             unreachable!("the item is live")
         };
@@ -968,11 +973,11 @@ mod tests {
         };
         reviewer.autonomy.start = StartMode::Auto;
         apply(&mut state, EventBody::AgentDefined(reviewer));
-        let item: ItemId = apply(&mut state, create_reviewed("work", "standard"))
+        let item: TaskId = apply(&mut state, create_reviewed("work", "standard"))
             .id()
             .into();
         let session: SessionId = apply(&mut state, start_session("coder", item)).id().into();
-        apply(&mut state, moved(item, ItemState::Review));
+        apply(&mut state, moved(item, TaskState::Review));
         apply(&mut state, end_session(session, EndReason::Submitted));
         assert_eq!(state.unstaffed_reviews(), [(item, Vec::new())]);
         assert!(flags(&state, item).contains(&UNSTAFFED.to_string()));
@@ -1020,7 +1025,7 @@ mod tests {
         apply(&mut state, &mut events, 0, None, laptop("laptop"));
         apply(&mut state, &mut events, 1, None, laptop("vm"));
         apply(&mut state, &mut events, 0, None, define_agent("coder"));
-        let item: ItemId = apply(&mut state, &mut events, 0, None, create("work"))
+        let item: TaskId = apply(&mut state, &mut events, 0, None, create("work"))
             .id()
             .into();
         let gone: SessionId = apply(
@@ -1097,4 +1102,9 @@ mod tests {
         let after = summaries(&state, &events);
         assert!(after.contains(&outclaimed), "{after:?}");
     }
+}
+
+/// `#k3f7a2`: an item, a task or a bundle, as text names it.
+fn item_label(id: &impl HashId) -> String {
+    format!("#{}", id.short())
 }

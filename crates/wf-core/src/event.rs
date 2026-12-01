@@ -11,11 +11,11 @@ use crate::crdt::SetChange;
 use crate::encoding::{self, EncodingError};
 use crate::hlc::Hlc;
 use crate::hold::HoldScope;
-use crate::id::{CommentId, EventId, ItemId, SessionId, WorkforceId};
+use crate::id::{CommentId, EventId, ItemId, SessionId, TaskId, WorkforceId};
 use crate::identity::{
     Actor, DeviceKey, DeviceSigner, InviteKey, KeyError, MemberSeed, PrincipalKey, Signed,
 };
-use crate::item::{ItemState, Priority};
+use crate::item::{Priority, TaskState};
 use crate::name::{
     AgentName, CommandName, Handle, HarnessName, Label, LaneName, NameError, RecoveryLevelName,
     Requirement, ReviewLevelName,
@@ -183,7 +183,7 @@ pub struct ForkAnnounced {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ItemCreated {
+pub struct TaskCreated {
     pub title: String,
     pub body: String,
     pub priority: Option<Priority>,
@@ -194,7 +194,7 @@ pub struct ItemCreated {
     pub review: Option<ReviewLevelName>,
     /// The recovery level of the item; `None` for the policy's for tasks.
     pub recovery: Option<RecoveryLevelName>,
-    pub state: ItemState,
+    pub state: TaskState,
 }
 
 /// One edit to an item field.
@@ -218,15 +218,15 @@ pub enum Change {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ItemEdited {
-    pub item: ItemId,
+pub struct TaskEdited {
+    pub task: TaskId,
     pub changes: Vec<Change>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ItemMoved {
-    pub item: ItemId,
-    pub to: ItemState,
+pub struct TaskMoved {
+    pub task: TaskId,
+    pub to: TaskState,
     /// The session whose start or end this move carries out, when the daemon makes it for one.
     pub by_session: Option<SessionId>,
     /// The comment on the item that says why, written just before.
@@ -236,9 +236,9 @@ pub struct ItemMoved {
 /// The one relation that changes behaviour. Informational relations are derived from text
 /// instead.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ItemLinked {
-    pub item: ItemId,
-    pub depends_on: SetChange<ItemId>,
+pub struct TaskLinked {
+    pub task: TaskId,
+    pub depends_on: SetChange<TaskId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -248,6 +248,7 @@ pub struct ItemRef {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Commented {
+    /// The task or bundle it is on.
     pub item: ItemId,
     pub text: String,
     pub kind: CommentKind,
@@ -385,7 +386,7 @@ impl CommentKind {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionStarted {
     pub agent: AgentName,
-    pub item: ItemId,
+    pub task: TaskId,
     pub role: SessionRole,
 }
 
@@ -422,7 +423,7 @@ pub struct SessionTime {
 /// toolchain, and stays in its log there.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CheckRun {
-    pub item: ItemId,
+    pub task: TaskId,
     pub stage: CheckStage,
     /// How long the run waited for the check worktree, which another run held.
     pub waited_ms: u64,
@@ -483,7 +484,7 @@ impl CheckOutcome {
 /// The verdict of a review session or of a principal on the work submitted for an item.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reviewed {
-    pub item: ItemId,
+    pub task: TaskId,
     /// The submitted commit, or `None` for work submitted without commits.
     pub commit: Option<CommitId>,
     pub verdict: Verdict,
@@ -498,7 +499,7 @@ pub struct Reviewed {
 /// The reviewed commit of an item went into the target branch as `commit`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Merged {
-    pub item: ItemId,
+    pub task: TaskId,
     pub reviewed: CommitId,
     pub commit: CommitId,
     /// The tip of the target the merge moved it from: a link of the target's chain. `None` for a
@@ -519,7 +520,7 @@ pub struct TargetMoved {
 /// it, the earliest by `(hlc, EventId)` whose device is still there makes the merge.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MergeClaimed {
-    pub item: ItemId,
+    pub task: TaskId,
     pub commit: CommitId,
 }
 
@@ -555,10 +556,10 @@ pub enum EventBody {
     DeviceBound(DeviceBound),
     DeviceProfile(DeviceProfile),
     ForkAnnounced(Signed<ForkAnnounced>),
-    ItemCreated(ItemCreated),
-    ItemEdited(ItemEdited),
-    ItemMoved(ItemMoved),
-    ItemLinked(ItemLinked),
+    TaskCreated(TaskCreated),
+    TaskEdited(TaskEdited),
+    TaskMoved(TaskMoved),
+    TaskLinked(TaskLinked),
     ItemArchived(ItemRef),
     ItemUnarchived(ItemRef),
     Commented(Commented),
@@ -594,10 +595,10 @@ mod tag {
     pub const DEVICE_BOUND: u16 = 6;
     pub const DEVICE_PROFILE: u16 = 7;
     pub const FORK_ANNOUNCED: u16 = 8;
-    pub const ITEM_CREATED: u16 = 9;
-    pub const ITEM_EDITED: u16 = 10;
-    pub const ITEM_MOVED: u16 = 11;
-    pub const ITEM_LINKED: u16 = 12;
+    pub const TASK_CREATED: u16 = 9;
+    pub const TASK_EDITED: u16 = 10;
+    pub const TASK_MOVED: u16 = 11;
+    pub const TASK_LINKED: u16 = 12;
     pub const ITEM_ARCHIVED: u16 = 13;
     pub const ITEM_UNARCHIVED: u16 = 14;
     pub const COMMENTED: u16 = 15;
@@ -637,10 +638,10 @@ impl EventBody {
             EventBody::DeviceBound(_) => "DeviceBound",
             EventBody::DeviceProfile(_) => "DeviceProfile",
             EventBody::ForkAnnounced(_) => "ForkAnnounced",
-            EventBody::ItemCreated(_) => "ItemCreated",
-            EventBody::ItemEdited(_) => "ItemEdited",
-            EventBody::ItemMoved(_) => "ItemMoved",
-            EventBody::ItemLinked(_) => "ItemLinked",
+            EventBody::TaskCreated(_) => "TaskCreated",
+            EventBody::TaskEdited(_) => "TaskEdited",
+            EventBody::TaskMoved(_) => "TaskMoved",
+            EventBody::TaskLinked(_) => "TaskLinked",
             EventBody::ItemArchived(_) => "ItemArchived",
             EventBody::ItemUnarchived(_) => "ItemUnarchived",
             EventBody::Commented(_) => "Commented",
@@ -674,10 +675,10 @@ impl EventBody {
             | EventBody::InviteCreated(_)
             | EventBody::DeviceProfile(_)
             | EventBody::ForkAnnounced(_)
-            | EventBody::ItemCreated(_)
-            | EventBody::ItemEdited(_)
-            | EventBody::ItemMoved(_)
-            | EventBody::ItemLinked(_)
+            | EventBody::TaskCreated(_)
+            | EventBody::TaskEdited(_)
+            | EventBody::TaskMoved(_)
+            | EventBody::TaskLinked(_)
             | EventBody::ItemArchived(_)
             | EventBody::ItemUnarchived(_)
             | EventBody::Commented(_)
@@ -710,10 +711,10 @@ impl EventBody {
             | EventBody::DeviceBound(_)
             | EventBody::DeviceProfile(_)
             | EventBody::ForkAnnounced(_)
-            | EventBody::ItemCreated(_)
-            | EventBody::ItemEdited(_)
-            | EventBody::ItemMoved(_)
-            | EventBody::ItemLinked(_)
+            | EventBody::TaskCreated(_)
+            | EventBody::TaskEdited(_)
+            | EventBody::TaskMoved(_)
+            | EventBody::TaskLinked(_)
             | EventBody::ItemArchived(_)
             | EventBody::ItemUnarchived(_)
             | EventBody::Commented(_)
@@ -749,10 +750,10 @@ impl EventBody {
             EventBody::DeviceBound(body) => body.serialize(serializer),
             EventBody::DeviceProfile(body) => body.serialize(serializer),
             EventBody::ForkAnnounced(body) => body.serialize(serializer),
-            EventBody::ItemCreated(body) => body.serialize(serializer),
-            EventBody::ItemEdited(body) => body.serialize(serializer),
-            EventBody::ItemMoved(body) => body.serialize(serializer),
-            EventBody::ItemLinked(body) => body.serialize(serializer),
+            EventBody::TaskCreated(body) => body.serialize(serializer),
+            EventBody::TaskEdited(body) => body.serialize(serializer),
+            EventBody::TaskMoved(body) => body.serialize(serializer),
+            EventBody::TaskLinked(body) => body.serialize(serializer),
             EventBody::ItemArchived(body) => body.serialize(serializer),
             EventBody::ItemUnarchived(body) => body.serialize(serializer),
             EventBody::Commented(body) => body.serialize(serializer),
@@ -784,10 +785,10 @@ impl EventBody {
             EventBody::DeviceBound(body) => (tag::DEVICE_BOUND, encoding::encode(body)?),
             EventBody::DeviceProfile(body) => (tag::DEVICE_PROFILE, encoding::encode(body)?),
             EventBody::ForkAnnounced(body) => (tag::FORK_ANNOUNCED, encoding::encode(body)?),
-            EventBody::ItemCreated(body) => (tag::ITEM_CREATED, encoding::encode(body)?),
-            EventBody::ItemEdited(body) => (tag::ITEM_EDITED, encoding::encode(body)?),
-            EventBody::ItemMoved(body) => (tag::ITEM_MOVED, encoding::encode(body)?),
-            EventBody::ItemLinked(body) => (tag::ITEM_LINKED, encoding::encode(body)?),
+            EventBody::TaskCreated(body) => (tag::TASK_CREATED, encoding::encode(body)?),
+            EventBody::TaskEdited(body) => (tag::TASK_EDITED, encoding::encode(body)?),
+            EventBody::TaskMoved(body) => (tag::TASK_MOVED, encoding::encode(body)?),
+            EventBody::TaskLinked(body) => (tag::TASK_LINKED, encoding::encode(body)?),
             EventBody::ItemArchived(body) => (tag::ITEM_ARCHIVED, encoding::encode(body)?),
             EventBody::ItemUnarchived(body) => (tag::ITEM_UNARCHIVED, encoding::encode(body)?),
             EventBody::Commented(body) => (tag::COMMENTED, encoding::encode(body)?),
@@ -821,10 +822,10 @@ impl EventBody {
             tag::DEVICE_BOUND => EventBody::DeviceBound(encoding::decode(payload)?),
             tag::DEVICE_PROFILE => EventBody::DeviceProfile(encoding::decode(payload)?),
             tag::FORK_ANNOUNCED => EventBody::ForkAnnounced(encoding::decode(payload)?),
-            tag::ITEM_CREATED => EventBody::ItemCreated(encoding::decode(payload)?),
-            tag::ITEM_EDITED => EventBody::ItemEdited(encoding::decode(payload)?),
-            tag::ITEM_MOVED => EventBody::ItemMoved(encoding::decode(payload)?),
-            tag::ITEM_LINKED => EventBody::ItemLinked(encoding::decode(payload)?),
+            tag::TASK_CREATED => EventBody::TaskCreated(encoding::decode(payload)?),
+            tag::TASK_EDITED => EventBody::TaskEdited(encoding::decode(payload)?),
+            tag::TASK_MOVED => EventBody::TaskMoved(encoding::decode(payload)?),
+            tag::TASK_LINKED => EventBody::TaskLinked(encoding::decode(payload)?),
             tag::ITEM_ARCHIVED => EventBody::ItemArchived(encoding::decode(payload)?),
             tag::ITEM_UNARCHIVED => EventBody::ItemUnarchived(encoding::decode(payload)?),
             tag::COMMENTED => EventBody::Commented(encoding::decode(payload)?),

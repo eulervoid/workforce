@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 use wf_core::graph::{DependencyGraph, Readiness};
-use wf_core::id::ItemId;
+use wf_core::id::TaskId;
 use wf_core::identity::AgentId;
-use wf_core::item::{ItemState, Priority, Task, TaskEntry};
+use wf_core::item::{Priority, Task, TaskEntry, TaskState};
 use wf_core::resolve::MentionTarget;
 use wf_core::state::State;
 use wf_core::stats::{AgentStats, ItemStats, ProjectStats};
@@ -15,17 +15,17 @@ use crate::cli::ItemGrouping;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ItemRefView {
-    pub id: ItemId,
+    pub id: TaskId,
     pub title: String,
-    pub state: ItemState,
+    pub state: TaskState,
     pub priority: Option<Priority>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ItemSummary {
-    pub id: ItemId,
+    pub id: TaskId,
     pub title: String,
-    pub state: ItemState,
+    pub state: TaskState,
     pub priority: Option<Priority>,
     /// `None` unless the item is open.
     pub readiness: Option<Readiness>,
@@ -62,7 +62,7 @@ fn waiting(item: &Task) -> Option<Waiting> {
         .comments()
         .values()
         .any(|comment| comment.kind.is_change_request() && comment.is_open());
-    (item.state() == ItemState::Review && changes_open).then_some(Waiting::ChangeRequests)
+    (item.state() == TaskState::Review && changes_open).then_some(Waiting::ChangeRequests)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

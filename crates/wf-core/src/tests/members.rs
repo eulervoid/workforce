@@ -1,7 +1,7 @@
 //! Member invites: a new principal joins with a key of their own (SPEC §14, Joining).
 
 use crate::event::{DeviceBound, Event, EventBody, MemberJoined};
-use crate::id::WorkforceId;
+use crate::id::{TaskId, WorkforceId};
 use crate::identity::{Actor, DeviceSigner, InviteSigner, PrincipalSigner, Role, Signed};
 use crate::refs::Mention;
 use crate::resolve::MentionTarget;
@@ -75,7 +75,7 @@ fn a_joined_member_writes_events_and_invites_their_own_devices() {
     assert_eq!(receive(&mut state, item.clone()), Ok(Disposition::Applied));
     let written = state
         .live_tasks()
-        .find(|written| written.id() == item.id().into())
+        .find(|written| written.id() == TaskId::from(item.id()))
         .unwrap();
     assert_eq!(*written.author(), Actor::Principal(hopper.key()));
 

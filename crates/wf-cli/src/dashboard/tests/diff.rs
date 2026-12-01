@@ -4,7 +4,7 @@ use super::support::*;
 use crate::dashboard::app::{App, Effect, Prompt, Status, Wheel};
 use crate::dashboard::snapshot::{Detail, InView};
 use ratatui::crossterm::event::KeyCode;
-use wf_core::id::{ItemId, SessionId};
+use wf_core::id::{SessionId, TaskId};
 
 #[test]
 fn the_diff_says_when_the_agent_has_not_made_any_commits_or_they_change_no_files() {
@@ -81,7 +81,7 @@ fn the_cursor_moves_over_files_and_lines_and_enter_folds_a_file() {
     assert_eq!(
         press(&mut app, KeyCode::Char('p')),
         Some(Effect::PageDiff {
-            item: ItemId::from_bytes([3; 32])
+            item: TaskId::from_bytes([3; 32])
         })
     );
 }
@@ -90,14 +90,14 @@ fn the_cursor_moves_over_files_and_lines_and_enter_folds_a_file() {
 fn i_in_a_diff_opened_from_the_list_replaces_it_with_its_item() {
     let mut app = diff_app();
     press(&mut app, KeyCode::Char('i'));
-    assert_eq!(app.path(), [Detail::Item(ItemId::from_bytes([3; 32]))]);
+    assert_eq!(app.path(), [Detail::Item(TaskId::from_bytes([3; 32]))]);
 }
 
 #[test]
 fn i_in_a_diff_or_session_opened_from_its_item_goes_back_to_the_item() {
     let mut app = app();
     press(&mut app, KeyCode::Char('2'));
-    let parse = ItemId::from_bytes([1; 32]);
+    let parse = TaskId::from_bytes([1; 32]);
     let coder = SessionId::from_bytes([11; 32]);
     let mut snapshot = with_items();
     snapshot.in_view = Some(item_in_view(
@@ -131,7 +131,7 @@ fn i_in_a_diff_or_session_opened_from_its_item_goes_back_to_the_item() {
 fn i_in_a_diff_below_an_item_and_its_session_goes_back_to_the_item() {
     let mut app = app();
     press(&mut app, KeyCode::Char('2'));
-    let parse = ItemId::from_bytes([1; 32]);
+    let parse = TaskId::from_bytes([1; 32]);
     let mut snapshot = with_items();
     snapshot.in_view = Some(item_in_view(
         parse,
@@ -251,7 +251,7 @@ fn a_drag_selects_lines_and_a_click_moves_the_cursor() {
 #[test]
 fn a_change_request_on_selected_lines_is_a_draft_under_them_until_the_verdict_sends_it() {
     let mut app = diff_app();
-    let archive = ItemId::from_bytes([3; 32]);
+    let archive = TaskId::from_bytes([3; 32]);
     // From `use std::io;` to `+fn parse_lazily() {}`.
     press(&mut app, KeyCode::Char('j'));
     press(&mut app, KeyCode::Char('v'));
@@ -294,7 +294,7 @@ fn a_change_request_on_selected_lines_is_a_draft_under_them_until_the_verdict_se
 #[test]
 fn a_draft_under_the_cursor_is_edited_with_e_and_dropped_with_d() {
     let mut app = diff_app();
-    let archive = ItemId::from_bytes([3; 32]);
+    let archive = TaskId::from_bytes([3; 32]);
     press(&mut app, KeyCode::Char('j'));
     press(&mut app, KeyCode::Char('c'));
     type_text(&mut app, "Why io?");
@@ -364,7 +364,7 @@ fn a_draft_left_with_esc_while_edited_is_not_kept_a_second_time() {
 #[test]
 fn a_click_on_drop_in_a_diff_drops_the_draft_instead_of_denying() {
     let mut app = diff_app();
-    let archive = ItemId::from_bytes([3; 32]);
+    let archive = TaskId::from_bytes([3; 32]);
     press(&mut app, KeyCode::Char('j'));
     press(&mut app, KeyCode::Char('c'));
     type_text(&mut app, "Why io?");
@@ -379,7 +379,7 @@ fn a_click_on_drop_in_a_diff_drops_the_draft_instead_of_denying() {
 #[test]
 fn without_a_review_a_comment_on_lines_is_posted_at_once() {
     let mut app = app();
-    let parse = ItemId::from_bytes([1; 32]);
+    let parse = TaskId::from_bytes([1; 32]);
     app.open_item(parse);
     press(&mut app, KeyCode::Char('l'));
     assert_eq!(app.wanted().detail, Some(Detail::Diff(parse)));
@@ -407,7 +407,7 @@ fn without_a_review_a_comment_on_lines_is_posted_at_once() {
 #[test]
 fn comments_in_the_log_show_under_their_lines_or_as_outdated_under_their_file() {
     let mut app = diff_app();
-    let archive = ItemId::from_bytes([3; 32]);
+    let archive = TaskId::from_bytes([3; 32]);
     let posted =
         |commit: wf_core::session::CommitId, text: &str| crate::dashboard::diff::PostedComment {
             by: "@ada".to_owned(),
@@ -506,12 +506,12 @@ fn a_device_that_cannot_be_reached_before_any_diff_was_read_is_said_so() {
 fn a_device_asked_is_not_asked_again_within_the_interval_even_when_unreachable() {
     use crate::dashboard::Asks;
 
-    let item = ItemId::from_bytes([3; 32]);
+    let item = TaskId::from_bytes([3; 32]);
     let mut asked = Asks::new(std::time::Duration::from_secs(3));
     assert!(asked.due(item));
     asked.asked(item);
     assert!(!asked.due(item));
-    assert!(asked.due(ItemId::from_bytes([4; 32])));
+    assert!(asked.due(TaskId::from_bytes([4; 32])));
     asked.forget(item);
     assert!(asked.due(item));
 }

@@ -7,9 +7,9 @@ use std::time::Duration;
 
 use tempfile::TempDir;
 use wf_core::event::{Event, EventBody};
-use wf_core::id::ItemId;
+use wf_core::id::TaskId;
 use wf_core::identity::Actor;
-use wf_core::item::ItemState;
+use wf_core::item::TaskState;
 use wf_core::session::CommitId;
 use wf_core::state::State;
 use wf_core::testing::*;
@@ -210,10 +210,10 @@ impl Scene {
     pub(super) async fn submitted(
         &mut self,
         reviewed: CommitId,
-    ) -> (ItemId, wf_core::id::SessionId) {
+    ) -> (TaskId, wf_core::id::SessionId) {
         let founder = self.fixture.founder_actor();
         self.write(0, founder.clone(), define_agent("coder")).await;
-        let item: ItemId = self
+        let item: TaskId = self
             .write(0, founder.clone(), create("work"))
             .await
             .id()
@@ -223,7 +223,7 @@ impl Scene {
             .await
             .id()
             .into();
-        self.write(0, founder.clone(), moved(item, ItemState::Review))
+        self.write(0, founder.clone(), moved(item, TaskState::Review))
             .await;
         self.write(0, founder, submit_session(session, reviewed))
             .await;
@@ -372,7 +372,7 @@ impl Scene {
     /// The kind and text of each comment on `item`, oldest first.
     pub(super) async fn comments(
         &self,
-        item: ItemId,
+        item: TaskId,
     ) -> Vec<(wf_core::event::CommentKind, String)> {
         let state = self.state().await;
         let Some(wf_core::item::TaskEntry::Live(live)) = state.task(item) else {

@@ -13,7 +13,7 @@
   .person { stroke-style: dashed; }
 }
 
-|rect#open| [ "open"; |block| "wf item add" .sub ]
+|rect#open| [ "open"; |block| "wf task add" .sub ]
 |rect#active| [ "active"; |block| "clone on wf/<item>" .sub ]
 |rect#review| [ "review"; |block| "commits submitted" .sub ]
 |rect#done| .end [ "done"; |block| "merged into main" .sub ]

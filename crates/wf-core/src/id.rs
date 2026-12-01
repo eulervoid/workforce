@@ -159,8 +159,14 @@ hash_id!(
     WorkforceId
 );
 hash_id!(
-    /// An item is identified by the event that created it.
+    /// An item, a task or a bundle, is identified by the event that created it, so tasks and
+    /// bundles share one id space.
     ItemId
+);
+hash_id!(
+    /// The id of an item that is a task: where only a task will do (a dependency, a session, a
+    /// review, a merge). Made from the event that created it, or checked once against the state.
+    TaskId
 );
 hash_id!(
     /// A session is identified by the event that started it.
@@ -187,6 +193,31 @@ impl From<EventId> for WorkforceId {
 impl From<EventId> for ItemId {
     fn from(created_by: EventId) -> Self {
         Self(created_by.0)
+    }
+}
+
+impl From<EventId> for TaskId {
+    fn from(created_by: EventId) -> Self {
+        Self(created_by.0)
+    }
+}
+
+impl From<TaskId> for ItemId {
+    fn from(task: TaskId) -> Self {
+        Self(task.0)
+    }
+}
+
+/// A task's id is the id of its item.
+impl PartialEq<TaskId> for ItemId {
+    fn eq(&self, task: &TaskId) -> bool {
+        self.0 == task.0
+    }
+}
+
+impl PartialEq<ItemId> for TaskId {
+    fn eq(&self, item: &ItemId) -> bool {
+        self.0 == item.0
     }
 }
 
@@ -284,18 +315,18 @@ mod tests {
 
     #[test]
     fn json_uses_base32() {
-        let id = ItemId::from(EventId::of(b"json"));
+        let id = TaskId::from(EventId::of(b"json"));
         assert_eq!(serde_json::to_string(&id).unwrap(), format!("\"{id}\""));
         assert_eq!(
-            serde_json::from_str::<ItemId>(&format!("\"{id}\"")).unwrap(),
+            serde_json::from_str::<TaskId>(&format!("\"{id}\"")).unwrap(),
             id
         );
     }
 
     #[test]
     fn prefix_resolution() {
-        let ids: Vec<ItemId> = (0..50u8)
-            .map(|seed| ItemId::from(EventId::of(&[seed])))
+        let ids: Vec<TaskId> = (0..50u8)
+            .map(|seed| TaskId::from(EventId::of(&[seed])))
             .collect();
         let wanted = ids[7];
         let prefix = &wanted.to_base32()[..8];
@@ -321,10 +352,10 @@ mod tests {
 
     #[test]
     fn ambiguous_prefix_is_reported() {
-        let a = ItemId::from_bytes([0; 32]);
+        let a = TaskId::from_bytes([0; 32]);
         let mut other = [0; 32];
         other[31] = 1;
-        let b = ItemId::from_bytes(other);
+        let b = TaskId::from_bytes(other);
         assert!(matches!(
             resolve_prefix("aaaa", [a, b]),
             Err(PrefixError::Ambiguous { .. })

@@ -151,7 +151,7 @@ fn open_items_read_held_while_a_workforce_hold_stands_and_a_device_hold_is_no_re
         &mut state,
         0,
         2_004,
-        moved(gone.id().into(), ItemState::Cancelled),
+        moved(gone.id().into(), TaskState::Cancelled),
     );
     let device = fixture.devices[0].key();
     let on_device = fixture.apply(&mut state, 0, 2_005, place_hold(HoldScope::Device(device)));

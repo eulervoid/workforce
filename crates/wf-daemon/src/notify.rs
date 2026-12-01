@@ -178,12 +178,12 @@ pub(crate) fn run_command(config: &NotifyConfig, notice: &Notice) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wf_core::id::{CommentId, ItemId};
+    use wf_core::id::{CommentId, TaskId};
     use wf_core::inbox::Waiting;
 
     fn blocker(byte: u8) -> InboxEntry {
         InboxEntry {
-            item: ItemId::from_bytes([byte; 32]),
+            item: TaskId::from_bytes([byte; 32]),
             waiting: Waiting::Blocker {
                 comment: CommentId::from_bytes([byte; 32]),
             },

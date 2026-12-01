@@ -44,7 +44,7 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 use wf_core::claims::ItemClaimed;
 use wf_core::event::{Event, EventBody};
-use wf_core::id::{HashId, ItemId, SessionId, WorkforceId};
+use wf_core::id::{HashId, SessionId, TaskId, WorkforceId};
 use wf_core::identity::Actor;
 use wf_core::lifecycle::Interruption;
 use wf_core::name::{AgentName, HarnessName};
@@ -82,13 +82,13 @@ pub enum SessionError {
     #[error("the target is at {}: look at it, and adopt that if it is right", .branch.short())]
     TargetElsewhere { branch: CommitId },
     #[error("there is no item #{}", .0.short())]
-    UnknownItem(ItemId),
+    UnknownItem(TaskId),
     #[error("#{} is archived", .0.short())]
-    Archived(ItemId),
+    Archived(TaskId),
     #[error(transparent)]
     Claimed(#[from] ItemClaimed),
     #[error("a {} session is already starting on #{}", .1.name(), .0.short())]
-    Starting(ItemId, SessionRole),
+    Starting(TaskId, SessionRole),
     #[error("commit {} has not arrived from the device that has it yet", .0.short())]
     AwaitingCommit(CommitId),
     #[error("there is no session {}", .0.short())]
@@ -308,17 +308,17 @@ impl Runners {
 /// such as reviews of different steps, start side by side.
 #[derive(Default)]
 pub(crate) struct StartLocks {
-    starting: Mutex<std::collections::BTreeSet<(ItemId, SessionRole)>>,
+    starting: Mutex<std::collections::BTreeSet<(TaskId, SessionRole)>>,
 }
 
 pub(crate) struct StartLock<'a> {
     locks: &'a StartLocks,
-    key: (ItemId, SessionRole),
+    key: (TaskId, SessionRole),
 }
 
 impl StartLocks {
     /// The lock of a session of `role` on `item`, or `None` while someone else holds it.
-    fn take(&self, item: ItemId, role: &SessionRole) -> Option<StartLock<'_>> {
+    fn take(&self, item: TaskId, role: &SessionRole) -> Option<StartLock<'_>> {
         let mut starting = self
             .starting
             .lock()
@@ -346,7 +346,7 @@ impl Drop for StartLock<'_> {
 struct Run {
     workforce: WorkforceId,
     session: SessionId,
-    item: ItemId,
+    item: TaskId,
     role: SessionRole,
     agent: AgentName,
     /// The harness of the agent, and the command that starts it.

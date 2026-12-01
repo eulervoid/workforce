@@ -72,7 +72,7 @@ wf agent add coder --harness opencode --capability rust --start auto
 wf agent add reviewer --harness claude-code --capability review --capability strong-model --start auto
 wf agent add supervisor --harness claude-code --lane supervision --start auto
 wf device edit --max-sessions 3 --agent coder=1 --agent reviewer=1 --agent supervisor=1
-wf item add --title "Parse durations in policy" --review standard
+wf task add --title "Parse durations in policy" --review standard
 ```
 
 * **Workers** take items from their lanes whose `requires` their capabilities (and the machine's
@@ -148,9 +148,9 @@ The daemon creates a repository of the agent's own for the item and starts the a
 branch `wf/<item>` at the tip of the target. It lives outside your checkout, under
 `~/.local/share/workforce/<workforce id>/repos/`, and reads the objects of wf's own repository
 (`~/.local/share/workforce/<workforce id>/git`, see [review-and-merge.md](review-and-merge.md#the-merge))
-without being able to change it at all; `wf item path <item>` prints it. The daemon copies the agent's
+without being able to change it at all; `wf task path <item>` prints it. The daemon copies the agent's
 commits into wf's repository, on the branch `wf/<item>`, at the end of every turn and when it submits.
-`wf item checkout <item>` fetches them into your checkout.
+`wf task checkout <item>` fetches them into your checkout.
 Every session on the item continues the same repository, so the next one picks up where the last one
 stopped. `wf work submit` rebases the work onto the target first; when that stops at a conflict, the
 agent resolves the files and submits again.
@@ -161,9 +161,9 @@ checks, the brief tells it to build and run the tests near its change and leave 
 its submission, which runs the checks in its sandbox; a reviewer is told they passed. It asks a question
 with a blocker (`wf comment <item> "..." --block`) and parks until it is answered. What it notices
 beside its item, such as a flaky test, a wrong doc or a bug on the way, it writes down as a draft
-task (`wf item add --draft`) rather than fixing it on the side; a reviewer does the same with a
+task (`wf task add --draft`) rather than fixing it on the side; a reviewer does the same with a
 follow-up that should not hold the work back, and lists the drafts in its approval. Drafts start
-nothing: each waits in `wf inbox` as `draft` until you release it (`wf item open`), edit it, comment
+nothing: each waits in `wf inbox` as `draft` until you release it (`wf task open`), edit it, comment
 on it or cancel it. It ends with:
 
 * `wf work submit --note "..."`: the work is done. With checks in the policy the daemon runs them

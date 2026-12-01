@@ -4,7 +4,7 @@ use super::support::*;
 use crate::dashboard::app::{Effect, Status};
 use crate::dashboard::snapshot::{Detail, InboxEntry, Snapshot};
 use ratatui::crossterm::event::KeyCode;
-use wf_core::id::{ItemId, SessionId};
+use wf_core::id::{SessionId, TaskId};
 
 #[test]
 fn a_failure_of_a_refresh_does_not_replace_the_failure_of_an_action() {
@@ -18,8 +18,8 @@ fn a_failure_of_a_refresh_does_not_replace_the_failure_of_an_action() {
 #[test]
 fn keys_ignore_what_is_in_view_for_another_detail() {
     let mut app = app();
-    let parse = ItemId::from_bytes([1; 32]);
-    let spans = ItemId::from_bytes([2; 32]);
+    let parse = TaskId::from_bytes([1; 32]);
+    let spans = TaskId::from_bytes([2; 32]);
     let session = SessionId::from_bytes([11; 32]);
     app.open_item(spans);
     // The snapshot still has the item that was open before.
@@ -50,7 +50,7 @@ fn a_selection_key_that_does_not_move_keeps_the_details_beside_the_list() {
 #[test]
 fn a_verdict_carries_the_commit_the_diff_on_screen_shows() {
     let mut app = diff_app();
-    let archive = ItemId::from_bytes([3; 32]);
+    let archive = TaskId::from_bytes([3; 32]);
     press(&mut app, KeyCode::Char('R'));
     assert!(matches!(
         press(&mut app, KeyCode::Char('a')),
@@ -78,7 +78,7 @@ fn a_verdict_carries_the_commit_the_diff_on_screen_shows() {
 #[test]
 fn drafts_that_were_posted_before_a_failure_are_not_drafts_any_more() {
     let mut app = diff_app();
-    let archive = ItemId::from_bytes([3; 32]);
+    let archive = TaskId::from_bytes([3; 32]);
     let draft = |text: &str| crate::dashboard::diff::LineComment {
         kind: wf_core::event::CommentKind::Plain,
         lines: wf_core::event::LineAnchor {
@@ -123,7 +123,7 @@ fn the_dashboard_waits_on_as_many_things_as_wf_status_and_shows_the_machine_faul
         events.push(event.clone());
         event
     };
-    let item: ItemId = apply(&mut state, create("Held")).id().into();
+    let item: TaskId = apply(&mut state, create("Held")).id().into();
     apply(&mut state, blocker(item, "which database?"));
     // Two pushes from the same tip: the later one lost.
     let commit = |byte: u8| -> wf_core::session::CommitId {
@@ -277,7 +277,7 @@ fn the_items_list_holds_the_items_found_in_titles_or_after_slashes_in_the_full_t
     };
     apply(&mut state, create("Nudges in the title"));
     apply(&mut state, create_with_body("Body", "about nudges"));
-    let remarked: ItemId = apply(&mut state, create("Remarked")).id().into();
+    let remarked: TaskId = apply(&mut state, create("Remarked")).id().into();
     apply(&mut state, comment(remarked, "nudges here"));
     apply(&mut state, create("Unrelated"));
     let graph = state.dependency_graph();

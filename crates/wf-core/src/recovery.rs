@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use crate::hlc::Hlc;
-use crate::id::{ItemId, SessionId};
+use crate::id::{SessionId, TaskId};
 use crate::identity::{AgentId, DeviceKey};
 use crate::item::{Task, TaskEntry};
 use crate::name::Requirement;
@@ -56,7 +56,7 @@ impl State {
     /// latest verdict, for supervision since its open blockers were written. Each failure takes
     /// the next step of the level, and so does each diagnosis; after the last step the principal
     /// decides. The commit and step of a review role do not matter.
-    pub fn recovery(&self, item: ItemId, role: &SessionRole) -> Recovery {
+    pub fn recovery(&self, item: TaskId, role: &SessionRole) -> Recovery {
         let (Some(policy), Some(TaskEntry::Live(live))) = (
             self.policy().map(|document| &document.policy),
             self.task(item),
@@ -129,7 +129,7 @@ impl State {
         device: DeviceKey,
         agent: &AgentId,
         expired: &BTreeSet<SessionId>,
-    ) -> Vec<ItemId> {
+    ) -> Vec<TaskId> {
         let Some(definition) = self.agent(&agent.name, agent.principal) else {
             return Vec::new();
         };

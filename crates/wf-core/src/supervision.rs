@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::id::{CommentId, ItemId, SessionId};
+use crate::id::{CommentId, SessionId, TaskId};
 use crate::identity::{AgentId, PrincipalKey};
 use crate::item::{Comment, Task};
 use crate::name::LaneName;
@@ -25,7 +25,7 @@ pub enum WaitsOn {
 /// An open blocker of an item and who it waits on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpenBlocker {
-    pub item: ItemId,
+    pub item: TaskId,
     pub comment: CommentId,
     pub waits_on: WaitsOn,
 }
@@ -86,8 +86,8 @@ impl State {
     /// the agent never worked on the item, no supervise session holds it but for the `expired`
     /// ones ([`State::expired`]), and the agent did not give up on supervising it since the
     /// blocker was written.
-    pub fn supervisable(&self, agent: &AgentId, expired: &BTreeSet<SessionId>) -> Vec<ItemId> {
-        let mut items: Vec<(crate::hlc::Hlc, ItemId)> = Vec::new();
+    pub fn supervisable(&self, agent: &AgentId, expired: &BTreeSet<SessionId>) -> Vec<TaskId> {
+        let mut items: Vec<(crate::hlc::Hlc, TaskId)> = Vec::new();
         for item in self.live_tasks() {
             let Some(oldest) = self
                 .open_blockers_of(item)

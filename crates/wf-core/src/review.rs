@@ -6,10 +6,10 @@ use std::collections::BTreeSet;
 use crate::crdt::Stamp;
 use crate::event::CommentKind;
 use crate::hlc::Hlc;
-use crate::id::{ItemId, SessionId};
+use crate::id::{SessionId, TaskId};
 use crate::identity::{Actor, AgentId, DeviceKey};
 use crate::inbox::Stale;
-use crate::item::{ItemState, Task, TaskEntry};
+use crate::item::{Task, TaskEntry, TaskState};
 use crate::name::{Requirement, ReviewStepName};
 use crate::policy::ReviewStep;
 use crate::session::{CommitId, Outcome, Session, SessionRole, Verdict};
@@ -18,7 +18,7 @@ use crate::state::State;
 /// Work the daemon merges into the target, then moves its item to `done`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PendingMerge {
-    pub item: ItemId,
+    pub item: TaskId,
     pub commit: CommitId,
 }
 
@@ -72,13 +72,13 @@ pub fn step_names(steps: &[Option<ReviewStepName>]) -> String {
 impl State {
     /// What the latest submitted work session of the item handed in, and when it ended: its
     /// commit, or `None` when the branch had no commits, as for a finding that nothing has to change.
-    pub fn submission(&self, item: ItemId) -> Option<(Option<CommitId>, Stamp)> {
+    pub fn submission(&self, item: TaskId) -> Option<(Option<CommitId>, Stamp)> {
         let (session, stamp) = self.submitting_session(item)?;
         Some((session.head(), stamp))
     }
 
     /// The latest work session of the item that submitted, and when it ended.
-    pub(crate) fn submitting_session(&self, item: ItemId) -> Option<(&Session, Stamp)> {
+    pub(crate) fn submitting_session(&self, item: TaskId) -> Option<(&Session, Stamp)> {
         self.sessions_of(item)
             .filter(|session| session.role() == SessionRole::Work)
             .filter_map(|session| {
@@ -93,7 +93,7 @@ impl State {
 
     /// Where the review of the item stands. `None` when nothing was submitted, or when the item
     /// needs no review and has not been merged.
-    pub fn review_status(&self, item: ItemId) -> Option<ReviewStatus> {
+    pub fn review_status(&self, item: TaskId) -> Option<ReviewStatus> {
         let policy = &self.policy()?.policy;
         let TaskEntry::Live(live) = self.task(item)? else {
             return None;
@@ -170,7 +170,7 @@ impl State {
     /// for the `expired` ones ([`State::expired`]).
     fn unheld(
         &self,
-        item: ItemId,
+        item: TaskId,
         commit: Option<CommitId>,
         open: Vec<ReviewStep>,
         expired: &BTreeSet<SessionId>,
@@ -192,9 +192,9 @@ impl State {
     /// The review steps on offer: items in `review` with submitted commits that have an open step
     /// no review session holds. Each item is offered once, with its first such step. These are the
     /// items whose branch the daemon checks against the target before anyone spends a review on it.
-    pub fn offered_reviews(&self) -> Vec<(ItemId, CommitId, ReviewStep)> {
+    pub fn offered_reviews(&self) -> Vec<(TaskId, CommitId, ReviewStep)> {
         self.live_tasks()
-            .filter(|item| item.state() == ItemState::Review)
+            .filter(|item| item.state() == TaskState::Review)
             .filter_map(|item| {
                 let (Some(commit), _) = self.submission(item.id())? else {
                     return None;
@@ -219,9 +219,9 @@ impl State {
     /// item is not in `review` with submitted work that awaits a verdict.
     pub fn startable_reviews(
         &self,
-        item: ItemId,
+        item: TaskId,
     ) -> Option<(Option<CommitId>, Vec<Option<ReviewStepName>>)> {
-        if self.live_state(item)? != ItemState::Review {
+        if self.live_state(item)? != TaskState::Review {
             return None;
         }
         let (commit, _) = self.submission(item)?;
@@ -243,7 +243,7 @@ impl State {
     /// open; no `step` stands for the unnamed one. `None` when the item awaits no review, so that a work session starts.
     pub fn review_to_start(
         &self,
-        item: ItemId,
+        item: TaskId,
         step: Option<&ReviewStepName>,
     ) -> Option<Result<SessionRole, ReviewStartError>> {
         let (commit, open) = self.startable_reviews(item)?;
@@ -264,7 +264,7 @@ impl State {
 
     /// When the daemon found, after `submitted`, that the work of `item` no longer merges into
     /// the target: its latest change request on the item that is still open.
-    pub fn stale_since(&self, item: ItemId, submitted: Hlc) -> Option<Stale> {
+    pub fn stale_since(&self, item: TaskId, submitted: Hlc) -> Option<Stale> {
         let TaskEntry::Live(live) = self.task(item)? else {
             return None;
         };
@@ -292,7 +292,7 @@ impl State {
             return Vec::new();
         };
         self.live_tasks()
-            .filter(|item| item.state() == ItemState::Review)
+            .filter(|item| item.state() == TaskState::Review)
             // Such as a check that fails on the target too: it waits until that is resolved.
             .filter(|item| !item.item().has_open_blocker())
             .filter_map(|item| {
@@ -312,7 +312,7 @@ impl State {
                 if !ready {
                     return None;
                 }
-                self.state_if_live(item.id(), ItemState::Done)?;
+                self.state_if_live(item.id(), TaskState::Done)?;
                 Some(PendingMerge {
                     item: item.id(),
                     commit,
@@ -325,9 +325,9 @@ impl State {
     /// work submitted without commits, so there is nothing to merge. Merged work is moved by its
     /// merge, see [`State::pending_merges`]. An item that moved on after the submission was moved
     /// by someone, and is left where it is.
-    pub fn finished_reviews(&self) -> Vec<ItemId> {
+    pub fn finished_reviews(&self) -> Vec<TaskId> {
         self.live_tasks()
-            .filter(|item| item.state() == ItemState::Review)
+            .filter(|item| item.state() == TaskState::Review)
             .filter(|item| {
                 matches!(
                     self.submission(item.id()),
@@ -338,7 +338,7 @@ impl State {
                 )
             })
             .filter_map(|item| {
-                self.state_if_live(item.id(), ItemState::Done)
+                self.state_if_live(item.id(), TaskState::Done)
                     .map(|_| item.id())
             })
             .collect()
@@ -346,7 +346,7 @@ impl State {
 
     /// Items that wait for a review step by an agent that no hosted agent the dispatcher starts has
     /// the capabilities for, with the names of those steps; steps without a name are not listed.
-    pub fn unstaffed_reviews(&self) -> Vec<(ItemId, Vec<ReviewStepName>)> {
+    pub fn unstaffed_reviews(&self) -> Vec<(TaskId, Vec<ReviewStepName>)> {
         // What each agent that starts by itself offers on each device that hosts it.
         let staff: Vec<BTreeSet<Requirement>> = self
             .agents()
@@ -363,7 +363,7 @@ impl State {
             })
             .collect();
         self.live_tasks()
-            .filter(|item| item.state() == ItemState::Review)
+            .filter(|item| item.state() == TaskState::Review)
             .filter_map(|item| {
                 let Some(ReviewStatus::Awaiting { steps, .. }) = self.review_status(item.id())
                 else {
@@ -395,7 +395,7 @@ impl State {
         device: DeviceKey,
         agent: &AgentId,
         expired: &BTreeSet<SessionId>,
-    ) -> Vec<(ItemId, Option<CommitId>, Option<ReviewStepName>)> {
+    ) -> Vec<(TaskId, Option<CommitId>, Option<ReviewStepName>)> {
         let Some(definition) = self.agent(&agent.name, agent.principal) else {
             return Vec::new();
         };
@@ -403,7 +403,7 @@ impl State {
         let mut found: Vec<(&Task, Option<CommitId>, Option<ReviewStepName>)> = Vec::new();
         for item in self
             .live_tasks()
-            .filter(|item| item.state() == ItemState::Review)
+            .filter(|item| item.state() == TaskState::Review)
         {
             let Some((commit, submitted)) = self.submission(item.id()) else {
                 continue;

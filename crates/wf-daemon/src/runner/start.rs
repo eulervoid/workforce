@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use tokio::sync::mpsc;
 use wf_core::event::{EventBody, SessionStarted};
-use wf_core::id::{HashId, ItemId, SessionId, WorkforceId};
+use wf_core::id::{HashId, SessionId, TaskId, WorkforceId};
 use wf_core::identity::{Actor, PrincipalKey};
 use wf_core::item::TaskEntry;
 use wf_core::lifecycle::{Interruption, SessionEnd};
@@ -91,7 +91,7 @@ impl Daemon {
         state: &State,
         workforce: WorkforceId,
         agent: AgentName,
-        item: ItemId,
+        item: TaskId,
         role: &SessionRole,
     ) -> Result<Setup, SessionError> {
         let principal = self.principal_of_device(state)?;
@@ -145,7 +145,7 @@ impl Daemon {
     pub(super) fn session_directory(
         &self,
         workforce: WorkforceId,
-        item: ItemId,
+        item: TaskId,
         session: SessionId,
         role: &SessionRole,
     ) -> PathBuf {
@@ -162,7 +162,7 @@ impl Daemon {
         workforce: WorkforceId,
         loaded: &Arc<Loaded>,
         agent: AgentName,
-        item: ItemId,
+        item: TaskId,
         role: SessionRole,
     ) -> Result<SessionId, SessionError> {
         // A start by hand and one by the dispatcher must not both see the item, or the review
@@ -209,7 +209,7 @@ impl Daemon {
                 Actor::Daemon(setup.principal),
                 EventBody::SessionStarted(SessionStarted {
                     agent: setup.agent.clone(),
-                    item,
+                    task: item,
                     role: role.clone(),
                 }),
             )
@@ -436,7 +436,7 @@ pub(super) struct Setup {
     pub(super) workforce: WorkforceId,
     pub(super) principal: PrincipalKey,
     pub(super) agent: AgentName,
-    pub(super) item: ItemId,
+    pub(super) item: TaskId,
     pub(super) role: SessionRole,
     pub(super) definition: AgentDefinition,
     pub(super) harness: AcpAgentConfig,

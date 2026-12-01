@@ -9,7 +9,7 @@ use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
 use wf_core::crdt::SetChange;
 use wf_core::event::Change;
-use wf_core::item::{ItemState, Priority, Task};
+use wf_core::item::{Priority, Task, TaskState};
 use wf_core::name::{Label, LaneName, RecoveryLevelName, Requirement, ReviewLevelName};
 
 const FENCE: &str = "+++";
@@ -36,7 +36,7 @@ struct FrontMatter {
     /// Only for a new item; an existing one is moved with `wf item open`, `draft`, `done` and
     /// `cancel`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    state: Option<ItemState>,
+    state: Option<TaskState>,
     #[serde(default)]
     priority: Option<Priority>,
     #[serde(default)]
@@ -84,7 +84,7 @@ impl Draft {
         let mut front_matter = toml::to_string(&FrontMatter {
             state: new
                 .map(|new| new.state)
-                .filter(|state| *state != ItemState::Open),
+                .filter(|state| *state != TaskState::Open),
             title: self.title.clone(),
             priority: self.priority,
             lane: self.lane.clone(),
@@ -105,7 +105,7 @@ impl Draft {
         if self.recovery.is_none() {
             front_matter.push_str("# recovery = \"standard\"\n");
         }
-        if new.is_some_and(|new| new.state == ItemState::Open) {
+        if new.is_some_and(|new| new.state == TaskState::Open) {
             front_matter
                 .push_str("# state = \"draft\"  # nothing starts a draft until `wf item open`\n");
         }
@@ -116,7 +116,7 @@ impl Draft {
     }
 
     /// The draft, and the state its front matter names, which only a new item has.
-    fn parse(text: &str) -> anyhow::Result<(Option<ItemState>, Self)> {
+    fn parse(text: &str) -> anyhow::Result<(Option<TaskState>, Self)> {
         let mut lines = text.split_inclusive('\n');
         if lines.next().map(str::trim_end) != Some(FENCE) {
             bail!("the draft must start with a `{FENCE}` line before the TOML front matter");
@@ -193,7 +193,7 @@ impl Draft {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewItemDraft {
     /// `open`, or `draft` to hold it back.
-    pub state: ItemState,
+    pub state: TaskState,
     pub draft: Draft,
 }
 
@@ -205,7 +205,7 @@ impl NewItemDraft {
     pub fn from_markdown(text: &str) -> anyhow::Result<Self> {
         let (state, draft) = Draft::parse(text)?;
         Ok(Self {
-            state: state.unwrap_or(ItemState::Open),
+            state: state.unwrap_or(TaskState::Open),
             draft,
         })
     }
@@ -278,7 +278,7 @@ mod tests {
     #[test]
     fn new_item_drafts_have_no_type() {
         let new = NewItemDraft {
-            state: ItemState::Open,
+            state: TaskState::Open,
             draft: Draft::default(),
         };
         let text = new.to_markdown().unwrap();
@@ -288,7 +288,7 @@ mod tests {
         );
         assert_eq!(NewItemDraft::from_markdown(&text).unwrap(), new);
         let drafted = NewItemDraft {
-            state: ItemState::Draft,
+            state: TaskState::Draft,
             ..new
         };
         let text = drafted.to_markdown().unwrap();
@@ -300,14 +300,14 @@ mod tests {
     #[test]
     fn a_new_item_draft_can_hold_the_item_back() {
         let new = NewItemDraft {
-            state: ItemState::Open,
+            state: TaskState::Open,
             draft: Draft::from_markdown("+++\ntitle = \"x\"\n+++\n").unwrap(),
         };
         let text = new.to_markdown().unwrap();
         assert!(text.contains("\n# state = \"draft\""));
         let held = text.replace("# state = \"draft\"", "state = \"draft\"");
         let parsed = NewItemDraft::from_markdown(&held).unwrap();
-        assert_eq!(parsed.state, ItemState::Draft);
+        assert_eq!(parsed.state, TaskState::Draft);
         assert!(
             parsed
                 .to_markdown()

@@ -2,7 +2,7 @@
 
 use anyhow::{anyhow, bail};
 use wf_core::event::{Change, CommentKind, Commented, EventBody, MentionsRead};
-use wf_core::id::{CommentId, HashId, ItemId};
+use wf_core::id::{CommentId, HashId, TaskId};
 use wf_core::item::{Task, TaskEntry};
 use wf_core::lifecycle::Finish;
 use wf_core::refs::{self, Mention, Token};
@@ -38,7 +38,7 @@ pub(super) fn comment(
         .map(|number| step_numbered(workspace, id, number))
         .transpose()?;
     let event = workspace.author_without_refresh(EventBody::Commented(Commented {
-        item: id,
+        item: id.into(),
         text: text.to_string(),
         kind,
         resolves: resolves.clone(),
@@ -47,8 +47,8 @@ pub(super) fn comment(
         head: None,
     }))?;
     if let (Some(step), true) = (step, args.done) {
-        workspace.author_without_refresh(EventBody::ItemEdited(wf_core::event::ItemEdited {
-            item: id,
+        workspace.author_without_refresh(EventBody::TaskEdited(wf_core::event::TaskEdited {
+            task: id,
             changes: vec![Change::StepDone { step, done: true }],
         }))?;
     }
@@ -74,7 +74,7 @@ pub(super) fn comment(
         workspace
             .state()
             .session(*session)
-            .is_some_and(|session| session.item() == id && session.role() == SessionRole::Supervise)
+            .is_some_and(|session| session.task() == id && session.role() == SessionRole::Supervise)
     });
     if let (Some(_), false) = (supervising, resolves.is_empty()) {
         workspace.end_session(Finish::Supervised)?;
@@ -84,7 +84,7 @@ pub(super) fn comment(
         workspace
             .state()
             .session(*session)
-            .is_some_and(|session| session.item() == id && session.role() == SessionRole::Diagnose)
+            .is_some_and(|session| session.task() == id && session.role() == SessionRole::Diagnose)
     });
     if diagnosing.is_some() {
         workspace.end_session(Finish::Diagnosed)?;
@@ -95,7 +95,7 @@ pub(super) fn comment(
 /// The id of a step of the item's body, numbered as `wf item show` prints them.
 fn step_numbered(
     workspace: &Workspace,
-    item: ItemId,
+    item: TaskId,
     number: std::num::NonZeroUsize,
 ) -> anyhow::Result<wf_core::body::StepId> {
     let state = workspace.state();
@@ -118,13 +118,16 @@ fn step_numbered(
 /// to name.
 pub(super) fn comment_why(
     workspace: &mut Workspace,
-    item: ItemId,
+    item: TaskId,
     why: Option<String>,
 ) -> anyhow::Result<Option<CommentId>> {
     let Some(why) = why.filter(|why| !why.trim().is_empty()) else {
         return Ok(None);
     };
-    let written = workspace.author(EventBody::Commented(Commented::plain(item, why.trim())))?;
+    let written = workspace.author(EventBody::Commented(Commented::plain(
+        item.into(),
+        why.trim(),
+    )))?;
     Ok(Some(CommentId::from(written.id())))
 }
 
@@ -133,7 +136,7 @@ pub(super) fn comment_why(
 /// on another device stays open.
 fn comments_to_resolve(
     workspace: &Workspace,
-    item: ItemId,
+    item: TaskId,
     args: &CommentArgs,
 ) -> anyhow::Result<Vec<CommentId>> {
     let state = workspace.state();
@@ -215,7 +218,7 @@ pub(super) fn mentions_read(
     item: &str,
     up_to: Option<String>,
 ) -> anyhow::Result<()> {
-    let id = workspace.resolve_item(item)?;
+    let id = workspace.resolve_task(item)?;
     let state = workspace.state();
     let Some(TaskEntry::Live(live)) = state.task(id) else {
         bail!("#{} is archived", id.short());
@@ -230,7 +233,10 @@ pub(super) fn mentions_read(
             .copied()
             .ok_or_else(|| anyhow!("no mention waits on #{}", id.short()))?,
     };
-    let event = workspace.author(EventBody::MentionsRead(MentionsRead { item: id, up_to }))?;
+    let event = workspace.author(EventBody::MentionsRead(MentionsRead {
+        item: id.into(),
+        up_to,
+    }))?;
     let message = format!(
         "marked the mentions on #{} read up to {}",
         id.short(),
@@ -260,7 +266,7 @@ mod tests {
     fn resolving_change_requests_takes_check_failures_too_and_no_blockers() {
         let fixture = Fixture::new(1);
         let mut state = fixture.state();
-        let task: ItemId = fixture
+        let task: TaskId = fixture
             .apply(&mut state, 0, 2_000, create("work"))
             .id()
             .into();

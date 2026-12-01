@@ -65,7 +65,7 @@ fn briefs() -> Vec<String> {
         blockers: open("b7e3f0"),
         principal: "@ada".into(),
     };
-    let item: wf_core::id::ItemId = "socku2pyduljzcmqkhanbqmtk4buoncht2paahygwtnifoutha7q"
+    let item: wf_core::id::TaskId = "socku2pyduljzcmqkhanbqmtk4buoncht2paahygwtnifoutha7q"
         .parse()
         .unwrap();
     vec![

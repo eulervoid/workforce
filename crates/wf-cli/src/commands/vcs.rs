@@ -2,7 +2,7 @@
 
 use anyhow::bail;
 use serde::Serialize;
-use wf_core::id::{CommentId, HashId, ItemId, SessionId};
+use wf_core::id::{CommentId, HashId, SessionId, TaskId};
 use wf_core::identity::DeviceKey;
 use wf_core::review::ReviewStatus;
 use wf_core::session::{CommitId, GitOid, SessionRole};
@@ -64,7 +64,7 @@ fn uncommitted_text(diff: &str, head: &str) -> String {
 pub(crate) fn item_work(
     workspace: &Workspace,
     git: &wf_vcs::GitCli,
-    id: ItemId,
+    id: TaskId,
 ) -> anyhow::Result<wf_vcs::Work> {
     let submission = workspace.state().submission(id);
     if let (Some(ReviewStatus::Merged { commit: merge }), Some((Some(commit), _))) =
@@ -88,7 +88,7 @@ pub(crate) fn item_work(
 
 /// The latest snapshot of the live work session of `id` when it runs on this device: the tree of
 /// the uncommitted part of its work. `None` without one.
-pub(crate) fn snapshot_here(workspace: &Workspace, id: ItemId) -> anyhow::Result<Option<GitOid>> {
+pub(crate) fn snapshot_here(workspace: &Workspace, id: TaskId) -> anyhow::Result<Option<GitOid>> {
     let Some(session) = workspace
         .state()
         .holder(id, &SessionRole::Work)
@@ -108,7 +108,7 @@ pub(crate) fn snapshot_here(workspace: &Workspace, id: ItemId) -> anyhow::Result
 /// `head`.
 pub(crate) fn uncommitted_here(
     workspace: &Workspace,
-    id: ItemId,
+    id: TaskId,
     head: CommitId,
     snapshot: GitOid,
 ) -> anyhow::Result<Uncommitted> {
@@ -142,7 +142,7 @@ pub(crate) enum DeviceDiff {
 pub(crate) fn item_diff(
     workspace: &Workspace,
     git: &wf_vcs::GitCli,
-    id: ItemId,
+    id: TaskId,
     since: Option<WorkAt>,
 ) -> anyhow::Result<ItemDiff> {
     let session_device = workspace
@@ -166,7 +166,7 @@ pub(crate) fn item_diff(
 /// What the daemon's answer for the session of `id` on `device` shows; `None` when the session
 /// is over, so the work is read here.
 fn device_answer(
-    id: ItemId,
+    id: TaskId,
     device: DeviceKey,
     live: LiveDiff,
 ) -> anyhow::Result<Option<ItemDiff>> {
@@ -194,7 +194,7 @@ fn device_answer(
 /// shows none.
 pub(crate) fn comment_work(
     workspace: &Workspace,
-    id: ItemId,
+    id: TaskId,
     comment: CommentId,
 ) -> anyhow::Result<Option<wf_net::Work>> {
     let Some(at) = workspace.state().comment_snapshot(id, comment) else {
@@ -238,7 +238,7 @@ pub(crate) fn snapshot_changes(
     let Some(item) = workspace
         .state()
         .session(session)
-        .map(|session| session.item())
+        .map(|session| session.task())
     else {
         bail!("session {} is not known here", session.short());
     };
@@ -281,7 +281,7 @@ pub(super) fn diff(
     json: bool,
     mode: Mode,
     workspace: &Workspace,
-    id: ItemId,
+    id: TaskId,
     git_args: &[String],
 ) -> anyhow::Result<()> {
     let git = workspace.repository()?;
@@ -355,7 +355,7 @@ pub(super) fn diff(
 pub(super) fn diff_at(
     json: bool,
     workspace: &Workspace,
-    id: ItemId,
+    id: TaskId,
     comment: &str,
 ) -> anyhow::Result<()> {
     let comments: Vec<CommentId> = match workspace.state().task(id) {
@@ -397,7 +397,7 @@ pub(super) fn diff_at(
 fn device_diff(
     json: bool,
     workspace: &Workspace,
-    id: ItemId,
+    id: TaskId,
     device: DeviceKey,
     diff: DeviceDiff,
 ) -> anyhow::Result<()> {
@@ -409,7 +409,7 @@ fn device_diff(
 /// What `wf item diff` shows of the diff read from `device`, called `label`: the data for
 /// `--json` and the text.
 fn device_view(
-    id: ItemId,
+    id: TaskId,
     device: DeviceKey,
     label: &str,
     diff: DeviceDiff,
@@ -539,7 +539,7 @@ mod tests {
 
     #[test]
     fn the_diff_of_a_device_is_shown_with_the_device_and_its_commit() {
-        let id = ItemId::from_bytes([2; 32]);
+        let id = TaskId::from_bytes([2; 32]);
         let work = Work {
             target: "main".to_owned(),
             head: commit(),
@@ -562,7 +562,7 @@ mod tests {
 
     #[test]
     fn the_uncommitted_part_of_a_device_follows_the_committed_one_under_its_header() {
-        let id = ItemId::from_bytes([2; 32]);
+        let id = TaskId::from_bytes([2; 32]);
         let work = Work {
             target: "main".to_owned(),
             head: commit(),
@@ -583,7 +583,7 @@ mod tests {
 
     #[test]
     fn an_unreachable_device_is_an_error_naming_it_not_a_missing_branch() {
-        let id = ItemId::from_bytes([2; 32]);
+        let id = TaskId::from_bytes([2; 32]);
         let error = device_view(
             id,
             device(),
@@ -602,7 +602,7 @@ mod tests {
 
     #[test]
     fn a_device_without_the_branch_or_without_a_session_is_not_an_unreachable_one() {
-        let id = ItemId::from_bytes([2; 32]);
+        let id = TaskId::from_bytes([2; 32]);
         let error = device_answer(id, device(), LiveDiff::Answer(DiffAnswer::NotHere)).err();
         assert!(
             error

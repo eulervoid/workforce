@@ -13,9 +13,9 @@ use tempfile::TempDir;
 use tracing::instrument::WithSubscriber;
 use wf_core::claims::Presence;
 use wf_core::event::{Event, EventBody};
-use wf_core::id::{HashId, ItemId, SessionId, WorkforceId};
+use wf_core::id::{HashId, SessionId, TaskId, WorkforceId};
 use wf_core::identity::Actor;
-use wf_core::item::{ItemState, Task, TaskEntry};
+use wf_core::item::{Task, TaskEntry, TaskState};
 use wf_core::session::CommitId;
 use wf_core::state::State;
 use wf_core::target::MoveCause;
@@ -48,7 +48,7 @@ fn submitted_tasks(
     fixture: &Fixture,
     policy: &str,
     commits: &[CommitId],
-) -> (Vec<Event>, Vec<ItemId>) {
+) -> (Vec<Event>, Vec<TaskId>) {
     let mut state = fixture.state();
     let set = fixture.policy_set(&state, 0, 2_000, &fixture.founder, policy);
     let mut events = vec![
@@ -59,10 +59,10 @@ fn submitted_tasks(
     for (index, commit) in (0..).zip(commits) {
         let at = 3_000 + 10 * index;
         let created = fixture.apply(&mut state, 0, at, create(&format!("work {index}")));
-        let item: ItemId = created.id().into();
+        let item: TaskId = created.id().into();
         let started = fixture.apply(&mut state, 0, at + 1, start_session("coder", item));
         let session = SessionId::from(started.id());
-        let review = fixture.apply(&mut state, 0, at + 2, moved(item, ItemState::Review));
+        let review = fixture.apply(&mut state, 0, at + 2, moved(item, TaskState::Review));
         let submitted = fixture.apply(&mut state, 0, at + 3, submit_session(session, *commit));
         events.extend([created, started, review, submitted]);
         items.push(item);
@@ -171,7 +171,7 @@ impl Device {
 
     /// Fetches `branch` of `repository`, the work of `item`, and comments on the item, so that the
     /// dispatcher sees at once that the commit is here rather than on its next round.
-    async fn receive_work(&self, repository: &TestRepository, branch: &str, item: ItemId) {
+    async fn receive_work(&self, repository: &TestRepository, branch: &str, item: TaskId) {
         self.fetch(repository, branch, &format!("refs/test/{branch}"));
         self.author(comment(item, "the work is here")).await;
     }
@@ -311,7 +311,7 @@ fn has_file(bare: &Path, commit: CommitId, file: &str) -> bool {
         .is_ok_and(|status| status.success())
 }
 
-fn live(state: &State, item: ItemId) -> &Task {
+fn live(state: &State, item: TaskId) -> &Task {
     match state.task(item) {
         Some(TaskEntry::Live(live)) => live,
         _ => panic!("the item is live"),
@@ -319,8 +319,8 @@ fn live(state: &State, item: ItemId) -> &Task {
 }
 
 /// Whether `item` is done with a merge that stands.
-fn merged(state: &State, item: ItemId) -> bool {
-    state.live_state(item) == Some(ItemState::Done) && live(state, item).merges().count() == 1
+fn merged(state: &State, item: TaskId) -> bool {
+    state.live_state(item) == Some(TaskState::Done) && live(state, item).merges().count() == 1
 }
 
 // Multi-threaded: the daemons serve on the runtime while the test waits on them.
@@ -495,7 +495,7 @@ async fn two_devices_that_reach_each_other_merge_an_item_once_by_the_earliest_cl
             .expect("a claim holds the merge")
             .device;
         let tip = state.target_tip().expect("the merge moved the target");
-        assert_eq!(tip.cause, MoveCause::Merge { item });
+        assert_eq!(tip.cause, MoveCause::Merge { task: item });
         assert_eq!(
             tip.device, holder,
             "the device whose claim is earliest merged"
@@ -553,7 +553,7 @@ async fn a_fork_made_while_cut_off_resolves_and_the_lost_merge_runs_again_on_the
     let won = state.target_tip().unwrap();
     assert_eq!(
         (won.onto, won.cause),
-        (main, MoveCause::Merge { item: first })
+        (main, MoveCause::Merge { task: first })
     );
     let won = won.commit;
     loser.receive_work(&repository, "second", second).await;
@@ -565,7 +565,7 @@ async fn a_fork_made_while_cut_off_resolves_and_the_lost_merge_runs_again_on_the
     let lost = state.target_tip().unwrap();
     assert_eq!(
         (lost.onto, lost.cause),
-        (main, MoveCause::Merge { item: second })
+        (main, MoveCause::Merge { task: second })
     );
     let (lost_event, lost) = (lost.event(), lost.commit);
     let runs_before = loser.check_runs(&runs);
@@ -608,7 +608,7 @@ async fn a_fork_made_while_cut_off_resolves_and_the_lost_merge_runs_again_on_the
         merged(state, second)
             && live(state, second).all_merges().count() == 2
             && state.target_tip().is_some_and(|tip| {
-                tip.cause == MoveCause::Merge { item: second } && tip.onto == won
+                tip.cause == MoveCause::Merge { task: second } && tip.onto == won
             })
     };
     let mut tips = Vec::new();

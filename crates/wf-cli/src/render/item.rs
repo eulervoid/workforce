@@ -11,18 +11,17 @@ use crate::transcript::Format;
 use crate::view::*;
 use wf_core::graph::Readiness;
 use wf_core::id::HashId;
-use wf_core::id::ItemId;
 use wf_core::inbox::InboxKind;
-use wf_core::item::ItemState;
+use wf_core::item::TaskState;
 
-pub(crate) fn state_icon(state: ItemState) -> &'static str {
+pub(crate) fn state_icon(state: TaskState) -> &'static str {
     match state {
-        ItemState::Draft => "◌",
-        ItemState::Open => "○",
-        ItemState::Active => "◐",
-        ItemState::Review => "◎",
-        ItemState::Done => "✓",
-        ItemState::Cancelled => "✗",
+        TaskState::Draft => "◌",
+        TaskState::Open => "○",
+        TaskState::Active => "◐",
+        TaskState::Review => "◎",
+        TaskState::Done => "✓",
+        TaskState::Cancelled => "✗",
     }
 }
 
@@ -39,7 +38,7 @@ fn readiness_icon(readiness: Readiness) -> &'static str {
 /// The icon of an item: its state's icon, or one for what it waits on: `⧗` an open blocker, `△`
 /// open change requests in review, `⚠` a cancelled dependency.
 pub fn item_icon(
-    state: ItemState,
+    state: TaskState,
     readiness: Option<Readiness>,
     waiting: Option<Waiting>,
 ) -> &'static str {
@@ -57,7 +56,7 @@ pub fn item_icon(
 
 /// The style of [`item_icon`]: its state's, or that of what the item waits on.
 pub fn item_icon_style(
-    state: ItemState,
+    state: TaskState,
     readiness: Option<Readiness>,
     waiting: Option<Waiting>,
 ) -> anstyle::Style {
@@ -92,8 +91,8 @@ pub fn item_choice(summary: &ItemSummary) -> String {
 /// blocker, on change requests or on a cancelled dependency gets that icon instead
 /// ([`item_icon`]). `suffix` follows the state.
 pub(super) fn item_label(
-    id: ItemId,
-    state: ItemState,
+    id: impl HashId,
+    state: TaskState,
     readiness: Option<Readiness>,
     waiting: Option<Waiting>,
     suffix: &str,
@@ -682,7 +681,7 @@ mod tests {
 
     #[test]
     fn an_item_that_references_this_one_several_times_is_listed_once() {
-        use wf_core::id::{CommentId, HashId, ItemId};
+        use wf_core::id::{CommentId, HashId, TaskId};
         use wf_core::item::TaskEntry;
         use wf_core::testing::*;
 
@@ -693,16 +692,16 @@ mod tests {
             now += 1_000;
             fixture.apply(state, 0, now, body)
         };
-        let target: ItemId = apply(&mut state, create("Target")).id().into();
+        let target: TaskId = apply(&mut state, create("Target")).id().into();
         let note = apply(&mut state, comment(target, "a note to point at"));
         let note = CommentId::from(note.id()).short();
         let mention = format!("see #{}", target.short());
-        let mut referencing = |title: &str, body: Option<&str>, comments: &[&str]| -> ItemId {
+        let mut referencing = |title: &str, body: Option<&str>, comments: &[&str]| -> TaskId {
             let created = match body {
                 Some(body) => create_with_body(title, body),
                 None => create(title),
             };
-            let item: ItemId = apply(&mut state, created).id().into();
+            let item: wf_core::id::TaskId = apply(&mut state, created).id().into();
             for text in comments {
                 apply(&mut state, comment(item, text));
             }
@@ -737,7 +736,7 @@ mod tests {
             .map(str::trim)
             .collect();
         backlinks.sort();
-        let line = |item: ItemId, rest: &str| format!("↳ referenced by #{}{rest}", item.short());
+        let line = |item: TaskId, rest: &str| format!("↳ referenced by #{}{rest}", item.short());
         let mut expected = vec![
             line(body_only, " \"Body only\""),
             line(everywhere, " \"Everywhere\""),
@@ -778,7 +777,7 @@ mod tests {
     }
 
     /// An item id that starts with `prefix`.
-    fn test_id(prefix: &str) -> ItemId {
+    fn test_id(prefix: &str) -> wf_core::id::TaskId {
         format!("{prefix:a<52}").parse().unwrap()
     }
 
@@ -791,7 +790,7 @@ mod tests {
             summary: crate::view::ItemSummary {
                 id: test_id("dm3q4j"),
                 title: title.to_string(),
-                state: ItemState::Open,
+                state: TaskState::Open,
                 priority: None,
                 readiness: None,
                 waiting: None,
@@ -818,9 +817,9 @@ mod tests {
             required_by: Vec::new(),
             references: vec![crate::view::ReferenceView {
                 item: crate::view::LinkView {
-                    id: test_id("kvb7vj"),
+                    id: test_id("kvb7vj").into(),
                     title: referenced.to_string(),
-                    state: ItemState::Open,
+                    state: TaskState::Open,
                     ignored: false,
                 },
                 comment: None,
@@ -998,14 +997,14 @@ mod tests {
 
     #[test]
     fn a_blocker_is_its_markdown_under_the_bar_alone() {
-        use wf_core::id::ItemId;
+        use wf_core::id::TaskId;
         use wf_core::item::TaskEntry;
         use wf_core::testing::*;
 
         let fixture = Fixture::new(1);
         let mut state = fixture.state();
         let created = fixture.apply(&mut state, 0, 2_000, create("Blocked"));
-        let item: ItemId = created.id().into();
+        let item: TaskId = created.id().into();
         let blocked = fixture.apply(
             &mut state,
             0,
@@ -1050,16 +1049,16 @@ mod tests {
             now += 1_000;
             fixture.apply(state, 0, now, body)
         };
-        let mut item = |state: &mut wf_core::state::State, title: &str, to: ItemState| {
-            let item: ItemId = apply(state, create(title)).id().into();
+        let mut item = |state: &mut wf_core::state::State, title: &str, to: TaskState| {
+            let item: wf_core::id::TaskId = apply(state, create(title)).id().into();
             apply(state, moved(item, to));
             item
         };
-        let blocked = item(&mut state, "Asks which database", ItemState::Active);
-        let sent_back = item(&mut state, "Changes requested", ItemState::Review);
-        let answered = item(&mut state, "Blocker answered", ItemState::Active);
-        let reviewed = item(&mut state, "Changes resolved", ItemState::Review);
-        item(&mut state, "Nothing open", ItemState::Review);
+        let blocked = item(&mut state, "Asks which database", TaskState::Active);
+        let sent_back = item(&mut state, "Changes requested", TaskState::Review);
+        let answered = item(&mut state, "Blocker answered", TaskState::Active);
+        let reviewed = item(&mut state, "Changes resolved", TaskState::Review);
+        item(&mut state, "Nothing open", TaskState::Review);
         apply(&mut state, blocker(blocked, "Which database?"));
         apply(&mut state, change_request(sent_back, "Add a test"));
         let question = apply(&mut state, blocker(answered, "Which database?"));

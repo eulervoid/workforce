@@ -16,7 +16,7 @@ use tokio::sync::{Notify, Semaphore};
 use tokio::task::JoinSet;
 use tracing::instrument::WithSubscriber;
 use wf_core::commits::{AwaitedCommit, Fetching, ItemHeads, NamedCommit};
-use wf_core::id::{ItemId, SessionId, WorkforceId};
+use wf_core::id::{SessionId, TaskId, WorkforceId};
 use wf_core::identity::DeviceKey;
 use wf_core::session::{CommitId, SessionRole};
 use wf_vcs::{GitCli, VcsError, diverged_ref, item_branch, item_repository};
@@ -205,7 +205,7 @@ impl Fetches {
 
 /// An item that is done or cancelled, whose refs and repository are to go.
 struct Finished {
-    item: ItemId,
+    item: TaskId,
     /// Its work sessions, which may have refs of work set apart.
     sessions: Vec<SessionId>,
     /// A session of this machine still runs on it, so nothing is removed yet.
@@ -220,12 +220,12 @@ struct Reading {
     finished: Vec<Finished>,
     /// The items a work session of this device runs on: their branch is the session's, which
     /// its import moves.
-    worked_here: BTreeSet<ItemId>,
+    worked_here: BTreeSet<TaskId>,
 }
 
 fn read(state: &wf_core::state::State, own: DeviceKey) -> Reading {
     let heads = state.item_heads();
-    let work_of = |item: ItemId| {
+    let work_of = |item: TaskId| {
         state
             .sessions_of(item)
             .filter(|session| session.role() == SessionRole::Work)
@@ -505,7 +505,7 @@ mod tests {
     use tempfile::TempDir;
     use wf_core::event::{Commented, EventBody};
     use wf_core::identity::Actor;
-    use wf_core::item::ItemState;
+    use wf_core::item::TaskState;
     use wf_core::session::EndReason;
     use wf_core::testing::*;
     use wf_net::Network;
@@ -622,23 +622,23 @@ mod tests {
                 .unwrap()
         }
 
-        async fn work_session(&mut self, item: ItemId) -> SessionId {
+        async fn work_session(&mut self, item: TaskId) -> SessionId {
             let founder = self.fixture.founder_actor();
             let started = self.write(1, founder, start_session("coder", item)).await;
             started.id().into()
         }
 
-        async fn name_head(&mut self, session: SessionId, item: ItemId, head: CommitId) {
+        async fn name_head(&mut self, session: SessionId, item: TaskId, head: CommitId) {
             let actor = self.fixture.agent_actor("coder", session);
             let comment = EventBody::Commented(Commented {
                 head: Some(head),
-                ..Commented::plain(item, "step done")
+                ..Commented::plain(item.into(), "step done")
             });
             self.write(1, actor, comment).await;
         }
 
         /// An item with the agent defined, on device 0.
-        async fn item(&mut self) -> ItemId {
+        async fn item(&mut self) -> TaskId {
             let founder = self.fixture.founder_actor();
             self.write(0, founder.clone(), define_agent("coder")).await;
             self.write(0, founder, create("work")).await.id().into()
@@ -834,7 +834,7 @@ mod tests {
 
         let founder = scene.fixture.founder_actor();
         scene
-            .write(0, founder, moved(item, ItemState::Cancelled))
+            .write(0, founder, moved(item, TaskState::Cancelled))
             .await;
         scene.reconcile().await;
         assert!(scene.bare().refs_apart().unwrap().is_empty());
@@ -895,7 +895,7 @@ mod tests {
         scene.end(lost, EndReason::Released).await;
         scene.end(holder, EndReason::Submitted).await;
         let founder = scene.fixture.founder_actor();
-        scene.write(0, founder, moved(item, ItemState::Done)).await;
+        scene.write(0, founder, moved(item, TaskState::Done)).await;
         assert_eq!(scene.reconcile().await, None);
         assert!(scene.bare().refs_apart().unwrap().is_empty());
         assert!(scene.bare().item_branches().unwrap().is_empty());
@@ -926,7 +926,7 @@ mod tests {
             .unwrap();
         scene.end(holder, EndReason::Submitted).await;
         let founder = scene.fixture.founder_actor();
-        scene.write(0, founder, moved(item, ItemState::Done)).await;
+        scene.write(0, founder, moved(item, TaskState::Done)).await;
         // The end removes nothing itself: the refs pass is the only one that does, and each reads
         // the log only once no other write of the refs is under way.
         let workforce = scene.fixture.workforce();

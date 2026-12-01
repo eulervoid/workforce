@@ -8,7 +8,7 @@
 
 use std::path::PathBuf;
 
-use wf_core::id::{HashId, ItemId, SessionId, WorkforceId};
+use wf_core::id::{HashId, SessionId, TaskId, WorkforceId};
 use wf_core::session::{CommentSnapshot, SessionRole};
 use wf_core::state::State;
 use wf_net::{ChangesAnswer, ChangesRequest, DiffAnswer, Uncommitted, Work, WorkAt};
@@ -50,7 +50,7 @@ impl Daemon {
     pub(crate) async fn diff_here(
         &self,
         workforce: WorkforceId,
-        item: ItemId,
+        item: TaskId,
         since: Option<WorkAt>,
     ) -> Result<DiffAnswer, LiveDiffError> {
         let loaded = self
@@ -83,7 +83,7 @@ impl Daemon {
     pub(crate) async fn snapshot_here(
         &self,
         workforce: WorkforceId,
-        item: ItemId,
+        item: TaskId,
         at: CommentSnapshot,
     ) -> Result<DiffAnswer, LiveDiffError> {
         let loaded = self
@@ -96,7 +96,7 @@ impl Daemon {
                 let state = replica.state();
                 let ours = state
                     .session(at.session())
-                    .is_some_and(|session| session.device() == here && session.item() == item);
+                    .is_some_and(|session| session.device() == here && session.task() == item);
                 (target_of(state), ours)
             })
             .await?;
@@ -139,7 +139,7 @@ impl Daemon {
                 replica
                     .state()
                     .session(session)
-                    .is_some_and(|session| session.device() == here && session.item() == item)
+                    .is_some_and(|session| session.device() == here && session.task() == item)
             })
             .await?;
         if !ours {
@@ -207,7 +207,7 @@ impl Daemon {
     pub(crate) async fn live_diff(
         &self,
         workforce: WorkforceId,
-        item: ItemId,
+        item: TaskId,
         since: Option<WorkAt>,
     ) -> Result<LiveDiff, LiveDiffError> {
         let loaded = self
@@ -249,7 +249,7 @@ impl Daemon {
     pub(crate) async fn snapshot_diff(
         &self,
         workforce: WorkforceId,
-        item: ItemId,
+        item: TaskId,
         at: CommentSnapshot,
     ) -> Result<SnapshotDiff, LiveDiffError> {
         let loaded = self
@@ -287,7 +287,7 @@ impl Daemon {
 
 fn read_work(
     workforce_directory: PathBuf,
-    item: ItemId,
+    item: TaskId,
     target: &str,
     session: Option<SessionId>,
     since: Option<WorkAt>,
@@ -325,7 +325,7 @@ fn read_work(
 fn read_snapshot(
     workforce_directory: PathBuf,
     transcript: PathBuf,
-    item: ItemId,
+    item: TaskId,
     target: &str,
     at: CommentSnapshot,
 ) -> Result<DiffAnswer, LiveDiffError> {

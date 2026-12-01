@@ -11,10 +11,10 @@ use std::collections::BTreeSet;
 use tui_input::Input;
 use wf_core::crdt::{AddWinsSet, SetChange};
 use wf_core::event::{
-    Change, CommentKind, Commented, EventBody, ItemEdited, ItemMoved, MentionsRead,
+    Change, CommentKind, Commented, EventBody, MentionsRead, TaskEdited, TaskMoved,
 };
-use wf_core::id::{CommentId, HashId, ItemId, SessionId};
-use wf_core::item::{ItemState, Priority, Task, TaskEntry};
+use wf_core::id::{CommentId, HashId, SessionId, TaskId};
+use wf_core::item::{Priority, Task, TaskEntry, TaskState};
 use wf_core::name::{AgentName, Label, LaneName, Requirement};
 use wf_core::policy::Policy;
 use wf_core::session::{CommitId, SessionRole, Verdict};
@@ -53,24 +53,24 @@ pub enum Outcome {
     /// What it did, to say so.
     Did(String),
     /// What a change of `items` did, to say so; they are marked no more.
-    Changed { items: Vec<ItemId>, what: String },
+    Changed { items: Vec<TaskId>, what: String },
     /// Something to pick or answer before it can be done.
     Ask(Prompt),
     /// A comment on lines written in `$EDITOR`, a draft of the review of `item` in place of the
     /// draft `replacing`.
     Drafted {
-        item: ItemId,
+        item: TaskId,
         comment: LineComment,
         replacing: Option<usize>,
     },
     /// The first `posted` drafts of the review of `item` were posted, then it failed with `error`.
     ReviewFailed {
-        item: ItemId,
+        item: TaskId,
         posted: usize,
         error: anyhow::Error,
     },
     /// The review of `item` was sent with the comments on lines drafted for it, as `what` says.
-    Reviewed { item: ItemId, what: String },
+    Reviewed { item: TaskId, what: String },
 }
 
 /// Carries out `effect`.
@@ -96,7 +96,7 @@ pub fn carry_out(
             &items,
         )?))),
         Effect::ChooseWorkAt { item } => {
-            let events = workspace.item_events(&[item])?;
+            let events = workspace.item_events(&[item.into()])?;
             Ok(Outcome::Ask(Prompt::Choose(comments_with_work(
                 workspace.state(),
                 &events,
@@ -202,12 +202,12 @@ pub fn carry_out(
 /// released for the dispatcher too, which comes first. An item that a live session holds is
 /// refused right away, before a starter is picked for nothing, unless the daemon could take it
 /// over: whether its device is gone, the daemon answers.
-fn starters(workspace: &Workspace, item: ItemId) -> anyhow::Result<Choice> {
+fn starters(workspace: &Workspace, item: TaskId) -> anyhow::Result<Choice> {
     let state = workspace.state();
     state.ensure_takeable(item, &SessionRole::Work, workspace.device_key())?;
     let draft = matches!(
         state.task(item),
-        Some(TaskEntry::Live(live)) if live.state() == ItemState::Draft
+        Some(TaskEntry::Live(live)) if live.state() == TaskState::Draft
     );
     let principal = workspace.principal();
     let default = state
@@ -236,23 +236,23 @@ fn starters(workspace: &Workspace, item: ItemId) -> anyhow::Result<Choice> {
 
 /// The states a principal moves an item to, in the order they are offered. `active` and
 /// `review` are the runner's.
-const MOVABLE: [ItemState; 4] = [
-    ItemState::Draft,
-    ItemState::Open,
-    ItemState::Done,
-    ItemState::Cancelled,
+const MOVABLE: [TaskState; 4] = [
+    TaskState::Draft,
+    TaskState::Open,
+    TaskState::Done,
+    TaskState::Cancelled,
 ];
 
 /// Why the principal cannot move `live` to `to`, if they cannot: it is there already, or the
 /// state is `open` while a work session holds it, which waits until none does.
-fn unmovable(state: &State, live: &Task, to: ItemState) -> Option<String> {
+fn unmovable(state: &State, live: &Task, to: TaskState) -> Option<String> {
     if to == live.state() {
         return Some(format!("already {to}"));
     }
     if !MOVABLE.contains(&to) {
         return Some(format!("only its sessions move it to {to}"));
     }
-    if to == ItemState::Open && state.holder(live.id(), &SessionRole::Work).is_some() {
+    if to == TaskState::Open && state.holder(live.id(), &SessionRole::Work).is_some() {
         return Some("held by a session".to_owned());
     }
     None
@@ -268,8 +268,8 @@ struct Offer<T> {
 /// can take, in the order they are first offered; and the one to start on, the one all of them
 /// have, else the first. Fails when none of them can take any, with why.
 fn united<T: Clone + PartialEq>(
-    items: &[ItemId],
-    offer: impl Fn(ItemId) -> Result<Offer<T>, String>,
+    items: &[TaskId],
+    offer: impl Fn(TaskId) -> Result<Offer<T>, String>,
 ) -> anyhow::Result<(Vec<T>, usize)> {
     let mut offers = Vec::new();
     let mut refusals = Vec::new();
@@ -299,9 +299,9 @@ fn united<T: Clone + PartialEq>(
 }
 
 /// The states `item` can be moved to, of [`MOVABLE`].
-fn state_offer(state: &State, item: ItemId) -> Result<Offer<ItemState>, String> {
+fn state_offer(state: &State, item: TaskId) -> Result<Offer<TaskState>, String> {
     let live = live_or_why(state, item)?;
-    let options: Vec<ItemState> = MOVABLE
+    let options: Vec<TaskState> = MOVABLE
         .into_iter()
         .filter(|to| unmovable(state, live, *to).is_none())
         .collect();
@@ -315,7 +315,7 @@ fn state_offer(state: &State, item: ItemId) -> Result<Offer<ItemState>, String> 
 }
 
 /// The states the principal can move any of `items` to, less where each is.
-fn states(state: &State, items: &[ItemId]) -> anyhow::Result<Choice> {
+fn states(state: &State, items: &[TaskId]) -> anyhow::Result<Choice> {
     let (mut states, index) = united(items, |item| state_offer(state, item))?;
     states.sort_by_key(|to| position(&MOVABLE, to));
     Ok(Choice::State {
@@ -330,7 +330,7 @@ fn states(state: &State, items: &[ItemId]) -> anyhow::Result<Choice> {
 pub(super) fn comments_with_work(
     state: &State,
     events: &[wf_core::event::Event],
-    item: ItemId,
+    item: TaskId,
 ) -> anyhow::Result<Choice> {
     let live = live(state, item)?;
     let first_line = |comment: CommentId| {
@@ -380,12 +380,12 @@ pub(super) fn comments_with_work(
 }
 
 /// The item `item`, while it is live.
-fn live(state: &State, item: ItemId) -> anyhow::Result<&Task> {
+fn live(state: &State, item: TaskId) -> anyhow::Result<&Task> {
     live_or_why(state, item).map_err(|why| anyhow!("#{} is {why}", item.short()))
 }
 
 /// The item `item`, while it is live; else whether it is gone or archived.
-fn live_or_why(state: &State, item: ItemId) -> Result<&Task, String> {
+fn live_or_why(state: &State, item: TaskId) -> Result<&Task, String> {
     match state.task(item).ok_or("gone")? {
         TaskEntry::Live(live) => Ok(live),
         TaskEntry::Archived(_) => Err("archived".to_owned()),
@@ -398,7 +398,7 @@ fn policy(state: &State) -> &Policy {
 
 /// The edit menu of `items`: each field with what it is now, or `differs` where they differ. The
 /// title and body are edited one item at a time.
-pub(super) fn fields(state: &State, items: &[ItemId]) -> anyhow::Result<Choice> {
+pub(super) fn fields(state: &State, items: &[TaskId]) -> anyhow::Result<Choice> {
     let fields: Vec<Field> = match items {
         [_] => Field::ALL.to_vec(),
         _ => Field::ALL
@@ -433,7 +433,7 @@ pub(super) fn fields(state: &State, items: &[ItemId]) -> anyhow::Result<Choice> 
 }
 
 /// What each of `fields` of `item` is now.
-fn field_values(state: &State, item: ItemId, fields: &[Field]) -> Result<Vec<String>, String> {
+fn field_values(state: &State, item: TaskId, fields: &[Field]) -> Result<Vec<String>, String> {
     let live = live_or_why(state, item)?;
     let tasks = &policy(state).tasks;
     let of_policy = |level: &dyn std::fmt::Display| format!("{level} (the policy's)");
@@ -470,7 +470,7 @@ fn field_values(state: &State, item: ItemId, fields: &[Field]) -> Result<Vec<Str
 fn edit(
     workspace: &mut Workspace,
     terminal: &mut DefaultTerminal,
-    items: &[ItemId],
+    items: &[TaskId],
     field: Field,
 ) -> anyhow::Result<Outcome> {
     match asked(workspace.state(), items, field)? {
@@ -486,7 +486,7 @@ fn edit(
 /// the title and body, which are written in `$EDITOR`.
 pub(super) fn asked(
     state: &State,
-    items: &[ItemId],
+    items: &[TaskId],
     field: Field,
 ) -> anyhow::Result<Option<Prompt>> {
     Ok(Some(match field {
@@ -502,7 +502,7 @@ pub(super) fn asked(
 }
 
 /// The priorities, and none, starting on the items' when they have the same.
-fn priorities(state: &State, items: &[ItemId]) -> anyhow::Result<Choice> {
+fn priorities(state: &State, items: &[TaskId]) -> anyhow::Result<Choice> {
     let (priorities, index) = united(items, |item| {
         let live = live_or_why(state, item)?;
         Ok(Offer {
@@ -524,7 +524,7 @@ fn priorities(state: &State, items: &[ItemId]) -> anyhow::Result<Choice> {
 }
 
 /// The lanes of the policy, starting on the items' when they are in the same.
-fn lanes(state: &State, items: &[ItemId]) -> anyhow::Result<Choice> {
+fn lanes(state: &State, items: &[TaskId]) -> anyhow::Result<Choice> {
     let policy = policy(state);
     let (lanes, index) = united(items, |item| {
         let live = live_or_why(state, item)?;
@@ -542,7 +542,7 @@ fn lanes(state: &State, items: &[ItemId]) -> anyhow::Result<Choice> {
 
 /// The policy's review level for tasks, then all of its, starting on the items' when they have the
 /// same.
-fn review_levels(state: &State, items: &[ItemId]) -> anyhow::Result<Choice> {
+fn review_levels(state: &State, items: &[TaskId]) -> anyhow::Result<Choice> {
     let (levels, index) = united(items, |item| {
         let live = live_or_why(state, item)?;
         Ok(Offer {
@@ -567,7 +567,7 @@ fn review_levels(state: &State, items: &[ItemId]) -> anyhow::Result<Choice> {
 
 /// The policy's recovery level for tasks, then all of its, starting on the items' when they have
 /// the same.
-fn recovery_levels(state: &State, items: &[ItemId]) -> anyhow::Result<Choice> {
+fn recovery_levels(state: &State, items: &[TaskId]) -> anyhow::Result<Choice> {
     let (levels, index) = united(items, |item| {
         let live = live_or_why(state, item)?;
         Ok(Offer {
@@ -599,7 +599,7 @@ fn position<T: PartialEq>(options: &[T], value: &T) -> usize {
 }
 
 /// Those of `items` that are live; fails when none is, with why for each.
-fn live_of<'a>(state: &'a State, items: &[ItemId]) -> anyhow::Result<Vec<&'a Task>> {
+fn live_of<'a>(state: &'a State, items: &[TaskId]) -> anyhow::Result<Vec<&'a Task>> {
     let mut live = Vec::new();
     let mut refusals = Vec::new();
     for &item in items {
@@ -624,7 +624,7 @@ fn held(items: &[&Task], holds: impl Fn(&Task) -> bool) -> HeldBy {
 }
 
 /// The labels of the live items, each marked by which of `items` have it.
-fn labels(state: &State, items: &[ItemId]) -> anyhow::Result<SetInput> {
+fn labels(state: &State, items: &[TaskId]) -> anyhow::Result<SetInput> {
     let having = live_of(state, items)?;
     let known: BTreeSet<&Label> = state
         .live_tasks()
@@ -660,7 +660,7 @@ fn offered_in(state: &State, lane: &LaneName) -> BTreeSet<Requirement> {
 
 /// The capabilities of the agents and the requirements of the live items, each marked by which
 /// of `items` require it; with what the agents of the lane of every one of them offer.
-fn requirements(state: &State, items: &[ItemId]) -> anyhow::Result<SetInput> {
+fn requirements(state: &State, items: &[TaskId]) -> anyhow::Result<SetInput> {
     let having = live_of(state, items)?;
     let offered = having
         .iter()
@@ -684,7 +684,7 @@ fn requirements(state: &State, items: &[ItemId]) -> anyhow::Result<SetInput> {
     Ok(set_input(items, Set::Requires { offered }, members))
 }
 
-fn set_input(items: &[ItemId], set: Set, members: Vec<Member>) -> SetInput {
+fn set_input(items: &[TaskId], set: Set, members: Vec<Member>) -> SetInput {
     SetInput {
         items: items.to_vec(),
         set,
@@ -697,7 +697,7 @@ fn set_input(items: &[ItemId], set: Set, members: Vec<Member>) -> SetInput {
 /// Starts a session of `agent` on `item`.
 fn start_agent(
     workspace: &mut Workspace,
-    item: ItemId,
+    item: TaskId,
     agent: AgentName,
 ) -> anyhow::Result<String> {
     let pushed = push_target(workspace);
@@ -728,7 +728,7 @@ fn stop_session(workspace: &mut Workspace, session: SessionId) -> anyhow::Result
 /// is skipped: it is gone or archived, or it is there already.
 pub(super) fn change_event(
     state: &State,
-    item: ItemId,
+    item: TaskId,
     change: &ItemChange,
 ) -> Result<EventBody, String> {
     let live = live_or_why(state, item)?;
@@ -745,8 +745,8 @@ pub(super) fn change_event(
             if let Some(why) = unmovable(state, live, *to) {
                 return Err(why);
             }
-            return Ok(EventBody::ItemMoved(ItemMoved {
-                item,
+            return Ok(EventBody::TaskMoved(TaskMoved {
+                task: item,
                 to: *to,
                 by_session: None,
                 because: None,
@@ -783,16 +783,22 @@ pub(super) fn change_event(
         ItemChange::Labels(toggled) => {
             let changes = set_changes(live.labels(), toggled, "labels")?;
             let changes = changes.into_iter().map(Change::Labels).collect();
-            return Ok(EventBody::ItemEdited(ItemEdited { item, changes }));
+            return Ok(EventBody::TaskEdited(TaskEdited {
+                task: item,
+                changes,
+            }));
         }
         ItemChange::Requires(toggled) => {
             let changes = set_changes(live.requires(), toggled, "requirements")?;
             let changes = changes.into_iter().map(Change::Requires).collect();
-            return Ok(EventBody::ItemEdited(ItemEdited { item, changes }));
+            return Ok(EventBody::TaskEdited(TaskEdited {
+                task: item,
+                changes,
+            }));
         }
     };
-    Ok(EventBody::ItemEdited(ItemEdited {
-        item,
+    Ok(EventBody::TaskEdited(TaskEdited {
+        task: item,
         changes: vec![edit],
     }))
 }
@@ -834,20 +840,20 @@ pub(super) enum Fate {
 /// did. Fails only when it changed nothing for an error.
 fn change_items(
     workspace: &mut Workspace,
-    items: &[ItemId],
+    items: &[TaskId],
     change: &ItemChange,
 ) -> anyhow::Result<String> {
-    let events: Vec<(ItemId, Result<EventBody, String>)> = items
+    let events: Vec<(TaskId, Result<EventBody, String>)> = items
         .iter()
         .map(|item| (*item, change_event(workspace.state(), *item, change)))
         .collect();
-    let opens = *change == ItemChange::Move(ItemState::Open);
+    let opens = *change == ItemChange::Move(TaskState::Open);
     let pushed = if opens && events.iter().any(|(_, event)| event.is_ok()) {
         push_target(workspace)
     } else {
         String::new()
     };
-    let fates: Vec<(ItemId, Fate)> = events
+    let fates: Vec<(TaskId, Fate)> = events
         .into_iter()
         .map(|(item, event)| {
             let fate = match event {
@@ -865,7 +871,7 @@ fn change_items(
 
 /// What a change did to the items: `moved 3 to done; skipped #abc (held by a session)`, with
 /// each that failed and why. An error when none changed and one failed.
-pub(super) fn summary(change: &ItemChange, fates: Vec<(ItemId, Fate)>) -> anyhow::Result<String> {
+pub(super) fn summary(change: &ItemChange, fates: Vec<(TaskId, Fate)>) -> anyhow::Result<String> {
     let mut changed = Vec::new();
     let mut skipped = Vec::new();
     let mut failed = Vec::new();
@@ -924,7 +930,7 @@ pub(super) fn summary(change: &ItemChange, fates: Vec<(ItemId, Fate)>) -> anyhow
 /// creates nothing.
 fn add_item(workspace: &mut Workspace, terminal: &mut DefaultTerminal) -> anyhow::Result<String> {
     let mut new_item = NewItemDraft {
-        state: ItemState::Open,
+        state: TaskState::Open,
         draft: Draft::default(),
     };
     preset_priority(&mut new_item);
@@ -943,7 +949,7 @@ fn add_item(workspace: &mut Workspace, terminal: &mut DefaultTerminal) -> anyhow
 fn edit_item(
     workspace: &mut Workspace,
     terminal: &mut DefaultTerminal,
-    item: ItemId,
+    item: TaskId,
 ) -> anyhow::Result<String> {
     let draft = {
         let TaskEntry::Live(live) = workspace
@@ -966,7 +972,10 @@ fn edit_item(
     if changes.is_empty() {
         return Ok("nothing changed".to_owned());
     }
-    workspace.author(EventBody::ItemEdited(ItemEdited { item, changes }))?;
+    workspace.author(EventBody::TaskEdited(TaskEdited {
+        task: item,
+        changes,
+    }))?;
     Ok(format!("edited #{}", item.short()))
 }
 
@@ -987,7 +996,7 @@ fn permit(
 fn comment_in_editor(
     workspace: &mut Workspace,
     terminal: &mut DefaultTerminal,
-    item: ItemId,
+    item: TaskId,
     text: String,
 ) -> anyhow::Result<String> {
     let title = workspace
@@ -1011,7 +1020,7 @@ fn comment_in_editor(
 fn resolve_in_editor(
     workspace: &mut Workspace,
     terminal: &mut DefaultTerminal,
-    item: ItemId,
+    item: TaskId,
     blocker: CommentId,
     text: String,
 ) -> anyhow::Result<String> {
@@ -1032,7 +1041,7 @@ fn resolve_in_editor(
 fn page_diff(
     workspace: &Workspace,
     terminal: &mut DefaultTerminal,
-    item: ItemId,
+    item: TaskId,
 ) -> anyhow::Result<String> {
     let git = workspace.repository()?;
     let work = item_work(workspace, &git, item)?;
@@ -1049,7 +1058,7 @@ fn page_diff(
 fn request_changes(
     workspace: &mut Workspace,
     terminal: &mut DefaultTerminal,
-    item: ItemId,
+    item: TaskId,
     reviewed: Option<CommitId>,
     comments: &[LineComment],
 ) -> anyhow::Result<Outcome> {
@@ -1110,7 +1119,7 @@ struct Unsent {
 
 fn reviewed_or_failed(
     sent: Result<(), Unsent>,
-    item: ItemId,
+    item: TaskId,
     what: impl FnOnce() -> String,
 ) -> anyhow::Result<Outcome> {
     match sent {
@@ -1148,7 +1157,7 @@ trait ReviewSink {
 
 struct WorkspaceSink<'a> {
     workspace: &'a mut Workspace,
-    item: ItemId,
+    item: TaskId,
     commit: Option<CommitId>,
     /// How many change requests the verdict overruled and resolved.
     overruled: usize,
@@ -1163,7 +1172,7 @@ impl ReviewSink for WorkspaceSink<'_> {
     fn change_request(&mut self, text: &str) -> anyhow::Result<()> {
         self.workspace.author(EventBody::Commented(Commented {
             kind: CommentKind::ChangeRequest,
-            ..Commented::plain(self.item, text)
+            ..Commented::plain(self.item.into(), text)
         }))?;
         Ok(())
     }
@@ -1216,7 +1225,7 @@ fn with(comments: &[LineComment]) -> String {
 
 fn post_line_comment(
     workspace: &mut Workspace,
-    item: ItemId,
+    item: TaskId,
     comment: LineComment,
 ) -> anyhow::Result<String> {
     let location = comment.lines.location();
@@ -1224,7 +1233,7 @@ fn post_line_comment(
     workspace.author(EventBody::Commented(Commented {
         kind,
         lines: Some(comment.lines),
-        ..Commented::plain(item, comment.text)
+        ..Commented::plain(item.into(), comment.text)
     }))?;
     Ok(format!(
         "wrote a {} on {location} of #{}",
@@ -1233,29 +1242,32 @@ fn post_line_comment(
     ))
 }
 
-fn comment(workspace: &mut Workspace, item: ItemId, text: String) -> anyhow::Result<String> {
-    workspace.author(EventBody::Commented(Commented::plain(item, text)))?;
+fn comment(workspace: &mut Workspace, item: TaskId, text: String) -> anyhow::Result<String> {
+    workspace.author(EventBody::Commented(Commented::plain(item.into(), text)))?;
     Ok(format!("commented on #{}", item.short()))
 }
 
 fn mark_mentions_read(
     workspace: &mut Workspace,
-    item: ItemId,
+    item: TaskId,
     up_to: CommentId,
 ) -> anyhow::Result<String> {
-    workspace.author(EventBody::MentionsRead(MentionsRead { item, up_to }))?;
+    workspace.author(EventBody::MentionsRead(MentionsRead {
+        item: item.into(),
+        up_to,
+    }))?;
     Ok(format!("marked the mentions on #{} read", item.short()))
 }
 
 fn resolve(
     workspace: &mut Workspace,
-    item: ItemId,
+    item: TaskId,
     blocker: CommentId,
     text: String,
 ) -> anyhow::Result<String> {
     workspace.author(EventBody::Commented(Commented {
         resolves: vec![blocker],
-        ..Commented::plain(item, text)
+        ..Commented::plain(item.into(), text)
     }))?;
     Ok(format!("resolved {}", blocker.short()))
 }
@@ -1263,7 +1275,7 @@ fn resolve(
 /// The commit the work of `item` was submitted as, if it is what the principal `reviewed`.
 fn submitted(
     state: &State,
-    item: ItemId,
+    item: TaskId,
     reviewed: Option<CommitId>,
 ) -> anyhow::Result<Option<CommitId>> {
     let (commit, _) = state
@@ -1373,7 +1385,7 @@ mod tests {
         apply(&mut state, define_agent("coder"));
         let item = apply(&mut state, create("Work")).id().into();
         let session = apply(&mut state, start_session("coder", item)).id().into();
-        apply(&mut state, moved(item, ItemState::Active));
+        apply(&mut state, moved(item, TaskState::Active));
         let offered = |state: &State| {
             let Choice::State { states, .. } = states(state, &[item]).unwrap() else {
                 panic!("not a choice of states");
@@ -1382,11 +1394,11 @@ mod tests {
         };
         assert_eq!(
             offered(&state),
-            [ItemState::Draft, ItemState::Done, ItemState::Cancelled]
+            [TaskState::Draft, TaskState::Done, TaskState::Cancelled]
         );
 
         apply(&mut state, end_session(session, EndReason::Released));
-        assert!(offered(&state).contains(&ItemState::Open));
+        assert!(offered(&state).contains(&TaskState::Open));
     }
 
     /// Fails the `fail_at`th call to it, counting from 0.
@@ -1432,7 +1444,7 @@ mod tests {
         }
     }
 
-    fn an_item() -> ItemId {
+    fn an_item() -> TaskId {
         let fixture = Fixture::new(1);
         let mut state = fixture.state();
         fixture
@@ -1489,8 +1501,8 @@ mod tests {
     #[test]
     fn a_change_that_failed_for_every_item_is_an_error_and_one_that_changed_some_names_those_that_failed()
      {
-        let [first, second] = [ItemId::from_bytes([1; 32]), ItemId::from_bytes([2; 32])];
-        let change = ItemChange::Move(ItemState::Done);
+        let [first, second] = [TaskId::from_bytes([1; 32]), TaskId::from_bytes([2; 32])];
+        let change = ItemChange::Move(TaskState::Done);
         let failed = || Fate::Failed(anyhow!("write failed"));
         let alone = summary(&change, vec![(first, failed())]).unwrap_err();
         assert_eq!(alone.to_string(), "write failed");

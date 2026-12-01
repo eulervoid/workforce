@@ -8,7 +8,7 @@ use std::path::Path;
 use common::{Sandbox, short};
 use serde_json::Value;
 use wf_core::event::{DeviceBound, Event, EventBody, InviteCreated, InviteKind};
-use wf_core::id::{ItemId, SessionId, WorkforceId};
+use wf_core::id::{SessionId, TaskId, WorkforceId};
 use wf_core::identity::{Actor, DeviceSigner, InviteSigner, PrincipalSigner, Signed};
 use wf_core::session::{EndReason, SessionRole};
 use wf_core::testing::{count_usage, end_session, start_session, start_session_as};
@@ -155,7 +155,7 @@ fn what_the_sessions_of_an_item_used_is_summed_over_its_devices_and_says_what_is
     sandbox.run(&["agent", "add", "coder", "--harness", "opencode"]);
     sandbox.run(&["agent", "add", "reviewer", "--harness", "opencode"]);
     let item = sandbox.add(&["--title", "Count the cost"]);
-    let id: ItemId = item.parse().unwrap();
+    let id: TaskId = item.parse().unwrap();
 
     let mut store = Store::open(&sandbox);
     let other = store.bind_another_device();

@@ -5,11 +5,11 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use wf_core::event::{Event, EventBody};
 use wf_core::graph::{DependencyGraph, Readiness};
 use wf_core::hold::HoldScope;
-use wf_core::id::{CommentId, EventId, HashId, ItemId, SessionId};
+use wf_core::id::{CommentId, EventId, HashId, ItemId, SessionId, TaskId};
 use wf_core::identity::AgentId;
 use wf_core::identity::{Actor, DeviceKey};
 use wf_core::inbox::{InboxKind, PrincipalReviewReason, Stale, Waiting as InboxWaiting};
-use wf_core::item::{ItemState, TaskEntry};
+use wf_core::item::{TaskEntry, TaskState};
 use wf_core::name::AgentName;
 use wf_core::resolve::MentionTarget;
 use wf_core::search::{Query, SearchScope, search};
@@ -69,11 +69,11 @@ pub struct Snapshot {
 #[derive(Clone, Debug, Default)]
 pub struct Links {
     /// Every item, by its short id: `k3f9ab`.
-    pub items: HashMap<String, ItemId>,
+    pub items: HashMap<String, TaskId>,
     /// The comments of every live item, by the item and the comment's short id: `k3f9`.
-    pub comments: HashSet<(ItemId, String)>,
+    pub comments: HashSet<(TaskId, String)>,
     /// The comments that show the work at a snapshot ([`State::comment_snapshot`]), the same way.
-    pub with_work: HashMap<(ItemId, String), CommentId>,
+    pub with_work: HashMap<(TaskId, String), CommentId>,
     /// Every agent, by its label: `@ada/grace`.
     pub agents: HashMap<String, AgentId>,
     /// Every session, by its label: `@ada/grace/s4k2ab`.
@@ -245,7 +245,7 @@ pub enum InboxKey {
     },
     Blocker(CommentId),
     Item {
-        item: ItemId,
+        item: TaskId,
         kind: InboxKind,
     },
     /// The title tells machine faults apart: the machine has one of each.
@@ -316,7 +316,7 @@ pub enum InView {
     Agent { id: AgentId, text: String },
     /// The item as `wf item show` prints it.
     Item {
-        id: ItemId,
+        id: TaskId,
         text: String,
         /// The session `enter` opens: the live one, else the latest.
         session: Option<SessionId>,
@@ -332,12 +332,12 @@ pub enum InView {
     /// What a diff shows besides the diff, which the loop reads from git: the comments on its
     /// lines in the log.
     Diff {
-        id: ItemId,
+        id: TaskId,
         comments: Vec<PostedComment>,
     },
     /// What the work at a comment is: the comment, who wrote it, and which snapshot it shows.
     WorkAt {
-        item: ItemId,
+        item: TaskId,
         comment: CommentId,
         title: String,
     },
@@ -404,15 +404,15 @@ pub struct ItemListing {
 /// What a detail shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Detail {
-    Item(ItemId),
+    Item(TaskId),
     Session(SessionId),
     /// The work of an item against its target, read from git by the loop rather than taken
     /// with the snapshot.
-    Diff(ItemId),
+    Diff(TaskId),
     /// The work of an item at the snapshot a comment shows (SPEC §10), asked of the device of its
     /// session by the loop.
     WorkAt {
-        item: ItemId,
+        item: TaskId,
         comment: CommentId,
     },
     Agent(AgentId),
@@ -547,7 +547,7 @@ fn counts(state: &State, graph: &DependencyGraph) -> Counts {
     };
     for item in state.live_tasks() {
         counts.live_items += 1;
-        if item.state() == ItemState::Open {
+        if item.state() == TaskState::Open {
             counts.open_items += 1;
         }
         if state.readiness(graph, item) == Some(Readiness::Blocked) {
@@ -557,7 +557,7 @@ fn counts(state: &State, graph: &DependencyGraph) -> Counts {
     counts
 }
 
-fn item_ref(state: &State, id: ItemId) -> Option<ItemRefView> {
+fn item_ref(state: &State, id: TaskId) -> Option<ItemRefView> {
     state.task(id).map(view::item_ref_view)
 }
 
@@ -589,7 +589,7 @@ fn waiting(
                     || "an agent".to_owned(),
                     |session| session.agent().name.to_string(),
                 ),
-                item: session.and_then(|session| item_ref(state, session.item())),
+                item: session.and_then(|session| item_ref(state, session.task())),
                 what: request.what.clone(),
             }
         })
@@ -800,7 +800,7 @@ impl InView {
                 let session = state.session(id)?;
                 let successor = state
                     .taken_over_by(session)
-                    .or_else(|| item_session(state, session.item()))
+                    .or_else(|| item_session(state, session.task()))
                     .filter(|successor| !session.is_live() && successor.id() != id)
                     .map(|successor| Box::new(session_info(state, graph, own, successor)));
                 Some(InView::Session {
@@ -877,10 +877,10 @@ impl InView {
 }
 
 /// The session of `item` that `enter` opens from it: the live one, else the latest.
-fn item_session(state: &State, item: ItemId) -> Option<&Session> {
+fn item_session(state: &State, item: TaskId) -> Option<&Session> {
     state
         .sessions()
-        .filter(|session| session.item() == item)
+        .filter(|session| session.task() == item)
         .max_by_key(|session| (session.is_live(), session.started()))
 }
 
@@ -924,7 +924,7 @@ fn item_groups(sources: &Sources, listing: ItemListing) -> Vec<ItemGroup> {
         comment_texts,
         ..
     } = *sources;
-    let found: Option<BTreeSet<ItemId>> = listing.search.map(|query| {
+    let found: Option<BTreeSet<TaskId>> = listing.search.map(|query| {
         search(state, &query, comment_texts, SearchScope::Live)
             .iter()
             .map(|hit| hit.item.id())
@@ -946,7 +946,7 @@ fn item_groups(sources: &Sources, listing: ItemListing) -> Vec<ItemGroup> {
 /// target: the principal did not make the move, and may miss it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MovedBack {
-    pub item: ItemId,
+    pub item: TaskId,
     /// The first sentence of the comment the move names as its reason.
     pub reason: String,
 }
@@ -960,22 +960,22 @@ pub fn moves_back<'a>(
 ) -> Vec<MovedBack> {
     let mut moves = Vec::new();
     for event in new {
-        let EventBody::ItemMoved(moved) = &event.content.body else {
+        let EventBody::TaskMoved(moved) = &event.content.body else {
             continue;
         };
-        let (Actor::Daemon(_), ItemState::Open, Some(because)) =
+        let (Actor::Daemon(_), TaskState::Open, Some(because)) =
             (&event.content.actor, moved.to, moved.because)
         else {
             continue;
         };
-        let events = item_events(moved.item);
+        let events = item_events(moved.task.into());
         let Some(index) = events.iter().position(|known| known.id() == event.id()) else {
             continue;
         };
         let before = &events[..index];
         let from = before.iter().rev().find_map(|earlier| {
-            if let EventBody::ItemMoved(earlier) = &earlier.content.body
-                && earlier.item == moved.item
+            if let EventBody::TaskMoved(earlier) = &earlier.content.body
+                && earlier.task == moved.task
             {
                 Some(earlier.to)
             } else {
@@ -991,11 +991,11 @@ pub fn moves_back<'a>(
                 None
             }
         });
-        if from == Some(ItemState::Review)
+        if from == Some(TaskState::Review)
             && let Some(reason) = reason
         {
             moves.push(MovedBack {
-                item: moved.item,
+                item: moved.task,
                 reason,
             });
         }
@@ -1035,7 +1035,7 @@ impl Detail {
 
 impl InboxEntry {
     /// The blocker this is, if it is one: its item and its comment.
-    pub fn blocker(&self) -> Option<(ItemId, CommentId)> {
+    pub fn blocker(&self) -> Option<(TaskId, CommentId)> {
         match self {
             InboxEntry::Blocker { item, comment, .. } => Some((item.id, *comment)),
             InboxEntry::Permission { .. }
@@ -1050,7 +1050,7 @@ impl InboxEntry {
     }
 
     /// The review this is, if it is one: its item, and the commit that was submitted.
-    pub fn review(&self) -> Option<(ItemId, Option<CommitId>)> {
+    pub fn review(&self) -> Option<(TaskId, Option<CommitId>)> {
         match self {
             InboxEntry::Review { item, commit, .. } => Some((item.id, *commit)),
             InboxEntry::Permission { .. }
@@ -1065,7 +1065,7 @@ impl InboxEntry {
     }
 
     /// The review of `item` this is, if it is one: the commit that was submitted.
-    pub fn review_of(&self, item: ItemId) -> Option<Option<CommitId>> {
+    pub fn review_of(&self, item: TaskId) -> Option<Option<CommitId>> {
         self.review()
             .filter(|(reviewed, _)| *reviewed == item)
             .map(|(_, commit)| commit)

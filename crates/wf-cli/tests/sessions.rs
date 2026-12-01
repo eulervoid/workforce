@@ -695,7 +695,7 @@ wf work submit --note \"all done\"
         .as_array()
         .unwrap()
         .iter()
-        .filter(|event| event["kind"] == "ItemMoved")
+        .filter(|event| event["kind"] == "TaskMoved")
         .map(|event| event["summary"].as_str().unwrap().to_string())
         .collect();
     let for_session = format!("for session {}", short(session["id"].as_str().unwrap()));
@@ -1906,21 +1906,21 @@ async fn a_session_left_live_by_an_earlier_daemon_is_interrupted_when_the_next_o
         let data = wf_daemon::DataDir::new(setup.wf.data.join("workforce"));
         let mut workspace =
             wf_cli::workspace::Workspace::open(data, &setup.wf.repository, false).unwrap();
-        let id = workspace.resolve_item(short(&item)).unwrap();
+        let id = workspace.resolve_task(short(&item)).unwrap();
         workspace
             .author(wf_core::event::EventBody::SessionStarted(
                 wf_core::event::SessionStarted {
                     agent: wf_core::name::AgentName::new("coder").unwrap(),
-                    item: id,
+                    task: id,
                     role: wf_core::session::SessionRole::Work,
                 },
             ))
             .unwrap();
         workspace
-            .author(wf_core::event::EventBody::ItemMoved(
-                wf_core::event::ItemMoved {
-                    item: id,
-                    to: wf_core::item::ItemState::Active,
+            .author(wf_core::event::EventBody::TaskMoved(
+                wf_core::event::TaskMoved {
+                    task: id,
+                    to: wf_core::item::TaskState::Active,
                     by_session: None,
                     because: None,
                 },
@@ -2722,7 +2722,7 @@ async fn a_submission_whose_move_failed_to_be_written_is_finished_by_the_retry()
     // The move fails before the end is written: the session stays live, and the retry writes
     // the move and the end, and the note only once.
     let (world, item) =
-        submit_with_a_failing_write(|body| matches!(body, EventBody::ItemMoved(_))).await;
+        submit_with_a_failing_write(|body| matches!(body, EventBody::TaskMoved(_))).await;
     let shown = world.item(&item);
     assert_eq!(shown["state"], "done", "{shown}");
     assert_eq!(
@@ -2767,7 +2767,7 @@ wf work submit
     );
     // What the daemon does by itself is not written in the name of the principal.
     let log = world.wf.run(&["log"]);
-    for kind in ["SessionStarted", "Merged", "ItemMoved"] {
+    for kind in ["SessionStarted", "Merged", "TaskMoved"] {
         let lines: Vec<&str> = log.lines().filter(|line| line.contains(kind)).collect();
         assert!(!lines.is_empty(), "{kind}: {log}");
         assert!(
@@ -3723,7 +3723,7 @@ wf review --approve
     {
         use wf_core::event::EventBody;
         use wf_core::id::CommentId;
-        use wf_core::item::ItemState;
+        use wf_core::item::TaskState;
         let socket = world.wf.root.path().join("run/workforce/daemon.sock");
         let (_, workforce) = wf_cli::workspace::find_workforce(&world.wf.repository).unwrap();
         let token = wf_daemon::DataDir::new(world.wf.data.join("workforce")).read_principal_token();
@@ -3741,10 +3741,10 @@ wf review --approve
         let moved = events[conflict..]
             .iter()
             .find_map(|event| {
-                let EventBody::ItemMoved(moved) = &event.content.body else {
+                let EventBody::TaskMoved(moved) = &event.content.body else {
                     return None;
                 };
-                (moved.to == ItemState::Open).then_some(moved)
+                (moved.to == TaskState::Open).then_some(moved)
             })
             .expect("the move back to open");
         assert_eq!(moved.because, Some(CommentId::from(events[conflict].id())));
@@ -4553,9 +4553,9 @@ async fn an_item_with_a_live_session_is_not_started_twice() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_session_token_acts_for_the_session_and_never_for_the_principal() {
-    use wf_core::event::{Commented, EventBody, ItemMoved, Reviewed};
+    use wf_core::event::{Commented, EventBody, Reviewed, TaskMoved};
     use wf_core::identity::Actor;
-    use wf_core::item::ItemState;
+    use wf_core::item::TaskState;
     use wf_core::session::Verdict;
     use wf_daemon::caller::{Caller, Token};
     use wf_daemon::client::{ClientError, DaemonClient};
@@ -4576,7 +4576,7 @@ hang
     let token: Token = std::fs::read_to_string(&leaked).unwrap().parse().unwrap();
     let socket = world.wf.root.path().join("run/workforce/daemon.sock");
     let (_, workforce) = wf_cli::workspace::find_workforce(&world.wf.repository).unwrap();
-    let item = item_text.parse().unwrap();
+    let item: wf_core::id::TaskId = item_text.parse().unwrap();
     let session_text = world.sessions()[0]["id"].as_str().unwrap().to_string();
     let session = session_text.parse().unwrap();
 
@@ -4590,7 +4590,7 @@ hang
     let comment = client
         .author(
             workforce,
-            EventBody::Commented(Commented::plain(item, "as the agent")),
+            EventBody::Commented(Commented::plain(item.into(), "as the agent")),
         )
         .unwrap();
     assert!(
@@ -4599,7 +4599,7 @@ hang
         comment.content.actor
     );
     let approve = EventBody::Reviewed(Reviewed {
-        item,
+        task: item,
         commit: None,
         verdict: Verdict::Approve,
         because: None,
@@ -4607,9 +4607,9 @@ hang
     });
     let refused = client.author(workforce, approve).unwrap_err();
     assert!(refused.to_string().contains("review"), "{refused}");
-    let finish = EventBody::ItemMoved(ItemMoved {
-        item,
-        to: ItemState::Done,
+    let finish = EventBody::TaskMoved(TaskMoved {
+        task: item,
+        to: TaskState::Done,
         by_session: None,
         because: None,
     });

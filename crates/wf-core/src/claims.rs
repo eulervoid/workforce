@@ -17,7 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use crate::id::{HashId, ItemId, SessionId};
+use crate::id::{HashId, SessionId, TaskId};
 use crate::identity::DeviceKey;
 use crate::item::MergeClaim;
 use crate::policy::Policy;
@@ -28,7 +28,7 @@ use crate::state::State;
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("#{} already has a live {} session, {holder}; stop it first", .item.short(), .role.name())]
 pub struct ItemClaimed {
-    pub item: ItemId,
+    pub item: TaskId,
     pub role: SessionRole,
     /// The session that holds the item, as [`State::actor_label`] names it.
     pub holder: String,
@@ -92,14 +92,14 @@ impl State {
     /// The session that holds the claim on `item` in `role`: of the live sessions that claim it,
     /// the earliest by `(hlc, EventId)`. The others have lost it and are meant to end
     /// `Outclaimed` ([`State::outclaimed`]).
-    pub fn holder(&self, item: ItemId, role: &SessionRole) -> Option<&Session> {
+    pub fn holder(&self, item: TaskId, role: &SessionRole) -> Option<&Session> {
         self.sessions_of(item)
             .filter(|session| session.is_live() && session.role == *role)
             .min_by_key(|session| session.started())
     }
 
     /// Refuses a session on `item` in `role` while a live one holds it.
-    pub fn ensure_unclaimed(&self, item: ItemId, role: &SessionRole) -> Result<(), ItemClaimed> {
+    pub fn ensure_unclaimed(&self, item: TaskId, role: &SessionRole) -> Result<(), ItemClaimed> {
         match self.holder(item, role) {
             Some(holder) => Err(ItemClaimed {
                 item,
@@ -117,7 +117,7 @@ impl State {
         self.live_sessions()
             .filter(|session| session.device() == device)
             .filter(|session| {
-                self.holder(session.item(), &session.role)
+                self.holder(session.task(), &session.role)
                     .is_some_and(|holder| holder.id() != session.id())
             })
             .map(Session::id)
@@ -132,7 +132,7 @@ impl State {
     pub fn taken_over_by(&self, session: &Session) -> Option<&Session> {
         let ended = session.ended()?;
         let rivals = self
-            .sessions_of(session.item())
+            .sessions_of(session.task())
             .filter(|other| other.role == session.role && other.id() != session.id());
         match ended.reason {
             EndReason::LeaseExpired => rivals
@@ -200,7 +200,7 @@ impl State {
     /// the devices of the others are gone only the daemon knows ([`State::claimable`]).
     pub fn ensure_takeable(
         &self,
-        item: ItemId,
+        item: TaskId,
         role: &SessionRole,
         device: DeviceKey,
     ) -> Result<(), ItemClaimed> {
@@ -221,7 +221,7 @@ impl State {
 
     /// Whether a live session holds the claim on `item` in `role`, leaving out the `expired` ones
     /// ([`State::expired`]), whose claims the asking daemon would take over.
-    pub fn held(&self, item: ItemId, role: &SessionRole, expired: &BTreeSet<SessionId>) -> bool {
+    pub fn held(&self, item: TaskId, role: &SessionRole, expired: &BTreeSet<SessionId>) -> bool {
         self.sessions_of(item).any(|session| {
             session.is_live() && session.role == *role && !expired.contains(&session.id())
         })
@@ -234,7 +234,7 @@ impl State {
     /// at once.
     pub fn merge_holder(
         &self,
-        item: ItemId,
+        item: TaskId,
         commit: CommitId,
         device: DeviceKey,
         presence: &Presence,
@@ -255,7 +255,7 @@ impl State {
     /// may end it.
     pub fn claimable(
         &self,
-        item: ItemId,
+        item: TaskId,
         role: &SessionRole,
         device: DeviceKey,
         presence: &Presence,

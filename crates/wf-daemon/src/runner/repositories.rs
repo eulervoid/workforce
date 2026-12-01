@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use wf_core::id::{HashId, ItemId, SessionId, WorkforceId};
+use wf_core::id::{HashId, SessionId, TaskId, WorkforceId};
 use wf_core::item::TaskEntry;
 use wf_core::session::{MachineFault, SessionRole};
 use wf_core::state::State;
@@ -20,7 +20,7 @@ impl Daemon {
     pub(super) async fn discard_session_directory(
         &self,
         workforce: WorkforceId,
-        item: ItemId,
+        item: TaskId,
         session: SessionId,
         role: SessionRole,
     ) {
@@ -48,7 +48,7 @@ impl Daemon {
             .live_sessions()
             .filter(|session| session.device() == self.device())
             .map(|session| {
-                self.session_directory(workforce, session.item(), session.id(), &session.role())
+                self.session_directory(workforce, session.task(), session.id(), &session.role())
             })
             .collect()
     }

@@ -49,7 +49,7 @@ impl FromStr for Priority {
 
 /// The state of an item. Built-in behaviour keys on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum ItemState {
+pub enum TaskState {
     /// Exists but is not actionable: nothing starts it.
     Draft,
     /// Actionable: ready once its dependencies are done.
@@ -64,37 +64,37 @@ pub enum ItemState {
     Cancelled,
 }
 
-impl ItemState {
+impl TaskState {
     /// Every state, in the order they are listed and grouped in.
-    pub const ALL: [ItemState; 6] = [
-        ItemState::Draft,
-        ItemState::Open,
-        ItemState::Active,
-        ItemState::Review,
-        ItemState::Done,
-        ItemState::Cancelled,
+    pub const ALL: [TaskState; 6] = [
+        TaskState::Draft,
+        TaskState::Open,
+        TaskState::Active,
+        TaskState::Review,
+        TaskState::Done,
+        TaskState::Cancelled,
     ];
 
     pub fn name(self) -> &'static str {
         match self {
-            ItemState::Draft => "draft",
-            ItemState::Open => "open",
-            ItemState::Active => "active",
-            ItemState::Review => "review",
-            ItemState::Done => "done",
-            ItemState::Cancelled => "cancelled",
+            TaskState::Draft => "draft",
+            TaskState::Open => "open",
+            TaskState::Active => "active",
+            TaskState::Review => "review",
+            TaskState::Done => "done",
+            TaskState::Cancelled => "cancelled",
         }
     }
 
     pub fn is_terminal(self) -> bool {
         match self {
-            ItemState::Done | ItemState::Cancelled => true,
-            ItemState::Draft | ItemState::Open | ItemState::Active | ItemState::Review => false,
+            TaskState::Done | TaskState::Cancelled => true,
+            TaskState::Draft | TaskState::Open | TaskState::Active | TaskState::Review => false,
         }
     }
 }
 
-impl fmt::Display for ItemState {
+impl fmt::Display for TaskState {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(self.name())
     }
@@ -102,27 +102,27 @@ impl fmt::Display for ItemState {
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 #[error("`{0}` is not a state; one of draft, open, active, review, done, cancelled")]
-pub struct ItemStateError(pub String);
+pub struct TaskStateError(pub String);
 
-impl FromStr for ItemState {
-    type Err = ItemStateError;
+impl FromStr for TaskState {
+    type Err = TaskStateError;
 
-    fn from_str(text: &str) -> Result<Self, ItemStateError> {
-        ItemState::ALL
+    fn from_str(text: &str) -> Result<Self, TaskStateError> {
+        TaskState::ALL
             .into_iter()
             .find(|state| state.name() == text)
-            .ok_or_else(|| ItemStateError(text.to_string()))
+            .ok_or_else(|| TaskStateError(text.to_string()))
     }
 }
 
 /// By name, in every encoding, as events write states.
-impl Serialize for ItemState {
+impl Serialize for TaskState {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(self.name())
     }
 }
 
-impl<'de> Deserialize<'de> for ItemState {
+impl<'de> Deserialize<'de> for TaskState {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         String::deserialize(deserializer)?
             .parse()
@@ -136,7 +136,7 @@ use crate::body::{Body, Step, StepId};
 use crate::crdt::{AddWinsSet, Lww, Stamp};
 use crate::event::{CheckRun, CommentKind};
 use crate::hlc::Hlc;
-use crate::id::{CommentId, EventId, ItemId, SessionId};
+use crate::id::{CommentId, EventId, HashId, ItemId, SessionId, TaskId};
 use crate::identity::{Actor, DeviceKey, PrincipalKey};
 use crate::name::{Label, LaneName, RecoveryLevelName, Requirement, ReviewLevelName};
 use crate::policy::Policy;
@@ -405,14 +405,14 @@ pub struct Task {
     pub(crate) item: Item,
     /// Ticks of steps. One counts only while it is newer than the body it was made against.
     pub(crate) step_marks: BTreeMap<StepId, Lww<bool>>,
-    pub(crate) state: Lww<ItemState>,
+    pub(crate) state: Lww<TaskState>,
     pub(crate) priority: Lww<Option<Priority>>,
     pub(crate) lane: Lww<Option<LaneName>>,
     pub(crate) review: Lww<Option<ReviewLevelName>>,
     pub(crate) recovery: Lww<Option<RecoveryLevelName>>,
     pub(crate) labels: AddWinsSet<Label>,
     pub(crate) requires: AddWinsSet<Requirement>,
-    pub(crate) depends_on: AddWinsSet<ItemId>,
+    pub(crate) depends_on: AddWinsSet<TaskId>,
     pub(crate) verdicts: BTreeMap<EventId, Review>,
     pub(crate) merges: BTreeMap<EventId, Merge>,
     pub(crate) merge_claims: BTreeMap<EventId, MergeClaim>,
@@ -426,8 +426,8 @@ impl Task {
         &self.item
     }
 
-    pub fn id(&self) -> ItemId {
-        self.item.id
+    pub fn id(&self) -> TaskId {
+        TaskId::from_bytes(*self.item.id.as_bytes())
     }
 
     pub fn author(&self) -> &Actor {
@@ -514,7 +514,7 @@ impl Task {
         &self.requires
     }
 
-    pub fn depends_on(&self) -> &AddWinsSet<ItemId> {
+    pub fn depends_on(&self) -> &AddWinsSet<TaskId> {
         &self.depends_on
     }
 
@@ -575,15 +575,15 @@ impl Task {
             .is_some_and(|level| !level.steps.is_empty())
     }
 
-    pub fn state(&self) -> ItemState {
+    pub fn state(&self) -> TaskState {
         *self.state.value()
     }
 
     pub(crate) fn new(
-        id: ItemId,
+        id: TaskId,
         author: Actor,
         stamp: Stamp,
-        created: &crate::event::ItemCreated,
+        created: &crate::event::TaskCreated,
     ) -> Self {
         let mut labels = AddWinsSet::default();
         for label in &created.labels {
@@ -594,7 +594,7 @@ impl Task {
             requires.add(requirement.clone(), stamp);
         }
         Self {
-            item: Item::new(id, author, stamp, &created.title, &created.body),
+            item: Item::new(id.into(), author, stamp, &created.title, &created.body),
             step_marks: BTreeMap::new(),
             state: Lww::new(created.state, stamp),
             priority: Lww::new(created.priority, stamp),
@@ -626,7 +626,7 @@ pub struct ArchivedStub<'a> {
 }
 
 impl<'a> ArchivedStub<'a> {
-    pub fn id(&self) -> ItemId {
+    pub fn id(&self) -> TaskId {
         self.task.id()
     }
 
@@ -638,7 +638,7 @@ impl<'a> ArchivedStub<'a> {
         self.archived_at
     }
 
-    pub fn state(&self) -> ItemState {
+    pub fn state(&self) -> TaskState {
         self.task.state()
     }
 }
@@ -659,7 +659,7 @@ impl<'a> TaskEntry<'a> {
         }
     }
 
-    pub fn id(&self) -> ItemId {
+    pub fn id(&self) -> TaskId {
         match self {
             TaskEntry::Live(task) => task.id(),
             TaskEntry::Archived(stub) => stub.id(),
@@ -673,7 +673,7 @@ impl<'a> TaskEntry<'a> {
         }
     }
 
-    pub fn state(&self) -> ItemState {
+    pub fn state(&self) -> TaskState {
         match self {
             TaskEntry::Live(task) => task.state(),
             TaskEntry::Archived(stub) => stub.state(),
@@ -695,7 +695,7 @@ mod tests {
 
     #[test]
     fn states_parse_by_their_names() {
-        assert!("in_progress".parse::<ItemState>().is_err());
-        assert_eq!("cancelled".parse(), Ok(ItemState::Cancelled));
+        assert!("in_progress".parse::<TaskState>().is_err());
+        assert_eq!("cancelled".parse(), Ok(TaskState::Cancelled));
     }
 }

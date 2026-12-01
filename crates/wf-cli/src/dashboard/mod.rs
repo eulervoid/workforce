@@ -26,7 +26,7 @@ use ratatui::crossterm::event::{
 };
 use ratatui::crossterm::execute;
 use wf_core::event::Event;
-use wf_core::id::{CommentId, ItemId, SessionId};
+use wf_core::id::{CommentId, ItemId, SessionId, TaskId};
 use wf_core::identity::AgentId;
 use wf_daemon::proto::HeldPermission;
 
@@ -56,7 +56,7 @@ const ITEMS_KEPT: usize = 64;
 /// `started` is the daemon this command started for the dashboard, which it says it did.
 pub fn run(
     workspace: &mut Workspace,
-    only: Option<ItemId>,
+    only: Option<TaskId>,
     started: Option<StartedDaemon>,
 ) -> anyhow::Result<()> {
     let executable = Executable::start()?;
@@ -130,7 +130,7 @@ enum Handled {
 fn event_loop(
     terminal: &mut DefaultTerminal,
     workspace: &mut Workspace,
-    only: Option<ItemId>,
+    only: Option<TaskId>,
     started: Option<StartedDaemon>,
     executable: Executable,
 ) -> anyhow::Result<Exit> {
@@ -450,8 +450,8 @@ impl KeptEvents {
     ) -> anyhow::Result<&[Event]> {
         match detail {
             Some(Detail::Item(item) | Detail::Diff(item) | Detail::WorkAt { item, .. }) => {
-                self.read(workspace, &[*item])?;
-                Ok(self.of(*item))
+                self.read(workspace, &[(*item).into()])?;
+                Ok(self.of((*item).into()))
             }
             Some(Detail::Agent(agent)) => {
                 let kept = match self.agent.take() {
@@ -486,7 +486,7 @@ enum Refreshed {
 /// or an agent repository is not read on every tick.
 struct Asks {
     every: Duration,
-    at: HashMap<ItemId, Instant>,
+    at: HashMap<TaskId, Instant>,
 }
 
 impl Asks {
@@ -497,18 +497,18 @@ impl Asks {
         }
     }
 
-    fn due(&self, item: ItemId) -> bool {
+    fn due(&self, item: TaskId) -> bool {
         self.at
             .get(&item)
             .is_none_or(|asked| asked.elapsed() >= self.every)
     }
 
-    fn asked(&mut self, item: ItemId) {
+    fn asked(&mut self, item: TaskId) {
         self.at.insert(item, Instant::now());
     }
 
     /// The item is asked about again, whatever is held back.
-    fn forget(&mut self, item: ItemId) {
+    fn forget(&mut self, item: TaskId) {
         self.at.remove(&item);
     }
 }

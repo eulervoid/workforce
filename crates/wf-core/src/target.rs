@@ -14,9 +14,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::claims::Presence;
 use crate::crdt::Stamp;
-use crate::id::{EventId, ItemId};
+use crate::id::{EventId, TaskId};
 use crate::identity::{DeviceKey, PrincipalKey};
-use crate::item::ItemState;
+use crate::item::TaskState;
 use crate::session::CommitId;
 use crate::state::State;
 
@@ -41,7 +41,7 @@ impl TargetMove {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MoveCause {
     /// The merge of the item's reviewed work.
-    Merge { item: ItemId },
+    Merge { task: TaskId },
     /// A push of the principal to `wf`.
     Push,
 }
@@ -143,7 +143,7 @@ impl State {
     /// where they wait for their merge again: those whose merge it made, and those of a device of
     /// its principal that is gone, as `presence` says at `now_ms`, which may never return to. Only
     /// the latest merge of an item counts, so an item merged again since stays done.
-    pub fn lost_merges(&self, device: DeviceKey, presence: &Presence, now_ms: u64) -> Vec<ItemId> {
+    pub fn lost_merges(&self, device: DeviceKey, presence: &Presence, now_ms: u64) -> Vec<TaskId> {
         let (principal, lease) = (self.principal_of(&device), self.lease());
         let sends_back = |maker: DeviceKey| {
             maker == device
@@ -152,7 +152,7 @@ impl State {
                     && presence.gone(maker, lease, now_ms))
         };
         self.live_tasks()
-            .filter(|live| live.state() == ItemState::Done)
+            .filter(|live| live.state() == TaskState::Done)
             .filter(|live| {
                 live.all_merges()
                     .max_by_key(|merge| merge.stamp)

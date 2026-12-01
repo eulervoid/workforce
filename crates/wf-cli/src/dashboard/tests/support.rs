@@ -16,10 +16,10 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::{Color, Style};
 use serde_json::json;
 use wf_core::graph::Readiness;
-use wf_core::id::{CommentId, HashId, ItemId, SessionId};
+use wf_core::id::{CommentId, HashId, SessionId, TaskId};
 use wf_core::identity::AgentId;
 use wf_core::inbox::PrincipalReviewReason;
-use wf_core::item::{ItemState, Priority};
+use wf_core::item::{Priority, TaskState};
 use wf_core::name::AgentName;
 use wf_core::session::EndReason;
 use wf_core::session::SessionRole;
@@ -98,9 +98,9 @@ pub(super) fn find(app: &mut App, width: u16, height: u16, text: &str) -> (u16, 
 
 pub(super) fn item(seed: u8, title: &str) -> ItemRefView {
     ItemRefView {
-        id: ItemId::from_bytes([seed; 32]),
+        id: TaskId::from_bytes([seed; 32]),
         title: title.to_owned(),
-        state: ItemState::Open,
+        state: TaskState::Open,
         priority: None,
     }
 }
@@ -114,7 +114,7 @@ pub(super) fn session(seed: u8, agent: &str, item: ItemRefView, minutes: u64) ->
 }
 
 /// The item `id` as `wf item show` prints it, `text`, in view with its latest `session`.
-pub(super) fn item_in_view(id: ItemId, text: String, session: Option<SessionId>) -> InView {
+pub(super) fn item_in_view(id: TaskId, text: String, session: Option<SessionId>) -> InView {
     InView::Item { id, text, session }
 }
 
@@ -294,8 +294,8 @@ pub(super) fn coder_transcript() -> Vec<TranscriptEntry> {
 /// [`snapshot`] with the names its text can link to, and the item `#spans` open, whose text
 /// mentions another item, an agent, a session, a principal and a commit.
 pub(super) fn with_links() -> Snapshot {
-    let parse = ItemId::from_bytes([1; 32]);
-    let spans = ItemId::from_bytes([2; 32]);
+    let parse = TaskId::from_bytes([1; 32]);
+    let spans = TaskId::from_bytes([2; 32]);
     let coder = SessionId::from_bytes([11; 32]);
     let mut snapshot = snapshot();
     snapshot.links = Links {
@@ -321,7 +321,7 @@ pub(super) fn with_links() -> Snapshot {
 /// The app with `#spans` open on the Now tab.
 pub(super) fn app_with_links() -> App {
     let mut app = app();
-    app.open_item(ItemId::from_bytes([2; 32]));
+    app.open_item(TaskId::from_bytes([2; 32]));
     app.refresh(with_links());
     app
 }
@@ -451,7 +451,7 @@ pub(super) fn assert_ends(app: &mut App, width: u16, height: u16, text: &str, ba
 
 pub(super) fn conflict(seed: u8) -> MovedBack {
     MovedBack {
-        item: ItemId::from_bytes([seed; 32]),
+        item: TaskId::from_bytes([seed; 32]),
         reason: "merging into main conflicts in README.md".to_owned(),
     }
 }
@@ -463,9 +463,9 @@ pub(super) fn footer(app: &mut App, width: u16) -> String {
     lines[lines.len() - 3..].join("\n")
 }
 
-pub(super) fn item_row(seed: u8, title: &str, state: ItemState) -> ItemSummary {
+pub(super) fn item_row(seed: u8, title: &str, state: TaskState) -> ItemSummary {
     ItemSummary {
-        id: ItemId::from_bytes([seed; 32]),
+        id: TaskId::from_bytes([seed; 32]),
         title: title.to_owned(),
         state,
         priority: None,
@@ -490,11 +490,11 @@ pub(super) fn with_items() -> Snapshot {
                 ItemSummary {
                     priority: Some(Priority::P1),
                     readiness: Some(Readiness::Ready),
-                    ..item_row(4, "Dashboard", ItemState::Open)
+                    ..item_row(4, "Dashboard", TaskState::Open)
                 },
                 ItemSummary {
                     readiness: Some(Readiness::Blocked),
-                    ..item_row(5, "Session subscription", ItemState::Open)
+                    ..item_row(5, "Session subscription", TaskState::Open)
                 },
             ],
         },
@@ -503,7 +503,7 @@ pub(super) fn with_items() -> Snapshot {
             items: vec![ItemSummary {
                 steps: Some(crate::view::StepsView { done: 2, total: 5 }),
                 priority: Some(Priority::P0),
-                ..item_row(1, "Parse config lazily", ItemState::Active)
+                ..item_row(1, "Parse config lazily", TaskState::Active)
             }],
         },
     ];
@@ -515,7 +515,7 @@ pub(super) fn scrolled_item(width: u16) -> (App, Opened) {
     let mut app = app();
     app.resize(width, 24);
     press(&mut app, KeyCode::Char('2'));
-    let parse = ItemId::from_bytes([1; 32]);
+    let parse = TaskId::from_bytes([1; 32]);
     let mut snapshot = with_items();
     snapshot.in_view = Some(item_in_view(
         parse,
@@ -622,7 +622,7 @@ pub(super) fn app_with_agent(width: u16, detail: &crate::view::AgentDetail) -> A
     snapshot.links = Links {
         items: [1, 2, 4]
             .map(|seed| {
-                let id = ItemId::from_bytes([seed; 32]);
+                let id = TaskId::from_bytes([seed; 32]);
                 (id.short(), id)
             })
             .into(),
@@ -651,14 +651,14 @@ pub(super) fn long_item_list() -> App {
     snapshot.items = vec![ItemGroup {
         group: "open".to_owned(),
         items: (1..=30)
-            .map(|seed| item_row(seed, &format!("Item {seed}"), ItemState::Open))
+            .map(|seed| item_row(seed, &format!("Item {seed}"), TaskState::Open))
             .collect(),
     }];
     app.refresh(snapshot);
     app
 }
 
-pub(super) fn selected_item(app: &App) -> Option<ItemId> {
+pub(super) fn selected_item(app: &App) -> Option<TaskId> {
     app.items.list.selection.get().copied()
 }
 
@@ -691,7 +691,7 @@ pub(super) fn work_commit() -> wf_core::session::CommitId {
 /// The app with the diff of the archive item open from its review, read already.
 pub(super) fn diff_app() -> App {
     let mut app = app();
-    let archive = ItemId::from_bytes([3; 32]);
+    let archive = TaskId::from_bytes([3; 32]);
     press(&mut app, KeyCode::Char('j'));
     press(&mut app, KeyCode::Char('j'));
     press(&mut app, KeyCode::Char('D'));

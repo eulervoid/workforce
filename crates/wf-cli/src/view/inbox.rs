@@ -1,7 +1,7 @@
 //! `wf inbox`: what waits on the principal.
 
 use serde::Serialize;
-use wf_core::id::{ItemId, SessionId};
+use wf_core::id::{SessionId, TaskId};
 use wf_core::identity::DeviceKey;
 use wf_core::inbox::{InboxEntry, InboxKind, permission_waits};
 use wf_core::session::HarnessFault;
@@ -16,7 +16,7 @@ use wf_daemon::{
 #[derive(Serialize)]
 pub struct InboxEntryView {
     pub kind: InboxKind,
-    pub item: Option<ItemId>,
+    pub item: Option<TaskId>,
     pub session: Option<SessionId>,
     pub title: String,
     pub what: String,
@@ -80,9 +80,9 @@ pub fn inbox_views(state: &State, own: DeviceKey, kept: DaemonKept) -> Vec<Inbox
         let session = state.session(request.session);
         InboxEntryView {
             kind: InboxKind::Permission,
-            item: session.map(|session| session.item()),
+            item: session.map(|session| session.task()),
             session: Some(request.session),
-            title: session.map_or_else(String::new, |session| state.inbox_title(session.item())),
+            title: session.map_or_else(String::new, |session| state.inbox_title(session.task())),
             what: permission_waits(
                 session.map(|session| session.agent().name.as_str()),
                 &request.what,

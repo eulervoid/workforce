@@ -3,7 +3,7 @@
 use super::support::*;
 use crate::dashboard::app::{Effect, Opened, Prompt, Scroll, Wheel};
 use ratatui::crossterm::event::KeyCode;
-use wf_core::id::ItemId;
+use wf_core::id::TaskId;
 
 /// The text the footer's prompt holds, if it is for a comment.
 fn comment_text(prompt: Option<&Prompt>) -> Option<&str> {
@@ -37,7 +37,7 @@ fn the_wheel_scrolls_the_detail_while_a_comment_is_written_and_a_click_does_noth
     assert_eq!(
         press(&mut app, KeyCode::Enter),
         Some(Effect::Comment {
-            item: ItemId::from_bytes([1; 32]),
+            item: TaskId::from_bytes([1; 32]),
             text: "As line 30 says".to_owned(),
         })
     );
@@ -46,7 +46,7 @@ fn the_wheel_scrolls_the_detail_while_a_comment_is_written_and_a_click_does_noth
 #[test]
 fn a_comment_left_with_esc_comes_back_with_up_until_it_is_sent() {
     let (mut app, _) = scrolled_item(130);
-    let parse = ItemId::from_bytes([1; 32]);
+    let parse = TaskId::from_bytes([1; 32]);
     press(&mut app, KeyCode::Char('c'));
     type_text(&mut app, "Half a thought");
     press(&mut app, KeyCode::Esc);
@@ -78,7 +78,7 @@ fn a_comment_left_on_one_item_does_not_come_back_on_another() {
     // Back to the list, and up to the item before.
     press(&mut app, KeyCode::Esc);
     press(&mut app, KeyCode::Char('k'));
-    assert_ne!(selected_item(&app), Some(ItemId::from_bytes([1; 32])));
+    assert_ne!(selected_item(&app), Some(TaskId::from_bytes([1; 32])));
     press(&mut app, KeyCode::Char('c'));
     press(&mut app, KeyCode::Up);
     assert_eq!(comment_text(app.prompt.as_ref()), Some(""));

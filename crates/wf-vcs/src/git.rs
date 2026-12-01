@@ -6,7 +6,7 @@ use std::process::Command;
 use std::str::FromStr;
 use std::sync::OnceLock;
 
-use wf_core::id::ItemId;
+use wf_core::id::TaskId;
 use wf_core::session::{CommitId, GitOid};
 
 use crate::diff;
@@ -716,7 +716,7 @@ impl GitCli {
 
     /// The unmerged work on the branch of `item`, compared against `target`; `None` when this
     /// repository has no branch of the item.
-    pub fn branch_work(&self, item: ItemId, target: &str) -> Result<Option<Work>, VcsError> {
+    pub fn branch_work(&self, item: TaskId, target: &str) -> Result<Option<Work>, VcsError> {
         match self.branch_head(&item_branch(item)) {
             Ok(commit) => Ok(Some(Work::Unmerged {
                 target: target.to_string(),
@@ -1270,7 +1270,7 @@ mod tests {
             &repo.directory(),
             &["-c", "tag.gpgsign=false", "tag", "main", &first.to_string()],
         );
-        let item = ItemId::from_bytes([7; 32]);
+        let item = TaskId::from_bytes([7; 32]);
         assert_eq!(repo.git.starting_commit(item, "main").unwrap(), second);
     }
 
@@ -1859,7 +1859,7 @@ mod tests {
     #[test]
     fn work_continues_at_the_branch_of_the_item_when_the_principal_has_it() {
         let repo = TestRepo::new();
-        let item = ItemId::from_bytes([7; 32]);
+        let item = TaskId::from_bytes([7; 32]);
         assert_eq!(repo.git.starting_commit(item, "main").unwrap(), repo.main());
         let work = repo.work(&item_branch(item), "a.txt", "a\n");
         assert_eq!(repo.git.starting_commit(item, "main").unwrap(), work);
@@ -1867,7 +1867,7 @@ mod tests {
             repo.git.starting_commit(item, "trunk"),
             Ok(found) if found == work
         ));
-        let other = ItemId::from_bytes([8; 32]);
+        let other = TaskId::from_bytes([8; 32]);
         assert!(matches!(
             repo.git.starting_commit(other, "trunk"),
             Err(VcsError::NoBranch(name)) if name == "trunk"
@@ -1918,7 +1918,7 @@ mod tests {
     #[test]
     fn imported_commits_are_in_the_principals_repository_without_the_agents() {
         let repo = TestRepo::new();
-        let item = ItemId::from_bytes([7; 32]);
+        let item = TaskId::from_bytes([7; 32]);
         let path = repo.root.path().join("agent");
         let branch = item_branch(item);
         repo.git
@@ -1955,7 +1955,7 @@ mod tests {
     #[test]
     fn a_submission_must_contain_the_target_and_is_otherwise_left_out() {
         let repo = TestRepo::new();
-        let item = ItemId::from_bytes([7; 32]);
+        let item = TaskId::from_bytes([7; 32]);
         let path = repo.root.path().join("agent");
         let branch = item_branch(item);
         repo.git
@@ -1985,7 +1985,7 @@ mod tests {
     #[test]
     fn a_repository_without_commits_of_the_item_imports_nothing() {
         let repo = TestRepo::new();
-        let item = ItemId::from_bytes([7; 32]);
+        let item = TaskId::from_bytes([7; 32]);
         let path = repo.root.path().join("agent");
         repo.git
             .create_agent_repository(&path, "wf/other", repo.main())
@@ -2003,7 +2003,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let repo = TestRepo::new();
-        let item = ItemId::from_bytes([7; 32]);
+        let item = TaskId::from_bytes([7; 32]);
         let path = repo.root.path().join("agent");
         let branch = item_branch(item);
         repo.git
@@ -2040,7 +2040,7 @@ mod tests {
     #[test]
     fn an_edited_alternates_file_adds_no_object_that_the_commit_does_not_reach() {
         let repo = TestRepo::new();
-        let item = ItemId::from_bytes([7; 32]);
+        let item = TaskId::from_bytes([7; 32]);
         let path = repo.root.path().join("agent");
         let branch = item_branch(item);
         repo.git
@@ -2073,8 +2073,8 @@ mod tests {
     }
 
     /// An agent repository for the item `[7; 32]` with git configured, and that item.
-    fn agent_repository_of_item(repo: &TestRepo) -> (PathBuf, ItemId, String) {
-        let item = ItemId::from_bytes([7; 32]);
+    fn agent_repository_of_item(repo: &TestRepo) -> (PathBuf, TaskId, String) {
+        let item = TaskId::from_bytes([7; 32]);
         let path = repo.root.path().join("agent");
         let branch = item_branch(item);
         repo.git
@@ -2163,8 +2163,8 @@ mod tests {
     #[test]
     fn an_agent_cannot_move_the_target_or_another_items_branch_through_an_import() {
         let repo = TestRepo::new();
-        let item = ItemId::from_bytes([7; 32]);
-        let other = ItemId::from_bytes([8; 32]);
+        let item = TaskId::from_bytes([7; 32]);
+        let other = TaskId::from_bytes([8; 32]);
         let other_work = repo.work(&item_branch(other), "other.txt", "other\n");
         let path = repo.root.path().join("agent");
         let branch = item_branch(item);
@@ -2211,7 +2211,7 @@ mod tests {
     #[test]
     fn imported_commits_survive_removing_the_agent_repository_and_a_gc_in_either_one() {
         let repo = TestRepo::new();
-        let item = ItemId::from_bytes([7; 32]);
+        let item = TaskId::from_bytes([7; 32]);
         let path = repo.root.path().join("agent");
         repo.git
             .create_agent_repository(&path, &item_branch(item), repo.main())

@@ -2,7 +2,7 @@ use crate::event::{Change, EVENT_VERSION, Event, EventBody, EventContent};
 use crate::hlc::Hlc;
 use crate::id::WorkforceId;
 use crate::identity::{Actor, DeviceSigner, PrincipalSigner, Signed};
-use crate::item::ItemState;
+use crate::item::TaskState;
 use crate::state::{Disposition, MAX_PENDING, MAX_PENDING_BINDINGS, State, Trust};
 use crate::testing::*;
 use crate::validate::Invalid;
@@ -33,7 +33,7 @@ fn scenario(new_principal: bool) -> Scenario {
     let second = parent.tasks().nth(1).expect("two items exist").id();
     let later = [
         edit(first, Change::Title("renamed in the parent".into())),
-        moved(second, ItemState::Done),
+        moved(second, TaskState::Done),
         depends_on(first, second),
         comment(second, "a second note"),
         archive(second),

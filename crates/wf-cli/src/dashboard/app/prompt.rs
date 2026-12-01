@@ -6,8 +6,8 @@ use tui_input::backend::crossterm::EventHandler;
 use tui_input::{Input, InputRequest};
 
 use wf_core::event::{CommentKind, LineAnchor};
-use wf_core::id::{CommentId, ItemId, SessionId};
-use wf_core::item::{ItemState, Priority};
+use wf_core::id::{CommentId, SessionId, TaskId};
+use wf_core::item::{Priority, TaskState};
 use wf_core::name::{
     AgentName, Label, LaneName, NameError, RecoveryLevelName, Requirement, ReviewLevelName,
 };
@@ -73,44 +73,44 @@ impl Field {
 pub enum Choice {
     /// Who starts work on an item.
     Start {
-        item: ItemId,
+        item: TaskId,
         starters: Vec<Starter>,
         index: usize,
     },
     /// The state to move items to.
     State {
-        items: Vec<ItemId>,
-        states: Vec<ItemState>,
+        items: Vec<TaskId>,
+        states: Vec<TaskState>,
         index: usize,
     },
     /// The edit menu: which field of items to edit, each with what it is now.
     Field {
-        items: Vec<ItemId>,
+        items: Vec<TaskId>,
         fields: Vec<(Field, String)>,
         index: usize,
     },
     /// The priority of items; `None` for none.
     Priority {
-        items: Vec<ItemId>,
+        items: Vec<TaskId>,
         priorities: Vec<Option<Priority>>,
         index: usize,
     },
     /// The lane of items, of the policy's.
     Lane {
-        items: Vec<ItemId>,
+        items: Vec<TaskId>,
         lanes: Vec<LaneName>,
         index: usize,
     },
     /// The review level of items; `None` for `default`, the policy's for tasks.
     Review {
-        items: Vec<ItemId>,
+        items: Vec<TaskId>,
         levels: Vec<Option<ReviewLevelName>>,
         default: ReviewLevelName,
         index: usize,
     },
     /// The recovery level of items; `None` for `default`, the policy's for tasks.
     Recovery {
-        items: Vec<ItemId>,
+        items: Vec<TaskId>,
         levels: Vec<Option<RecoveryLevelName>>,
         default: RecoveryLevelName,
         index: usize,
@@ -118,7 +118,7 @@ pub enum Choice {
     /// The comment of an item whose work to look at, of those that show work, the newest first,
     /// each with what it reads as in the list.
     WorkAt {
-        item: ItemId,
+        item: TaskId,
         comments: Vec<(CommentId, String)>,
         index: usize,
     },
@@ -217,7 +217,7 @@ impl Choice {
                 starters,
                 index,
             } => Some(match starters.into_iter().nth(index)? {
-                Starter::Dispatcher => change(vec![item], ItemChange::Move(ItemState::Open)),
+                Starter::Dispatcher => change(vec![item], ItemChange::Move(TaskState::Open)),
                 Starter::Agent(agent) => Effect::StartSession { item, agent },
             }),
             Choice::State {
@@ -393,7 +393,7 @@ pub enum Found<'a> {
 /// some or none of the items are to have them.
 #[derive(Clone, Debug)]
 pub struct SetInput {
-    pub items: Vec<ItemId>,
+    pub items: Vec<TaskId>,
     pub set: Set,
     pub members: Vec<Member>,
     /// What the values found contain; with no text, enter applies the marks.
@@ -461,21 +461,21 @@ pub enum Prompt {
     },
     /// The answer to a blocker.
     Answer {
-        item: ItemId,
+        item: TaskId,
         blocker: CommentId,
         input: Input,
     },
     /// A verdict on the work of an item: approve, request changes or look at the diff first.
     Verdict {
-        item: ItemId,
+        item: TaskId,
     },
     Comment {
-        item: ItemId,
+        item: TaskId,
         input: Input,
     },
     /// A comment or change request about lines of the diff of an item.
     LineComment {
-        item: ItemId,
+        item: TaskId,
         kind: CommentKind,
         lines: LineAnchor,
         then: Written,
@@ -514,15 +514,15 @@ pub enum Filtered {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Unsent {
     Comment {
-        item: ItemId,
+        item: TaskId,
     },
     Answer {
-        item: ItemId,
+        item: TaskId,
         blocker: CommentId,
     },
     /// A comment or change request on lines of the diff of an item.
     LineComment {
-        item: ItemId,
+        item: TaskId,
         lines: LineAnchor,
     },
 }

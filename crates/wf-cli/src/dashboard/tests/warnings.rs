@@ -5,8 +5,8 @@ use crate::dashboard::app::{App, STATUS_LASTS_MS};
 use crate::dashboard::snapshot::{Detail, MovedBack, Snapshot, moves_back};
 use ratatui::crossterm::event::KeyCode;
 use ratatui::style::Color;
-use wf_core::id::{CommentId, ItemId};
-use wf_core::item::ItemState;
+use wf_core::id::{CommentId, TaskId};
+use wf_core::item::TaskState;
 
 #[test]
 fn a_move_back_to_open_warns_beside_the_latest_event() {
@@ -46,7 +46,7 @@ fn a_click_on_a_warning_opens_its_item_and_ends_the_warning() {
     app.click(column, row);
     assert_eq!(
         app.on_screen().map(|opened| opened.detail),
-        Some(Detail::Item(ItemId::from_bytes([2; 32])))
+        Some(Detail::Item(TaskId::from_bytes([2; 32])))
     );
     // The other one is left.
     assert!(footer(&mut app, ROOMY).contains("⚠ #aeaqca back to open"));
@@ -79,8 +79,8 @@ fn only_new_daemon_moves_from_review_back_to_open_with_a_reason_warn() {
         event
     };
     let created = apply(&mut state, &mut events, create("Conflicts"));
-    let item = ItemId::from(created.id());
-    apply(&mut state, &mut events, moved(item, ItemState::Review));
+    let item = TaskId::from(created.id());
+    apply(&mut state, &mut events, moved(item, TaskState::Review));
     let daemon = Actor::Daemon(fixture.founder.key());
     let note = fixture.author_as(
         &state,
@@ -92,8 +92,8 @@ fn only_new_daemon_moves_from_review_back_to_open_with_a_reason_warn() {
             "Merging into main conflicts in README.md. The next session resolves it.",
         ),
     );
-    let mut back = moved(item, ItemState::Open);
-    if let EventBody::ItemMoved(back) = &mut back {
+    let mut back = moved(item, TaskState::Open);
+    if let EventBody::TaskMoved(back) = &mut back {
         back.because = Some(CommentId::from(note.id()));
     }
     let back = fixture.author_as(&state, 0, daemon, 3_001, back);
@@ -111,7 +111,7 @@ fn only_new_daemon_moves_from_review_back_to_open_with_a_reason_warn() {
     // earlier refresh is not among the new events.
     assert_eq!(moves_back(&[], &item_events), Vec::new());
     // Nor does one the principal made.
-    let by_principal = fixture.author(&state, 0, 3_002, moved(item, ItemState::Open));
+    let by_principal = fixture.author(&state, 0, 3_002, moved(item, TaskState::Open));
     events.push(by_principal.clone());
     let item_events = |_| events.as_slice();
     assert_eq!(moves_back(&[by_principal], &item_events), Vec::new());

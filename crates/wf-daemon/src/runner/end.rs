@@ -3,11 +3,11 @@
 use std::sync::Arc;
 
 use wf_core::claims::Presence;
-use wf_core::event::{Commented, EventBody, ItemMoved, SessionEnded};
+use wf_core::event::{Commented, EventBody, SessionEnded, TaskMoved};
 use wf_core::hlc::Hlc;
-use wf_core::id::{CommentId, EventId, HashId, ItemId, SessionId, WorkforceId};
+use wf_core::id::{CommentId, EventId, HashId, ItemId, SessionId, TaskId, WorkforceId};
 use wf_core::identity::Actor;
-use wf_core::item::{ItemState, TaskEntry};
+use wf_core::item::{TaskEntry, TaskState};
 use wf_core::lifecycle::{AfterEnd, Closing, Finish, Interruption, SessionEnd};
 use wf_core::session::{CommitId, SessionRole};
 use wf_core::state::State;
@@ -24,16 +24,16 @@ impl Daemon {
         &self,
         loaded: &Loaded,
         principal: wf_core::identity::PrincipalKey,
-        item: ItemId,
-        to: ItemState,
+        item: TaskId,
+        to: TaskState,
         because: Option<CommentId>,
         by_session: Option<SessionId>,
     ) -> Result<(), SessionError> {
         self.author(
             loaded,
             Actor::Daemon(principal),
-            EventBody::ItemMoved(ItemMoved {
-                item,
+            EventBody::TaskMoved(TaskMoved {
+                task: item,
                 to,
                 by_session,
                 because,
@@ -50,8 +50,8 @@ impl Daemon {
         loaded: &Loaded,
         state: &State,
         principal: wf_core::identity::PrincipalKey,
-        item: ItemId,
-        to: ItemState,
+        item: TaskId,
+        to: TaskState,
         because: Option<CommentId>,
         session: SessionId,
     ) -> Result<(), SessionError> {
@@ -69,7 +69,7 @@ impl Daemon {
         &self,
         loaded: &Loaded,
         state: &State,
-        item: ItemId,
+        item: TaskId,
         since: Hlc,
         actor: &Actor,
         note: &str,
@@ -126,7 +126,7 @@ impl Daemon {
             return Ok(EndAnswer::Ended);
         }
         let principal = self.principal_of_device(&state)?;
-        let item = folded.item();
+        let item = folded.task();
         let role = folded.role();
         let head = match &end {
             SessionEnd::Finish(Finish::Submit { .. }) => match self.submissions.passed(session) {
@@ -231,7 +231,7 @@ impl Daemon {
                         .author(
                             loaded,
                             actor.clone(),
-                            EventBody::Commented(Commented::plain(item, note)),
+                            EventBody::Commented(Commented::plain(item.into(), note)),
                         )
                         .await?;
                     Some(CommentId::from(written.id()))
@@ -352,7 +352,7 @@ impl Daemon {
             .author(
                 loaded,
                 actor.clone(),
-                EventBody::Commented(Commented::plain(folded.item(), note)),
+                EventBody::Commented(Commented::plain(folded.task().into(), note)),
             )
             .await?;
         let because = Some(CommentId::from(written.id()));
@@ -364,7 +364,7 @@ impl Daemon {
                 loaded,
                 &state,
                 principal,
-                folded.item(),
+                folded.task(),
                 to,
                 because,
                 session,
@@ -424,9 +424,10 @@ impl Daemon {
     ) -> Option<CommitId> {
         let state = self.snapshot(loaded).await.ok()?;
         let folded = state.session(session)?;
-        if folded.role() != SessionRole::Work || folded.item() != item || !folded.is_live() {
+        if folded.role() != SessionRole::Work || folded.task() != item || !folded.is_live() {
             return None;
         }
+        let item = folded.task();
         let head = match self
             .import_commits(workforce, loaded, &state, item, ImportMode::InProgress)
             .await
@@ -465,7 +466,7 @@ impl Daemon {
         workforce: WorkforceId,
         loaded: &Loaded,
         state: &State,
-        item: ItemId,
+        item: TaskId,
         mode: ImportMode,
     ) -> Result<Option<CommitId>, SessionError> {
         let repository = self.bare_repository(workforce);

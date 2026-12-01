@@ -2,7 +2,7 @@
 
 use anyhow::anyhow;
 use wf_core::event::{Commented, Event, EventBody, Reviewed};
-use wf_core::id::{CommentId, HashId, ItemId};
+use wf_core::id::{CommentId, HashId, TaskId};
 use wf_core::lifecycle::Finish;
 use wf_core::session::{CommitId, SessionRole, Verdict};
 
@@ -23,10 +23,10 @@ pub(crate) fn review(
         workspace
             .state()
             .session(id)
-            .map(|session| (id, session.item(), session.role()))
+            .map(|session| (id, session.task(), session.role()))
     });
     let item = match (&args.item, &own_session) {
-        (Some(text), _) => workspace.resolve_item(text)?,
+        (Some(text), _) => workspace.resolve_task(text)?,
         (None, Some((_, item, _))) => *item,
         (None, None) => choose_item(workspace, mode, None, Scope::Live)?,
     };
@@ -79,7 +79,7 @@ pub(crate) struct VerdictWritten {
 /// submission if the merge sends the work back.
 pub(crate) fn write_verdict(
     workspace: &mut Workspace,
-    item: ItemId,
+    item: TaskId,
     commit: Option<CommitId>,
     verdict: Verdict,
     because: Option<CommentId>,
@@ -88,7 +88,7 @@ pub(crate) fn write_verdict(
     let round_limit_reached = state.round_limit_reached(item, verdict, workspace.actor());
     let overruled = state.overruled_change_requests(item, verdict, workspace.actor());
     let event = workspace.author(EventBody::Reviewed(Reviewed {
-        item,
+        task: item,
         commit,
         verdict,
         because,
@@ -97,7 +97,7 @@ pub(crate) fn write_verdict(
     if !overruled.is_empty() {
         workspace.author(EventBody::Commented(Commented {
             resolves: overruled.clone(),
-            ..Commented::plain(item, "Overruled: approved at the round limit.")
+            ..Commented::plain(item.into(), "Overruled: approved at the round limit.")
         }))?;
     }
     Ok(VerdictWritten {

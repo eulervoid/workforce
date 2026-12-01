@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
 use tokio::task::AbortHandle;
 use wf_core::event::{CheckStage, CommentKind, Commented, EventBody};
-use wf_core::id::{CommentId, HashId, ItemId, SessionId, WorkforceId};
+use wf_core::id::{CommentId, HashId, SessionId, TaskId, WorkforceId};
 use wf_core::identity::Actor;
 use wf_core::lifecycle::{AfterFailedChecks, Finish};
 use wf_core::policy::CheckConfig;
@@ -173,7 +173,7 @@ impl SubmissionChecks {
 pub(super) struct Submission {
     pub workforce: WorkforceId,
     pub session: SessionId,
-    pub item: ItemId,
+    pub item: TaskId,
     pub commit: CommitId,
     /// How the session ends once the checks pass.
     pub finish: Finish,
@@ -369,7 +369,7 @@ impl Daemon {
                         Actor::Daemon(principal),
                         EventBody::Commented(Commented {
                             kind: CommentKind::CheckFailure,
-                            ..Commented::plain(item, failures.clone())
+                            ..Commented::plain(item.into(), failures.clone())
                         }),
                     )
                     .await?;

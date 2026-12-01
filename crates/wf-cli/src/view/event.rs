@@ -38,15 +38,19 @@ pub fn event_lines<'a>(
     // The activity of an item is worked out from its events: once for each item, not each event.
     let mut activities: HashMap<ItemId, Vec<Entry>> = HashMap::new();
     for event in new {
-        let live = state.item_of(event).and_then(|id| match state.task(id) {
-            Some(TaskEntry::Live(item)) => Some(item),
-            Some(TaskEntry::Archived(_)) | None => None,
-        });
+        let live = state
+            .item_of(event)
+            .and_then(|id| match state.task(state.task_id(id)?) {
+                Some(TaskEntry::Live(item)) => Some(item),
+                Some(TaskEntry::Archived(_)) | None => None,
+            });
         match live {
             Some(item) => {
                 let entries: Vec<Entry> = activities
-                    .entry(item.id())
-                    .or_insert_with(|| state.activity(item.id(), item_events(item.id())))
+                    .entry(item.id().into())
+                    .or_insert_with(|| {
+                        state.activity(item.id().into(), item_events(item.id().into()))
+                    })
                     .iter()
                     .filter(|entry| entry.event == event.id())
                     .cloned()
@@ -54,7 +58,7 @@ pub fn event_lines<'a>(
                 for activity in activity_views(state, item, &entries) {
                     lines.push(EventLineView {
                         event: event.id().to_string(),
-                        item: Some(item.id()),
+                        item: Some(item.id().into()),
                         title: Some(item.title().to_string()),
                         activity,
                     });
@@ -136,7 +140,6 @@ impl From<Verdict> for VerdictView {
 }
 
 pub fn describe(body: &EventBody) -> String {
-    let item = |id: &ItemId| format!("#{}", id.short());
     match body {
         EventBody::Genesis(signed) => format!("workforce \"{}\"", signed.statement.name),
         EventBody::PolicySet(_) => "policy replaced".to_string(),
@@ -151,8 +154,8 @@ pub fn describe(body: &EventBody) -> String {
         EventBody::MemberJoined(_) => "member joined".to_string(),
         EventBody::DeviceProfile(profile) => format!("device \"{}\"", profile.name),
         EventBody::ForkAnnounced(announced) => format!("forked to {}", announced.statement.to),
-        EventBody::ItemCreated(created) => format!("task \"{}\"", created.title),
-        EventBody::ItemEdited(edited) => {
+        EventBody::TaskCreated(created) => format!("task \"{}\"", created.title),
+        EventBody::TaskEdited(edited) => {
             let fields: Vec<&str> = edited
                 .changes
                 .iter()
@@ -168,34 +171,40 @@ pub fn describe(body: &EventBody) -> String {
                     Change::StepDone { .. } => "step",
                 })
                 .collect();
-            format!("{} {}", item(&edited.item), fields.join(", "))
+            format!("{} {}", item_label(&edited.task), fields.join(", "))
         }
-        EventBody::ItemMoved(moved) => match moved.by_session {
+        EventBody::TaskMoved(moved) => match moved.by_session {
             Some(session) => format!(
                 "{} -> {} for session {}",
-                item(&moved.item),
+                item_label(&moved.task),
                 moved.to,
                 session.short()
             ),
-            None => format!("{} -> {}", item(&moved.item), moved.to),
+            None => format!("{} -> {}", item_label(&moved.task), moved.to),
         },
-        EventBody::ItemLinked(linked) => match &linked.depends_on {
+        EventBody::TaskLinked(linked) => match &linked.depends_on {
             wf_core::crdt::SetChange::Add(target) => {
-                format!("{} depends on {}", item(&linked.item), item(target))
+                format!(
+                    "{} depends on {}",
+                    item_label(&linked.task),
+                    item_label(target)
+                )
             }
             wf_core::crdt::SetChange::Remove { value, .. } => {
                 format!(
                     "{} no longer depends on {}",
-                    item(&linked.item),
-                    item(value)
+                    item_label(&linked.task),
+                    item_label(value)
                 )
             }
         },
-        EventBody::ItemArchived(reference) => format!("{} archived", item(&reference.item)),
-        EventBody::ItemUnarchived(reference) => format!("{} unarchived", item(&reference.item)),
-        EventBody::Commented(comment) => format!("{} commented", item(&comment.item)),
+        EventBody::ItemArchived(reference) => format!("{} archived", item_label(&reference.item)),
+        EventBody::ItemUnarchived(reference) => {
+            format!("{} unarchived", item_label(&reference.item))
+        }
+        EventBody::Commented(comment) => format!("{} commented", item_label(&comment.item)),
         EventBody::SessionStarted(started) => {
-            format!("{} started on {}", started.agent, item(&started.item))
+            format!("{} started on {}", started.agent, item_label(&started.task))
         }
         EventBody::SessionEnded(ended) => format!(
             "session {} ended: {}",
@@ -218,16 +227,16 @@ pub fn describe(body: &EventBody) -> String {
                 Verdict::RequestChanges => "changes requested",
                 Verdict::Escalate => "escalated",
             };
-            format!("{} reviewed: {verdict}", item(&review.item))
+            format!("{} reviewed: {verdict}", item_label(&review.task))
         }
         EventBody::Merged(merged) => match merged.onto {
             Some(onto) => format!(
                 "{} merged as {} onto {}",
-                item(&merged.item),
+                item_label(&merged.task),
                 merged.commit,
                 onto.short()
             ),
-            None => format!("{} merged as {}", item(&merged.item), merged.commit),
+            None => format!("{} merged as {}", item_label(&merged.task), merged.commit),
         },
         EventBody::TargetMoved(moved) => {
             format!(
@@ -238,15 +247,19 @@ pub fn describe(body: &EventBody) -> String {
         }
         EventBody::MergeClaimed(claimed) => format!(
             "{} merge of {} claimed",
-            item(&claimed.item),
+            item_label(&claimed.task),
             claimed.commit.short()
         ),
         EventBody::CheckRun(run) => {
-            format!("{} checked {}", item(&run.item), describe_check_run(run))
+            format!(
+                "{} checked {}",
+                item_label(&run.task),
+                describe_check_run(run)
+            )
         }
         EventBody::MentionsRead(read) => format!(
             "{} mentions read up to {}",
-            item(&read.item),
+            item_label(&read.item),
             read.up_to.short()
         ),
         EventBody::HoldPlaced(placed) => {
@@ -426,10 +439,10 @@ pub fn event_view(
         | EventBody::MemberJoined(_)
         | EventBody::DeviceProfile(_)
         | EventBody::ForkAnnounced(_)
-        | EventBody::ItemCreated(_)
-        | EventBody::ItemEdited(_)
-        | EventBody::ItemMoved(_)
-        | EventBody::ItemLinked(_)
+        | EventBody::TaskCreated(_)
+        | EventBody::TaskEdited(_)
+        | EventBody::TaskMoved(_)
+        | EventBody::TaskLinked(_)
         | EventBody::ItemArchived(_)
         | EventBody::ItemUnarchived(_)
         | EventBody::Commented(_)
@@ -454,8 +467,8 @@ pub fn event_view(
         kind: event.content.body.name().to_string(),
         item,
         title: item
-            .and_then(|id| state.task(id))
-            .map(|view| view.title().to_string()),
+            .and_then(|id| state.item(id))
+            .map(|item| item.title().to_string()),
         summary: describe(&event.content.body),
         outcome,
         verified,
@@ -520,4 +533,9 @@ mod tests {
             "1 turn in 0.0s, tokens not reported, cost not reported, 0 tool calls"
         );
     }
+}
+
+/// `#k3f7a2`: an item, a task or a bundle, as text names it.
+fn item_label(id: &impl HashId) -> String {
+    format!("#{}", id.short())
 }

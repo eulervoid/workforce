@@ -5,9 +5,9 @@
 
 use std::collections::BTreeSet;
 
-use crate::id::{CommentId, ItemId, PrefixError, PrefixIndex, SessionId, resolve_prefix};
+use crate::id::{CommentId, ItemId, PrefixError, PrefixIndex, SessionId, TaskId, resolve_prefix};
 use crate::identity::{AgentId, PrincipalKey};
-use crate::item::{Item, Task, WrittenIn};
+use crate::item::{Item, WrittenIn};
 use crate::refs::{Mention, Token};
 use crate::session::Session;
 use crate::state::State;
@@ -68,7 +68,7 @@ impl State {
     pub fn resolver(&self) -> Resolver<'_> {
         Resolver {
             state: self,
-            items: PrefixIndex::new(self.tasks_including_archived().map(Task::id)),
+            items: PrefixIndex::new(self.items().map(Item::id)),
             sessions: PrefixIndex::new(self.sessions().map(Session::id)),
         }
     }
@@ -129,6 +129,15 @@ impl Resolver<'_> {
         self.items.resolve(prefix)
     }
 
+    /// Resolves the id prefix of a task, as [`Resolver::item`] does; an item that is not a task
+    /// matches nothing here.
+    pub fn task(&self, prefix: &str) -> Result<TaskId, PrefixError> {
+        let item = self.item(prefix)?;
+        self.state
+            .task_id(item)
+            .ok_or_else(|| PrefixError::NotFound(prefix.to_ascii_lowercase()))
+    }
+
     /// Resolves a session id prefix the same way.
     pub fn session(&self, prefix: &str) -> Result<SessionId, PrefixError> {
         self.sessions.resolve(prefix)
@@ -144,9 +153,9 @@ impl Resolver<'_> {
         let item = self.item(item_prefix)?;
         let comments = self
             .state
-            .task_including_archived(item)
+            .item(item)
             .into_iter()
-            .flat_map(|item| item.item().comments().keys().copied());
+            .flat_map(|item| item.comments().keys().copied());
         let comment = resolve_prefix(comment_prefix, comments)?;
         Ok((item, comment))
     }
@@ -179,9 +188,9 @@ fn tokens_of(item: &Item) -> impl Iterator<Item = (WrittenIn, &Vec<Token>)> {
 
 impl State {
     /// Items, and comments on other items, referenced from the body and comments of `item`.
-    pub fn references_from(&self, item: &Task) -> BTreeSet<Reference> {
+    pub fn references_from(&self, item: &Item) -> BTreeSet<Reference> {
         let resolver = self.resolver();
-        tokens_of(item.item())
+        tokens_of(item)
             .flat_map(|(_, tokens)| tokens)
             .filter_map(|token| resolver.reference(token))
             .filter(|reference| reference.item() != item.id())
@@ -192,8 +201,8 @@ impl State {
     pub fn backlinks(&self, target: ItemId) -> Vec<Backlink> {
         let resolver = self.resolver();
         let mut backlinks = BTreeSet::new();
-        for item in self.live_tasks().filter(|item| item.id() != target) {
-            for (written_in, tokens) in tokens_of(item.item()) {
+        for item in self.live_items().filter(|item| item.id() != target) {
+            for (written_in, tokens) in tokens_of(item) {
                 for reference in tokens.iter().filter_map(|token| resolver.reference(token)) {
                     if reference.item() == target {
                         backlinks.insert(Backlink {
@@ -211,9 +220,9 @@ impl State {
     }
 
     /// Everyone mentioned in the body and comments of `item`.
-    pub fn mentions_in(&self, item: &Task) -> BTreeSet<MentionTarget> {
+    pub fn mentions_in(&self, item: &Item) -> BTreeSet<MentionTarget> {
         let resolver = self.resolver();
-        tokens_of(item.item())
+        tokens_of(item)
             .flat_map(|(_, tokens)| tokens)
             .filter_map(|token| match token {
                 Token::Mention(mention) => resolver.mention(mention),
@@ -228,8 +237,8 @@ impl State {
     pub fn mentions_of(&self, target: &MentionTarget) -> Vec<Source> {
         let resolver = self.resolver();
         let mut sources = Vec::new();
-        for item in self.live_tasks() {
-            for (written_in, tokens) in tokens_of(item.item()) {
+        for item in self.live_items() {
+            for (written_in, tokens) in tokens_of(item) {
                 let mentioned = tokens.iter().any(|token| match token {
                     Token::Mention(mention) => resolver.mention(mention).as_ref() == Some(target),
                     Token::ItemRef(_) | Token::CommentRef { .. } => false,

@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
 use crate::autonomy::{Autonomy, StartMode};
-use crate::event::{AgentDefined, DeviceProfile, EventBody, ItemCreated};
-use crate::id::ItemId;
+use crate::event::{AgentDefined, DeviceProfile, EventBody, TaskCreated};
+use crate::id::TaskId;
 use crate::identity::AgentId;
 use crate::name::{AgentName, HarnessName, LaneName, Requirement};
 use crate::recovery::Recovery;
@@ -46,10 +46,10 @@ fn profile(hardware: &str, agents: &[(&str, u32)], max_sessions: u32) -> EventBo
 }
 
 fn task_requiring(title: &str, requires: &[&str]) -> EventBody {
-    let EventBody::ItemCreated(created) = create(title) else {
+    let EventBody::TaskCreated(created) = create(title) else {
         unreachable!()
     };
-    EventBody::ItemCreated(ItemCreated {
+    EventBody::TaskCreated(TaskCreated {
         requires: requires
             .iter()
             .map(|name| Requirement::new(*name).unwrap())
@@ -106,12 +106,12 @@ fn an_agent_is_offered_the_ready_items_of_its_lanes_most_urgent_first() {
     scene.apply(create("first"));
     scene.apply(create("second"));
     let mut urgent = create("urgent");
-    if let EventBody::ItemCreated(created) = &mut urgent {
+    if let EventBody::TaskCreated(created) = &mut urgent {
         created.priority = Some(crate::item::Priority::P0);
     }
     scene.apply(urgent);
     let mut elsewhere = create("in another lane");
-    if let EventBody::ItemCreated(created) = &mut elsewhere {
+    if let EventBody::TaskCreated(created) = &mut elsewhere {
         created.lane = Some(crate::name::LaneName::supervision());
     }
     scene.apply(elsewhere);
@@ -154,17 +154,17 @@ fn an_item_a_session_holds_is_not_offered() {
 fn sessions_that_do_not_finish_are_retried_as_the_recovery_level_says() {
     let mut scene = Scene::new();
     scene.apply(agent("coder", &["default"], &[], StartMode::Auto));
-    let twice: ItemId = scene.apply(create("released twice")).id().into();
-    let thrice: ItemId = scene.apply(create("fails three times")).id().into();
-    let interrupted: ItemId = scene.apply(create("interrupted")).id().into();
-    let fragile: ItemId = scene.apply(create("fragile")).id().into();
+    let twice: TaskId = scene.apply(create("released twice")).id().into();
+    let thrice: TaskId = scene.apply(create("fails three times")).id().into();
+    let interrupted: TaskId = scene.apply(create("interrupted")).id().into();
+    let fragile: TaskId = scene.apply(create("fragile")).id().into();
     scene.apply(edit(
         fragile,
         crate::event::Change::RecoveryLevel(Some("none".parse().unwrap())),
     ));
     scene.apply(create("untouched"));
 
-    let end = |scene: &mut Scene, item: ItemId, reason: EndReason| {
+    let end = |scene: &mut Scene, item: TaskId, reason: EndReason| {
         let session = scene.apply(start_session("coder", item)).id().into();
         scene.apply(end_session(session, reason));
     };
@@ -204,7 +204,7 @@ fn sessions_that_do_not_finish_are_retried_as_the_recovery_level_says() {
 fn sessions_the_machine_ended_are_not_attempts() {
     let mut scene = Scene::new();
     scene.apply(agent("coder", &["default"], &[], StartMode::Auto));
-    let task: ItemId = scene.apply(create("stranded")).id().into();
+    let task: TaskId = scene.apply(create("stranded")).id().into();
     scene.apply(edit(
         task,
         crate::event::Change::RecoveryLevel(Some("none".parse().unwrap())),
@@ -229,7 +229,7 @@ fn sessions_the_machine_ended_are_not_attempts() {
 fn sessions_that_lost_their_claim_are_not_attempts() {
     let mut scene = Scene::new();
     scene.apply(agent("coder", &["default"], &[], StartMode::Auto));
-    let task: ItemId = scene.apply(create("contested")).id().into();
+    let task: TaskId = scene.apply(create("contested")).id().into();
     scene.apply(edit(
         task,
         crate::event::Change::RecoveryLevel(Some("none".parse().unwrap())),
@@ -258,8 +258,8 @@ fn a_slot_is_free_while_neither_the_device_nor_the_agent_is_full() {
     );
     scene.apply(profile("", &[("coder", 2)], 2));
     assert!(scene.state.has_free_slot(device, &coder));
-    let first: ItemId = scene.apply(create("one")).id().into();
-    let second: ItemId = scene.apply(create("two")).id().into();
+    let first: TaskId = scene.apply(create("one")).id().into();
+    let second: TaskId = scene.apply(create("two")).id().into();
     scene.apply(start_session("coder", first));
     assert!(scene.state.has_free_slot(device, &coder));
     scene.apply(start_session("coder", second));
@@ -302,7 +302,7 @@ fn a_diagnosis_comes_between_a_failure_and_the_next_attempt() {
         principal: scene.fixture.founder.key(),
         name: AgentName::new("doctor").unwrap(),
     };
-    let item: ItemId = scene.apply(create("flaky")).id().into();
+    let item: TaskId = scene.apply(create("flaky")).id().into();
     scene.apply(edit(
         item,
         crate::event::Change::RecoveryLevel(Some("diagnose".parse().unwrap())),
@@ -356,10 +356,10 @@ fn a_diagnosis_comes_between_a_failure_and_the_next_attempt() {
 }
 
 fn with_priority(body: EventBody, priority: crate::item::Priority) -> EventBody {
-    let EventBody::ItemCreated(created) = body else {
+    let EventBody::TaskCreated(created) = body else {
         unreachable!()
     };
-    EventBody::ItemCreated(ItemCreated {
+    EventBody::TaskCreated(TaskCreated {
         priority: Some(priority),
         ..created
     })
@@ -367,17 +367,17 @@ fn with_priority(body: EventBody, priority: crate::item::Priority) -> EventBody 
 
 impl Scene {
     /// Works on the item in a session that ends as `reason`.
-    fn work(&mut self, item: ItemId, reason: EndReason) {
+    fn work(&mut self, item: TaskId, reason: EndReason) {
         let session = self.apply(start_session("coder", item)).id().into();
         self.apply(end_session(session, reason));
     }
 
     /// Submits the item and has its review send it back with an open change request.
-    fn send_back(&mut self, item: ItemId) {
+    fn send_back(&mut self, item: TaskId) {
         self.send_back_with(item, change_request(item, "add a test"));
     }
 
-    fn send_back_with(&mut self, item: ItemId, open_comment: EventBody) {
+    fn send_back_with(&mut self, item: TaskId, open_comment: EventBody) {
         self.work(item, EndReason::Submitted);
         self.apply(open_comment);
         self.apply(verdict(item, None, Verdict::RequestChanges));
@@ -389,7 +389,7 @@ fn work_sent_back_by_review_goes_before_older_untouched_work() {
     let mut scene = Scene::new();
     scene.apply(agent("coder", &["default"], &[], StartMode::Auto));
     scene.apply(create_reviewed("untouched", "standard"));
-    let sent_back: ItemId = scene
+    let sent_back: TaskId = scene
         .apply(create_reviewed("sent back", "standard"))
         .id()
         .into();
@@ -402,11 +402,11 @@ fn started_work_goes_before_older_untouched_work_and_after_work_sent_back() {
     let mut scene = Scene::new();
     scene.apply(agent("coder", &["default"], &[], StartMode::Auto));
     scene.apply(create_reviewed("untouched", "standard"));
-    let started: ItemId = scene
+    let started: TaskId = scene
         .apply(create_reviewed("released", "standard"))
         .id()
         .into();
-    let sent_back: ItemId = scene
+    let sent_back: TaskId = scene
         .apply(create_reviewed("sent back", "standard"))
         .id()
         .into();
@@ -424,18 +424,18 @@ fn within_a_group_fewer_unchecked_steps_go_first_then_more_checked_ones() {
         "- [ ] a\n- [ ] b\n- [ ] c\n",
     ));
     scene.apply(create_with_body("one to do", "- [ ] a\n"));
-    let barely: ItemId = scene
+    let barely: TaskId = scene
         .apply(create_with_body("started, one to do", "- [ ] a\n"))
         .id()
         .into();
-    let mostly: ItemId = scene
+    let mostly: TaskId = scene
         .apply(create_with_body(
             "started, one to do of three",
             "- [x] a\n- [x] b\n- [ ] c\n",
         ))
         .id()
         .into();
-    let long: ItemId = scene
+    let long: TaskId = scene
         .apply(create_with_body("started, two to do", "- [ ] a\n- [ ] b\n"))
         .id()
         .into();
@@ -458,7 +458,7 @@ fn within_a_group_fewer_unchecked_steps_go_first_then_more_checked_ones() {
 fn priority_goes_before_how_far_the_work_got() {
     let mut scene = Scene::new();
     scene.apply(agent("coder", &["default"], &[], StartMode::Auto));
-    let sent_back: ItemId = scene
+    let sent_back: TaskId = scene
         .apply(with_priority(
             create_reviewed("sent back", "standard"),
             crate::item::Priority::P3,
@@ -475,7 +475,7 @@ fn work_sent_back_with_an_open_check_failure_goes_before_older_untouched_work() 
     let mut scene = Scene::new();
     scene.apply(agent("coder", &["default"], &[], StartMode::Auto));
     scene.apply(create_reviewed("untouched", "standard"));
-    let sent_back: ItemId = scene
+    let sent_back: TaskId = scene
         .apply(create_reviewed("sent back", "standard"))
         .id()
         .into();

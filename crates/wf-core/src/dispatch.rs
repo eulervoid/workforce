@@ -10,7 +10,7 @@ use crate::event::DeviceProfile;
 use crate::graph::DependencyGraph;
 use crate::id::SessionId;
 use crate::identity::{AgentId, DeviceKey};
-use crate::item::{ItemState, Task};
+use crate::item::{Task, TaskState};
 use crate::name::Requirement;
 use crate::review::ReviewStatus;
 use crate::session::SessionRole;
@@ -188,7 +188,7 @@ impl State {
             .next()
             .is_some_and(|first| expired.contains(&first.id()))
             && claimants.all(|claimant| expired.contains(&claimant.id()));
-        item.state() == ItemState::Active
+        item.state() == TaskState::Active
             && held_only_by_expired
             && !item.item().has_open_blocker()
             && self.unfinished_dependencies(graph, item.id()).is_empty()

@@ -5,7 +5,7 @@ use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{ArgGroup, Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use wf_core::autonomy::{Autonomy, PermissionMode, StartMode};
 use wf_core::graph::Readiness;
-use wf_core::item::{ItemState, Priority};
+use wf_core::item::{Priority, TaskState};
 use wf_core::name::{
     AgentName, CommandName, HarnessName, Label, LaneName, RecoveryLevelName, Requirement,
     ReviewLevelName, ReviewStepName,
@@ -867,8 +867,8 @@ pub struct ItemMoveArgs {
 }
 
 /// The states, as `--state` takes them: the values complete and show in `--help`.
-fn item_state_parser() -> impl TypedValueParser<Value = ItemState> {
-    PossibleValuesParser::new(ItemState::ALL.map(ItemState::name))
+fn item_state_parser() -> impl TypedValueParser<Value = TaskState> {
+    PossibleValuesParser::new(TaskState::ALL.map(TaskState::name))
         .map(|name| name.parse().expect("every possible value is a state"))
 }
 
@@ -914,7 +914,7 @@ pub struct ItemAddArgs {
 pub struct ItemFilterArgs {
     /// Only items in these states, such as `draft,open`.
     #[arg(long, value_delimiter = ',', value_parser = item_state_parser())]
-    pub state: Vec<ItemState>,
+    pub state: Vec<TaskState>,
     /// Only items with this label.
     #[arg(long)]
     pub label: Option<Label>,

@@ -7,7 +7,7 @@ use crate::render;
 use crate::view::{Flag, HoldScopeView, HoldView};
 use jiff::tz::TimeZone;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
-use wf_core::id::{CommentId, HashId, ItemId, SessionId};
+use wf_core::id::{CommentId, HashId, SessionId, TaskId};
 use wf_harness::Permission;
 
 #[test]
@@ -277,7 +277,7 @@ fn a_click_on_the_strip_brings_both_panes_back() {
 #[test]
 fn an_item_detail_shows_the_item_as_wf_item_show_prints_it() {
     let mut app = app();
-    let spans = ItemId::from_bytes([2; 32]);
+    let spans = TaskId::from_bytes([2; 32]);
     app.open_item(spans);
     let mut snapshot = snapshot();
     snapshot.in_view = Some(item_in_view(
@@ -329,7 +329,7 @@ fn enter_on_what_waits_opens_the_item_with_its_notice_in_view() {
 #[test]
 fn scrolling_stops_at_the_end_of_a_detail() {
     let mut app = app();
-    let spans = ItemId::from_bytes([2; 32]);
+    let spans = TaskId::from_bytes([2; 32]);
     app.open_item(spans);
     let mut snapshot = snapshot();
     let text: String = (1..=12).map(|line| format!("line {line}\n")).collect();
@@ -540,7 +540,7 @@ fn a_blocker_is_answered_in_the_footer() {
     assert_eq!(
         press(&mut app, KeyCode::Enter),
         Some(Effect::Resolve {
-            item: ItemId::from_bytes([2; 32]),
+            item: TaskId::from_bytes([2; 32]),
             blocker: CommentId::from_bytes([21; 32]),
             text: "Keep it on ParseError".to_owned(),
         })
@@ -562,7 +562,7 @@ fn pasted_text_goes_into_the_prompt_with_line_breaks_as_spaces() {
     assert_eq!(
         press(&mut app, KeyCode::Enter),
         Some(Effect::Resolve {
-            item: ItemId::from_bytes([2; 32]),
+            item: TaskId::from_bytes([2; 32]),
             blocker: CommentId::from_bytes([21; 32]),
             text: "a x y".to_owned(),
         })
@@ -609,7 +609,7 @@ fn ctrl_g_carries_what_is_typed_into_the_editor() {
     assert_eq!(
         app.key(ctrl_g),
         Some(Effect::ResolveInEditor {
-            item: ItemId::from_bytes([2; 32]),
+            item: TaskId::from_bytes([2; 32]),
             blocker: CommentId::from_bytes([21; 32]),
             text: "Keep itg".to_owned(),
         })
@@ -618,7 +618,7 @@ fn ctrl_g_carries_what_is_typed_into_the_editor() {
     assert_eq!(
         press(&mut app, KeyCode::Char('R')),
         Some(Effect::ResolveInEditor {
-            item: ItemId::from_bytes([2; 32]),
+            item: TaskId::from_bytes([2; 32]),
             blocker: CommentId::from_bytes([21; 32]),
             text: String::new(),
         }),
@@ -632,7 +632,7 @@ fn ctrl_g_carries_what_is_typed_into_the_editor() {
     assert_eq!(
         app.key(ctrl_g),
         Some(Effect::CommentInEditor {
-            item: ItemId::from_bytes([2; 32]),
+            item: TaskId::from_bytes([2; 32]),
             text: "Longer than a line".to_owned(),
         })
     );
@@ -642,7 +642,7 @@ fn ctrl_g_carries_what_is_typed_into_the_editor() {
 #[test]
 fn a_review_asks_for_the_verdict_and_offers_the_diff_first() {
     let mut app = app();
-    let archive = ItemId::from_bytes([3; 32]);
+    let archive = TaskId::from_bytes([3; 32]);
     press(&mut app, KeyCode::Char('j'));
     press(&mut app, KeyCode::Char('j'));
     assert_eq!(press(&mut app, KeyCode::Char('v')), None);

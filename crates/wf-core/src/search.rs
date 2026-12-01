@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use crate::id::{CommentId, HashId, ItemId, MIN_PREFIX_LEN};
+use crate::id::{CommentId, HashId, MIN_PREFIX_LEN, TaskId};
 use crate::identity::Actor;
 use crate::item::{Task, TaskEntry};
 use crate::state::State;
@@ -44,7 +44,7 @@ impl Query {
         &self.words
     }
 
-    fn matches_id(word: &str, id: ItemId) -> bool {
+    fn matches_id(word: &str, id: TaskId) -> bool {
         let prefix = word.strip_prefix('#').unwrap_or(word);
         prefix.len() >= MIN_PREFIX_LEN && id.to_base32().starts_with(prefix)
     }

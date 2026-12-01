@@ -7,8 +7,8 @@ comments and questions, the sessions that worked on it, the review, the merge.
 ## Adding items
 
 ```sh
-wf item add                      # write it in $VISUAL or $EDITOR
-wf item add --title "Parse durations in policy" --priority P1 --body "$(cat <<'EOF'
+wf task add                      # write it in $VISUAL or $EDITOR
+wf task add --title "Parse durations in policy" --priority P1 --body "$(cat <<'EOF'
 Accept `2h`, `30m` and `1h30m` wherever the policy takes a duration.
 
 - [ ] Parse durations with humantime
@@ -37,10 +37,10 @@ can run in parallel, need a different review level or different capabilities.
 | `--requires` | what an agent or machine needs to take it, such as `rust` or `gpu`; repeat for several |
 | `--review` | its review level, such as `light` or `critical` |
 | `--recovery` | what happens when a session ends without finishing, such as `diagnose` |
-| `--draft` | hold it back: nothing starts it until `wf item open` |
+| `--draft` | hold it back: nothing starts it until `wf task open` |
 | `--edit` | open the editor, filled in with the flags given |
 
-`wf item edit <item>` changes an item, in the editor or with the same flags (`--add-label`,
+`wf task edit <item>` changes an item, in the editor or with the same flags (`--add-label`,
 `--remove-requires`, `--review default` and so on).
 
 Items are named by the start of their id, as `#k3f7ab` (`k3f7` is enough while it is unique). Every
@@ -63,10 +63,10 @@ Agents and the daemon move items into `active` and `review` and, after the merge
 them with verbs:
 
 ```sh
-wf item open k3f7 a8c2           # release drafts, or reopen items
-wf item draft k3f7               # hold back as a draft
-wf item done k3f7                # finish without a session
-wf item cancel k3f7              # cancel; a session on it stops after its turn
+wf task open k3f7 a8c2           # release drafts, or reopen items
+wf task draft k3f7               # hold back as a draft
+wf task done k3f7                # finish without a session
+wf task cancel k3f7              # cancel; a session on it stops after its turn
 ```
 
 Each takes `--note` to say why.
@@ -74,8 +74,8 @@ Each takes `--note` to say why.
 ## Dependencies
 
 ```sh
-wf item link k3f7 --depends-on a8c2         # k3f7 cannot start before a8c2 is done
-wf item link k3f7 --remove-depends-on a8c2
+wf task link k3f7 --depends-on a8c2         # k3f7 cannot start before a8c2 is done
+wf task link k3f7 --remove-depends-on a8c2
 ```
 
 An open item is **ready** when all its dependencies are done and no blocker is open. It is
@@ -85,20 +85,20 @@ to remove the dependency or cancel the item.
 ## Finding items
 
 ```sh
-wf item list                     # the live items
-wf item list --ready             # what can be worked on now
-wf item list --ready --for ada   # what agent ada would be given on this machine
-wf item list --blocked           # waiting on dependencies; --stranded: a dependency was cancelled
-wf item list --state draft,open --label parser --group-by priority
-wf item list --state done --sort merged   # what went into the target last, at the bottom
-wf item search packed-refs       # by words in titles, bodies and comments; all words must occur
-wf item search nudges --state open --label parser   # narrowed by the list's filters
-wf item show k3f7                # the item, its comments, links, review and history
+wf task list                     # the live items
+wf task list --ready             # what can be worked on now
+wf task list --ready --for ada   # what agent ada would be given on this machine
+wf task list --blocked           # waiting on dependencies; --stranded: a dependency was cancelled
+wf task list --state draft,open --label parser --group-by priority
+wf task list --state done --sort merged   # what went into the target last, at the bottom
+wf task search packed-refs       # by words in titles, bodies and comments; all words must occur
+wf task search nudges --state open --label parser   # narrowed by the list's filters
+wf task show k3f7                # the item, its comments, links, review and history
 wf mentions @ada/grace           # where someone is mentioned
 wf mentions read k3f7            # read, nothing to do: its mentions leave your inbox
 ```
 
-`wf item search` ignores case. Items with the words in the title come first, then in the body, then
+`wf task search` ignores case. Items with the words in the title come first, then in the body, then
 only in comments; an item id (`#k3f7`) in the query finds that item. Under each item it shows the line
 of each field that matched, with the words highlighted, and the author for a comment. Archived items
 are included with `--archived`.
@@ -135,7 +135,7 @@ needs no restart. An agent with no live session finds the mentions in the brief 
 comment that mentions you (`@ada`) waits in `wf inbox` until you act on its item: comment, edit or
 move it.
 
-`wf item check k3f7 1 3` ticks steps 1 and 3 without a comment; `--remove` unticks them.
+`wf task check k3f7 1 3` ticks steps 1 and 3 without a comment; `--remove` unticks them.
 
 ## Blockers and change requests
 
@@ -161,8 +161,8 @@ Blockers that wait on you are in `wf inbox` and the dashboard, where `r` answers
 ## Archiving
 
 ```sh
-wf item archive k3f7             # hide a done or cancelled item from lists; its history stays
-wf item archive --done           # archive every done item; --cancelled for the cancelled ones
-wf item list --archived          # the live items, then the archived
-wf item unarchive k3f7
+wf task archive k3f7             # hide a done or cancelled item from lists; its history stays
+wf task archive --done           # archive every done item; --cancelled for the cancelled ones
+wf task list --archived          # the live items, then the archived
+wf task unarchive k3f7
 ```

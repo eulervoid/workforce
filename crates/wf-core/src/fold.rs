@@ -4,12 +4,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::crdt::{Lww, Stamp};
-use crate::event::{Change, CommentKind, Event, EventBody, InviteKind, ItemLinked};
+use crate::event::{Change, CommentKind, Event, EventBody, InviteKind, TaskLinked};
 use crate::hold::Hold;
-use crate::id::{CommentId, EventId, ItemId, SessionId};
+use crate::id::{CommentId, EventId, HashId, ItemId, SessionId, TaskId};
 use crate::identity::DeviceKey;
 use crate::identity::{Actor, AgentId, Role};
-use crate::item::{Comment, ItemState, Merge, MergeClaim, Resolved, Review, Task};
+use crate::item::{Comment, Merge, MergeClaim, Resolved, Review, Task, TaskState};
 use crate::refs;
 use crate::session::CommitId;
 use crate::session::{Ended, Session, Verdict};
@@ -340,7 +340,7 @@ impl State {
                 let session = SessionId::from(id);
                 workforce
                     .sessions_by_item
-                    .entry(started.item)
+                    .entry(started.task)
                     .or_default()
                     .insert(session);
                 workforce.sessions.insert(
@@ -351,7 +351,7 @@ impl State {
                             principal: workforce.canonical(&content.actor.principal()),
                             name: started.agent.clone(),
                         },
-                        item: started.item,
+                        task: started.task,
                         role: started.role.clone(),
                         device: content.author,
                         started: stamp,
@@ -388,7 +388,7 @@ impl State {
                 }
             }
             EventBody::Reviewed(review) => {
-                if let Some(item) = workforce.tasks.get_mut(&review.item) {
+                if let Some(item) = workforce.tasks.get_mut(&review.task) {
                     item.item.touch(stamp, &content.actor);
                     // Requesting changes sends the work back: the item is open for the next
                     // session, in the same event. Whether the type still uses `open` is not
@@ -398,7 +398,7 @@ impl State {
                     if review.verdict == Verdict::RequestChanges
                         && review.round_limit_reached.is_none()
                     {
-                        item.state.set(ItemState::Open, stamp);
+                        item.state.set(TaskState::Open, stamp);
                     }
                     item.verdicts.insert(
                         id,
@@ -413,7 +413,7 @@ impl State {
                 }
             }
             EventBody::Merged(merged) => {
-                if let Some(item) = workforce.tasks.get_mut(&merged.item) {
+                if let Some(item) = workforce.tasks.get_mut(&merged.task) {
                     item.item.touch(stamp, &content.actor);
                     item.merges.insert(
                         id,
@@ -426,7 +426,7 @@ impl State {
                     );
                 }
                 if let Some(onto) = merged.onto {
-                    let cause = MoveCause::Merge { item: merged.item };
+                    let cause = MoveCause::Merge { task: merged.task };
                     workforce.move_target(merged.commit, onto, cause, content.author, stamp);
                 }
             }
@@ -435,12 +435,12 @@ impl State {
                 workforce.move_target(moved.commit, moved.onto, cause, content.author, stamp);
             }
             EventBody::CheckRun(run) => {
-                if let Some(item) = workforce.tasks.get_mut(&run.item) {
+                if let Some(item) = workforce.tasks.get_mut(&run.task) {
                     item.check_runs.insert(id, run.clone());
                 }
             }
             EventBody::MergeClaimed(claimed) => {
-                if let Some(item) = workforce.tasks.get_mut(&claimed.item) {
+                if let Some(item) = workforce.tasks.get_mut(&claimed.task) {
                     item.merge_claims.insert(
                         id,
                         MergeClaim {
@@ -451,43 +451,46 @@ impl State {
                     );
                 }
             }
-            EventBody::ItemCreated(created) => {
-                let item_id = ItemId::from(id);
+            EventBody::TaskCreated(created) => {
+                let item_id = TaskId::from(id);
                 workforce.tasks.insert(
                     item_id,
                     Task::new(item_id, content.actor.clone(), stamp, created),
                 );
             }
-            EventBody::ItemEdited(edited) => {
-                if let Some(item) = workforce.tasks.get_mut(&edited.item) {
+            EventBody::TaskEdited(edited) => {
+                if let Some(item) = workforce.tasks.get_mut(&edited.task) {
                     item.item.touch(stamp, &content.actor);
                     for change in &edited.changes {
                         apply_change(item, change, stamp, &content.actor);
                     }
                 }
             }
-            EventBody::ItemMoved(moved) => {
-                if let Some(item) = workforce.tasks.get_mut(&moved.item) {
+            EventBody::TaskMoved(moved) => {
+                if let Some(item) = workforce.tasks.get_mut(&moved.task) {
                     item.item.touch(stamp, &content.actor);
                     item.state.set(moved.to, stamp);
                 }
             }
-            EventBody::ItemLinked(ItemLinked { item, depends_on }) => {
+            EventBody::TaskLinked(TaskLinked {
+                task: item,
+                depends_on,
+            }) => {
                 if let Some(item) = workforce.tasks.get_mut(item) {
                     item.item.touch(stamp, &content.actor);
                     item.depends_on.apply(depends_on, stamp);
                 }
             }
             EventBody::ItemArchived(reference) => {
-                if let Some(item) = workforce.tasks.get_mut(&reference.item) {
-                    item.item.touch(stamp, &content.actor);
-                    item.item.archived.set(Some(content.hlc), stamp);
+                if let Some(item) = workforce.item_mut(reference.item) {
+                    item.touch(stamp, &content.actor);
+                    item.archived.set(Some(content.hlc), stamp);
                 }
             }
             EventBody::ItemUnarchived(reference) => {
-                if let Some(item) = workforce.tasks.get_mut(&reference.item) {
-                    item.item.touch(stamp, &content.actor);
-                    item.item.archived.set(None, stamp);
+                if let Some(item) = workforce.item_mut(reference.item) {
+                    item.touch(stamp, &content.actor);
+                    item.archived.set(None, stamp);
                 }
             }
             EventBody::HoldPlaced(placed) => {
@@ -556,7 +559,8 @@ impl State {
 impl Workforce {
     /// The item with this id, whatever its kind.
     fn item_mut(&mut self, id: ItemId) -> Option<&mut crate::item::Item> {
-        self.tasks.get_mut(&id).map(|task| &mut task.item)
+        let task = TaskId::from_bytes(*id.as_bytes());
+        self.tasks.get_mut(&task).map(|task| &mut task.item)
     }
 
     /// Binds `device` to the principal of `binding`, unless an earlier binding bound it already.
@@ -618,7 +622,7 @@ impl Workforce {
         self.target_chain = target::chain(&self.target_moves);
         let lost = target::lost(&self.target_moves, &self.target_chain);
         for step in self.target_moves.values() {
-            if let MoveCause::Merge { item } = step.cause
+            if let MoveCause::Merge { task: item } = step.cause
                 && let Some(merge) = self
                     .tasks
                     .get_mut(&item)

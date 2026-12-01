@@ -1,8 +1,8 @@
 use crate::event::EventBody;
-use crate::id::{ItemId, SessionId};
+use crate::id::{SessionId, TaskId};
 use crate::identity::{Actor, AgentId};
 use crate::inbox::PrincipalReviewReason;
-use crate::item::ItemState;
+use crate::item::TaskState;
 use crate::lifecycle::Rounds;
 use crate::lifecycle::TurnOutcome;
 use crate::name::AgentName;
@@ -50,21 +50,21 @@ impl Scene {
     }
 
     /// A task with a review level, submitted by `coder` at `commit(1)` and now in review.
-    fn submitted(&mut self, level: &str) -> ItemId {
+    fn submitted(&mut self, level: &str) -> TaskId {
         let item = self.apply(create_reviewed("work", level)).id().into();
         self.submit(item, commit(1));
         item
     }
 
     /// As the daemon writes a submission: the item moves to review, then the session ends.
-    fn submit(&mut self, item: ItemId, commit: CommitId) {
+    fn submit(&mut self, item: TaskId, commit: CommitId) {
         let session: SessionId = self.apply(start_session("coder", item)).id().into();
-        self.apply(moved(item, ItemState::Review));
+        self.apply(moved(item, TaskState::Review));
         self.apply(submit_session(session, commit));
     }
 
     /// A verdict given by `reviewer` from a review session of `commit(1)`, which it then ends.
-    fn agent_verdict(&mut self, item: ItemId, verdict_given: Verdict) {
+    fn agent_verdict(&mut self, item: TaskId, verdict_given: Verdict) {
         self.step_verdict("reviewer", item, None, verdict_given);
     }
 
@@ -73,7 +73,7 @@ impl Scene {
     fn step_verdict(
         &mut self,
         agent: &str,
-        item: ItemId,
+        item: TaskId,
         step: Option<&str>,
         verdict_given: Verdict,
     ) {
@@ -85,7 +85,7 @@ impl Scene {
     fn review_as(
         &mut self,
         agent: &str,
-        item: ItemId,
+        item: TaskId,
         reviewed: CommitId,
         step: Option<&str>,
         verdict_given: Verdict,
@@ -96,7 +96,7 @@ impl Scene {
             .into();
         let actor = self.fixture.agent_actor(agent, session);
         let body = EventBody::Reviewed(crate::event::Reviewed {
-            item,
+            task: item,
             commit: Some(reviewed),
             verdict: verdict_given,
             because: None,
@@ -153,7 +153,7 @@ steps = [
         scene
     }
 
-    fn status(&self, item: ItemId) -> Option<ReviewStatus> {
+    fn status(&self, item: TaskId) -> Option<ReviewStatus> {
         self.state.review_status(item)
     }
 
@@ -357,12 +357,12 @@ fn requested_changes_end_the_review_and_a_new_commit_starts_it_again() {
 fn requesting_changes_reopens_the_item_in_the_same_event() {
     let mut scene = Scene::new();
     let item = scene.submitted("standard");
-    scene.apply(moved(item, ItemState::Review));
+    scene.apply(moved(item, TaskState::Review));
     scene.apply(verdict(item, commit(1), Verdict::RequestChanges));
     let Some(crate::item::TaskEntry::Live(live)) = scene.state.task(item) else {
         panic!("the item is live")
     };
-    assert_eq!(live.state(), ItemState::Open);
+    assert_eq!(live.state(), TaskState::Open);
 }
 
 #[test]
@@ -383,7 +383,7 @@ fn approved_work_and_work_without_review_wait_for_the_merge() {
     let running = scene.apply(create("still going")).id().into();
     scene.apply(start_session("coder", running));
 
-    let pending = |state: &State| -> Vec<(ItemId, CommitId)> {
+    let pending = |state: &State| -> Vec<(TaskId, CommitId)> {
         let mut pending: Vec<_> = state
             .pending_merges()
             .into_iter()
@@ -405,7 +405,7 @@ fn approved_work_and_work_without_review_wait_for_the_merge() {
         expected,
         "merged work waits for its merge to move it"
     );
-    scene.apply(moved(reviewed, ItemState::Done));
+    scene.apply(moved(reviewed, TaskState::Done));
     assert_eq!(pending(&scene.state), [(unreviewed, commit(3))]);
 }
 
@@ -635,7 +635,7 @@ mod inbox {
     #[test]
     fn what_waits_on_a_person_is_listed_newest_first() {
         let mut scene = Scene::new();
-        let asking: ItemId = scene.apply(create("parse durations")).id().into();
+        let asking: TaskId = scene.apply(create("parse durations")).id().into();
 
         let careful = scene.submitted("critical");
         assert!(
@@ -722,7 +722,7 @@ fn work_without_commits_is_reviewed_and_finished_by_its_approval() {
         .id()
         .into();
     let session: SessionId = scene.apply(start_session("coder", finding)).id().into();
-    scene.apply(moved(finding, ItemState::Review));
+    scene.apply(moved(finding, TaskState::Review));
     scene.apply(end_session(session, EndReason::Submitted));
     assert_eq!(scene.status(finding), Some(awaiting_human()));
     assert!(scene.state.finished_reviews().is_empty());
@@ -735,7 +735,7 @@ fn work_without_commits_is_reviewed_and_finished_by_its_approval() {
     assert_eq!(scene.state.finished_reviews(), [finding]);
     assert!(scene.state.pending_merges().is_empty());
 
-    scene.apply(moved(finding, ItemState::Done));
+    scene.apply(moved(finding, TaskState::Done));
     assert!(scene.state.finished_reviews().is_empty());
 }
 
@@ -748,7 +748,7 @@ fn merged_work_is_finished_by_the_daemon_and_waits_on_nobody() {
         .into();
     // As the daemon writes a submission: the item moves to review, then the session ends.
     let session: SessionId = scene.apply(start_session("coder", item)).id().into();
-    scene.apply(moved(item, ItemState::Review));
+    scene.apply(moved(item, TaskState::Review));
     scene.apply(submit_session(session, commit(1)));
     scene.apply(verdict(item, commit(1), Verdict::Approve));
     assert!(
@@ -767,8 +767,8 @@ fn merged_work_is_finished_by_the_daemon_and_waits_on_nobody() {
         "merged work waiting to be moved waits on no one"
     );
 
-    scene.apply(moved(item, ItemState::Open));
-    scene.apply(moved(item, ItemState::Review));
+    scene.apply(moved(item, TaskState::Open));
+    scene.apply(moved(item, TaskState::Review));
     assert!(
         scene.state.pending_merges().is_empty(),
         "moved back into review by hand, it is the principal's to move on"
@@ -783,11 +783,11 @@ fn approved_work_without_commits_does_not_finish_an_item_that_was_moved_since() 
         .id()
         .into();
     let session: SessionId = scene.apply(start_session("coder", finding)).id().into();
-    scene.apply(moved(finding, ItemState::Review));
+    scene.apply(moved(finding, TaskState::Review));
     scene.apply(end_session(session, EndReason::Submitted));
     scene.apply(verdict(finding, None, Verdict::Approve));
-    scene.apply(moved(finding, ItemState::Open));
-    scene.apply(moved(finding, ItemState::Review));
+    scene.apply(moved(finding, TaskState::Open));
+    scene.apply(moved(finding, TaskState::Review));
     assert!(scene.state.finished_reviews().is_empty());
 }
 
@@ -810,7 +810,7 @@ fn change_requests_hold_up_approval_and_the_next_submission() {
         Err(PolicyViolation::OpenChangeRequests(item))
     );
     scene.apply(verdict(item, commit(1), Verdict::RequestChanges));
-    scene.apply(moved(item, ItemState::Open));
+    scene.apply(moved(item, TaskState::Open));
 
     let session: SessionId = scene.apply(start_session("coder", item)).id().into();
     let submit = submit_session(session, commit(2));
@@ -840,7 +840,7 @@ fn check_failures_hold_up_approval_and_the_next_submission_like_change_requests(
         Ok(())
     );
     scene.apply(verdict(item, commit(1), Verdict::RequestChanges));
-    scene.apply(moved(item, ItemState::Open));
+    scene.apply(moved(item, TaskState::Open));
 
     let session: SessionId = scene.apply(start_session("coder", item)).id().into();
     let submit = submit_session(session, commit(2));
@@ -1174,7 +1174,7 @@ mod round_limit {
 
     /// A task under the level `bounded`, of one agent step that sends the work back twice at most,
     /// submitted at `commit(1)`.
-    fn bounded() -> (Scene, ItemId) {
+    fn bounded() -> (Scene, TaskId) {
         let mut scene = Scene::new();
         scene.set_policy(
             "[[review]]\nname = \"bounded\"\nsteps = [{ requires = [\"review\"] }]\nmax_rounds = 2\n",
@@ -1185,15 +1185,15 @@ mod round_limit {
     }
 
     /// As the daemon writes a submission, so that the principal does not act on the item.
-    fn resubmit(scene: &mut Scene, item: ItemId, at: CommitId) {
+    fn resubmit(scene: &mut Scene, item: TaskId, at: CommitId) {
         let session: SessionId = scene.apply(start_session("coder", item)).id().into();
         let daemon = Actor::Daemon(scene.fixture.founder.key());
-        scene.apply_as(daemon, moved(item, ItemState::Review));
+        scene.apply_as(daemon, moved(item, TaskState::Review));
         scene.apply(submit_session(session, at));
     }
 
     /// `weak` requests changes on `at`, in a review session for the unnamed step.
-    fn request_changes(scene: &mut Scene, item: ItemId, at: CommitId) {
+    fn request_changes(scene: &mut Scene, item: TaskId, at: CommitId) {
         request_changes_as(scene, "weak", item, at, None);
     }
 
@@ -1202,7 +1202,7 @@ mod round_limit {
     fn request_changes_as(
         scene: &mut Scene,
         agent: &str,
-        item: ItemId,
+        item: TaskId,
         at: CommitId,
         step: Option<&str>,
     ) {
@@ -1217,14 +1217,14 @@ mod round_limit {
     fn request_changes_in(
         scene: &mut Scene,
         agent: &str,
-        item: ItemId,
+        item: TaskId,
         at: CommitId,
         session: SessionId,
     ) {
         let actor = scene.fixture.agent_actor(agent, session);
         scene.apply_as(actor.clone(), change_request(item, "not yet"));
         let body = EventBody::Reviewed(crate::event::Reviewed {
-            item,
+            task: item,
             commit: Some(at),
             verdict: Verdict::RequestChanges,
             because: None,
@@ -1239,7 +1239,7 @@ mod round_limit {
         scene.apply(end_session(session, EndReason::Reviewed));
     }
 
-    fn state_of(scene: &Scene, item: ItemId) -> ItemState {
+    fn state_of(scene: &Scene, item: TaskId) -> TaskState {
         scene.state.live_state(item).unwrap()
     }
 
@@ -1248,14 +1248,14 @@ mod round_limit {
         let (mut scene, item) = bounded();
         for (round, at) in [(1, commit(1)), (2, commit(2))] {
             request_changes(&mut scene, item, at);
-            assert_eq!(state_of(&scene, item), ItemState::Open, "round {round}");
+            assert_eq!(state_of(&scene, item), TaskState::Open, "round {round}");
             assert_eq!(scene.status(item), Some(ReviewStatus::ChangesRequested));
             assert_eq!(scene.state.review_rounds(item, Rounds::All), round);
             resubmit(&mut scene, item, commit(round as u8 + 1));
         }
 
         request_changes(&mut scene, item, commit(3));
-        assert_eq!(state_of(&scene, item), ItemState::Review);
+        assert_eq!(state_of(&scene, item), TaskState::Review);
         assert_eq!(
             scene.status(item),
             Some(ReviewStatus::RoundLimitReached { rounds: 2 })
@@ -1368,17 +1368,17 @@ mod round_limit {
             resubmit(&mut scene, item, commit(round + 1));
         }
         request_changes(&mut scene, item, commit(3));
-        assert_eq!(state_of(&scene, item), ItemState::Review);
+        assert_eq!(state_of(&scene, item), TaskState::Review);
 
         scene.apply(verdict(item, commit(3), Verdict::RequestChanges));
-        assert_eq!(state_of(&scene, item), ItemState::Open);
+        assert_eq!(state_of(&scene, item), TaskState::Open);
         assert_eq!(scene.status(item), Some(ReviewStatus::ChangesRequested));
 
         resubmit(&mut scene, item, commit(4));
         request_changes(&mut scene, item, commit(4));
         assert_eq!(
             state_of(&scene, item),
-            ItemState::Open,
+            TaskState::Open,
             "the count started over when the principal acted"
         );
     }
@@ -1396,7 +1396,7 @@ mod round_limit {
         request_changes_as(&mut scene, "weak", item, commit(1), Some("style"));
         request_changes_as(&mut scene, "reviewer", item, commit(1), Some("security"));
         assert_eq!(scene.state.review_rounds(item, Rounds::All), 1);
-        assert_eq!(state_of(&scene, item), ItemState::Open);
+        assert_eq!(state_of(&scene, item), TaskState::Open);
 
         resubmit(&mut scene, item, commit(2));
         request_changes(&mut scene, item, commit(2));
@@ -1437,7 +1437,7 @@ mod round_limit {
         assert_eq!(scene.state.review_rounds(item, Rounds::All), 0);
 
         request_changes_in(&mut scene, "reviewer", item, commit(2), security);
-        assert_eq!(state_of(&scene, item), ItemState::Review);
+        assert_eq!(state_of(&scene, item), TaskState::Review);
         assert_eq!(
             scene.status(item),
             Some(ReviewStatus::RoundLimitReached { rounds: 1 })
@@ -1458,7 +1458,7 @@ mod round_limit {
         let actor = scene.fixture.agent_actor("weak", session);
         let reviewed = |round_limit_reached| {
             EventBody::Reviewed(crate::event::Reviewed {
-                item,
+                task: item,
                 commit: Some(commit(3)),
                 verdict: Verdict::RequestChanges,
                 because: None,
@@ -1494,7 +1494,7 @@ mod round_limit {
         for round in 1..=5u8 {
             resubmit(&mut scene, item, commit(round));
             request_changes(&mut scene, item, commit(round));
-            assert_eq!(state_of(&scene, item), ItemState::Open);
+            assert_eq!(state_of(&scene, item), TaskState::Open);
         }
     }
 }

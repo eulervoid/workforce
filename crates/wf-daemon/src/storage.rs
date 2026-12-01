@@ -135,7 +135,7 @@ impl StorageHandle {
                 .filter(|event| {
                     items
                         .iter()
-                        .any(|item| replica.state().can_be_activity_of(*item, event))
+                        .any(|item| replica.state().can_be_activity_of((*item).into(), event))
                 })
                 .collect())
         })
@@ -286,8 +286,8 @@ mod tests {
         };
         let first = write(create("first"));
         let second = write(create("second"));
-        let first_item: ItemId = first.id().into();
-        let second_item: ItemId = second.id().into();
+        let first_item: wf_core::id::TaskId = first.id().into();
+        let second_item: wf_core::id::TaskId = second.id().into();
         let own = write(comment(first_item, "about the first"));
         let elsewhere = write(comment(second_item, "about the second"));
         let receive = |events: Vec<Event>| {
@@ -301,7 +301,7 @@ mod tests {
             .await
             .unwrap();
         let events = storage
-            .item_events(vec![first_item])
+            .item_events(vec![first_item.into()])
             .await
             .unwrap()
             .unwrap();
@@ -309,13 +309,13 @@ mod tests {
 
         receive(vec![elsewhere.clone()]).await.unwrap();
         let events = storage
-            .item_events(vec![second_item])
+            .item_events(vec![second_item.into()])
             .await
             .unwrap()
             .unwrap();
         assert_eq!(events, [second, elsewhere]);
         let events = storage
-            .item_events(vec![first_item])
+            .item_events(vec![first_item.into()])
             .await
             .unwrap()
             .unwrap();

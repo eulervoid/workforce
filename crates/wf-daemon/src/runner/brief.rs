@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use wf_core::brief::{Brief, Sources, restarted_text, resumed_text, untold_at_submit, with_untold};
 use wf_core::event::EventBody;
-use wf_core::id::{CommentId, EventId, ItemId, SessionId};
+use wf_core::id::{CommentId, EventId, SessionId, TaskId};
 use wf_core::session::{CommitId, SessionRole};
 use wf_core::state::State;
 use wf_core::told::{Told, Untold};
@@ -37,7 +37,7 @@ impl Sources for Logged<'_> {
         Some(written.text_with_lines())
     }
 
-    fn branch(&self, item: ItemId) -> String {
+    fn branch(&self, item: TaskId) -> String {
         item_branch(item)
     }
 

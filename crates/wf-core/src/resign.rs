@@ -19,17 +19,17 @@ use crate::body::{Body, StepId};
 use crate::crdt::SetChange;
 use crate::event::{
     Change, EVENT_VERSION, Event, EventBody, EventBuilder, EventContent, EventError, Genesis,
-    ItemCreated, ItemLinked, ItemMoved, ItemRef,
+    ItemRef, TaskCreated, TaskLinked, TaskMoved,
 };
 use crate::hlc::Hlc;
 use crate::id::{
     CommentId, EventId, HashId, ItemId, PrefixIndex, SHORT_COMMENT_ID_LEN, SHORT_ID_LEN, SessionId,
-    WorkforceId,
+    TaskId, WorkforceId,
 };
 use crate::identity::{
     Actor, AgentId, DeviceKey, DeviceSigner, MemberSeed, PrincipalKey, PrincipalSigner, Signed,
 };
-use crate::item::{ItemState, Priority};
+use crate::item::{Priority, TaskState};
 use crate::name::{Label, LaneName, Requirement, ReviewLevelName};
 use crate::policy::{Policy, PolicyError, RecoveryStep};
 use crate::refs::{self, Token};
@@ -109,7 +109,7 @@ pub struct Resigned {
 }
 
 impl Resigned {
-    pub fn item(&self, old: ItemId) -> Option<ItemId> {
+    pub fn item(&self, old: TaskId) -> Option<TaskId> {
         renamed(&self.renamed, old)
     }
 
@@ -126,7 +126,7 @@ impl Resigned {
     }
 
     /// Every item, by its old id and its new one.
-    pub fn items(&self) -> impl Iterator<Item = (ItemId, ItemId)> + '_ {
+    pub fn items(&self) -> impl Iterator<Item = (TaskId, TaskId)> + '_ {
         self.of_kind("ItemCreated")
     }
 
@@ -181,7 +181,7 @@ struct RenameStatement {
     name: String,
 }
 
-/// `ItemCreated` as version 2 showed it: with the type of the item, which is left out.
+/// `TaskCreated` as version 2 showed it: with the type of the item, which is left out.
 #[derive(Deserialize)]
 struct OldItemCreated {
     title: String,
@@ -191,20 +191,20 @@ struct OldItemCreated {
     labels: Vec<Label>,
     requires: Vec<Requirement>,
     review: Option<ReviewLevelName>,
-    state: ItemState,
+    state: TaskState,
 }
 
-/// `ItemLinked` as version 2 showed it, with a link that was a dependency or a `supersedes`.
+/// `TaskLinked` as version 2 showed it, with a link that was a dependency or a `supersedes`.
 #[derive(Deserialize)]
 struct OldItemLinked {
-    item: ItemId,
+    item: TaskId,
     link: OldLink,
 }
 
 #[derive(Deserialize)]
 enum OldLink {
-    DependsOn(SetChange<ItemId>),
-    Supersedes(#[expect(dead_code, reason = "the link is dropped")] ItemId),
+    DependsOn(SetChange<TaskId>),
+    Supersedes(#[expect(dead_code, reason = "the link is dropped")] TaskId),
 }
 
 enum OldBody {
@@ -229,6 +229,17 @@ struct OldEvent {
     body: OldBody,
 }
 
+/// Version 2 named the task of a move, an edit, a session, a review, a merge, a merge claim and a
+/// run of the checks `item`; the current version names it `task`.
+fn item_named_task(mut body: Value) -> Value {
+    if let Some(fields) = body.as_object_mut()
+        && let Some(task) = fields.remove("item")
+    {
+        fields.insert("task".to_string(), task);
+    }
+    body
+}
+
 impl OldEvent {
     fn read(exported: ExportedEvent) -> Result<Self, ResignError> {
         let id = exported.id;
@@ -243,12 +254,16 @@ impl OldEvent {
                 version: content.v,
             });
         }
-        let value = content.body;
+        let mut kind = exported.kind;
+        let value = match kind.as_str() {
+            "ItemMoved" | "ItemEdited" | "SessionStarted" | "CheckRun" | "Reviewed" | "Merged"
+            | "MergeClaimed" => item_named_task(content.body),
+            _ => content.body,
+        };
         let carried = |body: Result<EventBody, serde_json::Error>| {
             body.map(OldBody::Carried).map_err(unreadable)
         };
         use serde_json::from_value;
-        let mut kind = exported.kind;
         let body = match kind.as_str() {
             "Genesis" => OldBody::Genesis(
                 from_value::<Statement<Genesis>>(value)
@@ -270,7 +285,7 @@ impl OldEvent {
             "InviteCreated" | "DeviceBound" | "MemberJoined" | "ForkAnnounced" => OldBody::Dropped,
             "ItemCreated" => {
                 let created: OldItemCreated = from_value(value).map_err(unreadable)?;
-                OldBody::Carried(EventBody::ItemCreated(ItemCreated {
+                OldBody::Carried(EventBody::TaskCreated(TaskCreated {
                     title: created.title,
                     body: created.body,
                     priority: created.priority,
@@ -286,8 +301,8 @@ impl OldEvent {
                 let linked: OldItemLinked = from_value(value).map_err(unreadable)?;
                 match linked.link {
                     OldLink::DependsOn(depends_on) => {
-                        OldBody::Carried(EventBody::ItemLinked(ItemLinked {
-                            item: linked.item,
+                        OldBody::Carried(EventBody::TaskLinked(TaskLinked {
+                            task: linked.item,
                             depends_on,
                         }))
                     }
@@ -297,11 +312,11 @@ impl OldEvent {
                     }
                 }
             }
-            "ItemMoved" => carried(from_value(value).map(EventBody::ItemMoved))?,
+            "ItemMoved" => carried(from_value(value).map(EventBody::TaskMoved))?,
             "AgentDefined" => carried(from_value(value).map(EventBody::AgentDefined))?,
             "AgentRemoved" => carried(from_value(value).map(EventBody::AgentRemoved))?,
             "DeviceProfile" => carried(from_value(value).map(EventBody::DeviceProfile))?,
-            "ItemEdited" => carried(from_value(value).map(EventBody::ItemEdited))?,
+            "ItemEdited" => carried(from_value(value).map(EventBody::TaskEdited))?,
             "ItemArchived" => carried(from_value(value).map(EventBody::ItemArchived))?,
             "ItemUnarchived" => carried(from_value(value).map(EventBody::ItemUnarchived))?,
             "Commented" => carried(from_value(value).map(EventBody::Commented))?,
@@ -770,7 +785,7 @@ fn rename_set_change<T: Clone>(
 
 /// `body` with every id it names renamed.
 fn rename_body(body: &EventBody, rename: &impl Fn(EventId) -> EventId) -> EventBody {
-    let item = |id: ItemId| rename_id(id, rename);
+    let item = |id: TaskId| rename_id(id, rename);
     match body {
         EventBody::Genesis(_)
         | EventBody::PolicySet(_)
@@ -782,16 +797,16 @@ fn rename_body(body: &EventBody, rename: &impl Fn(EventId) -> EventId) -> EventB
         | EventBody::MemberJoined(_)
         | EventBody::DeviceProfile(_)
         | EventBody::ForkAnnounced(_)
-        | EventBody::ItemCreated(_)
+        | EventBody::TaskCreated(_)
         | EventBody::TargetMoved(_)
         | EventBody::HoldPlaced(_)
         | EventBody::Unknown { .. } => body.clone(),
         EventBody::HoldLifted(lifted) => EventBody::HoldLifted(crate::event::HoldLifted {
             hold: rename(lifted.hold),
         }),
-        EventBody::ItemEdited(edited) => {
+        EventBody::TaskEdited(edited) => {
             let mut edited = edited.clone();
-            edited.item = item(edited.item);
+            edited.task = item(edited.task);
             for change in &mut edited.changes {
                 match change {
                     Change::Labels(labels) => {
@@ -809,33 +824,33 @@ fn rename_body(body: &EventBody, rename: &impl Fn(EventId) -> EventId) -> EventB
                     | Change::RecoveryLevel(_) => {}
                 }
             }
-            EventBody::ItemEdited(edited)
+            EventBody::TaskEdited(edited)
         }
-        EventBody::ItemMoved(moved) => EventBody::ItemMoved(ItemMoved {
-            item: item(moved.item),
+        EventBody::TaskMoved(moved) => EventBody::TaskMoved(TaskMoved {
+            task: item(moved.task),
             to: moved.to,
             by_session: moved.by_session.map(|session| rename_id(session, rename)),
             because: moved.because.map(|comment| rename_id(comment, rename)),
         }),
-        EventBody::ItemLinked(linked) => EventBody::ItemLinked(ItemLinked {
-            item: item(linked.item),
+        EventBody::TaskLinked(linked) => EventBody::TaskLinked(TaskLinked {
+            task: item(linked.task),
             depends_on: rename_set_change(&linked.depends_on, |target| item(*target), rename),
         }),
         EventBody::ItemArchived(reference) => EventBody::ItemArchived(ItemRef {
-            item: item(reference.item),
+            item: rename_id(reference.item, rename),
         }),
         EventBody::ItemUnarchived(reference) => EventBody::ItemUnarchived(ItemRef {
-            item: item(reference.item),
+            item: rename_id(reference.item, rename),
         }),
         EventBody::Commented(comment) => {
             let mut comment = comment.clone();
-            comment.item = item(comment.item);
+            comment.item = rename_id(comment.item, rename);
             comment.resolves = rename_ids(&comment.resolves, rename);
             EventBody::Commented(comment)
         }
         EventBody::SessionStarted(started) => {
             let mut started = started.clone();
-            started.item = item(started.item);
+            started.task = item(started.task);
             EventBody::SessionStarted(started)
         }
         EventBody::SessionUsage(counted) => EventBody::SessionUsage(crate::event::SessionUsage {
@@ -847,7 +862,7 @@ fn rename_body(body: &EventBody, rename: &impl Fn(EventId) -> EventId) -> EventB
             tool_time: counted.tool_time.clone(),
         }),
         EventBody::MentionsRead(read) => EventBody::MentionsRead(crate::event::MentionsRead {
-            item: item(read.item),
+            item: rename_id(read.item, rename),
             up_to: rename_id(read.up_to, rename),
         }),
         EventBody::SessionEnded(ended) => {
@@ -858,22 +873,22 @@ fn rename_body(body: &EventBody, rename: &impl Fn(EventId) -> EventId) -> EventB
         }
         EventBody::Reviewed(reviewed) => {
             let mut reviewed = reviewed.clone();
-            reviewed.item = item(reviewed.item);
+            reviewed.task = item(reviewed.task);
             reviewed.because = reviewed.because.map(|comment| rename_id(comment, rename));
             EventBody::Reviewed(reviewed)
         }
         EventBody::Merged(merged) => {
             let mut merged = merged.clone();
-            merged.item = item(merged.item);
+            merged.task = item(merged.task);
             EventBody::Merged(merged)
         }
         EventBody::MergeClaimed(claimed) => {
             let mut claimed = claimed.clone();
-            claimed.item = item(claimed.item);
+            claimed.task = item(claimed.task);
             EventBody::MergeClaimed(claimed)
         }
         EventBody::CheckRun(run) => EventBody::CheckRun(crate::event::CheckRun {
-            item: item(run.item),
+            task: item(run.task),
             stage: match run.stage {
                 crate::event::CheckStage::Submission { session } => {
                     crate::event::CheckStage::Submission {
@@ -902,7 +917,7 @@ impl Rewriter {
         let mut comments: BTreeMap<ItemId, Vec<CommentId>> = BTreeMap::new();
         for event in events {
             match &event.body {
-                OldBody::Carried(EventBody::ItemCreated(_)) => items.push(ItemId::from(event.id)),
+                OldBody::Carried(EventBody::TaskCreated(_)) => items.push(ItemId::from(event.id)),
                 OldBody::Carried(EventBody::Commented(comment)) => comments
                     .entry(comment.item)
                     .or_default()
@@ -926,24 +941,26 @@ impl Rewriter {
     /// names renamed with them.
     fn rewrite(&mut self, id: EventId, body: EventBody) -> EventBody {
         match body {
-            EventBody::ItemCreated(mut created) => {
+            EventBody::TaskCreated(mut created) => {
                 let item = ItemId::from(id);
                 created.title = self.text(&created.title);
                 let text = self.text(&created.body);
                 self.note_steps(item, &created.body, &text);
                 created.body = text;
-                EventBody::ItemCreated(created)
+                EventBody::TaskCreated(created)
             }
-            EventBody::ItemEdited(mut edited) => {
+            EventBody::TaskEdited(mut edited) => {
                 for change in &mut edited.changes {
                     match change {
                         Change::Title(title) => *title = self.text(title),
                         Change::Body(body) => {
                             let text = self.text(body);
-                            self.note_steps(edited.item, body, &text);
+                            self.note_steps(edited.task.into(), body, &text);
                             *body = text;
                         }
-                        Change::StepDone { step, .. } => *step = self.step(edited.item, *step),
+                        Change::StepDone { step, .. } => {
+                            *step = self.step(edited.task.into(), *step)
+                        }
                         Change::Priority(_)
                         | Change::Lane(_)
                         | Change::Labels(_)
@@ -952,7 +969,7 @@ impl Rewriter {
                         | Change::RecoveryLevel(_) => {}
                     }
                 }
-                EventBody::ItemEdited(edited)
+                EventBody::TaskEdited(edited)
             }
             EventBody::Commented(mut comment) => {
                 comment.text = self.text(&comment.text);
@@ -969,8 +986,8 @@ impl Rewriter {
             | EventBody::MemberJoined(_)
             | EventBody::DeviceProfile(_)
             | EventBody::ForkAnnounced(_)
-            | EventBody::ItemMoved(_)
-            | EventBody::ItemLinked(_)
+            | EventBody::TaskMoved(_)
+            | EventBody::TaskLinked(_)
             | EventBody::ItemArchived(_)
             | EventBody::ItemUnarchived(_)
             | EventBody::SessionStarted(_)
@@ -1059,7 +1076,7 @@ fn prefix_of(id: impl HashId, length: usize) -> String {
 /// What the comparison looks at: per item, each field as text, ids renamed.
 #[derive(PartialEq, Eq)]
 struct Folded {
-    items: BTreeMap<ItemId, Vec<(&'static str, String)>>,
+    items: BTreeMap<TaskId, Vec<(&'static str, String)>>,
     sessions: BTreeMap<SessionId, String>,
     target_chain: Vec<EventId>,
 }
@@ -1117,7 +1134,7 @@ fn folded(state: &State, rename: &impl Fn(EventId) -> EventId) -> Folded {
         };
     };
     let id = |id: EventId| rename(id);
-    let item_id = |item: ItemId| rename_id(item, rename);
+    let item_id = |item: TaskId| rename_id(item, rename);
     let comment_id = |comment: CommentId| rename_id(comment, rename);
     fn text(value: impl Debug) -> String {
         format!("{value:?}")
@@ -1153,7 +1170,7 @@ fn folded(state: &State, rename: &impl Fn(EventId) -> EventId) -> Folded {
                 .iter()
                 .map(|(event, claim)| (id(*event), claim.commit))
                 .collect();
-            let depends_on: BTreeSet<ItemId> = item
+            let depends_on: BTreeSet<TaskId> = item
                 .depends_on
                 .values()
                 .map(|target| item_id(*target))
@@ -1193,7 +1210,7 @@ fn folded(state: &State, rename: &impl Fn(EventId) -> EventId) -> Folded {
         .map(|session| {
             let ended = session.ended().map(|ended| ended.reason);
             let summary = (
-                item_id(session.item()),
+                item_id(session.task()),
                 &session.agent().name,
                 session.role(),
                 ended,
@@ -1221,7 +1238,7 @@ mod tests {
     use crate::testing::{Fixture, comment, create, create_with_body, define_agent, start_session};
 
     /// The line `wf export` writes for `event`, marked as of version 2, as far as an import reads
-    /// it: an `ItemCreated` without a type or a recovery level reads as one of a task without one.
+    /// it: an `TaskCreated` without a type or a recovery level reads as one of a task without one.
     fn exported(event: &Event) -> ExportedEvent {
         struct Payload<'a>(&'a EventBody);
         impl serde::Serialize for Payload<'_> {
@@ -1231,10 +1248,20 @@ mod tests {
         }
         let mut content = serde_json::to_value(&event.content).unwrap();
         content["v"] = OLD_VERSION.into();
-        content["body"] = serde_json::to_value(Payload(&event.content.body)).unwrap();
+        let mut body = serde_json::to_value(Payload(&event.content.body)).unwrap();
+        // Version 2 said item where the current version says task.
+        if let Some(fields) = body.as_object_mut()
+            && let Some(task) = fields.remove("task")
+        {
+            fields.insert("item".to_string(), task);
+        }
+        content["body"] = body;
+        let kind = event.content.body.name();
         ExportedEvent {
             id: event.id(),
-            kind: event.content.body.name().to_string(),
+            kind: kind
+                .strip_prefix("Task")
+                .map_or(kind.to_string(), |rest| format!("Item{rest}")),
             content,
         }
     }
@@ -1252,9 +1279,14 @@ mod tests {
         let fixture = Fixture::new(2);
         let mut state = fixture.state();
         let first = fixture.apply(&mut state, 1, 2_000, create("First"));
-        let reference = format!("after #{}", &ItemId::from(first.id()).to_string()[..6]);
+        let reference = format!("after #{}", &TaskId::from(first.id()).to_string()[..6]);
         let second = fixture.apply(&mut state, 0, 3_000, create_with_body("Second", &reference));
-        let said = fixture.apply(&mut state, 1, 4_000, comment(first.id().into(), "hi"));
+        let said = fixture.apply(
+            &mut state,
+            1,
+            4_000,
+            comment(crate::id::TaskId::from(first.id()), "hi"),
+        );
         let profile = fixture.apply(
             &mut state,
             1,
@@ -1385,19 +1417,19 @@ mod tests {
             state.receive(event.clone(), Trust::Untrusted).unwrap();
         }
 
-        let states: BTreeMap<&str, ItemState> = state
+        let states: BTreeMap<&str, TaskState> = state
             .live_tasks()
             .map(|item| (item.title(), item.state()))
             .collect();
         assert_eq!(
             states,
             BTreeMap::from([
-                ("First", ItemState::Done),
-                ("Second", ItemState::Open),
-                ("Draft", ItemState::Draft),
-                ("Old decision", ItemState::Done),
-                ("New decision", ItemState::Review),
-                ("Distill", ItemState::Open),
+                ("First", TaskState::Done),
+                ("Second", TaskState::Open),
+                ("Draft", TaskState::Draft),
+                ("Old decision", TaskState::Done),
+                ("New decision", TaskState::Review),
+                ("Distill", TaskState::Open),
             ])
         );
         let first = by_title(&state, "First");

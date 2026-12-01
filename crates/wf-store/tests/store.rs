@@ -374,11 +374,11 @@ fn startup_with_100k_events_and_a_snapshot_is_fast() {
             }
             (3..=5, Some(item)) => edit(item, Change::Title(format!("renamed {index}"))),
             (6..=7, Some(item)) => comment(item, "progress note @ada"),
-            (_, Some(item)) => moved(item, ItemState::Active),
+            (_, Some(item)) => moved(item, TaskState::Active),
         };
         let event = fixture.author(&state, 0, now, body);
         state.receive(event.clone(), Trust::Stored).unwrap();
-        if matches!(event.content.body, EventBody::ItemCreated(_)) {
+        if matches!(event.content.body, EventBody::TaskCreated(_)) {
             items.push(event.id().into());
         }
         batch.push(event);

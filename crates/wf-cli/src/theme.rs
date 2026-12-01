@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 
 use anstyle::{AnsiColor, Color, RgbColor, Style};
 use wf_core::graph::Readiness;
-use wf_core::item::{ItemState, Priority};
+use wf_core::item::{Priority, TaskState};
 
 use wf_daemon::machine_config::MachineConfig;
 
@@ -314,15 +314,15 @@ pub fn actor(kind: ActorKind) -> Style {
     }
 }
 
-pub fn state(state: ItemState) -> Style {
+pub fn state(state: TaskState) -> Style {
     let theme = get();
     match state {
-        ItemState::Draft => theme.state_draft,
-        ItemState::Open => theme.state_open,
-        ItemState::Active => theme.state_active,
-        ItemState::Review => theme.state_review,
-        ItemState::Done => theme.state_done,
-        ItemState::Cancelled => theme.state_cancelled,
+        TaskState::Draft => theme.state_draft,
+        TaskState::Open => theme.state_open,
+        TaskState::Active => theme.state_active,
+        TaskState::Review => theme.state_review,
+        TaskState::Done => theme.state_done,
+        TaskState::Cancelled => theme.state_cancelled,
     }
 }
 
@@ -330,9 +330,9 @@ pub fn state(state: ItemState) -> Style {
 /// and held like a draft, which is held back too.
 pub fn readiness(readiness: Readiness) -> Style {
     match readiness {
-        Readiness::Ready => state(ItemState::Open),
-        Readiness::Claimed => state(ItemState::Active),
-        Readiness::Held(_) => state(ItemState::Draft),
+        Readiness::Ready => state(TaskState::Open),
+        Readiness::Claimed => state(TaskState::Active),
+        Readiness::Held(_) => state(TaskState::Draft),
         Readiness::Blocked => get().readiness_blocked,
         Readiness::Stranded => get().readiness_stranded,
     }

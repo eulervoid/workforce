@@ -20,7 +20,7 @@ use crate::text::{self, duration, prefix_within};
 use crate::theme;
 use crate::transcript::{self, Now, Transcript};
 use crate::view::{AgentView, DevicePresence, DeviceStatus, ItemSummary, SessionStatus};
-use wf_core::id::ItemId;
+use wf_core::id::TaskId;
 use wf_core::inbox::PrincipalReviewReason;
 use wf_core::stats::ProjectStats;
 use wf_harness::UsageUpdate;
@@ -214,7 +214,7 @@ pub(super) enum Look {
 impl Look {
     /// The look of an item's row: the selection's while no item is marked; while some are, the
     /// marked rows have it, and the cursor is hollow.
-    fn of_item(app: &App, item: ItemId) -> Self {
+    fn of_item(app: &App, item: TaskId) -> Self {
         let under_cursor = app.items.list.selection.get() == Some(&item);
         if app.items.marked.is_empty() {
             return if under_cursor {
@@ -365,7 +365,7 @@ pub(super) fn cut_spans(spans: Vec<Span<'static>>, room: usize) -> Vec<Span<'sta
     kept
 }
 
-pub(super) fn item_spans(id: ItemId, title: &str) -> Vec<Span<'static>> {
+pub(super) fn item_spans(id: TaskId, title: &str) -> Vec<Span<'static>> {
     vec![
         themed(format!("#{}", id.short()), theme::id()),
         Span::raw(" "),

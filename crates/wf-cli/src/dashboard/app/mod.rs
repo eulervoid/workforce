@@ -8,7 +8,7 @@ use ratatui::layout::Position;
 use ratatui::style::Style;
 use ratatui::text::Line;
 use wf_core::graph::Readiness;
-use wf_core::id::{CommentId, ItemId, SessionId};
+use wf_core::id::{CommentId, SessionId, TaskId};
 use wf_core::search::{Query, SearchedText};
 use wf_core::session::{CommitId, GitOid};
 use wf_daemon::proto::TranscriptCopy;
@@ -133,7 +133,7 @@ impl ReadinessFilter {
 /// `wf item list --group-by --sort`.
 #[derive(Clone, Debug)]
 pub struct ItemsTab {
-    pub list: ListTab<ItemId>,
+    pub list: ListTab<TaskId>,
     pub grouping: ItemGrouping,
     pub order: ItemOrder,
     /// Only items with all the words of this text in their title are listed, and the item whose
@@ -142,7 +142,7 @@ pub struct ItemsTab {
     pub readiness: ReadinessFilter,
     /// The items marked to be changed at once. While any is, the list is in its marking mode:
     /// the cursor moves without marking, and the keys that change items change these.
-    pub marked: BTreeSet<ItemId>,
+    pub marked: BTreeSet<TaskId>,
     /// The run of `J`/`K` or shift ↓/↑ going on, if the last key was one of them.
     pub extending: Option<Extending>,
 }
@@ -153,9 +153,9 @@ pub struct ItemsTab {
 #[derive(Clone, Debug)]
 pub struct Extending {
     /// The item the cursor was on when the run started.
-    pub anchor: ItemId,
+    pub anchor: TaskId,
     /// What was marked before the run.
-    pub before: BTreeSet<ItemId>,
+    pub before: BTreeSet<TaskId>,
 }
 
 /// What the Items filter starts with to search the full text of the items.
@@ -258,9 +258,9 @@ pub struct App {
     pub transcript_lines: HashMap<SessionId, TranscriptLines>,
     /// The diffs opened, by item, kept with where their cursor is and the comments of the review
     /// being written while other details are on screen.
-    pub diffs: HashMap<ItemId, DiffPane>,
+    pub diffs: HashMap<TaskId, DiffPane>,
     /// The work at the comments opened, by item and comment, with where their cursor is.
-    pub work_at: HashMap<(ItemId, CommentId), DiffPane>,
+    pub work_at: HashMap<(TaskId, CommentId), DiffPane>,
     pub tab: Tab,
     pub now: ListTab<NowRow>,
     pub items: ItemsTab,
@@ -352,7 +352,7 @@ impl App {
     }
 
     /// Opens the dashboard on an item.
-    pub fn open_item(&mut self, item: ItemId) {
+    pub fn open_item(&mut self, item: TaskId) {
         self.tab = Tab::Now;
         self.open(Detail::Item(item));
     }
@@ -506,7 +506,7 @@ impl App {
 
     /// Says what a change of `items` did, at `now_ms`; they are marked no more, which ends the
     /// marking mode when they were all that were marked.
-    pub fn changed(&mut self, items: &[ItemId], what: String, now_ms: u64) {
+    pub fn changed(&mut self, items: &[TaskId], what: String, now_ms: u64) {
         self.items.marked.retain(|item| !items.contains(item));
         self.did(what, now_ms);
     }
@@ -765,12 +765,12 @@ impl App {
 
     /// Unmarks the items that are not among `rows`, the items listed: an action never touches an
     /// item the principal cannot see.
-    fn keep_marks(&mut self, rows: &[ItemId]) {
+    fn keep_marks(&mut self, rows: &[TaskId]) {
         self.items.marked.retain(|item| rows.contains(item));
     }
 
     /// The marked items, in the order of the list; none off the Items tab.
-    pub fn marked_items(&self) -> Vec<ItemId> {
+    pub fn marked_items(&self) -> Vec<TaskId> {
         if self.tab != Tab::Items {
             return Vec::new();
         }
@@ -780,7 +780,7 @@ impl App {
             .collect()
     }
 
-    fn item_rows(&self) -> Vec<ItemId> {
+    fn item_rows(&self) -> Vec<TaskId> {
         self.item_groups()
             .into_iter()
             .flat_map(|(_, items)| items.into_iter().map(|item| item.id))
@@ -905,7 +905,7 @@ impl App {
     /// The mentions the key that marks them read acts on, while the list has the keys and a
     /// mention is selected on the Now tab: its item, and the newest mention listed on it, which
     /// they are marked read up to. One written since the snapshot still waits.
-    pub fn mentions_to_read(&self) -> Option<(ItemId, CommentId)> {
+    pub fn mentions_to_read(&self) -> Option<(TaskId, CommentId)> {
         if self.tab != Tab::Now || !self.list_has_keys() {
             return None;
         }
@@ -1074,7 +1074,7 @@ impl App {
     }
 
     /// The title of an item, as far as the snapshot knows it.
-    pub fn item_title(&self, item: ItemId) -> Option<&str> {
+    pub fn item_title(&self, item: TaskId) -> Option<&str> {
         let snapshot = &self.snapshot;
         let sessions = snapshot
             .working
@@ -1245,7 +1245,7 @@ impl App {
     }
 
     /// The item the item keys act on: of the open or selected detail.
-    pub fn item_subject(&self) -> Option<ItemId> {
+    pub fn item_subject(&self) -> Option<TaskId> {
         match self.detail_for_keys()? {
             Detail::Item(item) | Detail::Diff(item) => Some(item),
             Detail::Session(session) => self.session_info(session).map(|info| info.item),
@@ -1256,7 +1256,7 @@ impl App {
 
     /// The items the keys that change items act on: those marked, else the one the item keys
     /// act on.
-    pub fn items_subject(&self) -> Option<Vec<ItemId>> {
+    pub fn items_subject(&self) -> Option<Vec<TaskId>> {
         let marked = self.marked_items();
         if marked.is_empty() {
             self.item_subject().map(|item| vec![item])
@@ -1310,7 +1310,7 @@ impl App {
     }
 
     /// The item whose work `D` shows: of a review waiting, or of the item keys.
-    fn item_with_work(&self) -> Option<ItemId> {
+    fn item_with_work(&self) -> Option<TaskId> {
         let review = self
             .subjects()
             .into_iter()
@@ -1398,7 +1398,7 @@ impl App {
     /// `i` in a diff or session of `item`: the item stands left of it, so back to the nearest
     /// `item` lower on the stack (as `h` would, keeping its scroll), else the item in place of
     /// the diff or session.
-    fn open_item_of_top(&mut self, item: ItemId) {
+    fn open_item_of_top(&mut self, item: TaskId) {
         let stack = self.stack_mut();
         let lower = stack.len().saturating_sub(1);
         if let Some(index) = stack[..lower]
@@ -1442,7 +1442,7 @@ impl App {
     }
 
     /// Whether the work of `item` waits for the principal's review.
-    fn review_waits(&self, item: ItemId) -> bool {
+    fn review_waits(&self, item: TaskId) -> bool {
         self.snapshot
             .waiting
             .iter()
@@ -1452,7 +1452,7 @@ impl App {
     /// The commit of `item` the principal looks at when giving a verdict: the one the diff on
     /// screen shows (none for work without commits), or without a diff read, the one the review
     /// waiting in the inbox is of.
-    fn reviewed_commit(&self, item: ItemId) -> Option<CommitId> {
+    fn reviewed_commit(&self, item: TaskId) -> Option<CommitId> {
         let shown = self.diffs.get(&item).and_then(|pane| match pane.work() {
             Some(Ok(work)) => Some(match work.changes {
                 Changes::NoCommits => None,
@@ -1470,20 +1470,20 @@ impl App {
     }
 
     /// The comments on lines of the review of `item` being written.
-    pub fn drafts(&self, item: ItemId) -> &[LineComment] {
+    pub fn drafts(&self, item: TaskId) -> &[LineComment] {
         self.diffs.get(&item).map_or(&[], |pane| pane.drafts())
     }
 
     /// Takes in a comment on lines written in `$EDITOR`: a draft of the review of `item`, in
     /// place of `replacing`.
-    pub fn drafted(&mut self, item: ItemId, comment: LineComment, replacing: Option<usize>) {
+    pub fn drafted(&mut self, item: TaskId, comment: LineComment, replacing: Option<usize>) {
         if let Some(pane) = self.diffs.get_mut(&item) {
             pane.drafted(comment, replacing);
         }
     }
 
     /// The review of `item` was sent, with its drafts.
-    pub fn reviewed(&mut self, item: ItemId) {
+    pub fn reviewed(&mut self, item: TaskId) {
         if let Some(pane) = self.diffs.get_mut(&item) {
             pane.clear_drafts();
         }
@@ -1491,7 +1491,7 @@ impl App {
 
     /// The first `posted` drafts of the review of `item` were posted, but the verdict was not
     /// given: they are not drafts any more, and the rest still are.
-    pub fn drafts_posted(&mut self, item: ItemId, posted: usize) {
+    pub fn drafts_posted(&mut self, item: TaskId, posted: usize) {
         if let Some(pane) = self.diffs.get_mut(&item) {
             pane.drop_first_drafts(posted);
         }

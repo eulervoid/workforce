@@ -1,8 +1,8 @@
 use crate::event::{Event, EventBody, EventBuilder, Genesis, ItemRef};
 use crate::hlc::{HLC_TOLERANCE_MS, Hlc};
-use crate::id::{EventId, ItemId, SessionId, WorkforceId};
+use crate::id::{EventId, SessionId, TaskId, WorkforceId};
 use crate::identity::{Actor, AgentId, DeviceSigner, PrincipalSigner, Signed};
-use crate::item::ItemState;
+use crate::item::TaskState;
 use crate::name::{AgentName, Handle};
 use crate::policy::PolicyError;
 use crate::state::{Disposition, State, Trust};
@@ -628,18 +628,23 @@ fn a_workforce_whose_first_policy_is_unreadable_runs_on_the_default() {
 fn items_must_exist() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
-    let ghost = ItemId::from(EventId::of(b"ghost"));
-    let real = ItemId::from(fixture.apply(&mut state, 0, 2_000, create("a")).id());
-    for body in [
-        moved(ghost, ItemState::Done),
-        comment(ghost, "hello"),
-        archive(ghost),
-        EventBody::ItemUnarchived(ItemRef { item: ghost }),
-        depends_on(real, ghost),
-        depends_on(ghost, real),
+    let ghost = TaskId::from(EventId::of(b"ghost"));
+    let real = TaskId::from(fixture.apply(&mut state, 0, 2_000, create("a")).id());
+    let unknown_task = Invalid::UnknownTask(ghost);
+    let unknown_item = Invalid::UnknownItem(ghost.into());
+    for (body, unknown) in [
+        (moved(ghost, TaskState::Done), &unknown_task),
+        (comment(ghost, "hello"), &unknown_item),
+        (archive(ghost), &unknown_item),
+        (
+            EventBody::ItemUnarchived(ItemRef { item: ghost.into() }),
+            &unknown_item,
+        ),
+        (depends_on(real, ghost), &unknown_task),
+        (depends_on(ghost, real), &unknown_task),
     ] {
         let event = fixture.author(&state, 0, 5_000, body);
-        assert_eq!(receive(&mut state, event), Err(Invalid::UnknownItem(ghost)));
+        assert_eq!(receive(&mut state, event).as_ref(), Err(unknown));
     }
 }
 
@@ -647,7 +652,7 @@ fn items_must_exist() {
 fn an_item_cannot_depend_on_itself() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
-    let real = ItemId::from(fixture.apply(&mut state, 0, 2_000, create("a")).id());
+    let real = TaskId::from(fixture.apply(&mut state, 0, 2_000, create("a")).id());
     let event = fixture.author(&state, 0, 5_000, depends_on(real, real));
     assert_eq!(receive(&mut state, event), Err(Invalid::SelfDependency));
 }

@@ -3,9 +3,9 @@ use std::time::Duration;
 
 use crate::claims::Presence;
 use crate::event::{Event, EventBody, SessionEnded};
-use crate::id::{ItemId, SessionId};
+use crate::id::{SessionId, TaskId};
 use crate::identity::{Actor, AgentId};
-use crate::item::ItemState;
+use crate::item::TaskState;
 use crate::lifecycle::{Interruption, SessionEnd};
 use crate::name::{AgentName, LaneName, ReviewStepName};
 use crate::session::{CommitId, EndReason, SessionRole};
@@ -35,7 +35,7 @@ fn every_role() -> [SessionRole; 4] {
 }
 
 /// Two devices of `@ada`, an agent and a task.
-fn with_task() -> (Fixture, State, ItemId) {
+fn with_task() -> (Fixture, State, TaskId) {
     let fixture = Fixture::new(2);
     let mut state = fixture.state();
     fixture.apply(&mut state, 0, 2_000, define_agent("coder"));
@@ -56,7 +56,7 @@ fn received(state: &State, events: &[&Event]) -> State {
 
 /// Each device starts a session in `role` on the task without having seen the other's, and the
 /// logs merge in either order.
-fn claimed_concurrently(role: &SessionRole) -> (Fixture, State, ItemId, [Event; 2]) {
+fn claimed_concurrently(role: &SessionRole) -> (Fixture, State, TaskId, [Event; 2]) {
     let (fixture, state, task) = with_task();
     let start = || start_session_as("coder", task, role.clone());
     // The second device's clock is behind, so the event ids do not decide.
@@ -503,14 +503,14 @@ fn the_dispatcher_is_offered_the_work_of_a_gone_device() {
         .apply(&mut state, 1, 3_000, start_session("coder", task))
         .id()
         .into();
-    fixture.apply(&mut state, 1, 3_001, moved(task, ItemState::Active));
+    fixture.apply(&mut state, 1, 3_001, moved(task, TaskState::Active));
     let coder = AgentId {
         principal: fixture.founder.key(),
         name: AgentName::new("coder").unwrap(),
     };
     let started = 10 * MINUTE_MS;
     let later = started + 4 * MINUTE_MS;
-    let offered = |expired: &BTreeSet<SessionId>| -> Vec<ItemId> {
+    let offered = |expired: &BTreeSet<SessionId>| -> Vec<TaskId> {
         state
             .dispatchable(asking, &coder, expired)
             .iter()
@@ -559,7 +559,7 @@ fn a_returning_device_names_the_last_head_of_its_session_that_was_taken_over() {
     let agent = fixture.agent_actor("coder", gone);
     let named = EventBody::Commented(crate::event::Commented {
         head: Some(commit(7)),
-        ..crate::event::Commented::plain(task, "the last commit of the session")
+        ..crate::event::Commented::plain(task.into(), "the last commit of the session")
     });
     assert_eq!(state.check_actor(returning, &agent, &named), Ok(()));
     let plain = comment(task, "anything else");

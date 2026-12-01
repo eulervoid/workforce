@@ -1576,11 +1576,11 @@ mod work {
             false,
         )
         .unwrap();
-        let item = workspace.resolve_item(task).unwrap();
+        let item = workspace.resolve_task(task).unwrap();
         let started = workspace
             .author(EventBody::SessionStarted(SessionStarted {
                 agent: AgentName::new("coder").unwrap(),
-                item,
+                task: item,
                 role: SessionRole::Work,
             }))
             .unwrap();
