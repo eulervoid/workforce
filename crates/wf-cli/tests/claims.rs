@@ -29,21 +29,13 @@ use wf_vcs::testing::TestRepository;
 
 mod common;
 
-use common::{DaemonLog, LOG_TAIL, bare_repository_with_main, serving};
+use common::{DaemonLog, LOG_TAIL, bare_repository_with_main, fake_agent, serving};
 
 /// Commits once, then works until it is stopped.
 const SCRIPT: &str = "\
 sh echo work > work.txt && git add work.txt && git -c user.email=coder@example.com commit -q -m work
 hang
 ";
-
-fn fake_agent() -> PathBuf {
-    let test = std::env::current_exe().unwrap();
-    let examples = test.parent().unwrap().parent().unwrap().join("examples");
-    let path = examples.join("fake-acp-agent");
-    assert!(path.is_file(), "{} is not built", path.display());
-    path
-}
 
 /// The agent `coder` on the fake harness, and a task for it.
 fn workforce_with_a_task(fixture: &Fixture) -> (Vec<Event>, TaskId) {

@@ -174,6 +174,15 @@ pub fn output_of(child: std::process::Child, ran: &str, limit: Duration) -> Outp
     }
 }
 
+/// The fake agent, an example of this package. Examples are built next to `wf`, in
+/// `<target>/<profile>/examples`, wherever cargo keeps the test binaries.
+pub fn fake_agent() -> PathBuf {
+    let wf = std::path::Path::new(env!("CARGO_BIN_EXE_wf"));
+    let path = wf.with_file_name("examples").join("fake-acp-agent");
+    assert!(path.is_file(), "{} is not built", path.display());
+    path
+}
+
 pub fn short(id: &str) -> &str {
     &id[..6]
 }

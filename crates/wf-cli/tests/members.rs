@@ -19,15 +19,7 @@ use wf_vcs::testing::{git_in, init_repository};
 
 mod common;
 
-use common::{DaemonLog, LOG_TAIL, Sandbox, short};
-
-fn fake_agent() -> PathBuf {
-    let test = std::env::current_exe().unwrap();
-    let examples = test.parent().unwrap().parent().unwrap().join("examples");
-    let path = examples.join("fake-acp-agent");
-    assert!(path.is_file(), "{} is not built", path.display());
-    path
-}
+use common::{DaemonLog, LOG_TAIL, Sandbox, fake_agent, short};
 
 /// The fake agents run without Fence, and merges are not signed: the daemons run in this process,
 /// where the signing the git config of the machine asks for may not work.

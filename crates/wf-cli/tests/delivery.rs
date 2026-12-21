@@ -23,15 +23,7 @@ use wf_vcs::testing::TestRepository;
 
 mod common;
 
-use common::{bare_repository_with_main, serving};
-
-fn fake_agent() -> PathBuf {
-    let test = std::env::current_exe().unwrap();
-    let examples = test.parent().unwrap().parent().unwrap().join("examples");
-    let path = examples.join("fake-acp-agent");
-    assert!(path.is_file(), "{} is not built", path.display());
-    path
-}
+use common::{bare_repository_with_main, fake_agent, serving};
 
 /// The agent `coder` on the fake harness, a task for it and another item.
 fn workforce_with_two_items(fixture: &Fixture) -> (Vec<Event>, TaskId, TaskId) {
