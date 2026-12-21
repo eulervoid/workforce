@@ -197,3 +197,5 @@ wf task archive --done           # archive every done task; --cancelled for the 
 wf task list --archived          # the live tasks, then the archived
 wf task unarchive k3f7
 ```
+
+In the dashboard, `A` archives the selected task, or every marked one that is done or cancelled.

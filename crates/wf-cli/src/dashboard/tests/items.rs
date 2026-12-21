@@ -709,7 +709,9 @@ fn the_hints_show_the_keys_of_the_marks_while_items_are_marked() {
     press(&mut app, KeyCode::Char(' '));
     let marking = footer(&mut app, 100);
     assert!(
-        marking.contains("space mark · J/K mark over · m move · p priority · E edit · esc unmark"),
+        marking.contains(
+            "space mark · J/K mark over · m move · p priority · E edit · A archive · esc unmark"
+        ),
         "{marking}"
     );
     // A click on a hint presses its key.

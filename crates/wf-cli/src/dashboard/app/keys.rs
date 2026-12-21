@@ -6,7 +6,7 @@ use wf_core::event::CommentKind;
 use wf_core::id::{BundleId, SessionId, TaskId};
 use wf_harness::Permission;
 
-use super::effect::Effect;
+use super::effect::{Effect, ItemChange};
 use super::nav::{Navigated, Opened, Pane, Scroll};
 use super::prompt::{BundleField, Field, Filtered, Prompt, Written};
 use super::{App, Extending, GROUPINGS, ItemRow, ORDERS, Split, Status, Tab};
@@ -279,6 +279,10 @@ impl App {
                 self.items_subject()
                     .map(|items| Effect::ChooseField { items }),
             ),
+            KeyCode::Char('A') => Acted::from(self.items_subject().map(|items| Effect::Change {
+                items,
+                change: ItemChange::Archive,
+            })),
             KeyCode::Char('c') => {
                 let Some(item) = self.item_subject() else {
                     return Acted::Unhandled;
@@ -306,7 +310,7 @@ impl App {
     }
 
     /// The keys that act on a bundle: `m` moves it, `p` sets its priority, `e` edits its title
-    /// and body, `E` opens its edit menu and `c` comments on it.
+    /// and body, `E` opens its edit menu, `c` comments on it and `A` archives it.
     #[expect(
         clippy::wildcard_enum_match_arm,
         reason = "crossterm's `KeyCode` has keys no binding uses"
@@ -318,6 +322,7 @@ impl App {
             KeyCode::Char('p') => edit(BundleField::Priority),
             KeyCode::Char('e') => edit(BundleField::Text),
             KeyCode::Char('E') => Acted::Effect(Effect::ChooseBundleField { bundle }),
+            KeyCode::Char('A') => Acted::Effect(Effect::ArchiveBundle { bundle }),
             KeyCode::Char('c') => {
                 self.prompt = Some(Prompt::Comment {
                     item: bundle.into(),

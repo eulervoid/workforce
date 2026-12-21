@@ -9,7 +9,9 @@ use crate::dashboard::app::{App, BundleField, Effect, ItemRow, NowRow, Prompt};
 use crate::dashboard::snapshot::{Detail, InView, Snapshot, Sources};
 use crate::view::{BundleRefView, BundleSummary, ItemGroup, ItemSummary, ProgressView};
 use ratatui::crossterm::event::KeyCode;
-use wf_core::event::{BundleChange, BundleCreated, BundleEdited, BundleMoved, Change, EventBody};
+use wf_core::event::{
+    BundleChange, BundleCreated, BundleEdited, BundleMoved, Change, EventBody, ItemRef,
+};
 use wf_core::graph::{HeldBy, Readiness};
 use wf_core::id::{BundleId, TaskId};
 use wf_core::id::{CommentId, HashId};
@@ -278,6 +280,9 @@ impl Planned {
             Effect::MoveBundle { bundle, to } => {
                 act::move_bundle_event(&self.state, bundle, to).unwrap()
             }
+            Effect::ArchiveBundle { bundle } => {
+                act::archive_bundle_event(&self.state, bundle).unwrap()
+            }
             Effect::SetBundlePriority { bundle, priority } => {
                 act::bundle_priority_event(&self.state, bundle, priority).unwrap()
             }
@@ -382,6 +387,40 @@ fn p_and_the_edit_menu_on_a_bundle_set_its_priority() {
             changes: vec![BundleChange::Priority(Some(Priority::P2))],
         }))
     );
+}
+
+#[test]
+fn a_on_a_done_bundle_archives_it_and_the_list_leaves_it_out() {
+    let mut planned = Planned::new();
+    assert!(
+        act::archive_bundle_event(&planned.state, planned.bundle)
+            .unwrap_err()
+            .contains("only a done or cancelled bundle is archived")
+    );
+    let done = EventBody::BundleMoved(BundleMoved {
+        bundle: planned.bundle,
+        to: BundleState::Done,
+        because: None,
+    });
+    planned.fixture.apply(&mut planned.state, 0, 1_500, done);
+    planned.refresh();
+    assert_eq!(
+        planned.press(KeyCode::Char('A')),
+        Some(EventBody::ItemArchived(ItemRef {
+            item: planned.bundle.into()
+        }))
+    );
+    // Its task is not archived with it, so the bundle still lists above it, as archived.
+    assert_eq!(
+        planned.app.item_rows(),
+        vec![ItemRow::Bundle(planned.bundle), ItemRow::Task(planned.task)]
+    );
+    let shown = screen(&mut planned.app, 72, 20);
+    let row = shown
+        .lines()
+        .find(|line| line.contains("Several principals"))
+        .unwrap();
+    assert!(row.contains("archived"), "{row}");
 }
 
 #[test]

@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 use tui_input::Input;
 use wf_core::crdt::{AddWinsSet, SetChange};
 use wf_core::event::{
-    BundleChange, BundleEdited, BundleMoved, Change, CommentKind, Commented, EventBody,
+    BundleChange, BundleEdited, BundleMoved, Change, CommentKind, Commented, EventBody, ItemRef,
     MentionsRead, TaskEdited, TaskMoved,
 };
 use wf_core::id::{BundleId, CommentId, HashId, ItemId, SessionId, TaskId};
@@ -119,6 +119,15 @@ pub fn carry_out(
                 move_bundle_event(workspace.state(), bundle, to).map_err(|why| anyhow!(why))?;
             workspace.author(event)?;
             Ok(Outcome::Did(format!("moved #{} to {to}", bundle.short())))
+        }
+        Effect::ArchiveBundle { bundle } => {
+            let event =
+                archive_bundle_event(workspace.state(), bundle).map_err(|why| anyhow!(why))?;
+            workspace.author(event)?;
+            Ok(Outcome::Did(format!(
+                "archived #{}; `wf bundle unarchive` undoes it",
+                bundle.short()
+            )))
         }
         Effect::SetBundlePriority { bundle, priority } => {
             let event = bundle_priority_event(workspace.state(), bundle, priority)
@@ -673,6 +682,22 @@ pub(super) fn move_bundle_event(
     }))
 }
 
+/// The event that archives `bundle`, as `wf bundle archive` writes it; or why not: only a done
+/// or cancelled bundle is archived.
+pub(super) fn archive_bundle_event(state: &State, bundle: BundleId) -> Result<EventBody, String> {
+    let live = live_bundle(state, bundle)?;
+    match live.state() {
+        BundleState::Done | BundleState::Cancelled => Ok(EventBody::ItemArchived(ItemRef {
+            item: bundle.into(),
+        })),
+        BundleState::Draft | BundleState::Open => Err(format!(
+            "#{} is {}; only a done or cancelled bundle is archived",
+            bundle.short(),
+            live.state()
+        )),
+    }
+}
+
 /// The event that sets the priority of `bundle`; or why not.
 pub(super) fn bundle_priority_event(
     state: &State,
@@ -1023,6 +1048,16 @@ pub(super) fn change_event(
                 changes,
             }));
         }
+        ItemChange::Archive => {
+            return match live.state() {
+                TaskState::Done | TaskState::Cancelled => {
+                    Ok(EventBody::ItemArchived(ItemRef { item: item.into() }))
+                }
+                TaskState::Draft | TaskState::Open | TaskState::Active | TaskState::Review => {
+                    Err(format!("{}, not done or cancelled", live.state()))
+                }
+            };
+        }
     };
     Ok(EventBody::TaskEdited(TaskEdited {
         task: item,
@@ -1139,6 +1174,7 @@ pub(super) fn summary(change: &ItemChange, fates: Vec<(TaskId, Fate)>) -> anyhow
         ItemChange::Requires(_) => format!("changed the requirements of {who}"),
         ItemChange::Bundle(Some(bundle)) => format!("put {who} in #{}", bundle.short()),
         ItemChange::Bundle(None) => format!("took {who} out of its bundle"),
+        ItemChange::Archive => format!("archived {who}"),
     }];
     if !skipped.is_empty() {
         parts.push(format!("skipped {}", skipped.join(", ")));
@@ -1148,6 +1184,10 @@ pub(super) fn summary(change: &ItemChange, fates: Vec<(TaskId, Fate)>) -> anyhow
             .iter()
             .map(|(name, error)| format!("{name} failed: {error:#}")),
     );
+    // The dashboard lists no archived item, so it says how to bring one back.
+    if *change == ItemChange::Archive && !changed.is_empty() {
+        parts.push("`wf task unarchive` undoes it".to_owned());
+    }
     let what = parts.join("; ");
     if changed.is_empty() && !failed.is_empty() {
         bail!(what);

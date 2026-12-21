@@ -142,6 +142,7 @@ session that is open.
 | `c` | comment on the item |
 | `e` | edit the item in `$EDITOR` |
 | `E` | the edit menu: every field of the item, its bundle too |
+| `A` | archive the item, once it is done or cancelled; the footer says that `wf task unarchive` brings it back |
 | `i` | on a session or a diff: open its item |
 | `f` | on a session: the full transcript, without the abridged tool output |
 | `o` / `O` / `F` / `/` | on the Items tab: grouping, order, readiness filter (ready, blocked, stranded), search the items as you type: every word in the title, or the start of an id (`#` optional); start with `//` to search the full text, the title, body and comments, as `wf task search` does. The footer shows `/` or `//` before the words, and while you type, what is searched; `esc` clears |
@@ -168,7 +169,8 @@ pager other than less has to stay open on its own, or a short diff closes at onc
 On a bundle, `enter` opens it as `wf bundle show` prints it (its body, its tasks by state, its
 comments), and the keys act on the bundle: `m` moves it (open, draft, done, cancelled, as `wf bundle
 open`, `draft`, `done` and `cancel` do), `p` sets its priority, `e` edits its title and body in
-`$EDITOR`, `E` opens its edit menu and `c` comments on it.
+`$EDITOR`, `E` opens its edit menu, `c` comments on it and `A` archives it once it is done or
+cancelled. An archived bundle still lists above the tasks that are in it, marked `archived`.
 
 ### Changing several items
 
@@ -180,7 +182,7 @@ unmarks the item under it, and the list header says how many are marked. A marke
 the list, by a filter or because it was archived, is unmarked, so nothing changes an item you cannot
 see.
 
-`m`, `p` and `E` then change every marked item: the choice offers what any of them can take, and an
+`m`, `p`, `E` and `A` then change every marked item: the choice offers what any of them can take, and an
 item that cannot take what you pick (a session holds it, or it is there already) is skipped. In the labels and requirements, `[-]` marks a value some of the items
 have; each item gets only what you put on or took off. Every item gets its own event, and the footer
 sums it up: `moved 3 to done; skipped #k3f7ab (held by a session)`. The marks go once it ran; `esc`

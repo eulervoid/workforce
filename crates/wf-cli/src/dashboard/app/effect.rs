@@ -113,6 +113,10 @@ pub enum Effect {
         bundle: BundleId,
         priority: Option<Priority>,
     },
+    /// Archives a done or cancelled bundle, as `wf bundle archive` does.
+    ArchiveBundle {
+        bundle: BundleId,
+    },
     StartSession {
         item: TaskId,
         agent: AgentName,
@@ -158,6 +162,8 @@ pub enum ItemChange {
     Requires(Vec<Toggled<Requirement>>),
     /// `None` to take items out of their bundle.
     Bundle(Option<BundleId>),
+    /// Hides a done or cancelled item from the lists, as `wf task archive` does.
+    Archive,
 }
 
 /// A value of a set the principal puts on every item changed, or takes off every one.

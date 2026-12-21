@@ -99,6 +99,7 @@ pub const MOVE_MARKED: Hint = Hint::key("m", KeyCode::Char('m'), "move");
 pub const PRIORITY: Hint = Hint::key("p", KeyCode::Char('p'), "priority");
 pub const NEW_ITEM: Hint = Hint::key("n", KeyCode::Char('n'), "new");
 pub const EDIT_MARKED: Hint = Hint::key("E", KeyCode::Char('E'), "edit");
+pub const ARCHIVE: Hint = Hint::key("A", KeyCode::Char('A'), "archive");
 pub const UNMARK: Hint = Hint::key("esc", KeyCode::Esc, "unmark");
 pub const KEYS: Hint = Hint::key("?", KeyCode::Char('?'), "keys");
 
@@ -141,7 +142,7 @@ pub const HELP: &[Section] = &[
             Hint::keys("/ F", "filter by title or id, by readiness"),
             Hint::keys("space", "mark or unmark an item"),
             Hint::keys("J/K", "mark the items passed, also shift ↑/↓"),
-            Hint::keys("", "m p E then change every marked item"),
+            Hint::keys("", "m p E A then change every marked item"),
             Hint::keys("esc", "unmark them all, else clear the filter"),
         ],
     },
@@ -150,6 +151,7 @@ pub const HELP: &[Section] = &[
         hints: &[
             Hint::keys("m p", "move, priority"),
             Hint::keys("e E c", "$EDITOR, the edit menu, comment"),
+            Hint::keys("A", "archive it, once done or cancelled"),
         ],
     },
     Section {
@@ -166,6 +168,7 @@ pub const HELP: &[Section] = &[
             Hint::keys("c", "comment"),
             Hint::keys("e", "title and body in $EDITOR"),
             Hint::keys("m p", "move, priority"),
+            Hint::keys("A", "archive it, once done or cancelled"),
             Hint::keys("E", "the edit menu: every field"),
             Hint::keys("", "pick with j/k enter, 1-9 or a click"),
             Hint::keys("labels", "type to search, enter marks or creates"),

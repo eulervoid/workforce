@@ -6,7 +6,7 @@ use crate::dashboard::app::{App, Choice, Effect, Field, Prompt, Status};
 use crate::view::{ItemGroup, ItemSummary};
 use ratatui::crossterm::event::KeyCode;
 use wf_core::crdt::SetChange;
-use wf_core::event::{Change, EventBody, TaskEdited};
+use wf_core::event::{Change, EventBody, ItemRef, TaskEdited};
 use wf_core::id::HashId;
 use wf_core::id::TaskId;
 use wf_core::item::{Priority, Task, TaskEntry, TaskState};
@@ -488,6 +488,41 @@ fn m_moves_the_marked_items_that_can_take_the_state_and_skips_the_others() {
     assert!(
         workforce.app.marked_items().is_empty(),
         "the marks go once it ran, skips and all"
+    );
+}
+
+#[test]
+fn a_archives_the_marked_items_that_are_done_or_cancelled_and_skips_the_others() {
+    let (mut workforce, [dashboard, draft, held, docs]) = marked();
+    workforce.fixture.apply(
+        &mut workforce.state,
+        0,
+        1_500,
+        moved(dashboard, TaskState::Done),
+    );
+    workforce.fixture.apply(
+        &mut workforce.state,
+        0,
+        1_500,
+        moved(docs, TaskState::Cancelled),
+    );
+    let written = workforce.press(KeyCode::Char('A'));
+    assert_eq!(
+        written,
+        [dashboard, docs].map(|item| EventBody::ItemArchived(ItemRef { item: item.into() }))
+    );
+    assert!(matches!(
+        workforce.state.task(docs),
+        Some(TaskEntry::Archived(_))
+    ));
+    assert_eq!(
+        did(&workforce.app),
+        format!(
+            "archived 2; skipped {} (draft, not done or cancelled), {} (active, not done or \
+             cancelled); `wf task unarchive` undoes it",
+            name(draft),
+            name(held)
+        )
     );
 }
 
