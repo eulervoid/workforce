@@ -34,7 +34,7 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls-no-p
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 shellexpand = { version = "3.1.2", default-features = false, features = ["base-0"] }
 bytesize = { workspace = true, features = ["serde"] }
-walkdir = "2.5.1"
+walkdir = "3.1.1"
 rlimit = "0.12.0"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 

@@ -28,7 +28,12 @@ fn client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
         // reqwest comes without a crypto provider; ring is the one the rest of the build uses.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        #[expect(
+            deprecated,
+            reason = "ring has no post-quantum key exchange; aws-lc-rs would add a C build for it"
+        )]
+        let provider = rustls::crypto::ring::default_provider();
+        let _ = provider.install_default();
         reqwest::Client::new()
     })
 }
