@@ -559,8 +559,17 @@ pub(super) fn activity(app: &App, session: &SessionInfo) -> Option<Line<'static>
     if let Place::Elsewhere(device) = &session.place {
         return Some(Line::from(format!("  on {device}")).themed(theme::text_dimmed()));
     }
-    let transcript = app.transcripts.get(&session.id)?;
     let spinner = SPINNER[(app.snapshot.now_ms / 500) as usize % SPINNER.len()];
+    let Some(transcript) = app.transcripts.get(&session.id) else {
+        // The agent writes its transcript once it starts, after the daemon has made and prepared
+        // the session's repository.
+        return match session.status {
+            SessionStatus::Live => {
+                Some(Line::from(format!("  {spinner} setting up")).themed(theme::text_dimmed()))
+            }
+            SessionStatus::Parked | SessionStatus::Ended { .. } => None,
+        };
+    };
     let line = match transcript.now() {
         Now::Calling(call) => {
             let waits = match call.asked {

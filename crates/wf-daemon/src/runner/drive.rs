@@ -21,20 +21,27 @@ use super::brief::{Prompt, after_turn, brief, restarted, resumed, untold_at_subm
 use super::resume::AgentSessionRecord;
 use super::snapshots::SnapshotPoint;
 use super::start::sandboxed;
-use super::{Begin, CANCEL_GRACE, End, GRACE, Run, SILENCE_LIMIT, START_TIMEOUT, Stop, blocking};
+use super::{
+    Begin, CANCEL_GRACE, End, GRACE, Run, SILENCE_LIMIT, START_TIMEOUT, SetUp, Stop, blocking,
+};
 use crate::faults::Faults;
 use crate::machine_config::SandboxConfig;
 use crate::proto::EndAnswer;
 use crate::{Daemon, Loaded};
 
-/// The task of one session: runs the harness, and ends the session if nobody else does.
+/// The task of one session: sets a new one up, runs the harness, and ends the session if nobody
+/// else does.
 pub(super) async fn run_session(
     daemon: Arc<Daemon>,
     loaded: Arc<Loaded>,
     run: Run,
     mut stopped: mpsc::UnboundedReceiver<Stop>,
 ) {
-    let end = drive(&daemon, &loaded, &run, &mut stopped).await;
+    let end = match daemon.set_up(&loaded, &run, &mut stopped).await {
+        SetUp::Ready => drive(&daemon, &loaded, &run, &mut stopped).await,
+        SetUp::Stopped => End::Over,
+        SetUp::Failed(interruption) => End::Interrupt(interruption),
+    };
     // The session stays among the runners until its end is written, so that it is not resumed
     // while its end is tried again.
     let loaded = match end {
@@ -184,7 +191,7 @@ async fn drive(
         crate::environment::daemon_variables(),
     );
     let opening = match &run.begin {
-        Begin::New => Opening::New,
+        Begin::New(_) => Opening::New,
         Begin::Resume(record) => Opening::Resume(AgentSessionId(record.id.clone())),
     };
     let start = Conversation::start(Launch {
@@ -266,7 +273,7 @@ async fn drive(
     let record = AgentSessionRecord {
         id: conversation.session().0.clone(),
         prompted_ms: match &run.begin {
-            Begin::New => None,
+            Begin::New(_) => None,
             Begin::Resume(record) => record.prompted_ms,
         },
         // An agent that does not report its options again on a resume runs the model it ran.
@@ -274,15 +281,15 @@ async fn drive(
             .model()
             .map(str::to_string)
             .or_else(|| match &run.begin {
-                Begin::New => None,
+                Begin::New(_) => None,
                 Begin::Resume(record) => record.model.clone(),
             }),
         told: match &run.begin {
-            Begin::New => Some(BTreeSet::new()),
+            Begin::New(_) => Some(BTreeSet::new()),
             Begin::Resume(record) => record.told.clone(),
         },
         told_body: match &run.begin {
-            Begin::New => None,
+            Begin::New(_) => None,
             Begin::Resume(record) => record.told_body,
         },
     };
@@ -333,7 +340,7 @@ async fn turns(
     let mut blocks = conversation.blocks();
     let mut last_head = branch_head(run);
     if run.role == SessionRole::Work
-        && matches!(run.begin, Begin::New)
+        && matches!(run.begin, Begin::New(_))
         && let Some(head) = last_head
     {
         daemon

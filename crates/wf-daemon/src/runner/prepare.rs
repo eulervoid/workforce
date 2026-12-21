@@ -3,15 +3,12 @@
 //! does is the principal's.
 
 use std::borrow::Cow;
-use std::path::Path;
 use std::process::ExitStatus;
 use std::time::Duration;
 
-use wf_core::id::SessionId;
 use wf_core::name::CommandName;
 
-use super::SessionError;
-use super::start::Setup;
+use super::{Run, SessionError};
 use crate::Daemon;
 use crate::command::{Confinement, Outcome};
 use crate::machine_config::PrepareConfig;
@@ -42,18 +39,18 @@ impl std::fmt::Display for PrepareFailure {
 }
 
 impl Daemon {
-    /// Runs the command of `prepare` in `directory`, the repository just made for `session`,
-    /// confined as the session's agent is, with the check worktree named in [`CHECK_DIRECTORY`].
-    /// Its log is kept when it does not pass.
+    /// Runs the command of `prepare` in the repository just made for `run`'s session, confined as
+    /// the session's agent is, with the check worktree named in [`CHECK_DIRECTORY`]. Its log
+    /// ([`crate::data_dir::DataDir::prepare_log`]) is there while it runs, and kept when it does
+    /// not pass.
     pub(super) async fn prepare_repository(
         &self,
-        setup: &Setup,
-        session: SessionId,
-        directory: &Path,
+        run: &Run,
         prepare: &PrepareConfig,
     ) -> Result<(), SessionError> {
-        let workforce_directory = self.workforce_directory(setup.workforce);
-        let mut environment = setup.environment.clone();
+        let (session, directory) = (run.session, run.directory.as_path());
+        let workforce_directory = self.workforce_directory(run.workforce);
+        let mut environment = run.environment.clone();
         environment.set.insert(
             CHECK_DIRECTORY.to_string(),
             workforce_directory
@@ -66,9 +63,7 @@ impl Daemon {
             sandbox_directory.join(format!("prepare-{session}.json")),
             sandbox_directory.join(format!("prepare-{session}.gitconfig")),
         );
-        let log = workforce_directory
-            .join("prepare-logs")
-            .join(format!("{session}.log"));
+        let log = self.launch.data_dir.prepare_log(&run.workforce, session);
         let confinement = Confinement::Agents {
             access: Access {
                 directory,
@@ -77,7 +72,7 @@ impl Daemon {
                 machine_config: self.launch.machine_config.as_deref(),
                 harness: None,
             },
-            sandbox: &setup.sandbox,
+            sandbox: &run.sandbox,
             environment: Cow::Owned(environment),
             profile_file: &profile_file,
             git_config: &git_config,

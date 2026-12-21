@@ -434,6 +434,49 @@ fn wait_for_copy(
     Ok(())
 }
 
+/// Waits until the agent of `session`, a session of this machine, has started and written its
+/// transcript at `path`: the daemon makes and prepares its repository first. `false` when it has
+/// not started and `follow` does not wait for it.
+fn wait_for_agent(
+    workspace: &mut Workspace,
+    session: SessionId,
+    follow: Follow,
+    path: &Path,
+) -> anyhow::Result<bool> {
+    let mut seen = workspace.state().event_count() as u64;
+    loop {
+        if path.exists() {
+            return Ok(true);
+        }
+        let Some(folded) = workspace.state().session(session) else {
+            // Not in this workspace: opening the transcript says what to check.
+            return Ok(true);
+        };
+        if folded.device() != workspace.device_key() {
+            return Ok(true);
+        }
+        if !folded.is_live() {
+            bail!("session {} ended before its agent started", session.short());
+        }
+        match follow {
+            Follow::Once => {
+                anstream::eprintln!(
+                    "wf: the agent of session {} has not started yet; its repository is being set up",
+                    session.short()
+                );
+                return Ok(false);
+            }
+            Follow::UntilEnded => {}
+        }
+        std::thread::sleep(FOLLOW_INTERVAL);
+        let new = workspace.events_since(seen)?;
+        if !new.is_empty() {
+            seen += new.len() as u64;
+            workspace.refresh()?;
+        }
+    }
+}
+
 /// Whether `watch` waits for the transcript to grow.
 #[derive(Clone, Copy)]
 enum Follow {
@@ -464,8 +507,13 @@ fn watch(
 ) -> anyhow::Result<()> {
     let mut copy = FollowedCopy::of(workspace, session)?;
     let path = transcript_path(workspace, session);
-    if let Some(copy) = &mut copy {
-        wait_for_copy(workspace, copy, &path)?;
+    match &mut copy {
+        Some(copy) => wait_for_copy(workspace, copy, &path)?,
+        None => {
+            if !wait_for_agent(workspace, session, follow, &path)? {
+                return Ok(());
+            }
+        }
     }
     let mut reader = transcript::Reader::open(&path)?;
     let agent = workspace.state().session(session).map_or_else(

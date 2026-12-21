@@ -215,9 +215,13 @@ run = ["sh", "-c", "cp -c -R \"$WF_CHECK_DIRECTORY/target\" target || true"]
 timeout = "10m"                  # the default
 ```
 
-A command that fails or runs longer than its timeout fails the session's start, with the end of its
-output and the path of its whole log, and the repository is removed, so the next start makes and
-prepares it again. A cache that may be missing, as above, ends in `|| true`.
+The session starts at once and its task is `active` while the command runs; its agent starts after
+it. A command that fails or runs longer than its timeout ends the session `failed`, with the end of
+its output and the path of its whole log in the comment that says why, and the repository is
+removed, so the next start makes and prepares it again; so is one whose session is stopped while the
+command runs. A cache that may be missing, as above, ends in `|| true`. The command runs once per
+repository, so the time it takes is waited for once per task, but sessions do not wait for each
+other's: keep it quick, as by leaving out caches the agents' builds do not use.
 
 What to copy depends on the build tool:
 

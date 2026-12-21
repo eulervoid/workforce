@@ -465,6 +465,19 @@ fn start_session(world: &World, item: &str) -> String {
     started["session"].as_str().unwrap().to_string()
 }
 
+/// Starts a session on `item` and waits until its agent runs: the start returns before the daemon
+/// has made the agent's repository, and its agent starts only then.
+async fn start_agent(world: &World, item: &str) -> String {
+    let session = start_session(world, item);
+    let (_, workforce) = wf_cli::workspace::find_workforce(&world.wf.repository).unwrap();
+    let transcript = wf_daemon::DataDir::new(world.wf.data.join("workforce"))
+        .transcript(&workforce, session.parse().unwrap());
+    world
+        .wait("the agent to start", |_| transcript.exists())
+        .await;
+    session
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn manual_start_uses_the_policy_agent_unless_overridden() {
     let world = World::agents(&[("coder", "say default\n"), ("other", "say override\n")]).await;
@@ -1519,24 +1532,70 @@ async fn the_prepare_command_runs_once_in_a_new_agent_repository_with_the_agents
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_prepare_command_that_fails_fails_the_start_with_the_end_of_its_output() {
+async fn a_prepare_command_that_fails_fails_the_session_with_the_end_of_its_output() {
     let world = World::new("say never runs\n").await;
     world.machine_config("[prepare]\nrun = [\"sh\", \"-c\", \"echo no cache here; exit 3\"]\n");
     let item = world.wf.add(&["--title", "Unprepared"]);
-    let error = world
-        .wf
-        .fail(&["session", "start", short(&item), "--agent", "coder"]);
-    assert!(error.contains("exit status: 3"), "{error}");
-    assert!(error.contains("no cache here"), "{error}");
+    start_session(&world, &item);
     let session = world.ended_session().await;
     assert_eq!(session["status"], "failed");
-    assert_eq!(world.item(&item)["state"], "open");
+    let shown = world.item(&item);
+    assert_eq!(shown["state"], "open");
+    let failure = comments(&shown)
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|note| note["text"].as_str())
+        .find(|text| text.starts_with("The session failed"))
+        .unwrap_or_else(|| panic!("no failure in {shown}"))
+        .to_owned();
+    assert!(failure.contains("exit status: 3"), "{failure}");
+    assert!(failure.contains("no cache here"), "{failure}");
 
     world.machine_config("[prepare]\nrun = [\"touch\", \"prepared.txt\"]\n");
-    start_session(&world, &item);
+    start_agent(&world, &item).await;
     let prepared =
         PathBuf::from(world.wf.run(&["task", "path", short(&item)]).trim()).join("prepared.txt");
     assert!(prepared.is_file(), "the next start prepares the repository");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_returns_while_the_repository_is_prepared_and_a_stop_ends_the_preparing() {
+    let world = World::new("say never runs\n").await;
+    world.machine_config(
+        "[prepare]\nrun = [\"sh\", \"-c\", \"touch preparing.txt; exec sleep 120\"]\n",
+    );
+    let item = world.wf.add(&["--title", "Slow to prepare"]);
+    let session = start_session(&world, &item);
+    assert_eq!(
+        world.item(&item)["state"],
+        "active",
+        "the item is worked on from the start"
+    );
+    let repository = PathBuf::from(world.wf.run(&["task", "path", short(&item)]).trim());
+    world
+        .wait("the prepare command to run", |_| {
+            repository.join("preparing.txt").exists()
+        })
+        .await;
+    let watched = world
+        .wf
+        .command(&["session", "watch", short(&session), "--no-follow"])
+        .output()
+        .unwrap();
+    assert!(watched.status.success(), "{watched:?}");
+    let said = String::from_utf8_lossy(&watched.stderr);
+    assert!(said.contains("has not started yet"), "{said}");
+
+    world.wf.run(&["session", "stop", short(&session)]);
+    let ended = world.ended_session().await;
+    assert_eq!(ended["status"], "cancelled");
+    assert_eq!(world.item(&item)["state"], "open");
+    world
+        .wait("the repository of the stopped session to go", |_| {
+            !repository.exists()
+        })
+        .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -3620,6 +3679,39 @@ async fn approving_with_a_clean_checkout_tells_of_the_review_and_not_of_the_merg
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn submitted_work_reopened_by_mistake_goes_back_to_review_and_merges() {
+    let world = World::new(COMMIT_AND_SUBMIT).await;
+    let item = world
+        .wf
+        .add(&["--title", "Add hello", "--review", "manual"]);
+    let never = world.wf.add(&["--title", "Not started", "--draft"]);
+    start_session(&world, &item);
+    world.ended_session().await;
+    assert_eq!(world.item(&item)["state"], "review");
+
+    world.wf.run(&["task", "open", short(&item)]);
+    assert_eq!(world.item(&item)["state"], "open");
+    let back = world.wf.run(&["task", "review", short(&item)]);
+    assert!(back.contains("put in review"), "{back}");
+    assert_eq!(world.item(&item)["state"], "review");
+    world.wf.run(&["review", short(&item), "--approve"]);
+    world
+        .wait("the item done", |world| {
+            world.item(&item)["state"] == "done"
+        })
+        .await;
+
+    let refused = world.wf.fail(&["task", "review", short(&never)]);
+    assert!(
+        refused.contains(&format!(
+            "#{} has no submitted work to review",
+            short(&never)
+        )),
+        "{refused}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_escalated_review_goes_to_the_principal() {
     let world = review_world(
         COMMIT_AND_SUBMIT,
@@ -3907,7 +3999,7 @@ wf work release --note later
 async fn the_diff_says_when_the_agent_has_not_made_any_commits() {
     let world = World::importing_often("hang\n").await;
     let item = world.wf.add(&["--title", "Still thinking"]);
-    start_session(&world, &item);
+    start_agent(&world, &item).await;
 
     let text = world.wf.run(&["task", "diff", short(&item)]);
     assert!(text == "the agent has not made any commits\n", "{text}");
@@ -3940,7 +4032,7 @@ async fn the_diff_of_a_working_item_follows_the_commits_the_daemon_copies_and_ha
  {
     let world = World::importing_often("hang\n").await;
     let item = world.wf.add(&["--title", "Working"]);
-    start_session(&world, &item);
+    start_agent(&world, &item).await;
     let path = world.wf.run(&["task", "path", short(&item)]);
     let repository = Path::new(path.trim());
 
@@ -4082,7 +4174,7 @@ hang
 ";
     let world = World::new(script).await;
     let item = world.wf.add(&["--title", "Drafts in src"]);
-    start_session(&world, &item);
+    start_agent(&world, &item).await;
     world
         .wait("the snapshot at the comment", |world| {
             world.wf.json(&["task", "diff", short(&item)])["uncommitted"]

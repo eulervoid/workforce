@@ -140,6 +140,14 @@ impl DataDir {
         self.transcripts(id).join(format!("{session}.jsonl"))
     }
 
+    /// The output of the prepare command of the machine config for `session`, while it prepares
+    /// the session's new repository, or once it failed to.
+    pub fn prepare_log(&self, id: &WorkforceId, session: SessionId) -> PathBuf {
+        self.workforce(id)
+            .join("prepare-logs")
+            .join(format!("{session}.log"))
+    }
+
     /// The copies of the transcripts of sessions on other devices, kept apart from the
     /// transcripts of this machine's sessions. They are a cache, fetched again once removed.
     pub fn transcript_copies(&self, id: &WorkforceId) -> PathBuf {

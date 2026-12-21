@@ -278,11 +278,18 @@ fn dimmed(text: String) -> Line<'static> {
     Line::from(format!(" {text}")).themed(theme::text_dimmed())
 }
 
-/// What a session's transcript view says while nothing of the transcript was read: a session of
-/// another device says what its copy came to.
-fn no_transcript(place: &Place, copy: Option<&TranscriptCopy>) -> String {
-    let Place::Elsewhere(device) = place else {
-        return "no transcript yet".to_owned();
+/// What a session's transcript view says while nothing of the transcript was read: a live session
+/// of this device is being set up, and one of another device says what its copy came to.
+fn no_transcript(session: &SessionInfo, copy: Option<&TranscriptCopy>) -> String {
+    let Place::Elsewhere(device) = &session.place else {
+        return match session.status {
+            // The agent writes it once it starts, after the daemon has made and prepared the
+            // session's repository.
+            SessionStatus::Live => {
+                "setting up: the agent starts once its repository is made and prepared".to_owned()
+            }
+            SessionStatus::Parked | SessionStatus::Ended { .. } => "no transcript yet".to_owned(),
+        };
     };
     match copy {
         // Without a daemon nothing fetches it.
@@ -321,7 +328,7 @@ pub(super) fn draw_session(
         .get(&session.id)
         .and(app.transcript_lines.get(&session.id));
     let mut open = match (app.transcripts.get(&session.id), laid_out) {
-        (None, _) => vec![dimmed(no_transcript(&session.place, copy))],
+        (None, _) => vec![dimmed(no_transcript(session, copy))],
         (Some(transcript), Some(laid_out)) => {
             // A call left open when its session ended does not run on.
             let now = match session.status {

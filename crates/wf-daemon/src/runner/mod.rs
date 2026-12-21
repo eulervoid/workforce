@@ -398,10 +398,30 @@ impl Run {
 
 /// How the task of a session begins.
 enum Begin {
-    /// A new conversation, which is told the brief.
-    New,
+    /// A new conversation, which is told the brief, once the session's repository or directory
+    /// is made as `Preparation` says.
+    New(Preparation),
     /// The conversation the agent had in the session before this daemon started.
     Resume(resume::AgentSessionRecord),
+}
+
+/// What a new session's task does before its agent starts: make the repository or directory it
+/// runs in, and prepare a repository it made. It can take a while, as a prepare command copies a
+/// build cache, so the start of the session does not wait for it.
+struct Preparation {
+    /// The commit the log names as the start of the work, brought to the item's branch.
+    head: Option<CommitId>,
+    /// What prepares a repository made for the session, as the machine config says.
+    prepare: Option<crate::machine_config::PrepareConfig>,
+}
+
+/// How the setup of a new session went.
+enum SetUp {
+    /// Its agent starts.
+    Ready,
+    /// Someone ended the session, or stopped its task, meanwhile.
+    Stopped,
+    Failed(Interruption),
 }
 
 /// How the task of a session ends.

@@ -1,6 +1,5 @@
 ---
 source: crates/wf-cli/src/dashboard/tests/now.rs
-assertion_line: 50
 expression: "screen(&mut app, 60, 26)"
 ---
 " workforce             ▐1 Now▌  2 Items   3 Agents   4 Log  "
@@ -22,10 +21,10 @@ expression: "screen(&mut app, 60, 26)"
 "                                                            "
 " WORKING                                                    "
 " ◆ coder     #aeaqca Parse config lazily                12m "
+"   ⠋ setting up                                             "
 " ◇ coder     #aibaea Fix error spans             parked 40m "
 " ◆ reviewer  #ambqga Archive by category                 2m "
-"   on laptop                                                "
-"                                                        ↓ 1 "
+"   on laptop                                            ↓ 1 "
 "────────────────────────────────────────────────────────────"
 " no events yet                                              "
 " enter open · j/k move · M mark read · r answer · R in edito"

@@ -16,7 +16,7 @@ use wf_harness::{AcpAgentConfig, Permission, PermissionRequest, Permissions};
 use wf_vcs::{GitCli, VcsError, item_branch, remove_agent_repository, session_directory};
 
 use super::drive::run_session;
-use super::{Begin, Run, SessionError, blocking};
+use super::{Begin, Preparation, Run, SessionError, SetUp, Stop, blocking};
 use crate::decide::{AgentContext, DeciderRequest, Deciding, ItemContext};
 use crate::machine_config::{EnvironmentConfig, PrepareConfig, SandboxConfig};
 use crate::{Daemon, Loaded};
@@ -152,11 +152,9 @@ impl Daemon {
         session_directory(&self.workforce_directory(workforce), item, session, role)
     }
 
-    /// Starts a session of `agent` on `item`, and a task that runs the harness. A work session
-    /// runs in a repository of the agent's own with the branch of the item checked out, and
-    /// moves the item to `active`; a review session in a repository of the same kind with the
-    /// commit under review checked out, or an empty directory when it was submitted without
-    /// commits; a supervise or diagnose session in an empty directory.
+    /// Starts a session of `agent` on `item`, which moves the item of a work session to `active`,
+    /// and a task that sets it up ([`Daemon::set_up`]) and runs the harness. It returns once the
+    /// session is in the log, without waiting for the setup.
     pub(crate) async fn start_session(
         self: &Arc<Self>,
         workforce: WorkforceId,
@@ -218,60 +216,10 @@ impl Daemon {
             )
             .await?;
         let session = SessionId::from(started.id());
-        // Once the session is in the log, a failure to set it up ends it: otherwise it would hold
-        // the item and a slot until the next daemon starts.
-        let directory = self.session_directory(workforce, item, session, &role);
-        let prepared = async {
-            let made = match &role {
-                // The branch is the claim's to move, so only once the claim is written.
-                SessionRole::Work => {
-                    let path = directory.clone();
-                    let (branch, target, git) =
-                        (item_branch(item), setup.target.clone(), git.clone());
-                    let _writing = loaded.item_refs.lock().await;
-                    blocking(move || {
-                        if let Some(head) = head {
-                            git.bring_item_branch_to(item, head)?;
-                        }
-                        let commit = git.starting_commit(item, &target)?;
-                        let made = git.create_agent_repository(&path, &branch, commit)?;
-                        git.ensure_item_branch(item, commit)?;
-                        Ok::<_, VcsError>(made)
-                    })
-                    .await??
-                }
-                SessionRole::Review {
-                    commit: Some(commit),
-                    ..
-                } => {
-                    let (path, git, commit) = (directory.clone(), git.clone(), *commit);
-                    blocking(move || git.create_review_repository(&path, commit)).await??;
-                    true
-                }
-                SessionRole::Review { commit: None, .. }
-                | SessionRole::Supervise
-                | SessionRole::Diagnose => {
-                    std::fs::create_dir_all(&directory).map_err(|source| SessionError::Io {
-                        path: directory.clone(),
-                        source,
-                    })?;
-                    false
-                }
-            };
-            // A repository later sessions continue was prepared for the first.
-            if made
-                && let Some(prepare) = &setup.prepare
-                && let Err(error) = self
-                    .prepare_repository(&setup, session, &directory, prepare)
-                    .await
-            {
-                // It has no work yet: the next start makes it again, and prepares it.
-                let path = directory.clone();
-                blocking(move || remove_agent_repository(&path)).await??;
-                return Err(error);
-            }
-            // Under the lock of its end: a stop meanwhile either comes first, and the item stays
-            // where it is, or finds it active and moves it back.
+        // The item moves at once, while the repository is made and prepared in the session's task,
+        // which can take a while. Under the lock of its end: a stop meanwhile either comes first,
+        // and the item stays where it is, or finds it active and moves it back.
+        let begun = async {
             {
                 let _ending = self.ending.lock(session).await;
                 let state = self.snapshot(loaded).await?;
@@ -286,17 +234,10 @@ impl Daemon {
             })
         }
         .await;
-        if let Err(error) = prepared {
-            let interruption = if self.faults.note_space("the start of a session", &error) {
-                Interruption::MachineFault(MachineFault::NoSpace)
-            } else {
-                Interruption::Failed {
-                    because: format!(
-                        "the daemon could not set it up: {}",
-                        wf_core::error_chain(&error)
-                    ),
-                }
-            };
+        if let Err(error) = begun {
+            // Once the session is in the log, a failure to begin it ends it: otherwise it would
+            // hold the item and a slot until the next daemon starts.
+            let interruption = self.start_failure(&error);
             if let Err(ending) = self
                 .finish_session(
                     workforce,
@@ -313,16 +254,148 @@ impl Daemon {
             }
             return Err(error);
         }
-        let run = self.run(setup, session, directory, git, Begin::New);
-        tracing::info!(
-            "session {}: {} started on item {}{}",
-            session.short(),
-            run.agent,
-            item.short(),
-            run.isolation()
-        );
+        let directory = self.session_directory(workforce, item, session, &role);
+        let preparation = Preparation {
+            head,
+            prepare: setup.prepare.clone(),
+        };
+        let run = self.run(setup, session, directory, git, Begin::New(preparation));
         self.spawn_run(loaded, run);
         Ok(session)
+    }
+
+    /// Makes the repository or directory of a new session and prepares a repository it made, so
+    /// that its agent can start; a resumed session has them already. A stop meanwhile ends the
+    /// preparing, and a repository that was not prepared is removed, so that the next start makes
+    /// and prepares it again.
+    pub(super) async fn set_up(
+        &self,
+        loaded: &Arc<Loaded>,
+        run: &Run,
+        stopped: &mut mpsc::UnboundedReceiver<Stop>,
+    ) -> SetUp {
+        let Begin::New(preparation) = &run.begin else {
+            return SetUp::Ready;
+        };
+        let set_up = match self.make_session_directory(loaded, run, preparation).await {
+            Ok(true) => match &preparation.prepare {
+                Some(prepare) => {
+                    let prepared = tokio::select! {
+                        biased;
+                        // Sent once the session's end is written, or as the daemon halts.
+                        _ = stopped.recv() => None,
+                        prepared = self.prepare_repository(run, prepare) => Some(prepared),
+                    };
+                    if !matches!(prepared, Some(Ok(()))) {
+                        let path = run.directory.clone();
+                        let removed = blocking(move || remove_agent_repository(&path))
+                            .await
+                            .and_then(|removed| removed.map_err(SessionError::from));
+                        if let Err(error) = removed {
+                            tracing::warn!(
+                                "could not remove the unprepared repository of session {}: {}",
+                                run.session.short(),
+                                wf_core::error_chain(&error)
+                            );
+                        }
+                    }
+                    prepared
+                }
+                None => Some(Ok(())),
+            },
+            Ok(false) => Some(Ok(())),
+            Err(error) => Some(Err(error)),
+        };
+        match set_up {
+            Some(Ok(())) => {
+                tracing::info!(
+                    "session {}: {} started on item {}{}",
+                    run.session.short(),
+                    run.agent,
+                    run.item.short(),
+                    run.isolation()
+                );
+                SetUp::Ready
+            }
+            None => SetUp::Stopped,
+            Some(Err(error)) => {
+                tracing::warn!(
+                    "session {}: could not be set up: {}",
+                    run.session.short(),
+                    wf_core::error_chain(&error)
+                );
+                SetUp::Failed(self.start_failure(&error))
+            }
+        }
+    }
+
+    /// How a session ends that failed to start with `error`.
+    fn start_failure(&self, error: &SessionError) -> Interruption {
+        if self.faults.note_space("the start of a session", error) {
+            Interruption::MachineFault(MachineFault::NoSpace)
+        } else {
+            Interruption::Failed {
+                because: format!(
+                    "the daemon could not set it up: {}",
+                    wf_core::error_chain(error)
+                ),
+            }
+        }
+    }
+
+    /// Makes what a new session runs in: for a work session, a repository of the agent's own with
+    /// the branch of the item checked out, unless an earlier session on the item left one; for a
+    /// review session, a repository of the same kind with the commit under review checked out, or
+    /// an empty directory when it was submitted without commits; for a supervise or diagnose
+    /// session, an empty directory. Says whether it made a repository, which the prepare command
+    /// prepares once, before the first session in it.
+    async fn make_session_directory(
+        &self,
+        loaded: &Arc<Loaded>,
+        run: &Run,
+        preparation: &Preparation,
+    ) -> Result<bool, SessionError> {
+        let directory = &run.directory;
+        let made = match &run.role {
+            // The branch is the claim's to move, so only once the claim is written. The lock is
+            // taken in the blocking job, so that it is held as long as git runs, also when the
+            // session is stopped meanwhile.
+            SessionRole::Work => {
+                let (path, item, head) = (directory.clone(), run.item, preparation.head);
+                let (branch, target, git) =
+                    (run.branch.clone(), run.target.clone(), run.git.clone());
+                let loaded = Arc::clone(loaded);
+                blocking(move || {
+                    let _writing = loaded.item_refs.blocking_lock();
+                    if let Some(head) = head {
+                        git.bring_item_branch_to(item, head)?;
+                    }
+                    let commit = git.starting_commit(item, &target)?;
+                    let made = git.create_agent_repository(&path, &branch, commit)?;
+                    git.ensure_item_branch(item, commit)?;
+                    Ok::<_, VcsError>(made)
+                })
+                .await??
+            }
+            SessionRole::Review {
+                commit: Some(commit),
+                ..
+            } => {
+                let (path, git, commit) = (directory.clone(), run.git.clone(), *commit);
+                blocking(move || git.create_review_repository(&path, commit)).await??;
+                true
+            }
+            SessionRole::Review { commit: None, .. }
+            | SessionRole::Supervise
+            | SessionRole::Diagnose => {
+                std::fs::create_dir_all(directory).map_err(|source| SessionError::Io {
+                    path: directory.clone(),
+                    source,
+                })?;
+                false
+            }
+        };
+        Ok(made)
     }
 
     /// The session as its task runs it.

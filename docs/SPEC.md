@@ -719,7 +719,11 @@ it with one session.
 ### Lifecycle
 
 * `SessionStarted{agent, task, role}`, written by `@daemon`. A work start moves the task to
-  `active` (`TaskMoved{by_session}`).
+  `active` (`TaskMoved{by_session}`) at once. The start returns then: the session's task makes its
+  repository or directory and runs the machine's prepare command, which can take minutes, before
+  its agent starts and writes a transcript. A setup that fails ends the session `Failed`, saying
+  why; a stop meanwhile ends it, and a repository not prepared is removed, so the next start makes
+  and prepares it again.
 * `SessionEnded{session, reason, because}`. `because` names the comment that says why, written just
   before (the agent's note, or how it failed).
 
