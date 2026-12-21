@@ -1530,3 +1530,61 @@ fn no_review_starts_on_a_member_of_a_bundle_that_is_not_open() {
         TaskState::Review
     );
 }
+
+#[test]
+fn reopened_work_goes_back_to_review_while_its_submission_stands() {
+    use crate::review::NotReviewable;
+
+    let mut scene = Scene::new();
+    let item = scene.submitted("standard");
+    let founder = scene.fixture.founder_actor();
+    let device = scene.fixture.devices[0].key();
+    let back = moved(item, TaskState::Review);
+    let check = |state: &State| state.check_actor(device, &founder, &back);
+    assert_eq!(
+        check(&scene.state),
+        Err(PolicyViolation::NotReviewable(NotReviewable::InReview(
+            item
+        )))
+    );
+
+    // Reopened by mistake: back to review, where its review goes on.
+    scene.apply(moved(item, TaskState::Open));
+    assert_eq!(check(&scene.state), Ok(()));
+    scene.apply(back.clone());
+    assert!(matches!(
+        scene.state.review_status(item),
+        Some(ReviewStatus::Awaiting { .. })
+    ));
+
+    // A work session on it holds it; once it goes on from the submission, only a new
+    // submission puts it in review.
+    scene.apply(moved(item, TaskState::Open));
+    let session: SessionId = scene.apply(start_session("coder", item)).id().into();
+    assert_eq!(
+        check(&scene.state),
+        Err(PolicyViolation::NotReviewable(NotReviewable::Held {
+            task: item,
+            session
+        }))
+    );
+    scene.apply(end_session_at(session, EndReason::Cancelled, commit(2)));
+    assert_eq!(
+        check(&scene.state),
+        Err(PolicyViolation::NotReviewable(NotReviewable::WentOn {
+            task: item,
+            submitted: Some(commit(1)),
+            head: commit(2),
+        }))
+    );
+
+    let fresh = scene.apply(create("never submitted")).id().into();
+    assert_eq!(
+        scene
+            .state
+            .check_actor(device, &founder, &moved(fresh, TaskState::Review)),
+        Err(PolicyViolation::NotReviewable(
+            NotReviewable::NothingSubmitted(fresh)
+        ))
+    );
+}

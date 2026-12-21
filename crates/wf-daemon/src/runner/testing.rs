@@ -223,8 +223,8 @@ impl Scene {
             .await
             .id()
             .into();
-        self.write(0, founder.clone(), moved(item, TaskState::Review))
-            .await;
+        let daemon = self.daemon_actor();
+        self.write(0, daemon, moved(item, TaskState::Review)).await;
         self.write(0, founder, submit_session(session, reviewed))
             .await;
         (item, session)

@@ -228,6 +228,8 @@ pub enum PolicyViolation {
         "#{} is held by the live work session {}, so it cannot be opened until that session ends; `wf task draft {}` or `wf task cancel {}` stops it after its current turn from any machine, then `wf task open {}`; `wf session stop {}` stops it at once, on the session's machine", .item.short(), .session.short(), .item.short(), .item.short(), .item.short(), .session.short()
     )]
     OpenWhileHeld { item: TaskId, session: SessionId },
+    #[error(transparent)]
+    NotReviewable(#[from] crate::review::NotReviewable),
     #[error(
         "only a review session of the commit, by an agent that did not do the work, can review as an agent"
     )]
@@ -1127,6 +1129,9 @@ impl State {
                     Err(PolicyViolation::WrongRoundLimit(review.task))
                 }
                 EventBody::TaskMoved(moved) if matches!(actor, Actor::Principal(_)) => {
+                    if moved.to == TaskState::Review {
+                        self.ensure_reviewable(moved.task)?;
+                    }
                     self.check_open_while_held(moved)
                 }
                 EventBody::InviteCreated(signed)

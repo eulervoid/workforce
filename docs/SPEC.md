@@ -532,9 +532,11 @@ Every task is in one of six fixed states (a bundle has its own four, Bundles, be
 
 Tasks show their state, as `(open)`. The daemon moves tasks into `active`,
 `review` and, after the merge, `done`. A principal moves them with verbs: `wf task open` (release a
-draft, reopen), `draft`, `done` (finish without a session), `cancel`. Nothing moves a task by hand
-into `active` or `review`: an `active` task without a session would never return to `open`, and a
-review needs a submitted commit. `wf task add --draft` creates a draft in the one `TaskCreated`, so the dispatcher never sees
+draft, reopen), `draft`, `review` (put submitted work back in review, as after reopening it by
+mistake), `done` (finish without a session), `cancel`. Nothing moves a task by hand into `active`:
+an `active` task without a session would never return to `open`. A move by hand into `review` needs
+the latest submission to stand: not merged, no work session holding the task, and no work session
+that named a later head since (`State::ensure_reviewable`); its review goes on where it was. `wf task add --draft` creates a draft in the one `TaskCreated`, so the dispatcher never sees
 it open.
 
 **Readiness** is computed for open, unarchived tasks, never stored:

@@ -1241,8 +1241,9 @@ mod tests {
             .await
             .id()
             .into();
+        let daemon = scene.daemon_actor();
         scene
-            .write(0, founder.clone(), moved(item, TaskState::Review))
+            .write(0, daemon.clone(), moved(item, TaskState::Review))
             .await;
         let reviewed = scene.commit("reviewed");
         // Claimed already, so that the merge writes nothing before it reads the target.
@@ -1298,8 +1299,9 @@ mod tests {
             .await
             .id()
             .into();
+        let daemon = scene.daemon_actor();
         scene
-            .write(0, founder.clone(), moved(item, TaskState::Review))
+            .write(0, daemon.clone(), moved(item, TaskState::Review))
             .await;
         // Not here, so that the dispatcher does not merge it again behind the test's back.
         let reviewed = CommitId::Git("00112233445566778899aabbccddeeff00112233".parse().unwrap());
@@ -1359,8 +1361,9 @@ mod tests {
             .await
             .id()
             .into();
+        let daemon = scene.daemon_actor();
         scene
-            .write(0, founder.clone(), moved(item, TaskState::Review))
+            .write(0, daemon.clone(), moved(item, TaskState::Review))
             .await;
         let reviewed = CommitId::Git("00112233445566778899aabbccddeeff00112233".parse().unwrap());
         scene

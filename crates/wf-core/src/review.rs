@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use crate::crdt::Stamp;
 use crate::event::CommentKind;
 use crate::hlc::Hlc;
-use crate::id::{SessionId, TaskId};
+use crate::id::{HashId, SessionId, TaskId};
 use crate::identity::{Actor, AgentId, DeviceKey};
 use crate::inbox::Stale;
 use crate::item::{Task, TaskEntry, TaskState};
@@ -69,12 +69,75 @@ pub fn step_names(steps: &[Option<ReviewStepName>]) -> String {
         .join(", ")
 }
 
+/// Why a principal cannot put a task back in review: only work that was submitted, and has not
+/// gone on or been merged since, waits for a review again.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum NotReviewable {
+    #[error("#{} is in review already", .0.short())]
+    InReview(TaskId),
+    #[error("#{} has no submitted work to review", .0.short())]
+    NothingSubmitted(TaskId),
+    #[error("the submitted work of #{} was merged already", .0.short())]
+    Merged(TaskId),
+    #[error(
+        "session {} works on #{}; stop it first, then put the task back in review",
+        .session.short(),
+        .task.short()
+    )]
+    Held { task: TaskId, session: SessionId },
+    #[error(
+        "the work on #{} went on after its submission, to {}; a session submits it for review",
+        .task.short(),
+        .head.short()
+    )]
+    WentOn {
+        task: TaskId,
+        /// `None` when the submission had no commits.
+        submitted: Option<CommitId>,
+        head: CommitId,
+    },
+}
+
 impl State {
     /// What the latest submitted work session of the item handed in, and when it ended: its
     /// commit, or `None` when the branch had no commits, as for a finding that nothing has to change.
     pub fn submission(&self, item: TaskId) -> Option<(Option<CommitId>, Stamp)> {
         let (session, stamp) = self.submitting_session(item)?;
         Some((session.head(), stamp))
+    }
+
+    /// Refuses a principal's move of `task` back to `review`, as when it was reopened by mistake,
+    /// unless its latest submission still stands: nothing was merged of it, no work session holds
+    /// the task, and no work session named a later head than the submitted one.
+    pub fn ensure_reviewable(&self, task: TaskId) -> Result<(), NotReviewable> {
+        if self.live_state(task) == Some(TaskState::Review) {
+            return Err(NotReviewable::InReview(task));
+        }
+        let Some((submitted, submitted_at)) = self.submission(task) else {
+            return Err(NotReviewable::NothingSubmitted(task));
+        };
+        if matches!(self.review_status(task), Some(ReviewStatus::Merged { .. })) {
+            return Err(NotReviewable::Merged(task));
+        }
+        if let Some(holder) = self.holder(task, &SessionRole::Work) {
+            return Err(NotReviewable::Held {
+                task,
+                session: holder.id(),
+            });
+        }
+        let later_head = self
+            .latest_head_session(task)
+            .filter(|session| session.head_stamp() > Some(submitted_at))
+            .and_then(Session::head)
+            .filter(|head| Some(*head) != submitted);
+        if let Some(head) = later_head {
+            return Err(NotReviewable::WentOn {
+                task,
+                submitted,
+                head,
+            });
+        }
+        Ok(())
     }
 
     /// The latest work session of the item that submitted, and when it ended.

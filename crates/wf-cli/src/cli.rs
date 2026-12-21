@@ -798,6 +798,11 @@ pub enum TaskCommand {
     /// Nothing starts a draft until `wf task open`. A session working on it stops after its
     /// current turn.
     Draft(TaskMoveArgs),
+    /// Put submitted work back in review, as after reopening it by mistake.
+    ///
+    /// Only while its latest submission stands: not merged, no work session on it, and no work
+    /// since. Its review goes on where it was.
+    Review(TaskMoveArgs),
     /// Finish tasks without a session.
     ///
     /// A session working on it stops after its current turn.

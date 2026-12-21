@@ -268,6 +268,7 @@ pub(super) fn task(
         TaskCommand::Check(args) => check(json, workspace, args),
         TaskCommand::Open(args) => move_items(json, mode, workspace, args, TaskState::Open),
         TaskCommand::Draft(args) => move_items(json, mode, workspace, args, TaskState::Draft),
+        TaskCommand::Review(args) => move_items(json, mode, workspace, args, TaskState::Review),
         TaskCommand::Done(args) => move_items(json, mode, workspace, args, TaskState::Done),
         TaskCommand::Cancel { task: item, note } => {
             let args = TaskMoveArgs {

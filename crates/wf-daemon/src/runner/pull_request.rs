@@ -744,9 +744,10 @@ mod tests {
             .await
             .id()
             .into();
+        let daemon = origin.scene.daemon_actor();
         origin
             .scene
-            .write(0, founder.clone(), moved(item, TaskState::Review))
+            .write(0, daemon, moved(item, TaskState::Review))
             .await;
         origin
             .scene

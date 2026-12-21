@@ -272,17 +272,19 @@ pub(super) fn starters(
     })
 }
 
-/// The states a principal moves an item to, in the order they are offered. `active` and
-/// `review` are the runner's.
-const MOVABLE: [TaskState; 4] = [
+/// The states a principal moves an item to, in the order they are offered. `active` is the
+/// runner's, and `review` only takes back submitted work ([`State::ensure_reviewable`]).
+const MOVABLE: [TaskState; 5] = [
     TaskState::Draft,
     TaskState::Open,
+    TaskState::Review,
     TaskState::Done,
     TaskState::Cancelled,
 ];
 
-/// Why the principal cannot move `live` to `to`, if they cannot: it is there already, or the
-/// state is `open` while a work session holds it, which waits until none does.
+/// Why the principal cannot move `live` to `to`, if they cannot: it is there already, the state
+/// is `open` while a work session holds it, which waits until none does, or it is `review`
+/// without a submission that still stands.
 fn unmovable(state: &State, live: &Task, to: TaskState) -> Option<String> {
     if to == live.state() {
         return Some(format!("already {to}"));
@@ -292,6 +294,12 @@ fn unmovable(state: &State, live: &Task, to: TaskState) -> Option<String> {
     }
     if to == TaskState::Open && state.holder(live.id(), &SessionRole::Work).is_some() {
         return Some("held by a session".to_owned());
+    }
+    if to == TaskState::Review {
+        return state
+            .ensure_reviewable(live.id())
+            .err()
+            .map(|why| why.to_string());
     }
     None
 }
