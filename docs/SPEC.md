@@ -1048,7 +1048,12 @@ default level; a task can name another (`--recovery`).
   the daemon runs on code (a check) runs in its own process group, killed when it exits or times
   out, and carries a `WF_COMMAND_RUN` of its own, by which what left the group is stopped the same
   way, with the check worktree as its directory; one `wf check` runs in a session leaves its
-  orphans of Apple programs to the session's end, as it runs in the session's directory.
+  orphans of Apple programs to the session's end, as it runs in the session's directory. A check
+  or `[prepare]` that is dropped midway, as its session stops, has its group and what carries its
+  mark killed at once, before the next check gets the check worktree; a daemon that stops stops its
+  checks first. What the daemon runs also carries `WF_DAEMON_COMMAND`, its data directory: daemon
+  start stops what carries it, and the orphans of Apple programs in a check worktree, which an
+  earlier daemon that did not stop its checks left.
 * **Storage.** Daemon start removes stray repositories. With a `[storage]` budget in the machine config,
   the build caches of the least recently built idle repositories are deleted until the rest fits.
 

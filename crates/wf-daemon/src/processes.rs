@@ -23,6 +23,9 @@ use crate::caller::{SESSION_VARIABLE, WORKFORCE_VARIABLE};
 
 /// Set for a command the daemon or `wf check` runs, to a value of its own for each run.
 pub(crate) const COMMAND_RUN_VARIABLE: &str = "WF_COMMAND_RUN";
+/// Set besides [`COMMAND_RUN_VARIABLE`] for a command a daemon runs, to its data directory: a
+/// daemon that starts finds by it what an earlier one of the same data directory left running.
+pub(crate) const DAEMON_COMMAND_VARIABLE: &str = "WF_DAEMON_COMMAND";
 
 /// How long a process has to end after `TERM` before it is killed.
 const GRACE: Duration = Duration::from_secs(2);
@@ -33,7 +36,7 @@ const KILLED: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_millis(100);
 
 /// What the processes started for one session or one run of a command carry in their environment.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Mark {
     /// `WF_SESSION` and `WF_WORKFORCE`, which the daemon sets for the harness.
     Session {
@@ -42,6 +45,8 @@ pub(crate) enum Mark {
     },
     /// [`COMMAND_RUN_VARIABLE`].
     CommandRun(u64),
+    /// [`DAEMON_COMMAND_VARIABLE`]: every command the daemons of the data directory ran.
+    DaemonCommands(PathBuf),
 }
 
 impl Mark {
@@ -58,6 +63,10 @@ impl Mark {
                 (WORKFORCE_VARIABLE, workforce.to_string()),
             ],
             Mark::CommandRun(run) => vec![(COMMAND_RUN_VARIABLE, format!("{run:016x}"))],
+            Mark::DaemonCommands(data_dir) => vec![(
+                DAEMON_COMMAND_VARIABLE,
+                data_dir.to_string_lossy().into_owned(),
+            )],
         }
     }
 }
@@ -418,6 +427,59 @@ pub(crate) async fn stop_session(
     stopped
 }
 
+/// Kills the processes that belong to `owner` at once, without waiting for them to end: for a run
+/// that is dropped midway, which cannot wait. Takes some milliseconds, as [`list`] does.
+pub(crate) fn kill_now(owner: &Owner) {
+    for process in list() {
+        match process.belongs(owner) {
+            // It may have ended since it was found; then there is nothing to kill.
+            Belongs::Yes => {
+                let _ = nix::sys::signal::kill(process.pid, Signal::SIGKILL);
+            }
+            Belongs::No | Belongs::Unknown => {}
+        }
+    }
+}
+
+/// Stops what the commands of an earlier daemon of `data_dir` left running, as [`stop`] does: those
+/// that carry its mark, and the orphans whose environment is hidden in the check worktree of one
+/// of `workforces`. Called as the daemon starts, before it runs a command of its own.
+pub(crate) async fn stop_what_earlier_daemons_left(
+    data_dir: &crate::DataDir,
+    workforces: impl IntoIterator<Item = WorkforceId>,
+) {
+    let mark = Mark::DaemonCommands(data_dir.root().to_path_buf());
+    let now = Timestamp::now();
+    let places = workforces.into_iter().map(|workforce| {
+        Some(Place::new(
+            &data_dir.check_worktree(&workforce),
+            Timestamp::MIN,
+            Some(now),
+        ))
+    });
+    // Without a place first: the mark finds the commands of every workforce.
+    for place in std::iter::once(None).chain(places) {
+        let stopped = stop(Owner {
+            mark: mark.clone(),
+            place,
+            spared: Vec::new(),
+        })
+        .await;
+        if stopped.stopped > 0 {
+            tracing::info!(
+                "stopped {} the commands of an earlier daemon left running",
+                processes(stopped.stopped)
+            );
+        }
+        if stopped.running > 0 {
+            tracing::warn!(
+                "{} an earlier daemon's commands left still running after KILL",
+                processes(stopped.running)
+            );
+        }
+    }
+}
+
 /// "1 process", "2 processes".
 pub(crate) fn processes(count: usize) -> String {
     format!("{count} process{}", if count == 1 { "" } else { "es" })
@@ -648,6 +710,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_daemon_that_starts_stops_what_the_commands_of_an_earlier_one_left() {
+        let root = tempfile::tempdir().unwrap();
+        let (data_dir, other) = (
+            crate::DataDir::new(root.path().join("data")),
+            crate::DataDir::new(root.path().join("other")),
+        );
+        let workforce = WorkforceId::from_bytes([1; 32]);
+        let check = data_dir.check_worktree(&workforce);
+        std::fs::create_dir_all(&check).unwrap();
+        let left = daemonized(
+            &Mark::DaemonCommands(data_dir.root().to_path_buf()).variables(),
+            root.path(),
+        );
+        let others = daemonized(
+            &Mark::DaemonCommands(other.root().to_path_buf()).variables(),
+            root.path(),
+        );
+        // An Apple program, whose environment is hidden, is found where checks run.
+        #[cfg(target_os = "macos")]
+        let hidden = super::testing::OrphanedSleep::start(&check);
+
+        stop_what_earlier_daemons_left(&data_dir, [workforce]).await;
+        assert!(ends(left), "what an earlier daemon left runs on");
+        #[cfg(target_os = "macos")]
+        hidden.assert_ended();
+        assert!(
+            runs(others),
+            "what a daemon of another data directory runs runs on"
+        );
+        let _ = nix::sys::signal::kill(others, Signal::SIGKILL);
+    }
+
+    #[tokio::test]
     async fn a_process_that_ignores_term_is_killed() {
         let directory = tempfile::tempdir().unwrap();
         let mark = Mark::new_command_run();
@@ -656,7 +751,7 @@ mod tests {
         let stubborn = daemonized(&variables, directory.path());
         let grace = Duration::from_millis(200);
         let started = Instant::now();
-        let stopping = stop_found(|| belonging(marked(mark)), grace, KILLED).await;
+        let stopping = stop_found(|| belonging(marked(mark.clone())), grace, KILLED).await;
         assert_eq!(stopping, stopped(1));
         assert!(started.elapsed() >= grace);
         assert!(ends(stubborn));

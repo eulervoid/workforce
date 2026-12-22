@@ -14,6 +14,7 @@ use wf_core::session::{CommitId, GitOid};
 use wf_harness::AcpAgentConfig;
 use wf_vcs::{GitCli, VcsError};
 
+use crate::DataDir;
 use crate::machine_config::{EnvironmentConfig, SandboxConfig};
 pub use crate::sandbox::Access;
 
@@ -228,7 +229,10 @@ impl Confinement<'_> {
             source,
         })?;
         // The group keeps the leader's id while any member lives, even once the leader is reaped.
-        let group = child.id().map(|id| nix::unistd::Pid::from_raw(id as i32));
+        let running = Running {
+            group: child.id().map(|id| nix::unistd::Pid::from_raw(id as i32)),
+            owner: Some(owner),
+        };
         let outcome = match tokio::time::timeout(timeout, child.wait()).await {
             Ok(status) => {
                 let status = status.map_err(io_error)?;
@@ -240,12 +244,7 @@ impl Confinement<'_> {
             }
             Err(_) => Outcome::TimedOut,
         };
-        // Nothing it left running may write to the directory after the run, or into the next one.
-        if let Some(group) = group {
-            // The group may be gone already; then there is nothing left to stop.
-            let _ = nix::sys::signal::killpg(group, nix::sys::signal::Signal::SIGKILL);
-        }
-        let stopped = crate::processes::stop(owner).await;
+        let stopped = running.stop().await;
         if stopped.running > 0 {
             tracing::warn!(
                 "{}: {} still running after KILL",
@@ -309,6 +308,57 @@ impl Confinement<'_> {
     }
 }
 
+/// What a run of a command started, which must not write to its directory after the run, or into
+/// the next one: stopped once the command ended, or at once when the run is dropped midway, as
+/// when the session or the daemon whose check it is stops.
+struct Running {
+    /// The command's process group.
+    group: Option<nix::unistd::Pid>,
+    /// What finds what left the group; `None` once it was stopped.
+    owner: Option<crate::processes::Owner>,
+}
+
+impl Running {
+    /// Kills the group, and stops what left it, giving it time to end.
+    async fn stop(mut self) -> crate::processes::Stopped {
+        self.kill_group();
+        let owner = self.owner.clone().expect("a run is stopped once");
+        let stopped = crate::processes::stop(owner).await;
+        // Stopped: a drop now has nothing left to do. Dropped while it stops, it kills them all.
+        self.owner = None;
+        stopped
+    }
+
+    fn kill_group(&self) {
+        if let Some(group) = self.group {
+            // The group may be gone already; then there is nothing left to stop.
+            let _ = nix::sys::signal::killpg(group, nix::sys::signal::Signal::SIGKILL);
+        }
+    }
+}
+
+impl Drop for Running {
+    /// The run was dropped midway: what it started is killed before what holds the directory
+    /// after it, such as the turn at the checks, is dropped.
+    fn drop(&mut self) {
+        if let Some(owner) = self.owner.take() {
+            self.kill_group();
+            crate::processes::kill_now(&owner);
+        }
+    }
+}
+
+/// Marks `environment` as that of the commands the daemon of `data_dir` runs, by which a daemon
+/// that starts finds what an earlier one left running.
+pub(crate) fn mark_as_daemon_command(environment: &mut EnvironmentConfig, data_dir: &DataDir) {
+    let mark = crate::processes::Mark::DaemonCommands(data_dir.root().to_path_buf());
+    environment.set.extend(
+        mark.variables()
+            .into_iter()
+            .map(|(name, value)| (name.to_string(), value)),
+    );
+}
+
 /// The last `lines` lines of the file at `path`, read from its last [`TAIL_BYTES`].
 pub fn tail(path: &Path, lines: usize) -> std::io::Result<String> {
     let mut file = std::fs::File::open(path)?;
@@ -331,7 +381,6 @@ mod tests {
     use wf_vcs::testing::{TestRepository, git_in};
 
     use super::*;
-    use crate::DataDir;
     use crate::processes::testing::{ends, sleeper_pid};
 
     /// A repository with one commit, whose tree has `file.txt`, and a place for the worktree,
@@ -476,6 +525,22 @@ mod tests {
             .await;
         assert_eq!(run.outcome, Outcome::Passed);
         let started = sleeper_pid(&setup.path("check").join("started.pid"));
+        assert!(ends(started), "what it started runs on");
+    }
+
+    #[tokio::test]
+    async fn what_a_run_dropped_midway_started_is_stopped() {
+        let setup = Setup::new();
+        let pid_file = setup.path("check").join("started.pid");
+        let started = tokio::select! {
+            _ = setup.run(&[
+                "sh",
+                "-c",
+                "sleep 120 & echo $! > started.tmp; mv started.tmp started.pid; wait",
+            ]) => panic!("the command ended"),
+            started = tokio::task::spawn_blocking(move || sleeper_pid(&pid_file)) => started.unwrap(),
+        };
+        // The run was dropped as the other branch completed.
         assert!(ends(started), "what it started runs on");
     }
 

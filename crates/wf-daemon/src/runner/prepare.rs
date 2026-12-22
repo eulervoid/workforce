@@ -53,11 +53,13 @@ impl Daemon {
         let mut environment = run.environment.clone();
         environment.set.insert(
             CHECK_DIRECTORY.to_string(),
-            workforce_directory
-                .join("check")
+            self.launch
+                .data_dir
+                .check_worktree(&run.workforce)
                 .to_string_lossy()
                 .into_owned(),
         );
+        crate::command::mark_as_daemon_command(&mut environment, &self.launch.data_dir);
         let sandbox_directory = workforce_directory.join("sandbox");
         let (profile_file, git_config) = (
             sandbox_directory.join(format!("prepare-{session}.json")),
