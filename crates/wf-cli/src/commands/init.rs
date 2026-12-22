@@ -49,7 +49,7 @@ pub(super) fn init(
     data: DataDir,
     cwd: &Path,
 ) -> anyhow::Result<()> {
-    if workspace::find_workforce(cwd).is_ok() {
+    if workspace::find_workforce(cwd)?.is_some() {
         bail!("this directory already belongs to a workforce ({WORKFORCE_FILE})");
     }
     let path = std::env::var_os("PATH").unwrap_or_default();

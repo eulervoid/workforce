@@ -376,13 +376,13 @@ pub fn join(
     };
     let network = network_for(args.relay.as_deref())?;
 
-    let has_workforce_file = match workspace::find_workforce(cwd) {
-        Ok((_, id)) if id != code.workforce => bail!(
+    let has_workforce_file = match workspace::find_workforce(cwd)? {
+        Some((_, id)) if id != code.workforce => bail!(
             "this directory belongs to workforce {id}, but the invite is for {}",
             code.workforce
         ),
-        Ok(_) => true,
-        Err(_) => false,
+        Some(_) => true,
+        None => false,
     };
     let joined = join_with(&code, profile, network, &data)?;
     // Only now, so that a join that failed leaves the directory free for another invite.

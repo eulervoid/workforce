@@ -222,6 +222,15 @@ fn the_export_of_a_fork_is_signed_again_as_one_workforce_with_its_local_data() {
     let export = as_version_two(&sandbox.run(&["export"]));
     let file = sandbox.root.path().join("export.jsonl");
     std::fs::write(&file, export).unwrap();
+
+    // A workforce file that cannot be read stops the import before it writes anything.
+    let workforce_file = sandbox.repository.join(".workforce.toml");
+    let valid = std::fs::read_to_string(&workforce_file).unwrap();
+    std::fs::write(&workforce_file, format!("<<<<<<< HEAD\n{valid}")).unwrap();
+    let error = sandbox.fail(&["import", "--resign", file.to_str().unwrap()]);
+    assert!(error.contains("not a valid workforce file"), "{error}");
+    std::fs::write(&workforce_file, valid).unwrap();
+
     let resigned = sandbox.json(&["import", "--resign", file.to_str().unwrap()]);
 
     let new = resigned["workforce"].as_str().unwrap().to_string();

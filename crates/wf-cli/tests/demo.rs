@@ -826,6 +826,42 @@ fn join_refuses_bad_codes_and_missing_names() {
     assert!(!new_machine.repository.join(".workforce.toml").exists());
 }
 
+/// A workforce file as a merge conflict leaves it.
+const CONFLICTED_WORKFORCE_FILE: &str =
+    "<<<<<<< HEAD\nid = \"a\"\n=======\nid = \"b\"\n>>>>>>> theirs\n";
+
+#[test]
+fn init_and_join_fail_on_a_workforce_file_they_cannot_read() {
+    let owner = Sandbox::new();
+    owner.run(&["init", "--name", "demo"]);
+    let code = owner.json(&["invite", "device"])["code"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    for args in [
+        ["init", "--name", "demo"].as_slice(),
+        &["join", &code, "--name", "vm"],
+    ] {
+        // In the current directory, and in a parent of it.
+        for directory in [".", ".."] {
+            let machine = Sandbox::new();
+            let workforce_file = machine.repository.join(directory).join(".workforce.toml");
+            std::fs::write(&workforce_file, CONFLICTED_WORKFORCE_FILE).unwrap();
+            let error = machine.fail(args);
+            assert!(error.contains("not a valid workforce file"), "{error}");
+            assert_eq!(
+                std::fs::read_to_string(&workforce_file).unwrap(),
+                CONFLICTED_WORKFORCE_FILE
+            );
+            if directory == ".." {
+                assert!(!machine.repository.join(".workforce.toml").exists());
+            }
+            assert!(!machine.data.join("workforce").exists(), "wf {args:?}");
+        }
+    }
+}
+
 #[test]
 fn devices_and_members_are_listed_and_editable() {
     let sandbox = Sandbox::new();
@@ -1986,7 +2022,7 @@ fn the_checkout_and_wfs_repository_follow_each_other_where_one_fast_forwards_the
         git_in(&wf.repository, &["add", name]);
         git_in(&wf.repository, &["commit", "--quiet", "-m", name]);
     };
-    let (_, workforce) = wf_cli::workspace::find_workforce(&wf.repository).unwrap();
+    let (_, workforce) = wf_cli::workspace::require_workforce(&wf.repository).unwrap();
     let bare = wf_vcs::bare_repository(
         &wf_daemon::DataDir::new(wf.data.join("workforce")).workforce(&workforce),
     );
@@ -2124,7 +2160,7 @@ fn in_merge_mode_origin_the_checkout_is_not_pushed_to_wf_and_the_hints_say_origi
         assert!(output.status.success(), "wf {args:?} failed");
         String::from_utf8(output.stderr).unwrap()
     };
-    let (_, workforce) = wf_cli::workspace::find_workforce(&wf.repository).unwrap();
+    let (_, workforce) = wf_cli::workspace::require_workforce(&wf.repository).unwrap();
     let bare = wf_vcs::bare_repository(
         &wf_daemon::DataDir::new(wf.data.join("workforce")).workforce(&workforce),
     );
@@ -2174,7 +2210,7 @@ fn a_rewritten_target_is_adopted_by_its_name_or_waits_in_the_inbox_until_the_pri
     let wf = Sandbox::new();
     init_repository(&wf.repository);
     wf.run(&["init", "--name", "demo"]);
-    let (_, workforce) = wf_cli::workspace::find_workforce(&wf.repository).unwrap();
+    let (_, workforce) = wf_cli::workspace::require_workforce(&wf.repository).unwrap();
     let daemon = wf.start_daemon();
     let wait_for = |what: &str, done: &dyn Fn() -> bool| {
         for _ in 0..600 {
@@ -2300,7 +2336,7 @@ fn init_in_a_git_repository_makes_the_bare_repository_the_remote_of_the_checkout
     let init = wf.json(&["init", "--name", "demo"]);
     assert_eq!(init["upstream"], "wf/main");
 
-    let (_, workforce) = wf_cli::workspace::find_workforce(&wf.repository).unwrap();
+    let (_, workforce) = wf_cli::workspace::require_workforce(&wf.repository).unwrap();
     let bare = wf_vcs::bare_repository(
         &wf_daemon::DataDir::new(wf.data.join("workforce")).workforce(&workforce),
     );
@@ -2355,7 +2391,7 @@ fn init_outside_a_git_repository_still_makes_the_bare_repository() {
     let wf = Sandbox::new();
     let init = wf.json(&["init", "--name", "demo"]);
     assert!(init["upstream"].is_null(), "{init}");
-    let (_, workforce) = wf_cli::workspace::find_workforce(&wf.repository).unwrap();
+    let (_, workforce) = wf_cli::workspace::require_workforce(&wf.repository).unwrap();
     let bare = wf_vcs::bare_repository(
         &wf_daemon::DataDir::new(wf.data.join("workforce")).workforce(&workforce),
     );
