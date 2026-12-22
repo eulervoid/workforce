@@ -39,10 +39,11 @@ pub struct TranscriptEntry {
 
 impl TranscriptEntry {
     /// `{"toolCallId": ..., "decision": {"permission": "allow", "by": {"kind": "rules"}, ...}}`:
-    /// the decision on the permission request for the tool call `tool_call`.
+    /// the decision on the permission request for the tool call `tool_call`, `null` when the
+    /// request names none.
     pub fn decision(
         at: Timestamp,
-        tool_call: &str,
+        tool_call: Option<&str>,
         decision: &crate::permission::Decision,
     ) -> Self {
         TranscriptEntry {

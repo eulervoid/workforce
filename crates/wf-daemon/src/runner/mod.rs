@@ -377,6 +377,8 @@ struct Run {
     /// What the machine config gives the agent in its environment.
     environment: crate::machine_config::EnvironmentConfig,
     autonomy_permissions: wf_core::autonomy::PermissionMode,
+    /// The highest version of ACP to speak to the harness.
+    protocol: wf_harness::Protocol,
 }
 
 impl Run {

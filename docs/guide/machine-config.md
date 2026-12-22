@@ -40,6 +40,9 @@ max_timeout = "15m"
 [permissions]
 guidance = "Allow reading anything and writing in the agent's repository. Ask about the network."
 
+[acp]
+protocol = "v1"
+
 [theme]
 accent = "#1e50a0"
 state.review = "bold yellow"
@@ -234,6 +237,22 @@ What to copy depends on the build tool:
 * **npm, bun, uv**: a copied `node_modules` or `.venv` often does not work in another directory. Their
   package caches ([Caches of package managers](#caches-of-package-managers)) make an install fast,
   so the command can install: `["npm", "ci"]`, `["uv", "sync"]`.
+
+## The protocol
+
+wf speaks to the harnesses over ACP, the Agent Client Protocol, in version 1 by default. Version 2
+is in preview; `[acp]` chooses it for every harness on this machine:
+
+```toml
+[acp]
+protocol = "v2"                  # "v1", the default, or "v2"
+```
+
+With `"v2"`, a harness that offers only v1 is still spoken to in v1. The daemon log says which
+version each session speaks (`session k3f9ab: claude-code speaks ACP v2`), and so do the
+`initialize` lines at the start of its transcript. The change applies to the next session that
+starts; one that runs keeps its version. A session that is resumed in v2 does not replay its history,
+where one that a v1 harness can only load does.
 
 ## One agent
 

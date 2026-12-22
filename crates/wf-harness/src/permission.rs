@@ -1,9 +1,11 @@
 //! What an agent asks permission for, and how the answer is given.
 
+use agent_client_protocol::schema::MaybeUndefined;
 use agent_client_protocol::v1::schema::{
     PermissionOption, PermissionOptionKind, RequestPermissionOutcome, SelectedPermissionOutcome,
     ToolCallUpdateFields, ToolKind,
 };
+use agent_client_protocol::v2::schema as v2;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -27,26 +29,58 @@ impl Permission {
         self,
         options: &[PermissionOption],
     ) -> Result<RequestPermissionOutcome, MissingOption> {
-        let wanted = match self {
-            Permission::Allow => [
-                PermissionOptionKind::AllowOnce,
-                PermissionOptionKind::AllowAlways,
-            ],
-            Permission::Deny => [
-                PermissionOptionKind::RejectOnce,
-                PermissionOptionKind::RejectAlways,
-            ],
-        };
-        wanted
+        let chosen = self.choose(options, |option| match option.kind {
+            PermissionOptionKind::AllowOnce => Some((Permission::Allow, Lasting::Once)),
+            PermissionOptionKind::AllowAlways => Some((Permission::Allow, Lasting::Always)),
+            PermissionOptionKind::RejectOnce => Some((Permission::Deny, Lasting::Once)),
+            PermissionOptionKind::RejectAlways => Some((Permission::Deny, Lasting::Always)),
+            _ => None,
+        })?;
+        Ok(RequestPermissionOutcome::Selected(
+            SelectedPermissionOutcome::new(chosen.option_id.clone()),
+        ))
+    }
+
+    /// [`Permission::answer`] in ACP v2.
+    pub(crate) fn answer_v2(
+        self,
+        options: &[v2::PermissionOption],
+    ) -> Result<v2::RequestPermissionOutcome, MissingOption> {
+        let chosen = self.choose(options, |option| match option.kind {
+            v2::PermissionOptionKind::AllowOnce => Some((Permission::Allow, Lasting::Once)),
+            v2::PermissionOptionKind::AllowAlways => Some((Permission::Allow, Lasting::Always)),
+            v2::PermissionOptionKind::RejectOnce => Some((Permission::Deny, Lasting::Once)),
+            v2::PermissionOptionKind::RejectAlways => Some((Permission::Deny, Lasting::Always)),
+            v2::PermissionOptionKind::Other(_) | _ => None,
+        })?;
+        Ok(v2::RequestPermissionOutcome::Selected(
+            v2::SelectedPermissionOutcome::new(chosen.option_id.clone()),
+        ))
+    }
+
+    /// The option of `options` that carries out this permission, preferring one that holds for
+    /// this call alone; `meaning` tells what an option does, if wf knows.
+    fn choose<O>(
+        self,
+        options: &[O],
+        meaning: impl Fn(&O) -> Option<(Permission, Lasting)>,
+    ) -> Result<&O, MissingOption> {
+        [Lasting::Once, Lasting::Always]
             .iter()
-            .find_map(|kind| options.iter().find(|option| option.kind == *kind))
-            .map(|option| {
-                RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(
-                    option.option_id.clone(),
-                ))
+            .find_map(|lasting| {
+                options
+                    .iter()
+                    .find(|option| meaning(option) == Some((self, *lasting)))
             })
             .ok_or(MissingOption(self))
     }
+}
+
+/// How long an option the agent offers holds.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Lasting {
+    Once,
+    Always,
 }
 
 /// The tool call an agent wants to make, as the harness describes it.
@@ -68,6 +102,49 @@ impl PermissionRequest {
                 .clone()
                 .unwrap_or_else(|| "a tool call".to_string()),
             input: fields.raw_input.clone(),
+        }
+    }
+
+    /// The request of an ACP v2 agent, by its title and what it is about: a tool call, whose
+    /// kind and input it may carry, or a command to run.
+    pub(crate) fn of_v2(request: &v2::RequestPermissionRequest) -> Self {
+        let (kind, input) = match &request.subject {
+            Some(v2::RequestPermissionSubject::ToolCall(subject)) => {
+                let kind = match &subject.tool_call.kind {
+                    MaybeUndefined::Value(kind) => serde_json::to_value(kind)
+                        .and_then(serde_json::from_value)
+                        .ok(),
+                    MaybeUndefined::Undefined | MaybeUndefined::Null => None,
+                };
+                let input = match &subject.tool_call.raw_input {
+                    MaybeUndefined::Value(input) => Some(input.clone()),
+                    MaybeUndefined::Undefined | MaybeUndefined::Null => None,
+                };
+                (kind, input)
+            }
+            Some(v2::RequestPermissionSubject::Command(subject)) => (
+                Some(ToolKind::Execute),
+                Some(serde_json::json!({ "command": subject.command })),
+            ),
+            Some(_) | None => (None, None),
+        };
+        PermissionRequest {
+            kind,
+            title: request.title.clone(),
+            input,
+        }
+    }
+
+    /// The id of the tool call an ACP v2 request is about, if it names one.
+    pub(crate) fn tool_call_v2(request: &v2::RequestPermissionRequest) -> Option<&str> {
+        match &request.subject {
+            Some(v2::RequestPermissionSubject::ToolCall(subject)) => {
+                Some(&subject.tool_call.tool_call_id.0)
+            }
+            Some(v2::RequestPermissionSubject::Command(subject)) => {
+                subject.tool_call_id.as_ref().map(|id| &*id.0)
+            }
+            Some(_) | None => None,
         }
     }
 

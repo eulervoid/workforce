@@ -12,7 +12,7 @@ pub use permission::{
 };
 pub use run::{
     AgentSessionId, BLOCK_CALLS, CancelHandle, Conversation, Error, KnownHarness, Launch, Model,
-    Opening, StopReason, UsageLimit, models,
+    Opening, Protocol, StopReason, UsageLimit, models,
 };
 pub use transcript::{Direction, TranscriptEntry};
 pub use usage::UsageUpdate;

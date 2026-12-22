@@ -138,6 +138,7 @@ impl Daemon {
             target: policy.merge.target.clone(),
             transcripts,
             prepare: machine_config.prepare,
+            protocol: machine_config.acp.protocol,
         })
     }
 
@@ -423,6 +424,7 @@ impl Daemon {
             target,
             transcripts,
             prepare: _,
+            protocol,
         } = setup;
         // The agent commits as itself, `@principal/agent`, as it is named everywhere else.
         let mut git_environment = agent_signing.environment();
@@ -490,6 +492,7 @@ impl Daemon {
             git_environment,
             environment,
             autonomy_permissions: autonomy.permissions,
+            protocol,
         }
     }
 
@@ -526,4 +529,6 @@ pub(super) struct Setup {
     pub(super) transcripts: PathBuf,
     /// What prepares a repository made for the session, as the machine config says.
     pub(super) prepare: Option<PrepareConfig>,
+    /// The highest version of ACP to speak to the harness, as the machine config says.
+    pub(super) protocol: wf_harness::Protocol,
 }
