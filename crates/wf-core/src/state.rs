@@ -13,7 +13,7 @@ use crate::id::{BundleId, EventId, HashId, ItemId, SessionId, TaskId, WorkforceI
 use crate::identity::{Actor, AgentId, DeviceKey, InviteKey, PrincipalKey, Role};
 use crate::item::{Bundle, Item, Task, TaskEntry};
 use crate::name::{AgentName, Handle, HarnessName, LaneName, Requirement};
-use crate::policy::{DEFAULT_POLICY_TOML, Policy, PolicyError};
+use crate::policy::{DEFAULT_POLICY_TOML, Policy, PolicyError, UnknownKey};
 use crate::session::{CommitId, Session, SessionRole};
 use crate::sync::{FeedVersion, Versions};
 use crate::target::TargetMove;
@@ -457,6 +457,15 @@ impl State {
             return None;
         }
         Policy::parse(latest).err()
+    }
+
+    /// The keys of the policy in effect that this version does not read, which a newer version
+    /// may have set.
+    pub fn unknown_policy_keys(&self) -> Vec<UnknownKey> {
+        self.policy()
+            // This version read the policy in effect, so it reads it again.
+            .and_then(|policy| Policy::unknown_keys(&policy.source).ok())
+            .unwrap_or_default()
     }
 
     pub fn members(&self) -> impl Iterator<Item = (&PrincipalKey, &Member)> {
