@@ -645,6 +645,23 @@ mod guards {
     }
 
     #[test]
+    fn an_agent_cannot_change_the_profile_of_its_device() {
+        let mut scene = Scene::new();
+        let item: TaskId = scene.apply(create("work")).id().into();
+        let session: SessionId = scene.apply(start_session("coder", item)).id().into();
+        let profile = EventBody::DeviceProfile(crate::event::DeviceProfile {
+            name: "laptop".into(),
+            hardware: "gpu".into(),
+            agents: Default::default(),
+            max_sessions: 9,
+        });
+        assert_eq!(
+            check(&scene, "coder", session, &profile),
+            Err(PolicyViolation::AgentCannotWrite("DeviceProfile"))
+        );
+    }
+
+    #[test]
     fn a_review_session_does_not_close_because_its_item_is_blocked() {
         let mut scene = Scene::new();
         let item = scene.submitted("standard");

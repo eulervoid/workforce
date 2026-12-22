@@ -214,8 +214,8 @@ invites (`MemberJoined`, section 14); devices are added by binding (section 14).
 they hold against an agent in its sandbox, though not against members. An agent cannot:
 
 * write authority or configuration: `Genesis`, `PolicySet`, `WorkforceRenamed`, `InviteCreated`,
-  `DeviceBound`, `ForkAnnounced`, `AgentDefined`, `AgentRemoved` (so it cannot raise its own
-  autonomy);
+  `DeviceBound`, `DeviceProfile`, `ForkAnnounced`, `AgentDefined`, `AgentRemoved` (so it cannot raise
+  its own autonomy, or how much its machine runs);
 * start a session, end another session, or write `Merged` or `SessionUsage` (only the daemon counts
   what a session used);
 * resolve a blocker its own session wrote;

@@ -1233,6 +1233,7 @@ impl State {
             | EventBody::InviteCreated(_)
             | EventBody::DeviceBound(_)
             | EventBody::MemberJoined(_)
+            | EventBody::DeviceProfile(_)
             | EventBody::ForkAnnounced(_)
             | EventBody::SessionStarted(_)
             | EventBody::Merged(_)
@@ -1325,8 +1326,7 @@ impl State {
             EventBody::TaskCreated(created) if created.recovery.is_some() => {
                 Err(PolicyViolation::AgentSetsRecovery)
             }
-            EventBody::DeviceProfile(_)
-            | EventBody::TaskCreated(_)
+            EventBody::TaskCreated(_)
             | EventBody::TaskLinked(_)
             | EventBody::BundleEdited(_)
             | EventBody::ItemArchived(_)
