@@ -3,9 +3,11 @@
 //! The harnesses report it each in their own way, and this is the one place that knows how:
 //! - A turn ends, in ACP v1, with the response to its prompt; in v2, with the `idle`
 //!   `state_update` of the prompted session after it, and the response only accepts the prompt,
-//!   unless it is an error. A subagent's session goes `idle` too, which does not end the turn;
-//!   neither does an `idle` without a turn, as a resumed session sends, so its tokens are not
-//!   counted again.
+//!   unless it is an error. A v2 agent also takes up a turn by itself, as once background work
+//!   completes: the prompted session says it is `running` outside a turn, and its next `idle`
+//!   ends that turn. A subagent's session goes `idle` and `running` too, which neither ends nor
+//!   starts a turn; neither does an `idle` without a turn, as a resumed session sends, so its
+//!   tokens are not counted again.
 //! - Tokens come with the end of each turn: in v1 in the response, in v2 in the `idle` update,
 //!   in the same fields. Claude puts them in `usage`, which leaves out
 //!   side models such as haiku, and every model in `_meta.quota.model_usage`, which is read
@@ -15,7 +17,8 @@
 //! - Cost comes in `usage_update`, as what the connection cost so far: it starts again from zero
 //!   when a resume starts a new agent process. What a session cost is the sum of the last cost of
 //!   each connection.
-//! - Time comes from the timestamps of the lines: a turn from its prompt to its end, a tool call
+//! - Time comes from the timestamps of the lines: a turn from its prompt, or its `running`, to its
+//!   end, a tool call
 //!   from the first update of its id (`tool_call`, or in v2 `tool_call_update`) to the one that
 //!   says it `completed` or `failed`, its `kind` and, for `execute`, `rawInput.command` from any.
 //!   A subagent's calls count for the session, whichever session they come with. The rest of a turn is the model's; no harness
@@ -34,7 +37,7 @@ use crate::transcript::{Direction, TranscriptEntry};
 
 /// The version of the counting below. Counting the same transcript in another way, such as after
 /// a fix, takes a higher one, so that daemons count the sessions an older one counted again.
-pub const COUNTING: u32 = 3;
+pub const COUNTING: u32 = 4;
 
 mod command;
 pub use command::WF_COMMAND_GROUPS;
@@ -91,6 +94,8 @@ struct Counter {
     protocol: Protocol,
     /// The turn whose end is awaited.
     turn: Option<OpenTurn>,
+    /// The session the connection prompted last, whose `running` outside a turn starts one in v2.
+    prompted: Option<Value>,
     /// The latest cost of the connection, by currency.
     connection_cost: BTreeMap<String, f64>,
     /// Whether the agent of the connection reports fewer tokens than it used, so that its tokens
@@ -105,8 +110,8 @@ struct Counter {
 }
 
 struct OpenTurn {
-    /// The id of the prompt request.
-    request: Value,
+    /// The id of the prompt request; none for a turn the agent took up by itself.
+    request: Option<Value>,
     /// The session prompted, whose `idle` ends the turn in v2.
     session: Value,
     since: Timestamp,
@@ -146,19 +151,15 @@ impl Counter {
                 // A new agent process: what the last one left open will not be answered.
                 Some("initialize") => {
                     self.close_connection();
+                    self.prompted = None;
                     self.protocol = Protocol::V1;
                     self.undercounts_tokens = false;
                 }
                 Some("session/prompt") => {
                     self.close_open_turn();
-                    self.usage.turns += 1;
-                    self.turn = Some(OpenTurn {
-                        request: message["id"].clone(),
-                        session: message["params"]["sessionId"].clone(),
-                        since: entry.at,
-                        cost_reported: false,
-                        calls: BTreeMap::new(),
-                    });
+                    let session = message["params"]["sessionId"].clone();
+                    self.prompted = Some(session.clone());
+                    self.open_turn(Some(message["id"].clone()), session, entry.at);
                 }
                 Some(_) | None => {}
             },
@@ -227,6 +228,15 @@ impl Counter {
                     turn.cost_reported = true;
                 }
             }
+            Some("state_update") if update["state"] == "running" => {
+                let session = &params["sessionId"];
+                let takes_up_turn = self.protocol == Protocol::V2
+                    && self.turn.is_none()
+                    && self.prompted.as_ref() == Some(session);
+                if takes_up_turn {
+                    self.open_turn(None, session.clone(), at);
+                }
+            }
             Some("state_update") if update["state"] == "idle" => {
                 let ends_turn = match self.protocol {
                     Protocol::V1 => false,
@@ -262,7 +272,7 @@ impl Counter {
         let answers_turn = self
             .turn
             .as_ref()
-            .is_some_and(|turn| turn.request == message["id"]);
+            .is_some_and(|turn| turn.request.as_ref() == Some(&message["id"]));
         if !answers_turn {
             return;
         }
@@ -297,6 +307,17 @@ impl Counter {
             return true;
         }
         false
+    }
+
+    fn open_turn(&mut self, request: Option<Value>, session: Value, since: Timestamp) {
+        self.usage.turns += 1;
+        self.turn = Some(OpenTurn {
+            request,
+            session,
+            since,
+            cost_reported: false,
+            calls: BTreeMap::new(),
+        });
     }
 
     fn close_turn(&mut self, at: Timestamp, tokens_reported: bool) {

@@ -586,3 +586,59 @@ fn a_v2_transcript_counts_as_the_v1_transcript_of_the_same_script() {
         }
     );
 }
+
+#[test]
+fn a_v2_turn_the_agent_takes_up_by_itself_counts_but_no_state_of_a_subagent_or_a_resume() {
+    let initialize = |millis: i64| {
+        [
+            entry(
+                millis,
+                Direction::ToAgent,
+                json!({"id": 0, "method": "initialize", "params": {"protocolVersion": 2}}),
+            ),
+            entry(
+                millis,
+                Direction::FromAgent,
+                json!({"id": 0, "result": {"protocolVersion": 2, "info": {"name": "claude"}}}),
+            ),
+        ]
+    };
+    let state = |millis: i64, session: &str, state: &str, input: u64| {
+        let mut update = json!({"sessionUpdate": "state_update", "state": state});
+        if state == "idle" {
+            update["usage"] = json!({"inputTokens": input, "outputTokens": 1});
+        }
+        entry(
+            millis,
+            Direction::FromAgent,
+            json!({"method": "session/update", "params": {"sessionId": session, "update": update}}),
+        )
+    };
+    let mut lines = Vec::new();
+    lines.extend(initialize(0));
+    lines.push(entry(
+        1_000,
+        Direction::ToAgent,
+        json!({"id": 1, "method": "session/prompt", "params": {"sessionId": "session", "prompt": []}}),
+    ));
+    lines.push(response(1_100, "1", json!({})));
+    lines.push(state(1_100, "session", "running", 0));
+    lines.push(state(2_000, "session", "idle", 100));
+    // A subagent that runs on in the background neither starts nor ends a turn.
+    lines.push(state(3_000, "session-child", "running", 0));
+    lines.push(state(4_000, "session-child", "idle", 1_000));
+    // Its end wakes the session, which takes up a turn by itself.
+    lines.push(state(5_000, "session", "running", 0));
+    lines.push(state(7_000, "session", "idle", 10));
+    // A resumed session goes idle, with the tokens of its last turn again, and the next
+    // connection's states count only from its first prompt.
+    lines.extend(initialize(60_000));
+    lines.push(state(60_100, "session", "running", 0));
+    lines.push(state(60_200, "session", "idle", 10));
+    let usage = count(&lines).usage;
+    assert_eq!(usage.turns, 2);
+    assert_eq!(usage.turns_without_tokens, 0);
+    assert_eq!(usage.tokens.len(), 1);
+    assert_eq!(usage.tokens[0].tokens.input, 110);
+    assert_eq!(usage.turn_time_ms, 1_000 + 2_000);
+}

@@ -916,6 +916,48 @@ async fn a_turn_the_agent_takes_up_by_itself_is_what_it_settles_with() {
 }
 
 #[tokio::test]
+async fn a_turn_the_agent_takes_up_by_itself_counts_with_its_tokens_and_time() {
+    let directory = tempfile::tempdir().unwrap();
+    let transcript = SharedBuffer::default();
+    let mut conversation = start_v2(
+        &directory,
+        &format!(
+            "background {UNTIL_RELEASED}\nusage 100 20 0.5\nturn\n\
+             wake\nsubagent helping out\ntool build\nsh sleep 0.05\nusage 10 5 0.75\nturn"
+        ),
+        transcript.clone(),
+    )
+    .await;
+    conversation.reply("test").await.unwrap();
+    std::fs::write(directory.path().join("release"), "").unwrap();
+    let settled = tokio::time::timeout(DEADLINE, conversation.settle())
+        .await
+        .expect("the agent's own turn ends")
+        .unwrap();
+    assert!(matches!(settled, Settled::Turn(..)), "{settled:?}");
+    conversation.close().await.unwrap();
+    let counted = wf_harness::usage::count(&transcript.entries());
+    assert_eq!(counted.usage.turns, 2);
+    assert_eq!(counted.usage.turns_without_tokens, 0);
+    assert_eq!(counted.usage.turns_without_cost, 0);
+    assert_eq!(
+        counted.usage.tokens,
+        vec![wf_core::usage::ModelTokens {
+            model: None,
+            tokens: wf_core::usage::Tokens {
+                input: 110,
+                output: 25,
+                ..Default::default()
+            },
+        }]
+    );
+    assert_eq!(counted.usage.tool_calls, 1);
+    // The build runs until its turn ends, after the sleep.
+    assert!(counted.tool_time.total_ms >= 50, "{:?}", counted.tool_time);
+    assert!(counted.usage.turn_time_ms >= counted.tool_time.total_ms);
+}
+
+#[tokio::test]
 async fn closing_cancels_the_background_work_that_can_be_cancelled() {
     let directory = tempfile::tempdir().unwrap();
     let transcript = SharedBuffer::default();
