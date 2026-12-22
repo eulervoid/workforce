@@ -1,6 +1,5 @@
 //! `wf rename`: an owner gives the workforce another name. Its id, and everything in it, stays.
 
-use crate::report::advised;
 use anyhow::bail;
 use wf_core::event::{EventBody, WorkforceRenamed};
 use wf_core::identity::{Role, Signed};
@@ -8,6 +7,7 @@ use wf_core::remedy::Remedy;
 
 use super::signed::author_signed;
 use super::{done, emit};
+use crate::report::advised;
 use crate::workspace::Workspace;
 
 pub(super) fn rename(json: bool, name: &str, workspace: &mut Workspace) -> anyhow::Result<()> {

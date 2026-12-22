@@ -3,11 +3,10 @@
 //!
 //! A draft is TOML front matter between `+++` fences followed by the body as plain markdown.
 
-use crate::report::advised;
+use anyhow::{Context, bail};
+
 use std::collections::BTreeSet;
 use wf_core::remedy::Remedy;
-
-use anyhow::{Context, bail};
 
 use serde::{Deserialize, Serialize};
 use wf_core::crdt::SetChange;
@@ -15,6 +14,8 @@ use wf_core::event::{BundleChange, Change};
 use wf_core::id::HashId;
 use wf_core::item::{Bundle, BundleState, Priority, Task, TaskState};
 use wf_core::name::{Label, LaneName, RecoveryLevelName, Requirement, ReviewLevelName};
+
+use crate::report::advised;
 
 const FENCE: &str = "+++";
 
@@ -496,7 +497,8 @@ mod tests {
             "{text}"
         );
         assert_eq!(NewItemDraft::from_markdown(&text).unwrap(), new);
-        let refused = Draft::from_markdown(&text).unwrap_err().to_string();
+        let refused = Draft::from_markdown(&text).unwrap_err();
+        let refused = crate::report::Report::of(&refused).line();
         assert!(refused.contains("wf task link"), "{refused}");
         let existing = Draft::default().to_markdown().unwrap();
         assert!(!existing.contains("depends_on"), "{existing}");

@@ -251,7 +251,7 @@ mod tests {
         replica.receive(fixture.genesis.clone()).unwrap();
         StorageHandle::spawn(replica, move |_| {
             Replica::open(RedbStore::in_memory().unwrap(), workforce)
-                .map_err(OpenError::at(Path::new("in memory")))
+                .map_err(OpenError::at(std::path::Path::new("in memory")))
         })
     }
 

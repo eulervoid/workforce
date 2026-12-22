@@ -1,6 +1,5 @@
 //! `wf comment`, `wf mentions` and `wf mentions read`.
 
-use crate::report::{advised, archived};
 use anyhow::{anyhow, bail};
 use wf_core::event::{Change, CommentKind, Commented, EventBody, MentionsRead};
 use wf_core::id::{BundleId, CommentId, HashId, ItemId, TaskId};
@@ -15,6 +14,7 @@ use super::{done, edit_in_editor, emit};
 use crate::cli::*;
 use crate::interactive::Mode;
 use crate::render;
+use crate::report::{advised, archived};
 use crate::view::{self, MentionsView};
 use crate::workspace::Workspace;
 

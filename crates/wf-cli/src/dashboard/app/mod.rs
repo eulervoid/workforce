@@ -1,7 +1,6 @@
 //! The state of the dashboard and what keys and the mouse do to it. Pure: what a key asks of the
 //! workforce comes back as an [`Effect`], which the loop carries out.
 
-use crate::report::Report;
 use std::collections::{BTreeSet, HashMap};
 
 use jiff::civil::Date;
@@ -19,6 +18,8 @@ use wf_core::shown::ShownState;
 use wf_daemon::proto::TranscriptCopy;
 use wf_harness::TranscriptEntry;
 use wf_vcs::diff::FileDiff;
+
+use crate::report::Report;
 
 mod clickable;
 mod effect;

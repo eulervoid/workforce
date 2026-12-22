@@ -1,6 +1,5 @@
 //! `wf hold` and `wf resume`: pause work on the workforce or one device, and let it go on.
 
-use crate::report::advised;
 use serde::Serialize;
 use wf_core::event::{EventBody, HoldLifted, HoldPlaced};
 use wf_core::hold::HoldScope;
@@ -12,6 +11,7 @@ use wf_core::state::State;
 
 use super::{Done, emit};
 use crate::cli::HoldArgs;
+use crate::report::advised;
 use crate::view;
 use crate::workspace::Workspace;
 
@@ -170,18 +170,14 @@ fn resolve_device(state: &State, text: &str) -> anyhow::Result<DeviceKey> {
         .collect();
     match matches.as_slice() {
         [device] => Ok(*device),
-        [] => {
-            return Err(advised(
-                format!("there is no device `{text}`"),
-                Remedy::run("see the devices", "wf device list"),
-            ));
-        }
-        several => {
-            return Err(advised(
-                format!("`{text}` names {} devices", several.len()),
-                Remedy::new("use more of its key"),
-            ));
-        }
+        [] => Err(advised(
+            format!("there is no device `{text}`"),
+            Remedy::run("see the devices", "wf device list"),
+        )),
+        several => Err(advised(
+            format!("`{text}` names {} devices", several.len()),
+            Remedy::new("use more of its key"),
+        )),
     }
 }
 

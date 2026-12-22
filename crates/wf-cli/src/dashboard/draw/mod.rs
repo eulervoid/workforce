@@ -175,7 +175,7 @@ pub(super) fn draw_all(frame: &mut Frame, app: &App) -> Drawn {
     // A line above the tabs while a hold keeps this device from starting anything.
     let held_height = u16::from(!app.snapshot.holds.is_empty());
     // An error says what to do about it on lines of its own, which the body makes room for.
-    let error_lines = error_lines(app, area.width);
+    let error_lines = error_lines(app, area);
     let warning_height = u16::from(!app.moved_back.is_empty());
     let latest_height = error_lines
         .as_ref()

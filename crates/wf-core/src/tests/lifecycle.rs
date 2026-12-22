@@ -813,14 +813,18 @@ fn a_refusal_names_the_item_short_and_the_session_that_holds_it() {
         holder.ends_with(&format!("/coder/{}", session.short())),
         "{holder}"
     );
+    let refused = scene
+        .state
+        .ensure_unclaimed(item, &SessionRole::Work)
+        .unwrap_err();
     assert_eq!(
-        scene
-            .state
-            .ensure_unclaimed(item, &SessionRole::Work)
-            .unwrap_err()
-            .to_string(),
+        refused.remedy().to_string(),
+        "stop it first: `wf session stop`"
+    );
+    assert_eq!(
+        refused.to_string(),
         format!(
-            "#{} already has a live work session, {holder}; stop it first",
+            "#{} already has a live work session, {holder}",
             item.short()
         )
     );

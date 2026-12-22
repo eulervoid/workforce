@@ -1,6 +1,5 @@
 //! `wf task`: creating, showing, editing, moving and linking items.
 
-use crate::report::{advised, archived};
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use wf_core::remedy::Remedy;
@@ -23,6 +22,7 @@ use crate::cli::*;
 use crate::draft::{Draft, NewItemDraft};
 use crate::interactive::{self, Choice, Mode};
 use crate::render;
+use crate::report::{advised, archived};
 use crate::view::{self, ItemSummary, SearchHitView};
 use crate::workspace::Workspace;
 
@@ -939,7 +939,7 @@ fn remove_depends_on(workspace: &Workspace, id: TaskId, target: TaskId) -> anyho
 fn live_task(workspace: &Workspace, id: TaskId) -> anyhow::Result<&Task> {
     match workspace.state().task(id).expect("resolved ids exist") {
         TaskEntry::Live(task) => Ok(task),
-        TaskEntry::Archived(_) => return Err(archived("task", &id)),
+        TaskEntry::Archived(_) => Err(archived("task", &id)),
     }
 }
 

@@ -757,6 +757,26 @@ fn what_an_action_did_shows_until_the_next_key() {
 }
 
 #[test]
+fn an_error_says_what_to_do_on_lines_of_its_own() {
+    let mut app = app();
+    let error = crate::report::advised(
+        "the daemon does not run",
+        wf_core::remedy::Remedy::run("start it", "wf daemon start"),
+    );
+    app.refresh_failed(&error);
+    let shown = screen(&mut app, 60, 24);
+    let lines: Vec<&str> = shown
+        .lines()
+        .map(|line| line.trim_matches('"').trim_end())
+        .collect();
+    let first = lines
+        .iter()
+        .position(|line| *line == " error: the daemon does not run")
+        .unwrap_or_else(|| panic!("{shown}"));
+    assert_eq!(lines[first + 1], "   start it:  wf daemon start", "{shown}");
+}
+
+#[test]
 fn an_action_error_goes_away_after_its_time() {
     let mut app = app();
     app.action_failed(&anyhow::anyhow!("the daemon refused"), NOW_MS);

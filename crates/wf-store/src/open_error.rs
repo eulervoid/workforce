@@ -119,12 +119,9 @@ impl OpenError {
 
 /// Whether what the file holds is wrong, rather than that it cannot be read or written now.
 fn is_damage(error: &StorageError) -> bool {
-    match error {
-        StorageError::Corrupted(_) => true,
+    matches!(error, StorageError::Corrupted(_))
         // What redb says of a file that is none of its own.
-        StorageError::Io(error) => error.kind() == std::io::ErrorKind::InvalidData,
-        _ => false,
-    }
+        || matches!(error, StorageError::Io(error) if error.kind() == std::io::ErrorKind::InvalidData)
 }
 
 impl Replica<RedbStore> {

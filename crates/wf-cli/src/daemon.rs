@@ -1,6 +1,5 @@
 //! `wf daemon`: runs the daemon of this machine, in this terminal or in the background.
 
-use crate::report::advised;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -15,6 +14,7 @@ use wf_net::Network;
 use crate::cli::{DaemonArgs, DaemonCommand};
 use crate::commands::emit;
 use crate::network::network_for;
+use crate::report::advised;
 use wf_daemon::DataDir;
 use wf_daemon::machine_config::MachineConfig;
 

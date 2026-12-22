@@ -1,11 +1,9 @@
 //! Finding the workforce for the current directory and opening it.
 
-use crate::report::advised;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use wf_core::remedy::Remedy;
 
-use crate::report::WorkforceUnreadable;
 use anyhow::{Context, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use wf_core::event::{Event, EventBody};
@@ -27,6 +25,8 @@ use wf_store::{EventStore, RedbStore, Replica};
 
 use wf_daemon::DataDir;
 use wf_daemon::caller::{SESSION_VARIABLE, WORKFORCE_VARIABLE};
+
+use crate::report::{WorkforceUnreadable, advised};
 
 pub const WORKFORCE_FILE: &str = ".workforce.toml";
 
@@ -749,12 +749,10 @@ impl Workspace {
     fn daemon(&mut self, what: &str) -> anyhow::Result<(&mut DaemonClient, &mut State)> {
         match &mut self.source {
             Source::Daemon { client, state } => Ok((client.get_mut(), state)),
-            Source::Local(..) => {
-                return Err(advised(
-                    format!("only the daemon can {what}, and it does not run"),
-                    Remedy::run("start it", "wf daemon start"),
-                ));
-            }
+            Source::Local(..) => Err(advised(
+                format!("only the daemon can {what}, and it does not run"),
+                Remedy::run("start it", "wf daemon start"),
+            )),
         }
     }
 

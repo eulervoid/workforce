@@ -1,7 +1,6 @@
 //! Detects agent harnesses whose ACP command is installed on `PATH`, and asks them for the models
 //! they offer. There is no probe of the login yet.
 
-use crate::report::advised;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use wf_core::remedy::Remedy;
@@ -12,6 +11,7 @@ use wf_core::name::HarnessName;
 use wf_harness::KnownHarness;
 
 use crate::commands::emit;
+use crate::report::advised;
 
 /// Whether this machine can start `harness`: wf knows it by name.
 pub fn is_startable(harness: &str) -> bool {

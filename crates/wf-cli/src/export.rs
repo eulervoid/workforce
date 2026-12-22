@@ -1,6 +1,5 @@
 //! `wf export` and `wf import`: the log as JSON lines, one event per line.
 
-use crate::report::advised;
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
@@ -15,6 +14,7 @@ use wf_core::remedy::{Advised, Remedy};
 use wf_store::Replica;
 
 use crate::commands::emit;
+use crate::report::advised;
 use crate::workspace::{self, Workspace};
 use wf_daemon::DataDir;
 

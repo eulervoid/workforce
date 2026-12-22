@@ -1,6 +1,5 @@
 //! What the footer asks for, and the keys typed while it does.
 
-use crate::report::Report;
 use ratatui::crossterm::event::{Event as TerminalEvent, KeyCode, KeyEvent, KeyModifiers};
 use std::collections::{BTreeSet, HashMap};
 use tui_input::backend::crossterm::EventHandler;
@@ -18,6 +17,7 @@ use super::nav::Scroll;
 use super::{App, Status};
 use crate::dashboard::diff::LineComment;
 use crate::dashboard::snapshot::Detail;
+use crate::report::Report;
 use crate::view::BundleRefView;
 
 /// Who starts work on an item.

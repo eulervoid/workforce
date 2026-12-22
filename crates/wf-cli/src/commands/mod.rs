@@ -24,8 +24,6 @@ pub(crate) use vcs::{
     uncommitted_here,
 };
 
-use crate::report::Report;
-use crate::report::advised;
 use std::path::Path;
 use wf_core::remedy::Remedy;
 
@@ -42,6 +40,7 @@ use crate::cli::*;
 use crate::harness;
 use crate::interactive::{self, Mode};
 use crate::render;
+use crate::report::{Report, advised};
 use crate::view::{self, Envelope};
 use crate::workspace::{Movable, Workspace};
 use agent::agent;

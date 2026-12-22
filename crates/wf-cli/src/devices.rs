@@ -1,6 +1,5 @@
 //! `wf device` and `wf members`.
 
-use crate::report::advised;
 use std::collections::BTreeMap;
 use wf_core::remedy::Remedy;
 
@@ -16,6 +15,7 @@ use crate::cli::{DeviceCommand, DeviceEditArgs};
 use crate::commands::emit;
 use crate::network::parse_agents;
 use crate::render;
+use crate::report::advised;
 use crate::view::DevicePresence;
 use crate::workspace::Workspace;
 

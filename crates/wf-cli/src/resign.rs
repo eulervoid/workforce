@@ -3,7 +3,6 @@
 //! directory of the old workforce is left as it is, as the backup. Delete this module with
 //! `wf_core::resign` once no log of version 2, 3 or 4 is left.
 
-use crate::report::advised;
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
@@ -20,6 +19,7 @@ use wf_store::{RedbStore, Replica};
 
 use crate::commands::emit;
 use crate::fork::Unfinished;
+use crate::report::advised;
 use crate::workspace::{self, WORKFORCE_FILE, WorkforceFile};
 use wf_daemon::DataDir;
 

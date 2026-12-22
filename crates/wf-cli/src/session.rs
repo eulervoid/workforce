@@ -1,10 +1,9 @@
-use crate::report::Report;
-use crate::report::advised;
 use std::io::Write;
 use std::path::Path;
 use std::time::Duration;
 use wf_core::remedy::Remedy;
 
+use crate::report::{Report, advised};
 use crate::transcript::{self, Format, Printer, Verbosity};
 use anyhow::{Context, anyhow, bail};
 use wf_core::event::EventBody;

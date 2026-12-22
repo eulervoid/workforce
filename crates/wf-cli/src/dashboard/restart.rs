@@ -1,11 +1,13 @@
 //! What the dashboard does when the daemon restarts or stays away: connect again, and when the new daemon
 //! speaks another protocol, either run the rebuilt `wf` or say which side to restart.
 
-use crate::report::advised;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
+
 use wf_core::remedy::Remedy;
+
+use crate::report::advised;
 
 /// How long a daemon that does not answer is taken to restart: one that stops gives its checks up
 /// to ten seconds to end.

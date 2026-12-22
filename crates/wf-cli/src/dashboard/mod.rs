@@ -13,8 +13,6 @@ mod snapshot;
 mod terminal;
 mod transcript_lines;
 
-use crate::report::Report;
-use crate::report::advised;
 use std::collections::HashMap;
 use std::os::unix::process::CommandExt;
 use std::time::{Duration, Instant};
@@ -36,6 +34,7 @@ use self::snapshot::{Detail, InView, Snapshot, Sources, Wanted};
 use self::terminal::{Ending, Terminal};
 use crate::commands::{DeviceDiff, ItemDiff};
 use crate::daemon::StartedDaemon;
+use crate::report::{Report, advised};
 use crate::transcript::Format;
 use crate::workspace::{self, Movable, Reconnect, Workspace};
 use crate::{commands, render, transcript, view};

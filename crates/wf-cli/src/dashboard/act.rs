@@ -1,15 +1,13 @@
 //! Carrying out what the keys of the dashboard ask of the workforce: the same events the commands
 //! write, without their output, which would draw over the dashboard.
 
-use crate::report::Report;
-use crate::report::advised;
-use anyhow::{Context, anyhow, bail};
-use crossterm::clipboard::CopyToClipboard;
-use ratatui::crossterm::execute;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use wf_core::remedy::Remedy;
 
+use anyhow::{Context, anyhow, bail};
+use crossterm::clipboard::CopyToClipboard;
+use ratatui::crossterm::execute;
 use tui_input::Input;
 use wf_core::crdt::{AddWinsSet, SetChange};
 use wf_core::event::{
@@ -38,6 +36,7 @@ use crate::commands::{
     resolving, write_verdict,
 };
 use crate::draft::{BundleDraft, Draft, NewItemDraft};
+use crate::report::{Report, advised};
 use crate::view::{BundleRefView, TargetFollowed, bundle_ref_view};
 use crate::workspace::{Movable, Workspace};
 
@@ -1844,7 +1843,9 @@ mod tests {
         let moved_on = CommitId::Git("b8d4948400000000000000000000000000000000".parse().unwrap());
         let refused = submitted(&state, item, Some(moved_on)).unwrap_err();
         assert!(
-            refused.to_string().contains("look at the diff again"),
+            Report::of(&refused)
+                .line()
+                .contains("look at the diff again"),
             "{refused}"
         );
         assert!(submitted(&state, item, None).is_err());

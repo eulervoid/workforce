@@ -380,19 +380,19 @@ pub(super) fn session_crumb(app: &App, session: &SessionInfo) -> Vec<Span<'stati
     }
 }
 
-/// The most lines an error takes from what is on screen.
+/// The most lines an error takes, and never more than a third of the screen.
 const ERROR_LINES: usize = 8;
 
-/// What failed and what to do about it, wrapped at `width`: what is wrong starts the first line,
+/// What failed and what to do about it, wrapped to `screen`: what is wrong starts the first line,
 /// and each thing more to say a line of its own.
-pub(super) fn error_lines(app: &App, width: u16) -> Option<Vec<Line<'static>>> {
+pub(super) fn error_lines(app: &App, screen: Rect) -> Option<Vec<Line<'static>>> {
     let (Status::ActionFailed { error, .. }
     | Status::RefreshFailed(error)
     | Status::TranscriptFailed { error, .. }) = app.status.as_ref()?
     else {
         return None;
     };
-    let options = textwrap::Options::new(usize::from(width).max(20))
+    let options = textwrap::Options::new(usize::from(screen.width).max(20))
         .initial_indent(" ")
         .subsequent_indent("   ");
     let lines = format!("error: {error}")
@@ -409,7 +409,7 @@ pub(super) fn error_lines(app: &App, width: u16) -> Option<Vec<Line<'static>>> {
                 .map(|line| Line::from(line.into_owned()).style(theme::error()))
                 .collect::<Vec<_>>()
         })
-        .take(ERROR_LINES)
+        .take(ERROR_LINES.min(usize::from(screen.height / 3)).max(1))
         .collect();
     Some(lines)
 }

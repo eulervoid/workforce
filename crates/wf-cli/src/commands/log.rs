@@ -1,6 +1,5 @@
 //! `wf log`: the events of the workforce, and with `--follow` those that arrive.
 
-use crate::report::advised;
 use std::time::Duration;
 use wf_core::remedy::Remedy;
 
@@ -13,6 +12,7 @@ use super::{emit_line, emit_paged};
 use crate::cli::LogArgs;
 use crate::interactive::Mode;
 use crate::render;
+use crate::report::advised;
 use crate::view;
 use crate::workspace::Workspace;
 

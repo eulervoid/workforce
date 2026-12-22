@@ -1,6 +1,5 @@
 //! Commands that talk to other devices.
 
-use crate::report::advised;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -22,6 +21,7 @@ use wf_store::Replica;
 use crate::cli::{InviteDeviceArgs, InviteMemberArgs, JoinArgs, SyncArgs};
 use crate::commands::emit;
 use crate::interactive::Mode;
+use crate::report::advised;
 use crate::view::{device_label, timestamp_now};
 use crate::workspace::{self, Replicated, WORKFORCE_FILE, WorkforceFile, Workspace};
 use wf_daemon::DataDir;

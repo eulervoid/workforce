@@ -1,6 +1,5 @@
 //! `wf fork`: a new workforce that starts where this one is, without what was lost.
 
-use crate::report::advised;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -21,6 +20,7 @@ use wf_store::{HistorySource, RedbStore, Replica};
 use crate::cli::ForkArgs;
 use crate::commands::emit;
 use crate::network::{network_for, sync_devices};
+use crate::report::advised;
 use crate::view::device_label;
 use crate::workspace::{self, Replicated, WORKFORCE_FILE, WorkforceFile, Workspace};
 use wf_daemon::DataDir;
@@ -102,18 +102,14 @@ fn resolve_exclusion(state: &State, text: &str) -> anyhow::Result<Exclusion> {
     let mut matches: Vec<Exclusion> = devices.chain(members).collect();
     match matches.len() {
         1 => Ok(matches.remove(0)),
-        0 => {
-            return Err(advised(
-                format!("there is no device or member `{text}`"),
-                Remedy::new("see `wf device list` and `wf members`"),
-            ));
-        }
-        several => {
-            return Err(advised(
-                format!("`{text}` matches {several} devices or members"),
-                Remedy::new("use more of its key"),
-            ));
-        }
+        0 => Err(advised(
+            format!("there is no device or member `{text}`"),
+            Remedy::new("see `wf device list` and `wf members`"),
+        )),
+        several => Err(advised(
+            format!("`{text}` matches {several} devices or members"),
+            Remedy::new("use more of its key"),
+        )),
     }
 }
 

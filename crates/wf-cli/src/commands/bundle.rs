@@ -1,6 +1,5 @@
 //! `wf bundle`: creating, showing, editing and moving bundles.
 
-use crate::report::{advised, archived};
 use anyhow::Context;
 use wf_core::event::{BundleCreated, BundleEdited, BundleMoved, EventBody, ItemRef};
 use wf_core::id::{BundleId, HashId};
@@ -13,6 +12,7 @@ use crate::cli::*;
 use crate::draft::{BundleDraft, NewBundleDraft};
 use crate::interactive::{self, Choice, Mode};
 use crate::render;
+use crate::report::{advised, archived};
 use crate::view;
 use crate::workspace::Workspace;
 

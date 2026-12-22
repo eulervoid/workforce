@@ -5428,7 +5428,10 @@ async fn an_item_with_a_live_session_is_not_started_twice() {
         "{message}"
     );
     assert!(
-        message.contains(&format!("/coder/{}; stop it first", short(session))),
+        message.contains(&format!(
+            "/coder/{}\n\n  stop it first:  wf session stop\n",
+            short(session)
+        )),
         "{message}"
     );
 }
