@@ -179,9 +179,8 @@ impl Daemon {
             state.ensure_unblocked(item)?;
         }
         let setup = self.setup(&state, workforce, agent, item, &role)?;
-        let presence = self.presence_now();
-        let takeover =
-            state.claimable(item, &role, self.device(), &presence, wf_store::now_ms())?;
+        let (presence, now_ms) = self.presence_now();
+        let takeover = state.claimable(item, &role, self.device(), &presence, now_ms)?;
         self.ensure_bare_repository(workforce, &loaded.storage)
             .await;
         // What the log names as the start of the work, or as the work to review, has to be here.

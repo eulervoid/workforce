@@ -1,10 +1,10 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use crate::claims::Presence;
+use crate::claims::{Listener, Presence};
 use crate::event::{Event, EventBody, SessionEnded};
 use crate::id::{SessionId, TaskId};
-use crate::identity::{Actor, AgentId};
+use crate::identity::{Actor, AgentId, DeviceKey};
 use crate::item::TaskState;
 use crate::lifecycle::{Interruption, SessionEnd};
 use crate::name::{AgentName, LaneName, ReviewStepName};
@@ -191,6 +191,122 @@ fn a_device_is_gone_once_silent_for_longer_than_the_lease_since_the_daemon_start
 
     let heard_before_the_start = Presence::new(started, [(device, started - 60 * MINUTE_MS)]);
     assert!(!heard_before_the_start.gone(device, LEASE, started + MINUTE_MS));
+}
+
+/// A daemon that listened from minute 100 to 110, looking at its clock every 10 s, and last heard
+/// from `device` at 109.
+fn listened_for_ten_minutes(device: DeviceKey) -> Listener {
+    let mut listener = Listener::new(100 * MINUTE_MS);
+    for now_ms in (100 * MINUTE_MS..=110 * MINUTE_MS).step_by(10_000) {
+        listener.listen(now_ms);
+        if now_ms == 109 * MINUTE_MS {
+            listener.hear(device, now_ms);
+        }
+    }
+    listener
+}
+
+/// Whether `device` is gone at each look at the clock over the lease from `from_ms`, and then just
+/// after it.
+fn gone_during_and_after_a_lease(
+    listener: &mut Listener,
+    device: DeviceKey,
+    from_ms: u64,
+) -> (bool, bool) {
+    let until_ms = from_ms + 3 * MINUTE_MS;
+    let during = (from_ms..=until_ms)
+        .step_by(10_000)
+        .any(|now_ms| listener.presence(now_ms).gone(device, LEASE, now_ms));
+    let after = listener
+        .presence(until_ms + 1)
+        .gone(device, LEASE, until_ms + 1);
+    (during, after)
+}
+
+#[test]
+fn after_a_sleep_a_device_is_gone_only_once_the_daemon_listened_for_a_whole_lease() {
+    let (fixture, _, _) = with_task();
+    let device = fixture.devices[1].key();
+    let woke = 170 * MINUTE_MS;
+
+    let mut listener = listened_for_ten_minutes(device);
+    assert_eq!(
+        gone_during_and_after_a_lease(&mut listener, device, woke),
+        (false, true)
+    );
+
+    // An announcement of another device that is the first to arrive does not hide the sleep.
+    let mut listener = listened_for_ten_minutes(device);
+    listener.hear(fixture.devices[0].key(), woke);
+    assert_eq!(
+        gone_during_and_after_a_lease(&mut listener, device, woke),
+        (false, true)
+    );
+}
+
+#[test]
+fn a_device_that_falls_silent_while_the_daemon_listens_is_gone_after_the_lease() {
+    let (fixture, _, _) = with_task();
+    let device = fixture.devices[1].key();
+    let mut listener = listened_for_ten_minutes(device);
+    for now_ms in (110 * MINUTE_MS..=112 * MINUTE_MS).step_by(10_000) {
+        assert!(!listener.presence(now_ms).gone(device, LEASE, now_ms));
+    }
+    let now_ms = 112 * MINUTE_MS + 1;
+    assert!(listener.presence(now_ms).gone(device, LEASE, now_ms));
+}
+
+#[test]
+fn a_clock_set_back_does_not_keep_a_silent_device_there_for_longer_than_a_lease() {
+    let (fixture, _, _) = with_task();
+    let device = fixture.devices[1].key();
+    let mut listener = listened_for_ten_minutes(device);
+    assert_eq!(
+        gone_during_and_after_a_lease(&mut listener, device, 50 * MINUTE_MS),
+        (false, true)
+    );
+}
+
+#[test]
+fn after_a_sleep_a_device_counts_as_heard_once_it_is_heard_again() {
+    let (fixture, _, _) = with_task();
+    let device = fixture.devices[1].key();
+    let mut listener = listened_for_ten_minutes(device);
+    assert!(listener.presence(110 * MINUTE_MS).heard(device));
+    let woke = 170 * MINUTE_MS;
+    assert!(
+        !listener.presence(woke).heard(device),
+        "a claim it wrote during the sleep may not have arrived"
+    );
+    listener.hear(device, woke + 1_000);
+    assert!(listener.presence(woke + 1_000).heard(device));
+}
+
+#[test]
+fn a_daemon_that_wakes_takes_over_a_session_only_after_a_lease() {
+    let (fixture, mut state, task) = with_task();
+    let (asking, other) = (fixture.devices[0].key(), fixture.devices[1].key());
+    let session: SessionId = fixture
+        .apply(&mut state, 1, 3_000, start_session("coder", task))
+        .id()
+        .into();
+    let mut listener = listened_for_ten_minutes(other);
+    let woke = 170 * MINUTE_MS;
+    for now_ms in (woke..=woke + 3 * MINUTE_MS).step_by(10_000) {
+        let presence = listener.presence(now_ms);
+        assert!(state.expired(asking, &presence, now_ms).is_empty());
+        assert!(
+            state
+                .claimable(task, &SessionRole::Work, asking, &presence, now_ms)
+                .is_err()
+        );
+    }
+    let now_ms = woke + 3 * MINUTE_MS + 1;
+    let presence = listener.presence(now_ms);
+    assert_eq!(
+        state.claimable(task, &SessionRole::Work, asking, &presence, now_ms),
+        Ok(vec![session])
+    );
 }
 
 #[test]

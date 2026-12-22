@@ -1,4 +1,4 @@
-use crate::claims::Presence;
+use crate::claims::{Listener, Presence};
 use crate::event::{Event, EventBody};
 use crate::id::{EventId, TaskId};
 use crate::identity::Actor;
@@ -520,6 +520,33 @@ fn the_earliest_claim_of_a_device_that_is_there_holds_the_merge() {
     };
     assert_eq!(holder(second), second);
     assert_eq!(holder(first), first);
+}
+
+#[test]
+fn a_sleep_does_not_pass_the_merge_claim_of_another_device_on_before_a_lease() {
+    let (fixture, mut state, task) = submitted();
+    let [claimant, sleeper] = [0, 1].map(|index| fixture.devices[index].key());
+    write(
+        &fixture,
+        &mut state,
+        0,
+        3_000,
+        merge_claimed(task, commit(1)),
+    );
+    let lease_ms = u64::try_from(state.lease().as_millis()).unwrap();
+    let slept = 10_000_000;
+    let mut listener = Listener::new(slept - 1_000);
+    listener.hear(claimant, slept);
+    let woke = slept + 60 * 60 * 1_000;
+    let mut holder = |now_ms| {
+        state
+            .merge_holder(task, commit(1), sleeper, &listener.presence(now_ms), now_ms)
+            .map(|claim| claim.device)
+    };
+    for now_ms in (woke..=woke + lease_ms).step_by(10_000) {
+        assert_eq!(holder(now_ms), Some(claimant));
+    }
+    assert_eq!(holder(woke + lease_ms + 1), None);
 }
 
 #[test]

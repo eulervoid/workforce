@@ -64,6 +64,9 @@ session holds; the dashboard leaves that to the daemon, which alone knows whom i
 the machine comes back, it stops the sessions that were taken over and names the last commit of
 each in a comment, so that commit reaches every machine and the next session's brief names it.
 
+A machine that wakes from sleep heard no one meanwhile, so it takes nothing over until it has
+listened for a whole lease again.
+
 `wf status`, `wf device list` and the Now tab of the dashboard show when each machine was last heard
 from, and say `gone` once its lease ran out; only a running daemon knows. A session that ended
 `lease expired` or `outclaimed` names the session that has its claim and the machine it runs on, in

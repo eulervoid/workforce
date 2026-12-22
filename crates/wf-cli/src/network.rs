@@ -27,13 +27,13 @@ pub(crate) async fn sync_devices(
     node: &Arc<Node<StorageHandle>>,
     workforce: wf_core::id::WorkforceId,
     devices: Vec<DeviceKey>,
-    presence: Option<&std::sync::Mutex<wf_core::claims::Presence>>,
+    listener: Option<&std::sync::Mutex<wf_core::claims::Listener>>,
 ) -> Vec<PeerSync> {
     let peers = devices
         .into_iter()
         .map(|device| (device, device.fmt_short()))
         .collect();
-    sync_all(node, workforce, peers, presence).await
+    sync_all(node, workforce, peers, listener).await
 }
 
 #[derive(Serialize)]

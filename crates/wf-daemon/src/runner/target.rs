@@ -330,7 +330,8 @@ pub(crate) async fn run_target(daemon: Weak<Daemon>, workforce: WorkforceId, loa
         // What the state read below holds at least.
         #[cfg(test)]
         let reading = heads.borrow().clone();
-        let (own, presence, now_ms) = (strong.device(), strong.presence_now(), wf_store::now_ms());
+        let own = strong.device();
+        let (presence, now_ms) = strong.presence_now();
         let now = strong
             .read(&loaded, move |state| Watched {
                 target: state
@@ -486,7 +487,7 @@ impl Daemon {
         seen: &mut Option<CommitId>,
     ) -> Result<Option<(Pass, Reading)>, SessionError> {
         let own = self.device();
-        let (presence, now_ms) = (self.presence_now(), wf_store::now_ms());
+        let (presence, now_ms) = self.presence_now();
         let reading = self
             .read(loaded, move |state| read(state, own, &presence, now_ms))
             .await?;
@@ -1332,11 +1333,8 @@ mod tests {
         let state = scene.state().await;
         assert_eq!(state.live_state(item), Some(TaskState::Review));
         let own = scene.fixture.devices[0].key();
-        assert!(
-            state
-                .lost_merges(own, &scene.daemon.presence_now(), wf_store::now_ms())
-                .is_empty()
-        );
+        let (presence, now_ms) = scene.daemon.presence_now();
+        assert!(state.lost_merges(own, &presence, now_ms).is_empty());
         assert!(
             state
                 .pending_merges()

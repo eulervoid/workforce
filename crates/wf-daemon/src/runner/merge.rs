@@ -697,7 +697,8 @@ impl Daemon {
         item: TaskId,
         commit: CommitId,
     ) -> Result<(Option<DeviceKey>, bool), SessionError> {
-        let (own, presence, now_ms) = (self.device(), self.presence_now(), wf_store::now_ms());
+        let own = self.device();
+        let (presence, now_ms) = self.presence_now();
         Ok(self
             .read(loaded, move |state| {
                 let holder = state
@@ -712,7 +713,8 @@ impl Daemon {
     /// most. A claim another device wrote while the first sync ran, before it had this one, is
     /// with it once the first has ended, so the second brings it.
     async fn sync_with_merging_devices(&self, workforce: WorkforceId, loaded: &Loaded) {
-        let (own, presence, now_ms) = (self.device(), self.presence_now(), wf_store::now_ms());
+        let own = self.device();
+        let (presence, now_ms) = self.presence_now();
         let Ok(devices) = self
             .read(loaded, move |state| {
                 let lease = state.lease();
@@ -735,7 +737,13 @@ impl Daemon {
         };
         let synced = async {
             for _ in 0..2 {
-                sync_all(&node, workforce, devices.clone(), Some(self.presence())).await;
+                sync_all(
+                    &node,
+                    workforce,
+                    devices.clone(),
+                    Some(self.shared_listener()),
+                )
+                .await;
             }
         };
         let _ = tokio::time::timeout(CLAIM_SETTLE, synced).await;

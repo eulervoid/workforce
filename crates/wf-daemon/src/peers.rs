@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use tokio::task::{AbortHandle, JoinSet};
 use tracing::instrument::WithSubscriber;
-use wf_core::claims::Presence;
+use wf_core::claims::Listener;
 use wf_core::id::WorkforceId;
 use wf_core::identity::DeviceKey;
 use wf_core::state::State;
@@ -81,13 +81,13 @@ pub fn needs_network(state: &State, own: DeviceKey, now_ms: u64) -> bool {
     !peers_of(state, own).is_empty() || state.has_open_invite(now_ms)
 }
 
-/// Notes in `presence` that `device` was heard from just now. What a daemon heard is local to its
-/// machine, and not part of the workforce state.
-fn saw(presence: &Mutex<Presence>, device: DeviceKey) {
-    presence
+/// Notes that `device` was heard from just now. What a daemon heard is local to its machine, and
+/// not part of the workforce state.
+fn hear(listener: &Mutex<Listener>, device: DeviceKey) {
+    let mut listener = listener
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .saw(device, wf_store::now_ms());
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    listener.hear(device, wf_store::now_ms());
 }
 
 /// Syncs `workforce` with each of `peers` at once. `peers` pairs a device with how to call it.
@@ -95,7 +95,7 @@ pub async fn sync_all<L>(
     node: &Arc<Node<L>>,
     workforce: WorkforceId,
     peers: Vec<(DeviceKey, String)>,
-    presence: Option<&Mutex<Presence>>,
+    listener: Option<&Mutex<Listener>>,
 ) -> Vec<PeerSync>
 where
     L: SyncLog + Clone + 'static,
@@ -118,9 +118,9 @@ where
     while let Some(joined) = tasks.join_next().await {
         if let Ok((index, result)) = joined {
             if result.reached()
-                && let Some(presence) = presence
+                && let Some(listener) = listener
             {
-                saw(presence, result.device);
+                hear(listener, result.device);
             }
             results.push((index, result));
         }
@@ -175,7 +175,7 @@ async fn keep_in_sync(
     workforce: WorkforceId,
     storage: StorageHandle,
     device: DeviceKey,
-    presence: Arc<Mutex<Presence>>,
+    listener: Arc<Mutex<Listener>>,
     kick: Arc<Notify>,
 ) {
     let mut heads = storage.watch_heads();
@@ -183,7 +183,7 @@ async fn keep_in_sync(
     loop {
         let attempted = Instant::now();
         let label = peer_label_of(&storage, device).await;
-        let results = sync_all(&node, workforce, vec![(device, label)], Some(&presence)).await;
+        let results = sync_all(&node, workforce, vec![(device, label)], Some(&listener)).await;
         let reached = results.iter().all(PeerSync::reached);
         backoff.record(reached, Instant::now());
         let mut retry_at = Instant::now() + backoff.wait(Instant::now());
@@ -219,7 +219,7 @@ pub async fn run_peer_loop(
     node: Arc<Node<StorageHandle>>,
     workforce: WorkforceId,
     storage: StorageHandle,
-    presence: Arc<Mutex<Presence>>,
+    listener: Arc<Mutex<Listener>>,
 ) {
     let mut heads = storage.watch_heads();
     let own = node.device();
@@ -249,7 +249,7 @@ pub async fn run_peer_loop(
                         workforce,
                         storage.clone(),
                         *device,
-                        Arc::clone(&presence),
+                        Arc::clone(&listener),
                         Arc::clone(&kick),
                     )
                     .with_current_subscriber(),
@@ -287,7 +287,7 @@ pub async fn run_peer_loop(
                     let Some((kick, _)) = syncers.get(&heard.device) else {
                         continue;
                     };
-                    saw(&presence, heard.device);
+                    hear(&listener, heard.device);
                     if heard.digest != heads_digest(&heads.borrow()) {
                         kick.notify_one();
                     }

@@ -39,7 +39,7 @@ use std::sync::{Arc, Mutex};
 
 use tokio::net::UnixListener;
 use tracing::instrument::WithSubscriber;
-use wf_core::claims::Presence;
+use wf_core::claims::{Listener, Presence};
 use wf_core::event::{DeviceProfile, Event, EventBody, MemberAccepted};
 use wf_core::id::{SessionId, WorkforceId};
 use wf_core::identity::{DeviceSigner, Signed};
@@ -229,9 +229,9 @@ async fn go_online_when_needed(
         }
     };
     daemon.serve_on(&node, id, &storage);
-    let presence = Arc::clone(&daemon.presence);
+    let listener = Arc::clone(&daemon.listener);
     drop(daemon);
-    peers::run_peer_loop(node, id, storage, presence).await;
+    peers::run_peer_loop(node, id, storage, listener).await;
 }
 
 /// Copies `binary` to `<directory>/wf`. Through a rename, so an agent that runs the old copy at
@@ -256,6 +256,25 @@ const ACCEPT_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis
 /// How long a halting daemon waits for its checks to stop: what a check started is killed at once,
 /// so only a run that hangs outside its command, as on a mount that hangs, takes this long.
 const CHECKS_HALT_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// How often the daemon notes that it listens: well within the longest pause that does not count as
+/// a sleep of the machine ([`Listener::listen`]).
+const NOTE_LISTENING_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Notes that the daemon listens to the other devices, so that a sleep of the machine shows as a
+/// pause of these notes.
+async fn keep_listening(daemon: std::sync::Weak<Daemon>) {
+    loop {
+        tokio::time::sleep(NOTE_LISTENING_EVERY).await;
+        let Some(daemon) = daemon.upgrade() else {
+            return;
+        };
+        if *daemon.halted.borrow() {
+            return;
+        }
+        daemon.listener().listen(wf_store::now_ms());
+    }
+}
 
 async fn rescan(daemon: std::sync::Weak<Daemon>) {
     loop {
@@ -303,8 +322,8 @@ pub struct Daemon {
     /// Started when a workforce first needs the network, so that a workforce on one device never
     /// goes online.
     node: tokio::sync::OnceCell<Arc<Node<StorageHandle>>>,
-    /// What this daemon heard of the other devices since it started, to tell which are gone.
-    presence: Arc<Mutex<Presence>>,
+    /// What this daemon hears of the other devices, to tell which are gone.
+    listener: Arc<Mutex<Listener>>,
     runners: runner::Runners,
     /// The records of the sessions that run here, with what each was told.
     records: runner::SessionRecords,
@@ -342,7 +361,7 @@ pub struct Daemon {
     cache_usage: Mutex<BTreeMap<WorkforceId, caches::CacheUsage>>,
     /// For the tests: the next write of an event this matches fails once.
     failing_write: Mutex<Option<WriteMatcher>>,
-    /// For the tests: changes when [`Daemon::backdate_presence`] does, which wakes the
+    /// For the tests: changes when [`Daemon::backdate_presence`] or [`Daemon::slept`] does, which wakes the
     /// dispatchers, as their tick would have in the time it stands for.
     backdated: tokio::sync::watch::Sender<()>,
     /// For the tests: held by [`Daemon::hold_starts`], while which a start waits once it took its
@@ -376,7 +395,7 @@ impl Daemon {
             launch,
             device,
             node: tokio::sync::OnceCell::new(),
-            presence: Arc::new(Mutex::new(Presence::new(wf_store::now_ms(), []))),
+            listener: Arc::new(Mutex::new(Listener::new(wf_store::now_ms()))),
             runners: runner::Runners::default(),
             records: runner::SessionRecords::default(),
             submissions: runner::SubmissionChecks::default(),
@@ -413,6 +432,7 @@ impl Daemon {
         .await;
         daemon.load_stored_workforces().await;
         crate::spawn(rescan(Arc::downgrade(&daemon)));
+        crate::spawn(keep_listening(Arc::downgrade(&daemon)));
         Ok(daemon)
     }
 
@@ -456,17 +476,16 @@ impl Daemon {
     #[doc(hidden)]
     pub fn backdate_presence(&self, by: std::time::Duration) {
         let by_ms = u64::try_from(by.as_millis()).unwrap_or(u64::MAX);
-        let mut presence = self
-            .presence
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        *presence = Presence::new(
-            presence.started_ms().saturating_sub(by_ms),
-            presence
-                .heard_ms()
-                .map(|(device, at)| (device, at.saturating_sub(by_ms))),
-        );
-        drop(presence);
+        self.listener().backdate(by_ms);
+        self.backdated.send_replace(());
+    }
+
+    /// Has the machine of this daemon have slept for `by` until now, and look for what to start.
+    /// For the tests, which cannot have the machine sleep.
+    #[doc(hidden)]
+    pub fn slept(&self, by: std::time::Duration) {
+        let by_ms = u64::try_from(by.as_millis()).unwrap_or(u64::MAX);
+        self.listener().slept(by_ms);
         self.backdated.send_replace(());
     }
 
@@ -967,16 +986,24 @@ impl Daemon {
         Ok(listener)
     }
 
-    pub(crate) fn presence(&self) -> &Mutex<Presence> {
-        &self.presence
+    /// Where what is heard of the other devices is noted.
+    pub(crate) fn shared_listener(&self) -> &Mutex<Listener> {
+        &self.listener
     }
 
-    /// What this daemon has heard of the other devices so far.
-    pub(crate) fn presence_now(&self) -> Presence {
-        self.presence
+    fn listener(&self) -> std::sync::MutexGuard<'_, Listener> {
+        self.listener
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
+    }
+
+    /// What this daemon knows now of which other devices are there, and the time it knows it at,
+    /// in milliseconds since the epoch. Judge who is gone by that time: a clock read later may be
+    /// one read after a sleep.
+    pub(crate) fn presence_now(&self) -> (Presence, u64) {
+        let mut listener = self.listener();
+        let now_ms = wf_store::now_ms();
+        (listener.presence(now_ms), now_ms)
     }
 
     pub(crate) fn signer(&self) -> &DeviceSigner {
