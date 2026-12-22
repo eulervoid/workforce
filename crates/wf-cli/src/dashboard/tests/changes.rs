@@ -127,7 +127,7 @@ fn changes_whose_diff_cannot_be_read_say_why_under_their_files() {
     press(&mut app, KeyCode::Char('k'));
     press(&mut app, KeyCode::Enter);
     app.read_changes(|_, _, _| {
-        Err("the session ran on desktop, which cannot be reached: timed out".to_owned())
+        Err("the session ran on desktop, which did not answer: timed out".to_owned())
     });
     let shown = screen(&mut app, 70, 16);
     assert!(shown.contains("notes.md (deleted)"), "{shown}");

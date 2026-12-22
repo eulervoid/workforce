@@ -98,8 +98,9 @@ pub enum DaemonError {
     StorageClosed(#[from] StorageClosed),
     #[error(transparent)]
     Founding(#[from] founding::FoundingError),
-    #[error("could not reach a device to join through: {0}")]
-    JoinUnreachable(String),
+    /// Why each device the invite names could not let this one join.
+    #[error("could not join through any device of the invite: {0}")]
+    JoinFailed(String),
     #[error("{path}: {source}")]
     Io {
         path: PathBuf,
@@ -887,12 +888,12 @@ impl Daemon {
                         .map_err(Into::into)
                 }
             };
-            match self
-                .node()
-                .await?
-                .join(code, wf_net::endpoint_id(*bootstrap), &storage, author)
-                .await
-            {
+            let node = self.node().await?;
+            let joined = match wf_net::endpoint_id(*bootstrap) {
+                Ok(peer) => node.join(code, peer, &storage, author).await,
+                Err(error) => Err(error),
+            };
+            match joined {
                 Ok(()) => {
                     self.build_repository_from(code.workforce, *bootstrap, &storage)
                         .await;
@@ -904,7 +905,7 @@ impl Daemon {
                 Err(error) => failures.push(wf_core::error_chain(&error)),
             }
         }
-        Err(DaemonError::JoinUnreachable(failures.join("; ")))
+        Err(DaemonError::JoinFailed(failures.join("; ")))
     }
 
     /// Serves the CLI on the socket until `shutdown` completes.

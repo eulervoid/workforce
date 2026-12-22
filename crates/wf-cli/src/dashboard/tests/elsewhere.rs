@@ -22,8 +22,8 @@ fn coder_on_vm() -> (App, crate::dashboard::snapshot::SessionInfo) {
     (app, coder)
 }
 
-fn unreachable() -> TranscriptCopy {
-    TranscriptCopy::Unreachable {
+fn no_answer() -> TranscriptCopy {
+    TranscriptCopy::NoAnswer {
         device: DeviceSigner::from_bytes(&[2; 32]).unwrap().key(),
         reason: "timed out".to_owned(),
     }
@@ -51,11 +51,11 @@ fn the_transcript_of_another_device_is_fetched_and_shown() {
 #[test]
 fn a_device_that_cannot_be_reached_is_said_under_what_was_fetched_before() {
     let (mut app, coder) = coder_on_vm();
-    app.copy_followed(coder.id, unreachable());
+    app.copy_followed(coder.id, no_answer());
     let nothing = screen(&mut app, 100, 20);
     assert!(
         nothing.contains(
-            "vm cannot be reached (timed out), and nothing of the transcript was fetched before"
+            "vm did not answer (timed out), and nothing of the transcript was fetched before"
         ),
         "{nothing}"
     );
@@ -66,10 +66,10 @@ fn a_device_that_cannot_be_reached_is_said_under_what_was_fetched_before() {
         "{fetched}"
     );
     assert!(
-        fetched.contains("vm cannot be reached (timed out); this is what was fetched before"),
+        fetched.contains("vm did not answer (timed out); this is what was fetched before"),
         "{fetched}"
     );
     // Reached again: the transcript goes on without the warning.
     app.copy_followed(coder.id, TranscriptCopy::CaughtUp);
-    assert!(!screen(&mut app, 100, 20).contains("cannot be reached"));
+    assert!(!screen(&mut app, 100, 20).contains("did not answer"));
 }

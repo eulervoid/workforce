@@ -325,7 +325,7 @@ pub(crate) struct FollowedCopy {
     /// The name of the device of the session.
     device: String,
     now: TranscriptCopy,
-    /// What [`FollowedCopy::news`] last said, so that a device that stays unreachable is said once.
+    /// What [`FollowedCopy::news`] last said, so that a device that keeps not answering is said once.
     said: Option<TranscriptCopy>,
 }
 
@@ -374,7 +374,7 @@ impl FollowedCopy {
             TranscriptCopy::Fetching => false,
             TranscriptCopy::CaughtUp
             | TranscriptCopy::Complete
-            | TranscriptCopy::Unreachable { .. }
+            | TranscriptCopy::NoAnswer { .. }
             | TranscriptCopy::NotHere { .. } => true,
         }
     }
@@ -393,8 +393,8 @@ impl FollowedCopy {
 /// not.
 pub(crate) fn copy_behind(device: &str, now: &TranscriptCopy) -> Option<String> {
     match now {
-        TranscriptCopy::Unreachable { reason, .. } => Some(format!(
-            "{device} cannot be reached ({reason}); this is what was fetched before"
+        TranscriptCopy::NoAnswer { reason, .. } => Some(format!(
+            "{device} did not answer ({reason}); this is what was fetched before"
         )),
         TranscriptCopy::NotHere { .. } => Some(format!(
             "{device} has no transcript of this session; this is what was fetched before"
@@ -539,7 +539,7 @@ fn watch(
         Some(copy) => match copy.now() {
             TranscriptCopy::Complete => true,
             // What was fetched is all there is to show.
-            TranscriptCopy::Unreachable { .. } | TranscriptCopy::NotHere { .. } => {
+            TranscriptCopy::NoAnswer { .. } | TranscriptCopy::NotHere { .. } => {
                 session_ended(workspace)
             }
             TranscriptCopy::Fetching | TranscriptCopy::CaughtUp => false,

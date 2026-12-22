@@ -117,6 +117,61 @@ async fn an_unserved_workforce_is_refused() {
     vm.shutdown().await;
 }
 
+/// A device whose wf speaks only an older version of each protocol answers, so it is not said
+/// to be unreachable.
+#[tokio::test]
+async fn a_device_that_speaks_another_version_is_named_as_such() {
+    #[derive(Debug)]
+    struct OlderSync;
+    impl iroh::protocol::ProtocolHandler for OlderSync {
+        async fn accept(
+            &self,
+            _: iroh::endpoint::Connection,
+        ) -> Result<(), iroh::protocol::AcceptError> {
+            Ok(())
+        }
+    }
+
+    if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+        return;
+    }
+    let fixture = Fixture::new(1);
+    let laptop = node(&fixture, &fixture.devices[0], &replica(&fixture)).await;
+    let endpoint = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+        .relay_mode(iroh::RelayMode::Disabled)
+        .bind()
+        .await
+        .unwrap();
+    let port = endpoint
+        .bound_sockets()
+        .into_iter()
+        .find(|socket| socket.is_ipv4())
+        .expect("the endpoint binds an IPv4 socket")
+        .port();
+    let address = iroh::EndpointAddr::new(endpoint.id())
+        .with_ip_addr((std::net::Ipv4Addr::LOCALHOST, port).into());
+    let older = iroh::protocol::Router::builder(endpoint)
+        .accept(b"wf/sync/0", OlderSync)
+        .spawn();
+
+    let error = laptop
+        .sync_with(fixture.workforce(), address)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&error, wf_net::NetError::OtherVersion { protocol, .. }
+            if protocol.as_bytes() == wf_net::SYNC_ALPN),
+        "{error:?}"
+    );
+    assert!(
+        error.to_string().contains("runs another version of wf"),
+        "{error}"
+    );
+
+    older.shutdown().await.unwrap();
+    laptop.shutdown().await;
+}
+
 /// Another process may hold, for IPv4, the port number of a node's IPv6 socket: under nextest,
 /// another test's node, whose seeded key passes the handshake. The node is still reached at
 /// every address it names, each dialed alone by a node that has no connection to it yet.

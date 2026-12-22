@@ -188,10 +188,10 @@ async fn keep_copy(
             Ok(Fetched::Part { full: false }) => (TranscriptCopy::CaughtUp, ask_every),
             Ok(Fetched::Last) => (TranscriptCopy::Complete, Duration::ZERO),
             Ok(Fetched::NotHere) => (TranscriptCopy::NotHere { device }, backoff),
-            Err(reason) => (TranscriptCopy::Unreachable { device, reason }, backoff),
+            Err(reason) => (TranscriptCopy::NoAnswer { device, reason }, backoff),
         };
         backoff = match now {
-            TranscriptCopy::Unreachable { .. } | TranscriptCopy::NotHere { .. } => {
+            TranscriptCopy::NoAnswer { .. } | TranscriptCopy::NotHere { .. } => {
                 (backoff * 2).min(LONGEST_BACKOFF)
             }
             TranscriptCopy::Fetching | TranscriptCopy::CaughtUp | TranscriptCopy::Complete => {
@@ -234,8 +234,9 @@ async fn fetch(
         .node()
         .await
         .map_err(|error| wf_core::error_chain(&error))?;
+    let peer = wf_net::endpoint_id(device).map_err(|error| wf_core::error_chain(&error))?;
     let answer = node
-        .query_transcript(wf_net::endpoint_id(device), workforce, session, from)
+        .query_transcript(peer, workforce, session, from)
         .await
         .map_err(|error| wf_core::error_chain(&error))?;
     let (bytes, fetched) = match answer {

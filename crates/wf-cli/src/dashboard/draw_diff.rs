@@ -33,9 +33,9 @@ pub fn header_note(pane: &DiffPane, now_ms: u64) -> Option<String> {
     };
     let device = reading.device.fmt_short();
     let age = age(now_ms.saturating_sub(reading.answered_ms));
-    Some(match &reading.unreachable {
+    Some(match &reading.no_answer {
         None => format!("committed on {device}, {age}"),
-        Some(reason) => format!("{device} unreachable, as of {age}: {reason}"),
+        Some(reason) => format!("{device} did not answer, as of {age}: {reason}"),
     })
 }
 

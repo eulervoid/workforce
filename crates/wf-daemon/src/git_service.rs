@@ -139,6 +139,7 @@ impl Daemon {
         device: DeviceKey,
         fetch: impl FnOnce(GitCli, Bridge) -> Result<(), VcsError> + Send + 'static,
     ) -> Result<(), FetchError> {
+        let peer = wf_net::endpoint_id(device)?;
         let binary = self
             .bin_dir()
             .map(|directory| directory.join("wf"))
@@ -154,7 +155,7 @@ impl Daemon {
         let repository = self.bare_repository(workforce);
         let mut fetch =
             tokio::task::spawn_blocking(move || fetch(GitCli::open(&repository)?, bridge));
-        let relay = node.git_connect(wf_net::endpoint_id(device), workforce, ours);
+        let relay = node.git_connect(peer, workforce, ours);
         tokio::select! {
             fetched = &mut fetch => Ok(fetched??),
             relayed = relay => {

@@ -35,6 +35,11 @@ wf's repository is ~/.local/share/workforce/kjfllqz46iux.../git; the daemon keep
   git fetch wf
 ```
 
+A mistyped code is refused before anything is done with it. A join that failed, say because no
+machine of the invite was online, can be repeated in the same directory. `runs another version of
+wf` means that the other machine answered, but its wf does not speak the same protocol: install the
+same version on both.
+
 The new machine becomes a device of yours: same principal, its own device key. It never sees your
 principal key. `--max-sessions` and `--agent` say how many sessions it runs and of which agents, as
 `wf device edit` does later (see [agents.md](agents.md#where-agents-run)). `--hardware` says what it

@@ -61,7 +61,7 @@ impl From<&PeerSync> for PeerView {
                 rejected: *rejected,
                 error: None,
             },
-            PeerOutcome::Unreachable(error) => Self {
+            PeerOutcome::NoAnswer(error) => Self {
                 device: peer.label.clone(),
                 reached: false,
                 sent: 0,
@@ -99,7 +99,7 @@ fn render(view: &SyncView) -> String {
                     String::new()
                 }
             )),
-            Some(error) => out.push_str(&format!("{}: unreachable ({error})\n", peer.device)),
+            Some(error) => out.push_str(&format!("{}: {error}\n", peer.device)),
         }
     }
     out.push_str(&format!("{} events known\n", view.events));
@@ -184,7 +184,7 @@ fn finish(
     };
     emit(json, &view, render)?;
     if !serving && !peers.is_empty() && peers.iter().all(|peer| !peer.reached()) {
-        bail!("no other device could be reached");
+        bail!("could not sync with any other device");
     }
     Ok(())
 }
@@ -430,9 +430,10 @@ pub fn join(
                         .map_err(Into::into)
                 }
             };
-            let result = node
-                .join(&code, wf_net::endpoint_id(*bootstrap), &storage, author)
-                .await;
+            let result = match wf_net::endpoint_id(*bootstrap) {
+                Ok(peer) => node.join(&code, peer, &storage, author).await,
+                Err(error) => Err(error),
+            };
             match result {
                 Ok(()) => {
                     joined = true;
@@ -448,7 +449,7 @@ pub fn join(
         node.shutdown().await;
         if !joined {
             bail!(
-                "could not reach a device to join through:\n  {}",
+                "could not join through any device of the invite:\n  {}",
                 failures.join("\n  ")
             );
         }

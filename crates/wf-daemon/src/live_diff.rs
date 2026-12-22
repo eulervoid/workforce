@@ -190,12 +190,12 @@ impl Daemon {
         }
         let asked = async {
             let node = self.node().await?;
-            node.query_changes(wf_net::endpoint_id(device), request)
+            node.query_changes(wf_net::endpoint_id(device)?, request)
                 .await
         };
         Ok(match asked.await {
             Ok(answer) => ChangesDiff::Answer(answer),
-            Err(error) => ChangesDiff::Unreachable {
+            Err(error) => ChangesDiff::NoAnswer {
                 device,
                 reason: wf_core::error_chain(&error),
             },
@@ -232,12 +232,12 @@ impl Daemon {
         }
         let asked = async {
             let node = self.node().await?;
-            node.query_diff(wf_net::endpoint_id(device), workforce, item, since)
+            node.query_diff(wf_net::endpoint_id(device)?, workforce, item, since)
                 .await
         };
         Ok(match asked.await {
             Ok(answer) => LiveDiff::Answer(answer),
-            Err(error) => LiveDiff::Unreachable {
+            Err(error) => LiveDiff::NoAnswer {
                 device,
                 reason: wf_core::error_chain(&error),
             },
@@ -272,12 +272,12 @@ impl Daemon {
         }
         let asked = async {
             let node = self.node().await?;
-            node.query_snapshot(wf_net::endpoint_id(device), workforce, item, at)
+            node.query_snapshot(wf_net::endpoint_id(device)?, workforce, item, at)
                 .await
         };
         Ok(match asked.await {
             Ok(answer) => SnapshotDiff::Answer(answer),
-            Err(error) => SnapshotDiff::Unreachable {
+            Err(error) => SnapshotDiff::NoAnswer {
                 device,
                 reason: wf_core::error_chain(&error),
             },

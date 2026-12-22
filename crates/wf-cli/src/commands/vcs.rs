@@ -133,7 +133,7 @@ pub(crate) enum DeviceDiff {
     /// The work is still where the caller last had it.
     Unchanged,
     /// The device could not be asked.
-    Unreachable(String),
+    NoAnswer(String),
 }
 
 /// The changes of `id`: those of its live session when it runs on another device, asked of that
@@ -174,7 +174,7 @@ fn device_answer(
     match live {
         LiveDiff::Answer(DiffAnswer::Work(work)) => shown(device, DeviceDiff::Work(work)),
         LiveDiff::Answer(DiffAnswer::Unchanged) => shown(device, DeviceDiff::Unchanged),
-        LiveDiff::Unreachable { device, reason } => shown(device, DeviceDiff::Unreachable(reason)),
+        LiveDiff::NoAnswer { device, reason } => shown(device, DeviceDiff::NoAnswer(reason)),
         LiveDiff::Answer(DiffAnswer::NotHere) => bail!(
             "the device of the session of #{}, {}, has no branch or agent repository of it",
             id.short(),
@@ -220,8 +220,8 @@ pub(crate) fn comment_work(
         SnapshotDiff::Answer(DiffAnswer::Unchanged) => {
             bail!("the device answered that nothing changed, which was not asked")
         }
-        SnapshotDiff::Unreachable { device, reason } => bail!(
-            "the session ran on {}, which cannot be reached: {reason}",
+        SnapshotDiff::NoAnswer { device, reason } => bail!(
+            "the session ran on {}, which did not answer: {reason}",
             label(device)
         ),
     }
@@ -259,8 +259,8 @@ pub(crate) fn snapshot_changes(
         ChangesDiff::Answer(ChangesAnswer::TooLarge) => {
             bail!("the diff is too large to show from its device")
         }
-        ChangesDiff::Unreachable { device, reason } => bail!(
-            "the session ran on {}, which cannot be reached: {reason}",
+        ChangesDiff::NoAnswer { device, reason } => bail!(
+            "the session ran on {}, which did not answer: {reason}",
             label(device)
         ),
     }
@@ -433,9 +433,9 @@ fn device_view(
             };
             Ok((view, text))
         }
-        DeviceDiff::Unreachable(reason) => {
+        DeviceDiff::NoAnswer(reason) => {
             bail!(
-                "the session of #{} runs on {label}, which cannot be reached: {reason}",
+                "the session of #{} runs on {label}, which did not answer: {reason}",
                 id.short()
             )
         }
@@ -582,26 +582,26 @@ mod tests {
     }
 
     #[test]
-    fn an_unreachable_device_is_an_error_naming_it_not_a_missing_branch() {
+    fn a_device_that_does_not_answer_is_an_error_naming_it_not_a_missing_branch() {
         let id = TaskId::from_bytes([2; 32]);
         let error = device_view(
             id,
             device(),
             "laptop",
-            DeviceDiff::Unreachable("timed out".to_owned()),
+            DeviceDiff::NoAnswer("timed out".to_owned()),
         )
         .map(|_| ())
         .unwrap_err()
         .to_string();
         assert!(
-            error.contains("runs on laptop, which cannot be reached: timed out"),
+            error.contains("runs on laptop, which did not answer: timed out"),
             "{error}"
         );
         assert!(!error.contains("missing"), "{error}");
     }
 
     #[test]
-    fn a_device_without_the_branch_or_without_a_session_is_not_an_unreachable_one() {
+    fn a_device_without_the_branch_or_without_a_session_is_not_one_that_does_not_answer() {
         let id = TaskId::from_bytes([2; 32]);
         let error = device_answer(id, device(), LiveDiff::Answer(DiffAnswer::NotHere)).err();
         assert!(

@@ -756,8 +756,8 @@ impl Feed {
                             pane.read_from_device(device, work, now_ms);
                         }
                         DeviceDiff::Unchanged => pane.device_unchanged(device, now_ms),
-                        DeviceDiff::Unreachable(reason) => {
-                            pane.device_unreachable(device, reason);
+                        DeviceDiff::NoAnswer(reason) => {
+                            pane.device_did_not_answer(device, reason);
                         }
                     }
                 }
