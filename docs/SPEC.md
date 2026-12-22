@@ -12,9 +12,9 @@ wf grows through four stages, each trusting more parties than the one before.
 
 | Stage | Who | Machines | Status |
 |---|---|---|---|
-| **1** | one principal | one machine | built (M0, M2 to M2.3) |
-| **2** | one principal | several trusted machines | sync, invites and fork built (M1); sessions across machines next (M3) |
-| **3** | a trusted team | several trusted machines | member invites and an inbox per principal next (M5); threads and scopes later (M5.1) |
+| **1** | one principal | one machine | built (M0, M2 to M2.4) |
+| **2** | one principal | several trusted machines | built (M1, M3); secrets and commands after a merge later (M3.1) |
+| **3** | a trusted team | several trusted machines | member invites and an inbox per principal built (M5); threads and scopes later (M5.1) |
 | **4** | untrusted participants | several, possibly untrusted machines | M7, a possible end goal |
 
 Stage 4 may never happen. Designs keep it in mind so they do not rule it out, but until then
@@ -751,7 +751,7 @@ The fold never reads the clock; whatever depends on "now" is computed per query.
 
 | Axis | Question | Mechanism |
 |---|---|---|
-| scope | who can *see* it | *Planned (M5):* replication filter; v1 has one scope |
+| scope | who can *see* it | *Planned (M5.1):* replication filter; v1 has one scope |
 | lane | who may *take* it | an item is in one lane (the `[tasks]` lane unless set); an agent takes items from the lanes it lists |
 | requires | who is *able* to | the item's or the review step's `requires` against the agent's capabilities plus the device's hardware |
 
@@ -951,7 +951,7 @@ lease ran out, though a device never leaves itself out. The rest rank by, first 
    and moves only a leaving device's share. Each review step is a thing of its own, so the steps of
    one entry spread too. A diagnosis has no device of its own and goes by the hash alone.
 
-*Planned (M3, with merges by any device):* **where it was reviewed**, a merge goes to the device of
+*Planned (M3.1):* **where it was reviewed**, a merge goes to the device of
 the review session that approved it, before the hash.
 
 The device of rank *r* waits *r* times 15 s (well above the few seconds a claim takes to sync) from
@@ -1513,7 +1513,7 @@ reach each other (below). The origin's target is the truth, and `<wf>/git` mirro
 * The pull request's URL is only in the comment: a device that needs the pull request finds it by
   its branch, so no event carries it. Review comments on the origin do not come back into wf.
 
-**Planned:**
+**Planned (M3.1):**
 * `[[merge.after]]`: a command after a merge (release, deploy), run only by the device the policy
   names for it (`[merge] after_device`), since across devices a merge can still lose a fork (below),
   outside the sandbox with secrets from the broker. Its failure goes to the inbox and never reopens the
@@ -1940,7 +1940,7 @@ closes. The dashboard's session line and `wf session watch` say what runs
 The CLI and the dashboard are thin layers over the same daemon calls.
 
 *Planned:* a `wf` MCP server attached at `session/new` (not scheduled: agents use the `wf` CLI); `wf attach <session>` over an iroh ALPN `wf/acp/1`
-(M5); probing harnesses with ACP `initialize`.
+(M5.1); probing harnesses with ACP `initialize`.
 
 ### Permission requests
 
@@ -2189,7 +2189,7 @@ prose are not found; the guide says so.
 * A session keeps the scrubber it started with, as its agent keeps the environment. What the daemon
   writes by itself uses the config of now, or the last one that could be read.
 
-### Transcripts and planned secrets (M3, M7)
+### Transcripts and planned secrets (M3.1, M7)
 
 * `wf` brokers secrets, it does not store them: sources such as `secretspec.toml`, 1Password `op://`
   references and the system keyring; values are injected into the harness environment and kept in
@@ -2427,7 +2427,7 @@ machine's config gives checks, so each machine's principal decides what they may
 they check.
 
 *Planned:* `[compaction] after` (M6),
-`[[merge.after]]` and `[merge] after_device` (M3, section 10; a policy that names them is refused
+`[[merge.after]]` and `[merge] after_device` (M3.1, section 10; a policy that names them is refused
 until then),
 `[transcripts] publish` (M7), `[governance]` (advisory, M7), `wf policy diff`. *Open:* whether
 `default_agent`, a convenience of one principal, belongs in the machine config instead.
@@ -2571,10 +2571,11 @@ when the daemon sends approved work back after a conflict. Keys are in `docs/gui
 | M2.2 | Daily use on one machine (**stage 1**): recovery levels, machine faults, resume after restart, daemon management, export and import, network off for one device, notifications | built |
 | M2.3 | The dashboard | built |
 | — | Since: merge checks and `wf check`, rebase at submit, fixed states with verbs, commit signing, storage budget, `[theme]`, `wf stats` | built |
-| M2.4 | Items as tasks or bundles (types, decisions and distills removed), holds on the workforce, a device and a bundle | next |
-| M3 | Sessions across devices (**stage 2**): claims and leases, placement, repositories across devices (`wf/git/1`, `<wf>/git`), mention delivery, overlap notifications from touched files, secret brokering, scrubbing (done), merge mode `origin` | next |
+| M2.4 | Items as tasks or bundles (types, decisions and distills removed), holds on the workforce, a device and a bundle | built |
+| M3 | Sessions across devices (**stage 2**): claims and leases, placement, repositories across devices (`wf/git/1`, `<wf>/git`), merges by any device, mention delivery, scrubbing, merge mode `origin` | built |
+| M3.1 | Secret brokering, `[[merge.after]]`, merges placed on the device that reviewed, overlap notifications from touched files | |
 | M4 | Hybrid search; decisions as a kind of item, if needed | |
-| M5 | Several principals (**stage 3**): member invites, the inbox per principal | next |
+| M5 | Several principals (**stage 3**): member invites, the inbox per principal | built |
 | M5.1 | Threads, scopes, `wf attach`, review requests to a principal, more owners | |
 | M6 | `seen` and compaction | |
 | M7 | Donors (**stage 4**): revocation, rate limits, sandboxing, transcript publishing, governance | |

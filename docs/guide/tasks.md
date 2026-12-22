@@ -76,9 +76,14 @@ wf task open k3f7 a8c2           # release drafts, or reopen tasks
 wf task draft k3f7               # hold back as a draft
 wf task done k3f7                # finish without a session
 wf task cancel k3f7 a8c2         # cancel them; a session on one stops after its turn
+wf task review k3f7              # put submitted work back in review
 ```
 
 Each takes `--note` to say why.
+
+`wf task review` undoes a mistake, such as reopening a task whose work was waiting for its review: the
+review goes on where it was. It works only while the latest submission stands: the work is not
+merged, no work session is on the task, and none has changed the work since.
 
 ## Dependencies
 
@@ -102,6 +107,7 @@ wf task list                     # the live tasks
 wf task list --ready             # what can be worked on now
 wf task list --ready --for ada   # what agent ada would be given on this machine
 wf task list --blocked           # waiting on dependencies; --stranded: a dependency was cancelled
+wf task list --held              # kept from starting by a hold on the workforce or their bundle
 wf task list --state draft,open --label parser --group-by priority
 wf task list --state review      # what waits for a verdict; merging: approved, not merged yet
 wf task list --state done --sort merged   # what went into the target last, at the bottom
@@ -110,6 +116,7 @@ wf task search nudges --state open --label parser   # narrowed by the list's fil
 wf task show k3f7                # the task, its comments, links, review and history
 wf mentions @ada/grace           # where someone is mentioned
 wf mentions read k3f7            # read, nothing to do: its mentions leave your inbox
+wf mentions read k3f7 --up-to q4tz   # only those up to comment q4tz; later ones still wait
 ```
 
 `wf task search` ignores case. Tasks with the words in the title come first, then in the body, then

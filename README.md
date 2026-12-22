@@ -16,7 +16,7 @@ syncs peer to peer. There is no server and no account: wf runs from your termina
 
 ## Install
 
-You need Rust (stable), git 2.38 or later, [Fence](https://github.com/fencesandbox/fence) for the
+wf runs on macOS and Linux. You need Rust 1.100 or later, git 2.38 or later, [Fence](https://github.com/fencesandbox/fence) for the
 sandbox agents run in, and at least one harness, logged in, with its ACP (Agent Client Protocol)
 adapter on your `PATH`:
 
@@ -30,12 +30,28 @@ gemini --experimental-acp        # Gemini CLI
 Then build `wf`:
 
 ```sh
-git clone <this repository> workforce && cd workforce
-cargo install --path crates/wf-cli          # installs `wf` into ~/.cargo/bin
+git clone https://github.com/eulervoid/workforce && cd workforce
+cargo install --locked --path crates/wf-cli   # installs `wf` into ~/.cargo/bin
 ```
 
 With Nix, `nix profile add .` installs `wf` with git and Fence, and `nix develop` gives a shell
-with the toolchain, `just`, git and Fence.
+with the toolchain, `just`, git and Fence. The flake covers Linux and Macs with Apple silicon.
+
+### Upgrading
+
+Read the [changelog](CHANGELOG.md), then rebuild `wf` and restart the daemon, which runs the old
+build until then:
+
+```sh
+git pull
+cargo install --locked --path crates/wf-cli   # or `nix profile upgrade --all`
+wf daemon restart
+```
+
+The new daemon resumes the sessions of the old one where their harness supports that. Upgrade all
+your machines, and the other members theirs: two versions that do not speak the same protocol do
+not sync until both are upgraded. All 0.1.x versions read each other's logs; should a later version
+not read yours, see [Moving to a new event version](docs/guide/machines.md#moving-to-a-new-event-version).
 
 ## Quick start
 
@@ -188,7 +204,7 @@ See [machines.md](docs/guide/machines.md#adding-a-member) for how a member diffe
 - [permissions.md](docs/guide/permissions.md): permission requests and their deciders
 - [policy.md](docs/guide/policy.md): the policy and its defaults
 - [origin.md](docs/guide/origin.md): merging through GitHub pull requests instead of in wf
-- [machines.md](docs/guide/machines.md): several machines, the daemon as a service, keys, forks, backups
+- [machines.md](docs/guide/machines.md): creating a workforce, several machines, the daemon as a service, keys, forks, backups
 
 How wf works inside, and where it is going: [docs/SPEC.md](docs/SPEC.md).
 

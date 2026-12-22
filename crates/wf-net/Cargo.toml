@@ -1,8 +1,12 @@
 [package]
 name = "wf-net"
+description = "The sync, join and git protocols of workforce, and the iroh transport that carries them"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
 
 [lints]
 workspace = true

@@ -5938,6 +5938,7 @@ dependencies = [
  "wf-daemon",
  "wf-harness",
  "wf-net",
+ "wf-scrub",
  "wf-store",
  "wf-vcs",
 ]

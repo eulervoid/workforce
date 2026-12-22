@@ -4,6 +4,24 @@ A workforce has no server. Each machine keeps the whole log in its own store and
 with the others directly, so you can add items on your laptop and have them picked up on a desktop
 or a VM.
 
+## Creating a workforce
+
+Once per project, on your first machine, in the repository the agents should work on:
+
+```sh
+wf init --name app
+wf init --interactive            # asks for the name, and which agents to define
+```
+
+| Flag | Says |
+|---|---|
+| `--name` | the name of the workforce; needed unless you use `--interactive` |
+| `--interactive`, `-i` | asks for the name and for which of the harnesses it finds to define agents, with their permissions and model |
+| `--handle` | your handle, the `ada` in `@ada`; `$USER` when left out |
+| `--device-name` | what this machine is called in `wf device list`; its host name when left out |
+
+Your other machines and other people join this workforce, as below; they do not run `wf init`.
+
 ## Adding a machine
 
 On a machine that holds your principal key (the one where you ran `wf init`):
@@ -343,6 +361,3 @@ version yet: keep the `wf` it runs on, or start a new workforce without the hist
 7. Archive the old workforce's directory under the data directory (`~/.local/share/workforce/<old
    id>`), with its `principal.key`, somewhere only you can read; nothing reads it any more. A fork
    leaves its parent's directory too: archive that as well.
-
-For the workforce of this repository the id to export and sign again is
-`7nbtzh3etv3ybxibpahxdd4rgmfac6pev7oaldiqhmvhobdjxruq`.

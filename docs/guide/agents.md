@@ -58,6 +58,14 @@ Its autonomy:
 `wf agent edit` takes the same flags, and `--no-model`, `--no-capabilities` and `--no-max-duration`
 to clear what was set.
 
+Both refuse a harness the `wf` of this machine does not know, since the name is most often a typo. When
+the `wf` of another member's machine does know it, `--harness-unknown-here` defines the agent anyway,
+with a warning:
+
+```sh
+wf agent add tester --harness their-harness --harness-unknown-here
+```
+
 ```sh
 wf agent list                    # your agents and those of other members
 wf agent show grace              # its definition, the devices that run it, its sessions and activity
