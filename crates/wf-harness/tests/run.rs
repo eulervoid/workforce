@@ -825,6 +825,9 @@ async fn usage_and_tool_time_count_the_same_in_v1_and_v2() {
 const UNTIL_RELEASED: &str =
     "for tick in $(seq 600); do [ -e release ] && exit 0; sleep 0.05; done";
 
+/// A limit on background work alone that no test reaches.
+const NO_LIMIT: Duration = Duration::from_secs(60 * 60);
+
 /// The fake agent following `script` in v2.
 async fn start_v2(
     directory: &tempfile::TempDir,
@@ -864,7 +867,7 @@ async fn a_turn_that_leaves_work_in_the_background_settles_once_it_is_done() {
     );
     let mut background = conversation.background();
     let settled = {
-        let settle = conversation.settle();
+        let settle = conversation.settle(&[], NO_LIMIT);
         tokio::pin!(settle);
         // The command runs until released: the conversation is not settled.
         assert!(
@@ -897,7 +900,7 @@ async fn a_turn_the_agent_takes_up_by_itself_is_what_it_settles_with() {
     .await;
     conversation.reply("test").await.unwrap();
     std::fs::write(directory.path().join("release"), "").unwrap();
-    let settled = tokio::time::timeout(DEADLINE, conversation.settle())
+    let settled = tokio::time::timeout(DEADLINE, conversation.settle(&[], NO_LIMIT))
         .await
         .expect("the agent's own turn ends")
         .unwrap();
@@ -907,7 +910,7 @@ async fn a_turn_the_agent_takes_up_by_itself_is_what_it_settles_with() {
     assert!(matches!(stop_reason, StopReason::EndTurn));
     assert_eq!(said, "Tests passed.");
     // Once that turn is over, nothing runs.
-    let settled = tokio::time::timeout(DEADLINE, conversation.settle())
+    let settled = tokio::time::timeout(DEADLINE, conversation.settle(&[], NO_LIMIT))
         .await
         .expect("nothing runs")
         .unwrap();
@@ -935,8 +938,69 @@ async fn the_empty_list_of_a_turn_the_agent_takes_up_does_not_settle_it_idle() {
         .expect("the background command ends")
         .unwrap();
     // The agent hangs in its own turn: settling waits for it.
-    let settled = tokio::time::timeout(Duration::ZERO, conversation.settle()).await;
+    let settled = tokio::time::timeout(Duration::ZERO, conversation.settle(&[], NO_LIMIT)).await;
     assert!(settled.is_err(), "settled with {settled:?}");
+    conversation.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn background_work_that_runs_alone_for_the_limit_is_told_and_can_be_kept() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut conversation = start_v2(
+        &directory,
+        &format!("background {UNTIL_RELEASED}\nsay Server started."),
+        SharedBuffer::default(),
+    )
+    .await;
+    conversation.reply("serve").await.unwrap();
+    let settled = tokio::time::timeout(
+        DEADLINE,
+        conversation.settle(&[], Duration::from_millis(50)),
+    )
+    .await
+    .expect("the limit is reached")
+    .unwrap();
+    let Settled::Lingering(work) = settled else {
+        panic!("lingering work, not {settled:?}");
+    };
+    let server = BackgroundWork {
+        kind: BackgroundKind::Terminal,
+        title: Some(UNTIL_RELEASED.to_string()),
+    };
+    assert_eq!(work, [server.clone()]);
+    // Once kept, the same work does not hold the conversation.
+    let settled = tokio::time::timeout(Duration::ZERO, conversation.settle(&[server], NO_LIMIT))
+        .await
+        .expect("settled at once")
+        .unwrap();
+    assert!(matches!(settled, Settled::Idle), "{settled:?}");
+    conversation.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn the_limit_on_background_work_does_not_bound_a_turn_the_agent_takes_up() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut conversation = start_v2(
+        &directory,
+        &format!("background {UNTIL_RELEASED}\nturn\nwake\nsh sleep 0.1\nsay Tests passed."),
+        SharedBuffer::default(),
+    )
+    .await;
+    conversation.reply("test").await.unwrap();
+    let mut background = conversation.background();
+    std::fs::write(directory.path().join("release"), "").unwrap();
+    tokio::time::timeout(DEADLINE, background.wait_for(|work| !work.is_running()))
+        .await
+        .expect("the background command ends")
+        .unwrap();
+    let settled = tokio::time::timeout(DEADLINE, conversation.settle(&[], Duration::ZERO))
+        .await
+        .expect("the agent's own turn ends")
+        .unwrap();
+    assert!(
+        matches!(&settled, Settled::Turn(_, said) if said == "Tests passed."),
+        "{settled:?}"
+    );
     conversation.close().await.unwrap();
 }
 
@@ -955,7 +1019,7 @@ async fn a_turn_the_agent_takes_up_by_itself_counts_with_its_tokens_and_time() {
     .await;
     conversation.reply("test").await.unwrap();
     std::fs::write(directory.path().join("release"), "").unwrap();
-    let settled = tokio::time::timeout(DEADLINE, conversation.settle())
+    let settled = tokio::time::timeout(DEADLINE, conversation.settle(&[], NO_LIMIT))
         .await
         .expect("the agent's own turn ends")
         .unwrap();
@@ -1037,7 +1101,7 @@ async fn an_agent_that_reports_no_background_work_settles_at_once() {
         .unwrap();
         conversation.reply("go").await.unwrap();
         assert_eq!(*conversation.background().borrow(), Background::Unreported);
-        let settled = tokio::time::timeout(Duration::ZERO, conversation.settle())
+        let settled = tokio::time::timeout(Duration::ZERO, conversation.settle(&[], NO_LIMIT))
             .await
             .expect("settled at once")
             .unwrap();

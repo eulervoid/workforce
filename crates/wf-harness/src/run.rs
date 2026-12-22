@@ -26,7 +26,7 @@ use tokio::task::JoinHandle;
 
 pub use agent_client_protocol::v1::schema::StopReason;
 
-use crate::background::{Background, Cancellable, Tracked};
+use crate::background::{Background, BackgroundWork, Cancellable, Tracked};
 use crate::permission::{PermissionRequest, Permissions};
 use crate::transcript::{Direction, TranscriptEntry, TranscriptWriter};
 
@@ -1312,11 +1312,14 @@ pub struct Conversation {
 /// How the agent's work after a turn came to rest, as [`Conversation::settle`] waits for it.
 #[derive(Debug)]
 pub enum Settled {
-    /// Nothing runs in the background, or the agent does not say.
+    /// Nothing runs in the background besides the work that was kept, or the agent does not say.
     Idle,
     /// The agent took up a turn by itself, as a v2 agent may once its background work is done,
     /// which ended so, with what it said in it.
     Turn(StopReason, String),
+    /// Only background work ran for the whole limit: what of it runs besides the work that was
+    /// kept.
+    Lingering(Vec<BackgroundWork>),
 }
 
 impl Conversation {
@@ -1489,11 +1492,18 @@ impl Conversation {
     }
 
     /// Waits, after a turn, while the agent works on by itself: until nothing runs in the
-    /// background any more, or until the agent took up a turn by itself and ended it. The wait for
-    /// background work is not silence; a turn the agent takes up is, as a prompted one.
-    pub async fn settle(&mut self) -> Result<Settled, Error> {
+    /// background any more besides `kept`, until the agent took up a turn by itself and ended it,
+    /// or until only background work ran for `limit`. The wait for background work is not
+    /// silence; a turn the agent takes up is, as a prompted one, and `limit` does not bound it.
+    pub async fn settle(
+        &mut self,
+        kept: &[BackgroundWork],
+        limit: Duration,
+    ) -> Result<Settled, Error> {
         let mut background = self.shared.background.subscribe();
         let mut working = false;
+        let lingered = tokio::time::sleep(limit);
+        tokio::pin!(lingered);
         loop {
             tokio::select! {
                 biased;
@@ -1504,8 +1514,13 @@ impl Conversation {
                     }
                     None => return Err(Error::Ended),
                 },
-                _ = background.wait_for(|background| !background.is_running()), if !working => {
+                _ = background.wait_for(|background| background.besides(kept).is_empty()),
+                    if !working =>
+                {
                     return Ok(Settled::Idle);
+                }
+                () = &mut lingered, if !working => {
+                    return Ok(Settled::Lingering(self.shared.background.borrow().besides(kept)));
                 }
             }
         }

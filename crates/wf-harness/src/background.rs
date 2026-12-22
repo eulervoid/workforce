@@ -25,6 +25,27 @@ impl Background {
             Background::Reported(work) => !work.is_empty(),
         }
     }
+
+    /// What runs besides `kept`, in the agent's order: each item of `kept` stands for one that
+    /// runs.
+    pub fn besides(&self, kept: &[BackgroundWork]) -> Vec<BackgroundWork> {
+        let Background::Reported(work) = self else {
+            return Vec::new();
+        };
+        let mut unmatched = kept.to_vec();
+        work.iter()
+            .filter(
+                |work| match unmatched.iter().position(|kept| kept == *work) {
+                    Some(matched) => {
+                        unmatched.remove(matched);
+                        false
+                    }
+                    None => true,
+                },
+            )
+            .cloned()
+            .collect()
+    }
 }
 
 /// One thing that runs in the background.
@@ -275,6 +296,33 @@ mod tests {
         ]));
         assert_eq!(tracked.background(), Background::Unreported);
         assert!(!Background::Reported(Vec::new()).is_running());
+    }
+
+    #[test]
+    fn kept_work_stands_for_as_many_as_it_lists() {
+        let terminal = |title: &str| BackgroundWork {
+            kind: BackgroundKind::Terminal,
+            title: Some(title.to_string()),
+        };
+        let running = Background::Reported(vec![
+            terminal("npm run dev"),
+            terminal("cargo test"),
+            terminal("npm run dev"),
+        ]);
+        assert_eq!(
+            running.besides(&[terminal("npm run dev")]),
+            [terminal("cargo test"), terminal("npm run dev")]
+        );
+        assert!(
+            running
+                .besides(&[
+                    terminal("npm run dev"),
+                    terminal("npm run dev"),
+                    terminal("cargo test")
+                ])
+                .is_empty()
+        );
+        assert!(Background::Unreported.besides(&[]).is_empty());
     }
 
     #[test]
