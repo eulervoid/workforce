@@ -7,14 +7,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::Timestamp;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 use wf_core::id::{HashId, SessionId};
 use wf_core::lifecycle::{Finish, Interruption, Resume, SessionEnd, TurnOutcome};
 use wf_core::session::{CommitId, HarnessFault, MachineFault, SessionRole};
 use wf_core::state::State;
 use wf_core::told::Told;
-use wf_harness::{AgentSessionId, Conversation, Launch, Opening};
+use wf_harness::{AgentSessionId, Background, Conversation, Launch, Opening, Settled};
 use wf_vcs::{ImportMode, StoppedRebase};
 
 use super::brief::{Prompt, after_turn, brief, restarted, resumed, untold_at_submission};
@@ -364,7 +364,29 @@ async fn turns(
         // What the prompt tells is kept as told once the agent accepted it, not before: a restart
         // in between tells it again rather than never.
         accepted.mark_unchanged();
-        let turn = conversation.reply(prompt.text);
+        // The turn is over once the agent settled: what it left running in the background ended,
+        // and so did any turn it took up by itself meanwhile, the last of which counts as the turn.
+        let (replied, mut reply_came) = watch::channel(false);
+        let turn = async {
+            let mut reply = conversation.reply(prompt.text).await?;
+            replied.send_replace(true);
+            loop {
+                let running = conversation.background().borrow().clone();
+                if let Background::Reported(work) = &running
+                    && !work.is_empty()
+                {
+                    tracing::info!(
+                        "session {}: waiting on {} in the background",
+                        run.session.short(),
+                        work.len()
+                    );
+                }
+                match conversation.settle().await? {
+                    Settled::Idle => return Ok(reply),
+                    Settled::Turn(stop, said) => reply = (stop, said),
+                }
+            }
+        };
         tokio::pin!(turn);
         let result = loop {
             tokio::select! {
@@ -383,13 +405,25 @@ async fn turns(
                 // The work so far is copied while the turn goes on, for whoever looks at it.
                 _ = importing.tick() => import_progress(daemon, loaded, run, &mut imported).await,
                 Some(how) = stopped.recv() => {
-                    if matches!(how, Stop::AfterTurn)
-                        && tokio::time::timeout(GRACE, &mut turn).await.is_ok()
-                    {
+                    // Once the agent replied, the turn is over: what it left in the background,
+                    // and a turn it took up by itself, end with the conversation.
+                    let turn_over = *reply_came.borrow()
+                        || (matches!(how, Stop::AfterTurn)
+                            && tokio::time::timeout(
+                                GRACE,
+                                until_replied(turn.as_mut(), &mut reply_came),
+                            )
+                            .await
+                            .is_ok());
+                    if turn_over {
                         import_progress(daemon, loaded, run, &mut imported).await;
                     } else {
                         cancel.cancel();
-                        let _ = tokio::time::timeout(CANCEL_GRACE, &mut turn).await;
+                        let _ = tokio::time::timeout(
+                            CANCEL_GRACE,
+                            until_replied(turn.as_mut(), &mut reply_came),
+                        )
+                        .await;
                     }
                     if accepted.has_changed().unwrap_or(false)
                         && let Err(end) = keep_told(daemon, run)
@@ -400,8 +434,14 @@ async fn turns(
                 }
                 () = sleep_until(deadline) => {
                     tracing::debug!("session {}: ran out of time, cancelling its turn", run.session.short());
-                    cancel.cancel();
-                    let _ = tokio::time::timeout(CANCEL_GRACE, &mut turn).await;
+                    if !*reply_came.borrow() {
+                        cancel.cancel();
+                        let _ = tokio::time::timeout(
+                            CANCEL_GRACE,
+                            until_replied(turn.as_mut(), &mut reply_came),
+                        )
+                        .await;
+                    }
                     return End::Interrupt(Interruption::TimedOut);
                 }
             }
@@ -540,6 +580,17 @@ async fn turns(
                 Some(end) => return end,
             },
         }
+    }
+}
+
+/// Drives `turn` until the agent replied to its prompt, or the turn failed before.
+async fn until_replied<T>(
+    turn: std::pin::Pin<&mut impl Future<Output = T>>,
+    reply_came: &mut watch::Receiver<bool>,
+) {
+    tokio::select! {
+        _ = turn => {}
+        _ = reply_came.wait_for(|came| *came) => {}
     }
 }
 

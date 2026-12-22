@@ -5827,3 +5827,106 @@ async fn a_starting_daemon_stops_what_a_session_that_ended_meanwhile_left_runnin
         })
         .await;
 }
+
+/// Has the daemon speak ACP v2 to the agents of the sessions it starts from now on.
+const ACP_V2: &str = "[acp]\nprotocol = \"v2\"\n";
+
+/// A background command that runs until `release` exists, and ends by itself after half a minute
+/// if it never does.
+fn until_released(release: &Path) -> String {
+    format!(
+        "for tick in $(seq 600); do [ -e '{}' ] && exit 0; sleep 0.05; done",
+        release.display()
+    )
+}
+
+/// How many messages with `method` wf sent the agent of `session`.
+fn sent_to_agent(world: &World, session: &str, method: &str) -> usize {
+    let (_, workforce) = wf_cli::workspace::find_workforce(&world.wf.repository).unwrap();
+    let transcript = wf_daemon::DataDir::new(world.wf.data.join("workforce"))
+        .transcript(&workforce, session.parse().unwrap());
+    std::fs::read_to_string(transcript)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<wf_harness::TranscriptEntry>(line).ok())
+        .filter(|entry| {
+            entry.direction == wf_harness::Direction::ToAgent && entry.message["method"] == method
+        })
+        .count()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_that_leaves_work_in_the_background_waits_for_it_then_goes_on() {
+    let release = tempfile::tempdir().unwrap();
+    let release = release.path().join("release");
+    let world = World::new(&format!(
+        "background {}\nsay Tests started.\nturn\nsay Tests passed.\nhang\n",
+        until_released(&release)
+    ))
+    .await;
+    world.machine_config(ACP_V2);
+    let item = world.wf.add(&["--title", "Tests in the background"]);
+    let session = start_agent(&world, &item).await;
+    world
+        .wait("the daemon to wait on the background", |world| {
+            world.log.contains("waiting on 1 in the background")
+        })
+        .await;
+    assert_eq!(sent_to_agent(&world, &session, "session/prompt"), 1);
+    std::fs::write(&release, "").unwrap();
+    world
+        .wait("the agent to be prompted again", |world| {
+            world.transcript(&item).contains("Tests passed.")
+        })
+        .await;
+    assert_eq!(sent_to_agent(&world, &session, "session/prompt"), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stopping_a_session_that_waits_on_background_work_cancels_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let pid = directory.path().join("pid");
+    let world = World::new(&format!(
+        "background echo $$ > '{}'; {}\nsay Tests started.\n",
+        pid.display(),
+        until_released(&directory.path().join("release"))
+    ))
+    .await;
+    world.machine_config(ACP_V2);
+    let item = world.wf.add(&["--title", "Stopped in the background"]);
+    let session = start_agent(&world, &item).await;
+    world
+        .wait("the daemon to wait on the background", |world| {
+            world.log.contains("waiting on 1 in the background")
+                && std::fs::read_to_string(&pid).is_ok_and(|pid| pid.ends_with('\n'))
+        })
+        .await;
+    let pid: i32 = std::fs::read_to_string(&pid)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    world.wf.run(&["session", "stop", short(&session)]);
+    let ended = world.ended_session().await;
+    assert_eq!(ended["status"], "cancelled");
+    world
+        .wait("the background command to be cancelled and gone", |world| {
+            sent_to_agent(world, &session, "terminal/cancel") == 1
+                // SAFETY: signal 0 only asks whether the process is there.
+                && unsafe { libc::kill(pid, 0) } != 0
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_v2_agent_that_reports_no_background_work_is_nudged_and_released_as_before() {
+    let world = World::new("").await;
+    world.machine_config(ACP_V2);
+    let item = world.wf.add(&["--title", "Idle in v2"]);
+    let session = start_session(&world, &item);
+    let ended = world.ended_session().await;
+    assert_eq!(ended["status"], "released");
+    assert!(sent_to_agent(&world, &session, "session/prompt") > 1);
+    assert!(world.log.contains("speaks ACP v2"));
+    assert!(!world.log.contains("in the background"));
+}

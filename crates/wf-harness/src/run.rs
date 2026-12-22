@@ -1494,8 +1494,10 @@ impl Conversation {
     }
 
     /// Stops the agent and waits until it is gone, at most [`CLOSE_GRACE`]; an agent that takes
-    /// longer is killed.
+    /// longer is killed. A turn that still runs, as one the agent took up by itself, is cancelled,
+    /// and so is what the agent runs in the background and lets wf cancel (v2).
     pub async fn close(mut self) -> Result<(), Error> {
+        self.cancel().cancel();
         drop(self.turns);
         let task = self.task.0.take().expect("the task is there until closed");
         let abort = task.abort_handle();
