@@ -31,7 +31,7 @@ wf daemon start
 ```
 joined workforce kjfllqz46iux... as vm (@ada) with 1274 events
 wf's repository is ~/.local/share/workforce/kjfllqz46iux.../git; the daemon keeps it current with the other devices. To work from a checkout of the project, in it run:
-  git remote add wf ~/.local/share/workforce/kjfllqz46iux.../git
+  git remote add -t main wf ~/.local/share/workforce/kjfllqz46iux.../git
   git fetch wf
 ```
 

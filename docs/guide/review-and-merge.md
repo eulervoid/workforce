@@ -176,6 +176,9 @@ git pull                         # brings in what the daemon merged into main
 git push                         # sends your own commits on main to wf's repository
 ```
 
+The remote `wf` fetches `main` only, so your checkout has no `wf/<item>` branches: look at an item's
+work with `wf task diff` or `wf task checkout`.
+
 Your pushes are taken only as fast-forwards: a push that rewrites `main` is refused, as wf's merges
 build on it; see [machines.md](machines.md#rewriting-the-target) for a rewrite you mean. If your push and a merge cross, the daemon merges again on top of yours. Your other
 branches are never sent to wf's repository, and nothing in it is pushed anywhere. The merge commit is
