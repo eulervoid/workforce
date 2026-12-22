@@ -1,7 +1,13 @@
 //! What a session used, read from the ACP lines of its transcript.
 //!
 //! The harnesses report it each in their own way, and this is the one place that knows how:
-//! - Tokens come with the response to each prompt. Claude puts them in `usage`, which leaves out
+//! - A turn ends, in ACP v1, with the response to its prompt; in v2, with the `idle`
+//!   `state_update` of the prompted session after it, and the response only accepts the prompt,
+//!   unless it is an error. A subagent's session goes `idle` too, which does not end the turn;
+//!   neither does an `idle` without a turn, as a resumed session sends, so its tokens are not
+//!   counted again.
+//! - Tokens come with the end of each turn: in v1 in the response, in v2 in the `idle` update,
+//!   in the same fields. Claude puts them in `usage`, which leaves out
 //!   side models such as haiku, and every model in `_meta.quota.model_usage`, which is read
 //!   first. Gemini puts them only in `_meta.quota.token_count`. Codex sends none. opencode sends
 //!   only the last model request of the turn (anomalyco/opencode#46092), an undercount, so its
@@ -9,9 +15,10 @@
 //! - Cost comes in `usage_update`, as what the connection cost so far: it starts again from zero
 //!   when a resume starts a new agent process. What a session cost is the sum of the last cost of
 //!   each connection.
-//! - Time comes from the timestamps of the lines: a turn from its prompt to its response, a tool
-//!   call from its `tool_call` to the update that says it `completed` or `failed`, its `kind` and,
-//!   for `execute`, `rawInput.command` from either. The rest of a turn is the model's; no harness
+//! - Time comes from the timestamps of the lines: a turn from its prompt to its end, a tool call
+//!   from the first update of its id (`tool_call`, or in v2 `tool_call_update`) to the one that
+//!   says it `completed` or `failed`, its `kind` and, for `execute`, `rawInput.command` from any.
+//!   A subagent's calls count for the session, whichever session they come with. The rest of a turn is the model's; no harness
 //!   says how much of it was thinking and how much writing.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,12 +28,13 @@ use serde::Deserialize;
 use serde_json::Value;
 use wf_core::usage::{Tokens, ToolKind, ToolTime, Usage};
 
+use crate::Protocol;
 use crate::permission::{Decision, Permission};
 use crate::transcript::{Direction, TranscriptEntry};
 
 /// The version of the counting below. Counting the same transcript in another way, such as after
 /// a fix, takes a higher one, so that daemons count the sessions an older one counted again.
-pub const COUNTING: u32 = 2;
+pub const COUNTING: u32 = 3;
 
 mod command;
 pub use command::WF_COMMAND_GROUPS;
@@ -79,8 +87,9 @@ pub fn count<'a>(entries: impl IntoIterator<Item = &'a TranscriptEntry>) -> Coun
 struct Counter {
     usage: Usage,
     turn_time: SignedDuration,
-    /// The prompt whose response is awaited: its request id, when it was sent, and whether a cost
-    /// came since.
+    /// The version of ACP the connection speaks, which says how a turn ends.
+    protocol: Protocol,
+    /// The turn whose end is awaited.
     turn: Option<OpenTurn>,
     /// The latest cost of the connection, by currency.
     connection_cost: BTreeMap<String, f64>,
@@ -96,7 +105,10 @@ struct Counter {
 }
 
 struct OpenTurn {
+    /// The id of the prompt request.
     request: Value,
+    /// The session prompted, whose `idle` ends the turn in v2.
+    session: Value,
     since: Timestamp,
     cost_reported: bool,
     /// The tool calls made in the turn, by id.
@@ -134,6 +146,7 @@ impl Counter {
                 // A new agent process: what the last one left open will not be answered.
                 Some("initialize") => {
                     self.close_connection();
+                    self.protocol = Protocol::V1;
                     self.undercounts_tokens = false;
                 }
                 Some("session/prompt") => {
@@ -141,6 +154,7 @@ impl Counter {
                     self.usage.turns += 1;
                     self.turn = Some(OpenTurn {
                         request: message["id"].clone(),
+                        session: message["params"]["sessionId"].clone(),
                         since: entry.at,
                         cost_reported: false,
                         calls: BTreeMap::new(),
@@ -149,7 +163,7 @@ impl Counter {
                 Some(_) | None => {}
             },
             Direction::FromAgent => match method {
-                Some("session/update") => self.update(entry.at, &message["params"]["update"]),
+                Some("session/update") => self.update(entry.at, &message["params"]),
                 Some(_) => {}
                 None => self.response(entry.at, message),
             },
@@ -166,7 +180,9 @@ impl Counter {
         self.last_at = Some(entry.at);
     }
 
-    fn update(&mut self, at: Timestamp, update: &Value) {
+    /// A `session/update` notification with `params`.
+    fn update(&mut self, at: Timestamp, params: &Value) {
+        let update = &params["update"];
         match update["sessionUpdate"].as_str() {
             Some("tool_call" | "tool_call_update") => {
                 let Some(call) = update["toolCallId"].as_str() else {
@@ -211,14 +227,36 @@ impl Counter {
                     turn.cost_reported = true;
                 }
             }
+            Some("state_update") if update["state"] == "idle" => {
+                let ends_turn = match self.protocol {
+                    Protocol::V1 => false,
+                    Protocol::V2 => self
+                        .turn
+                        .as_ref()
+                        .is_some_and(|turn| turn.session == params["sessionId"]),
+                };
+                if ends_turn {
+                    let reported = !self.undercounts_tokens && self.tokens(update);
+                    self.close_turn(at, reported);
+                }
+            }
             Some(_) | None => {}
         }
     }
 
-    /// A response: to `initialize`, it names the agent; to the prompt of the open turn, it ends
-    /// the turn, with the tokens it reports.
+    /// A response: to `initialize`, it says the version of ACP and names the agent; to the prompt
+    /// of the open turn, it ends the turn in v1, with the tokens it reports, and in v2 when it is
+    /// an error.
     fn response(&mut self, at: Timestamp, message: &Value) {
-        if let Some(agent) = message["result"]["agentInfo"]["name"].as_str() {
+        let result = &message["result"];
+        if result["protocolVersion"] == 2 {
+            self.protocol = Protocol::V2;
+        }
+        // `agentInfo` in v1, `info` in v2.
+        if let Some(agent) = result["agentInfo"]["name"]
+            .as_str()
+            .or(result["info"]["name"].as_str())
+        {
             self.undercounts_tokens = agent.to_lowercase().contains("opencode");
         }
         let answers_turn = self
@@ -228,13 +266,20 @@ impl Counter {
         if !answers_turn {
             return;
         }
-        let reported = !self.undercounts_tokens && self.tokens(&message["result"]);
-        self.close_turn(at, reported);
+        match self.protocol {
+            Protocol::V1 => {
+                let reported = !self.undercounts_tokens && self.tokens(result);
+                self.close_turn(at, reported);
+            }
+            Protocol::V2 if message["error"].is_null() => {}
+            Protocol::V2 => self.close_turn(at, false),
+        }
     }
 
-    /// Adds the tokens a prompt response `result` reports, and returns whether it reported any.
-    fn tokens(&mut self, result: &Value) -> bool {
-        let quota = &result["_meta"]["quota"];
+    /// Adds the tokens that `end`, a v1 prompt response `result` or a v2 `idle` update, reports,
+    /// and returns whether it reported any.
+    fn tokens(&mut self, end: &Value) -> bool {
+        let quota = &end["_meta"]["quota"];
         if let Some(models) = quota["model_usage"].as_array() {
             for model in models {
                 if let Ok(count) = QuotaCount::deserialize(&model["token_count"]) {
@@ -243,7 +288,7 @@ impl Counter {
             }
             return !models.is_empty();
         }
-        if let Ok(usage) = PromptUsage::deserialize(&result["usage"]) {
+        if let Ok(usage) = PromptUsage::deserialize(&end["usage"]) {
             self.usage.add_tokens(None, usage.into());
             return true;
         }
@@ -376,7 +421,7 @@ fn saturating_u32(count: usize) -> u32 {
     u32::try_from(count).unwrap_or(u32::MAX)
 }
 
-/// `PromptResponse.usage` of ACP.
+/// `PromptResponse.usage` of ACP v1, and `IdleStateUpdate.usage` of v2.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PromptUsage {

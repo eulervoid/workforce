@@ -471,9 +471,11 @@ pub enum Opening {
 }
 
 /// A version of ACP.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Protocol {
+    /// What is spoken unless both sides choose v2.
+    #[default]
     V1,
     /// In preview, as the SDK has it behind `unstable_protocol_v2`.
     V2,

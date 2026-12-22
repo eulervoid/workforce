@@ -319,7 +319,7 @@ statement cannot be replayed into another workforce; an invite proof covers `wf/
 | 20 | `TargetMoved` | `commit`, `onto`: the principal pushed the target from `onto` to `commit` (section 10) |
 | 21 | `MergeClaimed` | `task`, `commit`: the device that writes it makes the merge of the approved `commit` (section 10) |
 | 22 | `WorkforceRenamed` | `Signed<WorkforceRenamed>`: `name`, and the `hlc` of the event that carries it, as for `PolicySet`, so an old rename cannot roll the name back. The id, items, members and devices stay |
-| 23 | `SessionUsage` | `session`, `usage`: what the session used, as its daemon counted it from the transcript (section 13): `counting`, the version of the counting; `tokens`, per model (`model: Option`, none when the harness does not say), `input`, `output`, `thought`, `cache_read`, `cache_write`; `cost: {currency → millionths}`; `turns`, `turns_without_tokens`, `turns_without_cost`; `turn_time_ms`, prompt to response, summed over turns; `tool_calls`, `failed_tool_calls` |
+| 23 | `SessionUsage` | `session`, `usage`: what the session used, as its daemon counted it from the transcript (section 13): `counting`, the version of the counting; `tokens`, per model (`model: Option`, none when the harness does not say), `input`, `output`, `thought`, `cache_read`, `cache_write`; `cost: {currency → millionths}`; `turns`, `turns_without_tokens`, `turns_without_cost`; `turn_time_ms`, prompt to the turn's end, summed over turns; `tool_calls`, `failed_tool_calls` |
 | 24 | `MentionsRead` | `item`, `up_to: CommentId`: a principal read the mentions on the item up to that comment, that one included, without answering them (section 8). Admitted when `up_to` is in the causal past of the event |
 | 25 | `MemberJoined` | `invite: EventId`, a `Member` invite; `proof` by the invite key, as for `DeviceBound`; `accepted: Signed<MemberAccepted>`: `invite`, `device`, signed by the new member's principal key, the event's actor. Binds the author device to the new member, whose handle is the invite's (section 14) |
 | 26 | `SessionTime` | `session`, `tool_time`: where the time of the session's turns went, counted with its `SessionUsage` from the same pass over the transcript (section 13): `counting`, the same as the usage's; `total_ms`, the union of its tool calls' intervals within turns; `by_kind: {ToolKind → ms}` (ACP's kinds: `read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode`, `other`); `by_command: {key → ms}` for `execute` calls, each a union as `total_ms` is |
@@ -1973,24 +1973,30 @@ directory to write to also goes in `allow_write`.
   writes it as a `SessionUsage` (section 6). At start, it counts its ended sessions that have a
   transcript and no count, or a count of an older `counting`: those that ended before counting
   was, or while their daemon was stopped. What is counted, from the ACP lines:
-  * **Tokens**, from the response to each prompt, as the harness reports them: Claude's
+  * **Turns**, each from its prompt to its end: in v1 the response to the prompt; in v2 the `idle`
+    `state_update` of the prompted session, as the response only accepts the prompt unless it is
+    an error. A subagent's `idle`, with its own `sessionId`, ends no turn, and an `idle` outside a
+    turn, as a resumed session sends, counts for nothing.
+  * **Tokens**, from the end of each turn (the response, or the `idle` update), as the harness
+    reports them: Claude's
     `_meta.quota.model_usage`, which lists every model (the `usage` of ACP leaves out side models
     such as haiku), then `usage`, then `_meta.quota.token_count` (Gemini), both without a model.
     Codex reports none. opencode reports only the last model request of a turn, an undercount, so
-    its tokens count as not reported. A turn that reports none, or ends without a response, counts
-    in `turns_without_tokens`.
+    its tokens count as not reported. A turn that reports none, or has no end, counts in
+    `turns_without_tokens`.
   * **Cost**, from `usage_update`, which says what the connection cost so far: it starts from zero
     when a resume starts a new agent process, so a session's cost is the sum of the last cost of
     each connection. It is the harness's own figure, stored as reported and never computed from a
     price table: Claude's is Claude Code's estimate at list price, not what a subscription pays. A
     turn after which no cost came counts in `turns_without_cost`, so stats can say for how many
     turns the cost is known.
-  * **Turn time**, from each prompt to its response: the time the agent worked, apart from the
-    session's wall clock. A turn left without a response ends at the last line of its connection.
+  * **Turn time**, from each prompt to its end: the time the agent worked, apart from the
+    session's wall clock. A turn left without an end ends at the last line of its connection.
   * **Tool calls**, and those that ended `failed` or were denied.
   * **Tool time**, written as a `SessionTime` from the same pass and with the same `counting`: each
-    tool call runs from the line that brings its whole input (Claude's `tool_call` comes while the
-    model still writes it, with an empty `rawInput`, and the input in an update) to the update
+    tool call, a subagent's too, runs from the first line of its id that brings its whole input
+    (Claude's `tool_call` comes while the model still writes it, with an empty `rawInput`, and the
+    input in an update; v2 has only `tool_call_update`, the first of an id starting it) to the update
     that says it `completed` or `failed`, within its turn; a call without an end ends with its
     turn. `total_ms` is the union of the calls, so calls at the same time count once; `by_kind`,
     per ACP kind, and `by_command`, per command of `execute` calls, are each a union of their own
