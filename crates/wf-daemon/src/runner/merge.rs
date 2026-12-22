@@ -348,6 +348,15 @@ impl Daemon {
         if attempt == Attempt::Retry && !state.pending_merges().contains(&pending) {
             return Ok(());
         }
+        // Queued before an earlier attempt failed: it waits for its time, as the dispatcher does.
+        if attempt == Attempt::Retry
+            && self
+                .faults
+                .merge_retry_ms(workforce, item, commit)
+                .is_some_and(|retry_ms| retry_ms > wf_store::now_ms())
+        {
+            return Ok(());
+        }
         // The submission's checks, or anyone, left a blocker for the principal: it waits for them.
         if live.item().has_open_blocker() {
             return Ok(());

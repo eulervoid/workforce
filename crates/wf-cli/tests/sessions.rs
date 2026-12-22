@@ -1947,15 +1947,25 @@ wf work submit
                 .any(|note| {
                     note["text"]
                         .as_str()
-                        .is_some_and(|text| text.starts_with("Could not merge into main"))
+                        .is_some_and(|text| text.starts_with("Could not merge "))
                 })
         })
         .await;
     let shown = world.item(&item);
     assert_eq!(shown["state"], "review", "not left active: {shown}");
+    // It waits on the principal until it merges.
+    let waiting: Vec<_> = inbox(&world)
+        .into_iter()
+        .filter(|entry| entry["kind"] == "cannot_merge")
+        .collect();
+    assert_eq!(waiting.len(), 1, "{waiting:?}");
+    assert!(
+        waiting[0]["what"].as_str().unwrap().contains("main.lock"),
+        "{waiting:?}"
+    );
 
+    // Tried again by itself, after its first wait.
     std::fs::remove_file(&lock).unwrap();
-    world.wf.run(&["comment", short(&item), "the lock is gone"]);
     world
         .wait("the merge tried again", |world| {
             world.item(&item)["state"] == "done"
@@ -1967,6 +1977,12 @@ wf work submit
             .current_dir(world.bare()),
     );
     assert!(merged.status.success(), "hello.txt is on main");
+    assert!(
+        inbox(&world)
+            .iter()
+            .all(|entry| entry["kind"] != "cannot_merge"),
+        "merged, it waits no more"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
