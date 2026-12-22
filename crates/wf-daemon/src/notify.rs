@@ -7,13 +7,13 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use wf_core::id::{HashId, TaskId, WorkforceId};
-use wf_core::inbox::{InboxEntry, InboxKind};
+use wf_core::id::{TaskId, WorkforceId};
+use wf_core::inbox::InboxEntry;
 use wf_core::session::CommitId;
 use wf_core::state::State;
 
 use crate::faults::CannotMerge;
-
+use crate::kept::cannot_merge_notice;
 use crate::machine_config::{Notice, NotifyConfig};
 use crate::{Daemon, Loaded};
 
@@ -146,26 +146,10 @@ impl Notifier {
     }
 }
 
-fn cannot_merge_notice(state: &State, failed: &CannotMerge) -> Notice {
-    let target = state.policy().map_or("the target", |document| {
-        document.policy.merge.target.as_str()
-    });
-    Notice {
-        kind: InboxKind::CannotMerge,
-        item: failed.item.short(),
-        title: state.inbox_title(failed.item.into()),
-        what: format!(
-            "{} cannot be merged into {target} on this device, and is tried again: {}",
-            failed.commit.short(),
-            failed.why.trim()
-        ),
-    }
-}
-
 fn notice(state: &State, entry: &InboxEntry) -> Notice {
     Notice {
         kind: entry.waiting.kind(),
-        item: entry.item.short(),
+        item: Some(entry.item),
         title: state.inbox_title(entry.item),
         what: state.what_waits(entry),
     }

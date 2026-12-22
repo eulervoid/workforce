@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use wf_core::id::{HashId, SessionId, TaskId, WorkforceId};
+use wf_core::id::{SessionId, TaskId, WorkforceId};
 use wf_core::inbox::{InboxKind, permission_waits};
 use wf_core::name::AgentName;
 use wf_harness::{Decider, Decision, Permission, PermissionRequest, Permissions};
@@ -268,7 +268,7 @@ impl Permissions for Deciding {
                 &notify,
                 &Notice {
                     kind: InboxKind::Permission,
-                    item: self.item.short(),
+                    item: Some(self.item.into()),
                     title: self.context.item.title.clone(),
                     what: permission_waits(Some(&self.context.agent.name), &title, self.session),
                 },

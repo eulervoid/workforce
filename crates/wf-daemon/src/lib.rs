@@ -15,6 +15,7 @@ pub mod founding;
 mod git_service;
 mod inherit;
 mod judges;
+mod kept;
 mod keyed_locks;
 mod live_diff;
 pub mod machine_config;
@@ -54,6 +55,11 @@ pub use faults::{
     RewrittenOrigin, UnrelatedTarget,
 };
 pub use git_service::{FetchError, run_git_bridge};
+pub use kept::{
+    FaultNotice, PullRequestView, Said, cannot_merge_notice, cannot_merge_what, in_review,
+    lost_push_notice, machine_fault_notices, push_not_on_origin_notice, rewritten_origin_notice,
+    unrelated_target_notice, waiting_at_origin,
+};
 pub use open_files::raise_open_file_limit;
 pub use panics::{Panics, watch_panics};
 pub use peers::{PeerOutcome, PeerSync, peers_of, sync_all};

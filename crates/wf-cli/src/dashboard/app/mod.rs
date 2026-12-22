@@ -1001,9 +1001,10 @@ impl App {
             return None;
         };
         match self.waiting(key)? {
-            InboxEntry::MachineFault { title, notice } => {
-                Some((title, notice.paragraphs(&|at_ms| self.when(at_ms), width)))
-            }
+            InboxEntry::MachineFault { title, notice } => Some((
+                title,
+                crate::view::fault_paragraphs(notice, &|at_ms| self.when(at_ms), width),
+            )),
             InboxEntry::LostPush { title, what, .. }
             | InboxEntry::UnrelatedTarget { title, what, .. }
             | InboxEntry::RewrittenOrigin { title, what, .. } => Some((title, vec![what.clone()])),

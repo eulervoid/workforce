@@ -834,12 +834,12 @@ fn a_machine_fault_cut_short_in_its_row_is_in_full_in_the_detail_pane() {
     snapshot.now_ms = 10 * 3_600_000;
     snapshot.waiting = vec![InboxEntry::MachineFault {
         title: "claude-code hit its usage limit".to_owned(),
-        notice: crate::view::FaultNotice {
+        notice: wf_daemon::FaultNotice {
             todo: "wait for the usage limit of claude-code to reset, or raise it".to_owned(),
             retry: wf_daemon::Retry::At(11 * 3_600_000),
             blocked: "its agents do not start until then".to_owned(),
             since_ms: 8 * 3_600_000,
-            said: crate::view::Said::Error(
+            said: wf_daemon::Said::Error(
                 "You've hit your limit, it resets at nine tomorrow".to_owned(),
             ),
         },

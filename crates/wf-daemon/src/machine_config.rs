@@ -10,6 +10,7 @@ use bytesize::ByteSize;
 use serde::{Deserialize, Serialize};
 use url::Url;
 use wf_core::autonomy::PermissionMode;
+use wf_core::id::{HashId, ItemId};
 use wf_core::inbox::InboxKind;
 use wf_core::name::{AgentName, HarnessName};
 use wf_core::policy::CheckConfig;
@@ -206,12 +207,12 @@ pub struct NotifyConfig {
     pub command: Option<Vec<String>>,
 }
 
-/// One entry of the inbox, as a notification tells of it.
+/// What an entry of the inbox says, there and in a notification.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
     pub kind: InboxKind,
-    /// The short id of the item.
-    pub item: String,
+    /// None for what is wrong with the machine, a push or the target.
+    pub item: Option<ItemId>,
     pub title: String,
     pub what: String,
 }
@@ -232,6 +233,7 @@ impl NotifyConfig {
 /// Replaces the placeholders of `argument` in one pass, so that a title that says `{what}` stays
 /// as it is.
 fn fill_placeholders(argument: &str, notice: &Notice) -> String {
+    let item = notice.item.map_or_else(String::new, |item| item.short());
     let mut filled = String::with_capacity(argument.len());
     let mut rest = argument;
     while let Some(start) = rest.find('{') {
@@ -239,7 +241,7 @@ fn fill_placeholders(argument: &str, notice: &Notice) -> String {
         rest = &rest[start..];
         let value = [
             ("{kind}", notice.kind.as_str()),
-            ("{item}", notice.item.as_str()),
+            ("{item}", item.as_str()),
             ("{title}", notice.title.as_str()),
             ("{what}", notice.what.as_str()),
         ]
@@ -981,9 +983,10 @@ mod tests {
     #[test]
     fn a_notify_command_gets_the_entry_in_its_placeholders() {
         assert_eq!(MachineConfig::parse("").ok().unwrap().notify.command, None);
-        let notice = Notice {
+        let item = ItemId::from_bytes([7; 32]);
+        let mut notice = Notice {
             kind: InboxKind::Blocker,
-            item: "k3f7ab".to_string(),
+            item: Some(item),
             title: "Says {what}".to_string(),
             what: "answer it".to_string(),
         };
@@ -1002,8 +1005,14 @@ mod tests {
             [
                 "notify-send",
                 "wf: Says {what}",
-                "blocker on #k3f7ab: answer it {other}"
+                &format!("blocker on #{}: answer it {{other}}", item.short())
             ]
+        );
+        notice.item = None;
+        assert_eq!(
+            config.command_for(&notice).unwrap()[2],
+            "blocker on #: answer it {other}",
+            "nothing for what is not of an item"
         );
         assert!(MachineConfig::parse("[notify]\ncommand = []\n").is_err());
         assert!(MachineConfig::parse("[notify]\nshell = \"x\"\n").is_err());

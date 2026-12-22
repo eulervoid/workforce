@@ -24,6 +24,7 @@ pub use merge::*;
 pub use search::*;
 pub use session::*;
 pub use status::*;
+pub use wf_daemon::{PullRequestView, waiting_at_origin};
 
 use jiff::Timestamp;
 use serde::Serialize;
@@ -87,15 +88,6 @@ pub fn actor_view(state: &State, actor: &Actor) -> ActorView {
         kind,
         label: state.actor_label(actor),
     }
-}
-
-/// `laptop`: the name of a device's profile, or its short key while it has none.
-pub fn device_name(state: &State, device: DeviceKey) -> String {
-    state
-        .devices()
-        .find(|info| info.device == device)
-        .and_then(|info| info.profile.map(|profile| profile.name.clone()))
-        .unwrap_or_else(|| device.fmt_short())
 }
 
 /// `@ada (3f9a2c)`: whose device it is and which one.

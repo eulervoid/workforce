@@ -6,7 +6,7 @@ use wf_core::hold::{Hold, HoldScope};
 use wf_core::identity::Actor;
 use wf_core::state::State;
 
-use super::{device_name, timestamp};
+use super::timestamp;
 
 /// A hold that stands: on what, by whom, since when and why.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -48,7 +48,7 @@ pub fn hold_view(state: &State, hold: &Hold) -> HoldView {
             HoldScope::Workforce => HoldScopeView::Workforce,
             HoldScope::Device(device) => HoldScopeView::Device {
                 device: device.to_string(),
-                name: device_name(state, device),
+                name: state.device_name(device),
             },
         },
         by: state.actor_label(&Actor::Principal(hold.by)),
@@ -70,6 +70,6 @@ pub fn hold_views(state: &State) -> Vec<HoldView> {
 pub fn scope_name(state: &State, scope: HoldScope) -> String {
     match scope {
         HoldScope::Workforce => "the workforce".to_string(),
-        HoldScope::Device(device) => format!("device {}", device_name(state, device)),
+        HoldScope::Device(device) => format!("device {}", state.device_name(device)),
     }
 }
