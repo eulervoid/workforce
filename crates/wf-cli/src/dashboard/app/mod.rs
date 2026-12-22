@@ -648,10 +648,10 @@ impl App {
 
     /// Hands the transcript wanted on screen the diffs of the changed files opened in it and not
     /// read yet: each as `read` finds it for the session, what it is against and the snapshot,
-    /// or why it cannot be read.
+    /// or why it cannot be read; `None` to ask again later.
     pub fn read_changes(
         &mut self,
-        mut read: impl FnMut(SessionId, GitOid, GitOid) -> Result<Vec<FileDiff>, String>,
+        mut read: impl FnMut(SessionId, GitOid, GitOid) -> Option<Result<Vec<FileDiff>, String>>,
     ) {
         let Some(Detail::Session(session)) = self.wanted().detail else {
             return;
@@ -663,7 +663,9 @@ impl App {
             return;
         };
         for (block, snapshot, against) in lines.unread_changes(transcript) {
-            lines.read_changes(block, read(session, against, snapshot), transcript);
+            if let Some(diff) = read(session, against, snapshot) {
+                lines.read_changes(block, diff, transcript);
+            }
         }
     }
 

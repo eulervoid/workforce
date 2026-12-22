@@ -1,9 +1,22 @@
-//! What the dashboard does when the daemon restarts: connect again, and when the new daemon
+//! What the dashboard does when the daemon restarts or stays away: connect again, and when the new daemon
 //! speaks another protocol, either run the rebuilt `wf` or say which side to restart.
 
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
+
+/// How long a daemon that does not answer is taken to restart: one that stops gives its checks up
+/// to ten seconds to end.
+const RESTART_TAKES: Duration = Duration::from_secs(15);
+
+/// What the dashboard says when no daemon has answered for `away`.
+pub(super) fn while_away(away: Duration) -> &'static str {
+    if away < RESTART_TAKES {
+        "the daemon is restarting"
+    } else {
+        "the daemon does not run; start it with `wf daemon start`"
+    }
+}
 
 /// What a daemon that refuses this build's protocol calls for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

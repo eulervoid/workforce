@@ -1,6 +1,8 @@
 //! Dashboard tests: what a daemon restart calls for.
 
-use crate::dashboard::restart::{Executable, Mismatch, on_mismatch};
+use std::time::Duration;
+
+use crate::dashboard::restart::{Executable, Mismatch, on_mismatch, while_away};
 
 #[test]
 fn a_newer_daemon_is_met_by_the_rebuilt_executable() {
@@ -39,4 +41,12 @@ fn a_deleted_suffix_from_proc_is_trimmed() {
     std::fs::write(&path, "old").unwrap();
     let executable = Executable::at_path(directory.path().join("wf (deleted)"));
     assert_eq!(executable.path(), path);
+}
+
+#[test]
+fn a_daemon_that_stays_away_is_said_not_to_run() {
+    assert_eq!(while_away(Duration::ZERO), "the daemon is restarting");
+    let later = while_away(Duration::from_secs(60));
+    assert!(later.contains("does not run"), "{later}");
+    assert!(later.contains("`wf daemon start`"), "{later}");
 }

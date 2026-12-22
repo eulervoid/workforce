@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
-use std::os::unix::process::CommandExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::str::FromStr;
@@ -65,7 +65,9 @@ pub(crate) fn show_diff_in(
         .current_dir(directory)
         .status()
         .map_err(VcsError::Spawn)?;
-    if status.success() {
+    // `ctrl+c` in the pager ends git too, once the pager is left.
+    let interrupted = status.signal() == Some(libc::SIGINT);
+    if status.success() || interrupted {
         Ok(())
     } else {
         Err(VcsError::Git {

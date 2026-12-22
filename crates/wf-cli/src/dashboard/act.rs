@@ -3,9 +3,7 @@
 
 use anyhow::{anyhow, bail};
 use crossterm::clipboard::CopyToClipboard;
-use ratatui::DefaultTerminal;
 use ratatui::crossterm::execute;
-use ratatui::crossterm::terminal::{EnterAlternateScreen, enable_raw_mode};
 use std::collections::BTreeSet;
 
 use tui_input::Input;
@@ -29,6 +27,7 @@ use super::app::{
     Starter, Toggled, Written,
 };
 use super::diff::LineComment;
+use super::terminal::Terminal;
 use crate::commands::{
     create_task, draft_changes, edit_in_editor, edit_until_valid, item_work, preset_priority,
     resolving, write_verdict,
@@ -80,7 +79,7 @@ pub enum Outcome {
 pub fn carry_out(
     effect: Effect,
     workspace: &mut Workspace,
-    terminal: &mut DefaultTerminal,
+    terminal: &mut Terminal,
 ) -> anyhow::Result<Outcome> {
     match effect {
         Effect::Quit => Ok(Outcome::Quit),
@@ -190,7 +189,7 @@ pub fn carry_out(
                 comment.lines.location(),
                 item.short()
             );
-            let text = suspended(terminal, || edit_in_editor(&template, ".md"))??;
+            let text = terminal.suspended(|| edit_in_editor(&template, ".md"))?;
             comment.text = above_scissors(&text);
             if comment.text.is_empty() {
                 return Ok(Outcome::Did("nothing written".to_owned()));
@@ -531,7 +530,7 @@ fn field_values(state: &State, item: TaskId, fields: &[Field]) -> Result<Vec<Str
 /// in `$EDITOR`.
 fn edit(
     workspace: &mut Workspace,
-    terminal: &mut DefaultTerminal,
+    terminal: &mut Terminal,
     items: &[TaskId],
     field: Field,
 ) -> anyhow::Result<Outcome> {
@@ -724,7 +723,7 @@ pub(super) fn bundle_priority_event(
 /// Asks for the new value of `field` of `bundle`, or edits its title and body in `$EDITOR`.
 fn edit_bundle(
     workspace: &mut Workspace,
-    terminal: &mut DefaultTerminal,
+    terminal: &mut Terminal,
     bundle: BundleId,
     field: BundleField,
 ) -> anyhow::Result<Outcome> {
@@ -734,9 +733,8 @@ fn edit_bundle(
     let markdown =
         BundleDraft::of(live_bundle(workspace.state(), bundle).map_err(|why| anyhow!(why))?)
             .to_markdown()?;
-    let draft = suspended(terminal, || {
-        edit_until_valid(&markdown, ".md", BundleDraft::from_markdown)
-    })??;
+    let draft =
+        terminal.suspended(|| edit_until_valid(&markdown, ".md", BundleDraft::from_markdown))?;
     let changes =
         draft.changes(live_bundle(workspace.state(), bundle).map_err(|why| anyhow!(why))?);
     if changes.is_empty() {
@@ -1214,15 +1212,14 @@ pub(super) fn summary(change: &ItemChange, fates: Vec<(TaskId, Fate)>) -> anyhow
 /// front matter if one is given. An empty title creates nothing.
 fn add_task(
     workspace: &mut Workspace,
-    terminal: &mut DefaultTerminal,
+    terminal: &mut Terminal,
     bundle: Option<BundleId>,
 ) -> anyhow::Result<String> {
     let mut new_item = new_task(bundle);
     preset_priority(&mut new_item);
     let markdown = new_item.to_markdown()?;
-    let new_item = suspended(terminal, || {
-        edit_until_valid(&markdown, ".md", NewItemDraft::from_markdown)
-    })??;
+    let new_item =
+        terminal.suspended(|| edit_until_valid(&markdown, ".md", NewItemDraft::from_markdown))?;
     if new_item.draft.title.trim().is_empty() {
         return Ok("nothing created: the title is empty".to_owned());
     }
@@ -1245,7 +1242,7 @@ pub(super) fn new_task(bundle: Option<BundleId>) -> NewItemDraft {
 /// Edits `item` in `$EDITOR`, as `wf task edit` does.
 fn edit_item(
     workspace: &mut Workspace,
-    terminal: &mut DefaultTerminal,
+    terminal: &mut Terminal,
     item: TaskId,
 ) -> anyhow::Result<String> {
     let draft = {
@@ -1259,9 +1256,7 @@ fn edit_item(
         Draft::of(live)
     };
     let markdown = draft.to_markdown()?;
-    let draft = suspended(terminal, || {
-        edit_until_valid(&markdown, ".md", Draft::from_markdown)
-    })??;
+    let draft = terminal.suspended(|| edit_until_valid(&markdown, ".md", Draft::from_markdown))?;
     let changes = match workspace.state().task(item) {
         Some(TaskEntry::Live(live)) => draft_changes(workspace, live, &draft)?,
         Some(TaskEntry::Archived(_)) | None => bail!("#{} is gone", item.short()),
@@ -1292,7 +1287,7 @@ fn permit(
 /// Writes a comment on `item` in `$EDITOR`, starting from `text`, then posts it.
 fn comment_in_editor(
     workspace: &mut Workspace,
-    terminal: &mut DefaultTerminal,
+    terminal: &mut Terminal,
     item: ItemId,
     text: String,
 ) -> anyhow::Result<String> {
@@ -1305,7 +1300,7 @@ fn comment_in_editor(
         "{text}\n{SCISSORS}\nYour comment on #{}{title}\n",
         item.short()
     );
-    let text = suspended(terminal, || edit_in_editor(&template, ".md"))??;
+    let text = terminal.suspended(|| edit_in_editor(&template, ".md"))?;
     let text = above_scissors(&text);
     if text.is_empty() {
         return Ok("nothing written, no comment posted".to_owned());
@@ -1316,7 +1311,7 @@ fn comment_in_editor(
 /// Writes the comment that resolves a blocker in `$EDITOR`, starting from `text`.
 fn resolve_in_editor(
     workspace: &mut Workspace,
-    terminal: &mut DefaultTerminal,
+    terminal: &mut Terminal,
     item: TaskId,
     blocker: CommentId,
     text: String,
@@ -1327,7 +1322,7 @@ fn resolve_in_editor(
         blocker.short(),
         item.short()
     );
-    let text = suspended(terminal, || edit_in_editor(&template, ".md"))??;
+    let text = terminal.suspended(|| edit_in_editor(&template, ".md"))?;
     let text = above_scissors(&text);
     if text.is_empty() {
         return Ok("nothing written, the blocker stays open".to_owned());
@@ -1337,15 +1332,13 @@ fn resolve_in_editor(
 
 fn page_diff(
     workspace: &Workspace,
-    terminal: &mut DefaultTerminal,
+    terminal: &mut Terminal,
     item: TaskId,
 ) -> anyhow::Result<String> {
     let git = workspace.repository()?;
     let work = item_work(workspace, &git, item)?;
     // The pager stays open on a short diff too, so quitting it goes back to the dashboard.
-    suspended(terminal, || {
-        git.show_diff(&work, &[], wf_vcs::Pager::StaysOpen)
-    })??;
+    terminal.suspended(|| git.show_diff(&work, &[], wf_vcs::Pager::StaysOpen))?;
     Ok(String::new())
 }
 
@@ -1354,7 +1347,7 @@ fn page_diff(
 /// per line.
 fn request_changes(
     workspace: &mut Workspace,
-    terminal: &mut DefaultTerminal,
+    terminal: &mut Terminal,
     item: TaskId,
     reviewed: Option<CommitId>,
     comments: &[LineComment],
@@ -1370,7 +1363,7 @@ fn request_changes(
             "\n{SCISSORS}\nThe changes the work of #{} needs, one per line.\n",
             item.short()
         );
-        let text = suspended(terminal, || edit_in_editor(&template, ".md"))??;
+        let text = terminal.suspended(|| edit_in_editor(&template, ".md"))?;
         changes = above_scissors(&text)
             .lines()
             .map(str::trim)
@@ -1609,19 +1602,6 @@ fn above_scissors(text: &str) -> String {
         .unwrap_or_default()
         .trim()
         .to_owned()
-}
-
-/// Runs `run` on the plain terminal, as the dashboard left it, and draws the dashboard again
-/// afterwards.
-fn suspended<T>(terminal: &mut DefaultTerminal, run: impl FnOnce() -> T) -> anyhow::Result<T> {
-    super::stop_reports()?;
-    ratatui::restore();
-    let result = run();
-    enable_raw_mode()?;
-    execute!(std::io::stdout(), EnterAlternateScreen)?;
-    super::start_reports()?;
-    terminal.clear()?;
-    Ok(result)
 }
 
 /// Opens `url` in the browser, with what the system opens URLs with. The browser is the
