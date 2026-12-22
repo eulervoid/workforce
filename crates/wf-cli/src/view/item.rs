@@ -38,11 +38,11 @@ pub struct ItemSummary {
     /// Live items waiting on this one, highest priority first.
     pub blocking: Vec<ItemRefView>,
     pub labels: Vec<String>,
-    /// The item's lane, or the policy's for tasks; none for an archived item in a list.
-    pub lane: Option<String>,
+    /// The item's lane, or the policy's for tasks.
+    pub lane: String,
     /// How many steps of the body are checked off; `None` without steps.
     pub steps: Option<StepsView>,
-    /// The bundle it is in; none for an archived item in a list.
+    /// The bundle it is in, if any.
     pub bundle: Option<BundleRefView>,
     pub archived: bool,
 }
@@ -214,32 +214,14 @@ fn blocking_views(state: &State, graph: &DependencyGraph, item: &Task) -> Vec<It
         .collect()
 }
 
-/// A task in a list: an archived one with little more than its title and state.
+/// Everything a list says about a task, archived or not: filters and groups read it too, so an
+/// archived task is found by its labels, lane, priority and bundle as a live one is.
 pub fn summary(state: &State, graph: &DependencyGraph, view: TaskEntry<'_>) -> ItemSummary {
-    match view {
-        TaskEntry::Live(item) => full_summary(state, graph, item),
-        TaskEntry::Archived(_) => ItemSummary {
-            id: view.id(),
-            title: view.title().to_string(),
-            state: shown_state(state, view),
-            priority: None,
-            readiness: None,
-            waiting: None,
-            blocked_by: Vec::new(),
-            blocking: Vec::new(),
-            labels: Vec::new(),
-            lane: None,
-            steps: None,
-            bundle: None,
-            archived: true,
-        },
-    }
-}
-
-/// Everything a summary says about `item`, archived or not.
-pub(super) fn full_summary(state: &State, graph: &DependencyGraph, item: &Task) -> ItemSummary {
+    let item = state
+        .task_including_archived(view.id())
+        .expect("the task is one of the state");
     let policy = &state.policy().expect("a workforce has a policy").policy;
-    let shown = shown_state(state, TaskEntry::of(item));
+    let shown = shown_state(state, view);
     ItemSummary {
         id: item.id(),
         title: item.title().to_string(),
@@ -259,7 +241,7 @@ pub(super) fn full_summary(state: &State, graph: &DependencyGraph, item: &Task) 
             .collect(),
         blocking: blocking_views(state, graph, item),
         labels: item.labels().values().map(ToString::to_string).collect(),
-        lane: Some(item.effective_lane(policy).to_string()),
+        lane: item.effective_lane(policy).to_string(),
         steps: steps_view(item),
         bundle: state.bundle_of(item).map(bundle_ref_view),
         archived: item.item().archived_at().is_some(),
@@ -393,11 +375,9 @@ pub fn group_items(grouping: TaskGrouping, entries: Vec<ItemSummary>) -> Vec<Ite
     match grouping {
         TaskGrouping::Bundle => group_by_bundle(entries),
         TaskGrouping::Label => group_by_label(entries),
-        TaskGrouping::Lane => collect_groups(
-            entries,
-            |summary| Assigned::from(summary.lane.clone()),
-            |lane| assigned_name(lane, "no_lane"),
-        ),
+        TaskGrouping::Lane => {
+            collect_groups(entries, |summary| summary.lane.clone(), |lane| lane.clone())
+        }
         TaskGrouping::Priority => collect_groups(
             entries,
             |summary| Assigned::from(summary.priority.map(|priority| priority.to_string())),

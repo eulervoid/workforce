@@ -2618,6 +2618,51 @@ fn items_are_found_by_words_in_title_body_and_comments() {
     assert!(wf.fail(&["task", "search"]).contains("QUERY"));
 }
 
+#[test]
+fn archived_tasks_are_filtered_and_grouped_as_live_ones() {
+    let wf = Sandbox::new();
+    wf.run(&["init", "--name", "demo"]);
+    let bundle = wf.json(&["bundle", "add", "--title", "Parsing"]);
+    let bundle = short(bundle["id"].as_str().unwrap());
+    let add = |title: &str, flags: &[&str]| {
+        let task = wf.add(&[&["--title", title][..], flags].concat());
+        wf.run(&["task", "done", short(&task)]);
+        wf.run(&["task", "archive", short(&task)]);
+    };
+    add(
+        "Parser wanted",
+        &["--label", "parser", "--priority", "P1", "--bundle", bundle],
+    );
+    add("Parser other", &["--label", "docs", "--priority", "P3"]);
+
+    for filter in [
+        ["--label", "parser"],
+        ["--priority", "P1"],
+        ["--bundle", bundle],
+    ] {
+        let listed = wf.json(&[&["task", "list", "--archived"][..], &filter].concat());
+        assert_eq!(titles(&listed), ["Parser wanted"], "{filter:?}");
+        let found = wf.json(&[&["task", "search", "parser", "--archived"][..], &filter].concat());
+        assert_eq!(
+            titles(&found_items(&found)),
+            ["Parser wanted"],
+            "{filter:?}"
+        );
+        // Without `--archived` they stay hidden.
+        let live = wf.json(&[&["task", "list"][..], &filter].concat());
+        assert_eq!(live, serde_json::json!([]), "{filter:?}");
+    }
+    // Neither names a lane, so both are in the policy's for tasks.
+    let in_lane = wf.json(&["task", "list", "--archived", "--lane", "default"]);
+    assert_eq!(titles(&in_lane).len(), 2);
+
+    let groups = wf.json(&["task", "list", "--archived", "--group-by", "label"]);
+    let names: Vec<&str> = (groups.as_array().unwrap().iter())
+        .map(|group| group["group"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["docs", "parser"]);
+}
+
 fn found_items(found: &serde_json::Value) -> serde_json::Value {
     found
         .as_array()

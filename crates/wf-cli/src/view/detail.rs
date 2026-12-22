@@ -12,7 +12,7 @@ use wf_core::graph::{DependencyGraph, Readiness};
 use wf_core::id::{CommentId, HashId, ItemId};
 use wf_core::identity::{Actor, DeviceKey};
 use wf_core::inbox::{InboxEntry, InboxKind, PrincipalReviewReason, Waiting, round_count};
-use wf_core::item::{BundleState, Item, Task, TaskState, WrittenIn};
+use wf_core::item::{BundleState, Item, Task, TaskEntry, TaskState, WrittenIn};
 use wf_core::lifecycle::Rounds;
 use wf_core::policy::ReviewStep;
 use wf_core::review::{ReviewStatus, step_names};
@@ -23,7 +23,7 @@ use wf_core::stats::ItemStats;
 use wf_core::supervision::WaitsOn;
 use wf_core::usage::Usage;
 
-use super::item::{ItemSummary, full_summary};
+use super::item::{ItemSummary, summary};
 use super::session::session_label;
 use super::status::unstaffed_steps;
 use super::{ActorView, actor_view, agent_name, mention_view, set_change, timestamp};
@@ -967,7 +967,7 @@ pub fn item_detail(
         .collect();
 
     ItemDetail {
-        summary: full_summary(state, graph, item),
+        summary: summary(state, graph, TaskEntry::of(item)),
         body: body_parts(&item.body()),
         author: actor_view(state, item.author()),
         created: timestamp(item.created()),
@@ -1026,7 +1026,6 @@ mod tests {
     use std::collections::BTreeMap;
 
     use wf_core::id::TaskId;
-    use wf_core::item::TaskEntry;
 
     use wf_core::autonomy::StartMode;
     use wf_core::event::{DeviceProfile, Event, EventBody};
