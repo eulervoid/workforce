@@ -143,7 +143,7 @@ async fn the_history_is_served_only_when_asked_for_by_id() {
     let forked = forked(10);
     // What the fork would send unprompted contains only events written in the fork.
     let theirs = std::collections::BTreeMap::new();
-    let sent = forked.forker.lock().events_after(&theirs).unwrap();
+    let sent = forked.forker.lock().ids_after(&theirs).unwrap();
     assert_eq!(sent.len(), 1, "just the genesis of the fork");
 
     let head = *forked

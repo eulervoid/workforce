@@ -187,9 +187,9 @@ impl SyncLog for StorageHandle {
         Ok(self.with(|replica| replica.versions()).await?)
     }
 
-    async fn events_after(&self, theirs: &Versions) -> Result<Vec<Event>, LogError> {
+    async fn ids_after(&self, theirs: &Versions) -> Result<Vec<EventId>, LogError> {
         let theirs = theirs.clone();
-        self.with(move |replica| replica.events_after(&theirs))
+        self.with(move |replica| replica.ids_after(&theirs))
             .await?
             .map_err(LogError::new)
     }

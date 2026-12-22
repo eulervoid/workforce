@@ -18,7 +18,7 @@ pub const SNAPSHOT_INTERVAL: usize = 256;
 
 /// Bumped whenever the serialized shape of [`State`] changes. Snapshots are a cache: a mismatch
 /// discards the snapshot and refolds from the log.
-const SNAPSHOT_FORMAT: u32 = 32;
+const SNAPSHOT_FORMAT: u32 = 33;
 
 /// What a snapshot depends on besides the log. The version of wf covers what a release changed;
 /// the others what changed between two builds of one version.
@@ -459,8 +459,8 @@ mod tests {
     }
 
     const GOLDEN_SNAPSHOT: (u32, usize, &str) = (
-        32,
-        21330,
-        "7ffz5a2uq3itjbggkbp7zvzb3doojbhydz47j7ds5hqqtjy7b6fa",
+        33,
+        21378,
+        "mqdikswribumu7j7pmlocndqwtcwzeq2eei2ogezguiilngbsxaa",
     );
 }

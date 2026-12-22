@@ -106,8 +106,8 @@ pub struct FeedHead {
 
 /// Whether an applied event was written in this workforce or is history of the one it was forked
 /// from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Origin {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Origin {
     Own,
     History,
 }
@@ -193,6 +193,7 @@ pub(crate) struct Known {
     pub(crate) parents: Vec<EventId>,
     pub(crate) author: DeviceKey,
     pub(crate) seq: u64,
+    pub(crate) origin: Origin,
 }
 
 /// A device bound to a principal: by genesis, or by redeeming an invite.
@@ -878,6 +879,11 @@ impl State {
 
     pub fn contains(&self, id: &EventId) -> bool {
         self.known.contains_key(id)
+    }
+
+    /// Whether the event was written in this workforce, if it has been applied.
+    pub fn origin_of(&self, id: &EventId) -> Option<Origin> {
+        self.known.get(id).map(|known| known.origin)
     }
 
     pub fn pending_events(&self) -> impl Iterator<Item = &Event> {

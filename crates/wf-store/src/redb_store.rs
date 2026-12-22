@@ -153,19 +153,15 @@ impl EventStore for RedbStore {
         Ok(Some(Event::decode(bytes.value())?))
     }
 
-    fn feed_since(&self, author: &DeviceKey, after_seq: u64) -> Result<Vec<Event>, StoreError> {
+    fn feed_since(&self, author: &DeviceKey, after_seq: u64) -> Result<Vec<EventId>, StoreError> {
         let transaction = self.database.begin_read()?;
         let feeds = transaction.open_multimap_table(FEEDS)?;
-        let events = transaction.open_table(EVENTS)?;
         let author = *author.as_bytes();
         let mut result = Vec::new();
         for row in feeds.range((author, after_seq.saturating_add(1))..=(author, u64::MAX))? {
             let (_, ids) = row?;
             for id in ids {
-                let bytes = events.get(id?.value())?.ok_or_else(|| {
-                    StoreError::Inconsistent("a feed points at a missing event".into())
-                })?;
-                result.push(Event::decode(bytes.value())?);
+                result.push(EventId::from_bytes(id?.value()));
             }
         }
         Ok(result)

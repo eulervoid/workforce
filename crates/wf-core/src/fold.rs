@@ -22,7 +22,7 @@ use crate::target::{self, MoveCause, TargetMove};
 impl State {
     /// Applies an event that [`State::receive`] has admitted.
     pub(crate) fn apply(&mut self, event: &Event, id: EventId, origin: Origin) {
-        self.record_in_feed(event, id);
+        self.record_in_feed(event, id, origin);
         match origin {
             Origin::History => self.take_in_history(event, id),
             Origin::Own => {
@@ -35,12 +35,12 @@ impl State {
     /// Records a stored event that this version refuses, for `reason`, without folding its body:
     /// the feed goes on from it and what follows it finds its parent.
     pub(crate) fn record_refused(&mut self, event: &Event, id: EventId, reason: String) {
-        self.record_in_feed(event, id);
+        self.record_in_feed(event, id, Origin::Own);
         self.record_head(event, id);
         self.refused.insert(id, reason);
     }
 
-    fn record_in_feed(&mut self, event: &Event, id: EventId) {
+    fn record_in_feed(&mut self, event: &Event, id: EventId, origin: Origin) {
         let content = &event.content;
         self.known.insert(
             id,
@@ -49,6 +49,7 @@ impl State {
                 parents: event.causal_parents().collect(),
                 author: content.author,
                 seq: content.seq,
+                origin,
             },
         );
         let head = FeedHead {

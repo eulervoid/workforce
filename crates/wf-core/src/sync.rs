@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::event::Event;
+use crate::crdt::Stamp;
 use crate::id::EventId;
 use crate::identity::DeviceKey;
 use crate::state::{FeedHead, PendingOn, State};
@@ -68,13 +68,21 @@ pub fn ahead_of(mine: &Versions, theirs: &Versions) -> Vec<Outgoing> {
         .collect()
 }
 
-/// Orders events so every event follows the ones it depends on. A receiver that gets them in
-/// this order never has to park one.
-pub fn causal_order(events: &mut [Event]) {
-    events.sort_by_cached_key(|event| (event.content.hlc, event.id()));
-}
-
 impl State {
+    /// The applied events among `ids`, ordered so every event follows the ones it depends on. A
+    /// receiver that gets them in this order never has to park one.
+    pub fn causal_order(&self, ids: impl IntoIterator<Item = EventId>) -> Vec<EventId> {
+        let mut stamps: Vec<Stamp> = ids
+            .into_iter()
+            .filter_map(|id| {
+                let hlc = self.known.get(&id)?.hlc;
+                Some(Stamp { hlc, id })
+            })
+            .collect();
+        stamps.sort_unstable();
+        stamps.into_iter().map(|stamp| stamp.id).collect()
+    }
+
     /// Parents of parked events that this state has not seen and no parked event can supply, and
     /// the history of a fork that is still to be taken in. Ask a peer for these by id.
     pub fn missing_parents(&self) -> BTreeSet<EventId> {
@@ -93,6 +101,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::event::Event;
     use crate::state::Trust;
     use crate::testing::*;
 
@@ -181,10 +190,14 @@ mod tests {
         let a = fixture.apply(&mut state, 0, 2_000, create("a"));
         let b = fixture.apply(&mut state, 1, 2_001, create("b"));
         let c = fixture.apply(&mut state, 0, 2_002, create("c"));
-        let mut events = vec![c.clone(), fixture.genesis.clone(), b.clone(), a.clone()];
-        causal_order(&mut events);
+        let events = [&c, &fixture.genesis, &b, &a];
+        let unknown = EventId::of(b"never applied");
+        let ordered = state.causal_order(events.map(Event::id).into_iter().chain([unknown]));
+        assert_eq!(ordered.len(), events.len());
         let mut replica = State::new();
-        for event in events {
+        for id in ordered {
+            let event = events.into_iter().find(|event| event.id() == id).unwrap();
+            let event = event.clone();
             let received = replica.receive(event, Trust::Untrusted).unwrap();
             assert_ne!(received.disposition, crate::state::Disposition::Pending);
         }

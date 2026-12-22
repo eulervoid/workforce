@@ -34,6 +34,14 @@ pub fn encode<T: Serialize>(value: &T) -> Result<Vec<u8>, EncodingError> {
     Ok(postcard::to_stdvec(value)?)
 }
 
+/// How many bytes [`encode`] makes of `value`, without making them.
+pub fn encoded_len<T: Serialize>(value: &T) -> Result<usize, EncodingError> {
+    Ok(postcard::serialize_with_flavor(
+        value,
+        postcard::ser_flavors::Size::default(),
+    )?)
+}
+
 /// Fails on trailing bytes, so one value has exactly one accepted encoding.
 pub fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, EncodingError> {
     let (value, rest) = postcard::take_from_bytes(bytes)?;

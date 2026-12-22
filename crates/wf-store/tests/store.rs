@@ -84,19 +84,9 @@ fn events_can_be_read_back_by_id_and_by_feed() {
 
     let author = fixture.devices[0].key();
     let all = store.feed_since(&author, 0).unwrap();
-    assert_eq!(
-        all.iter()
-            .map(|event| event.content.seq)
-            .collect::<Vec<_>>(),
-        [1, 2, 3, 4]
-    );
+    assert_eq!(all, [fixture.genesis.id(), ids[0], ids[1], ids[2]]);
     let tail = store.feed_since(&author, 2).unwrap();
-    assert_eq!(
-        tail.iter()
-            .map(|event| event.content.seq)
-            .collect::<Vec<_>>(),
-        [3, 4]
-    );
+    assert_eq!(tail, ids[1..]);
     assert_eq!(store.log_len().unwrap(), 4);
     assert_eq!(store.log_id(0).unwrap(), Some(fixture.genesis.id()));
     let replayed = store.log_since(2).unwrap();
@@ -349,8 +339,8 @@ fn a_stored_event_that_is_refused_now_is_kept_and_what_follows_it_still_counts()
         assert_eq!(flagged.len(), 1);
         assert_eq!(flagged[0].0, refused.id());
         assert!(flagged[0].1.contains("unknown item"), "{}", flagged[0].1);
-        let sent = replica.events_after(&Default::default()).unwrap();
-        assert!(sent.contains(&refused), "a peer still gets it");
+        let sent = replica.ids_after(&Default::default()).unwrap();
+        assert!(sent.contains(&refused.id()), "a peer still gets it");
         let received = replica.receive(refused.clone()).unwrap();
         assert_eq!(received.disposition, Disposition::Duplicate);
     }
@@ -712,7 +702,7 @@ impl EventStore for Flaky {
         &self,
         author: &wf_core::identity::DeviceKey,
         after_seq: u64,
-    ) -> Result<Vec<Event>, wf_store::StoreError> {
+    ) -> Result<Vec<EventId>, wf_store::StoreError> {
         self.inner.feed_since(author, after_seq)
     }
     fn log_len(&self) -> Result<u64, wf_store::StoreError> {
