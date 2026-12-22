@@ -75,6 +75,31 @@ impl Error {
     }
 }
 
+impl Error {
+    /// Whether wf and the agent did not understand each other: one could not parse what the
+    /// other sent, or does not know the request or its parameters, as when the two speak
+    /// different drafts of ACP v2.
+    pub fn misunderstood(&self) -> bool {
+        match self {
+            Error::Protocol(error) => [
+                agent_client_protocol::ErrorCode::PARSE_ERROR,
+                agent_client_protocol::ErrorCode::INVALID_REQUEST,
+                agent_client_protocol::ErrorCode::METHOD_NOT_FOUND,
+                agent_client_protocol::ErrorCode::INVALID_PARAMS,
+            ]
+            .contains(&error.code),
+            Error::Transcript(_)
+            | Error::Panicked
+            | Error::ExitedBeforeOpen
+            | Error::Killed
+            | Error::Ended
+            | Error::Silent(_)
+            | Error::CannotResume
+            | Error::UnknownModel { .. } => false,
+        }
+    }
+}
+
 /// The agent says its usage limit is reached, as its harness reports `errorKind: "rate_limit"`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UsageLimit {
