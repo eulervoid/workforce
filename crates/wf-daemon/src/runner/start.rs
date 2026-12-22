@@ -432,6 +432,15 @@ impl Daemon {
         for variable in ["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"] {
             git_environment.push((variable.to_string(), git_identity.clone()));
         }
+        // A session goes on in the version of ACP it was opened in, unless the machine config
+        // now sends its harness back to an older one. A record older than the field is of a
+        // session opened while v1 was the default.
+        let protocol = match &begin {
+            Begin::New(_) => protocol,
+            Begin::Resume(record) => {
+                protocol.min(record.protocol.unwrap_or(wf_harness::Protocol::V1))
+            }
+        };
         let autonomy = definition.autonomy;
         let permissions: Arc<dyn Permissions> = match sandbox.permissions(autonomy.permissions) {
             wf_core::autonomy::PermissionMode::Allow => Arc::new(Permission::Allow),

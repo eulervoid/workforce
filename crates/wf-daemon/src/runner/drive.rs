@@ -304,6 +304,7 @@ async fn drive(
             Begin::New(_) => None,
             Begin::Resume(record) => record.told_body,
         },
+        protocol: Some(conversation.protocol()),
     };
     let told = told_so_far(daemon, loaded, run.session, &record).await;
     let prompted_ms = record.prompted_ms;

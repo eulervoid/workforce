@@ -34,6 +34,9 @@ pub(crate) struct AgentSessionRecord {
     /// The version of the body of its item that its prompts told last, by the event that wrote
     /// it, kept with `told`; `None` in a record older than this field.
     pub(crate) told_body: Option<EventId>,
+    /// The version of ACP the session was opened in, which a resume speaks; `None` in a record
+    /// older than this field.
+    pub(crate) protocol: Option<wf_harness::Protocol>,
 }
 
 /// Where the record of `session` is kept, beside its transcript.
