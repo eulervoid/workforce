@@ -215,6 +215,8 @@ pub(crate) struct Deciding {
     pub(crate) session: SessionId,
     /// The config is read for each request, so changes apply without restarting the daemon.
     pub(crate) machine_config: Option<PathBuf>,
+    /// Has the notify command for when the config cannot be read.
+    pub(crate) notifications: Arc<crate::notify::Notifications>,
     /// Everything of the request but the tool call, which is filled in for each.
     pub(crate) context: DeciderRequest,
     pub(crate) agents: crate::judges::WorkforceJudges,
@@ -228,10 +230,10 @@ impl Permissions for Deciding {
                 None => Ok(MachineConfig::default()),
             };
             let title = tool.title.clone();
-            let notify = config
-                .as_ref()
-                .map(|config| config.notify.clone())
-                .unwrap_or_default();
+            let notify = match &config {
+                Ok(config) => config.notify.clone(),
+                Err(_) => self.notifications.last_config().unwrap_or_default(),
+            };
             let (result, broken) = match config {
                 Ok(config) => {
                     let request = DeciderRequest {

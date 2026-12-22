@@ -138,7 +138,7 @@ async fn dispatch_loop(
     let mut waits = Waits::default();
     let (mut notifier, mut backdated) = match daemon.upgrade() {
         Some(strong) => (
-            Notifier::load(&strong.workforce_directory(workforce)),
+            Notifier::load(&strong.workforce_directory(workforce), wf_store::now_ms()),
             strong.backdated.subscribe(),
         ),
         None => return,
@@ -621,7 +621,7 @@ mod tests {
             .await;
 
         let directory = tempfile::tempdir().unwrap();
-        Notifier::load(directory.path())
+        Notifier::load(directory.path(), wf_store::now_ms())
             .announce(&scene.daemon, scene.fixture.workforce(), &scene.loaded)
             .await;
         let announced: Vec<InboxEntry> = serde_json::from_slice(

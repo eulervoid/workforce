@@ -1766,6 +1766,48 @@ async fn a_machine_config_that_cannot_be_read_holds_every_agent_and_the_inbox_sa
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_machine_config_that_cannot_be_read_is_told_of_once_with_the_last_notify_command() {
+    let world = World::new("turn\n").await;
+    let told = world.notify_to_file();
+    let item = world.wf.add(&["--title", "Outlives the config"]);
+    let comment = |text: &'static str| {
+        let item = &item;
+        move |world: &World| {
+            world.wf.run(&["comment", short(item), text]);
+        }
+    };
+    world.dispatched(comment("the config is read")).await;
+    assert!(told_of(&told).is_empty(), "{:?}", told_of(&told));
+
+    world.machine_config("allow_wrte = []\n");
+    world.dispatched(comment("the config is broken")).await;
+    world
+        .wait("the broken config is told of", |_| {
+            !told_of(&told).is_empty()
+        })
+        .await;
+    world.dispatched(comment("it still is")).await;
+    // Told of after the pass that would tell of the config again.
+    world
+        .wf
+        .run(&["comment", short(&item), "Which one?", "--block"]);
+    world
+        .wait("the blocker is told of", |_| {
+            told_of(&told)
+                .iter()
+                .any(|line| line.starts_with("blocker|"))
+        })
+        .await;
+    let told = told_of(&told);
+    assert_eq!(told.len(), 2, "{told:?}");
+    assert!(
+        told[0].starts_with("machine_fault||fix the machine config")
+            && told[0].contains("unknown field `allow_wrte`"),
+        "{told:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_live_session_waits_over_a_restart_with_a_broken_machine_config_and_resumes_once_fixed() {
     let script = "\
 say started

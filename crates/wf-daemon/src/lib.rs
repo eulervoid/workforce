@@ -362,6 +362,7 @@ pub struct Daemon {
     halted: tokio::sync::watch::Sender<bool>,
     /// What is wrong with this machine, as what failed said.
     faults: faults::Faults,
+    notifications: Arc<notify::Notifications>,
     /// What the caches of each workforce took when they were last checked against the budget.
     /// A workforce without a budget has none.
     cache_usage: Mutex<BTreeMap<WorkforceId, caches::CacheUsage>>,
@@ -419,6 +420,7 @@ impl Daemon {
             caches_measured: Mutex::new(BTreeMap::new()),
             halted: tokio::sync::watch::Sender::new(false),
             faults: faults::Faults::default(),
+            notifications: Arc::default(),
             cache_usage: Mutex::new(BTreeMap::new()),
             failing_write: Mutex::new(None),
             backdated: tokio::sync::watch::Sender::new(()),

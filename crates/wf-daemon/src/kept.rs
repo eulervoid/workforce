@@ -285,9 +285,7 @@ pub(crate) fn config_notice(at_fault: &ConfigAtFault) -> (String, FaultNotice) {
         ConfigFault::Unreadable { what } => (
             "The machine config cannot be read".to_string(),
             FaultNotice {
-                todo: "fix the machine config; notifications and permission deciders wait for it \
-                       too"
-                .to_string(),
+                todo: "fix the machine config; permission deciders wait for it too".to_string(),
                 retry: Retry::Never,
                 blocked,
                 since_ms: at_fault.since_ms,
