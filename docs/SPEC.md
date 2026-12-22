@@ -340,7 +340,9 @@ statement cannot be replayed into another workforce; an invite proof covers `wf/
   that of its `Commented`.
 * Policy travels as TOML text, so the stored policy is exactly what the owner wrote. Peers do not
   parse it to admit it: a policy that does not parse (from a newer version) is flagged in `wf status`,
-  and the workforce keeps running on the last policy that parsed, or the default.
+  and the workforce keeps running on the last policy that parsed, or the default. Keys a version
+  does not know are left out of what it reads, and named in `wf status`; `wf policy apply` and
+  `edit` refuse them, as there a typo is likelier than a key of a newer version.
 * Within an event version tags are never reused, and a new body takes the next one.
 
 ### Store
