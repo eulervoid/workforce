@@ -593,10 +593,32 @@ pub enum Prompt {
         session: SessionId,
         input: Input,
     },
+    /// Whether to quit, which drops the drafts and texts not sent.
+    Quit,
     /// The keys, scrolled by the keys that scroll a text, until any other key is pressed.
     Keys {
         scroll: Scroll,
     },
+}
+
+impl Prompt {
+    /// The text typed so far, in a prompt for a text that is posted.
+    pub(super) fn typed(&self) -> Option<&str> {
+        match self {
+            Prompt::Answer { input, .. }
+            | Prompt::Comment { input, .. }
+            | Prompt::LineComment { input, .. } => {
+                Some(input.value()).filter(|text| !text.trim().is_empty())
+            }
+            Prompt::Filter { .. }
+            | Prompt::Verdict { .. }
+            | Prompt::Choose(_)
+            | Prompt::Set(_)
+            | Prompt::Stop { .. }
+            | Prompt::Quit
+            | Prompt::Keys { .. } => None,
+        }
+    }
 }
 
 /// What becomes of a comment on lines once it is written.
@@ -1015,6 +1037,11 @@ impl App {
                     input.handle_event(&TerminalEvent::Key(key));
                     (Some(Prompt::Stop { session, input }), None)
                 }
+            },
+            Prompt::Quit => match key.code {
+                KeyCode::Char('y') => (None, Some(Effect::Quit)),
+                KeyCode::Char('n') | KeyCode::Esc => (None, None),
+                _ => (Some(Prompt::Quit), None),
             },
             Prompt::Keys { scroll } => match scroll.key(key, self.page()) {
                 Some(scroll) => (Some(Prompt::Keys { scroll }), None),

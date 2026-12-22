@@ -393,6 +393,7 @@ pub(super) fn draw_prompt(frame: &mut Frame, app: &App, prompt: &Prompt, area: R
             | Prompt::LineComment { .. }
             | Prompt::Choose(_)
             | Prompt::Stop { .. }
+            | Prompt::Quit
             | Prompt::Keys { .. } => KeysAt::Footer,
         },
     );
@@ -448,6 +449,13 @@ pub(super) fn draw_prompt(frame: &mut Frame, app: &App, prompt: &Prompt, area: R
                 input,
                 "enter stop, with or without a reason · esc cancel ",
             )
+        }
+        Prompt::Quit => {
+            let unsent = app.unsent_work().unwrap_or_default();
+            let mut line = question(format!(" quit and drop {unsent}? "));
+            line.extend(answer_keys(&["y/n"]));
+            draw_question(frame, app, line, area);
+            return;
         }
         Prompt::Set(input) => (
             format!("{}:", input.set.name()),

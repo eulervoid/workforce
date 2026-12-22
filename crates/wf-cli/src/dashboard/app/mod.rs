@@ -8,7 +8,7 @@ use ratatui::layout::Position;
 use ratatui::style::Style;
 use ratatui::text::Line;
 use wf_core::graph::Readiness;
-use wf_core::id::{BundleId, CommentId, ItemId, SessionId, TaskId};
+use wf_core::id::{BundleId, CommentId, HashId, ItemId, SessionId, TaskId};
 use wf_core::identity::AgentId;
 use wf_core::search::{Query, SearchedText};
 use wf_core::session::{CommitId, GitOid};
@@ -39,6 +39,11 @@ use crate::dashboard::transcript_lines::{self, TranscriptLines};
 use crate::theme;
 use crate::transcript::{self, Format, Transcript, Verbosity};
 use crate::view::{BundleSummary, ItemSummary, SessionStatus};
+
+/// `1 draft`, `2 drafts`: comments on lines written for a review.
+pub fn drafts_label(drafts: usize) -> String {
+    format!("{drafts} draft{}", if drafts == 1 { "" } else { "s" })
+}
 
 /// From this width the detail sits right of the list, instead of in its place.
 pub const WIDE: u16 = 120;
@@ -1632,6 +1637,31 @@ impl App {
     /// The comments on lines of the review of `item` being written.
     pub fn drafts(&self, item: TaskId) -> &[LineComment] {
         self.diffs.get(&item).map_or(&[], |pane| pane.drafts())
+    }
+
+    /// What is written and not sent, which quitting drops: `2 drafts of the review of #k3f7ab and
+    /// 1 text`. None when there is nothing.
+    pub fn unsent_work(&self) -> Option<String> {
+        let mut parts = Vec::new();
+        let reviews: Vec<(TaskId, usize)> = self
+            .diffs
+            .iter()
+            .map(|(item, pane)| (*item, pane.drafts().len()))
+            .filter(|(_, drafts)| *drafts > 0)
+            .collect();
+        let drafts = drafts_label(reviews.iter().map(|(_, drafts)| drafts).sum());
+        match reviews[..] {
+            [] => {}
+            [(item, _)] => parts.push(format!("{drafts} of the review of #{}", item.short())),
+            _ => parts.push(format!("{drafts} of {} reviews", reviews.len())),
+        }
+        let typing = self.prompt.as_ref().and_then(Prompt::typed).is_some();
+        match self.unsent.len() + usize::from(typing) {
+            0 => {}
+            1 => parts.push("1 text".to_owned()),
+            texts => parts.push(format!("{texts} texts")),
+        }
+        (!parts.is_empty()).then(|| parts.join(" and "))
     }
 
     /// Takes in a comment on lines written in `$EDITOR`: a draft of the review of `item`, in

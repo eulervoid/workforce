@@ -3,8 +3,8 @@
 use super::support::*;
 use crate::dashboard::app::{App, Effect, Prompt, Status, Wheel};
 use crate::dashboard::snapshot::{Detail, InView};
-use ratatui::crossterm::event::KeyCode;
-use wf_core::id::{SessionId, TaskId};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use wf_core::id::{HashId, SessionId, TaskId};
 
 #[test]
 fn the_diff_says_when_the_agent_has_not_made_any_commits_or_they_change_no_files() {
@@ -598,4 +598,72 @@ fn the_pane_says_the_agent_made_no_commits_while_it_shows_the_uncommitted_part()
         shown.contains("src/scratch.rs (new) (uncommitted)"),
         "{shown}"
     );
+}
+
+/// Writes `text` as a draft about the line under the cursor of the diff on screen.
+fn draft(app: &mut App, text: &str) {
+    press(app, KeyCode::Char('c'));
+    type_text(app, text);
+    press(app, KeyCode::Enter);
+}
+
+#[test]
+fn quitting_asks_before_it_drops_the_drafts_of_a_review() {
+    let mut app = diff_app();
+    press(&mut app, KeyCode::Char('j'));
+    draft(&mut app, "Why io?");
+    draft(&mut app, "And why here?");
+    let archive = HashId::short(&TaskId::from_bytes([3; 32]));
+    let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    let question = format!("quit and drop 2 drafts of the review of #{archive}? y/n");
+    assert_eq!(press(&mut app, KeyCode::Char('q')), None);
+    let shown = screen(&mut app, 80, 16);
+    assert!(shown.contains(&question), "{shown}");
+    press(&mut app, KeyCode::Char('n'));
+    assert_eq!(app.drafts(TaskId::from_bytes([3; 32])).len(), 2);
+    press(&mut app, KeyCode::Char('q'));
+    assert_eq!(press(&mut app, KeyCode::Char('y')), Some(Effect::Quit));
+    // So does ctrl+c, also while a text is typed, which stays; a second one quits.
+    press(&mut app, KeyCode::Char('k'));
+    press(&mut app, KeyCode::Char('j'));
+    press(&mut app, KeyCode::Char('c'));
+    type_text(&mut app, "Half a thought");
+    assert_eq!(app.key(ctrl_c), None);
+    let shown = screen(&mut app, 80, 16);
+    assert!(shown.contains("and 1 text? y/n"), "{shown}");
+    assert_eq!(app.key(ctrl_c), Some(Effect::Quit));
+}
+
+#[test]
+fn the_lists_show_that_a_review_has_drafts() {
+    let mut app = diff_app();
+    assert!(!screen(&mut app, 130, 24).contains('✎'));
+    press(&mut app, KeyCode::Char('j'));
+    draft(&mut app, "Why io?");
+    press(&mut app, KeyCode::Esc);
+    let shown = screen(&mut app, 60, 24);
+    assert!(shown.contains("✎ 1 draft"), "{shown}");
+    let mut items = with_items();
+    items.items[0].items[0].id = TaskId::from_bytes([3; 32]);
+    app.refresh(items);
+    press(&mut app, KeyCode::Char('2'));
+    let shown = screen(&mut app, 60, 24);
+    assert!(shown.contains("✎ 1 draft"), "{shown}");
+}
+
+#[test]
+fn a_restart_waits_for_drafts_and_for_a_text_being_typed() {
+    let mut app = diff_app();
+    assert_eq!(app.unsent_work(), None);
+    press(&mut app, KeyCode::Char('j'));
+    press(&mut app, KeyCode::Char('c'));
+    assert_eq!(app.unsent_work(), None, "nothing typed yet");
+    type_text(&mut app, "Why io?");
+    assert_eq!(app.unsent_work().as_deref(), Some("1 text"));
+    press(&mut app, KeyCode::Enter);
+    let archive = HashId::short(&TaskId::from_bytes([3; 32]));
+    let drafted = format!("1 draft of the review of #{archive}");
+    assert_eq!(app.unsent_work(), Some(drafted));
+    app.reviewed(TaskId::from_bytes([3; 32]));
+    assert_eq!(app.unsent_work(), None);
 }

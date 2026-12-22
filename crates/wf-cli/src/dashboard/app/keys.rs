@@ -80,7 +80,11 @@ impl App {
     )]
     pub fn key(&mut self, key: KeyEvent) -> Option<Effect> {
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
-            return Some(Effect::Quit);
+            // What was being typed is kept, as with esc, in case the principal goes on after all.
+            if let Some(prompt) = self.prompt.take_if(|prompt| prompt.typed().is_some()) {
+                self.prompt_key(prompt, KeyEvent::from(KeyCode::Esc));
+            }
+            return self.quit();
         }
         if is_chord(key) && !self.is_bound_chord(key) {
             return None;
@@ -120,7 +124,7 @@ impl App {
         }
         match key.code {
             KeyCode::Char('o') if is_chord(key) => self.jump_back(),
-            KeyCode::Char('q') => return Some(Effect::Quit),
+            KeyCode::Char('q') => return self.quit(),
             // In a transcript, `n` goes to the next session.
             KeyCode::Char('n') if self.list_has_keys() => {
                 return Some(Effect::AddTask {
@@ -156,6 +160,16 @@ impl App {
         None
     }
 
+    /// Quits, but asks first while there are drafts or texts that would go with it. Asked for again
+    /// with `ctrl+c`, it quits.
+    fn quit(&mut self) -> Option<Effect> {
+        if self.unsent_work().is_none() || matches!(self.prompt, Some(Prompt::Quit)) {
+            return Some(Effect::Quit);
+        }
+        self.prompt = Some(Prompt::Quit);
+        None
+    }
+
     /// Whether a chord does something here: `ctrl+o` goes back from a link, and a text being typed
     /// takes those that edit it, and `ctrl+g`. `ctrl+c` quits wherever it is pressed.
     fn is_bound_chord(&self, key: KeyEvent) -> bool {
@@ -175,6 +189,7 @@ impl App {
                 Prompt::Verdict { .. }
                 | Prompt::Choose(_)
                 | Prompt::Stop { .. }
+                | Prompt::Quit
                 | Prompt::Keys { .. },
             ) => false,
         }

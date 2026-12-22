@@ -98,6 +98,7 @@ impl KeysAt {
                 | Prompt::Verdict { .. }
                 | Prompt::Comment { .. }
                 | Prompt::LineComment { .. }
+                | Prompt::Quit
                 | Prompt::Stop { .. },
             ) => KeysAt::Footer,
             Some(Prompt::Choose(_) | Prompt::Set(_)) => KeysAt::Choice,

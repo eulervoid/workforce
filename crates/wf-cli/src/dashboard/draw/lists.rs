@@ -12,7 +12,7 @@ use super::chrome::button;
 use super::{KeysAt, SPINNER, Themed, accent, list_top, selection_bar, themed};
 use crate::cli::{TaskGrouping, TaskOrder};
 use crate::dashboard::app::{
-    AgentRow, App, ClickableList, FirstRow, Heading, ItemRow, NowRow, Spot, Target,
+    AgentRow, App, ClickableList, FirstRow, Heading, ItemRow, NowRow, Spot, Target, drafts_label,
 };
 use crate::dashboard::snapshot::{
     AgentInfo, InboxEntry, MentionEntry, Mentioned, MergingEntry, Place, SessionInfo,
@@ -454,7 +454,13 @@ fn quote_line(text: &str, width: u16) -> Line<'static> {
     Line::from(more).themed(theme::text_dimmed())
 }
 
-pub(super) fn waiting_lines(entry: &InboxEntry, row: RowLines) -> Vec<Line<'static>> {
+/// `✎ 2 drafts`: the comments drafted for the review of `item`, marked as in its diff.
+fn drafts_note(app: &App, item: TaskId) -> Option<String> {
+    let drafts = app.drafts(item).len();
+    (drafts > 0).then(|| format!("✎ {}", drafts_label(drafts)))
+}
+
+pub(super) fn waiting_lines(app: &App, entry: &InboxEntry, row: RowLines) -> Vec<Line<'static>> {
     match entry {
         InboxEntry::Permission {
             agent, item, what, ..
@@ -507,8 +513,10 @@ pub(super) fn waiting_lines(entry: &InboxEntry, row: RowLines) -> Vec<Line<'stat
                     wf_core::inbox::timestamp(stale.since_ms)
                 )
             });
-            let more = round_limit
+            let drafts = drafts_note(app, item.id).map(|drafts| format!("  {drafts}"));
+            let more = drafts
                 .into_iter()
+                .chain(round_limit)
                 .chain(stale)
                 .map(|text| Line::from(text).themed(theme::text_dimmed()))
                 .collect();
@@ -677,7 +685,7 @@ pub(super) fn now_lines(app: &App, width: u16) -> ListText {
         list.push(section("WAITING ON YOU"));
         for entry in &snapshot.waiting {
             let is_selected = selected == Some(&NowRow::Waiting(entry.key()));
-            let lines = waiting_lines(entry, RowLines::new(app, is_selected, width));
+            let lines = waiting_lines(app, entry, RowLines::new(app, is_selected, width));
             // The keys of the selected request answer it on a click.
             if is_selected && let Some(request) = entry.request() {
                 let start = right_start(&lines[0], ROW_ANSWERS);
@@ -837,6 +845,7 @@ pub(super) fn items_heading(app: &App) -> Line<'static> {
 }
 
 pub(super) fn item_row_lines(
+    app: &App,
     item: &ItemSummary,
     indent: &'static str,
     row: RowLines,
@@ -852,7 +861,7 @@ pub(super) fn item_row_lines(
         Span::raw(" "),
         Span::raw(item.title.clone()),
     ];
-    let mut annotations = Vec::new();
+    let mut annotations: Vec<String> = drafts_note(app, item.id).into_iter().collect();
     match item.readiness {
         Some(Readiness::Blocked) => annotations.push("blocked".to_owned()),
         Some(Readiness::Held(held_by)) => annotations.push(held(held_by, item)),
@@ -1055,7 +1064,10 @@ pub(super) fn items_lines(app: &App, width: u16) -> ListText {
         for task in group.tasks {
             let row = ItemRow::Task(task.id);
             let look = RowLines::with_look(app, Look::of_item(app, row), width);
-            list.entry(item_row_lines(task, indent, look), selected == Some(&row));
+            list.entry(
+                item_row_lines(app, task, indent, look),
+                selected == Some(&row),
+            );
         }
     }
     if list.lines.len() == 1 {

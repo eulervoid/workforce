@@ -572,7 +572,13 @@ impl Feed {
             Err(Reconnect::Failed(error)) => Err(error),
             Err(Reconnect::Refused { daemon, client }) => {
                 match restart::on_mismatch(daemon, client, self.executable.changed()) {
-                    Mismatch::RunRebuilt => Ok(Refreshed::RunRebuilt),
+                    Mismatch::RunRebuilt => match app.unsent_work() {
+                        None => Ok(Refreshed::RunRebuilt),
+                        // It would be gone, and only the principal can say that it may.
+                        Some(unsent) => Err(anyhow!(
+                            "wf was rebuilt and waits to restart, as that drops {unsent}; q quits"
+                        )),
+                    },
                     Mismatch::RestartDaemon => Err(anyhow!(
                         "the daemon speaks protocol {daemon}, older than this build's {client}; \
                          restart it with `wf daemon restart`"
