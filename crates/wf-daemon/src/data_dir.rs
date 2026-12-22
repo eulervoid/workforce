@@ -34,6 +34,10 @@ use crate::client::{ClientError, DaemonClient};
 /// `XDG_DATA_HOME` the harness is given.
 pub const DATA_DIR_VARIABLE: &str = "WF_DATA_DIR";
 
+/// The socket of the daemon, which the daemon sets in sessions so that `wf` reaches the daemon
+/// that started it whatever `XDG_RUNTIME_DIR` the session has, or none.
+pub const DAEMON_SOCKET_VARIABLE: &str = "WF_DAEMON_SOCKET";
+
 /// Named once, for the path and for the glob that denies it to agents.
 const PRINCIPAL_KEY_FILE: &str = "principal.key";
 
@@ -163,8 +167,14 @@ impl DataDir {
         wf_vcs::repositories(&self.workforce(id))
     }
 
-    /// The unix socket of the daemon of this machine.
+    /// The unix socket of the daemon of this machine: `$WF_DAEMON_SOCKET`, which the daemon sets
+    /// in sessions, or else the one in `XDG_RUNTIME_DIR` or the data directory.
     pub fn daemon_socket(&self) -> PathBuf {
+        if let Some(socket) =
+            std::env::var_os(DAEMON_SOCKET_VARIABLE).filter(|value| !value.is_empty())
+        {
+            return PathBuf::from(socket);
+        }
         let runtime = std::env::var_os("XDG_RUNTIME_DIR")
             .filter(|value| !value.is_empty())
             .map(PathBuf::from);

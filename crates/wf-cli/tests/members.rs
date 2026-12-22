@@ -75,10 +75,6 @@ impl Machine {
                     .env("FAKE_AGENT_SCRIPT", path.to_string_lossy())
                     .env("WF_BIN", env!("CARGO_BIN_EXE_wf"))
                     .env("XDG_DATA_HOME", wf.data.to_string_lossy())
-                    .env(
-                        "XDG_RUNTIME_DIR",
-                        wf.root.path().join("run").to_string_lossy(),
-                    )
                     .env("USER", "ada")
                     .env("FAKE_AGENT_REOPENS", "resume"),
             );

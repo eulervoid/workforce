@@ -170,6 +170,10 @@ async fn drive(
             crate::data_dir::DATA_DIR_VARIABLE,
             daemon.launch.data_dir.root().to_string_lossy(),
         )
+        .env(
+            crate::data_dir::DAEMON_SOCKET_VARIABLE,
+            daemon.launch.socket.to_string_lossy(),
+        )
         .env("PATH", path.to_string_lossy());
     for (name, value) in &run.git_environment {
         agent = agent.env(name, value);
