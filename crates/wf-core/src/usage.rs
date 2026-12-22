@@ -16,13 +16,14 @@ pub struct Usage {
     /// The cost in each currency, an ISO 4217 code such as `USD`, in millionths of its unit. The
     /// harness's own figure, such as Claude Code's estimate at list price, not what was paid.
     pub cost: BTreeMap<String, u64>,
-    /// The prompts the session sent its agent.
+    /// The turns of the session: one for each prompt it sent its agent, and one for each its agent
+    /// took up by itself.
     pub turns: u32,
-    /// Turns whose response reported no tokens, or that ended without a response.
+    /// Turns whose end reported no tokens, or that ended with their connection.
     pub turns_without_tokens: u32,
     /// Turns after which the harness reported no cost.
     pub turns_without_cost: u32,
-    /// The time spent in turns, from each prompt to its response, in milliseconds: the time the
+    /// The time spent in turns, from the start of each to its end, in milliseconds: the time the
     /// agent worked, apart from the session's wall clock.
     pub turn_time_ms: u64,
     pub tool_calls: u32,

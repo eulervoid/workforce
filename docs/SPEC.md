@@ -1985,8 +1985,12 @@ directory to write to also goes in `allow_write`.
   was, or while their daemon was stopped. What is counted, from the ACP lines:
   * **Turns**, each from its prompt to its end: in v1 the response to the prompt; in v2 the `idle`
     `state_update` of the prompted session, as the response only accepts the prompt unless it is
-    an error. A subagent's `idle`, with its own `sessionId`, ends no turn, and an `idle` outside a
-    turn, as a resumed session sends, counts for nothing.
+    an error. A v2 agent also takes up a turn by itself, as once background work completes: a
+    `running` state of the session the connection prompted last, outside a turn, starts a turn of
+    its own, counted as a prompted one, which the next `idle` of that session ends. A subagent's
+    states, with its own `sessionId`, start and end no turn, and an `idle` outside a turn, as a
+    resumed session sends, counts for nothing; so does a `running` before the first prompt of a
+    connection.
   * **Tokens**, from the end of each turn (the response, or the `idle` update), as the harness
     reports them: Claude's
     `_meta.quota.model_usage`, which lists every model (the `usage` of ACP leaves out side models
