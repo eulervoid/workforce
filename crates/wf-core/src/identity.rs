@@ -164,11 +164,13 @@ macro_rules! key_pair {
 
 key_pair!(
     /// Identifies the principal. Signs authority statements: genesis, policy, owners, invites.
-    PrincipalKey, PrincipalSigner
+    PrincipalKey,
+    PrincipalSigner
 );
 key_pair!(
     /// Identifies a machine. Signs every ordinary event. Never copied between machines.
-    DeviceKey, DeviceSigner
+    DeviceKey,
+    DeviceSigner
 );
 
 impl DeviceSigner {
@@ -234,7 +236,8 @@ impl DeviceKey {
 
 key_pair!(
     /// The secret half travels in an invite code; the public half is published in the log.
-    InviteKey, InviteSigner
+    InviteKey,
+    InviteSigner
 );
 
 #[derive(Serialize)]

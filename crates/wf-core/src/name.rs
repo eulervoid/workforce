@@ -115,15 +115,24 @@ const TAG: &str = "a-z, 0-9, `-`, `_`, `:` and `.`";
 
 name_type!(
     /// A principal's handle, the `ada` in `@ada`.
-    Handle, "handle", SLUG, is_slug_char
+    Handle,
+    "handle",
+    SLUG,
+    is_slug_char
 );
 name_type!(
     /// An agent's name, the `grace` in `@ada/grace`. Unique per principal.
-    AgentName, "agent name", SLUG, is_slug_char
+    AgentName,
+    "agent name",
+    SLUG,
+    is_slug_char
 );
 name_type!(
     /// A name from the policy `[lanes.*]` table.
-    LaneName, "lane name", SLUG, is_slug_char
+    LaneName,
+    "lane name",
+    SLUG,
+    is_slug_char
 );
 impl LaneName {
     /// The lane of agents that supervise: they may lower a review level and answer blockers.
@@ -134,33 +143,54 @@ impl LaneName {
 
 name_type!(
     /// The harness an agent runs on, such as `claude-code`.
-    HarnessName, "harness name", SLUG, is_slug_char
+    HarnessName,
+    "harness name",
+    SLUG,
+    is_slug_char
 );
 name_type!(
     /// A free-form item label.
-    Label, "label", TAG, is_tag_char
+    Label,
+    "label",
+    TAG,
+    is_tag_char
 );
 name_type!(
     /// A review level of the policy, such as `standard`.
-    ReviewLevelName, "review level", SLUG, is_slug_char
+    ReviewLevelName,
+    "review level",
+    SLUG,
+    is_slug_char
 );
 name_type!(
     /// The name of an agent step of a review level, such as `security`. Steps of one entry that
     /// run at once are told apart by it.
-    ReviewStepName, "review step name", SLUG, is_slug_char
+    ReviewStepName,
+    "review step name",
+    SLUG,
+    is_slug_char
 );
 name_type!(
     /// A recovery level of the policy, such as `default`.
-    RecoveryLevelName, "recovery level", SLUG, is_slug_char
+    RecoveryLevelName,
+    "recovery level",
+    SLUG,
+    is_slug_char
 );
 name_type!(
     /// A capability or hardware requirement of an item, such as `gpu` or `os:linux`.
-    Requirement, "requirement", TAG, is_tag_char
+    Requirement,
+    "requirement",
+    TAG,
+    is_tag_char
 );
 name_type!(
     /// The name of a command the daemon runs on code, such as the check `clippy`. Its logs are
     /// kept in a directory of that name.
-    CommandName, "command name", SLUG, is_slug_char
+    CommandName,
+    "command name",
+    SLUG,
+    is_slug_char
 );
 
 #[cfg(test)]
