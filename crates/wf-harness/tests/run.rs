@@ -967,7 +967,7 @@ async fn background_work_that_runs_alone_for_the_limit_is_told_and_can_be_kept()
         kind: BackgroundKind::Terminal,
         title: Some(UNTIL_RELEASED.to_string()),
     };
-    assert_eq!(work, [server.clone()]);
+    assert_eq!(work, std::slice::from_ref(&server));
     // Once kept, the same work does not hold the conversation.
     let settled = tokio::time::timeout(Duration::ZERO, conversation.settle(&[server], NO_LIMIT))
         .await
