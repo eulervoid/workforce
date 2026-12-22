@@ -36,6 +36,7 @@ pub struct Theme {
     tab_active_dimmed: Style,
     key: Style,
     id: Style,
+    id_bundled: Style,
     principal: Style,
     agent: Style,
     daemon: Style,
@@ -87,6 +88,7 @@ impl Default for Theme {
                 .bold(),
             key: fg(AnsiColor::Yellow),
             id: fg(AnsiColor::Cyan),
+            id_bundled: fg(AnsiColor::BrightCyan),
             principal: fg(AnsiColor::Magenta),
             agent: fg(AnsiColor::BrightBlue),
             daemon: fg(AnsiColor::Green),
@@ -135,6 +137,7 @@ impl Theme {
                 .unwrap_or(default.tab_active_dimmed),
             key: config.key.unwrap_or(default.key),
             id: config.id.unwrap_or(default.id),
+            id_bundled: config.id_bundled.unwrap_or(default.id_bundled),
             principal: config.principal.unwrap_or(default.principal),
             agent: config.agent.unwrap_or(default.agent),
             daemon: config.daemon.unwrap_or(default.daemon),
@@ -256,6 +259,11 @@ pub fn key() -> Style {
 
 pub fn id() -> Style {
     get().id
+}
+
+/// The id of a task in a bundle, in the Items tab.
+pub fn id_bundled() -> Style {
+    get().id_bundled
 }
 
 pub fn principal() -> Style {
