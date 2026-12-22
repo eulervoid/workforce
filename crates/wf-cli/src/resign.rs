@@ -239,7 +239,7 @@ fn move_repository(
     }
     let new = wf_vcs::GitCli::create_fork_repository(
         &wf_vcs::bare_repository(&data.workforce(&resigned.workforce)),
-        &merge.target,
+        merge.target.as_str(),
         &old,
         checkout,
         wf_vcs::Upstream::from(&merge.mode),

@@ -125,7 +125,7 @@ impl SignedFounding {
         let bare = wf_vcs::bare_repository(&data_dir.workforce(&id));
         wf_vcs::GitCli::create_bare_repository(
             &bare,
-            &merge.target,
+            merge.target.as_str(),
             self.checkout.as_deref(),
             wf_vcs::Upstream::from(&merge.mode),
         )?;

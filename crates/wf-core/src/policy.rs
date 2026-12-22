@@ -161,13 +161,72 @@ impl std::fmt::Display for RemoteUrl {
     }
 }
 
+/// A local branch as git names it, such as `main` or `release/2.0`: what `git check-ref-format
+/// --branch` accepts. The target is given to `git` and `gh` as an argument, so a name such as
+/// `--force` would be read as an option, and one git refuses would fail every merge.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct BranchName(String);
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum BranchNameError {
+    #[error("a branch name must not be empty")]
+    Empty,
+    #[error("`{0}` is no branch name: it starts with `-`, which git would take for an option")]
+    LeadingDash(String),
+    #[error("`{name}` is no branch name: {reason}")]
+    Invalid { name: String, reason: String },
+}
+
+impl BranchName {
+    pub fn new(name: impl Into<String>) -> Result<Self, BranchNameError> {
+        let name = name.into();
+        if name.is_empty() {
+            return Err(BranchNameError::Empty);
+        }
+        if name.starts_with('-') {
+            return Err(BranchNameError::LeadingDash(name));
+        }
+        let full = format!("refs/heads/{name}");
+        if let Err(error) = gix_validate::reference::branch_name(full.as_str().into()) {
+            let reason = error.to_string().replacen("Reference name", "it", 1);
+            return Err(BranchNameError::Invalid { name, reason });
+        }
+        Ok(Self(name))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for BranchName {
+    type Error = BranchNameError;
+
+    fn try_from(name: String) -> Result<Self, BranchNameError> {
+        Self::new(name)
+    }
+}
+
+impl From<BranchName> for String {
+    fn from(name: BranchName) -> String {
+        name.0
+    }
+}
+
+impl std::fmt::Display for BranchName {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
 /// `[merge]`. A policy writes the mode as `mode = "local"` or `mode = "origin"`, with what only
 /// `origin` has (`repository`, `auto_merge`) beside it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MergeConfig {
     pub mode: MergeMode,
     /// The branch approved work is merged into.
-    pub target: String,
+    pub target: BranchName,
     /// What has to pass on the merge result: at submission in both modes, and before the target
     /// moves in `local`. In this order.
     pub checks: Vec<CheckConfig>,
@@ -177,8 +236,8 @@ pub struct MergeConfig {
 }
 
 impl MergeConfig {
-    fn default_target() -> String {
-        "main".to_string()
+    fn default_target() -> BranchName {
+        BranchName::new("main").expect("`main` is a branch name")
     }
 }
 
@@ -199,13 +258,13 @@ impl Default for MergeConfig {
 mod merge_config {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-    use super::{CheckConfig, MergeConfig, MergeMode, RemoteUrl};
+    use super::{BranchName, CheckConfig, MergeConfig, MergeMode, RemoteUrl};
     use crate::name::Requirement;
 
     #[derive(Serialize, Deserialize)]
     struct Binary {
         mode: MergeMode,
-        target: String,
+        target: BranchName,
         checks: Vec<CheckConfig>,
         requires: Vec<Requirement>,
     }
@@ -228,7 +287,7 @@ mod merge_config {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         auto_merge: Option<bool>,
         #[serde(default = "MergeConfig::default_target")]
-        target: String,
+        target: BranchName,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         requires: Vec<Requirement>,
         #[serde(rename = "check", default, skip_serializing_if = "Vec::is_empty")]
@@ -791,7 +850,7 @@ mod tests {
                 auto_merge: true
             }
         );
-        assert_eq!(policy.merge.target, "main");
+        assert_eq!(policy.merge.target.as_str(), "main");
         assert_eq!(policy.merge.checks.len(), 2);
         assert_eq!(policy.merge.requires.len(), 1);
         let bytes = postcard::to_stdvec(&policy).unwrap();
@@ -841,6 +900,32 @@ mod tests {
                 matches!(&error, PolicyError::Parse(message) if message.contains(says)),
                 "{keys}: {error}"
             );
+        }
+    }
+
+    #[test]
+    fn the_target_is_a_branch_name() {
+        let target = |name: &str| {
+            Policy::parse(
+                &DEFAULT_POLICY_TOML.replace("target = \"main\"", &format!("target = {name:?}")),
+            )
+            .map(|policy| policy.merge.target.to_string())
+        };
+        assert_eq!(target("release/2.0"), Ok("release/2.0".to_string()));
+        for refused in [
+            "--force",
+            "",
+            "a..b",
+            "with space",
+            "ends.lock",
+            "HEAD",
+            "a/",
+            "@{u}",
+        ] {
+            let Err(PolicyError::Parse(error)) = target(refused) else {
+                panic!("`{refused}` is taken for a branch name");
+            };
+            assert!(error.contains("branch name"), "{refused}: {error}");
         }
     }
 
@@ -1113,7 +1198,7 @@ timeout = \"20m\"
                 ("test", 2, Duration::from_secs(20 * 60))
             ]
         );
-        assert_eq!(policy.merge.target, "main");
+        assert_eq!(policy.merge.target.as_str(), "main");
         let bytes = postcard::to_stdvec(&policy).unwrap();
         assert_eq!(postcard::from_bytes::<Policy>(&bytes).unwrap(), policy);
     }

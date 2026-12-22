@@ -39,7 +39,7 @@ pub enum LiveDiffError {
 pub(crate) fn target_of(state: &State) -> Option<String> {
     state
         .policy()
-        .map(|config| config.policy.merge.target.clone())
+        .map(|config| config.policy.merge.target.to_string())
 }
 
 impl Daemon {

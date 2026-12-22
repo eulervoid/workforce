@@ -1590,6 +1590,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "gix-validate"
+version = "0.11.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4dae8780f63ed8a803b8bdabbd7aa5f5c5d74592c8b50eed875c1bb4f6545a6a"
+dependencies = [
+ "bstr",
+]
+
+[[package]]
 name = "globset"
 version = "0.4.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4461,6 +4470,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde_ignored"
+version = "0.1.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "115dffd5f3853e06e746965a20dcbae6ee747ae30b543d91b0e089668bb07798"
+dependencies = [
+ "serde",
+ "serde_core",
+]
+
+[[package]]
 name = "serde_json"
 version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5906,6 +5925,7 @@ version = "0.0.0"
 dependencies = [
  "blake3",
  "data-encoding",
+ "gix-validate",
  "humantime-serde",
  "iroh-base",
  "jiff 1.1.1",
@@ -5913,7 +5933,9 @@ dependencies = [
  "proptest",
  "pulldown-cmark",
  "serde",
+ "serde_ignored",
  "serde_json",
+ "strsim",
  "thiserror 2.0.21",
  "toml",
  "toml_edit",

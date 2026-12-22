@@ -713,8 +713,13 @@ impl Daemon {
             .map(|text| PathBuf::from(text.trim()))
             .filter(|path| !path.as_os_str().is_empty());
         let made = tokio::task::spawn_blocking(move || {
-            wf_vcs::GitCli::create_bare_repository(&bare, &target, checkout.as_deref(), upstream)
-                .map(|_| ())
+            wf_vcs::GitCli::create_bare_repository(
+                &bare,
+                target.as_str(),
+                checkout.as_deref(),
+                upstream,
+            )
+            .map(|_| ())
         })
         .await;
         match made {

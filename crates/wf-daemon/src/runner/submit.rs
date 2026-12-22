@@ -258,7 +258,7 @@ impl Daemon {
         } = *submission;
         let (target, chain) = self
             .read(loaded, |state| {
-                let target = state.policy()?.policy.merge.target.clone();
+                let target = state.policy()?.policy.merge.target.to_string();
                 Some((target, state.chain_commits()))
             })
             .await?

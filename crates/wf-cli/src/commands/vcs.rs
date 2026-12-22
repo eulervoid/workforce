@@ -274,7 +274,7 @@ fn target(workspace: &Workspace) -> String {
         .policy
         .merge
         .target
-        .clone()
+        .to_string()
 }
 
 pub(super) fn diff(

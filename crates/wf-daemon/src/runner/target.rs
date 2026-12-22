@@ -142,7 +142,7 @@ fn read(state: &State, own: DeviceKey, presence: &Presence, now_ms: u64) -> Opti
         })
         .collect();
     Some(Reading {
-        target: policy.merge.target.clone(),
+        target: policy.merge.target.to_string(),
         tip: state.target(),
         been_at: state
             .target_moves()
@@ -335,7 +335,7 @@ pub(crate) async fn run_target(daemon: Weak<Daemon>, workforce: WorkforceId, loa
             .read(&loaded, move |state| Watched {
                 target: state
                     .policy()
-                    .map(|policy| policy.policy.merge.target.clone()),
+                    .map(|policy| policy.policy.merge.target.to_string()),
                 tip: state.target(),
                 moves: state.target_moves().count(),
                 lost_merges: state.lost_merges(own, &presence, now_ms),

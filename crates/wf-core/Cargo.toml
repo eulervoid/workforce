@@ -13,13 +13,16 @@ workspace = true
 [dependencies]
 blake3.workspace = true
 data-encoding.workspace = true
+gix-validate.workspace = true
 humantime-serde.workspace = true
 iroh-base.workspace = true
 jiff.workspace = true
 postcard.workspace = true
 pulldown-cmark.workspace = true
 serde.workspace = true
+serde_ignored.workspace = true
 serde_json.workspace = true
+strsim.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 toml_edit.workspace = true

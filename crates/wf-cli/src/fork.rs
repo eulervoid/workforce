@@ -422,7 +422,7 @@ fn make_repository(
     };
     wf_vcs::GitCli::create_fork_repository(
         &wf_vcs::bare_repository(&data.workforce(&child)),
-        &merge.target,
+        merge.target.as_str(),
         &wf_vcs::bare_repository(&data.workforce(&parent)),
         checkout.as_deref(),
         wf_vcs::Upstream::from(&merge.mode),

@@ -67,7 +67,7 @@ impl Daemon {
         let device = self.device();
         let Some((target, principal, offers, chain)) = self
             .read(loaded, move |state| {
-                let target = state.policy()?.policy.merge.target.clone();
+                let target = state.policy()?.policy.merge.target.to_string();
                 let principal = state.principal_of(&device)?;
                 let offers: Vec<Offer> = state
                     .offered_reviews()

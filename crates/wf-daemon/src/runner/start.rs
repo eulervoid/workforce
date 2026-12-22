@@ -136,7 +136,7 @@ impl Daemon {
             git_identity,
             agent_signing: machine_config.commits.agent_signing.signing(),
             item_context,
-            target: policy.merge.target.clone(),
+            target: policy.merge.target.to_string(),
             transcripts,
             prepare: machine_config.prepare,
             protocol,
