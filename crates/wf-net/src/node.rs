@@ -7,11 +7,14 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use iroh::address_lookup::memory::MemoryLookup;
-use iroh::endpoint::{Connection, presets};
+use iroh::endpoint::{
+    ConnectError, ConnectingError, Connection, ConnectionError, RecvStream, SendStream,
+    TransportErrorCode, presets,
+};
 use iroh::protocol::{AcceptError, ProtocolHandler, Router};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, SecretKey};
 use wf_core::id::{SessionId, TaskId, WorkforceId};
-use wf_core::identity::{DeviceKey, DeviceSigner};
+use wf_core::identity::{DeviceKey, DeviceSigner, KeyError};
 use wf_core::invite::{InviteCode, JoinRefusal};
 use wf_core::session::CommentSnapshot;
 
@@ -35,6 +38,9 @@ const NOT_SERVED: u32 = 404;
 const BUSY: u32 = 429;
 pub(crate) const FAILED: u32 = 500;
 const DONE: u32 = 0;
+/// The TLS alert `no_application_protocol` (RFC 7301): the peer speaks none of the protocols it
+/// was dialed for.
+const NO_APPLICATION_PROTOCOL: u8 = 120;
 
 /// The error of some other layer, kept as the source of a [`NetError`].
 pub type SourceError = Box<dyn std::error::Error + Send + Sync>;
@@ -49,6 +55,11 @@ pub enum NetError {
         #[source]
         source: SourceError,
     },
+    /// The peer answered, but does not speak this version of the protocol.
+    #[error("{peer} runs another version of wf, which does not speak `{protocol}`")]
+    OtherVersion { peer: String, protocol: String },
+    #[error("the key of the device is not valid, so it cannot be dialed")]
+    InvalidDevice(#[source] KeyError),
     #[error("sync with {peer} failed: {source}")]
     Sync {
         peer: String,
@@ -120,8 +131,33 @@ fn connect_error(peer: &str, source: impl Into<SourceError>) -> NetError {
     }
 }
 
-pub fn endpoint_id(device: DeviceKey) -> EndpointId {
-    EndpointId::from_bytes(device.as_bytes()).expect("a device key is a valid endpoint id")
+/// Whether the peer ended the handshake because it does not speak the protocol it was dialed for.
+fn speaks_another_version(error: &ConnectError) -> bool {
+    let (ConnectError::Connecting {
+        source: ConnectingError::ConnectionError { source, .. },
+        ..
+    }
+    | ConnectError::Connection { source, .. }) = error
+    else {
+        return false;
+    };
+    matches!(source, ConnectionError::ConnectionClosed(close)
+        if close.error_code == TransportErrorCode::crypto(NO_APPLICATION_PROTOCOL))
+}
+
+/// Where to dial a device. Fails for a key that is no valid public key: one from an invite code
+/// or the log is not checked when it is read.
+pub fn endpoint_id(device: DeviceKey) -> Result<EndpointId, NetError> {
+    EndpointId::from_bytes(device.as_bytes())
+        .map_err(|_| NetError::InvalidDevice(KeyError::Malformed))
+}
+
+/// The devices that can be dialed: one with an invalid key does not keep the others apart.
+pub(crate) fn endpoint_ids(devices: &[DeviceKey]) -> Vec<EndpointId> {
+    devices
+        .iter()
+        .filter_map(|device| endpoint_id(*device).ok())
+        .collect()
 }
 
 pub fn device_key(endpoint: EndpointId) -> DeviceKey {
@@ -573,7 +609,7 @@ impl<L: SyncLog + Clone + 'static> Node<L> {
             .get(workforce)
             .ok_or(NetError::NotServed(*workforce))?;
         let topic = topic_id(workforce);
-        let bootstrap = peers.iter().map(|peer| endpoint_id(*peer)).collect();
+        let bootstrap = endpoint_ids(peers);
         let (sender, receiver) = self
             .gossip
             .subscribe(topic, bootstrap)
@@ -609,6 +645,36 @@ impl<L: SyncLog + Clone + 'static> Node<L> {
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(source);
     }
 
+    /// Connects to `peer`, called `name` in errors, and opens a stream of `protocol`.
+    async fn dial(
+        &self,
+        peer: EndpointAddr,
+        name: &str,
+        protocol: &[u8],
+    ) -> Result<(Connection, SendStream, RecvStream), NetError> {
+        let connection = tokio::time::timeout(
+            self.connect_timeout,
+            self.endpoint().connect(peer, protocol),
+        )
+        .await
+        .map_err(|_| connect_error(name, TimedOut))?
+        .map_err(|error| {
+            if speaks_another_version(&error) {
+                NetError::OtherVersion {
+                    peer: name.to_string(),
+                    protocol: String::from_utf8_lossy(protocol).into_owned(),
+                }
+            } else {
+                connect_error(name, error)
+            }
+        })?;
+        let (send, recv) = connection
+            .open_bi()
+            .await
+            .map_err(|error| connect_error(name, error))?;
+        Ok((connection, send, recv))
+    }
+
     /// Opens a stream to the repository of `workforce` on a device and pipes it to `local`, the
     /// side of `git fetch`. Returns when git has finished with it.
     pub async fn git_connect<Local>(
@@ -622,17 +688,7 @@ impl<L: SyncLog + Clone + 'static> Node<L> {
     {
         let peer: EndpointAddr = peer.into();
         let name = device_key(peer.id).fmt_short();
-        let connection = tokio::time::timeout(
-            self.connect_timeout,
-            self.endpoint().connect(peer.clone(), GIT_ALPN),
-        )
-        .await
-        .map_err(|_| connect_error(&name, TimedOut))?
-        .map_err(|error| connect_error(&name, error))?;
-        let (mut send, mut recv) = connection
-            .open_bi()
-            .await
-            .map_err(|error| connect_error(&name, error))?;
+        let (connection, mut send, mut recv) = self.dial(peer, &name, GIT_ALPN).await?;
         let result = git::initiate(
             tokio::io::join(&mut recv, &mut send),
             &GitRequest { workforce },
@@ -709,17 +765,7 @@ impl<L: SyncLog + Clone + 'static> Node<L> {
     ) -> Result<R::Answer, NetError> {
         let peer: EndpointAddr = peer.into();
         let name = device_key(peer.id).fmt_short();
-        let connection = tokio::time::timeout(
-            self.connect_timeout,
-            self.endpoint().connect(peer.clone(), QUERY_ALPN),
-        )
-        .await
-        .map_err(|_| connect_error(&name, TimedOut))?
-        .map_err(|error| connect_error(&name, error))?;
-        let (mut send, mut recv) = connection
-            .open_bi()
-            .await
-            .map_err(|error| connect_error(&name, error))?;
+        let (connection, mut send, mut recv) = self.dial(peer, &name, QUERY_ALPN).await?;
         let answer = query::initiate(tokio::io::join(&mut recv, &mut send), request)
             .await
             .map_err(|source| NetError::Query {
@@ -743,17 +789,7 @@ impl<L: SyncLog + Clone + 'static> Node<L> {
             .ok_or(NetError::NotServed(workforce))?;
         let peer: EndpointAddr = peer.into();
         let name = device_key(peer.id).fmt_short();
-        let connection = tokio::time::timeout(
-            self.connect_timeout,
-            self.endpoint().connect(peer.clone(), SYNC_ALPN),
-        )
-        .await
-        .map_err(|_| connect_error(&name, TimedOut))?
-        .map_err(|error| connect_error(&name, error))?;
-        let (mut send, mut recv) = connection
-            .open_bi()
-            .await
-            .map_err(|error| connect_error(&name, error))?;
+        let (connection, mut send, mut recv) = self.dial(peer, &name, SYNC_ALPN).await?;
         let report = initiate(tokio::io::join(&mut recv, &mut send), workforce, &log)
             .await
             .map_err(|source| NetError::Sync {
@@ -779,17 +815,7 @@ impl<L: SyncLog + Clone + 'static> Node<L> {
     {
         let peer: EndpointAddr = peer.into();
         let name = device_key(peer.id).fmt_short();
-        let connection = tokio::time::timeout(
-            self.connect_timeout,
-            self.endpoint().connect(peer.clone(), JOIN_ALPN),
-        )
-        .await
-        .map_err(|_| connect_error(&name, TimedOut))?
-        .map_err(|error| connect_error(&name, error))?;
-        let (mut send, mut recv) = connection
-            .open_bi()
-            .await
-            .map_err(|error| connect_error(&name, error))?;
+        let (connection, mut send, mut recv) = self.dial(peer, &name, JOIN_ALPN).await?;
         let proof = code
             .prove(self.device())
             .map_err(|error| NetError::JoinProof(error.into()))?;
@@ -829,6 +855,32 @@ impl<L: SyncLog + Clone + 'static> Node<L> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A key as the log or an invite code may hold it: its bytes are not checked when read.
+    fn invalid_device() -> DeviceKey {
+        (0..=u8::MAX)
+            .map(|byte| {
+                let mut encoded = vec![32];
+                encoded.extend([byte; 32]);
+                wf_core::encoding::decode::<DeviceKey>(&encoded).unwrap()
+            })
+            .find(|key| DeviceKey::from_bytes(key.as_bytes()).is_err())
+            .expect("about half of all bytes are no public key")
+    }
+
+    #[test]
+    fn a_device_key_that_is_no_public_key_is_an_error_and_does_not_hide_the_others() {
+        let invalid = invalid_device();
+        let valid = DeviceSigner::from_bytes(&[1; 32]).unwrap().key();
+        assert!(matches!(
+            endpoint_id(invalid),
+            Err(NetError::InvalidDevice(_))
+        ));
+        assert_eq!(
+            endpoint_ids(&[invalid, valid]),
+            [endpoint_id(valid).unwrap()]
+        );
+    }
 
     #[test]
     fn a_device_is_served_only_so_many_upload_packs_at_once() {

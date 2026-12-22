@@ -12,16 +12,24 @@ use crate::id::{EventId, WorkforceId};
 use crate::identity::{DeviceKey, InviteSigner, KeyError};
 use crate::state::State;
 
-const PREFIX: &str = "wfi1";
+/// The digit is the version of the format: it goes up whenever the layout of a code changes.
+const PREFIX: &str = "wfi2";
+/// What the prefixes of all versions start with.
+const ANY_VERSION: &str = "wfi";
+/// The bytes of the payload's hash that follow it, so that a mistyped code is not taken for
+/// another one.
+const CHECKSUM_LEN: usize = 4;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum InviteCodeError {
     #[error("an invite code starts with `{PREFIX}`")]
     WrongPrefix,
-    #[error("the invite code is not valid base32")]
-    NotBase32,
-    #[error("the invite code is damaged")]
-    Malformed,
+    #[error(
+        "the invite code does not start with `{PREFIX}`: it is mistyped, or from another version of wf"
+    )]
+    OtherVersion,
+    #[error("the invite code is mistyped or incomplete; copy it again")]
+    Mistyped,
 }
 
 /// Why a member refuses to bind a device with an invite. Checked when the device asks to join,
@@ -51,6 +59,12 @@ struct Payload {
     invite: EventId,
     secret: [u8; 32],
     bootstrap: Vec<DeviceKey>,
+}
+
+fn checksum(payload: &[u8]) -> [u8; CHECKSUM_LEN] {
+    let mut checksum = [0; CHECKSUM_LEN];
+    checksum.copy_from_slice(&blake3::hash(payload).as_bytes()[..CHECKSUM_LEN]);
+    checksum
 }
 
 /// What `wf invite device` prints and `wf join` reads: everything a new device needs to find the
@@ -100,13 +114,14 @@ impl InviteCode {
 
 impl fmt::Display for InviteCode {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let bytes = encoding::encode(&Payload {
+        let mut bytes = encoding::encode(&Payload {
             workforce: self.workforce,
             invite: self.invite,
             secret: self.secret,
             bootstrap: self.bootstrap.clone(),
         })
         .map_err(|_| fmt::Error)?;
+        bytes.extend(checksum(&bytes));
         write!(
             formatter,
             "{PREFIX}{}",
@@ -119,14 +134,24 @@ impl FromStr for InviteCode {
     type Err = InviteCodeError;
 
     fn from_str(text: &str) -> Result<Self, InviteCodeError> {
-        let body = text
-            .trim()
-            .strip_prefix(PREFIX)
-            .ok_or(InviteCodeError::WrongPrefix)?;
+        let text = text.trim();
+        let Some(body) = text.strip_prefix(PREFIX) else {
+            return Err(if text.starts_with(ANY_VERSION) {
+                InviteCodeError::OtherVersion
+            } else {
+                InviteCodeError::WrongPrefix
+            });
+        };
         let bytes = BASE32_NOPAD
             .decode(body.to_ascii_uppercase().as_bytes())
-            .map_err(|_| InviteCodeError::NotBase32)?;
-        let payload: Payload = encoding::decode(&bytes).map_err(|_| InviteCodeError::Malformed)?;
+            .map_err(|_| InviteCodeError::Mistyped)?;
+        let (payload, expected) = bytes
+            .split_last_chunk::<CHECKSUM_LEN>()
+            .ok_or(InviteCodeError::Mistyped)?;
+        if checksum(payload) != *expected {
+            return Err(InviteCodeError::Mistyped);
+        }
+        let payload: Payload = encoding::decode(payload).map_err(|_| InviteCodeError::Mistyped)?;
         Ok(Self {
             workforce: payload.workforce,
             invite: payload.invite,

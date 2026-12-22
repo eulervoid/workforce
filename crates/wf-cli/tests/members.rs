@@ -322,3 +322,24 @@ async fn a_member_joins_and_their_agent_works_an_item_of_the_owner_into_the_owne
         "{authors}"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_join_that_failed_writes_no_workforce_file_and_can_be_repeated() {
+    if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+        return;
+    }
+    let ada = owner().await;
+    let invite = ada.json(&["invite", "device"]).await;
+    let code = invite["code"].as_str().unwrap();
+    let vm = Machine::start(Sandbox::new(), &[]).await;
+    let workforce_file = vm.wf.repository.join(".workforce.toml");
+
+    // The two machines cannot find each other yet.
+    let error = vm.fail(&["join", code, "--name", "vm"]).await;
+    assert!(error.contains("could not join through"), "{error}");
+    assert!(!workforce_file.exists());
+
+    connect(&ada, &vm).await;
+    vm.json(&["join", code, "--name", "vm"]).await;
+    assert!(workforce_file.is_file());
+}

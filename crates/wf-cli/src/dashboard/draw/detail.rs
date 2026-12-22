@@ -296,8 +296,8 @@ fn no_transcript(session: &SessionInfo, copy: Option<&TranscriptCopy>) -> String
         None => format!("transcript on {device}"),
         Some(TranscriptCopy::Fetching) => format!("fetching the transcript from {device}"),
         Some(TranscriptCopy::CaughtUp | TranscriptCopy::Complete) => "no transcript yet".to_owned(),
-        Some(TranscriptCopy::Unreachable { reason, .. }) => format!(
-            "{device} cannot be reached ({reason}), and nothing of the transcript was fetched before"
+        Some(TranscriptCopy::NoAnswer { reason, .. }) => format!(
+            "{device} did not answer ({reason}), and nothing of the transcript was fetched before"
         ),
         Some(TranscriptCopy::NotHere { .. }) => {
             format!("{device} has no transcript of this session")

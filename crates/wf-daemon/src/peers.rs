@@ -39,7 +39,9 @@ pub enum PeerOutcome {
         received: usize,
         rejected: usize,
     },
-    Unreachable(String),
+    /// Nothing was synced, for this reason: the device could not be reached, refused, or runs
+    /// another version of wf.
+    NoAnswer(String),
 }
 
 impl PeerSync {
@@ -50,7 +52,7 @@ impl PeerSync {
                 received: report.applied,
                 rejected: report.rejected,
             },
-            Err(error) => PeerOutcome::Unreachable(wf_core::error_chain(&error)),
+            Err(error) => PeerOutcome::NoAnswer(wf_core::error_chain(&error)),
         };
         Self {
             device,
@@ -103,7 +105,10 @@ where
         let node = Arc::clone(node);
         tasks.spawn(
             async move {
-                let result = node.sync_with(workforce, wf_net::endpoint_id(device)).await;
+                let result = match wf_net::endpoint_id(device) {
+                    Ok(peer) => node.sync_with(workforce, peer).await,
+                    Err(error) => Err(error),
+                };
                 (index, PeerSync::from_result(device, label, result))
             }
             .with_current_subscriber(),

@@ -6,7 +6,6 @@
 use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use iroh::EndpointId;
 use iroh_gossip::{Event, GossipReceiver, GossipSender, TopicId};
 use n0_future::StreamExt;
 use serde::{Deserialize, Serialize};
@@ -16,7 +15,7 @@ use wf_core::id::{EventId, HashId, WorkforceId};
 use wf_core::identity::{DeviceKey, DeviceSigner, Signature};
 
 use crate::log::SyncLog;
-use crate::node::{NetError, endpoint_id};
+use crate::node::{NetError, endpoint_ids};
 
 pub const GOSSIP_ALPN: &[u8] = iroh_gossip::ALPN;
 
@@ -132,9 +131,8 @@ impl HeadsTopic {
 
     /// Reaches out to devices that may not be neighbors yet.
     pub async fn join(&self, peers: &[DeviceKey]) -> Result<(), NetError> {
-        let peers: Vec<EndpointId> = peers.iter().map(|peer| endpoint_id(*peer)).collect();
         self.sender
-            .join_peers(peers)
+            .join_peers(endpoint_ids(peers))
             .await
             .map_err(|error| NetError::Gossip(error.into()))
     }

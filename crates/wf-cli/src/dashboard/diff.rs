@@ -152,7 +152,7 @@ pub struct DeviceReading {
     /// When the device last answered, in milliseconds since the Unix epoch.
     pub answered_ms: u64,
     /// Why the device could not be asked since, while the diff shown is the last one it sent.
-    pub unreachable: Option<String>,
+    pub no_answer: Option<String>,
 }
 
 /// The diff of an item on screen, and where the cursor is in it.
@@ -302,7 +302,7 @@ impl DiffPane {
         self.device = Some(DeviceReading {
             device,
             answered_ms: now_ms,
-            unreachable: None,
+            no_answer: None,
         });
     }
 
@@ -311,20 +311,20 @@ impl DiffPane {
         self.device = Some(DeviceReading {
             device,
             answered_ms: now_ms,
-            unreachable: None,
+            no_answer: None,
         });
     }
 
     /// Notes that `device` could not be asked. The diff it last sent stays on screen; without one
     /// the reason is all there is to show.
-    pub fn device_unreachable(&mut self, device: DeviceKey, reason: String) {
+    pub fn device_did_not_answer(&mut self, device: DeviceKey, reason: String) {
         match (&self.work, &mut self.device) {
             (Some(Ok(_)), Some(reading)) if reading.device == device => {
-                reading.unreachable = Some(reason);
+                reading.no_answer = Some(reason);
             }
             _ => {
                 self.read(Err(format!(
-                    "{} cannot be reached: {reason}",
+                    "{} did not answer: {reason}",
                     device.fmt_short()
                 )));
             }

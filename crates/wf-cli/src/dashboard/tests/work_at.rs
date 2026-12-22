@@ -131,11 +131,11 @@ fn the_work_at_a_comment_that_cannot_be_read_says_why_in_place_of_a_diff() {
     }));
     press(&mut app, KeyCode::Enter);
     app.diff_on_top_mut().unwrap().read(Err(
-        "the session ran on desktop, which cannot be reached: timed out".to_owned(),
+        "the session ran on desktop, which did not answer: timed out".to_owned(),
     ));
     in_view(&mut app, report());
     let shown = screen(&mut app, 80, 20);
-    assert!(shown.contains("which cannot be reached"), "{shown}");
+    assert!(shown.contains("which did not answer"), "{shown}");
     assert!(!shown.contains("uncommitted"), "{shown}");
 }
 

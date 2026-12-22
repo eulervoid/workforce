@@ -114,7 +114,7 @@ pub enum Call {
     /// Founds the workforce of this genesis as a fork of the one the request names, from what the
     /// daemon holds of it, and starts serving it; answered with `()`.
     Fork(Box<Event>),
-    /// Joins the workforce of an invite code (`wfi1...`) as this machine's device, writing a
+    /// Joins the workforce of an invite code (`wfi2...`) as this machine's device, writing a
     /// profile for it, so the daemon's endpoint is the only one with its key; answered with `()`.
     /// With a member invite the device joins as the new member who signed `accepted`, whose
     /// principal key stays with the CLI.
@@ -207,8 +207,9 @@ pub enum LiveDiff {
     Answer(DiffAnswer),
     /// The item has no live work session.
     NoSession,
-    /// The device of the session could not be asked.
-    Unreachable { device: DeviceKey, reason: String },
+    /// The device of the session could not be asked, for this reason: it could not be reached,
+    /// refused, or runs another version of wf.
+    NoAnswer { device: DeviceKey, reason: String },
 }
 
 /// What a [`Call::SnapshotDiff`] came to.
@@ -216,8 +217,9 @@ pub enum LiveDiff {
 pub enum SnapshotDiff {
     /// The device of the session answered, or this one did when the session ran here.
     Answer(DiffAnswer),
-    /// The device of the session could not be asked.
-    Unreachable { device: DeviceKey, reason: String },
+    /// The device of the session could not be asked, for this reason: it could not be reached,
+    /// refused, or runs another version of wf.
+    NoAnswer { device: DeviceKey, reason: String },
 }
 
 /// What a [`Call::SnapshotChanges`] came to.
@@ -225,8 +227,9 @@ pub enum SnapshotDiff {
 pub enum ChangesDiff {
     /// The device of the session answered, or this one did when the session ran here.
     Answer(ChangesAnswer),
-    /// The device of the session could not be asked.
-    Unreachable { device: DeviceKey, reason: String },
+    /// The device of the session could not be asked, for this reason: it could not be reached,
+    /// refused, or runs another version of wf.
+    NoAnswer { device: DeviceKey, reason: String },
 }
 
 /// What the copy of the transcript of a session of another device came to so far.
@@ -239,7 +242,7 @@ pub enum TranscriptCopy {
     /// The session ended and the copy has all of its transcript.
     Complete,
     /// The device of the session could not be asked the last time; the copy has what came before.
-    Unreachable { device: DeviceKey, reason: String },
+    NoAnswer { device: DeviceKey, reason: String },
     /// The device of the session answered that it has no such session.
     NotHere { device: DeviceKey },
 }
@@ -334,7 +337,7 @@ mod tests {
             PeerSync {
                 device,
                 label: "server".into(),
-                outcome: PeerOutcome::Unreachable("timed out".into()),
+                outcome: PeerOutcome::NoAnswer("timed out".into()),
             },
         ];
         let (item, other) = (TaskId::from_bytes([6; 32]), TaskId::from_bytes([7; 32]));
@@ -393,7 +396,7 @@ mod tests {
         };
         let snapshot_diffs = vec![
             SnapshotDiff::Answer(DiffAnswer::Work(work.clone())),
-            SnapshotDiff::Unreachable {
+            SnapshotDiff::NoAnswer {
                 device,
                 reason: "timed out".into(),
             },
@@ -401,7 +404,7 @@ mod tests {
         let live_diffs = vec![
             LiveDiff::Answer(DiffAnswer::Work(work)),
             LiveDiff::NoSession,
-            LiveDiff::Unreachable {
+            LiveDiff::NoAnswer {
                 device,
                 reason: "timed out".into(),
             },
@@ -409,7 +412,7 @@ mod tests {
         let changes = vec![
             ChangesDiff::Answer(ChangesAnswer::Changes("diff --git a/g b/g\n".into())),
             ChangesDiff::Answer(ChangesAnswer::NotHere),
-            ChangesDiff::Unreachable {
+            ChangesDiff::NoAnswer {
                 device,
                 reason: "timed out".into(),
             },
@@ -418,7 +421,7 @@ mod tests {
             TranscriptCopy::Fetching,
             TranscriptCopy::CaughtUp,
             TranscriptCopy::Complete,
-            TranscriptCopy::Unreachable {
+            TranscriptCopy::NoAnswer {
                 device,
                 reason: "timed out".into(),
             },

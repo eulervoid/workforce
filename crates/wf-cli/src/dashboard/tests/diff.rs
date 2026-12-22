@@ -457,7 +457,7 @@ fn a_refresh_clears_only_the_failure_of_reading_the_workforce() {
 }
 
 #[test]
-fn a_diff_read_from_another_device_says_where_and_keeps_the_last_one_while_it_is_unreachable() {
+fn a_diff_read_from_another_device_says_where_and_keeps_the_last_one_while_it_does_not_answer() {
     let device = wf_core::identity::DeviceSigner::generate([9; 32]).key();
     let mut app = diff_app();
     let now_ms = app.snapshot.now_ms;
@@ -473,13 +473,13 @@ fn a_diff_read_from_another_device_says_where_and_keeps_the_last_one_while_it_is
         shown.contains(&format!("committed on {}, 2 min ago", device.fmt_short())),
         "{shown}"
     );
-    assert!(!shown.contains("unreachable"), "{shown}");
+    assert!(!shown.contains("did not answer"), "{shown}");
 
     let pane = app.diff_on_top_mut().unwrap();
-    pane.device_unreachable(device, "timed out".to_owned());
+    pane.device_did_not_answer(device, "timed out".to_owned());
     let shown = screen(&mut app, 120, 24);
     assert!(
-        shown.contains("unreachable, as of 2 min ago: timed out"),
+        shown.contains("did not answer, as of 2 min ago: timed out"),
         "{shown}"
     );
     // The last diff stays on screen.
@@ -489,7 +489,7 @@ fn a_diff_read_from_another_device_says_where_and_keeps_the_last_one_while_it_is
     pane.device_unchanged(device, now_ms);
     let shown = screen(&mut app, 120, 24);
     assert!(shown.contains("just now"), "{shown}");
-    assert!(!shown.contains("unreachable"), "{shown}");
+    assert!(!shown.contains("did not answer"), "{shown}");
 }
 
 #[test]
@@ -497,13 +497,13 @@ fn a_device_that_cannot_be_reached_before_any_diff_was_read_is_said_so() {
     let device = wf_core::identity::DeviceSigner::generate([9; 32]).key();
     let mut app = diff_app();
     let pane = app.diff_on_top_mut().unwrap();
-    pane.device_unreachable(device, "timed out".to_owned());
+    pane.device_did_not_answer(device, "timed out".to_owned());
     let shown = screen(&mut app, 100, 24);
-    assert!(shown.contains("cannot be reached: timed out"), "{shown}");
+    assert!(shown.contains("did not answer: timed out"), "{shown}");
 }
 
 #[test]
-fn a_device_asked_is_not_asked_again_within_the_interval_even_when_unreachable() {
+fn a_device_asked_is_not_asked_again_within_the_interval_even_when_it_does_not_answer() {
     use crate::dashboard::Asks;
 
     let item = TaskId::from_bytes([3; 32]);

@@ -2086,7 +2086,7 @@ once; otherwise the CLI does it with the device key.
 ### Joining
 
 ```
-wf invite device [--expires 24h]                # on a machine with the principal key; prints wfi1...
+wf invite device [--expires 24h]                # on a machine with the principal key; prints wfi2...
 wf invite member <handle> [--expires 24h]       # owners: a new member, a principal of their own
 wf join <code> [--name] [--max-sessions] [--agent NAME=N] [--hardware]   # on the new machine, in a clone
 ```
@@ -2097,7 +2097,9 @@ member is at the end.
 
 1. The code carries the workforce id, the id of the `InviteCreated` event, the invite secret key and
    the endpoint ids of the inviting device and other devices of the principal. Long codes, no
-   rendezvous infrastructure.
+   rendezvous infrastructure. It ends with a checksum (the first 4 bytes of the payload's BLAKE3
+   hash), so a mistyped code is refused before anything is done with it, and starts with `wfi` and
+   the version of this format, which goes up whenever the format changes (`2`: the checksum).
 2. **Invites are self-authorizing.** The principal signs `InviteCreated{kind, invite key, expires}`.
    The joiner writes `DeviceBound` as the first event of its feed, with the invite among its deps and
    a proof by the invite key over its own device key. Any peer verifies it offline; no owner needs to
@@ -2110,7 +2112,8 @@ member is at the end.
    `wf fork --exclude`.
 4. The joiner receives the log, writes `DeviceBound` and its `DeviceProfile`, and pushes them back on
    the same stream. Joining is idempotent for the same device, and goes through the daemon when one
-   runs.
+   runs. `wf join` writes `.workforce.toml` only once it joined, so a join that failed can be
+   repeated in the same directory, with this invite or another.
 
 **A member invite** names the new member's handle: `wf invite member` refuses a handle that a member
 or another open member invite in the inviter's state has. Joining with it, `wf join` generates a
@@ -2135,7 +2138,7 @@ mDNS for LAN-only use.
 * **`wf/sync/3`**: the initiator opens a workforce; both sides exchange version vectors
   `{author → (max seq, tips)}` (tips for equivocated feeds); each streams what the other lacks, in
   `(hlc, id)` order, in frames of at most 256 events and 8 MiB; then missing parents and wanted history are fetched by id, answered in `Have` frames and an `EndOfHave`.
-  One side writes at a time. A peer that neither sends nor accepts a byte for 30 s ends the session, and `Open`, `Versions`, wants and the join messages have small size limits. An event of more than 1 MiB is refused at admission, so every event fits a frame. The ALPN is bumped whenever the message format changes (`2`: `EndOfWants` replaced an empty `Want`; `3`: `Have` is ended by `EndOfHave`), so mismatched peers refuse at the handshake.
+  One side writes at a time. A peer that neither sends nor accepts a byte for 30 s ends the session, and `Open`, `Versions`, wants and the join messages have small size limits. An event of more than 1 MiB is refused at admission, so every event fits a frame. The ALPN is bumped whenever the message format changes (`2`: `EndOfWants` replaced an empty `Want`; `3`: `Have` is ended by `EndOfHave`), so mismatched peers refuse at the handshake, and the dialing one says that the other runs another version of wf.
 * **`wf/git/1`**: git objects, by `git upload-pack` over the stream (section 10). The initiator
   sends one frame naming the workforce, and from then on the stream carries what `git fetch` and
   `git upload-pack` say to each other; wf only moves the bytes. Members only (`403` otherwise); a

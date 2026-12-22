@@ -12,7 +12,7 @@ use wf_core::identity::{
     Actor, DeviceKey, MemberSeed, PrincipalKey, PrincipalSigner, Role, Signed,
 };
 use wf_core::state::State;
-use wf_daemon::StorageHandle;
+use wf_daemon::{PeerOutcome, PeerSync, StorageHandle};
 use wf_net::Node;
 use wf_store::{HistorySource, RedbStore, Replica};
 
@@ -354,9 +354,7 @@ pub fn accept(
     let events = match replicated {
         Replicated::Daemon(mut client) => {
             let results = client.follow(child, bootstrap)?;
-            if results.iter().all(|result| !result.reached()) {
-                bail!("could not reach a device that has the fork");
-            }
+            require_an_answer(&results)?;
             let state = client.state(child)?;
             check_member(&state, own, child)?;
             state.event_count()
@@ -373,10 +371,7 @@ pub fn accept(
                 let node: Arc<Node<_>> = Arc::new(Node::start(&device, network).await?);
                 node.serve(child, storage.clone());
                 let results = sync_devices(&node, child, bootstrap, None).await;
-                if results.iter().all(|result| !result.reached()) {
-                    bail!("could not reach a device that has the fork");
-                }
-                anyhow::Ok(())
+                require_an_answer(&results)
             })?;
             let state = storage.with_blocking(|replica| replica.state().clone())?;
             check_member(&state, own, child)?;
@@ -443,6 +438,24 @@ fn bootstrap_devices(state: &State, child: WorkforceId, own: DeviceKey) -> Vec<D
         .map(|info| info.device)
         .filter(|device| *device != own)
         .collect()
+}
+
+/// Fails with what each device came to when none of them answered.
+fn require_an_answer(results: &[PeerSync]) -> anyhow::Result<()> {
+    let failures: Vec<String> = results
+        .iter()
+        .filter_map(|result| match &result.outcome {
+            PeerOutcome::Synced { .. } => None,
+            PeerOutcome::NoAnswer(reason) => Some(format!("{}: {reason}", result.label)),
+        })
+        .collect();
+    if failures.len() == results.len() {
+        bail!(
+            "no device that has the fork answered:\n  {}",
+            failures.join("\n  ")
+        );
+    }
+    Ok(())
 }
 
 fn check_member(state: &State, device: DeviceKey, child: WorkforceId) -> anyhow::Result<()> {

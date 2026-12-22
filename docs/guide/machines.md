@@ -10,11 +10,11 @@ On a machine that holds your principal key (the one where you ran `wf init`):
 
 ```sh
 wf daemon start                  # serves sync and join, follows the other devices
-wf invite device                 # prints a wfi1... code
+wf invite device                 # prints a wfi2... code
 ```
 
 ```
-wfi1qk7m3...x9ta
+wfi2qk7m3...x9ta
 valid until 2026-10-16T09:12:44Z; on the new machine, inside a clone of this repository, run:
   wf join <code> --name <machine>
 this machine must be online: run `wf daemon start` or `wf sync --serve`
@@ -24,7 +24,7 @@ The code works once, for 24 hours by default (`--expires 30m`). On the new machi
 the repository (with its `.workforce.toml`):
 
 ```sh
-wf join wfi1qk7m3...x9ta --name vm --max-sessions 2 --agent coder=2
+wf join wfi2qk7m3...x9ta --name vm --max-sessions 2 --agent coder=2
 wf daemon start
 ```
 
@@ -34,6 +34,11 @@ wf's repository is ~/.local/share/workforce/kjfllqz46iux.../git; the daemon keep
   git remote add wf ~/.local/share/workforce/kjfllqz46iux.../git
   git fetch wf
 ```
+
+A mistyped code is refused before anything is done with it. A join that failed, say because no
+machine of the invite was online, can be repeated in the same directory. `runs another version of
+wf` means that the other machine answered, but its wf does not speak the same protocol: install the
+same version on both.
 
 The new machine becomes a device of yours: same principal, its own device key. It never sees your
 principal key. `--max-sessions` and `--agent` say how many sessions it runs and of which agents, as
@@ -71,14 +76,14 @@ own, with the handle you give them and their first machine. Only an owner invite
 machine that holds the owner's principal key:
 
 ```sh
-wf invite member bob             # prints a wfi1... code for @bob; --expires as for a device
+wf invite member bob             # prints a wfi2... code for @bob; --expires as for a device
 ```
 
 A handle that a member has, or that another open member invite names, is refused. Bob joins as a
 device joins, on his own machine, inside a clone of the repository:
 
 ```sh
-wf join wfi1pz4n...7kqe --name bobs-laptop
+wf join wfi2pz4n...7kqe --name bobs-laptop
 wf daemon start
 ```
 

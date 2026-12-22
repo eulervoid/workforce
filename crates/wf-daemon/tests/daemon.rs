@@ -565,7 +565,7 @@ async fn a_daemon_follows_a_fork_with_the_history_it_already_has() {
             wf_daemon::PeerOutcome::Synced { received, .. } => {
                 assert!(received <= 1, "the history did not come from the laptop")
             }
-            wf_daemon::PeerOutcome::Unreachable(_) => unreachable!("reached"),
+            wf_daemon::PeerOutcome::NoAnswer(_) => unreachable!("reached"),
         }
     }
     assert!(!followed.history_incomplete());
@@ -1459,7 +1459,7 @@ async fn the_transcript_of_a_device_that_cannot_be_reached_says_so() {
         &laptop_socket,
         workforce,
         session,
-        |copy| matches!(copy, TranscriptCopy::Unreachable { device, .. } if *device == vm.key()),
+        |copy| matches!(copy, TranscriptCopy::NoAnswer { device, .. } if *device == vm.key()),
         b"",
     )
     .await;
