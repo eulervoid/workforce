@@ -18,6 +18,47 @@ fn the_now_tab_shows_what_waits_what_works_and_what_is_flagged() {
     insta::assert_snapshot!(screen(&mut app, 60, 22));
 }
 
+/// A v2 session whose turn is over while its agent works on in the background says what runs
+/// there on its line, and nothing once it is done.
+#[test]
+fn a_session_line_says_what_runs_in_the_background_after_the_turn() {
+    let mut app = app();
+    let coder = app.snapshot.working[0].id;
+    let idle = |seconds, background: serde_json::Value| {
+        update(
+            seconds,
+            serde_json::json!({"sessionUpdate": "state_update", "state": "idle", "background": background}),
+        )
+    };
+    let mut entries = vec![entry(
+        0,
+        wf_harness::Direction::ToAgent,
+        serde_json::json!({"id": 1, "method": "session/prompt", "params": {"prompt": [{"type": "text", "text": "Test it."}]}}),
+    )];
+    for (terminal, command) in [("t1", "cargo test"), ("t2", "cargo clippy")] {
+        entries.push(update(
+            1,
+            serde_json::json!({"sessionUpdate": "terminal_update", "terminalId": terminal, "command": command}),
+        ));
+    }
+    entries.push(idle(
+        2,
+        serde_json::json!([
+            {"type": "terminal", "terminalId": "t1"},
+            {"type": "terminal", "terminalId": "t2"},
+        ]),
+    ));
+    app.transcribed(coder, &entries);
+    let shown = screen(&mut app, 60, 22);
+    assert!(
+        shown.contains("⠋ 2 in the background: cargo test, cargo clippy"),
+        "{shown}"
+    );
+    app.transcribed(coder, &[idle(3, serde_json::json!([]))]);
+    let shown = screen(&mut app, 60, 22);
+    assert!(!shown.contains("in the background"), "{shown}");
+}
+
 /// [`snapshot`] with two mentions on `#spans`, the newer second, and one on `#parse`.
 fn with_mentions() -> Snapshot {
     let mention = |item_seed: u8, title: &str, comment: u8, text: &str| MentionEntry {
