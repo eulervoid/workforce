@@ -746,7 +746,7 @@ fn passes_filters(
         && filters
             .lane
             .as_ref()
-            .is_none_or(|wanted| summary.lane.as_deref() == Some(wanted.as_str()))
+            .is_none_or(|wanted| summary.lane == wanted.as_str())
         && filters
             .priority
             .is_none_or(|wanted| summary.priority == Some(wanted))

@@ -1052,7 +1052,7 @@ pub enum TaskGrouping {
     /// By label, alphabetically; a task with several labels appears under each, and tasks
     /// without one under `unlabeled`.
     Label,
-    /// By lane, alphabetically; tasks without one under `no_lane`.
+    /// By lane, alphabetically; tasks without their own are in the policy's.
     Lane,
     /// By priority, `P0` first; tasks without one under `no_priority`.
     Priority,

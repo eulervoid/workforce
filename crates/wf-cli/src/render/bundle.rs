@@ -159,7 +159,7 @@ mod tests {
                 })
                 .collect(),
             labels: Vec::new(),
-            lane: None,
+            lane: "default".to_string(),
             steps: Some(StepsView { done: 3, total: 3 }),
             bundle: None,
             archived: false,

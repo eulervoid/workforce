@@ -484,7 +484,7 @@ pub(super) fn item_row(seed: u8, title: &str, state: ShownState) -> ItemSummary 
         blocked_by: Vec::new(),
         blocking: Vec::new(),
         labels: Vec::new(),
-        lane: None,
+        lane: "default".to_string(),
         steps: None,
         bundle: None,
         archived: false,

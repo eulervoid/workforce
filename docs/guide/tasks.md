@@ -137,7 +137,8 @@ lists the tasks of one bundle.
   each; with `--group-by bundle`, it shows what is left of each bundle before what is finished
 
 Archived tasks, with `--archived`, come after the live ones in every order, by when they were
-archived.
+archived. The filters and groups treat them as live ones: `--archived --label parser` lists the
+archived tasks with that label too.
 
 ## Bundles
 
