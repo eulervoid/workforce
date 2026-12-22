@@ -317,7 +317,11 @@ backup. The keys are not part of an export: back them up yourself.
 
 A wf that writes a new event version refuses the store of an older one and says so: `an event of
 version 2, written by an older wf`. The workforce is signed again, as a new workforce with new ids,
-on the device that holds its principal key. Keep the older `wf` binary until this is done.
+on the device that holds its principal key. Keep the older `wf` binary until this is done. All 0.1.x
+versions read each other's logs, so an update within 0.1 needs none of this.
+
+This works for a workforce of one principal. One with several members cannot move to a new event
+version yet: keep the `wf` it runs on, or start a new workforce without the history.
 
 1. The new wf reads only the policy the log ran on last, and refuses one it cannot read. Its
    `[types]` become `[tasks]`, which takes the lane, review level and recovery level of the type

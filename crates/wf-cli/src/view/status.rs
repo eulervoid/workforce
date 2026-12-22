@@ -119,6 +119,13 @@ pub enum Flag {
     UnknownPolicyKeys {
         keys: Vec<UnknownKey>,
     },
+    /// Events of the local log that an earlier version admitted and this one refuses.
+    RefusedEvents {
+        count: usize,
+        /// One of them, by the start of its id, and why it is refused.
+        example: String,
+        reason: String,
+    },
     /// A dependency of `from` on `to` that would close a cycle.
     IgnoredDependency {
         from: TaskId,
@@ -181,6 +188,7 @@ impl Flag {
             Flag::AgentWithoutDevice { .. } => "agent no device hosts",
             Flag::UnreadablePolicy { .. } => "unreadable policy",
             Flag::UnknownPolicyKeys { .. } => "policy keys wf does not read",
+            Flag::RefusedEvents { .. } => "events wf refuses",
             Flag::IgnoredDependency { .. } => "dependency cycle",
             Flag::Equivocation { .. } => "equivocation",
             Flag::InviteUsedTwice { .. } => "invite used twice",
@@ -233,6 +241,23 @@ impl Flag {
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
+            Flag::RefusedEvents {
+                count,
+                example,
+                reason,
+            } => format!(
+                "this version of wf refuses {} of the log that an earlier one took in, and leaves out what {}: {example} ({reason}); devices on another version may show more",
+                if *count == 1 {
+                    "an event".to_string()
+                } else {
+                    format!("{count} events")
+                },
+                if *count == 1 {
+                    "it says"
+                } else {
+                    "they say, such as"
+                },
+            ),
             Flag::IgnoredDependency { from, to } => format!(
                 "dependency #{} -> #{} ignored: concurrent links formed a cycle",
                 from.short(),
@@ -281,6 +306,7 @@ impl Flag {
             } => None,
             Flag::Stranded { .. }
             | Flag::UnstaffedReview { .. }
+            | Flag::RefusedEvents { .. }
             | Flag::IgnoredDependency { .. }
             | Flag::Equivocation { .. } => None,
         }
@@ -297,6 +323,7 @@ impl Flag {
             | Flag::AgentWithoutDevice { .. }
             | Flag::UnreadablePolicy { .. }
             | Flag::UnknownPolicyKeys { .. }
+            | Flag::RefusedEvents { .. }
             | Flag::Equivocation { .. }
             | Flag::InviteUsedTwice { .. }
             | Flag::Fork { .. }
@@ -327,6 +354,7 @@ impl fmt::Display for Flag {
             | Flag::AgentWithoutDevice { .. }
             | Flag::Stranded { .. }
             | Flag::UnstaffedReview { .. }
+            | Flag::RefusedEvents { .. }
             | Flag::IgnoredDependency { .. }
             | Flag::Equivocation { .. }
             | Flag::GhUnusable { .. } => write!(formatter, "{what}; `{command}`"),
@@ -719,6 +747,13 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
     if !keys.is_empty() {
         flagged.push(Flag::UnknownPolicyKeys { keys });
     }
+    if let Some((id, reason)) = state.refused_events().next() {
+        flagged.push(Flag::RefusedEvents {
+            count: state.refused_events().count(),
+            example: id.short(),
+            reason: reason.to_string(),
+        });
+    }
     for edge in graph.ignored() {
         flagged.push(Flag::IgnoredDependency {
             from: edge.from,
@@ -982,36 +1017,48 @@ mod tests {
         );
     }
 
+    fn flagged(fixture: &Fixture, state: &State) -> Vec<String> {
+        let view = status(
+            state,
+            &state.dependency_graph(),
+            StatusContext {
+                machine_faults: &MachineFaults::default(),
+                merges: &[],
+                awaited: &[],
+                own: Some(fixture.devices[0].key()),
+                presence: None,
+                now_ms: 0,
+                daemon: true,
+                waiting_on_you: 0,
+                refolded: false,
+                caches: None,
+                checkout_target: None,
+                inbox: &state.inbox(fixture.founder.key()),
+                gh: None,
+            },
+        );
+        view.flagged.iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn stored_events_this_version_refuses_are_flagged_with_the_reason() {
+        let fixture = Fixture::new(1);
+        let mut state = fixture.state();
+        let lost = wf_core::id::TaskId::from_bytes([9; 32]);
+        let refused = fixture.author(&state, 0, 2_000, comment(lost, "lost"));
+        state.replay(&refused).unwrap();
+        let [flag] = &flagged(&fixture, &state)[..] else {
+            panic!("one flag");
+        };
+        assert!(flag.contains(&refused.id().short()), "{flag}");
+        assert!(flag.contains("unknown item"), "{flag}");
+    }
+
     #[test]
     fn keys_of_the_policy_this_version_does_not_read_are_flagged() {
         let fixture = Fixture::new(1);
         let mut state = fixture.state();
-        let flagged = |state: &State| {
-            let view = status(
-                state,
-                &state.dependency_graph(),
-                StatusContext {
-                    machine_faults: &MachineFaults::default(),
-                    merges: &[],
-                    awaited: &[],
-                    own: Some(fixture.devices[0].key()),
-                    presence: None,
-                    now_ms: 0,
-                    daemon: true,
-                    waiting_on_you: 0,
-                    refolded: false,
-                    caches: None,
-                    checkout_target: None,
-                    inbox: &state.inbox(fixture.founder.key()),
-                    gh: None,
-                },
-            );
-            view.flagged
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(flagged(&state), Vec::<String>::new());
+        assert_eq!(flagged(&fixture, &state), Vec::<String>::new());
         let newer = format!(
             "{}\n[claim]\nlease = \"5m\"\n",
             wf_core::policy::DEFAULT_POLICY_TOML
@@ -1020,7 +1067,7 @@ mod tests {
         fixture.apply(&mut state, 0, 2_000, body);
         assert_eq!(state.policy().unwrap().source, newer);
         assert_eq!(
-            flagged(&state),
+            flagged(&fixture, &state),
             [
                 "this version of wf does not read the key `claim` of the policy; update wf if a \
                  newer one set the policy, or remove what it does not read with `wf policy edit`"

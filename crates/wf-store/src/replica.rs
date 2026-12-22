@@ -6,19 +6,32 @@ use wf_core::hlc::HLC_TOLERANCE_MS;
 use wf_core::id::{EventId, WorkforceId};
 use wf_core::identity::{Actor, DeviceSigner};
 use wf_core::refs::PARSER_VERSION;
-use wf_core::state::{BuildError, Disposition, Received, State, Trust};
+use wf_core::state::{BuildError, Disposition, FOLD_VERSION, Received, State, Trust};
 use wf_core::sync::BatchReceived;
-use wf_core::validate::{Invalid, PolicyViolation};
+use wf_core::validate::{Invalid, PolicyViolation, ReplayError};
 
 use crate::history::HistorySource;
-use crate::store::{Commit, EventStore, PendingChange, SnapshotChange, StoreError};
+use crate::store::{Commit, EventStore, PendingChange, SnapshotChange, StoreError, WF_VERSION};
 
 /// A snapshot is written once this many events have been applied since the last one.
 pub const SNAPSHOT_INTERVAL: usize = 256;
 
 /// Bumped whenever the serialized shape of [`State`] changes. Snapshots are a cache: a mismatch
 /// discards the snapshot and refolds from the log.
-const SNAPSHOT_FORMAT: u32 = 31;
+const SNAPSHOT_FORMAT: u32 = 32;
+
+/// What a snapshot depends on besides the log. The version of wf covers what a release changed;
+/// the others what changed between two builds of one version.
+type SnapshotKey = (u32, u16, u32, String);
+
+fn snapshot_key() -> SnapshotKey {
+    (
+        SNAPSHOT_FORMAT,
+        PARSER_VERSION,
+        FOLD_VERSION,
+        WF_VERSION.to_owned(),
+    )
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum ReceiveError {
@@ -73,7 +86,8 @@ pub struct Replica<S: EventStore> {
 
 impl<S: EventStore> Replica<S> {
     /// Loads the latest usable snapshot and replays the events written after it. The replica is
-    /// for workforce `expected` and refuses the genesis of any other.
+    /// for workforce `expected` and refuses the genesis of any other. A stored event that this
+    /// version refuses does not keep the store from opening: [`State::refused_events`] lists it.
     pub fn open(store: S, expected: WorkforceId) -> Result<Self, StoreError> {
         let loaded = load_snapshot(&store)?;
         Self::fold(store, loaded, expected)
@@ -95,19 +109,16 @@ impl<S: EventStore> Replica<S> {
 
         let unseen = store.log_since(snapshot_event_count as u64)?;
         let replayed = unseen.len();
-        for event in unseen {
-            state.receive(event, Trust::Stored).map_err(|error| {
-                if let Invalid::WrongWorkforce(found) = error {
-                    StoreError::WrongWorkforce { expected, found }
-                } else {
+        for event in &unseen {
+            state.replay(event).map_err(|error| match error {
+                ReplayError::Refused {
+                    invalid: Invalid::WrongWorkforce(found),
+                    ..
+                } => StoreError::WrongWorkforce { expected, found },
+                ReplayError::Refused { .. } | ReplayError::MissingParent(_) => {
                     StoreError::Inconsistent(wf_core::error_chain(&error))
                 }
             })?;
-        }
-        if state.pending_events().next().is_some() {
-            return Err(StoreError::Inconsistent(
-                "stored events are missing their parents".into(),
-            ));
         }
 
         let mut replica = Self {
@@ -379,11 +390,7 @@ impl<S: EventStore> Replica<S> {
     }
 
     fn snapshot(&self) -> Result<Vec<u8>, StoreError> {
-        Ok(wf_core::encoding::encode(&(
-            SNAPSHOT_FORMAT,
-            PARSER_VERSION,
-            &self.state,
-        ))?)
+        Ok(wf_core::encoding::encode(&(snapshot_key(), &self.state))?)
     }
 
     fn write_snapshot(&mut self) -> Result<(), StoreError> {
@@ -402,13 +409,13 @@ fn load_snapshot<S: EventStore>(store: &S) -> Result<Option<State>, StoreError> 
     let Some(stored) = store.snapshot()? else {
         return Ok(None);
     };
-    let Ok((format, parser, state)) = wf_core::encoding::decode::<(u32, u16, State)>(&stored)
-    else {
-        return Ok(None);
-    };
-    if format != SNAPSHOT_FORMAT || parser != PARSER_VERSION {
+    let key = wf_core::encoding::decode_leading::<SnapshotKey>(&stored);
+    if !key.is_ok_and(|key| key == snapshot_key()) {
         return Ok(None);
     }
+    let Ok((_, state)) = wf_core::encoding::decode::<(SnapshotKey, State)>(&stored) else {
+        return Ok(None);
+    };
     let position = state.event_count() as u64;
     if position > store.log_len()? {
         return Ok(None);
@@ -452,8 +459,8 @@ mod tests {
     }
 
     const GOLDEN_SNAPSHOT: (u32, usize, &str) = (
-        31,
-        21059,
-        "gkjh24646dhx55k4ginpp2o7awtbudbgatdvlpp2otmdv5jbcs7a",
+        32,
+        21330,
+        "7ffz5a2uq3itjbggkbp7zvzb3doojbhydz47j7ds5hqqtjy7b6fa",
     );
 }

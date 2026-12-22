@@ -44,9 +44,9 @@ pub fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, EncodingError> {
     }
 }
 
-/// Decodes the value the bytes start with and leaves the rest unread: for the version of an
-/// event, which says how to read what follows it.
-pub(crate) fn decode_leading<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, EncodingError> {
+/// Decodes the value the bytes start with and leaves the rest unread: for a version that says how
+/// to read what follows it.
+pub fn decode_leading<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, EncodingError> {
     Ok(postcard::take_from_bytes(bytes)?.0)
 }
 

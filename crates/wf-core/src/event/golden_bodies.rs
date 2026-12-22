@@ -72,6 +72,10 @@ fn body_tag(event: &Event) -> u16 {
 fn every_tag_decodes_from_its_golden_event_and_encodes_to_the_same_bytes() {
     for (tag, bytes) in fixture_lines() {
         let event = Event::decode(&bytes).unwrap_or_else(|error| panic!("tag {tag}: {error}"));
+        assert!(
+            !matches!(event.content.body, EventBody::Unknown { .. }),
+            "tag {tag}: the payload no longer decodes"
+        );
         assert_eq!(
             body_tag(&event),
             tag,
@@ -98,6 +102,23 @@ fn every_tag_has_a_golden_event() {
         );
     }
 }
+
+/// A body or a variant that is new here was skipped by the version before, whose snapshots lack
+/// what it says.
+#[test]
+fn a_new_golden_event_comes_with_a_new_fold_version() {
+    assert_eq!(
+        (
+            crate::state::FOLD_VERSION,
+            EventId::of(FIXTURE.as_bytes()).to_string().as_str()
+        ),
+        GOLDEN_FIXTURE,
+        "golden_bodies.txt changed. Bump `FOLD_VERSION` in state.rs, then update `GOLDEN_FIXTURE` \
+         here to what this test prints"
+    );
+}
+
+const GOLDEN_FIXTURE: (u32, &str) = (1, "7mekkzziv2myxpmny72uejvbpkbcjpbzvdazsugxsmjj6pqblyca");
 
 fn bodies() -> Vec<EventBody> {
     let principal = PrincipalSigner::from_bytes(&[1; 32]).unwrap();

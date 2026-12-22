@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::path::Path;
 use std::thread::sleep;
 use std::time::Duration;
@@ -10,7 +11,9 @@ use wf_core::event::Event;
 use wf_core::id::{EventId, HashId};
 use wf_core::identity::DeviceKey;
 
-use crate::store::{Commit, EventStore, PendingChange, SnapshotChange, StoreError};
+use crate::store::{
+    Commit, EventStore, PendingChange, STORE_FORMAT, SnapshotChange, StoreError, WF_VERSION,
+};
 
 const EVENTS: TableDefinition<[u8; 32], &[u8]> = TableDefinition::new("events");
 /// `(author, seq)` to the ids of the events there: more than one when a feed has equivocated.
@@ -22,6 +25,11 @@ const PENDING: TableDefinition<[u8; 32], &[u8]> = TableDefinition::new("pending"
 const META: TableDefinition<&str, &[u8]> = TableDefinition::new("meta");
 /// The row of [`META`] that holds the snapshot.
 const SNAPSHOT: &str = "snapshot";
+/// The row of [`META`] that holds the format, as a little-endian `u32`. Every version has to read
+/// this row and the next one, so neither ever changes.
+const FORMAT: &str = "format";
+/// The row of [`META`] that holds the version of the wf that opened the store last, as text.
+const WRITTEN_BY: &str = "written_by";
 /// Where stores written before the snapshot moved into [`META`] kept it; removed on open.
 const OLD_SNAPSHOTS: TableDefinition<[u8; 32], &[u8]> = TableDefinition::new("snapshots");
 const OLD_LATEST_SNAPSHOT: &str = "latest_snapshot";
@@ -73,16 +81,47 @@ impl RedbStore {
         Ok(store)
     }
 
+    /// Refuses a store of another format before anything in it changes.
     fn create_tables(&self) -> Result<(), StoreError> {
         let transaction = self.database.begin_write()?;
-        transaction.open_table(EVENTS)?;
+        {
+            let mut meta = transaction.open_table(META)?;
+            check_format(&meta)?;
+            // A store from before the format was recorded may hold events of an older version.
+            // It is not of this format then, and reading its log says so.
+            let events = transaction.open_table(EVENTS)?;
+            let log = transaction.open_table(LOG)?;
+            let first = log.first()?.map(|(_, id)| id.value());
+            let first = first.map(|id| events.get(id)).transpose()?.flatten();
+            if first.is_none_or(|bytes| Event::decode(bytes.value()).is_ok()) {
+                meta.insert(FORMAT, STORE_FORMAT.to_le_bytes().as_slice())?;
+                meta.insert(WRITTEN_BY, WF_VERSION.as_bytes())?;
+            }
+        }
         transaction.open_multimap_table(FEEDS)?;
-        transaction.open_table(LOG)?;
         transaction.open_table(PENDING)?;
         transaction.open_table(META)?.remove(OLD_LATEST_SNAPSHOT)?;
         transaction.delete_table(OLD_SNAPSHOTS)?;
         transaction.commit()?;
         Ok(())
+    }
+}
+
+fn check_format(meta: &impl ReadableTable<&'static str, &'static [u8]>) -> Result<(), StoreError> {
+    let Some(format) = meta.get(FORMAT)? else {
+        return Ok(());
+    };
+    let format = <[u8; 4]>::try_from(format.value())
+        .map(u32::from_le_bytes)
+        .map_err(|_| StoreError::Inconsistent("the format of the store is not a number".into()))?;
+    let written_by = meta.get(WRITTEN_BY)?.map_or_else(
+        || "of an unknown version".to_string(),
+        |version| String::from_utf8_lossy(version.value()).into_owned(),
+    );
+    match format.cmp(&STORE_FORMAT) {
+        Ordering::Less => Err(StoreError::OlderFormat { format, written_by }),
+        Ordering::Equal => Ok(()),
+        Ordering::Greater => Err(StoreError::NewerFormat { format, written_by }),
     }
 }
 

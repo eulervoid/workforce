@@ -260,10 +260,32 @@ struct EventContent {
   `counter == u32::MAX`, so every admitted event has a successor. A device whose floor leaves no
   successor refuses to author (`ClockExhausted`) instead of overflowing.
 * `deps` records events, not item relations: those (`depends_on`) are links in bodies.
-* **Unknown body tags** are stored, relayed and ignored by the fold, so newer peers can add bodies.
+* **Unknown bodies** are stored, relayed byte for byte and ignored by the fold, so newer peers can
+  add bodies, and variants to the enums in them: a body is unknown when its tag is, or when its
+  payload does not decode. What builds on one, such as a comment on a task this version could not
+  read, is refused until wf is updated; sync then offers it again.
 * **Equivocation:** two events with the same `(author, seq)` prove misbehaviour, or a machine
   restored from a backup. Both are admitted, stored, relayed and folded, so peers converge whatever
   they saw first; the device is flagged. A device whose own feed is flagged refuses to author.
+
+### What 0.1 promises about the log
+
+Every 0.1.x reads the log of every other 0.1.x: they all write event version 5. So within an event
+version:
+
+* The envelope and the layout of every body stay. An enum in a body only gains variants, at its end,
+  and a new body takes a new tag. A version that lacks one carries the event as an unknown body, and
+  counts what it says once wf is updated.
+* Admission does not get stricter for the bodies there are: a new restriction is an authoring check.
+  Otherwise a device that joins with the later version refuses an event its peers hold, and
+  everything written after it waits for good. (Replay, below, only helps a device that has the event.)
+
+Nothing is promised beyond that: a version after 0.1 may bring a new event version, and then does not
+open the store of an older one. A workforce of one principal gets there by signing its log again
+(below). **A workforce with several members cannot yet**: one feed of one device cannot hold the
+events of another principal, so `wf import --resign` refuses its log. It stays on the version it has,
+or starts a new workforce without its history. How it moves has to be settled before the first event
+version after 0.1 (section 17.7).
 
 ### Encoding: postcard
 
@@ -369,11 +391,17 @@ trait. Debugging needs no SQL: `wf export | jq`.
 | `feeds` | `(author, seq)` → event ids (multimap: several only after equivocation) |
 | `log` | position → event id, in the order events were applied |
 | `pending` | event id → event waiting for its parents |
-| `meta` | `snapshot` → `(format, ref parser version, State)` |
+| `meta` | `format` → the store's format, a little-endian `u32`; `written_by` → the version of the wf that opened it last; `snapshot` → `(key, State)` |
 
 The snapshot is a cache, written every `max(256, events / 8)` events in the same transaction as the
-appends it covers. Any mismatch of format or parser version, or with the log, discards it and the
-state is refolded. Comment text stays in the log and loads on demand.
+appends it covers. Its key is the snapshot format, the ref parser version, the fold version (bumped
+when wf learns a body or a variant, or changes a rule of admission or of the fold) and the version of
+wf. Any mismatch of the key, or with the log, discards it and the state is refolded, so an event an
+older version skipped counts as soon as a version that reads it opens the store. Comment text stays in the log and loads on demand.
+
+The store's format covers its tables and the event version of what is in them. A wf refuses a store
+of another format before it changes anything, and names both formats and both versions of wf. A store
+without the row is from before it was recorded, and gets it if its events are of this version.
 
 **Export** (`wf export`): one JSON line per event in log order, `{id, kind, content, event}`, where
 `event` is the signed encoding in base64. **Import** (`wf import`) reads only `event`, so it
@@ -441,6 +469,11 @@ actor's principal; no item links to itself; the comments a `Commented` resolves 
   check depends on the receiver's clock, so it is the one admission rule that is not a function of
   the causal past; the maxima above are, and are refused for good. Replay from the local store
   applies no tolerance.
+* **Replay** of the local store checks the rules again, without signatures. An event this version
+  refuses and an earlier one admitted is kept, sent to peers and recorded in its feed, so what
+  follows it is admitted, but what it says is left out of the state. `wf status` flags it with the
+  reason. Only a refused genesis, refused history that a fork still needs, or an event of another
+  workforce keeps the store from opening.
 * Events with missing parents wait in a **pending set** (at most 10,000, including events waiting
   on a fork's history, which first need a bound device of their actor's principal, or a
   `DeviceBound` or `MemberJoined` at `seq` 1; a device bound only later is refused, and sync offers its events again once
@@ -2434,7 +2467,9 @@ when the daemon sends approved work back after a conflict. Keys are in `docs/gui
 6. Batching several approved items into one checked merge, if checks get slow. Not before it hurts.
 7. *Settled:* one tag per body, in its current layout; no version byte per body and no tags kept for
    older layouts. A change of a layout is a new event version, and a log of an older version is signed
-   again with `wf import --resign` (section 6) while the log is small and has one principal.
+   again with `wf import --resign` (section 6) while the log is small and has one principal. 0.1 keeps
+   the freedom to break the log after it: only 0.1.x versions promise to read each other's. *Open:*
+   how a workforce with several members gets to a new event version, to be settled before there is one.
 8. Prior art to read before M7: Radicle, p2panda, Keyhive, Matrix state resolution.
 9. *Settled:* checks never run outside the sandbox: at the merge, as at submission, they run in
    `[sandbox]`, so code that only another agent reviewed never runs with the principal's privileges.

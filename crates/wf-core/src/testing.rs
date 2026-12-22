@@ -1047,6 +1047,10 @@ pub fn golden_state() -> State {
     act(&mut state, 0, 8_002, announcement);
     let bound_policy = fixture.policy_set(&state, 0, 8_004, &fork_founder, DEFAULT_POLICY_TOML);
     act(&mut state, 0, 8_004, bound_policy);
+    // Another version admitted a comment on an item that is not there.
+    let refused = comment(ItemId::from_bytes([99; 32]), "Lost");
+    let refused = fixture.author_as(&state, 0, fork_actor.clone(), 8_005, refused);
+    state.replay(&refused).unwrap();
     state
 }
 
@@ -1119,6 +1123,7 @@ mod tests {
         assert!(!workforce.sessions.is_empty());
         assert!(!workforce.sessions_by_item.is_empty());
         assert!(!workforce.lifted_holds.is_empty());
+        assert!(state.refused_events().next().is_some());
         assert!(!state.holds().is_empty());
         assert!(
             workforce

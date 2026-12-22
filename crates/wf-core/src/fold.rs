@@ -22,12 +22,26 @@ use crate::target::{self, MoveCause, TargetMove};
 impl State {
     /// Applies an event that [`State::receive`] has admitted.
     pub(crate) fn apply(&mut self, event: &Event, id: EventId, origin: Origin) {
-        let content = &event.content;
-        let stamp = Stamp {
-            hlc: content.hlc,
-            id,
-        };
+        self.record_in_feed(event, id);
+        match origin {
+            Origin::History => self.take_in_history(event, id),
+            Origin::Own => {
+                self.record_head(event, id);
+                self.fold_own(event, id);
+            }
+        }
+    }
 
+    /// Records a stored event that this version refuses, for `reason`, without folding its body:
+    /// the feed goes on from it and what follows it finds its parent.
+    pub(crate) fn record_refused(&mut self, event: &Event, id: EventId, reason: String) {
+        self.record_in_feed(event, id);
+        self.record_head(event, id);
+        self.refused.insert(id, reason);
+    }
+
+    fn record_in_feed(&mut self, event: &Event, id: EventId) {
+        let content = &event.content;
         self.known.insert(
             id,
             Known {
@@ -49,15 +63,21 @@ impl State {
             .entry(content.author)
             .or_insert_with(Feed::new)
             .record(head, content.prev, around);
-        if origin == Origin::History {
-            self.take_in_history(event, id);
-            return;
-        }
+    }
+
+    fn record_head(&mut self, event: &Event, id: EventId) {
         for parent in event.causal_parents() {
             self.heads.remove(&parent);
         }
         self.heads.insert(id);
+    }
 
+    fn fold_own(&mut self, event: &Event, id: EventId) {
+        let content = &event.content;
+        let stamp = Stamp {
+            hlc: content.hlc,
+            id,
+        };
         if let EventBody::Genesis(signed) = &content.body {
             let genesis = &signed.statement;
             let mut members = BTreeMap::new();
