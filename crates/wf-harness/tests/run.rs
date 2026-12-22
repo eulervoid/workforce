@@ -746,3 +746,61 @@ async fn a_cancel_between_turns_does_not_cancel_the_next_turn() {
         conversation.close().await.unwrap();
     }
 }
+
+/// The count of the transcript of the fake agent following `script` in `protocol`, one turn for
+/// each of `prompts`.
+async fn count_script(
+    protocol: Protocol,
+    script: &str,
+    prompts: usize,
+) -> wf_harness::usage::Count {
+    let directory = tempfile::tempdir().unwrap();
+    let buffer = SharedBuffer::default();
+    let mut conversation = Conversation::start(launch(
+        protocol,
+        scripted_agent(&directory, script),
+        &directory,
+        buffer.clone(),
+    ))
+    .await
+    .unwrap();
+    for _ in 0..prompts {
+        let _ = tokio::time::timeout(DEADLINE, conversation.prompt("go"))
+            .await
+            .unwrap();
+    }
+    conversation.close().await.unwrap();
+    wf_harness::usage::count(&buffer.entries())
+}
+
+#[tokio::test]
+async fn usage_and_tool_time_count_the_same_in_v1_and_v2() {
+    // Each tool call runs until its turn ends, after the sleep, so that it takes time.
+    let script = "tool read\nsubagent helping out\nusage 100 20 0.5\nsh sleep 0.05\nturn\n\
+                  tool build\nsh sleep 0.05\nusage 10 5 0.25\nturn\nlimit";
+    let [v1, v2] = [
+        count_script(Protocol::V1, script, 3).await,
+        count_script(Protocol::V2, script, 3).await,
+    ];
+    for counted in [&v1, &v2] {
+        assert_eq!(counted.usage.turns, 3);
+        assert_eq!(counted.usage.turns_without_tokens, 1);
+        assert_eq!(counted.usage.tool_calls, 2);
+        assert_eq!(
+            counted.usage.cost,
+            std::collections::BTreeMap::from([("USD".into(), 250_000)]),
+            "the last cost of the connection"
+        );
+        assert!(counted.tool_time.total_ms >= 100, "{:?}", counted.tool_time);
+        assert!(counted.usage.turn_time_ms >= counted.tool_time.total_ms);
+    }
+    // Only the clock differs between the two runs.
+    let without_time = |counted: &wf_harness::usage::Count| {
+        let mut usage = counted.usage.clone();
+        usage.turn_time_ms = 0;
+        let kinds: Vec<_> = counted.tool_time.by_kind.keys().copied().collect();
+        let commands: Vec<_> = counted.tool_time.by_command.keys().cloned().collect();
+        (usage, kinds, commands)
+    };
+    assert_eq!(without_time(&v2), without_time(&v1));
+}
