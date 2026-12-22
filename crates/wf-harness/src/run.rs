@@ -575,7 +575,10 @@ struct Shared {
     /// The terminals, tool calls and subagents of the session, and what its latest state listed
     /// as running in the background (v2).
     tracked: Mutex<Tracked>,
-    /// What the session runs in the background, as [`Conversation::background`] tells it.
+    /// What the session runs in the background, as [`Conversation::background`] tells it. Only
+    /// the task that runs the turns sets it, as it takes in each state: a turn the agent takes up
+    /// by itself is told before the list it comes with, so [`Conversation::settle`] never sees
+    /// an empty list without the turn that started with it.
     background: watch::Sender<Background>,
     /// Whether the prompt of the turn that runs was sent and not accepted yet (v1): the agent
     /// accepts it with its first update that works on the turn, or with its answer.
@@ -669,14 +672,24 @@ impl Shared {
 
     /// Takes in an update of the session itself (v2).
     fn track(&self, update: &v2::SessionUpdate) {
-        let mut tracked = self
-            .tracked
+        self.tracked
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        tracked.note(update);
-        if let v2::SessionUpdate::StateUpdate(_) = update {
-            self.background.send_replace(tracked.background());
-        }
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .note(update);
+    }
+
+    /// What runs in the background, as the latest state said (v2).
+    fn tracked_background(&self) -> Background {
+        self.tracked
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .background()
+    }
+
+    /// Tells what runs in the background as of `state`, and gives its update (v2).
+    fn take_in(&self, state: State) -> v2::StateUpdate {
+        self.background.send_replace(state.background);
+        state.update
     }
 
     /// The background work of the session that wf may cancel (v2).
@@ -759,6 +772,12 @@ struct Driver {
     done: Option<oneshot::Sender<Result<(), Error>>>,
     /// Told of the turns the agent takes up by itself (v2).
     unprompted: mpsc::UnboundedSender<Unprompted>,
+}
+
+/// A state of the session (v2), with what its list said runs in the background.
+struct State {
+    update: v2::StateUpdate,
+    background: Background,
 }
 
 /// A turn the agent took up by itself, without a prompt (v2).
@@ -976,7 +995,7 @@ fn client_v2(
     driver: Arc<tokio::sync::Mutex<Driver>>,
     permissions: Arc<dyn Permissions>,
 ) -> impl ConnectTo<Agent> {
-    let (states, mut incoming_states) = mpsc::unbounded_channel::<v2::StateUpdate>();
+    let (states, mut incoming_states) = mpsc::unbounded_channel::<State>();
     let notified = Arc::clone(&shared);
     let asked = Arc::clone(&shared);
     Client
@@ -1001,7 +1020,10 @@ fn client_v2(
                         matches!(state, v2::StateUpdate::RequiresAction(_)),
                         Ordering::SeqCst,
                     );
-                    let _ = states.send(state);
+                    let _ = states.send(State {
+                        update: state,
+                        background: shared.tracked_background(),
+                    });
                 }
                 Ok(())
             },
@@ -1068,7 +1090,7 @@ async fn run_v2(
     initialized: Result<v2::InitializeResponse, agent_client_protocol::Error>,
     driver: &mut Driver,
     shared: &Shared,
-    states: &mut mpsc::UnboundedReceiver<v2::StateUpdate>,
+    states: &mut mpsc::UnboundedReceiver<State>,
 ) -> Result<(), Error> {
     let opened = match initialized {
         Ok(_) => open_v2(connection, driver, shared).await,
@@ -1092,14 +1114,17 @@ async fn run_v2(
                 None => break,
             },
             Some(state) = states.recv() => {
-                if let v2::StateUpdate::Idle(_) = state {
+                if let v2::StateUpdate::Idle(_) = state.update {
+                    shared.take_in(state);
                     continue;
                 }
+                // Told before the list it comes with, which may be empty.
                 let _ = driver.unprompted.send(Unprompted::Started);
+                shared.take_in(state);
                 shared.begin_unprompted(&mut cancelled_turn);
                 let stop = shared
                     .wait(
-                        unprompted_turn_end(states),
+                        unprompted_turn_end(states, shared),
                         &mut cancelled_turn,
                         cancel,
                         driver.silence_limit,
@@ -1117,7 +1142,9 @@ async fn run_v2(
         };
         let cancelled_early = shared.begin(&turn, &mut cancelled_turn);
         // States from before the prompt are not about its turn.
-        while states.try_recv().is_ok() {}
+        while let Ok(state) = states.try_recv() {
+            shared.take_in(state);
+        }
         let request = connection
             .send_request(v2::PromptRequest::new(
                 session_id.clone(),
@@ -1171,10 +1198,11 @@ async fn cancel_background(
 
 /// The end of a turn the agent took up by itself: its next `idle`.
 async fn unprompted_turn_end(
-    states: &mut mpsc::UnboundedReceiver<v2::StateUpdate>,
+    states: &mut mpsc::UnboundedReceiver<State>,
+    shared: &Shared,
 ) -> Result<StopReason, Error> {
     while let Some(state) = states.recv().await {
-        if let v2::StateUpdate::Idle(idle) = state {
+        if let v2::StateUpdate::Idle(idle) = shared.take_in(state) {
             return stop_of(idle);
         }
     }
@@ -1186,7 +1214,7 @@ async fn unprompted_turn_end(
 /// the prompt was accepted or the agent said it was working; one before is left over from before.
 async fn turn_end_v2(
     request: impl Future<Output = Result<v2::PromptResponse, agent_client_protocol::Error>>,
-    states: &mut mpsc::UnboundedReceiver<v2::StateUpdate>,
+    states: &mut mpsc::UnboundedReceiver<State>,
     shared: &Shared,
 ) -> Result<StopReason, Error> {
     tokio::pin!(request);
@@ -1200,7 +1228,7 @@ async fn turn_end_v2(
                 accepted = true;
                 shared.accept();
             }
-            Some(state) = states.recv() => match state {
+            Some(state) = states.recv() => match shared.take_in(state) {
                 v2::StateUpdate::Idle(idle) => {
                     if accepted || working {
                         stop = Some(stop_of(idle));

@@ -915,6 +915,31 @@ async fn a_turn_the_agent_takes_up_by_itself_is_what_it_settles_with() {
     conversation.close().await.unwrap();
 }
 
+/// The agent takes up a turn as its background command exits, with a state whose list is empty:
+/// once the list says nothing runs, settling waits for that turn, not for nothing.
+/// On more than one thread, as the daemon runs, settling sees the list as soon as it is told.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_empty_list_of_a_turn_the_agent_takes_up_does_not_settle_it_idle() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut conversation = start_v2(
+        &directory,
+        &format!("background {UNTIL_RELEASED}\nturn\nwake\nhang"),
+        SharedBuffer::default(),
+    )
+    .await;
+    conversation.reply("test").await.unwrap();
+    let mut background = conversation.background();
+    std::fs::write(directory.path().join("release"), "").unwrap();
+    tokio::time::timeout(DEADLINE, background.wait_for(|work| !work.is_running()))
+        .await
+        .expect("the background command ends")
+        .unwrap();
+    // The agent hangs in its own turn: settling waits for it.
+    let settled = tokio::time::timeout(Duration::ZERO, conversation.settle()).await;
+    assert!(settled.is_err(), "settled with {settled:?}");
+    conversation.close().await.unwrap();
+}
+
 #[tokio::test]
 async fn a_turn_the_agent_takes_up_by_itself_counts_with_its_tokens_and_time() {
     let directory = tempfile::tempdir().unwrap();
