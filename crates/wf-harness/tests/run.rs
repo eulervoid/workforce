@@ -343,6 +343,21 @@ async fn the_models_an_agent_offers_are_read_from_a_new_session() {
     );
 }
 
+#[tokio::test]
+async fn the_models_are_read_from_an_agent_that_exits_with_an_error_when_it_is_stopped() {
+    let directory = tempfile::tempdir().unwrap();
+    let script = directory.path().join("script");
+    std::fs::write(&script, "unclean").unwrap();
+    let models = wf_harness::models(
+        fake_agent().env("FAKE_AGENT_SCRIPT", script.to_str().unwrap()),
+        directory.path().to_path_buf(),
+    )
+    .await
+    .unwrap();
+    let values: Vec<&str> = models.iter().map(|model| model.value.as_str()).collect();
+    assert_eq!(values, ["fast", "deep"]);
+}
+
 async fn model_of_a_new_session(protocol: Protocol, model: Option<&str>) -> Option<String> {
     let directory = tempfile::tempdir().unwrap();
     let conversation = Conversation::start(Launch {

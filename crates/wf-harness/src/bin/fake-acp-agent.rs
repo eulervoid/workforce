@@ -37,6 +37,8 @@
 //! - `turn`: ends the turn.
 //! - `unstartable`, as the first line: exits before it answers `initialize`, as a harness that is
 //!   not installed.
+//! - `unclean`, as the first line: exits with an error once its standard input closes, as a harness
+//!   that was still writing when the connection ended.
 //!
 //! In `sh`, `wf` and `permission` lines, `{item}` is the item named in the prompt, as in
 //! `item #k3f9ab`.
@@ -847,9 +849,16 @@ fn main() -> Result<(), Error> {
     if std::env::var("FAKE_AGENT_PROTOCOL").as_deref() != Ok("v1") {
         router = router.with_v2(scripted!(Agent.v2(), v2, V2, script(&path)));
     }
-    tokio::runtime::Builder::new_multi_thread()
+    let served = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .unwrap()
-        .block_on(router.connect_to(Stdio::new()))
+        .block_on(router.connect_to(Stdio::new()));
+    if operations
+        .first()
+        .is_some_and(|operation| operation == "unclean")
+    {
+        std::process::exit(1);
+    }
+    served
 }

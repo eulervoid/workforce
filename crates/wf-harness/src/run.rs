@@ -236,9 +236,11 @@ fn choose_model(options: &[ModelOption], wanted: &str) -> Result<(String, String
 }
 
 /// Starts the agent, opens a session in `directory` to read the models it offers, and stops it
-/// again without prompting it.
+/// again without prompting it. Once the models are read, how the agent exits does not matter: one
+/// that is still sending an update when its connection closes may exit with an error.
 pub async fn models(agent: AcpAgentConfig, directory: PathBuf) -> Result<Vec<Model>, Error> {
-    let models = Client
+    let (offer, mut offered) = oneshot::channel();
+    let stopped = Client
         .v1()
         .connect_with(
             spawned(agent),
@@ -252,7 +254,7 @@ pub async fn models(agent: AcpAgentConfig, directory: PathBuf) -> Result<Vec<Mod
                     .block_task()
                     .await?;
                 let options = session.config_options.as_deref().unwrap_or_default();
-                Ok(model_options(options)
+                let models = model_options(options)
                     .into_iter()
                     .flat_map(|option| {
                         option.choices.into_iter().map(move |(value, name)| Model {
@@ -261,11 +263,20 @@ pub async fn models(agent: AcpAgentConfig, directory: PathBuf) -> Result<Vec<Mod
                             name,
                         })
                     })
-                    .collect())
+                    .collect();
+                // The receiver outlives the connection.
+                let _ = offer.send(models);
+                Ok(())
             },
         )
-        .await?;
-    Ok(models)
+        .await;
+    match offered.try_recv() {
+        Ok(models) => Ok(models),
+        Err(_) => {
+            stopped?;
+            Err(Error::ExitedBeforeOpen)
+        }
+    }
 }
 
 /// How wf introduces itself to an agent.
