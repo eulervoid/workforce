@@ -113,7 +113,13 @@ fn turns(transcript: &str) -> Vec<Vec<String>> {
                 turns.last_mut().unwrap().push(format!("{reason:?}"));
                 turns.push(Vec::new());
             }
-            _ => {}
+            Block::Prompt { .. }
+            | Block::Answer { .. }
+            | Block::Prose { .. }
+            | Block::Log(_)
+            | Block::Plan(_)
+            | Block::Error { .. }
+            | Block::Changes { .. } => {}
         }
     }
     turns.pop();
@@ -147,7 +153,14 @@ fn outline(block: &Block) -> String {
                 .collect();
             format!("Subagent [{}]", calls.join(", "))
         }
-        _ => unreachable!("only calls and subagents"),
+        Block::Prompt { .. }
+        | Block::Answer { .. }
+        | Block::Prose { .. }
+        | Block::Log(_)
+        | Block::Plan(_)
+        | Block::Error { .. }
+        | Block::Footer { .. }
+        | Block::Changes { .. } => unreachable!("only calls and subagents"),
     }
 }
 
