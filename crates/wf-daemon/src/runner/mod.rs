@@ -463,12 +463,16 @@ impl Daemon {
             .await
     }
 
-    /// The config of this machine, read anew so that edits apply to the next session.
+    /// The config of this machine, read anew so that edits apply to the next session. A config
+    /// that cannot be read is remembered as a machine fault until a read finds it fixed.
     pub(crate) fn machine_config(&self) -> Result<MachineConfig, MachineConfigError> {
-        match &self.launch.machine_config {
+        let config = match &self.launch.machine_config {
             Some(path) => MachineConfig::load(path),
             None => Ok(MachineConfig::default()),
-        }
+        };
+        self.faults
+            .note_config_read(config.as_ref().err().map(ToString::to_string));
+        config
     }
 
     /// Writes an event as the device. `actor` says on whose behalf.

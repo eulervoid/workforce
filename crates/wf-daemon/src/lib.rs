@@ -49,8 +49,9 @@ use wf_store::{ForkError, HistorySource, RedbStore, Replica, StoreError};
 
 pub use data_dir::DataDir;
 pub use faults::{
-    CannotMerge, ForgeUnusable, HarnessAtFault, MERGE_RETRY_MAX, MachineFaults, OriginUnreachable,
-    OutOfSpace, PushNotOnOrigin, RETRY_HARNESS, Retry, RewrittenOrigin, UnrelatedTarget,
+    CannotMerge, ConfigAtFault, ConfigFault, ForgeUnusable, HarnessAtFault, MERGE_RETRY_MAX,
+    MachineFaults, OriginUnreachable, OutOfSpace, PushNotOnOrigin, RETRY_HARNESS, Retry,
+    RewrittenOrigin, UnrelatedTarget,
 };
 pub use git_service::{FetchError, run_git_bridge};
 pub use open_files::raise_open_file_limit;
@@ -172,6 +173,9 @@ pub(crate) struct Loaded {
     pub(crate) ask_forge: tokio::sync::Notify,
     /// `<wf>/git`, kept once it is opened: opening it runs git.
     pub(crate) bare: std::sync::OnceLock<wf_vcs::GitCli>,
+    /// The sessions an earlier daemon left live that wait for the machine config to be fixed
+    /// before they resume, rather than end for it.
+    pub(crate) unresumed: std::sync::Mutex<std::collections::BTreeSet<wf_core::id::SessionId>>,
 }
 
 /// Serves the workforce to its other devices and keeps in sync with them, from when it first has
@@ -634,6 +638,7 @@ impl Daemon {
             #[cfg(test)]
             ask_forge: tokio::sync::Notify::new(),
             bare: std::sync::OnceLock::new(),
+            unresumed: Default::default(),
         });
         self.loaded
             .lock()

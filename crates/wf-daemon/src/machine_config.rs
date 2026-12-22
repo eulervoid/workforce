@@ -16,19 +16,22 @@ use wf_core::policy::CheckConfig;
 use wf_harness::{Decider, Protocol};
 use wf_vcs::CommitSigning;
 
+/// Why the machine config cannot be read. Each says all it knows in its own message, without
+/// a source, so that a chain of errors says it once.
 #[derive(Debug, thiserror::Error)]
 pub enum MachineConfigError {
-    #[error("{path}: {source}")]
+    #[error("{path}: {error}")]
     Read {
         path: PathBuf,
-        #[source]
-        source: std::io::Error,
+        error: std::io::Error,
     },
-    #[error("{path}: {source}")]
+    /// The text is not TOML, or not a config: `line` is where, from 1, and `problem` what, such
+    /// as the key that is not known.
+    #[error("{path}:{line}: {problem}")]
     Parse {
         path: PathBuf,
-        #[source]
-        source: Box<toml::de::Error>,
+        line: usize,
+        problem: String,
     },
     #[error("{path}: {problem}")]
     Invalid { path: PathBuf, problem: String },
@@ -149,6 +152,16 @@ impl StorageConfig {
             if !inside {
                 return Err(format!(
                     "`{}` under `[storage]` is not a path inside an agent repository",
+                    cache.display()
+                ));
+            }
+            // Deleting it would delete commits, or the repository itself.
+            if cache
+                .components()
+                .any(|component| component.as_os_str() == ".git")
+            {
+                return Err(format!(
+                    "`{}` under `[storage]` is in `.git`, which is no cache",
                     cache.display()
                 ));
             }
@@ -292,15 +305,69 @@ impl AgentSigningConfig {
 
 /// How agents are isolated on this machine.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(try_from = "SandboxTable")]
 pub enum SandboxConfig {
     Fence(FenceConfig),
     /// Agents run with the privileges of the daemon, so an agent that is allowed everything is
-    /// asked instead. A struct variant, so that unknown fields are refused.
+    /// asked instead.
     Off {},
     /// Agents run without Fence in a sandbox around the whole machine, such as a container or a
     /// virtual machine, so an agent that is allowed everything is not asked.
     External {},
+}
+
+/// `[sandbox]` as it is written: one table whose `kind`, `"fence"` unless it says otherwise,
+/// decides which of the other keys it may have. Read as a plain struct rather than as an enum
+/// tagged by `kind`, so that an unknown key is refused by its name and line.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SandboxTable {
+    #[serde(default)]
+    kind: SandboxKind,
+    allow_write: Option<Vec<PathBuf>>,
+    allow_domains: Option<Vec<String>>,
+}
+
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SandboxKind {
+    #[default]
+    Fence,
+    Off,
+    External,
+}
+
+impl TryFrom<SandboxTable> for SandboxConfig {
+    type Error = String;
+
+    fn try_from(table: SandboxTable) -> Result<Self, String> {
+        let SandboxTable {
+            kind,
+            allow_write,
+            allow_domains,
+        } = table;
+        let (kind, name) = match kind {
+            SandboxKind::Fence => {
+                return Ok(SandboxConfig::Fence(FenceConfig {
+                    allow_write: allow_write.unwrap_or_default(),
+                    allow_domains: allow_domains.unwrap_or_default(),
+                }));
+            }
+            SandboxKind::Off => (SandboxConfig::Off {}, "off"),
+            SandboxKind::External => (SandboxConfig::External {}, "external"),
+        };
+        let added = [
+            ("allow_write", allow_write.is_some()),
+            ("allow_domains", allow_domains.is_some()),
+        ];
+        match added.into_iter().find(|(_, given)| *given) {
+            Some((key, _)) => Err(format!(
+                "`{key}` adds to what Fence allows, but with `kind = \"{name}\"` agents do not run in Fence"
+            )),
+            None => Ok(kind),
+        }
+    }
 }
 
 impl Default for SandboxConfig {
@@ -362,15 +429,14 @@ fn default_deciders() -> Vec<DeciderConfig> {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(try_from = "DeciderTable")]
 pub enum DeciderConfig {
-    /// The built-in rules. A struct variant, so that unknown fields are refused.
+    /// The built-in rules.
     Rules {},
     /// A program that gets the request as JSON on stdin and prints its answer as JSON.
     Hook {
         /// The program and its arguments, run without a shell.
         command: Vec<String>,
-        #[serde(default = "default_timeout", with = "humantime_serde")]
         timeout: Duration,
     },
     /// A decision model behind the System One API.
@@ -380,16 +446,130 @@ pub enum DeciderConfig {
         /// The environment variable that holds the API key.
         api_key_env: String,
         question: QuestionConfig,
-        #[serde(default = "default_timeout", with = "humantime_serde")]
         timeout: Duration,
     },
     /// An agent of the workforce that the daemon keeps a session of.
     Agent {
         agent: AgentName,
         /// Prompts before its session is replaced, so its context stays small.
-        #[serde(default = "default_turns")]
         turns: u32,
     },
+}
+
+/// A `[[permissions.decider]]` as it is written: one table whose `kind` decides which of the
+/// other keys it needs and may have. Read as a plain struct rather than as an enum tagged by
+/// `kind`, so that an unknown key is refused by its name and line.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeciderTable {
+    kind: DeciderKind,
+    command: Option<Vec<String>>,
+    #[serde(default, with = "humantime_serde::option")]
+    timeout: Option<Duration>,
+    url: Option<Url>,
+    model: Option<String>,
+    api_key_env: Option<String>,
+    question: Option<QuestionConfig>,
+    agent: Option<AgentName>,
+    turns: Option<u32>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum DeciderKind {
+    Rules,
+    Hook,
+    Model,
+    Agent,
+}
+
+impl TryFrom<DeciderTable> for DeciderConfig {
+    type Error = String;
+
+    fn try_from(table: DeciderTable) -> Result<Self, String> {
+        let DeciderTable {
+            kind,
+            command,
+            timeout,
+            url,
+            model,
+            api_key_env,
+            question,
+            agent,
+            turns,
+        } = table;
+        let name = match kind {
+            DeciderKind::Rules => "rules",
+            DeciderKind::Hook => "hook",
+            DeciderKind::Model => "model",
+            DeciderKind::Agent => "agent",
+        };
+        let needs = |key: &str| format!("a decider of `kind = \"{name}\"` needs `{key}`");
+        // The keys this kind does not take, each with whether it is given.
+        let (config, others) = match kind {
+            DeciderKind::Rules => (
+                DeciderConfig::Rules {},
+                vec![
+                    ("command", command.is_some()),
+                    ("timeout", timeout.is_some()),
+                    ("url", url.is_some()),
+                    ("model", model.is_some()),
+                    ("api_key_env", api_key_env.is_some()),
+                    ("question", question.is_some()),
+                    ("agent", agent.is_some()),
+                    ("turns", turns.is_some()),
+                ],
+            ),
+            DeciderKind::Hook => (
+                DeciderConfig::Hook {
+                    command: command.ok_or_else(|| needs("command"))?,
+                    timeout: timeout.unwrap_or_else(default_timeout),
+                },
+                vec![
+                    ("url", url.is_some()),
+                    ("model", model.is_some()),
+                    ("api_key_env", api_key_env.is_some()),
+                    ("question", question.is_some()),
+                    ("agent", agent.is_some()),
+                    ("turns", turns.is_some()),
+                ],
+            ),
+            DeciderKind::Model => (
+                DeciderConfig::Model {
+                    url: url.ok_or_else(|| needs("url"))?,
+                    model: model.ok_or_else(|| needs("model"))?,
+                    api_key_env: api_key_env.ok_or_else(|| needs("api_key_env"))?,
+                    question: question.ok_or_else(|| needs("question"))?,
+                    timeout: timeout.unwrap_or_else(default_timeout),
+                },
+                vec![
+                    ("command", command.is_some()),
+                    ("agent", agent.is_some()),
+                    ("turns", turns.is_some()),
+                ],
+            ),
+            DeciderKind::Agent => (
+                DeciderConfig::Agent {
+                    agent: agent.ok_or_else(|| needs("agent"))?,
+                    turns: turns.unwrap_or_else(default_turns),
+                },
+                vec![
+                    ("command", command.is_some()),
+                    ("timeout", timeout.is_some()),
+                    ("url", url.is_some()),
+                    ("model", model.is_some()),
+                    ("api_key_env", api_key_env.is_some()),
+                    ("question", question.is_some()),
+                ],
+            ),
+        };
+        match others.into_iter().find(|(_, given)| *given) {
+            Some((key, _)) => Err(format!(
+                "`{key}` is not a key of a decider of `kind = \"{name}\"`"
+            )),
+            None => Ok(config),
+        }
+    }
 }
 
 impl DeciderConfig {
@@ -445,9 +625,10 @@ impl MachineConfig {
             return Ok(Self::default());
         };
         Self::parse(&text).map_err(|error| match error {
-            ParseError::Toml(source) => MachineConfigError::Parse {
+            ParseError::Toml(error) => MachineConfigError::Parse {
                 path: path.to_path_buf(),
-                source: Box::new(source),
+                line: line_of(&text, &error),
+                problem: error.message().to_string(),
             },
             ParseError::Invalid(problem) => MachineConfigError::Invalid {
                 path: path.to_path_buf(),
@@ -607,11 +788,21 @@ fn read(path: &Path) -> Result<Option<String>, MachineConfigError> {
     match std::fs::read_to_string(path) {
         Ok(text) => Ok(Some(text)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(source) => Err(MachineConfigError::Read {
+        Err(error) => Err(MachineConfigError::Read {
             path: path.to_path_buf(),
-            source,
+            error,
         }),
     }
+}
+
+/// The line of `text`, from 1, where `error` is.
+fn line_of(text: &str, error: &toml::de::Error) -> usize {
+    let start = error.span().map_or(0, |span| span.start).min(text.len());
+    text.as_bytes()[..start]
+        .iter()
+        .filter(|byte| **byte == b'\n')
+        .count()
+        + 1
 }
 
 enum ParseError {
@@ -702,6 +893,59 @@ mod tests {
     }
 
     #[test]
+    fn a_sandbox_without_a_kind_is_fence() {
+        let text = "[sandbox]\nallow_write = [\"/opt/cache\"]\n";
+        assert_eq!(
+            MachineConfig::parse(text).ok().unwrap().sandbox,
+            SandboxConfig::Fence(FenceConfig {
+                allow_write: vec!["/opt/cache".into()],
+                allow_domains: vec![],
+            })
+        );
+    }
+
+    /// The error `text` is refused with, as `wf` and the daemon log print it.
+    fn refusal(text: &str) -> String {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("config.toml");
+        std::fs::write(&path, text).unwrap();
+        let error = MachineConfig::load(&path).unwrap_err();
+        let chain = wf_core::error_chain(&error);
+        assert_eq!(chain, error.to_string(), "said once");
+        chain
+            .strip_prefix(&format!("{}", path.display()))
+            .unwrap()
+            .to_string()
+    }
+
+    #[test]
+    fn a_config_that_cannot_be_read_says_the_key_and_its_line_once() {
+        assert_eq!(
+            refusal("[sandbox]\nkind = \"off\"\nallow_wrte = []\n"),
+            ":3: unknown field `allow_wrte`, expected one of `kind`, `allow_write`, `allow_domains`"
+        );
+        assert_eq!(
+            refusal("[acp]\nprotocol = \"v2\"\n\n[sandbox]\nkind = \"off\"\nallow_write = []\n"),
+            ":4: `allow_write` adds to what Fence allows, but with `kind = \"off\"` agents do not run in Fence"
+        );
+        assert_eq!(
+            refusal("[[permissions.decider]]\nkind = \"rules\"\nextra = 1\n"),
+            ":3: unknown field `extra`, expected one of `kind`, `command`, `timeout`, `url`, `model`, \
+             `api_key_env`, `question`, `agent`, `turns`"
+        );
+        assert_eq!(
+            refusal(
+                "[[permissions.decider]]\nkind = \"agent\"\nagent = \"judge\"\ncommand = [\"x\"]\n"
+            ),
+            ":1: `command` is not a key of a decider of `kind = \"agent\"`"
+        );
+        assert_eq!(
+            refusal("[notify]\ncommand = []\n"),
+            ": `command` under `[notify]` needs a program"
+        );
+    }
+
+    #[test]
     fn agents_commit_unsigned_and_merges_are_signed_as_configured_by_default() {
         let default = MachineConfig::parse("").ok().unwrap().commits;
         assert_eq!(default.agent_signing, AgentSigningConfig::Unsigned);
@@ -781,6 +1025,9 @@ mod tests {
             "[storage]\nbudget = \"20GB\"\ncaches = [\"../target\"]",
             "[storage]\nbudget = \"20GB\"\ncaches = [\"target/../..\"]",
             "[storage]\nbudget = \"20GB\"\ncaches = [\"\"]",
+            "[storage]\nbudget = \"20GB\"\ncaches = [\".git\"]",
+            "[storage]\nbudget = \"20GB\"\ncaches = [\".git/objects\"]",
+            "[storage]\nbudget = \"20GB\"\ncaches = [\"vendor/lib/.git\"]",
             "[storage]\nbudget = \"twenty\"\ncaches = [\"target\"]",
             "[storage]\ncaches = [\"target\"]",
         ] {
@@ -906,6 +1153,35 @@ mod tests {
         ] {
             assert!(MachineConfig::parse_in(text, &|_| None).is_err(), "{text}");
         }
+    }
+
+    #[test]
+    fn every_example_of_the_guides_is_a_config() {
+        let variable = |name: &str| (name == "HOME").then(|| "/home/me".to_string());
+        let guides = [
+            (
+                "machine-config.md",
+                include_str!("../../../docs/guide/machine-config.md"),
+            ),
+            (
+                "permissions.md",
+                include_str!("../../../docs/guide/permissions.md"),
+            ),
+        ];
+        let mut parsed = 0;
+        for (name, guide) in guides {
+            for (line, text) in wf_core::testing::toml_examples(guide) {
+                if let Err(error) = MachineConfig::parse_in(&text, &variable) {
+                    let error = match error {
+                        ParseError::Toml(error) => error.to_string(),
+                        ParseError::Invalid(problem) => problem,
+                    };
+                    panic!("the example at {name}:{line} is refused: {error}");
+                }
+                parsed += 1;
+            }
+        }
+        assert!(parsed > 15, "the examples are found: {parsed}");
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Runs the real `wf` binary through the demo script of the M0 plan.
 
 use std::os::unix::fs::PermissionsExt;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -1211,6 +1212,94 @@ fn the_dashboard_starts_the_daemon_when_none_runs_and_says_so() {
     assert_eq!(status["running"], true, "{status}");
     assert_eq!(status["pid"], pid);
     assert_eq!(sandbox.json(&["daemon", "stop"])["running"], false);
+}
+
+#[test]
+fn a_machine_config_that_cannot_be_read_is_refused_before_the_daemon_stops() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["init", "--name", "demo"]);
+    let _guard = BackgroundDaemon(&sandbox);
+    let running = sandbox.json(&["daemon", "start", "--no-network"]);
+
+    let config = sandbox.root.path().join("config/workforce");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(
+        config.join("config.toml"),
+        "[sandbox]\nkind = \"off\"\nallow_wrte = []\n",
+    )
+    .unwrap();
+    for command in ["restart", "start"] {
+        let error = sandbox.fail(&["daemon", command, "--no-network"]);
+        assert!(
+            error.contains("config.toml:3: unknown field `allow_wrte`"),
+            "{command}: {error}"
+        );
+        assert_eq!(error.matches("allow_wrte").count(), 1, "said once: {error}");
+    }
+    let status = sandbox.json(&["daemon", "status"]);
+    assert_eq!(
+        status["pid"], running["pid"],
+        "the daemon runs on: {status}"
+    );
+
+    std::fs::write(config.join("config.toml"), "[sandbox]\nkind = \"off\"\n").unwrap();
+    let restarted = sandbox.json(&["daemon", "restart", "--no-network"]);
+    assert_ne!(restarted["pid"], running["pid"]);
+    sandbox.json(&["daemon", "stop"]);
+}
+
+#[test]
+fn an_agent_that_would_run_in_a_missing_fence_is_a_machine_fault_until_the_sandbox_is_off() {
+    // The `PATH` of the sandbox has no `fence`, and without a machine config agents run in it.
+    let sandbox = Sandbox::new();
+    sandbox.run(&["init", "--name", "demo"]);
+    let _guard = BackgroundDaemon(&sandbox);
+    sandbox.json(&["daemon", "start", "--no-network"]);
+    let faults = || -> Vec<String> {
+        sandbox
+            .json(&["inbox"])
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|entry| entry["kind"] == "machine_fault")
+            .map(|entry| entry["title"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let wait_for = |what: &str, done: &dyn Fn(&[String]) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let found = faults();
+            if done(&found) {
+                return found;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for {what}: {found:?}"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    assert!(faults().is_empty(), "no agent is to run yet");
+
+    sandbox.run(&[
+        "agent",
+        "add",
+        "coder",
+        "--harness",
+        "claude-code",
+        "--start",
+        "auto",
+    ]);
+    let found = wait_for("the fault", &|found| !found.is_empty());
+    assert_eq!(found, ["Agents run in Fence, which is not installed"]);
+
+    let config = sandbox.root.path().join("config/workforce");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(config.join("config.toml"), "[sandbox]\nkind = \"off\"\n").unwrap();
+    // A change of the log wakes the dispatcher, which reads the config again.
+    sandbox.run(&["agent", "edit", "coder", "--instructions", "Wake up"]);
+    wait_for("the fault to clear", &|found| found.is_empty());
+    sandbox.json(&["daemon", "stop"]);
 }
 
 #[test]

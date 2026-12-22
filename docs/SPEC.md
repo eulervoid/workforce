@@ -1886,7 +1886,9 @@ for dispatch and turn-end decisions uses the same protocol.
 With `[notify] command` in the machine config, the daemon runs it, without a shell, once for each new
 inbox entry that waits on the principal of its device (section 16, `wf inbox`): a blocker, a principal review step, a recovery
 left to the principal, a mention, a draft an agent created, a held permission request, and approved
-work its device could not merge (once for each reviewed commit, while the daemon keeps it).
+work its device could not merge (once for each reviewed commit, while the daemon keeps it). What
+only the daemon knows of the machine (`machine_fault`, `unrelated_target`, `rewritten_origin`),
+`lost_push` and `at_origin` are not announced; `wf inbox`, `wf status` and the dashboard show them.
 `{kind}`, `{item}`, `{title}` and `{what}` in its arguments are replaced. Entries are announced after
 each dispatcher round, so work about to merge is not announced. What was announced is kept in
 `<wf>/announced.json`, so a restart does not repeat it, and an entry that goes and comes back (a
@@ -1900,14 +1902,25 @@ program or call a paid API. Unknown keys are errors; without a file every defaul
 reads it anew for each session and permission request; a broken config sends permission requests to
 the principal with the reason. A mistake in `[theme]` only warns and keeps the built-in colours.
 
+A config that cannot be read is one machine fault in `wf inbox`, `wf status` and the dashboard, with
+the error (`<path>:<line>: <what>`, naming the key) and since when, until a read finds it fixed: no
+agent starts meanwhile, and a session an earlier daemon left live stays live, unresumed, and
+resumes once it is fixed, instead of ending `Interrupted`. Nothing is notified, as the command is in
+the file. `wf daemon start` and `restart` refuse it before anything is stopped; a daemon started
+otherwise (`wf daemon run`, or by a command that needs one) runs and shows the fault. Agents set to
+run in Fence where `fence` is not on the daemon's `PATH` are the same fault, while an agent is to
+start on the machine or a session waits to resume.
+
 | Section | Sets |
 |---|---|
-| `[sandbox]` | `kind = "fence"` (default) with `allow_write` and `allow_domains`, `"off"`, or `"external"` |
+| `[sandbox]` | `kind = "fence"` (the default, also when `[sandbox]` has no `kind`) with `allow_write` and `allow_domains`, `"off"`, or `"external"` |
 | `[environment]` | `inherit` from the daemon's environment, `set` values (with `~`, `$NAME` expanded) |
 | `[agent.<name>]` | more `environment` and `sandbox` for one agent |
 | `[commits]` | `agent_signing`, `merge_signing` (section 10) |
 | `[check]` | `max_timeout` |
 | `[storage]` | `budget` and the rebuildable `caches` paths inside agent repositories (section 9) |
+| `[prepare]` | `run`, the command that prepares each new agent repository before its agent starts, and its `timeout` |
+| `[acp]` | `protocol`, the highest version of ACP spoken to the harnesses: `"v2"` (default) or `"v1"`; `[acp.harness.<name>]` for one harness |
 | `[notify]` | `command` (section 12) |
 | `[permissions]` | `guidance` text for models and agents, and the `[[permissions.decider]]` chain |
 | `[theme]` | colours of the CLI and dashboard, in git's colour syntax |
@@ -1915,7 +1928,8 @@ the principal with the reason. A mistake in `[theme]` only warns and keeps the b
 ### The agent sandbox
 
 The daemon runs every harness in **Fence**, with a profile it writes per session from Fence's `code`
-template. Without Fence installed, sessions fail; there is no silent fallback. `kind = "off"` runs
+template. Without Fence installed, no session starts, and the inbox says so (above); there is no
+silent fallback. `kind = "off"` runs
 agents with the principal's privileges, and then `allow` is treated as `ask`. `kind = "external"`
 runs them without Fence too, on a machine that is a sandbox itself (a container, a virtual machine),
 and keeps `allow`.

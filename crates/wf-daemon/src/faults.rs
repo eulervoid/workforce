@@ -41,6 +41,8 @@ pub struct MachineFaults {
     /// In the workforce asked about, the approved work this device tried to merge and could not,
     /// by item.
     pub cannot_merge: Vec<CannotMerge>,
+    /// The machine config, if no agent can start for it.
+    pub config: Option<ConfigAtFault>,
 }
 
 impl MachineFaults {
@@ -58,7 +60,25 @@ impl MachineFaults {
             + usize::from(self.forge_unusable.is_some())
             + usize::from(self.push_not_on_origin.is_some())
             + self.cannot_merge.len()
+            + usize::from(self.config.is_some())
     }
+}
+
+/// What in the machine config keeps every agent from starting, and sessions that a daemon left
+/// live from resuming, until the principal fixes it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ConfigFault {
+    /// The file cannot be read, or is not a config: what it says, with the path and line.
+    Unreadable { what: String },
+    /// Agents run in Fence, which is not on the daemon's `PATH`.
+    NoFence,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfigAtFault {
+    pub fault: ConfigFault,
+    /// When it was first seen, in milliseconds since the Unix epoch.
+    pub since_ms: u64,
 }
 
 /// The origin of merge mode `origin` could not be reached, for the network or the credentials of
@@ -562,6 +582,103 @@ impl Faults {
         }
     }
 
+    /// Remembers whether the machine config could be read, as `what` says when it could not.
+    /// Logged when it starts, changes and clears, and not in between.
+    pub(crate) fn note_config_read(&self, unreadable: Option<String>) {
+        let mut faults = self.lock();
+        match (&faults.config, unreadable) {
+            (
+                Some(ConfigAtFault {
+                    fault: ConfigFault::Unreadable { what: known },
+                    ..
+                }),
+                Some(what),
+            ) if *known == what => {}
+            (known, Some(what)) => {
+                tracing::warn!("the machine config cannot be read; no agent starts: {what}");
+                let since_ms = match known {
+                    // Still broken, in another way: since the first.
+                    Some(ConfigAtFault {
+                        fault: ConfigFault::Unreadable { .. },
+                        since_ms,
+                    }) => *since_ms,
+                    Some(ConfigAtFault {
+                        fault: ConfigFault::NoFence,
+                        ..
+                    })
+                    | None => wf_store::now_ms(),
+                };
+                faults.config = Some(ConfigAtFault {
+                    fault: ConfigFault::Unreadable { what },
+                    since_ms,
+                });
+            }
+            (
+                Some(ConfigAtFault {
+                    fault: ConfigFault::Unreadable { .. },
+                    ..
+                }),
+                None,
+            ) => {
+                tracing::info!("the machine config can be read again");
+                faults.config = None;
+            }
+            (
+                Some(ConfigAtFault {
+                    fault: ConfigFault::NoFence,
+                    ..
+                })
+                | None,
+                None,
+            ) => {}
+        }
+    }
+
+    /// Remembers whether agents that are to run here cannot, as the config that was read runs
+    /// them in Fence and Fence is missing. What a config that cannot be read says stays.
+    pub(crate) fn note_fence(&self, missing: bool) {
+        let mut faults = self.lock();
+        match (&faults.config, missing) {
+            (None, true) => {
+                tracing::warn!("agents run in Fence, which is not on PATH; no agent starts");
+                faults.config = Some(ConfigAtFault {
+                    fault: ConfigFault::NoFence,
+                    since_ms: wf_store::now_ms(),
+                });
+            }
+            (
+                Some(ConfigAtFault {
+                    fault: ConfigFault::NoFence,
+                    ..
+                }),
+                false,
+            ) => {
+                tracing::info!("agents can run in Fence again");
+                faults.config = None;
+            }
+            (
+                Some(ConfigAtFault {
+                    fault: ConfigFault::NoFence,
+                    ..
+                }),
+                true,
+            )
+            | (
+                Some(ConfigAtFault {
+                    fault: ConfigFault::Unreadable { .. },
+                    ..
+                }),
+                _,
+            )
+            | (None, false) => {}
+        }
+    }
+
+    /// Whether the machine config keeps agents from starting and sessions from resuming.
+    pub(crate) fn config_holds(&self) -> bool {
+        self.lock().config.is_some()
+    }
+
     /// Forgets what was wrong with `harness`: it has answered a turn.
     pub(crate) fn harness_answered(&self, harness: &HarnessName) {
         if self.lock().harnesses.remove(harness).is_some() {
@@ -577,12 +694,14 @@ impl Faults {
             .map(|_| MachineFault::NoSpace)
     }
 
-    /// Whether an agent of `harness` is to wait before it is started: while the disk is full, for
-    /// as long as no command is known for the harness, and until its retry time after a session of
+    /// Whether an agent of `harness` is to wait before it is started: while the disk is full or
+    /// the machine config keeps agents from starting, for as long as no command is known for the
+    /// harness, and until its retry time after a session of
     /// the harness failed for another fault of it.
     pub(crate) fn holds(&self, harness: &HarnessName, now_ms: u64) -> bool {
         let faults = self.lock();
         faults.out_of_space.is_some()
+            || faults.config.is_some()
             || faults
                 .harnesses
                 .get(harness)
@@ -767,6 +886,37 @@ mod tests {
         faults.check_space(directory.path());
         assert!(faults.current().is_empty());
         assert!(!directory.path().join(PROBE_FILE).exists());
+    }
+
+    #[test]
+    fn the_machine_config_holds_every_agent_until_it_is_read_and_fence_is_there() {
+        let faults = Faults::default();
+        let claude = HarnessName::new("claude-code").unwrap();
+        let held = |faults: &Faults| faults.config_holds() && faults.holds(&claude, 0);
+
+        faults.note_config_read(Some("config.toml:3: unknown field `x`".to_string()));
+        let first = faults.current().config.unwrap();
+        assert!(held(&faults));
+        faults.note_fence(false);
+        assert!(held(&faults), "a config that cannot be read stays");
+        faults.note_config_read(Some("config.toml:4: unknown field `y`".to_string()));
+        let second = faults.current().config.unwrap();
+        assert_eq!(second.since_ms, first.since_ms, "broken since the first");
+        assert_eq!(
+            second.fault,
+            ConfigFault::Unreadable {
+                what: "config.toml:4: unknown field `y`".to_string()
+            }
+        );
+
+        faults.note_config_read(None);
+        assert!(!held(&faults));
+        faults.note_fence(true);
+        assert_eq!(faults.current().config.unwrap().fault, ConfigFault::NoFence);
+        faults.note_config_read(None);
+        assert!(held(&faults), "a config that is read keeps Fence missing");
+        faults.note_fence(false);
+        assert!(faults.current().is_empty());
     }
 
     #[test]

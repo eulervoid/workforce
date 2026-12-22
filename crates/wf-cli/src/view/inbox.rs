@@ -9,8 +9,8 @@ use wf_core::state::State;
 use wf_core::target::TargetMove;
 use wf_daemon::proto::HeldPermission;
 use wf_daemon::{
-    CannotMerge, ForgeUnusable, MachineFaults, MergeProgress, PushNotOnOrigin, Retry,
-    RewrittenOrigin, UnrelatedTarget,
+    CannotMerge, ConfigAtFault, ConfigFault, ForgeUnusable, MachineFaults, MergeProgress,
+    PushNotOnOrigin, Retry, RewrittenOrigin, UnrelatedTarget,
 };
 
 #[derive(Serialize)]
@@ -377,6 +377,7 @@ pub fn machine_fault_notices(faults: &MachineFaults) -> Vec<(String, FaultNotice
             )
         })
         .collect();
+    entries.extend(faults.config.iter().map(config_notice));
     entries.extend(faults.origin_unreachable.iter().map(|unreachable| {
         (
             "The origin cannot be reached".to_string(),
@@ -434,6 +435,38 @@ pub fn machine_fault_notices(faults: &MachineFaults) -> Vec<(String, FaultNotice
         )
     }));
     entries
+}
+
+fn config_notice(at_fault: &ConfigAtFault) -> (String, FaultNotice) {
+    let blocked = "no agent starts until then, and sessions the daemon left live resume once it \
+                   is"
+    .to_string();
+    match &at_fault.fault {
+        ConfigFault::Unreadable { what } => (
+            "The machine config cannot be read".to_string(),
+            FaultNotice {
+                todo: "fix the machine config; notifications and permission deciders wait for it \
+                       too"
+                .to_string(),
+                retry: Retry::Never,
+                blocked,
+                since_ms: at_fault.since_ms,
+                said: Said::Error(what.clone()),
+            },
+        ),
+        ConfigFault::NoFence => (
+            "Agents run in Fence, which is not installed".to_string(),
+            FaultNotice {
+                todo: "install Fence on the daemon's PATH, or set `kind = \"off\"` or \
+                       `\"external\"` under `[sandbox]` in the machine config"
+                    .to_string(),
+                retry: Retry::Never,
+                blocked,
+                since_ms: at_fault.since_ms,
+                said: Said::Note("`fence` is not on the daemon's PATH".to_string()),
+            },
+        ),
+    }
 }
 
 fn forge_unusable_notice(unusable: &ForgeUnusable) -> (String, FaultNotice) {

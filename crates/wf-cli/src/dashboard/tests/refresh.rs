@@ -193,6 +193,12 @@ fn the_dashboard_waits_on_as_many_things_as_wf_status_and_shows_the_machine_faul
             failures: 3,
             retry_ms: 2_000,
         }],
+        config: Some(wf_daemon::ConfigAtFault {
+            fault: wf_daemon::ConfigFault::Unreadable {
+                what: "config.toml:3: unknown field `allow_wrte`".to_owned(),
+            },
+            since_ms: 1_000,
+        }),
     };
     let graph = state.dependency_graph();
     let inbox = state.inbox(fixture.founder.key());
@@ -222,7 +228,7 @@ fn the_dashboard_waits_on_as_many_things_as_wf_status_and_shows_the_machine_faul
         in_inbox,
         "the count is of the entries, none of them a mention"
     );
-    assert_eq!(snapshot.waiting.len(), 10);
+    assert_eq!(snapshot.waiting.len(), 11);
     assert!(snapshot.waiting.iter().any(|entry| matches!(
         entry,
         InboxEntry::Notice { item: held, kind: InboxKind::CannotMerge, what }
@@ -271,6 +277,7 @@ fn the_dashboard_waits_on_as_many_things_as_wf_status_and_shows_the_machine_faul
         titles,
         [
             "The disk is full",
+            "The machine config cannot be read",
             "The origin cannot be reached",
             "Pull requests cannot be followed at the origin",
             "The login of claude has lapsed"

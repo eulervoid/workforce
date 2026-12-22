@@ -1,6 +1,7 @@
 //! Resuming the sessions an earlier daemon left live. The agent's own id of each session is kept
 //! next to its transcript, and a daemon that starts reopens the conversation by it, so that a
-//! restart costs the agent nothing. A session that cannot be resumed ends `Interrupted`.
+//! restart costs the agent nothing. A session that cannot be resumed ends `Interrupted`, unless
+//! only the machine config keeps it from resuming: then it waits, live, until the config is fixed.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -114,9 +115,82 @@ impl Daemon {
             .filter(|session| !self.runners.is_running(session.id()))
             .map(|session| session.id())
             .collect();
-        for session in stale {
+        self.resume_or_end(workforce, loaded, stale).await;
+    }
+
+    /// Whether sessions of `loaded` wait for the machine config to be fixed to resume.
+    pub(crate) fn holds_sessions(&self, loaded: &Loaded) -> bool {
+        !loaded
+            .unresumed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_empty()
+    }
+
+    /// Resumes the sessions that wait for the machine config to be fixed, once it is, and those
+    /// of them that are still live and run nowhere.
+    pub(crate) async fn resume_held_sessions(
+        self: &Arc<Self>,
+        workforce: WorkforceId,
+        loaded: &Arc<Loaded>,
+    ) {
+        let held = std::mem::take(
+            &mut *loaded
+                .unresumed
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        );
+        if held.is_empty() {
+            return;
+        }
+        let Ok(state) = self.snapshot(loaded).await else {
+            loaded
+                .unresumed
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .extend(held);
+            return;
+        };
+        let stale: Vec<SessionId> = held
+            .into_iter()
+            .filter(|session| {
+                state
+                    .session(*session)
+                    .is_some_and(|live| live.is_live() && live.device() == self.device())
+            })
+            .filter(|session| !self.runners.is_running(*session))
+            .collect();
+        self.resume_or_end(workforce, loaded, stale).await;
+    }
+
+    /// Resumes each of `sessions`, or ends it when it cannot be resumed. One that cannot be resumed
+    /// only for the machine config stays live, and waits for the config to be fixed.
+    async fn resume_or_end(
+        self: &Arc<Self>,
+        workforce: WorkforceId,
+        loaded: &Arc<Loaded>,
+        sessions: Vec<SessionId>,
+    ) {
+        for session in sessions {
             let interruption = match self.resume_session(workforce, loaded, session).await {
                 Ok(()) => continue,
+                Err(NotResumed::Session(
+                    error @ (SessionError::MachineConfig(_) | SessionError::NoFence),
+                )) => {
+                    if let SessionError::NoFence = error {
+                        self.faults.note_fence(true);
+                    }
+                    tracing::info!(
+                        "session {}: resumes once the machine config is fixed",
+                        session.short()
+                    );
+                    loaded
+                        .unresumed
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .insert(session);
+                    continue;
+                }
                 Err(NotResumed::MovedOn) => Interruption::MovedOn,
                 Err(reason) => {
                     tracing::info!(

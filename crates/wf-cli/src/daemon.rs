@@ -14,6 +14,7 @@ use crate::cli::{DaemonArgs, DaemonCommand};
 use crate::commands::emit;
 use crate::network::network_for;
 use wf_daemon::DataDir;
+use wf_daemon::machine_config::MachineConfig;
 
 /// How long `wf daemon start` waits for the daemon to answer.
 const START_WAIT: Duration = Duration::from_secs(30);
@@ -105,16 +106,36 @@ fn log(data: &DataDir) -> anyhow::Result<()> {
 }
 
 fn start(json: bool, args: DaemonArgs, data: &DataDir) -> anyhow::Result<()> {
+    refuse_unreadable_machine_config()?;
     spawn_daemon(this_wf()?, args, data)?;
     emit(json, &status(data), render_status)
 }
 
-/// Stops the daemon if one runs, then starts one of this binary in the background.
+/// Stops the daemon if one runs, then starts one of this binary in the background. A machine
+/// config the new daemon could not read is refused first, so the old daemon and its sessions go
+/// on.
 fn restart(json: bool, args: DaemonArgs, data: &DataDir) -> anyhow::Result<()> {
+    refuse_unreadable_machine_config()?;
     if stop_running(data)?.is_none() && !json {
         eprintln!("the daemon did not run; starting it");
     }
     start(json, args, data)
+}
+
+/// Fails when the machine config cannot be read, as a daemon started with it would start no agent
+/// until it is fixed. A daemon started by itself, as with the dashboard, runs regardless and
+/// shows it as a machine fault.
+fn refuse_unreadable_machine_config() -> anyhow::Result<()> {
+    let Some(path) = MachineConfig::path_from_env() else {
+        return Ok(());
+    };
+    match MachineConfig::load(&path) {
+        Ok(_) => Ok(()),
+        Err(error) => bail!(
+            "{error}\nthe machine config cannot be read, so no agent would start; fix it, then \
+             start the daemon again"
+        ),
+    }
 }
 
 /// A daemon this command started in the background, which outlives it.
@@ -261,7 +282,7 @@ fn run(json: bool, args: DaemonArgs, data: DataDir) -> anyhow::Result<()> {
             network_for(args.relay.as_deref())?
         },
         harnesses: Default::default(),
-        machine_config: wf_daemon::machine_config::MachineConfig::path_from_env(),
+        machine_config: MachineConfig::path_from_env(),
         wf_binary: Some(std::env::current_exe().context("finding the wf binary")?),
         intervals: Default::default(),
     };

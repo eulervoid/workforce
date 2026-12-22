@@ -274,9 +274,17 @@ The `WHAT` column says what to do. The kinds:
 | `mention` | a comment that mentions you | `wf comment <item> "<answer>"`, or anything else you do to the item |
 | `draft` | a draft an agent wrote down beside its item | `wf task open <item>` to release it, edit or comment on it, or `wf task cancel <item>` |
 | `permission` | an agent waits for an answer | `wf session allow <session>` or `deny` |
+| `cannot_merge` | approved work this machine tried to merge and could not, as git or a signing key refused it | fix what the entry says fails; it is tried again by itself |
+| `machine_fault` | something wrong with this machine keeps work from going on: a full disk, a harness whose login lapsed or that cannot be reached, a machine config that cannot be read, a missing Fence, an origin or forge that cannot be reached | what the entry says, on this machine |
+| `lost_push` | a push of yours to the target that lost: another device moved the target first, or, in merge mode `origin`, the origin does not have it yet | rebase it onto the target and push again, or `wf target adopt <commit>` if it rewrites the target on purpose |
+| `unrelated_target` | the target branch of wf's repository shares no history with the tip the log names, so nothing merges | `wf target adopt <commit>`, or put the branch back |
+| `rewritten_origin` | in merge mode `origin`, the origin's target was rewritten, so it is not followed | `wf target adopt <commit>` |
+| `at_origin` | in merge mode `origin`, a pull request that waits for you at the origin | review or merge it there |
 
-`wf inbox` shows permission requests while the daemon runs. These are the entries the dashboard's Now tab
-lists, and what [notifications](machine-config.md#notifications) tell you of.
+`wf inbox` shows permission requests, and what only the daemon knows (`cannot_merge`, `machine_fault`,
+`unrelated_target`, `rewritten_origin`, `at_origin`), while the daemon runs. These are the entries
+the dashboard's Now tab lists; [notifications](machine-config.md#notifications) tell you of the
+first seven kinds.
 
 ## `wf status`
 
