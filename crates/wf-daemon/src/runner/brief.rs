@@ -3,7 +3,9 @@
 
 use std::sync::Arc;
 
-use wf_core::brief::{Brief, Sources, restarted_text, resumed_text, untold_at_submit, with_untold};
+use wf_core::brief::{
+    Brief, Sources, came_back_text, restarted_text, resumed_text, untold_at_submit, with_untold,
+};
 use wf_core::event::EventBody;
 use wf_core::id::{CommentId, EventId, SessionId, TaskId};
 use wf_core::session::{CommitId, SessionRole};
@@ -121,6 +123,21 @@ pub(super) async fn brief(loaded: &Arc<Loaded>, run: &Run) -> Result<Prompt, Str
         .await
         .map_err(|_| "the workforce could not be read".to_string())?
         .ok_or_else(|| "the item is archived or the session is not known".to_string())
+}
+
+/// The first prompt of a session that goes on in the conversation of the task's previous work
+/// session: that its work came back, the open change requests, and what else was written for it
+/// and not `told` yet.
+pub(super) async fn came_back(
+    loaded: &Arc<Loaded>,
+    run: &Run,
+    told: &Told,
+) -> Result<Prompt, String> {
+    telling(loaded, run, told, |state, session, untold, sources| {
+        came_back_text(state, session, untold, sources)
+    })
+    .await
+    .ok_or_else(|| "the workforce could not be read".to_string())
 }
 
 /// What to say when a parked session can go on: what was written for it and not `told` yet, and

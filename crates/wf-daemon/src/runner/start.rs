@@ -4,9 +4,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use tokio::sync::mpsc;
+use wf_core::continuation::{NextWork, RunsOn};
 use wf_core::event::{EventBody, SessionStarted};
 use wf_core::id::{HashId, SessionId, TaskId, WorkforceId};
-use wf_core::identity::{Actor, PrincipalKey};
+use wf_core::identity::{Actor, AgentId, PrincipalKey};
 use wf_core::item::TaskEntry;
 use wf_core::lifecycle::{Interruption, SessionEnd};
 use wf_core::name::{AgentName, HarnessName};
@@ -16,7 +17,8 @@ use wf_harness::{AcpAgentConfig, Permission, PermissionRequest, Permissions};
 use wf_vcs::{GitCli, VcsError, item_branch, remove_agent_repository, session_directory};
 
 use super::drive::run_session;
-use super::{Begin, Preparation, Run, SessionError, SetUp, Stop, blocking};
+use super::resume::{AgentSessionRecord, record_path};
+use super::{Begin, Continued, Preparation, Run, SessionError, SetUp, Stop, blocking};
 use crate::decide::{AgentContext, DeciderRequest, Deciding, ItemContext};
 use crate::machine_config::{EnvironmentConfig, MachineConfig, PrepareConfig, SandboxConfig};
 use crate::{Daemon, Loaded};
@@ -204,6 +206,11 @@ impl Daemon {
         let repository = self.bare_repository(workforce);
         let git = blocking(move || GitCli::open(&repository)).await??;
 
+        let continues = match &role {
+            SessionRole::Work => self.conversation_to_continue(&state, &setup, now_ms),
+            SessionRole::Review { .. } | SessionRole::Supervise | SessionRole::Diagnose => None,
+        };
+
         for session in takeover {
             self.take_over(loaded, session, &presence).await?;
         }
@@ -262,9 +269,44 @@ impl Daemon {
             head,
             prepare: setup.prepare.clone(),
         };
-        let run = self.run(setup, session, directory, git, Begin::New(preparation));
+        let begin = Begin::New {
+            preparation,
+            continues,
+        };
+        let run = self.run(setup, session, directory, git, begin);
         self.spawn_run(loaded, run);
         Ok(session)
+    }
+
+    /// The conversation the work session `setup` is for goes on in at `now_ms`, with its record;
+    /// `None` when it starts a new one.
+    fn conversation_to_continue(
+        &self,
+        state: &State,
+        setup: &Setup,
+        now_ms: u64,
+    ) -> Option<Continued> {
+        let agent = AgentId {
+            principal: setup.principal,
+            name: setup.agent.clone(),
+        };
+        let runs_on = RunsOn::of(&setup.definition);
+        let next = NextWork {
+            task: setup.item,
+            agent: &agent,
+            device: self.device(),
+            runs_on: &runs_on,
+        };
+        let within = setup.machine_config.continue_within.of(&runs_on.harness);
+        let mut record = None;
+        let session = state.conversation_to_continue(next, within, now_ms, |previous| {
+            record = AgentSessionRecord::read(&record_path(&setup.transcripts, previous));
+            record.as_ref()?.past_conversation()
+        })?;
+        Some(Continued {
+            session,
+            record: record?,
+        })
     }
 
     /// Makes the repository or directory of a new session and prepares a repository it made, so
@@ -277,7 +319,7 @@ impl Daemon {
         run: &Run,
         stopped: &mut mpsc::UnboundedReceiver<Stop>,
     ) -> SetUp {
-        let Begin::New(preparation) = &run.begin else {
+        let Begin::New { preparation, .. } = &run.begin else {
             return SetUp::Ready;
         };
         let set_up = match self.make_session_directory(loaded, run, preparation).await {
@@ -434,14 +476,9 @@ impl Daemon {
         for variable in ["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"] {
             git_environment.push((variable.to_string(), git_identity.clone()));
         }
-        // A session goes on in the version of ACP it was opened in, unless the machine config
-        // now sends its harness back to an older one. A record older than the field is of a
-        // session opened while v1 was the default.
         let protocol = match &begin {
-            Begin::New(_) => protocol,
-            Begin::Resume(record) => {
-                protocol.min(record.protocol.unwrap_or(wf_harness::Protocol::V1))
-            }
+            Begin::New { .. } => protocol,
+            Begin::Resume(record) => record.protocol_up_to(protocol),
         };
         let autonomy = definition.autonomy;
         let permissions: Arc<dyn Permissions> = match sandbox.permissions(autonomy.permissions) {

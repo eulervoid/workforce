@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+use wf_core::continuation::{PastConversation, RunsOn};
 use wf_core::id::{CommentId, EventId, HashId, SessionId, WorkforceId};
 use wf_core::lifecycle::{Interruption, SessionEnd, TurnOutcome};
 use wf_core::state::State;
@@ -26,6 +27,15 @@ pub(crate) struct AgentSessionRecord {
     /// When the daemon last prompted the agent, in milliseconds since the epoch; `None` before
     /// the brief was sent.
     pub(crate) prompted_ms: Option<u64>,
+    /// When the agent last sent something in the conversation, in milliseconds since the epoch;
+    /// written once the conversation closed, so `None` while the session runs, when the agent sent
+    /// nothing, and in a record older than this field.
+    pub(crate) last_sent_ms: Option<u64>,
+    /// What the agent ran on, as its definition said when the session began; `None` in a record
+    /// older than this field.
+    pub(crate) runs_on: Option<RunsOn>,
+    /// The session whose conversation this one goes on in; `None` when it opened a new one.
+    pub(crate) continues: Option<SessionId>,
     /// The current value of the agent's model option once the session opened; `None` when the
     /// agent has no model option or the record is older than this field.
     pub(crate) model: Option<String>,
@@ -51,9 +61,15 @@ pub fn session_model(transcripts: &Path, session: SessionId) -> Option<String> {
     AgentSessionRecord::read(&record_path(transcripts, session))?.model
 }
 
+/// The session whose conversation `session` goes on in, as the record beside its transcript in
+/// `transcripts` keeps it; `None` when it opened a new one, or is not known on this machine.
+pub fn session_continues(transcripts: &Path, session: SessionId) -> Option<SessionId> {
+    AgentSessionRecord::read(&record_path(transcripts, session))?.continues
+}
+
 /// Copies the record of `old` in `from` as the record of `new` in `to`, for `wf import --resign`:
-/// the comments and the body it told are named by `event`, and those it does not name are left
-/// out. `false` when there is no readable record of `old`.
+/// the comments and the body it told and the session it continues are named by `event`, and those
+/// it does not name are left out. `false` when there is no readable record of `old`.
 pub fn copy_session_record(
     from: &Path,
     old: SessionId,
@@ -70,6 +86,10 @@ pub fn copy_session_record(
             .collect()
     });
     record.told_body = record.told_body.and_then(&event);
+    record.continues = record
+        .continues
+        .and_then(|continued| event(continued.into()))
+        .map(SessionId::from);
     record.write(&record_path(to, new))?;
     Ok(true)
 }
@@ -77,6 +97,23 @@ pub fn copy_session_record(
 impl AgentSessionRecord {
     pub(crate) fn read(path: &Path) -> Option<Self> {
         serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+    }
+
+    /// The conversation of a session that is over; `None` while it runs, or when the record is
+    /// too old to tell.
+    pub(crate) fn past_conversation(&self) -> Option<PastConversation> {
+        Some(PastConversation {
+            runs_on: self.runs_on.clone()?,
+            last_sent_ms: self.last_sent_ms?,
+        })
+    }
+
+    /// The version of ACP to open the conversation again in, when `highest` is the highest to
+    /// speak to its harness now: the one it was opened in, unless the machine config now sends
+    /// the harness back to an older one. A record older than the field is of a session opened
+    /// while v1 was the default.
+    pub(crate) fn protocol_up_to(&self, highest: wf_harness::Protocol) -> wf_harness::Protocol {
+        highest.min(self.protocol.unwrap_or(wf_harness::Protocol::V1))
     }
 
     /// Replaces the record through a rename, so that a daemon that stops halfway leaves the old
