@@ -323,7 +323,7 @@ pub fn item_detail_for(detail: &ItemDetail, width: Option<usize>, format: Format
     let mut line = |text: String, indent: &str| {
         let _ = writeln!(out, "{}", fill(&text, width, indent));
     };
-    let archived = if summary.archived { "[archived]" } else { "" };
+    let archived = if summary.archived { " · archived" } else { "" };
     let label = item_label(
         summary.id,
         summary.state,

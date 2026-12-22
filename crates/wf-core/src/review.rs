@@ -161,25 +161,23 @@ impl State {
     /// Where the review of the item stands. `None` when nothing was submitted.
     pub fn review_status(&self, item: TaskId) -> Option<ReviewStatus> {
         let policy = &self.policy()?.policy;
-        let TaskEntry::Live(live) = self.task(item)? else {
-            return None;
-        };
+        let task = self.task_including_archived(item)?;
         let (commit, submitted) = self.submission(item)?;
         if let Some(merge) =
-            commit.and_then(|commit| live.merges().find(|merge| merge.reviewed == commit))
+            commit.and_then(|commit| task.merges().find(|merge| merge.reviewed == commit))
         {
             return Some(ReviewStatus::Merged {
                 commit: merge.commit,
             });
         }
         let level = policy
-            .review_level(live.effective_review_level(policy))
+            .review_level(task.effective_review_level(policy))
             .filter(|level| !level.steps.is_empty());
         let Some(level) = level else {
             return Some(ReviewStatus::NotNeeded { commit });
         };
         let mut progress = Progress::new(level.steps.clone());
-        let mut verdicts: Vec<_> = live
+        let mut verdicts: Vec<_> = task
             .verdicts()
             .values()
             .filter(|verdict| verdict.commit == commit && verdict.stamp > submitted)

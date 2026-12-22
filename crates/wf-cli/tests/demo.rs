@@ -305,6 +305,16 @@ fn the_demo_script_works_end_to_end() {
     assert!(mentions.contains("Implement feed sync"), "{mentions}");
 
     wf.run(&["task", "done", short(&task)]);
+    wf.run(&[
+        "task",
+        "edit",
+        short(&task),
+        "--body",
+        "Pull feeds.\n\n- [ ] keep it small",
+        "--add-label",
+        "sync",
+    ]);
+    let live = wf.json(&["task", "show", short(&task)]);
     wf.run(&["task", "archive", short(&task)]);
     assert_eq!(
         titles(&wf.json(&["task", "list"])),
@@ -312,14 +322,35 @@ fn the_demo_script_works_end_to_end() {
     );
     let with_archived = wf.json(&["task", "list", "--archived"]);
     assert_eq!(titles(&with_archived).len(), 2);
-    let stub = wf.run(&["task", "show", short(&task)]);
-    assert!(stub.contains("archived"), "{stub}");
+    // An archived task reads as it did before, marked as archived.
+    let archived = wf.json(&["task", "show", short(&task)]);
+    assert_eq!(archived["archived"], true);
+    for field in [
+        "title",
+        "state",
+        "priority",
+        "labels",
+        "lane",
+        "steps",
+        "body",
+        "depends_on",
+        "references",
+        "mentions",
+        "flags",
+    ] {
+        assert_eq!(archived[field], live[field], "{field}");
+    }
+    assert_eq!(comments(&archived), comments(&live));
+    let text = wf.run(&["task", "show", short(&task)]);
+    assert!(text.contains("(done · archived)"), "{text}");
+    assert!(text.contains("Pull feeds."), "{text}");
+    assert!(text.contains("please keep it small"), "{text}");
 
     let log = wf.run(&["log"]);
     assert!(log.contains("events verified"), "{log}");
     let events = wf.json(&["log"]).as_array().unwrap().len();
-    // genesis, device profile, one agent, then the items
-    assert_eq!(events, 1 + 1 + 1 + 2 + 1 + 1 + 1 + 1 + 1 + 2);
+    // genesis, device profile, one agent, then the items, the edit among them
+    assert_eq!(events, 1 + 1 + 1 + 2 + 1 + 1 + 1 + 1 + 1 + 1 + 2);
     assert!(
         wf.json(&["log"])
             .as_array()

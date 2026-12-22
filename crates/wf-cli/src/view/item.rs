@@ -38,11 +38,11 @@ pub struct ItemSummary {
     /// Live items waiting on this one, highest priority first.
     pub blocking: Vec<ItemRefView>,
     pub labels: Vec<String>,
-    /// The item's lane, or the policy's for tasks; none for an archived item.
+    /// The item's lane, or the policy's for tasks; none for an archived item in a list.
     pub lane: Option<String>,
     /// How many steps of the body are checked off; `None` without steps.
     pub steps: Option<StepsView>,
-    /// The bundle it is in; none for an archived item.
+    /// The bundle it is in; none for an archived item in a list.
     pub bundle: Option<BundleRefView>,
     pub archived: bool,
 }
@@ -214,62 +214,55 @@ fn blocking_views(state: &State, graph: &DependencyGraph, item: &Task) -> Vec<It
         .collect()
 }
 
+/// A task in a list: an archived one with little more than its title and state.
 pub fn summary(state: &State, graph: &DependencyGraph, view: TaskEntry<'_>) -> ItemSummary {
+    match view {
+        TaskEntry::Live(item) => full_summary(state, graph, item),
+        TaskEntry::Archived(_) => ItemSummary {
+            id: view.id(),
+            title: view.title().to_string(),
+            state: shown_state(state, view),
+            priority: None,
+            readiness: None,
+            waiting: None,
+            blocked_by: Vec::new(),
+            blocking: Vec::new(),
+            labels: Vec::new(),
+            lane: None,
+            steps: None,
+            bundle: None,
+            archived: true,
+        },
+    }
+}
+
+/// Everything a summary says about `item`, archived or not.
+pub(super) fn full_summary(state: &State, graph: &DependencyGraph, item: &Task) -> ItemSummary {
     let policy = &state.policy().expect("a workforce has a policy").policy;
-    let shown = shown_state(state, view);
-    let steps = match view {
-        TaskEntry::Live(item) => steps_view(item),
-        TaskEntry::Archived(_) => None,
-    };
-    let bundle = match view {
-        TaskEntry::Live(item) => state.bundle_of(item).map(bundle_ref_view),
-        TaskEntry::Archived(_) => None,
-    };
-    let (priority, readiness, waiting, blocked_by, blocking, labels, lane, archived) = match view {
-        TaskEntry::Live(item) => (
-            item.priority(),
-            state.readiness(graph, item),
-            waiting(item, shown),
-            state
-                .unfinished_dependencies(graph, item.id())
-                .iter()
-                .map(|dependency| {
-                    item_ref_view(
-                        state,
-                        state.task(dependency.item).expect("dependencies exist"),
-                    )
-                })
-                .collect(),
-            blocking_views(state, graph, item),
-            item.labels().values().map(ToString::to_string).collect(),
-            Some(item.effective_lane(policy).to_string()),
-            false,
-        ),
-        TaskEntry::Archived(_) => (
-            None,
-            None,
-            None,
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            None,
-            true,
-        ),
-    };
+    let shown = shown_state(state, TaskEntry::of(item));
     ItemSummary {
-        id: view.id(),
-        title: view.title().to_string(),
+        id: item.id(),
+        title: item.title().to_string(),
         state: shown,
-        priority,
-        readiness,
-        waiting,
-        blocked_by,
-        blocking,
-        labels,
-        lane,
-        steps,
-        bundle,
-        archived,
+        priority: item.priority(),
+        readiness: state.readiness(graph, item),
+        waiting: waiting(item, shown),
+        blocked_by: state
+            .unfinished_dependencies(graph, item.id())
+            .iter()
+            .map(|dependency| {
+                item_ref_view(
+                    state,
+                    state.task(dependency.item).expect("dependencies exist"),
+                )
+            })
+            .collect(),
+        blocking: blocking_views(state, graph, item),
+        labels: item.labels().values().map(ToString::to_string).collect(),
+        lane: Some(item.effective_lane(policy).to_string()),
+        steps: steps_view(item),
+        bundle: state.bundle_of(item).map(bundle_ref_view),
+        archived: item.item().archived_at().is_some(),
     }
 }
 

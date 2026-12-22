@@ -735,7 +735,8 @@ references, search, archiving and the `$EDITOR` draft takes an item, whatever it
 ### Archiving
 
 `archived` is a flag beside the state, allowed only in `done` or `cancelled`, so an archived item
-keeps its outcome. Archived items are hidden from lists and briefs (`--archived` shows them);
+keeps its outcome. Archived items are hidden from lists and briefs (`--archived` shows them),
+but `wf task show` shows one in full, marked as archived;
 dependencies on them still resolve. The fold keeps them whole: dropping bodies at fold time would make
 the state depend on the order of archive, unarchive and edits. Reclaiming their space is compaction.
 

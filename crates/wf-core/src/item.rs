@@ -801,8 +801,9 @@ impl<'a> ArchivedStub<'a> {
     }
 }
 
-/// What a reader may see of a task. Archived tasks expose only a stub; their body, notes and
-/// history are loaded from the log on demand, so code cannot read them by accident.
+/// A task as most code reads it. An archived one is only a stub, so that nothing works on it by
+/// accident; [`State::task_including_archived`](crate::state::State::task_including_archived) has
+/// all of it.
 #[derive(Clone, Copy, Debug)]
 pub enum TaskEntry<'a> {
     Live(&'a Task),

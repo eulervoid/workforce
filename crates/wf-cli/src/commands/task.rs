@@ -4,7 +4,6 @@ use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 use anyhow::{Context, bail};
-use jiff::Timestamp;
 use serde::Serialize;
 use wf_core::crdt::SetChange;
 use wf_core::event::{Change, EventBody, ItemRef, TaskCreated, TaskLinked, TaskMoved};
@@ -514,54 +513,27 @@ fn archive_finished(
     )
 }
 
-#[derive(Serialize)]
-struct ArchivedShown {
-    #[serde(flatten)]
-    summary: ItemSummary,
-    archived_at: Timestamp,
-    note: &'static str,
-}
-
 fn show(json: bool, mode: Mode, workspace: &Workspace, id: TaskId) -> anyhow::Result<()> {
     let state = workspace.state();
-    match state.task(id).expect("resolved ids exist") {
-        TaskEntry::Archived(stub) => {
-            let graph = state.dependency_graph();
-            let shown = ArchivedShown {
-                summary: view::summary(state, &graph, TaskEntry::Archived(stub)),
-                archived_at: view::timestamp(stub.archived_at()),
-                note: "archived: body and discussion load from the log on demand; `wf task unarchive` restores the item",
-            };
-            emit_paged(json, mode, &shown, |archived| {
-                format!(
-                    "{}archived {}\n{}\n",
-                    render::item_list(std::slice::from_ref(&archived.summary)),
-                    archived.archived_at,
-                    archived.note
-                )
-            })
-        }
-        TaskEntry::Live(item) => {
-            let events = workspace.item_events(&[id.into()])?;
-            let mut detail = view::item_detail(
-                state,
-                workspace.device_key(),
-                &state.dependency_graph(),
-                &state.inbox(workspace.principal()),
-                item,
-                &events,
-                wf_store::now_ms(),
-            );
-            detail.set_merging(view::merging(
-                state,
-                &workspace.merges()?,
-                id,
-                wf_store::now_ms(),
-            ));
-            detail.set_cannot_merge(state, &workspace.machine_faults()?);
-            emit_paged(json, mode, &detail, render::item_detail)
-        }
-    }
+    let item = (state.task_including_archived(id)).expect("resolved ids exist");
+    let events = workspace.item_events(&[id.into()])?;
+    let mut detail = view::item_detail(
+        state,
+        workspace.device_key(),
+        &state.dependency_graph(),
+        &state.inbox(workspace.principal()),
+        item,
+        &events,
+        wf_store::now_ms(),
+    );
+    detail.set_merging(view::merging(
+        state,
+        &workspace.merges()?,
+        id,
+        wf_store::now_ms(),
+    ));
+    detail.set_cannot_merge(state, &workspace.machine_faults()?);
+    emit_paged(json, mode, &detail, render::item_detail)
 }
 
 fn edit(
