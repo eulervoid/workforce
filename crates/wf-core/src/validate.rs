@@ -236,6 +236,8 @@ pub enum PolicyViolation {
         "only a review session of the commit, by an agent that did not do the work, can review as an agent"
     )]
     NotTheReviewer,
+    #[error("#{} is not in review, so there is nothing to give a verdict on", .0.short())]
+    NotInReview(TaskId),
     #[error("only an agent can escalate a review")]
     PrincipalCannotEscalate,
     #[error("{0} was not submitted at that commit, so a verdict on it counts for nothing")]
@@ -1142,6 +1144,14 @@ impl State {
                 }
                 EventBody::Reviewed(review) if review.round_limit_reached.is_some() => {
                     Err(PolicyViolation::WrongRoundLimit(review.task))
+                }
+                // Only a principal's: a review session that runs beside one that requested
+                // changes still gives its verdict, on a task that is open again.
+                EventBody::Reviewed(review)
+                    if matches!(actor, Actor::Principal(_))
+                        && self.live_state(review.task) != Some(TaskState::Review) =>
+                {
+                    Err(PolicyViolation::NotInReview(review.task))
                 }
                 EventBody::TaskMoved(moved) if matches!(actor, Actor::Principal(_)) => {
                     if moved.to == TaskState::Review {

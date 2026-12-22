@@ -1194,7 +1194,9 @@ default for tasks).
   computed from the latest submitted commit, the level and the verdicts on that commit. A new
   submission starts the level over; what was reviewed is what gets merged.
 * **Verdicts** (`wf review <task>`; in a review session it also ends the session `Reviewed`) name the
-  commit and are refused on any other one:
+  commit and are refused on any other one. A principal's verdict is refused on a task that is not in
+  `review`; an agent's is not, as the review sessions beside one that requested changes finish on a
+  task that is open again:
   * `Approve` moves on to the next step; refused while a change request is open, unless a step of
     this round requested changes: the other steps' sessions finish their reviews, and their approvals
     are recorded and count for nothing. A principal step is

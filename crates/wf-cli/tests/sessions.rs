@@ -4121,6 +4121,19 @@ async fn submitted_work_reopened_by_mistake_goes_back_to_review_and_merges() {
         })
         .await;
 
+    let events = world.wf.json(&["log"]).as_array().unwrap().len();
+    let late = ["review", short(&item), "--approve", "--note", "again"];
+    let refused = world.wf.fail(&late);
+    assert!(
+        refused.contains(&format!("#{} is not in review", short(&item))),
+        "{refused}"
+    );
+    assert_eq!(
+        world.wf.json(&["log"]).as_array().unwrap().len(),
+        events,
+        "the note of a refused verdict is not written either"
+    );
+
     let refused = world.wf.fail(&["task", "review", short(&never)]);
     assert!(
         refused.contains(&format!(

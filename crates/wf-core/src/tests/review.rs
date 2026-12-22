@@ -614,6 +614,37 @@ mod guards {
     }
 
     #[test]
+    fn a_principal_gives_a_verdict_only_on_a_task_in_review_and_a_parallel_reviewer_may_be_late() {
+        let mut scene = Scene::new();
+        let item = scene.submitted("standard");
+        let late: SessionId = scene
+            .apply(start_review("reviewer", item, commit(1)))
+            .id()
+            .into();
+        let approval = verdict(item, commit(1), Verdict::Approve);
+        for state in [
+            TaskState::Open,
+            TaskState::Draft,
+            TaskState::Done,
+            TaskState::Cancelled,
+        ] {
+            scene.apply(moved(item, state));
+            for given in [Verdict::Approve, Verdict::RequestChanges] {
+                assert_eq!(
+                    scene.state.check_actor(
+                        scene.fixture.devices[0].key(),
+                        &scene.fixture.founder_actor(),
+                        &verdict(item, commit(1), given)
+                    ),
+                    Err(PolicyViolation::NotInReview(item)),
+                    "{given:?} on a task that is {state}"
+                );
+            }
+            assert_eq!(check(&scene, "reviewer", late, &approval), Ok(()));
+        }
+    }
+
+    #[test]
     fn a_review_session_does_not_close_because_its_item_is_blocked() {
         let mut scene = Scene::new();
         let item = scene.submitted("standard");
