@@ -1,6 +1,6 @@
 use tempfile::TempDir;
 use wf_core::event::{Event, EventBody};
-use wf_core::id::EventId;
+use wf_core::id::{EventId, TaskId};
 use wf_core::state::{Disposition, State, Trust};
 use wf_core::testing::*;
 use wf_store::{
@@ -318,6 +318,46 @@ fn a_store_of_another_format_is_refused_with_both_versions() {
             }
         }
     }
+}
+
+#[test]
+fn a_stored_event_that_is_refused_now_is_kept_and_what_follows_it_still_counts() {
+    let directory = TempDir::new().unwrap();
+    let fixture = Fixture::new(1);
+    let mut author = fixture.state();
+    // Another version admitted a comment on an item that is not there.
+    let ghost = TaskId::from_bytes([9; 32]);
+    let refused = fixture.author(&author, 0, 2_000, comment(ghost, "lost"));
+    author.replay(&refused).unwrap();
+    let after = fixture.apply(&mut author, 0, 2_001, create("after"));
+    open(&directory)
+        .commit(Commit {
+            append: &[fixture.genesis.clone(), refused.clone(), after],
+            ..Commit::default()
+        })
+        .unwrap();
+
+    // The first open folds the log, the second reads the snapshot it left.
+    for _ in 0..2 {
+        let mut replica = Replica::open(open(&directory), fixture.workforce()).unwrap();
+        assert_eq!(titles(replica.state()), ["after"]);
+        let flagged: Vec<(EventId, String)> = replica
+            .state()
+            .refused_events()
+            .map(|(id, reason)| (id, reason.to_string()))
+            .collect();
+        assert_eq!(flagged.len(), 1);
+        assert_eq!(flagged[0].0, refused.id());
+        assert!(flagged[0].1.contains("unknown item"), "{}", flagged[0].1);
+        let sent = replica.events_after(&Default::default()).unwrap();
+        assert!(sent.contains(&refused), "a peer still gets it");
+        let received = replica.receive(refused.clone()).unwrap();
+        assert_eq!(received.disposition, Disposition::Duplicate);
+    }
+    let mut replica = Replica::open(open(&directory), fixture.workforce()).unwrap();
+    add(&mut replica, &fixture, 1);
+    assert_eq!(replica.state().equivocations().count(), 0);
+    assert_eq!(titles(replica.state()), ["after", "task 0"]);
 }
 
 #[test]

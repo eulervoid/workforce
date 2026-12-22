@@ -96,7 +96,10 @@ impl State {
     /// The activity of `item`, in fold order, from `events`: the log, or as much of it as is at
     /// hand. A comment whose event is missing is left out.
     pub fn activity(&self, item: ItemId, events: &[Event]) -> Vec<Entry> {
-        let mut events: Vec<&Event> = events.iter().collect();
+        let mut events: Vec<&Event> = events
+            .iter()
+            .filter(|event| !self.has_refused(event))
+            .collect();
         // An id is a hash of the event: compare them only where the clocks tie.
         events.sort_by(|one, other| {
             (one.content.hlc.cmp(&other.content.hlc)).then_with(|| one.id().cmp(&other.id()))

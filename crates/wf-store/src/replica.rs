@@ -8,7 +8,7 @@ use wf_core::identity::{Actor, DeviceSigner};
 use wf_core::refs::PARSER_VERSION;
 use wf_core::state::{BuildError, Disposition, FOLD_VERSION, Received, State, Trust};
 use wf_core::sync::BatchReceived;
-use wf_core::validate::{Invalid, PolicyViolation};
+use wf_core::validate::{Invalid, PolicyViolation, ReplayError};
 
 use crate::history::HistorySource;
 use crate::store::{Commit, EventStore, PendingChange, SnapshotChange, StoreError, WF_VERSION};
@@ -18,7 +18,7 @@ pub const SNAPSHOT_INTERVAL: usize = 256;
 
 /// Bumped whenever the serialized shape of [`State`] changes. Snapshots are a cache: a mismatch
 /// discards the snapshot and refolds from the log.
-const SNAPSHOT_FORMAT: u32 = 31;
+const SNAPSHOT_FORMAT: u32 = 32;
 
 /// What a snapshot depends on besides the log. The version of wf covers what a release changed;
 /// the others what changed between two builds of one version.
@@ -86,7 +86,8 @@ pub struct Replica<S: EventStore> {
 
 impl<S: EventStore> Replica<S> {
     /// Loads the latest usable snapshot and replays the events written after it. The replica is
-    /// for workforce `expected` and refuses the genesis of any other.
+    /// for workforce `expected` and refuses the genesis of any other. A stored event that this
+    /// version refuses does not keep the store from opening: [`State::refused_events`] lists it.
     pub fn open(store: S, expected: WorkforceId) -> Result<Self, StoreError> {
         let loaded = load_snapshot(&store)?;
         Self::fold(store, loaded, expected)
@@ -108,19 +109,16 @@ impl<S: EventStore> Replica<S> {
 
         let unseen = store.log_since(snapshot_event_count as u64)?;
         let replayed = unseen.len();
-        for event in unseen {
-            state.receive(event, Trust::Stored).map_err(|error| {
-                if let Invalid::WrongWorkforce(found) = error {
-                    StoreError::WrongWorkforce { expected, found }
-                } else {
+        for event in &unseen {
+            state.replay(event).map_err(|error| match error {
+                ReplayError::Refused {
+                    invalid: Invalid::WrongWorkforce(found),
+                    ..
+                } => StoreError::WrongWorkforce { expected, found },
+                ReplayError::Refused { .. } | ReplayError::MissingParent(_) => {
                     StoreError::Inconsistent(wf_core::error_chain(&error))
                 }
             })?;
-        }
-        if state.pending_events().next().is_some() {
-            return Err(StoreError::Inconsistent(
-                "stored events are missing their parents".into(),
-            ));
         }
 
         let mut replica = Self {
@@ -461,8 +459,8 @@ mod tests {
     }
 
     const GOLDEN_SNAPSHOT: (u32, usize, &str) = (
-        31,
-        21059,
-        "gkjh24646dhx55k4ginpp2o7awtbudbgatdvlpp2otmdv5jbcs7a",
+        32,
+        21330,
+        "7ffz5a2uq3itjbggkbp7zvzb3doojbhydz47j7ds5hqqtjy7b6fa",
     );
 }

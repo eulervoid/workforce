@@ -410,6 +410,9 @@ pub struct State {
     /// Events that some applied event names as its `prev`.
     pub(crate) extended: BTreeSet<EventId>,
     pub(crate) heads: BTreeSet<EventId>,
+    /// The events of the local log that this version refuses, and why: known, so that what
+    /// follows them is admitted, but not folded.
+    pub(crate) refused: BTreeMap<EventId, String>,
     #[serde(skip)]
     pub(crate) pending: Pending,
     /// The workforce this state is for, until its genesis has been applied: any other genesis
@@ -600,6 +603,9 @@ impl State {
     /// What `event` did to `agent`: defined or removed it. `None` for any other event.
     pub fn agent_change<'a>(&self, agent: &AgentId, event: &'a Event) -> Option<AgentChange<'a>> {
         let workforce = self.workforce.as_ref()?;
+        if self.has_refused(event) {
+            return None;
+        }
         let (name, change) = if let EventBody::AgentDefined(defined) = &event.content.body {
             (&defined.name, AgentChange::Defined(defined))
         } else if let EventBody::AgentRemoved(removed) = &event.content.body {
@@ -838,6 +844,19 @@ impl State {
         self.feeds
             .iter()
             .filter_map(|(author, feed)| Some((*author, feed.equivocated()?)))
+    }
+
+    /// The events of the local log that an earlier version admitted and this one refuses, each
+    /// with the reason. They are kept and sent to peers, and nothing they say is in the state.
+    pub fn refused_events(&self) -> impl Iterator<Item = (EventId, &str)> {
+        self.refused
+            .iter()
+            .map(|(id, reason)| (*id, reason.as_str()))
+    }
+
+    /// Whether `event` is one of [`State::refused_events`], so that nothing it says counts.
+    pub(crate) fn has_refused(&self, event: &Event) -> bool {
+        !self.refused.is_empty() && self.refused.contains_key(&event.id())
     }
 
     /// Events nothing else depends on yet.

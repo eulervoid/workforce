@@ -159,6 +159,19 @@ pub enum Invalid {
     PendingFull,
 }
 
+/// Why the local log cannot be replayed past an event.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum ReplayError {
+    #[error("event {0} comes before one it follows")]
+    MissingParent(EventId),
+    #[error("event {id} is refused, and nothing can follow it")]
+    Refused {
+        id: EventId,
+        #[source]
+        invalid: Invalid,
+    },
+}
+
 /// The names that would have been accepted, for an error that names one that is not.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OneOf(Vec<String>);
@@ -328,6 +341,29 @@ impl State {
         now_ms: u64,
     ) -> Result<Received, Invalid> {
         self.receive_from(event, trust, now_ms.saturating_add(HLC_TOLERANCE_MS))
+    }
+
+    /// Takes in the next event of the local log, in the order the events were applied. An earlier
+    /// version may have admitted it under other rules: an event this version refuses is recorded
+    /// without what it says and listed by [`State::refused_events`], so that everything written
+    /// after it is still admitted.
+    pub fn replay(&mut self, event: &Event) -> Result<(), ReplayError> {
+        let id = event.id();
+        match self.admit(event, id, Trust::Stored, u64::MAX) {
+            Ok(Admission::Apply(origin)) => self.apply(event, id, origin),
+            Ok(Admission::Duplicate) => {}
+            Ok(Admission::Wait(_)) => return Err(ReplayError::MissingParent(id)),
+            // Nothing can follow a refused genesis, or history a fork still needs.
+            Err(invalid)
+                if matches!(invalid, Invalid::WrongWorkforce(_))
+                    || self.workforce.is_none()
+                    || self.history_incomplete() =>
+            {
+                return Err(ReplayError::Refused { id, invalid });
+            }
+            Err(invalid) => self.record_refused(event, id, crate::error_chain(&invalid)),
+        }
+        Ok(())
     }
 
     fn receive_from(
