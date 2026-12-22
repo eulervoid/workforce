@@ -6,6 +6,7 @@ use crate::item::{TaskEntry, TaskState, WrittenIn};
 use crate::name::Label;
 use crate::refs::Mention;
 use crate::resolve::{Backlink, MentionTarget, Reference, Source};
+use crate::shown::ShownState;
 use crate::state::State;
 use crate::testing::*;
 
@@ -77,7 +78,7 @@ fn a_task_waits_for_the_task_it_depends_on() {
     let unfinished = state.unfinished_dependencies(&graph, task);
     assert_eq!(unfinished.len(), 1);
     assert_eq!(unfinished[0].item, first);
-    assert_eq!(unfinished[0].state, Some(TaskState::Open));
+    assert_eq!(unfinished[0].state, Some(ShownState::Open));
     assert_eq!(graph.dependents(first).collect::<Vec<_>>(), vec![task]);
 
     fixture.apply(&mut state, 0, 2_003, moved(first, TaskState::Done));
@@ -98,7 +99,7 @@ fn no_work_starts_on_a_blocked_task() {
             task,
             unfinished: vec![UnfinishedDependency {
                 item: first,
-                state: Some(TaskState::Open),
+                state: Some(ShownState::Open),
             }],
         })
     );
@@ -162,7 +163,7 @@ fn done_satisfies_dependents_but_cancelled_strands_them() {
     let graph = state.dependency_graph();
     let unfinished = state.unfinished_dependencies(&graph, whole);
     assert_eq!(unfinished.len(), 1);
-    assert_eq!(unfinished[0].state, Some(TaskState::Cancelled));
+    assert_eq!(unfinished[0].state, Some(ShownState::Cancelled));
     assert!(!ready_ids(&state).contains(&whole));
     assert_eq!(readiness(&state, whole), Some(Readiness::Stranded));
     assert_eq!(readiness(&state, part), None);

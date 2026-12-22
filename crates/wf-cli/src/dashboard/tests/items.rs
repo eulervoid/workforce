@@ -13,6 +13,7 @@ use ratatui::style::{Color, Modifier, Style};
 use wf_core::id::{HashId, SessionId, TaskId};
 use wf_core::item::{Priority, TaskState};
 use wf_core::name::AgentName;
+use wf_core::shown::ShownState;
 
 #[test]
 fn an_empty_list_says_no_items_match_only_while_it_is_filtered() {
@@ -791,9 +792,9 @@ fn an_item_row_shows_an_open_blocker_and_open_change_requests_in_place_of_its_st
             items: vec![
                 ItemSummary {
                     waiting: Some(Waiting::Blocker),
-                    ..item_row(1, "Parse config lazily", TaskState::Active)
+                    ..item_row(1, "Parse config lazily", ShownState::Active)
                 },
-                item_row(2, "Cache the policy", TaskState::Active),
+                item_row(2, "Cache the policy", ShownState::Active),
             ],
         },
         ItemGroup {
@@ -801,9 +802,9 @@ fn an_item_row_shows_an_open_blocker_and_open_change_requests_in_place_of_its_st
             items: vec![
                 ItemSummary {
                     waiting: Some(Waiting::ChangeRequests),
-                    ..item_row(3, "Session subscription", TaskState::Review)
+                    ..item_row(3, "Session subscription", ShownState::Review)
                 },
-                item_row(4, "Dashboard", TaskState::Review),
+                item_row(4, "Dashboard", ShownState::Review),
             ],
         },
     ];
@@ -827,7 +828,7 @@ fn an_item_row_shows_an_open_blocker_and_open_change_requests_in_place_of_its_st
     );
     assert_eq!(
         icon_of("Cache the policy"),
-        ("◐", look(Style::from(theme::state(TaskState::Active))))
+        ("◐", look(Style::from(theme::state(ShownState::Active))))
     );
 }
 

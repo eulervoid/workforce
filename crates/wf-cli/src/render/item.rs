@@ -12,16 +12,18 @@ use crate::view::*;
 use wf_core::graph::Readiness;
 use wf_core::id::HashId;
 use wf_core::inbox::InboxKind;
-use wf_core::item::{BundleState, TaskState};
+use wf_core::item::BundleState;
+use wf_core::shown::ShownState;
 
-pub(crate) fn state_icon(state: TaskState) -> &'static str {
+pub(crate) fn state_icon(state: ShownState) -> &'static str {
     match state {
-        TaskState::Draft => "◌",
-        TaskState::Open => "○",
-        TaskState::Active => "◐",
-        TaskState::Review => "◎",
-        TaskState::Done => "✓",
-        TaskState::Cancelled => "✗",
+        ShownState::Draft => "◌",
+        ShownState::Open => "○",
+        ShownState::Active => "◐",
+        ShownState::Review => "◎",
+        ShownState::Merging => "◕",
+        ShownState::Done => "✓",
+        ShownState::Cancelled => "✗",
     }
 }
 
@@ -36,15 +38,16 @@ fn readiness_icon(readiness: Readiness) -> &'static str {
 }
 
 /// The icon of an item: its state's icon, or one for what it waits on: `⧗` an open blocker, `△`
-/// open change requests in review, `⚠` a cancelled dependency.
+/// open change requests in review, `!` a merge that fails, `⚠` a cancelled dependency.
 pub fn item_icon(
-    state: TaskState,
+    state: ShownState,
     readiness: Option<Readiness>,
     waiting: Option<Waiting>,
 ) -> &'static str {
     match (waiting, readiness) {
         (Some(Waiting::Blocker), _) => "⧗",
         (Some(Waiting::ChangeRequests), _) => "△",
+        (Some(Waiting::CannotMerge), _) => "!",
         (None, Some(Readiness::Stranded)) => "⚠",
         (
             None,
@@ -56,13 +59,13 @@ pub fn item_icon(
 
 /// The style of [`item_icon`]: its state's, or that of what the item waits on.
 pub fn item_icon_style(
-    state: TaskState,
+    state: ShownState,
     readiness: Option<Readiness>,
     waiting: Option<Waiting>,
 ) -> anstyle::Style {
     match (waiting, readiness) {
         (Some(Waiting::Blocker), _) => theme::attention(),
-        (Some(Waiting::ChangeRequests), _) => theme::warning(),
+        (Some(Waiting::ChangeRequests | Waiting::CannotMerge), _) => theme::warning(),
         (None, Some(Readiness::Stranded)) => theme::readiness(Readiness::Stranded),
         (
             None,
@@ -88,11 +91,11 @@ pub fn item_choice(summary: &ItemSummary) -> String {
 }
 
 /// `○ #q7x2 (open) `, the icon and state colored by the state. An item that waits on a
-/// blocker, on change requests or on a cancelled dependency gets that icon instead
-/// ([`item_icon`]). `suffix` follows the state.
+/// blocker, on change requests, on a merge that fails or on a cancelled dependency gets that icon
+/// instead ([`item_icon`]). `suffix` follows the state.
 pub(super) fn item_label(
     id: impl HashId,
-    state: TaskState,
+    state: ShownState,
     readiness: Option<Readiness>,
     waiting: Option<Waiting>,
     suffix: &str,
@@ -135,10 +138,10 @@ pub(super) fn bundle_state_label(id: impl HashId, state: BundleState, suffix: &s
 
 pub(crate) fn bundle_state_icon(state: BundleState) -> &'static str {
     match state {
-        BundleState::Draft => state_icon(TaskState::Draft),
-        BundleState::Open => state_icon(TaskState::Open),
-        BundleState::Done => state_icon(TaskState::Done),
-        BundleState::Cancelled => state_icon(TaskState::Cancelled),
+        BundleState::Draft => state_icon(ShownState::Draft),
+        BundleState::Open => state_icon(ShownState::Open),
+        BundleState::Done => state_icon(ShownState::Done),
+        BundleState::Cancelled => state_icon(ShownState::Cancelled),
     }
 }
 
@@ -848,7 +851,7 @@ mod tests {
             summary: crate::view::ItemSummary {
                 id: test_id("dm3q4j"),
                 title: title.to_string(),
-                state: TaskState::Open,
+                state: ShownState::Open,
                 priority: None,
                 readiness: None,
                 waiting: None,
@@ -878,7 +881,7 @@ mod tests {
                 item: crate::view::LinkView {
                     id: test_id("kvb7vj").into(),
                     title: referenced.to_string(),
-                    state: ItemStateView::Task(TaskState::Open),
+                    state: ItemStateView::Task(ShownState::Open),
                     ignored: false,
                 },
                 comment: None,
@@ -1099,6 +1102,7 @@ mod tests {
     #[test]
     fn an_item_list_marks_an_open_blocker_and_open_change_requests_in_review() {
         use wf_core::id::CommentId;
+        use wf_core::item::TaskState;
         use wf_core::testing::*;
 
         let fixture = Fixture::new(1);
@@ -1154,6 +1158,92 @@ mod tests {
                 ("△", "Changes requested"),
                 ("◎", "Changes resolved"),
                 ("◎", "Nothing open"),
+            ]
+        );
+    }
+
+    #[test]
+    fn work_in_review_is_told_apart_by_whether_it_waits_for_a_verdict() {
+        use wf_core::item::TaskState;
+        use wf_core::session::Verdict;
+        use wf_core::testing::*;
+        use wf_daemon::{CannotMerge, MachineFaults};
+
+        let fixture = Fixture::new(1);
+        let mut state = fixture.state();
+        let mut now = 2_000;
+        let mut apply = |state: &mut wf_core::state::State, body| {
+            now += 1_000;
+            fixture.apply(state, 0, now, body)
+        };
+        apply(&mut state, define_agent("coder"));
+        let commit: wf_core::session::CommitId =
+            wf_core::session::CommitId::Git("01".repeat(20).parse().unwrap());
+        let mut submitted = |state: &mut wf_core::state::State, title: &str, level: &str| {
+            let task: wf_core::id::TaskId = apply(state, create_reviewed(title, level)).id().into();
+            let session = apply(state, start_session("coder", task)).id().into();
+            apply(state, moved(task, TaskState::Review));
+            apply(state, submit_session(session, commit));
+            task
+        };
+        submitted(&mut state, "Awaits a verdict", "manual");
+        let approved = submitted(&mut state, "Approved", "manual");
+        submitted(&mut state, "Needs no review", "none");
+        let blocked = submitted(&mut state, "Held up by a blocker", "none");
+        let failing = submitted(&mut state, "Merge fails", "none");
+        apply(
+            &mut state,
+            verdict(approved, Some(commit), Verdict::Approve),
+        );
+        apply(&mut state, blocker(blocked, "`test` fails on main too"));
+        let faults = MachineFaults {
+            cannot_merge: vec![CannotMerge {
+                item: failing,
+                commit,
+                since_ms: 1_000,
+                why: "the ref is locked".to_string(),
+                failures: 1,
+                retry_ms: 11_000,
+            }],
+            ..MachineFaults::default()
+        };
+
+        let graph = state.dependency_graph();
+        let items: Vec<ItemSummary> = state
+            .tasks()
+            .map(|view| {
+                let mut item = summary(&state, &graph, view);
+                item.set_cannot_merge(&faults);
+                item
+            })
+            .collect();
+        let groups = group_items(TaskGrouping::State, items);
+        let shown: Vec<(String, Vec<(&str, &str)>)> = groups
+            .iter()
+            .map(|group| {
+                let mut items: Vec<(&str, &str)> = group
+                    .items
+                    .iter()
+                    .map(|item| {
+                        let icon = item_icon(item.state, item.readiness, item.waiting);
+                        (item.title.as_str(), icon)
+                    })
+                    .collect();
+                items.sort_unstable();
+                (group_heading(TaskGrouping::State, group), items)
+            })
+            .collect();
+        assert_eq!(shown.len(), 2, "{shown:?}");
+        assert!(shown[0].0.contains("◎ review") && shown[0].0.contains("(1)"));
+        assert_eq!(shown[0].1, [("Awaits a verdict", "◎")]);
+        assert!(shown[1].0.contains("◕ merging") && shown[1].0.contains("(4)"));
+        assert_eq!(
+            shown[1].1,
+            [
+                ("Approved", "◕"),
+                ("Held up by a blocker", "⧗"),
+                ("Merge fails", "!"),
+                ("Needs no review", "◕"),
             ]
         );
     }

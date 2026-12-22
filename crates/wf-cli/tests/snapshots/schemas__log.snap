@@ -3,7 +3,7 @@ source: crates/wf-cli/tests/schemas.rs
 expression: "Envelope::new(&events)"
 ---
 {
-  "schema": 13,
+  "schema": 14,
   "data": [
     {
       "id": "awuilh4dq7q6ktkhshpg4uozvhti5y7jnbxq6wg57qyi73dkna2q",

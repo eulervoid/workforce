@@ -12,6 +12,7 @@ use wf_core::id::TaskId;
 use wf_core::item::{Priority, Task, TaskEntry, TaskState};
 use wf_core::name::{Label, LaneName, RecoveryLevelName};
 use wf_core::policy::DEFAULT_POLICY_TOML;
+use wf_core::shown::ShownState;
 use wf_core::state::State;
 use wf_core::testing::{Fixture, create, define_agent_with, edit, moved, start_session};
 
@@ -46,7 +47,7 @@ impl Workforce {
             group: "open".to_owned(),
             items: vec![ItemSummary {
                 id: item,
-                ..item_row(4, "Dashboard", TaskState::Open)
+                ..item_row(4, "Dashboard", ShownState::Open)
             }],
         }];
         app.refresh(snapshot);
@@ -154,7 +155,7 @@ fn marked() -> (Workforce, [TaskId; 4]) {
             .iter()
             .map(|id| ItemSummary {
                 id: *id,
-                ..item_row(4, "Item", TaskState::Open)
+                ..item_row(4, "Item", ShownState::Open)
             })
             .collect(),
     }];

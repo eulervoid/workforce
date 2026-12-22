@@ -3,7 +3,7 @@ source: crates/wf-cli/tests/schemas.rs
 expression: "Envelope::new(&detail)"
 ---
 {
-  "schema": 13,
+  "schema": 14,
   "data": {
     "id": "k2hf4u4roudx733tctbnknbvev3ht5l33wtak5cfamukgtds3puq",
     "title": "Implement feed sync",

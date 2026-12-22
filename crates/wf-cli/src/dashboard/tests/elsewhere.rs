@@ -115,10 +115,11 @@ fn coders_of_two_members(wanted: Wanted) -> (Snapshot, SessionId) {
         event: &|_| None,
         own: fixture.devices[0].key(),
         merges: &[],
+        machine_faults: &Default::default(),
         now_ms: 3_000,
         detail_width: 80,
     };
-    let taken = Snapshot::take(&sources, &[], &Default::default(), &[], None, None, wanted);
+    let taken = Snapshot::take(&sources, &[], &[], None, None, wanted);
     (taken, session)
 }
 

@@ -5,11 +5,12 @@ use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{ArgGroup, Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use wf_core::autonomy::{Autonomy, PermissionMode, StartMode};
 use wf_core::graph::Readiness;
-use wf_core::item::{Priority, TaskState};
+use wf_core::item::Priority;
 use wf_core::name::{
     AgentName, CommandName, HarnessName, Label, LaneName, RecoveryLevelName, Requirement,
     ReviewLevelName, ReviewStepName,
 };
+use wf_core::shown::ShownState;
 
 #[derive(Parser)]
 #[command(
@@ -913,8 +914,8 @@ pub struct TaskMoveArgs {
 }
 
 /// The states, as `--state` takes them: the values complete and show in `--help`.
-fn item_state_parser() -> impl TypedValueParser<Value = TaskState> {
-    PossibleValuesParser::new(TaskState::ALL.map(TaskState::name))
+fn item_state_parser() -> impl TypedValueParser<Value = ShownState> {
+    PossibleValuesParser::new(ShownState::ALL.map(ShownState::name))
         .map(|name| name.parse().expect("every possible value is a state"))
 }
 
@@ -965,9 +966,10 @@ pub struct TaskAddArgs {
 /// The filters `wf task list` and `wf task search` narrow the tasks with.
 #[derive(Args)]
 pub struct TaskFilterArgs {
-    /// Only tasks in these states, such as `draft,open`.
+    /// Only tasks in these states, such as `draft,open`. Work in `review` waits for a verdict;
+    /// work that is `merging` is approved, or needs no review.
     #[arg(long, value_delimiter = ',', value_parser = item_state_parser())]
-    pub state: Vec<TaskState>,
+    pub state: Vec<ShownState>,
     /// Only tasks with this label.
     #[arg(long)]
     pub label: Option<Label>,
@@ -1035,15 +1037,15 @@ pub enum TaskOrder {
     /// In the order their work went into the target, by the latest merge; tasks not merged
     /// after them, by priority.
     Merged,
-    /// By state, in the order `draft`, `open`, `active`, `review`, `done`, `cancelled`, then by
-    /// priority.
+    /// By state, in the order `draft`, `open`, `active`, `review`, `merging`, `done`, `cancelled`,
+    /// then by priority.
     State,
 }
 
 /// What `wf task list --group-by` groups by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum TaskGrouping {
-    /// By state, in the order `draft`, `open`, `active`, `review`, `done`, `cancelled`.
+    /// By state, in the order `draft`, `open`, `active`, `review`, `merging`, `done`, `cancelled`.
     State,
     /// Open tasks by `ready`, `claimed`, `blocked`, `held` and `stranded`; the rest as `not_open`.
     Readiness,

@@ -9,6 +9,7 @@ use crate::name::AgentName;
 use crate::policy::ReviewStep;
 use crate::review::ReviewStatus;
 use crate::session::{CommitId, EndReason, Verdict};
+use crate::shown::ShownState;
 use crate::state::State;
 use crate::testing::*;
 use crate::validate::PolicyViolation;
@@ -195,12 +196,17 @@ fn agent_step(name: Option<&str>, requires: &[&str], instructions: Option<&str>)
 }
 
 #[test]
-fn work_without_a_level_has_no_status_until_it_is_merged() {
+fn work_without_a_level_needs_no_review_once_it_is_submitted() {
     let mut scene = Scene::new();
     let item = scene.apply(create("plain")).id().into();
     assert_eq!(scene.status(item), None);
     scene.submit(item, commit(1));
-    assert_eq!(scene.status(item), None);
+    assert_eq!(
+        scene.status(item),
+        Some(ReviewStatus::NotNeeded {
+            commit: Some(commit(1))
+        })
+    );
     scene.apply(merged(item, commit(1), commit(9)));
     assert_eq!(
         scene.status(item),
@@ -788,6 +794,59 @@ fn work_without_commits_is_reviewed_and_finished_by_its_approval() {
 }
 
 #[test]
+fn work_is_shown_in_review_until_it_is_approved_and_merging_until_it_is_done() {
+    let mut scene = Scene::new();
+    let item = scene.submitted("critical");
+    let shown = |scene: &Scene| scene.state.shown_state(item);
+    assert_eq!(shown(&scene), Some(ShownState::Review));
+    // The principal's step is still open.
+    scene.agent_verdict(item, Verdict::Approve);
+    assert_eq!(shown(&scene), Some(ShownState::Review));
+    scene.apply(verdict(item, Some(commit(1)), Verdict::Approve));
+    assert_eq!(shown(&scene), Some(ShownState::Merging));
+    assert_eq!(scene.state.live_state(item), Some(TaskState::Review));
+
+    // Merged, it waits only for its move to `done`.
+    scene.apply(merged(item, commit(1), commit(9)));
+    assert_eq!(shown(&scene), Some(ShownState::Merging));
+    scene.apply(moved(item, TaskState::Done));
+    assert_eq!(shown(&scene), Some(ShownState::Done));
+}
+
+#[test]
+fn work_that_needs_no_review_is_shown_merging_once_it_is_submitted() {
+    let mut scene = Scene::new();
+    let item = scene.submitted("none");
+    assert_eq!(scene.state.shown_state(item), Some(ShownState::Merging));
+}
+
+#[test]
+fn approved_work_that_a_blocker_keeps_from_merging_is_still_shown_merging() {
+    let mut scene = Scene::new();
+    let item = scene.submitted("none");
+    scene.apply(blocker(item, "`test` fails on main too"));
+    assert!(scene.state.pending_merges().is_empty());
+    assert_eq!(scene.state.shown_state(item), Some(ShownState::Merging));
+}
+
+#[test]
+fn a_task_in_review_with_nothing_to_merge_is_shown_in_review() {
+    let mut scene = Scene::new();
+    // Nothing was submitted.
+    let by_hand = scene.apply(create("by hand")).id().into();
+    scene.apply(moved(by_hand, TaskState::Review));
+    assert_eq!(scene.state.shown_state(by_hand), Some(ShownState::Review));
+    // Approved without a commit.
+    assert_eq!(
+        ShownState::new(
+            TaskState::Review,
+            Some(&ReviewStatus::Approved { commit: None })
+        ),
+        ShownState::Review
+    );
+}
+
+#[test]
 fn merged_work_is_finished_by_the_daemon_and_waits_on_nobody() {
     let mut scene = Scene::new();
     let item = scene
@@ -1308,6 +1367,7 @@ mod round_limit {
             scene.status(item),
             Some(ReviewStatus::RoundLimitReached { rounds: 2 })
         );
+        assert_eq!(scene.state.shown_state(item), Some(ShownState::Review));
         assert_eq!(
             scene.state.review_rounds(item, Rounds::All),
             2,

@@ -107,6 +107,8 @@ pub struct StateThemeConfig {
     #[serde(default, deserialize_with = "optional_style")]
     pub review: Option<Style>,
     #[serde(default, deserialize_with = "optional_style")]
+    pub merging: Option<Style>,
+    #[serde(default, deserialize_with = "optional_style")]
     pub done: Option<Style>,
     #[serde(default, deserialize_with = "optional_style")]
     pub cancelled: Option<Style>,

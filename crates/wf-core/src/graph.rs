@@ -12,6 +12,7 @@ use crate::crdt::Stamp;
 use crate::id::{BundleId, CommentId, HashId, TaskId};
 use crate::item::{Task, TaskEntry, TaskState};
 use crate::session::SessionRole;
+use crate::shown::ShownState;
 use crate::state::State;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -32,7 +33,7 @@ pub struct DependencyGraph {
 pub struct UnfinishedDependency {
     pub item: TaskId,
     /// `None` when the dependency has not arrived yet.
-    pub state: Option<TaskState>,
+    pub state: Option<ShownState>,
 }
 
 /// Why no session starts on a task, not even by hand: work would only wait for what others have to
@@ -74,7 +75,7 @@ fn dependency_list(unfinished: &[UnfinishedDependency]) -> String {
     unfinished
         .iter()
         .map(|dependency| {
-            let state = dependency.state.map_or("not here yet", TaskState::name);
+            let state = dependency.state.map_or("not here yet", ShownState::name);
             format!("#{} ({state})", dependency.item.short())
         })
         .collect::<Vec<_>>()
@@ -206,8 +207,8 @@ impl State {
         graph
             .depends_on(item)
             .filter_map(|dependency| {
-                let state = self.task(dependency).map(|view| view.state());
-                (state != Some(TaskState::Done)).then_some(UnfinishedDependency {
+                let state = self.shown_state(dependency);
+                (state != Some(ShownState::Done)).then_some(UnfinishedDependency {
                     item: dependency,
                     state,
                 })
@@ -242,7 +243,7 @@ impl State {
         Some(
             if unfinished
                 .iter()
-                .any(|dependency| dependency.state == Some(TaskState::Cancelled))
+                .any(|dependency| dependency.state == Some(ShownState::Cancelled))
             {
                 Readiness::Stranded
             } else if let Some(bundle) = self.held_by_bundle(item) {

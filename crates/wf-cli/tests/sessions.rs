@@ -2057,7 +2057,7 @@ wf work submit
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_merge_that_git_refuses_waits_in_review_and_is_tried_again() {
+async fn a_merge_that_git_refuses_shows_as_stuck_and_is_tried_again() {
     let script = "\
 sh echo hi > hello.txt && git add hello.txt && git commit -q -m hello
 wf work submit
@@ -2085,7 +2085,11 @@ wf work submit
         })
         .await;
     let shown = world.item(&item);
-    assert_eq!(shown["state"], "review", "not left active: {shown}");
+    assert_eq!(shown["state"], "merging", "not left active: {shown}");
+    // It needs no review, and is marked as stuck; a script can tell it from work in review.
+    let listed = |state: &str| world.wf.json(&["task", "list", "--state", state]);
+    assert_eq!(listed("review"), serde_json::json!([]));
+    assert_eq!(listed("merging")[0]["waiting"], "cannot_merge");
     // It waits on the principal until it merges.
     let waiting: Vec<_> = inbox(&world)
         .into_iter()
@@ -5492,7 +5496,12 @@ async fn the_item_says_a_failed_check_runs_again_on_the_target_while_it_does() {
             world.item(&item)["merging"].is_null()
         })
         .await;
-    assert_eq!(world.item(&item)["state"], "review");
+    let shown = world.item(&item);
+    assert_eq!(
+        (&shown["state"], &shown["waiting"][0]["kind"]),
+        (&"merging".into(), &"blocker".into()),
+        "{shown}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -5876,10 +5885,10 @@ async fn a_check_that_fails_on_the_target_too_waits_for_the_principal() {
             !comments_with(world, &item, "blocker", "`unbroken`").is_empty()
         })
         .await;
-    // The blocker is written before the session ends and the item goes to review.
+    // The blocker is written before the session ends and the item leaves the session.
     world
-        .wait("the item in review", |world| {
-            world.item(&item)["state"] == "review"
+        .wait("the item to wait for its merge", |world| {
+            world.item(&item)["state"] == "merging"
         })
         .await;
     world
@@ -5887,7 +5896,7 @@ async fn a_check_that_fails_on_the_target_too_waits_for_the_principal() {
             world.item(&item)["merging"].is_null()
         })
         .await;
-    assert_eq!(world.item(&item)["state"], "review");
+    assert_eq!(world.item(&item)["state"], "merging");
     let blocker = &comments_with(&world, &item, "blocker", "`unbroken`")[0];
     assert!(
         blocker.starts_with("@ada The check `unbroken` fails on main itself"),
@@ -5941,7 +5950,7 @@ async fn a_check_that_runs_too_long_is_stopped_and_waits_for_the_principal() {
     world
         .wait("the blocker", |world| {
             !comments_with(world, &item, "blocker", "`slow`").is_empty()
-                && world.item(&item)["state"] == "review"
+                && world.item(&item)["state"] == "merging"
         })
         .await;
     let blocker = &comments_with(&world, &item, "blocker", "`slow`")[0];

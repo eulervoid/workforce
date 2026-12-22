@@ -112,8 +112,8 @@ default_agent = "ada"
 
 ## Tasks
 
-Every item is a task, and every task can have a priority, labels and requirements, uses all six
-states (`draft`, `open`, `active`, `review`, `done` and `cancelled`), starts `open` (or `draft` with
+Every item is a task, and every task can have a priority, labels and requirements, uses all the
+states (`draft`, `open`, `active`, `review`, `merging`, `done` and `cancelled`), starts `open` (or `draft` with
 `wf task add --draft`), and depends only on other tasks. `[tasks]` gives every task the levels and the
 lane it has unless it names its own:
 

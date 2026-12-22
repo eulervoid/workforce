@@ -47,7 +47,8 @@ impl FromStr for Priority {
     }
 }
 
-/// The state of an item. Built-in behaviour keys on it.
+/// The state of an item, as the log stores it. Built-in behaviour keys on it; what a principal is
+/// shown is [`ShownState`](crate::shown::ShownState).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum TaskState {
     /// Exists but is not actionable: nothing starts it.
@@ -56,7 +57,10 @@ pub enum TaskState {
     Open,
     /// A session works on it.
     Active,
-    /// The work is submitted and waits for its review steps.
+    /// The work is submitted and waits for its review steps or, once they approved it or when it
+    /// needs none, for its merge. Which of the two follows from the verdicts, the submitted commit
+    /// and the policy ([`ReviewStatus`](crate::review::ReviewStatus)), so the log does not say it;
+    /// it is shown as `review` or `merging`.
     Review,
     /// Finished; satisfies dependents.
     Done,

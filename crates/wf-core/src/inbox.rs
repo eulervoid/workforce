@@ -179,6 +179,7 @@ impl State {
                     // `done`, and a blocker, such as a check that fails on the target too, is
                     // listed below.
                     Some(ReviewStatus::Awaiting { .. })
+                    | Some(ReviewStatus::NotNeeded { .. })
                     | Some(ReviewStatus::Approved { .. })
                     | Some(ReviewStatus::ChangesRequested)
                     | Some(ReviewStatus::Merged { .. })

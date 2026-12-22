@@ -447,6 +447,7 @@ impl State {
                     .all(|step| matches!(step, crate::policy::ReviewStep::Principal)),
                 Some(ReviewStatus::RoundLimitReached { .. }) => true,
                 Some(ReviewStatus::ChangesRequested)
+                | Some(ReviewStatus::NotNeeded { .. })
                 | Some(ReviewStatus::Approved { .. })
                 | Some(ReviewStatus::Merged { .. })
                 | None => false,

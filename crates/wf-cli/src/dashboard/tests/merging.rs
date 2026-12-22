@@ -139,6 +139,7 @@ fn the_snapshot_shows_the_merges_of_items_in_review_and_their_line_in_the_item_d
         event: &|_| None,
         own: fixture.devices[0].key(),
         merges: &merges,
+        machine_faults: &Default::default(),
         now_ms: 61_000,
         detail_width: 80,
     };
@@ -146,7 +147,7 @@ fn the_snapshot_shows_the_merges_of_items_in_review_and_their_line_in_the_item_d
         detail: Some(Detail::Item(checked)),
         listing: None,
     };
-    let snapshot = Snapshot::take(&sources, &[], &Default::default(), &[], None, None, wanted);
+    let snapshot = Snapshot::take(&sources, &[], &[], None, None, wanted);
     let listed: Vec<(TaskId, &MergingView)> = snapshot
         .merging
         .iter()

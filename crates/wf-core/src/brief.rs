@@ -480,7 +480,8 @@ fn review_step(state: &State, item: TaskId, name: &Option<ReviewStepName>) -> St
             (requires, instructions, steps.len())
         }
         Some(
-            ReviewStatus::ChangesRequested
+            ReviewStatus::NotNeeded { .. }
+            | ReviewStatus::ChangesRequested
             | ReviewStatus::RoundLimitReached { .. }
             | ReviewStatus::Approved { .. }
             | ReviewStatus::Merged { .. },

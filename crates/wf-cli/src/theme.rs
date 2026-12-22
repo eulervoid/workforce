@@ -8,7 +8,8 @@ use std::sync::OnceLock;
 
 use anstyle::{AnsiColor, Color, RgbColor, Style};
 use wf_core::graph::Readiness;
-use wf_core::item::{BundleState, Priority, TaskState};
+use wf_core::item::{BundleState, Priority};
+use wf_core::shown::ShownState;
 
 use wf_daemon::machine_config::MachineConfig;
 
@@ -50,6 +51,7 @@ pub struct Theme {
     state_open: Style,
     state_active: Style,
     state_review: Style,
+    state_merging: Style,
     state_done: Style,
     state_cancelled: Style,
     readiness_blocked: Style,
@@ -100,6 +102,7 @@ impl Default for Theme {
             state_open: fg(AnsiColor::Green),
             state_active: fg(AnsiColor::Blue),
             state_review: fg(AnsiColor::Yellow),
+            state_merging: fg(AnsiColor::Cyan),
             state_done: fg(AnsiColor::Magenta),
             state_cancelled: fg(AnsiColor::BrightBlack),
             readiness_blocked: fg(AnsiColor::Red),
@@ -147,6 +150,7 @@ impl Theme {
             state_open: config.state.open.unwrap_or(default.state_open),
             state_active: config.state.active.unwrap_or(default.state_active),
             state_review: config.state.review.unwrap_or(default.state_review),
+            state_merging: config.state.merging.unwrap_or(default.state_merging),
             state_done: config.state.done.unwrap_or(default.state_done),
             state_cancelled: config.state.cancelled.unwrap_or(default.state_cancelled),
             readiness_blocked: config
@@ -317,22 +321,23 @@ pub fn actor(kind: ActorKind) -> Style {
 /// A bundle in the color of the task state of the same name.
 pub fn bundle_state(state: BundleState) -> Style {
     match state {
-        BundleState::Draft => self::state(TaskState::Draft),
-        BundleState::Open => self::state(TaskState::Open),
-        BundleState::Done => self::state(TaskState::Done),
-        BundleState::Cancelled => self::state(TaskState::Cancelled),
+        BundleState::Draft => self::state(ShownState::Draft),
+        BundleState::Open => self::state(ShownState::Open),
+        BundleState::Done => self::state(ShownState::Done),
+        BundleState::Cancelled => self::state(ShownState::Cancelled),
     }
 }
 
-pub fn state(state: TaskState) -> Style {
+pub fn state(state: ShownState) -> Style {
     let theme = get();
     match state {
-        TaskState::Draft => theme.state_draft,
-        TaskState::Open => theme.state_open,
-        TaskState::Active => theme.state_active,
-        TaskState::Review => theme.state_review,
-        TaskState::Done => theme.state_done,
-        TaskState::Cancelled => theme.state_cancelled,
+        ShownState::Draft => theme.state_draft,
+        ShownState::Open => theme.state_open,
+        ShownState::Active => theme.state_active,
+        ShownState::Review => theme.state_review,
+        ShownState::Merging => theme.state_merging,
+        ShownState::Done => theme.state_done,
+        ShownState::Cancelled => theme.state_cancelled,
     }
 }
 
@@ -340,9 +345,9 @@ pub fn state(state: TaskState) -> Style {
 /// and held like a draft, which is held back too.
 pub fn readiness(readiness: Readiness) -> Style {
     match readiness {
-        Readiness::Ready => state(TaskState::Open),
-        Readiness::Claimed => state(TaskState::Active),
-        Readiness::Held(_) => state(TaskState::Draft),
+        Readiness::Ready => state(ShownState::Open),
+        Readiness::Claimed => state(ShownState::Active),
+        Readiness::Held(_) => state(ShownState::Draft),
         Readiness::Blocked => get().readiness_blocked,
         Readiness::Stranded => get().readiness_stranded,
     }
@@ -372,6 +377,7 @@ mod tests {
             accent: Some(accent),
             state: StateThemeConfig {
                 review: Some(fg(AnsiColor::Yellow).bold()),
+                merging: Some(fg(AnsiColor::BrightCyan)),
                 ..StateThemeConfig::default()
             },
             readiness: ReadinessThemeConfig {
@@ -390,6 +396,7 @@ mod tests {
         assert_eq!(theme.text_dimmed, fg(AnsiColor::BrightBlack));
         assert_eq!(theme.accent, accent);
         assert_eq!(theme.state_review, fg(AnsiColor::Yellow).bold());
+        assert_eq!(theme.state_merging, fg(AnsiColor::BrightCyan));
         assert_eq!(theme.readiness_blocked, fg(AnsiColor::Magenta));
         assert_eq!(theme.priority_p1, fg(AnsiColor::Yellow).bold());
         // Everything else keeps the built-in style, the neighbours of each key set included.
@@ -399,6 +406,7 @@ mod tests {
                 text_dimmed: default.text_dimmed,
                 accent: default.accent,
                 state_review: default.state_review,
+                state_merging: default.state_merging,
                 readiness_blocked: default.readiness_blocked,
                 priority_p1: default.priority_p1,
                 ..theme

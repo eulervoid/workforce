@@ -580,11 +580,34 @@ Every task is in one of six fixed states (a bundle has its own four, Bundles, be
 | `draft` | held back while it is thought through | nothing starts it |
 | `open` | actionable | ready once dependencies are done and no blocker is open |
 | `active` | a work session holds it | returns to `open` when the session ends without submitting |
-| `review` | submitted work waits for its review steps | not claimable |
+| `review` | submitted work waits for its review steps or, once approved, for its merge | not claimable |
 | `done` | finished | terminal; satisfies dependents |
 | `cancelled` | finished without success | terminal; open dependents become stranded |
 
-Tasks show their state, as `(open)`. The daemon moves tasks into `active`,
+Tasks show their state, as `(open)`, with one difference: work in `review` that is approved, or needs
+no review, and has a commit to merge shows as `merging`. No verdict is awaited then, only the merge
+(section 10).
+
+| Stored state | Review status | Shown as |
+|---|---|---|
+| `review` | steps open, or the round limit reached | `review` |
+| `review` | approved or no review needed, with a commit to merge | `merging` |
+
+`merging` is computed (`State::shown_state`), never stored: whether work is approved follows from the
+verdicts, the submitted commit and the policy (`ReviewStatus`). A state in the log would repeat that,
+could contradict it while devices are out of sync, and could be set on work nobody approved. So the
+log, `wf log` and the activity of a task say `review`, and no verb moves a task to `merging`. All that
+shows a task's state takes it from there: the lists, their groups and counts, a bundle's progress,
+`--state`, and `state` in `--json`, where `review` means that a verdict is awaited.
+
+Approved work that cannot merge now still shows as `merging`, as it needs no review, and is marked as
+stuck, in `--json` as `waiting`: `⧗` (`blocker`) for an open blocker, `!` (`cannot_merge`) for a merge
+that fails on this device, which only its daemon knows. Work whose pull request is open at the origin
+shows as `merging` too, also while the origin wants a review: wf's own review is over, no verdict in wf
+moves it on, and only the device that follows the pull request knows what it waits for. That is on the
+`merging:` line (section 16) and, when it waits on the principal, in the inbox (`at_origin`).
+
+The daemon moves tasks into `active`,
 `review` and, after the merge, `done`. A principal moves them with verbs: `wf task open` (release a
 draft, reopen), `draft`, `review` (put submitted work back in review, as after reopening it by
 mistake), `done` (finish without a session), `cancel`. Nothing moves a task by hand into `active`:
@@ -1299,7 +1322,8 @@ requests; a comment naming a file and lines as data.
 `[merge] mode = "local"` merges approved work into `[merge] target` in `<wf>/git`. Any device that
 meets the policy's `[merge] requires` (its checks run there) merges: on each, one **merge task** per
 workforce merges one task at a time, outside the dispatch loop; the dispatcher and session ends only
-queue work for it. Work without a review level waits in `review` while queued.
+queue work for it. Work whose review level has no steps waits in `review` too while queued; like
+approved work, it shows as `merging` (section 8).
 
 1. Claim the merge once the approved commit is here: `MergeClaimed{task, commit}`, unless another
    claim holds it (below). Then sync with the other devices that are there and meet `[merge]
@@ -1321,8 +1345,8 @@ queue work for it. Work without a review level waits in `review` while queued.
 
 * A **conflict** sends the task back to its open state with a comment naming the files; approved work
   is never rewritten. The next session's submission rebases it.
-* Any other failure, such as a signer of the merge commit that fails, leaves the task in `review`
-  to retry and waits on the principal until it merges: `wf inbox` (`cannot_merge`), `wf status`,
+* Any other failure, such as a signer of the merge commit that fails, leaves the task in `review`,
+  shown as `merging` and marked `!`, to retry and waits on the principal until it merges: `wf inbox` (`cannot_merge`), `wf status`,
   `wf task show`, the dashboard and a notification say what failed and when it is tried again. It
   is kept by the daemon of the device, not in the log, which grows by nothing while it fails. The
   first retry is 10 s after the failure, each after it waits twice as long, up to 10 min, and a new
@@ -1375,7 +1399,8 @@ request says why.
   output, the log's path). At submission it goes back to the session; at the merge the task goes back
   to open. If it fails there too, or timed out, it is not the work's fault: a blocker to the principal
   and it does not hold the work back at submission. The blocker is written before the session ends,
-  so the task waits in `review` with it open, and the merge does not run until it is resolved.
+  so the task waits in `review` with it open (shown as `merging`, marked `⧗`, once no verdict is
+  awaited), and the merge does not run until it is resolved.
   Mixed results send the work back for its own failures and tell the principal of the others.
 * After two failed runs, at submission or merge, since the principal last acted on the task
   (`failed_check_runs`: one `CheckFailure` comment is one run), failures go to the principal instead of back to the agent; at submission the session then parks on
@@ -1455,7 +1480,7 @@ reach each other (below). The origin's target is the truth, and `<wf>/git` mirro
     pushed with its lease and the same pull request goes on.
   * **Closed without merging:** a blocker to the principal on the task, who reopens it at the
     origin or cancels the task; nothing is pushed again by itself.
-  * **Open:** nothing; the task waits in `review`. The device keeps, in memory, the pull request's
+  * **Open:** nothing; the task waits in `review`, shown as `merging`. The device keeps, in memory, the pull request's
     URL and what it waits for as the forge says (`OriginWait`: the origin itself, as while its
     checks run; nothing, so it merges once merged there; a required review; changes requested; a
     failing check; a branch behind the target; a draft), from `gh pr view`'s `mergeStateStatus`,
@@ -2471,7 +2496,7 @@ wf fork [--exclude <device|@member|member key>]... [--new-principal] | fork acce
   since they hold nothing up.
 * **`wf mentions read <item>`** marks the mentions on the item read up to the newest one waiting, or
   up to `--up-to <comment>`, with one `MentionsRead` (section 8); it fails when no mention waits.
-* **`--json`** gives `{"schema": 13, "data": ...}` for every command with output to read (not the
+* **`--json`** gives `{"schema": 14, "data": ...}` for every command with output to read (not the
   dashboard or `session watch`; `log --follow` prints one object per line). The number is bumped on
   incompatible changes, and the shapes are snapshot-tested.
 * **Plain output**: lists are borderless tables built by one function in `wf-cli`; times are local;

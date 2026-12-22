@@ -136,14 +136,15 @@ pub fn bundle_detail_for(detail: &BundleDetail, width: Option<usize>, format: Fo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wf_core::item::{BundleState, Priority, TaskState};
+    use wf_core::item::{BundleState, Priority};
+    use wf_core::shown::ShownState;
 
     fn done_task(prefix: &str, title: &str, blocking: &[&str]) -> ItemSummary {
         let id = |prefix: &str| format!("{prefix:a<52}").parse().unwrap();
         ItemSummary {
             id: id(prefix),
             title: title.to_string(),
-            state: TaskState::Done,
+            state: ShownState::Done,
             priority: Some(Priority::P2),
             readiness: None,
             waiting: None,
@@ -153,7 +154,7 @@ mod tests {
                 .map(|blocked| ItemRefView {
                     id: id(blocked),
                     title: "Blocked".to_string(),
-                    state: TaskState::Open,
+                    state: ShownState::Open,
                     priority: None,
                 })
                 .collect(),
@@ -174,7 +175,7 @@ mod tests {
                 state: BundleState::Open,
                 priority: None,
                 progress: ProgressView {
-                    tasks: [(TaskState::Done, 2)].into(),
+                    tasks: [(ShownState::Done, 2)].into(),
                     steps: None,
                 },
                 archived: false,

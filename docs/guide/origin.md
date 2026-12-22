@@ -69,7 +69,9 @@ reviewed commit and opens a pull request into `main`, titled `#<item>: <title>`,
 and who approved it. It comments the pull request's URL on the item. No `[[merge.check]]` runs then:
 the origin's CI decides (they still run when the agent submits).
 
-While the pull request is open, the item stays in `review` and **waits at origin**:
+While the pull request is open, the item shows as `merging`, not as `review`, and **waits at origin**.
+That holds while GitHub wants a review too: the review in wf is over, and `wf review` cannot give the
+one on GitHub.
 
 - `wf task show` says `merging: waits at origin · <what it waits for> · <url>`;
 - `wf status` lists each open pull request with its item;

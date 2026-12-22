@@ -192,6 +192,7 @@ fn a_session_in_view_has_a_successor_once_it_ended_and_its_item_went_on() {
             event: &|_| None,
             own: fixture.devices[0].key(),
             merges: &[],
+            machine_faults: &Default::default(),
             now_ms: 9_000,
             detail_width: 80,
         };

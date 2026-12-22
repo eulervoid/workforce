@@ -3,7 +3,7 @@ source: crates/wf-cli/tests/schemas.rs
 expression: "Envelope::new(detail.unwrap())"
 ---
 {
-  "schema": 13,
+  "schema": 14,
   "data": {
     "id": "@ada/coder",
     "harness": "opencode",

@@ -8,6 +8,7 @@ use ratatui::widgets::{Block, Paragraph};
 use tui_input::Input;
 use wf_core::id::{HashId, TaskId};
 use wf_core::search::SearchedText;
+use wf_core::shown::ShownState;
 
 use super::chrome::SEPARATOR;
 use super::{KeysAt, Themed, accent, clear, draw_position, highlight, themed};
@@ -43,7 +44,12 @@ pub(super) fn draw_choice(
             format!(" move {} to ", named(items)),
             states
                 .iter()
-                .map(|state| format!("{} {state}", render::state_icon(*state)))
+                .map(|state| {
+                    format!(
+                        "{} {state}",
+                        render::state_icon(ShownState::new(*state, None))
+                    )
+                })
                 .collect(),
         ),
         Choice::Field { items, fields, .. } => (

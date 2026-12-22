@@ -24,6 +24,10 @@ pub struct PendingMerge {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReviewStatus {
+    /// The review level of the item has no steps: the submitted work goes on without a verdict.
+    NotNeeded {
+        commit: Option<CommitId>,
+    },
     /// The steps of the current entry that still have no approval; they run at once.
     Awaiting {
         steps: Vec<ReviewStep>,
@@ -154,8 +158,7 @@ impl State {
             .max_by_key(|(_, stamp)| *stamp)
     }
 
-    /// Where the review of the item stands. `None` when nothing was submitted, or when the item
-    /// needs no review and has not been merged.
+    /// Where the review of the item stands. `None` when nothing was submitted.
     pub fn review_status(&self, item: TaskId) -> Option<ReviewStatus> {
         let policy = &self.policy()?.policy;
         let TaskEntry::Live(live) = self.task(item)? else {
@@ -169,10 +172,12 @@ impl State {
                 commit: merge.commit,
             });
         }
-        let level = policy.review_level(live.effective_review_level(policy))?;
-        if level.steps.is_empty() {
-            return None;
-        }
+        let level = policy
+            .review_level(live.effective_review_level(policy))
+            .filter(|level| !level.steps.is_empty());
+        let Some(level) = level else {
+            return Some(ReviewStatus::NotNeeded { commit });
+        };
         let mut progress = Progress::new(level.steps.clone());
         let mut verdicts: Vec<_> = live
             .verdicts()
@@ -268,7 +273,8 @@ impl State {
                         .into_iter()
                         .next()
                         .map(|step| (item.id(), commit, step)),
-                    ReviewStatus::ChangesRequested
+                    ReviewStatus::NotNeeded { .. }
+                    | ReviewStatus::ChangesRequested
                     | ReviewStatus::RoundLimitReached { .. }
                     | ReviewStatus::Approved { .. }
                     | ReviewStatus::Merged { .. } => None,
@@ -351,9 +357,6 @@ impl State {
     /// `review`. Work merged already is among them until its item is
     /// moved to `done`, so that only the merge moves it, unless it was moved since.
     pub fn pending_merges(&self) -> Vec<PendingMerge> {
-        let Some(policy) = self.policy().map(|document| &document.policy) else {
-            return Vec::new();
-        };
         self.live_tasks()
             .filter(|item| item.state() == TaskState::Review)
             // Such as a check that fails on the target too: it waits until that is resolved.
@@ -362,15 +365,12 @@ impl State {
                 let (Some(commit), submitted) = self.submission(item.id())? else {
                     return None;
                 };
-                let ready = match self.review_status(item.id()) {
-                    Some(ReviewStatus::Approved { .. }) => true,
-                    Some(ReviewStatus::Merged { .. }) => item.moved() < submitted,
-                    Some(
-                        ReviewStatus::Awaiting { .. }
-                        | ReviewStatus::ChangesRequested
-                        | ReviewStatus::RoundLimitReached { .. },
-                    ) => false,
-                    None => !item.needs_review(policy),
+                let ready = match self.review_status(item.id())? {
+                    ReviewStatus::NotNeeded { .. } | ReviewStatus::Approved { .. } => true,
+                    ReviewStatus::Merged { .. } => item.moved() < submitted,
+                    ReviewStatus::Awaiting { .. }
+                    | ReviewStatus::ChangesRequested
+                    | ReviewStatus::RoundLimitReached { .. } => false,
                 };
                 if !ready {
                     return None;
