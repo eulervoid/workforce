@@ -108,7 +108,7 @@ pub(super) fn item(seed: u8, title: &str) -> ItemRefView {
 pub(super) fn session(seed: u8, agent: &str, item: ItemRefView, minutes: u64) -> SessionInfo {
     SessionInfo {
         view: session_view(seed, agent, &item, SessionStatus::Live, minutes),
-        agent_name: AgentName::new(agent).unwrap(),
+        agent_name: agent.to_owned(),
         place: Place::Here,
     }
 }
@@ -213,6 +213,7 @@ pub(super) fn snapshot() -> Snapshot {
         items: Vec::new(),
         bundles: Vec::new(),
         agents: Vec::new(),
+        agent_names: Default::default(),
         stats: ProjectStats::default(),
         links: Links::default(),
     }

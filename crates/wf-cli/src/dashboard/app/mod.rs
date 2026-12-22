@@ -9,6 +9,7 @@ use ratatui::style::Style;
 use ratatui::text::Line;
 use wf_core::graph::Readiness;
 use wf_core::id::{BundleId, CommentId, ItemId, SessionId, TaskId};
+use wf_core::identity::AgentId;
 use wf_core::search::{Query, SearchedText};
 use wf_core::session::{CommitId, GitOid};
 use wf_daemon::proto::TranscriptCopy;
@@ -633,7 +634,7 @@ impl App {
             return;
         };
         let layout = transcript::Layout::new(
-            info.agent_name.as_str(),
+            &info.agent_name,
             usize::from(self.detail_width().saturating_sub(transcript_lines::MARKS)).max(20),
             Format::Styled,
             self.verbosity,
@@ -878,6 +879,14 @@ impl App {
                     .chain(group.tasks.into_iter().map(|task| ItemRow::Task(task.id)))
             })
             .collect()
+    }
+
+    /// `agent` as the rows and the breadcrumb name it; one that was removed by its bare name.
+    pub fn agent_name<'a>(&'a self, agent: &'a AgentId) -> &'a str {
+        self.snapshot
+            .agent_names
+            .get(agent)
+            .map_or(agent.name.as_str(), String::as_str)
     }
 
     /// The rows of the Agents tab: each agent, then its sessions.

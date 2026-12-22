@@ -596,10 +596,7 @@ pub(super) fn session_lines(app: &App, session: &SessionInfo, row: RowLines) -> 
     };
     let mut first = vec![
         glyph,
-        themed(
-            format!("{:<9}", session.agent_name.as_str()),
-            theme::agent(),
-        ),
+        themed(format!("{:<9}", session.agent_name), theme::agent()),
         Span::raw(" "),
     ];
     first.extend(item_spans(session.item, &session.title));
@@ -958,10 +955,11 @@ pub(super) fn runs_on(agent: &AgentView) -> String {
     }
 }
 
-/// `coder  claude-code · opus  2/2 busy`, `1/2 live` while there is room, `0/2 idle`
-pub(super) fn agent_lines(agent: &AgentInfo, row: RowLines) -> Vec<Line<'static>> {
+/// `coder  claude-code · opus  2/2 busy`, `1/2 live` while there is room, `0/2 idle`; another
+/// member's is `@bob/coder  claude-code · opus  1 live · not here`
+pub(super) fn agent_lines(app: &App, agent: &AgentInfo, row: RowLines) -> Vec<Line<'static>> {
     let first = vec![
-        Span::raw(agent.id.name.to_string()).themed(theme::text_bold()),
+        Span::raw(app.agent_name(&agent.id).to_owned()).themed(theme::text_bold()),
         Span::raw(format!("  {}", runs_on(&agent.view))).themed(theme::text_dimmed()),
     ];
     let live = agent.stats.live;
@@ -1015,7 +1013,7 @@ pub(super) fn agents_lines(app: &App, width: u16) -> ListText {
         list.push(Line::default());
         let is_selected = selected == Some(&AgentRow::Agent(agent.id.clone()));
         list.entry(
-            agent_lines(agent, RowLines::new(app, is_selected, width)),
+            agent_lines(app, agent, RowLines::new(app, is_selected, width)),
             is_selected,
         );
         for session in &agent.sessions {

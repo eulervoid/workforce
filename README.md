@@ -168,7 +168,8 @@ wf join wfi2... --name vm        # on the other machine, inside a clone of the r
 wf daemon start                  # on both: they find each other and sync
 ```
 
-Invite another person as a member, with their own principal key, agents and inbox:
+Invite another person as a member, with their own principal key, agents and inbox. Members trust each
+other: all code and every transcript are open to them.
 
 ```sh
 wf invite member bob             # owners; prints a wfi2... code for @bob

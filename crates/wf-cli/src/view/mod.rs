@@ -28,7 +28,7 @@ pub use status::*;
 use jiff::Timestamp;
 use serde::Serialize;
 use wf_core::hlc::Hlc;
-use wf_core::identity::Actor;
+use wf_core::identity::{Actor, AgentId, DeviceKey};
 use wf_core::resolve::MentionTarget;
 use wf_core::state::State;
 
@@ -90,7 +90,7 @@ pub fn actor_view(state: &State, actor: &Actor) -> ActorView {
 }
 
 /// `laptop`: the name of a device's profile, or its short key while it has none.
-pub fn device_name(state: &State, device: wf_core::identity::DeviceKey) -> String {
+pub fn device_name(state: &State, device: DeviceKey) -> String {
     state
         .devices()
         .find(|info| info.device == device)
@@ -99,7 +99,7 @@ pub fn device_name(state: &State, device: wf_core::identity::DeviceKey) -> Strin
 }
 
 /// `@ada (3f9a2c)`: whose device it is and which one.
-pub fn device_label(state: &State, device: wf_core::identity::DeviceKey) -> String {
+pub fn device_label(state: &State, device: DeviceKey) -> String {
     match state.principal_of(&device) {
         Some(principal) => format!(
             "{} ({})",
@@ -143,6 +143,16 @@ pub fn mention_label(state: &State, target: &MentionTarget) -> String {
             ),
             None => wf_core::id::HashId::short(session),
         },
+    }
+}
+
+/// `coder` for an agent of the principal of the device `own`, `@bob/coder` for one of another
+/// member: two members may each have a `coder`.
+pub fn agent_name(state: &State, agent: &AgentId, own: DeviceKey) -> String {
+    if state.principal_of(&own) == Some(agent.principal) {
+        agent.name.to_string()
+    } else {
+        mention_label(state, &MentionTarget::Agent(agent.clone()))
     }
 }
 

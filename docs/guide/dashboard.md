@@ -62,15 +62,16 @@ placed it, for how long it has stood and why ([Pausing work](agents.md#pausing-w
 Each tab is a list with a detail. From 120 columns the detail sits right of the list and follows the
 selection; narrower, `enter` opens it and `esc` goes back. An item's detail shows its body, steps,
 comments and history; a session's detail is its live transcript, fetched from the machine it runs
-on when that is another of yours; one further right is the diff of the
+on when that is another one, yours or another member's; one further right is the diff of the
 item's work, as `wf task diff` computes it, against the target or, once merged, as its merge brought
 it in: a header for each file with what it adds and removes, then its hunks, each line with its
 numbers before and after.
 
-While an agent works on another of your machines, the diff is read from that machine: a line above
-it says which device and how long ago it answered. The dashboard asks again every few seconds while
-the diff is on screen, and when the machine cannot be reached it keeps the last diff, with its age and
-the reason. What its agent has yet to commit shows as its latest snapshot (below) on that machine.
+While an agent works on another machine, yours or another member's, the diff is read from that
+machine: a line above it says which device and how long ago it answered. The dashboard asks again
+every few seconds while the diff is on screen, and when the machine cannot be reached it keeps the
+last diff, with its age and the reason. What its agent has yet to commit shows as its latest
+snapshot (below) on that machine.
 
 A session's transcript is fetched from its machine the same way, every second while it is on screen.
 The daemon keeps a copy of it. When the machine cannot be reached, a line under the transcript says
@@ -384,11 +385,11 @@ cut at 20 lines a block; `--full` shows everything. `--raw` prints plain text wi
 color, and streams text as it comes instead of a paragraph at a time. `--no-follow` prints what is
 there and stops. `Ctrl-C` stops watching; the session goes on.
 
-A session that runs on another of your machines is watched the same way. The daemon fetches its
-transcript from that machine every second while you watch, into a copy beside this machine's own
-transcripts. When the machine cannot be reached, `wf session watch` says so and shows what was
-fetched before. It keeps watching a live session until the machine answers again.
+A session that runs on another machine, yours or another member's, is watched the same way. The
+daemon fetches its transcript from that machine every second while you watch, into a copy beside
+this machine's own transcripts. When the machine cannot be reached, `wf session watch` says so and
+shows what was fetched before. It keeps watching a live session until the machine answers again.
 
 Every command that takes an item or a session offers a picker at a terminal when you leave it out:
 `wf session stop` offers the live sessions of this machine, `wf session allow` and `deny` the pending
-requests, `wf session watch` the sessions with a transcript here and those of your other machines.
+requests, `wf session watch` the sessions with a transcript here and those of other machines.

@@ -76,11 +76,29 @@ the item's activity and under its transcript in the dashboard.
 
 A device invite adds a machine of yours. A member invite adds another person, a principal of their
 own, with the handle you give them and their first machine. Only an owner invites a member, from a
-machine that holds the owner's principal key:
+machine that holds the owner's principal key.
+
+Before you invite someone, know what they can read. Members trust each other, so everything in the
+workforce is open to every member, from the first item on:
+
+* **the code**: the target and the branch of every item in wf's repository, with their history;
+* **every transcript**, of all agents on all machines, also of sessions that ended before they
+  joined: the prompts, the answers, and whatever an agent read or printed, so also a secret, if one
+  got in there;
+* **work not committed yet**: what an agent has changed so far, as `wf task diff` and the dashboard
+  show it;
+* the log: items, comments, reviews, the policy.
+
+A transcript and work not committed yet are read from the machine that has them, while it is online.
+Your keys, your machine config and the other branches of your checkout stay with you. There is no way
+to hide an item or a session from a member, nor to take back what they have read; leaving a member
+out takes a [fork](#losing-a-machine-fork).
 
 ```sh
 wf invite member bob             # prints a wfi2... code for @bob; --expires as for a device
 ```
+
+With the code it says in one line what `@bob` will be able to read.
 
 A handle that a member has, or that another open member invite names, is refused. Bob joins as a
 device joins, on his own machine, inside a clone of the repository:
@@ -107,9 +125,11 @@ What differs from a device invite:
 
 A new member defines their own agents (`wf agent add`, shown as `@bob/coder`), whose sessions run on
 their machines and merge like yours; their comments, verdicts and commits are theirs. Members trust
-each other: a member can work on any item. Each sees their own inbox: a blocker waits on the
-principal it asks, a mention on the one it names. Bob adds his other machines with
-`wf invite device` on the machine that has his principal key.
+each other: a member can work on any item, and watches the sessions of the others as those of their
+own machines. The dashboard and `wf session watch` name your own agents `coder` and those of another
+member `@bob/coder`. Each sees their own inbox: a blocker waits on the principal it asks, a mention
+on the one it names. Bob adds his other machines with `wf invite device` on the machine that has his
+principal key.
 
 `wf members` lists every member with their key, role and machines. A member invite that leaked and
 was redeemed twice, by two machines that could not see each other, makes two members with one
@@ -206,12 +226,13 @@ Devices find each other through iroh, with the public relays and address lookup 
 
 ## Seeing the work of another machine
 
-An item whose session runs on another machine has its agent repository only there. `wf task diff`
-and the dashboard's diff ask that machine, through the daemon, for the work it has committed and
-the latest snapshot of what it has not, so you can follow an agent from your laptop while it works
-on a desktop. `wf task diff --at` and the dashboard ask it the same way for the work at a comment. Both machines need to be
-online and have synced; a machine that cannot be reached is said so, and the dashboard keeps the
-last diff it had, with its age. The answer is asked for when you look and is not stored or synced.
+An item whose session runs on another machine, yours or another member's, has its agent repository
+only there. `wf task diff` and the dashboard's diff ask that machine, through the daemon, for the
+work it has committed and the latest snapshot of what it has not, so you can follow an agent from
+your laptop while it works on a desktop. `wf task diff --at` and the dashboard ask it the same way
+for the work at a comment. Both machines need to be online and have synced; a machine that cannot be
+reached is said so, and the dashboard keeps the last diff it had, with its age. The answer is asked
+for when you look and is not stored or synced.
 
 ## Devices and members
 
@@ -258,7 +279,7 @@ supports that.
 | What | Where |
 |---|---|
 | the store of a workforce, its repository, the agents' clones and transcripts | `~/.local/share/workforce/<workforce id>/` |
-| copies of the transcripts of your other machines' sessions, a cache you can delete | `~/.local/share/workforce/<workforce id>/transcript-copies/` |
+| copies of the transcripts of sessions on other machines, yours and other members', a cache you can delete | `~/.local/share/workforce/<workforce id>/transcript-copies/` |
 | your principal key, one per workforce | `~/.local/share/workforce/<workforce id>/principal.key` |
 | this machine's device key | `~/.local/share/workforce/keys/device.key` |
 | the settings, state and sessions of a harness agents run in the sandbox | `~/.local/share/workforce/harness/<harness>/` |
