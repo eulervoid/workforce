@@ -130,12 +130,18 @@ pub(crate) fn preset_priority(new_item: &mut NewItemDraft) {
     new_item.draft.priority.get_or_insert(Priority::DEFAULT);
 }
 
+/// A task that was created, and whether the state could be read again after.
+pub(crate) struct Created {
+    pub task: TaskId,
+    pub settled: anyhow::Result<()>,
+}
+
 /// Creates the item `new_item` describes, in its bundle and with its dependencies from its one
 /// event, so nothing starts it in between.
 pub(crate) fn create_task(
     workspace: &mut Workspace,
     new_item: NewItemDraft,
-) -> anyhow::Result<TaskId> {
+) -> anyhow::Result<Created> {
     let draft = new_item.draft;
     let bundle = draft
         .bundle
@@ -147,7 +153,7 @@ pub(crate) fn create_task(
         .iter()
         .map(|target| workspace.resolve_task(target))
         .collect::<anyhow::Result<_>>()?;
-    let event = workspace.author(EventBody::TaskCreated(TaskCreated {
+    let event = workspace.author_without_refresh(EventBody::TaskCreated(TaskCreated {
         title: draft.title,
         body: draft.body,
         priority: draft.priority,
@@ -160,7 +166,10 @@ pub(crate) fn create_task(
         depends_on: depends_on.into_iter().collect(),
         state: new_item.state,
     }))?;
-    Ok(TaskId::from(event.id()))
+    Ok(Created {
+        task: TaskId::from(event.id()),
+        settled: workspace.refresh(),
+    })
 }
 
 /// The edits that turn `item` into `draft`, its bundle resolved.
@@ -216,7 +225,9 @@ pub(super) fn task(
                 new_item =
                     edit_until_valid(&new_item.to_markdown()?, ".md", NewItemDraft::from_markdown)?;
             }
-            let id = create_task(workspace, new_item)?;
+            let created = create_task(workspace, new_item)?;
+            created.settled?;
+            let id = created.task;
             let state = workspace.state();
             let graph = state.dependency_graph();
             let created = view::summary(state, &graph, state.task(id).expect("just created"));

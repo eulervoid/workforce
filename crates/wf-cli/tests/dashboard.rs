@@ -4,7 +4,7 @@ use std::num::NonZeroU16;
 
 mod common;
 
-use common::{BackgroundDaemon, Sandbox};
+use common::{BackgroundDaemon, Sandbox, short};
 
 const ROWS: NonZeroU16 = NonZeroU16::new(40).unwrap();
 const COLUMNS: NonZeroU16 = NonZeroU16::new(200).unwrap();
@@ -89,7 +89,7 @@ impl AtTerminal {
 
     /// The screen once `reached` holds for it; `what` says what that is when it never does.
     fn wait_until(&mut self, what: &str, reached: impl Fn(&vt100::Screen) -> bool) -> String {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while !reached(self.screen.screen()) {
             let left = deadline.saturating_duration_since(std::time::Instant::now());
             match self.output.recv_timeout(left) {
@@ -139,9 +139,9 @@ impl AtTerminal {
         modes.c_lflag & (libc::ICANON | libc::ECHO) == 0
     }
 
-    /// Waits until the process ends by itself, failing the test if that takes over a minute.
+    /// Waits until the process ends by itself, failing the test if that takes over half a minute.
     fn wait(&mut self) -> std::process::ExitStatus {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
             if let Some(status) = self.child.try_wait().unwrap() {
                 return status;
@@ -276,4 +276,78 @@ fn ctrl_c_in_the_editor_leaves_the_dashboard_open() {
     dashboard.wait_for("nothing created: the title is empty");
     dashboard.press("q");
     assert!(dashboard.wait().success());
+}
+
+#[test]
+fn a_text_that_could_not_be_sent_is_kept_until_it_is() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["init", "--name", "demo"]);
+    let _daemon = BackgroundDaemon(&sandbox);
+    // An editor that shows the file, and with a line typed makes that the title.
+    let editor = sandbox.root.path().join("editor");
+    std::fs::write(
+        &editor,
+        "echo editing\n\
+         /bin/cat \"$1\"\n\
+         read line\n\
+         [ -z \"$line\" ] || printf '+++\\ntitle = \"%s\"\\npriority = \"P2\"\\n+++\\n' \"$line\" > \"$1\"\n",
+    )
+    .unwrap();
+    let editor = format!("/bin/sh '{}'", editor.display());
+    let item = sandbox.add(&["--title", "Parse lazily"]);
+    let mut dashboard = open_dashboard(&sandbox, &[("VISUAL", &editor)]);
+
+    dashboard.press("2");
+    dashboard.wait_for("Parse lazily");
+    dashboard.press("cHalf a day of thought");
+    dashboard.wait_for("Half a day of thought");
+    sandbox.json(&["daemon", "stop"]);
+    dashboard.press("\r");
+    dashboard.wait_for("your text is kept: c, then ↑");
+    sandbox.json(&["daemon", "start", "--no-network"]);
+    dashboard.wait_until("the daemon to be back", |screen| {
+        !screen.contents().contains("error: ")
+    });
+    dashboard.press("c\x1b[A\r");
+    dashboard.wait_for("commented on #");
+    let shown = sandbox.run(&["task", "show", &item]);
+    assert_eq!(shown.matches("Half a day of thought").count(), 1, "{shown}");
+
+    dashboard.press("n");
+    dashboard.wait_for("editing");
+    sandbox.json(&["daemon", "stop"]);
+    dashboard.press("Written once\n");
+    dashboard.wait_for("your text is kept: n");
+    sandbox.json(&["daemon", "start", "--no-network"]);
+    dashboard.wait_until("the daemon to be back", |screen| {
+        !screen.contents().contains("error: ")
+    });
+    dashboard.press("n");
+    dashboard.wait_for("title = \"Written once\"");
+    dashboard.press("\n");
+    dashboard.wait_for("created #");
+    let listed = sandbox.run(&["task", "list"]);
+    assert_eq!(listed.matches("Written once").count(), 1, "{listed}");
+}
+
+#[test]
+fn answering_a_blocker_that_was_resolved_meanwhile_says_so_and_keeps_the_answer() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["init", "--name", "demo"]);
+    let _daemon = BackgroundDaemon(&sandbox);
+    let item = sandbox.add(&["--title", "Parse lazily"]);
+    let mut dashboard = open_dashboard(&sandbox, &[]);
+    let blocker = sandbox.json(&["comment", &item, "Which crate?", "--block"]);
+    let blocker = short(blocker["event"].as_str().unwrap());
+    dashboard.wait_for("Which crate?");
+    dashboard.press("rThe first one");
+    dashboard.wait_for("The first one");
+    sandbox.run(&["comment", &item, "The second one", "--resolve", blocker]);
+    dashboard.press("\r");
+    let screen = dashboard.wait_for("your text is kept: c, then ↑");
+    assert!(
+        screen.contains("@ada resolved the blocker on #"),
+        "{screen}"
+    );
+    assert!(!screen.contains("refused"), "{screen}");
 }

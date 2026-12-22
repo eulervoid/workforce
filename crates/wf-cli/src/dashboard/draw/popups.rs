@@ -503,7 +503,7 @@ pub(super) fn draw_prompt(frame: &mut Frame, app: &App, prompt: &Prompt, area: R
 
 /// What of the typed text shows in `width` cells, and the cell the cursor is in. `tui-input`
 /// scrolls in terminal cells, so the text is skipped by width, and the cursor moves by the cells
-/// actually skipped.
+/// actually skipped. The line breaks of a text written in `$EDITOR` show as `↵`.
 pub(super) fn visible_input(input: &Input, width: usize) -> (String, u16) {
     let scroll = input.visual_scroll(width);
     let mut skipped = 0;
@@ -517,7 +517,8 @@ pub(super) fn visible_input(input: &Input, width: usize) -> (String, u16) {
         rest = characters.clone();
     }
     (
-        rest.collect(),
+        rest.map(|character| if character == '\n' { '↵' } else { character })
+            .collect(),
         input.visual_cursor().saturating_sub(skipped) as u16,
     )
 }

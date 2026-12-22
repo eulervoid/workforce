@@ -615,7 +615,9 @@ pub enum Filtered {
     Log,
 }
 
-/// What a text left with esc was written for: a prompt for the same brings it back.
+/// What a text that was not sent was written for, as it was left with esc or sending it failed:
+/// writing for the same again brings it back, with `↑` in the footer, or in `$EDITOR` to start
+/// from.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Unsent {
     Comment {
@@ -630,6 +632,35 @@ pub enum Unsent {
         item: TaskId,
         lines: LineAnchor,
     },
+    /// The changes a review requests, written in `$EDITOR`, one per line.
+    Changes {
+        item: TaskId,
+    },
+    /// A new task, as `n` writes it.
+    NewTask {
+        bundle: Option<BundleId>,
+    },
+    /// The title and body of a task, with its other fields.
+    TaskText {
+        item: TaskId,
+    },
+    /// The title and body of a bundle.
+    BundleText {
+        bundle: BundleId,
+    },
+}
+
+impl Unsent {
+    /// The keys that bring the text back.
+    fn keys(&self) -> &'static str {
+        match self {
+            Unsent::Comment { .. } | Unsent::LineComment { .. } => "c, then ↑",
+            Unsent::Answer { .. } => "r, then ↑",
+            Unsent::Changes { .. } => "the review, then r",
+            Unsent::NewTask { .. } => "n",
+            Unsent::TaskText { .. } | Unsent::BundleText { .. } => "e",
+        }
+    }
 }
 
 /// What a key did to a prompt for a text that is posted.
@@ -645,8 +676,8 @@ enum Typed {
 }
 
 /// Takes a key of a prompt for a text that is posted, written for `written`. Esc keeps what was
-/// typed in `unsent`, `↑` in the empty input brings it back, and the text leaving for good drops
-/// it. `written` is `None` for a text that is kept elsewhere already, such as a draft of the
+/// typed in `unsent`, `↑` in the empty input brings it back, and a text that is sent takes its
+/// place: sending it puts it back there when it fails ([`App::not_sent`]). `written` is `None` for a text that is kept elsewhere already, such as a draft of the
 /// review being edited: esc leaves that as it was, and nothing goes into `unsent`.
 #[expect(
     clippy::wildcard_enum_match_arm,
@@ -675,7 +706,10 @@ fn type_into(
             Typed::Typing
         }
         KeyCode::Char('g') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-            if let Some(written) = written {
+            // With nothing typed, the editor starts from the text kept.
+            if let Some(written) = written
+                && !text.is_empty()
+            {
                 unsent.remove(&written);
             }
             Typed::InEditor(text)
@@ -695,6 +729,23 @@ fn type_into(
 }
 
 impl App {
+    /// `text`, written for `unsent`, could not be sent for `error`: it is kept, and the footer
+    /// says so at `now_ms`, with the keys that bring it back.
+    pub fn not_sent(&mut self, unsent: Unsent, text: String, error: &anyhow::Error, now_ms: u64) {
+        if text.trim().is_empty() {
+            self.action_failed(error, now_ms);
+            return;
+        }
+        self.status = Some(Status::ActionFailed {
+            error: format!("{error:#}; your text is kept: {}", unsent.keys()),
+            at_ms: now_ms,
+        });
+        self.unsent
+            .entry(unsent)
+            .and_modify(|kept| *kept = format!("{kept}\n\n{text}"))
+            .or_insert(text);
+    }
+
     /// Pasted text: it goes into the prompt that is open, where a line break is a space as the
     /// prompts are one line; with none open, it is ignored rather than taken for keys. Whether
     /// there was a prompt to take it.

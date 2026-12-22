@@ -1,7 +1,7 @@
 //! Dashboard tests: writing a comment while reading the detail, and the text left with esc.
 
 use super::support::*;
-use crate::dashboard::app::{Effect, Opened, Prompt, Scroll, Wheel};
+use crate::dashboard::app::{Effect, Opened, Prompt, Scroll, Unsent, Wheel};
 use ratatui::crossterm::event::KeyCode;
 use wf_core::id::TaskId;
 
@@ -82,4 +82,45 @@ fn a_comment_left_on_one_item_does_not_come_back_on_another() {
     press(&mut app, KeyCode::Char('c'));
     press(&mut app, KeyCode::Up);
     assert_eq!(comment_text(app.prompt.as_ref()), Some(""));
+}
+
+#[test]
+fn a_comment_that_could_not_be_sent_comes_back_with_up() {
+    let (mut app, _) = scrolled_item(130);
+    let unsent = || Unsent::Comment {
+        item: TaskId::from_bytes([1; 32]).into(),
+    };
+    press(&mut app, KeyCode::Char('c'));
+    type_text(&mut app, "A whole thought");
+    assert!(press(&mut app, KeyCode::Enter).is_some());
+    app.not_sent(
+        unsent(),
+        "A whole thought".to_owned(),
+        &anyhow::anyhow!("no answer"),
+        NOW_MS,
+    );
+    let shown = screen(&mut app, 130, 24);
+    assert!(
+        shown.contains("error: no answer; your text is kept: c, then ↑"),
+        "{shown}"
+    );
+    press(&mut app, KeyCode::Char('c'));
+    press(&mut app, KeyCode::Up);
+    assert_eq!(comment_text(app.prompt.as_ref()), Some("A whole thought"));
+    // Another one that fails before the first is brought back does not take its place.
+    press(&mut app, KeyCode::Esc);
+    app.not_sent(
+        unsent(),
+        "Another".to_owned(),
+        &anyhow::anyhow!("no answer"),
+        NOW_MS,
+    );
+    press(&mut app, KeyCode::Char('c'));
+    press(&mut app, KeyCode::Up);
+    assert_eq!(
+        comment_text(app.prompt.as_ref()),
+        Some("A whole thought\n\nAnother")
+    );
+    let shown = screen(&mut app, 130, 24);
+    assert!(shown.contains("A whole thought↵↵Another"), "{shown}");
 }

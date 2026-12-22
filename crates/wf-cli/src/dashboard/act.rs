@@ -1,9 +1,10 @@
 //! Carrying out what the keys of the dashboard ask of the workforce: the same events the commands
 //! write, without their output, which would draw over the dashboard.
 
-use anyhow::{anyhow, bail};
+use anyhow::{Context, anyhow, bail};
 use crossterm::clipboard::CopyToClipboard;
 use ratatui::crossterm::execute;
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 
 use tui_input::Input;
@@ -24,7 +25,7 @@ use wf_harness::Permission;
 
 use super::app::{
     BundleField, Choice, Effect, Field, HeldBy, ItemChange, Member, Prompt, Request, Set, SetInput,
-    Starter, Toggled, Written,
+    Starter, Toggled, Unsent, Written,
 };
 use super::diff::LineComment;
 use super::terminal::Terminal;
@@ -56,6 +57,13 @@ pub enum Outcome {
     Did(String),
     /// What a change of `items` did, to say so; they are marked no more.
     Changed { items: Vec<TaskId>, what: String },
+    /// What was written for `unsent` could not be sent, or not all of it, for `error`; `text` is
+    /// what is left to send.
+    NotSent {
+        unsent: Unsent,
+        text: String,
+        error: anyhow::Error,
+    },
     /// Something to pick or answer before it can be done.
     Ask(Prompt),
     /// A comment on lines written in `$EDITOR`, a draft of the review of `item` in place of the
@@ -65,19 +73,37 @@ pub enum Outcome {
         comment: LineComment,
         replacing: Option<usize>,
     },
-    /// The first `posted` drafts of the review of `item` were posted, then it failed with `error`.
+    /// The first `posted` drafts of the review of `item` were posted, then it failed with `error`;
+    /// `changes` are the changes written for it that were not posted, one per line.
     ReviewFailed {
         item: TaskId,
         posted: usize,
+        changes: String,
         error: anyhow::Error,
     },
     /// The review of `item` was sent with the comments on lines drafted for it, as `what` says.
     Reviewed { item: TaskId, what: String },
 }
 
-/// Carries out `effect`.
+impl Outcome {
+    /// What sending `text`, written for `unsent`, came to.
+    fn sent(sent: anyhow::Result<String>, unsent: Unsent, text: String) -> Self {
+        match sent {
+            Ok(what) => Outcome::Did(what),
+            Err(error) => Outcome::NotSent {
+                unsent,
+                text,
+                error,
+            },
+        }
+    }
+}
+
+/// Carries out `effect`. `kept` is the text not sent before that it was written for
+/// ([`Effect::written_in_editor`]), which `$EDITOR` starts from.
 pub fn carry_out(
     effect: Effect,
+    kept: Option<String>,
     workspace: &mut Workspace,
     terminal: &mut Terminal,
 ) -> anyhow::Result<Outcome> {
@@ -108,12 +134,14 @@ pub fn carry_out(
                 item,
             )?)))
         }
-        Effect::AddTask { bundle } => add_task(workspace, terminal, bundle).map(Outcome::Did),
+        Effect::AddTask { bundle } => add_task(workspace, terminal, bundle, kept),
         Effect::ChooseBundleField { bundle } => Ok(Outcome::Ask(Prompt::Choose(bundle_fields(
             workspace.state(),
             bundle,
         )?))),
-        Effect::EditBundle { bundle, field } => edit_bundle(workspace, terminal, bundle, field),
+        Effect::EditBundle { bundle, field } => {
+            edit_bundle(workspace, terminal, bundle, field, kept)
+        }
         Effect::MoveBundle { bundle, to } => {
             let event =
                 move_bundle_event(workspace.state(), bundle, to).map_err(|why| anyhow!(why))?;
@@ -139,7 +167,7 @@ pub fn carry_out(
                 priority.map_or_else(|| "none".to_owned(), |p| p.to_string())
             )))
         }
-        Effect::Edit { items, field } => edit(workspace, terminal, &items, field),
+        Effect::Edit { items, field } => edit(workspace, terminal, &items, field, kept),
         Effect::Change { items, change } => {
             let what = change_items(workspace, &items, &change)?;
             Ok(Outcome::Changed { items, what })
@@ -157,20 +185,20 @@ pub fn carry_out(
                 overruled: 0,
             };
             let sent = send_review(&mut sink, &comments, &[], Verdict::Approve);
-            reviewed_or_failed(sent, item, || {
+            Ok(reviewed_or_failed(sent, item, &[], || {
                 format!(
                     "approved #{}{}{}",
                     item.short(),
                     with(&comments),
                     resolving(sink.overruled)
                 )
-            })
+            }))
         }
         Effect::RequestChanges {
             item,
             reviewed,
             comments,
-        } => request_changes(workspace, terminal, item, reviewed, &comments),
+        } => request_changes(workspace, terminal, item, reviewed, &comments, kept),
         Effect::LineCommentInEditor {
             item,
             mut comment,
@@ -182,20 +210,41 @@ pub fn carry_out(
                 .lines()
                 .map(|line| format!("    {line}\n"))
                 .collect();
-            let template = format!(
-                "{}\n{SCISSORS}\nYour {} on {} of #{}:\n\n{quote}",
-                comment.text,
+            if comment.text.is_empty() {
+                comment.text = kept.unwrap_or_default();
+            }
+            let below = format!(
+                "Your {} on {} of #{}:\n\n{quote}",
                 comment.kind.label(),
                 comment.lines.location(),
                 item.short()
             );
-            let text = terminal.suspended(|| edit_in_editor(&template, ".md"))?;
-            comment.text = above_scissors(&text);
+            let unsent = Unsent::LineComment {
+                item,
+                lines: comment.lines.clone(),
+            };
+            let written = write_above(terminal, &comment.text, &below);
+            match (written, then) {
+                (Ok(text), _) => comment.text = text,
+                // The draft being edited takes what was typed so far.
+                (Err(_), Written::Draft { replacing: Some(_) }) if !comment.text.is_empty() => {}
+                (Err(error), _) => {
+                    return Ok(Outcome::NotSent {
+                        unsent,
+                        text: comment.text,
+                        error,
+                    });
+                }
+            }
             if comment.text.is_empty() {
                 return Ok(Outcome::Did("nothing written".to_owned()));
             }
             match then {
-                Written::Post => post_line_comment(workspace, item, comment).map(Outcome::Did),
+                Written::Post => {
+                    let text = comment.text.clone();
+                    let sent = post_line_comment(workspace, item, comment);
+                    Ok(Outcome::sent(sent, unsent, text))
+                }
                 Written::Draft { replacing } => Ok(Outcome::Drafted {
                     item,
                     comment,
@@ -204,7 +253,13 @@ pub fn carry_out(
             }
         }
         Effect::PostLineComment { item, comment } => {
-            post_line_comment(workspace, item, comment).map(Outcome::Did)
+            let unsent = Unsent::LineComment {
+                item,
+                lines: comment.lines.clone(),
+            };
+            let text = comment.text.clone();
+            let sent = post_line_comment(workspace, item, comment);
+            Ok(Outcome::sent(sent, unsent, text))
         }
         Effect::StartSession { item, agent } => {
             start_agent(workspace, item, agent).map(Outcome::Did)
@@ -212,9 +267,14 @@ pub fn carry_out(
         Effect::StopSession { session, note } => {
             stop_session(workspace, session, note).map(Outcome::Did)
         }
-        Effect::Comment { item, text } => comment(workspace, item, text).map(Outcome::Did),
+        Effect::Comment { item, text } => Ok(comment(workspace, item, text)),
         Effect::CommentInEditor { item, text } => {
-            comment_in_editor(workspace, terminal, item, text).map(Outcome::Did)
+            let text = if text.is_empty() {
+                kept.unwrap_or_default()
+            } else {
+                text
+            };
+            Ok(comment_in_editor(workspace, terminal, item, text))
         }
         Effect::Permit { request, answer } => permit(workspace, request, answer).map(Outcome::Did),
         Effect::MarkMentionsRead { item, up_to } => {
@@ -224,12 +284,19 @@ pub fn carry_out(
             item,
             blocker,
             text,
-        } => resolve(workspace, item, blocker, text).map(Outcome::Did),
+        } => Ok(resolve(workspace, item, blocker, text)),
         Effect::ResolveInEditor {
             item,
             blocker,
             text,
-        } => resolve_in_editor(workspace, terminal, item, blocker, text).map(Outcome::Did),
+        } => {
+            let text = if text.is_empty() {
+                kept.unwrap_or_default()
+            } else {
+                text
+            };
+            Ok(resolve_in_editor(workspace, terminal, item, blocker, text))
+        }
         Effect::PageDiff { item } => page_diff(workspace, terminal, item).map(Outcome::Did),
         Effect::OpenPullRequest { url } => open_in_browser(&url).map(Outcome::Did),
     }
@@ -533,11 +600,12 @@ fn edit(
     terminal: &mut Terminal,
     items: &[TaskId],
     field: Field,
+    kept: Option<String>,
 ) -> anyhow::Result<Outcome> {
     match asked(workspace.state(), items, field)? {
         Some(prompt) => Ok(Outcome::Ask(prompt)),
         None => match items {
-            [item] => edit_item(workspace, terminal, *item).map(Outcome::Did),
+            [item] => edit_item(workspace, terminal, *item, kept),
             _ => bail!("the title and body are edited one item at a time"),
         },
     }
@@ -726,6 +794,7 @@ fn edit_bundle(
     terminal: &mut Terminal,
     bundle: BundleId,
     field: BundleField,
+    kept: Option<String>,
 ) -> anyhow::Result<Outcome> {
     if let Some(prompt) = bundle_asked(workspace.state(), bundle, field)? {
         return Ok(Outcome::Ask(prompt));
@@ -733,15 +802,26 @@ fn edit_bundle(
     let markdown =
         BundleDraft::of(live_bundle(workspace.state(), bundle).map_err(|why| anyhow!(why))?)
             .to_markdown()?;
-    let draft =
-        terminal.suspended(|| edit_until_valid(&markdown, ".md", BundleDraft::from_markdown))?;
-    let changes =
-        draft.changes(live_bundle(workspace.state(), bundle).map_err(|why| anyhow!(why))?);
-    if changes.is_empty() {
-        return Ok(Outcome::Did("nothing changed".to_owned()));
-    }
-    workspace.author(EventBody::BundleEdited(BundleEdited { bundle, changes }))?;
-    Ok(Outcome::Did(format!("edited #{}", bundle.short())))
+    let unsent = Unsent::BundleText { bundle };
+    Ok(write_draft(
+        terminal,
+        &markdown,
+        kept,
+        unsent,
+        BundleDraft::from_markdown,
+        |draft| {
+            let live = live_bundle(workspace.state(), bundle).map_err(|why| anyhow!(why))?;
+            let changes = draft.changes(live);
+            if changes.is_empty() {
+                return Ok("nothing changed".to_owned());
+            }
+            workspace.author_without_refresh(EventBody::BundleEdited(BundleEdited {
+                bundle,
+                changes,
+            }))?;
+            Ok(format!("edited #{}", bundle.short()))
+        },
+    ))
 }
 
 /// The priorities, and none, starting on the items' when they have the same.
@@ -1214,17 +1294,30 @@ fn add_task(
     workspace: &mut Workspace,
     terminal: &mut Terminal,
     bundle: Option<BundleId>,
-) -> anyhow::Result<String> {
+    kept: Option<String>,
+) -> anyhow::Result<Outcome> {
     let mut new_item = new_task(bundle);
     preset_priority(&mut new_item);
     let markdown = new_item.to_markdown()?;
-    let new_item =
-        terminal.suspended(|| edit_until_valid(&markdown, ".md", NewItemDraft::from_markdown))?;
-    if new_item.draft.title.trim().is_empty() {
-        return Ok("nothing created: the title is empty".to_owned());
-    }
-    let item = create_task(workspace, new_item)?;
-    Ok(format!("created #{}", item.short()))
+    let mut settled = Ok(());
+    let outcome = write_draft(
+        terminal,
+        &markdown,
+        kept,
+        Unsent::NewTask { bundle },
+        NewItemDraft::from_markdown,
+        |new_item| {
+            if new_item.draft.title.trim().is_empty() {
+                return Ok("nothing created: the title is empty".to_owned());
+            }
+            let created = create_task(workspace, new_item)?;
+            let what = format!("created #{}", created.task.short());
+            settled = created.settled.with_context(|| format!("{what}, but"));
+            Ok(what)
+        },
+    );
+    // The task is there by now: its text is not kept to create it again.
+    settled.map(|()| outcome)
 }
 
 /// The draft of a new task `n` opens, in `bundle` if one is given.
@@ -1244,31 +1337,62 @@ fn edit_item(
     workspace: &mut Workspace,
     terminal: &mut Terminal,
     item: TaskId,
-) -> anyhow::Result<String> {
-    let draft = {
-        let TaskEntry::Live(live) = workspace
-            .state()
-            .task(item)
-            .ok_or_else(|| anyhow!("#{} is gone", item.short()))?
-        else {
-            bail!("#{} is archived; unarchive it to edit", item.short());
-        };
-        Draft::of(live)
-    };
-    let markdown = draft.to_markdown()?;
-    let draft = terminal.suspended(|| edit_until_valid(&markdown, ".md", Draft::from_markdown))?;
-    let changes = match workspace.state().task(item) {
-        Some(TaskEntry::Live(live)) => draft_changes(workspace, live, &draft)?,
-        Some(TaskEntry::Archived(_)) | None => bail!("#{} is gone", item.short()),
-    };
-    if changes.is_empty() {
-        return Ok("nothing changed".to_owned());
+    kept: Option<String>,
+) -> anyhow::Result<Outcome> {
+    let markdown = Draft::of(live(workspace.state(), item)?).to_markdown()?;
+    let unsent = Unsent::TaskText { item };
+    Ok(write_draft(
+        terminal,
+        &markdown,
+        kept,
+        unsent,
+        Draft::from_markdown,
+        |draft| {
+            let changes = draft_changes(workspace, live(workspace.state(), item)?, &draft)?;
+            if changes.is_empty() {
+                return Ok("nothing changed".to_owned());
+            }
+            workspace.author_without_refresh(EventBody::TaskEdited(TaskEdited {
+                task: item,
+                changes,
+            }))?;
+            Ok(format!("edited #{}", item.short()))
+        },
+    ))
+}
+
+/// Has a draft written in `$EDITOR` until `parse` accepts it, from the text `kept` for `unsent`,
+/// or else from `markdown`, then sends it with `send`, which says what that did. What was written
+/// is there still when either fails.
+fn write_draft<T>(
+    terminal: &mut Terminal,
+    markdown: &str,
+    kept: Option<String>,
+    unsent: Unsent,
+    parse: impl Fn(&str) -> anyhow::Result<T>,
+    send: impl FnOnce(T) -> anyhow::Result<String>,
+) -> Outcome {
+    let start = kept.unwrap_or_else(|| markdown.to_owned());
+    let latest = RefCell::new(start.clone());
+    let draft = terminal.suspended(|| {
+        edit_until_valid(&start, ".md", |text| {
+            *latest.borrow_mut() = text.to_owned();
+            parse(text)
+        })
+    });
+    let mut text = latest.into_inner();
+    if text == markdown {
+        // Nothing was written.
+        text.clear();
     }
-    workspace.author(EventBody::TaskEdited(TaskEdited {
-        task: item,
-        changes,
-    }))?;
-    Ok(format!("edited #{}", item.short()))
+    Outcome::sent(draft.and_then(send), unsent, text)
+}
+
+/// Has a text written in `$EDITOR`, starting from `start`, with `below` under it to read.
+fn write_above(terminal: &mut Terminal, start: &str, below: &str) -> anyhow::Result<String> {
+    let template = format!("{start}\n{SCISSORS}\n{below}");
+    let text = terminal.suspended(|| edit_in_editor(&template, ".md"))?;
+    Ok(above_scissors(&text))
 }
 
 fn permit(
@@ -1290,22 +1414,24 @@ fn comment_in_editor(
     terminal: &mut Terminal,
     item: ItemId,
     text: String,
-) -> anyhow::Result<String> {
+) -> Outcome {
     let title = workspace
         .state()
         .item(item)
         .map(|found| format!(" \"{}\"", found.title()))
         .unwrap_or_default();
-    let template = format!(
-        "{text}\n{SCISSORS}\nYour comment on #{}{title}\n",
-        item.short()
-    );
-    let text = terminal.suspended(|| edit_in_editor(&template, ".md"))?;
-    let text = above_scissors(&text);
-    if text.is_empty() {
-        return Ok("nothing written, no comment posted".to_owned());
+    let below = format!("Your comment on #{}{title}\n", item.short());
+    match write_above(terminal, &text, &below) {
+        Ok(written) if written.is_empty() => {
+            Outcome::Did("nothing written, no comment posted".to_owned())
+        }
+        Ok(written) => comment(workspace, item, written),
+        Err(error) => Outcome::NotSent {
+            unsent: Unsent::Comment { item },
+            text,
+            error,
+        },
     }
-    comment(workspace, item, text)
 }
 
 /// Writes the comment that resolves a blocker in `$EDITOR`, starting from `text`.
@@ -1315,19 +1441,24 @@ fn resolve_in_editor(
     item: TaskId,
     blocker: CommentId,
     text: String,
-) -> anyhow::Result<String> {
+) -> Outcome {
     let question = blocker_text(workspace, blocker);
-    let template = format!(
-        "{text}\n{SCISSORS}\nYour answer to the blocker {} on #{}:\n\n{question}\n",
+    let below = format!(
+        "Your answer to the blocker {} on #{}:\n\n{question}\n",
         blocker.short(),
         item.short()
     );
-    let text = terminal.suspended(|| edit_in_editor(&template, ".md"))?;
-    let text = above_scissors(&text);
-    if text.is_empty() {
-        return Ok("nothing written, the blocker stays open".to_owned());
+    match write_above(terminal, &text, &below) {
+        Ok(written) if written.is_empty() => {
+            Outcome::Did("nothing written, the blocker stays open".to_owned())
+        }
+        Ok(written) => resolve(workspace, item, blocker, written),
+        Err(error) => Outcome::NotSent {
+            unsent: Unsent::Answer { item, blocker },
+            text,
+            error,
+        },
     }
-    resolve(workspace, item, blocker, text)
 }
 
 fn page_diff(
@@ -1351,6 +1482,7 @@ fn request_changes(
     item: TaskId,
     reviewed: Option<CommitId>,
     comments: &[LineComment],
+    kept: Option<String>,
 ) -> anyhow::Result<Outcome> {
     let commit = submitted(workspace.state(), item, reviewed)?;
     let on_lines = comments
@@ -1359,12 +1491,22 @@ fn request_changes(
         .count();
     let mut changes = Vec::new();
     if on_lines == 0 {
-        let template = format!(
-            "\n{SCISSORS}\nThe changes the work of #{} needs, one per line.\n",
+        let start = kept.unwrap_or_default();
+        let below = format!(
+            "The changes the work of #{} needs, one per line.\n",
             item.short()
         );
-        let text = terminal.suspended(|| edit_in_editor(&template, ".md"))?;
-        changes = above_scissors(&text)
+        let text = match write_above(terminal, &start, &below) {
+            Ok(text) => text,
+            Err(error) => {
+                return Ok(Outcome::NotSent {
+                    unsent: Unsent::Changes { item },
+                    text: start,
+                    error,
+                });
+            }
+        };
+        changes = text
             .lines()
             .map(str::trim)
             .filter(|line| !line.is_empty())
@@ -1385,7 +1527,7 @@ fn request_changes(
     let sent = send_review(&mut sink, comments, &changes, Verdict::RequestChanges);
     let count = changes.len() + on_lines;
     let plain = comments.len() - on_lines;
-    reviewed_or_failed(sent, item, || {
+    Ok(reviewed_or_failed(sent, item, &changes, || {
         let also = if plain > 0 {
             format!(" and {plain} comment{}", plural(plain))
         } else {
@@ -1396,36 +1538,35 @@ fn request_changes(
             plural(count),
             item.short()
         )
-    })
+    }))
 }
 
 /// A review that failed after `drafts` of its comments on lines and `changes` of its written
 /// change requests were posted.
-struct Unsent {
+struct PartlySent {
     drafts: usize,
     changes: usize,
     error: anyhow::Error,
 }
 
+/// What came of sending the review of `item`, for which `written` are the changes written in
+/// `$EDITOR`.
 fn reviewed_or_failed(
-    sent: Result<(), Unsent>,
+    sent: Result<(), PartlySent>,
     item: TaskId,
+    written: &[String],
     what: impl FnOnce() -> String,
-) -> anyhow::Result<Outcome> {
+) -> Outcome {
     match sent {
-        Ok(()) => Ok(Outcome::Reviewed { item, what: what() }),
-        Err(Unsent {
-            drafts: 0,
-            changes: 0,
-            error,
-        }) => Err(error),
-        Err(Unsent {
+        Ok(()) => Outcome::Reviewed { item, what: what() },
+        Err(PartlySent {
             drafts,
             changes,
             error,
-        }) => Ok(Outcome::ReviewFailed {
+        }) => Outcome::ReviewFailed {
             item,
             posted: drafts,
+            changes: written[changes..].join("\n"),
             error: if changes == 0 {
                 error
             } else {
@@ -1434,7 +1575,7 @@ fn reviewed_or_failed(
                     plural(changes)
                 ))
             },
-        }),
+        },
     }
 }
 
@@ -1460,10 +1601,11 @@ impl ReviewSink for WorkspaceSink<'_> {
     }
 
     fn change_request(&mut self, text: &str) -> anyhow::Result<()> {
-        self.workspace.author(EventBody::Commented(Commented {
-            kind: CommentKind::ChangeRequest,
-            ..Commented::plain(self.item.into(), text)
-        }))?;
+        self.workspace
+            .author_without_refresh(EventBody::Commented(Commented {
+                kind: CommentKind::ChangeRequest,
+                ..Commented::plain(self.item.into(), text)
+            }))?;
         Ok(())
     }
 
@@ -1481,8 +1623,8 @@ fn send_review(
     comments: &[LineComment],
     changes: &[String],
     verdict: Verdict,
-) -> Result<(), Unsent> {
-    let mut sent = Unsent {
+) -> Result<(), PartlySent> {
+    let mut sent = PartlySent {
         drafts: 0,
         changes: 0,
         error: anyhow::anyhow!("sent"),
@@ -1498,7 +1640,7 @@ fn send_review(
         }
         sink.verdict(verdict)
     };
-    send().map_err(|error| Unsent { error, ..sent })
+    send().map_err(|error| PartlySent { error, ..sent })
 }
 
 fn plural(count: usize) -> &'static str {
@@ -1520,7 +1662,7 @@ fn post_line_comment(
 ) -> anyhow::Result<String> {
     let location = comment.lines.location();
     let kind = comment.kind;
-    workspace.author(EventBody::Commented(Commented {
+    workspace.author_without_refresh(EventBody::Commented(Commented {
         kind,
         lines: Some(comment.lines),
         ..Commented::plain(item.into(), comment.text)
@@ -1532,9 +1674,12 @@ fn post_line_comment(
     ))
 }
 
-fn comment(workspace: &mut Workspace, item: ItemId, text: String) -> anyhow::Result<String> {
-    workspace.author(EventBody::Commented(Commented::plain(item, text)))?;
-    Ok(format!("commented on #{}", item.short()))
+fn comment(workspace: &mut Workspace, item: ItemId, text: String) -> Outcome {
+    let commented = EventBody::Commented(Commented::plain(item, text.clone()));
+    let sent = workspace
+        .author_without_refresh(commented)
+        .map(|_| format!("commented on #{}", item.short()));
+    Outcome::sent(sent, Unsent::Comment { item }, text)
 }
 
 fn mark_mentions_read(
@@ -1546,17 +1691,50 @@ fn mark_mentions_read(
     Ok(format!("marked the mentions on #{} read", item.short()))
 }
 
-fn resolve(
-    workspace: &mut Workspace,
+/// Answers `blocker` with `text`. When someone resolved it first, that is what is said, and the
+/// text is kept as a comment on the item.
+fn resolve(workspace: &mut Workspace, item: TaskId, blocker: CommentId, text: String) -> Outcome {
+    let answer = EventBody::Commented(Commented {
+        resolves: vec![blocker],
+        ..Commented::plain(item.into(), text.clone())
+    });
+    let Err(error) = workspace.author_without_refresh(answer) else {
+        return Outcome::Did(format!("resolved {}", blocker.short()));
+    };
+    let resolved = match workspace.refresh() {
+        Ok(()) => resolved_meanwhile(workspace.state(), item, blocker),
+        Err(_) => None,
+    };
+    match resolved {
+        Some(resolved) => Outcome::NotSent {
+            unsent: Unsent::Comment { item: item.into() },
+            text,
+            error: anyhow!(resolved),
+        },
+        None => Outcome::NotSent {
+            unsent: Unsent::Answer { item, blocker },
+            text,
+            error,
+        },
+    }
+}
+
+/// `@ada resolved the blocker on #k3f7ab meanwhile`, if `blocker` is resolved.
+pub(super) fn resolved_meanwhile(
+    state: &State,
     item: TaskId,
     blocker: CommentId,
-    text: String,
-) -> anyhow::Result<String> {
-    workspace.author(EventBody::Commented(Commented {
-        resolves: vec![blocker],
-        ..Commented::plain(item.into(), text)
-    }))?;
-    Ok(format!("resolved {}", blocker.short()))
+) -> Option<String> {
+    let comments = state.item(item.into())?.comments();
+    let resolved = comments.get(&blocker)?.resolved()?;
+    let who = comments.get(&resolved.by).map_or_else(
+        || "someone".to_owned(),
+        |comment| state.actor_label(&comment.by),
+    );
+    Some(format!(
+        "{who} resolved the blocker on #{} meanwhile",
+        item.short()
+    ))
 }
 
 /// The commit the work of `item` was submitted as, if it is what the principal `reviewed`.
@@ -1727,25 +1905,31 @@ mod tests {
             .into()
     }
 
-    fn failed_review(fail_at: usize) -> Result<(), Unsent> {
+    fn failed_review(fail_at: usize) -> Result<(), PartlySent> {
         let mut sink = FakeSink { calls: 0, fail_at };
         let comments = [line_comment(), line_comment()];
-        let changes = ["Rename it.".to_owned()];
-        send_review(&mut sink, &comments, &changes, Verdict::RequestChanges)
+        send_review(&mut sink, &comments, &written(), Verdict::RequestChanges)
+    }
+
+    fn written() -> [String; 1] {
+        ["Rename it.".to_owned()]
     }
 
     #[test]
-    fn a_review_that_fails_before_anything_is_posted_is_an_error() {
+    fn a_review_that_fails_before_anything_is_posted_leaves_all_of_it_to_send() {
         let item = an_item();
-        let outcome = reviewed_or_failed(failed_review(0), item, String::new);
-        assert!(outcome.is_err());
+        let outcome = reviewed_or_failed(failed_review(0), item, &written(), String::new);
+        assert!(matches!(
+            outcome,
+            Outcome::ReviewFailed { posted: 0, changes, .. } if changes == "Rename it."
+        ));
     }
 
     #[test]
     fn a_review_that_fails_after_drafts_were_posted_says_how_many() {
         let item = an_item();
-        let Ok(Outcome::ReviewFailed { posted, .. }) =
-            reviewed_or_failed(failed_review(1), item, String::new)
+        let Outcome::ReviewFailed { posted, .. } =
+            reviewed_or_failed(failed_review(1), item, &written(), String::new)
         else {
             panic!("expected ReviewFailed");
         };
@@ -1755,12 +1939,17 @@ mod tests {
     #[test]
     fn a_review_that_fails_at_the_verdict_leaves_the_posted_change_requests_named() {
         let item = an_item();
-        let Ok(Outcome::ReviewFailed { posted, error, .. }) =
-            reviewed_or_failed(failed_review(3), item, String::new)
+        let Outcome::ReviewFailed {
+            posted,
+            changes,
+            error,
+            ..
+        } = reviewed_or_failed(failed_review(3), item, &written(), String::new)
         else {
             panic!("expected ReviewFailed");
         };
         assert_eq!(posted, 2);
+        assert_eq!(changes, "", "all of them were posted");
         assert!(format!("{error:#}").contains("1 written change request stay posted"));
     }
 
@@ -1768,7 +1957,7 @@ mod tests {
     fn a_review_that_goes_through_is_reviewed() {
         let item = an_item();
         let sent = failed_review(usize::MAX);
-        let outcome = reviewed_or_failed(sent, item, || "approved".to_owned()).unwrap();
+        let outcome = reviewed_or_failed(sent, item, &written(), || "approved".to_owned());
         assert!(matches!(outcome, Outcome::Reviewed { .. }));
     }
 

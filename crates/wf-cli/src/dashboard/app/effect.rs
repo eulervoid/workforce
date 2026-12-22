@@ -7,7 +7,7 @@ use wf_core::session::CommitId;
 use wf_harness::Permission;
 
 use super::clickable::Request;
-use super::prompt::{BundleField, Field, Written};
+use super::prompt::{BundleField, Field, Unsent, Written};
 use crate::dashboard::diff::LineComment;
 
 /// What a key asks of the workforce or the terminal.
@@ -144,6 +144,68 @@ pub enum Effect {
         item: ItemId,
         text: String,
     },
+}
+
+impl Effect {
+    /// What the text is written for, for an effect that has it written in `$EDITOR`: a text kept
+    /// for the same is what it starts from.
+    pub fn written_in_editor(&self) -> Option<Unsent> {
+        match self {
+            Effect::ResolveInEditor { item, blocker, .. } => Some(Unsent::Answer {
+                item: *item,
+                blocker: *blocker,
+            }),
+            Effect::CommentInEditor { item, .. } => Some(Unsent::Comment { item: *item }),
+            Effect::LineCommentInEditor {
+                item,
+                comment,
+                then: Written::Post | Written::Draft { replacing: None },
+            } => Some(Unsent::LineComment {
+                item: *item,
+                lines: comment.lines.clone(),
+            }),
+            // Change requests on lines are sent instead of any written there.
+            Effect::RequestChanges { item, comments, .. } => comments
+                .iter()
+                .all(|comment| !comment.kind.is_change_request())
+                .then_some(Unsent::Changes { item: *item }),
+            Effect::AddTask { bundle } => Some(Unsent::NewTask { bundle: *bundle }),
+            Effect::Edit {
+                items,
+                field: Field::Text,
+            } => match items[..] {
+                [item] => Some(Unsent::TaskText { item }),
+                _ => None,
+            },
+            Effect::EditBundle {
+                bundle,
+                field: BundleField::Text,
+            } => Some(Unsent::BundleText { bundle: *bundle }),
+            Effect::Quit
+            | Effect::Copy(_)
+            | Effect::Permit { .. }
+            | Effect::Resolve { .. }
+            | Effect::Approve { .. }
+            | Effect::PostLineComment { .. }
+            | Effect::LineCommentInEditor { .. }
+            | Effect::PageDiff { .. }
+            | Effect::ChooseStart { .. }
+            | Effect::ChooseField { .. }
+            | Effect::ChooseWorkAt { .. }
+            | Effect::Edit { .. }
+            | Effect::Change { .. }
+            | Effect::ChooseBundleField { .. }
+            | Effect::EditBundle { .. }
+            | Effect::MoveBundle { .. }
+            | Effect::SetBundlePriority { .. }
+            | Effect::ArchiveBundle { .. }
+            | Effect::StartSession { .. }
+            | Effect::StopSession { .. }
+            | Effect::Comment { .. }
+            | Effect::MarkMentionsRead { .. }
+            | Effect::OpenPullRequest { .. } => None,
+        }
+    }
 }
 
 /// A change the principal makes to one item or to several at once, the same for each.

@@ -26,7 +26,7 @@ use wf_core::id::{CommentId, ItemId, SessionId, TaskId};
 use wf_core::identity::AgentId;
 use wf_daemon::proto::HeldPermission;
 
-use self::app::{App, Wheel};
+use self::app::{App, Unsent, Wheel};
 use self::diff::{Changes, ItemWork, UncommittedFiles};
 use self::restart::{Executable, Mismatch};
 use self::snapshot::{Detail, InView, Snapshot, Sources, Wanted};
@@ -275,12 +275,19 @@ fn handle(
     };
     match effect {
         Some(effect) => {
-            match act::carry_out(effect, workspace, terminal) {
+            let unsent = effect.written_in_editor();
+            let kept = unsent.as_ref().and_then(|unsent| app.unsent.remove(unsent));
+            match act::carry_out(effect, kept.clone(), workspace, terminal) {
                 Ok(act::Outcome::Quit) => return Ok(Handled::Quit),
                 Ok(act::Outcome::Did(what)) => app.did(what, wf_store::now_ms()),
                 Ok(act::Outcome::Changed { items, what }) => {
                     app.changed(&items, what, wf_store::now_ms());
                 }
+                Ok(act::Outcome::NotSent {
+                    unsent,
+                    text,
+                    error,
+                }) => app.not_sent(unsent, text, &why_not(error), wf_store::now_ms()),
                 Ok(act::Outcome::Ask(prompt)) => app.ask(prompt),
                 Ok(act::Outcome::Drafted {
                     item,
@@ -294,12 +301,20 @@ fn handle(
                 Ok(act::Outcome::ReviewFailed {
                     item,
                     posted,
+                    changes,
                     error,
                 }) => {
                     app.drafts_posted(item, posted);
-                    app.action_failed(&error, wf_store::now_ms());
+                    let unsent = Unsent::Changes { item };
+                    app.not_sent(unsent, changes, &why_not(error), wf_store::now_ms());
                 }
-                Err(error) => app.action_failed(&error, wf_store::now_ms()),
+                Err(error) => {
+                    // It did not come to writing anything.
+                    if let (Some(unsent), Some(kept)) = (unsent, kept) {
+                        app.unsent.insert(unsent, kept);
+                    }
+                    app.action_failed(&why_not(error), wf_store::now_ms());
+                }
             }
             // Show what the action changed right away.
             match feed.refresh_through_restart(workspace, app) {
@@ -310,6 +325,15 @@ fn handle(
             Ok(Handled::Changed)
         }
         None => Ok(Handled::Moved),
+    }
+}
+
+/// Why an action failed: `error`, or that the daemon went away when the connection to it broke.
+fn why_not(error: anyhow::Error) -> anyhow::Error {
+    if workspace::connection_broke(&error) {
+        anyhow!("the daemon went away before it answered")
+    } else {
+        error
     }
 }
 
