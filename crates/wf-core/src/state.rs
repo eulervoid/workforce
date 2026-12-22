@@ -575,6 +575,14 @@ impl State {
         })
     }
 
+    /// `laptop`: the name of a device's profile, or its short key while it has none.
+    pub fn device_name(&self, device: DeviceKey) -> String {
+        self.devices()
+            .find(|info| info.device == device)
+            .and_then(|info| info.profile.map(|profile| profile.name.clone()))
+            .unwrap_or_else(|| device.fmt_short())
+    }
+
     /// Every bound device with what it says about itself and what is wrong with it.
     pub fn devices(&self) -> impl Iterator<Item = DeviceInfo<'_>> {
         self.workforce.iter().flat_map(|workforce| {

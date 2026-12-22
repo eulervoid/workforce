@@ -413,6 +413,19 @@ impl Scene {
         comments
     }
 
+    /// What a notifier that has told of nothing yet tells of now, as it keeps it.
+    pub(super) async fn announced(&self) -> serde_json::Value {
+        self.machine_config("[notify]\ncommand = [\"true\"]\n");
+        let directory = TempDir::new().unwrap();
+        crate::notify::Notifier::load(directory.path(), wf_store::now_ms())
+            .announce(&self.daemon, self.fixture.workforce(), &self.loaded)
+            .await;
+        std::fs::read(directory.path().join("announced.json")).map_or_else(
+            |_| serde_json::json!([]),
+            |announced| serde_json::from_slice(&announced).unwrap(),
+        )
+    }
+
     pub(super) fn faults(&self) -> crate::MachineFaults {
         self.daemon.faults.current_in(self.fixture.workforce())
     }

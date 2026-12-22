@@ -896,6 +896,8 @@ mod tests {
             }]
         };
         origin.merges_are(at_origin(OriginWait::Origin)).await;
+        let nothing = serde_json::json!([]);
+        assert_eq!(origin.scene.announced().await, nothing, "its checks run");
 
         let review = PullRequestState::Open {
             mergeable: Mergeable::Yes,
@@ -905,6 +907,15 @@ mod tests {
         origin.forge.set_state(&pull_request, review);
         origin.ask_forge();
         origin.merges_are(at_origin(OriginWait::Review)).await;
+        assert_eq!(
+            origin.scene.announced().await,
+            serde_json::json!([{"at_origin": {
+                "item": item,
+                "url": pull_request.url,
+                "waits_for": "review",
+            }}]),
+            "the principal is told of the review"
+        );
 
         origin
             .forge

@@ -774,7 +774,7 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
     let devices = state
         .devices()
         .map(|info| DeviceStatus {
-            name: super::device_name(state, info.device),
+            name: state.device_name(info.device),
             presence: DevicePresence::of(state, info.device, own, presence, now_ms),
         })
         .collect();
@@ -922,13 +922,13 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
             .map(|failed| CannotMergeView {
                 item: failed.item,
                 title: state.inbox_title(failed.item.into()),
-                what: super::cannot_merge_what(state, failed),
+                what: wf_daemon::cannot_merge_what(state, failed),
             })
             .collect(),
         unrelated_target: machine_faults
             .unrelated_target
             .as_ref()
-            .map(|unrelated| super::unrelated_target_view(state, unrelated).what),
+            .map(|unrelated| wf_daemon::unrelated_target_notice(state, unrelated).what),
         checkout_target,
     }
 }

@@ -1963,15 +1963,25 @@ for dispatch and turn-end decisions uses the same protocol.
 ### Notifications
 
 With `[notify] command` in the machine config, the daemon runs it, without a shell, once for each new
-inbox entry that waits on the principal of its device (section 16, `wf inbox`): a blocker, a principal review step, a recovery
-left to the principal, a mention, a draft an agent created, a held permission request, and approved
-work its device could not merge (once for each reviewed commit, while the daemon keeps it). What
-only the daemon knows of the machine (`machine_fault`, `unrelated_target`, `rewritten_origin`),
-`lost_push` and `at_origin` are not announced; `wf inbox`, `wf status` and the dashboard show them.
-`{kind}`, `{item}`, `{title}` and `{what}` in its arguments are replaced. Entries are announced after
-each dispatcher round, so work about to merge is not announced. What was announced is kept in
-`<wf>/announced.json`, so a restart does not repeat it, and an entry that goes and comes back (a
-resubmission) is announced again. A command that fails or takes over 20 s is logged and stopped.
+entry of the inbox of the principal of its device (section 16, `wf inbox`), of every kind.
+`{kind}`, `{item}`, `{title}` and `{what}` in its arguments are replaced; `{item}` is empty for an
+entry that is not about an item. Entries are announced after each dispatcher round, so work about to
+merge is not announced; a permission request is announced when it is held.
+
+What was announced is kept in `<wf>/announced.json`, so a restart does not repeat it, and an entry
+that goes and comes back (a resubmission, a disk that is full again) is announced again. What only the
+daemon knows is new by what it is about, not by its error or its retries: the fault, with the harness
+for a harness; the commits of a target or origin that went its own way; the push that was lost; the
+item and commit that cannot be merged; the pull request and what it waits for. Faults are not kept
+over a restart, so one that was announced counts as still there for 15 minutes after it, by when the
+daemon has found it again or it is over. A fault of the machine itself, which every workforce shows,
+is announced by one of them.
+
+An origin or forge that cannot be reached is announced only once that has lasted 5 minutes: both are
+tried again every minute, and a short network drop is not worth a notification. While the machine
+config cannot be read, the daemon uses the command it last read; if it has read none since it
+started, its log says that it cannot tell. A command that fails or takes over 20 s is logged and
+stopped.
 
 ## 13. Machine config, sandbox and secrets
 
@@ -1984,8 +1994,8 @@ the principal with the reason. A mistake in `[theme]` only warns and keeps the b
 A config that cannot be read is one machine fault in `wf inbox`, `wf status` and the dashboard, with
 the error (`<path>:<line>: <what>`, naming the key) and since when, until a read finds it fixed: no
 agent starts meanwhile, and a session an earlier daemon left live stays live, unresumed, and
-resumes once it is fixed, instead of ending `Interrupted`. Nothing is notified, as the command is in
-the file. `wf daemon start` and `restart` refuse it before anything is stopped; a daemon started
+resumes once it is fixed, instead of ending `Interrupted`. It is notified with the command that was
+last read (section 12). `wf daemon start` and `restart` refuse it before anything is stopped; a daemon started
 otherwise (`wf daemon run`, or by a command that needs one) runs and shows the fault. Agents set to
 run in Fence where `fence` is not on the daemon's `PATH` are the same fault, while an agent is to
 start on the machine or a session waits to resume.

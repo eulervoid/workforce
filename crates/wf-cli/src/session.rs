@@ -395,7 +395,7 @@ impl FollowedCopy {
         };
         let mut copy = Self {
             session,
-            device: view::device_name(state, device),
+            device: state.device_name(device),
             now: TranscriptCopy::Fetching,
             said: None,
         };

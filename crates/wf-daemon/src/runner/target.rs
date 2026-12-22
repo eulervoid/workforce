@@ -966,12 +966,15 @@ mod tests {
                 .collect()
         };
         assert_eq!(lost(&scene.state().await), [rewritten]);
+        let announced = scene.announced().await;
+        assert!(announced[0]["lost_push"].is_object(), "{announced}");
 
         scene.adopt(rewritten).await.unwrap();
         let state = scene.state().await;
         assert_eq!(state.target(), Some(rewritten));
         assert_eq!(state.target_tip().unwrap().onto, pushed);
         assert!(lost(&state).is_empty());
+        assert_eq!(scene.announced().await, serde_json::json!([]));
         assert_eq!(scene.main(), rewritten);
     }
 

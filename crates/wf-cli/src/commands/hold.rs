@@ -25,7 +25,7 @@ pub(super) fn hold(json: bool, workspace: &mut Workspace, args: HoldArgs) -> any
         (false, _) => Vec::new(),
         (true, HoldScope::Device(device)) if device != own => bail!(
             "`--stop` stops the sessions of this machine; run `wf hold --device --stop` on {}",
-            view::device_name(state, device)
+            state.device_name(device)
         ),
         (true, HoldScope::Workforce | HoldScope::Device(_)) => state
             .live_sessions()

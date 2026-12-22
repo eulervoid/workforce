@@ -210,7 +210,7 @@ pub enum InboxEntry {
     /// Something wrong with the machine: what it is and what the principal does about it.
     MachineFault {
         title: String,
-        notice: view::FaultNotice,
+        notice: wf_daemon::FaultNotice,
     },
     /// A push of the principal that lost a fork of the target, and what to do about it.
     LostPush {
@@ -704,47 +704,47 @@ fn waiting(
             }),
     );
     waiting.extend(view::lost_pushes(state, own).iter().map(|push| {
-        let view = view::lost_push_view(state, push);
+        let notice = wf_daemon::lost_push_notice(state, push);
         InboxEntry::LostPush {
             commit: push.commit,
-            title: view.title,
-            what: view.what,
+            title: notice.title,
+            what: notice.what,
         }
     }));
     waiting.extend(machine_faults.cannot_merge.iter().filter_map(|failed| {
         Some(InboxEntry::Notice {
             item: item_ref(state, failed.item)?,
             kind: InboxKind::CannotMerge,
-            what: view::cannot_merge_what(state, failed),
+            what: wf_daemon::cannot_merge_what(state, failed),
         })
     }));
     waiting.extend(
-        view::machine_fault_notices(machine_faults)
+        wf_daemon::machine_fault_notices(machine_faults)
             .into_iter()
             .map(|(title, notice)| InboxEntry::MachineFault { title, notice }),
     );
     waiting.extend(machine_faults.push_not_on_origin.iter().map(|push| {
-        let view = view::push_not_on_origin_view(state, push);
+        let notice = wf_daemon::push_not_on_origin_notice(state, push);
         InboxEntry::LostPush {
             commit: push.commit,
-            title: view.title,
-            what: view.what,
+            title: notice.title,
+            what: notice.what,
         }
     }));
     waiting.extend(machine_faults.unrelated_target.iter().map(|unrelated| {
-        let view = view::unrelated_target_view(state, unrelated);
+        let notice = wf_daemon::unrelated_target_notice(state, unrelated);
         InboxEntry::UnrelatedTarget {
             branch: unrelated.branch,
-            title: view.title,
-            what: view.what,
+            title: notice.title,
+            what: notice.what,
         }
     }));
     waiting.extend(machine_faults.rewritten_origin.iter().map(|rewritten| {
-        let view = view::rewritten_origin_view(state, rewritten);
+        let notice = wf_daemon::rewritten_origin_notice(state, rewritten);
         InboxEntry::RewrittenOrigin {
             origin: rewritten.origin,
-            title: view.title,
-            what: view.what,
+            title: notice.title,
+            what: notice.what,
         }
     }));
     waiting
@@ -819,7 +819,7 @@ fn session_info(
     let place = if session.device() == own {
         Place::Here
     } else {
-        Place::Elsewhere(view::device_name(state, session.device()))
+        Place::Elsewhere(state.device_name(session.device()))
     };
     SessionInfo {
         view: view::session_view(state, graph, session, None),

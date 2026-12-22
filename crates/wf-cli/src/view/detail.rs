@@ -25,7 +25,7 @@ use wf_core::usage::Usage;
 use super::item::{ItemSummary, summary};
 use super::session::session_label;
 use super::status::unstaffed_steps;
-use super::{ActorView, actor_view, device_name, mention_view, set_change, timestamp};
+use super::{ActorView, actor_view, mention_view, set_change, timestamp};
 
 #[derive(Serialize)]
 pub struct LinkView {
@@ -573,7 +573,7 @@ pub(super) fn activity_views(
                         format!(
                             "{} on {}",
                             session_label(taker),
-                            device_name(state, taker.device())
+                            state.device_name(taker.device())
                         )
                     });
                 let ended = match reason {
@@ -765,7 +765,7 @@ impl ItemDetail {
                 .map(|failed| WaitingView {
                     kind: InboxKind::CannotMerge,
                     heading: "cannot merge".to_string(),
-                    what: super::cannot_merge_what(state, failed),
+                    what: wf_daemon::cannot_merge_what(state, failed),
                     points_to: Vec::new(),
                 }),
         );

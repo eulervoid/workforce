@@ -451,6 +451,7 @@ impl Daemon {
                 item,
                 session,
                 machine_config: self.launch.machine_config.clone(),
+                notifications: Arc::clone(&self.notifications),
                 agents: crate::judges::WorkforceJudges {
                     daemon: Arc::downgrade(self),
                     workforce,

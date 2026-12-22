@@ -15,7 +15,9 @@ A file that cannot be read keeps every agent from starting. `wf daemon start` an
 it, naming the key and its line, and leave a daemon that runs as it is. A daemon that runs, or one
 that started by itself, shows it in `wf inbox`, `wf status` and the dashboard as a machine fault
 until the file is fixed: no agent starts meanwhile, and the sessions an earlier daemon left live wait
-and resume once it is. Permission requests go to you, with the reason, and nothing is notified.
+and resume once it is. Permission requests go to you, with the reason. You are
+[notified](#notifications) with the command the daemon last read; if it has read none since it
+started, its log says that it cannot tell you.
 
 A complete example:
 
@@ -347,11 +349,10 @@ git config gpg.ssh.allowedSignersFile .git/allowed_signers
 
 With a command under `[notify]`, the daemon runs it once for each new entry of `wf inbox`: a
 blocker, a review that is yours, sessions that did not finish, a comment that mentions you, a draft
-an agent wrote, a permission request, approved work this machine could not merge. What is wrong with
-the machine (`machine_fault`, such as a full
-disk or a lapsed login, or this file itself), a push the target lost (`lost_push`), a target or
-origin that went its own way (`unrelated_target`, `rewritten_origin`) and pull requests that wait at
-the origin (`at_origin`) are not notified: `wf inbox`, `wf status` and the dashboard show them.
+an agent wrote, a permission request, approved work this machine could not merge, something wrong
+with the machine (such as a full disk, a lapsed login, or this file itself), a push the target lost,
+a target or origin that went its own way, a pull request that waits for you at the origin. An origin,
+or `gh`, that cannot be reached is notified only once that has lasted 5 minutes.
 
 ```toml
 [notify]
@@ -361,9 +362,10 @@ command = ["terminal-notifier", "-title", "wf: {title}", "-message", "{what}"]  
 ```
 
 The command runs without a shell. In its arguments, `{kind}`, `{item}`, `{title}` and `{what}` are
-replaced as `wf inbox` shows them; `{kind}` is one of `blocker`, `principal_review`, `recovery`,
-`mention`, `draft`, `permission` and `cannot_merge`. What it already told you of is not told again after a
-restart. A command that fails is logged in the daemon's log.
+replaced as `wf inbox` shows them; `{kind}` is one of the
+[kinds of `wf inbox`](dashboard.md#wf-inbox), and `{item}` is empty for what is not about an item,
+such as a full disk. What it already told you of is not told again after a restart, but a fault that
+went away and comes back is. A command that fails is logged in the daemon's log.
 
 ## Colours
 

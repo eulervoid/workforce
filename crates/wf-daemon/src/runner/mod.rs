@@ -472,6 +472,9 @@ impl Daemon {
         };
         self.faults
             .note_config_read(config.as_ref().err().map(ToString::to_string));
+        if let Ok(config) = &config {
+            self.notifications.config_read(&config.notify);
+        }
         config
     }
 

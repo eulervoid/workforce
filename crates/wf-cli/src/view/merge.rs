@@ -2,10 +2,8 @@
 
 use serde::Serialize;
 use wf_core::id::TaskId;
-use wf_core::item::{TaskEntry, TaskState};
-use wf_core::lifecycle::OriginWait;
 use wf_core::state::State;
-use wf_daemon::{AutoMerge, MergeProgress, MergeStep};
+use wf_daemon::{MergeProgress, MergeStep, PullRequestView, in_review};
 
 /// Where the approved work of an item is on its way to the target branch.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -32,63 +30,6 @@ pub enum MergingView {
     AtOrigin(PullRequestView),
 }
 
-/// An open pull request at the origin, as the forge last told the daemon.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct PullRequestView {
-    pub url: String,
-    pub waits_for: OriginWait,
-    /// Whether it waits for the principal, not for the origin to move on by itself.
-    pub waits_on_you: bool,
-    /// What the origin said when it refused to turn on auto-merge, which the policy asks for.
-    pub auto_merge_refused: Option<String>,
-}
-
-impl PullRequestView {
-    /// What it waits for, in a few words; nothing while the origin moves on by itself, as when
-    /// its checks run.
-    pub fn waits_for_label(&self) -> Option<&'static str> {
-        match self.waits_for {
-            OriginWait::Origin => None,
-            OriginWait::Merge if self.waits_on_you => Some("ready to merge"),
-            OriginWait::Merge => Some("merges by itself"),
-            OriginWait::Review => Some("a review is required"),
-            OriginWait::ChangesRequested => Some("changes were requested"),
-            OriginWait::FailingCheck => Some("a check failed"),
-            OriginWait::Behind => Some("its branch is behind the target"),
-            OriginWait::Draft => Some("it is a draft"),
-        }
-    }
-
-    /// What waits for the principal, as the inbox says it: `a review is required at the origin:
-    /// https://github.com/owner/repo/pull/12`.
-    pub fn what_waits(&self) -> String {
-        let waits_for = self.waits_for_label().unwrap_or("it waits");
-        match &self.auto_merge_refused {
-            Some(why) => format!(
-                "{waits_for} at the origin, which refused to turn on auto-merge, so it does not \
-                 merge by itself: merge it there, or allow auto-merge for the repository, which wf \
-                 turns on once it can: {}. The origin said: {why}",
-                self.url
-            ),
-            None => format!("{waits_for} at the origin: {}", self.url),
-        }
-    }
-
-    /// `waits at origin · a review is required · https://github.com/owner/repo/pull/12`.
-    pub fn label(&self) -> String {
-        let refused = self
-            .auto_merge_refused
-            .as_ref()
-            .map(|_| "auto-merge refused");
-        let parts: Vec<&str> = std::iter::once("waits at origin")
-            .chain(self.waits_for_label())
-            .chain(refused)
-            .chain(std::iter::once(self.url.as_str()))
-            .collect();
-        parts.join(" · ")
-    }
-}
-
 /// The items in the merge, in the order they are merged, with where each is at `now_ms`. An item
 /// the log has moved on from, merged or sent back while the daemon was asked, is left out.
 pub fn merging_views(
@@ -98,31 +39,8 @@ pub fn merging_views(
 ) -> Vec<(TaskId, MergingView)> {
     merges
         .iter()
-        .filter(|merge| {
-            matches!(state.task(merge.item), Some(TaskEntry::Live(live)) if live.state() == TaskState::Review)
-        })
+        .filter(|merge| in_review(state, merge.item))
         .map(|merge| (merge.item, merging_view(&merge.step, now_ms)))
-        .collect()
-}
-
-/// The items whose pull request at the origin waits for the principal.
-pub fn waiting_at_origin(
-    state: &State,
-    merges: &[MergeProgress],
-) -> Vec<(TaskId, PullRequestView)> {
-    merging_views(state, merges, 0)
-        .into_iter()
-        .filter_map(|(item, merging)| match merging {
-            MergingView::AtOrigin(pull_request) if pull_request.waits_on_you => {
-                Some((item, pull_request))
-            }
-            MergingView::AtOrigin(_)
-            | MergingView::Queued { .. }
-            | MergingView::Merging
-            | MergingView::AwaitingChecks { .. }
-            | MergingView::Checking { .. }
-            | MergingView::CheckingTarget { .. } => None,
-        })
         .collect()
 }
 
@@ -165,27 +83,15 @@ fn merging_view(step: &MergeStep, now_ms: u64) -> MergingView {
             url,
             waits_for,
             auto_merge,
-        } => MergingView::AtOrigin(PullRequestView {
-            url: url.clone(),
-            waits_for: *waits_for,
-            // As the origin has it, not as the policy asks: auto-merge that did not go on does not
-            // merge it by itself, and one the origin refused waits on the principal.
-            waits_on_you: match auto_merge {
-                AutoMerge::On => waits_for.on_principal(true),
-                AutoMerge::Off => waits_for.on_principal(false),
-                AutoMerge::Refused { .. } => true,
-            },
-            auto_merge_refused: match auto_merge {
-                AutoMerge::Refused { why } => Some(why.clone()),
-                AutoMerge::On | AutoMerge::Off => None,
-            },
-        }),
+        } => MergingView::AtOrigin(PullRequestView::new(url, *waits_for, auto_merge)),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wf_core::lifecycle::OriginWait;
+    use wf_daemon::AutoMerge;
 
     fn at_origin(waits_for: OriginWait, auto_merge: AutoMerge) -> PullRequestView {
         let step = MergeStep::AtOrigin {

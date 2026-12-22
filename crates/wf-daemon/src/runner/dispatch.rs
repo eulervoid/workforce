@@ -116,8 +116,10 @@ pub(crate) async fn run_dispatcher(
     loaded: Arc<Loaded>,
 ) {
     dispatch_loop(&daemon, workforce, &loaded).await;
-    // Its agents are not looked at any more, so they cannot be what a harness is at fault for.
+    // Its agents are not looked at any more, so they cannot be what a harness is at fault for,
+    // nor what misses Fence.
     if let Some(strong) = daemon.upgrade() {
+        strong.faults.note_fence(workforce, false);
         strong
             .faults
             .sync_unknown_harnesses(workforce, BTreeMap::new());
@@ -136,7 +138,7 @@ async fn dispatch_loop(
     let mut waits = Waits::default();
     let (mut notifier, mut backdated) = match daemon.upgrade() {
         Some(strong) => (
-            Notifier::load(&strong.workforce_directory(workforce)),
+            Notifier::load(&strong.workforce_directory(workforce), wf_store::now_ms()),
             strong.backdated.subscribe(),
         ),
         None => return,
@@ -323,6 +325,7 @@ async fn dispatch_once(
     let sandbox = daemon.machine_config().map(|config| config.sandbox);
     let to_run = !auto_agents.is_empty() || daemon.holds_sessions(loaded);
     daemon.faults.note_fence(
+        workforce,
         to_run
             && matches!(sandbox, Ok(SandboxConfig::Fence(_)))
             && !crate::sandbox::fence_installed(),
@@ -618,7 +621,7 @@ mod tests {
             .await;
 
         let directory = tempfile::tempdir().unwrap();
-        Notifier::load(directory.path())
+        Notifier::load(directory.path(), wf_store::now_ms())
             .announce(&scene.daemon, scene.fixture.workforce(), &scene.loaded)
             .await;
         let announced: Vec<InboxEntry> = serde_json::from_slice(
