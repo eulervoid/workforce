@@ -678,6 +678,23 @@ pub enum AgentCommand {
     },
 }
 
+/// A model as the harness is given it. An empty name is refused: every session with it fails.
+fn model_parser(text: &str) -> Result<String, String> {
+    match text.trim() {
+        "" => Err("a model needs a name; without one the harness chooses".to_string()),
+        model => Ok(model.to_string()),
+    }
+}
+
+/// How long a session may run. Zero is refused: every session would time out as it starts.
+fn max_duration_parser(text: &str) -> Result<humantime::Duration, String> {
+    let duration: humantime::Duration = text.parse().map_err(|error| format!("{error}"))?;
+    if duration.is_zero() {
+        return Err("a session needs some time to run, such as `1h`".to_string());
+    }
+    Ok(duration)
+}
+
 #[derive(Args)]
 pub struct AgentAddArgs {
     /// The agent's name, the `grace` in `@ada/grace`. Defaults to the first name of a scientist
@@ -692,7 +709,7 @@ pub struct AgentAddArgs {
     pub harness_unknown_here: bool,
     /// The model the harness runs, as `wf harness models` lists them. Defaults to the
     /// harness's own choice.
-    #[arg(long)]
+    #[arg(long, value_parser = model_parser)]
     pub model: Option<String>,
     /// What the agent can do, matched against what items require, such as `rust` or
     /// `review`; repeat for several.
@@ -732,7 +749,7 @@ pub struct AutonomyArgs {
     #[arg(long, value_name = "DURATION")]
     pub background_limit: Option<humantime::Duration>,
     /// How long a session may run, such as `1h`.
-    #[arg(long, value_name = "DURATION")]
+    #[arg(long, value_name = "DURATION", value_parser = max_duration_parser)]
     pub max_duration: Option<humantime::Duration>,
 }
 
@@ -762,11 +779,17 @@ pub struct AgentEditArgs {
     #[arg(long)]
     pub harness_unknown_here: bool,
     /// The model the harness runs, as `wf harness models` lists them.
-    #[arg(long)]
+    #[arg(long, value_parser = model_parser, conflicts_with = "no_model")]
     pub model: Option<String>,
+    /// Go back to the harness's own choice of a model.
+    #[arg(long)]
+    pub no_model: bool,
     /// Replaces the capabilities; repeat for several.
-    #[arg(long = "capability")]
+    #[arg(long = "capability", conflicts_with = "no_capabilities")]
     pub capabilities: Vec<Requirement>,
+    /// Remove every capability.
+    #[arg(long)]
+    pub no_capabilities: bool,
     /// Replaces the lanes the agent takes items from; repeat for several.
     #[arg(long = "lane")]
     pub lanes: Vec<LaneName>,
@@ -775,6 +798,9 @@ pub struct AgentEditArgs {
     pub instructions: Option<String>,
     #[command(flatten)]
     pub autonomy: AutonomyArgs,
+    /// Let a session run for as long as it takes.
+    #[arg(long, conflicts_with = "max_duration", help_heading = "Autonomy")]
+    pub no_max_duration: bool,
 }
 
 #[derive(Subcommand)]

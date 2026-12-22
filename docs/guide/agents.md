@@ -55,6 +55,9 @@ Its autonomy:
 | `--park-timeout` | `2h` | how long a session may wait for an answer to a blocker |
 | `--max-duration` | none | how long a session may run, such as `1h` |
 
+`wf agent edit` takes the same flags, and `--no-model`, `--no-capabilities` and `--no-max-duration`
+to clear what was set.
+
 ```sh
 wf agent list                    # your agents and those of other members
 wf agent show grace              # its definition, the devices that run it, its sessions and activity
