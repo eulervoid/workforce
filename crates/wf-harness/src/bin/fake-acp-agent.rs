@@ -32,6 +32,8 @@
 //!   limit is reached.
 //! - `silent`: does not answer the prompt, nor say anything. Cancelled, it exits without an answer,
 //!   as an agent does that is stopped with its daemon before it read the prompt.
+//! - `garble`: fails the turn with `Invalid params`, as an agent does that speaks another draft
+//!   of v2 than wf.
 //! - `usage <input> <output> <cost>`: says the connection cost `<cost>` USD so far, and ends the
 //!   turn with `<input>` and `<output>` tokens.
 //! - `turn`: ends the turn.
@@ -711,6 +713,9 @@ impl Session<'_> {
                 "crash" => std::process::exit(1),
                 "login" => {
                     break Stop::Failed(json!({"code": -32000, "message": "Authentication required"}));
+                }
+                "garble" => {
+                    break Stop::Failed(json!({"code": -32602, "message": "Invalid params"}));
                 }
                 "limit" => {
                     break Stop::Failed(json!({

@@ -15,7 +15,8 @@ use wf_core::session::{CommitId, HarnessFault, MachineFault, SessionRole};
 use wf_core::state::State;
 use wf_core::told::Told;
 use wf_harness::{
-    AgentSessionId, BackgroundKind, BackgroundWork, Conversation, Launch, Opening, Settled,
+    AgentSessionId, BackgroundKind, BackgroundWork, Conversation, Launch, Opening, Protocol,
+    Settled,
 };
 use wf_vcs::{ImportMode, StoppedRebase};
 
@@ -245,6 +246,10 @@ async fn drive(
         Err(wf_harness::Error::Transcript(error)) => {
             return transcript_failed(&daemon.faults, &run.transcript, &error);
         }
+        // wf's choice of version is at fault, not the harness, which v1 may still reach.
+        Err(error) if error.misunderstood() && run.protocol == Protocol::V2 => {
+            return misunderstood(run, "did not start", &error);
+        }
         // The agent's own config is at fault, not the machine.
         Err(error @ wf_harness::Error::UnknownModel { .. }) => {
             return failed(format!(
@@ -304,6 +309,7 @@ async fn drive(
             Begin::New(_) => None,
             Begin::Resume(record) => record.told_body,
         },
+        protocol: Some(conversation.protocol()),
     };
     let told = told_so_far(daemon, loaded, run.session, &record).await;
     let prompted_ms = record.prompted_ms;
@@ -340,6 +346,7 @@ async fn turns(
     prompted_ms: Option<u64>,
     told: &Told,
 ) -> End {
+    let protocol = conversation.protocol();
     // A resumed session's time counts from the resume: how long the daemon was down is unknown.
     let mut deadline = run.max_duration.map(|duration| Instant::now() + duration);
     let mut prompt =
@@ -482,6 +489,9 @@ async fn turns(
             }
             Err(wf_harness::Error::Transcript(error)) => {
                 return transcript_failed(&daemon.faults, &run.transcript, &error);
+            }
+            Err(error) if error.misunderstood() && protocol == Protocol::V2 => {
+                return misunderstood(run, "stopped answering", &error);
             }
             // A harness that crashes, hangs or refuses a turn it was reached for may do so for
             // the work.
@@ -756,6 +766,23 @@ async fn first_prompt(
 
 fn failed(because: String) -> End {
     End::Interrupt(Interruption::Failed { because })
+}
+
+/// The agent of the session and wf did not understand each other in ACP v2, as `error` says,
+/// which may be a draft of v2 on one side that the other does not speak: the session fails, and
+/// the item and the daemon log say how its harness goes back to v1.
+fn misunderstood(run: &Run, what: &str, error: &wf_harness::Error) -> End {
+    let because = format!(
+        "{} {what}: {}; {} was spoken to in ACP v2, which is unstable upstream, and a draft of it \
+         may differ between the harness and wf: `[acp.harness.{}] protocol = \"v1\"` in the \
+         machine config goes back to v1 for it",
+        run.agent,
+        wf_core::error_chain(error),
+        run.harness,
+        run.harness,
+    );
+    tracing::warn!("session {}: {because}", run.session.short());
+    failed(because)
 }
 
 /// The session's record at `path` cannot be written, so a restart would not resume it as it is.

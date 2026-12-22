@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 use wf_core::autonomy::PermissionMode;
 use wf_core::inbox::InboxKind;
-use wf_core::name::AgentName;
+use wf_core::name::{AgentName, HarnessName};
 use wf_core::policy::CheckConfig;
 use wf_harness::{Decider, Protocol};
 use wf_vcs::CommitSigning;
@@ -64,20 +64,31 @@ pub struct MachineConfig {
 }
 
 /// How wf speaks to the harnesses on this machine: `[acp]`.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct AcpConfig {
-    /// The highest version of ACP to speak: with `"v2"`, an agent that offers only v1 is spoken
-    /// to in v1.
+    /// The highest version of ACP to speak to every harness: with `"v2"`, the default, an agent
+    /// that offers only v1 is spoken to in v1.
+    pub protocol: Protocol,
+    /// What one harness is spoken to in instead, `[acp.harness.<name>]`: one whose v2 misbehaves
+    /// goes back to v1 without holding back the others.
+    pub harness: BTreeMap<HarnessName, HarnessAcpConfig>,
+}
+
+/// How wf speaks to one harness: `[acp.harness.<name>]`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HarnessAcpConfig {
+    /// The highest version of ACP to speak to it, instead of `[acp] protocol`.
     pub protocol: Protocol,
 }
 
-impl Default for AcpConfig {
-    /// v1, while v2 is in preview.
-    fn default() -> Self {
-        AcpConfig {
-            protocol: Protocol::V1,
-        }
+impl AcpConfig {
+    /// The highest version of ACP to speak to `harness`.
+    pub fn protocol_of(&self, harness: &HarnessName) -> Protocol {
+        self.harness
+            .get(harness)
+            .map_or(self.protocol, |own| own.protocol)
     }
 }
 
@@ -704,12 +715,23 @@ mod tests {
     }
 
     #[test]
-    fn harnesses_are_spoken_to_in_acp_v1_unless_v2_is_chosen() {
-        let protocol = |text| MachineConfig::parse(text).ok().unwrap().acp.protocol;
-        assert_eq!(protocol(""), Protocol::V1);
-        assert_eq!(protocol("[acp]\nprotocol = \"v2\"\n"), Protocol::V2);
-        assert_eq!(protocol("[acp]\nprotocol = \"v1\"\n"), Protocol::V1);
+    fn harnesses_are_spoken_to_in_acp_v2_unless_v1_is_chosen_for_all_or_one() {
+        let acp = |text| MachineConfig::parse(text).ok().unwrap().acp;
+        let codex = HarnessName::new("codex").unwrap();
+        let opencode = HarnessName::new("opencode").unwrap();
+        assert_eq!(acp("").protocol_of(&codex), Protocol::V2);
+        assert_eq!(
+            acp("[acp]\nprotocol = \"v1\"\n").protocol_of(&codex),
+            Protocol::V1
+        );
+        let one_back = acp("[acp.harness.codex]\nprotocol = \"v1\"\n");
+        assert_eq!(one_back.protocol_of(&codex), Protocol::V1);
+        assert_eq!(one_back.protocol_of(&opencode), Protocol::V2);
+        let one_ahead = acp("[acp]\nprotocol = \"v1\"\n[acp.harness.codex]\nprotocol = \"v2\"\n");
+        assert_eq!(one_ahead.protocol_of(&codex), Protocol::V2);
+        assert_eq!(one_ahead.protocol_of(&opencode), Protocol::V1);
         assert!(MachineConfig::parse("[acp]\nprotocol = \"v3\"\n").is_err());
+        assert!(MachineConfig::parse("[acp.harness.codex]\n").is_err());
     }
 
     #[test]

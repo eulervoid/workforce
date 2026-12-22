@@ -75,6 +75,31 @@ impl Error {
     }
 }
 
+impl Error {
+    /// Whether wf and the agent did not understand each other: one could not parse what the
+    /// other sent, or does not know the request or its parameters, as when the two speak
+    /// different drafts of ACP v2.
+    pub fn misunderstood(&self) -> bool {
+        match self {
+            Error::Protocol(error) => [
+                agent_client_protocol::ErrorCode::PARSE_ERROR,
+                agent_client_protocol::ErrorCode::INVALID_REQUEST,
+                agent_client_protocol::ErrorCode::METHOD_NOT_FOUND,
+                agent_client_protocol::ErrorCode::INVALID_PARAMS,
+            ]
+            .contains(&error.code),
+            Error::Transcript(_)
+            | Error::Panicked
+            | Error::ExitedBeforeOpen
+            | Error::Killed
+            | Error::Ended
+            | Error::Silent(_)
+            | Error::CannotResume
+            | Error::UnknownModel { .. } => false,
+        }
+    }
+}
+
 /// The agent says its usage limit is reached, as its harness reports `errorKind: "rate_limit"`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UsageLimit {
@@ -482,14 +507,17 @@ pub enum Opening {
     Resume(AgentSessionId),
 }
 
-/// A version of ACP.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// A version of ACP, ordered from the oldest.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Protocol {
-    /// What is spoken unless both sides choose v2.
-    #[default]
+    /// What is spoken to an agent that offers only v1, or to a harness the machine config sends
+    /// back to it.
     V1,
-    /// In preview, as the SDK has it behind `unstable_protocol_v2`.
+    /// The default. It is unstable upstream, behind the SDK's `unstable_protocol_v2`, and may
+    /// change in a minor release of the SDK; `agent-client-protocol` is pinned to its minor
+    /// version so that wf's side changes only when the SDK is updated on purpose.
+    #[default]
     V2,
 }
 

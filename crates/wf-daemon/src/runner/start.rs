@@ -122,6 +122,7 @@ impl Daemon {
             TaskEntry::Archived(_) => return Err(SessionError::Archived(item)),
         };
         let transcripts = self.launch.data_dir.transcripts(&workforce);
+        let protocol = machine_config.acp.protocol_of(&definition.harness);
         Ok(Setup {
             workforce,
             principal,
@@ -138,7 +139,7 @@ impl Daemon {
             target: policy.merge.target.clone(),
             transcripts,
             prepare: machine_config.prepare,
-            protocol: machine_config.acp.protocol,
+            protocol,
         })
     }
 
@@ -431,6 +432,15 @@ impl Daemon {
         for variable in ["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"] {
             git_environment.push((variable.to_string(), git_identity.clone()));
         }
+        // A session goes on in the version of ACP it was opened in, unless the machine config
+        // now sends its harness back to an older one. A record older than the field is of a
+        // session opened while v1 was the default.
+        let protocol = match &begin {
+            Begin::New(_) => protocol,
+            Begin::Resume(record) => {
+                protocol.min(record.protocol.unwrap_or(wf_harness::Protocol::V1))
+            }
+        };
         let autonomy = definition.autonomy;
         let permissions: Arc<dyn Permissions> = match sandbox.permissions(autonomy.permissions) {
             wf_core::autonomy::PermissionMode::Allow => Arc::new(Permission::Allow),
@@ -530,6 +540,6 @@ pub(super) struct Setup {
     pub(super) transcripts: PathBuf,
     /// What prepares a repository made for the session, as the machine config says.
     pub(super) prepare: Option<PrepareConfig>,
-    /// The highest version of ACP to speak to the harness, as the machine config says.
+    /// The highest version of ACP to speak to the harness, as the machine config says for it.
     pub(super) protocol: wf_harness::Protocol,
 }

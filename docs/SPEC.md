@@ -1762,18 +1762,30 @@ model), fused by reciprocal rank: `wf search "..." --kind comment --since 30d`.
 
 ## 12. Harnesses
 
-The daemon is an ACP client. It speaks protocol v1, or v2 when the machine config asks for it with
-`[acp] protocol = "v2"` and the harness offers it; v1 is the default while v2 is in preview. A
-harness that answers a v2 `initialize` with v1 is spoken to in v1, on the same connection. The
-`initialize` lines of a session's transcript, and the daemon log, say which version it speaks. Each
-session drives one harness subprocess, in the agent sandbox (section 13).
+The daemon is an ACP client. It speaks protocol v2 by default, and v1 to a harness that answers a
+v2 `initialize` with v1, on the same connection. The machine config sends every harness back to v1
+with `[acp] protocol = "v1"`, or one harness with `[acp.harness.<name>] protocol = "v1"`. A resumed
+session speaks the version it was opened in, or v1 if it is not known, as for a session opened
+before v2 was the default; and v1 if its harness was sent back to it meanwhile. The `initialize`
+lines of a session's transcript, and the daemon log, say which version it speaks. Each session
+drives one harness subprocess, in the agent sandbox (section 13).
 
-| Harness | ACP command |
-|---|---|
-| `claude-code` | `claude-agent-acp` |
-| `opencode` | `opencode acp` |
-| `codex` | `codex-acp` |
-| `gemini-cli` | `gemini --experimental-acp` |
+v2 is unstable upstream: the SDK, `agent-client-protocol`, has it behind its `unstable_protocol_v2`
+feature, and a minor release may change it. wf pins the SDK to its minor version (`~5.9` in
+`crates/wf-harness/Cargo.toml`), so its side changes only when the SDK is updated on purpose: raise
+the pin, read what the release changed in v2, run the tests of `wf-harness` and `wf-cli` (the fake
+agent speaks both versions), try each harness below once and update its version in the table. The
+pin does not hold the harnesses: one updated on the machine may speak a newer draft of v2 than wf.
+When wf and a harness do not understand each other in v2 (a message one cannot parse, a request or
+its parameters the other does not know), the session fails, and the item and the daemon log name the
+harness and the config that sends it back to v1.
+
+| Harness | ACP command | Speaks, as tried with wf's v2 (2026-12-22) |
+|---|---|---|
+| `claude-code` | `claude-agent-acp` | v2 (0.119.0) |
+| `opencode` | `opencode acp` | v1, offers no v2 (2.6.7) |
+| `codex` | `codex-acp` | not tried yet |
+| `gemini-cli` | `gemini --experimental-acp` | not tried yet |
 
 wf never handles harness credentials. `wf init` lists the harnesses on `PATH`; `wf harness models`
 starts one and lists its models. An agent's model is set as the ACP `model` config option, and a

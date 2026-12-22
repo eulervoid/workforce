@@ -2068,6 +2068,64 @@ wf work submit
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_session_opened_in_acp_v1_before_v2_was_the_default_resumes_in_v1() {
+    let script = "\
+say started
+hang
+sh echo done > a.txt && git add a.txt && git commit -q -m a
+wf work submit
+";
+    let mut world = World::new(script).await;
+    world.machine_config("[acp]\nprotocol = \"v1\"\n");
+    let item = world.wf.add(&["--title", "Opened in v1"]);
+    start_session(&world, &item);
+    world
+        .wait("the first turn", |world| {
+            world.transcript(&item).contains("started")
+        })
+        .await;
+    world.halt().await;
+    // As the daemon before the change kept it: without the version, which was v1 by default.
+    let path = agent_session_record_path(&world.wf.data);
+    let mut record = agent_session_record(&world.wf.data);
+    assert_eq!(record["protocol"], "v1");
+    record.as_object_mut().unwrap().remove("protocol");
+    std::fs::write(&path, record.to_string()).unwrap();
+    world.machine_config("");
+    world.start_again().await;
+    let session = world.ended_session().await;
+    assert_eq!(world.sessions().len(), 1, "the same session went on");
+    assert_eq!(session["status"], "submitted", "{session}");
+    assert_eq!(agent_session_record(&world.wf.data)["protocol"], "v1");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_that_does_not_understand_v2_fails_its_session_saying_how_to_go_back_to_v1() {
+    let world = World::new("garble\n").await;
+    let item = world.wf.add(&["--title", "Another draft"]);
+    start_session(&world, &item);
+    let ended = world.ended_session().await;
+    assert_eq!(ended["status"], "failed");
+    let config = "`[acp.harness.fake-coder] protocol = \"v1\"`";
+    let shown = world.wf.run(&["task", "show", short(&item)]);
+    for said in ["fake-coder was spoken to in ACP v2", config] {
+        assert!(shown.contains(said), "{shown}");
+        assert!(world.log.contains(said), "the daemon log says {said}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_harness_can_be_sent_back_to_acp_v1() {
+    let world = World::new("").await;
+    world.machine_config("[acp.harness.fake-coder]\nprotocol = \"v1\"\n");
+    let item = world.wf.add(&["--title", "In v1"]);
+    start_session(&world, &item);
+    world.ended_session().await;
+    assert!(world.log.contains("fake-coder speaks ACP v1"));
+    assert_eq!(agent_session_record(&world.wf.data)["protocol"], "v1");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_comment_in_a_prompt_the_agent_did_not_accept_before_a_restart_is_told_again() {
     // The agent neither takes the brief up nor answers it, as if the daemon stopped between
     // sending the prompt and the agent reading it. The restart prompt it then accepts only by
@@ -2373,6 +2431,8 @@ async fn a_session_whose_agent_cannot_reopen_it_is_interrupted_after_a_restart()
     let mut setup = World::without_daemon(&[("coder", "say started\nhang\n")]);
     setup.reopens = "";
     let mut world = setup.start_daemon().await;
+    // In v2 the fake agent always offers to resume.
+    world.machine_config("[acp]\nprotocol = \"v1\"\n");
     let item = world.wf.add(&["--title", "Lost on restart"]);
     start_session(&world, &item);
     world
@@ -5937,9 +5997,6 @@ async fn a_starting_daemon_stops_what_a_session_that_ended_meanwhile_left_runnin
         .await;
 }
 
-/// Has the daemon speak ACP v2 to the agents of the sessions it starts from now on.
-const ACP_V2: &str = "[acp]\nprotocol = \"v2\"\n";
-
 /// A background command that runs until `release` exists, and ends by itself after half a minute
 /// if it never does.
 fn until_released(release: &Path) -> String {
@@ -5973,7 +6030,6 @@ async fn a_turn_that_leaves_work_in_the_background_waits_for_it_then_goes_on() {
         until_released(&release)
     ))
     .await;
-    world.machine_config(ACP_V2);
     let item = world.wf.add(&["--title", "Tests in the background"]);
     let session = start_agent(&world, &item).await;
     world
@@ -6001,7 +6057,6 @@ async fn background_work_that_runs_alone_too_long_is_asked_about_then_no_longer_
         until_released(&release)
     ))
     .await;
-    world.machine_config(ACP_V2);
     world
         .wf
         .run(&["agent", "edit", "coder", "--background-limit", "1s"]);
@@ -6032,7 +6087,6 @@ async fn stopping_a_session_that_waits_on_background_work_cancels_it() {
         until_released(&directory.path().join("release"))
     ))
     .await;
-    world.machine_config(ACP_V2);
     let item = world.wf.add(&["--title", "Stopped in the background"]);
     let session = start_agent(&world, &item).await;
     world
@@ -6061,7 +6115,6 @@ async fn stopping_a_session_that_waits_on_background_work_cancels_it() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_v2_agent_that_reports_no_background_work_is_nudged_and_released_as_before() {
     let world = World::new("").await;
-    world.machine_config(ACP_V2);
     let item = world.wf.add(&["--title", "Idle in v2"]);
     let session = start_session(&world, &item);
     let ended = world.ended_session().await;

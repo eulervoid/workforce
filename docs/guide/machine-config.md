@@ -41,6 +41,9 @@ max_timeout = "15m"
 guidance = "Allow reading anything and writing in the agent's repository. Ask about the network."
 
 [acp]
+protocol = "v2"
+
+[acp.harness.gemini-cli]
 protocol = "v1"
 
 [theme]
@@ -240,19 +243,36 @@ What to copy depends on the build tool:
 
 ## The protocol
 
-wf speaks to the harnesses over ACP, the Agent Client Protocol, in version 1 by default. Version 2
-is in preview; `[acp]` chooses it for every harness on this machine:
+wf speaks to the harnesses over ACP, the Agent Client Protocol, in version 2 by default, and in
+version 1 to a harness that offers only v1. `[acp]` chooses the highest version for every harness on
+this machine, and `[acp.harness.<name>]` for one harness, instead:
 
 ```toml
 [acp]
-protocol = "v2"                  # "v1", the default, or "v2"
+protocol = "v2"                  # "v2", the default, or "v1"
+
+[acp.harness.codex]
+protocol = "v1"                  # codex is spoken to in v1, the others in v2
 ```
 
-With `"v2"`, a harness that offers only v1 is still spoken to in v1. The daemon log says which
-version each session speaks (`session k3f9ab: claude-code speaks ACP v2`), and so do the
-`initialize` lines at the start of its transcript. The change applies to the next session that
-starts; one that runs keeps its version. A session that is resumed in v2 does not replay its history,
-where one that a v1 harness can only load does.
+v2 is unstable upstream: its SDK has it behind the `unstable_protocol_v2` feature, and a minor
+release may change it. wf pins `agent-client-protocol` to its minor version, so its own side
+changes only when the SDK is updated on purpose (see [the harnesses in the SPEC](../SPEC.md#12-harnesses)).
+A harness updated on the machine may speak a newer draft of v2 than wf does. When the two do not
+understand each other, the session fails, and the item and the daemon log name the harness and the
+config that sends it back to v1:
+
+```text
+The session failed: coder stopped answering: agent connection failed: Invalid params;
+codex was spoken to in ACP v2, which is unstable upstream, and a draft of it may differ between
+the harness and wf: `[acp.harness.codex] protocol = "v1"` in the machine config goes back to v1 for it
+```
+
+The daemon log says which version each session speaks (`session k3f9ab: claude-code speaks ACP
+v2`), and so do the `initialize` lines at the start of its transcript. The change applies to the
+next session that starts; one that runs keeps its version, and so does one that is resumed after a
+restart, unless its harness is sent back to v1 meanwhile. A session that is resumed in v2 does not
+replay its history, where one that a v1 harness can only load does.
 
 ## One agent
 
