@@ -3022,6 +3022,60 @@ wf work submit
     }
 }
 
+/// The agent is idle and starts by itself, so it would take a task that is ready even for a moment.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_session_starts_on_a_task_added_to_a_draft_bundle_or_with_a_dependency_to_wait_for() {
+    let world = World::new("hang\n").await;
+    world.automate("coder", "default");
+    world.wf.run(&[
+        "device",
+        "edit",
+        "--agent",
+        "coder=9",
+        "--max-sessions",
+        "9",
+    ]);
+    let bundle = world.wf(&["bundle", "add", "--draft", "--title", "Planned"]);
+    let bundle = short(bundle["id"].as_str().unwrap()).to_string();
+    let member = world.wf.add(&["--title", "Member", "--bundle", &bundle]);
+    let dependent = world
+        .wf
+        .add(&["--title", "Dependent", "--depends-on", short(&member)]);
+    let events = logged_events(&world);
+    for task in [&member, &dependent] {
+        let created = events
+            .iter()
+            .position(|event| event.id().to_string() == **task)
+            .expect("a task is named by the event that created it");
+        let later = events[created + 1..]
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event.content.body,
+                    EventBody::TaskEdited(_) | EventBody::TaskLinked(_)
+                )
+            })
+            .count();
+        assert_eq!(later, 0, "one event creates the task where it belongs");
+    }
+    world
+        .dispatched(|world| {
+            world.wf.run(&["comment", &bundle, "wake the dispatcher"]);
+        })
+        .await;
+    assert!(world.sessions().is_empty());
+    assert_eq!(world.item(&member)["readiness"], "held");
+    assert_eq!(world.item(&dependent)["readiness"], "blocked");
+
+    world.wf.run(&["bundle", "open", &bundle]);
+    world
+        .wait("a session on the member", |world| {
+            world.item(&member)["state"] == "active"
+        })
+        .await;
+    assert_eq!(world.item(&dependent)["readiness"], "blocked");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn nothing_is_started_for_agents_the_device_does_not_host() {
     let world = World::new(COMMIT_AND_SUBMIT).await;
