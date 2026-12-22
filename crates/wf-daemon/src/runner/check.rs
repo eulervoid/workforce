@@ -183,6 +183,8 @@ impl PassedChecks {
 
 /// Runs checks in the check worktree, in one sandbox.
 struct Checker<'a> {
+    /// Whose halt stops a check that runs.
+    daemon: &'a Daemon,
     runner: CommandRunner<'a>,
     passed: PassedChecks,
     limits: &'a CheckRunConfig,
@@ -210,10 +212,12 @@ impl Checker<'_> {
             return Ok(Ran::PassedBefore);
         }
         let started = Instant::now();
-        let run = self
-            .runner
-            .run(tree, &check.name, &check.run, self.limits.timeout(check))
-            .await?;
+        let run = tokio::select! {
+            biased;
+            // Dropping the run stops what it started, before the turn at the checks is handed on.
+            () = self.daemon.until_halted() => return Err(SessionError::Halted),
+            run = self.runner.run(tree, &check.name, &check.run, self.limits.timeout(check)) => run?,
+        };
         let ms = millis_since(started);
         match run.outcome {
             Outcome::Passed => {
@@ -271,7 +275,7 @@ impl Daemon {
         let sandbox = &config.sandbox;
         let directory = self.workforce_directory(workforce);
         let (worktree, profile_file, git_config, logs) = (
-            directory.join("check"),
+            self.launch.data_dir.check_worktree(&workforce),
             directory.join("sandbox").join("check.json"),
             directory.join("sandbox").join("check.gitconfig"),
             directory.join("check-logs"),
@@ -289,7 +293,10 @@ impl Daemon {
                 tracing::warn!("could not delete old check logs or passes: {error}");
             }
         }
+        let mut environment = config.environment.clone();
+        crate::command::mark_as_daemon_command(&mut environment, &self.launch.data_dir);
         let checker = Checker {
+            daemon: self,
             runner: CommandRunner {
                 git: &git,
                 confinement: Confinement::for_checks(
@@ -301,7 +308,7 @@ impl Daemon {
                         harness: None,
                     },
                     sandbox,
-                    &config.environment,
+                    &environment,
                     &profile_file,
                     &git_config,
                 ),

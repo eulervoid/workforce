@@ -69,6 +69,8 @@ pub enum SessionError {
     UnknownHarness(HarnessName),
     #[error("the workforce has no policy yet")]
     NoPolicy,
+    #[error("the daemon stops")]
+    Halted,
     #[error("the target is not where the log says yet: adopt again once it is")]
     TargetMoving,
     #[error(
@@ -170,6 +172,7 @@ impl SessionError {
             )
             | Self::NotBound
             | Self::NoPolicy
+            | Self::Halted
             | Self::TargetMoving
             | Self::UnknownCommit(_)
             | Self::InTarget(_)

@@ -132,6 +132,22 @@ impl DataDir {
         self.root.join(id.to_string())
     }
 
+    /// The workforces that have a directory here.
+    pub fn workforce_ids(&self) -> Vec<WorkforceId> {
+        let Ok(entries) = std::fs::read_dir(&self.root) else {
+            return Vec::new();
+        };
+        entries
+            .flatten()
+            .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+            .collect()
+    }
+
+    /// The worktree the checks of one workforce run in, one at a time.
+    pub fn check_worktree(&self, id: &WorkforceId) -> PathBuf {
+        self.workforce(id).join("check")
+    }
+
     /// The principal key of one workforce, which lives next to its store.
     pub fn principal_key(&self, id: &WorkforceId) -> PathBuf {
         self.workforce(id).join(PRINCIPAL_KEY_FILE)

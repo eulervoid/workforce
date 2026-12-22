@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
-use tokio::sync::oneshot;
+use tokio::sync::{Notify, oneshot};
 use wf_core::id::WorkforceId;
 
 use wf_core::event::CheckStage;
@@ -14,6 +14,8 @@ use wf_core::event::CheckStage;
 #[derive(Default)]
 pub(crate) struct CheckTurns {
     held: Mutex<BTreeMap<WorkforceId, Waiting>>,
+    /// Told when no run holds the checks of a workforce any more.
+    freed: Notify,
 }
 
 /// The runs that wait for the checks of one workforce, each list in the order they came.
@@ -74,6 +76,7 @@ impl CheckTurns {
                 .or_else(|| waiting.submissions.pop_front());
             if next.is_none() {
                 held.remove(&workforce);
+                self.freed.notify_waiters();
             }
             next
         };
@@ -83,6 +86,19 @@ impl CheckTurns {
                 turns: Arc::clone(self),
                 workforce,
             });
+        }
+    }
+
+    /// Completes once no run holds the checks of any workforce, nor waits for them.
+    pub(crate) async fn until_free(&self) {
+        loop {
+            let freed = self.freed.notified();
+            tokio::pin!(freed);
+            freed.as_mut().enable();
+            if self.lock().is_empty() {
+                return;
+            }
+            freed.await;
         }
     }
 

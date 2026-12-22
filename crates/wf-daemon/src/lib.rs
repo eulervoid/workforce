@@ -242,6 +242,9 @@ fn install_wf(binary: &Path, directory: &Path) -> Result<(), DaemonError> {
 const RESCAN_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
 /// How long the accept loop waits after the socket fails to accept.
 const ACCEPT_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(250);
+/// How long a halting daemon waits for its checks to stop: what a check started is killed at once,
+/// so only a run that hangs outside its command, as on a mount that hangs, takes this long.
+const CHECKS_HALT_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
 
 async fn rescan(daemon: std::sync::Weak<Daemon>) {
     loop {
@@ -391,6 +394,12 @@ impl Daemon {
             reviews_found_merging: Default::default(),
             followed: Default::default(),
         });
+        // Before a check of its own runs, which carries the same mark.
+        processes::stop_what_earlier_daemons_left(
+            &daemon.launch.data_dir,
+            daemon.launch.data_dir.workforce_ids(),
+        )
+        .await;
         daemon.load_stored_workforces().await;
         crate::spawn(rescan(Arc::downgrade(&daemon)));
         Ok(daemon)
@@ -412,6 +421,14 @@ impl Daemon {
     /// are closed.
     pub async fn halt(&self) {
         self.halted.send_replace(true);
+        // A check stops as the daemon halts, and the turn at the checks is handed on once what
+        // it started is stopped: none outlives the daemon.
+        if tokio::time::timeout(CHECKS_HALT_GRACE, self.checking.until_free())
+            .await
+            .is_err()
+        {
+            tracing::warn!("the checks did not stop within {CHECKS_HALT_GRACE:?}");
+        }
         self.runners.halt().await;
         self.judges.close().await;
     }
@@ -507,17 +524,7 @@ impl Daemon {
     }
 
     async fn load_stored_workforces(self: &Arc<Self>) {
-        let Ok(entries) = std::fs::read_dir(self.launch.data_dir.root()) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let Some(id) = entry
-                .file_name()
-                .to_str()
-                .and_then(|name| name.parse::<WorkforceId>().ok())
-            else {
-                continue;
-            };
+        for id in self.launch.data_dir.workforce_ids() {
             if !self.launch.data_dir.store(&id).is_file() {
                 continue;
             }
