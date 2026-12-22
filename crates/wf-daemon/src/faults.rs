@@ -7,7 +7,7 @@
 //! principal once what is wrong instead of a comment per session, and so that no session is
 //! started that would fail for it. It forgets a fault once the machine is fine again.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::path::Path;
 use std::sync::Mutex;
@@ -215,6 +215,9 @@ pub(crate) struct Faults {
     /// The agents each workforce has on a harness that no command is known for. The machine is
     /// at fault for a harness for as long as any workforce has one; locked before `machine`.
     unknown: Mutex<BTreeMap<WorkforceId, BTreeMap<HarnessName, Vec<AgentName>>>>,
+    /// The workforces with agents to run in Fence while it is missing. The machine is at fault for
+    /// as long as there is one; locked before `machine`.
+    without_fence: Mutex<BTreeSet<WorkforceId>>,
     workforces: Mutex<BTreeMap<WorkforceId, WorkforceFaults>>,
 }
 
@@ -634,9 +637,20 @@ impl Faults {
         }
     }
 
-    /// Remembers whether agents that are to run here cannot, as the config that was read runs
-    /// them in Fence and Fence is missing. What a config that cannot be read says stays.
-    pub(crate) fn note_fence(&self, missing: bool) {
+    /// Remembers whether agents of `workforce` that are to run here cannot, as the config that was
+    /// read runs them in Fence and Fence is missing. What a config that cannot be read says stays,
+    /// and so does Fence missing for another workforce.
+    pub(crate) fn note_fence(&self, workforce: WorkforceId, missing: bool) {
+        let mut without_fence = self
+            .without_fence
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if missing {
+            without_fence.insert(workforce);
+        } else {
+            without_fence.remove(&workforce);
+        }
+        let missing = !without_fence.is_empty();
         let mut faults = self.lock();
         match (&faults.config, missing) {
             (None, true) => {
@@ -891,13 +905,14 @@ mod tests {
     #[test]
     fn the_machine_config_holds_every_agent_until_it_is_read_and_fence_is_there() {
         let faults = Faults::default();
+        let workforce = WorkforceId::from(wf_core::id::EventId::of(b"one"));
         let claude = HarnessName::new("claude-code").unwrap();
         let held = |faults: &Faults| faults.config_holds() && faults.holds(&claude, 0);
 
         faults.note_config_read(Some("config.toml:3: unknown field `x`".to_string()));
         let first = faults.current().config.unwrap();
         assert!(held(&faults));
-        faults.note_fence(false);
+        faults.note_fence(workforce, false);
         assert!(held(&faults), "a config that cannot be read stays");
         faults.note_config_read(Some("config.toml:4: unknown field `y`".to_string()));
         let second = faults.current().config.unwrap();
@@ -911,11 +926,27 @@ mod tests {
 
         faults.note_config_read(None);
         assert!(!held(&faults));
-        faults.note_fence(true);
+        faults.note_fence(workforce, true);
         assert_eq!(faults.current().config.unwrap().fault, ConfigFault::NoFence);
         faults.note_config_read(None);
         assert!(held(&faults), "a config that is read keeps Fence missing");
-        faults.note_fence(false);
+        faults.note_fence(workforce, false);
+        assert!(faults.current().is_empty());
+    }
+
+    #[test]
+    fn a_missing_fence_stays_at_fault_while_another_workforce_still_has_agents_to_run_in_it() {
+        let faults = Faults::default();
+        let (first, second) = (
+            WorkforceId::from(wf_core::id::EventId::of(b"one")),
+            WorkforceId::from(wf_core::id::EventId::of(b"two")),
+        );
+        faults.note_fence(first, true);
+        let at_fault = faults.current().config;
+        assert!(at_fault.is_some());
+        faults.note_fence(second, false);
+        assert_eq!(faults.current().config, at_fault);
+        faults.note_fence(first, false);
         assert!(faults.current().is_empty());
     }
 

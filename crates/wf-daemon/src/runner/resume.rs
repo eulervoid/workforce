@@ -178,7 +178,7 @@ impl Daemon {
                     error @ (SessionError::MachineConfig(_) | SessionError::NoFence),
                 )) => {
                     if let SessionError::NoFence = error {
-                        self.faults.note_fence(true);
+                        self.faults.note_fence(workforce, true);
                     }
                     tracing::info!(
                         "session {}: resumes once the machine config is fixed",
