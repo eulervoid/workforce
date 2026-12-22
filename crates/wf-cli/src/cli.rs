@@ -15,7 +15,8 @@ use wf_core::name::{
 #[command(
     name = "wf",
     max_term_width = 80,
-    version,
+    // Set by `build.rs`: the version and the commit.
+    version = env!("WF_VERSION"),
     about = "Coordination for coding agents and their principals\n\n\
              Plain `wf` at a terminal opens the dashboard: what waits on you,\n\
              who works on what, items and agents."

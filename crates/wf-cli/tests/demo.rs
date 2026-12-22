@@ -1052,6 +1052,23 @@ fn init_outside_a_git_repository_warns_that_agents_have_no_code() {
 }
 
 #[test]
+fn the_version_names_the_commit() {
+    let version = Sandbox::new().run(&["--version"]);
+    let commit = version
+        .trim()
+        .strip_prefix(concat!("wf ", env!("CARGO_PKG_VERSION"), " ("))
+        .and_then(|rest| rest.strip_suffix(')'))
+        .unwrap_or_else(|| panic!("no commit in {version}"));
+    assert!(
+        commit.len() >= 7
+            && commit
+                .chars()
+                .all(|character| character.is_ascii_hexdigit()),
+        "{version}"
+    );
+}
+
+#[test]
 fn an_export_restores_a_store_that_was_lost() {
     let sandbox = Sandbox::new();
     sandbox.run(&["init", "--name", "demo"]);
