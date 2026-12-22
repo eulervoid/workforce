@@ -12,7 +12,7 @@ use crate::event::{
 use crate::hlc::Hlc;
 use crate::id::{CommentId, EventId, HashId, ItemId, MIN_PREFIX_LEN, SessionId, TaskId};
 use crate::identity::Actor;
-use crate::item::{BundleState, TaskEntry, TaskState};
+use crate::item::{BundleState, TaskState};
 use crate::refs;
 use crate::session::{CommitId, EndReason, SessionRole, Verdict};
 use crate::state::State;
@@ -107,12 +107,12 @@ impl State {
         // When the item was created, where it is known, to tell its creation apart without
         // hashing every other.
         let (depends_on, created_at): (Vec<TaskId>, Option<Hlc>) =
-            match self.task_id(item).and_then(|task| self.task(task)) {
-                Some(TaskEntry::Live(live)) => (
-                    live.depends_on().values().copied().collect(),
-                    Some(live.created()),
+            match (self.task_id(item)).and_then(|task| self.task_including_archived(task)) {
+                Some(task) => (
+                    task.depends_on().values().copied().collect(),
+                    Some(task.created()),
                 ),
-                Some(TaskEntry::Archived(_)) | None => (Vec::new(), None),
+                None => (Vec::new(), None),
             };
         let resolver = self.resolver();
         // Every reference to this item has the start of its id: text without it is not parsed.
@@ -435,11 +435,12 @@ impl State {
             }
             EventBody::TaskMoved(moved) => {
                 ItemId::from(moved.task) == item
-                    || matches!(
-                        self.task_id(item).and_then(|task| self.task(task)),
-                        Some(TaskEntry::Live(live))
-                            if live.depends_on().values().any(|target| *target == moved.task)
-                    )
+                    || self
+                        .task_id(item)
+                        .and_then(|task| self.task_including_archived(task))
+                        .is_some_and(|task| {
+                            (task.depends_on().values()).any(|target| *target == moved.task)
+                        })
             }
             EventBody::TaskLinked(linked) => {
                 ItemId::from(linked.task) == item

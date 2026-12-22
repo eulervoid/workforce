@@ -212,6 +212,13 @@ fn work_without_a_level_needs_no_review_once_it_is_submitted() {
         scene.status(item),
         Some(ReviewStatus::Merged { commit: commit(9) })
     );
+    scene.apply(moved(item, TaskState::Done));
+    scene.apply(archive(item));
+    assert_eq!(
+        scene.status(item),
+        Some(ReviewStatus::Merged { commit: commit(9) }),
+        "archiving keeps what became of the work"
+    );
 }
 
 #[test]

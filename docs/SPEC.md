@@ -738,7 +738,8 @@ references, search, archiving and the `$EDITOR` draft takes an item, whatever it
 ### Archiving
 
 `archived` is a flag beside the state, allowed only in `done` or `cancelled`, so an archived item
-keeps its outcome. Archived items are hidden from lists and briefs (`--archived` shows them);
+keeps its outcome. Archived items are hidden from lists and briefs (`--archived` shows them),
+but `wf task show` shows one in full, marked as archived;
 dependencies on them still resolve. The fold keeps them whole: dropping bodies at fold time would make
 the state depend on the order of archive, unarchive and edits. Reclaiming their space is compaction.
 
@@ -1024,7 +1025,7 @@ mention the agent and were written since its previous session started (the agent
 Both work and review briefs say how to look up **why code is as it is**, before changing or removing
 something whose reason is not clear and not for every line: `git blame` or `git log` leads to a
 commit, the merge that brought it in names its task (`Merge #k3f7ab: ...`), `wf task show` has the
-task's reports, submit notes and reviews, and `wf task search` finds tasks by words. So a session
+task's reports, submit notes and reviews, and `wf task search --archived` finds tasks by words. So a session
 does not undo an earlier decision without knowing there was one.
 
 Both work and review briefs say how to write a **draft task**: `wf task add --draft`, one for each

@@ -8,7 +8,6 @@ use std::collections::BTreeSet;
 use crate::crdt::SetChange;
 use crate::event::{BundleChange, Change, Event, EventBody};
 use crate::id::{HashId, ItemId, MIN_PREFIX_LEN};
-use crate::item::TaskEntry;
 use crate::state::State;
 
 /// What of one event decides whether it can show in the activity of an item.
@@ -120,10 +119,11 @@ impl ActivityIndex {
     pub fn candidates(&self, state: &State, items: &[ItemId]) -> Vec<u64> {
         let mut concerned: BTreeSet<ItemId> = items.iter().copied().collect();
         for item in items {
-            if let Some(TaskEntry::Live(live)) =
-                state.task_id(*item).and_then(|task| state.task(task))
+            if let Some(task) = state
+                .task_id(*item)
+                .and_then(|task| state.task_including_archived(task))
             {
-                concerned.extend(live.depends_on().values().map(|task| ItemId::from(*task)));
+                concerned.extend(task.depends_on().values().map(|task| ItemId::from(*task)));
             }
         }
         let starts: Vec<String> = items

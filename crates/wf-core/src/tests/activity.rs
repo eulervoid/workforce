@@ -248,3 +248,18 @@ fn an_archived_item_still_shows_its_creation() {
 
     assert_eq!(log.activity(task)[0], Activity::Created);
 }
+
+#[test]
+fn archiving_a_task_only_adds_that_to_its_activity() {
+    let mut log = Log::new();
+    let dependency: TaskId = log.apply(create("dependency")).id().into();
+    let task: TaskId = log.apply(create("work")).id().into();
+    log.apply(depends_on(task, dependency));
+    log.apply(moved(dependency, TaskState::Done));
+    log.apply(moved(task, TaskState::Done));
+    let mut expected = log.activity(task);
+    log.apply(archive(task));
+
+    expected.push(Activity::Archived);
+    assert_eq!(log.activity(task), expected);
+}

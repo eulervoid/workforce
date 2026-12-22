@@ -760,8 +760,9 @@ impl State {
         })
     }
 
-    /// A task with all its data, also when it is archived and [`State::task`] shows a stub.
-    pub(crate) fn task_including_archived(&self, id: TaskId) -> Option<&Task> {
+    /// A task with all its data, also when it is archived and [`State::task`] shows a stub: for
+    /// what shows one task in full, and for facts that archiving does not change.
+    pub fn task_including_archived(&self, id: TaskId) -> Option<&Task> {
         self.workforce.as_ref()?.tasks.get(&id)
     }
 

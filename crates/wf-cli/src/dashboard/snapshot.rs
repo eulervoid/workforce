@@ -848,23 +848,15 @@ impl InView {
         } = *sources;
         match wanted {
             Detail::Item(id) => {
-                let item = state.task(id)?;
-                let text = match item {
-                    TaskEntry::Live(live) => {
-                        let mut detail =
-                            view::item_detail(state, own, graph, inbox, live, events, now_ms);
-                        detail.set_merging(view::merging(state, merges, id, now_ms));
-                        detail.set_cannot_merge(state, machine_faults);
-                        render::item_detail_for(
-                            &detail,
-                            Some(usize::from(width).min(100)),
-                            Format::Styled,
-                        )
-                    }
-                    TaskEntry::Archived(_) => {
-                        format!("#{} {} (archived)\n", id.short(), item.title())
-                    }
-                };
+                let item = state.task_including_archived(id)?;
+                let mut detail = view::item_detail(state, own, graph, inbox, item, events, now_ms);
+                detail.set_merging(view::merging(state, merges, id, now_ms));
+                detail.set_cannot_merge(state, machine_faults);
+                let text = render::item_detail_for(
+                    &detail,
+                    Some(usize::from(width).min(100)),
+                    Format::Styled,
+                );
                 let session = item_session(state, id).map(Session::id);
                 Some(InView::Item { id, text, session })
             }
