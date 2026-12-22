@@ -1590,6 +1590,13 @@ async fn a_start_returns_while_the_repository_is_prepared_and_a_stop_ends_the_pr
         "active",
         "the item is worked on from the start"
     );
+    // The start does not wait for the repository either, so it may not be there yet.
+    world
+        .wait("the repository to be made", |world| {
+            let mut path = world.wf.command(&["task", "path", short(&item)]);
+            path.output().unwrap().status.success()
+        })
+        .await;
     let repository = PathBuf::from(world.wf.run(&["task", "path", short(&item)]).trim());
     world
         .wait("the prepare command to run", |_| {
@@ -5170,6 +5177,61 @@ wf work submit
 
     let outside = world.wf.fail(&["work", "brief"]);
     assert!(outside.contains("WF_SESSION"), "{outside}");
+}
+
+/// The first command in backticks in `brief` that starts with `start`.
+fn command_in<'brief>(brief: &'brief str, start: &str) -> &'brief str {
+    brief
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .find(|span| span.starts_with(start))
+        .unwrap_or_else(|| panic!("no `{start}` in {brief}"))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_finds_the_reports_of_the_task_a_line_came_from_with_the_commands_of_its_brief() {
+    // The first session merges a file and says why it is as it is, the second merges other work
+    // and keeps its brief, and the third runs the commands that brief names, as the test filled
+    // them in.
+    let coder = "\
+sh if [ ! -f hello.txt ]; then echo hi > hello.txt && git add hello.txt && git commit -q -m hello && \"$WF_BIN\" comment {item} \"hi, as hello is too long\"; elif [ ! -f more.txt ]; then \"$WF_BIN\" work brief > \"$XDG_DATA_HOME/brief\" && echo more > more.txt && git add more.txt && git commit -q -m more; else sh -e \"$XDG_DATA_HOME/look-up\" > \"$XDG_DATA_HOME/found\" 2>&1; fi
+wf work submit --note \"greets in one word\"
+";
+    let world = World::new(coder).await;
+    for title in ["Add a greeting", "Add more"] {
+        let item = world.wf.add(&["--title", title]);
+        start_session(&world, &item);
+        world
+            .wait("the merge", |world| world.item(&item)["state"] == "done")
+            .await;
+    }
+    let data = &world.wf.data;
+    let brief = std::fs::read_to_string(data.join("brief")).unwrap();
+
+    let blame = command_in(&brief, "git blame").replace("<file>", "hello.txt");
+    let merge = command_in(&brief, "git log --reverse").replace("<commit>", "\"$commit\"");
+    let show = command_in(&brief, "wf task show").replace("<task>", "\"$task\"");
+    let search = command_in(&brief, "wf task search").replace("<words>", "too long");
+    let script = format!(
+        "wf() {{ \"$WF_BIN\" \"$@\"; }}\n\
+         commit=$({blame} | cut -d' ' -f1)\n\
+         task=$({merge} | head -n 1 | sed 's/.*Merge #\\([a-z0-9]*\\):.*/\\1/')\n\
+         {show}\n\
+         echo SEARCH\n\
+         {search}\n"
+    );
+    std::fs::write(data.join("look-up"), script).unwrap();
+    let last = world.wf.add(&["--title", "Change the greeting"]);
+    start_session(&world, &last);
+    world.sessions_ended(&["coder submitted"; 3]).await;
+
+    let found = std::fs::read_to_string(data.join("found")).unwrap();
+    let (shown, searched) = found.split_once("SEARCH\n").expect(&found);
+    assert!(shown.contains("Add a greeting"), "{found}");
+    assert!(shown.contains("hi, as hello is too long"), "{found}");
+    assert!(shown.contains("greets in one word"), "{found}");
+    assert!(searched.contains("Add a greeting"), "{found}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
