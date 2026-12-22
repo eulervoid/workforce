@@ -726,6 +726,14 @@ fn invite_member_prints_a_code_for_a_handle_nobody_has() {
         "{summaries:?}"
     );
     let text = sandbox.run(&["invite", "member", "carol"]);
+    assert!(
+        text.contains(
+            "@carol will be able to read all code, every transcript and work not committed yet"
+        ),
+        "{text}"
+    );
+    let device = sandbox.run(&["invite", "device"]);
+    assert!(!device.contains("will be able to read"), "{device}");
     assert!(text.contains("on @carol's machine"), "{text}");
 
     let own = sandbox.fail(&["invite", "member", "ada"]);

@@ -234,6 +234,12 @@ fn invite(
         InviteKind::Device => "on the new machine".to_string(),
         InviteKind::Member { handle } => format!("on @{handle}'s machine"),
     };
+    let reads = match &kind {
+        InviteKind::Device => String::new(),
+        InviteKind::Member { handle } => format!(
+            "@{handle} will be able to read all code, every transcript and work not committed yet\n"
+        ),
+    };
     let secret = InviteSigner::generate(rand::random());
     let statement = InviteCreated {
         kind,
@@ -264,7 +270,7 @@ fn invite(
         },
         |view| {
             format!(
-                "{}\nvalid until {}; {joiner}, inside a clone of this repository, run:\n  wf join <code> --name <machine>\nthis machine must be online: run `wf daemon start` or `wf sync --serve`\n",
+                "{}\nvalid until {}; {joiner}, inside a clone of this repository, run:\n  wf join <code> --name <machine>\nthis machine must be online: run `wf daemon start` or `wf sync --serve`\n{reads}",
                 view.code, view.expires
             )
         },
