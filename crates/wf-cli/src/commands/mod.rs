@@ -369,7 +369,8 @@ fn dashboard(mode: Mode, data: DataDir, cwd: &Path, item: Option<&str>) -> anyho
     } else {
         // The daemon opens the store this workspace has open.
         drop(workspace);
-        let started = crate::daemon::spawn_daemon(Default::default(), &data)?;
+        let started =
+            crate::daemon::spawn_daemon(crate::daemon::this_wf()?, Default::default(), &data)?;
         workspace = Workspace::open(data, cwd, false)?;
         if !workspace.follows_daemon() {
             bail!("the daemon stopped as the dashboard started it; see `wf daemon log`");
