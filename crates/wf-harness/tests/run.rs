@@ -2,18 +2,33 @@ use std::io;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use agent_client_protocol::AcpAgentConfig;
 use wf_harness::{
-    AgentSessionId, Conversation, Direction, Error, Launch, Model, Opening, Permission, StopReason,
-    TranscriptEntry,
+    Conversation, Direction, Error, Launch, Model, Opening, Permission, PermissionRequest,
+    Protocol, StopReason, TranscriptEntry,
 };
 
 /// Long enough that the fake agent, which answers at once, is never silent for it.
 const SILENCE_LIMIT: Duration = Duration::from_secs(60);
 /// A silence limit the tests of silence wait out.
 const SHORT_SILENCE: Duration = Duration::from_millis(200);
+/// Bounds a wait for the end of a turn, so that a hang fails.
+const DEADLINE: Duration = Duration::from_secs(10);
+
+const BOTH: [Protocol; 2] = [Protocol::V1, Protocol::V2];
 
 #[derive(Clone, Default)]
 struct SharedBuffer(Arc<Mutex<Vec<u8>>>);
+
+impl SharedBuffer {
+    fn entries(&self) -> Vec<TranscriptEntry> {
+        String::from_utf8(self.0.lock().unwrap().clone())
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+}
 
 impl io::Write for SharedBuffer {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
@@ -26,157 +41,297 @@ impl io::Write for SharedBuffer {
     }
 }
 
-async fn run_fake_agent(permissions: Permission) -> Vec<TranscriptEntry> {
-    let directory = tempfile::tempdir().unwrap();
-    let buffer = SharedBuffer::default();
-    let mut conversation = Conversation::start(Launch {
-        agent: agent_client_protocol::AcpAgentConfig::new(env!("CARGO_BIN_EXE_fake-acp-agent")),
+fn fake_agent() -> AcpAgentConfig {
+    AcpAgentConfig::new(env!("CARGO_BIN_EXE_fake-acp-agent"))
+}
+
+/// The fake agent, following `script` instead of its default, which is kept in `directory`.
+fn scripted_agent(directory: &tempfile::TempDir, script: &str) -> AcpAgentConfig {
+    let path = directory.path().join("script.txt");
+    std::fs::write(&path, script).unwrap();
+    fake_agent().env("FAKE_AGENT_SCRIPT", path.to_string_lossy())
+}
+
+/// A new session of `agent` in `directory` in `protocol`, whose permissions are all allowed.
+fn launch<W>(
+    protocol: Protocol,
+    agent: AcpAgentConfig,
+    directory: &tempfile::TempDir,
+    transcript: W,
+) -> Launch<W> {
+    Launch {
+        agent,
+        protocol,
         opening: Opening::New,
         model: None,
         directory: directory.path().to_path_buf(),
-        permissions: Arc::new(permissions),
-        transcript: buffer.clone(),
+        permissions: Arc::new(Permission::Allow),
+        transcript,
         silence_limit: SILENCE_LIMIT,
+    }
+}
+
+fn sent_methods(entries: &[TranscriptEntry]) -> Vec<&str> {
+    entries
+        .iter()
+        .filter(|entry| entry.direction == Direction::ToAgent)
+        .filter_map(|entry| entry.message["method"].as_str())
+        .collect()
+}
+
+async fn run_fake_agent(protocol: Protocol, permissions: Permission) -> Vec<TranscriptEntry> {
+    let directory = tempfile::tempdir().unwrap();
+    let buffer = SharedBuffer::default();
+    let mut conversation = Conversation::start(Launch {
+        permissions: Arc::new(permissions),
+        ..launch(protocol, fake_agent(), &directory, buffer.clone())
     })
     .await
     .unwrap();
+    assert_eq!(conversation.protocol(), protocol);
     let stop_reason = conversation.prompt("do the thing").await.unwrap();
     assert!(matches!(stop_reason, StopReason::EndTurn));
     conversation.close().await.unwrap();
-
-    let bytes = buffer.0.lock().unwrap().clone();
-    String::from_utf8(bytes)
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect()
+    buffer.entries()
 }
 
 #[tokio::test]
 async fn records_both_directions_and_the_agent_log() {
-    let entries = run_fake_agent(Permission::Allow).await;
-    let methods: Vec<_> = entries
-        .iter()
-        .filter(|entry| entry.direction == Direction::ToAgent)
-        .filter_map(|entry| entry.message["method"].as_str())
-        .collect();
-    assert_eq!(methods, ["initialize", "session/new", "session/prompt"]);
-    assert!(entries.iter().any(|entry| {
-        entry.direction == Direction::AgentLog
-            && entry.message.as_str() == Some("fake agent got a prompt")
-    }));
+    for protocol in BOTH {
+        let entries = run_fake_agent(protocol, Permission::Allow).await;
+        assert_eq!(
+            sent_methods(&entries),
+            ["initialize", "session/new", "session/prompt"],
+            "{protocol}"
+        );
+        assert!(entries.iter().any(|entry| {
+            entry.direction == Direction::AgentLog
+                && entry.message.as_str() == Some("fake agent got a prompt")
+        }));
+    }
+}
+
+/// Whether the agent told in `entries` that its permission request was answered `chosen`.
+fn told_permission(entries: &[TranscriptEntry], chosen: &str) -> bool {
+    entries.iter().any(|entry| {
+        entry.direction == Direction::FromAgent
+            && entry.message["params"]["update"]["content"]["text"]
+                .as_str()
+                .is_some_and(|text| text.contains(&format!("permission: {chosen}")))
+    })
 }
 
 #[tokio::test]
 async fn allowed_permissions_are_granted() {
-    let entries = run_fake_agent(Permission::Allow).await;
-    let protocol_only: Vec<_> = entries
-        .into_iter()
-        .filter(|entry| entry.direction != Direction::AgentLog)
-        .collect();
-    assert!(protocol_only.iter().any(|entry| {
-        entry.message["params"]["update"]["content"]["text"]
-            .as_str()
-            .is_some_and(|text| text.contains("permission: yes"))
-    }));
+    for protocol in BOTH {
+        let entries = run_fake_agent(protocol, Permission::Allow).await;
+        assert!(told_permission(&entries, "yes"), "{protocol}");
+    }
 }
 
 #[tokio::test]
 async fn denied_permissions_are_rejected() {
-    let entries = run_fake_agent(Permission::Deny).await;
-    assert!(entries.iter().any(|entry| {
-        entry.message["params"]["update"]["content"]["text"]
-            .as_str()
-            .is_some_and(|text| text.contains("permission: no"))
-    }));
+    for protocol in BOTH {
+        let entries = run_fake_agent(protocol, Permission::Deny).await;
+        assert!(told_permission(&entries, "no"), "{protocol}");
+    }
+}
+
+/// Allows each permission request and keeps it.
+#[derive(Clone, Default)]
+struct Recording(Arc<Mutex<Vec<PermissionRequest>>>);
+
+impl wf_harness::Permissions for Recording {
+    fn decide(
+        &self,
+        request: PermissionRequest,
+    ) -> agent_client_protocol::BoxFuture<'_, wf_harness::Decision> {
+        self.0.lock().unwrap().push(request.clone());
+        Permission::Allow.decide(request)
+    }
+}
+
+#[tokio::test]
+async fn a_permission_request_says_what_it_is_for() {
+    for protocol in BOTH {
+        let directory = tempfile::tempdir().unwrap();
+        let recording = Recording::default();
+        let mut conversation = Conversation::start(Launch {
+            permissions: Arc::new(recording.clone()),
+            ..launch(
+                protocol,
+                scripted_agent(&directory, "permission\npermission ls -la"),
+                &directory,
+                SharedBuffer::default(),
+            )
+        })
+        .await
+        .unwrap();
+        conversation.reply("go").await.unwrap();
+        conversation.close().await.unwrap();
+        let requests = recording.0.lock().unwrap().clone();
+        let [edit, command] = &requests[..] else {
+            panic!("{protocol}: two requests, not {requests:?}");
+        };
+        assert_eq!(edit.title, "Edit file", "{protocol}");
+        assert_eq!(edit.command(), None, "{protocol}");
+        assert_eq!(command.command(), Some("ls -la"), "{protocol}");
+    }
 }
 
 #[tokio::test]
 async fn one_session_takes_several_prompts() {
-    let directory = tempfile::tempdir().unwrap();
-    let buffer = SharedBuffer::default();
-    let mut conversation = Conversation::start(Launch {
-        agent: agent_client_protocol::AcpAgentConfig::new(env!("CARGO_BIN_EXE_fake-acp-agent")),
-        opening: Opening::New,
-        model: None,
-        directory: directory.path().to_path_buf(),
-        permissions: Arc::new(Permission::Allow),
-        transcript: buffer.clone(),
-        silence_limit: SILENCE_LIMIT,
-    })
-    .await
-    .unwrap();
-    for prompt in ["first", "second"] {
-        let stop_reason = conversation.prompt(prompt).await.unwrap();
-        assert!(matches!(stop_reason, StopReason::EndTurn));
+    for protocol in BOTH {
+        let directory = tempfile::tempdir().unwrap();
+        let buffer = SharedBuffer::default();
+        let mut conversation =
+            Conversation::start(launch(protocol, fake_agent(), &directory, buffer.clone()))
+                .await
+                .unwrap();
+        for prompt in ["first", "second"] {
+            let stop_reason = conversation.prompt(prompt).await.unwrap();
+            assert!(matches!(stop_reason, StopReason::EndTurn), "{protocol}");
+        }
+        conversation.close().await.unwrap();
+        assert_eq!(
+            sent_methods(&buffer.entries()),
+            [
+                "initialize",
+                "session/new",
+                "session/prompt",
+                "session/prompt"
+            ],
+            "{protocol}"
+        );
     }
-    conversation.close().await.unwrap();
-
-    let text = String::from_utf8(buffer.0.lock().unwrap().clone()).unwrap();
-    let entries: Vec<TranscriptEntry> = text
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
-    let methods: Vec<_> = entries
-        .iter()
-        .filter(|entry| entry.direction == Direction::ToAgent)
-        .filter_map(|entry| entry.message["method"].as_str())
-        .collect();
-    assert_eq!(
-        methods,
-        [
-            "initialize",
-            "session/new",
-            "session/prompt",
-            "session/prompt"
-        ]
-    );
 }
 
 #[tokio::test]
 async fn a_reply_holds_what_the_agent_said_in_its_turn() {
+    for protocol in BOTH {
+        let directory = tempfile::tempdir().unwrap();
+        let mut conversation = Conversation::start(Launch {
+            permissions: Arc::new(Permission::Deny),
+            ..launch(protocol, fake_agent(), &directory, SharedBuffer::default())
+        })
+        .await
+        .unwrap();
+        let (stop_reason, said) = conversation.reply("do the thing").await.unwrap();
+        assert!(matches!(stop_reason, StopReason::EndTurn), "{protocol}");
+        assert!(said.contains("permission: no"), "{protocol}: {said}");
+        conversation.close().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_subagent_going_idle_does_not_end_the_turn() {
     let directory = tempfile::tempdir().unwrap();
-    let mut conversation = Conversation::start(Launch {
-        agent: agent_client_protocol::AcpAgentConfig::new(env!("CARGO_BIN_EXE_fake-acp-agent")),
-        opening: Opening::New,
-        model: None,
-        directory: directory.path().to_path_buf(),
-        permissions: Arc::new(Permission::Deny),
-        transcript: SharedBuffer::default(),
-        silence_limit: SILENCE_LIMIT,
-    })
+    let buffer = SharedBuffer::default();
+    let mut conversation = Conversation::start(launch(
+        Protocol::V2,
+        scripted_agent(&directory, "subagent helping out\nsay all done"),
+        &directory,
+        buffer.clone(),
+    ))
     .await
     .unwrap();
-    let (stop_reason, said) = conversation.reply("do the thing").await.unwrap();
+    let (stop_reason, said) = conversation.reply("go").await.unwrap();
     assert!(matches!(stop_reason, StopReason::EndTurn));
-    assert!(said.contains("permission: no"), "{said}");
+    assert_eq!(said, "all done");
     conversation.close().await.unwrap();
+    assert!(
+        buffer
+            .entries()
+            .iter()
+            .any(|entry| entry.message.to_string().contains("helping out")),
+        "the subagent's updates are recorded"
+    );
+}
+
+#[tokio::test]
+async fn a_turn_the_agent_fails_tells_why() {
+    for protocol in BOTH {
+        let directory = tempfile::tempdir().unwrap();
+        let mut conversation = Conversation::start(launch(
+            protocol,
+            scripted_agent(&directory, "login\nturn\nlimit"),
+            &directory,
+            SharedBuffer::default(),
+        ))
+        .await
+        .unwrap();
+        let error = conversation.reply("go").await.unwrap_err();
+        assert!(error.needs_login(), "{protocol}: {error:?}");
+        let _ = conversation.close().await;
+
+        let mut conversation = Conversation::start(launch(
+            protocol,
+            scripted_agent(&directory, "limit"),
+            &directory,
+            SharedBuffer::default(),
+        ))
+        .await
+        .unwrap();
+        let error = conversation.reply("go").await.unwrap_err();
+        assert!(
+            error.usage_limit(jiff::Timestamp::now()).is_some(),
+            "{protocol}: {error:?}"
+        );
+        let _ = conversation.close().await;
+    }
 }
 
 #[tokio::test]
 async fn an_agent_that_cannot_start_is_an_error() {
-    let result = Conversation::start(Launch {
-        agent: agent_client_protocol::AcpAgentConfig::new("/nonexistent/agent"),
-        opening: Opening::New,
-        model: None,
-        directory: std::env::temp_dir(),
-        permissions: Arc::new(Permission::Allow),
-        transcript: SharedBuffer::default(),
-        silence_limit: SILENCE_LIMIT,
-    })
-    .await;
-    assert!(result.is_err());
+    for protocol in BOTH {
+        let directory = tempfile::tempdir().unwrap();
+        let result = Conversation::start(launch(
+            protocol,
+            AcpAgentConfig::new("/nonexistent/agent"),
+            &directory,
+            SharedBuffer::default(),
+        ))
+        .await;
+        assert!(result.is_err(), "{protocol}");
+    }
+}
+
+#[tokio::test]
+async fn an_agent_that_offers_only_v1_is_spoken_to_in_v1() {
+    let directory = tempfile::tempdir().unwrap();
+    let buffer = SharedBuffer::default();
+    let mut conversation = Conversation::start(launch(
+        Protocol::V2,
+        fake_agent().env("FAKE_AGENT_PROTOCOL", "v1"),
+        &directory,
+        buffer.clone(),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(conversation.protocol(), Protocol::V1);
+    let (stop_reason, said) = conversation.reply("do the thing").await.unwrap();
+    assert!(matches!(stop_reason, StopReason::EndTurn));
+    assert!(said.contains("permission: yes"), "{said}");
+    conversation.close().await.unwrap();
+    let versions: Vec<_> = buffer
+        .entries()
+        .into_iter()
+        .filter_map(|entry| entry.message["result"]["protocolVersion"].as_u64())
+        .collect();
+    assert_eq!(versions, [1], "the agent answers initialize in v1");
+    assert_eq!(
+        sent_methods(&buffer.entries()),
+        ["initialize", "session/new", "session/prompt"],
+        "the agent goes on in v1 on the same connection"
+    );
 }
 
 #[tokio::test]
 async fn the_models_an_agent_offers_are_read_from_a_new_session() {
     let directory = tempfile::tempdir().unwrap();
-    let models = wf_harness::models(
-        agent_client_protocol::AcpAgentConfig::new(env!("CARGO_BIN_EXE_fake-acp-agent")),
-        directory.path().to_path_buf(),
-    )
-    .await
-    .unwrap();
+    let models = wf_harness::models(fake_agent(), directory.path().to_path_buf())
+        .await
+        .unwrap();
     let model = |value: &str, name: &str, is_default| Model {
         value: value.into(),
         name: name.into(),
@@ -188,16 +343,11 @@ async fn the_models_an_agent_offers_are_read_from_a_new_session() {
     );
 }
 
-async fn model_of_a_new_session(model: Option<&str>) -> Option<String> {
+async fn model_of_a_new_session(protocol: Protocol, model: Option<&str>) -> Option<String> {
     let directory = tempfile::tempdir().unwrap();
     let conversation = Conversation::start(Launch {
-        agent: agent_client_protocol::AcpAgentConfig::new(env!("CARGO_BIN_EXE_fake-acp-agent")),
-        opening: Opening::New,
         model: model.map(str::to_string),
-        directory: directory.path().to_path_buf(),
-        permissions: Arc::new(Permission::Allow),
-        transcript: SharedBuffer::default(),
-        silence_limit: SILENCE_LIMIT,
+        ..launch(protocol, fake_agent(), &directory, SharedBuffer::default())
     })
     .await
     .unwrap();
@@ -208,66 +358,77 @@ async fn model_of_a_new_session(model: Option<&str>) -> Option<String> {
 
 #[tokio::test]
 async fn a_conversation_knows_the_model_its_session_runs_with() {
-    assert_eq!(model_of_a_new_session(None).await.as_deref(), Some("fast"));
-    assert_eq!(
-        model_of_a_new_session(Some("Deep")).await.as_deref(),
-        Some("deep")
-    );
+    for protocol in BOTH {
+        assert_eq!(
+            model_of_a_new_session(protocol, None).await.as_deref(),
+            Some("fast"),
+            "{protocol}"
+        );
+        assert_eq!(
+            model_of_a_new_session(protocol, Some("Deep"))
+                .await
+                .as_deref(),
+            Some("deep"),
+            "{protocol}"
+        );
+    }
 }
 
-/// Reopens the session `fake` with an agent that offers `reopens`, prompts it once and returns
-/// the transcript, or why it could not be opened.
-async fn reopen(reopens: &str) -> Result<(String, Vec<TranscriptEntry>), Error> {
+/// Opens a session of an agent that offers `reopens` in v1, runs its first turn, then reopens
+/// the session in a second conversation and runs the next turn: what the agent said in it, and
+/// the transcript of the second conversation; or why it could not be reopened.
+async fn reopen(
+    protocol: Protocol,
+    reopens: &str,
+) -> Result<(String, Vec<TranscriptEntry>), Error> {
     let directory = tempfile::tempdir().unwrap();
+    let agent = scripted_agent(&directory, "say said before\nturn\nsay said after")
+        .env("FAKE_AGENT_REOPENS", reopens);
+    let mut first = Conversation::start(launch(
+        protocol,
+        agent.clone(),
+        &directory,
+        SharedBuffer::default(),
+    ))
+    .await
+    .unwrap();
+    first.reply("start").await.unwrap();
+    let session = first.session().clone();
+    first.close().await.unwrap();
+
     let buffer = SharedBuffer::default();
     let mut conversation = Conversation::start(Launch {
-        agent: agent_client_protocol::AcpAgentConfig::new(env!("CARGO_BIN_EXE_fake-acp-agent"))
-            .env("FAKE_AGENT_REOPENS", reopens),
-        opening: Opening::Resume(AgentSessionId("fake".to_string())),
-        model: None,
-        directory: directory.path().to_path_buf(),
-        permissions: Arc::new(Permission::Allow),
-        transcript: buffer.clone(),
-        silence_limit: SILENCE_LIMIT,
+        opening: Opening::Resume(session.clone()),
+        ..launch(protocol, agent, &directory, buffer.clone())
     })
     .await?;
-    assert_eq!(conversation.session(), &AgentSessionId("fake".to_string()));
+    assert_eq!(conversation.session(), &session);
     let (_, said) = conversation.reply("go on").await.unwrap();
     conversation.close().await.unwrap();
-    let bytes = buffer.0.lock().unwrap().clone();
-    let entries = String::from_utf8(bytes)
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
-    Ok((said, entries))
-}
-
-fn sent_methods(entries: &[TranscriptEntry]) -> Vec<&str> {
-    entries
-        .iter()
-        .filter(|entry| entry.direction == Direction::ToAgent)
-        .filter_map(|entry| entry.message["method"].as_str())
-        .collect()
+    Ok((said, buffer.entries()))
 }
 
 #[tokio::test]
 async fn a_session_is_resumed_when_the_agent_can() {
-    let (_, entries) = reopen("resume").await.unwrap();
-    assert_eq!(
-        sent_methods(&entries),
-        ["initialize", "session/resume", "session/prompt"]
-    );
+    for protocol in BOTH {
+        let (said, entries) = reopen(protocol, "resume").await.unwrap();
+        assert_eq!(
+            sent_methods(&entries),
+            ["initialize", "session/resume", "session/prompt"],
+            "{protocol}"
+        );
+        assert_eq!(said, "said after", "{protocol}");
+    }
 }
 
 #[tokio::test]
 async fn a_loaded_session_does_not_record_or_hear_its_history_again() {
-    let (said, entries) = reopen("load").await.unwrap();
+    let (said, entries) = reopen(Protocol::V1, "load").await.unwrap();
     assert_eq!(
         sent_methods(&entries),
         ["initialize", "session/load", "session/prompt"]
     );
-    assert!(!said.contains("said before"), "{said}");
+    assert_eq!(said, "said after");
     assert!(
         !entries
             .iter()
@@ -278,7 +439,10 @@ async fn a_loaded_session_does_not_record_or_hear_its_history_again() {
 
 #[tokio::test]
 async fn an_agent_that_cannot_reopen_sessions_says_so() {
-    assert!(matches!(reopen("").await, Err(Error::CannotResume)));
+    assert!(matches!(
+        reopen(Protocol::V1, "").await,
+        Err(Error::CannotResume)
+    ));
 }
 
 /// On macOS std creates pipes and sockets close-on-exec in two steps, so another thread can spawn
@@ -296,8 +460,7 @@ async fn an_agent_inherits_no_descriptor_of_wf() {
     let _ends = ends.map(|end| unsafe { std::os::fd::OwnedFd::from_raw_fd(end) });
     let directory = tempfile::tempdir().unwrap();
     let held = directory.path().join("descriptors");
-    let agent = agent_client_protocol::AcpAgentConfig::new(env!("CARGO_BIN_EXE_fake-acp-agent"))
-        .env("FAKE_AGENT_DESCRIPTORS", held.to_string_lossy());
+    let agent = fake_agent().env("FAKE_AGENT_DESCRIPTORS", held.to_string_lossy());
     wf_harness::models(agent, directory.path().to_path_buf())
         .await
         .unwrap();
@@ -320,72 +483,79 @@ impl io::Write for FullDisk {
 
 #[tokio::test]
 async fn a_turn_whose_transcript_cannot_be_written_fails() {
-    let directory = tempfile::tempdir().unwrap();
-    let mut conversation = Conversation::start(Launch {
-        agent: agent_client_protocol::AcpAgentConfig::new(env!("CARGO_BIN_EXE_fake-acp-agent")),
-        opening: Opening::New,
-        model: None,
-        directory: directory.path().to_path_buf(),
-        permissions: Arc::new(Permission::Allow),
-        transcript: FullDisk,
-        silence_limit: SILENCE_LIMIT,
-    })
-    .await
-    .unwrap();
-    let Err(Error::Transcript(error)) = conversation.reply("do the thing").await else {
-        panic!("the turn fails");
-    };
-    assert_eq!(error.kind(), io::ErrorKind::StorageFull);
-    let _ = conversation.close().await;
+    for protocol in BOTH {
+        let directory = tempfile::tempdir().unwrap();
+        let mut conversation =
+            Conversation::start(launch(protocol, fake_agent(), &directory, FullDisk))
+                .await
+                .unwrap();
+        let Err(Error::Transcript(error)) = conversation.reply("do the thing").await else {
+            panic!("{protocol}: the turn fails");
+        };
+        assert_eq!(error.kind(), io::ErrorKind::StorageFull);
+        let _ = conversation.close().await;
+    }
 }
 
 #[tokio::test]
 async fn a_prompt_is_accepted_once_the_agent_takes_it_up() {
-    // How many prompts an agent that follows `script` accepted in a turn it never answers.
-    async fn accepted(script: &str) -> u64 {
+    // How many prompts an agent that follows `script` accepted in a turn it never ends.
+    async fn accepted(protocol: Protocol, script: &str) -> u64 {
         let directory = tempfile::tempdir().unwrap();
         let mut conversation = Conversation::start(Launch {
-            agent: scripted_agent(&directory, script),
-            opening: Opening::New,
-            model: None,
-            directory: directory.path().to_path_buf(),
-            permissions: Arc::new(Permission::Allow),
-            transcript: SharedBuffer::default(),
             silence_limit: SHORT_SILENCE,
+            ..launch(
+                protocol,
+                scripted_agent(&directory, script),
+                &directory,
+                SharedBuffer::default(),
+            )
         })
         .await
         .unwrap();
         let accepted = conversation.accepted();
-        let reply = tokio::time::timeout(Duration::from_secs(10), conversation.reply("hello"))
+        let reply = tokio::time::timeout(DEADLINE, conversation.reply("hello"))
             .await
             .expect("the turn ends");
         assert!(matches!(reply, Err(Error::Silent(_))), "{reply:?}");
         let _ = conversation.close().await;
         *accepted.borrow()
     }
-    assert_eq!(accepted("silent").await, 0, "sent, but never taken up");
+    for protocol in BOTH {
+        assert_eq!(
+            accepted(protocol, "silent").await,
+            0,
+            "{protocol}: sent, but never taken up"
+        );
+        assert_eq!(
+            accepted(protocol, "say on it\nsilent").await,
+            1,
+            "{protocol}"
+        );
+    }
     assert_eq!(
-        accepted("commands\nsilent").await,
+        accepted(Protocol::V1, "commands\nsilent").await,
         0,
         "an update about the session is not about the prompt"
     );
-    assert_eq!(accepted("say on it\nsilent").await, 1);
+    assert_eq!(
+        accepted(Protocol::V2, "commands\nsilent").await,
+        1,
+        "a v2 agent says so when it takes the prompt"
+    );
 }
 
 #[tokio::test]
 async fn a_block_of_tool_calls_ends_with_the_text_after_it_or_after_fifty_calls() {
     // How many blocks of tool calls ended in a turn of an agent that follows `script`.
-    async fn blocks(script: &str) -> u64 {
+    async fn blocks(protocol: Protocol, script: &str) -> u64 {
         let directory = tempfile::tempdir().unwrap();
-        let mut conversation = Conversation::start(Launch {
-            agent: scripted_agent(&directory, script),
-            opening: Opening::New,
-            model: None,
-            directory: directory.path().to_path_buf(),
-            permissions: Arc::new(Permission::Allow),
-            transcript: SharedBuffer::default(),
-            silence_limit: SILENCE_LIMIT,
-        })
+        let mut conversation = Conversation::start(launch(
+            protocol,
+            scripted_agent(&directory, script),
+            &directory,
+            SharedBuffer::default(),
+        ))
         .await
         .unwrap();
         let blocks = conversation.blocks();
@@ -393,37 +563,35 @@ async fn a_block_of_tool_calls_ends_with_the_text_after_it_or_after_fifty_calls(
         conversation.close().await.unwrap();
         *blocks.borrow()
     }
-    assert_eq!(blocks("say thinking\nsay still thinking").await, 0);
-    assert_eq!(
-        blocks("tool Read\nsay read it\nsay more\ntool Edit\ntool Run\nsay done").await,
-        2,
-        "text ends a block once, however many chunks follow"
-    );
-    assert_eq!(
-        blocks("say start\ntool Run").await,
-        0,
-        "the end of the turn is no block"
-    );
-    let calls = |count| "tool Run\n".repeat(count);
-    let fifty = usize::try_from(wf_harness::BLOCK_CALLS).unwrap();
-    assert_eq!(blocks(&calls(fifty - 1)).await, 0);
-    assert_eq!(blocks(&calls(fifty)).await, 1);
-    assert_eq!(
-        blocks(&format!("{}say done", calls(fifty + 1))).await,
-        2,
-        "the call after the fiftieth starts a block of its own"
-    );
-}
-
-/// The fake agent, following `script` instead of its default, which is kept in `directory`.
-fn scripted_agent(
-    directory: &tempfile::TempDir,
-    script: &str,
-) -> agent_client_protocol::AcpAgentConfig {
-    let path = directory.path().join("script.txt");
-    std::fs::write(&path, script).unwrap();
-    agent_client_protocol::AcpAgentConfig::new(env!("CARGO_BIN_EXE_fake-acp-agent"))
-        .env("FAKE_AGENT_SCRIPT", path.to_string_lossy())
+    for protocol in BOTH {
+        assert_eq!(
+            blocks(protocol, "say thinking\nsay still thinking").await,
+            0
+        );
+        assert_eq!(
+            blocks(
+                protocol,
+                "tool Read\nsay read it\nsay more\ntool Edit\ntool Run\nsay done"
+            )
+            .await,
+            2,
+            "{protocol}: text ends a block once, however many chunks follow"
+        );
+        assert_eq!(
+            blocks(protocol, "say start\ntool Run").await,
+            0,
+            "{protocol}: the end of the turn is no block"
+        );
+        let calls = |count| "tool Run\n".repeat(count);
+        let fifty = usize::try_from(wf_harness::BLOCK_CALLS).unwrap();
+        assert_eq!(blocks(protocol, &calls(fifty - 1)).await, 0, "{protocol}");
+        assert_eq!(blocks(protocol, &calls(fifty)).await, 1, "{protocol}");
+        assert_eq!(
+            blocks(protocol, &format!("{}say done", calls(fifty + 1))).await,
+            2,
+            "{protocol}: the call after the fiftieth starts a block of its own"
+        );
+    }
 }
 
 /// Answers each permission request after a while, as a principal does.
@@ -432,7 +600,7 @@ struct Slowly(Duration);
 impl wf_harness::Permissions for Slowly {
     fn decide(
         &self,
-        request: wf_harness::PermissionRequest,
+        request: PermissionRequest,
     ) -> agent_client_protocol::BoxFuture<'_, wf_harness::Decision> {
         Box::pin(async move {
             tokio::time::sleep(self.0).await;
@@ -443,105 +611,138 @@ impl wf_harness::Permissions for Slowly {
 
 #[tokio::test]
 async fn waiting_on_a_permission_is_not_silence() {
-    let directory = tempfile::tempdir().unwrap();
-    let mut conversation = Conversation::start(Launch {
-        agent: agent_client_protocol::AcpAgentConfig::new(env!("CARGO_BIN_EXE_fake-acp-agent")),
-        opening: Opening::New,
-        model: None,
-        directory: directory.path().to_path_buf(),
-        permissions: Arc::new(Slowly(3 * SHORT_SILENCE)),
-        transcript: SharedBuffer::default(),
-        silence_limit: SHORT_SILENCE,
-    })
-    .await
-    .unwrap();
-    let (_, said) = conversation.reply("do the thing").await.unwrap();
-    assert!(said.contains("permission: yes"), "{said}");
-    conversation.close().await.unwrap();
-}
-
-async fn start_fake_agent(hang: bool) -> (tempfile::TempDir, Conversation) {
-    let directory = tempfile::tempdir().unwrap();
-    let agent = if hang {
-        scripted_agent(&directory, "hang")
-    } else {
-        agent_client_protocol::AcpAgentConfig::new(env!("CARGO_BIN_EXE_fake-acp-agent"))
-    };
-    let conversation = Conversation::start(Launch {
-        agent,
-        opening: Opening::New,
-        model: None,
-        directory: directory.path().to_path_buf(),
-        permissions: Arc::new(Permission::Allow),
-        transcript: SharedBuffer::default(),
-        silence_limit: SILENCE_LIMIT,
-    })
-    .await
-    .unwrap();
-    (directory, conversation)
+    for protocol in BOTH {
+        let directory = tempfile::tempdir().unwrap();
+        let mut conversation = Conversation::start(Launch {
+            permissions: Arc::new(Slowly(3 * SHORT_SILENCE)),
+            silence_limit: SHORT_SILENCE,
+            ..launch(protocol, fake_agent(), &directory, SharedBuffer::default())
+        })
+        .await
+        .unwrap();
+        let (_, said) = conversation.reply("do the thing").await.unwrap();
+        assert!(said.contains("permission: yes"), "{protocol}: {said}");
+        conversation.close().await.unwrap();
+    }
 }
 
 #[tokio::test]
 async fn a_cancel_during_a_turn_ends_it() {
-    let directory = tempfile::tempdir().unwrap();
-    let transcript = SharedBuffer::default();
-    let mut conversation = Conversation::start(Launch {
-        agent: scripted_agent(&directory, "hang"),
-        opening: Opening::New,
-        model: None,
-        directory: directory.path().to_path_buf(),
-        permissions: Arc::new(Permission::Allow),
-        transcript: transcript.clone(),
-        silence_limit: SILENCE_LIMIT,
-    })
-    .await
-    .unwrap();
-    let cancel = conversation.cancel();
-    // Once the agent tells it got the prompt, the turn runs.
-    let canceller = tokio::spawn(async move {
-        let got_prompt =
-            || String::from_utf8_lossy(&transcript.0.lock().unwrap()).contains("got a prompt");
-        while !got_prompt() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        cancel.cancel();
-    });
-    let stop_reason = tokio::time::timeout(Duration::from_secs(10), conversation.prompt("hang"))
+    for protocol in BOTH {
+        let directory = tempfile::tempdir().unwrap();
+        let mut conversation = Conversation::start(launch(
+            protocol,
+            scripted_agent(&directory, "say waiting\nhang"),
+            &directory,
+            SharedBuffer::default(),
+        ))
         .await
-        .expect("the turn ends")
         .unwrap();
-    assert!(matches!(stop_reason, StopReason::Cancelled));
-    canceller.await.unwrap();
-    let _ = conversation.close().await;
+        let cancel = conversation.cancel();
+        // The prompt is accepted before the turn ends: once it is, the turn runs.
+        let mut accepted = conversation.accepted();
+        let canceller = tokio::spawn(async move {
+            accepted.wait_for(|turns| *turns == 1).await.unwrap();
+            cancel.cancel();
+        });
+        let stop_reason = tokio::time::timeout(DEADLINE, conversation.prompt("hang"))
+            .await
+            .expect("the turn ends")
+            .unwrap();
+        assert!(matches!(stop_reason, StopReason::Cancelled), "{protocol}");
+        canceller.await.unwrap();
+        let _ = conversation.close().await;
+    }
+}
+
+/// Tells when a permission request comes, and never answers it.
+struct Undecided(Arc<tokio::sync::Notify>);
+
+impl wf_harness::Permissions for Undecided {
+    fn decide(
+        &self,
+        _request: PermissionRequest,
+    ) -> agent_client_protocol::BoxFuture<'_, wf_harness::Decision> {
+        self.0.notify_one();
+        Box::pin(std::future::pending())
+    }
+}
+
+#[tokio::test]
+async fn a_cancel_while_a_permission_is_asked_for_answers_it_cancelled() {
+    for protocol in BOTH {
+        let directory = tempfile::tempdir().unwrap();
+        let asked = Arc::new(tokio::sync::Notify::new());
+        let mut conversation = Conversation::start(Launch {
+            permissions: Arc::new(Undecided(Arc::clone(&asked))),
+            ..launch(protocol, fake_agent(), &directory, SharedBuffer::default())
+        })
+        .await
+        .unwrap();
+        let cancel = conversation.cancel();
+        let canceller = tokio::spawn(async move {
+            asked.notified().await;
+            cancel.cancel();
+        });
+        let (stop_reason, said) = tokio::time::timeout(DEADLINE, conversation.reply("go"))
+            .await
+            .expect("the turn ends")
+            .unwrap();
+        assert!(matches!(stop_reason, StopReason::Cancelled), "{protocol}");
+        assert!(said.contains("permission: cancelled"), "{protocol}: {said}");
+        canceller.await.unwrap();
+        conversation.close().await.unwrap();
+    }
 }
 
 #[tokio::test]
 async fn a_cancel_right_after_a_turn_is_asked_for_ends_it() {
-    let (_directory, mut conversation) = start_fake_agent(true).await;
-    let cancel = conversation.cancel();
-    let ended = {
-        let turn = conversation.reply("hang");
-        tokio::pin!(turn);
-        // Polled once, the turn is asked for, and the conversation may not have picked it up yet.
-        assert!(
-            tokio::time::timeout(Duration::ZERO, &mut turn)
-                .await
-                .is_err()
-        );
-        cancel.cancel();
-        tokio::time::timeout(Duration::from_secs(10), turn).await
-    };
-    let (stop_reason, _) = ended.expect("the turn ends").unwrap();
-    assert!(matches!(stop_reason, StopReason::Cancelled));
-    let _ = conversation.close().await;
+    for protocol in BOTH {
+        let directory = tempfile::tempdir().unwrap();
+        let mut conversation = Conversation::start(launch(
+            protocol,
+            scripted_agent(&directory, "hang"),
+            &directory,
+            SharedBuffer::default(),
+        ))
+        .await
+        .unwrap();
+        let cancel = conversation.cancel();
+        let ended = {
+            let turn = conversation.reply("hang");
+            tokio::pin!(turn);
+            // Polled once, the turn is asked for, and the conversation may not have picked it up
+            // yet.
+            assert!(
+                tokio::time::timeout(Duration::ZERO, &mut turn)
+                    .await
+                    .is_err()
+            );
+            cancel.cancel();
+            tokio::time::timeout(DEADLINE, turn).await
+        };
+        let (stop_reason, _) = ended.expect("the turn ends").unwrap();
+        assert!(matches!(stop_reason, StopReason::Cancelled), "{protocol}");
+        let _ = conversation.close().await;
+    }
 }
 
 #[tokio::test]
 async fn a_cancel_between_turns_does_not_cancel_the_next_turn() {
-    let (_directory, mut conversation) = start_fake_agent(false).await;
-    conversation.cancel().cancel();
-    let (stop_reason, said) = conversation.reply("do the thing").await.unwrap();
-    assert!(matches!(stop_reason, StopReason::EndTurn));
-    assert!(said.contains("permission: yes"), "{said}");
-    conversation.close().await.unwrap();
+    for protocol in BOTH {
+        let directory = tempfile::tempdir().unwrap();
+        let mut conversation = Conversation::start(launch(
+            protocol,
+            fake_agent(),
+            &directory,
+            SharedBuffer::default(),
+        ))
+        .await
+        .unwrap();
+        conversation.cancel().cancel();
+        let (stop_reason, said) = conversation.reply("do the thing").await.unwrap();
+        assert!(matches!(stop_reason, StopReason::EndTurn), "{protocol}");
+        assert!(said.contains("permission: yes"), "{protocol}: {said}");
+        conversation.close().await.unwrap();
+    }
 }

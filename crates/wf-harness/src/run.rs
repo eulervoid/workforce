@@ -1,22 +1,26 @@
+use std::collections::HashSet;
 use std::io::{self, Write};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-
-use agent_client_protocol::schema::ProtocolVersion;
-use agent_client_protocol::v1::ConnectionTo;
-use agent_client_protocol::v1::schema::{
-    CancelNotification, ContentBlock, InitializeRequest, LoadSessionRequest, NewSessionRequest,
-    PromptRequest, RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
-    ResumeSessionRequest, SessionConfigId, SessionConfigKind, SessionConfigOption,
-    SessionConfigOptionCategory, SessionConfigSelectOption, SessionConfigSelectOptions,
-    SessionConfigValueId, SessionId, SessionNotification, SessionUpdate,
-    SetSessionConfigOptionRequest, TextContent,
-};
-use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Client};
-use jiff::Timestamp;
 use std::time::Duration;
 
+use agent_client_protocol::schema::ProtocolVersion;
+use agent_client_protocol::v1::schema::{
+    BooleanConfigOptionCapabilities, CancelNotification, ClientCapabilities,
+    ClientSessionCapabilities, ContentBlock, Implementation, InitializeRequest, InitializeResponse,
+    LoadSessionRequest, NewSessionRequest, PromptRequest, RequestPermissionOutcome,
+    RequestPermissionRequest, RequestPermissionResponse, ResumeSessionRequest, SessionConfigKind,
+    SessionConfigOption, SessionConfigOptionCategory, SessionConfigOptionsCapabilities,
+    SessionConfigSelectOptions, SessionId, SessionNotification, SessionUpdate,
+    SetSessionConfigOptionRequest, TextContent,
+};
+use agent_client_protocol::v2::schema as v2;
+use agent_client_protocol::{
+    AcpAgent, AcpAgentConfig, Agent, Client, ConnectTo, LineDirection, v1 as acp_v1, v2 as acp_v2,
+};
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
@@ -138,57 +142,94 @@ pub struct Model {
     pub is_default: bool,
 }
 
-/// The choices of the agent's model options, each with the option it belongs to and whether it
-/// is the option's current value.
-fn model_choices(
-    options: &[SessionConfigOption],
-) -> Vec<(&SessionConfigId, bool, &SessionConfigSelectOption)> {
-    let mut found = Vec::new();
-    for option in options {
-        if option.category != Some(SessionConfigOptionCategory::Model) {
-            continue;
-        }
-        let SessionConfigKind::Select(select) = &option.kind else {
-            continue;
-        };
-        let choices: Vec<_> = match &select.options {
-            SessionConfigSelectOptions::Ungrouped(choices) => choices.iter().collect(),
-            SessionConfigSelectOptions::Grouped(groups) => {
-                groups.iter().flat_map(|group| &group.options).collect()
-            }
-            _ => Vec::new(),
-        };
-        for choice in choices {
-            found.push((&option.id, choice.value == select.current_value, choice));
-        }
-    }
-    found
+/// A select option of the agent in the model category, in either protocol.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ModelOption {
+    id: String,
+    current: String,
+    /// The value and the name of each choice.
+    choices: Vec<(String, String)>,
+}
+
+/// The model options among the options of a v1 session.
+fn model_options(options: &[SessionConfigOption]) -> Vec<ModelOption> {
+    options
+        .iter()
+        .filter(|option| option.category == Some(SessionConfigOptionCategory::Model))
+        .filter_map(|option| {
+            let SessionConfigKind::Select(select) = &option.kind else {
+                return None;
+            };
+            let choices = match &select.options {
+                SessionConfigSelectOptions::Ungrouped(choices) => choices.iter().collect(),
+                SessionConfigSelectOptions::Grouped(groups) => {
+                    groups.iter().flat_map(|group| &group.options).collect()
+                }
+                _ => Vec::new(),
+            };
+            Some(ModelOption {
+                id: option.id.0.to_string(),
+                current: select.current_value.0.to_string(),
+                choices: choices
+                    .into_iter()
+                    .map(|choice| (choice.value.0.to_string(), choice.name.clone()))
+                    .collect(),
+            })
+        })
+        .collect()
+}
+
+/// The model options among the options of a v2 session.
+fn model_options_v2(options: &[v2::SessionConfigOption]) -> Vec<ModelOption> {
+    options
+        .iter()
+        .filter(|option| option.category == Some(v2::SessionConfigOptionCategory::Model))
+        .filter_map(|option| {
+            let v2::SessionConfigKind::Select(select) = &option.kind else {
+                return None;
+            };
+            let choices = match &select.options {
+                v2::SessionConfigSelectOptions::Ungrouped(choices) => choices.iter().collect(),
+                v2::SessionConfigSelectOptions::Grouped(groups) => {
+                    groups.iter().flat_map(|group| &group.options).collect()
+                }
+                _ => Vec::new(),
+            };
+            Some(ModelOption {
+                id: option.config_id.0.to_string(),
+                current: select.current_value.0.to_string(),
+                choices: choices
+                    .into_iter()
+                    .map(|choice| (choice.value.0.to_string(), choice.name.clone()))
+                    .collect(),
+            })
+        })
+        .collect()
 }
 
 /// The current value of the agent's model option; `None` when it has none.
-fn current_model(options: &[SessionConfigOption]) -> Option<String> {
-    model_choices(options)
-        .into_iter()
-        .find(|(_, is_current, _)| *is_current)
-        .map(|(_, _, choice)| choice.value.0.to_string())
+fn current_model(options: &[ModelOption]) -> Option<String> {
+    options.first().map(|option| option.current.clone())
 }
 
-/// The model option of the agent and the value of it that `wanted` names, by value or by name.
-fn choose_model(
-    options: &[SessionConfigOption],
-    wanted: &str,
-) -> Result<(SessionConfigId, SessionConfigValueId), Error> {
-    let choices = model_choices(options);
-    if let Some((option, _, choice)) = choices.iter().find(|(_, _, choice)| {
-        &*choice.value.0 == wanted || choice.name.eq_ignore_ascii_case(wanted)
-    }) {
-        return Ok(((*option).clone(), choice.value.clone()));
+/// The id of the model option of the agent and the value of it that `wanted` names, by value or
+/// by name.
+fn choose_model(options: &[ModelOption], wanted: &str) -> Result<(String, String), Error> {
+    for option in options {
+        if let Some((value, _)) = option
+            .choices
+            .iter()
+            .find(|(value, name)| value == wanted || name.eq_ignore_ascii_case(wanted))
+        {
+            return Ok((option.id.clone(), value.clone()));
+        }
     }
     Err(Error::UnknownModel {
         model: wanted.to_string(),
-        available: choices
+        available: options
             .iter()
-            .map(|(_, _, choice)| format!("{} ({})", choice.value.0, choice.name))
+            .flat_map(|option| &option.choices)
+            .map(|(value, name)| format!("{value} ({name})"))
             .collect(),
     })
 }
@@ -200,9 +241,9 @@ pub async fn models(agent: AcpAgentConfig, directory: PathBuf) -> Result<Vec<Mod
         .v1()
         .connect_with(
             spawned(agent),
-            async move |connection: ConnectionTo<Agent>| {
+            async move |connection: acp_v1::ConnectionTo<Agent>| {
                 connection
-                    .send_request(InitializeRequest::new(ProtocolVersion::V1))
+                    .send_request(initialize_v1())
                     .block_task()
                     .await?;
                 let session = connection
@@ -210,18 +251,45 @@ pub async fn models(agent: AcpAgentConfig, directory: PathBuf) -> Result<Vec<Mod
                     .block_task()
                     .await?;
                 let options = session.config_options.as_deref().unwrap_or_default();
-                Ok(model_choices(options)
+                Ok(model_options(options)
                     .into_iter()
-                    .map(|(_, is_default, choice)| Model {
-                        value: choice.value.0.to_string(),
-                        name: choice.name.clone(),
-                        is_default,
+                    .flat_map(|option| {
+                        option.choices.into_iter().map(move |(value, name)| Model {
+                            is_default: value == option.current,
+                            value,
+                            name,
+                        })
                     })
                     .collect())
             },
         )
         .await?;
     Ok(models)
+}
+
+/// How wf introduces itself to an agent.
+fn client_info() -> (String, String) {
+    ("wf".to_string(), env!("CARGO_PKG_VERSION").to_string())
+}
+
+/// The v1 `initialize`. It says what the v2 one says, as the SDK carries it over to v1, so that an
+/// agent that answers the v2 one with v1 goes on in v1 on the same connection instead of being
+/// started again. Boolean options, which v2 has, are announced for that alone: wf reads only the
+/// model option, a select.
+fn initialize_v1() -> InitializeRequest {
+    let (name, version) = client_info();
+    let capabilities =
+        ClientCapabilities::new().session(ClientSessionCapabilities::new().config_options(
+            SessionConfigOptionsCapabilities::new().boolean(BooleanConfigOptionCapabilities::new()),
+        ));
+    InitializeRequest::new(ProtocolVersion::V1)
+        .client_capabilities(capabilities)
+        .client_info(Implementation::new(name, version))
+}
+
+fn initialize_v2() -> v2::InitializeRequest {
+    let (name, version) = client_info();
+    v2::InitializeRequest::new(ProtocolVersion::V2, v2::Implementation::new(name, version))
 }
 
 /// `agent`, started so that it inherits no descriptor of wf beyond stdin, stdout and stderr.
@@ -252,7 +320,8 @@ fn spawned(agent: AcpAgentConfig) -> AcpAgent {
 
 /// Whether `update` is the agent working on the prompt, so that it read it. Updates about the
 /// session (its commands, mode, options, title, usage) come when the agent likes, also before it
-/// read a prompt that was sent; so does a notice or a compaction.
+/// read a prompt that was sent; so does a notice or a compaction. Only v1 needs to guess: a v2
+/// agent answers the prompt once it took it.
 fn works_on_the_turn(update: &SessionUpdate) -> bool {
     matches!(
         update,
@@ -265,19 +334,12 @@ fn works_on_the_turn(update: &SessionUpdate) -> bool {
     )
 }
 
-/// Whether `update` ends a block of tool calls, counting them in `calls`: the first message chunk
-/// after one or more of them, or the [`BLOCK_CALLS`]th of them without text between.
-fn ends_a_block(update: &SessionUpdate, calls: &AtomicU64) -> bool {
+/// Whether `update` ends a block of tool calls: the first message chunk after one or more of
+/// them, or the [`BLOCK_CALLS`]th of them without text between.
+fn ends_a_block(update: &SessionUpdate, shared: &Shared) -> bool {
     match update {
-        SessionUpdate::ToolCall(_) => {
-            let made = calls.fetch_add(1, Ordering::SeqCst) + 1;
-            if made < BLOCK_CALLS {
-                return false;
-            }
-            calls.store(0, Ordering::SeqCst);
-            true
-        }
-        SessionUpdate::AgentMessageChunk(_) => calls.swap(0, Ordering::SeqCst) > 0,
+        SessionUpdate::ToolCall(_) => shared.called(),
+        SessionUpdate::AgentMessageChunk(_) => shared.wrote(),
         SessionUpdate::UserMessageChunk(_)
         | SessionUpdate::AgentThoughtChunk(_)
         | SessionUpdate::ToolCallUpdate(_)
@@ -291,6 +353,56 @@ fn ends_a_block(update: &SessionUpdate, calls: &AtomicU64) -> bool {
         | SessionUpdate::CompactionUpdate(_)
         | SessionUpdate::CompactionSummaryChunk(_)
         | _ => false,
+    }
+}
+
+/// [`ends_a_block`] in v2, where a tool call is an upsert: an id seen for the first time is a
+/// new call.
+fn ends_a_block_v2(update: &v2::SessionUpdate, shared: &Shared) -> bool {
+    match update {
+        v2::SessionUpdate::ToolCallUpdate(call) => {
+            let new = shared
+                .tool_calls
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .insert(call.tool_call_id.0.to_string());
+            new && shared.called()
+        }
+        v2::SessionUpdate::AgentMessageChunk(_) => shared.wrote(),
+        v2::SessionUpdate::UserMessageChunk(_)
+        | v2::SessionUpdate::UserMessage(_)
+        | v2::SessionUpdate::AgentMessage(_)
+        | v2::SessionUpdate::AgentThoughtChunk(_)
+        | v2::SessionUpdate::AgentThought(_)
+        | v2::SessionUpdate::StateUpdate(_)
+        | v2::SessionUpdate::ToolCallContentChunk(_)
+        | v2::SessionUpdate::TerminalUpdate(_)
+        | v2::SessionUpdate::TerminalOutputChunk(_)
+        | v2::SessionUpdate::PlanUpdate(_)
+        | v2::SessionUpdate::PlanRemoved(_)
+        | v2::SessionUpdate::AvailableCommandsUpdate(_)
+        | v2::SessionUpdate::ConfigOptionUpdate(_)
+        | _ => false,
+    }
+}
+
+/// How a v2 turn ended, from its `idle` state. An `error` stop fails the turn with its JSON-RPC
+/// error; a turn that ends without a stop reason, or with one wf does not know, ended as the agent
+/// meant it to, as ACP asks a client to take it.
+fn stop_of(idle: v2::IdleStateUpdate) -> Result<StopReason, Error> {
+    match idle.stop_reason {
+        None | Some(v2::StopReason::EndTurn) => Ok(StopReason::EndTurn),
+        Some(v2::StopReason::MaxTokens) => Ok(StopReason::MaxTokens),
+        Some(v2::StopReason::MaxTurnRequests) => Ok(StopReason::MaxTurnRequests),
+        Some(v2::StopReason::Refusal) => Ok(StopReason::Refusal),
+        Some(v2::StopReason::Cancelled) => Ok(StopReason::Cancelled),
+        Some(v2::StopReason::Error(stop)) => {
+            Err(Error::Protocol(stop.error.map_or_else(
+                agent_client_protocol::Error::internal_error,
+                |error| (*error).into(),
+            )))
+        }
+        Some(v2::StopReason::Other(_) | _) => Ok(StopReason::EndTurn),
     }
 }
 
@@ -352,15 +464,37 @@ pub struct AgentSessionId(pub String);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Opening {
     New,
-    /// A session an earlier conversation opened, with what was said in it. The agent resumes it
-    /// if it can, or else loads it; the history a load replays is not recorded again.
+    /// A session an earlier conversation opened. In v1 the agent resumes it if it can, or else
+    /// loads it, and the history a load replays is not recorded again; in v2 it resumes it
+    /// without replaying anything.
     Resume(AgentSessionId),
+}
+
+/// A version of ACP.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Protocol {
+    V1,
+    /// In preview, as the SDK has it behind `unstable_protocol_v2`.
+    V2,
+}
+
+impl std::fmt::Display for Protocol {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Protocol::V1 => "v1",
+            Protocol::V2 => "v2",
+        })
+    }
 }
 
 /// What it takes to start an agent: the command, where it works and how it is answered. Every
 /// line that crosses the connection is appended to `transcript`.
 pub struct Launch<W> {
     pub agent: AcpAgentConfig,
+    /// The highest version of ACP to speak: with `V2` an agent that offers only v1 is spoken to
+    /// in v1.
+    pub protocol: Protocol,
     pub opening: Opening,
     /// The model to prompt, as the agent names it: the value or the name of an option it offers.
     /// Without one the agent keeps its own default.
@@ -368,8 +502,9 @@ pub struct Launch<W> {
     pub directory: PathBuf,
     pub permissions: Arc<dyn Permissions>,
     pub transcript: W,
-    /// How long a turn may go without a line from the agent while no permission request of it
-    /// waits; the turn then fails with [`Error::Silent`].
+    /// How long a turn may go without a line from the agent while it does not wait on the
+    /// principal, by a permission request or, in v2, by saying `requires_action`; the turn then
+    /// fails with [`Error::Silent`].
     pub silence_limit: Duration,
 }
 
@@ -404,6 +539,611 @@ impl Drop for AgentTask {
     }
 }
 
+/// What the handlers of the connection, the turns and the [`Conversation`] share.
+struct Shared {
+    transcript: TranscriptWriter<Box<dyn Write + Send>>,
+    /// When the agent was last heard from.
+    heard_at: Mutex<tokio::time::Instant>,
+    /// How many permission requests of the agent wait on an answer: a turn that waits on the
+    /// principal is not silent.
+    asking: AtomicUsize,
+    /// The agent said its work waits on the principal (v2 `requires_action`).
+    requires_action: AtomicBool,
+    /// The session the conversation opened, once it is known (v2): only its own state ends a
+    /// turn, not that of a subagent's session.
+    session: Mutex<Option<String>>,
+    /// What the agent says in the turn that runs, as `reply` returns it.
+    said: Mutex<String>,
+    /// The tool calls of the turn that runs since the agent last wrote text.
+    calls: AtomicU64,
+    /// The ids of the tool calls the agent announced (v2).
+    tool_calls: Mutex<HashSet<String>>,
+    /// Whether the prompt of the turn that runs was sent and not accepted yet (v1): the agent
+    /// accepts it with its first update that works on the turn, or with its answer.
+    unaccepted: AtomicBool,
+    /// While a loaded session replays its history, the updates are neither recorded nor heard
+    /// (v1).
+    replaying: AtomicBool,
+    /// Counts the cancels asked for. A watch keeps the latest value, so no cancel is lost, and
+    /// both the turn and a permission request it waits on see it.
+    cancel: watch::Sender<u64>,
+    /// Counts the turns the agent accepted, as [`Conversation::accepted`] tells them.
+    accepted: watch::Sender<u64>,
+    /// Counts the blocks of tool calls that ended, as [`Conversation::blocks`] tells them.
+    blocks: watch::Sender<u64>,
+}
+
+impl Shared {
+    fn hear(&self) {
+        *self
+            .heard_at
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = tokio::time::Instant::now();
+    }
+
+    fn is_session(&self, id: &str) -> bool {
+        self.session
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_deref()
+            == Some(id)
+    }
+
+    fn opened(&self, id: &str) {
+        *self
+            .session
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(id.to_string());
+    }
+
+    fn say(&self, text: &str) {
+        self.said
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push_str(text);
+    }
+
+    fn accept(&self) {
+        self.accepted.send_modify(|turns| *turns += 1);
+    }
+
+    /// Counts a new tool call; whether it ends a block.
+    fn called(&self) -> bool {
+        let made = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
+        if made < BLOCK_CALLS {
+            return false;
+        }
+        self.calls.store(0, Ordering::SeqCst);
+        true
+    }
+
+    /// Notes that the agent wrote text; whether it ends a block.
+    fn wrote(&self) -> bool {
+        self.calls.swap(0, Ordering::SeqCst) > 0
+    }
+
+    fn end_block(&self) {
+        self.blocks.send_modify(|blocks| *blocks += 1);
+    }
+
+    /// Sets up for `turn`; whether a cancel came for it before it started.
+    fn begin(&self, turn: &Turn, cancelled_turn: &mut watch::Receiver<u64>) -> bool {
+        // A cancel asked for while no turn ran, or too late for the last one, is not meant for
+        // this turn; one since it was asked for is.
+        let cancelled_early = *cancelled_turn.borrow_and_update() != turn.cancels_before;
+        self.said
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
+        self.calls.store(0, Ordering::SeqCst);
+        self.hear();
+        cancelled_early
+    }
+
+    fn take_said(&self) -> String {
+        std::mem::take(
+            &mut *self
+                .said
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        )
+    }
+
+    /// Waits for `end`, the end of the turn, and sends `cancel` for every cancel asked for
+    /// meanwhile. A turn whose transcript cannot be written, or whose agent went silent, fails:
+    /// nobody could follow it, or it hangs.
+    async fn wait(
+        &self,
+        end: impl Future<Output = Result<StopReason, Error>>,
+        cancelled_turn: &mut watch::Receiver<u64>,
+        cancel: impl Fn() -> Result<(), agent_client_protocol::Error>,
+        silence_limit: Duration,
+    ) -> Result<StopReason, Error> {
+        let silence_check = SILENCE_CHECK.min(silence_limit / 10);
+        let mut transcript_failed = self.transcript.failed();
+        tokio::pin!(end);
+        loop {
+            tokio::select! {
+                stop = &mut end => return stop,
+                Ok(()) = cancelled_turn.changed() => cancel()?,
+                Ok(_) = transcript_failed.wait_for(|failed| *failed) => {
+                    return Err(match self.transcript.finish() {
+                        Err(error) => Error::Transcript(error),
+                        Ok(()) => Error::Ended,
+                    });
+                }
+                () = tokio::time::sleep(silence_check) => {
+                    let heard = *self
+                        .heard_at
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    if self.asking.load(Ordering::SeqCst) == 0
+                        && !self.requires_action.load(Ordering::SeqCst)
+                        && heard.elapsed() >= silence_limit
+                    {
+                        return Err(Error::Silent(silence_limit));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The session a conversation opened.
+struct Opened {
+    session: AgentSessionId,
+    model: Option<String>,
+    protocol: Protocol,
+}
+
+/// What the client implementation that runs takes over: the session to open and the turns to
+/// run in it. It is behind a lock, which an implementation takes once the agent answered its
+/// `initialize`: a v2 one that is given up for v1 never gets that answer, and leaves it to the
+/// v1 one.
+struct Driver {
+    opening: Opening,
+    model: Option<String>,
+    directory: PathBuf,
+    silence_limit: Duration,
+    turns: mpsc::Receiver<Turn>,
+    /// Told once the session is open, or why it could not be.
+    opened: Option<oneshot::Sender<Result<Opened, Error>>>,
+    /// Told when the turns are over, so the connection can end.
+    done: Option<oneshot::Sender<Result<(), Error>>>,
+}
+
+impl Driver {
+    /// Tells how the conversation went, once it is over.
+    fn finish(&mut self, result: Result<(), Error>) {
+        if let Some(done) = self.done.take() {
+            let _ = done.send(result);
+        }
+    }
+
+    /// Tells that the session is open, or why it is not; whether it is.
+    fn open(&mut self, opened: Result<Opened, Error>) -> bool {
+        let is_open = opened.is_ok();
+        if let Some(sender) = self.opened.take() {
+            let _ = sender.send(opened);
+        }
+        is_open
+    }
+}
+
+/// The v1 client: it records the turns' text and answers permission requests itself.
+fn client_v1(
+    shared: Arc<Shared>,
+    driver: Arc<tokio::sync::Mutex<Driver>>,
+    permissions: Arc<dyn Permissions>,
+) -> impl ConnectTo<Agent> {
+    let notified = Arc::clone(&shared);
+    let asked = Arc::clone(&shared);
+    Client
+        .v1()
+        .on_receive_notification(
+            async move |notification: SessionNotification, _connection| {
+                let shared = &notified;
+                if shared.replaying.load(Ordering::SeqCst) {
+                    return Ok(());
+                }
+                if works_on_the_turn(&notification.update)
+                    && shared.unaccepted.swap(false, Ordering::SeqCst)
+                {
+                    shared.accept();
+                }
+                if ends_a_block(&notification.update, shared) {
+                    shared.end_block();
+                }
+                if let SessionUpdate::AgentMessageChunk(chunk) = notification.update
+                    && let ContentBlock::Text(text) = chunk.content
+                {
+                    shared.say(&text.text);
+                }
+                Ok(())
+            },
+            agent_client_protocol::on_receive_notification!(),
+        )
+        .on_receive_request(
+            async move |request: RequestPermissionRequest, responder, _connection| {
+                let shared = &asked;
+                // A request that is still undecided when its turn is cancelled is answered
+                // `cancelled`, as ACP v1 asks of a client.
+                let mut cancelled = shared.cancel.subscribe();
+                shared.asking.fetch_add(1, Ordering::SeqCst);
+                let outcome = tokio::select! {
+                    decision = permissions.decide(PermissionRequest::of(&request.tool_call.fields)) => {
+                        shared.transcript.record(&TranscriptEntry::decision(
+                            Timestamp::now(),
+                            Some(&request.tool_call.tool_call_id.0),
+                            &decision,
+                        ));
+                        decision.permission.answer(&request.options)
+                    }
+                    _ = cancelled.changed() => Ok(RequestPermissionOutcome::Cancelled),
+                };
+                shared.asking.fetch_sub(1, Ordering::SeqCst);
+                shared.hear();
+                match outcome {
+                    Ok(outcome) => responder.respond(RequestPermissionResponse::new(outcome)),
+                    Err(missing) => responder.respond_with_error(
+                        agent_client_protocol::Error::invalid_params().data(missing.to_string()),
+                    ),
+                }
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .with_spawned(async move |connection: acp_v1::ConnectionTo<Agent>| {
+            let initialized = connection.send_request(initialize_v1()).block_task().await;
+            let mut driver = driver.lock().await;
+            let result = run_v1(&connection, initialized, &mut driver, &shared).await;
+            driver.finish(result);
+            Ok(())
+        })
+}
+
+/// Opens the session in v1 and runs its turns.
+async fn run_v1(
+    connection: &acp_v1::ConnectionTo<Agent>,
+    initialized: Result<InitializeResponse, agent_client_protocol::Error>,
+    driver: &mut Driver,
+    shared: &Shared,
+) -> Result<(), Error> {
+    let opened = match initialized {
+        Ok(initialized) => open_v1(connection, initialized, driver, shared).await,
+        Err(error) => Err(error.into()),
+    };
+    let session_id = match &opened {
+        Ok(opened) => SessionId::new(opened.session.0.clone()),
+        Err(_) => SessionId::new(""),
+    };
+    if !driver.open(opened) {
+        return Ok(());
+    }
+    let cancel = || connection.send_notification(CancelNotification::new(session_id.clone()));
+    let mut cancelled_turn = shared.cancel.subscribe();
+    while let Some(turn) = driver.turns.recv().await {
+        let cancelled_early = shared.begin(&turn, &mut cancelled_turn);
+        shared.unaccepted.store(true, Ordering::SeqCst);
+        let request = connection
+            .send_request(PromptRequest::new(
+                session_id.clone(),
+                vec![ContentBlock::Text(TextContent::new(turn.prompt))],
+            ))
+            .block_task();
+        // Sent after the prompt, which `send_request` has sent already.
+        if cancelled_early {
+            cancel()?;
+        }
+        let end = async {
+            let response = request.await?;
+            Ok(response.stop_reason)
+        };
+        let stop = shared
+            .wait(end, &mut cancelled_turn, cancel, driver.silence_limit)
+            .await;
+        let failed = stop.is_err();
+        if shared.unaccepted.swap(false, Ordering::SeqCst) && !failed {
+            shared.accept();
+        }
+        let _ = turn.reply.send(stop.map(|stop| (stop, shared.take_said())));
+        // The agent is left mid-turn: it is not prompted again.
+        if failed {
+            break;
+        }
+    }
+    Ok(())
+}
+
+async fn open_v1(
+    connection: &acp_v1::ConnectionTo<Agent>,
+    initialized: InitializeResponse,
+    driver: &Driver,
+    shared: &Shared,
+) -> Result<Opened, Error> {
+    let capabilities = initialized.agent_capabilities;
+    let directory = driver.directory.clone();
+    let (session_id, options) = match &driver.opening {
+        Opening::New => {
+            let session = connection
+                .send_request(NewSessionRequest::new(directory))
+                .block_task()
+                .await?;
+            (session.session_id, session.config_options)
+        }
+        Opening::Resume(AgentSessionId(id))
+            if capabilities.session_capabilities.resume.is_some() =>
+        {
+            let session_id = SessionId::new(id.clone());
+            let resumed = connection
+                .send_request(ResumeSessionRequest::new(session_id.clone(), directory))
+                .block_task()
+                .await?;
+            (session_id, resumed.config_options)
+        }
+        Opening::Resume(AgentSessionId(id)) if capabilities.load_session => {
+            let session_id = SessionId::new(id.clone());
+            shared.replaying.store(true, Ordering::SeqCst);
+            let loaded = connection
+                .send_request(LoadSessionRequest::new(session_id.clone(), directory))
+                .block_task()
+                .await;
+            shared.replaying.store(false, Ordering::SeqCst);
+            (session_id, loaded?.config_options)
+        }
+        Opening::Resume(_) => return Err(Error::CannotResume),
+    };
+    let options = model_options(options.as_deref().unwrap_or_default());
+    let mut current = current_model(&options);
+    if let Some(wanted) = &driver.model {
+        let (option, value) = choose_model(&options, wanted)?;
+        let set = connection
+            .send_request(SetSessionConfigOptionRequest::new(
+                session_id.clone(),
+                option,
+                value.as_str(),
+            ))
+            .block_task()
+            .await?;
+        // An agent that leaves its options out of the answer runs the model it was set to.
+        current = current_model(&model_options(&set.config_options)).or(Some(value));
+    }
+    Ok(Opened {
+        session: AgentSessionId(session_id.0.to_string()),
+        model: current,
+        protocol: Protocol::V1,
+    })
+}
+
+/// The v2 client. Only the opened session's own state ends a turn; a subagent's session is
+/// recorded and nothing more.
+fn client_v2(
+    shared: Arc<Shared>,
+    driver: Arc<tokio::sync::Mutex<Driver>>,
+    permissions: Arc<dyn Permissions>,
+) -> impl ConnectTo<Agent> {
+    let (states, mut incoming_states) = mpsc::unbounded_channel::<v2::StateUpdate>();
+    let notified = Arc::clone(&shared);
+    let asked = Arc::clone(&shared);
+    Client
+        .v2()
+        .on_receive_notification(
+            async move |notification: v2::UpdateSessionNotification, _connection| {
+                let shared = &notified;
+                if !shared.is_session(&notification.session_id.0) {
+                    return Ok(());
+                }
+                if ends_a_block_v2(&notification.update, shared) {
+                    shared.end_block();
+                }
+                if let v2::SessionUpdate::AgentMessageChunk(chunk) = &notification.update
+                    && let v2::ContentBlock::Text(text) = &chunk.content
+                {
+                    shared.say(&text.text);
+                }
+                if let v2::SessionUpdate::StateUpdate(state) = notification.update {
+                    shared.requires_action.store(
+                        matches!(state, v2::StateUpdate::RequiresAction(_)),
+                        Ordering::SeqCst,
+                    );
+                    let _ = states.send(state);
+                }
+                Ok(())
+            },
+            agent_client_protocol::on_receive_notification!(),
+        )
+        .on_receive_request(
+            async move |request: v2::RequestPermissionRequest,
+                        responder: acp_v2::Responder<v2::RequestPermissionResponse>,
+                        connection: acp_v2::ConnectionTo<Agent>| {
+                let shared = Arc::clone(&asked);
+                let permissions = Arc::clone(&permissions);
+                // Decided in a task of its own, so that the agent's `$/cancel_request` for it
+                // still comes through: in v2 the agent withdraws a request of a cancelled turn.
+                connection.spawn(async move {
+                    let withdrawn = responder.cancellation();
+                    shared.asking.fetch_add(1, Ordering::SeqCst);
+                    let outcome = tokio::select! {
+                        decision = permissions.decide(PermissionRequest::of_v2(&request)) => {
+                            shared.transcript.record(&TranscriptEntry::decision(
+                                Timestamp::now(),
+                                PermissionRequest::tool_call_v2(&request),
+                                &decision,
+                            ));
+                            decision.permission.answer_v2(&request.options)
+                        }
+                        () = withdrawn.cancelled() => Ok(v2::RequestPermissionOutcome::Cancelled(
+                            v2::CancelledPermissionOutcome::new(),
+                        )),
+                    };
+                    shared.asking.fetch_sub(1, Ordering::SeqCst);
+                    shared.hear();
+                    match outcome {
+                        Ok(outcome) => {
+                            responder.respond(v2::RequestPermissionResponse::new(outcome))
+                        }
+                        Err(missing) => responder.respond_with_error(
+                            agent_client_protocol::Error::invalid_params()
+                                .data(missing.to_string()),
+                        ),
+                    }
+                })
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .with_spawned(async move |connection: acp_v2::ConnectionTo<Agent>| {
+            let initialized = connection.send_request(initialize_v2()).block_task().await;
+            let mut driver = driver.lock().await;
+            let result = run_v2(
+                &connection,
+                initialized,
+                &mut driver,
+                &shared,
+                &mut incoming_states,
+            )
+            .await;
+            driver.finish(result);
+            Ok(())
+        })
+}
+
+/// Opens the session in v2 and runs its turns.
+async fn run_v2(
+    connection: &acp_v2::ConnectionTo<Agent>,
+    initialized: Result<v2::InitializeResponse, agent_client_protocol::Error>,
+    driver: &mut Driver,
+    shared: &Shared,
+    states: &mut mpsc::UnboundedReceiver<v2::StateUpdate>,
+) -> Result<(), Error> {
+    let opened = match initialized {
+        Ok(_) => open_v2(connection, driver, shared).await,
+        Err(error) => Err(error.into()),
+    };
+    let session_id = match &opened {
+        Ok(opened) => v2::SessionId::new(opened.session.0.clone()),
+        Err(_) => v2::SessionId::new(""),
+    };
+    if !driver.open(opened) {
+        return Ok(());
+    }
+    let cancel =
+        || connection.send_notification(v2::CancelSessionNotification::new(session_id.clone()));
+    let mut cancelled_turn = shared.cancel.subscribe();
+    while let Some(turn) = driver.turns.recv().await {
+        let cancelled_early = shared.begin(&turn, &mut cancelled_turn);
+        // States from before the prompt are not about its turn.
+        while states.try_recv().is_ok() {}
+        let request = connection
+            .send_request(v2::PromptRequest::new(
+                session_id.clone(),
+                vec![v2::ContentBlock::Text(v2::TextContent::new(turn.prompt))],
+            ))
+            .block_task();
+        if cancelled_early {
+            cancel()?;
+        }
+        let stop = shared
+            .wait(
+                turn_end_v2(request, states, shared),
+                &mut cancelled_turn,
+                cancel,
+                driver.silence_limit,
+            )
+            .await;
+        let failed = stop.is_err();
+        let _ = turn.reply.send(stop.map(|stop| (stop, shared.take_said())));
+        if failed {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// The end of a v2 turn: the agent accepted the prompt with its answer, and went `idle` after
+/// it worked on it. The answer and the states come in no fixed order, so an `idle` counts once
+/// the prompt was accepted or the agent said it was working; one before is left over from before.
+async fn turn_end_v2(
+    request: impl Future<Output = Result<v2::PromptResponse, agent_client_protocol::Error>>,
+    states: &mut mpsc::UnboundedReceiver<v2::StateUpdate>,
+    shared: &Shared,
+) -> Result<StopReason, Error> {
+    tokio::pin!(request);
+    let mut accepted = false;
+    let mut working = false;
+    let mut stop = None;
+    loop {
+        tokio::select! {
+            response = &mut request, if !accepted => {
+                response?;
+                accepted = true;
+                shared.accept();
+            }
+            Some(state) = states.recv() => match state {
+                v2::StateUpdate::Idle(idle) => {
+                    if accepted || working {
+                        stop = Some(stop_of(idle));
+                    }
+                }
+                v2::StateUpdate::Running(_)
+                | v2::StateUpdate::RequiresAction(_)
+                | v2::StateUpdate::Unknown(_)
+                | v2::StateUpdate::Other(_)
+                | _ => working = true,
+            },
+            else => return Err(Error::Ended),
+        }
+        if accepted && let Some(stop) = stop.take() {
+            return stop;
+        }
+    }
+}
+
+async fn open_v2(
+    connection: &acp_v2::ConnectionTo<Agent>,
+    driver: &Driver,
+    shared: &Shared,
+) -> Result<Opened, Error> {
+    let directory = driver.directory.clone();
+    let (session_id, options) = match &driver.opening {
+        Opening::New => {
+            let session = connection
+                .send_request(v2::NewSessionRequest::new(directory))
+                .block_task()
+                .await?;
+            shared.opened(&session.session_id.0);
+            (session.session_id, session.config_options)
+        }
+        // Nothing is replayed, so there is no `replay_complete` to wait for.
+        Opening::Resume(AgentSessionId(id)) => {
+            let session_id = v2::SessionId::new(id.clone());
+            shared.opened(id);
+            let resumed = connection
+                .send_request(v2::ResumeSessionRequest::new(session_id.clone(), directory))
+                .block_task()
+                .await?;
+            (session_id, resumed.config_options)
+        }
+    };
+    let options = model_options_v2(&options);
+    let mut current = current_model(&options);
+    if let Some(wanted) = &driver.model {
+        let (option, value) = choose_model(&options, wanted)?;
+        let set = connection
+            .send_request(v2::SetSessionConfigOptionRequest::new(
+                session_id.clone(),
+                option,
+                value.as_str(),
+            ))
+            .block_task()
+            .await?;
+        current = current_model(&model_options_v2(&set.config_options)).or(Some(value));
+    }
+    Ok(Opened {
+        session: AgentSessionId(session_id.0.to_string()),
+        model: current,
+        protocol: Protocol::V2,
+    })
+}
+
 /// A running agent with one ACP session, which is prompted turn after turn and keeps its context
 /// between them. Dropping it stops the agent.
 pub struct Conversation {
@@ -411,312 +1151,125 @@ pub struct Conversation {
     /// The current value of the agent's model option once the session opened and the model
     /// was set; `None` when the agent has no model option.
     model: Option<String>,
+    protocol: Protocol,
     turns: mpsc::Sender<Turn>,
-    /// Counts the cancels asked for. A watch keeps the latest value, so no cancel is lost, and
-    /// both the turn and a permission request it waits on see it.
-    cancel: Arc<watch::Sender<u64>>,
-    /// Counts the turns the agent accepted, as [`Conversation::accepted`] tells them.
-    accepted: Arc<watch::Sender<u64>>,
-    /// Counts the blocks of tool calls that ended, as [`Conversation::blocks`] tells them.
-    blocks: Arc<watch::Sender<u64>>,
+    shared: Arc<Shared>,
     task: AgentTask,
 }
 
 impl Conversation {
     /// Starts the agent and opens the session, ready for the first prompt.
     pub async fn start<W: Write + Send + 'static>(launch: Launch<W>) -> Result<Self, Error> {
-        let writer = Arc::new(TranscriptWriter::new(launch.transcript));
-        let recorder = Arc::clone(&writer);
-        let decided = Arc::clone(&writer);
-        let writer_of_turns = Arc::clone(&writer);
-        let mut transcript_failed = writer.failed();
-        // When the agent was last heard from, and how many of its permission requests wait: a
-        // turn that waits on the principal is not silent.
-        let heard_at = Arc::new(Mutex::new(tokio::time::Instant::now()));
-        let heard = Arc::clone(&heard_at);
-        let answered = Arc::clone(&heard_at);
-        let asking = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let waiting = Arc::clone(&asking);
-        let silence_limit = launch.silence_limit;
-        let silence_check = SILENCE_CHECK.min(silence_limit / 10);
-        // While a loaded session replays its history, the updates are neither recorded nor heard.
-        let replaying = Arc::new(AtomicBool::new(false));
-        let muted = Arc::clone(&replaying);
-        let agent = spawned(launch.agent).with_debug(move |line, direction| {
+        let (turns, incoming) = mpsc::channel::<Turn>(1);
+        let (opened, opening) = oneshot::channel();
+        let (done, finished) = oneshot::channel();
+        let shared = Arc::new(Shared {
+            transcript: TranscriptWriter::new(Box::new(launch.transcript) as Box<dyn Write + Send>),
+            heard_at: Mutex::new(tokio::time::Instant::now()),
+            asking: AtomicUsize::new(0),
+            requires_action: AtomicBool::new(false),
+            session: Mutex::new(None),
+            said: Mutex::new(String::new()),
+            calls: AtomicU64::new(0),
+            tool_calls: Mutex::new(HashSet::new()),
+            unaccepted: AtomicBool::new(false),
+            replaying: AtomicBool::new(false),
+            cancel: watch::Sender::new(0),
+            accepted: watch::Sender::new(0),
+            blocks: watch::Sender::new(0),
+        });
+        let driver = Arc::new(tokio::sync::Mutex::new(Driver {
+            opening: launch.opening,
+            model: launch.model,
+            directory: launch.directory,
+            silence_limit: launch.silence_limit,
+            turns: incoming,
+            opened: Some(opened),
+            done: Some(done),
+        }));
+        let recorder = Arc::clone(&shared);
+        let record = Arc::new(move |line: &str, direction: LineDirection| {
             let entry =
                 TranscriptEntry::from_line(Timestamp::now(), Direction::from(direction), line);
             match entry.direction {
-                Direction::FromAgent | Direction::AgentLog => {
-                    *heard
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner()) =
-                        tokio::time::Instant::now();
-                }
+                Direction::FromAgent | Direction::AgentLog => recorder.hear(),
                 Direction::ToAgent | Direction::Wf => {}
             }
-            if muted.load(Ordering::SeqCst) && entry.message["method"] == "session/update" {
+            if recorder.replaying.load(Ordering::SeqCst)
+                && entry.message["method"] == "session/update"
+            {
                 return;
             }
-            recorder.record(&entry);
+            recorder.transcript.record(&entry);
         });
-        let opening = launch.opening;
-        let unheard = Arc::clone(&replaying);
+        let command = launch.agent;
+        let start_agent = move || {
+            let record = Arc::clone(&record);
+            spawned(command.clone()).with_debug(move |line, direction| record(line, direction))
+        };
         let permissions = launch.permissions;
-        let directory = launch.directory;
-        let model = launch.model;
-        let (refused, mut refusal) = oneshot::channel();
-        let (turns, mut incoming) = mpsc::channel::<Turn>(1);
-        let (ready, opened) = oneshot::channel::<(SessionId, Option<String>)>();
-        let (cancel, cancelled) = watch::channel(0u64);
-        let cancel = Arc::new(cancel);
-        let mut cancelled_turn = cancelled.clone();
-        // What the agent says in the turn that runs, as `reply` returns it.
-        let said = Arc::new(Mutex::new(String::new()));
-        let chunks = Arc::clone(&said);
-        // Whether the prompt of the turn that runs was sent and not accepted yet: the agent
-        // accepts it with its first update that works on the turn, or with its answer.
-        let unaccepted = Arc::new(AtomicBool::new(false));
-        let accepting = Arc::clone(&unaccepted);
-        let (accepted, _) = watch::channel(0u64);
-        let accepted = Arc::new(accepted);
-        let acceptor = Arc::clone(&accepted);
-        let answer_acceptor = Arc::clone(&accepted);
-        // The tool calls of the turn that runs since the agent last wrote text.
-        let calls = Arc::new(AtomicU64::new(0));
-        let calling = Arc::clone(&calls);
-        let (blocks, _) = watch::channel(0u64);
-        let blocks = Arc::new(blocks);
-        let block_ender = Arc::clone(&blocks);
+        let connected = Arc::clone(&shared);
+        let protocol = launch.protocol;
 
         let task = tokio::spawn(async move {
-            let outcome = Client
-                .v1()
-                .on_receive_notification(
-                    async move |notification: SessionNotification, _connection| {
-                        if !unheard.load(Ordering::SeqCst)
-                            && works_on_the_turn(&notification.update)
-                            && accepting.swap(false, Ordering::SeqCst)
-                        {
-                            acceptor.send_modify(|turns| *turns += 1);
-                        }
-                        if !unheard.load(Ordering::SeqCst)
-                            && ends_a_block(&notification.update, &calling)
-                        {
-                            block_ender.send_modify(|blocks| *blocks += 1);
-                        }
-                        if let SessionUpdate::AgentMessageChunk(chunk) = notification.update
-                            && let ContentBlock::Text(text) = chunk.content
-                            && !unheard.load(Ordering::SeqCst)
-                        {
-                            chunks
-                                .lock()
-                                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                                .push_str(&text.text);
-                        }
-                        Ok(())
-                    },
-                    agent_client_protocol::on_receive_notification!(),
-                )
-                .on_receive_request(
-                    async move |request: RequestPermissionRequest, responder, _connection| {
-                        // A request that is still undecided when its turn is cancelled is
-                        // answered `cancelled`, as ACP asks of a client.
-                        let mut cancelled = cancelled.clone();
-                        cancelled.mark_unchanged();
-                        waiting.fetch_add(1, Ordering::SeqCst);
-                        let outcome = tokio::select! {
-                            decision = permissions
-                                .decide(PermissionRequest::of(&request.tool_call.fields)) => {
-                                decided.record(&TranscriptEntry::decision(
-                                    Timestamp::now(),
-                                    &request.tool_call.tool_call_id.0,
-                                    &decision,
-                                ));
-                                decision.permission.answer(&request.options)
-                            }
-                            _ = cancelled.changed() => Ok(RequestPermissionOutcome::Cancelled),
-                        };
-                        waiting.fetch_sub(1, Ordering::SeqCst);
-                        *answered
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner()) =
-                            tokio::time::Instant::now();
-                        match outcome {
-                            Ok(outcome) => {
-                                responder.respond(RequestPermissionResponse::new(outcome))
-                            }
-                            Err(missing) => responder.respond_with_error(
-                                agent_client_protocol::Error::invalid_params()
-                                    .data(missing.to_string()),
-                            ),
-                        }
-                    },
-                    agent_client_protocol::on_receive_request!(),
-                )
-                .connect_with(agent, |connection: ConnectionTo<Agent>| async move {
-                    let initialized = connection
-                        .send_request(InitializeRequest::new(ProtocolVersion::V1))
-                        .block_task()
-                        .await?;
-                    let capabilities = initialized.agent_capabilities;
-                    let (session_id, options) = match opening {
-                        Opening::New => {
-                            let session = connection
-                                .send_request(NewSessionRequest::new(directory))
-                                .block_task()
-                                .await?;
-                            (session.session_id, session.config_options)
-                        }
-                        Opening::Resume(AgentSessionId(id))
-                            if capabilities.session_capabilities.resume.is_some() =>
-                        {
-                            let session_id = SessionId::new(id);
-                            let resumed = connection
-                                .send_request(ResumeSessionRequest::new(
-                                    session_id.clone(),
-                                    directory,
-                                ))
-                                .block_task()
-                                .await?;
-                            (session_id, resumed.config_options)
-                        }
-                        Opening::Resume(AgentSessionId(id)) if capabilities.load_session => {
-                            let session_id = SessionId::new(id);
-                            replaying.store(true, Ordering::SeqCst);
-                            let loaded = connection
-                                .send_request(LoadSessionRequest::new(
-                                    session_id.clone(),
-                                    directory,
-                                ))
-                                .block_task()
-                                .await;
-                            replaying.store(false, Ordering::SeqCst);
-                            (session_id, loaded?.config_options)
-                        }
-                        Opening::Resume(_) => {
-                            let _ = refused.send(Error::CannotResume);
-                            return Err(agent_client_protocol::Error::internal_error()
-                                .data("cannot resume"));
-                        }
-                    };
-                    let options = options.unwrap_or_default();
-                    let mut current = current_model(&options);
-                    if let Some(wanted) = &model {
-                        match choose_model(&options, wanted) {
-                            Ok((option, value)) => {
-                                let set = connection
-                                    .send_request(SetSessionConfigOptionRequest::new(
-                                        session_id.clone(),
-                                        option,
-                                        &*value.0,
-                                    ))
-                                    .block_task()
-                                    .await?;
-                                // An agent that leaves its options out of the answer runs the
-                                // model it was set to.
-                                current = current_model(&set.config_options)
-                                    .or_else(|| Some(value.0.to_string()));
-                            }
-                            Err(error) => {
-                                let _ = refused.send(error);
-                                return Err(agent_client_protocol::Error::internal_error()
-                                    .data("unknown model"));
-                            }
-                        }
-                    }
-                    let _ = ready.send((session_id.clone(), current));
-                    while let Some(turn) = incoming.recv().await {
-                        // A cancel asked for while no turn ran, or too late for the last one,
-                        // is not meant for this turn; one since it was asked for is.
-                        let cancelled_early =
-                            *cancelled_turn.borrow_and_update() != turn.cancels_before;
-                        said.lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner())
-                            .clear();
-                        calls.store(0, Ordering::SeqCst);
-                        *heard_at
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner()) =
-                            tokio::time::Instant::now();
-                        unaccepted.store(true, Ordering::SeqCst);
-                        let request = connection
-                            .send_request(PromptRequest::new(
-                                session_id.clone(),
-                                vec![ContentBlock::Text(TextContent::new(turn.prompt))],
-                            ))
-                            .block_task();
-                        tokio::pin!(request);
-                        // Sent after the prompt, which `send_request` has sent already.
-                        if cancelled_early {
-                            connection
-                                .send_notification(CancelNotification::new(session_id.clone()))?;
-                        }
-                        // A turn whose transcript cannot be written, or whose agent went silent,
-                        // fails: nobody could follow it, or it hangs.
-                        let response = loop {
-                            tokio::select! {
-                                response = &mut request => break response.map_err(Error::from),
-                                Ok(()) = cancelled_turn.changed() => {
-                                    connection.send_notification(
-                                        CancelNotification::new(session_id.clone()),
-                                    )?;
-                                }
-                                Ok(_) = transcript_failed.wait_for(|failed| *failed) => {
-                                    break Err(match writer_of_turns.finish() {
-                                        Err(error) => Error::Transcript(error),
-                                        Ok(()) => Error::Ended,
-                                    });
-                                }
-                                () = tokio::time::sleep(silence_check) => {
-                                    let heard = *heard_at
-                                        .lock()
-                                        .unwrap_or_else(|poisoned| poisoned.into_inner());
-                                    if asking.load(Ordering::SeqCst) == 0
-                                        && heard.elapsed() >= silence_limit
-                                    {
-                                        break Err(Error::Silent(silence_limit));
-                                    }
-                                }
-                            }
-                        };
-                        let text = std::mem::take(
-                            &mut *said.lock().unwrap_or_else(|poisoned| poisoned.into_inner()),
-                        );
-                        let failed = response.is_err();
-                        if unaccepted.swap(false, Ordering::SeqCst) && !failed {
-                            answer_acceptor.send_modify(|turns| *turns += 1);
-                        }
-                        let _ = turn
-                            .reply
-                            .send(response.map(|response| (response.stop_reason, text)));
-                        // The agent is left mid-turn: it is not prompted again.
-                        if failed {
-                            break;
-                        }
-                    }
-                    Ok(())
-                })
-                .await;
-            writer.finish()?;
-            Ok(outcome?)
+            let shared = connected;
+            let connection: agent_client_protocol::BoxFuture<'_, _> = match protocol {
+                Protocol::V1 => Box::pin(
+                    client_v1(Arc::clone(&shared), driver, permissions).connect_to(start_agent()),
+                ),
+                Protocol::V2 => {
+                    let (v1_shared, v1_driver, v1_permissions) = (
+                        Arc::clone(&shared),
+                        Arc::clone(&driver),
+                        Arc::clone(&permissions),
+                    );
+                    let v2_shared = Arc::clone(&shared);
+                    Box::pin(
+                        Client
+                            .protocol_connector()
+                            .with_v1(move || {
+                                client_v1(
+                                    Arc::clone(&v1_shared),
+                                    Arc::clone(&v1_driver),
+                                    Arc::clone(&v1_permissions),
+                                )
+                            })
+                            .with_v2(move || {
+                                client_v2(
+                                    Arc::clone(&v2_shared),
+                                    Arc::clone(&driver),
+                                    Arc::clone(&permissions),
+                                )
+                            })
+                            .connect_to(start_agent),
+                    )
+                }
+            };
+            // The connection ends with its turns, or with the agent.
+            let outcome = tokio::select! {
+                ended = connection => ended.map_err(Error::from),
+                Ok(outcome) = finished => outcome,
+            };
+            shared.transcript.finish()?;
+            outcome
         });
 
         // Given up before it opened, the start drops the task and with it the agent.
         let mut task = AgentTask(Some(task));
-        match opened.await {
-            Ok((session, model)) => Ok(Self {
-                session: AgentSessionId(session.0.to_string()),
-                model,
+        match opening.await {
+            Ok(Ok(opened)) => Ok(Self {
+                session: opened.session,
+                model: opened.model,
+                protocol: opened.protocol,
                 turns,
-                cancel,
-                accepted,
-                blocks,
+                shared,
                 task,
             }),
+            Ok(Err(error)) => Err(error),
             Err(_) => {
                 let finished = task.0.take().expect("the task is there until here").await;
                 Err(match finished {
-                    Ok(Err(error)) => refusal.try_recv().unwrap_or(error),
+                    Ok(Err(error)) => error,
                     Ok(Ok(())) => Error::ExitedBeforeOpen,
                     Err(_) => Error::Panicked,
                 })
@@ -734,6 +1287,11 @@ impl Conversation {
         self.model.as_deref()
     }
 
+    /// The version of ACP the agent and wf agreed on.
+    pub fn protocol(&self) -> Protocol {
+        self.protocol
+    }
+
     /// Sends a prompt and waits for the turn to end.
     pub async fn prompt(&mut self, prompt: impl Into<String>) -> Result<StopReason, Error> {
         self.reply(prompt).await.map(|(stop, _)| stop)
@@ -748,30 +1306,31 @@ impl Conversation {
         let turn = Turn {
             prompt: prompt.into(),
             reply,
-            cancels_before: *self.cancel.borrow(),
+            cancels_before: *self.shared.cancel.borrow(),
         };
         self.turns.send(turn).await.map_err(|_| Error::Ended)?;
         answer.await.map_err(|_| Error::Ended)?
     }
 
-    /// Asks the agent to stop the turn that is running, and answers a permission request it
-    /// waits on with `cancelled`. The turn then ends with [`StopReason::Cancelled`]. A cancel
-    /// that comes while no turn runs cancels nothing.
+    /// Asks the agent to stop the turn that is running. The turn then ends with
+    /// [`StopReason::Cancelled`]. A permission request it waits on is answered `cancelled`: in
+    /// v1 by wf at once, in v2 once the agent withdraws it. A cancel that comes while no turn
+    /// runs cancels nothing.
     pub fn cancel(&self) -> CancelHandle {
-        CancelHandle(Arc::clone(&self.cancel))
+        CancelHandle(Arc::clone(&self.shared))
     }
 
-    /// Counts the turns whose prompt the agent accepted: it took it up with its first update that
-    /// works on the turn, or answered it. A prompt that is sent is not yet accepted, as the agent
-    /// may never read it.
+    /// Counts the turns whose prompt the agent accepted. A prompt that is sent is not yet
+    /// accepted, as the agent may never read it. In v2 the agent accepts it with its answer, in
+    /// v1 with its first update that works on the turn, or its answer.
     pub fn accepted(&self) -> watch::Receiver<u64> {
-        self.accepted.subscribe()
+        self.shared.accepted.subscribe()
     }
 
     /// Counts the blocks of tool calls that ended in the turns so far: the agent wrote text again
     /// after one or more tool calls, or made [`BLOCK_CALLS`] without text between them.
     pub fn blocks(&self) -> watch::Receiver<u64> {
-        self.blocks.subscribe()
+        self.shared.blocks.subscribe()
     }
 
     /// Stops the agent and waits until it is gone, at most [`CLOSE_GRACE`]; an agent that takes
@@ -793,11 +1352,11 @@ impl Conversation {
 
 /// Cancels the turn of a conversation that is being prompted, from another task.
 #[derive(Clone)]
-pub struct CancelHandle(Arc<watch::Sender<u64>>);
+pub struct CancelHandle(Arc<Shared>);
 
 impl CancelHandle {
     pub fn cancel(&self) {
-        self.0.send_modify(|cancels| *cancels += 1);
+        self.0.cancel.send_modify(|cancels| *cancels += 1);
     }
 }
 
@@ -905,7 +1464,7 @@ mod tests {
 
 #[cfg(test)]
 mod model_tests {
-    use agent_client_protocol::v1::schema::SessionConfigSelect;
+    use agent_client_protocol::v1::schema::{SessionConfigSelect, SessionConfigSelectOption};
 
     use super::*;
 
@@ -941,16 +1500,16 @@ mod model_tests {
     #[test]
     fn a_model_is_found_by_value_or_by_name() {
         for wanted in ["haiku", "Haiku 5.5", "haiku 5.5"] {
-            let (option, value) = choose_model(&models(), wanted).unwrap();
-            assert_eq!(&*option.0, "model");
-            assert_eq!(&*value.0, "haiku");
+            let (option, value) = choose_model(&model_options(&models()), wanted).unwrap();
+            assert_eq!(option, "model");
+            assert_eq!(value, "haiku");
         }
     }
 
     #[test]
     fn an_unknown_model_lists_what_the_agent_offers() {
         let Err(Error::UnknownModel { model, available }) =
-            choose_model(&models(), "claude-haiku-5-5")
+            choose_model(&model_options(&models()), "claude-haiku-5-5")
         else {
             panic!("expected the model to be refused");
         };
