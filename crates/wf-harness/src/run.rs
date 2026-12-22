@@ -482,14 +482,17 @@ pub enum Opening {
     Resume(AgentSessionId),
 }
 
-/// A version of ACP.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// A version of ACP, ordered from the oldest.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Protocol {
-    /// What is spoken unless both sides choose v2.
-    #[default]
+    /// What is spoken to an agent that offers only v1, or to a harness the machine config sends
+    /// back to it.
     V1,
-    /// In preview, as the SDK has it behind `unstable_protocol_v2`.
+    /// The default. It is unstable upstream, behind the SDK's `unstable_protocol_v2`, and may
+    /// change in a minor release of the SDK; `agent-client-protocol` is pinned to its minor
+    /// version so that wf's side changes only when the SDK is updated on purpose.
+    #[default]
     V2,
 }
 

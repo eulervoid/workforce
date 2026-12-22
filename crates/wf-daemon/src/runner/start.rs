@@ -122,6 +122,7 @@ impl Daemon {
             TaskEntry::Archived(_) => return Err(SessionError::Archived(item)),
         };
         let transcripts = self.launch.data_dir.transcripts(&workforce);
+        let protocol = machine_config.acp.protocol_of(&definition.harness);
         Ok(Setup {
             workforce,
             principal,
@@ -138,7 +139,7 @@ impl Daemon {
             target: policy.merge.target.clone(),
             transcripts,
             prepare: machine_config.prepare,
-            protocol: machine_config.acp.protocol,
+            protocol,
         })
     }
 
@@ -530,6 +531,6 @@ pub(super) struct Setup {
     pub(super) transcripts: PathBuf,
     /// What prepares a repository made for the session, as the machine config says.
     pub(super) prepare: Option<PrepareConfig>,
-    /// The highest version of ACP to speak to the harness, as the machine config says.
+    /// The highest version of ACP to speak to the harness, as the machine config says for it.
     pub(super) protocol: wf_harness::Protocol,
 }

@@ -2373,6 +2373,8 @@ async fn a_session_whose_agent_cannot_reopen_it_is_interrupted_after_a_restart()
     let mut setup = World::without_daemon(&[("coder", "say started\nhang\n")]);
     setup.reopens = "";
     let mut world = setup.start_daemon().await;
+    // In v2 the fake agent always offers to resume.
+    world.machine_config("[acp]\nprotocol = \"v1\"\n");
     let item = world.wf.add(&["--title", "Lost on restart"]);
     start_session(&world, &item);
     world
@@ -5937,9 +5939,6 @@ async fn a_starting_daemon_stops_what_a_session_that_ended_meanwhile_left_runnin
         .await;
 }
 
-/// Has the daemon speak ACP v2 to the agents of the sessions it starts from now on.
-const ACP_V2: &str = "[acp]\nprotocol = \"v2\"\n";
-
 /// A background command that runs until `release` exists, and ends by itself after half a minute
 /// if it never does.
 fn until_released(release: &Path) -> String {
@@ -5973,7 +5972,6 @@ async fn a_turn_that_leaves_work_in_the_background_waits_for_it_then_goes_on() {
         until_released(&release)
     ))
     .await;
-    world.machine_config(ACP_V2);
     let item = world.wf.add(&["--title", "Tests in the background"]);
     let session = start_agent(&world, &item).await;
     world
@@ -6032,7 +6030,6 @@ async fn stopping_a_session_that_waits_on_background_work_cancels_it() {
         until_released(&directory.path().join("release"))
     ))
     .await;
-    world.machine_config(ACP_V2);
     let item = world.wf.add(&["--title", "Stopped in the background"]);
     let session = start_agent(&world, &item).await;
     world
@@ -6061,7 +6058,6 @@ async fn stopping_a_session_that_waits_on_background_work_cancels_it() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_v2_agent_that_reports_no_background_work_is_nudged_and_released_as_before() {
     let world = World::new("").await;
-    world.machine_config(ACP_V2);
     let item = world.wf.add(&["--title", "Idle in v2"]);
     let session = start_session(&world, &item);
     let ended = world.ended_session().await;

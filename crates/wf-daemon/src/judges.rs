@@ -187,7 +187,7 @@ impl WorkforceJudges {
             START_WITHIN,
             Launch {
                 agent: command,
-                protocol: machine_config.acp.protocol,
+                protocol: machine_config.acp.protocol_of(&definition.harness),
                 opening: Opening::New,
                 model: definition.model.clone(),
                 directory,
