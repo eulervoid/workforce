@@ -8,7 +8,7 @@ use wf_core::hlc::Hlc;
 use wf_core::id::{CommentId, EventId, HashId, ItemId, SessionId, TaskId, WorkforceId};
 use wf_core::identity::Actor;
 use wf_core::item::{TaskEntry, TaskState};
-use wf_core::lifecycle::{AfterEnd, Closing, Finish, Interruption, SessionEnd};
+use wf_core::lifecycle::{AfterEnd, Closing, ClosingNote, Finish, Interruption, SessionEnd};
 use wf_core::session::{CommitId, SessionRole};
 use wf_core::state::State;
 use wf_vcs::{GitCli, Import, ImportMode, VcsError, item_branch, item_repository};
@@ -62,17 +62,16 @@ impl Daemon {
             .await
     }
 
-    /// The comment `actor` wrote on `item` with this `note` since `since`, when the session
-    /// started, if an earlier try of the end did. A daemon comment carries no session, so only
-    /// the time keeps one of an earlier session with the same text from counting.
+    /// The comment on `item` that an earlier try of the end wrote for `note`, if one did, after
+    /// `since`, when the session started. A comment by the daemon or the principal carries no
+    /// session, so only the time keeps one of an earlier session with the same text from counting.
     async fn written_note(
         &self,
         loaded: &Loaded,
         state: &State,
         item: TaskId,
         since: Hlc,
-        actor: &Actor,
-        note: &str,
+        note: &ClosingNote,
     ) -> Result<Option<CommentId>, SessionError> {
         let Some(TaskEntry::Live(live)) = state.task(item) else {
             return Ok(None);
@@ -81,10 +80,12 @@ impl Daemon {
             .item()
             .comments()
             .iter()
-            .filter(|(_, comment)| &comment.by == actor && comment.at > since)
+            .filter(|(_, comment)| {
+                comment.by == note.by && comment.kind == note.kind && comment.at > since
+            })
             .map(|(id, _)| *id)
             .collect();
-        let note = note.to_string();
+        let note = note.text.clone();
         let found = loaded
             .storage
             .with(move |replica| {
@@ -222,7 +223,7 @@ impl Daemon {
         // after a failed write finds what an earlier try wrote and goes on from there.
         let because = match note {
             Some(note) => match self
-                .written_note(loaded, &state, item, folded.started().hlc, &actor, &note)
+                .written_note(loaded, &state, item, folded.started().hlc, &note)
                 .await?
             {
                 Some(written) => Some(written),
@@ -230,8 +231,11 @@ impl Daemon {
                     let written = self
                         .author(
                             loaded,
-                            actor.clone(),
-                            EventBody::Commented(Commented::plain(item.into(), note)),
+                            note.by,
+                            EventBody::Commented(Commented {
+                                kind: note.kind,
+                                ..Commented::plain(item.into(), note.text)
+                            }),
                         )
                         .await?;
                     Some(CommentId::from(written.id()))

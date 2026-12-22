@@ -369,6 +369,7 @@ impl State {
                 {
                     session.ended = Some(Ended {
                         reason: ended.reason,
+                        because: ended.because,
                         stamp,
                     });
                 }

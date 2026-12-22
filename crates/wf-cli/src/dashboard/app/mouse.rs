@@ -457,16 +457,18 @@ impl App {
     /// that none throws the text away.
     fn wheel_passes(&self) -> bool {
         match &self.prompt {
-            Some(Prompt::Answer { .. } | Prompt::Comment { .. } | Prompt::LineComment { .. }) => {
-                true
-            }
+            Some(
+                Prompt::Answer { .. }
+                | Prompt::Comment { .. }
+                | Prompt::LineComment { .. }
+                | Prompt::Stop { .. },
+            ) => true,
             None
             | Some(
                 Prompt::Filter { .. }
                 | Prompt::Verdict { .. }
                 | Prompt::Choose(_)
                 | Prompt::Set(_)
-                | Prompt::Stop { .. }
                 | Prompt::Keys { .. },
             ) => self.mouse_passes(),
         }

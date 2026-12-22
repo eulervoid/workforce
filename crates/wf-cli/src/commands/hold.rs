@@ -6,6 +6,7 @@ use wf_core::event::{EventBody, HoldLifted, HoldPlaced};
 use wf_core::hold::HoldScope;
 use wf_core::id::SessionId;
 use wf_core::identity::DeviceKey;
+use wf_core::lifecycle::AfterStop;
 use wf_core::state::State;
 
 use super::{Done, emit};
@@ -47,7 +48,7 @@ pub(super) fn hold(json: bool, workspace: &mut Workspace, args: HoldArgs) -> any
     // Placed first, so that nothing starts in the slots the stopped sessions free.
     let event = workspace.author(EventBody::HoldPlaced(HoldPlaced { scope, note }))?;
     for session in &stopping {
-        workspace.stop_session(*session)?;
+        workspace.stop_session(*session, AfterStop::Hold)?;
     }
     let mut message = format!("held {held}; `wf resume` lets work go on");
     if !stopping.is_empty() {

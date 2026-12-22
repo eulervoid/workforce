@@ -16,7 +16,7 @@ use wf_core::encoding;
 use wf_core::event::{DeviceProfile, Event, EventBody, MemberAccepted};
 use wf_core::id::{EventId, ItemId, SessionId, TaskId, WorkforceId};
 use wf_core::identity::{AgentId, DeviceKey, Signed};
-use wf_core::lifecycle::Finish;
+use wf_core::lifecycle::{AfterStop, Finish};
 use wf_core::name::{AgentName, ReviewStepName};
 use wf_core::session::{CommentSnapshot, CommitId, GitOid};
 use wf_harness::Permission;
@@ -142,8 +142,12 @@ pub enum Call {
     /// Ends the session the connection acts for after the agent's turn, as the agent says, and
     /// applies what follows from it to its item; answered with an [`EndAnswer`].
     EndSession { finish: Finish },
-    /// Stops a live session of this machine now, for the principal; answered with `()`.
-    StopSession(SessionId),
+    /// Stops a live session of this machine now, for the principal; `after` says what keeps its
+    /// item from starting again. Answered with `()`.
+    StopSession {
+        session: SessionId,
+        after: AfterStop,
+    },
     /// The permission requests that sessions of this machine wait to have answered, as
     /// `Vec<HeldPermission>`.
     Permissions,
@@ -503,7 +507,7 @@ mod tests {
             Call::Presence => "Presence",
             Call::StartSession { .. } => "StartSession",
             Call::EndSession { .. } => "EndSession",
-            Call::StopSession(_) => "StopSession",
+            Call::StopSession { .. } => "StopSession",
             Call::Permissions => "Permissions",
             Call::AnswerPermission { .. } => "AnswerPermission",
             Call::MachineFaults => "MachineFaults",
@@ -584,7 +588,12 @@ mod tests {
                     note: Some("done".into()),
                 },
             },
-            Call::StopSession(SessionId::from_bytes([3; 32])),
+            Call::StopSession {
+                session: SessionId::from_bytes([3; 32]),
+                after: AfterStop::Block {
+                    note: Some("wrong approach".into()),
+                },
+            },
             Call::Permissions,
             Call::AnswerPermission {
                 session: SessionId::from_bytes([3; 32]),
@@ -751,8 +760,8 @@ mod tests {
         ),
         (
             "StopSession",
-            68,
-            "4kxwkiml4v6czwaeeicj3kwxlrr6knlswciszwploj76m4agziza",
+            85,
+            "2nuaf2nxvoexrn6thekjcr6fwj4dywq35ii6kgtcldq2mtveik3a",
         ),
         (
             "Permissions",
@@ -830,8 +839,8 @@ mod tests {
     const GOLDEN_REPLIES: [(&str, usize, &str); 12] = [
         (
             "State",
-            21060,
-            "yrljis2gqilsod2ffsl4iiyos2rojueudey7a5s7jozgio32hiwa",
+            21063,
+            "okxwnlzpzkbycagqgnoi4qe4iwqo5aepmccqiixge6525qymrida",
         ),
         (
             "Permissions",

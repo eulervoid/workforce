@@ -587,9 +587,11 @@ pub enum Prompt {
     Choose(Choice),
     /// Which values a set of an item has.
     Set(SetInput),
-    /// Whether to stop a session, which costs the agent what it has not written down.
+    /// Why to stop a session, which costs the agent what it has not written down: enter stops
+    /// it, with nothing typed too.
     Stop {
         session: SessionId,
+        input: Input,
     },
     /// The keys, scrolled by the keys that scroll a text, until any other key is pressed.
     Keys {
@@ -702,6 +704,7 @@ impl App {
             | Prompt::Answer { input, .. }
             | Prompt::Comment { input, .. }
             | Prompt::LineComment { input, .. }
+            | Prompt::Stop { input, .. }
             | Prompt::Set(SetInput { search: input, .. }),
         ) = &mut self.prompt
         else {
@@ -950,10 +953,17 @@ impl App {
                 (Some(Prompt::Choose(choice)), None)
             }
             Prompt::Set(input) => self.set_key(input, key),
-            Prompt::Stop { session } => match key.code {
-                KeyCode::Char('y') => (None, Some(Effect::StopSession { session })),
-                KeyCode::Char('n') | KeyCode::Esc => (None, None),
-                _ => (Some(Prompt::Stop { session }), None),
+            Prompt::Stop { session, mut input } => match key.code {
+                KeyCode::Enter => {
+                    let note =
+                        Some(input.value().trim().to_owned()).filter(|note| !note.is_empty());
+                    (None, Some(Effect::StopSession { session, note }))
+                }
+                KeyCode::Esc => (None, None),
+                _ => {
+                    input.handle_event(&TerminalEvent::Key(key));
+                    (Some(Prompt::Stop { session, input }), None)
+                }
             },
             Prompt::Keys { scroll } => match scroll.key(key, self.page()) {
                 Some(scroll) => (Some(Prompt::Keys { scroll }), None),

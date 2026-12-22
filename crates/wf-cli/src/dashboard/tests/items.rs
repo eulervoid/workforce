@@ -350,7 +350,7 @@ fn item_keys_act_on_the_selected_item() {
 }
 
 #[test]
-fn a_session_is_stopped_only_when_confirmed() {
+fn a_session_is_stopped_with_a_reason_that_may_stay_empty() {
     let mut app = app();
     let coder = SessionId::from_bytes([11; 32]);
     press(&mut app, KeyCode::Char('j'));
@@ -359,12 +359,26 @@ fn a_session_is_stopped_only_when_confirmed() {
     assert_eq!(app.now.selection.get(), Some(&NowRow::Session(coder)));
     assert_eq!(press(&mut app, KeyCode::Char('x')), None);
     insta::assert_snapshot!("stop", screen(&mut app, 60, 6));
-    assert_eq!(press(&mut app, KeyCode::Char('n')), None);
+    assert_eq!(press(&mut app, KeyCode::Esc), None);
     assert!(app.prompt.is_none());
     press(&mut app, KeyCode::Char('x'));
     assert_eq!(
-        press(&mut app, KeyCode::Char('y')),
-        Some(Effect::StopSession { session: coder })
+        press(&mut app, KeyCode::Enter),
+        Some(Effect::StopSession {
+            session: coder,
+            note: None
+        })
+    );
+    press(&mut app, KeyCode::Char('x'));
+    for character in "wrong crate".chars() {
+        assert_eq!(press(&mut app, KeyCode::Char(character)), None);
+    }
+    assert_eq!(
+        press(&mut app, KeyCode::Enter),
+        Some(Effect::StopSession {
+            session: coder,
+            note: Some("wrong crate".to_owned())
+        })
     );
 }
 

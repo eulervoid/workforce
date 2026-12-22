@@ -729,7 +729,7 @@ it with one session.
   why; a stop meanwhile ends it, and a repository not prepared is removed, so the next start makes
   and prepares it again.
 * `SessionEnded{session, reason, because}`. `because` names the comment that says why, written just
-  before (the agent's note, or how it failed).
+  before (the agent's note, how it failed, or the blocker of a stop).
 
 | Reason | Ends when |
 |---|---|
@@ -752,6 +752,18 @@ reopens a task that moved on. Ends are split by who decides them: a `Finish` (su
 verdict, answer, diagnosis) is the agent's, and waits up to 20 s for its turn to end, since the
 command it ran waits for the answer; an `Interruption` (stop, moved on, timeout, failure, giving up,
 machine fault) is the daemon's and acts at once.
+
+**A stop holds the item.** Whoever stops a session wants the work to stop, so `wf session stop
+[--note <text>]` and `x` in the dashboard leave a blocker on its item: a comment by the principal who
+stopped it that mentions them first, so that it waits in their inbox and no supervisor answers it. It
+is written before the end, whose `because` names it, so nothing starts in between. The blocker keeps
+work from starting as any does. The other roles start on items with open blockers, so for them the
+end counts: while the blocker it names is open, no session starts on the item in the role that was
+stopped, for a review in the step of that name, not even by hand (`State::stop_blocker`). `wf comment
+<item> "..." --resolve <blocker>` frees the item, and the next brief has the comment. A stop leaves no
+blocker where nothing would start again: on work that moved on (to draft, review, done or cancelled),
+on a review of an item no longer in review, and on an archived item. Nor does `wf hold --stop`, whose
+hold keeps the items until `wf resume`.
 
 **Claims.** A session claims what it alone may work on: a work session the task's work, a review
 session its step of the submitted commit, a supervise session the task's open blockers, a diagnose
@@ -899,9 +911,9 @@ still starts one, as the principal decides.
 `HoldPlaced{scope, note}` places one and `HoldLifted{hold}` lifts it by its id, so concurrent places
 and lifts never cancel the wrong one. Several holds can stand at once, and work goes on when the last
 is lifted. `wf hold [--device [<device>]] [--note <text>] [--stop]` places one, on this device for a
-bare `--device`; `--stop` also stops the live sessions of this device it covers, as `wf session stop`
-does (a device stops only its own sessions). `wf resume [--device [<device>]]` lifts every hold of the
-scope. `wf status` and the dashboard say which holds stand, by whom, since when and why.
+bare `--device`; `--stop` also stops the live sessions of this device it covers (a device stops only
+its own sessions), without the blockers `wf session stop` leaves, so `wf resume` lets the items go on.
+`wf resume [--device [<device>]]` lifts every hold of the scope. `wf status` and the dashboard say which holds stand, by whom, since when and why.
 
 ### Briefs
 
@@ -1676,6 +1688,8 @@ Both stay **open** until a later comment resolves them.
   either answers (a comment resolving the blocker) or escalates (a new blocker mentioning the
   principal that resolves the old one), which ends the session `Supervised`. A blocker that mentions
   an agent gets a supervise session for that agent. Blockers waiting on a principal are in `wf inbox`.
+* Stopping a session leaves a blocker on its item that mentions the principal who stopped it, and
+  resolving it lets the item go on (section 9).
 * **Resolving:** any comment can resolve open blockers and change requests of its item, including a
   blocker or change request (an escalation), and may have empty text. `--resolve-blockers` and
   `--resolve-change-requests` expand to the ids open when the command runs, and the event stores those,
@@ -2300,7 +2314,7 @@ wf check [<name>...]
 wf inbox
 wf agent add | list | show | edit | remove;  wf harness models <harness>
 wf target adopt <commit>
-wf session start [--step <name>] [--watch] | list [--live] | show | stop | watch | allow | deny
+wf session start [--step <name>] [--watch] | list [--live] | show | stop [--note <text>] | watch | allow | deny
 wf work brief | submit | release                            # agents, inside a session
 wf permissions test [--command <cmd>]
 wf daemon start | stop | restart | status | log | run

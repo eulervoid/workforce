@@ -120,8 +120,19 @@ Without `--agent`, the policy's `default_agent` is used (see [policy.md](policy.
 takes the `--full` and `--raw` of `wf session watch`.
 
 ```sh
-wf session stop s4k2             # stop it; the item goes back to open
+wf session stop s4k2 --note "wrong crate"    # stop it, and hold its item with a blocker
 ```
+
+```
+stopped session s4k2ab; blocker q4tz holds #k3f7ab
+`wf comment k3f7ab "..." --resolve q4tz` lets work on it go on
+```
+
+The item stays held until you resolve the blocker, so nothing starts again on what you stopped: not
+the work, nor a review step, a supervisor or a diagnosis. The blocker is yours and waits in your
+inbox; no supervisor answers it. The comment that resolves it is in the brief of the next session, so
+say there what to do differently. `--note` says why you stopped it, and may be left out. A session
+whose item you moved on already, such as to done or back to draft, leaves no blocker.
 
 ## Pausing work
 
@@ -133,10 +144,12 @@ still merges, and `wf session start` by hand still starts one.
 wf hold --note "cutting the release"     # every machine; open items read `held`
 wf hold --device                         # only this machine; others go on
 wf hold --device laptop                  # another machine of yours, by name or key
-wf hold --stop                           # also stop the sessions of this machine, as `wf session stop`
+wf hold --stop                           # also stop the sessions of this machine
 wf resume                                # lift every hold on the workforce
 wf resume --device                       # lift every hold on this machine
 ```
+
+`--stop` leaves no blockers: the hold keeps the items, and they go on after `wf resume`.
 
 Any member holds the workforce; only its principal holds a machine. Several holds can stand at
 once, and work goes on once the last is lifted. `wf status` and a line above the dashboard's tabs

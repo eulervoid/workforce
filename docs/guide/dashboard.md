@@ -137,7 +137,7 @@ session that is open.
 | `R` | in the diff: review, as `v` does elsewhere, sending the comments written on lines with the verdict |
 | `p` | in the diff: show it through git instead, with your pager and diff config, such as delta |
 | `s` | start a session on the item (pick the agent), or release a draft |
-| `x` | stop the session (asks `y/n`) |
+| `x` | stop the session: asks why, which may stay empty; `enter` stops it, `esc` does not. A blocker then holds its item until you answer it with `r` |
 | `m` | move the item to another state (pick it) |
 | `c` | comment on the item |
 | `e` | edit the item in `$EDITOR` |
@@ -155,8 +155,8 @@ session that is open.
 Answering a blocker posts a comment that resolves it. Requesting changes in a review writes one change
 request per line you write, then the verdict; the item goes back to the agent.
 
-While you write a comment, an answer or a comment on lines, the wheel still scrolls the detail above,
-so you can read again what you are answering; clicks do nothing until the footer closes. `esc` keeps
+While you write a comment, an answer, a comment on lines or why you stop a session, the wheel still
+scrolls the detail above, so you can read again what you are answering; clicks do nothing until the footer closes. `esc` keeps
 what you typed: the next time you write the same (on the same item, blocker or lines), `↑` in the
 empty footer brings it back, as a shell brings back the last command. Sending it drops it, and none
 is kept once the dashboard quits. `esc` while editing a draft of the review with `e` leaves the
@@ -375,7 +375,7 @@ wf session list                  # live sessions first; --live for only those
 wf session show <session>        # one session
 wf session watch <item>          # the transcript of the item's latest session, followed
 wf session watch <session>       # or of one session
-wf session stop <session>        # stop it; the item goes back to open
+wf session stop <session>        # stop it, and hold its item with a blocker; --note says why
 ```
 
 `wf session watch` renders the agent's markdown, shows thoughts dimmed, and shows tool results,

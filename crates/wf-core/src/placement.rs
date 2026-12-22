@@ -84,7 +84,8 @@ impl State {
     /// What `agent` would start on `device`, in the order the dispatcher takes it: reviews, then
     /// blockers to supervise, then work to diagnose, then work in dispatch order. Nothing when the
     /// device or the agent has no free slot, or a hold on the workforce or the device stands, and
-    /// nothing on a task whose bundle holds it.
+    /// nothing on a task whose bundle holds it or in a role that was stopped on it
+    /// ([`State::stop_blocker`]).
     /// What only `expired` sessions hold is free to take over.
     pub fn startable(
         &self,
@@ -119,6 +120,7 @@ impl State {
                 self.task_including_archived(*item)
                     .is_none_or(|task| self.held_by_bundle(task).is_none())
             })
+            .filter(|(item, role)| self.stop_blocker(*item, role).is_none())
             .collect()
     }
 

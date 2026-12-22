@@ -6,14 +6,14 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use crate::event::CommentKind;
-use crate::graph::DependencyGraph;
+use crate::graph::{Blocked, DependencyGraph};
 use crate::hlc::Hlc;
-use crate::id::{CommentId, SessionId, TaskId};
+use crate::id::{CommentId, HashId, SessionId, TaskId};
 use crate::identity::Actor;
 use crate::item::{Task, TaskEntry, TaskState};
 use crate::policy::MergeMode;
 use crate::review::{PendingMerge, ReviewStatus};
-use crate::session::{CommitId, EndReason, MachineFault, Outcome, SessionRole, Verdict};
+use crate::session::{CommitId, EndReason, MachineFault, Outcome, Session, SessionRole, Verdict};
 use crate::state::State;
 
 /// How an agent ends its session. The session ends after the agent's turn, and the agent writes
@@ -36,7 +36,7 @@ pub enum Finish {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Interruption {
     /// The principal stops it.
-    Stop,
+    Stop(AfterStop),
     /// Someone moved the item to a state where it waits, such as review, while the agent worked.
     MovedOn,
     /// It waited too long or ran too long.
@@ -57,18 +57,35 @@ pub enum Interruption {
     Outclaimed,
 }
 
+/// What keeps the item of a session that the principal stops from starting again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AfterStop {
+    /// A blocker by the principal, saying why, until a comment resolves it.
+    Block { note: Option<String> },
+    /// The hold the session is stopped for: nothing is written on the item.
+    Hold,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SessionEnd {
     Finish(Finish),
     Interruption(Interruption),
 }
 
-/// What is written when a session ends: the comment `note` by `actor`, then the end.
+/// The comment written just before a session ends, which says why it does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClosingNote {
+    pub by: Actor,
+    pub kind: CommentKind,
+    pub text: String,
+}
+
+/// What is written when a session ends: the comment `note`, then the end by `actor`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Closing {
     pub reason: EndReason,
     pub actor: Actor,
-    pub note: Option<String>,
+    pub note: Option<ClosingNote>,
     /// For a work session, where its branch is: what a submission hands in, `None` when the branch
     /// has no commits of its own.
     pub head: Option<CommitId>,
@@ -315,10 +332,14 @@ impl State {
                 None
             }
         };
-        let closing = |reason, actor, note| Closing {
+        let closing = |reason, actor: Actor, note: Option<String>| Closing {
             reason,
+            note: note.map(|text| ClosingNote {
+                by: actor.clone(),
+                kind: CommentKind::Plain,
+                text,
+            }),
             actor,
-            note,
             head,
         };
         Some(match end {
@@ -337,11 +358,38 @@ impl State {
                 }
             }
             SessionEnd::Interruption(interruption) => {
-                let by_daemon = Actor::Daemon(self.principal_of(&session.device())?);
+                let principal = self.principal_of(&session.device())?;
+                let by_daemon = Actor::Daemon(principal);
                 match interruption {
-                    Interruption::Stop | Interruption::MovedOn => {
-                        closing(EndReason::Cancelled, by_daemon, None)
+                    Interruption::Stop(AfterStop::Block { note })
+                        if self.may_start_again(session) =>
+                    {
+                        let stopped = format!(
+                            "{} stopped the {} session {} of {}",
+                            self.principal_label(&principal),
+                            session.role().name(),
+                            session.id().short(),
+                            session.agent().name,
+                        );
+                        let text = match note.as_deref().map(str::trim) {
+                            None | Some("") => format!("{stopped}."),
+                            Some(why) => format!("{stopped}: {why}"),
+                        };
+                        Closing {
+                            reason: EndReason::Cancelled,
+                            actor: by_daemon,
+                            // It mentions the principal first, so that it waits on them and not
+                            // on a supervisor, who would answer it.
+                            note: Some(ClosingNote {
+                                by: Actor::Principal(principal),
+                                kind: CommentKind::Blocker,
+                                text,
+                            }),
+                            head,
+                        }
                     }
+                    Interruption::Stop(AfterStop::Block { .. } | AfterStop::Hold)
+                    | Interruption::MovedOn => closing(EndReason::Cancelled, by_daemon, None),
                     Interruption::TimedOut => closing(EndReason::TimedOut, by_daemon, None),
                     Interruption::Interrupted => closing(EndReason::Interrupted, by_daemon, None),
                     Interruption::LeaseExpired => closing(EndReason::LeaseExpired, by_daemon, None),
@@ -377,6 +425,60 @@ impl State {
                 }
             }
         })
+    }
+
+    /// Whether another session could start on what `session` claims once it ends, as far as the
+    /// state of its item says: not on work that was moved on, such as to done or back to draft,
+    /// nor on a review of an item that is in review no more.
+    fn may_start_again(&self, session: &Session) -> bool {
+        match (session.role(), self.live_state(session.task())) {
+            (_, None) => false,
+            (SessionRole::Work, Some(state)) => match state {
+                TaskState::Open | TaskState::Active => true,
+                TaskState::Draft | TaskState::Review | TaskState::Done | TaskState::Cancelled => {
+                    false
+                }
+            },
+            (SessionRole::Review { .. }, Some(state)) => state == TaskState::Review,
+            (SessionRole::Supervise | SessionRole::Diagnose, Some(_)) => true,
+        }
+    }
+
+    /// The open blocker that a stop left on `item` for sessions in `role`: while it is open, none
+    /// starts, not even by hand. A review step is told by its name, whatever commit it is of.
+    pub fn stop_blocker(&self, item: TaskId, role: &SessionRole) -> Option<CommentId> {
+        let Some(TaskEntry::Live(live)) = self.task(item) else {
+            return None;
+        };
+        let open = |id: &CommentId| {
+            live.item()
+                .comments()
+                .get(id)
+                .is_some_and(|comment| comment.kind == CommentKind::Blocker && comment.is_open())
+        };
+        self.sessions_of(item)
+            .filter(|session| match (session.role(), role) {
+                (
+                    SessionRole::Review { step: stopped, .. },
+                    SessionRole::Review { step: asked, .. },
+                ) => stopped == *asked,
+                (stopped, asked) => stopped == *asked,
+            })
+            .filter_map(|session| session.ended()?.because)
+            .find(open)
+    }
+
+    /// Refuses a session on `item` in `role` while the blocker of a stop holds it
+    /// ([`State::stop_blocker`]).
+    pub fn ensure_not_stopped(&self, item: TaskId, role: &SessionRole) -> Result<(), Blocked> {
+        match self.stop_blocker(item, role) {
+            Some(blocker) => Err(Blocked::Stopped {
+                task: item,
+                role: role.clone(),
+                blocker,
+            }),
+            None => Ok(()),
+        }
     }
 
     /// Where `item` goes when its reviewed work cannot be merged: back to `open` for a conflict,

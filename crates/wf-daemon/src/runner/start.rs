@@ -178,6 +178,7 @@ impl Daemon {
         if role == SessionRole::Work {
             state.ensure_unblocked(item)?;
         }
+        state.ensure_not_stopped(item, &role)?;
         let setup = self.setup(&state, workforce, agent, item, &role)?;
         let (presence, now_ms) = self.presence_now();
         let takeover = state.claimable(item, &role, self.device(), &presence, now_ms)?;

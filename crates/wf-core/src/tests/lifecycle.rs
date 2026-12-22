@@ -1,13 +1,15 @@
+use crate::event::CommentKind;
 use crate::id::{HashId, SessionId, TaskId};
 use crate::identity::Actor;
 use crate::item::{TaskEntry, TaskState};
 use crate::lifecycle::{
-    AfterEnd, AfterFailedChecks, AfterPullRequest, AtOrigin, Closing, Finish, Interruption,
-    MergeFailure, MergePlan, Mergeable, OriginWait, OriginWork, PullRequestState, SessionEnd,
-    TurnOutcome,
+    AfterEnd, AfterFailedChecks, AfterPullRequest, AfterStop, AtOrigin, Closing, ClosingNote,
+    Finish, Interruption, MergeFailure, MergePlan, Mergeable, OriginWait, OriginWork,
+    PullRequestState, SessionEnd, TurnOutcome,
 };
 use crate::session::{CommitId, EndReason, MachineFault, SessionRole, Verdict};
 use crate::state::State;
+use crate::supervision::WaitsOn;
 use crate::testing::*;
 use crate::told::{Told, Untold};
 use crate::validate::PolicyViolation;
@@ -402,7 +404,11 @@ fn an_agent_finish_is_written_by_the_agent_and_an_interruption_by_the_daemon() {
         Closing {
             reason: EndReason::Submitted,
             actor: by_agent.clone(),
-            note: Some("done".to_string()),
+            note: Some(ClosingNote {
+                by: by_agent.clone(),
+                kind: CommentKind::Plain,
+                text: "done".to_string(),
+            }),
             head: Some(commit()),
         }
     );
@@ -411,7 +417,9 @@ fn an_agent_finish_is_written_by_the_agent_and_an_interruption_by_the_daemon() {
         (released.reason, released.actor),
         (EndReason::Released, by_agent)
     );
-    let stopped = closing(SessionEnd::Interruption(Interruption::Stop));
+    let stopped = closing(SessionEnd::Interruption(Interruption::Stop(
+        AfterStop::Hold,
+    )));
     assert_eq!(
         (stopped.reason, stopped.actor, stopped.note),
         (EndReason::Cancelled, by_daemon.clone(), None)
@@ -420,9 +428,72 @@ fn an_agent_finish_is_written_by_the_agent_and_an_interruption_by_the_daemon() {
         because: "the harness exited".to_string(),
     }));
     assert_eq!(
-        failed.note.as_deref(),
+        failed.note.map(|note| note.text).as_deref(),
         Some("The session failed: the harness exited")
     );
+}
+
+fn stop(note: Option<&str>) -> SessionEnd {
+    SessionEnd::Interruption(Interruption::Stop(AfterStop::Block {
+        note: note.map(str::to_string),
+    }))
+}
+
+#[test]
+fn a_stop_leaves_a_blocker_by_the_principal_that_waits_on_them_and_not_on_a_supervisor() {
+    let mut scene = Scene::new();
+    scene.apply(define_supervisor("boss"));
+    let task = scene.item(create("work"));
+    let session = scene.start(task);
+    scene.apply(moved(task, TaskState::Active));
+
+    let silent = scene
+        .state
+        .closing(session, &stop(Some("  ")), None)
+        .unwrap();
+    let stopped = format!("@ada stopped the work session {} of coder", session.short());
+    assert_eq!(silent.note.unwrap().text, format!("{stopped}."));
+    let closing = scene
+        .state
+        .closing(session, &stop(Some("wrong crate, ask @grace")), None)
+        .unwrap();
+    assert_eq!(closing.actor, Actor::Daemon(scene.fixture.founder.key()));
+    let note = closing.note.unwrap();
+    assert_eq!(
+        note,
+        ClosingNote {
+            by: scene.fixture.founder_actor(),
+            kind: CommentKind::Blocker,
+            text: format!("{stopped}: wrong crate, ask @grace"),
+        }
+    );
+
+    scene.apply(blocker(task, &note.text));
+    let waits_on: Vec<_> = scene
+        .state
+        .open_blockers()
+        .into_iter()
+        .map(|blocker| blocker.waits_on)
+        .collect();
+    assert_eq!(waits_on, [WaitsOn::Principal(scene.fixture.founder.key())]);
+}
+
+#[test]
+fn a_stop_leaves_no_blocker_on_work_that_moved_on() {
+    for state in [
+        TaskState::Draft,
+        TaskState::Review,
+        TaskState::Done,
+        TaskState::Cancelled,
+    ] {
+        let mut scene = Scene::new();
+        let task = scene.item(create("work"));
+        let session = scene.start(task);
+        scene.apply(moved(task, state));
+        let closing = scene.state.closing(session, &stop(None), None).unwrap();
+        assert_eq!(closing.reason, EndReason::Cancelled);
+        assert_eq!(closing.note, None, "{state}");
+    }
 }
 
 const MACHINE_FAULTS: [MachineFault; 3] = [
@@ -512,10 +583,10 @@ fn giving_up_says_what_was_missing_and_quotes_the_agent_shortened() {
     let silent = gave_up("  ".to_string());
     assert_eq!(silent.reason, EndReason::Released);
     assert_eq!(
-        silent.note.as_deref(),
+        silent.note.map(|note| note.text).as_deref(),
         Some("Gave up: 3 turns in a row without a new commit.")
     );
-    let long = gave_up("é".repeat(700)).note.unwrap();
+    let long = gave_up("é".repeat(700)).note.unwrap().text;
     assert!(long.ends_with(&format!("{}…", "é".repeat(600))), "{long}");
 }
 
