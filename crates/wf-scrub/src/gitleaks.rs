@@ -88,7 +88,7 @@ struct LazyRegex {
 impl LazyRegex {
     fn new(pattern: String) -> Self {
         Self {
-            pattern: escape_braces(&pattern),
+            pattern: translated(&pattern),
             compiled: OnceLock::new(),
         }
     }
@@ -227,21 +227,30 @@ impl Allowed {
     }
 }
 
-/// `pattern` with a backslash before each `{` that begins no repetition: Go takes such a brace for
-/// itself, Rust for an error.
-fn escape_braces(pattern: &str) -> String {
+/// `pattern`, written for Go, as Rust reads it the same:
+/// - `\w`, `\d`, `\s` and `\b` know only ASCII, which also compiles many times faster;
+/// - a `{` that begins no repetition stands for itself, which Rust takes for an error.
+fn translated(pattern: &str) -> String {
     static REPETITION: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^\{[0-9]+(?:,[0-9]*)?\}").expect("a regex"));
-    let mut escaped = String::with_capacity(pattern.len());
-    let mut after_backslash = false;
-    for (at, character) in pattern.char_indices() {
-        if character == '{' && !after_backslash && !REPETITION.is_match(&pattern[at..]) {
-            escaped.push('\\');
+    let mut translated = String::with_capacity(pattern.len());
+    let mut characters = pattern.char_indices();
+    while let Some((at, character)) = characters.next() {
+        match character {
+            '\\' => match characters.next() {
+                // A class within a class adds to it.
+                Some((_, 'w')) => translated.push_str("[0-9A-Za-z_]"),
+                Some((_, 'd')) => translated.push_str("[0-9]"),
+                Some((_, 's')) => translated.push_str(r"[\t\n\f\r ]"),
+                Some((_, 'b')) => translated.push_str(r"(?-u:\b)"),
+                Some((_, escaped)) => translated.extend(['\\', escaped]),
+                None => translated.push('\\'),
+            },
+            '{' if !REPETITION.is_match(&pattern[at..]) => translated.push_str(r"\{"),
+            _ => translated.push(character),
         }
-        escaped.push(character);
-        after_backslash = character == '\\' && !after_backslash;
     }
-    escaped
+    translated
 }
 
 /// The name of a rule in words: `github-pat` is a `github token`.
