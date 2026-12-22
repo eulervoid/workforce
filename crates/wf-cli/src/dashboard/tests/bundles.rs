@@ -730,6 +730,72 @@ fn line_with(app: &mut App, width: u16, text: &str) -> String {
 }
 
 #[test]
+fn a_wide_list_names_the_bundle_of_each_task_in_a_column() {
+    let mut app = by_state_app(100);
+    insta::assert_snapshot!("bundle_column_titles", screen(&mut app, 100, 20));
+    let drawn = Drawn::of(&mut app, 100, 20);
+    let (column, row) = drawn.find("Plan for later");
+    assert_eq!(
+        drawn.style_at(column, row).add_modifier,
+        Style::from(theme::text_dimmed()).add_modifier
+    );
+    press(&mut app, KeyCode::Char('B'));
+    insta::assert_snapshot!("bundle_column_ids", screen(&mut app, 100, 20));
+}
+
+#[test]
+fn a_narrower_list_names_bundles_by_id_until_there_is_room_for_the_chosen_titles() {
+    let mut app = by_state_app(89);
+    insta::assert_snapshot!("bundle_column_narrow", screen(&mut app, 89, 20));
+    app.resize(90, 20);
+    assert!(line_with(&mut app, 90, "Write the plan").contains("Plan for later"));
+}
+
+#[test]
+fn a_list_without_room_for_bundles_leaves_their_column_out() {
+    for width in [60, 71] {
+        let mut app = by_state_app(width);
+        let line = line_with(&mut app, width, "Write the plan");
+        assert!(!line.contains("Plan for"), "{line}");
+        assert!(!line.contains("#feussk"), "{line}");
+    }
+}
+
+#[test]
+fn a_list_beside_a_detail_has_bundles_by_its_own_width_not_that_of_the_window() {
+    let mut app = by_state_app(160);
+    let shown = screen(&mut app, 160, 20);
+    assert!(!shown.contains("Several principals"), "{shown}");
+    // `H` folds the detail away.
+    press(&mut app, KeyCode::Char('H'));
+    let shown = screen(&mut app, 160, 20);
+    assert!(shown.contains("Several principals"), "{shown}");
+}
+
+#[test]
+fn no_column_shows_grouped_by_bundle_or_while_no_listed_task_is_in_a_bundle() {
+    let mut app = by_state_app(100);
+    let mut snapshot = with_bundles_by_state();
+    for group in &mut snapshot.items {
+        for task in &mut group.items {
+            task.bundle = None;
+        }
+    }
+    app.refresh(snapshot);
+    let shown = screen(&mut app, 100, 20);
+    assert!(!shown.contains("Several principals"), "{shown}");
+    // The title has the room up to the annotations.
+    assert!(shown.contains("the whole event stream"), "{shown}");
+    assert!(!shown.contains("B bundle"), "{shown}");
+
+    let mut app = by_state_app(100);
+    press(&mut app, KeyCode::Char('o'));
+    app.refresh(with_bundles_by_state());
+    let line = line_with(&mut app, 100, "Write the plan");
+    assert!(!line.contains("Plan for later"), "{line}");
+}
+
+#[test]
 fn a_dot_hides_the_finished_tasks_and_shows_them_again() {
     let mut app = by_state_app(100);
     let shown = screen(&mut app, 100, 20);

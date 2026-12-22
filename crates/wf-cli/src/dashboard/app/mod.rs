@@ -139,6 +139,22 @@ impl ReadinessFilter {
     }
 }
 
+/// How the Items tab names the bundle of each task, where there is room for either.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BundleName {
+    Title,
+    Id,
+}
+
+impl BundleName {
+    fn toggled(self) -> Self {
+        match self {
+            BundleName::Title => BundleName::Id,
+            BundleName::Id => BundleName::Title,
+        }
+    }
+}
+
 /// Whether the Items tab lists the finished tasks, those `done` or `cancelled`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FinishedTasks {
@@ -213,6 +229,8 @@ pub struct ItemsTab {
     pub filter: String,
     pub readiness: ReadinessFilter,
     pub finished: FinishedTasks,
+    /// How the bundle of each task is named, while they are not grouped by bundle.
+    pub bundle_name: BundleName,
     /// The items marked to be changed at once. While any is, the list is in its marking mode:
     /// the cursor moves without marking, and the keys that change items change these.
     pub marked: BTreeSet<TaskId>,
@@ -435,6 +453,7 @@ impl App {
                 filter: String::new(),
                 readiness: ReadinessFilter::All,
                 finished: FinishedTasks::Shown,
+                bundle_name: BundleName::Title,
                 marked: BTreeSet::new(),
                 extending: None,
             },
@@ -665,6 +684,15 @@ impl App {
     /// How many columns the list takes beside the detail.
     pub fn list_width(&self) -> u16 {
         (self.width * 2 / 5).min(64)
+    }
+
+    /// How many columns the list on screen has, beside the detail or in its place.
+    pub fn shown_list_width(&self) -> u16 {
+        match (self.is_wide(), self.split) {
+            (false, _) => self.width,
+            (true, Split::Both) => self.list_width(),
+            (true, Split::One) => self.width.saturating_sub(STRIP),
+        }
     }
 
     /// How many columns the text of a detail has: what the list or the strip leave of the
