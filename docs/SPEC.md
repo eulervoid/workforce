@@ -268,6 +268,25 @@ struct EventContent {
   restored from a backup. Both are admitted, stored, relayed and folded, so peers converge whatever
   they saw first; the device is flagged. A device whose own feed is flagged refuses to author.
 
+### What 0.1 promises about the log
+
+Every 0.1.x reads the log of every other 0.1.x: they all write event version 5. So within an event
+version:
+
+* The envelope and the layout of every body stay. An enum in a body only gains variants, at its end,
+  and a new body takes a new tag. A version that lacks one carries the event as an unknown body, and
+  counts what it says once wf is updated.
+* Admission does not get stricter for the bodies there are: a new restriction is an authoring check.
+  Otherwise a device that joins with the later version refuses an event its peers hold, and
+  everything written after it waits for good. (Replay, below, only helps a device that has the event.)
+
+Nothing is promised beyond that: a version after 0.1 may bring a new event version, and then does not
+open the store of an older one. A workforce of one principal gets there by signing its log again
+(below). **A workforce with several members cannot yet**: one feed of one device cannot hold the
+events of another principal, so `wf import --resign` refuses its log. It stays on the version it has,
+or starts a new workforce without its history. How it moves has to be settled before the first event
+version after 0.1 (section 17.7).
+
 ### Encoding: postcard
 
 Event ids hash the encoding and signatures cover it, so one value must have exactly one byte string,
@@ -2448,7 +2467,9 @@ when the daemon sends approved work back after a conflict. Keys are in `docs/gui
 6. Batching several approved items into one checked merge, if checks get slow. Not before it hurts.
 7. *Settled:* one tag per body, in its current layout; no version byte per body and no tags kept for
    older layouts. A change of a layout is a new event version, and a log of an older version is signed
-   again with `wf import --resign` (section 6) while the log is small and has one principal.
+   again with `wf import --resign` (section 6) while the log is small and has one principal. 0.1 keeps
+   the freedom to break the log after it: only 0.1.x versions promise to read each other's. *Open:*
+   how a workforce with several members gets to a new event version, to be settled before there is one.
 8. Prior art to read before M7: Radicle, p2panda, Keyhive, Matrix state resolution.
 9. *Settled:* checks never run outside the sandbox: at the merge, as at submission, they run in
    `[sandbox]`, so code that only another agent reviewed never runs with the principal's privileges.
