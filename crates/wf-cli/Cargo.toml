@@ -4,6 +4,7 @@ description = "The `wf` command: coordinates coding agents working on a git repo
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 

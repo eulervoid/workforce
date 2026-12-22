@@ -30,7 +30,7 @@ gemini --experimental-acp        # Gemini CLI
 Then build `wf`:
 
 ```sh
-git clone <this repository> workforce && cd workforce
+git clone https://github.com/eulervoid/workforce && cd workforce
 cargo install --locked --path crates/wf-cli   # installs `wf` into ~/.cargo/bin
 ```
 
