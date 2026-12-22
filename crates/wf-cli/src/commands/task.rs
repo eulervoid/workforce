@@ -541,6 +541,7 @@ fn show(json: bool, mode: Mode, workspace: &Workspace, id: TaskId) -> anyhow::Re
                 id,
                 wf_store::now_ms(),
             ));
+            detail.set_cannot_merge(state, &workspace.machine_faults()?);
             emit_paged(json, mode, &detail, render::item_detail)
         }
     }

@@ -1043,8 +1043,12 @@ mod cannot_merge_tests {
             ..crate::Intervals::default()
         })
         .await;
-        scene.signs_merges_as_configured();
         let signer = tempfile::tempdir().unwrap();
+        let notified = signer.path().join("notified");
+        scene.signs_merges_as_configured(&format!(
+            "[notify]\ncommand = [\"sh\", \"-c\", \"echo \\\"$0 $1\\\" >> '{}'\", \"{{kind}}\", \"{{item}}\"]\n",
+            notified.display()
+        ));
         let locked = signer_that_fails_while_locked(&scene.bare(), signer.path());
         scene.tip_at_main().await;
         let reviewed = scene.commit("reviewed");
@@ -1059,6 +1063,13 @@ mod cannot_merge_tests {
             (cannot_merge[0].item, cannot_merge[0].commit),
             (item, reviewed)
         );
+
+        let told = format!("cannot_merge {}", wf_core::id::HashId::short(&item));
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        while !std::fs::read_to_string(&notified).is_ok_and(|text| text.contains(&told)) {
+            assert!(tokio::time::Instant::now() < deadline, "the principal is notified");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
 
         // Tried again, each later than the one before, without a word in the log.
         let before = log_len(&scene).await;
@@ -1076,5 +1087,7 @@ mod cannot_merge_tests {
         );
         assert!(scene.faults().cannot_merge.is_empty());
         assert_eq!(notices(&scene, item).await.len(), 1);
+        let notified = std::fs::read_to_string(&notified).unwrap();
+        assert_eq!(notified.matches(&told).count(), 1, "{notified}");
     }
 }

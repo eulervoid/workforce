@@ -66,8 +66,8 @@ pub struct Stale {
 /// The kind of an entry of the inbox: what waits in the state, on an item or as a push of the
 /// principal that lost a fork of the target; or what the daemon keeps: a permission request that
 /// an agent's session holds, what is wrong with its machine, a target branch that shares no
-/// history with the tip the log names, or a pull request that waits for the principal at the
-/// origin.
+/// history with the tip the log names, a pull request that waits for the principal at the
+/// origin, or approved work it could not merge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InboxKind {
@@ -83,6 +83,9 @@ pub enum InboxKind {
     RewrittenOrigin,
     /// In merge mode `origin`, a pull request that waits for the principal at the origin.
     AtOrigin,
+    /// Approved work that the device could not merge, as when its signer fails: it is tried
+    /// again until it merges.
+    CannotMerge,
 }
 
 impl InboxKind {
@@ -100,6 +103,7 @@ impl InboxKind {
             InboxKind::UnrelatedTarget => "unrelated_target",
             InboxKind::RewrittenOrigin => "rewritten_origin",
             InboxKind::AtOrigin => "at_origin",
+            InboxKind::CannotMerge => "cannot_merge",
         }
     }
 }

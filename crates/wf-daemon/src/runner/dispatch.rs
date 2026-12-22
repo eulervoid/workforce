@@ -162,7 +162,7 @@ async fn dispatch_loop(
             &mut waits,
         )
         .await;
-        notifier.announce(&strong, loaded).await;
+        notifier.announce(&strong, workforce, loaded).await;
         let tick = next.map_or(DISPATCH_TICK, |at| {
             at.saturating_duration_since(Instant::now())
                 .min(DISPATCH_TICK)
@@ -607,7 +607,7 @@ mod tests {
 
         let directory = tempfile::tempdir().unwrap();
         Notifier::load(directory.path())
-            .announce(&scene.daemon, &scene.loaded)
+            .announce(&scene.daemon, scene.fixture.workforce(), &scene.loaded)
             .await;
         let announced: Vec<InboxEntry> = serde_json::from_slice(
             &std::fs::read(directory.path().join("announced.json")).unwrap(),

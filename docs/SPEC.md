@@ -1240,8 +1240,16 @@ queue work for it. Work without a review level waits in `review` while queued.
 
 * A **conflict** sends the task back to its open state with a comment naming the files; approved work
   is never rewritten. The next session's submission rebases it.
-* Any other failure comments once and leaves the task in `review` to retry. A reviewed commit that
+* Any other failure, such as a signer of the merge commit that fails, leaves the task in `review`
+  to retry and waits on the principal until it merges: `wf inbox` (`cannot_merge`), `wf status`,
+  `wf task show`, the dashboard and a notification say what failed and when it is tried again. It
+  is kept by the daemon of the device, not in the log, which grows by nothing while it fails. The
+  first retry is 10 s after the failure, each after it waits twice as long, up to 10 min, and a new
+  reviewed commit starts over; a failure does not start the retry by itself. A reviewed commit that
   already landed only moves the task to done.
+* What the daemon says about merging a task (that it cannot be merged and why, that the target
+  kept moving, that the target shares no history with the tip) is said once for the task, the
+  reviewed commit and what it says, however often the merge is tried, until the daemon restarts.
 
 **Checks.** `[[merge.check]]` commands (section 15) must pass on the merge result twice: when the work
 is submitted, before anyone reviews it, and before the target moves (in `local` mode; in `origin`
@@ -1858,7 +1866,8 @@ for dispatch and turn-end decisions uses the same protocol.
 
 With `[notify] command` in the machine config, the daemon runs it, without a shell, once for each new
 inbox entry that waits on the principal of its device (section 16, `wf inbox`): a blocker, a principal review step, a recovery
-left to the principal, a mention, a draft an agent created, and a held permission request.
+left to the principal, a mention, a draft an agent created, a held permission request, and approved
+work its device could not merge (once for each reviewed commit, while the daemon keeps it).
 `{kind}`, `{item}`, `{title}` and `{what}` in its arguments are replaced. Entries are announced after
 each dispatcher round, so work about to merge is not announced. What was announced is kept in
 `<wf>/announced.json`, so a restart does not repeat it, and an entry that goes and comes back (a
@@ -2283,8 +2292,10 @@ wf fork [--exclude <device|@member|member key>]... [--new-principal] | fork acce
 * **`wf inbox`** lists what waits on the principal: `blocker`, `principal_review`, `recovery`, `mention` (a comment that
   mentions the principal, section 8), `draft` (an item an agent's session created as a draft, until a
   principal opens, edits, comments on, moves or links it; showing it is not acting on it),
-  `permission`, `machine_fault`, `lost_push`, `unrelated_target`, `rewritten_origin` and
-  `at_origin` (a pull request that waits on the principal at the origin, with its `url`; section 10),
+  `permission`, `machine_fault`, `lost_push`, `unrelated_target`, `rewritten_origin`,
+  `at_origin` (a pull request that waits on the principal at the origin, with its `url`; section 10)
+  and `cannot_merge` (approved work this device could not merge, with why and when it is tried
+  again; section 10),
   each with the command that answers it. With several members, each sees what waits on them: what
   waits on *a* principal waits on every member (`principal_review`, `recovery`), what
   names one waits on that one (a `blocker` on the principal it waits on, a `mention` on the principal

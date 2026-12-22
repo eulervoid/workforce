@@ -82,6 +82,15 @@ pub fn status(view: &StatusView) -> String {
             at_origin.pull_request.label()
         );
     }
+    for failed in &view.cannot_merge {
+        let _ = writeln!(
+            out,
+            "! #{} \"{}\" {}",
+            failed.item.short(),
+            failed.title,
+            failed.what
+        );
+    }
     if let Some(unrelated) = &view.unrelated_target {
         let _ = writeln!(out, "! {unrelated}");
     }
@@ -172,6 +181,7 @@ mod tests {
             caches: None,
             awaiting_commits: Vec::new(),
             at_origin: Vec::new(),
+            cannot_merge: Vec::new(),
             unrelated_target: None,
             checkout_target: None,
         }
