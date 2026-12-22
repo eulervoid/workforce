@@ -50,16 +50,23 @@ is unique). Every command that takes one offers a picker at a terminal when you 
 
 ## States
 
-Every task is in one of six states:
+A task shows one of seven states:
 
 | State | Meaning |
 |---|---|
 | `draft` ◌ | held back while it is thought through; nothing starts it |
 | `open` ○ | ready to be worked on, once its dependencies are done |
 | `active` ◐ | a session works on it |
-| `review` ◎ | the work is submitted and waits for its review |
+| `review` ◎ | the work is submitted and waits for a verdict |
+| `merging` ◕ | the work is approved, or needs no review, and is on its way into the target branch |
 | `done` ✓ | finished; what depends on it can start |
 | `cancelled` ✗ | finished without success |
+
+`merging` is not a state of its own in the log, which says `review` for both: wf works out from the
+verdicts and the policy whether a verdict is still awaited. With the review level `none`, submitted
+work is `merging` at once. When something keeps it from merging it stays `merging`, since it needs no
+review, with another icon: `⧗` for an open blocker, `!` when the merge fails on this machine and is
+tried again. `wf task show` says what is wrong, and `wf inbox` lists it when it waits on you.
 
 Agents and the daemon move tasks into `active` and `review` and, after the merge, to `done`. You move
 them with verbs:
@@ -96,6 +103,7 @@ wf task list --ready             # what can be worked on now
 wf task list --ready --for ada   # what agent ada would be given on this machine
 wf task list --blocked           # waiting on dependencies; --stranded: a dependency was cancelled
 wf task list --state draft,open --label parser --group-by priority
+wf task list --state review      # what waits for a verdict; merging: approved, not merged yet
 wf task list --state done --sort merged   # what went into the target last, at the bottom
 wf task search packed-refs       # by words in titles, bodies and comments; all words must occur
 wf task search nudges --state open --label parser   # narrowed by the list's filters
@@ -146,7 +154,7 @@ A task added with `--bundle`, or with `n` on the bundle in the dashboard, is in 
 nothing starts a task you add to a draft bundle.
 
 Only the open state of a bundle lets its tasks run: while it is a draft, done or cancelled, its open
-tasks read `held` and nothing starts a session on them, and a task in review waits there. Moving a
+tasks read `held` and nothing starts a session on them, and a task that waits for a verdict stays in review. Moving a
 bundle never moves its tasks: a done task stays done, and a session on one ends as it would. `wf
 status` flags the tasks of a done or cancelled bundle that are not finished.
 

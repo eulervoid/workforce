@@ -226,7 +226,8 @@ again.
   `main`, and the item goes back to open. The next session has to resolve it before it submits again;
   the new submission is checked and reviewed again.
 * **It is not the work's fault:** a check that fails on the target itself too, or runs out of time,
-  is a blocker for you, at submission as well as at the merge, and the item waits in review. Fix the
+  is a blocker for you, at submission as well as at the merge, and the item waits, as `merging` with the icon `⧗` once it
+  needs no more review. Fix the
   target, or the timeout, and resolve the blocker; the merge is checked again.
 * **It keeps failing:** after two failed runs, at submission or merge, since you last acted on the
   item, the next failure is a blocker for you instead of going back to the agent.

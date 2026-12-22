@@ -188,7 +188,7 @@ that lost to another machine, and `main` goes back. It then waits in `wf inbox` 
 
 When the rewrite replaces the whole history, after a `git filter-branch` from the root, say, writing
 the ref in wf's repository directly is how it gets there. `main` there then has no history in common
-with the commit the log names, and no merge starts: items stay in `review`, the daemon warns once in
+with the commit the log names, and no merge starts: approved items stay `merging`, the daemon warns once in
 its log, and `wf inbox` (as `unrelated_target`), `wf status` and the dashboard name both commits. You
 say which is right:
 
