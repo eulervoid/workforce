@@ -1130,6 +1130,7 @@ fn model(options: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+    use wf_core::id::HashId;
 
     use super::*;
 

@@ -52,9 +52,10 @@ impl Scene {
     fn session(&mut self, agent: &str, reason: EndReason) -> SessionId {
         let session = self.apply(start_session(agent, self.task)).id().into();
         self.apply(moved(self.task, TaskState::Review));
-        self.apply(match reason {
-            EndReason::Submitted => submit_session(session, commit()),
-            other => end_session(session, other),
+        self.apply(if reason == EndReason::Submitted {
+            submit_session(session, commit())
+        } else {
+            end_session(session, reason)
         });
         self.apply(moved(self.task, TaskState::Open));
         session

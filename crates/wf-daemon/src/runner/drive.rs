@@ -427,26 +427,30 @@ fn not_started(daemon: &Daemon, run: &Run, failed_to_open: NotOpened) -> End {
         }
         NotOpened::Failed(error) => error,
     };
+    if error.needs_login() {
+        return login_lapsed(daemon, run, &error);
+    }
+    if error.usage_limit(Timestamp::now()).is_some() {
+        return usage_limit(daemon, run, &error);
+    }
+    // The agent could not take the conversation up again: the session ends as any session an
+    // earlier daemon left behind.
+    if matches!(run.begin, Begin::Resume(_)) && !matches!(error, wf_harness::Error::Transcript(_)) {
+        tracing::info!(
+            "session {}: {} could not resume it: {}",
+            run.session,
+            run.agent,
+            wf_core::error_chain(&error)
+        );
+        return End::Interrupt(Interruption::Interrupted);
+    }
+    // wf's choice of version is at fault, not the harness, which v1 may still reach.
+    if error.misunderstood() && run.protocol == Protocol::V2 {
+        return misunderstood(run, "did not start", &error);
+    }
     match error {
-        error if error.needs_login() => login_lapsed(daemon, run, &error),
-        error if error.usage_limit(Timestamp::now()).is_some() => usage_limit(daemon, run, &error),
         wf_harness::Error::Transcript(error) => {
             transcript_failed(&daemon.faults, &run.transcript, &error)
-        }
-        // The agent could not take the conversation up again: the session ends as any session an
-        // earlier daemon left behind.
-        error if matches!(run.begin, Begin::Resume(_)) => {
-            tracing::info!(
-                "session {}: {} could not resume it: {}",
-                run.session,
-                run.agent,
-                wf_core::error_chain(&error)
-            );
-            End::Interrupt(Interruption::Interrupted)
-        }
-        // wf's choice of version is at fault, not the harness, which v1 may still reach.
-        error if error.misunderstood() && run.protocol == Protocol::V2 => {
-            misunderstood(run, "did not start", &error)
         }
         // The agent's own config is at fault, not the machine.
         error @ wf_harness::Error::UnknownModel { .. } => failed(format!(
