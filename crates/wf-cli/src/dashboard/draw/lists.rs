@@ -14,8 +14,8 @@ use super::chrome::button;
 use super::{KeysAt, SPINNER, Themed, accent, list_top, selection_bar, themed};
 use crate::cli::{TaskGrouping, TaskOrder};
 use crate::dashboard::app::{
-    AgentRow, App, BundleName, ClickableList, FinishedTasks, FirstRow, Heading, ItemRow,
-    ListedGroup, NowRow, Spot, Target, drafts_label,
+    AgentRow, App, ClickableList, FinishedTasks, FirstRow, Heading, ItemRow, ListedGroup, NowRow,
+    ShownBundles, Spot, Target, bundle_titles_fit, drafts_label,
 };
 use crate::dashboard::snapshot::{
     AgentInfo, InboxEntry, MentionEntry, Mentioned, MergingEntry, Place, SessionInfo,
@@ -874,87 +874,74 @@ fn wrapped_parts(parts: Vec<String>, room: usize) -> Vec<Line<'static>> {
         .collect()
 }
 
-/// The columns of a list from which its tasks can name their bundle by title: with one as wide as
-/// they get and `blocked 0/5 P2` after it, 42 columns are left for the title of the task.
-const BUNDLE_TITLES_FROM: u16 = 90;
-
-/// The columns of a list from which its tasks name their bundle at all, by its id: with
-/// `blocked 0/5 P2` after it, 35 columns are left for the title of the task.
-const BUNDLE_IDS_FROM: u16 = 72;
-
-/// The widest title of a bundle on the row of a task.
+/// How wide the title of a bundle is on the row of a task.
 const BUNDLE_TITLE_WIDTH: usize = 18;
 
-/// The bundles of the tasks listed, in a column that starts at the same place on each row.
+/// How the rows of tasks name their bundle.
+#[derive(Clone, Copy)]
+enum BundleName {
+    Title,
+    Id,
+}
+
+impl BundleName {
+    /// `Several principals`, cut or filled up to [`BUNDLE_TITLE_WIDTH`], or `#k3f7a2`: as wide
+    /// for each bundle.
+    fn of(self, bundle: &BundleRefView) -> String {
+        match self {
+            BundleName::Title => {
+                let title = text::cut(&bundle.title, BUNDLE_TITLE_WIDTH);
+                let padding = BUNDLE_TITLE_WIDTH.saturating_sub(text::display_width(&title));
+                format!("{title}{}", " ".repeat(padding))
+            }
+            BundleName::Id => format!("#{}", bundle.id.short()),
+        }
+    }
+}
+
+/// Lines up the bundles of the listed tasks: they start at the same place on each row that has
+/// one, and the other rows keep no room for them.
 #[derive(Clone, Copy)]
 struct BundleColumn {
     name: BundleName,
-    /// As wide as the widest name listed.
-    width: usize,
-    /// How much is kept for the annotations right of it: as wide as the widest listed.
+    /// How much is kept for the annotations right of it: as wide as the widest of a listed task
+    /// in a bundle.
     annotations: usize,
 }
 
 impl BundleColumn {
-    /// The column for the tasks of `groups` in a list `width` wide; `None` while they are grouped
-    /// by bundle, when none is in a bundle, and where the titles of the tasks need the room.
+    /// The column for the tasks of `groups` in a list `width` wide; `None` while bundles are
+    /// hidden, while the tasks are grouped by bundle, and when none is in one.
     fn of(app: &App, groups: &[ListedGroup], width: u16) -> Option<Self> {
-        if app.items.grouping == TaskGrouping::Bundle || width < BUNDLE_IDS_FROM {
+        if app.items.grouping == TaskGrouping::Bundle {
             return None;
         }
-        let name = if width < BUNDLE_TITLES_FROM {
-            BundleName::Id
-        } else {
-            app.items.bundle_name
+        let name = match app.items.bundles {
+            ShownBundles::Hidden => return None,
+            ShownBundles::Titles if bundle_titles_fit(width) => BundleName::Title,
+            ShownBundles::Titles | ShownBundles::Ids => BundleName::Id,
         };
-        let tasks = || groups.iter().flat_map(|group| &group.tasks);
-        let width = tasks()
-            .filter_map(|task| task.bundle.as_ref())
-            .map(|bundle| text::display_width(&bundle_name(bundle, name)))
-            .max()?;
-        let annotations = tasks()
+        let annotations = groups
+            .iter()
+            .flat_map(|group| &group.tasks)
+            .filter(|task| task.bundle.is_some())
             .map(|task| Line::from(annotations(app, task)).width())
             .max()?;
-        Some(Self {
-            name,
-            width,
-            annotations,
-        })
+        Some(Self { name, annotations })
     }
 
-    /// The bundle of `item` in its column, and `annotations` flush right in what is kept for them.
-    fn spans(self, item: &ItemSummary, annotations: Vec<Span<'static>>) -> Vec<Span<'static>> {
-        let bundle = item
-            .bundle
-            .as_ref()
-            .map_or_else(String::new, |bundle| bundle_name(bundle, self.name));
-        let after_bundle = self.width - text::display_width(&bundle);
+    /// `bundle` in the column, and `annotations` flush right in what is kept for them.
+    fn spans(self, bundle: &BundleRefView, annotations: Vec<Span<'static>>) -> Vec<Span<'static>> {
         let used: usize = annotations.iter().map(Span::width).sum();
         // Two columns apart, as a title is from its annotations.
         let gap = if self.annotations == 0 { 0 } else { 2 };
-        let before_annotations = gap + self.annotations - used;
         let mut spans = vec![
-            Span::raw(bundle).themed(theme::text_dimmed()),
-            Span::raw(" ".repeat(after_bundle + before_annotations)),
+            Span::raw(self.name.of(bundle)).themed(theme::text_dimmed()),
+            Span::raw(" ".repeat(gap + self.annotations - used)),
         ];
         spans.extend(annotations);
         spans
     }
-}
-
-/// `Several principals`, cut to [`BUNDLE_TITLE_WIDTH`], or `#k3f7a2`.
-fn bundle_name(bundle: &BundleRefView, name: BundleName) -> String {
-    match name {
-        BundleName::Title => text::cut(&bundle.title, BUNDLE_TITLE_WIDTH),
-        BundleName::Id => format!("#{}", bundle.id.short()),
-    }
-}
-
-/// Whether the list of the Items tab names bundles, and has room for their titles, so that `B`
-/// changes something.
-pub(super) fn has_room_for_bundle_titles(app: &App) -> bool {
-    let width = app.shown_list_width();
-    width >= BUNDLE_TITLES_FROM && BundleColumn::of(app, &app.item_groups(), width).is_some()
 }
 
 fn item_row_lines(
@@ -965,19 +952,25 @@ fn item_row_lines(
     row: RowLines,
 ) -> Vec<Line<'static>> {
     let icon = render::item_icon(item.state, item.readiness, item.waiting);
+    // Grouped by bundle, the rows say already which tasks are in one.
+    let id_style = if item.bundle.is_some() && app.items.grouping != TaskGrouping::Bundle {
+        theme::id_bundled()
+    } else {
+        theme::id()
+    };
     let first = vec![
         Span::raw(indent),
         themed(
             format!("{icon} "),
             render::item_icon_style(item.state, item.readiness, item.waiting),
         ),
-        themed(format!("#{}", item.id.short()), theme::id()),
+        themed(format!("#{}", item.id.short()), id_style),
         Span::raw(" "),
         Span::raw(item.title.clone()),
     ];
     let mut right = annotations(app, item);
-    if let Some(column) = bundle_column {
-        right = column.spans(item, right);
+    if let (Some(column), Some(bundle)) = (bundle_column, &item.bundle) {
+        right = column.spans(bundle, right);
     }
     let right = (!right.is_empty()).then(|| Line::from(right));
     row.lines(first, right, Vec::new())

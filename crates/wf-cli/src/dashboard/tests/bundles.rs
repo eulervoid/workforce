@@ -729,10 +729,22 @@ fn line_with(app: &mut App, width: u16, text: &str) -> String {
     shown.lines()[usize::from(row)].clone()
 }
 
+/// Whether bundles show on the screen, and how: by the title and the id of `Plan for later`.
+fn shown_bundles(app: &mut App, width: u16) -> (bool, bool) {
+    let line = line_with(app, width, "Write the plan");
+    (line.contains("Plan for later"), line.contains("#feussk"))
+}
+
+const HIDDEN: (bool, bool) = (false, false);
+const TITLES: (bool, bool) = (true, false);
+const IDS: (bool, bool) = (false, true);
+
 #[test]
-fn a_wide_list_names_the_bundle_of_each_task_in_a_column() {
+fn b_shows_the_bundles_by_title_then_by_id_and_hides_them_again() {
     let mut app = by_state_app(100);
-    insta::assert_snapshot!("bundle_column_titles", screen(&mut app, 100, 20));
+    insta::assert_snapshot!("bundles_hidden", screen(&mut app, 100, 20));
+    press(&mut app, KeyCode::Char('B'));
+    insta::assert_snapshot!("bundles_by_title", screen(&mut app, 100, 20));
     let drawn = Drawn::of(&mut app, 100, 20);
     let (column, row) = drawn.find("Plan for later");
     assert_eq!(
@@ -740,59 +752,106 @@ fn a_wide_list_names_the_bundle_of_each_task_in_a_column() {
         Style::from(theme::text_dimmed()).add_modifier
     );
     press(&mut app, KeyCode::Char('B'));
-    insta::assert_snapshot!("bundle_column_ids", screen(&mut app, 100, 20));
+    insta::assert_snapshot!("bundles_by_id", screen(&mut app, 100, 20));
+    press(&mut app, KeyCode::Char('B'));
+    assert_eq!(shown_bundles(&mut app, 100), HIDDEN);
 }
 
 #[test]
-fn a_narrower_list_names_bundles_by_id_until_there_is_room_for_the_chosen_titles() {
-    let mut app = by_state_app(89);
-    insta::assert_snapshot!("bundle_column_narrow", screen(&mut app, 89, 20));
-    app.resize(90, 20);
-    assert!(line_with(&mut app, 90, "Write the plan").contains("Plan for later"));
-}
-
-#[test]
-fn a_list_without_room_for_bundles_leaves_their_column_out() {
-    for width in [60, 71] {
+fn b_goes_between_hidden_and_ids_in_a_list_too_narrow_for_titles() {
+    for width in [60, 89] {
         let mut app = by_state_app(width);
-        let line = line_with(&mut app, width, "Write the plan");
-        assert!(!line.contains("Plan for"), "{line}");
-        assert!(!line.contains("#feussk"), "{line}");
+        for expected in [HIDDEN, IDS, HIDDEN, IDS] {
+            assert_eq!(shown_bundles(&mut app, width), expected, "{width}");
+            press(&mut app, KeyCode::Char('B'));
+        }
     }
+}
+
+#[test]
+fn titles_show_as_ids_while_the_list_is_too_narrow_and_hidden_stays_hidden() {
+    let mut app = by_state_app(90);
+    app.resize(89, 20);
+    assert_eq!(shown_bundles(&mut app, 89), HIDDEN);
+    app.resize(90, 20);
+    press(&mut app, KeyCode::Char('B'));
+    assert_eq!(shown_bundles(&mut app, 90), TITLES);
+    app.resize(89, 20);
+    assert_eq!(shown_bundles(&mut app, 89), IDS);
+    app.resize(90, 20);
+    assert_eq!(shown_bundles(&mut app, 90), TITLES);
 }
 
 #[test]
 fn a_list_beside_a_detail_has_bundles_by_its_own_width_not_that_of_the_window() {
     let mut app = by_state_app(160);
-    let shown = screen(&mut app, 160, 20);
-    assert!(!shown.contains("Several principals"), "{shown}");
+    press(&mut app, KeyCode::Char('B'));
+    assert_eq!(shown_bundles(&mut app, 160), IDS);
     // `H` folds the detail away.
     press(&mut app, KeyCode::Char('H'));
-    let shown = screen(&mut app, 160, 20);
-    assert!(shown.contains("Several principals"), "{shown}");
+    assert_eq!(shown_bundles(&mut app, 160), TITLES);
 }
 
 #[test]
-fn no_column_shows_grouped_by_bundle_or_while_no_listed_task_is_in_a_bundle() {
+fn a_task_without_a_bundle_keeps_no_room_for_one_nor_moves_those_of_the_others() {
     let mut app = by_state_app(100);
+    press(&mut app, KeyCode::Char('B'));
+    let start = |app: &mut App| Drawn::of(app, 100, 20).find("Plan for later").0;
+    let before = start(&mut app);
     let mut snapshot = with_bundles_by_state();
-    for group in &mut snapshot.items {
-        for task in &mut group.items {
-            task.bundle = None;
-        }
-    }
+    let loose = &mut snapshot.items[0].items[3];
+    loose.title = "A task without a bundle, whose long title goes on up to its own text".to_owned();
+    // Wider at the right end than any task in a bundle.
+    loose.readiness = Some(Readiness::Held(HeldBy::Workforce));
+    let title = loose.title.clone();
     app.refresh(snapshot);
-    let shown = screen(&mut app, 100, 20);
-    assert!(!shown.contains("Several principals"), "{shown}");
-    // The title has the room up to the annotations.
-    assert!(shown.contains("the whole event stream"), "{shown}");
-    assert!(!shown.contains("B bundle"), "{shown}");
+    let line = line_with(&mut app, 100, "A task without");
+    assert!(line.contains(&title), "{line}");
+    assert_eq!(start(&mut app), before);
+}
 
+#[test]
+fn b_does_nothing_while_the_rows_are_grouped_by_bundle() {
     let mut app = by_state_app(100);
     press(&mut app, KeyCode::Char('o'));
     app.refresh(with_bundles_by_state());
-    let line = line_with(&mut app, 100, "Write the plan");
-    assert!(!line.contains("Plan for later"), "{line}");
+    let before = screen(&mut app, 100, 20);
+    press(&mut app, KeyCode::Char('B'));
+    assert_eq!(screen(&mut app, 100, 20), before);
+    // Nor does it show once they are grouped otherwise.
+    while item_listing(&app).map(|listing| listing.grouping) != Some(TaskGrouping::State) {
+        press(&mut app, KeyCode::Char('o'));
+    }
+    app.refresh(with_bundles_by_state());
+    assert_eq!(shown_bundles(&mut app, 100), HIDDEN);
+}
+
+#[test]
+fn the_id_of_a_task_in_a_bundle_has_its_own_colour_but_not_grouped_by_bundle() {
+    let mut app = by_state_app(100);
+    let colour = |app: &mut App, id: &str| {
+        let drawn = Drawn::of(app, 100, 20);
+        let (column, row) = drawn.find(id);
+        drawn.style_at(column, row).fg
+    };
+    let bundled = Style::from(theme::id_bundled()).fg;
+    let plain = Style::from(theme::id()).fg;
+    assert_ne!(bundled, plain);
+    assert_eq!(colour(&mut app, "#aydamb"), bundled);
+    assert_eq!(colour(&mut app, "#a4dqob"), plain);
+    press(&mut app, KeyCode::Char('o'));
+    app.refresh(with_bundles_by_state());
+    assert_eq!(colour(&mut app, "#aydamb"), plain);
+}
+
+#[test]
+fn the_bottom_line_leaves_the_keys_for_finished_tasks_and_bundles_to_the_popup() {
+    let mut app = by_state_app(100);
+    let shown = screen(&mut app, 100, 20);
+    let bottom = shown.lines().last().unwrap_or_default();
+    assert!(bottom.contains("? keys"), "{bottom}");
+    assert!(!bottom.contains("finished"), "{bottom}");
+    assert!(!bottom.contains("bundle"), "{bottom}");
 }
 
 #[test]
@@ -800,7 +859,6 @@ fn a_dot_hides_the_finished_tasks_and_shows_them_again() {
     let mut app = by_state_app(100);
     let shown = screen(&mut app, 100, 20);
     assert!(shown.contains("Invite flow"), "{shown}");
-    assert!(shown.contains(". hide finished"), "{shown}");
     press(&mut app, KeyCode::Char('.'));
     let shown = screen(&mut app, 100, 20);
     for hidden in ["done (", "Invite flow", "Install script"] {
@@ -811,7 +869,6 @@ fn a_dot_hides_the_finished_tasks_and_shows_them_again() {
         shown.contains("by state · sorted by priority · finished hidden"),
         "{shown}"
     );
-    assert!(shown.contains(". show finished"), "{shown}");
     press(&mut app, KeyCode::Char('.'));
     let shown = screen(&mut app, 100, 20);
     assert!(shown.contains("Invite flow"), "{shown}");
