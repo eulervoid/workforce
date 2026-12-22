@@ -1,5 +1,7 @@
 //! The lists of the tabs: their rows, and the list drawn beside or in place of a detail.
 
+use std::collections::BTreeMap;
+
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style, Stylize};
@@ -26,6 +28,7 @@ use crate::view::{
 };
 use wf_core::id::TaskId;
 use wf_core::inbox::PrincipalReviewReason;
+use wf_core::item::TaskState;
 use wf_core::stats::ProjectStats;
 use wf_harness::UsageUpdate;
 
@@ -898,10 +901,60 @@ fn held(held_by: HeldBy, item: &ItemSummary) -> String {
 }
 
 /// How many cells the bar of a bundle's progress has.
-const PROGRESS_CELLS: usize = 5;
+const PROGRESS_CELLS: usize = 10;
 
-/// `▣ #k3f7a2 Several principals    open 2/5 ▰▰▱▱▱ P1`: a bundle above its tasks, with its state,
-/// how many of its tasks are finished, and its priority.
+/// `━━━━━━━───`: the tasks of a bundle by state, in cells coloured by it: what is finished, then
+/// what is under way, then what is left as a thin line. Empty without tasks.
+fn progress_bar(tasks: &BTreeMap<TaskState, usize>) -> Vec<Span<'static>> {
+    let (mut done, mut cancelled, mut review, mut active, mut left) = (0, 0, 0, 0, 0);
+    for (state, count) in tasks {
+        match state {
+            TaskState::Done => done += count,
+            TaskState::Cancelled => cancelled += count,
+            TaskState::Review => review += count,
+            TaskState::Active => active += count,
+            TaskState::Open | TaskState::Draft => left += count,
+        }
+    }
+    let cells = share_cells([done, cancelled, review, active, left]);
+    let looks = [
+        ("━", theme::state(TaskState::Done)),
+        ("━", theme::state(TaskState::Cancelled)),
+        ("━", theme::state(TaskState::Review)),
+        ("━", theme::state(TaskState::Active)),
+        ("─", theme::text_dimmed()),
+    ];
+    cells
+        .into_iter()
+        .zip(looks)
+        .filter(|(cells, _)| *cells > 0)
+        .map(|(cells, (symbol, style))| themed(symbol.repeat(cells), style))
+        .collect()
+}
+
+/// Shares [`PROGRESS_CELLS`] out in proportion to `counts`, at least one to each that is not
+/// zero. All are zero when `counts` are.
+fn share_cells<const PARTS: usize>(counts: [usize; PARTS]) -> [usize; PARTS] {
+    const { assert!(PARTS <= PROGRESS_CELLS, "each part can have a cell") };
+    let total: usize = counts.iter().sum();
+    let mut cells = counts.map(|count| count.min(1));
+    if total == 0 {
+        return cells;
+    }
+    // Each further cell goes to the part that is the furthest below its exact share, the last of
+    // equals, so that a tie does not look further along than it is.
+    for _ in cells.iter().sum()..PROGRESS_CELLS {
+        let missing =
+            |part: &usize| (counts[*part] * PROGRESS_CELLS) as i64 - (cells[*part] * total) as i64;
+        if let Some(part) = (0..PARTS).max_by_key(missing) {
+            cells[part] += 1;
+        }
+    }
+    cells
+}
+
+/// `○ #k3f7a2 Several principals    open 2/5 ━━━━━━──── P1`: a bundle above its tasks, with its
+/// state, how many of its tasks are finished, a bar of their states, and its priority.
 pub(super) fn bundle_row_lines(bundle: &BundleSummary, row: RowLines) -> Vec<Line<'static>> {
     let state = theme::bundle_state(bundle.state);
     let first = vec![
@@ -914,16 +967,11 @@ pub(super) fn bundle_row_lines(bundle: &BundleSummary, row: RowLines) -> Vec<Lin
         Span::raw(bundle.title.clone()).themed(theme::text_bold()),
     ];
     let mut right = vec![themed(bundle.state.name(), state)];
-    let (finished, total) = (bundle.progress.finished(), bundle.progress.total());
-    if let Some(filled) = (finished * PROGRESS_CELLS).checked_div(total) {
-        right.push(
-            Span::raw(format!(
-                " {finished}/{total} {}{}",
-                "▰".repeat(filled),
-                "▱".repeat(PROGRESS_CELLS - filled)
-            ))
-            .themed(theme::text_dimmed()),
-        );
+    let total = bundle.progress.total();
+    if total > 0 {
+        let finished = bundle.progress.finished();
+        right.push(Span::raw(format!(" {finished}/{total} ")).themed(theme::text_dimmed()));
+        right.extend(progress_bar(&bundle.progress.tasks));
     }
     if bundle.archived {
         right.push(Span::raw(" archived").themed(theme::text_dimmed()));

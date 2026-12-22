@@ -7,8 +7,10 @@ use crate::cli::TaskGrouping;
 use crate::dashboard::act;
 use crate::dashboard::app::{App, BundleField, Effect, ItemRow, NowRow, Prompt};
 use crate::dashboard::snapshot::{Detail, InView, Snapshot, Sources};
+use crate::theme;
 use crate::view::{BundleRefView, BundleSummary, ItemGroup, ItemSummary, ProgressView};
 use ratatui::crossterm::event::KeyCode;
+use ratatui::style::{Color, Style};
 use wf_core::event::{
     BundleChange, BundleCreated, BundleEdited, BundleMoved, Change, EventBody, ItemRef,
 };
@@ -137,6 +139,130 @@ fn grouped_by_bundle_each_bundle_is_a_row_above_its_tasks_and_tasks_without_one_
         ]
     );
     insta::assert_snapshot!("bundles", screen(&mut app, 72, 20));
+}
+
+/// The part of a bar that a test expects: how many cells, and of which state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Cells {
+    Of(TaskState, usize),
+    /// The tasks that are open or draft.
+    Left(usize),
+}
+
+/// Asserts that the row of a bundle with `tasks` shows `count` and then a bar of `expected`, each
+/// cell in its symbol and colour.
+#[track_caller]
+fn assert_bar(tasks: &[(TaskState, usize)], count: &str, expected: &[Cells]) {
+    let mut app = bundles_app();
+    let mut snapshot = with_bundles();
+    // The second bundle, as the first is selected and drawn in bold on the accent.
+    snapshot.bundles[1].progress.tasks = tasks.iter().copied().collect();
+    app.refresh(snapshot);
+    let drawn = Drawn::of(&mut app, 72, 20);
+    let (_, row) = drawn.find("Plan for later");
+    let line = &drawn.lines()[usize::from(row)];
+
+    let mut bar = String::new();
+    let mut looks = Vec::new();
+    for part in expected {
+        let (symbol, style, cells) = match *part {
+            Cells::Of(state, cells) => ("━", theme::state(state), cells),
+            Cells::Left(cells) => ("─", theme::text_dimmed(), cells),
+        };
+        bar.push_str(&symbol.repeat(cells));
+        looks.extend(std::iter::repeat_n(Style::from(style), cells));
+    }
+    assert!(
+        line.ends_with(&format!(" draft {count} {bar} P2 ")),
+        "{tasks:?} is not {count} {bar}: {line}"
+    );
+    let (start, _) = drawn.find(&format!("{bar} P2"));
+    for (column, look) in (start..).zip(looks) {
+        let style = drawn.style_at(column, row);
+        assert_eq!(
+            (
+                style.fg.filter(|fg| *fg != Color::Reset),
+                style.add_modifier
+            ),
+            (look.fg, look.add_modifier),
+            "{tasks:?}, column {column}: {line}"
+        );
+    }
+    let (count_start, _) = drawn.find(count);
+    assert_eq!(
+        drawn.style_at(count_start, row).add_modifier,
+        Style::from(theme::text_dimmed()).add_modifier
+    );
+}
+
+#[test]
+fn the_bar_of_a_bundle_shares_its_cells_out_by_the_states_of_its_tasks() {
+    use Cells::{Left, Of};
+    use TaskState::{Active, Cancelled, Done, Draft, Open, Review};
+
+    assert_bar(
+        &[(Done, 8), (Active, 4), (Open, 5)],
+        "8/17",
+        &[Of(Done, 5), Of(Active, 2), Left(3)],
+    );
+    // Nothing finished; open and draft are one part.
+    assert_bar(&[(Open, 3), (Draft, 4)], "0/7", &[Left(10)]);
+    // Everything finished.
+    assert_bar(&[(Done, 7)], "7/7", &[Of(Done, 10)]);
+    assert_bar(
+        &[(Done, 3), (Cancelled, 1)],
+        "4/4",
+        &[Of(Done, 7), Of(Cancelled, 3)],
+    );
+    // Every state at once, in the order of the bar.
+    assert_bar(
+        &[
+            (Draft, 1),
+            (Open, 1),
+            (Active, 2),
+            (Review, 2),
+            (Done, 2),
+            (Cancelled, 2),
+        ],
+        "4/10",
+        &[
+            Of(Done, 2),
+            Of(Cancelled, 2),
+            Of(Review, 2),
+            Of(Active, 2),
+            Left(2),
+        ],
+    );
+}
+
+#[test]
+fn one_task_of_many_still_has_a_cell_in_the_bar_of_its_bundle() {
+    use Cells::{Left, Of};
+    use TaskState::{Active, Cancelled, Done, Open, Review};
+
+    assert_bar(
+        &[(Done, 1), (Review, 1), (Active, 1), (Open, 9)],
+        "1/12",
+        &[Of(Done, 1), Of(Review, 1), Of(Active, 1), Left(7)],
+    );
+    assert_bar(&[(Done, 99), (Open, 1)], "99/100", &[Of(Done, 9), Left(1)]);
+    assert_bar(
+        &[
+            (Done, 96),
+            (Cancelled, 1),
+            (Review, 1),
+            (Active, 1),
+            (Open, 1),
+        ],
+        "97/100",
+        &[
+            Of(Done, 6),
+            Of(Cancelled, 1),
+            Of(Review, 1),
+            Of(Active, 1),
+            Left(1),
+        ],
+    );
 }
 
 #[test]
