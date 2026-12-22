@@ -163,16 +163,16 @@ agents' environment, notifications, commit signing) is in its machine config,
 Add your other machines, a desktop or a VM, so they sync the log and run agents too:
 
 ```sh
-wf invite device                 # on a machine with your principal key; prints a wfi1... code
-wf join wfi1... --name vm        # on the other machine, inside a clone of the repository
+wf invite device                 # on a machine with your principal key; prints a wfi2... code
+wf join wfi2... --name vm        # on the other machine, inside a clone of the repository
 wf daemon start                  # on both: they find each other and sync
 ```
 
 Invite another person as a member, with their own principal key, agents and inbox:
 
 ```sh
-wf invite member bob             # owners; prints a wfi1... code for @bob
-wf join wfi1... --name bobs-laptop   # on bob's machine, inside a clone of the repository
+wf invite member bob             # owners; prints a wfi2... code for @bob
+wf join wfi2... --name bobs-laptop   # on bob's machine, inside a clone of the repository
 ```
 
 See [machines.md](docs/guide/machines.md#adding-a-member) for how a member differs from a device.

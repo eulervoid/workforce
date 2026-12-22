@@ -3,7 +3,7 @@ use std::str::FromStr;
 use crate::event::{DeviceBound, Event, EventBody};
 use crate::hlc::Hlc;
 use crate::identity::{DeviceSigner, InviteSigner};
-use crate::invite::{InviteCode, JoinRefusal};
+use crate::invite::{InviteCode, InviteCodeError, JoinRefusal};
 use crate::state::{Disposition, State, Trust};
 use crate::testing::*;
 use crate::validate::Invalid;
@@ -302,7 +302,7 @@ fn invite_codes_round_trip() {
         vec![fixture.devices[0].key(), fixture.devices[1].key()],
     );
     let text = code.to_string();
-    assert!(text.starts_with("wfi1"));
+    assert!(text.starts_with("wfi2"));
     let debug = format!("{code:?}");
     assert!(debug.contains("<redacted>"));
     assert!(!debug.contains(&data_encoding::HEXLOWER.encode(&secret.to_bytes())));
@@ -316,7 +316,30 @@ fn invite_codes_round_trip() {
             .verify_proof(fixture.workforce(), invite, device.key(), &proof)
             .is_ok()
     );
-    assert!(InviteCode::from_str("wfx1abc").is_err());
-    assert!(InviteCode::from_str("wfi1!!!").is_err());
-    assert!(InviteCode::from_str(&text[..text.len() - 4]).is_err());
+}
+
+#[test]
+fn a_mistyped_invite_code_is_refused_as_mistyped() {
+    let fixture = Fixture::new(1);
+    let text = InviteCode::new(
+        fixture.workforce(),
+        crate::id::EventId::of(b"invite"),
+        &InviteSigner::generate([7; 32]),
+        vec![fixture.devices[0].key()],
+    )
+    .to_string();
+    let refusal = |text: &str| InviteCode::from_str(text).unwrap_err();
+    for (index, right) in text.char_indices().skip("wfi2".len()) {
+        let wrong = if right == 'a' { 'b' } else { 'a' };
+        let mut mistyped = text.clone();
+        mistyped.replace_range(index..=index, &wrong.to_string());
+        assert_eq!(refusal(&mistyped), InviteCodeError::Mistyped, "{mistyped}");
+    }
+    let cut_off = &text[..text.len() - 8];
+    for mistyped in [cut_off, "wfi2", "wfi2!!!"] {
+        assert_eq!(refusal(mistyped), InviteCodeError::Mistyped, "{mistyped}");
+    }
+    assert_eq!(refusal("wfx1abc"), InviteCodeError::WrongPrefix);
+    let older = text.replacen("wfi2", "wfi1", 1);
+    assert_eq!(refusal(&older), InviteCodeError::OtherVersion);
 }

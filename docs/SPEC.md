@@ -2086,7 +2086,7 @@ once; otherwise the CLI does it with the device key.
 ### Joining
 
 ```
-wf invite device [--expires 24h]                # on a machine with the principal key; prints wfi1...
+wf invite device [--expires 24h]                # on a machine with the principal key; prints wfi2...
 wf invite member <handle> [--expires 24h]       # owners: a new member, a principal of their own
 wf join <code> [--name] [--max-sessions] [--agent NAME=N] [--hardware]   # on the new machine, in a clone
 ```
@@ -2097,7 +2097,9 @@ member is at the end.
 
 1. The code carries the workforce id, the id of the `InviteCreated` event, the invite secret key and
    the endpoint ids of the inviting device and other devices of the principal. Long codes, no
-   rendezvous infrastructure.
+   rendezvous infrastructure. It ends with a checksum (the first 4 bytes of the payload's BLAKE3
+   hash), so a mistyped code is refused before anything is done with it, and starts with `wfi` and
+   the version of this format, which goes up whenever the format changes (`2`: the checksum).
 2. **Invites are self-authorizing.** The principal signs `InviteCreated{kind, invite key, expires}`.
    The joiner writes `DeviceBound` as the first event of its feed, with the invite among its deps and
    a proof by the invite key over its own device key. Any peer verifies it offline; no owner needs to

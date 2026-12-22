@@ -695,7 +695,7 @@ fn invite_device_prints_a_code_that_names_this_machine() {
     sandbox.run(&["init", "--name", "demo"]);
     let invite = sandbox.json(&["invite", "device", "--expires", "1h"]);
     let code = invite["code"].as_str().unwrap();
-    assert!(code.starts_with("wfi1"), "{code}");
+    assert!(code.starts_with("wfi2"), "{code}");
     let log = sandbox.run(&["log"]);
     assert!(log.contains("InviteCreated"), "{log}");
 
@@ -747,6 +747,13 @@ fn join_refuses_bad_codes_and_missing_names() {
         .to_string();
     let error = sandbox.fail(&["join", &code]);
     assert!(error.contains("--name"), "{error}");
+
+    let new_machine = Sandbox::new();
+    let last = if code.ends_with('a') { 'b' } else { 'a' };
+    let mistyped = format!("{}{last}", &code[..code.len() - 1]);
+    let error = new_machine.fail(&["join", &mistyped, "--name", "vm"]);
+    assert!(error.contains("mistyped"), "{error}");
+    assert!(!new_machine.repository.join(".workforce.toml").exists());
 }
 
 #[test]

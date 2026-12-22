@@ -576,7 +576,7 @@ pub struct DeviceEditArgs {
 
 #[derive(Args)]
 pub struct JoinArgs {
-    /// The `wfi1...` code printed by `wf invite device` or `wf invite member`.
+    /// The `wfi2...` code printed by `wf invite device` or `wf invite member`.
     pub code: String,
     /// A name for this machine. Asked for at a terminal when left out.
     #[arg(long)]

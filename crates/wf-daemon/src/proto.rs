@@ -114,7 +114,7 @@ pub enum Call {
     /// Founds the workforce of this genesis as a fork of the one the request names, from what the
     /// daemon holds of it, and starts serving it; answered with `()`.
     Fork(Box<Event>),
-    /// Joins the workforce of an invite code (`wfi1...`) as this machine's device, writing a
+    /// Joins the workforce of an invite code (`wfi2...`) as this machine's device, writing a
     /// profile for it, so the daemon's endpoint is the only one with its key; answered with `()`.
     /// With a member invite the device joins as the new member who signed `accepted`, whose
     /// principal key stays with the CLI.
