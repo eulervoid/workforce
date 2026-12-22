@@ -77,6 +77,7 @@ mod tests {
         let config = EnvironmentConfig {
             inherit: vec!["ANTHROPIC_API_KEY".to_string()],
             set: [("CARGO_TARGET_DIR".to_string(), "/cache/target".to_string())].into(),
+            ..EnvironmentConfig::default()
         };
         let agent = AcpAgentConfig::new("claude-agent-acp")
             .arg("--flag")
@@ -124,6 +125,7 @@ mod tests {
                 "/home/ada/.claude".to_string(),
             )]
             .into(),
+            ..EnvironmentConfig::default()
         };
         let daemon = ["HOME", "CODEX_HOME"].map(String::from);
 

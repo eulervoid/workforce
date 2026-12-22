@@ -18,7 +18,7 @@ use wf_vcs::{GitCli, VcsError, item_branch, remove_agent_repository, session_dir
 use super::drive::run_session;
 use super::{Begin, Preparation, Run, SessionError, SetUp, Stop, blocking};
 use crate::decide::{AgentContext, DeciderRequest, Deciding, ItemContext};
-use crate::machine_config::{EnvironmentConfig, PrepareConfig, SandboxConfig};
+use crate::machine_config::{EnvironmentConfig, MachineConfig, PrepareConfig, SandboxConfig};
 use crate::{Daemon, Loaded};
 
 /// The agent as the machine config says to run it: in a sandbox, or as it is. A config that is
@@ -138,8 +138,9 @@ impl Daemon {
             item_context,
             target: policy.merge.target.to_string(),
             transcripts,
-            prepare: machine_config.prepare,
+            prepare: machine_config.prepare.clone(),
             protocol,
+            machine_config,
         })
     }
 
@@ -426,6 +427,7 @@ impl Daemon {
             transcripts,
             prepare: _,
             protocol,
+            machine_config,
         } = setup;
         // The agent commits as itself, `@principal/agent`, as it is named everywhere else.
         let mut git_environment = agent_signing.environment();
@@ -505,6 +507,7 @@ impl Daemon {
             environment,
             autonomy_permissions: autonomy.permissions,
             protocol,
+            machine_config,
         }
     }
 
@@ -543,4 +546,5 @@ pub(super) struct Setup {
     pub(super) prepare: Option<PrepareConfig>,
     /// The highest version of ACP to speak to the harness, as the machine config says for it.
     pub(super) protocol: wf_harness::Protocol,
+    pub(super) machine_config: MachineConfig,
 }

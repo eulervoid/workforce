@@ -18,6 +18,7 @@ use wf_harness::{
     AgentSessionId, BackgroundKind, BackgroundWork, Conversation, Launch, Opening, Protocol,
     Settled,
 };
+use wf_scrub::Scrubber;
 use wf_vcs::{ImportMode, StoppedRebase};
 
 use super::brief::{Prompt, after_turn, brief, restarted, resumed, untold_at_submission};
@@ -54,6 +55,7 @@ pub(super) async fn run_session(
     daemon.runners.stop(run.session, Stop::Now);
     daemon.held.forget(run.session);
     daemon.callers.revoke(run.session);
+    daemon.scrubbers.close(run.session);
     daemon.submissions.clear(run.session);
     // A session that is still live was only stopped, as when the daemon halts.
     let session = run.session;
@@ -201,6 +203,15 @@ async fn drive(
         Begin::New(_) => Opening::New,
         Begin::Resume(record) => Opening::Resume(AgentSessionId(record.id.clone())),
     };
+    let opened = {
+        let (daemon, session) = (Arc::clone(daemon), run.session);
+        let (config, git) = (run.machine_config.clone(), run.git.clone());
+        blocking(move || daemon.scrubbers.open(session, &config, &token, &git)).await
+    };
+    let scrubber = match opened {
+        Ok(scrubber) => scrubber,
+        Err(error) => return failed(wf_core::error_chain(&error)),
+    };
     let start = Conversation::start(Launch {
         agent,
         protocol: run.protocol,
@@ -209,6 +220,7 @@ async fn drive(
         directory: run.directory.clone(),
         permissions: Arc::clone(&run.permissions),
         transcript,
+        scrubber: Arc::clone(&scrubber),
         silence_limit: SILENCE_LIMIT,
     });
     // A harness that waits on a login or hangs at start can still be stopped; giving up the
@@ -328,6 +340,7 @@ async fn drive(
         run,
         stopped,
         &mut conversation,
+        &scrubber,
         prompted_ms,
         &told,
     )
@@ -337,12 +350,14 @@ async fn drive(
     end
 }
 
+#[expect(clippy::too_many_arguments)]
 async fn turns(
     daemon: &Arc<Daemon>,
     loaded: &Arc<Loaded>,
     run: &Run,
     stopped: &mut mpsc::UnboundedReceiver<Stop>,
     conversation: &mut Conversation,
+    scrubber: &Scrubber,
     prompted_ms: Option<u64>,
     told: &Told,
 ) -> End {
@@ -479,7 +494,7 @@ async fn turns(
         {
             return end;
         }
-        let (_stop_reason, last_message) = match result {
+        let (_stop_reason, mut last_message) = match result {
             Ok(reply) => reply,
             Err(error) if error.needs_login() => {
                 return login_lapsed(daemon, run, &error);
@@ -601,6 +616,8 @@ async fn turns(
                 return End::Interrupt(Interruption::MachineFault(fault));
             }
             TurnOutcome::GiveUp => {
+                // Before it is cut to the length of a comment, which could cut a key too.
+                scrubber.scrub(&mut last_message);
                 return End::Interrupt(Interruption::GaveUp {
                     turns: turns_without_commit,
                     last_message,

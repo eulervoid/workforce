@@ -23,6 +23,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
+use wf_scrub::Scrubber;
 
 pub use agent_client_protocol::v1::schema::StopReason;
 
@@ -544,6 +545,9 @@ pub struct Launch<W> {
     pub directory: PathBuf,
     pub permissions: Arc<dyn Permissions>,
     pub transcript: W,
+    /// Scrubs each line of the transcript before it is written; what the agent is sent and says is
+    /// not changed.
+    pub scrubber: Arc<Scrubber>,
     /// How long a turn may go without a line from the agent while it does not wait on the
     /// principal, by a permission request or, in v2, by saying `requires_action`; the turn then
     /// fails with [`Error::Silent`].
@@ -874,7 +878,7 @@ fn client_v1(
                 shared.asking.fetch_add(1, Ordering::SeqCst);
                 let outcome = tokio::select! {
                     decision = permissions.decide(PermissionRequest::of(&request.tool_call.fields)) => {
-                        shared.transcript.record(&TranscriptEntry::decision(
+                        shared.transcript.record(TranscriptEntry::decision(
                             Timestamp::now(),
                             Some(&request.tool_call.tool_call_id.0),
                             &decision,
@@ -1070,7 +1074,7 @@ fn client_v2(
                     shared.asking.fetch_add(1, Ordering::SeqCst);
                     let outcome = tokio::select! {
                         decision = permissions.decide(PermissionRequest::of_v2(&request)) => {
-                            shared.transcript.record(&TranscriptEntry::decision(
+                            shared.transcript.record(TranscriptEntry::decision(
                                 Timestamp::now(),
                                 PermissionRequest::tool_call_v2(&request),
                                 &decision,
@@ -1358,7 +1362,10 @@ impl Conversation {
         let (done, finished) = oneshot::channel();
         let (unprompted, unprompted_turns) = mpsc::unbounded_channel();
         let shared = Arc::new(Shared {
-            transcript: TranscriptWriter::new(Box::new(launch.transcript) as Box<dyn Write + Send>),
+            transcript: TranscriptWriter::new(
+                Box::new(launch.transcript) as Box<dyn Write + Send>,
+                launch.scrubber,
+            ),
             heard_at: Mutex::new(tokio::time::Instant::now()),
             asking: AtomicUsize::new(0),
             requires_action: AtomicBool::new(false),
@@ -1397,7 +1404,7 @@ impl Conversation {
             {
                 return;
             }
-            recorder.transcript.record(&entry);
+            recorder.transcript.record(entry);
         });
         let command = launch.agent;
         let start_agent = move || {

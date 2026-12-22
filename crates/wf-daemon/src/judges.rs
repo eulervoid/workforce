@@ -10,6 +10,7 @@ use tokio::sync::Mutex;
 use wf_core::id::WorkforceId;
 use wf_core::name::AgentName;
 use wf_harness::{Conversation, Launch, Opening, Permission};
+use wf_scrub::Scrubber;
 
 use crate::Daemon;
 use crate::decide::{AgentDeciders, DeciderRequest, Outcome, read_answer};
@@ -194,6 +195,7 @@ impl WorkforceJudges {
                 // A judge only reads what it is given; whatever it asks to do is refused.
                 permissions: Arc::new(Permission::Deny),
                 transcript,
+                scrubber: Arc::new(Scrubber::new(crate::scrub::rules(&machine_config, None))),
                 silence_limit: crate::runner::SILENCE_LIMIT,
             },
         )
@@ -268,6 +270,7 @@ mod tests {
             directory: std::env::temp_dir(),
             permissions: Arc::new(Permission::Deny),
             transcript: std::io::sink(),
+            scrubber: Default::default(),
             silence_limit: Duration::from_secs(60),
         };
         let started = std::time::Instant::now();
