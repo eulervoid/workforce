@@ -1,5 +1,6 @@
 //! `wf export` and `wf import`: the log as JSON lines, one event per line.
 
+use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 
@@ -7,7 +8,7 @@ use anyhow::{Context, bail};
 use data_encoding::BASE64;
 use serde::{Deserialize, Serialize};
 use wf_core::event::{Event, EventBody};
-use wf_core::id::WorkforceId;
+use wf_core::id::{EventId, WorkforceId};
 use wf_store::{RedbStore, Replica};
 
 use crate::commands::emit;
@@ -58,6 +59,9 @@ struct ImportView {
     read: usize,
     applied: usize,
     rejected: usize,
+    /// Events of the file that wait in the store for events they follow, which neither it nor the
+    /// file has.
+    waiting: usize,
 }
 
 pub fn import(json: bool, file: &Path, data: &DataDir) -> anyhow::Result<()> {
@@ -98,17 +102,23 @@ pub fn import(json: bool, file: &Path, data: &DataDir) -> anyhow::Result<()> {
     {
         bail!("importing a fork is not supported yet");
     }
-    let read = events.len();
+    let read: BTreeSet<EventId> = events.iter().map(Event::id).collect();
     let store = RedbStore::open(workspace::store_path(data, &workforce)?)?;
     let mut replica = Replica::open(store, workforce)?;
     let received = replica.receive_batch(events)?;
+    let waiting = replica
+        .state()
+        .pending_events()
+        .filter(|event| read.contains(&event.id()))
+        .count();
     emit(
         json,
         &ImportView {
             workforce: workforce.to_string(),
-            read,
+            read: read.len(),
             applied: received.applied,
             rejected: received.rejected,
+            waiting,
         },
         |view| {
             let mut out = format!(
@@ -121,5 +131,17 @@ pub fn import(json: bool, file: &Path, data: &DataDir) -> anyhow::Result<()> {
             out.push('\n');
             out
         },
-    )
+    )?;
+    if waiting > 0 {
+        let (events, wait) = match waiting {
+            1 => ("event", "waits"),
+            _ => ("events", "wait"),
+        };
+        bail!(
+            "{waiting} {events} {wait} for events they follow, which {} does not have; \
+             import an export that has them",
+            file.display()
+        );
+    }
+    Ok(())
 }

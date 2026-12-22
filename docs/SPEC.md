@@ -376,7 +376,8 @@ state is refolded. Comment text stays in the log and loads on demand.
 **Export** (`wf export`): one JSON line per event in log order, `{id, kind, content, event}`, where
 `event` is the signed encoding in base64. **Import** (`wf import`) reads only `event`, so it
 verifies everything again; it creates or extends the store (daemon stopped), and does not cover keys
-or forks.
+or forks. Events that follow ones neither the file nor the store has stay `pending`: the import says
+how many (`waiting` in `--json`) and fails.
 
 **Signing again** (`wf import --resign <export.jsonl>`, daemon stopped) carries a log across a format
 break, while its principal key is on this device. It reads the `content` of an export by the older

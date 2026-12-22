@@ -994,6 +994,52 @@ fn several_tasks_are_cancelled_at_once() {
 }
 
 #[test]
+fn an_import_without_the_parents_of_its_events_says_so_and_fails() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["init", "--name", "demo"]);
+    let id = sandbox.json(&["status"])["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    sandbox.add(&["--title", "Left out"]);
+    sandbox.add(&["--title", "First to wait"]);
+    sandbox.add(&["--title", "Second to wait"]);
+    let export = sandbox.run(&["export"]);
+    let lines: Vec<&str> = export.lines().collect();
+    let left_out = lines.len() - 3;
+    let kept: Vec<&str> = [&lines[..left_out], &lines[left_out + 1..]].concat();
+    let part = sandbox.root.path().join("part.jsonl");
+    std::fs::write(&part, kept.join("\n")).unwrap();
+    let store = sandbox.data.join("workforce").join(&id).join("store.redb");
+    std::fs::rename(&store, store.with_extension("lost")).unwrap();
+
+    let import = |file: &std::path::Path| {
+        let args = ["import", file.to_str().unwrap(), "--json"];
+        let output = sandbox.command(&args).output().unwrap();
+        let printed: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        (output.status.success(), printed["data"].clone())
+    };
+    // A second import of the same file adds nothing, and they still wait.
+    for applied in [left_out, 0] {
+        let (succeeded, imported) = import(&part);
+        assert!(!succeeded, "{imported}");
+        assert_eq!(imported["applied"], applied, "{imported}");
+        assert_eq!(imported["waiting"], 2, "{imported}");
+    }
+    let error = sandbox.fail(&["import", part.to_str().unwrap()]);
+    assert!(
+        error.contains("2 events wait for events they follow"),
+        "{error}"
+    );
+
+    let whole = sandbox.root.path().join("whole.jsonl");
+    std::fs::write(&whole, &export).unwrap();
+    let (succeeded, imported) = import(&whole);
+    assert!(succeeded, "{imported}");
+    assert_eq!(imported["waiting"], 0, "{imported}");
+}
+
+#[test]
 fn an_export_restores_a_store_that_was_lost() {
     let sandbox = Sandbox::new();
     sandbox.run(&["init", "--name", "demo"]);
