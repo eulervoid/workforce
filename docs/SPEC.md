@@ -1783,7 +1783,7 @@ harness and the config that sends it back to v1.
 | Harness | ACP command | Speaks, as tried with wf's v2 (2026-12-22) |
 |---|---|---|
 | `claude-code` | `claude-agent-acp` | v2 (0.119.0) |
-| `opencode` | `opencode acp` | v1, offers no v2 (2.2.7) |
+| `opencode` | `opencode acp` | v1, offers no v2 (2.6.7) |
 | `codex` | `codex-acp` | not tried yet |
 | `gemini-cli` | `gemini --experimental-acp` | not tried yet |
 
