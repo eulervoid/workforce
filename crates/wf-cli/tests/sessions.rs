@@ -5191,9 +5191,9 @@ fn command_in<'brief>(brief: &'brief str, start: &str) -> &'brief str {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_finds_the_reports_of_the_task_a_line_came_from_with_the_commands_of_its_brief() {
-    // The first session merges a file and says why it is as it is, the second merges other work
-    // and keeps its brief, and the third runs the commands that brief names, as the test filled
-    // them in.
+    // The first session merges a file and says why it is as it is; its task is archived. The
+    // second merges other work and keeps its brief, and the third runs the commands that brief names,
+    // as the test filled them in.
     let coder = "\
 sh if [ ! -f hello.txt ]; then echo hi > hello.txt && git add hello.txt && git commit -q -m hello && \"$WF_BIN\" comment {item} \"hi, as hello is too long\"; elif [ ! -f more.txt ]; then \"$WF_BIN\" work brief > \"$XDG_DATA_HOME/brief\" && echo more > more.txt && git add more.txt && git commit -q -m more; else sh -e \"$XDG_DATA_HOME/look-up\" > \"$XDG_DATA_HOME/found\" 2>&1; fi
 wf work submit --note \"greets in one word\"
@@ -5205,6 +5205,9 @@ wf work submit --note \"greets in one word\"
         world
             .wait("the merge", |world| world.item(&item)["state"] == "done")
             .await;
+        if title == "Add a greeting" {
+            world.wf.run(&["task", "archive", short(&item)]);
+        }
     }
     let data = &world.wf.data;
     let brief = std::fs::read_to_string(data.join("brief")).unwrap();

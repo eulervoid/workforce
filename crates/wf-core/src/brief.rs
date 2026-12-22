@@ -995,7 +995,7 @@ pub fn checks_failed_nudge(item: TaskId, comment: &str, failures: &str) -> Strin
 const LOOK_UP: &str = "`git blame <file>` or `git log <file>` leads to a commit; the first line of \
      `git log --reverse --oneline --merges --ancestry-path --grep='^Merge #' <commit>..` is the \
      merge that brought it in and names its task (`Merge #k3f7ab: ...`); `wf task show <task>` has \
-     the reports, submit notes and reviews. `wf task search <words>` finds tasks by words.";
+     the reports, submit notes and reviews. `wf task search --archived <words>` finds tasks by words.";
 
 /// How the work and review briefs tell to write down what lies beside the item, so that the
 /// principal reads it before anything starts.
@@ -1186,7 +1186,7 @@ mod tests {
             "wf task add --draft",
             "git blame <file>",
             "wf task show <task>",
-            "wf task search <words>",
+            "wf task search --archived <words>",
         ] {
             assert!(text.contains(command), "{command}");
         }
@@ -1284,7 +1284,7 @@ mod tests {
             "wf task add --draft",
             "git blame <file>",
             "wf task show <task>",
-            "wf task search <words>",
+            "wf task search --archived <words>",
         ] {
             assert!(text.contains(command), "{command}");
         }
