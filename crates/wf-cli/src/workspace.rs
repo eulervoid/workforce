@@ -398,7 +398,9 @@ impl Workspace {
         };
         let mut fresh = match self.data.connect_daemon() {
             Ok(Some(fresh)) => fresh,
-            Ok(None) => return Err(Reconnect::NoDaemon),
+            Ok(None) | Err(DataDirError::SessionWithoutDaemon(_)) => {
+                return Err(Reconnect::NoDaemon);
+            }
             Err(DataDirError::Client(ClientError::Proto(ProtoError::VersionMismatch {
                 daemon,
                 client,

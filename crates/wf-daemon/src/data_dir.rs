@@ -61,6 +61,11 @@ pub enum DataDirError {
     Client(#[from] ClientError),
     #[error("the daemon owns the stores, so {0} needs it stopped first: `wf daemon stop`")]
     DaemonRuns(String),
+    #[error(
+        "this session's daemon does not answer on {}; it may have stopped or restarted",
+        .0.display()
+    )]
+    SessionWithoutDaemon(PathBuf),
 }
 
 /// Where wf keeps everything outside the repository.
@@ -208,13 +213,20 @@ impl DataDir {
     }
 
     /// The daemon of this machine, if one is listening, acting for the session this process
-    /// runs in when `WF_SESSION_TOKEN` is set, and for the principal otherwise.
+    /// runs in when `WF_SESSION_TOKEN` is set, and for the principal otherwise. A session has
+    /// nothing to fall back on without its daemon, so there it fails when none listens.
     pub fn connect_daemon(&self) -> Result<Option<DaemonClient>, DataDirError> {
-        let token = match std::env::var(SESSION_TOKEN_VARIABLE) {
-            Ok(token) => Some(token.parse().map_err(|_| DataDirError::NotAToken)?),
-            Err(_) => self.read_principal_token(),
-        };
-        Ok(DaemonClient::connect(&self.daemon_socket(), token)?)
+        let socket = self.daemon_socket();
+        match std::env::var(SESSION_TOKEN_VARIABLE) {
+            Ok(token) => {
+                let token = token.parse().map_err(|_| DataDirError::NotAToken)?;
+                match DaemonClient::connect(&socket, Some(token))? {
+                    Some(client) => Ok(Some(client)),
+                    None => Err(DataDirError::SessionWithoutDaemon(socket)),
+                }
+            }
+            Err(_) => Ok(DaemonClient::connect(&socket, self.read_principal_token())?),
+        }
     }
 
     /// Fails while a daemon listens: what only a process that owns the stores may do, `what`,

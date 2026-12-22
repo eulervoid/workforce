@@ -18,7 +18,7 @@ use wf_vcs::testing::{git_in, init_repository};
 
 mod common;
 
-use common::{DaemonLog, LOG_TAIL, Sandbox, comments, fake_agent, short};
+use common::{DaemonLog, LOG_TAIL, Sandbox, comments, fake_agent, output, short};
 
 /// A workforce in a git repository, a daemon, and agents that follow their scripts.
 struct World {
@@ -945,6 +945,30 @@ sh env XDG_DATA_HOME=\"$PWD/elsewhere\" \"$WF_BIN\" work release --note moved
             .iter()
             .any(|note| note["text"] == "moved"),
         "{shown}"
+    );
+}
+
+#[test]
+fn wf_in_a_session_says_at_once_that_its_daemon_does_not_answer() {
+    let wf = Sandbox::new();
+    wf.run(&["init", "--name", "demo"]);
+    let item = wf.add(&["--title", "Some work"]);
+    let socket = wf.root.path().join("run/workforce/daemon.sock");
+
+    let ran = output(
+        wf.command(&["comment", &item, "done"])
+            .env("WF_SESSION_TOKEN", "00".repeat(32))
+            .env("WF_DAEMON_SOCKET", &socket),
+    );
+
+    assert!(!ran.status.success());
+    let error = String::from_utf8_lossy(&ran.stderr);
+    assert!(
+        error.contains(&format!(
+            "this session's daemon does not answer on {}",
+            socket.display()
+        )),
+        "{error}"
     );
 }
 
