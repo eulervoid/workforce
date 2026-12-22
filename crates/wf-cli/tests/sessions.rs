@@ -3879,7 +3879,8 @@ impl CameBack {
     }
 
     fn record_path(&self, session: &str) -> PathBuf {
-        let (_, workforce) = wf_cli::workspace::find_workforce(&self.world.wf.repository).unwrap();
+        let (_, workforce) =
+            wf_cli::workspace::require_workforce(&self.world.wf.repository).unwrap();
         wf_daemon::DataDir::new(self.world.wf.data.join("workforce"))
             .transcript(&workforce, session.parse().unwrap())
             .with_file_name(format!("{session}.agent-session.json"))
