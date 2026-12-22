@@ -6,7 +6,7 @@ expression: "Envelope::new(view::bundle_list(state, true))"
   "schema": 13,
   "data": [
     {
-      "id": "qc3yuxzbnhcixxkfz2ecozd77bfecp3ha36xqvlru3qu7u7qbhja",
+      "id": "zflymq7g5pbl3ndt5pydcr5uwzcicvluwqlb6iej6rqsf7u5vjdq",
       "title": "Sync",
       "state": "open",
       "priority": "P2",

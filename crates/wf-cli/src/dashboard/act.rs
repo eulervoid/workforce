@@ -1230,11 +1230,11 @@ fn add_task(
     Ok(format!("created #{}", item.short()))
 }
 
-/// Edits `item` in `$EDITOR`, as `wf task edit` does.
 /// The draft of a new task `n` opens, in `bundle` if one is given.
 pub(super) fn new_task(bundle: Option<BundleId>) -> NewItemDraft {
     NewItemDraft {
         state: TaskState::Open,
+        depends_on: BTreeSet::new(),
         draft: Draft {
             bundle: bundle.map(|bundle| bundle.short()),
             ..Draft::default()
@@ -1242,6 +1242,7 @@ pub(super) fn new_task(bundle: Option<BundleId>) -> NewItemDraft {
     }
 }
 
+/// Edits `item` in `$EDITOR`, as `wf task edit` does.
 fn edit_item(
     workspace: &mut Workspace,
     terminal: &mut DefaultTerminal,

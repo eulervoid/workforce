@@ -261,6 +261,12 @@ impl From<CommentId> for EventId {
     }
 }
 
+impl From<TaskId> for EventId {
+    fn from(task: TaskId) -> Self {
+        Self(task.0)
+    }
+}
+
 impl From<BundleId> for EventId {
     fn from(bundle: BundleId) -> Self {
         Self(bundle.0)

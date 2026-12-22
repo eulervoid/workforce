@@ -170,7 +170,14 @@ impl State {
                 }
                 EventBody::TaskCreated(created) => {
                     referenced_in(event.id().into(), referenced_here(&created.body));
-                    continue;
+                    if !created
+                        .depends_on
+                        .iter()
+                        .any(|target| ItemId::from(*target) == item)
+                    {
+                        continue;
+                    }
+                    Activity::Dependent(SetChange::Add(event.id().into()))
                 }
                 EventBody::BundleCreated(_) if ItemId::from(event.id()) == item => {
                     Activity::Created
@@ -390,7 +397,12 @@ impl State {
         let mentions = |text: &str| text.contains(&item.to_base32()[..MIN_PREFIX_LEN]);
         match &event.content.body {
             EventBody::TaskCreated(created) => {
-                ItemId::from(event.id()) == item || mentions(&created.body)
+                ItemId::from(event.id()) == item
+                    || mentions(&created.body)
+                    || created
+                        .depends_on
+                        .iter()
+                        .any(|target| ItemId::from(*target) == item)
             }
             EventBody::BundleCreated(created) => {
                 ItemId::from(event.id()) == item || mentions(&created.body)

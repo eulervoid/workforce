@@ -125,6 +125,8 @@ pub enum Invalid {
     UnknownBundle(BundleId),
     #[error("{0} is not a bundle in the causal past of the event")]
     BundleOutsideCausalPast(BundleId),
+    #[error("{0} is not a task in the causal past of the event")]
+    TaskOutsideCausalPast(TaskId),
     #[error("only a principal moves a bundle")]
     BundleMovedNotByPrincipal,
     #[error(
@@ -756,6 +758,14 @@ impl State {
                 Err(Invalid::UnknownBundle(*bundle))
             }
         };
+        // Whether the bundle is folded here must not decide: only what the author had seen does.
+        let seen_bundle = |bundle: &BundleId| {
+            if self.in_causal_past(event, EventId::from(*bundle)) {
+                known_bundle(bundle)
+            } else {
+                Err(Invalid::BundleOutsideCausalPast(*bundle))
+            }
+        };
         let known_item = |item: &ItemId| {
             if self.item(*item).is_some() {
                 Ok(())
@@ -800,7 +810,19 @@ impl State {
             | EventBody::MemberJoined(_)
             | EventBody::DeviceProfile(_)
             | EventBody::Unknown { .. } => Ok(()),
-            EventBody::TaskCreated(TaskCreated { .. }) | EventBody::BundleCreated(_) => Ok(()),
+            EventBody::BundleCreated(_) => Ok(()),
+            EventBody::TaskCreated(TaskCreated {
+                bundle, depends_on, ..
+            }) => {
+                bundle.iter().try_for_each(seen_bundle)?;
+                depends_on.iter().try_for_each(|target| {
+                    if self.in_causal_past(event, EventId::from(*target)) {
+                        known_task(target)
+                    } else {
+                        Err(Invalid::TaskOutsideCausalPast(*target))
+                    }
+                })
+            }
             EventBody::BundleEdited(edited) => known_bundle(&edited.bundle),
             EventBody::BundleMoved(moved) => {
                 known_bundle(&moved.bundle)?;
@@ -879,15 +901,8 @@ impl State {
             EventBody::TargetMoved(_) => Ok(()),
             EventBody::TaskEdited(TaskEdited { task, changes }) => {
                 known_task(task)?;
-                // Whether the bundle is folded here must not decide: only what the author had seen
-                // does.
                 changes.iter().try_for_each(|change| match change {
-                    Change::Bundle(Some(bundle))
-                        if !self.in_causal_past(event, EventId::from(*bundle)) =>
-                    {
-                        Err(Invalid::BundleOutsideCausalPast(*bundle))
-                    }
-                    Change::Bundle(Some(bundle)) => known_bundle(bundle),
+                    Change::Bundle(Some(bundle)) => seen_bundle(bundle),
                     Change::Title(_)
                     | Change::Body(_)
                     | Change::Priority(_)
@@ -1424,6 +1439,10 @@ impl State {
                 .get(id)
                 .ok_or(PolicyViolation::UnknownBundle(*id))
         };
+        let joinable_bundle = |id: &BundleId| match bundle_of(id)?.item().archived_at() {
+            Some(_) => Err(PolicyViolation::BundleArchived(*id)),
+            None => Ok(()),
+        };
         let known_review = |review: &Option<ReviewLevelName>| match review {
             Some(level) if policy.review_level(level).is_none() => {
                 Err(PolicyViolation::UnknownReviewLevel {
@@ -1567,7 +1586,13 @@ impl State {
                 Body::parse(&created.body)?;
                 known_review(&created.review)?;
                 known_recovery(&created.recovery)?;
-                created.lane.iter().try_for_each(known_lane)
+                created.lane.iter().try_for_each(known_lane)?;
+                created.bundle.iter().try_for_each(joinable_bundle)?;
+                // No cycle to look for: nothing depends on a task that does not exist yet.
+                created
+                    .depends_on
+                    .iter()
+                    .try_for_each(|target| item_of(target).map(|_| ()))
             }
             EventBody::TaskEdited(edited) => {
                 let item = item_of(&edited.task)?;
@@ -1591,12 +1616,7 @@ impl State {
                         Change::Lane(lane) => lane.iter().try_for_each(known_lane)?,
                         Change::ReviewLevel(review) => known_review(review)?,
                         Change::RecoveryLevel(recovery) => known_recovery(recovery)?,
-                        Change::Bundle(Some(bundle)) => {
-                            if bundle_of(bundle)?.item().archived_at().is_some() {
-                                return Err(PolicyViolation::BundleArchived(*bundle));
-                            }
-                        }
-                        Change::Bundle(None) => {}
+                        Change::Bundle(bundle) => bundle.iter().try_for_each(joinable_bundle)?,
                     }
                 }
                 Ok(())

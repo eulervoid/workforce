@@ -39,7 +39,10 @@ impl ActivityIndex {
     pub fn push(&mut self, state: &State, event: &Event) {
         let mut items: Vec<ItemId> = state.item_of(event).into_iter().collect();
         let text = match &event.content.body {
-            EventBody::TaskCreated(created) => Some(created.body.clone()),
+            EventBody::TaskCreated(created) => {
+                items.extend(created.depends_on.iter().copied().map(ItemId::from));
+                Some(created.body.clone())
+            }
             EventBody::BundleCreated(created) => Some(created.body.clone()),
             EventBody::BundleEdited(edited) => {
                 let bodies: Vec<&str> = edited

@@ -130,18 +130,23 @@ pub(crate) fn preset_priority(new_item: &mut NewItemDraft) {
     new_item.draft.priority.get_or_insert(Priority::DEFAULT);
 }
 
-/// Creates the item `new_item` describes, and puts it in its bundle right after.
+/// Creates the item `new_item` describes, in its bundle and with its dependencies from its one
+/// event, so nothing starts it in between.
 pub(crate) fn create_task(
     workspace: &mut Workspace,
     new_item: NewItemDraft,
 ) -> anyhow::Result<TaskId> {
     let draft = new_item.draft;
-    // Resolved first, so a typo creates nothing.
     let bundle = draft
         .bundle
         .as_deref()
         .map(|bundle| workspace.resolve_bundle(bundle))
         .transpose()?;
+    let depends_on: BTreeSet<TaskId> = new_item
+        .depends_on
+        .iter()
+        .map(|target| workspace.resolve_task(target))
+        .collect::<anyhow::Result<_>>()?;
     let event = workspace.author(EventBody::TaskCreated(TaskCreated {
         title: draft.title,
         body: draft.body,
@@ -151,16 +156,11 @@ pub(crate) fn create_task(
         requires: draft.requires.into_iter().collect(),
         review: draft.review,
         recovery: draft.recovery,
+        bundle,
+        depends_on: depends_on.into_iter().collect(),
         state: new_item.state,
     }))?;
-    let task = TaskId::from(event.id());
-    if let Some(bundle) = bundle {
-        workspace.author(EventBody::TaskEdited(wf_core::event::TaskEdited {
-            task,
-            changes: vec![Change::Bundle(Some(bundle))],
-        }))?;
-    }
-    Ok(task)
+    Ok(TaskId::from(event.id()))
 }
 
 /// The edits that turn `item` into `draft`, its bundle resolved.
@@ -198,6 +198,7 @@ pub(super) fn task(
                     true => TaskState::Draft,
                     false => TaskState::Open,
                 },
+                depends_on: args.depends_on.into_iter().collect(),
                 draft: Draft {
                     title: args.title.unwrap_or_default(),
                     body: args.body.unwrap_or_default(),

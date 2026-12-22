@@ -931,6 +931,10 @@ pub struct TaskAddArgs {
     /// The bundle to put it in: the start of its id.
     #[arg(long)]
     pub bundle: Option<String>,
+    /// A task that has to be done before this one can start: the start of its id; repeat for
+    /// several.
+    #[arg(long = "depends-on", value_name = "TASK")]
+    pub depends_on: Vec<String>,
     /// Open the item in the editor before creating it, filled in with the flags given.
     #[arg(long)]
     pub edit: bool,

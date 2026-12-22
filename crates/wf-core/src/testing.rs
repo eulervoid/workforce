@@ -395,6 +395,8 @@ pub fn create(title: &str) -> EventBody {
         requires: vec![],
         review: None,
         recovery: None,
+        bundle: None,
+        depends_on: vec![],
         state: TaskState::Open,
     })
 }
@@ -598,6 +600,16 @@ pub fn on_step(item: TaskId, text: &str, step: StepId) -> EventBody {
         step: Some(step),
         ..Commented::plain(item.into(), text)
     })
+}
+
+/// A task that is in `bundle` and waits for `depends_on` from its first event.
+pub fn create_placed(title: &str, bundle: Option<BundleId>, depends_on: &[TaskId]) -> EventBody {
+    let EventBody::TaskCreated(mut created) = create(title) else {
+        unreachable!("`create` makes a `TaskCreated`")
+    };
+    created.bundle = bundle;
+    created.depends_on = depends_on.to_vec();
+    EventBody::TaskCreated(created)
 }
 
 /// An item that needs the review level `review`.

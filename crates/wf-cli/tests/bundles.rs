@@ -3,7 +3,10 @@
 
 mod common;
 
-use common::Sandbox;
+use std::os::unix::fs::PermissionsExt;
+
+use common::{Sandbox, output, short};
+use serde_json::Value;
 
 #[test]
 fn a_bundle_holds_its_tasks_until_it_is_opened_and_is_flagged_when_done_with_open_tasks() {
@@ -79,4 +82,48 @@ fn a_bundle_holds_its_tasks_until_it_is_opened_and_is_flagged_when_done_with_ope
     assert!(wf.json(&["task", "show", &member])["bundle"].is_null());
     wf.run(&["bundle", "archive", &bundle]);
     assert!(wf.json(&["bundle", "list"]).as_array().unwrap().is_empty());
+}
+
+#[test]
+fn a_task_written_in_the_editor_is_in_its_bundle_and_has_its_dependencies_from_its_one_event() {
+    let wf = Sandbox::new();
+    wf.run(&["init", "--name", "demo"]);
+    let bundle = wf.json(&["bundle", "add", "--draft", "--title", "Planned"]);
+    let bundle = bundle["id"].as_str().unwrap().to_string();
+    let first = wf.add(&["--title", "First"]);
+    let editor = wf.root.path().join("editor");
+    std::fs::write(
+        &editor,
+        format!(
+            "#!/bin/sh\nprintf '+++\\ntitle = \"Second\"\\npriority = \"P2\"\\nbundle = \"{}\"\\n\
+             depends_on = [\"{}\"]\\n+++\\n' > \"$1\"\n",
+            short(&bundle),
+            short(&first)
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let written = |wf: &Sandbox| wf.run(&["log"]).lines().count();
+    let before = written(&wf);
+
+    let mut command = wf.command(&["task", "add", "--edit", "--json"]);
+    command.env_remove("VISUAL").env("EDITOR", &editor);
+    let created = output(&mut command);
+    assert!(
+        created.status.success(),
+        "{}",
+        String::from_utf8_lossy(&created.stderr)
+    );
+    let created: Value = serde_json::from_slice(&created.stdout).unwrap();
+    let second = created["data"]["id"].as_str().unwrap();
+
+    assert_eq!(written(&wf), before + 1, "one event says it all");
+    let shown = wf.json(&["task", "show", second]);
+    assert_eq!(shown["bundle"]["id"], bundle.as_str());
+    let first_shown = wf.json(&["task", "show", &first]);
+    assert_eq!(first_shown["blocking"][0]["id"], second, "{first_shown}");
+
+    let refused = wf.fail(&["task", "add", "--title", "Typo", "--depends-on", "zzzz"]);
+    assert!(refused.contains("zzzz"), "{refused}");
+    assert_eq!(written(&wf), before + 1, "a typo creates nothing");
 }

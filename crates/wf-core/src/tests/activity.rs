@@ -139,6 +139,18 @@ fn what_other_items_do_shows_where_it_changes_this_one() {
 }
 
 #[test]
+fn a_task_created_with_a_dependency_shows_on_the_task_it_waits_for() {
+    let mut log = Log::new();
+    let task: TaskId = log.apply(create("work")).id().into();
+    let later: TaskId = log.apply(create_placed("later", None, &[task])).id().into();
+    assert_eq!(
+        log.activity(task)[1..],
+        [Activity::Dependent(crate::crdt::SetChange::Add(later))]
+    );
+    assert_eq!(log.activity(later), [Activity::Created]);
+}
+
+#[test]
 fn a_reference_to_a_comment_names_the_comment() {
     let mut log = Log::new();
     let task: TaskId = log.apply(create("work")).id().into();
