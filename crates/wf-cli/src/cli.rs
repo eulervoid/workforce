@@ -242,13 +242,18 @@ pub enum Command {
     /// the founder's principal key, which this machine must have. Ids change: a map of the old to
     /// the new is written beside the new store, and the repositories, branches and transcripts of
     /// this machine are moved over. Invites, binds, other devices and a fork's link to its parent
-    /// are left out. The old workforce's directory is left as it was.
+    /// are left out. Sessions that have not ended end as interrupted, and the tasks they worked on
+    /// are open again. The old workforce's directory is left as it was.
     Import {
         /// The file `wf export` wrote.
         file: PathBuf,
         /// Sign the export of an older wf again as a new workforce.
         #[arg(long)]
         resign: bool,
+        /// Your daemons on other devices are stopped: also end the sessions of those devices that
+        /// have not ended. Commits that are only there stay there.
+        #[arg(long, requires = "resign")]
+        other_devices_stopped: bool,
     },
     /// What `git fetch` runs to reach another device through the daemon: pipes its input and
     /// output to the socket the daemon handed git for the fetch, as descriptor 3.

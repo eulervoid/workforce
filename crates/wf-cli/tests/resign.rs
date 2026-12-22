@@ -7,7 +7,8 @@ use std::path::PathBuf;
 
 use common::{Sandbox, comments, short};
 use serde_json::Value;
-use wf_core::id::{SessionId, TaskId};
+use wf_core::id::{HashId, SessionId, TaskId};
+use wf_core::item::TaskState;
 use wf_core::session::EndReason;
 
 fn workforce_id(sandbox: &Sandbox) -> String {
@@ -306,4 +307,115 @@ fn the_export_of_a_fork_is_signed_again_as_one_workforce_with_its_local_data() {
     assert!(old_directory.join("repos").join(first_name).is_dir());
     let again = sandbox.fail(&["import", "--resign", file.to_str().unwrap()]);
     assert!(again.contains("exists already"), "{again}");
+}
+
+/// A workforce with a work session of `coder` on "First", which is active, and a review session on
+/// "Second", neither ended, as a daemon that stops leaves them. Returns the task and the sessions.
+fn with_open_sessions(sandbox: &Sandbox) -> (TaskId, [SessionId; 2]) {
+    wf_vcs::testing::init_repository(&sandbox.repository);
+    sandbox.run(&["init", "--name", "demo", "--device-name", "laptop"]);
+    sandbox.run(&["agent", "add", "coder", "--harness", "opencode"]);
+    let first: TaskId = sandbox.add(&["--title", "First"]).parse().unwrap();
+    let second: TaskId = sandbox.add(&["--title", "Second"]).parse().unwrap();
+    let work = sandbox.author(wf_core::testing::start_session("coder", first));
+    sandbox.author(wf_core::testing::moved(first, TaskState::Active));
+    sandbox.author(wf_core::testing::moved(second, TaskState::Review));
+    let review = sandbox.author(wf_core::testing::start_review("coder", second, None));
+    (first, [work.id().into(), review.id().into()])
+}
+
+#[test]
+fn the_sessions_a_stopped_daemon_left_open_end_interrupted_with_the_commits_of_their_work() {
+    let sandbox = Sandbox::new();
+    let (first, [work, review]) = with_open_sessions(&sandbox);
+    let old_directory = workforce_directory(&sandbox, &workforce_id(&sandbox));
+    let bare = wf_vcs::GitCli::open(&old_directory.join("git")).unwrap();
+    let main = bare.branch_head("main").unwrap();
+    bare.ensure_item_branch(first, main).unwrap();
+    let agent = wf_vcs::item_repository(&old_directory, first);
+    let branch = wf_vcs::item_branch(first);
+    bare.create_agent_repository(&agent, &branch, main).unwrap();
+    // Committed after the daemon last copied the commits of the agent.
+    std::fs::write(agent.join("work.txt"), "work").unwrap();
+    wf_vcs::testing::git_in(&agent, &["add", "--all"]);
+    let identity = ["-c", "user.name=A", "-c", "user.email=a@example.com"];
+    let commit = ["-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "w"];
+    wf_vcs::testing::git_in(&agent, &[&identity[..], &commit[..]].concat());
+    let head = wf_vcs::agent_branch_head(&agent, &branch).unwrap();
+    std::fs::write(agent.join("unfinished.txt"), "not yet").unwrap();
+
+    let file = sandbox.root.path().join("export.jsonl");
+    std::fs::write(&file, as_version_two(&sandbox.run(&["export"]))).unwrap();
+    let resigned = sandbox.json(&["import", "--resign", file.to_str().unwrap()]);
+
+    let ended = resigned["ended_sessions"].as_array().unwrap();
+    assert_eq!(ended.len(), 2, "{resigned}");
+    for (view, old, role, title, state, head) in [
+        (&ended[0], work, "work", "First", "open", Some(head)),
+        (&ended[1], review, "review", "Second", "review", None),
+    ] {
+        assert_eq!(view["old_session"], old.to_string());
+        assert_eq!(view["agent"], "coder");
+        assert_eq!(view["role"], role);
+        assert_eq!(view["title"], title);
+        assert_eq!(view["state"], state);
+        let head = head.map_or(Value::Null, |head| head.to_string().into());
+        assert_eq!(view["head"], head);
+    }
+    assert_eq!(
+        sandbox.json(&["session", "list", "--live"]),
+        serde_json::json!([])
+    );
+    let tasks = sandbox.json(&["task", "list"]);
+    assert_eq!(item_by_title(&tasks, "First")["state"], "open");
+
+    // The commits are in the repository of the new workforce, the rest in the agent's.
+    let new_first: TaskId = ended[0]["task"].as_str().unwrap().parse().unwrap();
+    let directory = workforce_directory(&sandbox, resigned["workforce"].as_str().unwrap());
+    let bare = wf_vcs::GitCli::open(&directory.join("git")).unwrap();
+    assert_eq!(
+        bare.branch_head(&wf_vcs::item_branch(new_first)).unwrap(),
+        head
+    );
+    let agent = wf_vcs::item_repository(&directory, new_first);
+    assert_eq!(
+        wf_vcs::testing::git_in(&agent, &["status", "--porcelain"]),
+        "?? unfinished.txt"
+    );
+}
+
+#[test]
+fn open_sessions_of_another_device_end_only_with_the_word_that_its_daemon_is_stopped() {
+    let sandbox = Sandbox::new();
+    let (_, [_, review]) = with_open_sessions(&sandbox);
+    let export: String = as_version_two(&sandbox.run(&["export"]))
+        .lines()
+        .map(|line| {
+            let mut event: Value = serde_json::from_str(line).unwrap();
+            if event["id"] == review.to_string() {
+                let other = wf_core::testing::Fixture::new(1).devices[0].key();
+                event["content"]["author"] = serde_json::to_value(other).unwrap();
+            }
+            format!("{event}\n")
+        })
+        .collect();
+    let file = sandbox.root.path().join("export.jsonl");
+    std::fs::write(&file, export).unwrap();
+    let old = workforce_id(&sandbox);
+
+    let error = sandbox.fail(&["import", "--resign", file.to_str().unwrap()]);
+    assert!(error.contains(&review.short()), "{error}");
+    assert!(error.contains("--other-devices-stopped"), "{error}");
+    assert_eq!(workforce_id(&sandbox), old, "nothing was written");
+
+    let printed = sandbox.run(&[
+        "import",
+        "--resign",
+        "--other-devices-stopped",
+        file.to_str().unwrap(),
+    ]);
+    assert!(
+        printed.contains(&format!("ended session {} as interrupted", review.short())),
+        "{printed}"
+    );
 }

@@ -32,6 +32,7 @@ use wf_core::event::Event;
 use wf_core::id::{HashId, ItemId};
 use wf_core::identity::DeviceKey;
 use wf_core::name::Handle;
+use wf_core::resign::OtherDevices;
 use wf_core::state::State;
 
 use crate::cli::*;
@@ -148,8 +149,19 @@ pub fn run(cli: Cli, data: DataDir, cwd: &Path) -> anyhow::Result<()> {
         Command::Import {
             file,
             resign: false,
+            other_devices_stopped: _,
         } => crate::export::import(json, &file, &data),
-        Command::Import { file, resign: true } => crate::resign::import(json, &file, &data, cwd),
+        Command::Import {
+            file,
+            resign: true,
+            other_devices_stopped,
+        } => {
+            let other_devices = match other_devices_stopped {
+                true => OtherDevices::Stopped,
+                false => OtherDevices::MayRun,
+            };
+            crate::resign::import(json, &file, other_devices, &data, cwd)
+        }
         Command::Permissions(command) => crate::permissions::permissions(json, command, cwd),
         Command::Harness(HarnessCommand::Models { harness }) => harness::models(json, &harness),
         Command::Status { refold } => {
