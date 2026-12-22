@@ -5854,6 +5854,7 @@ dependencies = [
 name = "wf-cli"
 version = "0.0.0"
 dependencies = [
+ "agent-client-protocol",
  "ansi-to-tui",
  "anstream",
  "anstyle",

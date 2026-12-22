@@ -65,6 +65,8 @@ bytesize.workspace = true
 lru = "0.19"
 
 [dev-dependencies]
+# For the fake agent, which speaks ACP through the SDK, as `wf-harness` does.
+agent-client-protocol = { version = "~5.9", features = ["stdio", "unstable_protocol_v2"] }
 wf-core = { workspace = true, features = ["testing"] }
 wf-vcs = { workspace = true, features = ["testing"] }
 insta = { version = "1", features = ["json"] }

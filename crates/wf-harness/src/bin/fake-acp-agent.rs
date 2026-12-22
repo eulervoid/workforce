@@ -215,6 +215,12 @@ fn words(line: &str) -> Vec<String> {
     words
 }
 
+/// Runs `work`, which waits on a process, off the connection: the connection runs the script in
+/// its own task, and sends nothing while that task is blocked.
+async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    tokio::task::spawn_blocking(work).await.unwrap()
+}
+
 /// The descriptors this process holds. They are looked up one by one, as reading `/dev/fd`
 /// would hold one more, and by duplicating each: on macOS `stat` on `/dev/fd/N` now and then
 /// fails with EBADF for a pipe that is open.
@@ -535,21 +541,21 @@ impl Session<'_> {
                 ),
                 "silent" => return None,
                 "sh" => {
-                    let status = Command::new("sh")
+                    let mut command = Command::new("sh");
+                    command
                         .args(["-c", &rest.replace("{item}", &self.item)])
-                        .current_dir(&self.directory)
-                        .status()
-                        .unwrap();
+                        .current_dir(&self.directory);
+                    let status = blocking(move || command.status().unwrap()).await;
                     if !status.success() {
                         self.say(&format!("sh failed: {rest}"));
                     }
                 }
                 "wf" => {
-                    let output = Command::new(std::env::var("WF_BIN").unwrap())
+                    let mut command = Command::new(std::env::var("WF_BIN").unwrap());
+                    command
                         .args(words(&rest.replace("{item}", &self.item)))
-                        .current_dir(&self.directory)
-                        .output()
-                        .unwrap();
+                        .current_dir(&self.directory);
+                    let output = blocking(move || command.output().unwrap()).await;
                     self.say(&format!(
                         "wf {rest}: {} {}",
                         String::from_utf8_lossy(&output.stdout).trim(),
