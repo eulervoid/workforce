@@ -128,6 +128,19 @@ pub fn event_line(line: &crate::view::EventLineView) -> String {
     event_line_for(line, text_width(), text_format())
 }
 
+/// The day of an event line in the local time zone.
+pub fn event_day(line: &crate::view::EventLineView) -> jiff::civil::Date {
+    line.activity
+        .at
+        .to_zoned_datetime(jiff::tz::TimeZone::system())
+        .date()
+}
+
+/// What heads the event lines of a day, which themselves say only the time: `── 2026-10-09 ──`.
+pub fn day_line(day: jiff::civil::Date) -> String {
+    format!("{}\n", paint(theme::text_dimmed(), format!("── {day} ──")))
+}
+
 /// [`event_line`] wrapped to `width`, or not at all, its markdown in `format`.
 pub fn event_line_for(
     line: &crate::view::EventLineView,

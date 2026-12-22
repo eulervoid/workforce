@@ -72,7 +72,8 @@ fn follow(json: bool, workspace: &mut Workspace, only: Option<ItemId>) -> anyhow
         .filter(|event| concerns(workspace.state(), event, only))
         .cloned()
         .collect();
-    show(json, workspace, &events, &shown)?;
+    let mut day = None;
+    show(json, workspace, &events, &shown, &mut day)?;
     loop {
         std::thread::sleep(POLL_EVERY);
         let new = workspace.events_since(events.len() as u64)?;
@@ -85,7 +86,7 @@ fn follow(json: bool, workspace: &mut Workspace, only: Option<ItemId>) -> anyhow
             .into_iter()
             .filter(|event| concerns(workspace.state(), event, only))
             .collect();
-        show(json, workspace, &events, &shown)?;
+        show(json, workspace, &events, &shown, &mut day)?;
     }
 }
 
@@ -94,9 +95,25 @@ fn concerns(state: &State, event: &Event, only: Option<ItemId>) -> bool {
     only.is_none() || state.item_of(event) == only
 }
 
-fn show(json: bool, workspace: &Workspace, events: &[Event], new: &[Event]) -> anyhow::Result<()> {
+/// Prints what the `new` events did. In text, a line with the date comes first whenever the day is
+/// no longer `day`, the one printed last; JSON has the full time in each object.
+fn show(
+    json: bool,
+    workspace: &Workspace,
+    events: &[Event],
+    new: &[Event],
+    day: &mut Option<jiff::civil::Date>,
+) -> anyhow::Result<()> {
     for line in view::event_lines(workspace.state(), &|_| events, new) {
-        emit_line(json, &line, render::event_line)?;
+        emit_line(json, &line, |line| {
+            let line_day = render::event_day(line);
+            let heading = if day.replace(line_day) == Some(line_day) {
+                String::new()
+            } else {
+                render::day_line(line_day)
+            };
+            heading + &render::event_line(line)
+        })?;
     }
     Ok(())
 }

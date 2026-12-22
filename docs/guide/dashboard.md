@@ -322,8 +322,8 @@ uncommitted changes keep it behind. See [The merge](review-and-merge.md#the-merg
 ## `wf log`
 
 `wf log` prints every event of the log, verified. `wf log --follow` prints the whole log, then each
-event as it arrives, one line per thing it did, until you interrupt it. `--item <item>` keeps only
-the events of one item. With `--json`, `--follow` prints one JSON object per line.
+event as it arrives, one line per thing it did under the date of its day, until you interrupt it.
+`--item <item>` keeps only the events of one item. With `--json`, `--follow` prints one JSON object per line.
 
 With `--json`, each event names its item and the item's title. A review carries its `outcome`: the
 commit it judged, the verdict and the comment that says why. A session's end carries the reason it
