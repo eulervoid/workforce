@@ -18,7 +18,7 @@ use wf_vcs::testing::{git_in, init_repository};
 
 mod common;
 
-use common::{DaemonLog, LOG_TAIL, Sandbox, comments, fake_agent, short};
+use common::{DaemonLog, LOG_TAIL, Sandbox, comments, fake_agent, output, short};
 
 /// A workforce in a git repository, a daemon, and agents that follow their scripts.
 struct World {
@@ -379,10 +379,6 @@ async fn start_daemon(
                 .env("FAKE_AGENT_SCRIPT", script.to_string_lossy())
                 .env("WF_BIN", env!("CARGO_BIN_EXE_wf"))
                 .env("XDG_DATA_HOME", wf.data.to_string_lossy())
-                .env(
-                    "XDG_RUNTIME_DIR",
-                    wf.root.path().join("run").to_string_lossy(),
-                )
                 .env("USER", "ada")
                 .env("FAKE_AGENT_REOPENS", reopens),
         );
@@ -929,12 +925,12 @@ wf work release --note \"I cannot do this\"
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn wf_finds_its_data_directory_when_the_harness_moves_xdg_data_home() {
-    // As OpenCode is given an `XDG_DATA_HOME` of its own in Fence, on a machine without a runtime
-    // directory, such as macOS, where the socket is in the data directory.
+async fn wf_in_a_session_reaches_its_daemon_wherever_the_socket_and_data_directory_are() {
+    // The daemon's socket is in a runtime directory of its own, outside the data directory, as
+    // with `XDG_RUNTIME_DIR` on Linux, and the session has no `XDG_RUNTIME_DIR`. The harness is
+    // given an `XDG_DATA_HOME` of its own, as OpenCode is in Fence.
     let script = "\
-sh ln -s \"$XDG_RUNTIME_DIR/workforce/daemon.sock\" \"$XDG_DATA_HOME/workforce/daemon.sock\"
-sh env -u XDG_RUNTIME_DIR XDG_DATA_HOME=\"$PWD/elsewhere\" \"$WF_BIN\" work release --note moved
+sh env XDG_DATA_HOME=\"$PWD/elsewhere\" \"$WF_BIN\" work release --note moved
 ";
     let world = World::new(script).await;
     let item = world.wf.add(&["--title", "Moved"]);
@@ -949,6 +945,30 @@ sh env -u XDG_RUNTIME_DIR XDG_DATA_HOME=\"$PWD/elsewhere\" \"$WF_BIN\" work rele
             .iter()
             .any(|note| note["text"] == "moved"),
         "{shown}"
+    );
+}
+
+#[test]
+fn wf_in_a_session_says_at_once_that_its_daemon_does_not_answer() {
+    let wf = Sandbox::new();
+    wf.run(&["init", "--name", "demo"]);
+    let item = wf.add(&["--title", "Some work"]);
+    let socket = wf.root.path().join("run/workforce/daemon.sock");
+
+    let ran = output(
+        wf.command(&["comment", &item, "done"])
+            .env("WF_SESSION_TOKEN", "00".repeat(32))
+            .env("WF_DAEMON_SOCKET", &socket),
+    );
+
+    assert!(!ran.status.success());
+    let error = String::from_utf8_lossy(&ran.stderr);
+    assert!(
+        error.contains(&format!(
+            "this session's daemon does not answer on {}",
+            socket.display()
+        )),
+        "{error}"
     );
 }
 
@@ -5411,11 +5431,10 @@ wf work submit
         &shim,
         format!(
             "#!/bin/sh\nexport FAKE_AGENT_SCRIPT='{}' WF_BIN='{}' FAKE_AGENT_REOPENS=resume \
-             XDG_DATA_HOME='{}' XDG_RUNTIME_DIR='{}' USER=ada\nexec '{}'\n",
+             XDG_DATA_HOME='{}' USER=ada\nexec '{}'\n",
             script_path.display(),
             env!("CARGO_BIN_EXE_wf"),
             wf.data.display(),
-            wf.root.path().join("run").display(),
             fake_agent().display()
         ),
     )

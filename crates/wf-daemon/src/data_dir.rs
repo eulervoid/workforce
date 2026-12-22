@@ -34,6 +34,10 @@ use crate::client::{ClientError, DaemonClient};
 /// `XDG_DATA_HOME` the harness is given.
 pub const DATA_DIR_VARIABLE: &str = "WF_DATA_DIR";
 
+/// The socket of the daemon, which the daemon sets in sessions so that `wf` reaches the daemon
+/// that started it whatever `XDG_RUNTIME_DIR` the session has, or none.
+pub const DAEMON_SOCKET_VARIABLE: &str = "WF_DAEMON_SOCKET";
+
 /// Named once, for the path and for the glob that denies it to agents.
 const PRINCIPAL_KEY_FILE: &str = "principal.key";
 
@@ -57,6 +61,11 @@ pub enum DataDirError {
     Client(#[from] ClientError),
     #[error("the daemon owns the stores, so {0} needs it stopped first: `wf daemon stop`")]
     DaemonRuns(String),
+    #[error(
+        "this session's daemon does not answer on {}; it may have stopped or restarted",
+        .0.display()
+    )]
+    SessionWithoutDaemon(PathBuf),
 }
 
 /// Where wf keeps everything outside the repository.
@@ -163,8 +172,14 @@ impl DataDir {
         wf_vcs::repositories(&self.workforce(id))
     }
 
-    /// The unix socket of the daemon of this machine.
+    /// The unix socket of the daemon of this machine: `$WF_DAEMON_SOCKET`, which the daemon sets
+    /// in sessions, or else the one in `XDG_RUNTIME_DIR` or the data directory.
     pub fn daemon_socket(&self) -> PathBuf {
+        if let Some(socket) =
+            std::env::var_os(DAEMON_SOCKET_VARIABLE).filter(|value| !value.is_empty())
+        {
+            return PathBuf::from(socket);
+        }
         let runtime = std::env::var_os("XDG_RUNTIME_DIR")
             .filter(|value| !value.is_empty())
             .map(PathBuf::from);
@@ -198,13 +213,20 @@ impl DataDir {
     }
 
     /// The daemon of this machine, if one is listening, acting for the session this process
-    /// runs in when `WF_SESSION_TOKEN` is set, and for the principal otherwise.
+    /// runs in when `WF_SESSION_TOKEN` is set, and for the principal otherwise. A session has
+    /// nothing to fall back on without its daemon, so there it fails when none listens.
     pub fn connect_daemon(&self) -> Result<Option<DaemonClient>, DataDirError> {
-        let token = match std::env::var(SESSION_TOKEN_VARIABLE) {
-            Ok(token) => Some(token.parse().map_err(|_| DataDirError::NotAToken)?),
-            Err(_) => self.read_principal_token(),
-        };
-        Ok(DaemonClient::connect(&self.daemon_socket(), token)?)
+        let socket = self.daemon_socket();
+        match std::env::var(SESSION_TOKEN_VARIABLE) {
+            Ok(token) => {
+                let token = token.parse().map_err(|_| DataDirError::NotAToken)?;
+                match DaemonClient::connect(&socket, Some(token))? {
+                    Some(client) => Ok(Some(client)),
+                    None => Err(DataDirError::SessionWithoutDaemon(socket)),
+                }
+            }
+            Err(_) => Ok(DaemonClient::connect(&socket, self.read_principal_token())?),
+        }
     }
 
     /// Fails while a daemon listens: what only a process that owns the stores may do, `what`,

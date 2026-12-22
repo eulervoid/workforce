@@ -1956,7 +1956,7 @@ the daemon never packs or prunes it itself; the principal's own git does as it a
 ### Environment
 
 An agent's environment is only: what wf sets (`WF_SESSION`, `WF_SESSION_TOKEN`, `WF_WORKFORCE`,
-`WF_DATA_DIR`, `PATH` with `<data>/bin` first, `GIT_AUTHOR_NAME`, `GIT_COMMITTER_NAME`, signing
+`WF_DATA_DIR`, `WF_DAEMON_SOCKET`, `PATH` with `<data>/bin` first, `GIT_AUTHOR_NAME`, `GIT_COMMITTER_NAME`, signing
 through `GIT_CONFIG_*`, and in Fence the variables that give the harness its directory); what every program expects (`HOME`, `USER`, `LOGNAME`,
 `SHELL`, `TMPDIR`, `LANG`, `LC_*`, `XDG_*_HOME`); and what the machine config inherits or sets, for
 all agents or one (the agent's value wins). wf's own variables cannot be set or inherited there; the
@@ -1964,6 +1964,12 @@ variables of the harness's directory can, and replace wf's, whether set or inher
 one the daemon does not have is then unset, and the harness uses its default), which is how the
 principal hands an agent their own login. A variable allows nothing in the sandbox by itself: a
 directory to write to also goes in `allow_write`.
+
+`wf` in a session finds the data directory through `WF_DATA_DIR` and the daemon that started it
+through `WF_DAEMON_SOCKET`, wherever its socket is (`$XDG_RUNTIME_DIR/workforce/daemon.sock` when
+the daemon has a runtime directory, the data directory otherwise); a session is not given
+`XDG_RUNTIME_DIR`. A `wf` with `WF_SESSION_TOKEN` whose daemon does not answer fails at once, saying
+so: it never opens the store itself.
 
 ### Planned: secrets and transcripts (M3, M7)
 
