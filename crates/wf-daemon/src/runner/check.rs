@@ -238,7 +238,7 @@ impl Daemon {
     /// `base`, in order, in the sandbox of every agent, and returns those that did not pass. A
     /// check that failed runs on the target's own tree too, to tell whose fault it is. `step` is
     /// told where the run is, as a merge would say it. What the run took is written as a
-    /// `CheckRun` once it ended.
+    /// `CheckRun` once it ended, if any check ran.
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn check_merge(
         &self,
@@ -382,6 +382,14 @@ impl Daemon {
                     blame,
                 });
             }
+        }
+        // No check ran: each passed on this tree before. A merge tried again on the same tree
+        // would otherwise write a run each time, and wake the dispatcher that tries it again.
+        if times
+            .iter()
+            .all(|time| matches!(time.outcome, CheckOutcome::Skipped))
+        {
+            return Ok(blamed);
         }
         let device = self.device();
         let principal = self

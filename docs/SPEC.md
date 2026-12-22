@@ -1295,7 +1295,9 @@ request says why.
   into the log, once the run ended, as a `CheckRun` (section 6): per check its name, outcome and
   duration, its run on the target's tree after a failure, and how long the run waited for the
   check worktree. A check that did not run because it passed on the same tree is `Skipped`, not a
-  run of no time. A run the daemon lost by stopping writes nothing.
+  run of no time. A run in which no check ran, each having passed on the same tree, writes nothing,
+  so a merge tried again on one tree does not grow the log. A run the daemon lost by stopping
+  writes nothing.
 * `wf check [<name>...]` runs the checks on the checkout it is run in, as it is, and prints a mark per
   check with the end of each failure's output: in a session in the session's sandbox, otherwise in
   `[sandbox]`. Agents are told not to run the whole suite while they work, since submitting

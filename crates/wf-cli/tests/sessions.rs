@@ -5080,42 +5080,29 @@ wf work submit
     // The failed run, and main itself to tell whose fault it was; the fixed work is main's tree,
     // which passed.
     assert_eq!(runs(&check_runs), 2);
-    // What each run took is in the log: the failure with its run on main, then the fix, whose
-    // tree passed on main already, and the merge of that tree.
+    // What each run took is in the log: the failure with its run on main. The fix, whose tree
+    // passed on main already, and the merge of that tree run no check, so they write no run.
     let outcomes: Vec<_> = logged_check_runs(&world)
         .into_iter()
         .map(|run| (run.stage, run.checks[0].outcome))
         .collect();
-    assert_eq!(outcomes.len(), 3, "{outcomes:?}");
     let submitted = CheckStage::Submission {
         session: session.parse().unwrap(),
     };
     assert!(
         matches!(
-            outcomes[0],
-            (stage, CheckOutcome::Failed { target_ms: Some(_), .. }) if stage == submitted
+            outcomes[..],
+            [(stage, CheckOutcome::Failed { target_ms: Some(_), .. })] if stage == submitted
         ),
         "{outcomes:?}"
     );
-    assert_eq!(
-        outcomes[1..],
-        [
-            (submitted, CheckOutcome::Skipped),
-            (CheckStage::Merge, CheckOutcome::Skipped)
-        ]
-    );
     let shown = world.wf.run(&["task", "show", &item]);
     assert!(
-        shown.contains("checks 3 runs in ")
-            && shown.contains("(2 at submission, 1 at the merge): unbroken "),
+        shown.contains("checks 1 run in ")
+            && shown.contains("(1 at submission, 0 at the merge): unbroken "),
         "{shown}"
     );
-    assert!(
-        shown.contains("2 skipped, passed on the same tree"),
-        "{shown}"
-    );
-    let json = world.item(&item);
-    assert_eq!(json["stats"]["checks"]["skipped"], 2, "{json}");
+    assert!(!shown.contains("skipped"), "{shown}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -5134,7 +5121,8 @@ async fn passing_checks_end_the_session_submitted_and_the_merge_reuses_the_pass(
             .iter()
             .all(|session| session["status"] == "submitted")
     );
-    // On the merge of the submission; the merge of the same tree runs nothing.
+    // On the merge of the submission; the merge of the same tree runs nothing, and writes no
+    // run.
     assert_eq!(runs(&check_runs), 1);
     let checked: Vec<_> = logged_check_runs(&world)
         .into_iter()
@@ -5143,11 +5131,8 @@ async fn passing_checks_end_the_session_submitted_and_the_merge_reuses_the_pass(
     assert!(
         matches!(
             &checked[..],
-            [
-                (CheckStage::Submission { .. }, submitted),
-                (CheckStage::Merge, merged),
-            ] if matches!(submitted[0].outcome, CheckOutcome::Passed { .. })
-                && merged[0].outcome == CheckOutcome::Skipped
+            [(CheckStage::Submission { .. }, submitted)]
+                if matches!(submitted[0].outcome, CheckOutcome::Passed { .. })
                 && submitted[0].name.as_str() == "hello"
         ),
         "{checked:?}"
