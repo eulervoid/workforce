@@ -1067,7 +1067,10 @@ mod cannot_merge_tests {
         let told = format!("cannot_merge {}", wf_core::id::HashId::short(&item));
         let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
         while !std::fs::read_to_string(&notified).is_ok_and(|text| text.contains(&told)) {
-            assert!(tokio::time::Instant::now() < deadline, "the principal is notified");
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the principal is notified"
+            );
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
 
