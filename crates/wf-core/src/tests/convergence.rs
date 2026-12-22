@@ -13,7 +13,7 @@ use crate::identity::{Actor, DeviceSigner, InviteSigner, PrincipalSigner};
 use crate::item::{Priority, TaskEntry, TaskState};
 use crate::name::{Label, Requirement};
 use crate::session::{CommitId, EndReason, SessionRole, Verdict};
-use crate::state::{Disposition, Joined, State, Trust};
+use crate::state::{Disposition, EventIndex, Joined, State, Trust};
 use crate::testing::*;
 use crate::usage::Usage;
 
@@ -681,9 +681,9 @@ proptest! {
             simulation.step(operation);
         }
         let state = fold(causal_order(&simulation.authored));
-        let bytes = postcard::to_stdvec(&state).unwrap();
-        let restored: State = postcard::from_bytes(&bytes).unwrap();
-        prop_assert_eq!(restored, state);
+        let bytes = postcard::to_stdvec(&(&state, state.index())).unwrap();
+        let (restored, index): (State, EventIndex) = postcard::from_bytes(&bytes).unwrap();
+        prop_assert_eq!(restored.with_index(index), Some(state));
     }
 }
 

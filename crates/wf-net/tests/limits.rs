@@ -35,8 +35,8 @@ fn replica(fixture: &Fixture) -> SharedReplica<RedbStore> {
 }
 
 /// Syncs `count` events with a body of `body_len` bytes each between two replicas and checks
-/// that all of them arrive.
-async fn sync_log_of(count: usize, body_len: usize) {
+/// that all of them arrive. Returns the most events the sender read from its log at once.
+async fn sync_log_of(count: usize, body_len: usize) -> usize {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
     let full = replica(&fixture);
@@ -60,11 +60,13 @@ async fn sync_log_of(count: usize, body_len: usize) {
     assert_eq!(pulled.unwrap().applied, count);
     assert_eq!(served.unwrap().sent, count);
     assert_eq!(empty.lock().state().event_count(), count + 1);
+    full.most_events_read()
 }
 
 #[tokio::test]
-async fn a_log_of_many_events_syncs_in_several_frames() {
-    sync_log_of(600, 10).await;
+async fn a_log_of_many_events_is_read_and_sent_in_pieces() {
+    let most_events_read = sync_log_of(600, 10).await;
+    assert!(most_events_read <= 256, "{most_events_read} of 600 at once");
 }
 
 #[tokio::test]

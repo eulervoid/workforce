@@ -393,13 +393,16 @@ trait. Debugging needs no SQL: `wf export | jq`.
 | `feeds` | `(author, seq)` → event ids (multimap: several only after equivocation) |
 | `log` | position → event id, in the order events were applied |
 | `pending` | event id → event waiting for its parents |
-| `meta` | `format` → the store's format, a little-endian `u32`; `written_by` → the version of the wf that opened it last; `snapshot` → `(key, State)` |
+| `meta` | `format` → the store's format, a little-endian `u32`; `written_by` → the version of the wf that opened it last; `snapshot` → `(key, State, EventIndex)` |
 
-The snapshot is a cache, written every `max(256, events / 8)` events in the same transaction as the
-appends it covers. Its key is the snapshot format, the ref parser version, the fold version (bumped
-when wf learns a body or a variant, or changes a rule of admission or of the fold) and the version of
-wf. Any mismatch of the key, or with the log, discards it and the state is refolded, so an event an
-older version skipped counts as soon as a version that reads it opens the store. Comment text stays in the log and loads on demand.
+The `EventIndex` is what the state needs to admit more events: the `hlc`, parents and feed position
+of every applied event. It is not part of the encoded state, so the CLI, which only reads, is not
+sent it. The snapshot is a cache, written every `max(256, events / 8)` events in the same
+transaction as the appends it covers. Its key is the snapshot format, the ref parser version, the
+fold version (bumped when wf learns a body or a variant, or changes a rule of admission or of the
+fold) and the version of wf. Any mismatch of the key, or with the log, discards it and the state is
+refolded, so an event an older version skipped counts as soon as a version that reads it opens the
+store. Comment text stays in the log and loads on demand.
 
 The store's format covers its tables and the event version of what is in them. A wf refuses a store
 of another format before it changes anything, and names both formats and both versions of wf. A store

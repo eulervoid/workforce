@@ -462,7 +462,7 @@ impl State {
         latest_wall_ms: u64,
     ) -> Result<Admission, Invalid> {
         let content = &event.content;
-        if self.known.contains_key(&id) {
+        if self.index.known.contains_key(&id) {
             return Ok(Admission::Duplicate);
         }
         if content.v != EVENT_VERSION {
@@ -537,7 +537,7 @@ impl State {
 
         if let Some(missing) = event
             .causal_parents()
-            .find(|parent| !self.known.contains_key(parent))
+            .find(|parent| !self.index.known.contains_key(parent))
         {
             return Ok(Admission::Wait(PendingOn::Event(missing)));
         }
@@ -632,6 +632,7 @@ impl State {
         let prev_is_valid = match content.prev {
             None => true,
             Some(prev) => self
+                .index
                 .known
                 .get(&prev)
                 .is_some_and(|known| known.author == author && known.seq + 1 == content.seq),
@@ -650,7 +651,7 @@ impl State {
         }
         let follows_all = event
             .causal_parents()
-            .all(|parent| self.known[&parent].hlc < event.content.hlc);
+            .all(|parent| self.index.known[&parent].hlc < event.content.hlc);
         if follows_all {
             Ok(())
         } else {
@@ -1073,7 +1074,7 @@ impl State {
 
     /// Whether `target` is one of the causal parents of the event or one of their ancestors.
     fn in_causal_past(&self, event: &Event, target: EventId) -> bool {
-        let Some(floor) = self.known.get(&target).map(|known| known.hlc) else {
+        let Some(floor) = self.index.known.get(&target).map(|known| known.hlc) else {
             return false;
         };
         let mut seen = BTreeSet::new();
@@ -1083,7 +1084,7 @@ impl State {
                 return true;
             }
             // An ancestor has a smaller hlc than the events after it.
-            if let Some(known) = self.known.get(&id)
+            if let Some(known) = self.index.known.get(&id)
                 && known.hlc > floor
                 && seen.insert(id)
             {

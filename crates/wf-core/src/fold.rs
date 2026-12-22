@@ -22,7 +22,7 @@ use crate::target::{self, MoveCause, TargetMove};
 impl State {
     /// Applies an event that [`State::receive`] has admitted.
     pub(crate) fn apply(&mut self, event: &Event, id: EventId, origin: Origin) {
-        self.record_in_feed(event, id);
+        self.record_in_feed(event, id, origin);
         match origin {
             Origin::History => self.take_in_history(event, id),
             Origin::Own => {
@@ -35,20 +35,23 @@ impl State {
     /// Records a stored event that this version refuses, for `reason`, without folding its body:
     /// the feed goes on from it and what follows it finds its parent.
     pub(crate) fn record_refused(&mut self, event: &Event, id: EventId, reason: String) {
-        self.record_in_feed(event, id);
+        self.record_in_feed(event, id, Origin::Own);
         self.record_head(event, id);
         self.refused.insert(id, reason);
     }
 
-    fn record_in_feed(&mut self, event: &Event, id: EventId) {
+    fn record_in_feed(&mut self, event: &Event, id: EventId, origin: Origin) {
         let content = &event.content;
-        self.known.insert(
+        self.event_count += 1;
+        self.latest_hlc = self.latest_hlc.max(content.hlc);
+        self.index.known.insert(
             id,
             Known {
                 hlc: content.hlc,
                 parents: event.causal_parents().collect(),
                 author: content.author,
                 seq: content.seq,
+                origin,
             },
         );
         let head = FeedHead {
@@ -56,8 +59,10 @@ impl State {
             id,
         };
         let around = Neighbours {
-            has_child: self.extended.contains(&id),
-            has_sibling: content.prev.is_some_and(|prev| !self.extended.insert(prev)),
+            has_child: self.index.extended.contains(&id),
+            has_sibling: content
+                .prev
+                .is_some_and(|prev| !self.index.extended.insert(prev)),
         };
         self.feeds
             .entry(content.author)
@@ -141,7 +146,7 @@ impl State {
     /// Takes in an event of the history this workforce was forked from. It is only recorded here:
     /// history arrives newest first, so its bodies are folded once all of it has arrived.
     fn take_in_history(&mut self, event: &Event, id: EventId) {
-        let known = &self.known;
+        let known = &self.index.known;
         let Some(ForkState::TakingIn {
             wanted, admitted, ..
         }) = self

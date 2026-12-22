@@ -26,7 +26,7 @@ use wf_net::{ChangesAnswer, DiffAnswer, WorkAt};
 use crate::caller::{Caller, Token};
 use crate::founding::Founding;
 
-pub const PROTOCOL_VERSION: u32 = 51;
+pub const PROTOCOL_VERSION: u32 = 53;
 
 /// A frame holds this many events at most, so a long log does not need one huge frame.
 pub const EVENTS_PER_PAGE: usize = 512;
@@ -93,7 +93,8 @@ pub enum Request {
 /// sessions only; the other calls are for the principal only.
 #[derive(Serialize, Deserialize)]
 pub enum Call {
-    /// The encoded [`wf_core::state::State`], as `Vec<u8>`.
+    /// The encoded [`wf_core::state::State`], as `Vec<u8>`: to read, not to take in events,
+    /// because its [`wf_core::state::EventIndex`] is not part of it.
     State,
     /// `Option<Event>`.
     Event(EventId),
@@ -835,12 +836,12 @@ mod tests {
         ),
     ];
 
-    const GOLDEN_PROTOCOL_VERSION: u32 = 51;
+    const GOLDEN_PROTOCOL_VERSION: u32 = 53;
     const GOLDEN_REPLIES: [(&str, usize, &str); 12] = [
         (
             "State",
-            21334,
-            "vtymbdohz7ny4lpqt5jgzuhloo6ltqnfjpnamxmajvtw5f6luibq",
+            13540,
+            "765sf4ak2y7nexx4cxzkqsvfnszwlwparqz2pojas6l22bucfzya",
         ),
         (
             "Permissions",

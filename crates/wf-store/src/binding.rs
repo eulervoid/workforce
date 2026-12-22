@@ -166,6 +166,7 @@ mod tests {
             .feed_since(&device.key(), 0)
             .unwrap()
             .iter()
+            .map(|id| replica.store().event(id).unwrap().unwrap())
             .map(|event| event.content.body.name())
             .collect();
         assert_eq!(own, ["MemberJoined", "DeviceProfile"]);

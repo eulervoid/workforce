@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite};
+use wf_core::encoding;
 use wf_core::event::Event;
 use wf_core::id::{EventId, WorkforceId};
 use wf_core::sync::Versions;
@@ -150,19 +151,22 @@ impl<S: AsyncRead + AsyncWrite + Unpin, L: SyncLog> Session<'_, S, L> {
     }
 
     async fn push_events(&mut self, theirs: &Versions) -> Result<(), SyncError> {
-        let events = self.log.events_after(theirs).await?;
-        self.report.sent += events.len();
-        self.send_batches(&events, Message::Events).await?;
+        let ids = self.log.ids_after(theirs).await?;
+        for ids in ids.chunks(EVENTS_PER_FRAME) {
+            let events = self.log.events_by_id(ids).await?;
+            self.send_batches(events, Message::Events).await?;
+        }
         self.send(Message::EndOfEvents).await
     }
 
     async fn send_batches(
         &mut self,
-        events: &[Event],
+        events: Vec<Event>,
         message: fn(Vec<Event>) -> Message,
     ) -> Result<(), SyncError> {
+        self.report.sent += events.len();
         for batch in batches(events, EVENTS_PER_FRAME, BATCH_BYTES) {
-            self.send(message(batch.to_vec())).await?;
+            self.send(message(batch)).await?;
         }
         Ok(())
     }
@@ -231,8 +235,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin, L: SyncLog> Session<'_, S, L> {
                 }
                 Message::Want(ids) => {
                     let events = self.log.events_by_id(&ids).await?;
-                    self.report.sent += events.len();
-                    self.send_batches(&events, Message::Have).await?;
+                    self.send_batches(events, Message::Have).await?;
                     self.send(Message::EndOfHave).await?;
                 }
                 other @ Message::Open(_)
@@ -248,21 +251,21 @@ impl<S: AsyncRead + AsyncWrite + Unpin, L: SyncLog> Session<'_, S, L> {
 
 /// Splits `events` into runs of at most `max_events` and, unless a single event is larger, at most
 /// `max_bytes` encoded bytes. A run has at least one event.
-fn batches(events: &[Event], max_events: usize, max_bytes: usize) -> Vec<&[Event]> {
+fn batches(events: Vec<Event>, max_events: usize, max_bytes: usize) -> Vec<Vec<Event>> {
     let mut batches = Vec::new();
-    let mut start = 0;
+    let mut batch = Vec::new();
     let mut bytes = 0;
-    for (index, event) in events.iter().enumerate() {
-        let length = event.encode().map_or(0, |encoded| encoded.len());
-        if index > start && (index - start == max_events || bytes + length > max_bytes) {
-            batches.push(&events[start..index]);
-            start = index;
+    for event in events {
+        let length = encoding::encoded_len(&event).unwrap_or(0);
+        if !batch.is_empty() && (batch.len() == max_events || bytes + length > max_bytes) {
+            batches.push(std::mem::take(&mut batch));
             bytes = 0;
         }
         bytes += length;
+        batch.push(event);
     }
-    if start < events.len() {
-        batches.push(&events[start..]);
+    if !batch.is_empty() {
+        batches.push(batch);
     }
     batches
 }
@@ -372,15 +375,14 @@ mod tests {
             .map(|index| fixture.apply(&mut state, 0, 2_000 + index, create("t")))
             .collect();
         let size = events[0].encode().unwrap().len();
-        let sizes =
-            |batches: Vec<&[Event]>| batches.iter().map(|batch| batch.len()).collect::<Vec<_>>();
+        let sizes = |batches: Vec<Vec<Event>>| batches.iter().map(Vec::len).collect::<Vec<_>>();
 
-        assert_eq!(sizes(batches(&events, 4, usize::MAX)), [4, 4, 2]);
+        assert_eq!(sizes(batches(events.clone(), 4, usize::MAX)), [4, 4, 2]);
         assert_eq!(
-            sizes(batches(&events, 100, size * 3 + size / 2)),
+            sizes(batches(events.clone(), 100, size * 3 + size / 2)),
             [3, 3, 3, 1]
         );
-        assert_eq!(sizes(batches(&events, 100, 1)), [1; 10]);
-        assert!(batches(&[], 4, 4).is_empty());
+        assert_eq!(sizes(batches(events.clone(), 100, 1)), [1; 10]);
+        assert!(batches(Vec::new(), 4, 4).is_empty());
     }
 }

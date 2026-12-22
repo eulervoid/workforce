@@ -22,11 +22,12 @@ impl LogError {
 pub trait SyncLog: Send + Sync {
     fn versions(&self) -> impl Future<Output = Result<Versions, LogError>> + Send;
 
-    /// Everything the peer lacks given its versions, in an order every event follows its parents.
-    fn events_after(
+    /// The ids of everything the peer lacks given its versions, in an order every event follows its
+    /// parents.
+    fn ids_after(
         &self,
         theirs: &Versions,
-    ) -> impl Future<Output = Result<Vec<Event>, LogError>> + Send;
+    ) -> impl Future<Output = Result<Vec<EventId>, LogError>> + Send;
 
     /// The applied events among `ids`.
     fn events_by_id(

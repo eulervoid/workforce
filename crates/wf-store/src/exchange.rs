@@ -4,7 +4,8 @@
 use std::collections::BTreeSet;
 
 use wf_core::event::Event;
-use wf_core::id::{EventId, WorkforceId};
+use wf_core::id::EventId;
+use wf_core::state::Origin;
 use wf_core::sync::{self, Versions};
 
 use crate::history::history_behind;
@@ -19,22 +20,22 @@ impl<S: EventStore> Replica<S> {
         self.state().versions()
     }
 
-    /// Everything the peer lacks given its versions, in an order every event follows its
+    /// The ids of everything the peer lacks given its versions, in an order every event follows its
     /// parents. The history a fork was made from is not part of it: the peer asks for that by id.
-    pub fn events_after(&self, theirs: &Versions) -> Result<Vec<Event>, StoreError> {
-        let mut events = Vec::new();
+    ///
+    /// Only ids, so that the log is never in memory as a whole and the replica is free for other
+    /// work while the events go out: [`Replica::events_by_id`] reads some of them at a time.
+    pub fn ids_after(&self, theirs: &Versions) -> Result<Vec<EventId>, StoreError> {
+        let mut ids = Vec::new();
         for outgoing in sync::ahead_of(&self.state().versions(), theirs) {
-            events.extend(
+            ids.extend(
                 self.store()
                     .feed_since(&outgoing.author, outgoing.after_seq)?,
             );
-            for id in &outgoing.tips {
-                events.extend(self.store().event(id)?);
-            }
+            ids.extend(outgoing.tips);
         }
-        events.retain(|event| self.is_own(event));
-        sync::causal_order(&mut events);
-        Ok(events)
+        ids.retain(|id| self.state().origin_of(id) == Some(Origin::Own));
+        Ok(self.state().causal_order(ids))
     }
 
     /// The events asked for that this replica has. Events of the workforce come parents first. A
@@ -45,37 +46,28 @@ impl<S: EventStore> Replica<S> {
         let mut own = Vec::new();
         let mut asked_history = BTreeSet::new();
         for id in ids {
-            if let Some(event) = self.store().event(id)? {
-                if self.is_own(&event) {
-                    own.push(event);
-                } else {
+            match self.state().origin_of(id) {
+                Some(Origin::Own) => own.push(*id),
+                Some(Origin::History) => {
                     asked_history.insert(*id);
                 }
+                None => {}
             }
         }
-        sync::causal_order(&mut own);
-        own.extend(history_behind(
+        let mut events = Vec::new();
+        for id in self.state().causal_order(own) {
+            events.extend(self.store().event(&id)?);
+        }
+        events.extend(history_behind(
             self.store(),
             &asked_history,
             MAX_HISTORY_PER_REQUEST,
         )?);
-        Ok(own)
+        Ok(events)
     }
 
     /// Parents of parked events that are not known yet.
     pub fn missing_parents(&self) -> Vec<EventId> {
         self.state().missing_parents().into_iter().collect()
-    }
-
-    /// Whether the event was written in the workforce of the replica, as opposed to being part
-    /// of the history it was forked from.
-    fn is_own(&self, event: &Event) -> bool {
-        match self.state().workforce_id() {
-            Some(workforce) => {
-                event.content.workforce == Some(workforce)
-                    || WorkforceId::from(event.id()) == workforce
-            }
-            None => false,
-        }
     }
 }

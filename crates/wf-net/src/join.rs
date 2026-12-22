@@ -202,7 +202,7 @@ mod tests {
         async fn versions(&self) -> Result<Versions, LogError> {
             unimplemented!()
         }
-        async fn events_after(&self, _: &Versions) -> Result<Vec<Event>, LogError> {
+        async fn ids_after(&self, _: &Versions) -> Result<Vec<EventId>, LogError> {
             unimplemented!()
         }
         async fn events_by_id(&self, _: &[EventId]) -> Result<Vec<Event>, LogError> {

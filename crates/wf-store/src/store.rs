@@ -77,9 +77,9 @@ pub struct Commit<'a> {
 pub trait EventStore {
     fn event(&self, id: &EventId) -> Result<Option<Event>, StoreError>;
 
-    /// The events of one author with `seq` greater than `after_seq`, in `(seq, id)` order. A
-    /// equivocated feed yields every branch.
-    fn feed_since(&self, author: &DeviceKey, after_seq: u64) -> Result<Vec<Event>, StoreError>;
+    /// The ids of the events of one author with `seq` greater than `after_seq`, in `(seq, id)`
+    /// order. An equivocated feed yields every branch.
+    fn feed_since(&self, author: &DeviceKey, after_seq: u64) -> Result<Vec<EventId>, StoreError>;
 
     /// How many events have been appended. Events are numbered in the order they were applied,
     /// which is not always a causal one: a fork takes in its history newest event first.
