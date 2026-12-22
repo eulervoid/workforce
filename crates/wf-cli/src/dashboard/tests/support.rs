@@ -371,6 +371,7 @@ pub(super) fn agent_view(name: &str, harness: &str, model: Option<&str>) -> crat
         permissions: "ask".to_owned(),
         nudges: 0,
         park_timeout: "1h".to_owned(),
+        background_limit: "30m".to_owned(),
         max_duration: None,
         instructions: None,
     }
@@ -569,6 +570,7 @@ pub(super) fn coder_detail(hosted_here: bool) -> crate::view::AgentDetail {
             permissions: "allow".to_owned(),
             nudges: 3,
             park_timeout: "2h".to_owned(),
+            background_limit: "30m".to_owned(),
             max_duration: Some("1h".to_owned()),
             instructions: Some(
                 "Work in **small** commits.\n\n- run `cargo test` first\n- ask before a rewrite"

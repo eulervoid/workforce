@@ -719,6 +719,10 @@ pub struct AutonomyArgs {
     /// How long a session may wait for an answer, such as `2h`.
     #[arg(long, value_name = "DURATION")]
     pub park_timeout: Option<humantime::Duration>,
+    /// How long only the work the agent left running in the background may hold a turn before
+    /// the agent is asked about it, such as `30m` (ACP v2).
+    #[arg(long, value_name = "DURATION")]
+    pub background_limit: Option<humantime::Duration>,
     /// How long a session may run, such as `1h`.
     #[arg(long, value_name = "DURATION")]
     pub max_duration: Option<humantime::Duration>,
@@ -730,6 +734,9 @@ impl AutonomyArgs {
         autonomy.permissions = self.permissions.unwrap_or(autonomy.permissions);
         autonomy.nudges = self.nudges.unwrap_or(autonomy.nudges);
         autonomy.park_timeout = self.park_timeout.map_or(autonomy.park_timeout, Into::into);
+        autonomy.background_limit = self
+            .background_limit
+            .map_or(autonomy.background_limit, Into::into);
         autonomy.max_duration = self.max_duration.map(Into::into).or(autonomy.max_duration);
         autonomy
     }

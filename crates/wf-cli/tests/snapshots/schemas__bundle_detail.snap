@@ -5,7 +5,7 @@ expression: "Envelope::new(&detail)"
 {
   "schema": 13,
   "data": {
-    "id": "btvjby3fjqnbaapmnh3eomlwl6mcxenvkmrt25bcw2muivfmolxa",
+    "id": "qc3yuxzbnhcixxkfz2ecozd77bfecp3ha36xqvlru3qu7u7qbhja",
     "title": "Sync",
     "state": "open",
     "priority": "P2",
@@ -26,7 +26,7 @@ expression: "Envelope::new(&detail)"
     "updated": "1970-01-01T00:00:16Z",
     "tasks": [
       {
-        "id": "wxdseewqeuzo763zmjkjvt2d623hxs2uwj5hlqjtysp5gd7bbk2q",
+        "id": "qdvrrwgenokyiz7237dev67htoc3wemici26h3glgmhs3u435hva",
         "title": "Implement feed sync",
         "state": "open",
         "priority": "P1",
@@ -34,7 +34,7 @@ expression: "Envelope::new(&detail)"
         "waiting": null,
         "blocked_by": [
           {
-            "id": "3mgisgr3zky33iv3v37zhgxaqnwsbgxcnbonhjmz3tb6sxmkbcba",
+            "id": "in5kiio72zvmx4askvc5s2zqsnuslyiduqkf4wz7ftk6kd63dgza",
             "title": "Pick a hash for event ids",
             "state": "open",
             "priority": "P2"
@@ -45,7 +45,7 @@ expression: "Envelope::new(&detail)"
         "lane": "default",
         "steps": null,
         "bundle": {
-          "id": "btvjby3fjqnbaapmnh3eomlwl6mcxenvkmrt25bcw2muivfmolxa",
+          "id": "qc3yuxzbnhcixxkfz2ecozd77bfecp3ha36xqvlru3qu7u7qbhja",
           "title": "Sync",
           "state": "open",
           "priority": "P2"
@@ -53,7 +53,7 @@ expression: "Envelope::new(&detail)"
         "archived": false
       },
       {
-        "id": "gewefu2l4cckekarympt7go2rs4idl4jia4eulmseqbhoeyg3noa",
+        "id": "fwvxtsoft5qyq6wkqdpln26tze7y6jhtgdlnhco7mw5irkypmbza",
         "title": "Write spec",
         "state": "done",
         "priority": null,
@@ -91,8 +91,8 @@ expression: "Envelope::new(&detail)"
         "kind": "comment",
         "summary": "comment",
         "comment": {
-          "id": "rym7sphfcisdhwn4ruqsp27hzo37nijpvt3dffodggaiqunavqqa",
-          "short": "rym7",
+          "id": "si7pm7ty62wmhtgra3btsi3jm3teloc3ps4aurqqcmg3fm22yc3q",
+          "short": "si7p",
           "kind": "comment",
           "by": {
             "kind": "principal",

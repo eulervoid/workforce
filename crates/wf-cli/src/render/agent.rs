@@ -60,6 +60,7 @@ pub fn agent_detail_for(
     let mut limits = vec![
         field("nudges", &agent.nudges.to_string()),
         field("parks for", &agent.park_timeout),
+        field("background alone for", &agent.background_limit),
     ];
     if let Some(max) = &agent.max_duration {
         limits.push(field("at most", max));

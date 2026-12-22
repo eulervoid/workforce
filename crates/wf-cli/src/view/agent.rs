@@ -163,6 +163,12 @@ fn changes(before: &AgentDefined, after: &AgentDefined) -> String {
     if was.park_timeout != is.park_timeout {
         changes.push(format!("set it to park for {}", duration(is.park_timeout)));
     }
+    if was.background_limit != is.background_limit {
+        changes.push(format!(
+            "set it to be asked about background work after {}",
+            duration(is.background_limit)
+        ));
+    }
     if was.max_duration != is.max_duration {
         changes.push(match is.max_duration {
             Some(max) => format!("limited it to {}", duration(max)),

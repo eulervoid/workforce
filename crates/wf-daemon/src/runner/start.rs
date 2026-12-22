@@ -487,7 +487,7 @@ impl Daemon {
             nudges: autonomy.nudges,
             park_timeout: autonomy.park_timeout,
             max_duration: autonomy.max_duration,
-            background_limit: std::time::Duration::from_secs(30 * 60),
+            background_limit: autonomy.background_limit,
             permissions,
             sandbox,
             git_environment,

@@ -5902,6 +5902,37 @@ async fn a_turn_that_leaves_work_in_the_background_waits_for_it_then_goes_on() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn background_work_that_runs_alone_too_long_is_asked_about_then_no_longer_waited_for() {
+    let release = tempfile::tempdir().unwrap();
+    let release = release.path().join("release");
+    let world = World::new(&format!(
+        "background {}\nsay Server started.\nturn\nsay Keeping the server.\nturn\n\
+         say Went on.\nturn\nsay Still going.\nhang\n",
+        until_released(&release)
+    ))
+    .await;
+    world.machine_config(ACP_V2);
+    world
+        .wf
+        .run(&["agent", "edit", "coder", "--background-limit", "1s"]);
+    let item = world.wf.add(&["--title", "A server in the background"]);
+    let session = start_agent(&world, &item).await;
+    // Asked about the server once; its answer keeps it, so the next turn does not wait for it.
+    world
+        .wait("the agent to go on past the kept server", |world| {
+            world.transcript(&item).contains("Still going.")
+        })
+        .await;
+    assert_eq!(sent_to_agent(&world, &session, "session/prompt"), 4);
+    assert_eq!(world.log.count("ran alone in the background"), 1);
+    assert!(
+        world
+            .transcript(&item)
+            .contains("only your background work ran")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn stopping_a_session_that_waits_on_background_work_cancels_it() {
     let directory = tempfile::tempdir().unwrap();
     let pid = directory.path().join("pid");
