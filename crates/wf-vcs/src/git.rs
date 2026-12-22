@@ -784,38 +784,37 @@ impl GitCli {
     }
 
     /// Checks `commit` out, detached, in the main checkout, which has to be clean. A commit the
-    /// checkout does not have yet is fetched from the remote `wf`, wf's bare repository: first the
-    /// branches, and when `commit` is not on one (the branch of its item is gone), the commit
-    /// itself.
+    /// checkout does not have yet is fetched from the remote `wf`, wf's bare repository, by its id,
+    /// as the branch of its item may be gone.
     pub fn checkout_detached(&self, commit: CommitId) -> Result<(), VcsError> {
         if !self.is_clean(&self.repository)? {
             return Err(VcsError::DirtyCheckout(self.repository.clone()));
         }
         let revision = format!("{commit}^{{commit}}");
-        let has = |this: &Self| -> Result<bool, VcsError> {
-            let found = this.run(
-                &this.repository,
+        let has_commit = self
+            .run(
+                &self.repository,
                 &[],
                 ["rev-parse", "--verify", "--quiet", &revision],
-            )?;
-            Ok(found.success)
-        };
-        if !has(self)? {
+            )?
+            .success;
+        if !has_commit {
             let remote = crate::REMOTE;
             let known = self.run(&self.repository, &[], ["remote", "get-url", remote])?;
             if !known.success {
                 return Err(VcsError::NoRemote(self.repository.clone()));
             }
-            self.run(
-                &self.repository,
-                &[],
-                ["fetch", "--quiet", "--no-tags", remote],
-            )?
-            .ok()?;
-            if !has(self)? {
-                let args = ["fetch", "--quiet", "--no-tags", remote, &commit.to_string()];
-                self.run(&self.repository, &[], args)?.ok()?;
-            }
+            // Version 2 of git's protocol serves a commit whatever reaches it.
+            let args = [
+                "-c",
+                "protocol.version=2",
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                remote,
+                &commit.to_string(),
+            ];
+            self.run(&self.repository, &[], args)?.ok()?;
         }
         let args = ["checkout", "--quiet", "--detach", &commit.to_string()];
         self.run(&self.repository, &[], args)?.ok()?;
