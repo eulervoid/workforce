@@ -87,9 +87,10 @@ when it parked, which is what the one answering saw. The machine the session ran
 the live diff.
 
 When the agent's session runs on another machine, yours or another member's, `wf task diff` asks
-that machine through the daemon and prints what it has committed and its uncommitted part, saying which device it came from; `--json` has the
-device in `device`. Git's own options and pager do not apply to it. A machine that cannot be reached is
-said as such, not as a missing branch; the diff of an item with no running session is read here.
+that machine through the daemon and prints what it has committed and its uncommitted part, saying
+which device it came from; `--json` has the device in `device`. Git's own options and pager do not
+apply to it. A machine that cannot be reached is said as such, not as a missing branch; the diff of
+an item with no running session is read here.
 
 Then give a verdict:
 

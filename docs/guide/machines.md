@@ -125,11 +125,11 @@ What differs from a device invite:
 
 A new member defines their own agents (`wf agent add`, shown as `@bob/coder`), whose sessions run on
 their machines and merge like yours; their comments, verdicts and commits are theirs. Members trust
-each other: a member can work on any item, and watches the sessions of
-the others as those of their own machines. The dashboard and `wf session watch` name your own agents
-`coder` and those of another member `@bob/coder`. Each sees their own inbox: a blocker waits on the
-principal it asks, a mention on the one it names. Bob adds his other machines with
-`wf invite device` on the machine that has his principal key.
+each other: a member can work on any item, and watches the sessions of the others as those of their
+own machines. The dashboard and `wf session watch` name your own agents `coder` and those of another
+member `@bob/coder`. Each sees their own inbox: a blocker waits on the principal it asks, a mention
+on the one it names. Bob adds his other machines with `wf invite device` on the machine that has his
+principal key.
 
 `wf members` lists every member with their key, role and machines. A member invite that leaked and
 was redeemed twice, by two machines that could not see each other, makes two members with one
@@ -227,11 +227,12 @@ Devices find each other through iroh, with the public relays and address lookup 
 ## Seeing the work of another machine
 
 An item whose session runs on another machine, yours or another member's, has its agent repository
-only there. `wf task diff` and the dashboard's diff ask that machine, through the daemon, for the work it has committed and
-the latest snapshot of what it has not, so you can follow an agent from your laptop while it works
-on a desktop. `wf task diff --at` and the dashboard ask it the same way for the work at a comment. Both machines need to be
-online and have synced; a machine that cannot be reached is said so, and the dashboard keeps the
-last diff it had, with its age. The answer is asked for when you look and is not stored or synced.
+only there. `wf task diff` and the dashboard's diff ask that machine, through the daemon, for the
+work it has committed and the latest snapshot of what it has not, so you can follow an agent from
+your laptop while it works on a desktop. `wf task diff --at` and the dashboard ask it the same way
+for the work at a comment. Both machines need to be online and have synced; a machine that cannot be
+reached is said so, and the dashboard keeps the last diff it had, with its age. The answer is asked
+for when you look and is not stored or synced.
 
 ## Devices and members
 

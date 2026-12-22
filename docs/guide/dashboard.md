@@ -68,9 +68,10 @@ it in: a header for each file with what it adds and removes, then its hunks, eac
 numbers before and after.
 
 While an agent works on another machine, yours or another member's, the diff is read from that
-machine: a line above it says which device and how long ago it answered. The dashboard asks again every few seconds while
-the diff is on screen, and when the machine cannot be reached it keeps the last diff, with its age and
-the reason. What its agent has yet to commit shows as its latest snapshot (below) on that machine.
+machine: a line above it says which device and how long ago it answered. The dashboard asks again
+every few seconds while the diff is on screen, and when the machine cannot be reached it keeps the
+last diff, with its age and the reason. What its agent has yet to commit shows as its latest
+snapshot (below) on that machine.
 
 A session's transcript is fetched from its machine the same way, every second while it is on screen.
 The daemon keeps a copy of it. When the machine cannot be reached, a line under the transcript says
@@ -385,9 +386,9 @@ color, and streams text as it comes instead of a paragraph at a time. `--no-foll
 there and stops. `Ctrl-C` stops watching; the session goes on.
 
 A session that runs on another machine, yours or another member's, is watched the same way. The
-daemon fetches its transcript from that machine every second while you watch, into a copy beside this machine's own
-transcripts. When the machine cannot be reached, `wf session watch` says so and shows what was
-fetched before. It keeps watching a live session until the machine answers again.
+daemon fetches its transcript from that machine every second while you watch, into a copy beside
+this machine's own transcripts. When the machine cannot be reached, `wf session watch` says so and
+shows what was fetched before. It keeps watching a live session until the machine answers again.
 
 Every command that takes an item or a session offers a picker at a terminal when you leave it out:
 `wf session stop` offers the live sessions of this machine, `wf session allow` and `deny` the pending
