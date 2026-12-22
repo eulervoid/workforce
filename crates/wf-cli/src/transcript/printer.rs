@@ -595,7 +595,7 @@ mod tests {
             by,
             reason: reason.map(str::to_owned),
         };
-        TranscriptEntry::decision(at(seconds), call, &decision)
+        TranscriptEntry::decision(at(seconds), Some(call), &decision)
     }
 
     fn asked(seconds: i64, request: i64, call: &str, title: &str) -> TranscriptEntry {
