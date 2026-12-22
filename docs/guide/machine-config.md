@@ -57,6 +57,9 @@ protocol = "v2"
 [acp.harness.gemini-cli]
 protocol = "v1"
 
+[continue_within]
+claude-code = "55m"
+
 [theme]
 accent = "#1e50a0"
 state.review = "bold yellow"
@@ -356,6 +359,35 @@ v2`), and so do the `initialize` lines at the start of its transcript. The chang
 next session that starts; one that runs keeps its version, and so does one that is resumed after a
 restart, unless its harness is sent back to v1 meanwhile. A session that is resumed in v2 does not
 replay its history, where one that a v1 harness can only load does.
+
+## Continuing a conversation
+
+When work comes back, with changes requested or a check that failed at the merge, the next session
+[goes on in the agent's conversation](agents.md) as long as the provider still has it in its prompt
+cache, and starts a new one after that. How long that is depends on the harness and on how this
+machine is logged in to it, so `[continue_within]` says it for each harness, counted from the last
+thing the agent sent. These are the defaults; an entry replaces that of its harness:
+
+```toml
+[continue_within]
+claude-code = "55m"
+codex = "25m"
+opencode = "never"
+gemini-cli = "never"
+```
+
+`"never"` always starts a new conversation, and is the default for any other harness. The values stay
+a little under the lifetime of the cache (looked up in December 2026):
+
+* **Claude Code** keeps it for an hour on a subscription within its limits, and for 5 minutes with an
+  API key, a cloud provider or usage credits
+  ([its documentation](https://code.claude.com/docs/en/prompt-caching)). With one of those, set
+  `claude-code = "4m"`, or have it keep the cache for an hour with
+  `set = { CLAUDE_CODE_PROMPT_CACHE_TTL = "1h" }` in [`[environment]`](#the-environment).
+* **Codex**: OpenAI keeps it for at least 30 minutes on GPT-5.6 and later
+  ([its documentation](https://developers.openai.com/api/docs/guides/prompt-caching)); this was not
+  checked for Codex itself.
+* **Gemini CLI** documents no fixed lifetime, and with **opencode** it depends on the provider.
 
 ## One agent
 

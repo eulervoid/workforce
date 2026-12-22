@@ -1045,6 +1045,7 @@ ACP takes one prompt at a time, so it is told with the next prompt the session g
 | Prompt | Tells |
 |---|---|
 | the brief | everything for it so far (Briefs, above) |
+| the first prompt of a session that continues a conversation ("The work you submitted on item #k3f7ab came back") | the open change requests, and what was written for it that the conversation was not told yet |
 | the end of a turn that goes on (a nudge, or the checks that failed) | what was written for it and not told yet, before the nudge; a check failure's own change request is told by the prompt it is in |
 | the end of a park ("What you were waiting for is resolved") | the same, so what came during the turn that parked and while parked |
 | a resume after a restart ("wf restarted") | the same, so nothing is told again that the agent accepted before |
@@ -1115,11 +1116,41 @@ default level; a task can name another (`--recovery`).
 * After the last step the principal decides. Starting a session by
   hand is not held back by recovery.
 
+### Continuing a conversation
+
+A work session goes on in the conversation of its task's previous work session **while the provider
+still has it in its prompt cache**: that is cheap, and the agent knows what it did and why. Once the
+cache is cold, the whole conversation would be processed again at full price, so the session starts a
+new one. It continues when all of these hold (`State::conversation_to_continue` in `wf-core`):
+
+* the previous work session of the task ended `Submitted` and the task is open again: changes were
+  requested, or a check failed at the merge. A session that ended otherwise was stuck, and a new
+  conversation is the better attempt.
+* it is the same agent on the same device, with the same harness and model
+* the agent last sent something of its work in that conversation (text, a thought, a tool call, a
+  plan) no longer ago than the harness's `[continue_within]` (section 13). Not the last prompt: a
+  turn can take longer than the cache lives, and each model request in it renews the cache.
+
+Which agent takes the task does not depend on it, and nothing waits for a warm agent.
+
+It is a session of its own, with its own `SessionStarted`, claim, transcript, usage and end. It opens
+the conversation by the ACP session id in the previous session's record, as a resume after a restart
+does, and is prompted with what is new instead of the brief (What a session is told, above). What the
+previous session was told or wrote itself counts as told. Its record and the first lines of its
+transcript name the session it continues, and `wf session show` says it; the log does not, as only
+the device that has the conversation can continue it.
+
+If the conversation cannot be opened, or opens with another model, the same session opens a new one
+and gets the whole brief: no recovery step is used. The record gets the time the agent last sent
+something once the harness has closed, so a task that comes back before that starts a new
+conversation too.
+
 ### Resume and faults
 
 * **Restart.** A daemon that stops cancels its sessions' turns and closes their harnesses, but leaves
-  the sessions live. It keeps, beside each transcript, the agent's ACP session id, the time of the
-  last prompt, the model and the comments the session was told. The next daemon resumes each session
+  the sessions live. It keeps, beside each transcript, the agent's ACP session id, the times of the
+  last prompt and of what the agent last sent, the harness and model, and the comments the session
+  was told. The next daemon resumes each session
   in the agent's own conversation (ACP `session/resume`, else `session/load` with the replayed history
   left out of the transcript): a working session is told that wf restarted and what is untold, a
   parked one parks again, and `max_duration` counts from the resume. A session whose task moved on
@@ -1911,8 +1942,8 @@ model the harness does not offer fails the session with the list.
 | ACP | Use |
 |---|---|
 | `session/new` | start in the session's directory with `WF_SESSION`, `WF_SESSION_TOKEN`, `WF_WORKFORCE` |
-| `session/resume`, `session/load` | resume after a daemon restart (section 9); v1 loads a session it cannot resume and does not record the history the load replays; v2 resumes without a replay |
-| `session/prompt` | the brief, nudges, "what you were waiting for is resolved", "wf restarted" |
+| `session/resume`, `session/load` | resume after a daemon restart, and continue the conversation of the previous work session (section 9); v1 loads a session it cannot resume and does not record the history the load replays; v2 resumes without a replay |
+| `session/prompt` | the brief, "the work you submitted came back", nudges, "what you were waiting for is resolved", "wf restarted" |
 | `session/update` | the transcript (kept on the session's device; `wf session watch` and the dashboard, on any device of the workforce) |
 | `session/request_permission` | answered by the agent's `permissions` (below) |
 | `session/cancel` | `wf session stop`, `max_duration`, the item moved on, daemon halt; not when the agent ended its own session, which gets 20 s to finish its turn |
@@ -2047,6 +2078,7 @@ start on the machine or a session waits to resume.
 | `[storage]` | `budget` and the rebuildable `caches` paths inside agent repositories (section 9) |
 | `[prepare]` | `run`, the command that prepares each new agent repository before its agent starts, and its `timeout` |
 | `[acp]` | `protocol`, the highest version of ACP spoken to the harnesses: `"v2"` (default) or `"v1"`; `[acp.harness.<name>]` for one harness |
+| `[continue_within]` | by harness, how long after the agent last sent something its conversation is continued when its work comes back (section 9): a duration, or `"never"`. Defaults: `claude-code = "55m"`, `codex = "25m"`, every other harness `"never"` |
 | `[notify]` | `command` (section 12) |
 | `[permissions]` | `guidance` text for models and agents, and the `[[permissions.decider]]` chain |
 | `[theme]` | colours of the CLI and dashboard, in git's colour syntax |
