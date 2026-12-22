@@ -186,6 +186,25 @@ pub fn item_list(items: &[ItemSummary]) -> String {
     format!("{table}\n")
 }
 
+/// The tasks of a bundle as [`item_list`] shows them, under the indent of the bundle's detail and
+/// within `width`; without one, within the terminal's.
+pub(super) fn bundle_tasks(tasks: &[ItemSummary], width: Option<usize>) -> String {
+    if tasks.is_empty() {
+        return "  no tasks\n".to_string();
+    }
+    let mut table = table(&ITEM_COLUMNS);
+    if let Some(width) = width {
+        table.set_width(u16::try_from(width).unwrap_or(u16::MAX));
+    }
+    for task in tasks {
+        table.add_row(item_row(task));
+    }
+    if let Some(first) = table.column_mut(0) {
+        first.set_padding((2, 1));
+    }
+    format!("{table}\n")
+}
+
 /// The list row of each found item, with a line under its title for each field a word is in:
 /// `body: …` or the name of the comment's author, the words highlighted. A word in the title is
 /// highlighted in the row itself.

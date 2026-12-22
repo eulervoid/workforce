@@ -1,7 +1,7 @@
 use std::fmt::Write;
 
 use super::activity::activity;
-use super::item::{body, bundle_state_icon, bundle_state_label, item_list};
+use super::item::{body, bundle_state_icon, bundle_state_label, bundle_tasks};
 use super::table::table;
 use super::text::*;
 use crate::theme;
@@ -126,9 +126,98 @@ pub fn bundle_detail_for(detail: &BundleDetail, width: Option<usize>, format: Fo
         out.push_str(&body(&detail.body, width, format));
     }
     out.push('\n');
-    out.push_str(&item_list(&detail.tasks));
+    out.push_str(&bundle_tasks(&detail.tasks, width));
     if !detail.activity.is_empty() {
         out.push_str(&activity(&detail.activity, width, format));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wf_core::item::{BundleState, Priority, TaskState};
+
+    fn done_task(prefix: &str, title: &str, blocking: &[&str]) -> ItemSummary {
+        let id = |prefix: &str| format!("{prefix:a<52}").parse().unwrap();
+        ItemSummary {
+            id: id(prefix),
+            title: title.to_string(),
+            state: TaskState::Done,
+            priority: Some(Priority::P2),
+            readiness: None,
+            waiting: None,
+            blocked_by: Vec::new(),
+            blocking: blocking
+                .iter()
+                .map(|blocked| ItemRefView {
+                    id: id(blocked),
+                    title: "Blocked".to_string(),
+                    state: TaskState::Open,
+                    priority: None,
+                })
+                .collect(),
+            labels: Vec::new(),
+            lane: None,
+            steps: Some(StepsView { done: 3, total: 3 }),
+            bundle: None,
+            archived: false,
+        }
+    }
+
+    #[test]
+    fn the_tasks_of_a_bundle_stay_within_the_width_under_the_indent_of_its_text() {
+        let detail = BundleDetail {
+            summary: BundleSummary {
+                id: format!("{:a<52}", "5mz7rh").parse().unwrap(),
+                title: "ACP v2 loose ends".to_string(),
+                state: BundleState::Open,
+                priority: None,
+                progress: ProgressView {
+                    tasks: [(TaskState::Done, 2)].into(),
+                    steps: None,
+                },
+                archived: false,
+            },
+            body: Vec::new(),
+            author: ActorView {
+                kind: ActorKind::Principal,
+                label: "@ada".to_string(),
+            },
+            created: jiff::Timestamp::UNIX_EPOCH,
+            updated: jiff::Timestamp::UNIX_EPOCH,
+            tasks: vec![
+                done_task(
+                    "deuwgx",
+                    "wf-cli tests never run a stale fake agent",
+                    &["umiodi", "akzigs"],
+                ),
+                done_task(
+                    "umiodi",
+                    "Usage count leaves out the turns a v2 agent takes up by itself",
+                    &["akzigs"],
+                ),
+            ],
+            referenced_by: Vec::new(),
+            activity: Vec::new(),
+            flags: Vec::new(),
+        };
+        let shown = bundle_detail_for(&detail, Some(76), Format::Styled);
+        let shown = anstream::adapter::strip_str(&shown).to_string();
+        for line in shown.lines() {
+            assert!(textwrap::core::display_width(line) <= 76, "{shown}");
+        }
+        let (_, tasks) = shown.split_once("\n\n").unwrap();
+        let tasks: Vec<&str> = tasks.lines().map(str::trim_end).collect();
+        // The inline snapshot leaves out the indent all lines share.
+        assert!(tasks.iter().all(|line| line.starts_with("  ")), "{shown}");
+        insta::assert_snapshot!(tasks.join("\n"), @"
+        TASK (STATE)      PRIORITY  TITLE                       STEPS  BLOCKING
+        ✓ #deuwgx (done)  P2        wf-cli tests never run a    3/3    #umiodi +1
+                                    stale fake agent
+        ✓ #umiodi (done)  P2        Usage count leaves out the  3/3    #akzigs
+                                    turns a v2 agent takes up
+                                    by itself
+        ");
+    }
 }
