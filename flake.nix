@@ -38,6 +38,8 @@
             src = pkgs.lib.cleanSource ./.;
             cargoLock.lockFile = ./Cargo.lock;
             cargoBuildFlags = [ "--package" "wf-cli" ];
+            # For `wf --version`: the source has no git history here.
+            env.WF_COMMIT = self.shortRev or self.dirtyShortRev or "";
 
             # The tests need git signing, the network and Fence, which the build sandbox has not:
             # `just check` runs them.

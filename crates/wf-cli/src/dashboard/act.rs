@@ -21,6 +21,7 @@ use wf_core::name::{AgentName, Label, LaneName, Requirement};
 use wf_core::policy::Policy;
 use wf_core::session::{CommitId, SessionRole, Verdict};
 use wf_core::state::State;
+use wf_core::validate::PolicyViolation;
 use wf_harness::Permission;
 
 use super::app::{
@@ -1739,7 +1740,8 @@ pub(super) fn resolved_meanwhile(
     ))
 }
 
-/// The commit the work of `item` was submitted as, if it is what the principal `reviewed`.
+/// The commit the work of `item` was submitted as, if it is in review and what the principal
+/// `reviewed`.
 fn submitted(
     state: &State,
     item: TaskId,
@@ -1753,6 +1755,11 @@ fn submitted(
             "#{} was submitted again or its branch moved since you looked; look at the diff again",
             item.short()
         );
+    }
+    // Checked before the comments of the review are posted, which would stay behind a refused
+    // verdict.
+    if state.live_state(item) != Some(TaskState::Review) {
+        return Err(PolicyViolation::NotInReview(item).into());
     }
     Ok(commit)
 }
@@ -1815,6 +1822,7 @@ mod tests {
         assert!(submitted(&state, item, None).is_err(), "nothing submitted");
 
         let session = apply(&mut state, start_session("coder", item)).id().into();
+        apply(&mut state, moved(item, TaskState::Review));
         let submitted_commit =
             CommitId::Git("a8d4948400000000000000000000000000000000".parse().unwrap());
         apply(&mut state, submit_session(session, submitted_commit));
@@ -1829,6 +1837,10 @@ mod tests {
             "{refused}"
         );
         assert!(submitted(&state, item, None).is_err());
+
+        apply(&mut state, moved(item, TaskState::Done));
+        let refused = submitted(&state, item, Some(submitted_commit)).unwrap_err();
+        assert!(refused.to_string().contains("not in review"), "{refused}");
     }
 
     #[test]

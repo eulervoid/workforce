@@ -3,8 +3,10 @@
 use anyhow::anyhow;
 use wf_core::event::{Commented, Event, EventBody, Reviewed};
 use wf_core::id::{CommentId, HashId, TaskId};
+use wf_core::identity::Actor;
 use wf_core::lifecycle::Finish;
 use wf_core::session::{CommitId, SessionRole, Verdict};
+use wf_core::state::State;
 
 use super::comment::comment_why;
 use super::done;
@@ -41,6 +43,11 @@ pub(crate) fn review(
         }
     };
     let verdict = args.verdict();
+    // Checked before the note is written, which would stay behind a refused verdict.
+    let state = workspace.state();
+    let probe = verdict_event(state, workspace.actor(), item, commit, verdict, None);
+    state.check_actor(workspace.device_key(), workspace.actor(), &probe)?;
+    state.check_policy(&probe)?;
     let because = comment_why(workspace, item, args.note)?;
     let VerdictWritten {
         event,
@@ -74,6 +81,24 @@ pub(crate) struct VerdictWritten {
     pub overruled: usize,
 }
 
+/// A verdict of `actor` on `commit` of `item`, recording the round limit as wf-core decides it.
+fn verdict_event(
+    state: &State,
+    actor: &Actor,
+    item: TaskId,
+    commit: Option<CommitId>,
+    verdict: Verdict,
+    because: Option<CommentId>,
+) -> EventBody {
+    EventBody::Reviewed(Reviewed {
+        task: item,
+        commit,
+        verdict,
+        because,
+        round_limit_reached: state.round_limit_reached(item, verdict, actor),
+    })
+}
+
 /// Writes a verdict on `commit` of `item`, recording the round limit as wf-core decides it, and
 /// then resolves the change requests it overrules, so that they do not hold up a later
 /// submission if the merge sends the work back.
@@ -87,13 +112,8 @@ pub(crate) fn write_verdict(
     let state = workspace.state();
     let round_limit_reached = state.round_limit_reached(item, verdict, workspace.actor());
     let overruled = state.overruled_change_requests(item, verdict, workspace.actor());
-    let event = workspace.author(EventBody::Reviewed(Reviewed {
-        task: item,
-        commit,
-        verdict,
-        because,
-        round_limit_reached,
-    }))?;
+    let body = verdict_event(state, workspace.actor(), item, commit, verdict, because);
+    let event = workspace.author(body)?;
     if !overruled.is_empty() {
         workspace.author(EventBody::Commented(Commented {
             resolves: overruled.clone(),

@@ -279,7 +279,7 @@ The `WHAT` column says what to do. The kinds:
 | `recovery` | sessions that did not finish, and the item's recovery level leaves it to you | comment with what to do differently, or `wf session start <item>` |
 | `mention` | a comment that mentions you | `wf comment <item> "<answer>"`, or anything else you do to the item |
 | `draft` | a draft an agent wrote down beside its item | `wf task open <item>` to release it, edit or comment on it, or `wf task cancel <item>` |
-| `permission` | an agent waits for an answer | `wf session allow <session>` or `deny` |
+| `permission` | an agent waits for an answer | `wf session allow <session>` or `wf session deny <session>` |
 | `cannot_merge` | approved work this machine tried to merge and could not, as git or a signing key refused it | fix what the entry says fails; it is tried again by itself |
 | `machine_fault` | something wrong with this machine keeps work from going on: a full disk, a harness whose login lapsed or that cannot be reached, a machine config that cannot be read, a missing Fence, an origin or forge that cannot be reached | what the entry says, on this machine |
 | `lost_push` | a push of yours to the target that lost: another device moved the target first, or, in merge mode `origin`, the origin does not have it yet | rebase it onto the target and push again, or `wf target adopt <commit>` if it rewrites the target on purpose |
@@ -378,7 +378,7 @@ known, and counts the others as `done items of unknown cost`.
 
 ```sh
 wf session list                  # live sessions first; --live for only those
-wf session show <session>        # one session
+wf session show <session>        # one session, and why it ended
 wf session watch <item>          # the transcript of the item's latest session, followed
 wf session watch <session>       # or of one session
 wf session stop <session>        # stop it, and hold its item with a blocker; --note says why

@@ -15,7 +15,8 @@ use wf_core::name::{
 #[command(
     name = "wf",
     max_term_width = 80,
-    version,
+    // Set by `build.rs`: the version and the commit.
+    version = env!("WF_VERSION"),
     about = "Coordination for coding agents and their principals\n\n\
              Plain `wf` at a terminal opens the dashboard: what waits on you,\n\
              who works on what, items and agents."
@@ -569,8 +570,8 @@ pub struct DeviceEditArgs {
     /// The name of this machine, shown by `wf device list`.
     #[arg(long)]
     pub name: Option<String>,
-    /// What the machine has, such as `gpu, os:linux`; items and review steps that require it
-    /// can run here.
+    /// Replaces what the machine has, such as `gpu`; items and review steps that require it can
+    /// run here. Its detected `os:` and `arch:` stay, unless others are given.
     #[arg(long)]
     pub hardware: Option<String>,
     /// How many agent sessions this machine should run concurrently at most.
@@ -594,7 +595,8 @@ pub struct JoinArgs {
     /// An agent this machine can run and how many sessions of it, as `coder=2`.
     #[arg(long = "agent", value_name = "NAME=SESSIONS")]
     pub agents: Vec<String>,
-    /// What the machine has, such as `gpu, os:linux`; its os and arch when left out.
+    /// What the machine has, such as `gpu`, beside its detected `os:` and `arch:`, which others
+    /// given here replace.
     #[arg(long)]
     pub hardware: Option<String>,
     /// Use this relay server instead of the default ones.
@@ -677,6 +679,23 @@ pub enum AgentCommand {
     },
 }
 
+/// A model as the harness is given it. An empty name is refused: every session with it fails.
+fn model_parser(text: &str) -> Result<String, String> {
+    match text.trim() {
+        "" => Err("a model needs a name; without one the harness chooses".to_string()),
+        model => Ok(model.to_string()),
+    }
+}
+
+/// How long a session may run. Zero is refused: every session would time out as it starts.
+fn max_duration_parser(text: &str) -> Result<humantime::Duration, String> {
+    let duration: humantime::Duration = text.parse().map_err(|error| format!("{error}"))?;
+    if duration.is_zero() {
+        return Err("a session needs some time to run, such as `1h`".to_string());
+    }
+    Ok(duration)
+}
+
 #[derive(Args)]
 pub struct AgentAddArgs {
     /// The agent's name, the `grace` in `@ada/grace`. Defaults to the first name of a scientist
@@ -691,7 +710,7 @@ pub struct AgentAddArgs {
     pub harness_unknown_here: bool,
     /// The model the harness runs, as `wf harness models` lists them. Defaults to the
     /// harness's own choice.
-    #[arg(long)]
+    #[arg(long, value_parser = model_parser)]
     pub model: Option<String>,
     /// What the agent can do, matched against what items require, such as `rust` or
     /// `review`; repeat for several.
@@ -731,7 +750,7 @@ pub struct AutonomyArgs {
     #[arg(long, value_name = "DURATION")]
     pub background_limit: Option<humantime::Duration>,
     /// How long a session may run, such as `1h`.
-    #[arg(long, value_name = "DURATION")]
+    #[arg(long, value_name = "DURATION", value_parser = max_duration_parser)]
     pub max_duration: Option<humantime::Duration>,
 }
 
@@ -761,11 +780,17 @@ pub struct AgentEditArgs {
     #[arg(long)]
     pub harness_unknown_here: bool,
     /// The model the harness runs, as `wf harness models` lists them.
-    #[arg(long)]
+    #[arg(long, value_parser = model_parser, conflicts_with = "no_model")]
     pub model: Option<String>,
+    /// Go back to the harness's own choice of a model.
+    #[arg(long)]
+    pub no_model: bool,
     /// Replaces the capabilities; repeat for several.
-    #[arg(long = "capability")]
+    #[arg(long = "capability", conflicts_with = "no_capabilities")]
     pub capabilities: Vec<Requirement>,
+    /// Remove every capability.
+    #[arg(long)]
+    pub no_capabilities: bool,
     /// Replaces the lanes the agent takes items from; repeat for several.
     #[arg(long = "lane")]
     pub lanes: Vec<LaneName>,
@@ -774,6 +799,9 @@ pub struct AgentEditArgs {
     pub instructions: Option<String>,
     #[command(flatten)]
     pub autonomy: AutonomyArgs,
+    /// Let a session run for as long as it takes.
+    #[arg(long, conflicts_with = "max_duration", help_heading = "Autonomy")]
+    pub no_max_duration: bool,
 }
 
 #[derive(Subcommand)]
@@ -821,16 +849,10 @@ pub enum TaskCommand {
     ///
     /// A session working on it stops after its current turn.
     Done(TaskMoveArgs),
-    /// Cancel a task.
+    /// Cancel tasks.
     ///
-    /// A session working on it stops after its current turn.
-    Cancel {
-        /// The start of a task id. Without one, pick at a terminal.
-        task: Option<String>,
-        /// Why, kept with the move.
-        #[arg(long)]
-        note: Option<String>,
-    },
+    /// A session working on one stops after its current turn.
+    Cancel(TaskMoveArgs),
     /// Add or remove a dependency.
     Link(TaskLinkArgs),
     /// Show the work of a task through git.
@@ -896,11 +918,11 @@ fn item_state_parser() -> impl TypedValueParser<Value = TaskState> {
         .map(|name| name.parse().expect("every possible value is a state"))
 }
 
-/// Without `--title`, opens a new item as markdown with TOML front matter in `$VISUAL` or
+/// Without `--title`, opens a new task as markdown with TOML front matter in `$VISUAL` or
 /// `$EDITOR` when run at a terminal.
 #[derive(Args)]
 pub struct TaskAddArgs {
-    /// What the item is about, in one line.
+    /// What the task is about, in one line.
     #[arg(short, long)]
     pub title: Option<String>,
     /// The description, in markdown; `- [ ]` lines are steps.
@@ -935,42 +957,42 @@ pub struct TaskAddArgs {
     /// several.
     #[arg(long = "depends-on", value_name = "TASK")]
     pub depends_on: Vec<String>,
-    /// Open the item in the editor before creating it, filled in with the flags given.
+    /// Open the task in the editor before creating it, filled in with the flags given.
     #[arg(long)]
     pub edit: bool,
 }
 
-/// The filters `wf task list` and `wf task search` narrow the items with.
+/// The filters `wf task list` and `wf task search` narrow the tasks with.
 #[derive(Args)]
 pub struct TaskFilterArgs {
-    /// Only items in these states, such as `draft,open`.
+    /// Only tasks in these states, such as `draft,open`.
     #[arg(long, value_delimiter = ',', value_parser = item_state_parser())]
     pub state: Vec<TaskState>,
-    /// Only items with this label.
+    /// Only tasks with this label.
     #[arg(long)]
     pub label: Option<Label>,
-    /// Only items in this lane, their own or the policy's for tasks.
+    /// Only tasks in this lane, their own or the policy's for tasks.
     #[arg(long)]
     pub lane: Option<LaneName>,
-    /// Only items of this priority.
+    /// Only tasks of this priority.
     #[arg(long)]
     pub priority: Option<Priority>,
-    /// Include archived items.
+    /// Include archived tasks.
     #[arg(long)]
     pub archived: bool,
-    /// Only open items whose dependencies are all done, so they can be worked on now.
+    /// Only open tasks whose dependencies are all done, so they can be worked on now.
     #[arg(short, long)]
     pub ready: bool,
-    /// Only the items this agent of yours would be given on this machine.
+    /// Only the tasks this agent of yours would be given on this machine.
     #[arg(long = "for", value_name = "AGENT", requires = "ready")]
     pub for_agent: Option<AgentName>,
-    /// Only open items waiting on dependencies that are not done yet.
+    /// Only open tasks waiting on dependencies that are not done yet.
     #[arg(long)]
     pub blocked: bool,
-    /// Only open items with a cancelled dependency; someone has to act to free them.
+    /// Only open tasks with a cancelled dependency; someone has to act to free them.
     #[arg(long)]
     pub stranded: bool,
-    /// Only open items that a hold on the workforce or their bundle keeps sessions from
+    /// Only open tasks that a hold on the workforce or their bundle keeps sessions from
     /// starting on.
     #[arg(long)]
     pub held: bool,
@@ -983,34 +1005,34 @@ pub struct TaskFilterArgs {
 pub struct TaskListArgs {
     #[command(flatten)]
     pub filters: TaskFilterArgs,
-    /// Show the items in groups.
+    /// Show the tasks in groups.
     #[arg(long, value_enum)]
     pub group_by: Option<TaskGrouping>,
-    /// The order of the items, within each group.
+    /// The order of the tasks, within each group.
     #[arg(long, value_enum, default_value_t = TaskOrder::Priority)]
     pub sort: TaskOrder,
 }
 
 #[derive(Args)]
 pub struct TaskSearchArgs {
-    /// The words to find, in any order and case. An item must have all of them in its title, body
-    /// and comments together; an item id or its start (`#7ph6ds`) finds that item.
+    /// The words to find, in any order and case. A task must have all of them in its title, body
+    /// and comments together; a task id or its start (`#7ph6ds`) finds that task.
     #[arg(required = true)]
     pub query: Vec<String>,
     #[command(flatten)]
     pub filters: TaskFilterArgs,
 }
 
-/// What `wf task list --sort` orders by. Archived items come after the live ones, by when they
+/// What `wf task list --sort` orders by. Archived tasks come after the live ones, by when they
 /// were archived.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
 pub enum TaskOrder {
-    /// By priority, `P0` first and items without one last, then by creation.
+    /// By priority, `P0` first and tasks without one last, then by creation.
     #[default]
     Priority,
     /// By creation, the oldest first.
     Created,
-    /// In the order their work went into the target, by the latest merge; items not merged
+    /// In the order their work went into the target, by the latest merge; tasks not merged
     /// after them, by priority.
     Merged,
 }
@@ -1020,21 +1042,21 @@ pub enum TaskOrder {
 pub enum TaskGrouping {
     /// By state, in the order `draft`, `open`, `active`, `review`, `done`, `cancelled`.
     State,
-    /// Open items by `ready`, `claimed`, `blocked`, `held` and `stranded`; the rest as `not_open`.
+    /// Open tasks by `ready`, `claimed`, `blocked`, `held` and `stranded`; the rest as `not_open`.
     Readiness,
-    /// By label, alphabetically; an item with several labels appears under each, and items
+    /// By label, alphabetically; a task with several labels appears under each, and tasks
     /// without one under `unlabeled`.
     Label,
-    /// By lane, alphabetically; items without one under `no_lane`.
+    /// By lane, alphabetically; tasks without one under `no_lane`.
     Lane,
-    /// By priority, `P0` first; items without one under `no_priority`.
+    /// By priority, `P0` first; tasks without one under `no_priority`.
     Priority,
-    /// By bundle, most urgent first; items without one under `no_bundle`.
+    /// By bundle, most urgent first; tasks without one under `no_bundle`.
     Bundle,
 }
 
 impl TaskFilterArgs {
-    /// Whether an item passes the `--ready`, `--blocked`, `--held` and `--stranded` filters;
+    /// Whether a task passes the `--ready`, `--blocked`, `--held` and `--stranded` filters;
     /// given together they match any of them.
     pub fn accepts(&self, readiness: Option<Readiness>) -> bool {
         if !(self.ready || self.blocked || self.held || self.stranded) {
@@ -1051,13 +1073,13 @@ impl TaskFilterArgs {
     }
 }
 
-/// Without an item, picks one at a terminal. Without any flag, opens the item as markdown with TOML front matter in `$VISUAL` or `$EDITOR`
+/// Without a task, picks one at a terminal. Without any flag, opens the task as markdown with TOML front matter in `$VISUAL` or `$EDITOR`
 /// when run at a terminal.
 #[derive(Args)]
 pub struct TaskEditArgs {
-    /// The start of an item id. Without one, pick at a terminal.
-    pub item: Option<String>,
-    /// Open the item in the editor after applying the flags given.
+    /// The start of a task id. Without one, pick at a terminal.
+    pub task: Option<String>,
+    /// Open the task in the editor after applying the flags given.
     #[arg(long)]
     pub edit: bool,
     /// Replaces the title.
@@ -1192,7 +1214,7 @@ pub struct BundleMoveArgs {
 /// What `wf task edit --review` and `--recovery` set.
 #[derive(Clone, Debug)]
 pub enum LevelChoice<Name> {
-    /// The item follows the level of the policy's `[tasks]`.
+    /// The task follows the level of the policy's `[tasks]`.
     Default,
     Level(Name),
 }
@@ -1209,7 +1231,7 @@ impl<Name: std::str::FromStr> std::str::FromStr for LevelChoice<Name> {
 }
 
 impl<Name> LevelChoice<Name> {
-    /// The level the item names itself: none when it follows the policy's `[tasks]`.
+    /// The level the task names itself: none when it follows the policy's `[tasks]`.
     pub fn into_level(self) -> Option<Name> {
         match self {
             LevelChoice::Default => None,
@@ -1237,8 +1259,8 @@ impl TaskEditArgs {
 
 #[derive(Args)]
 pub struct TaskCheckArgs {
-    /// The start of an item id.
-    pub item: String,
+    /// The start of a task id.
+    pub task: String,
     /// The numbers of the steps.
     #[arg(required = true)]
     pub numbers: Vec<NonZeroUsize>,
@@ -1250,9 +1272,9 @@ pub struct TaskCheckArgs {
 #[derive(Args)]
 #[command(group(ArgGroup::new("link").args(["depends_on", "remove_depends_on"])))]
 pub struct TaskLinkArgs {
-    /// The start of an item id. Without one, pick at a terminal.
-    pub item: Option<String>,
-    /// The item cannot start before this one is done.
+    /// The start of a task id. Without one, pick at a terminal.
+    pub task: Option<String>,
+    /// The task cannot start before this one is done.
     #[arg(long)]
     pub depends_on: Option<String>,
     /// Remove a dependency.

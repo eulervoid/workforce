@@ -214,14 +214,16 @@ invites (`MemberJoined`, section 14); devices are added by binding (section 14).
 they hold against an agent in its sandbox, though not against members. An agent cannot:
 
 * write authority or configuration: `Genesis`, `PolicySet`, `WorkforceRenamed`, `InviteCreated`,
-  `DeviceBound`, `ForkAnnounced`, `AgentDefined`, `AgentRemoved` (so it cannot raise its own
-  autonomy);
-* start a session, end another session, or write `Merged` or `SessionUsage` (only the daemon counts
-  what a session used);
+  `DeviceBound`, `MemberJoined`, `DeviceProfile`, `ForkAnnounced`, `AgentDefined`, `AgentRemoved` (so
+  it cannot raise its own autonomy, or how much its machine runs);
+* hold work back or let it go on (`HoldPlaced`, `HoldLifted`), move a bundle (`BundleMoved`) or create
+  one that is not a draft, or mark mentions read (`MentionsRead`);
+* start a session (`SessionStarted`), end another session, or write what only the daemon does:
+  `Merged`, `TargetMoved`, `MergeClaimed`, `CheckRun`, `SessionUsage` and `SessionTime`;
 * resolve a blocker its own session wrote;
-* lower the review level of an item its agent worked on (a supervisor may), or change a recovery
-  level;
-* move its item to a done state (it submits);
+* lower the review level of an item its agent worked on (a supervisor may), change a recovery level,
+  or give a new item one;
+* move its item to `done` (it submits), or open an item a live work session holds;
 * give a verdict, unless it is the review session of that commit and its agent never worked on the
   item, or comment on a step from a review session.
 
@@ -376,7 +378,8 @@ state is refolded. Comment text stays in the log and loads on demand.
 **Export** (`wf export`): one JSON line per event in log order, `{id, kind, content, event}`, where
 `event` is the signed encoding in base64. **Import** (`wf import`) reads only `event`, so it
 verifies everything again; it creates or extends the store (daemon stopped), and does not cover keys
-or forks.
+or forks. Events that follow ones neither the file nor the store has stay `pending`: the import says
+how many (`waiting` in `--json`) and fails.
 
 **Signing again** (`wf import --resign <export.jsonl>`, daemon stopped) carries a log across a format
 break, while its principal key is on this device. It reads the `content` of an export by the older
@@ -732,7 +735,8 @@ tombstones it until it is defined again. A device signs definitions, but agents 
 
 A device publishes a `DeviceProfile`: its name, hardware (`os:linux, arch:aarch64, gpu`), how many
 sessions it runs at once (`max_sessions`, default 1, parked ones included), and which agents it hosts
-with how many sessions each. Defining or editing an agent with `start = auto` makes this device host
+with how many sessions each. `--hardware` of `wf device edit` and `wf join` keeps the detected `os:`
+and `arch:` unless it names others. Defining or editing an agent with `start = auto` makes this device host
 it with one session.
 
 ### Lifecycle
@@ -1194,7 +1198,9 @@ default for tasks).
   computed from the latest submitted commit, the level and the verdicts on that commit. A new
   submission starts the level over; what was reviewed is what gets merged.
 * **Verdicts** (`wf review <task>`; in a review session it also ends the session `Reviewed`) name the
-  commit and are refused on any other one:
+  commit and are refused on any other one. A principal's verdict is refused on a task that is not in
+  `review`; an agent's is not, as the review sessions beside one that requested changes finish on a
+  task that is open again:
   * `Approve` moves on to the next step; refused while a change request is open, unless a step of
     this round requested changes: the other steps' sessions finish their reviews, and their approvals
     are recorded and count for nothing. A principal step is
@@ -2135,7 +2141,8 @@ found on `PATH` with the `wf agent add` command for each, and defines no agent; 
 the name and which agents to define. The CLI keeps what is the principal's (the dialog, the principal
 key, signing the `Genesis`, `.workforce.toml`); the device wraps the genesis, writes the log and makes
 wf's repository. When a daemon runs, it does that part (`Request::Found`) and serves the workforce at
-once; otherwise the CLI does it with the device key.
+once; otherwise the CLI does it with the device key. Outside a git repository it warns: wf's repository
+is empty then, and agents have no code until the target is pushed to it.
 
 ### Joining
 
@@ -2313,11 +2320,11 @@ until then),
 
 ```
 wf [--item <item>]                                  # the dashboard at a terminal; piped, the help
-wf init | status [--refold] | stats | members | log [--follow] [--item] | export | import <file>
+wf init | status [--refold] | stats | members | log [--follow] [--item] | export | import [--resign] <file>
 wf rename <name>                                    # owners
-wf policy show | edit | apply <file>
+wf policy show | edit | apply <file> | preset <barebones|simple|automated>
 wf task add [--draft] [--bundle <bundle>] [--depends-on <task>]... | list [--sort priority|created|merged] [--group-by bundle|state|readiness|label|lane|priority] | search <word>... | show | edit | link | check | archive | unarchive | diff | checkout | path
-wf task open | draft | done <task>... | cancel <task>       # [--note]
+wf task open | draft | review | done | cancel <task>...     # [--note]
 wf bundle add [--draft] | list | show | edit | archive | unarchive
 wf bundle open | draft | done | cancel <bundle>             # [--note]
 wf hold [--device [<device>]] [--note <text>] [--stop] | resume [--device [<device>]]

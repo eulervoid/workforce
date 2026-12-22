@@ -126,7 +126,8 @@ pub fn session_choice(session: &SessionView) -> String {
     )
 }
 
-pub fn session(session: &SessionView) -> String {
+pub fn session(detail: &SessionDetail) -> String {
+    let SessionDetail { session, because } = detail;
     let mut out = format!(
         "session {} of {} on #{} {}\n",
         session.id.short(),
@@ -145,6 +146,13 @@ pub fn session(session: &SessionView) -> String {
     }
     if let Some(commit) = &session.commit {
         let _ = writeln!(out, "  commit   {commit}");
+    }
+    if let Some(because) = because {
+        let _ = writeln!(
+            out,
+            "  because  {}",
+            indented(because, "           ").trim_start()
+        );
     }
     out
 }
@@ -293,9 +301,12 @@ mod tests {
                 commit: None,
                 steps: None,
             };
-            let shown = session(&view);
-            assert!(shown.contains(&format!("  status   {label}\n")), "{shown}");
             assert!(session_choice(&view).contains(&format!("({label})")));
+            let shown = session(&SessionDetail {
+                session: view,
+                because: None,
+            });
+            assert!(shown.contains(&format!("  status   {label}\n")), "{shown}");
         }
     }
 }

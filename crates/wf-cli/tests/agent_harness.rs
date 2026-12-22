@@ -1,4 +1,4 @@
-//! `wf agent add` and `edit` refuse a harness this machine cannot start.
+//! `wf agent add` and `edit` refuse what no session could run with, and `edit` clears what was set.
 
 mod common;
 
@@ -47,4 +47,57 @@ fn edit_refuses_an_unknown_harness_but_keeps_a_known_one() {
     let agents = wf.json(&["agent", "list"]);
     assert_eq!(agents[0]["harness"], "opencode");
     assert_eq!(agents[0]["harness_startable_here"], true);
+}
+
+#[test]
+fn an_empty_model_and_no_time_to_run_are_refused() {
+    let wf = sandbox();
+    for flags in [["--model", ""], ["--model", " "], ["--max-duration", "0s"]] {
+        let mut add = vec!["agent", "add", "coder", "--harness", "claude-code"];
+        add.extend(flags);
+        let error = wf.fail(&add);
+        assert!(error.contains(flags[0]), "{error}");
+    }
+    assert!(wf.json(&["agent", "list"]).as_array().unwrap().is_empty());
+
+    wf.run(&["agent", "add", "coder", "--harness", "claude-code"]);
+    wf.fail(&["agent", "edit", "coder", "--model", ""]);
+    wf.fail(&["agent", "edit", "coder", "--max-duration", "0s"]);
+}
+
+#[test]
+fn edit_clears_the_model_the_capabilities_and_the_maximum_duration() {
+    let wf = sandbox();
+    let coder = |wf: &Sandbox| wf.json(&["agent", "list"])[0].clone();
+    wf.run(&["agent", "add", "coder", "--harness", "claude-code"]);
+    let plain = coder(&wf);
+    wf.run(&[
+        "agent",
+        "edit",
+        "coder",
+        "--model",
+        "deep",
+        "--capability",
+        "rust",
+        "--max-duration",
+        "1h",
+    ]);
+    let set = coder(&wf);
+    assert_ne!(set, plain);
+
+    wf.run(&["agent", "edit", "coder", "--no-model"]);
+    let without_model = coder(&wf);
+    assert_eq!(without_model["model"], plain["model"]);
+    assert_eq!(without_model["capabilities"], set["capabilities"]);
+    wf.run(&[
+        "agent",
+        "edit",
+        "coder",
+        "--no-capabilities",
+        "--no-max-duration",
+    ]);
+    assert_eq!(coder(&wf), plain);
+
+    let error = wf.fail(&["agent", "edit", "coder", "--model", "deep", "--no-model"]);
+    assert!(error.contains("cannot be used with"), "{error}");
 }

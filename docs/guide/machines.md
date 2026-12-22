@@ -43,7 +43,7 @@ same version on both.
 The new machine becomes a device of yours: same principal, its own device key. It never sees your
 principal key. `--max-sessions` and `--agent` say how many sessions it runs and of which agents, as
 `wf device edit` does later (see [agents.md](agents.md#where-agents-run)). `--hardware` says what it
-has, such as `gpu, os:linux`; left out, its os and architecture.
+has beside its os and architecture, which wf detects, such as `gpu`.
 
 Each daemon starts sessions for the agents its machine hosts, and one agent may run on several
 machines. When more than one machine could start a session (a free slot for an agent that would

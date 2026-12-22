@@ -1564,6 +1564,11 @@ async fn a_prepare_command_that_fails_fails_the_session_with_the_end_of_its_outp
         .to_owned();
     assert!(failure.contains("exit status: 3"), "{failure}");
     assert!(failure.contains("no cache here"), "{failure}");
+    let id = session["id"].as_str().unwrap();
+    assert_eq!(world.wf(&["session", "show", id])["because"], failure);
+    let shown = world.wf.run(&["session", "show", id]);
+    assert!(shown.contains("because  The session failed"), "{shown}");
+    assert!(shown.contains("no cache here"), "{shown}");
 
     world.machine_config("[prepare]\nrun = [\"touch\", \"prepared.txt\"]\n");
     start_agent(&world, &item).await;
@@ -4120,6 +4125,19 @@ async fn submitted_work_reopened_by_mistake_goes_back_to_review_and_merges() {
             world.item(&item)["state"] == "done"
         })
         .await;
+
+    let events = world.wf.json(&["log"]).as_array().unwrap().len();
+    let late = ["review", short(&item), "--approve", "--note", "again"];
+    let refused = world.wf.fail(&late);
+    assert!(
+        refused.contains(&format!("#{} is not in review", short(&item))),
+        "{refused}"
+    );
+    assert_eq!(
+        world.wf.json(&["log"]).as_array().unwrap().len(),
+        events,
+        "the note of a refused verdict is not written either"
+    );
 
     let refused = world.wf.fail(&["task", "review", short(&never)]);
     assert!(

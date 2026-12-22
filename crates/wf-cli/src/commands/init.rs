@@ -16,6 +16,7 @@ use super::{emit, handle_from_environment};
 use crate::cli::*;
 use crate::harness;
 use crate::interactive::{self, Mode};
+use crate::render;
 use crate::workspace::{self, WORKFORCE_FILE, WorkforceFile};
 use wf_daemon::DataDir;
 
@@ -145,9 +146,18 @@ pub(super) fn init(
         }
     };
     data.store_principal(&id, &principal)?;
+    let repository = wf_vcs::bare_repository(&data.workforce(&id));
 
     let file = toml::to_string(&WorkforceFile { id })?;
     std::fs::write(cwd.join(WORKFORCE_FILE), file)?;
+    if !json && upstream.is_none() {
+        anstream::eprintln!(
+            "{} this directory is not in a git repository, so agents have no code to work on; \
+             run `wf init` in your checkout instead, or push its `{target}` to {}",
+            render::paint(crate::theme::warning(), "warning:"),
+            repository.display()
+        );
+    }
     emit(
         json,
         &InitView {

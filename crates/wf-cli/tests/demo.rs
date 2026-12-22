@@ -173,8 +173,37 @@ fn the_demo_script_works_end_to_end() {
     let task = wf.add(&["--title", "Implement feed sync", "--priority", "P1"]);
     let first = wf.add(&["--title", "Pick a hash for event ids"]);
 
-    let link = wf.run(&["task", "link", short(&task), "--depends-on", short(&first)]);
-    assert!(link.contains("now depends on"));
+    let link = |flag: &'static str| ["task", "link", short(&task), flag, short(&first)];
+    let not_linked = wf.json(&link("--remove-depends-on"));
+    assert_eq!(not_linked["event"], serde_json::Value::Null, "{not_linked}");
+    assert_eq!(
+        not_linked["message"],
+        format!(
+            "nothing changed: #{} does not depend on #{}",
+            short(&task),
+            short(&first)
+        )
+    );
+    assert!(wf.run(&link("--depends-on")).contains("now depends on"));
+    let again = wf.json(&link("--depends-on"));
+    assert_eq!(again["event"], serde_json::Value::Null, "{again}");
+    assert_eq!(
+        again["message"],
+        format!(
+            "nothing changed: #{} depends on #{} already",
+            short(&task),
+            short(&first)
+        )
+    );
+    let cycle = wf.fail(&["task", "link", short(&first), "--depends-on", short(&task)]);
+    assert!(
+        cycle.contains(&format!(
+            "#{} cannot depend on #{}: that would make a cycle",
+            short(&first),
+            short(&task)
+        )),
+        "{cycle}"
+    );
     let list = wf.run(&["task", "list"]);
     assert!(
         list.contains("BLOCKING") && list.contains("(open)"),
@@ -674,13 +703,14 @@ fn missing_items_and_states_are_errors_without_a_terminal() {
         &["task", "edit"],
         &["task", "open"],
         &["task", "done"],
+        &["task", "cancel"],
         &["task", "archive"],
         &["task", "unarchive"],
         &["task", "link", "--depends-on", short(&task)],
         &["comment"],
     ] {
         assert!(
-            wf.fail(args).contains("missing item; pass an item id"),
+            wf.fail(args).contains("missing task; pass a task id"),
             "{args:?}"
         );
     }
@@ -801,6 +831,18 @@ fn devices_and_members_are_listed_and_editable() {
 
     let error = sandbox.fail(&["device", "edit"]);
     assert!(error.contains("nothing to change"), "{error}");
+
+    let hardware = |given: &str| {
+        sandbox.run(&["device", "edit", "--hardware", given]);
+        sandbox.json(&["device", "list"])[0]["hardware"].clone()
+    };
+    let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
+    assert_eq!(hardware("github"), format!("arch:{arch}, os:{os}, github"));
+    assert_eq!(hardware("gpu"), format!("arch:{arch}, os:{os}, gpu"));
+    assert_eq!(
+        hardware("gpu, os:plan9"),
+        format!("arch:{arch}, gpu, os:plan9")
+    );
 }
 
 struct RunningDaemon {
@@ -933,6 +975,97 @@ fn a_second_daemon_is_refused() {
     let error = sandbox.fail(&["daemon", "run", "--no-network"]);
     assert!(error.contains("already listening"), "{error}");
     daemon.stop();
+}
+
+#[test]
+fn several_tasks_are_cancelled_at_once() {
+    let wf = Sandbox::new();
+    wf.run(&["init", "--name", "demo"]);
+    let first = wf.add(&["--title", "one"]);
+    let second = wf.add(&["--title", "two"]);
+    let both = ["task", "cancel", short(&first), short(&second)];
+    let cancelled = wf.run(&both);
+    assert_eq!(
+        cancelled,
+        format!("cancelled #{} #{}\n", short(&first), short(&second))
+    );
+    let again = wf.json(&both);
+    assert_eq!(again["unchanged"], serde_json::json!([first, second]));
+}
+
+#[test]
+fn an_import_without_the_parents_of_its_events_says_so_and_fails() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["init", "--name", "demo"]);
+    let id = sandbox.json(&["status"])["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    sandbox.add(&["--title", "Left out"]);
+    sandbox.add(&["--title", "First to wait"]);
+    sandbox.add(&["--title", "Second to wait"]);
+    let export = sandbox.run(&["export"]);
+    let lines: Vec<&str> = export.lines().collect();
+    let left_out = lines.len() - 3;
+    let kept: Vec<&str> = [&lines[..left_out], &lines[left_out + 1..]].concat();
+    let part = sandbox.root.path().join("part.jsonl");
+    std::fs::write(&part, kept.join("\n")).unwrap();
+    let store = sandbox.data.join("workforce").join(&id).join("store.redb");
+    std::fs::rename(&store, store.with_extension("lost")).unwrap();
+
+    let import = |file: &std::path::Path| {
+        let args = ["import", file.to_str().unwrap(), "--json"];
+        let output = sandbox.command(&args).output().unwrap();
+        let printed: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        (output.status.success(), printed["data"].clone())
+    };
+    // A second import of the same file adds nothing, and they still wait.
+    for applied in [left_out, 0] {
+        let (succeeded, imported) = import(&part);
+        assert!(!succeeded, "{imported}");
+        assert_eq!(imported["applied"], applied, "{imported}");
+        assert_eq!(imported["waiting"], 2, "{imported}");
+    }
+    let error = sandbox.fail(&["import", part.to_str().unwrap()]);
+    assert!(
+        error.contains("2 events wait for events they follow"),
+        "{error}"
+    );
+
+    let whole = sandbox.root.path().join("whole.jsonl");
+    std::fs::write(&whole, &export).unwrap();
+    let (succeeded, imported) = import(&whole);
+    assert!(succeeded, "{imported}");
+    assert_eq!(imported["waiting"], 0, "{imported}");
+}
+
+#[test]
+fn init_outside_a_git_repository_warns_that_agents_have_no_code() {
+    let sandbox = Sandbox::new();
+    let output = sandbox
+        .command(&["init", "--name", "demo"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let warning = String::from_utf8(output.stderr).unwrap();
+    assert!(warning.contains("not in a git repository"), "{warning}");
+}
+
+#[test]
+fn the_version_names_the_commit() {
+    let version = Sandbox::new().run(&["--version"]);
+    let commit = version
+        .trim()
+        .strip_prefix(concat!("wf ", env!("CARGO_PKG_VERSION"), " ("))
+        .and_then(|rest| rest.strip_suffix(')'))
+        .unwrap_or_else(|| panic!("no commit in {version}"));
+    assert!(
+        commit.len() >= 7
+            && commit
+                .chars()
+                .all(|character| character.is_ascii_hexdigit()),
+        "{version}"
+    );
 }
 
 #[test]
@@ -1793,14 +1926,14 @@ fn archive_by_state_takes_every_finished_item() {
     assert_eq!(archived["events"].as_array().unwrap().len(), 2);
 
     let message = wf.run(&["task", "archive", "--cancelled"]);
-    assert!(message.starts_with("archived 2 items: #"), "{message}");
+    assert!(message.starts_with("archived 2 tasks: #"), "{message}");
     assert!(message.contains(short(&dropped_task)), "{message}");
     assert!(message.contains(short(&wontfix_bug)), "{message}");
 
     assert_eq!(titles(&wf.json(&["task", "list"])), ["still open"]);
     let nothing = wf.run(&["task", "archive", "--done", "--cancelled"]);
     assert!(
-        nothing.contains("nothing to archive: no live item is done or cancelled"),
+        nothing.contains("nothing to archive: no live task is done or cancelled"),
         "{nothing}"
     );
 }

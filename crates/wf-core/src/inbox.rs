@@ -136,9 +136,9 @@ pub struct InboxEntry {
 /// What a permission request held for the principal says: who asks to do what, and how to answer.
 pub fn permission_waits(agent: Option<&str>, what: &str, session: SessionId) -> String {
     format!(
-        "{} asks to {what}; `wf session allow` or `deny {}`",
+        "{} asks to {what}; `wf session allow {session}` or `wf session deny {session}`",
         agent.unwrap_or("an agent"),
-        session.short()
+        session = session.short()
     )
 }
 

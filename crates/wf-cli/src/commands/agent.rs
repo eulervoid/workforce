@@ -127,16 +127,23 @@ pub(super) fn agent(
                 }
                 None => None,
             };
-            let autonomy = args.autonomy.applied_to(current.autonomy);
+            let mut autonomy = args.autonomy.applied_to(current.autonomy);
+            if args.no_max_duration {
+                autonomy.max_duration = None;
+            }
             let start = autonomy.start;
             let event = workspace.author(EventBody::AgentDefined(AgentDefined {
                 name: args.name.clone(),
                 harness: args.harness.unwrap_or(current.harness),
-                model: args.model.or(current.model),
-                capabilities: if args.capabilities.is_empty() {
-                    current.capabilities
+                model: if args.no_model {
+                    None
                 } else {
+                    args.model.or(current.model)
+                },
+                capabilities: if args.no_capabilities || !args.capabilities.is_empty() {
                     args.capabilities
+                } else {
+                    current.capabilities
                 },
                 lanes: if args.lanes.is_empty() {
                     current.lanes
