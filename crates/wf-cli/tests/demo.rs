@@ -1040,6 +1040,18 @@ fn an_import_without_the_parents_of_its_events_says_so_and_fails() {
 }
 
 #[test]
+fn init_outside_a_git_repository_warns_that_agents_have_no_code() {
+    let sandbox = Sandbox::new();
+    let output = sandbox
+        .command(&["init", "--name", "demo"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let warning = String::from_utf8(output.stderr).unwrap();
+    assert!(warning.contains("not in a git repository"), "{warning}");
+}
+
+#[test]
 fn an_export_restores_a_store_that_was_lost() {
     let sandbox = Sandbox::new();
     sandbox.run(&["init", "--name", "demo"]);

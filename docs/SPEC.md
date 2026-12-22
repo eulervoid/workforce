@@ -2139,7 +2139,8 @@ found on `PATH` with the `wf agent add` command for each, and defines no agent; 
 the name and which agents to define. The CLI keeps what is the principal's (the dialog, the principal
 key, signing the `Genesis`, `.workforce.toml`); the device wraps the genesis, writes the log and makes
 wf's repository. When a daemon runs, it does that part (`Request::Found`) and serves the workforce at
-once; otherwise the CLI does it with the device key.
+once; otherwise the CLI does it with the device key. Outside a git repository it warns: wf's repository
+is empty then, and agents have no code until the target is pushed to it.
 
 ### Joining
 
