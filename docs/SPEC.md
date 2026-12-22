@@ -778,9 +778,11 @@ since the last note, forward as over a sleep or back as when it is set, the daem
 since then: it takes nothing over for a whole lease, neither a session nor the claim of a merge
 (section 10), and a device that is really gone is taken over after that. A pause of 30 s or less
 counts as listening. The others meanwhile see the sleeping device as gone after the lease, as they
-should. Nothing is written per renewal; `State::claimable` takes the presence of devices and the time as parameters, and the
-dispatcher's candidates take the sessions whose leases expired (`State::expired`), so it is offered
-what only they hold, an active task among them.
+should.
+
+Nothing is written per renewal; `State::claimable` takes the presence of devices and the time as
+parameters, and the dispatcher's candidates take the sessions whose leases expired
+(`State::expired`), so it is offered what only they hold, an active task among them.
 
 A device that would claim what a gone device's session claims first ends that session
 `LeaseExpired`, with a comment saying which device was gone and since when, and moves the task back
@@ -863,22 +865,23 @@ lease ran out, though a device never leaves itself out. The rest rank by, first 
 *Planned (M3, with merges by any device):* **where it was reviewed**, a merge goes to the device of
 the review session that approved it, before the hash.
 
-The device of rank *r* waits *r* times 15 s (well above the few seconds a claim takes to sync)
-from when its dispatcher first saw the thing claimable, and then starts it only if no claim arrived.
-Its wait begins only once its daemon has heard from every device ranked ahead of it since it
-started, or since its machine last slept (a sync or an announcement, as for leases), since until then a claim of theirs could not
-have reached it, however long it waited; a device it never hears from is left out of the ranking
-once its lease runs out (`Placement::turn`).
-Meanwhile the agent waits with it rather than start something after it in its order (a lower
-priority it ranks first), so priority holds when the device ahead fails to start; the claim of the
-device ahead usually arrives within seconds, and the agent goes on to its next thing. A thing it stops seeing (a claim arrived, or it has no
-slot) is forgotten, and waits from the start once it is claimable again. The dispatcher sleeps until
-the next wait is over rather than for its tick. The ranking reads only the log, profiles and
-presence, so devices agree on it; what only one device knows (a failed start, a harness at fault, a
-commit not yet here) makes it skip the thing, and the next device takes over after its wait, never
-sooner. A ranking that is wrong costs a delay or a race the claims resolve, never correctness. With
-one device nothing waits; a daemon that just started, or whose machine just woke, counts every device as present, so it waits
-out the lease for one that is not there. Ranking is pure (`wf-core`); waiting is the dispatcher's.
+The device of rank *r* waits *r* times 15 s (well above the few seconds a claim takes to sync) from
+when its dispatcher first saw the thing claimable, and then starts it only if no claim arrived. Its
+wait begins only once its daemon has heard from every device ranked ahead of it since it started, or
+since its machine last slept (a sync or an announcement, as for leases), since until then a claim of
+theirs could not have reached it, however long it waited; a device it never hears from is left out
+of the ranking once its lease runs out (`Placement::turn`). Meanwhile the agent waits with it rather
+than start something after it in its order (a lower priority it ranks first), so priority holds when
+the device ahead fails to start; the claim of the device ahead usually arrives within seconds, and
+the agent goes on to its next thing. A thing it stops seeing (a claim arrived, or it has no slot) is
+forgotten, and waits from the start once it is claimable again. The dispatcher sleeps until the next
+wait is over rather than for its tick. The ranking reads only the log, profiles and presence, so
+devices agree on it; what only one device knows (a failed start, a harness at fault, a commit not
+yet here) makes it skip the thing, and the next device takes over after its wait, never sooner. A
+ranking that is wrong costs a delay or a race the claims resolve, never correctness. With one device
+nothing waits; a daemon that just started, or whose machine just woke, counts every device as
+present, so it waits out the lease for one that is not there. Ranking is pure (`wf-core`); waiting
+is the dispatcher's.
 
 ### Holds
 
