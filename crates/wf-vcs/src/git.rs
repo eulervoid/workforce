@@ -729,6 +729,31 @@ impl GitCli {
         }
     }
 
+    /// The e-mail addresses the history gives to whoever has the repository, in lowercase: those of
+    /// the authors, committers and co-authors on every branch, and the one new commits get.
+    pub fn author_emails(&self) -> Result<BTreeSet<String>, VcsError> {
+        let history = self
+            .run(
+                &self.repository,
+                &[],
+                [
+                    "log",
+                    "--all",
+                    "--format=<%ae>%n<%ce>%n%(trailers:key=Co-authored-by,valueonly)",
+                ],
+            )?
+            .ok()?;
+        let configured = self.run(&self.repository, &[], ["config", "--get", "user.email"])?;
+        let in_history = history
+            .lines()
+            .filter_map(|line| Some(line.rsplit_once('<')?.1.split_once('>')?.0));
+        Ok(in_history
+            .chain(configured.stdout.lines())
+            .map(|email| email.trim().to_lowercase())
+            .filter(|email| !email.is_empty())
+            .collect())
+    }
+
     /// How many commits `commit` has that `target` does not.
     pub fn commits_ahead(&self, target: &str, commit: CommitId) -> Result<usize, VcsError> {
         let range = format!("refs/heads/{target}..{commit}");
@@ -1210,6 +1235,43 @@ mod tests {
         );
         assert_eq!(git.branch_head_from_files("alias"), None, "not read");
         assert_eq!(git.branch_head("alias").unwrap(), moved);
+    }
+
+    #[test]
+    fn author_emails_are_those_of_every_branch_and_the_configured_one() {
+        let repository = TestRepo::new();
+        let directory = repository.directory();
+        git_in(&directory, &["checkout", "--quiet", "-b", "other"]);
+        git_in(
+            &directory,
+            &[
+                "-c",
+                "user.email=committer@example.com",
+                "commit",
+                "--quiet",
+                "--allow-empty",
+                "--author=An Author <Author@Example.com>",
+                "-m",
+                "work\n\nThanks to mentioned@example.com",
+                "-m",
+                "Co-authored-by: Another <co-author@example.com>",
+            ],
+        );
+        git_in(&directory, &["checkout", "--quiet", "main"]);
+        git_in(&directory, &["config", "user.email", "new@example.com"]);
+
+        assert_eq!(
+            repository.git.author_emails().unwrap(),
+            [
+                "author@example.com",
+                "co-author@example.com",
+                "committer@example.com",
+                "new@example.com",
+                "test@example.com",
+            ]
+            .map(String::from)
+            .into()
+        );
     }
 
     #[test]
