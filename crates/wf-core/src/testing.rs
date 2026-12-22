@@ -1058,6 +1058,25 @@ pub fn skip_in_fence(reason: &str) -> bool {
     in_fence
 }
 
+/// The TOML examples of a markdown guide, the fenced blocks marked `toml`, each with the line of
+/// the guide it starts at, from 1.
+pub fn toml_examples(guide: &str) -> Vec<(usize, String)> {
+    let mut examples = Vec::new();
+    let mut current: Option<(usize, String)> = None;
+    for (index, line) in guide.lines().enumerate() {
+        match (&mut current, line.trim_end()) {
+            (None, "```toml") => current = Some((index + 1, String::new())),
+            (Some(_), "```") => examples.extend(current.take()),
+            (Some((_, text)), line) => {
+                text.push_str(line);
+                text.push('\n');
+            }
+            (None, _) => {}
+        }
+    }
+    examples
+}
+
 #[cfg(test)]
 mod tests {
     use crate::state::{ForkState, Joined};
@@ -1112,23 +1131,4 @@ mod tests {
             Some(ForkState::TakingIn { .. })
         ));
     }
-}
-
-/// The TOML examples of a markdown guide, the fenced blocks marked `toml`, each with the line of
-/// the guide it starts at, from 1.
-pub fn toml_examples(guide: &str) -> Vec<(usize, String)> {
-    let mut examples = Vec::new();
-    let mut current: Option<(usize, String)> = None;
-    for (index, line) in guide.lines().enumerate() {
-        match (&mut current, line.trim_end()) {
-            (None, "```toml") => current = Some((index + 1, String::new())),
-            (Some(_), "```") => examples.extend(current.take()),
-            (Some((_, text)), line) => {
-                text.push_str(line);
-                text.push('\n');
-            }
-            (None, _) => {}
-        }
-    }
-    examples
 }

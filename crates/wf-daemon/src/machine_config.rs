@@ -21,7 +21,10 @@ use wf_vcs::CommitSigning;
 #[derive(Debug, thiserror::Error)]
 pub enum MachineConfigError {
     #[error("{path}: {error}")]
-    Read { path: PathBuf, error: std::io::Error },
+    Read {
+        path: PathBuf,
+        error: std::io::Error,
+    },
     /// The text is not TOML, or not a config: `line` is where, from 1, and `problem` what, such
     /// as the key that is not known.
     #[error("{path}:{line}: {problem}")]
@@ -931,7 +934,9 @@ mod tests {
              `api_key_env`, `question`, `agent`, `turns`"
         );
         assert_eq!(
-            refusal("[[permissions.decider]]\nkind = \"agent\"\nagent = \"judge\"\ncommand = [\"x\"]\n"),
+            refusal(
+                "[[permissions.decider]]\nkind = \"agent\"\nagent = \"judge\"\ncommand = [\"x\"]\n"
+            ),
             ":1: `command` is not a key of a decider of `kind = \"agent\"`"
         );
         assert_eq!(
