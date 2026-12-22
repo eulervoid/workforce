@@ -300,6 +300,21 @@ mod tests {
     }
 
     #[test]
+    fn every_theme_of_the_guide_is_a_theme() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let guide = include_str!("../../../../docs/guide/machine-config.md");
+        let mut themes = 0;
+        for (line, text) in wf_core::testing::toml_examples(guide) {
+            std::fs::write(&path, &text).unwrap();
+            let theme = ThemeConfig::load(&path)
+                .unwrap_or_else(|error| panic!("machine-config.md:{line}: {error:#}"));
+            themes += usize::from(theme != ThemeConfig::default());
+        }
+        assert!(themes >= 2, "the themes are found: {themes}");
+    }
+
+    #[test]
     fn the_theme_is_read_whatever_is_wrong_elsewhere() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");

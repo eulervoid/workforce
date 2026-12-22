@@ -798,6 +798,54 @@ impl Policy {
 mod tests {
     use super::*;
 
+    /// `example` written over `policy`, as the guides mean their parts of a policy: its tables
+    /// go into the tables of the same name, and an entry of `[[review]]` or `[[recovery]]` takes
+    /// the place of the level of its name.
+    fn overlay(policy: &mut toml::Table, example: toml::Table) {
+        for (key, value) in example {
+            match (policy.get_mut(&key), value) {
+                (Some(toml::Value::Table(table)), toml::Value::Table(part)) => overlay(table, part),
+                (Some(toml::Value::Array(levels)), toml::Value::Array(parts)) => {
+                    for part in parts {
+                        let name = part.get("name").cloned();
+                        match levels
+                            .iter_mut()
+                            .find(|level| name.is_some() && level.get("name") == name.as_ref())
+                        {
+                            Some(level) => *level = part,
+                            None => levels.push(part),
+                        }
+                    }
+                }
+                (_, value) => {
+                    policy.insert(key, value);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_example_of_the_guides_is_part_of_a_policy() {
+        let guides = [
+            ("policy.md", include_str!("../../../docs/guide/policy.md")),
+            ("origin.md", include_str!("../../../docs/guide/origin.md")),
+        ];
+        let mut parsed = 0;
+        for (name, guide) in guides {
+            for (line, text) in crate::testing::toml_examples(guide) {
+                let example: toml::Table = toml::from_str(&text)
+                    .unwrap_or_else(|error| panic!("{name}:{line} is not TOML: {error}"));
+                let mut policy: toml::Table = toml::from_str(DEFAULT_POLICY_TOML).unwrap();
+                overlay(&mut policy, example);
+                if let Err(error) = Policy::parse(&toml::to_string(&policy).unwrap()) {
+                    panic!("the example at {name}:{line} is refused: {error}");
+                }
+                parsed += 1;
+            }
+        }
+        assert!(parsed >= 8, "the examples are found: {parsed}");
+    }
+
     #[test]
     fn default_policy_is_valid() {
         let policy = Policy::parse(DEFAULT_POLICY_TOML).unwrap();
