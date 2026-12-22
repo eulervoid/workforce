@@ -322,6 +322,47 @@ fn has_commit(bare: &std::path::Path, commit: CommitId) -> bool {
         .unwrap_or(false)
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_machine_that_wakes_takes_over_a_session_only_after_it_listened_for_a_lease() {
+    // One daemon, so it runs in Fence too: the vm's session is in the log, and the vm is never
+    // heard from.
+    let fixture = Fixture::new(2);
+    let workforce = fixture.workforce();
+    let (mut events, item) = workforce_with_a_task(&fixture);
+    let mut state = fixture.state();
+    for event in &events {
+        state.receive(event.clone(), Trust::Untrusted).unwrap();
+    }
+    let started = fixture.apply(&mut state, 1, 3_000, start_session("coder", item));
+    let on_vm = SessionId::from(started.id());
+    let active = fixture.apply(&mut state, 1, 3_001, moved(item, TaskState::Active));
+    events.extend([started, active]);
+    let repository = TestRepository::new();
+    let laptop = within(
+        "starting the laptop",
+        Device::start(&fixture, 0, &events, &repository),
+    )
+    .await;
+    let lease = laptop.state(workforce).await.lease();
+
+    laptop.daemon.slept(lease + Duration::from_secs(60));
+    laptop
+        .start_session(workforce, item)
+        .await
+        .expect_err("the session of the vm holds the item");
+    let state = laptop.state(workforce).await;
+    assert!(state.session(on_vm).unwrap().is_live());
+
+    laptop
+        .daemon
+        .backdate_presence(lease + Duration::from_secs(60));
+    let on_laptop = laptop.start_session(workforce, item).await.unwrap();
+    let state = laptop.state(workforce).await;
+    assert_eq!(reason(&state, on_vm), Some(EndReason::LeaseExpired));
+    assert!(state.session(on_laptop).unwrap().is_live());
+    laptop.daemon.halt().await;
+}
+
 // Multi-threaded: the daemons serve on the runtime while the test waits on them.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_takeover_whose_start_fails_leaves_the_item_open_for_the_next_start() {

@@ -257,6 +257,25 @@ const ACCEPT_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis
 /// so only a run that hangs outside its command, as on a mount that hangs, takes this long.
 const CHECKS_HALT_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// How often the daemon notes that it listens: well within the longest pause that does not count as
+/// a sleep of the machine ([`Listener::listen`]).
+const NOTE_LISTENING_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Notes that the daemon listens to the other devices, so that a sleep of the machine shows as a
+/// pause of these notes.
+async fn keep_listening(daemon: std::sync::Weak<Daemon>) {
+    loop {
+        tokio::time::sleep(NOTE_LISTENING_EVERY).await;
+        let Some(daemon) = daemon.upgrade() else {
+            return;
+        };
+        if *daemon.halted.borrow() {
+            return;
+        }
+        daemon.listener().listen(wf_store::now_ms());
+    }
+}
+
 async fn rescan(daemon: std::sync::Weak<Daemon>) {
     loop {
         tokio::time::sleep(RESCAN_EVERY).await;
@@ -342,7 +361,7 @@ pub struct Daemon {
     cache_usage: Mutex<BTreeMap<WorkforceId, caches::CacheUsage>>,
     /// For the tests: the next write of an event this matches fails once.
     failing_write: Mutex<Option<WriteMatcher>>,
-    /// For the tests: changes when [`Daemon::backdate_presence`] does, which wakes the
+    /// For the tests: changes when [`Daemon::backdate_presence`] or [`Daemon::slept`] does, which wakes the
     /// dispatchers, as their tick would have in the time it stands for.
     backdated: tokio::sync::watch::Sender<()>,
     /// For the tests: held by [`Daemon::hold_starts`], while which a start waits once it took its
@@ -413,6 +432,7 @@ impl Daemon {
         .await;
         daemon.load_stored_workforces().await;
         crate::spawn(rescan(Arc::downgrade(&daemon)));
+        crate::spawn(keep_listening(Arc::downgrade(&daemon)));
         Ok(daemon)
     }
 
@@ -457,6 +477,15 @@ impl Daemon {
     pub fn backdate_presence(&self, by: std::time::Duration) {
         let by_ms = u64::try_from(by.as_millis()).unwrap_or(u64::MAX);
         self.listener().backdate(by_ms);
+        self.backdated.send_replace(());
+    }
+
+    /// Has the machine of this daemon have slept for `by` until now, and look for what to start.
+    /// For the tests, which cannot have the machine sleep.
+    #[doc(hidden)]
+    pub fn slept(&self, by: std::time::Duration) {
+        let by_ms = u64::try_from(by.as_millis()).unwrap_or(u64::MAX);
+        self.listener().slept(by_ms);
         self.backdated.send_replace(());
     }
 

@@ -34,8 +34,15 @@ pub struct ItemClaimed {
     pub holder: String,
 }
 
-/// What one daemon hears of the other devices, and since when it has listened. The daemon keeps
-/// it while it runs and reads it as a [`Presence`], which says who is gone.
+/// The longest a daemon goes between two notes that it listens ([`Listener::listen`]). A clock that
+/// moved further than this, or back by more, jumped: the machine slept, or its clock was set.
+const LONGEST_PAUSE: Duration = Duration::from_secs(30);
+
+/// What one daemon hears of the other devices, and since when it has listened without a break. The
+/// daemon keeps it while it runs and reads it as a [`Presence`], which says who is gone.
+///
+/// Every use says what the clock reads, and one that finds that it jumped has the daemon listen
+/// only since then. So whatever runs first after a sleep finds it, before it judges who is gone.
 #[derive(Clone, Debug)]
 pub struct Listener {
     /// What was heard up to `listened_until_ms`.
@@ -53,8 +60,17 @@ impl Listener {
         }
     }
 
-    /// Notes that the daemon listens at `now_ms`.
+    /// Notes that the daemon listens at `now_ms`; it does so more often than every
+    /// `LONGEST_PAUSE`, or the time since the last note counts as a sleep.
     pub fn listen(&mut self, now_ms: u64) {
+        let moved_ms = now_ms.abs_diff(self.listened_until_ms);
+        if u128::from(moved_ms) > LONGEST_PAUSE.as_millis() {
+            self.presence.listening_since_ms = now_ms;
+            // Of a clock that was set back, no device was heard from later than now.
+            for heard_ms in self.presence.heard_ms.values_mut() {
+                *heard_ms = now_ms.min(*heard_ms);
+            }
+        }
         self.listened_until_ms = now_ms;
     }
 
@@ -82,15 +98,24 @@ impl Listener {
             *at_ms = at_ms.saturating_sub(by_ms);
         }
     }
+
+    /// Has the daemon have slept for `by_ms` until now, right after it last listened. For the
+    /// tests, which cannot have the machine sleep.
+    #[doc(hidden)]
+    pub fn slept(&mut self, by_ms: u64) {
+        self.backdate(by_ms);
+        self.listened_until_ms = self.listened_until_ms.saturating_sub(by_ms);
+    }
 }
 
 /// What one daemon knows at one moment of which devices are still there: when it last heard from
-/// each and since when it has listened. A device not heard from for the policy's `[claims] lease`
+/// each and since when it has listened without a break: since it started, or since the clock last
+/// jumped, as over a sleep ([`Listener`]). A device not heard from for the policy's `[claims] lease`
 /// is gone, counted by this daemon's clock and only once the daemon has listened that long, since
 /// before that it could not have heard from anyone.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Presence {
-    /// Since when the daemon has listened, in milliseconds since the epoch.
+    /// Since when the daemon has listened without a break, in milliseconds since the epoch.
     listening_since_ms: u64,
     /// When each device was last heard from, in milliseconds since the epoch.
     heard_ms: BTreeMap<DeviceKey, u64>,
