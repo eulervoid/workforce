@@ -529,7 +529,8 @@ pub enum InviteCommand {
     Device(InviteDeviceArgs),
     /// Print a code to add a new member, a principal of their own, and their first machine.
     ///
-    /// Only an owner invites a member. Needs your principal key.
+    /// Only an owner invites a member. Needs your principal key. Members trust each other: a new
+    /// one can read all code, every transcript and work not committed yet.
     Member(InviteMemberArgs),
 }
 
