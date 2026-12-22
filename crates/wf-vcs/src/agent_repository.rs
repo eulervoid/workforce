@@ -195,6 +195,40 @@ impl GitCli {
         Ok(())
     }
 
+    /// Where the branch of `item` is, if it has commits that `target` lacks: in the agent's
+    /// repository, or in the principal's when the agent's has no such branch. Unlike
+    /// [`GitCli::import_commits`] it writes nothing, for the repositories of an old workforce.
+    pub fn work_head(
+        &self,
+        agent_repository: &Path,
+        item: TaskId,
+        target: &str,
+    ) -> Result<Option<CommitId>, VcsError> {
+        let branch = item_branch(item);
+        let objects = agent_repository.join(".git/objects").display().to_string();
+        let mut environment = vec![NO_LAZY_FETCH];
+        let head = match agent_branch_head(agent_repository, &branch) {
+            Some(head) => {
+                environment.push((ALTERNATE_OBJECTS, &objects));
+                head
+            }
+            None => match self.branch_head(&branch) {
+                Ok(head) => head,
+                Err(VcsError::NoBranch(_)) => return Ok(None),
+                Err(error) => return Err(error),
+            },
+        };
+        let range = format!("refs/heads/{target}..{head}");
+        let ahead = self
+            .run(
+                &self.repository,
+                &environment,
+                untrusted(["rev-list", "--max-count=1", &range]),
+            )?
+            .ok()?;
+        Ok((!ahead.trim().is_empty()).then_some(head))
+    }
+
     /// Copies the commits on the branch of `item` in the agent's repository into the principal's
     /// and points the branch of the item there at the head. The head is read from the file of the
     /// reference and the objects are packed from the principal's repository, which reads the
