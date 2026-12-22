@@ -140,20 +140,33 @@ impl ReadinessFilter {
     }
 }
 
-/// How the Items tab names the bundle of each task, where there is room for either.
+/// What the rows of the Items tab show of the bundle of their task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BundleName {
-    Title,
-    Id,
+pub enum ShownBundles {
+    Hidden,
+    /// Their titles, or their ids in a list too narrow for titles.
+    Titles,
+    Ids,
 }
 
-impl BundleName {
-    fn toggled(self) -> Self {
+impl ShownBundles {
+    /// What `B` shows next; a list too narrow for titles goes between hidden and ids.
+    fn next(self, titles_fit: bool) -> Self {
         match self {
-            BundleName::Title => BundleName::Id,
-            BundleName::Id => BundleName::Title,
+            ShownBundles::Hidden => ShownBundles::Titles,
+            ShownBundles::Titles if titles_fit => ShownBundles::Ids,
+            ShownBundles::Titles | ShownBundles::Ids => ShownBundles::Hidden,
         }
     }
+}
+
+/// The columns of a list from which its tasks can name their bundle by title: with
+/// `blocked 0/5 P2` after it, 42 columns are left for the title of the task.
+const BUNDLE_TITLES_FROM: u16 = 90;
+
+/// Whether a list `width` wide has room for the titles of bundles.
+pub fn bundle_titles_fit(width: u16) -> bool {
+    width >= BUNDLE_TITLES_FROM
 }
 
 /// Whether the Items tab lists the finished tasks, those `done` or `cancelled`.
@@ -230,8 +243,8 @@ pub struct ItemsTab {
     pub filter: String,
     pub readiness: ReadinessFilter,
     pub finished: FinishedTasks,
-    /// How the bundle of each task is named, while they are not grouped by bundle.
-    pub bundle_name: BundleName,
+    /// What the rows show of bundles, while they are not grouped by bundle.
+    pub bundles: ShownBundles,
     /// The items marked to be changed at once. While any is, the list is in its marking mode:
     /// the cursor moves without marking, and the keys that change items change these.
     pub marked: BTreeSet<TaskId>,
@@ -454,7 +467,7 @@ impl App {
                 filter: String::new(),
                 readiness: ReadinessFilter::All,
                 finished: FinishedTasks::Shown,
-                bundle_name: BundleName::Title,
+                bundles: ShownBundles::Hidden,
                 marked: BTreeSet::new(),
                 extending: None,
             },

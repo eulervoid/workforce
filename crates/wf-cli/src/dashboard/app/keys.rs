@@ -10,7 +10,8 @@ use super::clickable::Request;
 use super::effect::{Effect, ItemChange};
 use super::nav::{Navigated, NowRow, Opened, Pane, Scroll};
 use super::prompt::{BundleField, Field, Filtered, Prompt, Written};
-use super::{App, Extending, GROUPINGS, ItemRow, ORDERS, Split, Status, Tab};
+use super::{App, Extending, GROUPINGS, ItemRow, ORDERS, Split, Status, Tab, bundle_titles_fit};
+use crate::cli::TaskGrouping;
 use crate::dashboard::snapshot::{Detail, InView, InboxKey};
 use crate::dashboard::transcript_lines::TranscriptLines;
 use crate::transcript::Verbosity;
@@ -743,8 +744,10 @@ impl App {
                 let rows = self.item_rows();
                 self.keep_marks(&rows);
             }
-            (Tab::Items, KeyCode::Char('B')) => {
-                self.items.bundle_name = self.items.bundle_name.toggled();
+            // Grouped by bundle, the rows say it already: nothing would change on screen.
+            (Tab::Items, KeyCode::Char('B')) if self.items.grouping != TaskGrouping::Bundle => {
+                let titles_fit = bundle_titles_fit(self.shown_list_width());
+                self.items.bundles = self.items.bundles.next(titles_fit);
             }
             (Tab::Items, KeyCode::Char('.')) => {
                 self.items.finished = self.items.finished.toggled();

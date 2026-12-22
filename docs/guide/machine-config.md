@@ -508,6 +508,7 @@ priority.p1 = "bold yellow"
 | `tab_active_dimmed` | `bold brightwhite #32363f` | the label of the tab on screen, in an unfocused pane: the same text on a dimmer background |
 | `key` | `yellow` | keys to press, in hints |
 | `id` | `cyan` | item ids |
+| `id_bundled` | `brightcyan` | the id of a task in a bundle, on the Items tab while it is not grouped by bundle |
 | `principal`, `agent`, `daemon` | `magenta`, `brightblue`, `green` | who did something; in transcripts, the headers of answers (`agent`) and of prompts from wf or the brief (`daemon`) |
 | `success`, `error` | `green`, `red` | what went through or failed; in transcripts, ✓ and ✗ |
 | `warning` | `bold red` | what went wrong and needs you |
