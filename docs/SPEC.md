@@ -214,14 +214,16 @@ invites (`MemberJoined`, section 14); devices are added by binding (section 14).
 they hold against an agent in its sandbox, though not against members. An agent cannot:
 
 * write authority or configuration: `Genesis`, `PolicySet`, `WorkforceRenamed`, `InviteCreated`,
-  `DeviceBound`, `DeviceProfile`, `ForkAnnounced`, `AgentDefined`, `AgentRemoved` (so it cannot raise
-  its own autonomy, or how much its machine runs);
-* start a session, end another session, or write `Merged` or `SessionUsage` (only the daemon counts
-  what a session used);
+  `DeviceBound`, `MemberJoined`, `DeviceProfile`, `ForkAnnounced`, `AgentDefined`, `AgentRemoved` (so
+  it cannot raise its own autonomy, or how much its machine runs);
+* hold work back or let it go on (`HoldPlaced`, `HoldLifted`), move a bundle (`BundleMoved`) or create
+  one that is not a draft, or mark mentions read (`MentionsRead`);
+* start a session (`SessionStarted`), end another session, or write what only the daemon does:
+  `Merged`, `TargetMoved`, `MergeClaimed`, `CheckRun`, `SessionUsage` and `SessionTime`;
 * resolve a blocker its own session wrote;
-* lower the review level of an item its agent worked on (a supervisor may), or change a recovery
-  level;
-* move its item to a done state (it submits);
+* lower the review level of an item its agent worked on (a supervisor may), change a recovery level,
+  or give a new item one;
+* move its item to `done` (it submits), or open an item a live work session holds;
 * give a verdict, unless it is the review session of that commit and its agent never worked on the
   item, or comment on a step from a review session.
 
