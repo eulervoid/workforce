@@ -10,6 +10,7 @@
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -126,6 +127,8 @@ impl Place {
 /// A process of this user, other than the daemon.
 struct Process {
     pid: Pid,
+    /// The name of the program it runs, for the log.
+    program: String,
     seen: Seen,
 }
 
@@ -139,6 +142,22 @@ enum Seen {
         started: Timestamp,
         directory: Option<PathBuf>,
     },
+}
+
+/// By what a process that belongs to an owner was found, for the log.
+impl fmt::Display for Seen {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Seen::Environment(_) => write!(formatter, "its environment"),
+            Seen::HiddenOrphan { started, directory } => {
+                write!(formatter, "its start at {started} and its directory ")?;
+                match directory {
+                    Some(directory) => write!(formatter, "{}", directory.display()),
+                    None => write!(formatter, "(unknown)"),
+                }
+            }
+        }
+    }
 }
 
 /// Whether a process belongs to an owner.
@@ -238,7 +257,11 @@ fn list() -> Vec<Process> {
             } else {
                 Seen::Environment(process.environ().to_vec())
             };
-            Some(Process { pid, seen })
+            Some(Process {
+                pid,
+                program: process.name().to_string_lossy().into_owned(),
+                seen,
+            })
         })
         .collect()
 }
@@ -304,15 +327,13 @@ fn hidden_orphan(_pid: Pid, _user: libc::uid_t) -> Option<Seen> {
 }
 
 /// The running processes that belong to `owner`, and how many may.
-async fn belonging(owner: Owner) -> (BTreeSet<Pid>, usize) {
+async fn belonging(owner: Owner) -> (Vec<Process>, usize) {
     tokio::task::spawn_blocking(move || {
         let mut unknown = 0;
-        let mut belonging = BTreeSet::new();
+        let mut belonging = Vec::new();
         for process in list() {
             match process.belongs(&owner) {
-                Belongs::Yes => {
-                    belonging.insert(process.pid);
-                }
+                Belongs::Yes => belonging.push(process),
                 Belongs::No => {}
                 Belongs::Unknown => unknown += 1,
             }
@@ -336,7 +357,7 @@ pub(crate) struct Stopped {
 
 /// Stops the processes that belong to `owner`: `TERM` first, and `KILL` for those still running
 /// after [`GRACE`]. Those they start meanwhile are stopped too. Gives up on those still running
-/// [`KILLED`] after that.
+/// [`KILLED`] after that. Logs at debug which processes they are and by what each was found.
 pub(crate) async fn stop(owner: Owner) -> Stopped {
     stop_found(|| belonging(owner.clone()), GRACE, KILLED).await
 }
@@ -348,7 +369,7 @@ async fn stop_found<Found>(
     killed: Duration,
 ) -> Stopped
 where
-    Found: Future<Output = (BTreeSet<Pid>, usize)>,
+    Found: Future<Output = (Vec<Process>, usize)>,
 {
     let mut stopped = BTreeSet::new();
     let mut unknown = None;
@@ -369,11 +390,18 @@ where
         } else {
             Signal::SIGKILL
         };
-        for &pid in &running {
+        for process in running {
+            if stopped.insert(process.pid) {
+                tracing::debug!(
+                    "stopping process {} ({}), found by {}",
+                    process.pid,
+                    process.program,
+                    process.seen
+                );
+            }
             // It may have ended since it was found; then there is nothing to stop.
-            let _ = nix::sys::signal::kill(pid, signal);
+            let _ = nix::sys::signal::kill(process.pid, signal);
         }
-        stopped.extend(running);
         tokio::time::sleep(POLL).await;
     }
 }
@@ -760,10 +788,14 @@ mod tests {
     #[tokio::test]
     async fn a_process_that_kill_does_not_end_is_given_up_on() {
         // Above any pid macOS or Linux gives, so `kill` finds no such process.
-        let unending = Pid::from_raw(i32::MAX);
+        let unending = || Process {
+            pid: Pid::from_raw(i32::MAX),
+            program: "unending".to_string(),
+            seen: Seen::Environment(Vec::new()),
+        };
         let started = Instant::now();
         let given_up = stop_found(
-            || async { (BTreeSet::from([unending]), 0) },
+            || async { (vec![unending()], 0) },
             Duration::from_millis(200),
             Duration::from_millis(300),
         )
@@ -783,6 +815,7 @@ mod tests {
     fn hidden_orphan(started: Timestamp, directory: Option<&str>) -> Process {
         Process {
             pid: Pid::from_raw(1),
+            program: "program".to_string(),
             seen: Seen::HiddenOrphan {
                 started,
                 directory: directory.map(PathBuf::from),
@@ -865,11 +898,13 @@ mod tests {
         let owner = owner_in("/data/repos/sess-ab", 100, None);
         let unmarked = Process {
             pid: Pid::from_raw(1),
+            program: "program".to_string(),
             seen: Seen::Environment(vec!["HOME=/home/ada".into()]),
         };
         assert_eq!(unmarked.belongs(&owner), Belongs::No);
         let marked = Process {
             pid: Pid::from_raw(1),
+            program: "program".to_string(),
             seen: Seen::Environment(
                 owner
                     .mark
