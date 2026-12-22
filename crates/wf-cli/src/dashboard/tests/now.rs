@@ -494,7 +494,7 @@ fn a_permission_request_is_answered_where_it_is_listed() {
     );
     // The row opens the item, but `x` still stops its session.
     press(&mut app, KeyCode::Char('x'));
-    assert!(matches!(app.prompt, Some(Prompt::Stop { session }) if session == coder));
+    assert!(matches!(app.prompt, Some(Prompt::Stop { session, .. }) if session == coder));
     press(&mut app, KeyCode::Esc);
     // Nothing else waits on the parked coder.
     press(&mut app, KeyCode::Char('j'));

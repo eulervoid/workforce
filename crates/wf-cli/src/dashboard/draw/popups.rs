@@ -434,19 +434,20 @@ pub(super) fn draw_prompt(frame: &mut Frame, app: &App, prompt: &Prompt, area: R
                 Written::Draft { .. } => "enter keep for the review · ctrl+g editor · esc cancel ",
             },
         ),
-        Prompt::Stop { session } => {
+        Prompt::Stop { session, input } => {
             let agent = app
                 .snapshot
                 .working
                 .iter()
                 .find(|working| working.id == *session)
                 .map_or_else(String::new, |working| {
-                    format!("{} on #{} ", working.agent_name, working.item.short())
+                    format!(" {} on #{}", working.agent_name, working.item.short())
                 });
-            let mut line = question(format!(" stop {agent}now? "));
-            line.extend(answer_keys(&["y/n"]));
-            draw_question(frame, app, line, area);
-            return;
+            (
+                format!("stop{agent}, because:"),
+                input,
+                "enter stop, with or without a reason · esc cancel ",
+            )
         }
         Prompt::Set(input) => (
             format!("{}:", input.set.name()),

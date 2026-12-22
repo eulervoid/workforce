@@ -5,8 +5,10 @@ use std::time::Duration;
 use crate::transcript::{self, Format, Printer, Verbosity};
 use anyhow::{anyhow, bail};
 use wf_core::id::{HashId, SessionId, TaskId};
+use wf_core::lifecycle::AfterStop;
 use wf_core::name::ReviewStepName;
 use wf_core::review::step_names;
+use wf_core::session::EndReason;
 use wf_daemon::proto::TranscriptCopy;
 use wf_harness::Permission;
 
@@ -50,16 +52,35 @@ pub fn session(
             );
             emit(json, &shown, render::session)
         }
-        SessionCommand::Stop { session } => {
+        SessionCommand::Stop { session, note } => {
             let id = choose_session(workspace, mode, session, Which::LocalLive)?;
-            workspace.stop_session(id)?;
+            let blocker = workspace.stop_session(id, AfterStop::Block { note })?;
+            let state = workspace.state();
+            let stopped = state.session(id).expect("resolved sessions exist");
+            let item = stopped.task().short();
+            let message = match (blocker, stopped.ended().map(|ended| ended.reason)) {
+                (Some(blocker), _) => format!(
+                    "stopped session {}; blocker {blocker} holds #{item}\n\
+                     `wf comment {item} \"...\" --resolve {blocker}` lets work on it go on",
+                    id.short(),
+                    blocker = blocker.short(),
+                ),
+                (None, Some(EndReason::Cancelled) | None) => {
+                    format!("stopped session {}", id.short())
+                }
+                (None, Some(reason)) => format!(
+                    "session {} had ended already: {}; nothing holds #{item}",
+                    id.short(),
+                    reason.label()
+                ),
+            };
             emit(
                 json,
                 &crate::commands::Done {
-                    message: format!("stopped session {}", id.short()),
-                    event: None,
+                    message,
+                    event: blocker.map(|blocker| blocker.to_string()),
                     session: None,
-                    item: None,
+                    item: Some(stopped.task().to_string()),
                 },
                 |done| format!("{}\n", done.message),
             )

@@ -121,8 +121,10 @@ pub enum Effect {
         item: TaskId,
         agent: AgentName,
     },
+    /// Stops a session and leaves a blocker on its item, saying why with `note`.
     StopSession {
         session: SessionId,
+        note: Option<String>,
     },
     Comment {
         item: ItemId,

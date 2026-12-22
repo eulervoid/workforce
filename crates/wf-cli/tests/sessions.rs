@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use tracing::instrument::WithSubscriber;
 use wf_core::event::{CheckOutcome, CheckStage, EventBody};
+use wf_core::lifecycle::AfterStop;
 use wf_core::name::HarnessName;
 use wf_daemon::{Daemon, Intervals, Launch};
 use wf_harness::AcpAgentConfig;
@@ -2741,7 +2742,13 @@ async fn cancelling_an_item_stops_its_session() {
         .run(&["task", "cancel", short(&item), "--note", "done elsewhere"]);
     let session = world.ended_session().await;
     assert_eq!(session["status"], "cancelled", "{session}");
-    assert_eq!(world.item(&item)["state"], "cancelled");
+    let shown = world.item(&item);
+    assert_eq!(shown["state"], "cancelled");
+    assert_eq!(
+        shown["open"].as_array().unwrap().len(),
+        1,
+        "only the agent's own blocker: {shown}"
+    );
 }
 
 /// An item never shows `open` while a session works on it: opening it is refused, and holding it
@@ -2773,7 +2780,13 @@ async fn an_item_a_session_works_on_is_held_back_but_not_opened() {
     world.wf.run(&["task", "draft", short(&item)]);
     let ended = world.ended_session().await;
     assert_eq!(ended["status"], "cancelled", "{ended}");
-    assert_eq!(world.item(&item)["state"], "draft");
+    let shown = world.item(&item);
+    assert_eq!(shown["state"], "draft");
+    assert_eq!(
+        shown["open"].as_array().unwrap().len(),
+        1,
+        "only the agent's own blocker: {shown}"
+    );
     world.wf.run(&["task", "open", short(&item)]);
     assert_eq!(world.item(&item)["state"], "open");
 }
@@ -3061,6 +3074,11 @@ async fn a_hold_starts_nothing_until_it_is_lifted_and_stop_ends_what_runs() {
     assert!(held.contains("held the workforce"), "{held}");
     assert!(held.contains("stopped 1 session of this machine"), "{held}");
     assert_eq!(world.ended_session().await["status"], "cancelled");
+    assert_eq!(
+        comments(&world.item(&first)),
+        serde_json::json!([]),
+        "the hold keeps the item, not a blocker"
+    );
     let second = world.wf.add(&["--title", "Waiting"]);
     world
         .dispatched(|world| {
@@ -3082,6 +3100,181 @@ async fn a_hold_starts_nothing_until_it_is_lifted_and_stop_ends_what_runs() {
     );
     world
         .wait("the dispatcher to start the first again", |world| {
+            world.sessions().len() == 3
+        })
+        .await;
+}
+
+/// The blockers on `item` that wait on the principal, as `wf inbox` lists them.
+fn blockers_in_inbox(world: &World, item: &str) -> Vec<Value> {
+    inbox(world)
+        .into_iter()
+        .filter(|entry| entry["kind"] == "blocker" && entry["item"] == item)
+        .collect()
+}
+
+/// Waits for the live session of `role`, stops it, and returns what `wf session stop` answers.
+async fn stop_live(world: &World, role: &str, note: Option<&str>) -> Value {
+    let live = |world: &World| {
+        world
+            .sessions()
+            .into_iter()
+            .find(|session| session["role"] == role && session["status"] == "live")
+    };
+    world
+        .wait(&format!("a live {role} session"), |world| {
+            live(world).is_some()
+        })
+        .await;
+    let session = live(world).unwrap();
+    let mut args = vec!["session", "stop", short(session["id"].as_str().unwrap())];
+    if let Some(note) = note {
+        args.extend(["--note", note]);
+    }
+    world.wf.json(&args)
+}
+
+/// The blocker that `stopped`, an answer of `wf session stop`, says holds the item, after checking
+/// that it names the way on.
+fn blocker_left(stopped: &Value, item: &str) -> String {
+    let blocker: String = stopped["event"].as_str().unwrap().chars().take(4).collect();
+    let message = stopped["message"].as_str().unwrap();
+    assert!(
+        message.contains(&format!(
+            "wf comment {} \"...\" --resolve {blocker}",
+            short(item)
+        )),
+        "{message}"
+    );
+    blocker
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_item_waits_for_the_answer_to_its_blocker_which_the_next_session_reads() {
+    let world = World::new("hang\n").await;
+    world.automate("coder", "default");
+    let item = world.wf.add(&["--title", "Parse durations"]);
+    let stopped = stop_live(&world, "work", Some("wrong crate")).await;
+    let blocker = blocker_left(&stopped, &item);
+
+    let shown = world.item(&item);
+    assert_eq!(shown["state"], "open");
+    assert_eq!(shown["readiness"], "blocked");
+    let written = comments(&shown);
+    let text = written[0]["text"].as_str().unwrap();
+    assert!(
+        text.starts_with("@ada stopped the work session") && text.ends_with(": wrong crate"),
+        "{text}"
+    );
+    assert_eq!(blockers_in_inbox(&world, &item).len(), 1);
+    let kinds: Vec<Value> = world
+        .wf(&["log", "--item", short(&item)])
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|event| event["kind"].clone())
+        .collect();
+    let place = |kind: &str| kinds.iter().position(|found| found == kind).unwrap();
+    assert_eq!(
+        place("Commented").abs_diff(place("SessionEnded")),
+        2,
+        "the blocker, the move to open, then the end: {kinds:?}"
+    );
+
+    world
+        .dispatched(|world| {
+            world.wf.run(&["comment", short(&item), "a plain comment"]);
+        })
+        .await;
+    assert_eq!(world.sessions().len(), 1, "nothing starts on it");
+    let refused = world
+        .wf
+        .fail(&["session", "start", short(&item), "--agent", "coder"]);
+    assert!(refused.contains("a blocker on it is open"), "{refused}");
+
+    world.wf.run(&[
+        "comment",
+        short(&item),
+        "Use humantime",
+        "--resolve",
+        &blocker,
+    ]);
+    world
+        .wait("the next session to read the answer", |world| {
+            world.sessions().len() == 2
+                && world
+                    .wf
+                    .run(&["session", "watch", short(&item), "--no-follow", "--full"])
+                    .contains("Use humantime")
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_review_is_not_started_again_until_its_blocker_is_resolved() {
+    let world = review_world(ADD_HELLO, "hang\n").await;
+    let item = world
+        .wf
+        .add(&["--title", "Add hello", "--review", "standard"]);
+    let stopped = stop_live(&world, "review", None).await;
+    let blocker = blocker_left(&stopped, &item);
+    world
+        .dispatched(|world| {
+            world.wf.run(&["comment", short(&item), "a plain comment"]);
+        })
+        .await;
+    assert_eq!(world.sessions().len(), 2, "the work and one review");
+    let refused = world
+        .wf
+        .fail(&["session", "start", short(&item), "--agent", "reviewer"]);
+    assert!(
+        refused.contains("was stopped") && refused.contains(&blocker),
+        "{refused}"
+    );
+
+    world
+        .wf
+        .run(&["comment", short(&item), "Go on", "--resolve", &blocker]);
+    world
+        .wait("the review to start again", |world| {
+            world.sessions().len() == 3
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stopped_supervision_is_not_started_again_and_no_supervisor_answers_the_stop() {
+    let coder = "wf comment {item} \"which crate?\" --block\n";
+    let world = World::agents(&[("coder", coder), ("supervisor", "hang\n")]).await;
+    world.automate("supervisor", "supervision");
+    world.wf.run(&[
+        "device",
+        "edit",
+        "--max-sessions",
+        "2",
+        "--agent",
+        "coder=1",
+        "--agent",
+        "supervisor=1",
+    ]);
+    let item = world.wf.add(&["--title", "Parse durations"]);
+    world
+        .wf
+        .run(&["session", "start", short(&item), "--agent", "coder"]);
+    let stopped = stop_live(&world, "supervise", None).await;
+    let blocker = blocker_left(&stopped, &item);
+    world
+        .dispatched(|world| {
+            world.wf.run(&["comment", short(&item), "a plain comment"]);
+        })
+        .await;
+    assert_eq!(world.sessions().len(), 2, "the work and one supervision");
+
+    world
+        .wf
+        .run(&["comment", short(&item), "--resolve", &blocker]);
+    world
+        .wait("the supervision to start again", |world| {
             world.sessions().len() == 3
         })
         .await;
@@ -4909,7 +5102,11 @@ hang
         "{:?}",
         answer.map(|_| ())
     );
-    assert!(client.stop_session(workforce, session).is_err());
+    assert!(
+        client
+            .stop_session(workforce, session, AfterStop::Hold)
+            .is_err()
+    );
 
     // The principal's CLI still can, and the token is over with its session.
     world.wf.run(&["session", "stop", short(&session_text)]);

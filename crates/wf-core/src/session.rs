@@ -7,7 +7,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::crdt::{Lww, Stamp};
-use crate::id::{HashVisitor, SessionId, TaskId};
+use crate::id::{CommentId, HashVisitor, SessionId, TaskId};
 use crate::identity::{Actor, AgentId, DeviceKey};
 use crate::name::ReviewStepName;
 use crate::usage::{ToolTime, Usage};
@@ -342,6 +342,9 @@ pub enum Verdict {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ended {
     pub reason: EndReason,
+    /// The comment on the item that says why: for a stop, the blocker that keeps the item from
+    /// starting again ([`State::stop_blocker`](crate::state::State::stop_blocker)).
+    pub because: Option<CommentId>,
     pub(crate) stamp: Stamp,
 }
 

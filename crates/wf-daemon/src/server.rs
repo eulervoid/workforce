@@ -129,7 +129,7 @@ async fn answer_call(
         | Call::Fork(_)
         | Call::StartSession { .. }
         | Call::EndSession { .. }
-        | Call::StopSession(_)
+        | Call::StopSession { .. }
         | Call::Permissions
         | Call::AnswerPermission { .. }
         | Call::Presence
@@ -205,7 +205,7 @@ fn permit(caller: Caller, workforce: WorkforceId, call: &Call) -> Result<(), Str
         Call::Join { .. } => principals("join a workforce"),
         Call::Follow(_) => principals("follow a workforce"),
         Call::StartSession { .. } => principals("start sessions"),
-        Call::StopSession(_) => principals("stop sessions"),
+        Call::StopSession { .. } => principals("stop sessions"),
         Call::AnswerPermission { .. } => principals("answer permission requests"),
         Call::LiveDiff { .. } => principals("ask for a live diff"),
         Call::SnapshotDiff { .. } => principals("ask for the work at a comment"),
@@ -497,13 +497,13 @@ async fn call(
                 .map_err(|error| wf_core::error_chain(&error))
                 .and_then(reply)
         }
-        Call::StopSession(session) => {
+        Call::StopSession { session, after } => {
             daemon
                 .finish_session(
                     workforce,
                     loaded,
                     session,
-                    SessionEnd::Interruption(Interruption::Stop),
+                    SessionEnd::Interruption(Interruption::Stop(after)),
                 )
                 .await
                 .map_err(|error| wf_core::error_chain(&error))?;
@@ -515,6 +515,7 @@ async fn call(
 #[cfg(test)]
 mod tests {
     use wf_core::id::{EventId, SessionId};
+    use wf_core::lifecycle::AfterStop;
     use wf_core::testing::*;
     use wf_harness::Permission;
 
@@ -535,7 +536,10 @@ mod tests {
                 since_ms: 0,
                 answer: Permission::Allow,
             },
-            Call::StopSession(session),
+            Call::StopSession {
+                session,
+                after: AfterStop::Hold,
+            },
             Call::Follow(Vec::new()),
             Call::StartSession {
                 agent: wf_core::name::AgentName::new("coder").unwrap(),

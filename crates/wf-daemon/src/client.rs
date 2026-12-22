@@ -10,7 +10,7 @@ use wf_core::event::{DeviceProfile, Event, EventBody, MemberAccepted};
 use wf_core::id::{EventId, ItemId, SessionId, TaskId, WorkforceId};
 use wf_core::identity::{AgentId, DeviceKey, Signed};
 use wf_core::invite::InviteCode;
-use wf_core::lifecycle::Finish;
+use wf_core::lifecycle::{AfterStop, Finish};
 use wf_core::name::{AgentName, ReviewStepName};
 use wf_core::session::CommitId;
 use wf_core::state::State;
@@ -242,8 +242,9 @@ impl DaemonClient {
         &mut self,
         workforce: WorkforceId,
         session: SessionId,
+        after: AfterStop,
     ) -> Result<(), ClientError> {
-        self.call(workforce, Call::StopSession(session))
+        self.call(workforce, Call::StopSession { session, after })
     }
 
     /// The permission requests that wait for the principal.

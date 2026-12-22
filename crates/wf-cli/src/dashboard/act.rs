@@ -17,6 +17,7 @@ use wf_core::event::{
 use wf_core::id::{BundleId, CommentId, HashId, ItemId, SessionId, TaskId};
 use wf_core::identity::{DeviceKey, PrincipalKey};
 use wf_core::item::{Bundle, BundleState, Priority, Task, TaskEntry, TaskState};
+use wf_core::lifecycle::AfterStop;
 use wf_core::name::{AgentName, Label, LaneName, Requirement};
 use wf_core::policy::Policy;
 use wf_core::session::{CommitId, SessionRole, Verdict};
@@ -209,7 +210,9 @@ pub fn carry_out(
         Effect::StartSession { item, agent } => {
             start_agent(workspace, item, agent).map(Outcome::Did)
         }
-        Effect::StopSession { session } => stop_session(workspace, session).map(Outcome::Did),
+        Effect::StopSession { session, note } => {
+            stop_session(workspace, session, note).map(Outcome::Did)
+        }
         Effect::Comment { item, text } => comment(workspace, item, text).map(Outcome::Did),
         Effect::CommentInEditor { item, text } => {
             comment_in_editor(workspace, terminal, item, text).map(Outcome::Did)
@@ -961,9 +964,21 @@ fn push_target(workspace: &Workspace) -> String {
     }
 }
 
-fn stop_session(workspace: &mut Workspace, session: SessionId) -> anyhow::Result<String> {
-    workspace.stop_session(session)?;
-    Ok(format!("stopped {}", session.short()))
+fn stop_session(
+    workspace: &mut Workspace,
+    session: SessionId,
+    note: Option<String>,
+) -> anyhow::Result<String> {
+    let blocker = workspace.stop_session(session, AfterStop::Block { note })?;
+    let mut message = format!("stopped {}", session.short());
+    if let (Some(blocker), Some(stopped)) = (blocker, workspace.state().session(session)) {
+        message.push_str(&format!(
+            "; answer blocker {} to let #{} go on",
+            blocker.short(),
+            stopped.task().short()
+        ));
+    }
+    Ok(message)
 }
 
 /// The event that makes `change` to `item`, by the rules its choice offers by; or why `item`

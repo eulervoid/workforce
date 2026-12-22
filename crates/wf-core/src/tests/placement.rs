@@ -2,11 +2,12 @@ use std::collections::BTreeMap;
 
 use crate::autonomy::{Autonomy, StartMode};
 use crate::claims::Presence;
-use crate::event::{AgentDefined, DeviceProfile, EventBody, TaskCreated};
-use crate::id::{EventId, SessionId, TaskId};
+use crate::event::{AgentDefined, DeviceProfile, EventBody, SessionEnded, TaskCreated};
+use crate::graph::Blocked;
+use crate::id::{CommentId, EventId, SessionId, TaskId};
 use crate::identity::DeviceKey;
 use crate::item::TaskState;
-use crate::name::{AgentName, HarnessName, LaneName, Requirement};
+use crate::name::{AgentName, HarnessName, LaneName, Requirement, ReviewStepName};
 use crate::placement::{Placement, RANK_DELAY, Turn, rendezvous};
 use crate::session::{CommitId, EndReason, SessionRole};
 use crate::state::State;
@@ -185,6 +186,101 @@ fn a_review_goes_first_to_the_device_that_submitted_the_work() {
         assert_eq!(ranked.len(), 3);
         assert_eq!(ranked[0], scene.device(submitter));
     }
+}
+
+/// Ends `session` as a stop does, and returns its blocker on `item`.
+fn stop(scene: &mut Scene, item: TaskId, session: SessionId) -> CommentId {
+    let left = scene.apply(0, blocker(item, "@ada stopped it")).id().into();
+    scene.apply(
+        0,
+        EventBody::SessionEnded(SessionEnded {
+            session,
+            reason: EndReason::Cancelled,
+            because: Some(left),
+            head: None,
+        }),
+    );
+    left
+}
+
+#[test]
+fn a_stopped_review_step_starts_nowhere_until_its_blocker_is_resolved() {
+    let mut scene = Scene::new();
+    let task: TaskId = scene
+        .apply(0, create_reviewed("reviewed", "light"))
+        .id()
+        .into();
+    let work: SessionId = scene.apply(0, start_session("coder", task)).id().into();
+    scene.apply(0, moved(task, TaskState::Review));
+    scene.apply(0, submit_session(work, commit(1)));
+    let role = SessionRole::Review {
+        commit: Some(commit(1)),
+        step: None,
+    };
+    assert_eq!(scene.ranked(task, &role).len(), 3);
+    let review = scene
+        .apply(0, start_review("reviewer", task, commit(1)))
+        .id()
+        .into();
+
+    let left = stop(&mut scene, task, review);
+    assert_eq!(scene.ranked(task, &role), []);
+    assert_eq!(
+        scene.state.ensure_not_stopped(task, &role),
+        Err(Blocked::Stopped {
+            task,
+            role: role.clone(),
+            blocker: left
+        })
+    );
+    let other_step = SessionRole::Review {
+        commit: Some(commit(1)),
+        step: Some(ReviewStepName::new("security").unwrap()),
+    };
+    assert_eq!(scene.state.ensure_not_stopped(task, &other_step), Ok(()));
+
+    scene.apply(0, resolving(task, "go on", &[left]));
+    assert_eq!(scene.ranked(task, &role).len(), 3);
+    assert_eq!(scene.state.ensure_not_stopped(task, &role), Ok(()));
+}
+
+#[test]
+fn stopped_supervision_starts_nowhere_until_its_blocker_is_resolved() {
+    let mut scene = Scene::new();
+    let task: TaskId = scene.apply(0, create("blocked")).id().into();
+    scene.apply(0, blocker(task, "which crate?"));
+    let role = SessionRole::Supervise;
+    assert_eq!(scene.ranked(task, &role).len(), 3);
+    let session = scene
+        .apply(0, start_session_as("boss", task, role.clone()))
+        .id()
+        .into();
+
+    let left = stop(&mut scene, task, session);
+    assert_eq!(scene.ranked(task, &role), []);
+    scene.apply(0, resolving(task, "answer it", &[left]));
+    assert_eq!(
+        scene.ranked(task, &role).len(),
+        3,
+        "the question is still open"
+    );
+}
+
+#[test]
+fn a_stopped_diagnosis_is_held_until_its_blocker_is_resolved() {
+    let mut scene = Scene::new();
+    let task: TaskId = scene.apply(0, create("failed")).id().into();
+    let role = SessionRole::Diagnose;
+    let session = scene
+        .apply(0, start_session_as("reviewer", task, role.clone()))
+        .id()
+        .into();
+    let left = stop(&mut scene, task, session);
+    assert_eq!(scene.state.stop_blocker(task, &role), Some(left));
+    assert_eq!(scene.ranked(task, &SessionRole::Work), []);
+    scene.apply(0, resolving(task, "try again", &[left]));
+    assert_eq!(scene.state.stop_blocker(task, &role), None);
+    assert_eq!(scene.ranked(task, &SessionRole::Work).len(), 3);
 }
 
 #[test]

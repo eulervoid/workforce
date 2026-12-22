@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 
 use crate::crdt::Stamp;
-use crate::id::{BundleId, HashId, TaskId};
+use crate::id::{BundleId, CommentId, HashId, TaskId};
 use crate::item::{Task, TaskEntry, TaskState};
 use crate::session::SessionRole;
 use crate::state::State;
@@ -35,8 +35,8 @@ pub struct UnfinishedDependency {
     pub state: Option<TaskState>,
 }
 
-/// Why no work session starts on a task, not even by hand: it would only wait for what others
-/// have to do first.
+/// Why no session starts on a task, not even by hand: work would only wait for what others have to
+/// do first, and what the principal stopped waits for them.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Blocked {
     #[error(
@@ -55,6 +55,18 @@ pub enum Blocked {
         .task.short()
     )]
     OpenBlocker { task: TaskId },
+    #[error(
+        "the {} of #{} was stopped; `wf comment {} \"...\" --resolve {}` lets it start again",
+        .role.name(),
+        .task.short(),
+        .task.short(),
+        .blocker.short()
+    )]
+    Stopped {
+        task: TaskId,
+        role: SessionRole,
+        blocker: CommentId,
+    },
 }
 
 /// `#a (draft), #b (cancelled)`.

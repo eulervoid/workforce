@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use wf_core::event::{Event, EventBody};
-use wf_core::id::{BundleId, EventId, HashId, ItemId, SessionId, TaskId, WorkforceId};
+use wf_core::id::{BundleId, CommentId, EventId, HashId, ItemId, SessionId, TaskId, WorkforceId};
 use wf_core::identity::{Actor, AgentId, DeviceKey, DeviceSigner, PrincipalKey, PrincipalSigner};
-use wf_core::lifecycle::Finish;
+use wf_core::lifecycle::{AfterStop, Finish};
 use wf_core::session::CommitId;
 use wf_core::state::State;
 use wf_daemon::caches::CacheUsage;
@@ -691,13 +691,22 @@ impl Workspace {
         Ok(commit)
     }
 
-    /// Stops a session that runs in the daemon now.
-    pub fn stop_session(&mut self, session: SessionId) -> anyhow::Result<()> {
+    /// Stops a session that runs in the daemon now; `after` keeps its item from starting again.
+    /// Returns the blocker the stop left on the item, if it left one.
+    pub fn stop_session(
+        &mut self,
+        session: SessionId,
+        after: AfterStop,
+    ) -> anyhow::Result<Option<CommentId>> {
         let workforce = self.workforce;
         let (client, state) = self.daemon("stop sessions")?;
-        client.stop_session(workforce, session)?;
+        client.stop_session(workforce, session, after)?;
         *state = client.state(workforce)?;
-        Ok(())
+        Ok(state.session(session).and_then(|stopped| {
+            let because = stopped.ended()?.because?;
+            (state.stop_blocker(stopped.task(), &stopped.role()) == Some(because))
+                .then_some(because)
+        }))
     }
 
     fn daemon(&mut self, what: &str) -> anyhow::Result<(&mut DaemonClient, &mut State)> {

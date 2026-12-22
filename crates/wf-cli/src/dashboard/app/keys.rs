@@ -302,7 +302,10 @@ impl App {
                 let Some(session) = self.session_subject() else {
                     return Acted::Unhandled;
                 };
-                self.prompt = Some(Prompt::Stop { session });
+                self.prompt = Some(Prompt::Stop {
+                    session,
+                    input: Input::default(),
+                });
                 Acted::Handled
             }
             _ => Acted::Unhandled,

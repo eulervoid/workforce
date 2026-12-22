@@ -264,7 +264,7 @@ pub struct HoldArgs {
     #[arg(long)]
     pub note: Option<String>,
     /// Also stop the live sessions of this machine that the hold covers, as `wf session stop`
-    /// does: their items go back to open.
+    /// does, but without a blocker on their items: the hold keeps them until `wf resume`.
     #[arg(long)]
     pub stop: bool,
 }
@@ -376,10 +376,16 @@ pub enum SessionCommand {
         /// The start of a session id. Without one, pick at a terminal.
         session: Option<String>,
     },
-    /// Stop a live session of this machine. Its item goes back to open.
+    /// Stop a live session of this machine, and hold its item with a blocker.
+    ///
+    /// No session starts on what was stopped until a comment resolves the blocker: `wf comment
+    /// <item> "..." --resolve <blocker>`. The next session reads the comment in its brief.
     Stop {
         /// The start of a session id. Without one, pick at a terminal.
         session: Option<String>,
+        /// Why, for the blocker.
+        #[arg(long)]
+        note: Option<String>,
     },
     /// Let a session do what it asked permission for.
     Allow {
@@ -798,7 +804,7 @@ pub enum TaskCommand {
     /// Released drafts go to the dispatcher. A task a live work session holds cannot be opened
     /// until the session ends. From any machine, `wf task draft` or `wf task cancel` stops the
     /// session after its current turn, then `wf task open` once it ended; `wf session stop
-    /// <session>` stops it at once, but only on the session's machine.
+    /// <session>` stops it at once, but only on the session's machine, and leaves a blocker.
     Open(TaskMoveArgs),
     /// Hold tasks back as drafts, until `wf task open`.
     ///
