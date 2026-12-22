@@ -178,6 +178,14 @@ fn did(app: &App) -> String {
     }
 }
 
+/// What the status line says went wrong.
+fn failed(app: &App) -> String {
+    match &app.status {
+        Some(Status::ActionFailed { error, .. }) => error.clone(),
+        other => panic!("nothing failed: {other:?}"),
+    }
+}
+
 fn agent_in(name: &str, lane: &str, capability: &str) -> EventBody {
     let EventBody::AgentDefined(mut defined) = define_agent_with(name, &[capability]) else {
         unreachable!("`define_agent_with` makes an `AgentDefined`")
@@ -552,7 +560,25 @@ fn p_sets_the_priority_of_each_marked_item_with_an_event_each() {
     workforce.press(KeyCode::Char('p'));
     let written = workforce.press(KeyCode::Enter);
     assert!(written.is_empty());
-    assert!(did(&workforce.app).starts_with("set the priority of none to P2; skipped"));
+    let why = failed(&workforce.app);
+    assert!(why.starts_with("nothing changed: #"), "{why}");
+}
+
+#[test]
+fn archiving_a_draft_says_as_an_error_that_nothing_changed_and_keeps_the_marks() {
+    let (mut workforce, [_, draft, _, _]) = marked();
+    workforce.app.items.marked.retain(|item| *item == draft);
+    assert_eq!(workforce.press(KeyCode::Char('A')), []);
+    assert_eq!(
+        failed(&workforce.app),
+        format!(
+            "nothing changed: {} (draft, not done or cancelled)",
+            name(draft)
+        )
+    );
+    assert_eq!(workforce.app.marked_items(), [draft]);
+    let shown = screen(&mut workforce.app, 100, 16);
+    assert!(shown.contains(" error: nothing changed: "), "{shown}");
 }
 
 #[test]

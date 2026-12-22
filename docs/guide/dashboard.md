@@ -194,7 +194,8 @@ the list, by a filter or because it was archived, is unmarked, so nothing change
 see.
 
 `m`, `p`, `E` and `A` then change every marked item: the choice offers what any of them can take, and an
-item that cannot take what you pick (a session holds it, or it is there already) is skipped. In the labels and requirements, `[-]` marks a value some of the items
+item that cannot take what you pick (a session holds it, or it is there already) is skipped. When
+none can, the footer says so as an error and the marks stay. In the labels and requirements, `[-]` marks a value some of the items
 have; each item gets only what you put on or took off. Every item gets its own event, and the footer
 sums it up: `moved 3 to done; skipped #k3f7ab (held by a session)`. The marks go once it ran; `esc`
 clears them before it clears the filter. The keys that act on one item, such as `e`, `c` or `s`,

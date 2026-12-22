@@ -864,7 +864,7 @@ impl App {
                     .iter()
                     .flat_map(|group| passing(&group.items, readiness))
                     .collect();
-                let filtered = readiness != ReadinessFilter::All || self.items_search().is_some();
+                let filtered = self.items_filtered();
                 let mut groups: Vec<ListedGroup<'_>> = self
                     .snapshot
                     .bundles
@@ -900,6 +900,11 @@ impl App {
             Heading::Bundle(_) => true,
         });
         groups
+    }
+
+    /// Whether the Items tab leaves out items, by readiness or by a search.
+    pub fn items_filtered(&self) -> bool {
+        self.items.readiness != ReadinessFilter::All || self.items_search().is_some()
     }
 
     /// What the Items tab searches for, when there is something to search for.

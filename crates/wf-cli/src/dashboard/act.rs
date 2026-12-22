@@ -1228,7 +1228,7 @@ fn change_items(
 }
 
 /// What a change did to the items: `moved 3 to done; skipped #abc (held by a session)`, with
-/// each that failed and why. An error when none changed and one failed.
+/// each that failed and why. An error when none changed: `nothing changed: #abc (already done)`.
 pub(super) fn summary(change: &ItemChange, fates: Vec<(TaskId, Fate)>) -> anyhow::Result<String> {
     let mut changed = Vec::new();
     let mut skipped = Vec::new();
@@ -1245,8 +1245,14 @@ pub(super) fn summary(change: &ItemChange, fates: Vec<(TaskId, Fate)>) -> anyhow
         let (_, error) = failed.remove(0);
         return Err(error);
     }
+    if changed.is_empty() {
+        let failed = failed
+            .iter()
+            .map(|(name, error)| format!("{name} failed: {error:#}"));
+        let why: Vec<String> = skipped.into_iter().chain(failed).collect();
+        bail!("nothing changed: {}", why.join(", "));
+    }
     let who = match &changed[..] {
-        [] => "none".to_owned(),
         [one] => one.clone(),
         many => many.len().to_string(),
     };
@@ -1281,14 +1287,10 @@ pub(super) fn summary(change: &ItemChange, fates: Vec<(TaskId, Fate)>) -> anyhow
             .map(|(name, error)| format!("{name} failed: {error:#}")),
     );
     // The dashboard lists no archived item, so it says how to bring one back.
-    if *change == ItemChange::Archive && !changed.is_empty() {
+    if *change == ItemChange::Archive {
         parts.push("`wf task unarchive` undoes it".to_owned());
     }
-    let what = parts.join("; ");
-    if changed.is_empty() && !failed.is_empty() {
-        bail!(what);
-    }
-    Ok(what)
+    Ok(parts.join("; "))
 }
 
 /// Writes a new task in `$EDITOR`, as `wf task add` does without a title, with `bundle` in its
@@ -1999,11 +2001,8 @@ mod tests {
             vec![(first, Fate::Skipped("already done".to_owned()))],
         );
         assert_eq!(
-            skipped.unwrap(),
-            format!(
-                "moved none to done; skipped #{} (already done)",
-                first.short()
-            )
+            skipped.unwrap_err().to_string(),
+            format!("nothing changed: #{} (already done)", first.short())
         );
     }
 }
