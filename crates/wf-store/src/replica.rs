@@ -454,6 +454,6 @@ mod tests {
     const GOLDEN_SNAPSHOT: (u32, usize, &str) = (
         31,
         21059,
-        "rypdzcbxs5xl57ut7psdduxw2sdvivksmmjoffcjmxzuwnkgwr7q",
+        "gkjh24646dhx55k4ginpp2o7awtbudbgatdvlpp2otmdv5jbcs7a",
     );
 }

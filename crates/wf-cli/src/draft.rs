@@ -56,6 +56,19 @@ struct FrontMatter {
     recovery: Option<RecoveryLevelName>,
     #[serde(default)]
     bundle: Option<String>,
+    /// Only for a new item; those of an existing one change with `wf task link`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    depends_on: Option<BTreeSet<String>>,
+}
+
+/// What the front matter and the body of a draft say, before it is known to be of a new item or
+/// of an existing one.
+struct Parsed {
+    /// The state it names, which only a new item has.
+    state: Option<TaskState>,
+    /// The dependencies it names, which only a new item has.
+    depends_on: Option<BTreeSet<String>>,
+    draft: Draft,
 }
 
 impl Draft {
@@ -78,10 +91,19 @@ impl Draft {
     }
 
     pub fn from_markdown(text: &str) -> anyhow::Result<Self> {
-        let (state, draft) = Self::parse(text)?;
+        let Parsed {
+            state,
+            depends_on,
+            draft,
+        } = Self::parse(text)?;
         if state.is_some() {
             bail!(
                 "the state of an existing item is not edited; move it with `wf task open`, `wf task draft`, `wf task done` or `wf task cancel`"
+            );
+        }
+        if depends_on.is_some() {
+            bail!(
+                "the dependencies of an existing item are not edited; change them with `wf task link`"
             );
         }
         Ok(draft)
@@ -101,6 +123,9 @@ impl Draft {
             review: self.review.clone(),
             recovery: self.recovery.clone(),
             bundle: self.bundle.clone(),
+            depends_on: new
+                .map(|new| new.depends_on.clone())
+                .filter(|depends_on| !depends_on.is_empty()),
         })?;
         if self.priority.is_none() {
             front_matter.push_str("# priority = \"P2\"  # P0, P1, P2 or P3\n");
@@ -117,6 +142,11 @@ impl Draft {
         if self.bundle.is_none() {
             front_matter.push_str("# bundle = \"k3f7a2\"  # the start of a bundle's id\n");
         }
+        if new.is_some_and(|new| new.depends_on.is_empty()) {
+            front_matter.push_str(
+                "# depends_on = [\"a8c2d4\"]  # the starts of the ids of tasks to be done first\n",
+            );
+        }
         if new.is_some_and(|new| new.state == TaskState::Open) {
             front_matter
                 .push_str("# state = \"draft\"  # nothing starts a draft until `wf task open`\n");
@@ -127,8 +157,7 @@ impl Draft {
         ))
     }
 
-    /// The draft, and the state its front matter names, which only a new item has.
-    fn parse(text: &str) -> anyhow::Result<(Option<TaskState>, Self)> {
+    fn parse(text: &str) -> anyhow::Result<Parsed> {
         let (front_matter, body) = split(text)?;
         let front_matter: FrontMatter =
             toml::from_str(&front_matter).context("invalid front matter")?;
@@ -143,7 +172,11 @@ impl Draft {
             recovery: front_matter.recovery,
             bundle: front_matter.bundle,
         };
-        Ok((front_matter.state, draft))
+        Ok(Parsed {
+            state: front_matter.state,
+            depends_on: front_matter.depends_on,
+            draft,
+        })
     }
 
     /// The edits that turn `item` into this draft, but for its bundle, which the command
@@ -329,6 +362,9 @@ impl NewBundleDraft {
 pub struct NewItemDraft {
     /// `open`, or `draft` to hold it back.
     pub state: TaskState,
+    /// The tasks it waits for, as written: the starts of their ids, resolved as
+    /// [`Draft::bundle`] is.
+    pub depends_on: BTreeSet<String>,
     pub draft: Draft,
 }
 
@@ -338,9 +374,14 @@ impl NewItemDraft {
     }
 
     pub fn from_markdown(text: &str) -> anyhow::Result<Self> {
-        let (state, draft) = Draft::parse(text)?;
+        let Parsed {
+            state,
+            depends_on,
+            draft,
+        } = Draft::parse(text)?;
         Ok(Self {
             state: state.unwrap_or(TaskState::Open),
+            depends_on: depends_on.unwrap_or_default(),
             draft,
         })
     }
@@ -414,6 +455,7 @@ mod tests {
     fn new_item_drafts_have_no_type() {
         let new = NewItemDraft {
             state: TaskState::Open,
+            depends_on: BTreeSet::new(),
             draft: Draft::default(),
         };
         let text = new.to_markdown().unwrap();
@@ -433,9 +475,29 @@ mod tests {
     }
 
     #[test]
+    fn the_dependencies_are_in_the_draft_of_a_new_item_only() {
+        let new = NewItemDraft {
+            state: TaskState::Open,
+            depends_on: BTreeSet::from(["a8c2".to_string(), "k3f7".to_string()]),
+            draft: Draft::default(),
+        };
+        let text = new.to_markdown().unwrap();
+        assert!(
+            text.contains("\ndepends_on = [\"a8c2\", \"k3f7\"]\n"),
+            "{text}"
+        );
+        assert_eq!(NewItemDraft::from_markdown(&text).unwrap(), new);
+        let refused = Draft::from_markdown(&text).unwrap_err().to_string();
+        assert!(refused.contains("wf task link"), "{refused}");
+        let existing = Draft::default().to_markdown().unwrap();
+        assert!(!existing.contains("depends_on"), "{existing}");
+    }
+
+    #[test]
     fn a_new_item_draft_can_hold_the_item_back() {
         let new = NewItemDraft {
             state: TaskState::Open,
+            depends_on: BTreeSet::new(),
             draft: Draft::from_markdown("+++\ntitle = \"x\"\n+++\n").unwrap(),
         };
         let text = new.to_markdown().unwrap();

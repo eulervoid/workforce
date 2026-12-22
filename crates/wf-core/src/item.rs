@@ -675,6 +675,10 @@ impl Task {
         for requirement in &created.requires {
             requires.add(requirement.clone(), stamp);
         }
+        let mut depends_on = AddWinsSet::default();
+        for target in &created.depends_on {
+            depends_on.add(*target, stamp);
+        }
         Self {
             item: Item::new(id.into(), author, stamp, &created.title, &created.body),
             step_marks: BTreeMap::new(),
@@ -685,12 +689,12 @@ impl Task {
             recovery: Lww::new(created.recovery.clone(), stamp),
             labels,
             requires,
-            depends_on: AddWinsSet::default(),
+            depends_on,
             verdicts: BTreeMap::new(),
             merges: BTreeMap::new(),
             merge_claims: BTreeMap::new(),
             check_runs: BTreeMap::new(),
-            bundle: Lww::new(None, stamp),
+            bundle: Lww::new(created.bundle, stamp),
         }
     }
 }

@@ -26,7 +26,7 @@ use wf_net::{ChangesAnswer, DiffAnswer, WorkAt};
 use crate::caller::{Caller, Token};
 use crate::founding::Founding;
 
-pub const PROTOCOL_VERSION: u32 = 49;
+pub const PROTOCOL_VERSION: u32 = 50;
 
 /// A frame holds this many events at most, so a long log does not need one huge frame.
 pub const EVENTS_PER_PAGE: usize = 512;
@@ -696,137 +696,137 @@ mod tests {
         (
             "State",
             35,
-            "woymam6jbzs76tjpo2vbzvvw65l2xq5lkal66gavnqdhwepwicua",
+            "sjy43tbqrh7gsjb2ivjjve3x5rdz44fckrgkwpvdv2rwsopfobva",
         ),
         (
             "Event",
             68,
-            "tidfxtknttaxpxytc24c6mndtehpblo7j4fhxorrbz4ufl7bavpq",
+            "i5fesonzraur3f4akldfkksuj64rqknuei5cwnerv2qd3qy5gxda",
         ),
         (
             "Events",
             36,
-            "cktbvc3zk4w6jwxenozbrpfwkyt3ozd32ut5jkf74guywywdd73a",
+            "iioq6gusykmv2clf3alehyji6oivl435kqvekxnm3ranja43idiq",
         ),
         (
             "ItemEvents",
             69,
-            "lx4y7r5w7usj2qjq2gwlhcjm3gitqzabx2swejyvgxxod2meyq2q",
+            "kq4flfjrmri2vbylw6sqli3jbsgg7hlvxaxdf6id4r3mdp52eabq",
         ),
         (
             "AgentEvents",
             75,
-            "h24e3ybvbhxoljvqkmzbi2sfljycqigecfc5cp4wiepbfvyopw4a",
+            "asyokiqicfnjra3lahs6yijzie2trqajajtb76aiehryynu5g6ba",
         ),
         (
             "Author",
             79,
-            "mtdb5253cxyb5lczqmm5k3itj6hzy7dawnrovtkj5knnttvo6lhq",
+            "skaqfbvypwz3of235uq44ppbtcn5nxnw5y4wj4yhcgml7x2siauq",
         ),
         (
             "SyncNow",
             35,
-            "qm6htu5jhtj24f7ptiwxfarn2vratpurrtu7sxgx5uj2iptiv4cq",
+            "ulwdgvbpdd6sublrq3xm5wkxloi67svlaj75o6o3tgkenssoxo6a",
         ),
         (
             "Fork",
             1514,
-            "bq6f4i7qmmp7frp546q7cdpowo76h2a62gm34kgoaic3rxx3z56q",
+            "ngeyrhwxs3rwsgb7rjd7mn3kl5cwi76sowwud42wqj2lvxijdsbq",
         ),
         (
             "Join",
             237,
-            "gxsqf2qei6tj54mfbt6ji2rpdfn75jo55mf3xp2e2qpqxg7l6s6a",
+            "ji2ehklicpyca7yyw4tsc5cmnuzus673r7ngiqwxdop5uocdyp7q",
         ),
         (
             "Follow",
             69,
-            "gpqa2luc7euydmftunjhopqezoftow4zg23e7ggbj6ubxvfadn2a",
+            "5oozndydexo3jo7yjvziy76lrlzqqtyvwix53yrhtju7fwxbnmdq",
         ),
         (
             "Presence",
             35,
-            "nss2kuko2wcvnwqmwvszn5bkw47nbdsnnmb73misa354cqdrus4q",
+            "clv36wj6awdg3ictoamyssrotgi4g6sl3wac5orm672nzagru54q",
         ),
         (
             "StartSession",
             76,
-            "njs2a5vlqxxliuewov7iaziubbusc2xgsjdyemfxih6bxdcgsdqa",
+            "bsbf3f3cvwod2uww4wucrydkadgx72ii7a7jfpr2sppwwpkpyora",
         ),
         (
             "EndSession",
             42,
-            "iamh4upkmekiffnveo7gkixfyibd27ry4i3yn4pkpruuezuldrtq",
+            "hkalgrkhlvrn7nppyxnwmx6xdlal6a76aax726kqtgxuidfzvjqq",
         ),
         (
             "StopSession",
             85,
-            "2nuaf2nxvoexrn6thekjcr6fwj4dywq35ii6kgtcldq2mtveik3a",
+            "6knkb64de4oc6dgpslxlkxpbscreh3xlnx4uuhrlzfvpklw3ic3a",
         ),
         (
             "Permissions",
             35,
-            "shixdiajftebuorzk5yyuui5tfbxayzddf4m2b2f4o73gcacknwa",
+            "r34cxcvsvsmn5334f36r5vdaxnkns3zspvbdgqkibijametnjaaq",
         ),
         (
             "AnswerPermission",
             71,
-            "rx6aryr3izpgaavpgl6vde5yhu3lux6d4xoetcevqmymfmnrc52a",
+            "fn3onph572ixwiulk4tnjcvlli7xyzu76qpfuhl4xu63adcjvlba",
         ),
         (
             "MachineFaults",
             35,
-            "bhncdfqglcmlasxgkdqiiz3pky42es2p5sjksrnvkm3jwqh3b7tq",
+            "5qknluplujuo6px23py5gwgg5nvyadlltq37z6qmdqedgirk6kfq",
         ),
         (
             "Merges",
             35,
-            "75nqtq7ffz6q26732ti2e2rdvjug5t2vpafqvduqay7nf72fzofa",
+            "hiig5annwsymnbommdnf6bx5lnjbpjjashaedy6wrwwainiebejq",
         ),
         (
             "CacheUsage",
             35,
-            "ucdfjd3y2tnit7jyza7ybi6dpxnd5nczbsd2om4bfzsoq2uojkuq",
+            "q6bkt2s7ndep376plzgxpp4herilydxv4bvlppxbt7tb3k7bnlgq",
         ),
         (
             "LiveDiff",
             113,
-            "nyul53i2rykpddb3nsm7edjxh5icbuqrtgh54ndfroudq6azd7pa",
+            "djoc3sneom3gv7ihtuec5bt2zm4lmcymf5hzbsc6noj5koiey6ya",
         ),
         (
             "SnapshotDiff",
             135,
-            "s4n4dokhojqnxei2wgdptxz4s6e74tuzfmcaojenmcbucb33rqza",
+            "vsdpxmjgmphftvivmnzubut6stawxctszt4y6iig6qrkwm7fa5ea",
         ),
         (
             "TargetCommit",
             35,
-            "dg3phvqnihiaspu3iy4j6y2oqmxlssszwouss4olixccj4ach74a",
+            "deyuxwvl66kqvwdo2zr36jtnl3ypg2c45x7mcdu7uzicvkcrntxa",
         ),
         (
             "AwaitedCommits",
             35,
-            "eagj4im3wvjshw4rcwncxj4vxtd7bwbmrwa4gzaxnau33t2datdq",
+            "775oh77r2lvkolvghsra4jpot3qgn5wknizakscnrqklq4jvsm2q",
         ),
         (
             "FollowTranscript",
             68,
-            "hpsvzf4mr5jtchfbsn7imjgotzmvbcros6uorqcmpseadp6muyga",
+            "cn6zmvkmkl4kwpggkbauok2khkmrt7dgt25p5o5k3yc5gghtgpia",
         ),
         (
             "SnapshotChanges",
             143,
-            "b26b6yocvxfuojc2zntfjboje7ftipkd2tz6c3lswablyykqd7ja",
+            "hs3zb2wp2ip3b7hasdocldnxqlhj4keqkxbipqhaetuek5quhs6a",
         ),
         (
             "AdoptTarget",
             57,
-            "gbndzdbeq6ibscpn4jubwfp4z3tpo2njzmlf2pwtzwiz2j5qv65a",
+            "uzpxokchm26h47wne2mrgy5fd4kno22om6b5k2eejj4ysqa22deq",
         ),
         (
             "TargetPushed",
             35,
-            "bgxqpzok3l74y7gvvamxovpjtfxc6v3dljbw5xrmhmwmq2l3254a",
+            "bky7mobovbo2bmxtug7grany4trxv4j2u3xvzp6tmi6frw7hvr7q",
         ),
         (
             "Found",
@@ -835,12 +835,12 @@ mod tests {
         ),
     ];
 
-    const GOLDEN_PROTOCOL_VERSION: u32 = 49;
+    const GOLDEN_PROTOCOL_VERSION: u32 = 50;
     const GOLDEN_REPLIES: [(&str, usize, &str); 12] = [
         (
             "State",
             21063,
-            "okxwnlzpzkbycagqgnoi4qe4iwqo5aepmccqiixge6525qymrida",
+            "lpllfwrok6sxnfl2n7ekbypz5hnenaz3eedn4flf34bwxplewv2a",
         ),
         (
             "Permissions",

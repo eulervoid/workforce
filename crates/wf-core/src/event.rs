@@ -23,7 +23,7 @@ use crate::name::{
 use crate::session::{CommitId, EndReason, SessionRole, Verdict};
 use crate::usage::{ToolTime, Usage};
 
-pub const EVENT_VERSION: u16 = 4;
+pub const EVENT_VERSION: u16 = 5;
 
 /// Longer events are refused at admission, so every event fits a sync frame with room to spare.
 pub const MAX_EVENT_LEN: usize = 1024 * 1024;
@@ -194,6 +194,11 @@ pub struct TaskCreated {
     pub review: Option<ReviewLevelName>,
     /// The recovery level of the item; `None` for the policy's for tasks.
     pub recovery: Option<RecoveryLevelName>,
+    /// The bundle the task is in from the start. In an event of its own, it would leave a moment
+    /// in which the task is in no bundle and something starts it.
+    pub bundle: Option<BundleId>,
+    /// The tasks it waits for from the start, for the same reason.
+    pub depends_on: Vec<TaskId>,
     pub state: TaskState,
 }
 
@@ -1143,7 +1148,7 @@ mod tests {
     }
 
     const GOLDEN_LEN: usize = 343;
-    const GOLDEN_ID: &str = "7kgd52fs6j7qtr3aohmcqrvswvoyp56p3chwr7dazxbhrxc7ctqa";
+    const GOLDEN_ID: &str = "gzprikarvidfaj4eixxrj3eherggx422dknn67px553l6rc6rvza";
 
     #[test]
     fn round_trips_and_verifies() {

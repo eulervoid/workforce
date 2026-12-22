@@ -37,6 +37,8 @@ can run in parallel, need a different review level or different capabilities.
 | `--requires` | what an agent or machine needs to take it, such as `rust` or `gpu`; repeat for several |
 | `--review` | its review level, such as `light` or `critical` |
 | `--recovery` | what happens when a session ends without finishing, such as `diagnose` |
+| `--bundle` | the [bundle](#bundles) it is in |
+| `--depends-on` | a task that has to be done first; repeat for several |
 | `--draft` | hold it back: nothing starts it until `wf task open` |
 | `--edit` | open the editor, filled in with the flags given |
 
@@ -74,9 +76,13 @@ Each takes `--note` to say why.
 ## Dependencies
 
 ```sh
+wf task add --title "Use the parser" --depends-on a8c2   # a new task that waits for a8c2
 wf task link k3f7 --depends-on a8c2         # k3f7 cannot start before a8c2 is done
 wf task link k3f7 --remove-depends-on a8c2
 ```
+
+Name the dependencies of a new task when you add it (in the editor, as `depends_on`): it waits from the
+start. Linked only afterwards, it is ready until then, and an agent that starts by itself may take it.
 
 An open task is **ready** when all its dependencies are done and no blocker is open. It is
 **blocked** while some are not, and **stranded** when a dependency was cancelled: then someone has
@@ -133,6 +139,9 @@ wf bundle show k3f7                                                  # its tasks
 wf bundle done k3f7                                                  # or draft, cancel
 wf bundle archive k3f7                                               # once done or cancelled
 ```
+
+A task added with `--bundle`, or with `n` on the bundle in the dashboard, is in it from the start, so
+nothing starts a task you add to a draft bundle.
 
 Only the open state of a bundle lets its tasks run: while it is a draft, done or cancelled, its open
 tasks read `held` and nothing starts a session on them, and a task in review waits there. Moving a

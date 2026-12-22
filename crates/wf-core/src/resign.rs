@@ -1,14 +1,15 @@
-//! Signing a log of event version 2 or 3 again in the current version: `wf import --resign`.
+//! Signing a log of event version 2, 3 or 4 again in the current version: `wf import --resign`.
 //!
-//! It reads the `content` of each line of a `wf export` by version 2 or 3, as that version showed
-//! it, not the signed bytes, so no decoder of an older version is kept. Version 3 differs from the
-//! current one only in that an agent's autonomy has no `background_limit`, which is then the
-//! default. The whole log becomes one feed of this
+//! It reads the `content` of each line of a `wf export` by version 2, 3 or 4, as that version
+//! showed it, not the signed bytes, so no decoder of an older version is kept. In version 4 a
+//! task was created in no bundle and without dependencies, which events of their own gave it right
+//! after. In version 3, in addition, an agent's autonomy had no `background_limit`, which is then
+//! the default. The whole log becomes one feed of this
 //! device under a new genesis: every id changes, and every id an event names, or a text refers to,
 //! is changed with it. Version 2 had types of items: every item becomes a task with its fields and
 //! state, a `supersedes` link is dropped, and the policy's `[types]` become `[tasks]`. Before the
 //! result is handed out, the export and the new log fold to the same items under the map of ids.
-//! Delete this module, with `wf import --resign`, once no log of version 2 or 3 is left (SPEC §6,
+//! Delete this module, with `wf import --resign`, once no log of version 2, 3 or 4 is left (SPEC §6,
 //! §17.7).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -32,7 +33,7 @@ use crate::identity::{
     Actor, AgentId, DeviceKey, DeviceSigner, MemberSeed, PrincipalKey, PrincipalSigner, Signed,
 };
 use crate::item::{Priority, TaskState};
-use crate::name::{Label, LaneName, Requirement, ReviewLevelName};
+use crate::name::{Label, LaneName, RecoveryLevelName, Requirement, ReviewLevelName};
 use crate::policy::{Policy, PolicyError, RecoveryStep};
 use crate::refs::{self, Token};
 use crate::state::{Disposition, Origin, State, Trust};
@@ -42,13 +43,13 @@ use crate::validate::Invalid;
 const TYPED_VERSION: u16 = 2;
 
 /// The event versions whose exports this module reads.
-pub const OLD_VERSIONS: [u16; 2] = [TYPED_VERSION, 3];
+pub const OLD_VERSIONS: [u16; 3] = [TYPED_VERSION, 3, 4];
 
 #[derive(Debug, thiserror::Error)]
 pub enum ResignError {
     #[error("event {id}: {message}")]
     Unreadable { id: EventId, message: String },
-    #[error("event {id} is of version {version}; this reads exports of versions 2 and 3")]
+    #[error("event {id} is of version {version}; this reads exports of versions 2, 3 and 4")]
     Version { id: EventId, version: u16 },
     #[error("event {id} is a `{kind}`, which version {version} did not write")]
     UnknownKind {
@@ -97,7 +98,7 @@ pub enum ResignError {
     Key(#[from] crate::identity::KeyError),
 }
 
-/// One line of `wf export` by version 2 or 3. Its `event`, the signed bytes, is not read.
+/// One line of `wf export` by version 2, 3 or 4. Its `event`, the signed bytes, is not read.
 #[derive(Deserialize)]
 pub struct ExportedEvent {
     id: EventId,
@@ -163,7 +164,7 @@ fn event_id(id: impl HashId) -> EventId {
     EventId::from_bytes(*id.as_bytes())
 }
 
-/// The envelope as versions 2 and 3 showed it. `seq` and `prev` are made again.
+/// The envelope as versions 2, 3 and 4 showed it. `seq` and `prev` are made again.
 #[derive(Deserialize)]
 struct Content {
     v: u16,
@@ -190,9 +191,10 @@ struct RenameStatement {
     name: String,
 }
 
-/// `TaskCreated` as version 2 showed it: with the type of the item, which is left out.
+/// `TaskCreated` as versions 2, 3 and 4 showed it: in no bundle and without dependencies. Version 2
+/// had no recovery level, and the type of the item, which is left out.
 #[derive(Deserialize)]
-struct OldItemCreated {
+struct OldTaskCreated {
     title: String,
     body: String,
     priority: Option<Priority>,
@@ -200,6 +202,7 @@ struct OldItemCreated {
     labels: Vec<Label>,
     requires: Vec<Requirement>,
     review: Option<ReviewLevelName>,
+    recovery: Option<RecoveryLevelName>,
     state: TaskState,
 }
 
@@ -299,8 +302,8 @@ impl OldEvent {
             ("InviteCreated" | "DeviceBound" | "MemberJoined" | "ForkAnnounced", _) => {
                 OldBody::Dropped
             }
-            ("ItemCreated", true) => {
-                let created: OldItemCreated = from_value(value).map_err(unreadable)?;
+            ("ItemCreated", true) | ("TaskCreated", false) => {
+                let created: OldTaskCreated = from_value(value).map_err(unreadable)?;
                 OldBody::Carried(EventBody::TaskCreated(TaskCreated {
                     title: created.title,
                     body: created.body,
@@ -309,7 +312,9 @@ impl OldEvent {
                     labels: created.labels,
                     requires: created.requires,
                     review: created.review,
-                    recovery: None,
+                    recovery: created.recovery,
+                    bundle: None,
+                    depends_on: Vec::new(),
                     state: created.state,
                 }))
             }
@@ -330,7 +335,6 @@ impl OldEvent {
             }
             ("ItemMoved", true) => carried(from_value(value).map(EventBody::TaskMoved))?,
             ("ItemEdited", true) => carried(from_value(value).map(EventBody::TaskEdited))?,
-            ("TaskCreated", false) => carried(from_value(value).map(EventBody::TaskCreated))?,
             ("TaskLinked", false) => carried(from_value(value).map(EventBody::TaskLinked))?,
             ("TaskMoved", false) => carried(from_value(value).map(EventBody::TaskMoved))?,
             ("TaskEdited", false) => carried(from_value(value).map(EventBody::TaskEdited))?,
@@ -380,7 +384,7 @@ impl OldEvent {
     }
 }
 
-/// The log of a `wf export` by version 2, read.
+/// The log of a `wf export` by an older version, read.
 pub struct Export {
     events: Vec<OldEvent>,
 }
@@ -824,11 +828,15 @@ fn rename_body(body: &EventBody, rename: &impl Fn(EventId) -> EventId) -> EventB
         | EventBody::MemberJoined(_)
         | EventBody::DeviceProfile(_)
         | EventBody::ForkAnnounced(_)
-        | EventBody::TaskCreated(_)
         | EventBody::TargetMoved(_)
         | EventBody::BundleCreated(_)
         | EventBody::HoldPlaced(_)
         | EventBody::Unknown { .. } => body.clone(),
+        EventBody::TaskCreated(created) => EventBody::TaskCreated(TaskCreated {
+            bundle: created.bundle.map(|bundle| rename_id(bundle, rename)),
+            depends_on: rename_ids(&created.depends_on, rename),
+            ..created.clone()
+        }),
         EventBody::HoldLifted(lifted) => EventBody::HoldLifted(crate::event::HoldLifted {
             hold: rename(lifted.hold),
         }),
@@ -1305,7 +1313,7 @@ mod tests {
     fn exported(event: &Event) -> ExportedEvent {
         let mut content = serde_json::to_value(&event.content).unwrap();
         content["v"] = TYPED_VERSION.into();
-        let mut body = payload(&event.content.body);
+        let mut body = payload_v4(event);
         // Version 2 said item where the current version says task.
         if let Some(fields) = body.as_object_mut()
             && let Some(task) = fields.remove("task")
@@ -1334,12 +1342,38 @@ mod tests {
         serde_json::to_value(Payload(body)).unwrap()
     }
 
-    /// The line `wf export` of version 3 writes for `event`: as the current version does, but
-    /// with no `background_limit` in an agent's autonomy.
+    /// The body of `event` as versions 2, 3 and 4 showed it: a task is created in no bundle and
+    /// without dependencies.
+    fn payload_v4(event: &Event) -> Value {
+        let mut body = payload(&event.content.body);
+        if let (EventBody::TaskCreated(created), Some(fields)) =
+            (&event.content.body, body.as_object_mut())
+        {
+            assert!(created.bundle.is_none() && created.depends_on.is_empty());
+            fields.remove("bundle").unwrap();
+            fields.remove("depends_on").unwrap();
+        }
+        body
+    }
+
+    /// The line `wf export` of version 4 writes for `event`.
+    fn exported_v4(event: &Event) -> ExportedEvent {
+        let mut content = serde_json::to_value(&event.content).unwrap();
+        content["v"] = 4.into();
+        content["body"] = payload_v4(event);
+        ExportedEvent {
+            id: event.id(),
+            kind: event.content.body.name().to_string(),
+            content,
+        }
+    }
+
+    /// The line `wf export` of version 3 writes for `event`: as version 4 does, but with no
+    /// `background_limit` in an agent's autonomy.
     fn exported_v3(event: &Event) -> ExportedEvent {
         let mut content = serde_json::to_value(&event.content).unwrap();
         content["v"] = 3.into();
-        let mut body = payload(&event.content.body);
+        let mut body = payload_v4(event);
         if let Some(autonomy) = body.get_mut("autonomy").and_then(Value::as_object_mut) {
             autonomy.remove("background_limit").unwrap();
         }
@@ -1460,6 +1494,52 @@ mod tests {
             coder.autonomy.background_limit,
             crate::autonomy::Autonomy::default().background_limit
         );
+    }
+
+    #[test]
+    fn an_export_of_version_four_keeps_what_was_written_right_after_a_task_was_created() {
+        let fixture = Fixture::new(1);
+        let mut state = fixture.state();
+        let mut written = vec![fixture.genesis.clone()];
+        let mut write = |at, body| {
+            let event = fixture.apply(&mut state, 0, at, body);
+            written.push(event.clone());
+            event.id()
+        };
+        let bundle = write(
+            2_000,
+            create_bundle("Release", crate::item::BundleState::Draft),
+        );
+        let first = write(3_000, create("First"));
+        let EventBody::TaskCreated(mut created) = create("Second") else {
+            unreachable!()
+        };
+        created.recovery = Some(RecoveryLevelName::new("diagnose").unwrap());
+        let second = write(4_000, EventBody::TaskCreated(created));
+        write(5_000, put_in_bundle(second.into(), Some(bundle.into())));
+        write(
+            6_000,
+            crate::testing::depends_on(second.into(), first.into()),
+        );
+        let resigned = Export::read(written.iter().map(exported_v4).collect())
+            .unwrap()
+            .resign(&fixture.devices[0], &fixture.founder)
+            .unwrap();
+        let mut state = State::new();
+        for event in &resigned.events {
+            state.receive(event.clone(), Trust::Untrusted).unwrap();
+        }
+        let second = by_title(&state, "Second");
+        assert_eq!(
+            second.bundle().map(EventId::from),
+            resigned.event(bundle),
+            "the bundle"
+        );
+        assert_eq!(
+            second.depends_on().values().copied().collect::<Vec<_>>(),
+            [resigned.item(first.into()).unwrap()]
+        );
+        assert_eq!(second.recovery_level().unwrap().to_string(), "diagnose");
     }
 
     #[test]

@@ -76,7 +76,8 @@ const TASK_TYPE: &str = "[types.task]\nreview = \"manual\"\nrecovery = \"standar
 
 /// What an export by version 2 showed where the current one differs: the version, the names of
 /// the bodies of tasks and the `item` that names a task, the type of an item, its recovery level
-/// outside its creation, the link of a dependency, and the types of the policy.
+/// and its bundle and dependencies outside its creation, the link of a dependency, and the types of
+/// the policy.
 fn as_version_two(export: &str) -> String {
     let mut text = String::new();
     for line in export.lines() {
@@ -87,6 +88,8 @@ fn as_version_two(export: &str) -> String {
         if kind == "TaskCreated" {
             let body = body.as_object_mut().unwrap();
             assert_eq!(body.remove("recovery"), Some(Value::Null));
+            assert_eq!(body.remove("bundle"), Some(Value::Null));
+            assert_eq!(body.remove("depends_on"), Some(serde_json::json!([])));
             body.insert("item_type".to_string(), "task".into());
         }
         if kind == "TaskLinked" {

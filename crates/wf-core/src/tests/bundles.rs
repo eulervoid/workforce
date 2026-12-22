@@ -152,6 +152,74 @@ fn a_task_joins_only_a_bundle_in_the_causal_past_of_the_edit() {
 }
 
 #[test]
+fn a_task_is_created_only_with_a_bundle_and_dependencies_in_its_causal_past() {
+    let fixture = Fixture::new(2);
+    let left = fixture.state();
+    let mut right = left.clone();
+    let bundle = bundle_id(&fixture.apply(
+        &mut right,
+        1,
+        2_000,
+        create_bundle("unseen", BundleState::Open),
+    ));
+    let task = task_id(&fixture.apply(&mut right, 1, 2_001, create("unseen")));
+    // Authored where neither is known, then received where both are.
+    let in_bundle = fixture.author(&left, 0, 2_002, create_placed("a", Some(bundle), &[]));
+    let dependent = fixture.author(&left, 0, 2_002, create_placed("b", None, &[task]));
+    assert_eq!(
+        right
+            .clone()
+            .receive(in_bundle, Trust::Untrusted)
+            .map(|_| ()),
+        Err(Invalid::BundleOutsideCausalPast(bundle))
+    );
+    assert_eq!(
+        right.receive(dependent, Trust::Untrusted).map(|_| ()),
+        Err(Invalid::TaskOutsideCausalPast(task))
+    );
+}
+
+#[test]
+fn a_task_created_in_a_draft_bundle_or_with_a_dependency_is_never_ready_before_its_time() {
+    use crate::graph::{HeldBy, Readiness};
+
+    let fixture = Fixture::new(1);
+    let mut state = fixture.state();
+    let bundle = bundle_id(&fixture.apply(
+        &mut state,
+        0,
+        2_000,
+        create_bundle("plan", BundleState::Draft),
+    ));
+    let first = task_id(&fixture.apply(
+        &mut state,
+        0,
+        2_001,
+        create_placed("first", Some(bundle), &[]),
+    ));
+    assert_eq!(members(&state, bundle), [first]);
+    assert_eq!(
+        state.readiness(&state.dependency_graph(), task_ref(&state, first)),
+        Some(Readiness::Held(HeldBy::Bundle(bundle)))
+    );
+    let second = task_id(&fixture.apply(
+        &mut state,
+        0,
+        2_002,
+        create_placed("second", None, &[first]),
+    ));
+    assert_eq!(
+        state.readiness(&state.dependency_graph(), task_ref(&state, second)),
+        Some(Readiness::Blocked)
+    );
+    fixture.apply(&mut state, 0, 2_003, moved(first, TaskState::Done));
+    assert_eq!(
+        state.readiness(&state.dependency_graph(), task_ref(&state, second)),
+        Some(Readiness::Ready)
+    );
+}
+
+#[test]
 fn the_author_checks_bundle_states_archiving_and_membership() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
@@ -188,6 +256,10 @@ fn the_author_checks_bundle_states_archiving_and_membership() {
     assert!(state.live_tasks().any(|live| live.id() == task));
     assert_eq!(
         state.check_policy(&put_in_bundle(task, Some(bundle))),
+        Err(PolicyViolation::BundleArchived(bundle))
+    );
+    assert_eq!(
+        state.check_policy(&create_placed("late", Some(bundle), &[])),
         Err(PolicyViolation::BundleArchived(bundle))
     );
     fixture.apply(&mut state, 0, 2_005, unarchive(bundle));

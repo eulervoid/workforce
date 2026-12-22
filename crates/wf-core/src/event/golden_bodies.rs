@@ -199,6 +199,8 @@ fn bodies() -> Vec<EventBody> {
             requires: vec![Requirement::new("gpu").unwrap()],
             review: Some(ReviewLevelName::new("strict").unwrap()),
             recovery: Some(RecoveryLevelName::new("diagnose").unwrap()),
+            bundle: Some(bundle),
+            depends_on: vec![item],
             state: TaskState::Draft,
         }),
         EventBody::TaskEdited(TaskEdited {
