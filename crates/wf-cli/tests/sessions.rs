@@ -1590,6 +1590,13 @@ async fn a_start_returns_while_the_repository_is_prepared_and_a_stop_ends_the_pr
         "active",
         "the item is worked on from the start"
     );
+    // The start does not wait for the repository either, so it may not be there yet.
+    world
+        .wait("the repository to be made", |world| {
+            let mut path = world.wf.command(&["task", "path", short(&item)]);
+            path.output().unwrap().status.success()
+        })
+        .await;
     let repository = PathBuf::from(world.wf.run(&["task", "path", short(&item)]).trim());
     world
         .wait("the prepare command to run", |_| {
