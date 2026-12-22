@@ -527,6 +527,10 @@ async fn turns(
         let waiting_since = Instant::now();
         let went_on = loop {
             tokio::select! {
+                biased;
+                // A halt stops the checks before it stops the session: nothing they came to is
+                // told, as the session is resumed by the next daemon.
+                () = daemon.until_halted() => return End::Over,
                 () = daemon.submissions.until_settled(run.session) => {}
                 Some(_) = stopped.recv() => return End::Over,
             }

@@ -214,6 +214,8 @@ impl Daemon {
             crate::spawn(async move {
                 let settled = match daemon.check_submission(&loaded, &submission, &checks).await {
                     Ok(settled) => settled,
+                    // Nothing to tell: the session is told it restarted when the daemon resumes it.
+                    Err(SessionError::Halted) => None,
                     Err(error) => {
                         tracing::warn!(
                             "could not check the submission of session {}: {}",
