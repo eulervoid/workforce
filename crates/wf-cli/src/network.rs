@@ -360,42 +360,73 @@ pub fn join(
     };
     let network = network_for(args.relay.as_deref())?;
 
-    match workspace::find_workforce(cwd) {
+    let has_workforce_file = match workspace::find_workforce(cwd) {
         Ok((_, id)) if id != code.workforce => bail!(
             "this directory belongs to workforce {id}, but the invite is for {}",
             code.workforce
         ),
-        Ok(_) => {}
-        Err(_) => {
-            let file = toml::to_string(&WorkforceFile { id: code.workforce })?;
-            std::fs::write(cwd.join(WORKFORCE_FILE), file)?;
-        }
+        Ok(_) => true,
+        Err(_) => false,
+    };
+    let joined = join_with(&code, profile, network, &data)?;
+    // Only now, so that a join that failed leaves the directory free for another invite.
+    if !has_workforce_file {
+        let path = cwd.join(WORKFORCE_FILE);
+        let file = toml::to_string(&WorkforceFile { id: code.workforce })?;
+        std::fs::write(&path, file).with_context(|| {
+            format!(
+                "this machine joined, but {} could not be written; run the same `wf join` again",
+                path.display()
+            )
+        })?;
     }
+    finish_join(json, &joined, &code, name, &data)
+}
+
+/// What a join leaves on this machine.
+struct Joined {
+    state: State,
+    device: DeviceKey,
+    /// The key [`member_key`] gave, which a device invite has no use for.
+    member_key: PrincipalSigner,
+}
+
+/// Redeems `code` for the device of this machine.
+fn join_with(
+    code: &InviteCode,
+    profile: DeviceProfile,
+    network: Network,
+    data: &DataDir,
+) -> anyhow::Result<Joined> {
     // A daemon on this machine owns the device key, the stores and the endpoint: it joins.
     if let Some(mut client) = data.connect_daemon()? {
         let device = client.device();
         // A daemon that does not serve the workforce yet answers with an error.
         if let Ok(state) = client.state(code.workforce) {
-            refuse_a_second_join(&state, device, &code)?;
+            refuse_a_second_join(&state, device, code)?;
         }
-        let principal = member_key(&data, &code)?;
+        let member_key = member_key(data, code)?;
         client.join(
             code.workforce,
-            &code,
+            code,
             profile,
-            accept(&principal, &code, device)?,
+            accept(&member_key, code, device)?,
         )?;
         let state = client.state(code.workforce)?;
-        return finish_join(json, &state, device, &principal, &code, name, &data);
+        return Ok(Joined {
+            state,
+            device,
+            member_key,
+        });
     }
 
     let device = data.device_or_create()?;
-    let store = workspace::store_path(&data, &code.workforce)?;
+    let store = workspace::store_path(data, &code.workforce)?;
     let replica = Replica::open(RedbStore::open(&store)?, code.workforce)?;
-    refuse_a_second_join(replica.state(), device.key(), &code)?;
+    refuse_a_second_join(replica.state(), device.key(), code)?;
     drop(replica);
-    let principal = member_key(&data, &code)?;
-    let accepted = accept(&principal, &code, device.key())?;
+    let member_key = member_key(data, code)?;
+    let accepted = accept(&member_key, code, device.key())?;
     let storage = StorageHandle::open(store, code.workforce, || None, |_| {})?;
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -431,7 +462,7 @@ pub fn join(
                 }
             };
             let result = match wf_net::endpoint_id(*bootstrap) {
-                Ok(peer) => node.join(&code, peer, &storage, author).await,
+                Ok(peer) => node.join(code, peer, &storage, author).await,
                 Err(error) => Err(error),
             };
             match result {
@@ -455,7 +486,11 @@ pub fn join(
         }
         anyhow::Ok(storage.with(|replica| replica.state().clone()).await?)
     })?;
-    finish_join(json, &state, device.key(), &principal, &code, name, &data)
+    Ok(Joined {
+        state,
+        device: device.key(),
+        member_key,
+    })
 }
 
 /// Fails for a device that is bound already, other than by this invite: a join with it that
@@ -502,15 +537,18 @@ fn accept(
 
 fn finish_join(
     json: bool,
-    state: &State,
-    device: DeviceKey,
-    member_key: &PrincipalSigner,
+    joined: &Joined,
     code: &InviteCode,
     name: String,
     data: &DataDir,
 ) -> anyhow::Result<()> {
+    let Joined {
+        state,
+        device,
+        member_key,
+    } = joined;
     let principal = state
-        .principal_of(&device)
+        .principal_of(device)
         .context("the join did not bind this device")?;
     let key_file = data.principal_key(&code.workforce);
     let principal_key = if principal == member_key.key() {
