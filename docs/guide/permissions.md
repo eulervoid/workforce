@@ -21,7 +21,7 @@ A request that no decider answers waits for you. It shows in the dashboard's fir
 `wf inbox`, and as a notification when one is configured. Meanwhile the session waits.
 
 ```sh
-wf inbox                         # coder asks to cargo test; `wf session allow` or `deny s4k2`
+wf inbox                         # coder asks to cargo test; `wf session allow s4k2` or `wf session deny s4k2`
 wf session allow <session>       # let it run
 wf session deny <session>        # refuse it
 ```

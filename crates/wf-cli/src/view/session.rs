@@ -178,6 +178,16 @@ impl Serialize for SessionView {
     }
 }
 
+/// One session as `wf session show` shows it.
+#[derive(Serialize)]
+pub struct SessionDetail {
+    #[serde(flatten)]
+    pub session: SessionView,
+    /// The comment written as the session ended, which says why: what failed, or the note of a
+    /// submission or a release.
+    pub because: Option<String>,
+}
+
 /// Live sessions first, then the others, each the newest first. `model_of` tells the model a
 /// session runs with, where this machine knows it.
 pub fn session_views(

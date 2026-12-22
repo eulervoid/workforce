@@ -4,11 +4,12 @@ use std::time::Duration;
 
 use crate::transcript::{self, Format, Printer, Verbosity};
 use anyhow::{anyhow, bail};
+use wf_core::event::EventBody;
 use wf_core::id::{HashId, SessionId, TaskId};
 use wf_core::lifecycle::AfterStop;
 use wf_core::name::ReviewStepName;
 use wf_core::review::step_names;
-use wf_core::session::EndReason;
+use wf_core::session::{EndReason, Session};
 use wf_daemon::proto::TranscriptCopy;
 use wf_harness::Permission;
 
@@ -44,12 +45,15 @@ pub fn session(
             let id = choose_session(workspace, mode, session, Which::Any)?;
             let state = workspace.state();
             let session = state.session(id).expect("resolved sessions exist");
-            let shown = view::session_view(
-                state,
-                &state.dependency_graph(),
-                session,
-                session_model(workspace)(id),
-            );
+            let shown = view::SessionDetail {
+                session: view::session_view(
+                    state,
+                    &state.dependency_graph(),
+                    session,
+                    session_model(workspace)(id),
+                ),
+                because: why_ended(workspace, session)?,
+            };
             emit(json, &shown, render::session)
         }
         SessionCommand::Stop { session, note } => {
@@ -110,6 +114,26 @@ pub fn session(
             )
         }
     }
+}
+
+/// The text of the comment that says why `session` ended, if one was written.
+fn why_ended(workspace: &Workspace, session: &Session) -> anyhow::Result<Option<String>> {
+    if session.is_live() {
+        return Ok(None);
+    }
+    let events = workspace.item_events(&[session.task().into()])?;
+    let because = events.iter().find_map(|event| match &event.content.body {
+        EventBody::SessionEnded(ended) if ended.session == session.id() => ended.because,
+        _ => None,
+    });
+    Ok(because.and_then(|because| {
+        events.iter().find_map(|event| match &event.content.body {
+            EventBody::Commented(comment) if event.id() == because.into() => {
+                Some(comment.text.clone())
+            }
+            _ => None,
+        })
+    }))
 }
 
 fn answer(

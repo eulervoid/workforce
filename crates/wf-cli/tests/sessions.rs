@@ -1564,6 +1564,11 @@ async fn a_prepare_command_that_fails_fails_the_session_with_the_end_of_its_outp
         .to_owned();
     assert!(failure.contains("exit status: 3"), "{failure}");
     assert!(failure.contains("no cache here"), "{failure}");
+    let id = session["id"].as_str().unwrap();
+    assert_eq!(world.wf(&["session", "show", id])["because"], failure);
+    let shown = world.wf.run(&["session", "show", id]);
+    assert!(shown.contains("because  The session failed"), "{shown}");
+    assert!(shown.contains("no cache here"), "{shown}");
 
     world.machine_config("[prepare]\nrun = [\"touch\", \"prepared.txt\"]\n");
     start_agent(&world, &item).await;
