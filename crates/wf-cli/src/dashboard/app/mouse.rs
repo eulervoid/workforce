@@ -469,6 +469,7 @@ impl App {
                 | Prompt::Verdict { .. }
                 | Prompt::Choose(_)
                 | Prompt::Set(_)
+                | Prompt::Quit
                 | Prompt::Keys { .. },
             ) => self.mouse_passes(),
         }
@@ -495,6 +496,7 @@ impl App {
                 | Prompt::Choose(_)
                 | Prompt::Set(_)
                 | Prompt::Stop { .. }
+                | Prompt::Quit
                 | Prompt::Keys { .. },
             ) => false,
         }

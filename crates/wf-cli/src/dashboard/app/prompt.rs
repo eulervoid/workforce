@@ -593,10 +593,32 @@ pub enum Prompt {
         session: SessionId,
         input: Input,
     },
+    /// Whether to quit, which drops the drafts and texts not sent.
+    Quit,
     /// The keys, scrolled by the keys that scroll a text, until any other key is pressed.
     Keys {
         scroll: Scroll,
     },
+}
+
+impl Prompt {
+    /// The text typed so far, in a prompt for a text that is posted.
+    pub(super) fn typed(&self) -> Option<&str> {
+        match self {
+            Prompt::Answer { input, .. }
+            | Prompt::Comment { input, .. }
+            | Prompt::LineComment { input, .. }
+            | Prompt::Stop { input, .. } => {
+                Some(input.value()).filter(|text| !text.trim().is_empty())
+            }
+            Prompt::Filter { .. }
+            | Prompt::Verdict { .. }
+            | Prompt::Choose(_)
+            | Prompt::Set(_)
+            | Prompt::Quit
+            | Prompt::Keys { .. } => None,
+        }
+    }
 }
 
 /// What becomes of a comment on lines once it is written.
@@ -615,7 +637,9 @@ pub enum Filtered {
     Log,
 }
 
-/// What a text left with esc was written for: a prompt for the same brings it back.
+/// What a text that was not sent was written for, as it was left with esc or sending it failed:
+/// writing for the same again brings it back, with `↑` in the footer, or in `$EDITOR` to start
+/// from.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Unsent {
     Comment {
@@ -630,6 +654,40 @@ pub enum Unsent {
         item: TaskId,
         lines: LineAnchor,
     },
+    /// The changes a review requests, written in `$EDITOR`, one per line.
+    Changes {
+        item: TaskId,
+    },
+    /// A new task, as `n` writes it.
+    NewTask {
+        bundle: Option<BundleId>,
+    },
+    /// The title and body of a task, with its other fields.
+    TaskText {
+        item: TaskId,
+    },
+    /// The title and body of a bundle.
+    BundleText {
+        bundle: BundleId,
+    },
+    /// Why a session is stopped.
+    StopNote {
+        session: SessionId,
+    },
+}
+
+impl Unsent {
+    /// The keys that bring the text back.
+    fn keys(&self) -> &'static str {
+        match self {
+            Unsent::Comment { .. } | Unsent::LineComment { .. } => "c, then ↑",
+            Unsent::Answer { .. } => "r, then ↑",
+            Unsent::Changes { .. } => "the review, then r",
+            Unsent::NewTask { .. } => "n",
+            Unsent::StopNote { .. } => "x, then ↑",
+            Unsent::TaskText { .. } | Unsent::BundleText { .. } => "e",
+        }
+    }
 }
 
 /// What a key did to a prompt for a text that is posted.
@@ -644,10 +702,25 @@ enum Typed {
     Sent(String),
 }
 
+/// Keeps what was typed in `input` for `written`, unless that is nothing.
+fn keep_typed(input: &Input, unsent: &mut HashMap<Unsent, String>, written: Unsent) {
+    if !input.value().trim().is_empty() {
+        unsent.insert(written, input.value().to_owned());
+    }
+}
+
+/// Puts the text kept for `written` into `input`, if one is kept.
+fn bring_back(input: &mut Input, unsent: &HashMap<Unsent, String>, written: &Unsent) {
+    if let Some(kept) = unsent.get(written) {
+        *input = Input::new(kept.clone());
+    }
+}
+
 /// Takes a key of a prompt for a text that is posted, written for `written`. Esc keeps what was
-/// typed in `unsent`, `↑` in the empty input brings it back, and the text leaving for good drops
-/// it. `written` is `None` for a text that is kept elsewhere already, such as a draft of the
-/// review being edited: esc leaves that as it was, and nothing goes into `unsent`.
+/// typed in `unsent`, `↑` in the empty input brings it back, and a text that is sent takes its
+/// place: sending it puts it back there when it fails ([`App::not_sent`]). `written` is `None` for
+/// a text that is kept elsewhere already, such as a draft of the review being edited: esc leaves
+/// that as it was, and nothing goes into `unsent`.
 #[expect(
     clippy::wildcard_enum_match_arm,
     reason = "crossterm's `KeyCode` has keys no binding uses"
@@ -661,21 +734,22 @@ fn type_into(
     let text = input.value().trim().to_owned();
     match key.code {
         KeyCode::Esc => {
-            if let Some(written) = written
-                && !text.is_empty()
-            {
-                unsent.insert(written, input.value().to_owned());
+            if let Some(written) = written {
+                keep_typed(input, unsent, written);
             }
             Typed::Cancelled
         }
         KeyCode::Up if input.value().is_empty() => {
-            if let Some(kept) = written.and_then(|written| unsent.get(&written)) {
-                *input = Input::new(kept.clone());
+            if let Some(written) = written {
+                bring_back(input, unsent, &written);
             }
             Typed::Typing
         }
         KeyCode::Char('g') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-            if let Some(written) = written {
+            // With nothing typed, the editor starts from the text kept.
+            if let Some(written) = written
+                && !text.is_empty()
+            {
                 unsent.remove(&written);
             }
             Typed::InEditor(text)
@@ -695,6 +769,23 @@ fn type_into(
 }
 
 impl App {
+    /// `text`, written for `unsent`, could not be sent for `error`: it is kept, and the footer
+    /// says so at `now_ms`, with the keys that bring it back.
+    pub fn not_sent(&mut self, unsent: Unsent, text: String, error: &anyhow::Error, now_ms: u64) {
+        if text.trim().is_empty() {
+            self.action_failed(error, now_ms);
+            return;
+        }
+        self.status = Some(Status::ActionFailed {
+            error: format!("{error:#}; your text is kept: {}", unsent.keys()),
+            at_ms: now_ms,
+        });
+        self.unsent
+            .entry(unsent)
+            .and_modify(|kept| *kept = format!("{kept}\n\n{text}"))
+            .or_insert(text);
+    }
+
     /// Pasted text: it goes into the prompt that is open, where a line break is a space as the
     /// prompts are one line; with none open, it is ignored rather than taken for keys. Whether
     /// there was a prompt to take it.
@@ -955,15 +1046,28 @@ impl App {
             Prompt::Set(input) => self.set_key(input, key),
             Prompt::Stop { session, mut input } => match key.code {
                 KeyCode::Enter => {
+                    self.unsent.remove(&Unsent::StopNote { session });
                     let note =
                         Some(input.value().trim().to_owned()).filter(|note| !note.is_empty());
                     (None, Some(Effect::StopSession { session, note }))
                 }
-                KeyCode::Esc => (None, None),
+                KeyCode::Esc => {
+                    keep_typed(&input, &mut self.unsent, Unsent::StopNote { session });
+                    (None, None)
+                }
+                KeyCode::Up if input.value().is_empty() => {
+                    bring_back(&mut input, &self.unsent, &Unsent::StopNote { session });
+                    (Some(Prompt::Stop { session, input }), None)
+                }
                 _ => {
                     input.handle_event(&TerminalEvent::Key(key));
                     (Some(Prompt::Stop { session, input }), None)
                 }
+            },
+            Prompt::Quit => match key.code {
+                KeyCode::Char('y') => (None, Some(Effect::Quit)),
+                KeyCode::Char('n') | KeyCode::Esc => (None, None),
+                _ => (Some(Prompt::Quit), None),
             },
             Prompt::Keys { scroll } => match scroll.key(key, self.page()) {
                 Some(scroll) => (Some(Prompt::Keys { scroll }), None),

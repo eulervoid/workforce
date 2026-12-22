@@ -131,7 +131,7 @@ pub const HELP: &[Section] = &[
             Hint::keys("ctrl+o", "back to where a link was followed"),
             Hint::keys("n", "a new task in $EDITOR, from a list;"),
             Hint::keys("", "on a bundle or its task, in the bundle"),
-            Hint::keys("q", "quit"),
+            Hint::keys("q", "quit, asks if a text would be lost"),
             Hint::keys("tmux", "focus-events on: dims when unfocused"),
         ],
     },
@@ -182,6 +182,7 @@ pub const HELP: &[Section] = &[
         title: "now",
         hints: &[
             Hint::keys("a d", "allow, deny a permission request"),
+            Hint::keys("", "a opens one not yet read in full"),
             Hint::keys("", "a click on allow asks for a second"),
             Hint::keys("r R", "answer a blocker here, in $EDITOR"),
             Hint::keys("ctrl+g", "carry a comment or answer to $EDITOR"),

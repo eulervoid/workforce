@@ -103,13 +103,16 @@ or has no snapshot of it, the pane says so.
 ### When the daemon restarts
 
 After `wf daemon restart` the dashboard stays open. While the daemon is down the status line says it
-is restarting, and the dashboard connects again on every refresh until the daemon answers.
+is restarting, and the dashboard connects again on every refresh until the daemon answers. A daemon
+that stays away is said not to run, with `wf daemon start` to start it.
 
 A daemon of a newer build speaks a newer protocol than the `wf` that is open. If the `wf` executable
-was rebuilt since the dashboard started, the dashboard restores the terminal and runs it with the same
-arguments, so the rebuilt `wf` takes over in the same terminal. If it was not, the status line says to
-rebuild wf and start it again. A daemon older than the dashboard needs `wf daemon restart`. Only the
-dashboard does this; other commands fail at once with the mismatch.
+was rebuilt since the dashboard started, the dashboard restores the terminal and runs it with the
+same arguments, so the rebuilt `wf` takes over in the same terminal. That drops the drafts of a
+review and texts not sent, so while there are any it waits and says so: copy them, then quit with
+`q`. If it was not rebuilt, the status line says to rebuild wf and start it again. A daemon older
+than the dashboard needs `wf daemon restart`. Only the dashboard does this; other commands fail at
+once with the mismatch.
 
 ### Keys
 
@@ -125,7 +128,7 @@ session that is open.
 | `esc`, `h`, `←` | go back |
 | `ctrl+o` | back to where you followed a link |
 | `H`, `L` (or `shift ←/→`) | only the list, both, or only the detail, in a wide window |
-| `a` / `d` | allow / deny a permission request |
+| `a` / `d` | allow / deny a permission request. `a` opens a request that is not on screen in full, at the top of its item, and allows it from there; `d` denies at once on its row of the Now tab |
 | `r` / `R` | answer a blocker in the footer / in `$EDITOR` |
 | `M` | on a mention of the Now tab: mark the mentions on its item read, up to the newest listed, as `wf mentions read` does; a mention written later still shows. Opening the item marks nothing |
 | `v` | review: then `a` approves, `r` writes change requests in `$EDITOR`, `D` opens the diff |
@@ -151,17 +154,19 @@ session that is open.
 | `/` | on the Log tab: filter the events |
 | `n` | from a list: write a new task in `$EDITOR`; on a bundle, or on one of its tasks, while grouped by bundle, the draft starts with `bundle = "…"` |
 | `ctrl+g` | carry what you are typing in the footer to `$EDITOR` |
-| `q`, `ctrl+c` | quit |
+| `q`, `ctrl+c` | quit; asks first when drafts of a review or a text not sent would be lost. A second `ctrl+c` quits |
 
 Answering a blocker posts a comment that resolves it. Requesting changes in a review writes one change
 request per line you write, then the verdict; the item goes back to the agent.
 
 While you write a comment, an answer, a comment on lines or why you stop a session, the wheel still
-scrolls the detail above, so you can read again what you are answering; clicks do nothing until the footer closes. `esc` keeps
-what you typed: the next time you write the same (on the same item, blocker or lines), `↑` in the
-empty footer brings it back, as a shell brings back the last command. Sending it drops it, and none
-is kept once the dashboard quits. `esc` while editing a draft of the review with `e` leaves the
-draft as it was and keeps nothing else.
+scrolls the detail above, so you can read again what you are answering; clicks do nothing until the
+footer closes. `esc` keeps what you typed: the next time you write the same (on the same item,
+blocker or lines), `↑` in the empty footer brings it back, as a shell brings back the last command.
+A text that could not be sent is kept the same way, also one written in `$EDITOR`. Sending it drops
+it, and none is kept once the dashboard quits, which asks first. A review with drafts shows
+`✎ 2 drafts` in the lists. `esc` while editing a draft of the review with `e` leaves the draft as it was
+and keeps nothing else.
 
 `p` keeps `less` open however short the diff is, so quitting it goes straight back to the
 dashboard: it runs without the `F` of your `LESS`, or with `LESS=RX` when you have not set it. A

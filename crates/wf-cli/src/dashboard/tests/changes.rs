@@ -105,7 +105,7 @@ fn the_files_a_block_changed_are_folded_under_it_and_enter_opens_them_to_their_d
     let mut asked = Vec::new();
     app.read_changes(|session, against, snapshot| {
         asked.push((session, against, snapshot));
-        Ok(wf_vcs::diff::parse(CHANGED))
+        Some(Ok(wf_vcs::diff::parse(CHANGED)))
     });
     assert_eq!(asked, [(coder, tree(1), tree(2))]);
     app.read_changes(|_, _, _| panic!("the diff is read once"));
@@ -127,7 +127,9 @@ fn changes_whose_diff_cannot_be_read_say_why_under_their_files() {
     press(&mut app, KeyCode::Char('k'));
     press(&mut app, KeyCode::Enter);
     app.read_changes(|_, _, _| {
-        Err("the session ran on desktop, which did not answer: timed out".to_owned())
+        Some(Err(
+            "the session ran on desktop, which did not answer: timed out".to_owned(),
+        ))
     });
     let shown = screen(&mut app, 70, 16);
     assert!(shown.contains("notes.md (deleted)"), "{shown}");

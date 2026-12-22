@@ -19,7 +19,7 @@ use wf_vcs::testing::{git_in, init_repository};
 
 mod common;
 
-use common::{DaemonLog, LOG_TAIL, Sandbox, comments, fake_agent, output, short};
+use common::{BackgroundDaemon, DaemonLog, LOG_TAIL, Sandbox, comments, fake_agent, output, short};
 
 /// A workforce in a git repository, a daemon, and agents that follow their scripts.
 struct World {
@@ -5887,15 +5887,6 @@ async fn a_check_that_runs_too_long_is_stopped_and_waits_for_the_principal() {
     let blocker = &comments_with(&world, &item, "blocker", "`slow`")[0];
     assert!(blocker.contains("ran longer than 1s"), "{blocker}");
     assert!(!world.wf.repository.join("hello.txt").exists());
-}
-
-/// Stops the background daemon of `sandbox` when the test ends.
-struct BackgroundDaemon<'a>(&'a Sandbox);
-
-impl Drop for BackgroundDaemon<'_> {
-    fn drop(&mut self) {
-        let _ = self.0.command(&["daemon", "stop"]).output();
-    }
 }
 
 /// `wf daemon restart` is the real stop (SIGTERM) and spawn: a daemon in the background has no

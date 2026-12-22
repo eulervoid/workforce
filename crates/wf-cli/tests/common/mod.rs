@@ -345,3 +345,12 @@ impl Drop for KillOnDrop {
         let _ = self.0.wait();
     }
 }
+
+/// Stops a daemon started with `wf daemon start`, also when the test fails.
+pub struct BackgroundDaemon<'a>(pub &'a Sandbox);
+
+impl Drop for BackgroundDaemon<'_> {
+    fn drop(&mut self) {
+        let _ = self.0.command(&["daemon", "stop"]).output();
+    }
+}

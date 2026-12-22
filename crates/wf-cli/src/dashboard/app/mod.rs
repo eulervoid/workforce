@@ -8,7 +8,7 @@ use ratatui::layout::Position;
 use ratatui::style::Style;
 use ratatui::text::Line;
 use wf_core::graph::Readiness;
-use wf_core::id::{BundleId, CommentId, ItemId, SessionId, TaskId};
+use wf_core::id::{BundleId, CommentId, HashId, ItemId, SessionId, TaskId};
 use wf_core::identity::AgentId;
 use wf_core::search::{Query, SearchedText};
 use wf_core::session::{CommitId, GitOid};
@@ -39,6 +39,11 @@ use crate::dashboard::transcript_lines::{self, TranscriptLines};
 use crate::theme;
 use crate::transcript::{self, Format, Transcript, Verbosity};
 use crate::view::{BundleSummary, ItemSummary, SessionStatus};
+
+/// `1 draft`, `2 drafts`: comments on lines written for a review.
+pub fn drafts_label(drafts: usize) -> String {
+    format!("{drafts} draft{}", if drafts == 1 { "" } else { "s" })
+}
 
 /// From this width the detail sits right of the list, instead of in its place.
 pub const WIDE: u16 = 120;
@@ -300,8 +305,8 @@ pub struct App {
     pub agents: ListTab<AgentRow>,
     pub log: LogTab,
     pub prompt: Option<Prompt>,
-    /// The texts left with esc, by what they were written for: `↑` in the empty input of a
-    /// prompt for the same brings one back. Sending a text drops it.
+    /// The texts left with esc or that could not be sent, by what they were written for, which
+    /// writing for the same brings back. Sending a text drops it.
     pub unsent: HashMap<Unsent, String>,
     /// How much of a transcript is shown: everything, as `wf session watch --full` shows it, or
     /// cut short.
@@ -322,6 +327,9 @@ pub struct App {
     /// The link, button or tab under the pointer, as last drawn.
     pub hovered: Option<Hovered>,
     pub unconfirmed_allow: Option<UnconfirmedAllow>,
+    /// The permission request whose text is on screen to its end, as last drawn: the only one `a`
+    /// allows.
+    pub readable_request: Option<Request>,
     pub left_button: LeftButton,
     /// The text selected in the detail on screen, until a press, esc or another detail.
     pub selection: Option<TextSelection>,
@@ -375,6 +383,7 @@ impl App {
             pointer: None,
             hovered: None,
             unconfirmed_allow: None,
+            readable_request: None,
             left_button: LeftButton::Up,
             selection: None,
             terminal_focused: true,
@@ -648,10 +657,10 @@ impl App {
 
     /// Hands the transcript wanted on screen the diffs of the changed files opened in it and not
     /// read yet: each as `read` finds it for the session, what it is against and the snapshot,
-    /// or why it cannot be read.
+    /// or why it cannot be read; `None` to ask again later.
     pub fn read_changes(
         &mut self,
-        mut read: impl FnMut(SessionId, GitOid, GitOid) -> Result<Vec<FileDiff>, String>,
+        mut read: impl FnMut(SessionId, GitOid, GitOid) -> Option<Result<Vec<FileDiff>, String>>,
     ) {
         let Some(Detail::Session(session)) = self.wanted().detail else {
             return;
@@ -663,7 +672,9 @@ impl App {
             return;
         };
         for (block, snapshot, against) in lines.unread_changes(transcript) {
-            lines.read_changes(block, read(session, against, snapshot), transcript);
+            if let Some(diff) = read(session, against, snapshot) {
+                lines.read_changes(block, diff, transcript);
+            }
         }
     }
 
@@ -1101,6 +1112,7 @@ impl App {
             None => {}
         }
         self.hovered = drawn.hovered;
+        self.readable_request = drawn.request;
         if let Some(list_top) = drawn.list_top
             && let Some(panes) = self.panes_mut()
         {
@@ -1329,8 +1341,10 @@ impl App {
                     InboxEntry::Blocker { item, .. }
                     | InboxEntry::Review { item, .. }
                     | InboxEntry::AtOrigin { item, .. } => item.id == id,
-                    InboxEntry::Permission { .. }
-                    | InboxEntry::Notice { .. }
+                    InboxEntry::Permission { item, .. } => {
+                        item.as_ref().is_some_and(|item| item.id == id)
+                    }
+                    InboxEntry::Notice { .. }
                     | InboxEntry::MachineFault { .. }
                     | InboxEntry::LostPush { .. }
                     | InboxEntry::UnrelatedTarget { .. }
@@ -1453,6 +1467,31 @@ impl App {
                     .flat_map(|agent| agent.sessions.iter()),
             )
             .find(|info| info.id == session)
+    }
+
+    /// Opens where `request` can be read: its item, from the top, or its session without one.
+    fn open_request(&mut self, request: Request) {
+        let Some(detail) = self
+            .snapshot
+            .waiting
+            .iter()
+            .find(|entry| entry.request() == Some(request))
+            .and_then(|entry| self.detail_of(&NowRow::Waiting(entry.key())))
+        else {
+            return;
+        };
+        if self.detail_for_keys().as_ref() == Some(&detail) {
+            self.status = Some(Status::ActionFailed {
+                error: "read the request to its end, then answer it".to_owned(),
+                at_ms: self.snapshot.now_ms,
+            });
+        }
+        self.open(detail.clone());
+        if let Some(opened) = self.stack_mut().last_mut()
+            && opened.detail == detail
+        {
+            opened.scroll = detail.start();
+        }
     }
 
     /// The item whose work `D` shows: of a review waiting, or of the item keys.
@@ -1630,6 +1669,31 @@ impl App {
     /// The comments on lines of the review of `item` being written.
     pub fn drafts(&self, item: TaskId) -> &[LineComment] {
         self.diffs.get(&item).map_or(&[], |pane| pane.drafts())
+    }
+
+    /// What is written and not sent, which quitting drops: `2 drafts of the review of #k3f7ab and
+    /// 1 text`. None when there is nothing.
+    pub fn unsent_work(&self) -> Option<String> {
+        let mut parts = Vec::new();
+        let reviews: Vec<(TaskId, usize)> = self
+            .diffs
+            .iter()
+            .map(|(item, pane)| (*item, pane.drafts().len()))
+            .filter(|(_, drafts)| *drafts > 0)
+            .collect();
+        let drafts = drafts_label(reviews.iter().map(|(_, drafts)| drafts).sum());
+        match reviews[..] {
+            [] => {}
+            [(item, _)] => parts.push(format!("{drafts} of the review of #{}", item.short())),
+            _ => parts.push(format!("{drafts} of {} reviews", reviews.len())),
+        }
+        let typing = self.prompt.as_ref().and_then(Prompt::typed).is_some();
+        match self.unsent.len() + usize::from(typing) {
+            0 => {}
+            1 => parts.push("1 text".to_owned()),
+            texts => parts.push(format!("{texts} texts")),
+        }
+        (!parts.is_empty()).then(|| parts.join(" and "))
     }
 
     /// Takes in a comment on lines written in `$EDITOR`: a draft of the review of `item`, in

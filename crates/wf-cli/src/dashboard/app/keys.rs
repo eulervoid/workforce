@@ -6,11 +6,12 @@ use wf_core::event::CommentKind;
 use wf_core::id::{BundleId, SessionId, TaskId};
 use wf_harness::Permission;
 
+use super::clickable::Request;
 use super::effect::{Effect, ItemChange};
-use super::nav::{Navigated, Opened, Pane, Scroll};
+use super::nav::{Navigated, NowRow, Opened, Pane, Scroll};
 use super::prompt::{BundleField, Field, Filtered, Prompt, Written};
 use super::{App, Extending, GROUPINGS, ItemRow, ORDERS, Split, Status, Tab};
-use crate::dashboard::snapshot::{Detail, InView};
+use crate::dashboard::snapshot::{Detail, InView, InboxKey};
 use crate::dashboard::transcript_lines::TranscriptLines;
 use crate::transcript::Verbosity;
 
@@ -52,6 +53,12 @@ fn one_item_key(code: KeyCode) -> Option<&'static str> {
     })
 }
 
+/// Whether `key` is pressed with a modifier other than shift, such as ctrl or alt: another key than
+/// the one without it.
+fn is_chord(key: KeyEvent) -> bool {
+    !key.modifiers.difference(KeyModifiers::SHIFT).is_empty()
+}
+
 /// Which way a key that extends the marks moves the cursor: `J`/`K` and shift ↓/↑.
 #[expect(
     clippy::wildcard_enum_match_arm,
@@ -74,7 +81,14 @@ impl App {
     )]
     pub fn key(&mut self, key: KeyEvent) -> Option<Effect> {
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
-            return Some(Effect::Quit);
+            // What was being typed is kept, as with esc, in case the principal goes on after all.
+            if let Some(prompt) = self.prompt.take_if(|prompt| prompt.typed().is_some()) {
+                self.prompt_key(prompt, KeyEvent::from(KeyCode::Esc));
+            }
+            return self.quit();
+        }
+        if is_chord(key) && !self.is_bound_chord(key) {
+            return None;
         }
         self.unconfirmed_allow = None;
         self.moved_back.clear();
@@ -110,10 +124,8 @@ impl App {
             Acted::Unhandled => {}
         }
         match key.code {
-            KeyCode::Char('o') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                self.jump_back();
-            }
-            KeyCode::Char('q') => return Some(Effect::Quit),
+            KeyCode::Char('o') if is_chord(key) => self.jump_back(),
+            KeyCode::Char('q') => return self.quit(),
             // In a transcript, `n` goes to the next session.
             KeyCode::Char('n') if self.list_has_keys() => {
                 return Some(Effect::AddTask {
@@ -147,6 +159,41 @@ impl App {
             _ => self.list_key(key),
         }
         None
+    }
+
+    /// Quits, but asks first while there are drafts or texts that would go with it. Asked for again
+    /// with `ctrl+c`, it quits.
+    fn quit(&mut self) -> Option<Effect> {
+        if self.unsent_work().is_none() || matches!(self.prompt, Some(Prompt::Quit)) {
+            return Some(Effect::Quit);
+        }
+        self.prompt = Some(Prompt::Quit);
+        None
+    }
+
+    /// Whether a chord does something here: `ctrl+o` goes back from a link, and a text being typed
+    /// takes those that edit it, and `ctrl+g`. `ctrl+c` quits wherever it is pressed.
+    fn is_bound_chord(&self, key: KeyEvent) -> bool {
+        match &self.prompt {
+            None => key.code == KeyCode::Char('o') && key.modifiers == KeyModifiers::CONTROL,
+            Some(
+                Prompt::Filter { .. }
+                | Prompt::Answer { .. }
+                | Prompt::Comment { .. }
+                | Prompt::LineComment { .. }
+                | Prompt::Set(_),
+            ) => !matches!(
+                key.code,
+                KeyCode::Enter | KeyCode::Esc | KeyCode::Up | KeyCode::Down
+            ),
+            Some(
+                Prompt::Verdict { .. }
+                | Prompt::Choose(_)
+                | Prompt::Stop { .. }
+                | Prompt::Quit
+                | Prompt::Keys { .. },
+            ) => false,
+        }
     }
 
     /// `H` or `L`: one step of a wide window from the split towards the whole window for
@@ -213,14 +260,14 @@ impl App {
             .iter()
             .find_map(|entry| entry.review().map(|(item, _)| item));
         match key.code {
-            KeyCode::Char('a') => Acted::from(permission.map(|request| Effect::Permit {
-                request,
-                answer: Permission::Allow,
-            })),
-            KeyCode::Char('d') => Acted::from(permission.map(|request| Effect::Permit {
-                request,
-                answer: Permission::Deny,
-            })),
+            KeyCode::Char('a') => match permission {
+                Some(request) => self.answer(request, Permission::Allow),
+                None => Acted::Unhandled,
+            },
+            KeyCode::Char('d') => match permission {
+                Some(request) => self.answer(request, Permission::Deny),
+                None => Acted::Unhandled,
+            },
             KeyCode::Char('r') => {
                 let Some((item, blocker)) = blocker else {
                     return Acted::Unhandled;
@@ -310,6 +357,27 @@ impl App {
             }
             _ => Acted::Unhandled,
         }
+    }
+
+    /// Answers `request` when its text is on screen to its end; otherwise opens it, to be answered
+    /// from there. Its row on the Now tab, which may cut the command short, is enough to deny it.
+    fn answer(&mut self, request: Request, answer: Permission) -> Acted {
+        let on_its_row = self.tab == Tab::Now
+            && self.list_has_keys()
+            && self.now.selection.get()
+                == Some(&NowRow::Waiting(InboxKey::Permission {
+                    session: request.session,
+                    since_ms: request.since_ms,
+                }));
+        let row_is_enough = match answer {
+            Permission::Allow => false,
+            Permission::Deny => on_its_row,
+        };
+        if row_is_enough || self.readable_request == Some(request) {
+            return Acted::Effect(Effect::Permit { request, answer });
+        }
+        self.open_request(request);
+        Acted::Handled
     }
 
     /// The keys that act on a bundle: `m` moves it, `p` sets its priority, `e` edits its title

@@ -22,6 +22,8 @@ pub struct Drawn {
     pub hovered: Option<Hovered>,
     /// The text the selection covers, as drawn.
     pub selected: Option<String>,
+    /// The permission request whose text is on screen to its end, not only the row that names it.
+    pub request: Option<Request>,
 }
 
 /// What drawing showed of the detail with the keys.

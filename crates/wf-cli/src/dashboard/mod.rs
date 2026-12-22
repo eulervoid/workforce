@@ -10,30 +10,27 @@ mod hint;
 mod links;
 mod restart;
 mod snapshot;
+mod terminal;
 mod transcript_lines;
 
 use std::collections::HashMap;
-use std::io::Write;
 use std::os::unix::process::CommandExt;
 use std::time::{Duration, Instant};
 
 use anyhow::anyhow;
-use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{
-    self, DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
-    EnableFocusChange, Event as TerminalEvent, KeyEventKind, MouseButton, MouseEvent,
-    MouseEventKind,
+    self, Event as TerminalEvent, KeyEventKind, MouseButton, MouseEvent, MouseEventKind,
 };
-use ratatui::crossterm::execute;
 use wf_core::event::Event;
 use wf_core::id::{CommentId, ItemId, SessionId, TaskId};
 use wf_core::identity::AgentId;
 use wf_daemon::proto::HeldPermission;
 
-use self::app::{App, Wheel};
+use self::app::{App, Unsent, Wheel};
 use self::diff::{Changes, ItemWork, UncommittedFiles};
 use self::restart::{Executable, Mismatch};
 use self::snapshot::{Detail, InView, Snapshot, Sources, Wanted};
+use self::terminal::{Ending, Terminal};
 use crate::commands::{DeviceDiff, ItemDiff};
 use crate::daemon::StartedDaemon;
 use crate::transcript::Format;
@@ -61,21 +58,12 @@ pub fn run(
 ) -> anyhow::Result<()> {
     let executable = Executable::start()?;
     let rebuilt = executable.path().to_path_buf();
-    let mut terminal = ratatui::init();
-    // A panic restores the terminal through ratatui's hook, which leaves the mouse and the focus
-    // reported.
-    let restore = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        let _ = stop_reports();
-        restore(info);
-    }));
-    let result = start_reports()
-        .map_err(anyhow::Error::from)
-        .and_then(|()| event_loop(&mut terminal, workspace, only, started, executable));
-    let _ = stop_reports();
-    ratatui::restore();
+    let mut terminal = Terminal::take_over()?;
+    let result = event_loop(&mut terminal, workspace, only, started, executable);
+    terminal.give_back();
     match result? {
         Exit::Quit => Ok(()),
+        Exit::Signalled(ending) => Ok(ending.end()?),
         Exit::RunRebuilt => {
             // Only returns when the executable could not be run.
             let error = std::process::Command::new(rebuilt)
@@ -89,31 +77,10 @@ pub fn run(
 /// How the dashboard ended.
 enum Exit {
     Quit,
+    /// A signal asked it to end.
+    Signalled(Ending),
     /// The daemon is a newer build: the executable that replaced this one takes over.
     RunRebuilt,
-}
-
-/// Asks the terminal to report presses of the mouse and its wheel, so a click picks, a drag
-/// selects text and the wheel scrolls what is under the pointer, rather than the wheel sending
-/// arrow keys; and every move of the pointer, so a link under it stands out. A move costs a frame
-/// only when it goes onto or off a link or button. And whether the terminal pane is focused, so
-/// the accent dims while it is not; tmux passes that on only with `set -g focus-events on`. And
-/// pasted text as one event, so its line breaks are not taken for the Enter key.
-pub(super) fn start_reports() -> std::io::Result<()> {
-    let mut stdout = std::io::stdout();
-    // Presses, releases and moves (1003), in the SGR encoding (1006).
-    stdout.write_all(b"\x1b[?1003h\x1b[?1006h")?;
-    execute!(stdout, EnableFocusChange, EnableBracketedPaste)
-}
-
-/// Stops the reports [`start_reports`] asked for.
-pub(super) fn stop_reports() -> std::io::Result<()> {
-    execute!(
-        std::io::stdout(),
-        DisableMouseCapture,
-        DisableFocusChange,
-        DisableBracketedPaste
-    )
 }
 
 /// What an event from the terminal came to.
@@ -128,7 +95,7 @@ enum Handled {
 }
 
 fn event_loop(
-    terminal: &mut DefaultTerminal,
+    terminal: &mut Terminal,
     workspace: &mut Workspace,
     only: Option<TaskId>,
     started: Option<StartedDaemon>,
@@ -154,6 +121,10 @@ fn event_loop(
     let mut refreshed = Instant::now();
     let mut draw = true;
     loop {
+        // Signals are looked at here, at the latest after the wait for the next refresh.
+        if let Some(ending) = terminal.ending() {
+            return Ok(Exit::Signalled(ending));
+        }
         if draw {
             terminal.draw(|frame| draw::draw(frame, &mut app))?;
             draw = false;
@@ -179,6 +150,8 @@ fn event_loop(
                 Ok(Refreshed::Read) => app.refreshed(),
                 Ok(Refreshed::RunRebuilt) => return Ok(Exit::RunRebuilt),
                 Err(error) => {
+                    // The clock goes on while there is nothing to read.
+                    app.tick(wf_store::now_ms());
                     app.refresh_failed(&error);
                     draw = true;
                     continue;
@@ -199,7 +172,7 @@ fn event_loop(
                 feed.read_changes(workspace, &mut app);
                 match feed.in_view(workspace, &app) {
                     Ok(in_view) => app.refresh_detail(in_view),
-                    Err(error) => app.refresh_failed(&error),
+                    Err(error) => app.refresh_failed(&feed.unread(error)),
                 }
                 continue;
             }
@@ -209,9 +182,11 @@ fn event_loop(
         feed.read_diff(workspace, &mut app);
         feed.read_work_at(workspace, &mut app);
         feed.read_changes(workspace, &mut app);
-        match feed.snapshot(workspace, &mut app)? {
-            Some(snapshot) => app.refresh(snapshot),
-            None => app.tick(wf_store::now_ms()),
+        match feed.snapshot(workspace, &mut app) {
+            Ok(Some(snapshot)) => app.refresh(snapshot),
+            Ok(None) => app.tick(wf_store::now_ms()),
+            // What is on screen stays until a refresh gets through.
+            Err(error) => app.refresh_failed(&feed.unread(error)),
         }
     }
 }
@@ -221,7 +196,7 @@ fn handle(
     app: &mut App,
     feed: &mut Feed,
     workspace: &mut Workspace,
-    terminal: &mut DefaultTerminal,
+    terminal: &mut Terminal,
 ) -> anyhow::Result<Handled> {
     let effect = match event {
         TerminalEvent::Key(key) if key.kind == KeyEventKind::Press => app.key(key),
@@ -300,12 +275,19 @@ fn handle(
     };
     match effect {
         Some(effect) => {
-            match act::carry_out(effect, workspace, terminal) {
+            let unsent = effect.written_in_editor();
+            let kept = unsent.as_ref().and_then(|unsent| app.unsent.remove(unsent));
+            match act::carry_out(effect, kept.clone(), workspace, terminal) {
                 Ok(act::Outcome::Quit) => return Ok(Handled::Quit),
                 Ok(act::Outcome::Did(what)) => app.did(what, wf_store::now_ms()),
                 Ok(act::Outcome::Changed { items, what }) => {
                     app.changed(&items, what, wf_store::now_ms());
                 }
+                Ok(act::Outcome::NotSent {
+                    unsent,
+                    text,
+                    error,
+                }) => app.not_sent(unsent, text, &why_not(error), wf_store::now_ms()),
                 Ok(act::Outcome::Ask(prompt)) => app.ask(prompt),
                 Ok(act::Outcome::Drafted {
                     item,
@@ -319,12 +301,20 @@ fn handle(
                 Ok(act::Outcome::ReviewFailed {
                     item,
                     posted,
+                    changes,
                     error,
                 }) => {
                     app.drafts_posted(item, posted);
-                    app.action_failed(&error, wf_store::now_ms());
+                    let unsent = Unsent::Changes { item };
+                    app.not_sent(unsent, changes, &why_not(error), wf_store::now_ms());
                 }
-                Err(error) => app.action_failed(&error, wf_store::now_ms()),
+                Err(error) => {
+                    // It did not come to writing anything.
+                    if let (Some(unsent), Some(kept)) = (unsent, kept) {
+                        app.unsent.insert(unsent, kept);
+                    }
+                    app.action_failed(&why_not(error), wf_store::now_ms());
+                }
             }
             // Show what the action changed right away.
             match feed.refresh_through_restart(workspace, app) {
@@ -335,6 +325,15 @@ fn handle(
             Ok(Handled::Changed)
         }
         None => Ok(Handled::Moved),
+    }
+}
+
+/// Why an action failed: `error`, or that the daemon went away when the connection to it broke.
+fn why_not(error: anyhow::Error) -> anyhow::Error {
+    if workspace::connection_broke(&error) {
+        anyhow!("the daemon went away before it answered")
+    } else {
+        error
     }
 }
 
@@ -359,6 +358,8 @@ struct Feed {
     /// When the agent repository of each diff on screen was last read.
     /// The executable as it was when the dashboard started.
     executable: Executable,
+    /// Since when no daemon answers.
+    away_since: Option<Instant>,
 }
 
 /// The events the dashboard keeps of the log, rather than the whole log: those of the items
@@ -539,6 +540,7 @@ impl Feed {
             standing: None,
             asked_devices: Asks::new(ASK_DEVICE_EVERY),
             executable,
+            away_since: None,
         })
     }
 
@@ -551,19 +553,32 @@ impl Feed {
         app: &mut App,
     ) -> anyhow::Result<Refreshed> {
         let error = match self.refresh(workspace, app) {
-            Ok(()) => return Ok(Refreshed::Read),
+            Ok(()) => {
+                self.away_since = None;
+                return Ok(Refreshed::Read);
+            }
             Err(error) => error,
         };
         if !workspace::connection_broke(&error) {
             return Err(error);
         }
-        match workspace.reconnect() {
+        let reconnected = workspace.reconnect();
+        if !matches!(reconnected, Err(Reconnect::NoDaemon)) {
+            self.away_since = None;
+        }
+        match reconnected {
             Ok(()) => self.refresh(workspace, app).map(|()| Refreshed::Read),
-            Err(Reconnect::NoDaemon) => Err(anyhow!("the daemon is restarting")),
+            Err(Reconnect::NoDaemon) => Err(self.away()),
             Err(Reconnect::Failed(error)) => Err(error),
             Err(Reconnect::Refused { daemon, client }) => {
                 match restart::on_mismatch(daemon, client, self.executable.changed()) {
-                    Mismatch::RunRebuilt => Ok(Refreshed::RunRebuilt),
+                    Mismatch::RunRebuilt => match app.unsent_work() {
+                        None => Ok(Refreshed::RunRebuilt),
+                        // It would be gone, and only the principal can say that it may.
+                        Some(unsent) => Err(anyhow!(
+                            "wf was rebuilt and waits to restart, as that drops {unsent}; q quits"
+                        )),
+                    },
                     Mismatch::RestartDaemon => Err(anyhow!(
                         "the daemon speaks protocol {daemon}, older than this build's {client}; \
                          restart it with `wf daemon restart`"
@@ -577,6 +592,22 @@ impl Feed {
         }
     }
 
+    /// What to say while no daemon answers, by how long none has.
+    fn away(&mut self) -> anyhow::Error {
+        let since = *self.away_since.get_or_insert_with(Instant::now);
+        anyhow!(restart::while_away(since.elapsed()))
+    }
+
+    /// Why what is on screen could not be read: `error`, or that no daemon answers when the
+    /// connection to it broke. The next refresh connects again.
+    fn unread(&mut self, error: anyhow::Error) -> anyhow::Error {
+        if workspace::connection_broke(&error) {
+            self.away()
+        } else {
+            error
+        }
+    }
+
     /// Asks the daemon for the new events, and for the state when there are some, and hands the
     /// app their lines and the moves back to `open` among them to warn of. Their lines and moves
     /// are read against the events of the items they are about: kept up with if they are kept,
@@ -587,7 +618,6 @@ impl Feed {
             return Ok(());
         }
         workspace.refresh()?;
-        self.read += new.len() as u64;
         let state = workspace.state();
         self.comment_texts.extend(view::comment_texts(&new));
         self.kept.keep_up(state, &new);
@@ -596,6 +626,9 @@ impl Feed {
             .filter_map(|event| state.item_of(event))
             .collect();
         self.kept.read(workspace, &touched)?;
+        // Counted once all that is read about them is there: a connection that breaks before
+        // leaves them to the next refresh.
+        self.read += new.len() as u64;
         let events_of = |item| self.kept.of(item);
         app.logged(log_lines(state, &events_of, &new, app.width));
         app.warn(snapshot::moves_back(&new, &events_of));
@@ -659,8 +692,10 @@ impl Feed {
     /// device of its session once when each is opened, or why they cannot be read.
     fn read_changes(&mut self, workspace: &Workspace, app: &mut App) {
         app.read_changes(|session, against, snapshot| {
-            commands::snapshot_changes(workspace, session, against, snapshot)
-                .map_err(|error| format!("{error:#}"))
+            match commands::snapshot_changes(workspace, session, against, snapshot) {
+                Err(error) if workspace::connection_broke(&error) => None,
+                read => Some(read.map_err(|error| format!("{error:#}"))),
+            }
         });
     }
 
@@ -686,6 +721,8 @@ impl Feed {
                 "comment {} shows no work",
                 wf_core::id::HashId::short(&comment)
             )),
+            // Read once the daemon is back.
+            Err(error) if workspace::connection_broke(&error) => return,
             Err(error) => Err(format!("{error:#}")),
         };
         pane.read(read);
@@ -764,8 +801,11 @@ impl Feed {
             }
             Ok(())
         };
-        if let Err(error) = read() {
-            pane.read(Err(format!("{error:#}")));
+        match read() {
+            Ok(()) => {}
+            // The diff on screen stays, and is read again once the daemon is back.
+            Err(error) if workspace::connection_broke(&error) => {}
+            Err(error) => pane.read(Err(format!("{error:#}"))),
         }
     }
 
@@ -875,11 +915,15 @@ impl Feed {
 
     /// What the detail on screen shows, read against what the snapshot on screen flags.
     fn in_view(&mut self, workspace: &Workspace, app: &App) -> anyhow::Result<Option<InView>> {
-        // The snapshot on screen is taken to show this detail from now on.
-        if let Some(taken) = &mut self.taken {
-            taken.wanted = app.wanted();
-        }
-        let Some(detail) = app.wanted().detail else {
+        let wanted = app.wanted();
+        // The snapshot on screen is taken to show this detail from now on. Until it is read, there
+        // is none, so that the next refresh takes one when reading it fails.
+        let taken = self.taken.take().map(|taken| Taken {
+            wanted: wanted.clone(),
+            ..taken
+        });
+        let Some(detail) = wanted.detail else {
+            self.taken = taken;
             return Ok(None);
         };
         let detail_events = self.kept.of_detail(workspace, Some(&detail))?;
@@ -899,7 +943,9 @@ impl Feed {
             now_ms: wf_store::now_ms(),
             detail_width: app.detail_width(),
         };
-        Ok(InView::take(&sources, &app.snapshot.flagged, detail))
+        let in_view = InView::take(&sources, &app.snapshot.flagged, detail);
+        self.taken = taken;
+        Ok(in_view)
     }
 }
 
