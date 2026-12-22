@@ -165,7 +165,7 @@ fn hunk_start(line: &str) -> Option<(HunkCursor, String)> {
 
 /// A path as git writes it: in double quotes with C escapes when it has unusual characters,
 /// as `"tab\there"`; plain otherwise. Bytes escaped in octal make up UTF-8 again.
-fn unquote(path: &str) -> String {
+pub(crate) fn unquote(path: &str) -> String {
     let Some(quoted) = path
         .strip_prefix('"')
         .and_then(|rest| rest.strip_suffix('"'))
