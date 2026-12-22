@@ -239,7 +239,7 @@ Each device writes an append-only, gapless feed; events also name what their aut
 ```rust
 struct Event { content: EventContent, sig: Signature }   // device signature
 struct EventContent {
-    v: u16,                          // 2
+    v: u16,                          // 5
     workforce: Option<WorkforceId>,  // None only in genesis
     author: DeviceKey,
     actor: Actor,
@@ -315,7 +315,7 @@ statement cannot be replayed into another workforce; an invite proof covers `wf/
 | 6 | `DeviceBound` | `invite: EventId`, `proof` by the invite key |
 | 7 | `DeviceProfile` | `name`, `hardware` (requirements in one string, comma or space separated), `agents: {agent → max_sessions}`, `max_sessions` |
 | 8 | `ForkAnnounced` | `Signed<ForkAnnounced>`: `to: WorkforceId`, `members` |
-| 9 | `TaskCreated` | `title`, `body`, `priority`, `lane`, `labels`, `requires`, `review`, `recovery`, `state` (*was `TaskCreated` with `item_type` and without `recovery`, M2.4*) |
+| 9 | `TaskCreated` | `title`, `body`, `priority`, `lane`, `labels`, `requires`, `review`, `recovery`, `bundle: Option<BundleId>`, `depends_on: Vec<TaskId>`, `state` (*was `TaskCreated` with `item_type` and without `recovery`, M2.4; without `bundle` and `depends_on` before event version 5*) |
 | 10 | `TaskEdited` | `task`, `changes`: `Title`, `Body`, `Priority`, `Lane`, `Labels`, `Requires` (set changes), `ReviewLevel`, `StepDone{step, done}`, `RecoveryLevel`, `Bundle(Option<BundleId>)` |
 | 11 | `TaskMoved` | `task`, `to: TaskState`, `by_session: Option<SessionId>`, `because: Option<CommentId>` |
 | 12 | `TaskLinked` | `task`, `depends_on: SetChange<TaskId>` |
@@ -397,7 +397,10 @@ module, deleted once no log of the older version is left. It writes a new workfo
   state, a `supersedes` link is dropped, and the policy's `[types.task]` gives `[tasks]` its lane,
   review level and recovery level (a type without a level gets one that does the same: no review, or
   the principal after the first attempt). An agent's autonomy without a `background_limit` gets the
-  default. It reads exports of versions 2 (with types) and 3 (without `background_limit`).
+  default. A `TaskCreated` without a bundle and dependencies
+  has none, and the events that gave it them right after are carried over as they are. It reads exports of
+  versions 2 (with types), 3 (without `background_limit`) and 4 (without `bundle` and `depends_on` in
+  `TaskCreated`).
 * Before the new store is kept, the old and the new log fold to the same items under the id map
   (title, body, state, step ticks, comments, links, review verdicts, merges, the target chain); the
   import refuses otherwise. It refuses too a log with a session that has not ended, an actor of
@@ -422,7 +425,8 @@ author device and is signed by the actor's principal, which is not a member in t
 past; a `PolicySet`
 or `WorkforceRenamed` names the `hlc` of its own event, and a `WorkforceRenamed` a name that is not
 blank; genesis is signed by its founder from a founder device, with unique principals, handles and
-devices; referenced items, sessions and agents exist; a `SessionUsage` is of a session of the
+devices; referenced items, sessions and agents exist; the bundle and the dependencies a
+`TaskCreated` names are in the event's causal past; a `SessionUsage` is of a session of the
 actor's principal; no item links to itself; the comments a `Commented` resolves and the one a
 `MentionsRead` reads up to are in the event's causal past.
 
@@ -549,7 +553,9 @@ mistake), `done` (finish without a session), `cancel`. Nothing moves a task by h
 an `active` task without a session would never return to `open`. A move by hand into `review` needs
 the latest submission to stand: not merged, no work session holding the task, and no work session
 that named a later head since (`State::ensure_reviewable`); its review goes on where it was. `wf task add --draft` creates a draft in the one `TaskCreated`, so the dispatcher never sees
-it open.
+it open. What else decides whether a task may start is in that event too: its bundle (`--bundle`) and its
+dependencies (`--depends-on`). Written in a second event, they would leave a moment in which the task is
+ready, and an idle agent takes it.
 
 **Readiness** is computed for open, unarchived tasks, never stored:
 
@@ -586,7 +592,7 @@ A field of every task: `P0` (drop everything), `P1` (this cycle), `P2` (normal, 
 
 | Relation | Source | Semantics |
 |---|---|---|
-| `depends_on` | `TaskLinked`, many, acyclic, between tasks | readiness |
+| `depends_on` | `TaskCreated` and `TaskLinked`, many, acyclic, between tasks | readiness |
 | references | `#k3f7a2` or `#k3f7a2/c7f2` in body and comments | backlinks to an item or a comment |
 | mentions | `@ada`, `@ada/coder`, `@ada/coder/s4k2` in body and comments | `wf mentions`; delivered (below); a blocker goes to the first one it names |
 
@@ -636,9 +642,9 @@ not nest.
   member stays done; an active one keeps its session until that ends, and is then open and held; a
   member in review waits there, as nothing starts its review. `wf bundle add --draft` creates a
   bundle in `draft`, so a plan can be written into it and released at once.
-* **Membership** is a field of the task, `bundle`: a register set by the `TaskEdited` change
-  `Bundle(Option<BundleId>)` (`wf task add --bundle` writes it right after the `TaskCreated`, so
-  bundles need no second change of its layout), the latest by `(hlc, EventId)` winning, so a task
+* **Membership** is a field of the task, `bundle`: a register set by the `TaskCreated` (`wf task add
+  --bundle`, `n` on a bundle in the dashboard, `bundle` in the front matter), so a task added to a draft
+  bundle is held from its first event, and by the `TaskEdited` change `Bundle(Option<BundleId>)`, the latest by `(hlc, EventId)` winning, so a task
   is in one bundle without a rule to keep. It is admitted when the bundle is in the causal past; the
   author refuses a bundle that is archived, as whether it is depends on what else arrived.
 * **Priority** ranks bundles: the dispatch order (section 9) sorts by the priority of an item's
@@ -2310,7 +2316,7 @@ wf [--item <item>]                                  # the dashboard at a termina
 wf init | status [--refold] | stats | members | log [--follow] [--item] | export | import <file>
 wf rename <name>                                    # owners
 wf policy show | edit | apply <file>
-wf task add [--draft] [--bundle <bundle>] | list [--sort priority|created|merged] [--group-by bundle|state|readiness|label|lane|priority] | search <word>... | show | edit | link | check | archive | unarchive | diff | checkout | path
+wf task add [--draft] [--bundle <bundle>] [--depends-on <task>]... | list [--sort priority|created|merged] [--group-by bundle|state|readiness|label|lane|priority] | search <word>... | show | edit | link | check | archive | unarchive | diff | checkout | path
 wf task open | draft | done <task>... | cancel <task>       # [--note]
 wf bundle add [--draft] | list | show | edit | archive | unarchive
 wf bundle open | draft | done | cancel <bundle>             # [--note]
@@ -2357,7 +2363,7 @@ wf fork [--exclude <device|@member|member key>]... [--new-principal] | fork acce
   `for_ms`), null otherwise. Without a daemon nothing merges, and there is no line.
 * **`wf task add` and `edit`** without flags open a draft in `$EDITOR`: TOML front matter between
   `+++` fences (`title`, `priority`, `lane`, `labels`, `requires`, `review`, `recovery`, `bundle`;
-  and a commented `state = "draft"` for new tasks), then the body verbatim. Unknown keys are refused. State
+  and for new tasks `depends_on` and a commented `state = "draft"`), then the body verbatim. Unknown keys are refused. State
   changes only through the verbs.
 * **`wf inbox`** lists what waits on the principal: `blocker`, `principal_review`, `recovery`, `mention` (a comment that
   mentions the principal, section 8), `draft` (an item an agent's session created as a draft, until a
