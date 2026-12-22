@@ -6,7 +6,7 @@ use wf_core::hlc::HLC_TOLERANCE_MS;
 use wf_core::id::{EventId, WorkforceId};
 use wf_core::identity::{Actor, DeviceSigner};
 use wf_core::refs::PARSER_VERSION;
-use wf_core::state::{BuildError, Disposition, FOLD_VERSION, Received, State, Trust};
+use wf_core::state::{BuildError, Disposition, EventIndex, FOLD_VERSION, Received, State, Trust};
 use wf_core::sync::BatchReceived;
 use wf_core::validate::{Invalid, PolicyViolation, ReplayError};
 
@@ -16,9 +16,9 @@ use crate::store::{Commit, EventStore, PendingChange, SnapshotChange, StoreError
 /// A snapshot is written once this many events have been applied since the last one.
 pub const SNAPSHOT_INTERVAL: usize = 256;
 
-/// Bumped whenever the serialized shape of [`State`] changes. Snapshots are a cache: a mismatch
-/// discards the snapshot and refolds from the log.
-const SNAPSHOT_FORMAT: u32 = 33;
+/// Bumped whenever the serialized shape of [`State`] or [`EventIndex`] changes. Snapshots are a
+/// cache: a mismatch discards the snapshot and refolds from the log.
+const SNAPSHOT_FORMAT: u32 = 34;
 
 /// What a snapshot depends on besides the log. The version of wf covers what a release changed;
 /// the others what changed between two builds of one version.
@@ -390,7 +390,11 @@ impl<S: EventStore> Replica<S> {
     }
 
     fn snapshot(&self) -> Result<Vec<u8>, StoreError> {
-        Ok(wf_core::encoding::encode(&(snapshot_key(), &self.state))?)
+        Ok(wf_core::encoding::encode(&(
+            snapshot_key(),
+            &self.state,
+            self.state.index(),
+        ))?)
     }
 
     fn write_snapshot(&mut self) -> Result<(), StoreError> {
@@ -413,7 +417,12 @@ fn load_snapshot<S: EventStore>(store: &S) -> Result<Option<State>, StoreError> 
     if !key.is_ok_and(|key| key == snapshot_key()) {
         return Ok(None);
     }
-    let Ok((_, state)) = wf_core::encoding::decode::<(SnapshotKey, State)>(&stored) else {
+    let Ok((_, state, index)) =
+        wf_core::encoding::decode::<(SnapshotKey, State, EventIndex)>(&stored)
+    else {
+        return Ok(None);
+    };
+    let Some(state) = state.with_index(index) else {
         return Ok(None);
     };
     let position = state.event_count() as u64;
@@ -444,23 +453,26 @@ mod tests {
     use super::*;
 
     /// Postcard is not self-describing, so a snapshot of another shape can decode into a wrong
-    /// `State` instead of failing. The pin below is of the encoded `golden_state()` and `golden_forking_state()`.
+    /// `State` instead of failing. The pin below is of the encoded `golden_state()` and
+    /// `golden_forking_state()`, each with its index.
     #[test]
     fn golden_snapshot_bytes() {
-        let encoded = wf_core::encoding::encode(&(golden_state(), golden_forking_state())).unwrap();
+        let (state, forking) = (golden_state(), golden_forking_state());
+        let encoded =
+            wf_core::encoding::encode(&(&state, state.index(), &forking, forking.index())).unwrap();
         let hash = EventId::of(&encoded).to_string();
         assert_eq!(
             (SNAPSHOT_FORMAT, encoded.len(), hash.as_str()),
             GOLDEN_SNAPSHOT,
-            "the encoded shape of `State` changed. Bump `SNAPSHOT_FORMAT` here and \
-             `PROTOCOL_VERSION` in wf-daemon/src/proto.rs, then update `GOLDEN_SNAPSHOT` here \
-             and `GOLDEN_REPLIES` in wf-daemon/src/proto.rs to what these tests print"
+            "the encoded shape of `State` or `EventIndex` changed. Bump `SNAPSHOT_FORMAT` here \
+             and, for `State`, `PROTOCOL_VERSION` in wf-daemon/src/proto.rs, then update \
+             `GOLDEN_SNAPSHOT` here and `GOLDEN_REPLIES` there to what these tests print"
         );
     }
 
     const GOLDEN_SNAPSHOT: (u32, usize, &str) = (
-        33,
-        21378,
-        "mqdikswribumu7j7pmlocndqwtcwzeq2eei2ogezguiilngbsxaa",
+        34,
+        21386,
+        "3garw7ii6kho5zkqbzhnatcyy774pxwa6qykwwcpfgqdgsjpofma",
     );
 }

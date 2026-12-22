@@ -221,7 +221,7 @@ fn a_snapshot_by_a_version_that_skipped_a_body_is_discarded_and_refolded() {
     skipped.receive(unread, Trust::Stored).unwrap();
 
     let open_with_snapshot = |key: &SnapshotKey| {
-        let snapshot = wf_core::encoding::encode(&(key, &skipped)).unwrap();
+        let snapshot = wf_core::encoding::encode(&(key, &skipped, skipped.index())).unwrap();
         let store = open(&directory);
         store
             .commit(Commit {

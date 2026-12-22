@@ -194,7 +194,7 @@ impl Cluster {
     fn encoded(&self, states: &[State]) -> Vec<Vec<u8>> {
         states
             .iter()
-            .map(|state| wf_core::encoding::encode(state).unwrap())
+            .map(|state| wf_core::encoding::encode(&(state, state.index())).unwrap())
             .collect()
     }
 
@@ -219,7 +219,7 @@ fn runtime() -> tokio::runtime::Runtime {
 fn assert_converged(states: &[State]) {
     let encoded: Vec<Vec<u8>> = states
         .iter()
-        .map(|state| wf_core::encoding::encode(state).unwrap())
+        .map(|state| wf_core::encoding::encode(&(state, state.index())).unwrap())
         .collect();
     for (index, state) in states.iter().enumerate() {
         assert!(

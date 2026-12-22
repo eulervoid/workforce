@@ -215,7 +215,7 @@ async fn the_daemon_serves_the_state_events_and_authoring() {
     assert_eq!(state.event_count(), 2);
     assert_eq!(events.len(), 2);
     assert_eq!(after.event_count(), 3);
-    assert!(after.contains(&authored.id()));
+    assert!(after.task(authored.id().into()).is_some());
     assert_eq!(
         authored.content.actor, principal,
         "the principal token acts for the principal"
@@ -425,8 +425,9 @@ async fn daemons_of_two_devices_converge_on_their_own() {
     let mut arrived = false;
     for _ in 0..200 {
         let socket = vm_socket.clone();
-        let state = blocking(move || connect(&socket).state(workforce).unwrap()).await;
-        if state.contains(&written.id()) {
+        let id = written.id();
+        let event = blocking(move || connect(&socket).event(workforce, id).unwrap()).await;
+        if event.is_some() {
             arrived = true;
             break;
         }

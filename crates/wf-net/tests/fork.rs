@@ -33,7 +33,11 @@ async fn sync(
 }
 
 fn encoded(replica: &SharedReplica<RedbStore>) -> Vec<u8> {
-    wf_core::encoding::encode(replica.lock().state()).unwrap()
+    encoded_state(replica.lock().state())
+}
+
+fn encoded_state(state: &wf_core::state::State) -> Vec<u8> {
+    wf_core::encoding::encode(&(state, state.index())).unwrap()
 }
 
 struct Forked {
@@ -182,10 +186,7 @@ async fn a_forked_replica_replays_from_its_log() {
     for event in log {
         rebuilt.receive(event).unwrap();
     }
-    assert_eq!(
-        wf_core::encoding::encode(rebuilt.state()).unwrap(),
-        expected
-    );
+    assert_eq!(encoded_state(rebuilt.state()), expected);
 }
 
 /// A replica of the parent workforce holding the first `count` events of the history.

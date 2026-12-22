@@ -75,7 +75,7 @@ impl State {
         let mut stamps: Vec<Stamp> = ids
             .into_iter()
             .filter_map(|id| {
-                let hlc = self.known.get(&id)?.hlc;
+                let hlc = self.index.known.get(&id)?.hlc;
                 Some(Stamp { hlc, id })
             })
             .collect();

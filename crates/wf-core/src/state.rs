@@ -196,6 +196,15 @@ pub(crate) struct Known {
     pub(crate) origin: Origin,
 }
 
+/// What a [`State`] needs to take in more events, and nothing else reads: every applied event, as
+/// far as the check of a later one can ask about it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventIndex {
+    pub(crate) known: BTreeMap<EventId, Known>,
+    /// Events that some applied event names as its `prev`.
+    pub(crate) extended: BTreeSet<EventId>,
+}
+
 /// A device bound to a principal: by genesis, or by redeeming an invite.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Binding {
@@ -407,13 +416,18 @@ pub struct Received {
 pub struct State {
     pub(crate) workforce: Option<Workforce>,
     pub(crate) feeds: BTreeMap<DeviceKey, Feed>,
-    pub(crate) known: BTreeMap<EventId, Known>,
-    /// Events that some applied event names as its `prev`.
-    pub(crate) extended: BTreeSet<EventId>,
     pub(crate) heads: BTreeSet<EventId>,
+    /// How many events have been applied.
+    pub(crate) event_count: usize,
+    /// The highest `hlc` of the applied events.
+    pub(crate) latest_hlc: Hlc,
     /// The events of the local log that this version refuses, and why: known, so that what
     /// follows them is admitted, but not folded.
     pub(crate) refused: BTreeMap<EventId, String>,
+    /// Not encoded with the state: it grows with every event, and one who only reads the state
+    /// has no use for it. The snapshot of a replica holds it next to the state.
+    #[serde(skip)]
+    pub(crate) index: EventIndex,
     #[serde(skip)]
     pub(crate) pending: Pending,
     /// The workforce this state is for, until its genesis has been applied: any other genesis
@@ -874,16 +888,30 @@ impl State {
     }
 
     pub fn event_count(&self) -> usize {
-        self.known.len()
+        self.event_count
     }
 
+    /// What this state needs to take in more events; its encoding leaves it out.
+    pub fn index(&self) -> &EventIndex {
+        &self.index
+    }
+
+    /// Gives a decoded state its index back, so that it takes in events again. `None` when
+    /// `index` is not of as many events as the state.
+    pub fn with_index(self, index: EventIndex) -> Option<Self> {
+        (index.known.len() == self.event_count).then_some(Self { index, ..self })
+    }
+
+    /// Whether the event has been applied. Asks the index, which a state read from the daemon
+    /// does not have.
     pub fn contains(&self, id: &EventId) -> bool {
-        self.known.contains_key(id)
+        self.index.known.contains_key(id)
     }
 
-    /// Whether the event was written in this workforce, if it has been applied.
+    /// Whether the event was written in this workforce, if it has been applied. Asks the index,
+    /// like [`State::contains`].
     pub fn origin_of(&self, id: &EventId) -> Option<Origin> {
-        self.known.get(id).map(|known| known.origin)
+        self.index.known.get(id).map(|known| known.origin)
     }
 
     pub fn pending_events(&self) -> impl Iterator<Item = &Event> {
@@ -925,17 +953,9 @@ impl State {
     }
 
     /// The `hlc` of the next event written on this state at `now_ms`, for a statement that has to
-    /// name it before the event is built. Every applied event is a head or precedes one, so the
-    /// heads give the same floor as the builder's.
+    /// name it before the event is built.
     pub fn next_hlc(&self, now_ms: u64) -> Result<Hlc, BuildError> {
-        let floor = self
-            .heads
-            .iter()
-            .filter_map(|id| self.known.get(id))
-            .map(|known| known.hlc)
-            .max()
-            .unwrap_or(Hlc::ZERO);
-        Hlc::next_after(floor, now_ms).ok_or(BuildError::ClockExhausted)
+        Hlc::next_after(self.latest_hlc, now_ms).ok_or(BuildError::ClockExhausted)
     }
 
     /// Starts an event authored by `author` on top of everything this state has seen.
@@ -950,15 +970,6 @@ impl State {
             return Err(BuildError::HistoryIncomplete);
         }
         let head = self.feeds.get(&author).map(Feed::head);
-        let floor = self
-            .heads
-            .iter()
-            .copied()
-            .chain(head.map(|head| head.id))
-            .filter_map(|id| self.known.get(&id))
-            .map(|known| known.hlc)
-            .max()
-            .unwrap_or(Hlc::ZERO);
         Ok(EventBuilder {
             workforce: Some(workforce.id),
             author,
@@ -966,7 +977,7 @@ impl State {
             seq: head.map_or(1, |head| head.seq + 1),
             prev: head.map(|head| head.id),
             deps: self.heads.iter().copied().collect(),
-            hlc: Hlc::next_after(floor, now_ms).ok_or(BuildError::ClockExhausted)?,
+            hlc: self.next_hlc(now_ms)?,
         })
     }
 }

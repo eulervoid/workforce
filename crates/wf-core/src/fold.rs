@@ -42,7 +42,9 @@ impl State {
 
     fn record_in_feed(&mut self, event: &Event, id: EventId, origin: Origin) {
         let content = &event.content;
-        self.known.insert(
+        self.event_count += 1;
+        self.latest_hlc = self.latest_hlc.max(content.hlc);
+        self.index.known.insert(
             id,
             Known {
                 hlc: content.hlc,
@@ -57,8 +59,10 @@ impl State {
             id,
         };
         let around = Neighbours {
-            has_child: self.extended.contains(&id),
-            has_sibling: content.prev.is_some_and(|prev| !self.extended.insert(prev)),
+            has_child: self.index.extended.contains(&id),
+            has_sibling: content
+                .prev
+                .is_some_and(|prev| !self.index.extended.insert(prev)),
         };
         self.feeds
             .entry(content.author)
@@ -142,7 +146,7 @@ impl State {
     /// Takes in an event of the history this workforce was forked from. It is only recorded here:
     /// history arrives newest first, so its bodies are folded once all of it has arrived.
     fn take_in_history(&mut self, event: &Event, id: EventId) {
-        let known = &self.known;
+        let known = &self.index.known;
         let Some(ForkState::TakingIn {
             wanted, admitted, ..
         }) = self
