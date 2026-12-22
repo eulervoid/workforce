@@ -195,6 +195,8 @@ pub struct FakeForge {
     pull_requests: Mutex<Vec<OpenedPullRequest>>,
     /// Whether it answers as a forge that cannot be reached.
     unreachable: AtomicBool,
+    /// What it says when it refuses to turn on auto-merge, while it does.
+    refuses_auto_merge: Mutex<Option<String>>,
 }
 
 /// A pull request [`FakeForge`] opened, with what it was opened with.
@@ -217,6 +219,11 @@ impl FakeForge {
 
     pub fn set_state(&self, pull_request: &PullRequest, state: PullRequestState) {
         self.with(pull_request, |opened| opened.state = state);
+    }
+
+    /// From now on it refuses to turn on auto-merge, saying `why`, or turns it on again.
+    pub fn refuse_auto_merge(&self, why: Option<&str>) {
+        *self.refuses_auto_merge.lock().unwrap() = why.map(str::to_string);
     }
 
     /// From now on it fails as a forge that cannot be reached, or answers again.
@@ -277,6 +284,7 @@ impl Forge for FakeForge {
             state: PullRequestState::Open {
                 mergeable: Mergeable::Yes,
                 waits_for: OriginWait::Origin,
+                auto_merge: false,
             },
             auto_merge: false,
         });
@@ -292,12 +300,26 @@ impl Forge for FakeForge {
             .map(|opened| opened.pull_request.clone()))
     }
 
+    /// Its state, with auto-merge on once it was turned on.
     fn state(&self, pull_request: &PullRequest) -> Result<PullRequestState, ForgeError> {
         self.reach()?;
-        Ok(self.with(pull_request, |opened| opened.state.clone()))
+        Ok(self.with(pull_request, |opened| {
+            let mut state = opened.state.clone();
+            if let PullRequestState::Open { auto_merge, .. } = &mut state {
+                *auto_merge = opened.auto_merge;
+            }
+            state
+        }))
     }
 
     fn enable_auto_merge(&self, pull_request: &PullRequest) -> Result<(), ForgeError> {
+        self.reach()?;
+        if let Some(why) = self.refuses_auto_merge.lock().unwrap().clone() {
+            return Err(ForgeError::Gh {
+                command: format!("pr merge {} --auto --merge", pull_request.number),
+                stderr: why,
+            });
+        }
         self.with(pull_request, |opened| opened.auto_merge = true);
         Ok(())
     }

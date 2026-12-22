@@ -89,8 +89,24 @@ pub enum MergeStep {
     /// `since_ms`, to tell whether the failure is the work's fault.
     CheckingTarget { check: CommandName, since_ms: u64 },
     /// In merge mode `origin`: its pull request `url` is open at the origin, which merges it, and
-    /// waits for `waits_for`.
-    AtOrigin { url: String, waits_for: OriginWait },
+    /// waits for `waits_for`; `auto_merge` says whether it merges by itself once nothing holds it.
+    AtOrigin {
+        url: String,
+        waits_for: OriginWait,
+        auto_merge: AutoMerge,
+    },
+}
+
+/// Whether the origin merges an open pull request by itself once nothing holds it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AutoMerge {
+    /// Auto-merge is on at the origin.
+    On,
+    /// It is off: the policy does not ask for it, or turning it on has yet to go through.
+    Off,
+    /// The policy asks for it, and the origin refused to turn it on, as `why` says: as when the
+    /// repository does not allow auto-merge. It is asked again on each pass.
+    Refused { why: String },
 }
 
 /// The merges of one workforce that wait for its merge task, which makes them one after the

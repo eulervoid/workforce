@@ -15,9 +15,9 @@ use wf_core::lifecycle::{AfterPullRequest, AtOrigin, OriginWait, OriginWork, Pul
 use wf_core::policy::{MergeMode, RemoteUrl};
 use wf_core::session::{CommitId, Verdict};
 use wf_core::state::State;
-use wf_vcs::{Forge, GitCli, OriginPush, PullRequest};
+use wf_vcs::{Forge, ForgeError, GitCli, OriginPush, PullRequest};
 
-use super::merge::{Claiming, MergeProgress, MergeStep};
+use super::merge::{AutoMerge, Claiming, MergeProgress, MergeStep};
 use super::origin::FETCH_ORIGIN;
 use super::{SessionError, blocking};
 use crate::{Daemon, Loaded};
@@ -32,6 +32,7 @@ pub(crate) struct PullRequests {
 struct OpenPullRequest {
     url: String,
     waits_for: OriginWait,
+    auto_merge: AutoMerge,
 }
 
 impl PullRequests {
@@ -43,8 +44,25 @@ impl PullRequests {
         state: Option<&PullRequestState>,
     ) {
         match (pull_request, state) {
-            (Some(pull_request), Some(PullRequestState::Open { waits_for, .. })) => {
-                self.open(item, pull_request, *waits_for);
+            (
+                Some(pull_request),
+                Some(PullRequestState::Open {
+                    waits_for,
+                    auto_merge,
+                    ..
+                }),
+            ) => {
+                // A refusal holds until auto-merge is on, or the next try goes through.
+                let auto_merge = match (auto_merge, self.lock().remove(&item)) {
+                    (true, _) => AutoMerge::On,
+                    (false, Some(known))
+                        if matches!(known.auto_merge, AutoMerge::Refused { .. }) =>
+                    {
+                        known.auto_merge
+                    }
+                    (false, Some(_) | None) => AutoMerge::Off,
+                };
+                self.open(item, pull_request, *waits_for, auto_merge);
             }
             (_, Some(PullRequestState::Merged { .. } | PullRequestState::Closed) | None)
             | (None, Some(PullRequestState::Open { .. })) => {
@@ -53,10 +71,29 @@ impl PullRequests {
         }
     }
 
-    /// Remembers that `pull_request` of `item` is open and waits for `waits_for`.
-    fn open(&self, item: TaskId, pull_request: &PullRequest, waits_for: OriginWait) {
+    /// Remembers that `pull_request` of `item` is open and waits for `waits_for`, with
+    /// `auto_merge`.
+    fn open(
+        &self,
+        item: TaskId,
+        pull_request: &PullRequest,
+        waits_for: OriginWait,
+        auto_merge: AutoMerge,
+    ) {
         let url = pull_request.url.clone();
-        self.lock().insert(item, OpenPullRequest { url, waits_for });
+        let open = OpenPullRequest {
+            url,
+            waits_for,
+            auto_merge,
+        };
+        self.lock().insert(item, open);
+    }
+
+    /// Remembers what became of turning on auto-merge for the open pull request of `item`.
+    fn auto_merge(&self, item: TaskId, auto_merge: AutoMerge) {
+        if let Some(open) = self.lock().get_mut(&item) {
+            open.auto_merge = auto_merge;
+        }
     }
 
     /// Forgets the pull requests of the items `followed` says no.
@@ -73,6 +110,7 @@ impl PullRequests {
                 step: MergeStep::AtOrigin {
                     url: open.url.clone(),
                     waits_for: open.waits_for,
+                    auto_merge: open.auto_merge.clone(),
                 },
             })
             .collect()
@@ -270,9 +308,17 @@ impl Daemon {
                 ))
                 .await?;
                 // Just opened, the forge has yet to work out what it waits for.
-                loaded.pull_requests.open(item, &opened, OriginWait::Origin);
+                loaded
+                    .pull_requests
+                    .open(item, &opened, OriginWait::Origin, AutoMerge::Off);
                 if auto_merge {
-                    blocking(move || forge.enable_auto_merge(&opened)).await??;
+                    self.turn_on_auto_merge(loaded, item, forge, opened).await?;
+                }
+            }
+            AfterPullRequest::TurnOnAutoMerge => {
+                if let Some(pull_request) = pull_request {
+                    self.turn_on_auto_merge(loaded, item, forge, pull_request)
+                        .await?;
                 }
             }
             AfterPullRequest::Push => {
@@ -319,6 +365,41 @@ impl Daemon {
                 .await?;
             }
         }
+        Ok(())
+    }
+
+    /// Turns on the origin's auto-merge for `pull_request` of `item`. A forge that refuses it
+    /// leaves the pull request waiting on the principal, and is asked again on the next pass; one
+    /// that cannot be asked is a fault of the machine, as for any call.
+    async fn turn_on_auto_merge(
+        &self,
+        loaded: &Loaded,
+        item: TaskId,
+        forge: Arc<dyn Forge>,
+        pull_request: PullRequest,
+    ) -> Result<(), SessionError> {
+        let turned_on = blocking(move || forge.enable_auto_merge(&pull_request)).await?;
+        let auto_merge = match turned_on {
+            Ok(()) => AutoMerge::On,
+            // The forge answered and said no.
+            Err(error @ (ForgeError::Gh { .. } | ForgeError::RepositoryUnavailable { .. })) => {
+                let why = wf_core::error_chain(&error);
+                tracing::info!(
+                    "#{}: the origin refused to turn on auto-merge: {why}",
+                    item.short()
+                );
+                AutoMerge::Refused { why }
+            }
+            Err(
+                error @ (ForgeError::GhMissing
+                | ForgeError::NotLoggedIn
+                | ForgeError::Network { .. }
+                | ForgeError::TimedOut { .. }
+                | ForgeError::Spawn(_)
+                | ForgeError::UnexpectedOutput { .. }),
+            ) => return Err(error.into()),
+        };
+        loaded.pull_requests.auto_merge(item, auto_merge);
         Ok(())
     }
 
@@ -418,7 +499,7 @@ mod tests {
     use wf_core::item::{TaskEntry, TaskState};
     use wf_core::lifecycle::{Mergeable, OriginWait, PullRequestState};
 
-    use super::super::merge::{MergeProgress, MergeStep};
+    use super::super::merge::{AutoMerge, MergeProgress, MergeStep};
     use wf_core::session::{CommitId, Verdict};
     use wf_core::testing::*;
     use wf_vcs::testing::{FakeForge, OpenedPullRequest, git_in};
@@ -712,6 +793,7 @@ mod tests {
         let conflicting = PullRequestState::Open {
             mergeable: Mergeable::Conflicting,
             waits_for: OriginWait::Origin,
+            auto_merge: false,
         };
         origin.forge.set_state(&pull_request, conflicting);
         origin.ask_forge();
@@ -734,6 +816,7 @@ mod tests {
         let mergeable = PullRequestState::Open {
             mergeable: Mergeable::Unknown,
             waits_for: OriginWait::Origin,
+            auto_merge: false,
         };
         origin.forge.set_state(&pull_request, mergeable);
         let rebased = origin.scene.commit("rebased");
@@ -808,6 +891,7 @@ mod tests {
                 step: MergeStep::AtOrigin {
                     url: pull_request.url.clone(),
                     waits_for,
+                    auto_merge: AutoMerge::Off,
                 },
             }]
         };
@@ -816,6 +900,7 @@ mod tests {
         let review = PullRequestState::Open {
             mergeable: Mergeable::Yes,
             waits_for: OriginWait::Review,
+            auto_merge: false,
         };
         origin.forge.set_state(&pull_request, review);
         origin.ask_forge();
@@ -826,6 +911,40 @@ mod tests {
             .set_state(&pull_request, PullRequestState::Closed);
         origin.ask_forge();
         origin.merges_are(Vec::new()).await;
+    }
+
+    #[tokio::test]
+    async fn auto_merge_the_origin_refuses_waits_and_is_turned_on_once_the_origin_allows_it() {
+        let mut origin = AtOrigin::with("auto_merge = true\n", "").await;
+        let refused = "GraphQL: Auto merge is not allowed for this repository";
+        origin.forge.refuse_auto_merge(Some(refused));
+        let (item, _) = origin.approved("work").await;
+        let pull_request = origin.opened(1).await[0].pull_request.clone();
+        let at_origin = |auto_merge| {
+            vec![MergeProgress {
+                item,
+                step: MergeStep::AtOrigin {
+                    url: pull_request.url.clone(),
+                    waits_for: OriginWait::Origin,
+                    auto_merge,
+                },
+            }]
+        };
+        let why = format!("`gh pr merge 1 --auto --merge` failed: {refused}");
+        origin
+            .merges_are(at_origin(AutoMerge::Refused { why: why.clone() }))
+            .await;
+        // Asked again, it still refuses: the pull request keeps waiting on the principal.
+        origin.ask_forge();
+        origin
+            .merges_are(at_origin(AutoMerge::Refused { why }))
+            .await;
+        assert!(!origin.forge.pull_requests()[0].auto_merge);
+
+        origin.forge.refuse_auto_merge(None);
+        origin.ask_forge();
+        origin.merges_are(at_origin(AutoMerge::On)).await;
+        assert!(origin.forge.pull_requests()[0].auto_merge);
     }
 
     #[tokio::test]

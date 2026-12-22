@@ -1309,12 +1309,19 @@ fn marking_the_mentions_read_up_to_a_comment_leaves_a_later_mention_waiting() {
 impl Scene {
     /// Sets `[merge] mode = "origin"`.
     fn origin_mode(&mut self) {
+        self.origin_mode_with("");
+    }
+
+    /// Merge mode `origin`, with `more` keys of `[merge]`.
+    fn origin_mode_with(&mut self, more: &str) {
         // As the fixture's: `review = "none"`, so tasks need no review.
         let source = crate::policy::DEFAULT_POLICY_TOML
             .replace("review = \"manual\"\n", "review = \"none\"\n")
             .replace(
                 "mode = \"local\"",
-                "mode = \"origin\"\nrepository = \"git@github.com:owner/repo.git\"",
+                &format!(
+                    "mode = \"origin\"\nrepository = \"git@github.com:owner/repo.git\"\n{more}"
+                ),
             );
         let fixture = &self.fixture;
         let body = fixture.policy_set(&self.state, 0, self.clock + 1, &fixture.founder, &source);
@@ -1343,7 +1350,38 @@ fn open(mergeable: Mergeable) -> Option<PullRequestState> {
     Some(PullRequestState::Open {
         mergeable,
         waits_for: OriginWait::Origin,
+        auto_merge: false,
     })
+}
+
+#[test]
+fn auto_merge_is_turned_on_while_the_policy_wants_it_and_the_origin_does_not_have_it() {
+    let mut scene = Scene::new();
+    scene.origin_mode_with("auto_merge = true");
+    let task = scene.approved();
+    let work = OriginWork {
+        item: task,
+        commit: commit(),
+    };
+    let after = |mergeable, auto_merge| {
+        let found = at_origin(
+            Some(PullRequestState::Open {
+                mergeable,
+                waits_for: OriginWait::Merge,
+                auto_merge,
+            }),
+            Some(commit()),
+        );
+        scene.state.after_pull_request(work, &found)
+    };
+    for mergeable in [Mergeable::Yes, Mergeable::Unknown] {
+        assert_eq!(after(mergeable, false), AfterPullRequest::TurnOnAutoMerge);
+        assert_eq!(after(mergeable, true), AfterPullRequest::Nothing);
+    }
+    assert!(matches!(
+        after(Mergeable::Conflicting, false),
+        AfterPullRequest::Conflicts { .. }
+    ));
 }
 
 #[test]

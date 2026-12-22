@@ -238,7 +238,8 @@ impl Forge for GhCli {
             "view",
             &pull_request.number.to_string(),
             &format!("--repo={}", self.repository),
-            "--json=state,mergeable,mergeCommit,mergeStateStatus,reviewDecision,statusCheckRollup",
+            "--json=state,mergeable,mergeCommit,mergeStateStatus,reviewDecision,statusCheckRollup,\
+             autoMergeRequest",
         ];
         let viewed: ViewedPullRequest = self.run_json(&args)?;
         let unexpected = || ForgeError::UnexpectedOutput {
@@ -253,6 +254,7 @@ impl Forge for GhCli {
                     ViewedMergeable::Unknown => Mergeable::Unknown,
                 },
                 waits_for: viewed.waits_for(),
+                auto_merge: viewed.auto_merge_request.is_some(),
             },
             ViewedState::Merged => {
                 let commit = viewed.merge_commit.as_ref().ok_or_else(unexpected)?;
@@ -351,7 +353,7 @@ struct ListedPullRequest {
 }
 
 /// `gh pr view --json state,mergeable,mergeCommit,mergeStateStatus,reviewDecision,
-/// statusCheckRollup`.
+/// statusCheckRollup,autoMergeRequest`.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ViewedPullRequest {
@@ -365,6 +367,10 @@ struct ViewedPullRequest {
     review_decision: Option<String>,
     #[serde(default)]
     status_check_rollup: Vec<ViewedCheck>,
+    /// Who turned auto-merge on and how it merges; null while it is off. Only whether it is
+    /// there is read.
+    #[serde(default)]
+    auto_merge_request: Option<serde::de::IgnoredAny>,
 }
 
 impl ViewedPullRequest {
@@ -598,7 +604,29 @@ mod tests {
                 PullRequestState::Open {
                     mergeable: expected,
                     waits_for: OriginWait::Origin,
+                    auto_merge: false,
                 }
+            );
+        }
+    }
+
+    #[test]
+    fn an_open_pull_request_says_whether_auto_merge_is_on() {
+        for (request, expected) in [
+            ("null", false),
+            (
+                r#"{"mergeMethod":"MERGE","enabledBy":{"login":"ada"}}"#,
+                true,
+            ),
+        ] {
+            let state = view(&format!(
+                r#"{{"mergeCommit":null,"mergeable":"MERGEABLE","state":"OPEN",
+                    "autoMergeRequest":{request}}}"#
+            ))
+            .unwrap();
+            assert!(
+                matches!(state, PullRequestState::Open { auto_merge, .. } if auto_merge == expected),
+                "{request}: {state:?}"
             );
         }
     }
@@ -643,6 +671,7 @@ mod tests {
                 PullRequestState::Open {
                     mergeable: Mergeable::Yes,
                     waits_for: expected,
+                    auto_merge: false,
                 },
                 "{merge_state}, {review}, {checks}"
             );

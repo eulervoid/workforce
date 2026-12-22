@@ -25,6 +25,7 @@ fn pull_request(number: u8, waits_for: OriginWait, waits_on_you: bool) -> PullRe
         url: url(number),
         waits_for,
         waits_on_you,
+        auto_merge_refused: None,
     }
 }
 
@@ -153,6 +154,7 @@ fn the_snapshot_has_what_waits_at_the_origin_and_the_item_says_it_in_its_notices
         step: MergeStep::AtOrigin {
             url: url(number),
             waits_for,
+            auto_merge: wf_daemon::AutoMerge::Off,
         },
     };
     let merges = [

@@ -1352,7 +1352,11 @@ reach each other (below). The origin's target is the truth, and `<wf>/git` mirro
   the origin and opens a pull request into the target with the `gh` CLI (wf reaches the forge only
   through it): titled `#<task>: <title>`, with the task's body and a line naming the reviewed commit
   and who approved it. It comments the pull request's URL on the task as `@daemon`, once, and turns
-  on the origin's auto-merge if `[merge] auto_merge` says so.
+  on the origin's auto-merge if `[merge] auto_merge` says so: right after it opens the pull request,
+  and on each pass after that while the forge says it is off (`gh pr view`'s `autoMergeRequest`),
+  as when turning it on failed. A forge that cannot be asked is the fault of the machine below; one
+  that refuses it (a repository that does not allow auto-merge, say) leaves the pull request
+  waiting on the principal, with what the forge said, until it merges or auto-merge goes on.
 * `wf status` on a device that may make merges flags it when `gh` is missing there or has no
   account (`gh auth token` fails); it does not ask GitHub.
 * No checks run at the merge: the origin's decide. `[[merge.check]]` still runs at submission.
@@ -1377,8 +1381,9 @@ reach each other (below). The origin's target is the truth, and `<wf>/git` mirro
     `reviewDecision` and whether a check of `statusCheckRollup` failed, not which. It answers
     `Call::Merges` with it as `AtOrigin`, which `wf inbox`, `wf status`, `wf task show` and the
     dashboard read: *waits at origin*. What does not move on by itself waits on the principal, an
-    `at_origin` entry of `wf inbox` with the URL: all but the origin's own work, and a pull request
-    that may merge while `auto_merge` is off.
+    `at_origin` entry of `wf inbox` with the URL: all but the origin's own work, a pull request
+    that may merge while auto-merge is off at the origin, whatever `auto_merge` says, and one whose
+    auto-merge the origin refused.
 * **The origin decides.** A pull request merged at the origin ends as `Merged` also for work that
   was not approved in wf, as when someone merges it by hand after a conflict sent the task back:
   the device follows the pull request of every open, active or in-review task that had a merge

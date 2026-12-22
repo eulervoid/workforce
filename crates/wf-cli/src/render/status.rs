@@ -208,6 +208,7 @@ mod tests {
             url: "https://github.com/owner/repo/pull/12".to_string(),
             waits_for,
             waits_on_you,
+            auto_merge_refused: None,
         };
         let view = StatusView {
             at_origin: vec![

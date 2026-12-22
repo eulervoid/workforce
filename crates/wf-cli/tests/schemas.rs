@@ -232,6 +232,7 @@ fn a_pull_request_at_the_origin() {
         step: wf_daemon::MergeStep::AtOrigin {
             url: "https://github.com/owner/repo/pull/12".to_string(),
             waits_for: wf_core::lifecycle::OriginWait::Review,
+            auto_merge: wf_daemon::AutoMerge::Off,
         },
     }];
     let TaskEntry::Live(item) = state.task(task).unwrap() else {
