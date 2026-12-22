@@ -236,6 +236,59 @@ pub fn restarted_text(
     text
 }
 
+/// The first prompt of a session that goes on in the conversation of the task's previous work
+/// session, whose work came back: that it did, the open change requests, and what else was
+/// written for it and is `untold`.
+pub fn came_back_text(
+    state: &State,
+    session: SessionId,
+    untold: &Untold,
+    sources: &impl Sources,
+) -> String {
+    let mut text = String::from(
+        "The work you submitted came back. You go on with it in this conversation, as a new \
+         session, in the same repository and on the same branch.\n\n",
+    );
+    if let Some(folded) = state.session(session)
+        && let Some(TaskEntry::Live(item)) = state.task(folded.task())
+    {
+        let change_requests = open_change_requests(state, item, sources);
+        if !change_requests.is_empty() {
+            let _ = write!(
+                text,
+                "## Open change requests\n\nResolve every one before you submit: \
+                 `wf comment {} \"<what you did>\" --resolve <id>`\n\n",
+                HashId::short(&item.id())
+            );
+            open_comments(&mut text, &change_requests);
+        }
+        let others = Untold {
+            comments: untold
+                .comments
+                .iter()
+                .filter(|written| {
+                    change_requests
+                        .iter()
+                        .all(|request| request.comment != written.comment.short())
+                })
+                .copied()
+                .collect(),
+            body: untold.body,
+        };
+        let lines = told_lines(state, item.id(), &others, sources);
+        if !lines.is_empty() {
+            text.push_str("## Written for you since\n");
+            lines.iter().for_each(|line| text.push_str(line));
+            text.push_str("\n\n");
+        }
+    }
+    text.push_str(
+        "`wf work brief` shows the item as it is now. Work and finish as before: commit, then \
+         `wf work submit --note \"<what the reviewer should know>\"`.",
+    );
+    text
+}
+
 /// The prompt at the end of a turn, `prompt`, after what was written for `session` and is
 /// `untold`.
 pub fn with_untold(

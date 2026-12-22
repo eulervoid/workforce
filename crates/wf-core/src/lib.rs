@@ -7,6 +7,7 @@ pub mod body;
 pub mod brief;
 pub mod claims;
 pub mod commits;
+pub mod continuation;
 pub mod crdt;
 pub mod dispatch;
 pub mod encoding;

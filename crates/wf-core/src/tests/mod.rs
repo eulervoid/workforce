@@ -2,6 +2,7 @@ mod activity;
 mod bundles;
 mod claims;
 mod comments;
+mod continuation;
 mod convergence;
 mod devices;
 mod dispatch;

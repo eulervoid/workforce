@@ -1619,3 +1619,46 @@ fn a_parked_session_stays_parked_while_its_bundle_is_not_open() {
         TurnOutcome::Continue
     );
 }
+
+#[test]
+fn a_session_that_continues_is_told_the_change_requests_and_what_the_conversation_has_not() {
+    use crate::brief::came_back_text;
+    let mut scene = Scene::new();
+    let mut texts = Texts(Default::default());
+    let task = scene.item(create("work"));
+    let first = scene.start(task);
+    scene.say(&mut texts, comment(task, "in the brief"), "in the brief");
+    let told = scene.state.told_in_brief(first);
+    scene.say_as_agent(&mut texts, first, comment(task, "my report"), "my report");
+    scene.say_as_agent(
+        &mut texts,
+        first,
+        edit(task, crate::event::Change::Body("My body.".into())),
+        "",
+    );
+    scene.submit(first);
+    scene.say(&mut texts, change_request(task, "use serde"), "use serde");
+    scene.say(&mut texts, comment(task, "nice names"), "nice names");
+    let second = scene.start(task);
+
+    let told = scene.state.told_in_conversation(first, told);
+    let untold = scene.state.untold(second, &told);
+    let text = came_back_text(&scene.state, second, &untold, &texts);
+    assert!(
+        text.starts_with("The work you submitted came back."),
+        "{text}"
+    );
+    assert_eq!(text.matches("use serde").count(), 1, "{text}");
+    let (requests, since) = text.split_once("## Written for you since").unwrap();
+    assert!(
+        requests.contains("## Open change requests") && requests.contains(": use serde"),
+        "{text}"
+    );
+    assert!(since.contains(": nice names"), "{text}");
+    for known in ["in the brief", "my report", "My body."] {
+        assert!(!text.contains(known), "the agent knows {known}: {text}");
+    }
+    let mut now_told = told;
+    now_told.extend(untold.told());
+    assert!(scene.state.untold(second, &now_told).is_empty());
+}

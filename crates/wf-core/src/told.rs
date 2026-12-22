@@ -166,6 +166,27 @@ impl State {
         }
     }
 
+    /// What a session that goes on in the conversation of `previous` was told already, when that
+    /// was `told`: the same, and what `previous` wrote itself, its own body of the item included.
+    pub fn told_in_conversation(&self, previous: SessionId, mut told: Told) -> Told {
+        for item in self.live_tasks() {
+            let own = item
+                .item()
+                .comments()
+                .iter()
+                .filter(|(_, comment)| comment.session() == Some(previous))
+                .map(|(id, _)| *id);
+            told.comments.extend(own);
+        }
+        if let Some(folded) = self.session(previous)
+            && let Some(TaskEntry::Live(item)) = self.task(folded.task())
+            && *item.item().body_by() == folded.actor()
+        {
+            told.body = Some(item.item().body_version());
+        }
+        told
+    }
+
     /// What `session` counts as told when only the time of its last prompt, `prompted_ms`, is
     /// known: every comment for it written until then, and the body of its item if it was written
     /// until then.
