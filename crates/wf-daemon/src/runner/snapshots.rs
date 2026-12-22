@@ -378,4 +378,50 @@ mod tests {
         assert_eq!(find_snapshot(&lines, taken(comment(9))), None);
         assert_eq!(find_snapshot("not an entry\n", taken(comment(1))), None);
     }
+
+    fn from_agent(message: serde_json::Value) -> TranscriptEntry {
+        TranscriptEntry {
+            at: Timestamp::UNIX_EPOCH,
+            direction: Direction::FromAgent,
+            message,
+        }
+    }
+
+    #[test]
+    fn a_blocker_in_v2_finds_the_last_snapshot_before_the_next_prompt() {
+        // In v2 the prompt's response only accepts it and the turn ends with an `idle`, of the
+        // session or of a subagent's; a resumed session goes `idle` before it is prompted.
+        let session = SessionId::from(EventId::of(b"session"));
+        let idle = |session: &str| {
+            from_agent(serde_json::json!({"method": "session/update", "params": {
+                "sessionId": session,
+                "update": {"sessionUpdate": "state_update", "state": "idle", "stopReason": "end_turn"},
+            }}))
+        };
+        let lines = transcript(&[
+            to_agent(
+                serde_json::json!({"id": 1, "method": "session/prompt", "params": {"sessionId": "s"}}),
+            ),
+            from_agent(serde_json::json!({"id": 1, "result": {"messageId": "m"}})),
+            snapshot_at(SnapshotPoint::Comment(comment(1)), 1),
+            idle("s-child"),
+            snapshot_at(SnapshotPoint::Block, 2),
+            idle("s"),
+            snapshot_at(SnapshotPoint::TurnEnd, 3),
+            to_agent(
+                serde_json::json!({"id": 2, "method": "session/resume", "params": {"sessionId": "s"}}),
+            ),
+            idle("s"),
+            from_agent(serde_json::json!({"id": 2, "result": {}})),
+            to_agent(
+                serde_json::json!({"id": 3, "method": "session/prompt", "params": {"sessionId": "s"}}),
+            ),
+            snapshot_at(SnapshotPoint::TurnEnd, 4),
+        ]);
+        let parked = CommentSnapshot::Parked {
+            session,
+            blocker: comment(1),
+        };
+        assert_eq!(find_snapshot(&lines, parked), found(3));
+    }
 }
