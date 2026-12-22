@@ -27,7 +27,9 @@ wf session deny <session>        # refuse it
 ```
 
 Without a session id, both commands offer the pending requests to pick from at a terminal. In the
-dashboard, `a` allows and `d` denies the selected request.
+dashboard, `a` allows and `d` denies the selected request. The item of the request shows it in full
+at its top, and `a` allows only what is on screen there to its end: from a row that may cut the
+command short it opens the item, and a second `a` allows.
 
 ## The deciders
 

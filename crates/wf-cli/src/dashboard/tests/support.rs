@@ -727,6 +727,26 @@ pub(super) fn permit(answer: Permission) -> Option<Effect> {
     })
 }
 
+/// Presses `key`, which opens the coder's request rather than answer it unread, then presses it
+/// again with the request on screen.
+pub(super) fn read_then_press(app: &mut App, key: KeyCode) -> Option<Effect> {
+    screen(app, 60, 24);
+    assert_eq!(press(app, key), None);
+    show_requests_item(app, String::new());
+    screen(app, 60, 24);
+    press(app, key)
+}
+
+/// Brings the item the coder's request is about into view, with `text`, once it is open.
+pub(super) fn show_requests_item(app: &mut App, text: String) {
+    let Some(Detail::Item(item)) = app.wanted().detail else {
+        panic!("no item is open: {:?}", app.wanted().detail);
+    };
+    let mut snapshot = app.snapshot.clone();
+    snapshot.in_view = Some(item_in_view(item, text, None));
+    app.refresh(snapshot);
+}
+
 /// The row of the latest event, where a tip shows.
 pub(super) const LATEST: u16 = 22;
 

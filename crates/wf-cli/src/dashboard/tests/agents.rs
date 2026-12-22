@@ -1,7 +1,7 @@
 //! Dashboard tests: agents.
 
 use super::support::*;
-use crate::dashboard::app::{AgentRow, App, Effect, NowRow, Wheel};
+use crate::dashboard::app::{AgentRow, App, NowRow, Wheel};
 use crate::dashboard::snapshot::{Detail, Listing, Snapshot};
 use ratatui::crossterm::event::KeyCode;
 use wf_core::id::{SessionId, TaskId};
@@ -27,12 +27,10 @@ fn the_agents_tab_lists_each_agent_with_its_sessions() {
     );
     // The keys of a session work here too.
     assert_eq!(
-        press(&mut app, KeyCode::Char('a')),
-        Some(Effect::Permit {
-            request: coders_request(),
-            answer: Permission::Allow
-        })
+        read_then_press(&mut app, KeyCode::Char('a')),
+        permit(Permission::Allow)
     );
+    press(&mut app, KeyCode::Esc);
     press(&mut app, KeyCode::Char('G'));
     press(&mut app, KeyCode::Char('k'));
     // A session that ended cannot be stopped.
@@ -72,6 +70,8 @@ fn the_wheel_moves_what_is_under_the_pointer() {
     // The coder's permission request is selected, beside it the coder's item.
     let parse = app.snapshot.working[0].item;
     app.refresh(with_long_item(snapshot(), parse));
+    // The first three rows of it are the request.
+    app.wheel(100, Wheel::Down);
     app.wheel(100, Wheel::Down);
     assert_eq!(top_of_detail(&mut app, 130), "line 4");
     assert!(app.list_has_keys());

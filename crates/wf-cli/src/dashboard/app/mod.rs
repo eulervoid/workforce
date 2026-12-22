@@ -327,6 +327,9 @@ pub struct App {
     /// The link, button or tab under the pointer, as last drawn.
     pub hovered: Option<Hovered>,
     pub unconfirmed_allow: Option<UnconfirmedAllow>,
+    /// The permission request whose text is on screen to its end, as last drawn: the only one `a`
+    /// allows.
+    pub readable_request: Option<Request>,
     pub left_button: LeftButton,
     /// The text selected in the detail on screen, until a press, esc or another detail.
     pub selection: Option<TextSelection>,
@@ -380,6 +383,7 @@ impl App {
             pointer: None,
             hovered: None,
             unconfirmed_allow: None,
+            readable_request: None,
             left_button: LeftButton::Up,
             selection: None,
             terminal_focused: true,
@@ -1108,6 +1112,7 @@ impl App {
             None => {}
         }
         self.hovered = drawn.hovered;
+        self.readable_request = drawn.request;
         if let Some(list_top) = drawn.list_top
             && let Some(panes) = self.panes_mut()
         {
@@ -1336,8 +1341,10 @@ impl App {
                     InboxEntry::Blocker { item, .. }
                     | InboxEntry::Review { item, .. }
                     | InboxEntry::AtOrigin { item, .. } => item.id == id,
-                    InboxEntry::Permission { .. }
-                    | InboxEntry::Notice { .. }
+                    InboxEntry::Permission { item, .. } => {
+                        item.as_ref().is_some_and(|item| item.id == id)
+                    }
+                    InboxEntry::Notice { .. }
                     | InboxEntry::MachineFault { .. }
                     | InboxEntry::LostPush { .. }
                     | InboxEntry::UnrelatedTarget { .. }
@@ -1460,6 +1467,31 @@ impl App {
                     .flat_map(|agent| agent.sessions.iter()),
             )
             .find(|info| info.id == session)
+    }
+
+    /// Opens where `request` can be read: its item, from the top, or its session without one.
+    fn open_request(&mut self, request: Request) {
+        let Some(detail) = self
+            .snapshot
+            .waiting
+            .iter()
+            .find(|entry| entry.request() == Some(request))
+            .and_then(|entry| self.detail_of(&NowRow::Waiting(entry.key())))
+        else {
+            return;
+        };
+        if self.detail_for_keys().as_ref() == Some(&detail) {
+            self.status = Some(Status::ActionFailed {
+                error: "read the request to its end, then answer it".to_owned(),
+                at_ms: self.snapshot.now_ms,
+            });
+        }
+        self.open(detail.clone());
+        if let Some(opened) = self.stack_mut().last_mut()
+            && opened.detail == detail
+        {
+            opened.scroll = detail.start();
+        }
     }
 
     /// The item whose work `D` shows: of a review waiting, or of the item keys.

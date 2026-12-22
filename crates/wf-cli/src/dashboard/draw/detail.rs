@@ -26,6 +26,7 @@ use crate::dashboard::transcript_lines::{EntryCursor, Extent, MARKS, TranscriptL
 use crate::theme;
 use crate::transcript::Transcript;
 use crate::view::SessionStatus;
+use wf_core::id::TaskId;
 use wf_core::session::EndReason;
 use wf_daemon::proto::TranscriptCopy;
 
@@ -58,8 +59,28 @@ pub(super) fn draw_detail(
             let Some(InView::Item { text, .. }) = in_view else {
                 return;
             };
-            let text = ansi_text(text);
+            let mut text = ansi_text(text);
+            let asked = request_of(
+                app,
+                |entry| matches!(entry, InboxEntry::Permission { item: Some(item), .. } if item.id == *id),
+            );
+            let mut asked_rows = 0;
+            if let Some(asked) = &asked {
+                let lines = asked.lines();
+                let width = usize::from(padded(body).width).max(1);
+                asked_rows = lines
+                    .iter()
+                    .map(|line| break_line(line.clone(), width, BreakAt::Edge).len())
+                    .sum();
+                text.lines
+                    .splice(0..0, lines.into_iter().chain([Line::default()]));
+            }
             let shown = draw_scrolled(frame, text, opened.scroll, body, app.base, selection);
+            // A long request goes on as the text scrolls: it was read once its last row shows.
+            let on_screen = shown.scroll.top()..shown.scroll.top() + usize::from(body.height);
+            drawn.request = asked
+                .filter(|_| on_screen.contains(&(asked_rows - 1)))
+                .map(|asked| asked.request);
             (DrawnDetail::Text(shown.scroll), shown, Some(*id))
         }
         Detail::Bundle(_) => {
@@ -90,7 +111,7 @@ pub(super) fn draw_detail(
             let Some(InView::Session { info, successor }) = in_view else {
                 return;
             };
-            let (detail, shown) = draw_session(
+            let (detail, shown, request) = draw_session(
                 frame,
                 app,
                 info,
@@ -100,6 +121,7 @@ pub(super) fn draw_detail(
                 spots,
                 selection,
             );
+            drawn.request = request;
             (detail, shown, Some(info.item))
         }
         // Code is no text with links in it.
@@ -305,9 +327,74 @@ fn no_transcript(session: &SessionInfo, copy: Option<&TranscriptCopy>) -> String
     }
 }
 
+/// A permission request to be read before it is answered.
+struct AskedFor<'a> {
+    request: Request,
+    agent: &'a str,
+    item: Option<TaskId>,
+    /// The command or call, whole, with characters that would not show written out.
+    what: String,
+}
+
+/// The first permission request that waits among the entries `about` picks: the one the keys
+/// answer.
+fn request_of(app: &App, about: impl Fn(&InboxEntry) -> bool) -> Option<AskedFor<'_>> {
+    app.snapshot
+        .waiting
+        .iter()
+        .filter(|entry| about(entry))
+        .find_map(|entry| {
+            let InboxEntry::Permission {
+                agent, item, what, ..
+            } = entry
+            else {
+                return None;
+            };
+            Some(AskedFor {
+                request: entry.request()?,
+                agent,
+                item: item.as_ref().map(|item| item.id),
+                what: written_out(what),
+            })
+        })
+}
+
+/// `text` with its control characters written out, but for its line breaks: they would be left out
+/// on screen, and what is allowed is to be read as it is.
+fn written_out(text: &str) -> String {
+    text.chars()
+        .flat_map(|character| {
+            let (kept, escaped) = if character.is_control() && character != '\n' {
+                (None, Some(character.escape_default()))
+            } else {
+                (Some(character), None)
+            };
+            kept.into_iter().chain(escaped.into_iter().flatten())
+        })
+        .collect()
+}
+
+impl AskedFor<'_> {
+    /// The request in full, above the text of its item.
+    fn lines(&self) -> Vec<Line<'static>> {
+        let mut lines = vec![Line::from(vec![
+            themed("? ", theme::attention().bold()),
+            themed(self.agent.to_owned(), theme::agent()),
+            Span::raw(" wants:"),
+        ])];
+        lines.extend(
+            self.what
+                .lines()
+                .map(|line| Line::from(format!("  {line}"))),
+        );
+        lines
+    }
+}
+
 /// Draws a session's transcript, with its permission request under it, or once it ended, that it
 /// did and the `successor` its item went on in, and the `selection` made in it; returns how it was
-/// drawn, and adds the answers to the request and the key to the successor to `spots`.
+/// drawn and the request if its text is on screen to its end, and adds the answers to the request
+/// and the key to the successor to `spots`.
 #[expect(
     clippy::too_many_arguments,
     reason = "what it draws, where, and what is selected of it"
@@ -321,7 +408,7 @@ pub(super) fn draw_session(
     body: Rect,
     spots: &mut Vec<Spot>,
     selection: Option<&TextSelection>,
-) -> (DrawnDetail, ShownText) {
+) -> (DrawnDetail, ShownText, Option<Request>) {
     let copy = app.transcript_copies.get(&session.id);
     let laid_out = app
         .transcripts
@@ -353,27 +440,32 @@ pub(super) fn draw_session(
     {
         open.push(dimmed(behind));
     }
-    let asks: Vec<(&str, Request)> = app
-        .snapshot
-        .waiting
+    let asked = request_of(app, |entry| {
+        entry
+            .request()
+            .is_some_and(|request| request.session == session.id)
+    });
+    let (allow_text, deny_text) = (ALLOW.text(), DENY.text());
+    let keys = [allow_text.as_str(), deny_text.as_str()].join(SEPARATOR);
+    // The request beside the keys, over at most half of the detail.
+    let mut asked_rows: Vec<Line> = asked
         .iter()
-        .filter_map(|entry| match entry {
-            InboxEntry::Permission {
-                session: asking,
-                what,
-                ..
-            } if *asking == session.id => Some((what.as_str(), entry.request()?)),
-            InboxEntry::Permission { .. }
-            | InboxEntry::Blocker { .. }
-            | InboxEntry::Review { .. }
-            | InboxEntry::Notice { .. }
-            | InboxEntry::MachineFault { .. }
-            | InboxEntry::LostPush { .. }
-            | InboxEntry::UnrelatedTarget { .. }
-            | InboxEntry::RewrittenOrigin { .. }
-            | InboxEntry::AtOrigin { .. } => None,
+        .flat_map(|asked| {
+            // The marker of the row, the indent and the space before the keys.
+            let taken = textwrap::core::display_width(&keys) + 5;
+            let width = usize::from(body.width).saturating_sub(taken).max(1);
+            format!("wants: {}", asked.what)
+                .lines()
+                .flat_map(|line| break_line(Line::from(line.to_owned()), width, BreakAt::Edge))
+                .collect::<Vec<_>>()
         })
         .collect();
+    let most_rows = usize::from(body.height / 2).max(1);
+    let cut = asked_rows.len() > most_rows;
+    asked_rows.truncate(most_rows);
+    if cut && let Some(last) = asked_rows.last_mut() {
+        last.push_span("…");
+    }
     let transcript = app.transcripts.get(&session.id);
     let bottom = context_line(
         transcript.and_then(Transcript::model),
@@ -385,7 +477,7 @@ pub(super) fn draw_session(
     };
     let [body, bar, ended_bar, context] = Layout::vertical([
         Constraint::Fill(1),
-        Constraint::Length(u16::from(!asks.is_empty())),
+        Constraint::Length(u16::try_from(asked_rows.len()).unwrap_or(u16::MAX)),
         Constraint::Length(u16::from(ended.is_some())),
         Constraint::Length(u16::from(bottom.is_some())),
     ])
@@ -411,27 +503,35 @@ pub(super) fn draw_session(
             (DrawnDetail::Text(scroll), shown)
         }
     };
-    if let Some((what, request)) = asks.first() {
-        let line = Line::from(vec![
-            themed("? ", theme::attention().bold()),
-            Span::raw(format!("wants: {what}")),
-        ]);
-        let (allow_text, deny_text) = (ALLOW.text(), DENY.text());
-        let keys = [allow_text.as_str(), deny_text.as_str()].join(SEPARATOR);
+    let mut readable = None;
+    if let Some(asked) = asked {
+        // A cut one is read on its item, if it has one.
+        readable = (!cut || asked.item.is_none()).then_some(asked.request);
+        let mut rows = asked_rows.into_iter();
+        let mut first = vec![themed("? ", theme::attention().bold())];
+        first.extend(rows.next().unwrap_or_default().spans);
         let row = RowLines::new(app, false, bar.width);
         let right = Line::from(themed(keys.clone(), theme::key()));
-        let first = row.lines(line.spans, Some(right), Vec::new()).remove(0);
+        let first = row.lines(first, Some(right), Vec::new()).remove(0);
         let allow = right_start(&first, &keys);
         let width = textwrap::core::display_width;
         let deny = allow + width(&allow_text) + width(SEPARATOR);
-        spots.push(button(
-            bar,
-            allow,
-            width(&allow_text),
-            Target::Allow(*request),
-        ));
-        spots.push(button(bar, deny, width(&deny_text), Target::Deny(*request)));
-        frame.render_widget(Paragraph::new(first), bar);
+        let first_row = Rect {
+            height: bar.height.min(1),
+            ..bar
+        };
+        for (start, text, target) in [
+            (allow, &allow_text, Target::Allow(asked.request)),
+            (deny, &deny_text, Target::Deny(asked.request)),
+        ] {
+            spots.push(button(first_row, start, width(text), target));
+        }
+        let rest = rows.map(|mut line| {
+            line.spans.insert(0, Span::raw("   "));
+            line
+        });
+        let lines: Vec<Line> = std::iter::once(first).chain(rest).collect();
+        frame.render_widget(Paragraph::new(lines), bar);
     }
     if let Some(reason) = ended {
         let mut line = vec![
@@ -472,7 +572,8 @@ pub(super) fn draw_session(
         }
         frame.render_widget(Paragraph::new(first), ended_bar);
     }
-    shown
+    let (detail, shown) = shown;
+    (detail, shown, readable)
 }
 
 /// Draws the lines of a transcript then `more`, as [`draw_lines`] does, each entry with the

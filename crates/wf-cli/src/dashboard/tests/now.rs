@@ -473,11 +473,13 @@ fn a_permission_request_is_answered_where_it_is_listed() {
     let mut app = app();
     let coder = SessionId::from_bytes([11; 32]);
     assert_eq!(
-        press(&mut app, KeyCode::Char('a')),
-        Some(Effect::Permit {
-            request: coders_request(),
-            answer: Permission::Allow
-        })
+        read_then_press(&mut app, KeyCode::Char('a')),
+        permit(Permission::Allow)
+    );
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(
+        press(&mut app, KeyCode::Char('d')),
+        permit(Permission::Deny)
     );
     // On the coder's working session as well.
     press(&mut app, KeyCode::Char('G'));
@@ -486,12 +488,10 @@ fn a_permission_request_is_answered_where_it_is_listed() {
     press(&mut app, KeyCode::Char('k'));
     assert_eq!(app.now.selection.get(), Some(&NowRow::Session(coder)));
     assert_eq!(
-        press(&mut app, KeyCode::Char('d')),
-        Some(Effect::Permit {
-            request: coders_request(),
-            answer: Permission::Deny
-        })
+        read_then_press(&mut app, KeyCode::Char('d')),
+        permit(Permission::Deny)
     );
+    press(&mut app, KeyCode::Esc);
     // The row opens the item, but `x` still stops its session.
     press(&mut app, KeyCode::Char('x'));
     assert!(matches!(app.prompt, Some(Prompt::Stop { session, .. }) if session == coder));

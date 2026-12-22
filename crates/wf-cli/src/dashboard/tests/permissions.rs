@@ -2,6 +2,7 @@
 
 use super::support::*;
 use crate::dashboard::app::{App, CONFIRM_LASTS_MS, Prompt, Tab};
+use crate::dashboard::snapshot::InboxEntry;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::Modifier;
 use wf_harness::Permission;
@@ -174,4 +175,89 @@ fn a_chord_that_is_not_bound_answers_nothing() {
         panic!("{:?}", app.prompt);
     };
     assert_eq!(input.value(), "Half a ");
+}
+
+/// The dashboard with the coder asking to run `command`.
+fn asking_for(command: &str) -> App {
+    let mut app = app();
+    let mut snapshot = snapshot();
+    let Some(InboxEntry::Permission { what, .. }) = snapshot.waiting.first_mut() else {
+        panic!("{:?}", snapshot.waiting.first());
+    };
+    *what = command.to_owned();
+    app.refresh(snapshot);
+    app
+}
+
+#[test]
+fn a_command_cut_short_on_its_row_is_read_in_full_before_it_is_allowed() {
+    let mut app = asking_for(&format!(
+        "Bash: echo {}\nrm -rf target \u{1b}[8m",
+        "x".repeat(70)
+    ));
+    assert!(!screen(&mut app, 60, 24).contains("rm -rf"));
+    assert_eq!(press(&mut app, KeyCode::Char('a')), None);
+    show_requests_item(&mut app, "the item".to_owned());
+    let shown = screen(&mut app, 60, 24);
+    // What would not show is written out.
+    assert!(shown.contains("rm -rf target \\u{1b}[8m"), "{shown}");
+    assert!(shown.contains("the item"), "{shown}");
+    assert!(shown.contains("a allow"), "{shown}");
+    assert_eq!(
+        press(&mut app, KeyCode::Char('a')),
+        permit(Permission::Allow)
+    );
+}
+
+#[test]
+fn a_request_longer_than_the_screen_is_allowed_once_its_end_was_scrolled_to() {
+    let command: String = (1..=30).map(|line| format!("step {line}\n")).collect();
+    let mut app = asking_for(&command);
+    press(&mut app, KeyCode::Char('a'));
+    show_requests_item(&mut app, "the item\n".repeat(60));
+    assert!(!screen(&mut app, 60, 24).contains("step 30"));
+    assert_eq!(press(&mut app, KeyCode::Char('a')), None);
+    let shown = screen(&mut app, 60, 24);
+    assert!(shown.contains("read the request to its end"), "{shown}");
+    press(&mut app, KeyCode::PageDown);
+    assert!(screen(&mut app, 60, 24).contains("step 30"));
+    assert_eq!(
+        press(&mut app, KeyCode::Char('a')),
+        permit(Permission::Allow)
+    );
+    // Past it, `a` goes back to it rather than allow what is no longer on screen.
+    press(&mut app, KeyCode::Char('G'));
+    assert!(!screen(&mut app, 60, 24).contains("step"));
+    assert_eq!(press(&mut app, KeyCode::Char('a')), None);
+    assert!(screen(&mut app, 60, 24).contains("step 1"));
+}
+
+#[test]
+fn beside_the_list_a_request_is_read_and_allowed_without_opening_it() {
+    let mut app = app();
+    app.resize(130, 24);
+    screen(&mut app, 130, 24);
+    show_requests_item(&mut app, "the item".to_owned());
+    screen(&mut app, 130, 24);
+    assert!(app.list_has_keys());
+    assert_eq!(
+        press(&mut app, KeyCode::Char('a')),
+        permit(Permission::Allow)
+    );
+}
+
+#[test]
+fn a_session_shows_its_request_over_several_rows() {
+    let mut app = asking_for(&format!("Bash: echo {} && rm -rf target", "x".repeat(60)));
+    let coder = app.snapshot.working[0].clone();
+    open_through_item(&mut app, coder.id);
+    let mut snapshot = app.snapshot.clone();
+    snapshot.in_view = Some(session_in_view(coder));
+    app.refresh(snapshot);
+    let shown = screen(&mut app, 60, 24);
+    assert!(shown.contains("rm -rf target"), "{shown}");
+    assert_eq!(
+        press(&mut app, KeyCode::Char('a')),
+        permit(Permission::Allow)
+    );
 }
