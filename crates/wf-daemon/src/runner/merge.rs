@@ -382,7 +382,7 @@ impl Daemon {
         }
         self.ensure_bare_repository(workforce, &loaded.storage)
             .await;
-        let target = policy.merge.target.clone();
+        let target = policy.merge.target.to_string();
         let comment = |body: String| {
             self.author(
                 loaded,

@@ -51,7 +51,7 @@ rand.workspace = true
 similar = "3.2"
 base64 = "0.22"
 textwrap = "0.16"
-strsim = "0.11"
+strsim.workspace = true
 cliclack = "0.5"
 ratatui = { version = "0.30", features = ["unstable-rendered-line-info"] }
 # The version ratatui uses, for its `osc52` feature: the dashboard copies a selection through the terminal.

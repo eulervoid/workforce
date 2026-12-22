@@ -499,5 +499,5 @@ impl Daemon {
 /// The branch that work merges into, as the policy says.
 fn target_of(state: &State) -> Result<String, SessionError> {
     let config = state.policy().ok_or(SessionError::NoPolicy)?;
-    Ok(config.policy.merge.target.clone())
+    Ok(config.policy.merge.target.to_string())
 }

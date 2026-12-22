@@ -10,6 +10,19 @@ wf policy edit                   # edit it in $VISUAL or $EDITOR, then apply it
 wf policy apply policy.toml      # replace it with a file
 ```
 
+`edit` and `apply` refuse a key wf does not know, at any level, and name the known key closest to
+it, so that a typo such as `[claim]` for `[claims]` does not leave the policy as it was without a
+word:
+
+```text
+this version of wf does not know `claim`; did you mean `claims`?
+```
+
+A policy already in the log is read with such keys, as a newer wf may have set them for what it
+knows: every machine goes on with what its version reads, and `wf status` names the keys it does
+not. Remove them with `wf policy edit` once no machine needs them, or update wf if a newer one set
+them.
+
 Changing it needs the principal key of an owner. What only one machine should do, such as running
 programs outside the agents' sandbox or calling paid APIs, goes in the
 [machine config](machine-config.md) instead.
@@ -204,7 +217,8 @@ waits for you.
 
 ## Merge
 
-`[merge] target` is the branch approved work is merged into, `main` by default. `mode = "local"`
+`[merge] target` is the branch approved work is merged into, `main` by default. It must be a name
+git accepts for a branch (`git check-ref-format --branch`), and must not start with `-`. `mode = "local"`
 merges in this repository; see [review-and-merge.md](review-and-merge.md#the-merge).
 
 Any machine of the workforce may merge, the first to claim the merge of an item. `[merge] requires`

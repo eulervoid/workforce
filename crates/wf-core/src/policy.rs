@@ -12,6 +12,10 @@ use crate::name::{
     ReviewStepName,
 };
 
+mod unknown_keys;
+
+pub use unknown_keys::UnknownKey;
+
 pub const DEFAULT_POLICY_TOML: &str = include_str!("default_policy.toml");
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -23,6 +27,8 @@ pub enum PolicyError {
          `recovery`"
     )]
     Types,
+    #[error("{}", unknown_keys::message(.0))]
+    UnknownKeys(Vec<UnknownKey>),
     #[error("built-in lane `{0}` is missing")]
     BuiltinLaneMissing(LaneName),
     #[error("`[tasks]` names the unknown lane `{0}`")]
@@ -65,7 +71,7 @@ pub enum PolicyError {
 
 /// What every task has unless it names its own: `[tasks]`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, default)]
+#[serde(default)]
 pub struct TaskConfig {
     pub lane: LaneName,
     pub review: ReviewLevelName,
@@ -161,13 +167,72 @@ impl std::fmt::Display for RemoteUrl {
     }
 }
 
+/// A local branch as git names it, such as `main` or `release/2.0`: what `git check-ref-format
+/// --branch` accepts. The target is given to `git` and `gh` as an argument, so a name such as
+/// `--force` would be read as an option, and one git refuses would fail every merge.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct BranchName(String);
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum BranchNameError {
+    #[error("a branch name must not be empty")]
+    Empty,
+    #[error("`{0}` is no branch name: it starts with `-`, which git would take for an option")]
+    LeadingDash(String),
+    #[error("`{name}` is no branch name: {reason}")]
+    Invalid { name: String, reason: String },
+}
+
+impl BranchName {
+    pub fn new(name: impl Into<String>) -> Result<Self, BranchNameError> {
+        let name = name.into();
+        if name.is_empty() {
+            return Err(BranchNameError::Empty);
+        }
+        if name.starts_with('-') {
+            return Err(BranchNameError::LeadingDash(name));
+        }
+        let full = format!("refs/heads/{name}");
+        if let Err(error) = gix_validate::reference::branch_name(full.as_str().into()) {
+            let reason = error.to_string().replacen("Reference name", "it", 1);
+            return Err(BranchNameError::Invalid { name, reason });
+        }
+        Ok(Self(name))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for BranchName {
+    type Error = BranchNameError;
+
+    fn try_from(name: String) -> Result<Self, BranchNameError> {
+        Self::new(name)
+    }
+}
+
+impl From<BranchName> for String {
+    fn from(name: BranchName) -> String {
+        name.0
+    }
+}
+
+impl std::fmt::Display for BranchName {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
 /// `[merge]`. A policy writes the mode as `mode = "local"` or `mode = "origin"`, with what only
 /// `origin` has (`repository`, `auto_merge`) beside it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MergeConfig {
     pub mode: MergeMode,
     /// The branch approved work is merged into.
-    pub target: String,
+    pub target: BranchName,
     /// What has to pass on the merge result: at submission in both modes, and before the target
     /// moves in `local`. In this order.
     pub checks: Vec<CheckConfig>,
@@ -177,8 +242,8 @@ pub struct MergeConfig {
 }
 
 impl MergeConfig {
-    fn default_target() -> String {
-        "main".to_string()
+    fn default_target() -> BranchName {
+        BranchName::new("main").expect("`main` is a branch name")
     }
 }
 
@@ -199,13 +264,13 @@ impl Default for MergeConfig {
 mod merge_config {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-    use super::{CheckConfig, MergeConfig, MergeMode, RemoteUrl};
+    use super::{BranchName, CheckConfig, MergeConfig, MergeMode, RemoteUrl};
     use crate::name::Requirement;
 
     #[derive(Serialize, Deserialize)]
     struct Binary {
         mode: MergeMode,
-        target: String,
+        target: BranchName,
         checks: Vec<CheckConfig>,
         requires: Vec<Requirement>,
     }
@@ -219,7 +284,6 @@ mod merge_config {
     }
 
     #[derive(Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
     struct Written {
         #[serde(default)]
         mode: ModeWord,
@@ -228,7 +292,7 @@ mod merge_config {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         auto_merge: Option<bool>,
         #[serde(default = "MergeConfig::default_target")]
-        target: String,
+        target: BranchName,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         requires: Vec<Requirement>,
         #[serde(rename = "check", default, skip_serializing_if = "Vec::is_empty")]
@@ -327,7 +391,6 @@ mod merge_config {
 
 /// How claims outlive the devices that hold them: `[claims]`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ClaimsConfig {
     /// A device not heard from for this long, such as `"3m"`, is gone, and what its sessions claim
     /// can be taken over.
@@ -354,7 +417,6 @@ impl Default for ClaimsConfig {
 
 /// A command that must pass on the merge result before work lands: `[[merge.check]]`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct CheckConfig {
     /// What the check is called where its result is shown, such as `clippy`. Unique.
     pub name: CommandName,
@@ -390,7 +452,6 @@ pub enum ReviewStep {
 /// approve before the next entry. Levels are listed from least to most strict. A level without
 /// entries needs no review. In policy text an entry of one step may be written as the step alone.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ReviewLevelConfig {
     pub name: ReviewLevelName,
     #[serde(deserialize_with = "review_steps::deserialize")]
@@ -407,6 +468,8 @@ pub struct ReviewLevelConfig {
 mod review_steps {
     use std::collections::BTreeSet;
 
+    use serde::de::value::{MapAccessDeserializer, SeqAccessDeserializer};
+    use serde::de::{self, MapAccess, SeqAccess, Visitor};
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
     use super::ReviewStep;
@@ -423,7 +486,6 @@ mod review_steps {
     }
 
     #[derive(Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
     struct AgentStep {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<ReviewStepName>,
@@ -432,24 +494,74 @@ mod review_steps {
         instructions: Option<String>,
     }
 
-    #[derive(Deserialize)]
-    enum PrincipalWord {
-        #[serde(rename = "principal")]
-        Principal,
+    /// The keys of an agent step, for naming the one an unknown key may have meant.
+    pub(super) fn agent_step_keys() -> &'static [&'static str] {
+        super::unknown_keys::fields_of::<AgentStep>()
     }
 
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Written {
-        Principal(PrincipalWord),
-        Agent(AgentStep),
+    /// A step as a policy writes it: `"principal"`, or an agent step as a table. A visitor rather
+    /// than an untagged enum, so that keys the step does not know are seen as such, by the
+    /// caller of [`Policy::parse`], instead of every form failing to match.
+    struct WrittenStep;
+
+    impl<'de> Visitor<'de> for WrittenStep {
+        type Value = ReviewStep;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+            formatter
+                .write_str("`\"principal\"` or an agent step such as `{ requires = [\"review\"] }`")
+        }
+
+        fn visit_str<E: de::Error>(self, word: &str) -> Result<ReviewStep, E> {
+            match word {
+                "principal" => Ok(ReviewStep::Principal),
+                other => Err(E::invalid_value(de::Unexpected::Str(other), &self)),
+            }
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<ReviewStep, A::Error> {
+            let AgentStep {
+                name,
+                requires,
+                instructions,
+            } = AgentStep::deserialize(MapAccessDeserializer::new(map))?;
+            Ok(ReviewStep::Agent {
+                name,
+                requires,
+                instructions,
+            })
+        }
     }
 
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Entry {
-        Group(Vec<ReviewStep>),
-        Single(ReviewStep),
+    /// An entry as a policy writes it: a list of steps that run at once, or one step alone.
+    struct WrittenEntry;
+
+    impl<'de> Visitor<'de> for WrittenEntry {
+        type Value = Vec<ReviewStep>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+            formatter.write_str("a review step, or a list of steps that run at once")
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, steps: A) -> Result<Vec<ReviewStep>, A::Error> {
+            Vec::deserialize(SeqAccessDeserializer::new(steps))
+        }
+
+        fn visit_str<E: de::Error>(self, word: &str) -> Result<Vec<ReviewStep>, E> {
+            WrittenStep.visit_str(word).map(|step| vec![step])
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Vec<ReviewStep>, A::Error> {
+            WrittenStep.visit_map(map).map(|step| vec![step])
+        }
+    }
+
+    struct Entry(Vec<ReviewStep>);
+
+    impl<'de> Deserialize<'de> for Entry {
+        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            deserializer.deserialize_any(WrittenEntry).map(Entry)
+        }
     }
 
     impl Serialize for ReviewStep {
@@ -501,18 +613,7 @@ mod review_steps {
                     Binary::Principal => ReviewStep::Principal,
                 });
             }
-            Ok(match Written::deserialize(deserializer)? {
-                Written::Principal(PrincipalWord::Principal) => ReviewStep::Principal,
-                Written::Agent(AgentStep {
-                    name,
-                    requires,
-                    instructions,
-                }) => ReviewStep::Agent {
-                    name,
-                    requires,
-                    instructions,
-                },
-            })
+            deserializer.deserialize_any(WrittenStep)
         }
     }
 
@@ -523,13 +624,7 @@ mod review_steps {
             return Vec::deserialize(deserializer);
         }
         let entries = Vec::<Entry>::deserialize(deserializer)?;
-        Ok(entries
-            .into_iter()
-            .map(|entry| match entry {
-                Entry::Group(steps) => steps,
-                Entry::Single(step) => vec![step],
-            })
-            .collect())
+        Ok(entries.into_iter().map(|Entry(steps)| steps).collect())
     }
 }
 
@@ -549,14 +644,13 @@ pub enum RecoveryStep {
 /// A named sequence of recovery steps: the first is taken after the first unsuccessful attempt,
 /// the second after the next, and so on. After the last step the principal decides.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct RecoveryLevelConfig {
     pub name: RecoveryLevelName,
     pub steps: Vec<RecoveryStep>,
 }
 
-/// Unknown top-level tables (`[transcripts]`, ...) are kept in the stored text but ignored here
-/// until a later milestone gives them meaning.
+/// Keys this version does not know are kept in the stored text but not read: see
+/// [`Policy::parse`] and [`Policy::parse_to_set`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Policy {
     /// The agent `wf session start` uses when none is given.
@@ -586,22 +680,35 @@ impl Policy {
         &DEFAULT_POLICY
     }
 
-    /// Parses and validates policy text.
+    /// Parses and validates policy text as the log holds it. Keys this version does not know are
+    /// left alone, as a newer version may set them: [`Policy::unknown_keys`] names them.
     pub fn parse(source: &str) -> Result<Policy, PolicyError> {
-        let policy: Policy =
-            toml::from_str(source).map_err(|error| PolicyError::Parse(error.to_string()))?;
-        /// Unknown tables are left for later versions, but this one meant something once.
-        #[derive(Deserialize)]
-        struct Removed {
-            types: Option<serde::de::IgnoredAny>,
+        Self::parse_with_unknown_keys(source).map(|(policy, _)| policy)
+    }
+
+    /// Parses and validates policy text that is about to be set. A key this version does not
+    /// know is refused, as it is likelier a typo than a key of a newer version.
+    pub fn parse_to_set(source: &str) -> Result<Policy, PolicyError> {
+        let (policy, unknown) = Self::parse_with_unknown_keys(source)?;
+        if !unknown.is_empty() {
+            return Err(PolicyError::UnknownKeys(unknown));
         }
-        let removed: Removed =
-            toml::from_str(source).map_err(|error| PolicyError::Parse(error.to_string()))?;
-        if removed.types.is_some() {
+        Ok(policy)
+    }
+
+    /// The keys of valid policy text that this version does not read.
+    pub fn unknown_keys(source: &str) -> Result<Vec<UnknownKey>, PolicyError> {
+        Self::parse_with_unknown_keys(source).map(|(_, unknown)| unknown)
+    }
+
+    fn parse_with_unknown_keys(source: &str) -> Result<(Policy, Vec<UnknownKey>), PolicyError> {
+        let (policy, unknown): (Policy, _) = unknown_keys::deserialize(source)
+            .map_err(|error| PolicyError::Parse(error.to_string()))?;
+        if unknown.iter().any(|key| key.path() == "types") {
             return Err(PolicyError::Types);
         }
         policy.validate()?;
-        Ok(policy)
+        Ok((policy, unknown))
     }
 
     pub fn review_level(&self, name: &ReviewLevelName) -> Option<&ReviewLevelConfig> {
@@ -708,6 +815,120 @@ mod tests {
         assert_eq!(&Policy::parse(&source).unwrap(), Policy::default_policy());
     }
 
+    /// The key each policy misspells, and the one it is reported with.
+    fn misspelled() -> Vec<(String, &'static str, Option<&'static str>)> {
+        let replace = |from: &str, to: &str| {
+            let source = DEFAULT_POLICY_TOML.replacen(from, to, 1);
+            assert_ne!(source, DEFAULT_POLICY_TOML, "{from}");
+            source
+        };
+        vec![
+            (
+                with_custom("[claim]\nlease = \"5m\"\n"),
+                "claim",
+                Some("claims"),
+            ),
+            (
+                with_custom("[[reviews]]\nname = \"x\"\nsteps = []\n"),
+                "reviews",
+                Some("review"),
+            ),
+            (
+                with_custom("[merg]\nmode = \"local\"\n"),
+                "merg",
+                Some("merge"),
+            ),
+            (
+                replace("[lanes.default]\n", "[lanes.default]\nclaims = []\n"),
+                "lanes.default.claims",
+                None,
+            ),
+            (
+                replace("lane = \"default\"", "lane = \"default\"\nlanes = 1"),
+                "tasks.lanes",
+                Some("lane"),
+            ),
+            (
+                replace("target = \"main\"", "target = \"main\"\ntarget_ = \"x\""),
+                "merge.target_",
+                Some("target"),
+            ),
+            (
+                replace("name = \"light\"\n", "name = \"light\"\nmax_round = 2\n"),
+                "review[1].max_round",
+                Some("max_rounds"),
+            ),
+            (
+                replace(
+                    "[{ requires = [\"review\"] }]",
+                    "[{ requires = [\"review\"], nme = \"a\" }]",
+                ),
+                "review[1].steps[0].nme",
+                Some("name"),
+            ),
+            (
+                replace(
+                    "steps = [{ requires = [\"review\", \"strong-model\"] }, \"principal\"]",
+                    "steps = [[{ requires = [\"review\"], instruction = \"\" }], \"principal\"]",
+                ),
+                "review[3].steps[0][0].instruction",
+                Some("instructions"),
+            ),
+            (
+                replace("name = \"diagnose\"\n", "name = \"diagnose\"\nstep = []\n"),
+                "recovery[2].step",
+                Some("steps"),
+            ),
+            (
+                with_custom(CHECKS).replace("timeout = \"20m\"", "timout = \"20m\""),
+                "merge.check[1].timout",
+                Some("timeout"),
+            ),
+        ]
+    }
+
+    #[test]
+    fn setting_a_policy_refuses_an_unknown_key_naming_the_closest_known_one() {
+        for (source, path, closest) in misspelled() {
+            let Err(PolicyError::UnknownKeys(keys)) = Policy::parse_to_set(&source) else {
+                panic!("{path} is not refused");
+            };
+            let found: Vec<(&str, Option<&str>)> =
+                keys.iter().map(|key| (key.path(), key.closest())).collect();
+            assert_eq!(found, [(path, closest)]);
+        }
+    }
+
+    #[test]
+    fn a_policy_of_the_log_is_read_with_its_unknown_keys() {
+        for (source, path, _) in misspelled() {
+            assert!(Policy::parse(&source).is_ok(), "{path}");
+            let unknown = Policy::unknown_keys(&source).unwrap();
+            assert_eq!(unknown.len(), 1, "{path}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_key_is_reported_with_where_it_is_and_what_was_meant() {
+        let message = |source: &str| Policy::parse_to_set(source).unwrap_err().to_string();
+        assert_eq!(
+            message(&with_custom("[claim]\nlease = \"5m\"\n")),
+            "this version of wf does not know `claim`; did you mean `claims`?"
+        );
+        assert!(
+            message(&with_custom("[assignment]\nmode = \"dispatch\"\n"))
+                .contains("`assignment`; known there are `default_agent`, `lanes`"),
+        );
+        assert!(
+            message(&DEFAULT_POLICY_TOML.replacen(
+                "[lanes.default]\n",
+                "[lanes.default]\nclaim = []\n",
+                1
+            ))
+            .contains("`lanes.default.claim`, in a table that has no keys yet"),
+        );
+    }
+
     #[test]
     fn types_are_refused() {
         let source = with_custom(
@@ -723,6 +944,19 @@ mod tests {
             "[lanes.default]\nclaim = [\"member\"]\ntypes = [\"task\"]",
         ) + "\n[assignment]\nmode = \"dispatch\"\nlease = \"30m\"\n";
         assert_eq!(&Policy::parse(&source).unwrap(), Policy::default_policy());
+        let unknown: Vec<String> = Policy::unknown_keys(&source)
+            .unwrap()
+            .iter()
+            .map(|key| key.path().to_string())
+            .collect();
+        assert_eq!(
+            unknown,
+            ["assignment", "lanes.default.claim", "lanes.default.types"]
+        );
+        assert!(matches!(
+            Policy::parse_to_set(&source),
+            Err(PolicyError::UnknownKeys(_))
+        ));
     }
 
     #[test]
@@ -758,7 +992,7 @@ mod tests {
     #[test]
     fn after_merge_commands_are_not_config_yet() {
         // `[[merge.after]]` and `[merge] after_device` are planned (SPEC section 10): until they
-        // run, a policy that names them is refused rather than read as if they did.
+        // run, setting a policy that names them is refused rather than read as if they did.
         let after_device =
             DEFAULT_POLICY_TOML.replace("[merge]\n", "[merge]\nafter_device = \"server\"\n");
         assert_ne!(after_device, DEFAULT_POLICY_TOML);
@@ -766,7 +1000,10 @@ mod tests {
             with_custom("[[merge.after]]\nname = \"deploy\"\nrun = [\"make\", \"deploy\"]\n");
         for source in [after_device, after] {
             assert!(
-                matches!(Policy::parse(&source), Err(PolicyError::Parse(_))),
+                matches!(
+                    Policy::parse_to_set(&source),
+                    Err(PolicyError::UnknownKeys(_))
+                ),
                 "{source}"
             );
         }
@@ -791,7 +1028,7 @@ mod tests {
                 auto_merge: true
             }
         );
-        assert_eq!(policy.merge.target, "main");
+        assert_eq!(policy.merge.target.as_str(), "main");
         assert_eq!(policy.merge.checks.len(), 2);
         assert_eq!(policy.merge.requires.len(), 1);
         let bytes = postcard::to_stdvec(&policy).unwrap();
@@ -841,6 +1078,32 @@ mod tests {
                 matches!(&error, PolicyError::Parse(message) if message.contains(says)),
                 "{keys}: {error}"
             );
+        }
+    }
+
+    #[test]
+    fn the_target_is_a_branch_name() {
+        let target = |name: &str| {
+            Policy::parse(
+                &DEFAULT_POLICY_TOML.replace("target = \"main\"", &format!("target = {name:?}")),
+            )
+            .map(|policy| policy.merge.target.to_string())
+        };
+        assert_eq!(target("release/2.0"), Ok("release/2.0".to_string()));
+        for refused in [
+            "--force",
+            "",
+            "a..b",
+            "with space",
+            "ends.lock",
+            "HEAD",
+            "a/",
+            "@{u}",
+        ] {
+            let Err(PolicyError::Parse(error)) = target(refused) else {
+                panic!("`{refused}` is taken for a branch name");
+            };
+            assert!(error.contains("branch name"), "{refused}: {error}");
         }
     }
 
@@ -1113,7 +1376,7 @@ timeout = \"20m\"
                 ("test", 2, Duration::from_secs(20 * 60))
             ]
         );
-        assert_eq!(policy.merge.target, "main");
+        assert_eq!(policy.merge.target.as_str(), "main");
         let bytes = postcard::to_stdvec(&policy).unwrap();
         assert_eq!(postcard::from_bytes::<Policy>(&bytes).unwrap(), policy);
     }
@@ -1174,8 +1437,8 @@ timeout = \"20m\"
             Err(PolicyError::Parse(_))
         ));
         assert!(matches!(
-            Policy::parse(&with_lease("lease = \"3m\"\nrenew = \"1m\"")),
-            Err(PolicyError::Parse(_))
+            Policy::parse_to_set(&with_lease("lease = \"3m\"\nrenew = \"1m\"")),
+            Err(PolicyError::UnknownKeys(_))
         ));
     }
 }

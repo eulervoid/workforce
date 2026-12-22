@@ -339,7 +339,7 @@ impl Workspace {
     /// lack of a checkout or a policy.
     pub fn target_tips(&self) -> Option<wf_vcs::TargetTips> {
         let (checkout, bare, merge) = self.target_repositories()?;
-        Some(wf_vcs::target_tips(checkout, &bare, &merge.target))
+        Some(wf_vcs::target_tips(checkout, &bare, merge.target.as_str()))
     }
 
     /// The checkout, wf's repository, the target, where the checkout's commits on it go, and how
@@ -355,9 +355,9 @@ impl Workspace {
         wf_vcs::TargetStanding,
     )> {
         let (checkout, bare, merge) = self.target_repositories()?;
-        let standing = wf_vcs::target_standing(checkout, &bare, &merge.target).ok()??;
+        let standing = wf_vcs::target_standing(checkout, &bare, merge.target.as_str()).ok()??;
         let upstream = wf_vcs::Upstream::from(&merge.mode);
-        Some((checkout, bare, &merge.target, upstream, standing))
+        Some((checkout, bare, merge.target.as_str(), upstream, standing))
     }
 
     /// The checkout, wf's repository and how the policy merges to the target. Nothing inside a

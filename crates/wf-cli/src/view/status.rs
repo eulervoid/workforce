@@ -14,6 +14,7 @@ use wf_core::identity::{Actor, DeviceKey};
 use wf_core::inbox::{InboxEntry, Waiting};
 use wf_core::item::{BundleState, TaskEntry, TaskState};
 use wf_core::name::{AgentName, ReviewStepName};
+use wf_core::policy::UnknownKey;
 use wf_core::session::HarnessFault;
 use wf_core::state::State;
 use wf_daemon::caches::CacheUsage;
@@ -112,6 +113,11 @@ pub enum Flag {
     UnreadablePolicy {
         error: String,
     },
+    /// Keys of the policy in effect this version does not read: set by a newer wf, or before
+    /// `wf policy apply` refused them.
+    UnknownPolicyKeys {
+        keys: Vec<UnknownKey>,
+    },
     /// A dependency of `from` on `to` that would close a cycle.
     IgnoredDependency {
         from: TaskId,
@@ -173,6 +179,7 @@ impl Flag {
             Flag::AgentWithoutLane { .. } => "agent without a lane",
             Flag::AgentWithoutDevice { .. } => "agent no device hosts",
             Flag::UnreadablePolicy { .. } => "unreadable policy",
+            Flag::UnknownPolicyKeys { .. } => "policy keys wf does not read",
             Flag::IgnoredDependency { .. } => "dependency cycle",
             Flag::Equivocation { .. } => "equivocation",
             Flag::InviteUsedTwice { .. } => "invite used twice",
@@ -213,6 +220,18 @@ impl Flag {
             Flag::UnreadablePolicy { error } => format!(
                 "this version of wf cannot read the policy set last ({error}), so it runs on the last one it could read; update wf, or replace the policy"
             ),
+            Flag::UnknownPolicyKeys { keys } => format!(
+                "this version of wf does not read {} {} of the policy",
+                if keys.len() == 1 {
+                    "the key"
+                } else {
+                    "the keys"
+                },
+                keys.iter()
+                    .map(|key| format!("`{}`", key.path()))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
             Flag::IgnoredDependency { from, to } => format!(
                 "dependency #{} -> #{} ignored: concurrent links formed a cycle",
                 from.short(),
@@ -245,7 +264,9 @@ impl Flag {
                 Some(format!("wf agent edit {agent} --lane default"))
             }
             Flag::AgentWithoutDevice { agent } => Some(format!("wf device edit --agent {agent}=1")),
-            Flag::UnreadablePolicy { .. } => Some("wf policy edit".to_string()),
+            Flag::UnreadablePolicy { .. } | Flag::UnknownPolicyKeys { .. } => {
+                Some("wf policy edit".to_string())
+            }
             Flag::InviteUsedTwice { .. } => Some("wf fork --exclude".to_string()),
             Flag::Fork { to, .. } => Some(format!("wf fork accept {to}")),
             Flag::InFinishedBundle { item, .. } => {
@@ -274,6 +295,7 @@ impl Flag {
             Flag::AgentWithoutLane { .. }
             | Flag::AgentWithoutDevice { .. }
             | Flag::UnreadablePolicy { .. }
+            | Flag::UnknownPolicyKeys { .. }
             | Flag::Equivocation { .. }
             | Flag::InviteUsedTwice { .. }
             | Flag::Fork { .. }
@@ -291,6 +313,10 @@ impl fmt::Display for Flag {
         };
         match self {
             Flag::UnreadablePolicy { .. } => write!(formatter, "{what} with `{command}`"),
+            Flag::UnknownPolicyKeys { .. } => write!(
+                formatter,
+                "{what}; update wf if a newer one set the policy, or remove what it does not read with `{command}`"
+            ),
             Flag::InviteUsedTwice { .. } => write!(formatter, "{what}; `{command}` removes one"),
             Flag::Fork { .. } => write!(formatter, "{what}; `{command}` follows it"),
             Flag::InFinishedBundle { .. } => {
@@ -688,6 +714,10 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
             error: wf_core::error_chain(&error),
         });
     }
+    let keys = state.unknown_policy_keys();
+    if !keys.is_empty() {
+        flagged.push(Flag::UnknownPolicyKeys { keys });
+    }
     for edge in graph.ignored() {
         flagged.push(Flag::IgnoredDependency {
             from: edge.from,
@@ -952,6 +982,52 @@ mod tests {
         assert_eq!(
             fork.to_string(),
             "@ada forked this workforce to w2; `wf fork accept w2` follows it"
+        );
+    }
+
+    #[test]
+    fn keys_of_the_policy_this_version_does_not_read_are_flagged() {
+        let fixture = Fixture::new(1);
+        let mut state = fixture.state();
+        let flagged = |state: &State| {
+            let view = status(
+                state,
+                &state.dependency_graph(),
+                StatusContext {
+                    machine_faults: &MachineFaults::default(),
+                    merges: &[],
+                    awaited: &[],
+                    own: Some(fixture.devices[0].key()),
+                    presence: None,
+                    now_ms: 0,
+                    daemon: true,
+                    waiting_on_you: 0,
+                    refolded: false,
+                    caches: None,
+                    checkout_target: None,
+                    inbox: &state.inbox(fixture.founder.key()),
+                    gh: None,
+                },
+            );
+            view.flagged
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(flagged(&state), Vec::<String>::new());
+        let newer = format!(
+            "{}\n[claim]\nlease = \"5m\"\n",
+            wf_core::policy::DEFAULT_POLICY_TOML
+        );
+        let body = fixture.policy_set(&state, 0, 2_000, &fixture.founder, &newer);
+        fixture.apply(&mut state, 0, 2_000, body);
+        assert_eq!(state.policy().unwrap().source, newer);
+        assert_eq!(
+            flagged(&state),
+            [
+                "this version of wf does not read the key `claim` of the policy; update wf if a \
+                 newer one set the policy, or remove what it does not read with `wf policy edit`"
+            ]
         );
     }
 

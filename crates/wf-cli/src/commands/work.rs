@@ -115,7 +115,7 @@ fn rebase_onto_target(workspace: &mut Workspace, session: SessionId) -> anyhow::
     let target = workspace
         .state()
         .policy()
-        .map(|config| config.policy.merge.target.clone())
+        .map(|config| config.policy.merge.target.to_string())
         .unwrap_or_default();
     let onto = workspace.target_commit()?;
     let chain = workspace.state().chain_commits();

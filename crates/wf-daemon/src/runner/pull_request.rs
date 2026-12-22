@@ -222,7 +222,7 @@ impl Daemon {
             return Ok(());
         };
         let (repository, auto_merge) = (repository.clone(), *auto_merge);
-        let target = policy.merge.target.clone();
+        let target = policy.merge.target.to_string();
         let tip = state.target();
         let principal = self.principal_of_device(&state)?;
         drop(state);

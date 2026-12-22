@@ -31,7 +31,7 @@ pub(super) fn followed_origin(state: &State, own: DeviceKey) -> Option<Followed>
     match &merge.mode {
         MergeMode::Origin { repository, .. } if state.may_merge(own) => Some(Followed {
             repository: repository.clone(),
-            target: merge.target.clone(),
+            target: merge.target.to_string(),
         }),
         MergeMode::Origin { .. } | MergeMode::Local => None,
     }
