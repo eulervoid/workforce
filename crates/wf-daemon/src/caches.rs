@@ -3,9 +3,9 @@
 //! cache only costs a cold build the next time.
 
 use std::collections::{BTreeSet, HashSet};
-use walkdir::os::unix::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
+use walkdir::os::unix::MetadataExt;
 
 use serde::{Deserialize, Serialize};
 

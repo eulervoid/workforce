@@ -13,7 +13,7 @@ use wf_core::autonomy::PermissionMode;
 use wf_core::inbox::InboxKind;
 use wf_core::name::AgentName;
 use wf_core::policy::CheckConfig;
-use wf_harness::Decider;
+use wf_harness::{Decider, Protocol};
 use wf_vcs::CommitSigning;
 
 #[derive(Debug, thiserror::Error)]
@@ -56,9 +56,29 @@ pub struct MachineConfig {
     pub check: CheckRunConfig,
     /// Without it, an agent starts in a new repository as wf made it.
     pub prepare: Option<PrepareConfig>,
+    #[serde(default)]
+    pub acp: AcpConfig,
     /// `[theme]` is the CLI's: the daemon accepts it and reads nothing from it.
     #[serde(default)]
     theme: serde::de::IgnoredAny,
+}
+
+/// How wf speaks to the harnesses on this machine: `[acp]`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AcpConfig {
+    /// The highest version of ACP to speak: with `"v2"`, an agent that offers only v1 is spoken
+    /// to in v1.
+    pub protocol: Protocol,
+}
+
+impl Default for AcpConfig {
+    /// v1, while v2 is in preview.
+    fn default() -> Self {
+        AcpConfig {
+            protocol: Protocol::V1,
+        }
+    }
 }
 
 /// How the checks of the policy run on this machine: `[check]`.
@@ -681,6 +701,15 @@ mod tests {
         assert_eq!(configured.merge_signing, MergeSigningConfig::Device);
         assert!(MachineConfig::parse("[commits]\nagent_signing = \"device\"\n").is_err());
         assert!(MachineConfig::parse("[commits]\nagent_signing = \"always\"\n").is_err());
+    }
+
+    #[test]
+    fn harnesses_are_spoken_to_in_acp_v1_unless_v2_is_chosen() {
+        let protocol = |text| MachineConfig::parse(text).ok().unwrap().acp.protocol;
+        assert_eq!(protocol(""), Protocol::V1);
+        assert_eq!(protocol("[acp]\nprotocol = \"v2\"\n"), Protocol::V2);
+        assert_eq!(protocol("[acp]\nprotocol = \"v1\"\n"), Protocol::V1);
+        assert!(MachineConfig::parse("[acp]\nprotocol = \"v3\"\n").is_err());
     }
 
     #[test]

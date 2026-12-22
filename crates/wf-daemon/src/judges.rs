@@ -187,6 +187,7 @@ impl WorkforceJudges {
             START_WITHIN,
             Launch {
                 agent: command,
+                protocol: machine_config.acp.protocol,
                 opening: Opening::New,
                 model: definition.model.clone(),
                 directory,
@@ -261,6 +262,7 @@ mod tests {
     async fn a_judge_whose_harness_never_answers_the_start_does_not_hold_the_request() {
         let launch = Launch {
             agent: wf_harness::AcpAgentConfig::new("sleep").arg("60"),
+            protocol: wf_harness::Protocol::V1,
             opening: Opening::New,
             model: None,
             directory: std::env::temp_dir(),

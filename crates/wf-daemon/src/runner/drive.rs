@@ -196,6 +196,7 @@ async fn drive(
     };
     let start = Conversation::start(Launch {
         agent,
+        protocol: run.protocol,
         opening,
         model: run.model.clone(),
         directory: run.directory.clone(),
@@ -269,7 +270,12 @@ async fn drive(
             );
         }
     };
-    tracing::debug!("session {}: {} started", run.session.short(), run.harness);
+    tracing::info!(
+        "session {}: {} speaks ACP {}",
+        run.session.short(),
+        run.harness,
+        conversation.protocol()
+    );
     let record = AgentSessionRecord {
         id: conversation.session().0.clone(),
         prompted_ms: match &run.begin {
