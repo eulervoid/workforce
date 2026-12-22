@@ -6036,6 +6036,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "wf-scrub"
+version = "0.0.0"
+dependencies = [
+ "aho-corasick",
+ "data-encoding",
+ "percent-encoding",
+ "regex",
+ "serde",
+ "toml",
+]
+
+[[package]]
 name = "wf-store"
 version = "0.0.0"
 dependencies = [
