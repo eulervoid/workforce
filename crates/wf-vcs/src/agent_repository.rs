@@ -136,8 +136,9 @@ impl GitCli {
 
     /// Makes the agent repository at `path`, copied from the repository of `old` in another
     /// workforce, the repository of `new` in this one: its objects come from this repository, and
-    /// the branch of `old` becomes the branch of `new`, checked out where that of `old` was. Only
-    /// files change, so no git starts in the agent's repository.
+    /// the branch of `old` becomes the branch of `new`, checked out where that of `old` was. A
+    /// rebase that was stopped halfway goes on, onto the branch of `new`. Only files change, so no
+    /// git starts in the agent's repository.
     pub fn adopt_agent_repository(
         &self,
         path: &Path,
@@ -182,6 +183,14 @@ impl GitCli {
             .is_some_and(|text| text.trim() == format!("ref: {old_reference}"))
         {
             std::fs::write(&head, format!("ref: {new_reference}\n"))?;
+        }
+        // The branch a stopped rebase writes its result to, by either of git's two backends.
+        for rebase in ["rebase-merge", "rebase-apply"] {
+            let head_name = git_directory.join(rebase).join("head-name");
+            if read_regular_file(&head_name, 1024).is_some_and(|text| text.trim() == old_reference)
+            {
+                std::fs::write(&head_name, format!("{new_reference}\n"))?;
+            }
         }
         Ok(())
     }
