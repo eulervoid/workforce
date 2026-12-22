@@ -372,6 +372,19 @@ fn works_on_the_turn(update: &SessionUpdate) -> bool {
     )
 }
 
+/// [`works_on_the_turn`] in v2.
+fn works_on_the_turn_v2(update: &v2::SessionUpdate) -> bool {
+    matches!(
+        update,
+        v2::SessionUpdate::AgentMessageChunk(_)
+            | v2::SessionUpdate::AgentMessage(_)
+            | v2::SessionUpdate::AgentThoughtChunk(_)
+            | v2::SessionUpdate::AgentThought(_)
+            | v2::SessionUpdate::ToolCallUpdate(_)
+            | v2::SessionUpdate::PlanUpdate(_)
+    )
+}
+
 /// Whether `update` ends a block of tool calls: the first message chunk after one or more of
 /// them, or the [`BLOCK_CALLS`]th of them without text between.
 fn ends_a_block(update: &SessionUpdate, shared: &Shared) -> bool {
@@ -590,6 +603,9 @@ struct Shared {
     transcript: TranscriptWriter<Box<dyn Write + Send>>,
     /// When the agent was last heard from.
     heard_at: Mutex<tokio::time::Instant>,
+    /// When the agent last sent something of its work in the session, as
+    /// [`Conversation::last_sent`] tells it.
+    last_sent: Mutex<Option<Timestamp>>,
     /// How many permission requests of the agent wait on an answer: a turn that waits on the
     /// principal is not silent.
     asking: AtomicUsize,
@@ -633,6 +649,14 @@ impl Shared {
             .heard_at
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = tokio::time::Instant::now();
+    }
+
+    /// Notes that the agent sent something of its work in the session.
+    fn sent(&self) {
+        *self
+            .last_sent
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Timestamp::now());
     }
 
     fn is_session(&self, id: &str) -> bool {
@@ -852,10 +876,11 @@ fn client_v1(
                 if shared.replaying.load(Ordering::SeqCst) {
                     return Ok(());
                 }
-                if works_on_the_turn(&notification.update)
-                    && shared.unaccepted.swap(false, Ordering::SeqCst)
-                {
-                    shared.accept();
+                if works_on_the_turn(&notification.update) {
+                    shared.sent();
+                    if shared.unaccepted.swap(false, Ordering::SeqCst) {
+                        shared.accept();
+                    }
                 }
                 if ends_a_block(&notification.update, shared) {
                     shared.end_block();
@@ -1037,6 +1062,9 @@ fn client_v2(
                 let shared = &notified;
                 if !shared.is_session(&notification.session_id.0) {
                     return Ok(());
+                }
+                if works_on_the_turn_v2(&notification.update) {
+                    shared.sent();
                 }
                 if ends_a_block_v2(&notification.update, shared) {
                     shared.end_block();
@@ -1367,6 +1395,7 @@ impl Conversation {
                 launch.scrubber,
             ),
             heard_at: Mutex::new(tokio::time::Instant::now()),
+            last_sent: Mutex::new(None),
             asking: AtomicUsize::new(0),
             requires_action: AtomicBool::new(false),
             session: Mutex::new(None),
@@ -1495,6 +1524,22 @@ impl Conversation {
     /// The version of ACP the agent and wf agreed on.
     pub fn protocol(&self) -> Protocol {
         self.protocol
+    }
+
+    /// When the agent last sent something of its work in this conversation: text, a thought, a
+    /// tool call or a plan. What it says of the session as it opens, such as its commands, does not
+    /// count, as no model request comes with it. `None` when it sent nothing yet.
+    pub fn last_sent(&self) -> Option<Timestamp> {
+        *self
+            .shared
+            .last_sent
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Writes `entry`, a line of wf's own, into the transcript.
+    pub fn record(&self, entry: TranscriptEntry) {
+        self.shared.transcript.record(entry);
     }
 
     /// Sends a prompt and waits for the turn to end.
