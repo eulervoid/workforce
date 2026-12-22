@@ -1765,13 +1765,23 @@ model the harness does not offer fails the session with the list.
 | `session/update` | the transcript (kept on the session's device; `wf session watch` and the dashboard, on any device of the workforce) |
 | `session/request_permission` | answered by the agent's `permissions` (below) |
 | `session/cancel` | `wf session stop`, `max_duration`, the item moved on, daemon halt; not when the agent ended its own session, which gets 20 s to finish its turn |
-| `terminal/*`, `fs/*` | not offered; harnesses use their own tools |
+| `terminal/cancel`, `tool_call/cancel` (v2) | when a session ends, for each item of the agent's `background` list that advertises `capabilities.cancel` |
+| `terminal/*`, `fs/*` (client side) | not offered; harnesses use their own tools |
 
 In v2 the answer to `session/prompt` accepts the prompt, and the turn ends with the session's `idle`
 `state_update`: its stop reason, or, for `error`, the error the turn fails with. `requires_action`
 waits on the principal, as a permission request does, so it is not silence. Updates of a subagent's
 own session are recorded; only the session wf opened ends a turn. In v1 a prompt counts as accepted
 with the first update that works on it, and the answer to `session/prompt` ends the turn.
+
+A v2 agent may go `idle` with terminals, tool calls or subagents still running, which the
+`background` list of each `state_update` names. The daemon takes the turn as over only once that
+list is empty or left out: it waits for the work, within `max_duration`, and the wait is not
+silence. An agent that takes up a turn by itself meanwhile, without a prompt, is followed as a
+prompted turn is, and the last such turn counts as the turn. A stop or the end of the session
+cancels each listed terminal and tool call that advertises `capabilities.cancel` before the harness
+closes. The dashboard's session line and `wf session watch` say what runs
+(`⠋ 2 in the background: cargo test, cargo clippy`).
 
 The CLI and the dashboard are thin layers over the same daemon calls.
 
