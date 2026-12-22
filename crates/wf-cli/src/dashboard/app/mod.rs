@@ -720,15 +720,26 @@ impl App {
         self.log.entries.extend(entries);
     }
 
-    /// Parses the entries of the Log tab that pass its filter, and breaks lines wider than the tab
-    /// into rows: only the new entries, unless the filter or the window changed. The whole log is
-    /// in the tab, so this waits until it is on screen.
+    /// Takes `entries` in place of those of the Log tab: the same ones, wrapped to another width.
+    pub fn log_wrapped_again(&mut self, entries: Vec<LogEntry>) {
+        self.log.entries = entries;
+        self.log.shown = ShownLog::default();
+    }
+
+    /// How many columns the Log tab has for text: the window less the margin on its left and the
+    /// column kept off its right.
+    pub fn log_width(&self) -> usize {
+        usize::from(self.width.saturating_sub(2)).max(1)
+    }
+
+    /// Parses the entries of the Log tab that pass its filter, and breaks what is not wrapped, such
+    /// as a line of code, where it is wider than the tab: only the new entries, unless the filter
+    /// or the window changed. The whole log is in the tab, so this waits until it is on screen.
     pub fn lay_out_log(&mut self) {
         if self.tab != Tab::Log {
             return;
         }
-        // The tab is the window less the margin on its left and the column kept off its right.
-        let width = usize::from(self.width.saturating_sub(2)).max(1);
+        let width = self.log_width();
         let LogTab {
             entries,
             filter,

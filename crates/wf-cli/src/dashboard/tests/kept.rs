@@ -5,8 +5,12 @@ use wf_core::id::{HashId, ItemId};
 use wf_core::state::State;
 use wf_core::testing::{Fixture, comment, create, create_with_body};
 
-use crate::dashboard::snapshot::{Detail, InView, Sources};
-use crate::dashboard::{ITEMS_KEPT, KeptEvents, log_lines};
+use super::support::press;
+use crate::dashboard::app::{App, LogEntry};
+use crate::dashboard::snapshot::{Detail, InView, Snapshot, Sources};
+use crate::dashboard::{EventStream, ITEMS_KEPT, KeptEvents};
+use jiff::tz::TimeZone;
+use ratatui::crossterm::event::KeyCode;
 
 /// A log of two items, where the second refers to the first: the first item and its log.
 fn log() -> (Fixture, State, ItemId, Vec<Event>) {
@@ -55,8 +59,8 @@ fn the_log_tab_reads_new_events_against_the_events_of_their_items_as_against_the
         .collect();
     let mut kept = KeptEvents::new(ITEMS_KEPT);
     kept.keep(&state, &touched, &item_events(&state, &touched, &events));
-    let lines = log_lines(&state, &|item| kept.of(item), new, 100);
-    assert_eq!(lines, log_lines(&state, &|_| &events, new, 100));
+    let lines = EventStream::new(100).add(&state, &|item| kept.of(item), new);
+    assert_eq!(lines, EventStream::new(100).add(&state, &|_| &events, new));
     assert_eq!(lines.len(), 3, "{lines:#?}");
 }
 
@@ -115,4 +119,38 @@ fn only_the_items_opened_or_touched_last_are_kept() {
     // New events of an item let go of are left to be read with it.
     kept.keep_up(&state, &events);
     assert_eq!(kept.of(item), &[][..]);
+}
+
+#[test]
+fn the_log_wraps_a_long_text_once_also_after_the_window_changed() {
+    let fixture = Fixture::new(1);
+    let mut state = fixture.state();
+    let created = fixture.apply(&mut state, 0, 2_000, create("Parse"));
+    let item: ItemId = created.id().into();
+    let prose = "a bc def ghij klmno ".repeat(20);
+    let commented = fixture.apply(&mut state, 0, 2_001, comment(item, &prose));
+    let events = [created, commented];
+    let mut app = App::new(Snapshot::default(), TimeZone::UTC);
+    let mut stream = EventStream::new(120);
+    press(&mut app, KeyCode::Char('4'));
+    app.logged(stream.add(&state, &|_| &events, &events));
+    for width in 40..=100 {
+        app.resize(width, 40);
+        let wrapped = stream.wrap_to(app.log_width()).unwrap();
+        let text: String = wrapped.iter().map(LogEntry::text).collect();
+        app.log_wrapped_again(wrapped);
+        app.lay_out_log();
+        let rows: Vec<String> = app
+            .shown_log()
+            .lines()
+            .iter()
+            // The date of the day heads the entries.
+            .skip(1)
+            .map(ToString::to_string)
+            .collect();
+        let once = anstream::adapter::strip_str(&text).to_string();
+        assert_eq!(rows, once.lines().collect::<Vec<_>>(), "at {width}");
+        let widest = rows.iter().map(|row| row.chars().count()).max().unwrap();
+        assert!(widest + 6 > app.log_width(), "at {width}: {rows:#?}");
+    }
 }
