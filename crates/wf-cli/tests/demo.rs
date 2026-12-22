@@ -1214,6 +1214,37 @@ fn the_dashboard_starts_the_daemon_when_none_runs_and_says_so() {
 }
 
 #[test]
+fn a_machine_config_that_cannot_be_read_is_refused_before_the_daemon_stops() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["init", "--name", "demo"]);
+    let _guard = BackgroundDaemon(&sandbox);
+    let running = sandbox.json(&["daemon", "start", "--no-network"]);
+
+    let config = sandbox.root.path().join("config/workforce");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(
+        config.join("config.toml"),
+        "[sandbox]\nkind = \"off\"\nallow_wrte = []\n",
+    )
+    .unwrap();
+    for command in ["restart", "start"] {
+        let error = sandbox.fail(&["daemon", command, "--no-network"]);
+        assert!(
+            error.contains("config.toml:3: unknown field `allow_wrte`"),
+            "{command}: {error}"
+        );
+        assert_eq!(error.matches("allow_wrte").count(), 1, "said once: {error}");
+    }
+    let status = sandbox.json(&["daemon", "status"]);
+    assert_eq!(status["pid"], running["pid"], "the daemon runs on: {status}");
+
+    std::fs::write(config.join("config.toml"), "[sandbox]\nkind = \"off\"\n").unwrap();
+    let restarted = sandbox.json(&["daemon", "restart", "--no-network"]);
+    assert_ne!(restarted["pid"], running["pid"]);
+    sandbox.json(&["daemon", "stop"]);
+}
+
+#[test]
 fn restarting_replaces_a_running_daemon_and_starts_one_when_none_runs() {
     let sandbox = Sandbox::new();
     sandbox.run(&["init", "--name", "demo"]);
