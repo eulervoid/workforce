@@ -68,7 +68,7 @@ them with verbs:
 wf task open k3f7 a8c2           # release drafts, or reopen tasks
 wf task draft k3f7               # hold back as a draft
 wf task done k3f7                # finish without a session
-wf task cancel k3f7              # cancel; a session on it stops after its turn
+wf task cancel k3f7 a8c2         # cancel them; a session on one stops after its turn
 ```
 
 Each takes `--note` to say why.

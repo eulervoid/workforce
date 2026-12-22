@@ -196,11 +196,11 @@ pub enum PolicyViolation {
     AgentOpensBundle,
     #[error("#{} is archived; unarchive it to add tasks to it", .0.short())]
     BundleArchived(BundleId),
-    #[error("an item needs a priority")]
+    #[error("a task needs a priority")]
     PriorityRequired,
-    #[error("{0} cannot be linked to itself")]
+    #[error("#{} cannot depend on itself", .0.short())]
     LinkToSelf(TaskId),
-    #[error("{from} cannot depend on {to}: that would make a cycle")]
+    #[error("#{} cannot depend on #{}: that would make a cycle", .from.short(), .to.short())]
     DependencyCycle { from: TaskId, to: TaskId },
     #[error("only done or cancelled tasks can be archived, not a `{state}` one")]
     ArchiveRequiresTerminal { state: TaskState },
@@ -214,7 +214,7 @@ pub enum PolicyViolation {
     UnknownLane { name: LaneName, valid: OneOf },
     #[error(transparent)]
     Body(#[from] BodyError),
-    #[error("the item has no step {0}")]
+    #[error("the task has no step {0}")]
     UnknownStep(StepId),
     #[error("unknown session {0}")]
     UnknownSession(SessionId),

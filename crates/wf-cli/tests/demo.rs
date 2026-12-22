@@ -173,8 +173,37 @@ fn the_demo_script_works_end_to_end() {
     let task = wf.add(&["--title", "Implement feed sync", "--priority", "P1"]);
     let first = wf.add(&["--title", "Pick a hash for event ids"]);
 
-    let link = wf.run(&["task", "link", short(&task), "--depends-on", short(&first)]);
-    assert!(link.contains("now depends on"));
+    let link = |flag: &'static str| ["task", "link", short(&task), flag, short(&first)];
+    let not_linked = wf.json(&link("--remove-depends-on"));
+    assert_eq!(not_linked["event"], serde_json::Value::Null, "{not_linked}");
+    assert_eq!(
+        not_linked["message"],
+        format!(
+            "nothing changed: #{} does not depend on #{}",
+            short(&task),
+            short(&first)
+        )
+    );
+    assert!(wf.run(&link("--depends-on")).contains("now depends on"));
+    let again = wf.json(&link("--depends-on"));
+    assert_eq!(again["event"], serde_json::Value::Null, "{again}");
+    assert_eq!(
+        again["message"],
+        format!(
+            "nothing changed: #{} depends on #{} already",
+            short(&task),
+            short(&first)
+        )
+    );
+    let cycle = wf.fail(&["task", "link", short(&first), "--depends-on", short(&task)]);
+    assert!(
+        cycle.contains(&format!(
+            "#{} cannot depend on #{}: that would make a cycle",
+            short(&first),
+            short(&task)
+        )),
+        "{cycle}"
+    );
     let list = wf.run(&["task", "list"]);
     assert!(
         list.contains("BLOCKING") && list.contains("(open)"),
@@ -674,13 +703,14 @@ fn missing_items_and_states_are_errors_without_a_terminal() {
         &["task", "edit"],
         &["task", "open"],
         &["task", "done"],
+        &["task", "cancel"],
         &["task", "archive"],
         &["task", "unarchive"],
         &["task", "link", "--depends-on", short(&task)],
         &["comment"],
     ] {
         assert!(
-            wf.fail(args).contains("missing item; pass an item id"),
+            wf.fail(args).contains("missing task; pass a task id"),
             "{args:?}"
         );
     }
@@ -945,6 +975,22 @@ fn a_second_daemon_is_refused() {
     let error = sandbox.fail(&["daemon", "run", "--no-network"]);
     assert!(error.contains("already listening"), "{error}");
     daemon.stop();
+}
+
+#[test]
+fn several_tasks_are_cancelled_at_once() {
+    let wf = Sandbox::new();
+    wf.run(&["init", "--name", "demo"]);
+    let first = wf.add(&["--title", "one"]);
+    let second = wf.add(&["--title", "two"]);
+    let both = ["task", "cancel", short(&first), short(&second)];
+    let cancelled = wf.run(&both);
+    assert_eq!(
+        cancelled,
+        format!("cancelled #{} #{}\n", short(&first), short(&second))
+    );
+    let again = wf.json(&both);
+    assert_eq!(again["unchanged"], serde_json::json!([first, second]));
 }
 
 #[test]
@@ -1984,14 +2030,14 @@ fn archive_by_state_takes_every_finished_item() {
     assert_eq!(archived["events"].as_array().unwrap().len(), 2);
 
     let message = wf.run(&["task", "archive", "--cancelled"]);
-    assert!(message.starts_with("archived 2 items: #"), "{message}");
+    assert!(message.starts_with("archived 2 tasks: #"), "{message}");
     assert!(message.contains(short(&dropped_task)), "{message}");
     assert!(message.contains(short(&wontfix_bug)), "{message}");
 
     assert_eq!(titles(&wf.json(&["task", "list"])), ["still open"]);
     let nothing = wf.run(&["task", "archive", "--done", "--cancelled"]);
     assert!(
-        nothing.contains("nothing to archive: no live item is done or cancelled"),
+        nothing.contains("nothing to archive: no live task is done or cancelled"),
         "{nothing}"
     );
 }

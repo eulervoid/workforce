@@ -101,7 +101,7 @@ fn pick_item(
     what: &str,
 ) -> anyhow::Result<TaskId> {
     if mode == Mode::Scripted {
-        bail!("missing {what}; pass an item id, or run at a terminal to pick one");
+        bail!("missing {what}; pass a task id, or run at a terminal to pick one");
     }
     let state = workspace.state();
     let graph = state.dependency_graph();
@@ -121,7 +121,7 @@ pub(crate) fn choose_task(
 ) -> anyhow::Result<TaskId> {
     match given {
         Some(item) => workspace.resolve_task(&item),
-        None => pick_item(workspace, mode, scope, "item"),
+        None => pick_item(workspace, mode, scope, "task"),
     }
 }
 
@@ -191,7 +191,7 @@ pub(super) fn task(
         TaskCommand::Add(args) => {
             let wants_editor = args.edit || (args.title.is_none() && mode == Mode::Interactive);
             if args.title.is_none() && !wants_editor {
-                bail!("missing --title; run at a terminal to write the item in your editor");
+                bail!("missing --title; run at a terminal to write the task in your editor");
             }
             let mut new_item = NewItemDraft {
                 state: match args.draft {
@@ -271,13 +271,7 @@ pub(super) fn task(
         TaskCommand::Draft(args) => move_items(json, mode, workspace, args, TaskState::Draft),
         TaskCommand::Review(args) => move_items(json, mode, workspace, args, TaskState::Review),
         TaskCommand::Done(args) => move_items(json, mode, workspace, args, TaskState::Done),
-        TaskCommand::Cancel { task: item, note } => {
-            let args = TaskMoveArgs {
-                tasks: item.into_iter().collect(),
-                note,
-            };
-            move_items(json, mode, workspace, args, TaskState::Cancelled)
-        }
+        TaskCommand::Cancel(args) => move_items(json, mode, workspace, args, TaskState::Cancelled),
         TaskCommand::Link(args) => link(json, mode, workspace, args),
         TaskCommand::Diff {
             task: item,
@@ -478,10 +472,10 @@ fn archive_finished(
         .collect::<Vec<_>>()
         .join(" or ");
     let message = match ids.len() {
-        0 => format!("nothing to archive: no live item is {which}"),
+        0 => format!("nothing to archive: no live task is {which}"),
         count => format!(
             "archived {count} {}: {}",
-            if count == 1 { "item" } else { "items" },
+            if count == 1 { "task" } else { "tasks" },
             ids.iter()
                 .map(|id| format!("#{}", id.short()))
                 .collect::<Vec<_>>()
@@ -554,7 +548,7 @@ fn edit(
     workspace: &mut Workspace,
     args: TaskEditArgs,
 ) -> anyhow::Result<()> {
-    let id = choose_task(workspace, mode, args.item.clone(), Scope::Live)?;
+    let id = choose_task(workspace, mode, args.task.clone(), Scope::Live)?;
     let changes = {
         let state = workspace.state();
         let TaskEntry::Live(item) = state.task(id).expect("resolved ids exist") else {
@@ -628,7 +622,7 @@ fn edit(
 }
 
 fn check(json: bool, workspace: &mut Workspace, args: TaskCheckArgs) -> anyhow::Result<()> {
-    let id = workspace.resolve_task(&args.item)?;
+    let id = workspace.resolve_task(&args.task)?;
     let ticked = !args.remove;
     let (changes, message) = {
         let TaskEntry::Live(item) = workspace.state().task(id).expect("resolved ids exist") else {
@@ -815,9 +809,9 @@ fn link(
     workspace: &mut Workspace,
     args: TaskLinkArgs,
 ) -> anyhow::Result<()> {
-    let id = choose_task(workspace, mode, args.item, Scope::Live)?;
-    let (depends_on_change, message) = if let Some(target) = args.depends_on {
-        depends_on(id, workspace.resolve_task(&target)?)
+    let id = choose_task(workspace, mode, args.task, Scope::Live)?;
+    let link = if let Some(target) = args.depends_on {
+        depends_on(workspace, id, workspace.resolve_task(&target)?)?
     } else if let Some(target) = args.remove_depends_on {
         remove_depends_on(workspace, id, workspace.resolve_task(&target)?)?
     } else if mode == Mode::Scripted {
@@ -825,8 +819,8 @@ fn link(
     } else {
         match pick_link_action()? {
             LinkAction::DependsOn => {
-                let target = pick_item(workspace, mode, Scope::Live, "item to depend on")?;
-                depends_on(id, target)
+                let target = pick_item(workspace, mode, Scope::Live, "task to depend on")?;
+                depends_on(workspace, id, target)?
             }
             LinkAction::RemoveDependsOn => {
                 let target = pick_dependency(workspace, id)?;
@@ -834,11 +828,35 @@ fn link(
             }
         }
     };
-    let event = workspace.author(EventBody::TaskLinked(TaskLinked {
-        task: id,
-        depends_on: depends_on_change,
-    }))?;
-    done(json, message, &event, Some(id.into()))
+    match link {
+        Link::Change { change, message } => {
+            let event = workspace.author(EventBody::TaskLinked(TaskLinked {
+                task: id,
+                depends_on: change,
+            }))?;
+            done(json, message, &event, Some(id.into()))
+        }
+        Link::Unchanged { why } => emit(
+            json,
+            &Done {
+                message: format!("nothing changed: {why}"),
+                event: None,
+                session: None,
+                item: Some(id.to_base32()),
+            },
+            |done| format!("{}\n", done.message),
+        ),
+    }
+}
+
+/// What a link that was asked for comes to.
+enum Link {
+    Change {
+        change: SetChange<TaskId>,
+        message: String,
+    },
+    /// The tasks are linked, or not linked, as asked for already.
+    Unchanged { why: String },
 }
 
 /// What `wf task link` can do, when the picker asks.
@@ -876,35 +894,44 @@ fn pick_link_action() -> anyhow::Result<LinkAction> {
         .expect("the picker returns one of its choices"))
 }
 
-fn depends_on(id: TaskId, target: TaskId) -> (SetChange<TaskId>, String) {
-    (
-        SetChange::Add(target),
-        format!("#{} now depends on #{}", id.short(), target.short()),
-    )
+fn depends_on(workspace: &Workspace, id: TaskId, target: TaskId) -> anyhow::Result<Link> {
+    let (id_short, target_short) = (id.short(), target.short());
+    if live_task(workspace, id)?.depends_on().contains(&target) {
+        return Ok(Link::Unchanged {
+            why: format!("#{id_short} depends on #{target_short} already"),
+        });
+    }
+    Ok(Link::Change {
+        change: SetChange::Add(target),
+        message: format!("#{id_short} now depends on #{target_short}"),
+    })
 }
 
-fn remove_depends_on(
-    workspace: &Workspace,
-    id: TaskId,
-    target: TaskId,
-) -> anyhow::Result<(SetChange<TaskId>, String)> {
-    let removal = match workspace.state().task(id).expect("resolved ids exist") {
-        TaskEntry::Live(item) => item.depends_on().removal(&target),
+fn remove_depends_on(workspace: &Workspace, id: TaskId, target: TaskId) -> anyhow::Result<Link> {
+    let (id_short, target_short) = (id.short(), target.short());
+    let depends_on = live_task(workspace, id)?.depends_on();
+    if !depends_on.contains(&target) {
+        return Ok(Link::Unchanged {
+            why: format!("#{id_short} does not depend on #{target_short}"),
+        });
+    }
+    Ok(Link::Change {
+        change: depends_on.removal(&target),
+        message: format!("#{id_short} no longer depends on #{target_short}"),
+    })
+}
+
+fn live_task(workspace: &Workspace, id: TaskId) -> anyhow::Result<&Task> {
+    match workspace.state().task(id).expect("resolved ids exist") {
+        TaskEntry::Live(task) => Ok(task),
         TaskEntry::Archived(_) => bail!("#{} is archived; unarchive it first", id.short()),
-    };
-    Ok((
-        removal,
-        format!("#{} no longer depends on #{}", id.short(), target.short()),
-    ))
+    }
 }
 
 fn pick_dependency(workspace: &Workspace, id: TaskId) -> anyhow::Result<TaskId> {
     let state = workspace.state();
     let graph = state.dependency_graph();
-    let TaskEntry::Live(item) = state.task(id).expect("resolved ids exist") else {
-        bail!("#{} is archived; unarchive it first", id.short());
-    };
-    let choices = item
+    let choices = live_task(workspace, id)?
         .depends_on()
         .values()
         .filter_map(|dependency| state.task(*dependency))

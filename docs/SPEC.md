@@ -2316,11 +2316,11 @@ until then),
 
 ```
 wf [--item <item>]                                  # the dashboard at a terminal; piped, the help
-wf init | status [--refold] | stats | members | log [--follow] [--item] | export | import <file>
+wf init | status [--refold] | stats | members | log [--follow] [--item] | export | import [--resign] <file>
 wf rename <name>                                    # owners
-wf policy show | edit | apply <file>
+wf policy show | edit | apply <file> | preset <barebones|simple|automated>
 wf task add [--draft] [--bundle <bundle>] [--depends-on <task>]... | list [--sort priority|created|merged] [--group-by bundle|state|readiness|label|lane|priority] | search <word>... | show | edit | link | check | archive | unarchive | diff | checkout | path
-wf task open | draft | done <task>... | cancel <task>       # [--note]
+wf task open | draft | review | done | cancel <task>...     # [--note]
 wf bundle add [--draft] | list | show | edit | archive | unarchive
 wf bundle open | draft | done | cancel <bundle>             # [--note]
 wf hold [--device [<device>]] [--note <text>] [--stop] | resume [--device [<device>]]
