@@ -52,6 +52,9 @@
 //!
 //! `FAKE_AGENT_DESCRIPTORS` names a file it writes the descriptors it holds to when it starts, one
 //! per line. It tells on its standard error that it got a prompt.
+//!
+//! `fake-acp-agent --source` prints the source it was built from and exits, so a test can tell
+//! a binary built before the last change from one that is up to date.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -65,6 +68,9 @@ use tokio::sync::{mpsc, oneshot};
 
 /// What a prompt does when there is no script: a message, a tool call, and the permission for it.
 const DEFAULT_SCRIPT: &str = "say Working on it. \ntool Edit file\npermission";
+
+/// This file, which `--source` prints.
+const SOURCE: &str = include_str!("fake-acp-agent.rs");
 
 /// The protocol version a connection speaks.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -822,6 +828,10 @@ fn stop_result(reason: &str, usage: Option<Value>) -> Value {
 }
 
 fn main() -> Result<(), Error> {
+    if std::env::args().nth(1).as_deref() == Some("--source") {
+        print!("{SOURCE}");
+        return Ok(());
+    }
     // Before the runtime opens descriptors of its own.
     if let Ok(path) = std::env::var("FAKE_AGENT_DESCRIPTORS") {
         std::fs::write(path, descriptors().join("\n")).unwrap();

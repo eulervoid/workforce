@@ -176,12 +176,34 @@ pub fn output_of(child: std::process::Child, ran: &str, limit: Duration) -> Outp
 
 /// The fake agent, an example of this package. Examples are built next to `wf`, in
 /// `<target>/<profile>/examples`, wherever cargo keeps the test binaries.
+///
+/// `cargo test --test <name>` does not build examples, so the binary may be missing or from
+/// before the last change. It must print the source this test was built with, or the test fails
+/// at once with the command that builds it. Cargo cannot build it from here: it holds the lock on
+/// the target directory while the tests run.
 pub fn fake_agent() -> PathBuf {
-    let wf = std::path::Path::new(env!("CARGO_BIN_EXE_wf"));
-    let path = wf.with_file_name("examples").join("fake-acp-agent");
-    assert!(path.is_file(), "{} is not built", path.display());
-    path
+    static CHECKED: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    CHECKED
+        .get_or_init(|| {
+            let wf = std::path::Path::new(env!("CARGO_BIN_EXE_wf"));
+            let path = wf.with_file_name("examples").join("fake-acp-agent");
+            let profile = match wf.parent().and_then(|directory| directory.file_name()) {
+                Some(name) if name != "debug" => format!(" --profile {}", name.to_string_lossy()),
+                _ => String::new(),
+            };
+            let build = format!("cargo build -p wf-cli --example fake-acp-agent{profile}");
+            let printed = Command::new(&path).arg("--source").output();
+            match printed {
+                Ok(printed) if printed.stdout == FAKE_AGENT_SOURCE.as_bytes() => path,
+                Ok(_) => panic!("{} is outdated, run `{build}`", path.display()),
+                Err(error) => panic!("{} cannot run ({error}), run `{build}`", path.display()),
+            }
+        })
+        .clone()
 }
+
+/// The source of the fake agent, which an up to date binary prints.
+const FAKE_AGENT_SOURCE: &str = include_str!("../../../wf-harness/src/bin/fake-acp-agent.rs");
 
 pub fn short(id: &str) -> &str {
     &id[..6]
