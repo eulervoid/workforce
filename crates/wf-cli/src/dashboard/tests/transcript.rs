@@ -227,3 +227,36 @@ fn a_finished_call_folds_its_command_back_to_the_first_line() {
     assert!(shown.contains("python3 - <<'E' …"), "{shown}");
     assert!(!shown.contains("cargo test -p wf-cli"), "{shown}");
 }
+
+/// A session that speaks ACP v2 shows what is open as one in v1 does: a call made by an upsert,
+/// a permission request with its title, and a subagent at work.
+#[test]
+fn a_v2_session_shows_its_open_calls_its_request_and_its_subagent_while_they_run() {
+    let mut app = transcript_app();
+    let coder = app.snapshot.working[0].clone();
+    app.transcribed(
+        coder.id,
+        &[
+            update(
+                10,
+                json!({"sessionUpdate": "tool_call_update", "toolCallId": "3", "name": "Bash", "title": "cargo test", "kind": "execute", "status": "pending"}),
+            ),
+            entry(
+                11,
+                Direction::FromAgent,
+                json!({"id": "r1", "method": "session/request_permission", "params": {
+                    "sessionId": "s", "title": "rm -rf target", "options": [],
+                    "subject": {"type": "command", "command": "rm -rf target", "cwd": "/repo", "toolCallId": "4"},
+                }}),
+            ),
+            update(
+                12,
+                json!({"sessionUpdate": "subagent_update", "sessionId": "child", "title": "Read the notes"}),
+            ),
+        ],
+    );
+    app.tick(100_000);
+    assert!(line_with(&mut app, "cargo test").contains("running 1m"));
+    assert!(line_with(&mut app, "rm -rf target").contains("waiting for permission"));
+    assert!(line_with(&mut app, "Subagent  Read the notes").contains("running 1m"));
+}

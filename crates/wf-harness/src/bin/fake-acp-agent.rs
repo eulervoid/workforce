@@ -664,7 +664,8 @@ impl Session<'_> {
                 let (title, subject) = if command.is_empty() {
                     (
                         "Edit file",
-                        json!({"type": "tool_call", "toolCall": {"toolCallId": tool_call_id, "kind": "edit"}}),
+                        // No kind, as the v1 request has none: both ask the same.
+                        json!({"type": "tool_call", "toolCall": {"toolCallId": tool_call_id}}),
                     )
                 } else {
                     (

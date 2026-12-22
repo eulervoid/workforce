@@ -2,22 +2,30 @@
 //! footer.
 //!
 //! [`Transcript`] folds the entries of a transcript file into blocks that no longer change, and an
-//! open tail that still does: the paragraph the agent is writing and the tool calls that have not
-//! finished. [`Layout`] draws a block or the tail for a width; the append-only [`Printer`] of `wf
-//! session watch` and the dashboard both draw with it.
+//! open tail that still does: the paragraph the agent is writing, the tool calls that have not
+//! finished and the subagents still at work. [`Layout`] draws a block or the tail for a width; the
+//! append-only [`Printer`] of `wf session watch` and the dashboard both draw with it.
+//!
+//! ACP v1 and v2 lines fold into the same blocks, each read by its shape, so the fold needs no
+//! version: a v2 turn ends with an `idle` state rather than with the answer to its prompt, calls
+//! and messages are upserts by their id, a diff is structured, a permission request has a title
+//! and a subject, and a subagent is a session of its own whose updates come on the connection of
+//! its parent.
 
+mod content;
 mod file;
 mod layout;
 mod printer;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use wf_core::session::{ChangedFile, GitOid, SnapshotChanges};
 use wf_harness::{Decision, Direction, Permission, TranscriptEntry, UsageUpdate};
 
+pub use content::{CallContent, EditChange, FileEdit};
 pub use file::Reader;
 pub use layout::{Format, Layout, Spacing, Verbosity, call_line, terminal_width};
 pub use printer::{Printer, Session};
@@ -29,11 +37,12 @@ pub enum Thinking {
 }
 
 /// Who wrote a prompt: the first one is the brief, wf sends the later ones to keep the session
-/// going.
+/// going, and an agent prompts the subagents it starts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Prompter {
     Brief,
     Wf,
+    Agent,
 }
 
 /// Agent text that is not a whole paragraph yet: markdown can span chunks.
@@ -65,7 +74,9 @@ pub enum Outcome {
     Failed(Timestamp),
     /// Its permission request was denied, so it never ran.
     Denied,
-    /// The turn or the session ended while it was still open.
+    /// It was a permission request that named no call of the agent (v2), and it was allowed.
+    Allowed,
+    /// The turn or the session ended while it was still open, or the agent cancelled it.
     Unfinished,
 }
 
@@ -78,7 +89,7 @@ pub struct ToolCall {
     /// When the call started running: when it was made, or when its permission request was
     /// answered.
     pub since: Timestamp,
-    pub content: Vec<Value>,
+    pub content: Vec<CallContent>,
     pub asked: Asked,
 }
 
@@ -118,6 +129,23 @@ impl StopReason {
             other => Self::Other(other.to_owned()),
         }
     }
+}
+
+/// How a subagent ended.
+#[derive(Clone, Debug)]
+pub enum SubagentEnd {
+    /// It went idle for `reason`, after `elapsed`.
+    Stopped {
+        reason: StopReason,
+        elapsed: SignedDuration,
+    },
+    /// It went idle because something failed.
+    Failed {
+        message: String,
+        elapsed: SignedDuration,
+    },
+    /// The session ended while it was still at work.
+    Unfinished,
 }
 
 /// A part of the transcript that no longer changes.
@@ -163,6 +191,14 @@ pub enum Block {
         against: GitOid,
         files: Vec<ChangedFile>,
     },
+    /// A subagent the agent started, in the session `session` (v2), once it is done: what it
+    /// did, folded as the agent's own turns are.
+    Subagent {
+        session: String,
+        title: String,
+        blocks: Vec<Block>,
+        end: SubagentEnd,
+    },
 }
 
 enum Turn {
@@ -182,14 +218,54 @@ enum Turn {
 /// What a session is doing at the end of its transcript so far.
 #[derive(Clone, Debug)]
 pub enum Now<'a> {
-    /// The most recent call that is still open.
+    /// The most recent call that is still open, the agent's own or else a subagent's.
     Calling(&'a ToolCall),
     /// The last line of what the agent is writing.
     Writing(&'a str),
-    /// Waiting for the agent: its turn is open, but nothing is happening in it.
+    /// Waiting for the agent: its turn is open, or a subagent is at work, but nothing is
+    /// happening in it.
     Thinking,
     /// The turn is over; the agent waits for wf.
     Idle,
+}
+
+/// A subagent at work: its own session, announced by a `subagent_update` of its parent's.
+pub struct Subagent {
+    session: String,
+    /// What it was started for, as its `subagent_update` names it.
+    pub title: String,
+    pub since: Timestamp,
+    transcript: Transcript,
+}
+
+impl Subagent {
+    /// The id of its session.
+    pub fn session(&self) -> &str {
+        &self.session
+    }
+
+    /// What it has done so far.
+    pub fn transcript(&self) -> &Transcript {
+        &self.transcript
+    }
+
+    /// A message between it and another session (v2), as the agent passes them on: its prompt
+    /// from the agent that started it, or its report back.
+    fn session_message(&mut self, at: Timestamp, update: &Value) {
+        let text = text_of(&update["content"]);
+        let transcript = &mut self.transcript;
+        transcript.close_prose();
+        if update["senderSessionId"] == self.session.as_str() {
+            transcript.chunk(at, Thinking::Message, update["messageId"].as_str(), &text);
+            transcript.close_prose();
+        } else {
+            transcript.blocks.push(Block::Prompt {
+                by: Prompter::Agent,
+                at,
+                text,
+            });
+        }
+    }
 }
 
 pub struct Transcript {
@@ -202,6 +278,17 @@ pub struct Transcript {
     calls: Vec<ToolCall>,
     /// Calls of this turn that were denied: what the agent says of them later is left out.
     denied: HashSet<String>,
+    /// The ids of the open calls that stand for a permission request naming no call (v2), oldest
+    /// first: a decision that names no call is about the first of them.
+    requests: VecDeque<String>,
+    /// The messages that came in chunks, whose whole text a later upsert repeats (v2).
+    chunked: HashSet<String>,
+    /// What each terminal of the agent printed, by its id (v2).
+    terminals: HashMap<String, String>,
+    /// Subagents at work, in the order they started.
+    subagents: Vec<Subagent>,
+    /// The sessions of the subagents that are done: what still comes from them is left out.
+    ended_subagents: HashSet<String>,
     /// The latest `usage_update`.
     usage: Option<UsageUpdate>,
     /// The model the agent runs, by the name it gives it.
@@ -224,6 +311,11 @@ impl Transcript {
             prompts: 0,
             calls: Vec::new(),
             denied: HashSet::new(),
+            requests: VecDeque::new(),
+            chunked: HashSet::new(),
+            terminals: HashMap::new(),
+            subagents: Vec::new(),
+            ended_subagents: HashSet::new(),
             usage: None,
             model: None,
         }
@@ -255,8 +347,13 @@ impl Transcript {
         &self.calls
     }
 
+    /// The subagents still at work, in the order they started.
+    pub fn open_subagents(&self) -> &[Subagent] {
+        &self.subagents
+    }
+
     pub fn now(&self) -> Now<'_> {
-        if let Some(call) = self.calls.last() {
+        if let Some(call) = self.latest_open_call() {
             return Now::Calling(call);
         }
         if let Some(line) = self.prose.as_ref().and_then(|prose| {
@@ -268,29 +365,29 @@ impl Transcript {
         }) {
             return Now::Writing(line.trim());
         }
+        if !self.subagents.is_empty() {
+            return Now::Thinking;
+        }
         match self.turn {
             Turn::Closed => Now::Idle,
             Turn::Prompted { .. } | Turn::Answering { .. } => Now::Thinking,
         }
     }
 
+    /// The call that started last among the open ones, the agent's own first.
+    fn latest_open_call(&self) -> Option<&ToolCall> {
+        self.calls.last().or_else(|| {
+            self.subagents
+                .iter()
+                .rev()
+                .find_map(|subagent| subagent.transcript.latest_open_call())
+        })
+    }
+
     /// Takes in the next entry of the transcript file.
     pub fn push(&mut self, entry: &TranscriptEntry) {
         let message = &entry.message;
         let method = message["method"].as_str();
-        if entry.direction == Direction::FromAgent && method == Some("session/update") {
-            let update = &message["params"]["update"];
-            let thinking = match update["sessionUpdate"].as_str() {
-                Some("agent_message_chunk") => Some(Thinking::Message),
-                Some("agent_thought_chunk") => Some(Thinking::Thought),
-                _ => None,
-            };
-            if let Some(kind) = thinking {
-                let text = update["content"]["text"].as_str().unwrap_or("");
-                self.chunk(entry.at, kind, update["messageId"].as_str(), text);
-                return;
-            }
-        }
         match entry.direction {
             Direction::AgentLog => {
                 let text = message.as_str().unwrap_or("");
@@ -303,19 +400,20 @@ impl Transcript {
             }
             Direction::Wf => {
                 if let Ok(decision) = serde_json::from_value(message["decision"].clone()) {
-                    let call = message["toolCallId"].as_str().unwrap_or("?");
-                    self.decided(entry.at, call, decision);
+                    self.decided(entry.at, message["toolCallId"].as_str(), &decision);
                 } else if let Some(snapshot) = message["snapshot"].as_str() {
                     self.snapshot(snapshot, &message["changes"]);
                 }
             }
             Direction::FromAgent => match method {
-                Some("session/update") => self.update(entry.at, &message["params"]["update"]),
+                Some("session/update") => {
+                    let params = &message["params"];
+                    let session = params["sessionId"].as_str().unwrap_or("");
+                    self.session_update(entry.at, session, &params["update"]);
+                }
                 Some("session/request_permission") => {
-                    let call = self.call(entry.at, &message["params"]["toolCall"]);
-                    call.asked = Asked::Waiting;
-                    let id = call.id.clone();
-                    self.denied.remove(&id);
+                    let session = message["params"]["sessionId"].as_str().unwrap_or("");
+                    self.of_session(session).permission(entry.at, message);
                 }
                 Some(_) => {}
                 None => {
@@ -323,6 +421,8 @@ impl Transcript {
                     if let Some(options) = message["result"].get("configOptions") {
                         self.model = model(options);
                     }
+                    // In v1 the answer to the prompt ends the turn; in v2 it only says the
+                    // prompt was taken in, with the id of its message.
                     if let Some(reason) = message["result"]["stopReason"].as_str() {
                         let elapsed = self.close_turn(entry.at);
                         self.blocks.push(Block::Footer {
@@ -340,6 +440,136 @@ impl Transcript {
     /// The session ended: what is still open will not finish.
     pub fn end(&mut self) {
         self.unfinished_calls();
+        for subagent in std::mem::take(&mut self.subagents) {
+            self.answering(subagent.since);
+            self.close_subagent(subagent, SubagentEnd::Unfinished);
+        }
+    }
+
+    /// Whether the session `session` is one of the subagents, at work or done, or one of theirs.
+    fn knows(&self, session: &str) -> bool {
+        self.ended_subagents.contains(session)
+            || self
+                .subagents
+                .iter()
+                .any(|subagent| subagent.session == session || subagent.transcript.knows(session))
+    }
+
+    /// The transcript of the subagent at work in the session `session`, or of this one when no
+    /// subagent is.
+    fn of_session(&mut self, session: &str) -> &mut Transcript {
+        let Some(index) = self
+            .subagents
+            .iter()
+            .position(|subagent| subagent.session == session || subagent.transcript.knows(session))
+        else {
+            return self;
+        };
+        let subagent = &mut self.subagents[index];
+        if subagent.session == session {
+            &mut subagent.transcript
+        } else {
+            subagent.transcript.of_session(session)
+        }
+    }
+
+    /// An update of the session `session`: of this one, or of a subagent's, which its `idle`
+    /// state ends.
+    fn session_update(&mut self, at: Timestamp, session: &str, update: &Value) {
+        if self.ended_subagents.contains(session) {
+            return;
+        }
+        let Some(index) = self
+            .subagents
+            .iter()
+            .position(|subagent| subagent.session == session || subagent.transcript.knows(session))
+        else {
+            self.update(at, update);
+            return;
+        };
+        let subagent = &mut self.subagents[index];
+        if subagent.session != session {
+            subagent.transcript.session_update(at, session, update);
+            return;
+        }
+        match update["sessionUpdate"].as_str() {
+            Some("state_update") if update["state"] == "idle" => {
+                self.end_subagent(index, at, update)
+            }
+            Some("session_message") => subagent.session_message(at, update),
+            _ => subagent.transcript.update(at, update),
+        }
+    }
+
+    /// The subagent at `index` went idle, in the state `state`.
+    fn end_subagent(&mut self, index: usize, at: Timestamp, state: &Value) {
+        let subagent = self.subagents.remove(index);
+        let elapsed = at.duration_since(subagent.since);
+        let end = match state["stopReason"].as_str() {
+            Some("error") => SubagentEnd::Failed {
+                message: state["error"]["message"]
+                    .as_str()
+                    .unwrap_or("failed")
+                    .to_owned(),
+                elapsed,
+            },
+            reason => SubagentEnd::Stopped {
+                reason: StopReason::parse(reason.unwrap_or("end_turn")),
+                elapsed,
+            },
+        };
+        self.close_prose();
+        self.answering(at);
+        self.close_subagent(subagent, end);
+    }
+
+    /// Ends what the subagent left open and makes it a block.
+    fn close_subagent(&mut self, mut subagent: Subagent, end: SubagentEnd) {
+        subagent.transcript.end();
+        self.ended_subagents
+            .extend(subagent.transcript.ended_subagents.drain());
+        self.ended_subagents.insert(subagent.session.clone());
+        self.blocks.push(Block::Subagent {
+            session: subagent.session,
+            title: subagent.title,
+            blocks: subagent.transcript.blocks,
+            end,
+        });
+    }
+
+    /// A `subagent_update` (v2): it announces a subagent, names it, or says it is done.
+    fn subagent(&mut self, at: Timestamp, update: &Value) {
+        let Some(session) = update["sessionId"].as_str() else {
+            return;
+        };
+        if self.ended_subagents.contains(session) {
+            return;
+        }
+        let title = update["title"]
+            .as_str()
+            .or_else(|| update["description"].as_str());
+        let index = match self
+            .subagents
+            .iter()
+            .position(|subagent| subagent.session == session)
+        {
+            Some(index) => index,
+            None => {
+                self.subagents.push(Subagent {
+                    session: session.to_owned(),
+                    title: String::new(),
+                    since: at,
+                    transcript: Transcript::new(),
+                });
+                self.subagents.len() - 1
+            }
+        };
+        if let Some(title) = title {
+            title.clone_into(&mut self.subagents[index].title);
+        }
+        if update["state"]["state"] == "idle" {
+            self.end_subagent(index, at, &update["state"]);
+        }
     }
 
     /// Ends the paragraph being written.
@@ -392,6 +622,11 @@ impl Transcript {
         {
             self.close_prose();
         }
+        if let Some(message) = message
+            && !self.chunked.contains(message)
+        {
+            self.chunked.insert(message.to_owned());
+        }
         self.answering(at);
         if self.prose.is_none() {
             self.open_prose_with(kind, message.map(str::to_owned), at);
@@ -413,6 +648,20 @@ impl Transcript {
         }
     }
 
+    /// A message or thought as a whole (v2): its text, unless it came in chunks already.
+    fn whole_message(&mut self, at: Timestamp, kind: Thinking, update: &Value) {
+        let Some(message) = update["messageId"].as_str() else {
+            return;
+        };
+        if self.chunked.contains(message) {
+            return;
+        }
+        let text = text_of(&update["content"]);
+        if !text.is_empty() {
+            self.chunk(at, kind, Some(message), &text);
+        }
+    }
+
     /// A snapshot of the work, with what it changed. It comes once the agent writes again after
     /// its calls, so it goes before the paragraph being written, which is not a block yet, and
     /// leaves it open; one that changed nothing shows nothing.
@@ -431,41 +680,79 @@ impl Transcript {
         });
     }
 
-    /// wf decided the permission request for the call `call_id`, right before answering it. A
-    /// call that was denied is done with.
-    fn decided(&mut self, at: Timestamp, call_id: &str, decision: Decision) {
-        let Some(index) = self.calls.iter().position(|call| call.id == call_id) else {
-            return;
+    /// wf decided a permission request, right before answering it: the one for the call
+    /// `call_id`, or the oldest open one that names no call. A call that was denied is done
+    /// with, and so is a request without a call that was allowed. Returns whether this
+    /// transcript or one of its subagents had the request.
+    fn decided(&mut self, at: Timestamp, call_id: Option<&str>, decision: &Decision) -> bool {
+        let index = match call_id {
+            Some(id) => self.calls.iter().position(|call| call.id == id),
+            None => self
+                .requests
+                .pop_front()
+                .and_then(|id| self.calls.iter().position(|call| call.id == id)),
+        };
+        let Some(index) = index else {
+            return self
+                .subagents
+                .iter_mut()
+                .any(|subagent| subagent.transcript.decided(at, call_id, decision));
         };
         let call = &mut self.calls[index];
         call.since = at;
-        let permission = decision.permission;
-        call.asked = Asked::Answered(decision);
-        match permission {
-            Permission::Allow => return,
-            Permission::Deny => {}
-        }
+        call.asked = Asked::Answered(decision.clone());
+        let outcome = match (decision.permission, call_id) {
+            (Permission::Allow, Some(_)) => return true,
+            (Permission::Allow, None) => Outcome::Allowed,
+            (Permission::Deny, _) => Outcome::Denied,
+        };
         let call = self.calls.remove(index);
         self.denied.insert(call.id.clone());
         self.close_prose();
         self.answering(at);
-        self.blocks.push(Block::Call {
-            call,
-            outcome: Outcome::Denied,
-        });
+        self.push_call(call, outcome);
+        true
+    }
+
+    /// A permission request: about a tool call in v1; in v2 with a title, about a subject that may
+    /// name a call. One that names none stands for a call of its own.
+    fn permission(&mut self, at: Timestamp, message: &Value) {
+        let params = &message["params"];
+        let (mut fields, title) = if params["toolCall"].is_object() {
+            (params["toolCall"].clone(), None)
+        } else {
+            let subject = &params["subject"];
+            let fields = match subject["type"].as_str() {
+                Some("tool_call") => subject["toolCall"].clone(),
+                Some("command") => {
+                    json!({"toolCallId": subject["toolCallId"], "kind": "execute"})
+                }
+                _ => json!({}),
+            };
+            (fields, params["title"].as_str())
+        };
+        let named = fields["toolCallId"].is_string();
+        if !named {
+            let id = format!("permission {}", message["id"]);
+            fields["toolCallId"] = json!(id);
+            self.requests.push_back(id);
+        }
+        let call = self.call(at, &fields);
+        if call.title.is_empty()
+            && let Some(title) = title
+        {
+            title.clone_into(&mut call.title);
+        }
+        if !named && call.name.is_empty() {
+            "Permission".clone_into(&mut call.name);
+        }
+        call.asked = Asked::Waiting;
+        let id = call.id.clone();
+        self.denied.remove(&id);
     }
 
     fn prompt(&mut self, at: Timestamp, message: &Value) {
-        let text = message["params"]["prompt"]
-            .as_array()
-            .map(|blocks| {
-                blocks
-                    .iter()
-                    .filter_map(|block| block["text"].as_str())
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            })
-            .unwrap_or_default();
+        let text = text_of(&message["params"]["prompt"]);
         let by = if self.prompts == 0 {
             Prompter::Brief
         } else {
@@ -484,13 +771,22 @@ impl Transcript {
     fn unfinished_calls(&mut self) {
         self.close_prose();
         self.denied.clear();
+        self.requests.clear();
         for call in std::mem::take(&mut self.calls) {
             self.answering(call.since);
-            self.blocks.push(Block::Call {
-                call,
-                outcome: Outcome::Unfinished,
-            });
+            self.push_call(call, Outcome::Unfinished);
         }
+    }
+
+    /// A call that is done, with what its terminals printed in place of them.
+    fn push_call(&mut self, mut call: ToolCall, outcome: Outcome) {
+        for part in &mut call.content {
+            if let CallContent::Terminal(id) = part {
+                let output = self.terminals.get(id).cloned().unwrap_or_default();
+                *part = CallContent::Text(output);
+            }
+        }
+        self.blocks.push(Block::Call { call, outcome });
     }
 
     /// Closes the turn: the calls it left open, then how long it took.
@@ -529,26 +825,67 @@ impl Transcript {
         });
     }
 
+    /// The agent went idle (v2), which ends the turn when one is open: with its stop reason, or
+    /// with the error that stopped it.
+    fn idle(&mut self, at: Timestamp, state: &Value) {
+        if matches!(self.turn, Turn::Closed) {
+            return;
+        }
+        let elapsed = self.close_turn(at);
+        let block = match state["stopReason"].as_str() {
+            Some("error") => Block::Error {
+                message: state["error"]["message"]
+                    .as_str()
+                    .unwrap_or("failed")
+                    .to_owned(),
+                elapsed,
+            },
+            reason => Block::Footer {
+                reason: StopReason::parse(reason.unwrap_or("end_turn")),
+                elapsed,
+            },
+        };
+        self.blocks.push(block);
+    }
+
     fn update(&mut self, at: Timestamp, update: &Value) {
         match update["sessionUpdate"].as_str() {
+            Some("agent_message_chunk") => {
+                let text = update["content"]["text"].as_str().unwrap_or("");
+                self.chunk(at, Thinking::Message, update["messageId"].as_str(), text);
+            }
+            Some("agent_thought_chunk") => {
+                let text = update["content"]["text"].as_str().unwrap_or("");
+                self.chunk(at, Thinking::Thought, update["messageId"].as_str(), text);
+            }
+            Some("agent_message") => self.whole_message(at, Thinking::Message, update),
+            Some("agent_thought") => self.whole_message(at, Thinking::Thought, update),
             Some("tool_call" | "tool_call_update") => self.tool(at, update),
-            Some("plan") => {
-                self.close_prose();
-                self.answering(at);
-                let entries = update["entries"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|entry| PlanEntry {
-                        status: match entry["status"].as_str() {
-                            Some("completed") => PlanStatus::Completed,
-                            Some("in_progress") => PlanStatus::InProgress,
-                            _ => PlanStatus::Pending,
-                        },
-                        content: entry["content"].as_str().unwrap_or("?").to_owned(),
-                    })
-                    .collect();
-                self.blocks.push(Block::Plan(entries));
+            Some("tool_call_content_chunk") => self.tool_content_chunk(at, update),
+            Some("terminal_update") => {
+                if let (Some(id), Some(data)) = (
+                    update["terminalId"].as_str(),
+                    update["output"]["data"].as_str(),
+                ) {
+                    self.terminals
+                        .insert(id.to_owned(), content::terminal_text(data));
+                }
+            }
+            Some("terminal_output_chunk") => {
+                if let (Some(id), Some(data)) =
+                    (update["terminalId"].as_str(), update["data"].as_str())
+                {
+                    self.terminals
+                        .entry(id.to_owned())
+                        .or_default()
+                        .push_str(&content::terminal_text(data));
+                }
+            }
+            Some("state_update") if update["state"] == "idle" => self.idle(at, update),
+            Some("subagent_update") => self.subagent(at, update),
+            Some("plan") => self.plan(at, &update["entries"]),
+            Some("plan_update") if update["plan"]["type"] == "items" => {
+                self.plan(at, &update["plan"]["entries"]);
             }
             Some("usage_update") => {
                 if let Some(usage) = UsageUpdate::parse(update) {
@@ -560,7 +897,27 @@ impl Transcript {
         }
     }
 
-    /// The open call `fields` is about, taking in what they say of it.
+    fn plan(&mut self, at: Timestamp, entries: &Value) {
+        self.close_prose();
+        self.answering(at);
+        let entries = entries
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|entry| PlanEntry {
+                status: match entry["status"].as_str() {
+                    Some("completed") => PlanStatus::Completed,
+                    Some("in_progress") => PlanStatus::InProgress,
+                    _ => PlanStatus::Pending,
+                },
+                content: entry["content"].as_str().unwrap_or("?").to_owned(),
+            })
+            .collect();
+        self.blocks.push(Block::Plan(entries));
+    }
+
+    /// The open call `fields` is about, taking in what they say of it: a field left out stays as
+    /// it is, and `null` clears it (v2).
     fn call(&mut self, at: Timestamp, fields: &Value) -> &mut ToolCall {
         let id = fields["toolCallId"].as_str().unwrap_or("?");
         let index = match self.calls.iter().position(|call| call.id == id) {
@@ -578,20 +935,29 @@ impl Transcript {
             }
         };
         let call = &mut self.calls[index];
-        if let Some(name) = fields["name"].as_str() {
-            call.name = name.to_owned();
-        } else if call.name.is_empty()
+        match fields.get("name") {
+            Some(Value::String(name)) => name.clone_into(&mut call.name),
+            Some(Value::Null) => call.name.clear(),
+            _ => {}
+        }
+        if call.name.is_empty()
             && let Some(kind) = fields["kind"].as_str()
         {
-            call.name = layout::kind_name(kind).to_owned();
+            layout::kind_name(kind).clone_into(&mut call.name);
         }
-        if let Some(title) = fields["title"].as_str() {
-            call.title = title.to_owned();
+        match fields.get("title") {
+            Some(Value::String(title)) => title.clone_into(&mut call.title),
+            Some(Value::Null) => call.title.clear(),
+            _ => {}
         }
-        if let Some(content) = fields["content"].as_array()
-            && !content.is_empty()
-        {
-            call.content = content.clone();
+        // An empty list leaves the content as it is: agents send one with an update that is
+        // about something else.
+        match fields.get("content") {
+            Some(Value::Array(content)) if !content.is_empty() => {
+                call.content = content::parse(content);
+            }
+            Some(Value::Null) => call.content.clear(),
+            _ => {}
         }
         call
     }
@@ -608,6 +974,7 @@ impl Transcript {
         let outcome = match update["status"].as_str() {
             Some("completed") => Some(Outcome::Completed(at)),
             Some("failed") => Some(Outcome::Failed(at)),
+            Some("cancelled") => Some(Outcome::Unfinished),
             _ => None,
         };
         let id = self.call(at, update).id.clone();
@@ -620,8 +987,41 @@ impl Transcript {
             .position(|call| call.id == id)
             .expect("the call was just taken in");
         let call = self.calls.remove(index);
-        self.blocks.push(Block::Call { call, outcome });
+        self.push_call(call, outcome);
     }
+
+    /// A part of a call's content streamed on its own (v2): text joins the text before it.
+    fn tool_content_chunk(&mut self, at: Timestamp, update: &Value) {
+        let Some(id) = update["toolCallId"].as_str() else {
+            return;
+        };
+        if self.denied.contains(id) {
+            return;
+        }
+        self.close_prose();
+        self.answering(at);
+        let call = self.call(at, &json!({"toolCallId": id}));
+        for part in content::parse_one(&update["content"]) {
+            match (call.content.last_mut(), part) {
+                (Some(CallContent::Text(text)), CallContent::Text(more)) => text.push_str(&more),
+                (_, part) => call.content.push(part),
+            }
+        }
+    }
+}
+
+/// The text of a list of content blocks, one block to a line.
+fn text_of(blocks: &Value) -> String {
+    blocks
+        .as_array()
+        .map(|blocks| {
+            blocks
+                .iter()
+                .filter_map(|block| block["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default()
 }
 
 /// The model among the session config options `options`: the name of its current value, or the
@@ -770,5 +1170,413 @@ mod tests {
             json!({"id": "1", "result": {"sessionId": "s"}}),
         ));
         assert_eq!(transcript.model(), None);
+    }
+
+    /// What the blocks say, in a line each, without their times.
+    fn outline(blocks: &[Block]) -> Vec<String> {
+        blocks
+            .iter()
+            .map(|block| match block {
+                Block::Prompt { by, text, .. } => format!("{by:?}: {text}"),
+                Block::Answer { .. } => "answer".to_owned(),
+                Block::Prose { kind, text, .. } => format!("{kind:?}: {}", text.trim()),
+                Block::Call { call, outcome } => {
+                    let outcome = match outcome {
+                        Outcome::Completed(_) => "completed",
+                        Outcome::Failed(_) => "failed",
+                        Outcome::Denied => "denied",
+                        Outcome::Allowed => "allowed",
+                        Outcome::Unfinished => "unfinished",
+                    };
+                    let content: Vec<String> = call
+                        .content
+                        .iter()
+                        .map(|part| match part {
+                            CallContent::Text(text) => text.clone(),
+                            CallContent::Edit(edit) => edit.label(),
+                            CallContent::Terminal(id) => format!("terminal {id}"),
+                        })
+                        .collect();
+                    format!("{} {}: {outcome} {content:?}", call.name, call.title)
+                }
+                Block::Log(text) => format!("log {text}"),
+                Block::Plan(entries) => format!("plan of {}", entries.len()),
+                Block::Error { message, .. } => format!("error {message}"),
+                Block::Footer { reason, .. } => format!("footer {reason:?}"),
+                Block::Changes { files, .. } => format!("changes of {}", files.len()),
+                Block::Subagent {
+                    title, blocks, end, ..
+                } => {
+                    let end = match end {
+                        SubagentEnd::Stopped { reason, .. } => format!("{reason:?}"),
+                        SubagentEnd::Failed { message, .. } => format!("failed {message}"),
+                        SubagentEnd::Unfinished => "unfinished".to_owned(),
+                    };
+                    format!("subagent {title} {end} {:?}", outline(blocks))
+                }
+            })
+            .collect()
+    }
+
+    fn fold(entries: &[TranscriptEntry]) -> Transcript {
+        let mut transcript = Transcript::new();
+        for entry in entries {
+            transcript.push(entry);
+        }
+        transcript
+    }
+
+    fn prompt(seconds: i64, id: &str, text: &str) -> TranscriptEntry {
+        entry(
+            seconds,
+            Direction::ToAgent,
+            json!({"id": id, "method": "session/prompt", "params": {"prompt": [{"type": "text", "text": text}]}}),
+        )
+    }
+
+    fn result(seconds: i64, id: &str, result: Value) -> TranscriptEntry {
+        entry(
+            seconds,
+            Direction::FromAgent,
+            json!({"id": id, "result": result}),
+        )
+    }
+
+    fn in_session(seconds: i64, session: &str, update: Value) -> TranscriptEntry {
+        entry(
+            seconds,
+            Direction::FromAgent,
+            json!({"method": "session/update", "params": {"sessionId": session, "update": update}}),
+        )
+    }
+
+    fn decision(seconds: i64, call: Option<&str>, permission: &str) -> TranscriptEntry {
+        entry(
+            seconds,
+            Direction::Wf,
+            json!({"toolCallId": call, "decision": {"permission": permission, "by": {"kind": "rules"}}}),
+        )
+    }
+
+    #[test]
+    fn a_v2_turn_reads_as_the_v1_turn_it_stands_for() {
+        let v1 = fold(&[
+            prompt(0, "1", "Do it"),
+            update(
+                1,
+                json!({"sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": {"type": "text", "text": "Reading "}}),
+            ),
+            update(
+                1,
+                json!({"sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": {"type": "text", "text": "first."}}),
+            ),
+            update(
+                2,
+                json!({"sessionUpdate": "tool_call", "toolCallId": "c1", "name": "Bash", "title": "Terminal", "kind": "execute", "content": []}),
+            ),
+            update(
+                3,
+                json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "title": "cargo test"}),
+            ),
+            update(
+                4,
+                json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed", "content": [{"type": "content", "content": {"type": "text", "text": "ok"}}]}),
+            ),
+            update(
+                5,
+                json!({"sessionUpdate": "agent_message_chunk", "messageId": "m2", "content": {"type": "text", "text": "Done."}}),
+            ),
+            result(6, "1", json!({"stopReason": "end_turn"})),
+        ]);
+        let v2 = fold(&[
+            prompt(0, "1", "Do it"),
+            result(0, "1", json!({"messageId": "u1"})),
+            update(
+                0,
+                json!({"sessionUpdate": "state_update", "state": "running"}),
+            ),
+            update(
+                1,
+                json!({"sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": {"type": "text", "text": "Reading "}}),
+            ),
+            update(
+                1,
+                json!({"sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": {"type": "text", "text": "first."}}),
+            ),
+            // A message as a whole, after its chunks, repeats them.
+            update(
+                1,
+                json!({"sessionUpdate": "agent_message", "messageId": "m1", "content": [{"type": "text", "text": "Reading first."}]}),
+            ),
+            update(
+                2,
+                json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "name": "Bash", "title": "Terminal", "kind": "execute", "status": "pending", "content": [{"type": "terminal", "terminalId": "t1"}]}),
+            ),
+            update(
+                3,
+                json!({"sessionUpdate": "terminal_update", "terminalId": "t1", "command": "cargo test"}),
+            ),
+            update(
+                3,
+                json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "title": "cargo test"}),
+            ),
+            update(
+                4,
+                json!({"sessionUpdate": "terminal_update", "terminalId": "t1", "output": {"data": "b2s="}, "exitStatus": {"exitCode": 0}}),
+            ),
+            update(
+                4,
+                json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed"}),
+            ),
+            update(
+                5,
+                json!({"sessionUpdate": "agent_message", "messageId": "m2", "content": [{"type": "text", "text": "Done."}]}),
+            ),
+            update(
+                6,
+                json!({"sessionUpdate": "state_update", "state": "idle", "stopReason": "end_turn"}),
+            ),
+        ]);
+        assert_eq!(
+            outline(v2.blocks()),
+            [
+                "Brief: Do it",
+                "answer",
+                "Message: Reading first.",
+                "Bash cargo test: completed [\"ok\"]",
+                "Message: Done.",
+                "footer EndTurn",
+            ]
+        );
+        assert_eq!(outline(v1.blocks()), outline(v2.blocks()));
+    }
+
+    #[test]
+    fn a_v2_upsert_keeps_what_it_leaves_out_and_clears_what_it_sets_to_null() {
+        let transcript = fold(&[
+            prompt(0, "1", "Do it"),
+            update(
+                1,
+                json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "name": "Read", "title": "Read notes.txt", "content": [{"type": "content", "content": {"type": "text", "text": "alpha"}}]}),
+            ),
+            update(
+                2,
+                json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "in_progress"}),
+            ),
+            update(
+                3,
+                json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "name": null, "kind": "read", "content": null}),
+            ),
+            update(
+                4,
+                json!({"sessionUpdate": "tool_call_content_chunk", "toolCallId": "c1", "content": {"type": "content", "content": {"type": "text", "text": "be"}}}),
+            ),
+            update(
+                4,
+                json!({"sessionUpdate": "tool_call_content_chunk", "toolCallId": "c1", "content": {"type": "content", "content": {"type": "text", "text": "ta"}}}),
+            ),
+            update(
+                5,
+                json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "failed"}),
+            ),
+        ]);
+        assert_eq!(
+            outline(transcript.blocks()),
+            [
+                "Brief: Do it",
+                "answer",
+                "Read Read notes.txt: failed [\"beta\"]"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_v2_turn_that_failed_ends_with_its_error_and_an_idle_state_outside_a_turn_shows_nothing() {
+        let transcript = fold(&[
+            // After `session/resume`, the agent says it is idle.
+            update(0, json!({"sessionUpdate": "state_update", "state": "idle"})),
+            prompt(1, "1", "Do it"),
+            result(1, "1", json!({"messageId": "u1"})),
+            update(
+                2,
+                json!({"sessionUpdate": "state_update", "state": "idle", "stopReason": "error", "error": {"code": -32000, "message": "Authentication required"}}),
+            ),
+            prompt(3, "2", "Again"),
+            update(
+                4,
+                json!({"sessionUpdate": "state_update", "state": "idle", "stopReason": "cancelled"}),
+            ),
+        ]);
+        assert_eq!(
+            outline(transcript.blocks()),
+            [
+                "Brief: Do it",
+                "error Authentication required",
+                "Wf: Again",
+                "footer Cancelled",
+            ]
+        );
+        assert!(matches!(transcript.now(), Now::Idle));
+    }
+
+    #[test]
+    fn a_v2_permission_request_has_its_title_and_waits_like_a_v1_one() {
+        let request = |seconds, id: &str, subject: Value| {
+            entry(
+                seconds,
+                Direction::FromAgent,
+                json!({"id": id, "method": "session/request_permission", "params": {"sessionId": "s", "title": "rm -rf target", "subject": subject, "options": []}}),
+            )
+        };
+        let mut transcript = fold(&[
+            prompt(0, "1", "Do it"),
+            request(
+                1,
+                "r1",
+                json!({"type": "command", "command": "rm -rf target", "cwd": "/repo", "toolCallId": "c1"}),
+            ),
+        ]);
+        let Now::Calling(call) = transcript.now() else {
+            panic!("a call waits");
+        };
+        assert_eq!(
+            (call.name.as_str(), call.title.as_str()),
+            ("Run", "rm -rf target")
+        );
+        assert!(matches!(call.asked, Asked::Waiting));
+        for entry in [
+            decision(2, Some("c1"), "deny"),
+            // One that names no call stands for a call of its own, which its decision ends.
+            request(3, "r2", json!({"type": "_unknown"})),
+            request(
+                4,
+                "r3",
+                json!({"type": "tool_call", "toolCall": {"toolCallId": "c2", "kind": "edit", "title": "Edit notes.txt"}}),
+            ),
+            decision(5, None, "allow"),
+            decision(5, Some("c2"), "allow"),
+            update(
+                6,
+                json!({"sessionUpdate": "tool_call_update", "toolCallId": "c2", "status": "completed"}),
+            ),
+        ] {
+            transcript.push(&entry);
+        }
+        assert_eq!(
+            outline(transcript.blocks()),
+            [
+                "Brief: Do it",
+                "answer",
+                "Run rm -rf target: denied []",
+                "Permission rm -rf target: allowed []",
+                "Edit Edit notes.txt: completed []",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_subagent_folds_apart_from_its_parent_until_it_is_idle() {
+        let mut transcript = fold(&[
+            prompt(0, "1", "Do it"),
+            in_session(
+                1,
+                "s",
+                json!({"sessionUpdate": "subagent_update", "sessionId": "child", "title": "Read the notes", "state": {"state": "running"}}),
+            ),
+            in_session(
+                2,
+                "child",
+                json!({"sessionUpdate": "session_message", "messageId": "p", "senderSessionId": "s", "recipientSessionId": "child", "content": [{"type": "text", "text": "Read notes.txt"}]}),
+            ),
+            in_session(
+                3,
+                "child",
+                json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "name": "Read", "title": "Read notes.txt", "status": "pending"}),
+            ),
+            in_session(
+                3,
+                "s",
+                json!({"sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": {"type": "text", "text": "Waiting for it."}}),
+            ),
+        ]);
+        let Now::Calling(call) = transcript.now() else {
+            panic!("the subagent's call is open");
+        };
+        assert_eq!(call.title, "Read notes.txt");
+        assert!(transcript.open_calls().is_empty());
+        assert_eq!(transcript.open_subagents()[0].title, "Read the notes");
+        for entry in [
+            in_session(
+                4,
+                "child",
+                json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed"}),
+            ),
+            in_session(
+                5,
+                "child",
+                json!({"sessionUpdate": "session_message", "messageId": "r", "senderSessionId": "child", "recipientSessionId": "s", "content": [{"type": "text", "text": "It says alpha."}]}),
+            ),
+            in_session(
+                6,
+                "s",
+                json!({"sessionUpdate": "subagent_update", "sessionId": "child", "state": {"state": "idle", "stopReason": "end_turn"}}),
+            ),
+            // Late, after it is done.
+            in_session(
+                6,
+                "child",
+                json!({"sessionUpdate": "state_update", "state": "idle", "stopReason": "end_turn"}),
+            ),
+            in_session(
+                6,
+                "child",
+                json!({"sessionUpdate": "agent_message_chunk", "messageId": "x", "content": {"type": "text", "text": "late"}}),
+            ),
+            in_session(
+                7,
+                "s",
+                json!({"sessionUpdate": "state_update", "state": "idle", "stopReason": "end_turn"}),
+            ),
+        ] {
+            transcript.push(&entry);
+        }
+        assert_eq!(
+            outline(transcript.blocks()),
+            [
+                "Brief: Do it",
+                "answer",
+                "Message: Waiting for it.",
+                "subagent Read the notes EndTurn [\"Agent: Read notes.txt\", \"answer\", \"Read Read notes.txt: completed []\", \"Message: It says alpha.\"]",
+                "footer EndTurn",
+            ]
+        );
+        assert!(transcript.open_subagents().is_empty());
+    }
+
+    #[test]
+    fn a_subagent_still_at_work_when_the_session_ends_is_unfinished() {
+        let mut transcript = fold(&[
+            prompt(0, "1", "Do it"),
+            in_session(
+                1,
+                "s",
+                json!({"sessionUpdate": "subagent_update", "sessionId": "child", "description": "general-purpose"}),
+            ),
+            in_session(
+                2,
+                "child",
+                json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "name": "Bash", "title": "sleep 100"}),
+            ),
+        ]);
+        assert!(matches!(transcript.now(), Now::Calling(_)));
+        transcript.end();
+        assert_eq!(
+            outline(transcript.blocks()),
+            [
+                "Brief: Do it",
+                "answer",
+                "subagent general-purpose unfinished [\"answer\", \"Bash sleep 100: unfinished []\"]",
+            ]
+        );
     }
 }

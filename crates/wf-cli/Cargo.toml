@@ -49,6 +49,7 @@ anstream = "1.0.0"
 pulldown-cmark.workspace = true
 rand.workspace = true
 similar = "3.2"
+base64 = "0.22"
 textwrap = "0.16"
 strsim = "0.11"
 cliclack = "0.5"

@@ -115,6 +115,10 @@ impl Printer {
                     self.shown.remove(&call.id);
                     self.layout.block(block)
                 }
+                Block::Subagent { session, .. } => {
+                    self.shown.remove(session);
+                    self.layout.block(block)
+                }
                 Block::Prompt { .. }
                 | Block::Answer { .. }
                 | Block::Log(_)
@@ -154,19 +158,30 @@ impl Printer {
         out
     }
 
-    /// A running line for each open call that says something new.
+    /// A running line for each open call, and for each subagent at work, that says something new.
     fn open_calls(&mut self) -> String {
+        // An append-only line cannot tick, so it says nothing of how long the call has run.
+        let calls = self
+            .transcript
+            .open_calls()
+            .iter()
+            .map(|call| (call.id.clone(), self.layout.running(call, None)));
+        let subagents = self.transcript.open_subagents().iter().map(|subagent| {
+            (
+                subagent.session().to_owned(),
+                self.layout.running_subagent(subagent, None),
+            )
+        });
+        let running: Vec<(String, String)> = calls.chain(subagents).collect();
         let mut out = String::new();
-        for call in self.transcript.open_calls() {
-            // An append-only line cannot tick, so it says nothing of how long the call has run.
-            let running = self.layout.running(call, None);
-            if self.shown.get(&call.id) == Some(&running) {
+        for (id, running) in running {
+            if self.shown.get(&id) == Some(&running) {
                 continue;
             }
             out.push_str(self.last.before(Spacing::Tool));
             out.push_str(&running);
             self.last = Spacing::Tool;
-            self.shown.insert(call.id.clone(), running);
+            self.shown.insert(id, running);
         }
         out
     }
@@ -451,6 +466,50 @@ mod tests {
             "{output}"
         );
         assert!(!output.contains("+++"));
+    }
+
+    #[test]
+    fn a_v2_edit_shows_as_the_v1_one_and_a_move_or_a_binary_file_as_one_line() {
+        let edit = |content: Value| {
+            let entries = [update(
+                0,
+                serde_json::json!({
+                    "sessionUpdate": "tool_call_update", "toolCallId": "edit-1", "kind": "edit",
+                    "status": "completed", "content": [content],
+                }),
+            )];
+            render_all(
+                &mut renderer(Format::Raw, Verbosity::Abridged, 80),
+                &entries,
+            )
+        };
+        let v1 = edit(serde_json::json!({
+            "type": "diff", "path": "src/main.rs",
+            "oldText": "one\ntwo\nthree\nfour\nfive\n", "newText": "one\ntwo\nTHREE\nfour\nfive\n",
+        }));
+        let v2 = edit(serde_json::json!({
+            "type": "diff",
+            "changes": [{"operation": "modify", "path": "src/main.rs", "fileType": "text"}],
+            "patch": {"format": "git_patch", "text": "diff --git a/src/main.rs b/src/main.rs\n--- a/src/main.rs\n+++ b/src/main.rs\n@@ -2,3 +2,3 @@\n two\n-three\n+THREE\n four\n"},
+        }));
+        assert!(v1.contains("✓ Edit  src/main.rs  +1 -1"), "{v1}");
+        assert_eq!(v1, v2);
+        let moved = edit(serde_json::json!({
+            "type": "diff",
+            "changes": [
+                {"operation": "move", "oldPath": "a.txt", "path": "b.txt", "fileType": "text"},
+                {"operation": "delete", "path": "blob.bin", "fileType": "binary"},
+            ],
+        }));
+        assert_eq!(
+            moved,
+            "\
+coder  00:00
+  ✓ Edit  a.txt → b.txt, blob.bin (binary)                                  0.0s
+    a.txt → b.txt
+    blob.bin (binary)
+"
+        );
     }
 
     /// The entry of a snapshot `tree`, of `at`, that changed `files` against `against`.

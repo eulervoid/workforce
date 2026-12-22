@@ -4,14 +4,13 @@
 use anstyle::Style;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
-use serde_json::Value;
-use similar::TextDiff;
 use wf_core::session::{ChangedFile, FileChange};
 use wf_harness::{Decider, Decision, Permission};
-use wf_vcs::diff::{Content, FileDiff};
+use wf_vcs::diff::{Content, DiffLine, FileDiff};
 
 use super::{
-    Asked, Block, Outcome, PlanEntry, PlanStatus, Prompter, StopReason, Thinking, ToolCall,
+    Asked, Block, CallContent, FileEdit, Outcome, PlanEntry, PlanStatus, Prompter, StopReason,
+    Subagent, SubagentEnd, Thinking, ToolCall,
 };
 use crate::text::{cut, display_width};
 use crate::theme;
@@ -82,7 +81,7 @@ impl Block {
         match self {
             Block::Prose { .. } => Spacing::Prose,
             // Right under the calls whose changes they are.
-            Block::Call { .. } | Block::Changes { .. } => Spacing::Tool,
+            Block::Call { .. } | Block::Changes { .. } | Block::Subagent { .. } => Spacing::Tool,
             Block::Log(_) => Spacing::Log,
             Block::Prompt { .. }
             | Block::Answer { .. }
@@ -103,16 +102,19 @@ impl Block {
             | Block::Plan(_)
             | Block::Error { .. }
             | Block::Footer { .. }
-            | Block::Changes { .. } => self.opens(),
+            | Block::Changes { .. }
+            | Block::Subagent { .. } => self.opens(),
         }
     }
 
     /// Whether the block may show less abridged than in full.
     pub fn can_abridge(&self) -> bool {
         match self {
-            Block::Prompt { .. } | Block::Call { .. } | Block::Log(_) | Block::Changes { .. } => {
-                true
-            }
+            Block::Prompt { .. }
+            | Block::Call { .. }
+            | Block::Log(_)
+            | Block::Changes { .. }
+            | Block::Subagent { .. } => true,
             Block::Answer { .. }
             | Block::Prose { .. }
             | Block::Plan(_)
@@ -176,6 +178,9 @@ impl Layout {
             Block::Error { message, elapsed } => self.error(message, *elapsed),
             Block::Footer { reason, elapsed } => self.footer(reason, *elapsed),
             Block::Changes { files, .. } => self.changes(files),
+            Block::Subagent {
+                title, blocks, end, ..
+            } => self.subagent(title, blocks, end),
         }
     }
 
@@ -199,6 +204,145 @@ impl Layout {
             theme::text_dimmed(),
         );
         out.push_str(&self.reason(call));
+        out
+    }
+
+    /// What shows of a subagent still at work: its line, as an open call's, with how many calls
+    /// it made so far.
+    pub fn running_subagent(&self, subagent: &Subagent, now: Option<Timestamp>) -> String {
+        let right = match now {
+            Some(now) => format!("running {}", duration(now.duration_since(subagent.since))),
+            None => "running".to_owned(),
+        };
+        let transcript = subagent.transcript();
+        let made = count_calls(transcript.blocks()) + transcript.open_calls().len();
+        self.subagent_line(
+            ("…", theme::text_dimmed()),
+            &subagent.title,
+            made,
+            &right,
+            theme::text_dimmed(),
+        )
+    }
+
+    /// `✓ Subagent  Read the tests  2 calls   4.1s`, and in full what it did, under it.
+    fn subagent(&self, title: &str, blocks: &[Block], end: &SubagentEnd) -> String {
+        let (glyph, right, style) = match end {
+            SubagentEnd::Stopped { reason, elapsed } => {
+                let (text, style) = stop_text(reason);
+                let glyph = match reason {
+                    StopReason::EndTurn => ("✓", theme::success()),
+                    StopReason::Cancelled
+                    | StopReason::MaxTokens
+                    | StopReason::MaxTurnRequests
+                    | StopReason::Refusal
+                    | StopReason::Other(_) => ("✗", style),
+                };
+                let right = match reason {
+                    StopReason::EndTurn => duration(*elapsed),
+                    StopReason::Cancelled
+                    | StopReason::MaxTokens
+                    | StopReason::MaxTurnRequests
+                    | StopReason::Refusal
+                    | StopReason::Other(_) => format!("{text}  {}", duration(*elapsed)),
+                };
+                (glyph, right, style)
+            }
+            SubagentEnd::Failed { elapsed, .. } => (
+                ("✗", theme::error()),
+                format!("failed  {}", duration(*elapsed)),
+                theme::error(),
+            ),
+            SubagentEnd::Unfinished => (
+                ("·", theme::text_dimmed()),
+                "unfinished".to_owned(),
+                theme::text_dimmed(),
+            ),
+        };
+        let mut out = self.subagent_line(glyph, title, count_calls(blocks), &right, style);
+        if let SubagentEnd::Failed { message, .. } = end {
+            for line in self.fit(message, NESTED, true) {
+                out.push_str(&format!(
+                    "{}{}\n",
+                    " ".repeat(NESTED),
+                    self.styled(&line, theme::error())
+                ));
+            }
+        }
+        match self.verbosity {
+            Verbosity::Abridged => {}
+            Verbosity::Full => out.push_str(&self.nested(blocks)),
+        }
+        out
+    }
+
+    /// The line of a subagent: its title, and how many calls it made.
+    fn subagent_line(
+        &self,
+        (glyph, glyph_style): (&str, Style),
+        title: &str,
+        calls: usize,
+        right: &str,
+        right_style: Style,
+    ) -> String {
+        let name = "Subagent";
+        let suffix = match calls {
+            0 => String::new(),
+            1 => "1 call".to_owned(),
+            calls => format!("{calls} calls"),
+        };
+        let indent = MARGIN + display_width(glyph) + 1 + display_width(name) + 2;
+        let reserved = [suffix.as_str(), right]
+            .iter()
+            .filter(|text| !text.is_empty())
+            .map(|text| display_width(text) + 2)
+            .sum::<usize>();
+        let room = self.width.saturating_sub(indent + reserved).max(10);
+        let title = cut(first_line(title), room);
+        let mut left = format!(
+            "{}{} {}  {title}",
+            " ".repeat(MARGIN),
+            self.styled(glyph, glyph_style),
+            self.styled(name, theme::text_bold())
+        );
+        let mut left_width = indent + display_width(&title);
+        if !suffix.is_empty() {
+            left.push_str("  ");
+            left.push_str(&self.styled(&suffix, theme::text_dimmed()));
+            left_width += 2 + display_width(&suffix);
+        }
+        self.spread(&left, left_width, right, right_style)
+    }
+
+    /// The blocks of a subagent, laid out as the agent's own are, under its line. Its headers and
+    /// its footer would only repeat the line.
+    fn nested(&self, blocks: &[Block]) -> String {
+        let shift = NESTED - MARGIN;
+        let inner = Self {
+            width: self.width.saturating_sub(shift),
+            ..self.clone()
+        };
+        let indent = " ".repeat(shift);
+        let mut out = String::new();
+        let mut last = Spacing::Header;
+        for block in blocks {
+            if matches!(block, Block::Answer { .. } | Block::Footer { .. }) {
+                continue;
+            }
+            let text = inner.block(block);
+            if text.is_empty() {
+                continue;
+            }
+            out.push_str(last.before(block.opens()));
+            for line in text.lines() {
+                if !line.is_empty() {
+                    out.push_str(&indent);
+                    out.push_str(line);
+                }
+                out.push('\n');
+            }
+            last = block.leaves();
+        }
         out
     }
 
@@ -383,6 +527,7 @@ impl Layout {
         let speaker = match by {
             Prompter::Brief => "brief",
             Prompter::Wf => "wf",
+            Prompter::Agent => &self.agent,
         };
         let style = theme::daemon().bold();
         let lines = text.trim_end().lines().count();
@@ -445,15 +590,7 @@ impl Layout {
 
     /// `finished` and how long the turn took.
     fn footer(&self, reason: &StopReason, elapsed: Option<SignedDuration>) -> String {
-        let warn = theme::warning();
-        let (text, style) = match reason {
-            StopReason::EndTurn => ("finished", theme::text_dimmed()),
-            StopReason::Cancelled => ("stopped", warn),
-            StopReason::MaxTokens => ("stopped: out of tokens", warn),
-            StopReason::MaxTurnRequests => ("stopped: too many requests", warn),
-            StopReason::Refusal => ("refused", warn),
-            StopReason::Other(other) => (other.as_str(), warn),
-        };
+        let (text, style) = stop_text(reason);
         let elapsed = elapsed.map(duration).unwrap_or_default();
         self.spread(
             &self.styled(text, style),
@@ -775,6 +912,7 @@ impl Layout {
                 theme::error(),
             ),
             Outcome::Denied => (("✗", theme::error()), String::new(), theme::text_dimmed()),
+            Outcome::Allowed => (("✓", theme::success()), String::new(), theme::text_dimmed()),
             Outcome::Unfinished => (
                 ("·", theme::text_dimmed()),
                 "unfinished".to_owned(),
@@ -784,20 +922,13 @@ impl Layout {
         let mut out = self.call_header(call, CallState::Finished, glyph, &state, style);
         out.push_str(&self.reason(call));
         let failed = matches!(outcome, Outcome::Failed(_));
-        let diffs = call
-            .content
-            .iter()
-            .filter(|block| block["type"] == "diff")
-            .count();
-        for block in &call.content {
-            match block["type"].as_str() {
-                Some("diff") => out.push_str(&self.diff(block, diffs > 1)),
-                Some("content") => {
-                    if let Some(text) = block["content"]["text"].as_str() {
-                        out.push_str(&self.output(text, failed));
-                    }
-                }
-                _ => {}
+        let edits = edits(&call.content).count();
+        for part in &call.content {
+            match part {
+                CallContent::Edit(edit) => out.push_str(&self.diff(edit, edits > 1)),
+                CallContent::Text(text) => out.push_str(&self.output(text, failed)),
+                // Only an open call still has one; a finished call has its output instead.
+                CallContent::Terminal(_) => {}
             }
         }
         out
@@ -818,24 +949,18 @@ impl Layout {
         self.guttered(self.abridged(lines), gutter, |_| style)
     }
 
-    /// The changed lines of one file, under its path when the call changed several.
-    fn diff(&self, block: &Value, titled: bool) -> String {
-        let path = block["path"].as_str().unwrap_or("?");
-        let old = block["oldText"].as_str().unwrap_or("");
-        let new = block["newText"].as_str().unwrap_or("");
-        let unified = TextDiff::from_lines(old, new)
-            .unified_diff()
-            .context_radius(1)
-            .to_string();
-        let body: Vec<String> = unified
-            .lines()
-            .skip_while(|line| line.starts_with("---") || line.starts_with("+++"))
-            .map(|line| {
-                if line.starts_with("@@") {
-                    "⋯".to_owned()
-                } else {
-                    line.to_owned()
-                }
+    /// The changed lines of one file, each hunk after a `⋯`, under the file's label when the
+    /// call changed several. A move, a copy or a binary file has its label alone.
+    fn diff(&self, edit: &FileEdit, titled: bool) -> String {
+        let body: Vec<String> = edit
+            .hunks()
+            .iter()
+            .flat_map(|hunk| {
+                std::iter::once("⋯".to_owned()).chain(
+                    hunk.lines
+                        .iter()
+                        .map(|line| format!("{}{}", line.marker(), line.text())),
+                )
             })
             .collect();
         let lines = self.fit(&body.join("\n"), NESTED + GUTTER, false);
@@ -844,7 +969,7 @@ impl Layout {
             out.push_str(&format!(
                 "{}{}\n",
                 " ".repeat(NESTED),
-                self.styled(path, theme::text_bold())
+                self.styled(&edit.label(), theme::text_bold())
             ));
         }
         out.push_str(&self.guttered(self.abridged(lines), Gutter::Blank, |line| {
@@ -888,6 +1013,38 @@ enum Line {
     Hidden(usize),
 }
 
+/// `finished`, `stopped: out of tokens`: what a turn ended for, in a word or two.
+fn stop_text(reason: &StopReason) -> (&str, Style) {
+    let warn = theme::warning();
+    match reason {
+        StopReason::EndTurn => ("finished", theme::text_dimmed()),
+        StopReason::Cancelled => ("stopped", warn),
+        StopReason::MaxTokens => ("stopped: out of tokens", warn),
+        StopReason::MaxTurnRequests => ("stopped: too many requests", warn),
+        StopReason::Refusal => ("refused", warn),
+        StopReason::Other(other) => (other.as_str(), warn),
+    }
+}
+
+/// How many calls the blocks hold, those of the subagents among them as well.
+fn count_calls(blocks: &[Block]) -> usize {
+    blocks
+        .iter()
+        .map(|block| match block {
+            Block::Call { .. } => 1,
+            Block::Subagent { blocks, .. } => count_calls(blocks),
+            Block::Prompt { .. }
+            | Block::Answer { .. }
+            | Block::Prose { .. }
+            | Block::Log(_)
+            | Block::Plan(_)
+            | Block::Error { .. }
+            | Block::Footer { .. }
+            | Block::Changes { .. } => 0,
+        })
+        .sum()
+}
+
 fn has_reason(asked: &Asked) -> bool {
     matches!(
         asked,
@@ -916,14 +1073,9 @@ fn first_line(text: &str) -> &str {
 /// What a call does, in a line: the changed files for an edit, otherwise its title without the
 /// tool's name in front.
 fn summary(call: &ToolCall, name: &str) -> String {
-    let paths: Vec<&str> = call
-        .content
-        .iter()
-        .filter(|block| block["type"] == "diff")
-        .filter_map(|block| block["path"].as_str())
-        .collect();
-    if !paths.is_empty() {
-        return paths.join(", ");
+    let labels: Vec<String> = edits(&call.content).map(FileEdit::label).collect();
+    if !labels.is_empty() {
+        return labels.join(", ");
     }
     let title = call.title.trim();
     let title = title
@@ -949,25 +1101,31 @@ pub(super) fn kind_name(kind: &str) -> &'static str {
     }
 }
 
-/// `+3 -1` over all the diffs of a call.
-fn diff_counts(content: &[Value]) -> Option<String> {
-    let mut diffs = content
-        .iter()
-        .filter(|block| block["type"] == "diff")
-        .peekable();
-    diffs.peek()?;
-    let (mut added, mut removed) = (0, 0);
-    for block in diffs {
-        let old = block["oldText"].as_str().unwrap_or("");
-        let new = block["newText"].as_str().unwrap_or("");
-        for change in TextDiff::from_lines(old, new).iter_all_changes() {
-            match change.tag() {
-                similar::ChangeTag::Insert => added += 1,
-                similar::ChangeTag::Delete => removed += 1,
-                similar::ChangeTag::Equal => {}
-            }
-        }
+/// The files a call changed.
+fn edits(content: &[CallContent]) -> impl Iterator<Item = &FileEdit> {
+    content.iter().filter_map(|part| match part {
+        CallContent::Edit(edit) => Some(edit),
+        CallContent::Text(_) | CallContent::Terminal(_) => None,
+    })
+}
+
+/// `+3 -1` over all the diffs of a call; nothing when none has lines, as for a move alone.
+fn diff_counts(content: &[CallContent]) -> Option<String> {
+    let lines: Vec<&DiffLine> = edits(content)
+        .flat_map(FileEdit::hunks)
+        .flat_map(|hunk| &hunk.lines)
+        .collect();
+    if lines.is_empty() {
+        return None;
     }
+    let added = lines
+        .iter()
+        .filter(|line| matches!(line, DiffLine::Added { .. }))
+        .count();
+    let removed = lines
+        .iter()
+        .filter(|line| matches!(line, DiffLine::Removed { .. }))
+        .count();
     Some(format!("+{added} -{removed}"))
 }
 

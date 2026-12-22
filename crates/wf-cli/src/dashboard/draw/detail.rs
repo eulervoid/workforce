@@ -340,7 +340,7 @@ pub(super) fn draw_session(
             };
             let mut open = laid_out.open_lines(transcript, now);
             // The scroll position goes on the last row, where it would cover the state of a call.
-            if !transcript.open_calls().is_empty() {
+            if !transcript.open_calls().is_empty() || !transcript.open_subagents().is_empty() {
                 open.push(Line::default());
             }
             open
