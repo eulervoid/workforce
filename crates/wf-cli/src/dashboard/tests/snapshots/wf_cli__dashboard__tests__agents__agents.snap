@@ -3,7 +3,7 @@ source: crates/wf-cli/src/dashboard/tests/agents.rs
 expression: "screen(&mut app, 60, 16)"
 ---
 " workforce              1 Now   2 Items  ▐3 Agents▌  4 Log  "
-" 3 live · 14 open · 3 waiting · 1 blocked · 2 devices       "
+" 2 live · 1 parked · 14 open · 3 waiting · 1 blocked        "
 "────────────────────────────────────────────────────────────"
 " this week: 5 done · 3h00m start to done                    "
 " 2 of 9 attempts failed · 0.5 change requests a merge       "

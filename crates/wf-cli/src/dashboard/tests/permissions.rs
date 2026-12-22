@@ -50,7 +50,7 @@ fn a_first_click_on_allow_lapses_after_its_time_or_on_anything_else() {
     let (allow, row) = find(&mut app, 60, 24, "a / d");
     // Another click in between.
     app.click(allow, row);
-    let (live, counts) = find(&mut app, 60, 24, "3 live");
+    let (live, counts) = find(&mut app, 60, 24, "2 live");
     app.click(live, counts);
     assert_eq!(app.click(allow, row), None);
     // A key in between.
@@ -111,7 +111,7 @@ fn the_title_of_the_keys_is_not_dimmed_as_their_border() {
 fn a_click_on_a_count_in_the_header_does_nothing() {
     let mut app = app();
     let before = screen(&mut app, 60, 24);
-    for count in ["3 live", "14 open", "1 blocked"] {
+    for count in ["2 live", "1 parked", "14 open", "1 blocked"] {
         let (column, row) = find(&mut app, 60, 24, count);
         assert!(!app.hover(column, row), "{count}");
         assert_eq!(app.click(column, row), None, "{count}");

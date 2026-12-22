@@ -179,14 +179,16 @@ pub(super) fn draw_header(frame: &mut Frame, app: &App, area: Rect) -> Vec<(Tab,
         .collect()
 }
 
-/// `3 live · 14 open · 2 waiting · 1 blocked · 2 devices`, leaving out what is none; `waiting`
-/// counts every entry that waits on the principal.
-pub(super) fn counts_line(app: &App) -> Line<'static> {
+/// `2 live · 1 parked · 14 open · 2 waiting · 1 blocked · 2 devices`, leaving out what is none;
+/// `waiting` counts every entry that waits on the principal. A narrow window leaves out the last
+/// ones that do not fit in `room` columns.
+pub(super) fn counts_line(app: &App, room: u16) -> Line<'static> {
     let counts = app.snapshot.counts;
-    let mut parts = vec![
-        format!("{} live", counts.live_sessions),
-        format!("{} open", counts.open_items),
-    ];
+    let mut parts = vec![format!("{} live", counts.live_sessions)];
+    if counts.parked_sessions > 0 {
+        parts.push(format!("{} parked", counts.parked_sessions));
+    }
+    parts.push(format!("{} open", counts.open_items));
     if !app.snapshot.waiting.is_empty() {
         parts.push(format!("{} waiting", app.snapshot.waiting.len()));
     }
@@ -196,7 +198,12 @@ pub(super) fn counts_line(app: &App) -> Line<'static> {
     if counts.devices > 1 {
         parts.push(format!("{} devices", counts.devices));
     }
-    Line::from(format!(" {}", parts.join(SEPARATOR))).themed(theme::text_dimmed())
+    let mut line = format!(" {}", parts.join(SEPARATOR));
+    while parts.len() > 1 && textwrap::core::display_width(&line) > usize::from(room) {
+        parts.pop();
+        line = format!(" {}", parts.join(SEPARATOR));
+    }
+    Line::from(line).themed(theme::text_dimmed())
 }
 
 /// A button `width` columns wide, `start` columns into the line `area`; what a narrow window cuts

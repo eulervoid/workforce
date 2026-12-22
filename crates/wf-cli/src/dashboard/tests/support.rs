@@ -172,7 +172,8 @@ pub(super) fn snapshot() -> Snapshot {
         holds: Vec::new(),
         now_ms: NOW_MS,
         counts: Counts {
-            live_sessions: 3,
+            live_sessions: 2,
+            parked_sessions: 1,
             live_items: 20,
             open_items: 14,
             blocked_items: 1,

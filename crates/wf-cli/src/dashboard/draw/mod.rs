@@ -186,7 +186,7 @@ pub(super) fn draw_all(frame: &mut Frame, app: &App) -> Drawn {
     .areas(frame.area());
     frame.render_widget(Paragraph::new(held_line(app)), held);
     let tabs = draw_header(frame, app, header);
-    frame.render_widget(Paragraph::new(counts_line(app)), counts);
+    frame.render_widget(Paragraph::new(counts_line(app, counts.width)), counts);
     draw_rule(frame, rule);
     let mut shown = draw_body(frame, app, body);
     shown.clickable.tabs = tabs;

@@ -17,7 +17,7 @@ Piped, plain `wf` prints the help instead; `wf log --follow` prints the event st
 
 ```
  workforce            1 Now  2 Items  3 Agents  4 Log
- 3 live · 14 open · 3 waiting · 1 blocked · 2 devices
+ 2 live · 1 parked · 14 open · 3 waiting · 1 blocked · 2 devices
 ──────────────────────────────────────────────────────
  WAITING ON YOU
 ▸? coder on #k3j1 wants: rm -rf target        a / d
@@ -317,7 +317,8 @@ next: 2 waiting on you: `wf inbox`
 It also flags what needs someone: stranded items, review steps no agent can take, items in a state
 the policy does not know.
 A `held:` line names each hold that stands ([Pausing work](agents.md#pausing-work)), by whom,
-since when and why.
+since when and why, and the command that lifts it. A session that waits on a dependency or a blocker
+counts as parked, not as live.
 
 `wf status` first fast-forwards your checkout's `main` to merged work, as every command does. Under the
 workforce, a `target:` line says when your checkout's `main` and wf's still differ, with the git

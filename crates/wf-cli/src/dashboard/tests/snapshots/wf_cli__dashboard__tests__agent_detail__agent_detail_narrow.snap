@@ -3,7 +3,7 @@ source: crates/wf-cli/src/dashboard/tests/agent_detail.rs
 expression: "screen(&mut app, 40, 40)"
 ---
 " wo 1 Now   2 Items  ▐3 Agents▌  4 Log  "
-" 3 live · 14 open · 3 waiting · 1 blocke"
+" 2 live · 1 parked · 14 open · 3 waiting"
 "────────────────────────────────────────"
 " Agents ›▐coder▌                        "
 " @ada/coder  claude-code · opus         "

@@ -140,7 +140,9 @@ pub struct AgentInfo {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counts {
+    /// Those that work: a parked one is not among them.
     pub live_sessions: usize,
+    pub parked_sessions: usize,
     /// The items that aren't archived, which the Items tab lists before a filter narrows them.
     pub live_items: usize,
     pub open_items: usize,
@@ -585,8 +587,10 @@ impl Snapshot {
 }
 
 fn counts(state: &State, graph: &DependencyGraph) -> Counts {
+    let sessions = view::session_counts(state, graph);
     let mut counts = Counts {
-        live_sessions: state.live_sessions().count(),
+        live_sessions: sessions.live,
+        parked_sessions: sessions.parked,
         devices: state.devices().count(),
         ..Counts::default()
     };
