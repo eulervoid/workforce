@@ -1740,8 +1740,11 @@ model), fused by reciprocal rank: `wf search "..." --kind comment --since 30d`.
 
 ## 12. Harnesses
 
-The daemon is an ACP client (protocol v1, behind a `Harness` trait). Each session drives one harness
-subprocess, in the agent sandbox (section 13).
+The daemon is an ACP client. It speaks protocol v1, or v2 when the machine config asks for it with
+`[acp] protocol = "v2"` and the harness offers it; v1 is the default while v2 is in preview. A
+harness that answers a v2 `initialize` with v1 is spoken to in v1, on the same connection. The
+`initialize` lines of a session's transcript, and the daemon log, say which version it speaks. Each
+session drives one harness subprocess, in the agent sandbox (section 13).
 
 | Harness | ACP command |
 |---|---|
@@ -1757,12 +1760,18 @@ model the harness does not offer fails the session with the list.
 | ACP | Use |
 |---|---|
 | `session/new` | start in the session's directory with `WF_SESSION`, `WF_SESSION_TOKEN`, `WF_WORKFORCE` |
-| `session/resume`, `session/load` | resume after a daemon restart (section 9) |
+| `session/resume`, `session/load` | resume after a daemon restart (section 9); v1 loads a session it cannot resume and does not record the history the load replays; v2 resumes without a replay |
 | `session/prompt` | the brief, nudges, "what you were waiting for is resolved", "wf restarted" |
 | `session/update` | the transcript (kept on the session's device; `wf session watch` and the dashboard, on any device of the workforce) |
 | `session/request_permission` | answered by the agent's `permissions` (below) |
 | `session/cancel` | `wf session stop`, `max_duration`, the item moved on, daemon halt; not when the agent ended its own session, which gets 20 s to finish its turn |
 | `terminal/*`, `fs/*` | not offered; harnesses use their own tools |
+
+In v2 the answer to `session/prompt` accepts the prompt, and the turn ends with the session's `idle`
+`state_update`: its stop reason, or, for `error`, the error the turn fails with. `requires_action`
+waits on the principal, as a permission request does, so it is not silence. Updates of a subagent's
+own session are recorded; only the session wf opened ends a turn. In v1 a prompt counts as accepted
+with the first update that works on it, and the answer to `session/prompt` ends the turn.
 
 The CLI and the dashboard are thin layers over the same daemon calls.
 
