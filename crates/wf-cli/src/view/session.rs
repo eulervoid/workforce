@@ -203,6 +203,23 @@ pub fn session_views(
         .collect()
 }
 
+/// How many sessions have not ended, by whether they work or wait.
+pub struct SessionCounts {
+    pub live: usize,
+    /// Their item waits on a dependency or an open blocker.
+    pub parked: usize,
+}
+
+pub fn session_counts(state: &State, graph: &DependencyGraph) -> SessionCounts {
+    let (parked, live): (Vec<_>, Vec<_>) = state
+        .live_sessions()
+        .partition(|session| state.session_waits(session.id(), graph));
+    SessionCounts {
+        live: live.len(),
+        parked: parked.len(),
+    }
+}
+
 /// One session, as `wf session list` shows it, running with `model` where that is known.
 pub fn session_view(
     state: &State,
@@ -251,5 +268,28 @@ pub(super) fn session_status(
         },
         None if state.session_waits(session.id(), graph) => SessionStatus::Parked,
         None => SessionStatus::Live,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use wf_core::id::TaskId;
+    use wf_core::testing::{Fixture, blocker, create, define_agent, start_session};
+
+    use super::*;
+
+    #[test]
+    fn a_session_that_waits_counts_as_parked_and_not_as_live() {
+        let fixture = Fixture::new(1);
+        let mut state = fixture.state();
+        let mut apply = |body| fixture.apply(&mut state, 0, 1_000, body);
+        apply(define_agent("coder"));
+        let waits: TaskId = apply(create("Waits")).id().into();
+        let works: TaskId = apply(create("Works")).id().into();
+        apply(start_session("coder", waits));
+        apply(start_session("coder", works));
+        apply(blocker(waits, "which crate?"));
+        let counts = session_counts(&state, &state.dependency_graph());
+        assert_eq!((counts.live, counts.parked), (1, 1));
     }
 }

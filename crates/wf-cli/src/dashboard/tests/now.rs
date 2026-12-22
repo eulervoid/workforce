@@ -883,11 +883,11 @@ fn a_hold_on_the_workforce_or_this_device_shows_as_a_line_above_the_tabs() {
         },
         TimeZone::UTC,
     );
-    let shown = screen(&mut app, 100, 10);
+    let shown = screen(&mut app, 170, 10);
     let lines: Vec<&str> = shown.lines().collect();
     assert!(
         lines[0].contains(
-            "⏸ the workforce held by @ada for 2h00m: the release is cut · device laptop held by @ada for 5m"
+            "⏸ the workforce held by @ada for 2h00m (`wf resume` lifts it): the release is cut · device laptop held by @ada for 5m (`wf resume --device laptop` lifts it)"
         ),
         "{shown}"
     );

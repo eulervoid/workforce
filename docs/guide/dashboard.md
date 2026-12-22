@@ -17,7 +17,7 @@ Piped, plain `wf` prints the help instead; `wf log --follow` prints the event st
 
 ```
  workforce            1 Now  2 Items  3 Agents  4 Log
- 3 live · 14 open · 3 waiting · 1 blocked · 2 devices
+ 2 live · 1 parked · 14 open · 3 waiting · 1 blocked · 2 devices
 ──────────────────────────────────────────────────────
  WAITING ON YOU
 ▸? coder on #k3j1 wants: rm -rf target        a / d
@@ -57,7 +57,12 @@ Piped, plain `wf` prints the help instead; `wf log --follow` prints the event st
 | `4 Log` | the whole event stream, as `wf log --follow` prints it, under the date of each day |
 
 While a hold on the workforce or this machine stands, a line above the tabs says so, with who
-placed it, for how long it has stood and why ([Pausing work](agents.md#pausing-work)).
+placed it, for how long it has stood, why, and the `wf resume` that lifts it
+([Pausing work](agents.md#pausing-work)).
+
+The last line hints at the keys that work on what is on screen: first those that answer what waits
+on you, such as `a allow` or `R review`. A window too narrow for all of them says how many it leaves
+out, `… 5 more`; `?` lists every key.
 
 Each tab is a list with a detail. From 120 columns the detail sits right of the list and follows the
 selection; narrower, `enter` opens it and `esc` goes back. An item's detail shows its body, steps,
@@ -145,7 +150,7 @@ session that is open.
 | `m` | move the item to another state (pick it) |
 | `c` | comment on the item |
 | `e` | edit the item in `$EDITOR` |
-| `E` | the edit menu: every field of the item, its bundle too |
+| `E` | the edit menu: state, priority, lane, review, recovery, labels, requirements, bundle, and the text. Dependencies are not in it: `wf task link` changes them |
 | `A` | archive the item, once it is done or cancelled; the footer says that `wf task unarchive` brings it back |
 | `i` | on a session or a diff: open its item |
 | `f` | on a session: the full transcript, without the abridged tool output |
@@ -189,7 +194,8 @@ the list, by a filter or because it was archived, is unmarked, so nothing change
 see.
 
 `m`, `p`, `E` and `A` then change every marked item: the choice offers what any of them can take, and an
-item that cannot take what you pick (a session holds it, or it is there already) is skipped. In the labels and requirements, `[-]` marks a value some of the items
+item that cannot take what you pick (a session holds it, or it is there already) is skipped. When
+none can, the footer says so as an error and the marks stay. In the labels and requirements, `[-]` marks a value some of the items
 have; each item gets only what you put on or took off. Every item gets its own event, and the footer
 sums it up: `moved 3 to done; skipped #k3f7ab (held by a session)`. The marks go once it ran; `esc`
 clears them before it clears the filter. The keys that act on one item, such as `e`, `c` or `s`,
@@ -312,7 +318,8 @@ next: 2 waiting on you: `wf inbox`
 It also flags what needs someone: stranded items, review steps no agent can take, items in a state
 the policy does not know.
 A `held:` line names each hold that stands ([Pausing work](agents.md#pausing-work)), by whom,
-since when and why.
+since when and why, and the command that lifts it. A session that waits on a dependency or a blocker
+counts as parked, not as live.
 
 `wf status` first fast-forwards your checkout's `main` to merged work, as every command does. Under the
 workforce, a `target:` line says when your checkout's `main` and wf's still differ, with the git

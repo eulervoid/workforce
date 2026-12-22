@@ -33,6 +33,47 @@ fn the_diff_says_when_the_agent_has_not_made_any_commits_or_they_change_no_files
     );
 }
 
+#[test]
+fn the_diff_says_once_that_there_are_no_commits_when_nothing_is_uncommitted_either() {
+    let mut app = diff_app();
+    app.diff_on_top_mut()
+        .unwrap()
+        .read(Ok(crate::dashboard::diff::ItemWork {
+            commit: work_commit(),
+            changes: crate::dashboard::diff::Changes::NoCommits,
+            uncommitted: Some(crate::dashboard::diff::UncommittedFiles {
+                files: Vec::new(),
+                ..uncommitted()
+            }),
+        }));
+    let shown = screen(&mut app, 120, 24);
+    assert_eq!(shown.matches("not made any commits").count(), 1, "{shown}");
+}
+
+#[test]
+fn the_footer_has_the_review_first_and_the_keys_last_at_every_width_and_counts_what_it_leaves_out()
+{
+    let mut app = diff_app();
+    for width in 30..=160 {
+        let drawn = Drawn::of(&mut app, width, 24);
+        let footer = drawn.lines().pop().unwrap();
+        let hints: Vec<&str> = footer.trim().split(" · ").collect();
+        assert_eq!(hints[0], "R review", "at {width}: {footer}");
+        assert_eq!(*hints.last().unwrap(), "? keys", "at {width}: {footer}");
+        // The review, nine keys of the diff and `? keys`.
+        let left_out: usize = hints
+            .iter()
+            .find_map(|hint| hint.strip_prefix("… ")?.strip_suffix(" more"))
+            .map_or(0, |count| count.parse().unwrap());
+        let shown = hints.len() - usize::from(left_out > 0);
+        assert_eq!(shown + left_out, 11, "at {width}: {footer}");
+    }
+    // `? keys` is where a click finds it.
+    let (column, row) = find(&mut app, 80, 24, "? keys");
+    app.click(column, row);
+    assert!(matches!(app.prompt, Some(Prompt::Keys { .. })));
+}
+
 /// The lines of the diff marked as under the cursor or selected, without the line numbers' indent.
 fn marked(app: &mut App) -> Vec<String> {
     Drawn::of(app, 60, 24)

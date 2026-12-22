@@ -40,8 +40,9 @@ pub struct StatusView {
     /// The holds that stand, the oldest first.
     pub holds: Vec<super::HoldView>,
     pub ready_items: usize,
+    /// The sessions that work: a parked one is not among them.
     pub live_sessions: usize,
-    /// Live work sessions whose item waits on a dependency or an open blocker.
+    /// Work sessions whose item waits on a dependency or an open blocker.
     pub parked_sessions: usize,
     /// Items whose sessions did not finish and whose recovery level leaves them to the principal.
     pub after_failures: Vec<String>,
@@ -754,14 +755,7 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
     // In the order of their text, as `wf status` lists them.
     flagged.sort_by_cached_key(ToString::to_string);
     flagged.dedup();
-    let live: Vec<_> = state
-        .sessions()
-        .filter(|session| session.is_live())
-        .collect();
-    let parked_sessions = live
-        .iter()
-        .filter(|session| state.session_waits(session.id(), graph))
-        .count();
+    let sessions = super::session_counts(state, graph);
     let after_failures: Vec<String> = inbox
         .iter()
         .filter_map(|entry| match entry.waiting {
@@ -809,15 +803,18 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
     let warned = checkout_target.as_ref().filter(|target| target.warns());
     let next = if let Some(target) = warned {
         Some(target.to_string())
-    } else if own.is_some_and(|device| state.held_on(device)) {
-        Some("work here is held: `wf resume` lets it go on".to_string())
+    } else if let Some(hold) = own.and_then(|device| state.holds_on(device).next()) {
+        Some(format!(
+            "work here is held: `{}` lets it go on",
+            super::hold_view(state, hold).resume_command()
+        ))
     } else if state.agents().next().is_none() {
         Some("add an agent: `wf agent add`".to_string())
     } else if !daemon && auto_agents {
         Some("start the daemon, which starts the agents: `wf daemon start`".to_string())
     } else if waiting_on_you > 0 {
         Some(format!("{waiting_on_you} waiting on you: `wf inbox`"))
-    } else if !live.is_empty() {
+    } else if sessions.live + sessions.parked > 0 {
         Some("follow the agents: `wf`".to_string())
     } else if ready_items == 0 {
         Some("add an item: `wf task add`".to_string())
@@ -860,8 +857,8 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
         daemon,
         holds: super::hold_views(state),
         ready_items,
-        live_sessions: live.len(),
-        parked_sessions,
+        live_sessions: sessions.live,
+        parked_sessions: sessions.parked,
         after_failures,
         waiting_on_you,
         flagged,

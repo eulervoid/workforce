@@ -4,7 +4,6 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use wf_core::event::{Event, EventBody};
 use wf_core::graph::{DependencyGraph, Readiness};
-use wf_core::hold::HoldScope;
 use wf_core::id::{BundleId, CommentId, EventId, HashId, ItemId, SessionId, TaskId};
 use wf_core::identity::AgentId;
 use wf_core::identity::{Actor, DeviceKey};
@@ -141,7 +140,9 @@ pub struct AgentInfo {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counts {
+    /// Those that work: a parked one is not among them.
     pub live_sessions: usize,
+    pub parked_sessions: usize,
     /// The items that aren't archived, which the Items tab lists before a filter narrows them.
     pub live_items: usize,
     pub open_items: usize,
@@ -562,12 +563,7 @@ impl Snapshot {
             awaiting_commits: view::awaiting_lines(state, awaited),
             devices,
             holds: state
-                .holds()
-                .into_iter()
-                .filter(|hold| match hold.scope {
-                    HoldScope::Workforce => true,
-                    HoldScope::Device(device) => device == own,
-                })
+                .holds_on(own)
                 .map(|hold| view::hold_view(state, hold))
                 .collect(),
             checkout_target,
@@ -591,8 +587,10 @@ impl Snapshot {
 }
 
 fn counts(state: &State, graph: &DependencyGraph) -> Counts {
+    let sessions = view::session_counts(state, graph);
     let mut counts = Counts {
-        live_sessions: state.live_sessions().count(),
+        live_sessions: sessions.live,
+        parked_sessions: sessions.parked,
         devices: state.devices().count(),
         ..Counts::default()
     };

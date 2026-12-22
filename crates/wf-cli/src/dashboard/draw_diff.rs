@@ -24,6 +24,10 @@ pub fn header_note(pane: &DiffPane, now_ms: u64) -> Option<String> {
         }
         let no_commits =
             matches!(pane.work(), Some(Ok(work)) if work.changes == Changes::NoCommits);
+        // Without any file, the body says there are no commits.
+        if no_commits && pane.uncommitted_files().is_empty() {
+            return None;
+        }
         return Some(if no_commits {
             "the agent has not made any commits; uncommitted in the agent's repository".to_owned()
         } else {

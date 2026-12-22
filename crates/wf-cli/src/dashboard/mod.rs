@@ -26,7 +26,7 @@ use wf_core::id::{CommentId, ItemId, SessionId, TaskId};
 use wf_core::identity::AgentId;
 use wf_daemon::proto::HeldPermission;
 
-use self::app::{App, LogEntry, Unsent, Wheel};
+use self::app::{App, LogEntry, Tab, Unsent, Wheel};
 use self::diff::{Changes, ItemWork, UncommittedFiles};
 use self::restart::{Executable, Mismatch};
 use self::snapshot::{Detail, InView, Snapshot, Sources, Wanted};
@@ -123,6 +123,7 @@ fn event_loop(
             return Ok(Exit::Signalled(ending));
         }
         if draw {
+            feed.wrap_log(&mut app);
             terminal.draw(|frame| draw::draw(frame, &mut app))?;
             draw = false;
         }
@@ -338,6 +339,7 @@ fn why_not(error: anyhow::Error) -> anyhow::Error {
 struct Feed {
     /// How many events of the log were read: where the next refresh reads from.
     read: u64,
+    stream: EventStream,
     /// The events kept to show the latest items and the agent on screen.
     kept: KeptEvents,
     /// The text of each comment, to search the items by.
@@ -520,14 +522,11 @@ impl Feed {
     /// and the text of the comments are kept.
     fn new(workspace: &Workspace, app: &mut App, executable: Executable) -> anyhow::Result<Self> {
         let events = workspace.events()?;
-        app.logged(log_lines(
-            workspace.state(),
-            &|_| &events,
-            &events,
-            app.width,
-        ));
+        let mut stream = EventStream::new(app.log_width());
+        app.logged(stream.add(workspace.state(), &|_| &events, &events));
         Ok(Self {
             read: events.len() as u64,
+            stream,
             kept: KeptEvents::new(ITEMS_KEPT),
             comment_texts: view::comment_texts(&events),
             readers: HashMap::new(),
@@ -604,6 +603,16 @@ impl Feed {
         }
     }
 
+    /// Wraps the log to the window again if that changed. The whole log is in the tab, so this
+    /// waits until it is on screen.
+    fn wrap_log(&mut self, app: &mut App) {
+        if app.tab == Tab::Log
+            && let Some(entries) = self.stream.wrap_to(app.log_width())
+        {
+            app.log_wrapped_again(entries);
+        }
+    }
+
     /// Asks the daemon for the new events, and for the state when there are some, and hands the
     /// app their lines and the moves back to `open` among them to warn of. Their lines and moves
     /// are read against the events of the items they are about: kept up with if they are kept,
@@ -626,7 +635,7 @@ impl Feed {
         // leaves them to the next refresh.
         self.read += new.len() as u64;
         let events_of = |item| self.kept.of(item);
-        app.logged(log_lines(state, &events_of, &new, app.width));
+        app.logged(self.stream.add(state, &events_of, &new));
         app.warn(snapshot::moves_back(&new, &events_of));
         self.kept.trim();
         Ok(())
@@ -975,17 +984,50 @@ struct Taken {
     detail_width: u16,
 }
 
-/// What the `new` events did, as `wf log --follow` prints it, read against the events of their
-/// items, for a window `width` wide.
-fn log_lines<'a>(
-    state: &wf_core::state::State,
-    item_events: &dyn Fn(ItemId) -> &'a [Event],
-    new: &[Event],
-    width: u16,
-) -> Vec<LogEntry> {
-    // Within the margin of the Log tab.
-    let width = Some(usize::from(width.saturating_sub(1)).min(100));
-    view::event_lines(state, item_events, new)
+/// The entries of the event stream, kept to wrap them again when the window changes.
+struct EventStream {
+    entries: Vec<view::EventLineView>,
+    /// How many columns the lines handed to the Log tab are wrapped to.
+    width: usize,
+}
+
+impl EventStream {
+    fn new(width: usize) -> Self {
+        Self {
+            entries: Vec::new(),
+            width,
+        }
+    }
+
+    /// Takes in what the `new` events did, read against the events of their items; returns it as
+    /// `wf log --follow` prints it.
+    fn add<'a>(
+        &mut self,
+        state: &wf_core::state::State,
+        item_events: &dyn Fn(ItemId) -> &'a [Event],
+        new: &[Event],
+    ) -> Vec<LogEntry> {
+        let entries = view::event_lines(state, item_events, new);
+        let wrapped = wrapped(&entries, self.width);
+        self.entries.extend(entries);
+        wrapped
+    }
+
+    /// Every entry, wrapped to `width`; `None` when they are already.
+    fn wrap_to(&mut self, width: usize) -> Option<Vec<LogEntry>> {
+        if self.width == width {
+            return None;
+        }
+        self.width = width;
+        Some(wrapped(&self.entries, width))
+    }
+}
+
+/// `entries` as `wf log --follow` prints them, for a Log tab with `width` columns for text.
+fn wrapped(entries: &[view::EventLineView], width: usize) -> Vec<LogEntry> {
+    // Not so wide that prose is hard to read.
+    let width = Some(width.min(100));
+    entries
         .iter()
         .map(|line| {
             LogEntry::new(

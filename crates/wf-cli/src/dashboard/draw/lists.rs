@@ -1119,7 +1119,12 @@ pub(super) fn items_lines(app: &App, width: u16) -> ListText {
         }
     }
     if list.lines.len() == 1 {
-        list.push(Line::from(" no items match").themed(theme::text_dimmed()));
+        let empty = if app.items_filtered() {
+            " no items match"
+        } else {
+            " no items"
+        };
+        list.push(Line::from(empty).themed(theme::text_dimmed()));
     }
     list
 }

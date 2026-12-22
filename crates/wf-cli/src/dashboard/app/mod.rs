@@ -720,15 +720,26 @@ impl App {
         self.log.entries.extend(entries);
     }
 
-    /// Parses the entries of the Log tab that pass its filter, and breaks lines wider than the tab
-    /// into rows: only the new entries, unless the filter or the window changed. The whole log is
-    /// in the tab, so this waits until it is on screen.
+    /// Takes `entries` in place of those of the Log tab: the same ones, wrapped to another width.
+    pub fn log_wrapped_again(&mut self, entries: Vec<LogEntry>) {
+        self.log.entries = entries;
+        self.log.shown = ShownLog::default();
+    }
+
+    /// How many columns the Log tab has for text: the window less the margin on its left and the
+    /// column kept off its right.
+    pub fn log_width(&self) -> usize {
+        usize::from(self.width.saturating_sub(2)).max(1)
+    }
+
+    /// Parses the entries of the Log tab that pass its filter, and breaks what is not wrapped, such
+    /// as a line of code, where it is wider than the tab: only the new entries, unless the filter
+    /// or the window changed. The whole log is in the tab, so this waits until it is on screen.
     pub fn lay_out_log(&mut self) {
         if self.tab != Tab::Log {
             return;
         }
-        // The tab is the window less the margin on its left and the column kept off its right.
-        let width = usize::from(self.width.saturating_sub(2)).max(1);
+        let width = self.log_width();
         let LogTab {
             entries,
             filter,
@@ -853,7 +864,7 @@ impl App {
                     .iter()
                     .flat_map(|group| passing(&group.items, readiness))
                     .collect();
-                let filtered = readiness != ReadinessFilter::All || self.items_search().is_some();
+                let filtered = self.items_filtered();
                 let mut groups: Vec<ListedGroup<'_>> = self
                     .snapshot
                     .bundles
@@ -889,6 +900,11 @@ impl App {
             Heading::Bundle(_) => true,
         });
         groups
+    }
+
+    /// Whether the Items tab leaves out items, by readiness or by a search.
+    pub fn items_filtered(&self) -> bool {
+        self.items.readiness != ReadinessFilter::All || self.items_search().is_some()
     }
 
     /// What the Items tab searches for, when there is something to search for.

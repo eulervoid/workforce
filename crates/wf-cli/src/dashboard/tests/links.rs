@@ -143,7 +143,7 @@ fn after_a_link_esc_goes_back_along_l_and_ctrl_o_through_the_links_followed() {
     let (column, row) = find(&mut app, 60, 24, "#aeaqca,");
     app.click(column, row);
     assert_eq!(app.path(), vec![parse.clone()]);
-    assert!(screen(&mut app, 60, 24).contains("ctrl+o back from link"));
+    assert!(screen(&mut app, 100, 24).contains("ctrl+o back from link"));
     press(&mut app, KeyCode::Char('l'));
     assert_eq!(app.path().len(), 2);
     press(&mut app, KeyCode::Esc);

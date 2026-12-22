@@ -331,7 +331,10 @@ pub fn describe_usage(usage: &Usage) -> String {
             known(usage.turns_without_cost)
         ));
     }
-    parts.push(format!("{} tool calls", usage.tool_calls));
+    parts.push(match usage.tool_calls {
+        1 => "1 tool call".to_string(),
+        calls => format!("{calls} tool calls"),
+    });
     if usage.failed_tool_calls > 0 {
         parts.push(format!("{} failed", usage.failed_tool_calls));
     }
@@ -547,6 +550,11 @@ mod tests {
             describe_usage(&usage),
             "9 turns in 1h02m, 23.8M tokens, $14.42 estimated (7 of 9 turns), 120 tool calls, 7 failed"
         );
+        let one_call = Usage {
+            tool_calls: 1,
+            ..Usage::default()
+        };
+        assert!(describe_usage(&one_call).ends_with(", 1 tool call"));
         let unreported = Usage {
             turns: 1,
             turns_without_tokens: 1,

@@ -4,13 +4,14 @@ use super::text::*;
 use crate::view::*;
 use wf_core::id::HashId;
 
-/// `held: the workforce by @ada since 2026-11-30 14:02: the release is cut`.
+/// ``held: the workforce by @ada since 2026-11-30 14:02 (`wf resume` lifts it): the release is cut``.
 pub fn hold_line(hold: &HoldView) -> String {
     let mut line = format!(
-        "held: {} by {} since {}",
+        "held: {} by {} since {} (`{}` lifts it)",
         hold.scope_name(),
         hold.by,
-        short_time(hold.since)
+        short_time(hold.since),
+        hold.resume_command()
     );
     if let Some(note) = &hold.note {
         line.push_str(&format!(": {note}"));
