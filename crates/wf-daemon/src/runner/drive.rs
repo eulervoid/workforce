@@ -9,24 +9,28 @@ use std::time::Duration;
 use jiff::Timestamp;
 use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
+use wf_core::continuation::RunsOn;
 use wf_core::id::{HashId, SessionId};
 use wf_core::lifecycle::{Finish, Interruption, Resume, SessionEnd, TurnOutcome};
 use wf_core::session::{CommitId, HarnessFault, MachineFault, SessionRole};
 use wf_core::state::State;
 use wf_core::told::Told;
 use wf_harness::{
-    AgentSessionId, BackgroundKind, BackgroundWork, Conversation, Launch, Opening, Protocol,
-    Settled,
+    AcpAgentConfig, AgentSessionId, BackgroundKind, BackgroundWork, Conversation, Launch, Opening,
+    Protocol, Settled, TranscriptEntry,
 };
 use wf_scrub::Scrubber;
 use wf_vcs::{ImportMode, StoppedRebase};
 
-use super::brief::{Prompt, after_turn, brief, restarted, resumed, untold_at_submission};
+use super::brief::{
+    Prompt, after_turn, brief, came_back, restarted, resumed, untold_at_submission,
+};
 use super::resume::AgentSessionRecord;
 use super::snapshots::SnapshotPoint;
 use super::start::sandboxed;
 use super::{
-    Begin, CANCEL_GRACE, End, GRACE, Run, SILENCE_LIMIT, START_TIMEOUT, SetUp, Stop, blocking,
+    Begin, CANCEL_GRACE, Continued, End, GRACE, Run, SILENCE_LIMIT, START_TIMEOUT, SetUp, Stop,
+    blocking,
 };
 use crate::faults::Faults;
 use crate::machine_config::SandboxConfig;
@@ -149,14 +153,6 @@ async fn drive(
     run: &Run,
     stopped: &mut mpsc::UnboundedReceiver<Stop>,
 ) -> End {
-    let transcript = match std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&run.transcript)
-    {
-        Ok(transcript) => transcript,
-        Err(error) => return transcript_failed(&daemon.faults, &run.transcript, &error),
-    };
     let mut path =
         std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect::<Vec<_>>();
     if let Some(directory) = daemon.bin_dir() {
@@ -199,10 +195,6 @@ async fn drive(
         &run.environment,
         crate::environment::daemon_variables(),
     );
-    let opening = match &run.begin {
-        Begin::New(_) => Opening::New,
-        Begin::Resume(record) => Opening::Resume(AgentSessionId(record.id.clone())),
-    };
     let opened = {
         let (daemon, session) = (Arc::clone(daemon), run.session);
         let (config, git) = (run.machine_config.clone(), run.git.clone());
@@ -212,86 +204,35 @@ async fn drive(
         Ok(scrubber) => scrubber,
         Err(error) => return failed(wf_core::error_chain(&error)),
     };
-    let start = Conversation::start(Launch {
-        agent,
-        protocol: run.protocol,
-        opening,
-        model: run.model.clone(),
-        directory: run.directory.clone(),
-        permissions: Arc::clone(&run.permissions),
-        transcript,
-        scrubber: Arc::clone(&scrubber),
-        silence_limit: SILENCE_LIMIT,
-    });
-    // A harness that waits on a login or hangs at start can still be stopped; giving up the
-    // start stops it.
-    let started = tokio::select! {
-        started = start => started,
-        Some(_) = stopped.recv() => return End::Over,
-        () = tokio::time::sleep(START_TIMEOUT) => {
-            return harness_fault(daemon, run, HarnessFault::Unreachable, format!(
-                "{} did not start within {}",
-                run.harness,
-                humantime::format_duration(START_TIMEOUT)
-            ));
+    let continued = match &run.begin {
+        Begin::New {
+            continues: Some(continued),
+            ..
+        } => match reopen(run, continued, &agent, &scrubber, stopped).await {
+            Ok(conversation) => conversation.map(|conversation| (conversation, continued)),
+            Err(failed) => return not_started(daemon, run, failed),
+        },
+        Begin::New {
+            continues: None, ..
+        }
+        | Begin::Resume(_) => None,
+    };
+    let (conversation, continued) = match continued {
+        Some((conversation, continued)) => (Ok(conversation), Some(continued)),
+        None => {
+            let opening = match &run.begin {
+                Begin::New { .. } => Opening::New,
+                Begin::Resume(record) => Opening::Resume(AgentSessionId(record.id.clone())),
+            };
+            (
+                open(run, opening, run.protocol, &agent, &scrubber, stopped).await,
+                None,
+            )
         }
     };
-    let mut conversation = match started {
+    let mut conversation = match conversation {
         Ok(conversation) => conversation,
-        Err(error) if error.needs_login() => {
-            return login_lapsed(daemon, run, &error);
-        }
-        Err(error) if error.usage_limit(Timestamp::now()).is_some() => {
-            return usage_limit(daemon, run, &error);
-        }
-        // The agent could not take the conversation up again: the session ends as any session an
-        // earlier daemon left behind.
-        Err(error) if matches!(run.begin, Begin::Resume(_)) => {
-            tracing::info!(
-                "session {}: {} could not resume it: {}",
-                run.session,
-                run.agent,
-                wf_core::error_chain(&error)
-            );
-            return End::Interrupt(Interruption::Interrupted);
-        }
-        Err(wf_harness::Error::Transcript(error)) => {
-            return transcript_failed(&daemon.faults, &run.transcript, &error);
-        }
-        // wf's choice of version is at fault, not the harness, which v1 may still reach.
-        Err(error) if error.misunderstood() && run.protocol == Protocol::V2 => {
-            return misunderstood(run, "did not start", &error);
-        }
-        // The agent's own config is at fault, not the machine.
-        Err(error @ wf_harness::Error::UnknownModel { .. }) => {
-            return failed(format!(
-                "{} did not start: {}",
-                run.agent,
-                wf_core::error_chain(&error)
-            ));
-        }
-        Err(
-            error @ (wf_harness::Error::Protocol(_)
-            | wf_harness::Error::Panicked
-            | wf_harness::Error::ExitedBeforeOpen
-            | wf_harness::Error::Killed
-            | wf_harness::Error::Ended
-            | wf_harness::Error::Silent(_)
-            | wf_harness::Error::CannotResume),
-        ) => {
-            let report = wf_core::error_chain(&error);
-            tracing::warn!(
-                "could not start {} for session {}: {report}",
-                run.agent,
-                run.session
-            );
-            return harness_fault(
-                daemon,
-                run,
-                HarnessFault::Unreachable,
-                format!("{} did not start: {report}", run.harness),
-            );
-        }
+        Err(failed) => return not_started(daemon, run, failed),
     };
     tracing::info!(
         "session {}: {} speaks ACP {}",
@@ -299,32 +240,50 @@ async fn drive(
         run.harness,
         conversation.protocol()
     );
-    let record = AgentSessionRecord {
+    let model = conversation.model().map(str::to_string);
+    let runs_on = Some(RunsOn {
+        harness: run.harness.clone(),
+        model: run.model.clone(),
+    });
+    let opened = AgentSessionRecord {
         id: conversation.session().0.clone(),
-        prompted_ms: match &run.begin {
-            Begin::New(_) => None,
-            Begin::Resume(record) => record.prompted_ms,
-        },
-        // An agent that does not report its options again on a resume runs the model it ran.
-        model: conversation
-            .model()
-            .map(str::to_string)
-            .or_else(|| match &run.begin {
-                Begin::New(_) => None,
-                Begin::Resume(record) => record.model.clone(),
-            }),
-        told: match &run.begin {
-            Begin::New(_) => Some(BTreeSet::new()),
-            Begin::Resume(record) => record.told.clone(),
-        },
-        told_body: match &run.begin {
-            Begin::New(_) => None,
-            Begin::Resume(record) => record.told_body,
-        },
+        prompted_ms: None,
+        last_sent_ms: None,
+        runs_on,
+        continues: None,
+        model,
+        told: Some(BTreeSet::new()),
+        told_body: None,
         protocol: Some(conversation.protocol()),
     };
+    let record = match (&run.begin, continued) {
+        (Begin::New { .. }, None) => opened,
+        (Begin::New { .. }, Some(Continued { session, record })) => {
+            let told = told_in_conversation(daemon, loaded, *session, record).await;
+            AgentSessionRecord {
+                continues: Some(*session),
+                model: opened.model.or_else(|| record.model.clone()),
+                told: Some(told.comments),
+                told_body: told.body,
+                ..opened
+            }
+        }
+        (Begin::Resume(record), _) => AgentSessionRecord {
+            prompted_ms: record.prompted_ms,
+            continues: record.continues,
+            // An agent that does not report its options again on a resume runs the model it ran.
+            model: opened.model.or_else(|| record.model.clone()),
+            told: record.told.clone(),
+            told_body: record.told_body,
+            ..opened
+        },
+    };
     let told = told_so_far(daemon, loaded, run.session, &record).await;
-    let prompted_ms = record.prompted_ms;
+    let begins = match (record.prompted_ms, record.continues) {
+        (Some(prompted_ms), _) => FirstPrompt::Restarted { prompted_ms },
+        (None, Some(_)) => FirstPrompt::CameBack,
+        (None, None) => FirstPrompt::Brief,
+    };
     // Without the record, a restart could not resume the session.
     if let Err(error) =
         daemon
@@ -341,13 +300,185 @@ async fn drive(
         stopped,
         &mut conversation,
         &scrubber,
-        prompted_ms,
+        begins,
         &told,
     )
     .await;
-    daemon.records.close(run.session);
+    let last_sent = conversation.last_sent();
     let _ = conversation.close().await;
+    if let Err(error) = daemon.records.close(run.session, last_sent) {
+        tracing::warn!(
+            "session {}: its record does not say when its agent last sent something: {error}",
+            run.session.short()
+        );
+    }
     end
+}
+
+/// Why the harness of a session did not open its conversation.
+enum NotOpened {
+    /// The session was stopped meanwhile.
+    Stopped,
+    /// It did not within [`START_TIMEOUT`].
+    TooSlow,
+    Failed(wf_harness::Error),
+}
+
+/// Starts the harness of the session as `agent` and opens the conversation `opening`.
+async fn open(
+    run: &Run,
+    opening: Opening,
+    protocol: Protocol,
+    agent: &AcpAgentConfig,
+    scrubber: &Arc<Scrubber>,
+    stopped: &mut mpsc::UnboundedReceiver<Stop>,
+) -> Result<Conversation, NotOpened> {
+    let transcript = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&run.transcript)
+        .map_err(|error| NotOpened::Failed(wf_harness::Error::Transcript(error)))?;
+    let start = Conversation::start(Launch {
+        agent: agent.clone(),
+        protocol,
+        opening,
+        model: run.model.clone(),
+        directory: run.directory.clone(),
+        permissions: Arc::clone(&run.permissions),
+        transcript,
+        scrubber: Arc::clone(scrubber),
+        silence_limit: SILENCE_LIMIT,
+    });
+    // A harness that waits on a login or hangs at start can still be stopped; giving up the
+    // start stops it.
+    tokio::select! {
+        started = start => started.map_err(NotOpened::Failed),
+        Some(_) = stopped.recv() => Err(NotOpened::Stopped),
+        () = tokio::time::sleep(START_TIMEOUT) => Err(NotOpened::TooSlow),
+    }
+}
+
+/// Opens the conversation of `continued` again, for a new session to go on in. `None` when it
+/// cannot be, or when its agent now runs another model, whose cache does not have it: the session
+/// starts a new one. `Err` for what would keep a new one from opening too.
+async fn reopen(
+    run: &Run,
+    continued: &Continued,
+    agent: &AcpAgentConfig,
+    scrubber: &Arc<Scrubber>,
+    stopped: &mut mpsc::UnboundedReceiver<Stop>,
+) -> Result<Option<Conversation>, NotOpened> {
+    let Continued { session, record } = continued;
+    let opening = Opening::Resume(AgentSessionId(record.id.clone()));
+    let protocol = record.protocol_up_to(run.protocol);
+    let why = match open(run, opening, protocol, agent, scrubber, stopped).await {
+        Ok(conversation) => {
+            // An agent that does not report its options again on a resume runs the model it ran.
+            if conversation.model().is_none() || conversation.model() == record.model.as_deref() {
+                conversation.record(TranscriptEntry::continues(Timestamp::now(), *session));
+                tracing::info!(
+                    "session {}: {} goes on in the conversation of session {}",
+                    run.session.short(),
+                    run.agent,
+                    session.short()
+                );
+                return Ok(Some(conversation));
+            }
+            let _ = conversation.close().await;
+            "its agent runs another model now".to_string()
+        }
+        Err(NotOpened::Stopped) => return Err(NotOpened::Stopped),
+        Err(NotOpened::Failed(error))
+            if error.needs_login()
+                || error.usage_limit(Timestamp::now()).is_some()
+                || matches!(error, wf_harness::Error::Transcript(_)) =>
+        {
+            return Err(NotOpened::Failed(error));
+        }
+        Err(NotOpened::Failed(error)) => wf_core::error_chain(&error),
+        Err(NotOpened::TooSlow) => format!(
+            "it did not open within {}",
+            humantime::format_duration(START_TIMEOUT)
+        ),
+    };
+    tracing::info!(
+        "session {}: starts a new conversation, not that of session {}: {why}",
+        run.session.short(),
+        session.short()
+    );
+    Ok(None)
+}
+
+/// How the session ends whose harness did not open its conversation.
+fn not_started(daemon: &Daemon, run: &Run, failed_to_open: NotOpened) -> End {
+    let error = match failed_to_open {
+        NotOpened::Stopped => return End::Over,
+        NotOpened::TooSlow => {
+            return harness_fault(
+                daemon,
+                run,
+                HarnessFault::Unreachable,
+                format!(
+                    "{} did not start within {}",
+                    run.harness,
+                    humantime::format_duration(START_TIMEOUT)
+                ),
+            );
+        }
+        NotOpened::Failed(error) => error,
+    };
+    if error.needs_login() {
+        return login_lapsed(daemon, run, &error);
+    }
+    if error.usage_limit(Timestamp::now()).is_some() {
+        return usage_limit(daemon, run, &error);
+    }
+    // The agent could not take the conversation up again: the session ends as any session an
+    // earlier daemon left behind.
+    if matches!(run.begin, Begin::Resume(_)) && !matches!(error, wf_harness::Error::Transcript(_)) {
+        tracing::info!(
+            "session {}: {} could not resume it: {}",
+            run.session,
+            run.agent,
+            wf_core::error_chain(&error)
+        );
+        return End::Interrupt(Interruption::Interrupted);
+    }
+    // wf's choice of version is at fault, not the harness, which v1 may still reach.
+    if error.misunderstood() && run.protocol == Protocol::V2 {
+        return misunderstood(run, "did not start", &error);
+    }
+    match error {
+        wf_harness::Error::Transcript(error) => {
+            transcript_failed(&daemon.faults, &run.transcript, &error)
+        }
+        // The agent's own config is at fault, not the machine.
+        error @ wf_harness::Error::UnknownModel { .. } => failed(format!(
+            "{} did not start: {}",
+            run.agent,
+            wf_core::error_chain(&error)
+        )),
+        error @ (wf_harness::Error::Protocol(_)
+        | wf_harness::Error::Panicked
+        | wf_harness::Error::ExitedBeforeOpen
+        | wf_harness::Error::Killed
+        | wf_harness::Error::Ended
+        | wf_harness::Error::Silent(_)
+        | wf_harness::Error::CannotResume) => {
+            let report = wf_core::error_chain(&error);
+            tracing::warn!(
+                "could not start {} for session {}: {report}",
+                run.agent,
+                run.session
+            );
+            harness_fault(
+                daemon,
+                run,
+                HarnessFault::Unreachable,
+                format!("{} did not start: {report}", run.harness),
+            )
+        }
+    }
 }
 
 #[expect(clippy::too_many_arguments)]
@@ -358,23 +489,23 @@ async fn turns(
     stopped: &mut mpsc::UnboundedReceiver<Stop>,
     conversation: &mut Conversation,
     scrubber: &Scrubber,
-    prompted_ms: Option<u64>,
+    begins: FirstPrompt,
     told: &Told,
 ) -> End {
     let protocol = conversation.protocol();
     // A resumed session's time counts from the resume: how long the daemon was down is unknown.
     let mut deadline = run.max_duration.map(|duration| Instant::now() + duration);
-    let mut prompt =
-        match first_prompt(daemon, loaded, run, stopped, &deadline, prompted_ms, told).await {
-            Ok(prompt) => prompt,
-            Err(end) => return end,
-        };
+    let mut prompt = match first_prompt(daemon, loaded, run, stopped, &deadline, begins, told).await
+    {
+        Ok(prompt) => prompt,
+        Err(end) => return end,
+    };
     let cancel = conversation.cancel();
     let mut accepted = conversation.accepted();
     let mut blocks = conversation.blocks();
     let mut last_head = branch_head(run);
     if run.role == SessionRole::Work
-        && matches!(run.begin, Begin::New(_))
+        && matches!(run.begin, Begin::New { .. })
         && let Some(head) = last_head
     {
         daemon
@@ -706,6 +837,24 @@ fn told_now(daemon: &Daemon, run: &Run) -> Told {
     daemon.records.told(run.session).unwrap_or_default()
 }
 
+/// What a session that goes on in the conversation of `previous`, which kept `record`, was told
+/// in it.
+async fn told_in_conversation(
+    daemon: &Arc<Daemon>,
+    loaded: &Arc<Loaded>,
+    previous: SessionId,
+    record: &AgentSessionRecord,
+) -> Told {
+    let told = told_so_far(daemon, loaded, previous, record).await;
+    let known = told.clone();
+    daemon
+        .read(loaded, move |state| {
+            state.told_in_conversation(previous, told)
+        })
+        .await
+        .unwrap_or(known)
+}
+
 /// What the session was told, as its record keeps it. A record older than that knows only when
 /// the session was last prompted, and counts what was written for it until then.
 async fn told_so_far(
@@ -715,7 +864,10 @@ async fn told_so_far(
     record: &AgentSessionRecord,
 ) -> Told {
     let Some(prompted_ms) = record.prompted_ms else {
-        return Told::default();
+        return Told {
+            comments: record.told.clone().unwrap_or_default(),
+            body: record.told_body,
+        };
     };
     let before = || async move {
         daemon
@@ -736,20 +888,32 @@ async fn told_so_far(
     }
 }
 
-/// What the session is told first: its brief, or after a restart that it was resumed, with what
-/// was written for it and not `told` yet. A session that was parked when the daemon stopped waits
-/// until its item is ready again.
+/// Which prompt a session begins with.
+enum FirstPrompt {
+    /// Its brief, in a new conversation.
+    Brief,
+    /// That its work came back, in the conversation of the previous session.
+    CameBack,
+    /// That wf restarted since it was prompted at `prompted_ms`, in its own conversation.
+    Restarted { prompted_ms: u64 },
+}
+
+/// What the session is told first: its brief, that its work came back, or after a restart that it
+/// was resumed, the last two with what was written for it and not `told` yet. A session that was
+/// parked when the daemon stopped waits until its item is ready again.
 async fn first_prompt(
     daemon: &Arc<Daemon>,
     loaded: &Arc<Loaded>,
     run: &Run,
     stopped: &mut mpsc::UnboundedReceiver<Stop>,
     deadline: &Option<Instant>,
-    prompted_ms: Option<u64>,
+    begins: FirstPrompt,
     told: &Told,
 ) -> Result<Prompt, End> {
-    let Some(prompted_ms) = prompted_ms else {
-        return brief(loaded, run).await.map_err(failed);
+    let prompted_ms = match begins {
+        FirstPrompt::Brief => return brief(loaded, run).await.map_err(failed),
+        FirstPrompt::CameBack => return came_back(loaded, run, told).await.map_err(failed),
+        FirstPrompt::Restarted { prompted_ms } => prompted_ms,
     };
     let (session, nudges) = (run.session, run.nudges);
     let machine_fault = daemon.faults.blocking_all();

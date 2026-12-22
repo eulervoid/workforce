@@ -249,6 +249,12 @@ impl From<EventId> for SessionId {
     }
 }
 
+impl From<SessionId> for EventId {
+    fn from(session: SessionId) -> Self {
+        Self(session.0)
+    }
+}
+
 impl From<EventId> for CommentId {
     fn from(written_by: EventId) -> Self {
         Self(written_by.0)

@@ -114,7 +114,7 @@ requested changes on #k3f7ab
 ```
 
 The item goes back to open, and the next session continues the same branch with your change requests
-in its brief. It resolves each one before it can submit again. In the dashboard, `v` then `a` approves,
+in its first prompt. It resolves each one before it can submit again. In the dashboard, `v` then `a` approves,
 and `v` then `r` writes the change requests in your editor, one per line, and sends the work back.
 
 A reviewer agent can also `--escalate`: then a step of yours is added after its own.

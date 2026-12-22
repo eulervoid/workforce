@@ -113,7 +113,8 @@ fn turns(transcript: &str) -> Vec<Vec<String>> {
                 turns.last_mut().unwrap().push(format!("{reason:?}"));
                 turns.push(Vec::new());
             }
-            Block::Prompt { .. }
+            Block::Continues { .. }
+            | Block::Prompt { .. }
             | Block::Answer { .. }
             | Block::Prose { .. }
             | Block::Log(_)
@@ -153,7 +154,8 @@ fn outline(block: &Block) -> String {
                 .collect();
             format!("Subagent [{}]", calls.join(", "))
         }
-        Block::Prompt { .. }
+        Block::Continues { .. }
+        | Block::Prompt { .. }
         | Block::Answer { .. }
         | Block::Prose { .. }
         | Block::Log(_)

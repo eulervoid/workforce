@@ -6,6 +6,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::watch;
+use wf_core::id::SessionId;
 use wf_scrub::{ScrubCounts, Scrubber};
 
 use crate::scrub::EntryScrubber;
@@ -17,7 +18,8 @@ pub enum Direction {
     ToAgent,
     FromAgent,
     AgentLog,
-    /// Written by wf itself, not crossing the connection: who answered a permission request.
+    /// Written by wf itself, not crossing the connection: who answered a permission request, or
+    /// which session the conversation is continued from.
     Wf,
 }
 
@@ -53,6 +55,16 @@ impl TranscriptEntry {
             at,
             direction: Direction::Wf,
             message: serde_json::json!({ "toolCallId": tool_call, "decision": decision }),
+        }
+    }
+
+    /// `{"continues": "<session>"}`: the session goes on in the conversation the agent had in
+    /// `session`.
+    pub fn continues(at: Timestamp, session: SessionId) -> Self {
+        TranscriptEntry {
+            at,
+            direction: Direction::Wf,
+            message: serde_json::json!({ "continues": session }),
         }
     }
 

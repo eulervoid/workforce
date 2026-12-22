@@ -31,7 +31,7 @@ pub(crate) use merge::{MergeQueue, run_merger};
 pub(crate) use origin::run_origin;
 pub(crate) use pull_request::{PullRequests, run_pull_requests};
 pub(crate) use records::SessionRecords;
-pub use resume::{copy_session_record, session_model};
+pub use resume::{copy_session_record, session_continues, session_model};
 pub(crate) use start::sandboxed_in;
 pub(crate) use submit::SubmissionChecks;
 pub(crate) use target::{TargetBranch, run_target};
@@ -407,11 +407,21 @@ impl Run {
 
 /// How the task of a session begins.
 enum Begin {
-    /// A new conversation, which is told the brief, once the session's repository or directory
-    /// is made as `Preparation` says.
-    New(Preparation),
+    /// A new session, once its repository or directory is made as `preparation` says. It goes on
+    /// in the conversation of `continues` if that can be opened, and else in a new one, which is
+    /// told the brief.
+    New {
+        preparation: Preparation,
+        continues: Option<Continued>,
+    },
     /// The conversation the agent had in the session before this daemon started.
     Resume(resume::AgentSessionRecord),
+}
+
+/// The conversation of the task's previous work session, which a new one goes on in.
+struct Continued {
+    session: SessionId,
+    record: resume::AgentSessionRecord,
 }
 
 /// What a new session's task does before its agent starts: make the repository or directory it

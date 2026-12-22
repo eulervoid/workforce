@@ -53,6 +53,7 @@ pub fn session(
                     session,
                     session_model(workspace)(id),
                 ),
+                continues: wf_daemon::session_continues(&transcripts(workspace), id),
                 because: why_ended(workspace, session)?,
                 scrubbed: scrubbed(workspace, id)?,
             };

@@ -123,7 +123,8 @@ impl Printer {
                     self.shown.remove(session);
                     self.layout.block(block)
                 }
-                Block::Prompt { .. }
+                Block::Continues { .. }
+                | Block::Prompt { .. }
                 | Block::Answer { .. }
                 | Block::Log(_)
                 | Block::Plan(_)

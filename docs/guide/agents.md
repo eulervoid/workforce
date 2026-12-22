@@ -209,5 +209,11 @@ which runs no check twice on the same work, or changes the work.
 A session also ends when it runs out of nudges or time. Agents commit as themselves (`@ada/grace`)
 and unsigned; see [machine-config.md](machine-config.md#commits-and-signatures).
 
+When submitted work comes back, the next session by the same agent on the same machine goes on in the
+conversation that did the work, if the provider still has it in its prompt cache: it is told that the
+work came back, the change requests and what else is new. Otherwise it starts a new conversation with
+the whole brief. `wf session show` and the transcript say which session it continues;
+[`[continue_within]`](machine-config.md#continuing-a-conversation) says for how long.
+
 If the daemon stops, its sessions do not end: the next daemon resumes them in their agents'
 conversations, where the harness supports that.

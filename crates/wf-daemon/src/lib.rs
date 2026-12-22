@@ -65,7 +65,8 @@ pub use open_files::raise_open_file_limit;
 pub use panics::{Panics, watch_panics};
 pub use peers::{PeerOutcome, PeerSync, peers_of, sync_all};
 pub use runner::{
-    AutoMerge, MergeProgress, MergeStep, SessionError, copy_session_record, session_model,
+    AutoMerge, MergeProgress, MergeStep, SessionError, copy_session_record, session_continues,
+    session_model,
 };
 pub use storage::{StorageClosed, StorageHandle};
 

@@ -11,11 +11,12 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use url::Url;
 use wf_core::autonomy::PermissionMode;
+use wf_core::continuation::ContinueWithin;
 use wf_core::id::{HashId, ItemId};
 use wf_core::inbox::InboxKind;
 use wf_core::name::{AgentName, HarnessName};
 use wf_core::policy::CheckConfig;
-use wf_harness::{Decider, Protocol};
+use wf_harness::{Decider, KnownHarness, Protocol};
 use wf_scrub::KnownValue;
 use wf_vcs::CommitSigning;
 
@@ -65,6 +66,8 @@ pub struct MachineConfig {
     #[serde(default)]
     pub acp: AcpConfig,
     #[serde(default)]
+    pub continue_within: ContinueWithinConfig,
+    #[serde(default)]
     pub scrub: ScrubConfig,
     /// `[theme]` is the CLI's: the daemon accepts it and reads nothing from it.
     #[serde(default)]
@@ -97,6 +100,30 @@ impl AcpConfig {
         self.harness
             .get(harness)
             .map_or(self.protocol, |own| own.protocol)
+    }
+}
+
+/// How long after the agent last sent something a conversation is continued when its work came
+/// back, by harness: `[continue_within]`. It depends on how long the harness's provider keeps the
+/// conversation in its prompt cache, and so on how this machine is logged in to it.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(transparent)]
+pub struct ContinueWithinConfig(BTreeMap<HarnessName, ContinueWithin>);
+
+impl ContinueWithinConfig {
+    /// What the config says for `harness`, or else its default: a little under the lifetime of the
+    /// cache where it is known.
+    pub fn of(&self, harness: &HarnessName) -> ContinueWithin {
+        let minutes = |minutes: u64| ContinueWithin::For(Duration::from_secs(minutes * 60));
+        self.0.get(harness).copied().unwrap_or_else(|| {
+            match KnownHarness::from_name(harness.as_str()) {
+                Some(KnownHarness::ClaudeCode) => minutes(55),
+                Some(KnownHarness::Codex) => minutes(25),
+                Some(KnownHarness::Opencode | KnownHarness::GeminiCli) | None => {
+                    ContinueWithin::Never
+                }
+            }
+        })
     }
 }
 
@@ -1068,6 +1095,26 @@ mod tests {
         assert_eq!(one_ahead.protocol_of(&opencode), Protocol::V1);
         assert!(MachineConfig::parse("[acp]\nprotocol = \"v3\"\n").is_err());
         assert!(MachineConfig::parse("[acp.harness.codex]\n").is_err());
+    }
+
+    #[test]
+    fn a_harness_continues_within_its_default_unless_the_config_has_an_entry_for_it() {
+        let within = |text: &str, harness: &str| {
+            let config = MachineConfig::parse(text).ok().unwrap().continue_within;
+            config.of(&HarnessName::new(harness).unwrap())
+        };
+        let minutes = |minutes: u64| ContinueWithin::For(Duration::from_secs(minutes * 60));
+        assert_eq!(within("", "claude-code"), minutes(55));
+        assert_eq!(within("", "codex"), minutes(25));
+        for harness in ["opencode", "gemini-cli", "mine"] {
+            assert_eq!(within("", harness), ContinueWithin::Never, "{harness}");
+        }
+        let config = "[continue_within]\nclaude-code = \"4m\"\ncodex = \"never\"\nmine = \"1h\"\n";
+        assert_eq!(within(config, "claude-code"), minutes(4));
+        assert_eq!(within(config, "codex"), ContinueWithin::Never);
+        assert_eq!(within(config, "mine"), minutes(60));
+        assert_eq!(within(config, "gemini-cli"), ContinueWithin::Never);
+        assert!(MachineConfig::parse("[continue_within]\ncodex = \"always\"\n").is_err());
     }
 
     #[test]

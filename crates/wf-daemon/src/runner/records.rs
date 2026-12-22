@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+use jiff::Timestamp;
 use wf_core::id::SessionId;
 use wf_core::told::Told;
 
@@ -47,9 +48,18 @@ impl SessionRecords {
         Ok(())
     }
 
-    /// Forgets `session`, whose task ended.
-    pub(super) fn close(&self, session: SessionId) {
-        self.lock().remove(&session);
+    /// Forgets `session`, whose conversation closed, and keeps in its record when the agent
+    /// `last_sent` something in it.
+    pub(super) fn close(
+        &self,
+        session: SessionId,
+        last_sent: Option<Timestamp>,
+    ) -> std::io::Result<()> {
+        let Some(mut kept) = self.lock().remove(&session) else {
+            return Ok(());
+        };
+        kept.record.last_sent_ms = last_sent.and_then(|at| u64::try_from(at.as_millisecond()).ok());
+        kept.record.write(&kept.path)
     }
 
     /// What `session` was told, if it runs here.
