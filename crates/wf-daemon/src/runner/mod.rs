@@ -370,6 +370,8 @@ struct Run {
     nudges: u32,
     park_timeout: Duration,
     max_duration: Option<Duration>,
+    /// How long only background work may run before the agent is asked about it.
+    background_limit: Duration,
     permissions: Arc<dyn Permissions>,
     sandbox: SandboxConfig,
     /// What git in the agent's processes signs with and commits as.
