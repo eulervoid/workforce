@@ -801,6 +801,18 @@ fn devices_and_members_are_listed_and_editable() {
 
     let error = sandbox.fail(&["device", "edit"]);
     assert!(error.contains("nothing to change"), "{error}");
+
+    let hardware = |given: &str| {
+        sandbox.run(&["device", "edit", "--hardware", given]);
+        sandbox.json(&["device", "list"])[0]["hardware"].clone()
+    };
+    let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
+    assert_eq!(hardware("github"), format!("arch:{arch}, os:{os}, github"));
+    assert_eq!(hardware("gpu"), format!("arch:{arch}, os:{os}, gpu"));
+    assert_eq!(
+        hardware("gpu, os:plan9"),
+        format!("arch:{arch}, gpu, os:plan9")
+    );
 }
 
 struct RunningDaemon {

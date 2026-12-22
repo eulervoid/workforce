@@ -569,8 +569,8 @@ pub struct DeviceEditArgs {
     /// The name of this machine, shown by `wf device list`.
     #[arg(long)]
     pub name: Option<String>,
-    /// What the machine has, such as `gpu, os:linux`; items and review steps that require it
-    /// can run here.
+    /// Replaces what the machine has, such as `gpu`; items and review steps that require it can
+    /// run here. Its detected `os:` and `arch:` stay, unless others are given.
     #[arg(long)]
     pub hardware: Option<String>,
     /// How many agent sessions this machine should run concurrently at most.
@@ -594,7 +594,8 @@ pub struct JoinArgs {
     /// An agent this machine can run and how many sessions of it, as `coder=2`.
     #[arg(long = "agent", value_name = "NAME=SESSIONS")]
     pub agents: Vec<String>,
-    /// What the machine has, such as `gpu, os:linux`; its os and arch when left out.
+    /// What the machine has, such as `gpu`, beside its detected `os:` and `arch:`, which others
+    /// given here replace.
     #[arg(long)]
     pub hardware: Option<String>,
     /// Use this relay server instead of the default ones.

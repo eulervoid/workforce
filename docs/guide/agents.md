@@ -94,8 +94,11 @@ Each machine says how many sessions it runs at once, and of which agents:
 ```sh
 wf device edit --max-sessions 3                  # at most 3 sessions on this machine
 wf device edit --agent coder=2 --agent reviewer=1   # replaces the list: these agents, this many each
-wf device edit --hardware "gpu, os:linux"        # items that require `gpu` can run here
+wf device edit --hardware gpu                    # items that require `gpu` can run here
 ```
+
+`--hardware` replaces what was given before; the `os:` and `arch:` wf detects stay, unless you name
+others.
 
 `wf agent add --start auto` and `wf agent edit --start auto` add the agent to this machine with one
 session, unless the machine lists it already. A machine runs one session at a time unless you raise

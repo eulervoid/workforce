@@ -10,7 +10,7 @@ use serde::Serialize;
 use wf_core::event::{DeviceProfile, EventBody, InviteCreated, InviteKind, MemberAccepted};
 use wf_core::identity::{Actor, DeviceKey, InviteSigner, PrincipalSigner, Signed};
 use wf_core::invite::InviteCode;
-use wf_core::name::{AgentName, Handle};
+use wf_core::name::{AgentName, Handle, Requirement};
 use wf_core::state::State;
 use wf_daemon::{PeerOutcome, PeerSync, StorageHandle, peers_of, sync_all};
 use wf_net::{NetError, Network, Node};
@@ -301,13 +301,23 @@ pub(crate) fn detect_hardware() -> String {
     )
 }
 
-/// Hardware as given on the command line, checked and written the way profiles keep it.
+/// Hardware as given on the command line, checked and written the way profiles keep it, with the
+/// detected `os:` and `arch:` unless it names others.
 pub(crate) fn hardware(text: &str) -> anyhow::Result<String> {
-    let requirements = DeviceProfile::parse_hardware(text).with_context(|| {
-        format!("`{text}` is not a list of requirements such as `gpu, os:linux`")
-    })?;
-    Ok(requirements
+    let given = DeviceProfile::parse_hardware(text)
+        .with_context(|| format!("`{text}` is not a list of requirements such as `gpu`"))?;
+    let names_another = |detected: &Requirement| {
+        let kind = detected.as_str().split_once(':').map(|(kind, _)| kind);
+        given
+            .iter()
+            .any(|requirement| requirement.as_str().split_once(':').map(|(kind, _)| kind) == kind)
+    };
+    let detected = DeviceProfile::parse_hardware(&detect_hardware())
+        .context("the os and arch of this machine")?;
+    Ok(detected
         .iter()
+        .filter(|detected| !names_another(detected))
+        .chain(&given)
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join(", "))

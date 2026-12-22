@@ -732,7 +732,8 @@ tombstones it until it is defined again. A device signs definitions, but agents 
 
 A device publishes a `DeviceProfile`: its name, hardware (`os:linux, arch:aarch64, gpu`), how many
 sessions it runs at once (`max_sessions`, default 1, parked ones included), and which agents it hosts
-with how many sessions each. Defining or editing an agent with `start = auto` makes this device host
+with how many sessions each. `--hardware` of `wf device edit` and `wf join` keeps the detected `os:`
+and `arch:` unless it names others. Defining or editing an agent with `start = auto` makes this device host
 it with one session.
 
 ### Lifecycle
