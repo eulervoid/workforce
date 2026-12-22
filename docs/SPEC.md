@@ -439,8 +439,18 @@ module, deleted once no log of the older version is left. It writes a new workfo
   `TaskCreated`).
 * Before the new store is kept, the old and the new log fold to the same items under the id map
   (title, body, state, step ticks, comments, links, review verdicts, merges, the target chain); the
-  import refuses otherwise. It refuses too a log with a session that has not ended, an actor of
-  another principal, or a policy that does not read in the current form. Local data keyed by ids (the work branches, agent repositories,
+  import refuses otherwise. The only difference it expects is what the ends of open sessions change
+  (next point). It refuses too a log with an actor of another principal, or a policy that does not
+  read in the current form.
+* A session that has not ended, as a daemon that stops leaves it, ends after the last event as the
+  daemon ends one it cannot resume: the task of a work session goes from `active` back to `open`, then
+  the session ends `Interrupted`, which uses up no recovery step. The end of a work session names the
+  `head` its task's branch is at in the agent's repository, if it has commits the target lacks, and the
+  import copies those commits into the new workforce's repository. The output names the sessions it
+  ended. One of another device is refused, as its daemon may still run it on the old version, until
+  the principal says with `--other-devices-stopped` that it does not; its end names no `head`, since
+  its commits may be only there.
+* Local data keyed by ids (the work branches, agent repositories,
   transcripts and session records, the snapshot repositories) moves with the map; check logs, keyed by tree, carry over. The
   old data directory is left as it was, as the backup.
 
@@ -2472,7 +2482,7 @@ until then),
 
 ```
 wf [--item <item>]                                  # the dashboard at a terminal; piped, the help
-wf init | status [--refold] | stats | members | log [--follow] [--item] | export | import [--resign] <file>
+wf init | status [--refold] | stats | members | log [--follow] [--item] | export | import [--resign [--other-devices-stopped]] <file>
 wf rename <name>                                    # owners
 wf policy show | edit | apply <file> | preset <barebones|simple|automated>
 wf task add [--draft] [--bundle <bundle>] [--depends-on <task>]... | list [--sort priority|created|merged|state] [--group-by bundle|state|readiness|label|lane|priority] | search <word>... | show | edit | link | check | archive | unarchive | diff | checkout | path

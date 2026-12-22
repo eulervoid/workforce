@@ -816,6 +816,80 @@ mod tests {
     }
 
     #[test]
+    fn a_rebase_stopped_before_an_agent_repository_was_adopted_ends_on_the_renamed_branch() {
+        for backend in ["--merge", "--apply"] {
+            let (repo, _) = checkout_with_branches();
+            let old_path = repo.root.path().join("old-git");
+            let old = GitCli::create_bare_repository(
+                &old_path,
+                "main",
+                Some(&repo.directory()),
+                Upstream::Wf,
+            )
+            .unwrap();
+            let (old_item, new_item) = (TaskId::from_bytes([7; 32]), TaskId::from_bytes([9; 32]));
+            let agent = repo.root.path().join("agent");
+            old.create_agent_repository(&agent, &item_branch(old_item), repo.main())
+                .unwrap();
+            for (key, value) in [
+                ("user.name", "A"),
+                ("user.email", "a@example.com"),
+                ("commit.gpgsign", "false"),
+                ("core.editor", "true"),
+                // The apply backend refuses to start with it, which the global config may set.
+                ("rebase.updateRefs", "false"),
+            ] {
+                git_in(&agent, &["config", key, value]);
+            }
+            let commit = |text: &str| {
+                std::fs::write(agent.join("work.txt"), text).unwrap();
+                git_in(&agent, &["add", "--all"]);
+                git_in(&agent, &["commit", "--quiet", "-m", text]);
+            };
+            git_in(&agent, &["checkout", "--quiet", "-b", "onto"]);
+            commit("theirs");
+            git_in(&agent, &["checkout", "--quiet", &item_branch(old_item)]);
+            commit("ours");
+            let stopped = std::process::Command::new("git")
+                .args(["rebase", backend, "onto"])
+                .current_dir(&agent)
+                .env_remove("GIT_CONFIG_COUNT")
+                .output()
+                .unwrap();
+            assert!(!stopped.status.success(), "the rebase stops at a conflict");
+
+            let new_path = repo.root.path().join("new-git");
+            let new =
+                GitCli::create_fork_repository(&new_path, "main", &old_path, None, Upstream::Wf)
+                    .unwrap();
+            new.adopt_agent_repository(&agent, old_item, new_item)
+                .unwrap();
+            std::fs::write(agent.join("work.txt"), "both").unwrap();
+            git_in(&agent, &["add", "--all"]);
+            git_in(&agent, &["rebase", "--continue"]);
+
+            assert_eq!(
+                git_in(&agent, &["symbolic-ref", "HEAD"]),
+                format!("refs/heads/{}", item_branch(new_item)),
+                "{backend}"
+            );
+            assert_eq!(
+                git_in(
+                    &agent,
+                    &["log", "--format=%s", "-2", &item_branch(new_item)]
+                ),
+                "ours\ntheirs",
+                "{backend}"
+            );
+            assert_eq!(
+                git_in(&agent, &["branch", "--list", &item_branch(old_item)]),
+                "",
+                "{backend}"
+            );
+        }
+    }
+
+    #[test]
     fn the_checkout_fetches_work_it_does_not_have_before_checking_it_out() {
         let (repo, _) = checkout_with_branches();
         let branch = "wf/later".to_string();

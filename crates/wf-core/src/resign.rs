@@ -6,9 +6,11 @@
 //! after. In version 3, in addition, an agent's autonomy had no `background_limit`, which is then
 //! the default. The whole log becomes one feed of this
 //! device under a new genesis: every id changes, and every id an event names, or a text refers to,
-//! is changed with it. Version 2 had types of items: every item becomes a task with its fields and
+//! is changed with it. A session that has not ended ends `Interrupted` after the last event, as the
+//! daemon ends one it cannot resume: nothing runs it in the new workforce. Version 2 had types of items: every item becomes a task with its fields and
 //! state, a `supersedes` link is dropped, and the policy's `[types]` become `[tasks]`. Before the
-//! result is handed out, the export and the new log fold to the same items under the map of ids.
+//! result is handed out, the export and the new log fold to the same items under the map of ids,
+//! but for what the ends of those sessions change.
 //! Delete this module, with `wf import --resign`, once no log of version 2, 3 or 4 is left (SPEC §6,
 //! §17.7).
 
@@ -22,7 +24,7 @@ use crate::body::{Body, StepId};
 use crate::crdt::SetChange;
 use crate::event::{
     BundleChange, Change, EVENT_VERSION, Event, EventBody, EventBuilder, EventContent, EventError,
-    Genesis, ItemRef, TaskCreated, TaskLinked, TaskMoved,
+    Genesis, ItemRef, SessionEnded, TaskCreated, TaskLinked, TaskMoved,
 };
 use crate::hlc::Hlc;
 use crate::id::{
@@ -33,10 +35,12 @@ use crate::identity::{
     Actor, AgentId, DeviceKey, DeviceSigner, MemberSeed, PrincipalKey, PrincipalSigner, Signed,
 };
 use crate::item::{Priority, TaskState};
+use crate::lifecycle::{AfterEnd, Closing, Interruption, SessionEnd};
 use crate::name::{Label, LaneName, RecoveryLevelName, Requirement, ReviewLevelName};
 use crate::policy::{Policy, PolicyError, RecoveryStep};
 use crate::refs::{self, Token};
-use crate::state::{Disposition, Origin, State, Trust};
+use crate::session::{CommitId, EndReason, SessionRole};
+use crate::state::{BuildError, Disposition, Origin, State, Trust};
 use crate::validate::Invalid;
 
 /// The event version that had types of items.
@@ -72,10 +76,13 @@ pub enum ResignError {
         principal: PrincipalKey,
     },
     #[error(
-        "sessions are live: {}; end them with the version that wrote the export, and export again",
+        "sessions of other devices have not ended: {}; their daemons may still run them. Stop those \
+         daemons (`wf daemon stop` on each device), export again, and import with \
+         `--other-devices-stopped`, which ends these sessions; commits that are only on those \
+         devices stay there",
         .0.join(", ")
     )]
-    LiveSessions(Vec<String>),
+    SessionsElsewhere(Vec<String>),
     #[error(
         "the policy does not read in the current form; rewrite it with `wf policy edit` of the \
          version that wrote the export, and export again"
@@ -92,6 +99,8 @@ pub enum ResignError {
     Waits { id: EventId, kind: &'static str },
     #[error("the new log does not fold to what the export does: {0}")]
     Mismatch(String),
+    #[error("ending the sessions that were open")]
+    Build(#[from] BuildError),
     #[error(transparent)]
     Sign(#[from] EventError),
     #[error(transparent)]
@@ -106,16 +115,59 @@ pub struct ExportedEvent {
     content: Value,
 }
 
+/// A session of the export that has not ended, by its old ids.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenSession {
+    pub id: SessionId,
+    pub task: TaskId,
+    pub role: SessionRole,
+    /// The device it runs on.
+    pub device: DeviceKey,
+}
+
+/// Whether the daemons of the principal's other devices may still run sessions of the old
+/// workforce, which only the principal knows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OtherDevices {
+    /// A session of another device that has not ended is refused.
+    MayRun,
+    /// It ends as those of this device do.
+    Stopped,
+}
+
+/// How the sessions that have not ended are ended.
+pub struct EndSessions {
+    pub now_ms: u64,
+    pub other_devices: OtherDevices,
+    /// Where the branch of the task of a work session was, by the old id of the session. One
+    /// without work of its own, or whose branch is not on this device, is left out.
+    pub heads: BTreeMap<SessionId, CommitId>,
+}
+
+/// A session that was open in the export and ends in the new log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EndedSession {
+    pub old: SessionId,
+    pub new: SessionId,
+    /// The new id of its task.
+    pub task: TaskId,
+    /// The head its end names.
+    pub head: Option<CommitId>,
+}
+
 /// The log signed again.
 pub struct Resigned {
     pub old_workforce: WorkforceId,
     pub workforce: WorkforceId,
-    /// The genesis, then every event carried over, in the order they were signed.
+    /// The genesis, then every event carried over, then the ends of the sessions that were open,
+    /// in the order they were signed.
     pub events: Vec<Event>,
     /// The new id of every event carried over, by its old one, with the kind of its body.
     pub renamed: BTreeMap<EventId, (EventId, &'static str)>,
     /// How many events of each kind were not carried over.
     pub dropped: BTreeMap<String, usize>,
+    /// The sessions that were open, in the order they started.
+    pub ended: Vec<EndedSession>,
 }
 
 impl Resigned {
@@ -403,15 +455,28 @@ impl Export {
         own_genesis(&self.events).map(|(workforce, _)| workforce)
     }
 
+    /// The policy the new workforce gets: the one the old workforce ran on last, in the current
+    /// form.
+    pub fn policy(&self) -> Result<Policy, ResignError> {
+        let (workforce, own) = own_genesis(&self.events)?;
+        current_policy(&self.events, workforce, own).map(|(_, policy)| policy)
+    }
+
+    /// The sessions that have not ended, in the order they started.
+    pub fn open_sessions(&self) -> Vec<OpenSession> {
+        open_sessions(&self.events)
+    }
+
     /// Signs the log again as one feed of `device`, under a new genesis signed by `principal`,
-    /// the founder's key. Fails when the log cannot be carried over whole, or when the new log
+    /// the founder's key, and ends the sessions that have not ended as `ending` says. Fails when the log cannot be carried over whole, or when the new log
     /// would fold to other items than the export.
     pub fn resign(
         &self,
         device: &DeviceSigner,
         principal: &PrincipalSigner,
+        ending: &EndSessions,
     ) -> Result<Resigned, ResignError> {
-        resign(&self.events, device, principal)
+        resign(&self.events, device, principal, ending)
     }
 }
 
@@ -419,6 +484,7 @@ fn resign(
     events: &[OldEvent],
     device: &DeviceSigner,
     principal: &PrincipalSigner,
+    ending: &EndSessions,
 ) -> Result<Resigned, ResignError> {
     let (old_workforce, own) = own_genesis(events)?;
     if own.founder.principal != principal.key() {
@@ -426,10 +492,12 @@ fn resign(
     }
     let founder = own.founder.principal;
     let aliases = aliases(events);
-    let policy_source = policy_without_types(&latest_policy(events, old_workforce, own))
-        .map_err(ResignError::Policy)?;
-    Policy::parse(&policy_source).map_err(ResignError::Policy)?;
-    refuse_live_sessions(events)?;
+    let (policy_source, _) = current_policy(events, old_workforce, own)?;
+    let open = open_sessions(events);
+    match ending.other_devices {
+        OtherDevices::MayRun => refuse_sessions_elsewhere(events, &open, device.key())?,
+        OtherDevices::Stopped => {}
+    }
 
     let genesis = Genesis {
         name: latest_name(events, old_workforce, own),
@@ -550,7 +618,20 @@ fn resign(
     for (id, event) in &old_side {
         old_state.apply(event, *id, Origin::Own);
     }
-    compare(&old_state, &state, &text.renamed)?;
+    let mut ended = Vec::new();
+    for session in &open {
+        let new = renamed(&text.renamed, session.id).expect("every session is carried over");
+        let head = ending.heads.get(&session.id).copied();
+        let (events, head) = interrupt(&mut state, device, ending.now_ms, session.id, new, head)?;
+        signed.extend(events);
+        ended.push(EndedSession {
+            old: session.id,
+            new,
+            task: renamed(&text.renamed, session.task).expect("a session is on a carried task"),
+            head,
+        });
+    }
+    compare(&old_state, &state, &text.renamed, &ended)?;
 
     Ok(Resigned {
         old_workforce,
@@ -558,7 +639,65 @@ fn resign(
         events: signed,
         renamed: text.renamed,
         dropped,
+        ended,
     })
+}
+
+/// Ends the live session `new`, which was `old`, in `state`, and returns the events that do and
+/// the head they name: what the daemon writes for a session it cannot resume.
+fn interrupt(
+    state: &mut State,
+    device: &DeviceSigner,
+    now_ms: u64,
+    old: SessionId,
+    new: SessionId,
+    head: Option<CommitId>,
+) -> Result<(Vec<Event>, Option<CommitId>), ResignError> {
+    let Closing {
+        reason,
+        actor,
+        note: _,
+        head,
+    } = state
+        .closing(
+            new,
+            &SessionEnd::Interruption(Interruption::Interrupted),
+            head,
+        )
+        .expect("the session is in the new log");
+    let task = state
+        .session(new)
+        .expect("the session is in the new log")
+        .task();
+    let mut bodies = Vec::new();
+    match state.after_end(new, reason, head) {
+        Some(AfterEnd::MoveTo(to)) => bodies.push(EventBody::TaskMoved(TaskMoved {
+            task,
+            to,
+            by_session: Some(new),
+            because: None,
+        })),
+        Some(AfterEnd::Nothing) | None => {}
+        Some(AfterEnd::MergeThenDone { .. }) => {
+            unreachable!("an interrupted session submits nothing")
+        }
+    }
+    bodies.push(EventBody::SessionEnded(SessionEnded {
+        session: new,
+        reason,
+        because: None,
+        head,
+    }));
+    let mut events = Vec::new();
+    for body in bodies {
+        let kind = body.name();
+        let event = state
+            .builder(device.key(), actor.clone(), now_ms)?
+            .sign(device, body)?;
+        admit(state, event.clone(), event_id(old), kind)?;
+        events.push(event);
+    }
+    Ok((events, head))
 }
 
 fn admit(
@@ -640,6 +779,18 @@ fn latest_policy(events: &[OldEvent], workforce: WorkforceId, own: &Genesis) -> 
         OldBody::Policy(policy) => Some(policy),
         OldBody::Genesis(_) | OldBody::Renamed(_) | OldBody::Dropped | OldBody::Carried(_) => None,
     })
+}
+
+/// The latest policy in the current form, as its source and read.
+fn current_policy(
+    events: &[OldEvent],
+    workforce: WorkforceId,
+    own: &Genesis,
+) -> Result<(String, Policy), ResignError> {
+    let source = policy_without_types(&latest_policy(events, workforce, own))
+        .map_err(ResignError::Policy)?;
+    let policy = Policy::parse(&source).map_err(ResignError::Policy)?;
+    Ok((source, policy))
 }
 
 /// The name the workforce of the export had last, as [`latest_policy`].
@@ -724,14 +875,19 @@ fn policy_without_types(source: &str) -> Result<String, PolicyError> {
     Ok(document.to_string())
 }
 
-/// A session that has not ended would be live in the new log with nothing that runs it.
-fn refuse_live_sessions(events: &[OldEvent]) -> Result<(), ResignError> {
-    let mut started = BTreeSet::new();
+fn open_sessions(events: &[OldEvent]) -> Vec<OpenSession> {
+    let mut open = BTreeMap::new();
     let mut ended = BTreeSet::new();
     for event in events {
         match &event.body {
-            OldBody::Carried(EventBody::SessionStarted(_)) => {
-                started.insert(SessionId::from(event.id));
+            OldBody::Carried(EventBody::SessionStarted(started)) => {
+                let session = OpenSession {
+                    id: event.id.into(),
+                    task: started.task,
+                    role: started.role.clone(),
+                    device: event.author,
+                };
+                open.insert(event.stamp(), session);
             }
             OldBody::Carried(EventBody::SessionEnded(end)) => {
                 ended.insert(end.session);
@@ -743,10 +899,43 @@ fn refuse_live_sessions(events: &[OldEvent]) -> Result<(), ResignError> {
             | OldBody::Dropped => {}
         }
     }
-    let live: Vec<String> = started.difference(&ended).map(HashId::short).collect();
-    match live.is_empty() {
+    open.into_values()
+        .filter(|session| !ended.contains(&session.id))
+        .collect()
+}
+
+/// Another device's daemon may still run its session on the old version: ending it here would
+/// leave the work it goes on with out of the new log.
+fn refuse_sessions_elsewhere(
+    events: &[OldEvent],
+    open: &[OpenSession],
+    device: DeviceKey,
+) -> Result<(), ResignError> {
+    let elsewhere: Vec<String> = open
+        .iter()
+        .filter(|session| session.device != device)
+        .map(|session| {
+            let name = events
+                .iter()
+                .filter(|event| event.author == session.device)
+                .filter_map(|event| match &event.body {
+                    OldBody::Carried(EventBody::DeviceProfile(profile)) => {
+                        Some((event.stamp(), profile.name.to_string()))
+                    }
+                    OldBody::Carried(_)
+                    | OldBody::Genesis(_)
+                    | OldBody::Policy(_)
+                    | OldBody::Renamed(_)
+                    | OldBody::Dropped => None,
+                })
+                .max()
+                .map_or_else(|| session.device.fmt_short(), |(_, name)| name);
+            format!("{} on {name}", session.id.short())
+        })
+        .collect();
+    match elsewhere.is_empty() {
         true => Ok(()),
-        false => Err(ResignError::LiveSessions(live)),
+        false => Err(ResignError::SessionsElsewhere(elsewhere)),
     }
 }
 
@@ -1145,17 +1334,52 @@ fn prefix_of(id: impl HashId, length: usize) -> String {
 #[derive(PartialEq, Eq)]
 struct Folded {
     items: BTreeMap<TaskId, Vec<(&'static str, String)>>,
-    sessions: BTreeMap<SessionId, String>,
+    sessions: BTreeMap<SessionId, FoldedSession>,
     target_chain: Vec<EventId>,
 }
 
+#[derive(PartialEq, Eq)]
+struct FoldedSession {
+    task: TaskId,
+    /// Its agent and role, as text.
+    who: String,
+    ended: Option<EndReason>,
+    head: Option<CommitId>,
+}
+
+/// Refuses a new log that folds to anything but what the old one does once `ended`, the sessions
+/// that were open, end interrupted and the tasks they were working on are open again.
 fn compare(
     old: &State,
     new: &State,
     renamed: &BTreeMap<EventId, (EventId, &'static str)>,
+    ended: &[EndedSession],
 ) -> Result<(), ResignError> {
     let rename = |id: EventId| renamed.get(&id).map_or(id, |(new, _)| *new);
-    let before = folded(old, &rename);
+    let mut before = folded(old, &rename);
+    for session in ended {
+        let Some(folded) = before.sessions.get_mut(&session.new) else {
+            return Err(ResignError::Mismatch(format!(
+                "session {} is not in the export",
+                session.new
+            )));
+        };
+        folded.ended = Some(EndReason::Interrupted);
+        folded.head = session.head.or(folded.head);
+        let working = old
+            .session(session.old)
+            .filter(|session| session.role() == SessionRole::Work)
+            .filter(|session| old.live_state(session.task()) == Some(TaskState::Active));
+        if working.is_some()
+            && let Some(fields) = before.items.get_mut(&folded.task)
+        {
+            for (name, value) in fields {
+                if *name == "state" {
+                    *value = text(TaskState::Open);
+                }
+            }
+        }
+    }
     let after = folded(new, &|id| id);
     for (item, fields) in &before.items {
         let Some(new_fields) = after.items.get(item) else {
@@ -1193,6 +1417,10 @@ fn compare(
     Ok(())
 }
 
+fn text(value: impl Debug) -> String {
+    format!("{value:?}")
+}
+
 fn folded(state: &State, rename: &impl Fn(EventId) -> EventId) -> Folded {
     let Some(workforce) = &state.workforce else {
         return Folded {
@@ -1204,9 +1432,6 @@ fn folded(state: &State, rename: &impl Fn(EventId) -> EventId) -> Folded {
     let id = |id: EventId| rename(id);
     let item_id = |item: TaskId| rename_id(item, rename);
     let comment_id = |comment: CommentId| rename_id(comment, rename);
-    fn text(value: impl Debug) -> String {
-        format!("{value:?}")
-    }
     let items = workforce
         .tasks
         .values()
@@ -1276,15 +1501,13 @@ fn folded(state: &State, rename: &impl Fn(EventId) -> EventId) -> Folded {
         .sessions
         .values()
         .map(|session| {
-            let ended = session.ended().map(|ended| ended.reason);
-            let summary = (
-                item_id(session.task()),
-                &session.agent().name,
-                session.role(),
-                ended,
-                session.head(),
-            );
-            (rename_id(session.id(), rename), text(summary))
+            let folded = FoldedSession {
+                task: item_id(session.task()),
+                who: text((&session.agent().name, session.role())),
+                ended: session.ended().map(|ended| ended.reason),
+                head: session.head(),
+            };
+            (rename_id(session.id(), rename), folded)
         })
         .collect();
     let target_chain = workforce
@@ -1304,9 +1527,17 @@ mod tests {
     use super::*;
     use crate::event::DeviceProfile;
     use crate::testing::{
-        Fixture, comment, create, create_bundle, create_with_body, define_agent, put_in_bundle,
-        start_session,
+        Fixture, comment, create, create_bundle, create_with_body, define_agent, end_session_at,
+        moved, put_in_bundle, start_review, start_session,
     };
+
+    fn ending() -> EndSessions {
+        EndSessions {
+            now_ms: 100_000,
+            other_devices: OtherDevices::MayRun,
+            heads: BTreeMap::new(),
+        }
+    }
 
     /// The line `wf export` writes for `event`, marked as of version 2, as far as an import reads
     /// it: an `TaskCreated` without a type or a recovery level reads as one of a task without one.
@@ -1421,7 +1652,7 @@ mod tests {
         assert_eq!(export.workforce().unwrap(), fixture.workforce());
 
         let resigned = export
-            .resign(&fixture.devices[0], &fixture.founder)
+            .resign(&fixture.devices[0], &fixture.founder, &ending())
             .unwrap();
         assert_ne!(resigned.workforce, fixture.workforce());
         assert!(
@@ -1477,7 +1708,7 @@ mod tests {
             .collect();
         let resigned = Export::read(lines)
             .unwrap()
-            .resign(&fixture.devices[0], &fixture.founder)
+            .resign(&fixture.devices[0], &fixture.founder, &ending())
             .unwrap();
         let mut state = State::new();
         for event in &resigned.events {
@@ -1523,7 +1754,7 @@ mod tests {
         );
         let resigned = Export::read(written.iter().map(exported_v4).collect())
             .unwrap()
-            .resign(&fixture.devices[0], &fixture.founder)
+            .resign(&fixture.devices[0], &fixture.founder, &ending())
             .unwrap();
         let mut state = State::new();
         for event in &resigned.events {
@@ -1542,23 +1773,168 @@ mod tests {
         assert_eq!(second.recovery_level().unwrap().to_string(), "diagnose");
     }
 
+    fn commit() -> CommitId {
+        CommitId::Git("00112233445566778899aabbccddeeff00112233".parse().unwrap())
+    }
+
+    /// A workforce with a work session of device 0 on the active task "Work" and, on device
+    /// `reviewer`, a review session of "Reviewed", which is in review. Neither has ended. Returns
+    /// the events after the genesis and the two sessions.
+    fn with_open_sessions(
+        fixture: &Fixture,
+        state: &mut State,
+        reviewer: usize,
+    ) -> (Vec<Event>, [SessionId; 2]) {
+        let mut events = Vec::new();
+        let mut write = |device, body| {
+            let at = 2_000 + 1_000 * events.len() as u64;
+            let event = fixture.apply(state, device, at, body);
+            events.push(event.clone());
+            event.id()
+        };
+        write(0, define_agent("coder"));
+        let task = write(0, create("Work")).into();
+        let reviewed = write(0, create("Reviewed")).into();
+        write(0, moved(reviewed, TaskState::Review));
+        let work = write(0, start_session("coder", task)).into();
+        write(0, moved(task, TaskState::Active));
+        let review = write(reviewer, start_review("coder", reviewed, commit())).into();
+        (events, [work, review])
+    }
+
     #[test]
-    fn a_session_that_has_not_ended_is_refused() {
+    fn sessions_that_have_not_ended_end_interrupted_and_their_work_is_open_again() {
         let fixture = Fixture::new(1);
-        let mut state = fixture.state();
-        let agent = fixture.apply(&mut state, 0, 2_000, define_agent("coder"));
-        let item = fixture.apply(&mut state, 0, 3_000, create("First"));
-        let started = fixture.apply(
-            &mut state,
-            0,
-            4_000,
-            start_session("coder", item.id().into()),
+        let (events, [work, review]) = with_open_sessions(&fixture, &mut fixture.state(), 0);
+        let export = export(&fixture, &events);
+        assert_eq!(
+            export
+                .open_sessions()
+                .iter()
+                .map(|session| session.id)
+                .collect::<Vec<_>>(),
+            [work, review]
         );
-        let error = export(&fixture, &[agent, item, started])
-            .resign(&fixture.devices[0], &fixture.founder)
-            .err()
+        let ending = EndSessions {
+            // A clock behind the log's does not put the ends before what they end.
+            now_ms: 1,
+            heads: BTreeMap::from([(work, commit())]),
+            ..ending()
+        };
+        let resigned = export
+            .resign(&fixture.devices[0], &fixture.founder, &ending)
             .unwrap();
-        assert!(matches!(error, ResignError::LiveSessions(_)), "{error}");
+
+        let mut state = State::new();
+        for event in &resigned.events {
+            state.receive(event.clone(), Trust::Untrusted).unwrap();
+        }
+        assert_eq!(state.live_sessions().count(), 0);
+        for (old, head) in [(work, Some(commit())), (review, None)] {
+            let session = state.session(resigned.session(old).unwrap()).unwrap();
+            assert_eq!(session.ended().unwrap().reason, EndReason::Interrupted);
+            assert_eq!(session.head(), head);
+        }
+        assert_eq!(by_title(&state, "Work").state(), TaskState::Open);
+        assert_eq!(by_title(&state, "Reviewed").state(), TaskState::Review);
+        assert_eq!(
+            resigned
+                .ended
+                .iter()
+                .map(|ended| (ended.old, ended.head))
+                .collect::<Vec<_>>(),
+            [(work, Some(commit())), (review, None)]
+        );
+    }
+
+    #[test]
+    fn a_session_of_another_device_ends_only_once_the_principal_says_its_daemon_is_stopped() {
+        let fixture = Fixture::new(2);
+        let mut state = fixture.state();
+        let (mut events, [_, review]) = with_open_sessions(&fixture, &mut state, 1);
+        events.push(fixture.apply(
+            &mut state,
+            1,
+            20_000,
+            EventBody::DeviceProfile(DeviceProfile {
+                name: "desktop".into(),
+                hardware: "test".into(),
+                agents: Default::default(),
+                max_sessions: 1,
+            }),
+        ));
+        let export = export(&fixture, &events);
+        let resign = |other_devices| {
+            let ending = EndSessions {
+                other_devices,
+                ..ending()
+            };
+            export.resign(&fixture.devices[0], &fixture.founder, &ending)
+        };
+
+        let error = resign(OtherDevices::MayRun).err().unwrap();
+        let ResignError::SessionsElsewhere(sessions) = &error else {
+            panic!("{error}");
+        };
+        assert_eq!(*sessions, [format!("{} on desktop", review.short())]);
+
+        let resigned = resign(OtherDevices::Stopped).unwrap();
+        assert_eq!(resigned.ended.len(), 2);
+    }
+
+    #[test]
+    fn the_comparison_expects_only_what_the_ends_of_open_sessions_change() {
+        let fixture = Fixture::new(1);
+        let mut old = fixture.state();
+        let (_, [work, _]) = with_open_sessions(&fixture, &mut old, 0);
+        let task = by_title(&old, "Work").id();
+        let ended = [EndedSession {
+            old: work,
+            new: work,
+            task,
+            head: Some(commit()),
+        }];
+        let after = |bodies: Vec<EventBody>| {
+            let mut new = old.clone();
+            for body in bodies {
+                fixture.apply(&mut new, 0, 30_000, body);
+            }
+            compare(&old, &new, &BTreeMap::new(), &ended)
+        };
+        let reopened = || moved(task, TaskState::Open);
+        let end = |reason| end_session_at(work, reason, commit());
+
+        after(vec![reopened(), end(EndReason::Interrupted)]).unwrap();
+        let other_head = CommitId::Git("ff112233445566778899aabbccddeeff00112233".parse().unwrap());
+        for (difference, bodies) in [
+            ("the task stays active", vec![end(EndReason::Interrupted)]),
+            (
+                "the task is done",
+                vec![moved(task, TaskState::Done), end(EndReason::Interrupted)],
+            ),
+            ("another reason", vec![reopened(), end(EndReason::Failed)]),
+            (
+                "another head",
+                vec![
+                    reopened(),
+                    end_session_at(work, EndReason::Interrupted, other_head),
+                ],
+            ),
+            ("the session stays open", vec![reopened()]),
+            (
+                "a comment more",
+                vec![
+                    reopened(),
+                    end(EndReason::Interrupted),
+                    comment(task, "more"),
+                ],
+            ),
+        ] {
+            assert!(
+                matches!(after(bodies), Err(ResignError::Mismatch(_))),
+                "{difference}"
+            );
+        }
     }
 
     #[test]
@@ -1575,7 +1951,7 @@ mod tests {
             .sign(&fixture.member_device, create("Theirs"))
             .unwrap();
         let error = export(&fixture, &[created])
-            .resign(&fixture.devices[0], &fixture.founder)
+            .resign(&fixture.devices[0], &fixture.founder, &ending())
             .err()
             .unwrap();
         assert!(
@@ -1588,7 +1964,7 @@ mod tests {
     fn only_the_founder_signs_again() {
         let fixture = Fixture::new(1);
         let error = export(&fixture, &[])
-            .resign(&fixture.devices[0], &fixture.member)
+            .resign(&fixture.devices[0], &fixture.member, &ending())
             .err()
             .unwrap();
         assert!(matches!(error, ResignError::NotFounder(_)), "{error}");
@@ -1616,7 +1992,7 @@ mod tests {
         let export = Export::read(lines).unwrap();
         let fixture = Fixture::new(1);
         let resigned = export
-            .resign(&fixture.devices[0], &fixture.founder)
+            .resign(&fixture.devices[0], &fixture.founder, &ending())
             .unwrap();
         assert_eq!(resigned.dropped.get("ItemLinked (supersedes)"), Some(&1));
         let mut state = State::new();

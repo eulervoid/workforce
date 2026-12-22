@@ -10,7 +10,10 @@ use std::path::Path;
 use anyhow::{Context, bail};
 use serde::Serialize;
 use wf_core::id::{SessionId, TaskId};
-use wf_core::resign::{Export, ExportedEvent, Resigned};
+use wf_core::identity::DeviceKey;
+use wf_core::resign::{EndSessions, Export, ExportedEvent, OtherDevices, Resigned};
+use wf_core::session::{CommitId, SessionRole};
+use wf_core::state::State;
 use wf_store::{RedbStore, Replica};
 
 use crate::commands::emit;
@@ -41,6 +44,8 @@ pub struct ResignView {
     pub events: usize,
     /// The events not carried over, by kind.
     pub dropped_events: BTreeMap<String, usize>,
+    /// The sessions that had not ended, which the import ended as interrupted.
+    pub ended_sessions: Vec<EndedSessionView>,
     pub id_map: String,
     /// What was moved to the new workforce, by where it is now.
     pub moved: Vec<String>,
@@ -50,7 +55,27 @@ pub struct ResignView {
     pub workforce_file: bool,
 }
 
-pub fn import(json: bool, file: &Path, data: &DataDir, cwd: &Path) -> anyhow::Result<()> {
+#[derive(Serialize)]
+pub struct EndedSessionView {
+    pub session: String,
+    pub old_session: String,
+    pub agent: String,
+    pub role: &'static str,
+    pub task: String,
+    pub title: String,
+    /// The state its task is in now.
+    pub state: &'static str,
+    /// Where the branch of the task of a work session was.
+    pub head: Option<String>,
+}
+
+pub fn import(
+    json: bool,
+    file: &Path,
+    other_devices: OtherDevices,
+    data: &DataDir,
+    cwd: &Path,
+) -> anyhow::Result<()> {
     data.require_no_daemon("signing a workforce again")?;
     let export = read(file)?;
     let old = export.workforce()?;
@@ -66,7 +91,12 @@ pub fn import(json: bool, file: &Path, data: &DataDir, cwd: &Path) -> anyhow::Re
         )
     })?;
     let device = data.device()?.context("no device key on this machine")?;
-    let resigned = export.resign(&device, &principal)?;
+    let ending = EndSessions {
+        now_ms: wf_store::now_ms(),
+        other_devices,
+        heads: work_heads(data, &export, &device.key())?,
+    };
+    let resigned = export.resign(&device, &principal, &ending)?;
     let new = resigned.workforce;
     let directory = data.workforce(&new);
     if directory.exists() {
@@ -92,6 +122,7 @@ pub fn import(json: bool, file: &Path, data: &DataDir, cwd: &Path) -> anyhow::Re
         .policy
         .merge
         .clone();
+    let ended_sessions = ended_sessions(replica.state(), &resigned);
     drop(replica);
     let id_map = directory.join(ID_MAP_FILE);
     std::fs::write(&id_map, id_map_text(&resigned))?;
@@ -105,6 +136,7 @@ pub fn import(json: bool, file: &Path, data: &DataDir, cwd: &Path) -> anyhow::Re
         &mut moved_data,
     )?;
     move_agent_repositories(data, &resigned, &mut moved_data)?;
+    import_heads(data, &resigned, merge.target.as_str())?;
     move_transcripts(data, &resigned, &mut moved_data)?;
     move_snapshot_repositories(data, &resigned, &mut moved_data)?;
     for name in ["check-logs", "checks-passed"] {
@@ -143,6 +175,7 @@ pub fn import(json: bool, file: &Path, data: &DataDir, cwd: &Path) -> anyhow::Re
             workforce: new.to_string(),
             events: resigned.events.len(),
             dropped_events: resigned.dropped.clone(),
+            ended_sessions,
             id_map: id_map.display().to_string(),
             moved: moved_data.moved,
             dropped: moved_data.dropped,
@@ -160,6 +193,18 @@ pub fn import(json: bool, file: &Path, data: &DataDir, cwd: &Path) -> anyhow::Re
                     .map(|(kind, count)| format!("{count} {kind}"))
                     .collect();
                 out.push_str(&format!("left out: {}\n", kinds.join(", ")));
+            }
+            for ended in &view.ended_sessions {
+                out.push_str(&format!(
+                    "ended session {} as interrupted, now {}: {} of {} on #{} {}, which is {}\n",
+                    wf_core::id::short(&ended.old_session),
+                    wf_core::id::short(&ended.session),
+                    ended.role,
+                    ended.agent,
+                    wf_core::id::short(&ended.task),
+                    ended.title,
+                    ended.state
+                ));
             }
             out.push_str(&format!("old ids and their new ones: {}\n", view.id_map));
             for moved in &view.moved {
@@ -187,6 +232,78 @@ pub fn import(json: bool, file: &Path, data: &DataDir, cwd: &Path) -> anyhow::Re
             out
         },
     )
+}
+
+/// Where the branch of the task of each open work session of `device`, this one, is, for those
+/// with work of their own. The commits of another device's session may not be here.
+fn work_heads(
+    data: &DataDir,
+    export: &Export,
+    device: &DeviceKey,
+) -> anyhow::Result<BTreeMap<SessionId, CommitId>> {
+    let directory = data.workforce(&export.workforce()?);
+    let repository = wf_vcs::bare_repository(&directory);
+    let mut heads = BTreeMap::new();
+    if !repository.join("HEAD").is_file() {
+        return Ok(heads);
+    }
+    let bare = wf_vcs::GitCli::open(&repository)?;
+    let target = export.policy()?.merge.target;
+    for session in export.open_sessions() {
+        if session.role != SessionRole::Work || session.device != *device {
+            continue;
+        }
+        let agent_repository = wf_vcs::item_repository(&directory, session.task);
+        let head = bare
+            .work_head(&agent_repository, session.task, target.as_str())
+            .with_context(|| format!("reading the commits in {}", agent_repository.display()))?;
+        if let Some(head) = head {
+            heads.insert(session.id, head);
+        }
+    }
+    Ok(heads)
+}
+
+/// Copies the commits that the ends of sessions name from the moved repositories of the agents
+/// into the one of the workforce: no daemon did after the last of them.
+fn import_heads(data: &DataDir, resigned: &Resigned, target: &str) -> anyhow::Result<()> {
+    let directory = data.workforce(&resigned.workforce);
+    for ended in &resigned.ended {
+        if ended.head.is_none() {
+            continue;
+        }
+        let agent_repository = wf_vcs::item_repository(&directory, ended.task);
+        wf_vcs::GitCli::open(&wf_vcs::bare_repository(&directory))?
+            .import_commits(
+                &agent_repository,
+                ended.task,
+                target,
+                wf_vcs::ImportMode::InProgress,
+            )
+            .with_context(|| format!("copying the commits of {}", agent_repository.display()))?;
+    }
+    Ok(())
+}
+
+fn ended_sessions(state: &State, resigned: &Resigned) -> Vec<EndedSessionView> {
+    resigned
+        .ended
+        .iter()
+        .filter_map(|ended| {
+            let session = state.session(ended.new)?;
+            let task = state.task(ended.task)?;
+            Some(EndedSessionView {
+                session: ended.new.to_string(),
+                old_session: ended.old.to_string(),
+                agent: session.agent().name.to_string(),
+                role: session.role().name(),
+                task: ended.task.to_string(),
+                title: task.title().to_string(),
+                state: task.state().name(),
+                head: ended.head.map(|head| head.to_string()),
+            })
+        })
+        .collect()
 }
 
 fn read(file: &Path) -> anyhow::Result<Export> {
