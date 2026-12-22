@@ -415,24 +415,51 @@ pub(super) fn latest_line(app: &App) -> Line<'static> {
 }
 
 /// Draws the hints of the keys that work on what is on screen, which a click presses, after the
-/// filter of the tab while it has one.
+/// filter of the tab while it has one. Those a narrow window has no room for are left out from the
+/// last, and counted before `? keys`, which always shows and lists them all.
 pub(super) fn draw_hints(frame: &mut Frame, app: &App, area: Rect) -> Vec<Spot> {
     let hints = hints(app);
     let request = app.subjects().into_iter().find_map(InboxEntry::request);
-    let mut spots = Vec::new();
-    let mut spans = filter_spans(app);
-    let mut start: usize = spans.iter().map(Span::width).sum::<usize>() + 1;
-    for hint in &hints {
-        let text = hint.text();
-        let width = textwrap::core::display_width(&text);
-        if let Some(target) = hint.target(request) {
-            spots.push(button(area, start, width, target));
-        }
-        start += width + textwrap::core::display_width(SEPARATOR);
-    }
     let texts: Vec<String> = hints.iter().map(Hint::text).collect();
+    // The first `shown` hints and what follows them.
+    let parts = |shown: usize| -> Vec<(String, Option<Target>)> {
+        let mut parts: Vec<_> = texts
+            .iter()
+            .zip(&hints)
+            .take(shown)
+            .map(|(text, hint)| (text.clone(), hint.target(request)))
+            .collect();
+        if shown < hints.len() {
+            parts.push((format!("… {} more", hints.len() - shown), None));
+        }
+        parts.push((KEYS.text(), KEYS.target(None)));
+        parts
+    };
+    let width = textwrap::core::display_width;
+    let line_width = |parts: &[(String, Option<Target>)]| {
+        let texts: usize = parts.iter().map(|(text, _)| width(text)).sum();
+        1 + texts + width(SEPARATOR) * parts.len().saturating_sub(1)
+    };
+    let room = usize::from(area.width);
+    let mut spans = filter_spans(app, room.saturating_sub(line_width(&parts(0))));
+    let filter_width: usize = spans.iter().map(Span::width).sum();
+    let parts = (0..=hints.len())
+        .rev()
+        .map(parts)
+        .find(|parts| filter_width + line_width(parts) <= room)
+        .unwrap_or_else(|| parts(0));
+    let mut spots = Vec::new();
+    let mut start = filter_width + 1;
+    let mut shown = Vec::new();
+    for (text, target) in parts {
+        if let Some(target) = target {
+            spots.push(button(area, start, width(&text), target));
+        }
+        start += width(&text) + width(SEPARATOR);
+        shown.push(text);
+    }
     spans.push(themed(
-        format!(" {}", texts.join(SEPARATOR)),
+        format!(" {}", shown.join(SEPARATOR)),
         theme::text_dimmed(),
     ));
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
@@ -441,9 +468,9 @@ pub(super) fn draw_hints(frame: &mut Frame, app: &App, area: Rect) -> Vec<Spot> 
 }
 
 /// The filter of the tab, kept in the footer where it was typed once enter has left it, and how
-/// many entries pass it: `/ parse  12 of 48 ·`, or `// parse` for the full text of items.
-/// Nothing while the tab isn't filtered.
-fn filter_spans(app: &App) -> Vec<Span<'static>> {
+/// many entries pass it: `/ parse  12 of 48 ·`, or `// parse` for the full text of items, its
+/// words cut to fit in `room`. Nothing while the tab isn't filtered.
+fn filter_spans(app: &App, room: usize) -> Vec<Span<'static>> {
     let (Some((label, filter)), Some(count)) = (app.tab_filter(), app.filter_count()) else {
         return Vec::new();
     };
@@ -455,24 +482,28 @@ fn filter_spans(app: &App) -> Vec<Span<'static>> {
         Style::from(theme::text_bold()),
         accent(app, KeysAt::Footer),
     );
-    spans.push(Span::raw(format!(" {}  ", filter.trim_start())));
-    spans.push(themed(format!("{count}"), theme::text_bold()));
-    spans.push(Span::raw(SEPARATOR.trim_end().to_owned()));
+    let count = format!("{count}");
+    let end = SEPARATOR.trim_end();
+    let around: usize = spans.iter().map(Span::width).sum::<usize>()
+        + textwrap::core::display_width(&count)
+        + textwrap::core::display_width(end)
+        // The spaces before and after the words.
+        + 3;
+    let words = crate::text::cut(filter.trim_start(), room.saturating_sub(around));
+    spans.push(Span::raw(format!(" {words}  ")));
+    spans.push(themed(count, theme::text_bold()));
+    spans.push(Span::raw(end.to_owned()));
     spans
 }
 
 /// Between two hints.
 pub(super) const SEPARATOR: &str = " · ";
 
-/// The keys that work on what is on screen: `esc back`, `v review`.
-pub(super) fn hints(app: &App) -> Vec<Hint> {
-    let mut acts: Vec<Hint> = Vec::new();
-    if app.mentions_to_read().is_some() {
-        acts.push(MARK_READ);
-    }
-    if app.pull_request().is_some() {
-        acts.push(PULL_REQUEST);
-    }
+/// The keys that work on what is on screen, the most important first: those that answer what
+/// waits on the principal, such as `v review`, then those that move, such as `esc back`, then the
+/// others. `? keys`, which always works, is not among them.
+fn hints(app: &App) -> Vec<Hint> {
+    let mut answers: Vec<Hint> = Vec::new();
     for entry in app.subjects() {
         let keys: &[Hint] = match entry {
             InboxEntry::Permission { .. } => &[ALLOW, DENY],
@@ -480,7 +511,7 @@ pub(super) fn hints(app: &App) -> Vec<Hint> {
             // In the diff, `v` selects lines.
             InboxEntry::Review { .. } if app.diff_has_keys() => &[REVIEW_IN_DIFF],
             InboxEntry::Review { .. } => &[REVIEW, DIFF],
-            // The key of the pull request is hinted for the item.
+            InboxEntry::AtOrigin { .. } if app.pull_request().is_some() => &[PULL_REQUEST],
             InboxEntry::Notice { .. }
             | InboxEntry::MachineFault { .. }
             | InboxEntry::LostPush { .. }
@@ -489,10 +520,17 @@ pub(super) fn hints(app: &App) -> Vec<Hint> {
             | InboxEntry::AtOrigin { .. } => &[],
         };
         for key in keys {
-            if !acts.contains(key) {
-                acts.push(*key);
+            if !answers.contains(key) {
+                answers.push(*key);
             }
         }
+    }
+    let mut acts: Vec<Hint> = Vec::new();
+    if app.mentions_to_read().is_some() {
+        acts.push(MARK_READ);
+    }
+    if app.pull_request().is_some() && !answers.contains(&PULL_REQUEST) {
+        acts.push(PULL_REQUEST);
     }
     if app.marked_items().is_empty() && app.bundle_subject().is_some() {
         acts.extend([MOVE_MARKED, EDIT_MARKED, COMMENT]);
@@ -560,7 +598,8 @@ pub(super) fn hints(app: &App) -> Vec<Hint> {
         (Tab::Log, None) => Some(app.log.scroll),
         (Tab::Now | Tab::Items | Tab::Agents, None) => None,
     };
-    let mut hints = navigation.to_vec();
+    let mut hints = answers;
+    hints.extend(navigation);
     if let Some(Scroll::At(_)) = followed {
         hints.push(FOLLOW);
     }
@@ -568,10 +607,8 @@ pub(super) fn hints(app: &App) -> Vec<Hint> {
         hints.push(JUMP_BACK);
     }
     hints.extend(acts);
-    // After what waits on the principal, which comes first.
     if let Some(Detail::Item(_)) = opened.map(|opened| &opened.detail) {
         hints.push(WORK_AT);
     }
-    hints.push(KEYS);
     hints
 }

@@ -15,6 +15,30 @@ use wf_core::item::{Priority, TaskState};
 use wf_core::name::AgentName;
 
 #[test]
+fn an_empty_list_says_no_items_match_only_while_it_is_filtered() {
+    let mut app = app();
+    press(&mut app, KeyCode::Char('2'));
+    let shown = screen(&mut app, 60, 14);
+    assert!(shown.contains("no items "), "{shown}");
+    assert!(!shown.contains("match"), "{shown}");
+    press(&mut app, KeyCode::Char('F'));
+    let shown = screen(&mut app, 60, 14);
+    assert!(shown.contains("no items match"), "{shown}");
+}
+
+#[test]
+fn a_long_filter_is_cut_so_the_footer_keeps_its_count_and_the_keys() {
+    let mut app = app();
+    press(&mut app, KeyCode::Char('2'));
+    press(&mut app, KeyCode::Char('/'));
+    type_text(&mut app, &"parse the config ".repeat(5));
+    press(&mut app, KeyCode::Enter);
+    let footer = screen(&mut app, 60, 14).lines().last().unwrap().to_owned();
+    assert!(footer.contains("…  0 of 20 ·"), "{footer}");
+    assert!(footer.contains("more · ? keys"), "{footer}");
+}
+
+#[test]
 fn the_items_tab_lists_items_by_state_and_filters_them() {
     let mut app = app();
     press(&mut app, KeyCode::Char('2'));
@@ -62,7 +86,7 @@ fn the_items_tab_lists_items_by_state_and_filters_them() {
     press(&mut app, KeyCode::Char('/'));
     type_text(&mut app, "//parse");
     let footer = screen(&mut app, 80, 14).lines().last().unwrap().to_owned();
-    assert!(footer.contains("full text ·"), "{footer}");
+    assert!(footer.contains(" · full text "), "{footer}");
     assert!(!footer.contains("titles"), "{footer}");
     press(&mut app, KeyCode::Enter);
     assert_eq!(

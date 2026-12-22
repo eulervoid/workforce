@@ -343,6 +343,11 @@ fn the_set_input_marks_unmarks_and_creates_labels_and_applies_them_as_one_edit()
     workforce.press(KeyCode::Char('E'));
     workforce.press(KeyCode::Char('7'));
     insta::assert_snapshot!("set_labels", screen(&mut workforce.app, 60, 12));
+    let wider = screen(&mut workforce.app, 80, 12);
+    assert!(
+        wider.contains("enter mark, if empty apply · esc cancel · ↑/↓ move"),
+        "{wider}"
+    );
     // A value found is marked, and the search cleared for the next.
     type_text(&mut workforce.app, "cl");
     let found = screen(&mut workforce.app, 60, 12);

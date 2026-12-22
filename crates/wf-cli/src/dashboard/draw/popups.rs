@@ -404,22 +404,26 @@ pub(super) fn draw_prompt(frame: &mut Frame, app: &App, prompt: &Prompt, area: R
         ))
     };
     // What the filter searches as it is typed, and how many entries pass it.
-    let searched = match app.tab {
+    let searched: &[&str] = match app.tab {
         Tab::Items => match items_filter(&app.items.filter).0 {
-            SearchedText::Title => "titles and ids · // full text · ",
-            SearchedText::FullText => "full text · ",
+            SearchedText::Title => &["titles and ids", "// full text"],
+            SearchedText::FullText => &["full text"],
         },
-        Tab::Log | Tab::Now | Tab::Agents => "",
+        Tab::Log | Tab::Now | Tab::Agents => &[],
     };
-    let filter_hint = app
-        .filter_count()
-        .map_or_else(String::new, |count| format!("{searched}{count} "));
-    let (label, input, hint) = match prompt {
-        Prompt::Filter { input, .. } => ("/".to_owned(), input, filter_hint.as_str()),
+    let count = app.filter_count().map(|count| count.to_string());
+    let filter_hints: Vec<&str> = count
+        .as_deref()
+        .into_iter()
+        .chain(searched.iter().copied())
+        .collect();
+    // The hints, the most important first.
+    let (label, input, hints): (String, &Input, &[&str]) = match prompt {
+        Prompt::Filter { input, .. } => ("/".to_owned(), input, &filter_hints),
         Prompt::Comment { item, input } => (
             format!("comment on #{}:", item.short()),
             input,
-            "enter post · ctrl+g editor · esc cancel ",
+            &["enter post", "esc cancel", "ctrl+g editor"],
         ),
         Prompt::LineComment {
             kind,
@@ -431,8 +435,10 @@ pub(super) fn draw_prompt(frame: &mut Frame, app: &App, prompt: &Prompt, area: R
             format!("{} on {}:", kind.label(), lines.location()),
             input,
             match then {
-                Written::Post => "enter post · ctrl+g editor · esc cancel ",
-                Written::Draft { .. } => "enter keep for the review · ctrl+g editor · esc cancel ",
+                Written::Post => &["enter post", "esc cancel", "ctrl+g editor"],
+                Written::Draft { .. } => {
+                    &["enter keep for the review", "esc cancel", "ctrl+g editor"]
+                }
             },
         ),
         Prompt::Stop { session, input } => {
@@ -447,7 +453,7 @@ pub(super) fn draw_prompt(frame: &mut Frame, app: &App, prompt: &Prompt, area: R
             (
                 format!("stop{agent}, because:"),
                 input,
-                "enter stop, with or without a reason · esc cancel ",
+                &["enter stop, with or without a reason", "esc cancel"],
             )
         }
         Prompt::Quit => {
@@ -460,13 +466,13 @@ pub(super) fn draw_prompt(frame: &mut Frame, app: &App, prompt: &Prompt, area: R
         Prompt::Set(input) => (
             format!("{}:", input.set.name()),
             &input.search,
-            "↑/↓ move · enter mark · enter on no text apply · esc cancel ",
+            &["enter mark, if empty apply", "esc cancel", "↑/↓ move"],
         ),
         Prompt::Choose(_) | Prompt::Keys { .. } => return,
         Prompt::Answer { blocker, input, .. } => (
             format!("⧗ {} answer:", blocker.short()),
             input,
-            "enter resolve · ctrl+g editor · esc cancel ",
+            &["enter resolve", "esc cancel", "ctrl+g editor"],
         ),
         Prompt::Verdict { item } => {
             let drafts = match app.drafts(*item).len() {
@@ -488,9 +494,13 @@ pub(super) fn draw_prompt(frame: &mut Frame, app: &App, prompt: &Prompt, area: R
     );
     label.push(Span::raw(" "));
     let label_width: usize = label.iter().map(Span::width).sum();
-    // The hint keeps to the right while it leaves room to type; a narrow footer leaves it out.
-    let hint_width = textwrap::core::display_width(hint) as u16;
-    let area = if area.width >= label_width as u16 + hint_width + 16 {
+    // The hints keep to the right of the room to type.
+    let hint = fitting_hints(
+        hints,
+        usize::from(area.width).saturating_sub(label_width + 16),
+    );
+    let area = if let Some(hint) = hint {
+        let hint_width = textwrap::core::display_width(&hint) as u16;
         let [typed, hint_area] =
             Layout::horizontal([Constraint::Fill(1), Constraint::Length(hint_width)]).areas(area);
         frame.render_widget(
@@ -507,6 +517,19 @@ pub(super) fn draw_prompt(frame: &mut Frame, app: &App, prompt: &Prompt, area: R
     let line = Line::from(label);
     frame.render_widget(Paragraph::new(line), area);
     frame.set_cursor_position((area.x + label_width as u16 + cursor, area.y));
+}
+
+/// `hints` on one line with a space after it, as many from the first as fit in `room` columns, with
+/// `…` after them for those left out; `None` when not even the first fits.
+fn fitting_hints(hints: &[&str], room: usize) -> Option<String> {
+    (1..=hints.len()).rev().find_map(|shown| {
+        let mut parts = hints[..shown].to_vec();
+        if shown < hints.len() {
+            parts.push("…");
+        }
+        let line = format!("{} ", parts.join(SEPARATOR));
+        (textwrap::core::display_width(&line) <= room).then_some(line)
+    })
 }
 
 /// What of the typed text shows in `width` cells, and the cell the cursor is in. `tui-input`
