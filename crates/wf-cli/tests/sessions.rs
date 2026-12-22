@@ -6278,6 +6278,10 @@ impl Drop for Orphans {
     }
 }
 
+/// What the daemon logs once it has stopped what a session left running. The tests do not wait for
+/// a count: a process that started an orphan may itself still be ending, and is then counted too.
+const STOPPED_LEFT_RUNNING: &str = "it left running";
+
 /// Whether `pid` runs now. Asked once what could have stopped it is done: the daemon's stop
 /// returns only once what it signalled is gone, so nothing it signalled is still ending.
 fn is_running(pid: i32) -> bool {
@@ -6325,8 +6329,8 @@ async fn a_session_stops_what_it_left_running_at_its_end_and_not_a_live_sessions
         .await;
     orphans.wait_ended(&world, "inside").await;
     world
-        .wait("the daemon to say what it stopped", |world| {
-            world.log.contains("stopped 1 process it left running")
+        .wait("the daemon to say that it is done stopping", |world| {
+            world.log.contains(STOPPED_LEFT_RUNNING)
         })
         .await;
     assert!(is_running(kept), "a live session keeps its orphan");
@@ -6387,8 +6391,8 @@ async fn a_starting_daemon_stops_what_a_session_that_ended_meanwhile_left_runnin
     world.sessions_ended(&["coder interrupted"]).await;
     orphans.wait_ended(&world, "left").await;
     world
-        .wait("the daemon to say what it stopped", |world| {
-            world.log.contains("stopped 1 process it left running")
+        .wait("the daemon to say that it is done stopping", |world| {
+            world.log.contains(STOPPED_LEFT_RUNNING)
         })
         .await;
 }
