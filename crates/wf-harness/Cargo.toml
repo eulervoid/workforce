@@ -8,7 +8,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-agent-client-protocol = { version = "5.6", features = ["process"] }
+agent-client-protocol = { version = "~5.9", features = ["process", "stdio", "unstable_protocol_v2"] }
 humantime.workspace = true
 jiff.workspace = true
 serde.workspace = true

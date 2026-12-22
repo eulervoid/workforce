@@ -1,8 +1,13 @@
 //! The scripted ACP agent of the tests of the harness and of the runner: the one fake agent.
 //!
+//! It speaks ACP v1 and v2, whichever the client asks for; `FAKE_AGENT_PROTOCOL=v1` makes it
+//! speak only v1, as an agent does that does not know v2 yet.
+//!
 //! `FAKE_AGENT_SCRIPT` names a file with one operation per line. Without it the script is
-//! [`DEFAULT_SCRIPT`]. Each prompt runs the operations up to the next `turn` and answers
-//! `end_turn`; the next prompt goes on from there. Without operations left a prompt ends at once.
+//! [`DEFAULT_SCRIPT`]. Each prompt runs the operations up to the next `turn` and ends the turn
+//! with `end_turn`; the next prompt goes on from there. Without operations left a prompt ends at
+//! once. In v1 the answer to the prompt ends the turn; in v2 the agent answers the prompt as soon
+//! as it gets it, says it is `running`, and ends the turn with an `idle` state.
 //!
 //! - `say <text>`: an agent message.
 //! - `sh <command>`: runs the command with `sh -c` in the directory of the session.
@@ -10,17 +15,19 @@
 //! - `tool <title>`: announces a tool call.
 //! - `commands`: tells the commands it offers, an update about the session and not the turn.
 //! - `permission`: asks for a permission and says what the answer was. A cancel while it waits
-//!   ends the turn once the request is answered, and so does a request answered `cancelled`.
+//!   ends the turn once the request is answered, and so does a request answered `cancelled`. In
+//!   v2 the agent itself cancels the request it waits on, with `$/cancel_request`.
 //! - `permission <command>`: asks to run the command.
-//! - `hang`: does nothing until the turn is cancelled, then answers `cancelled`.
+//! - `subagent <text>`: a subagent in a session of its own says the text and goes idle (v2).
+//! - `hang`: does nothing until the turn is cancelled, then ends it `cancelled`.
 //! - `crash`: exits with an error.
-//! - `login`: answers the prompt `Authentication required`, as a harness whose login lapsed.
-//! - `limit`: answers the prompt with a rate limit that says no reset time, as a harness whose
-//!   usage limit is reached.
+//! - `login`: fails the turn with `Authentication required`, as a harness whose login lapsed.
+//! - `limit`: fails the turn with a rate limit that says no reset time, as a harness whose usage
+//!   limit is reached.
 //! - `silent`: does not answer the prompt, nor say anything. Cancelled, it exits without an answer,
 //!   as an agent does that is stopped with its daemon before it read the prompt.
-//! - `usage <input> <output> <cost>`: says the connection cost `<cost>` USD so far, and answers
-//!   the prompt with `<input>` and `<output>` tokens.
+//! - `usage <input> <output> <cost>`: says the connection cost `<cost>` USD so far, and ends the
+//!   turn with `<input>` and `<output>` tokens.
 //! - `turn`: ends the turn.
 //! - `unstartable`, as the first line: exits before it answers `initialize`, as a harness that is
 //!   not installed.
@@ -32,78 +39,150 @@
 //!
 //! Each session gets an id of its own and keeps how far it got in the script in
 //! `<script>.<session>`. `FAKE_AGENT_REOPENS` set to `resume` or `load` offers that way back into a
-//! session, which goes on in the script from there. Without a script file there is no progress to
-//! keep, and any session can be reopened.
+//! session in v1, which goes on in the script from there; v2 always offers `session/resume`.
+//! Without a script file there is no progress to keep, and any session can be reopened.
 //!
 //! `FAKE_AGENT_DESCRIPTORS` names a file it writes the descriptors it holds to when it starts, one
 //! per line. It tells on its standard error that it got a prompt.
 
-use std::io::{BufRead, Write};
+use std::path::PathBuf;
 use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
+use agent_client_protocol::{
+    Agent, AgentProtocolRouter, Client, ConnectTo, Error, Stdio, UntypedMessage, v1, v2,
+};
 use serde_json::{Value, json};
+use tokio::sync::{mpsc, oneshot};
 
 /// What a prompt does when there is no script: a message, a tool call, and the permission for it.
 const DEFAULT_SCRIPT: &str = "say Working on it. \ntool Edit file\npermission";
 
-fn send(message: Value) {
-    let mut stdout = std::io::stdout().lock();
-    writeln!(stdout, "{message}").unwrap();
-    stdout.flush().unwrap();
+/// The protocol version a connection speaks.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Version {
+    V1,
+    V2,
 }
 
-/// An agent message of its own, in one chunk.
-fn say(text: &str) {
-    static MESSAGES: AtomicUsize = AtomicUsize::new(0);
-    let message = MESSAGES.fetch_add(1, Ordering::Relaxed);
-    send(json!({
-        "jsonrpc": "2.0",
-        "method": "session/update",
-        "params": {"sessionId": "fake", "update": {
-            "sessionUpdate": "agent_message_chunk",
-            "messageId": format!("message-{message}"),
-            "content": {"type": "text", "text": text},
-        }},
-    }));
+/// A message of the client: a request with where its answer goes, or a notification.
+struct Incoming {
+    method: String,
+    params: Value,
+    /// `None` for a notification.
+    answer: Option<oneshot::Sender<Result<Value, Error>>>,
 }
 
-/// A tool call the agent announces.
-fn tool_call(title: &str) {
-    send(json!({
-        "jsonrpc": "2.0",
-        "method": "session/update",
-        "params": {"sessionId": "fake", "update": {
-            "sessionUpdate": "tool_call",
-            "toolCallId": "call-1",
-            "title": title,
-            "status": "pending",
-        }},
-    }));
+/// The connection to the client, in the version it speaks.
+#[derive(Clone)]
+enum Connection {
+    V1(v1::ConnectionTo<Client>),
+    V2(v2::ConnectionTo<Client>),
 }
 
-/// The commands the agent offers, which it tells when it likes.
-fn available_commands() {
-    send(json!({
-        "jsonrpc": "2.0",
-        "method": "session/update",
-        "params": {"sessionId": "fake", "update": {
-            "sessionUpdate": "available_commands_update",
-            "availableCommands": [{"name": "review", "description": "Reviews the changes"}],
-        }},
-    }));
+impl Connection {
+    fn version(&self) -> Version {
+        match self {
+            Connection::V1(_) => Version::V1,
+            Connection::V2(_) => Version::V2,
+        }
+    }
+
+    fn notify(&self, method: &str, params: Value) {
+        let message = UntypedMessage::new(method, params).unwrap();
+        match self {
+            Connection::V1(connection) => connection.send_notification(message),
+            Connection::V2(connection) => connection.send_notification(message),
+        }
+        .unwrap();
+    }
+
+    /// Sends a request and waits for its answer; a message of `incoming` that comes meanwhile is
+    /// given to `meanwhile`, and when it returns true the request is cancelled (v2).
+    async fn request(
+        &self,
+        method: &str,
+        params: Value,
+        incoming: &mut mpsc::UnboundedReceiver<Incoming>,
+        mut meanwhile: impl FnMut(Incoming) -> bool,
+    ) -> Result<Value, Error> {
+        let message = UntypedMessage::new(method, params).unwrap();
+        let (mut sent, cancel): (agent_client_protocol::BoxFuture<'_, _>, _) = match self {
+            Connection::V1(connection) => {
+                let sent = connection.send_request(message);
+                (Box::pin(sent.block_task()), None)
+            }
+            Connection::V2(connection) => {
+                let sent = connection.send_request(message);
+                let cancel = sent.cancellation_handle();
+                (Box::pin(sent.block_task()), Some(cancel))
+            }
+        };
+        loop {
+            tokio::select! {
+                answer = &mut sent => return answer,
+                Some(message) = incoming.recv() => {
+                    if meanwhile(message) && let Some(cancel) = &cancel {
+                        cancel.cancel().unwrap();
+                    }
+                }
+            }
+        }
+    }
 }
 
-/// The options of a new session: its model, set to `model`.
-fn config_options(model: &str) -> Value {
-    json!([{
-        "id": "model", "name": "Model", "category": "model",
-        "type": "select", "currentValue": model,
-        "options": [
-            {"value": "fast", "name": "Fast"},
-            {"value": "deep", "name": "Deep"},
-        ],
-    }])
+/// An implementation of the agent in one version: every message of the client goes to the
+/// script, which runs once the connection serves.
+macro_rules! scripted {
+    ($builder:expr, $version:ident, $variant:ident, $agent:expr) => {{
+        let (sender, incoming) = mpsc::unbounded_channel::<Incoming>();
+        let requests = sender.clone();
+        let agent = $agent;
+        $builder
+            .on_receive_request(
+                async move |request: UntypedMessage,
+                            responder: $version::Responder<Value>,
+                            connection: $version::ConnectionTo<Client>| {
+                    let (answer, answered) = oneshot::channel();
+                    let _ = requests.send(Incoming {
+                        method: request.method,
+                        params: request.params,
+                        answer: Some(answer),
+                    });
+                    connection.spawn(async move {
+                        match answered.await {
+                            Ok(result) => responder.respond_with_result(result),
+                            // A request the script never answers stays open.
+                            Err(_) => std::future::pending().await,
+                        }
+                    })?;
+                    Ok(())
+                },
+                agent_client_protocol::on_receive_request!(),
+            )
+            .on_receive_notification(
+                async move |notification: UntypedMessage,
+                            _connection: $version::ConnectionTo<Client>| {
+                    let _ = sender.send(Incoming {
+                        method: notification.method,
+                        params: notification.params,
+                        answer: None,
+                    });
+                    Ok(())
+                },
+                agent_client_protocol::on_receive_notification!(),
+            )
+            .with_spawned(async move |connection: $version::ConnectionTo<Client>| {
+                agent.run(Connection::$variant(connection), incoming).await;
+                Ok(())
+            })
+    }};
+}
+
+/// What the script needs to know about the environment it runs in.
+struct Script {
+    path: String,
+    operations: Vec<String>,
+    reopens: String,
 }
 
 /// Splits on whitespace, keeping what is inside double quotes together.
@@ -156,249 +235,511 @@ fn progress_file(script: &str, session: &str) -> String {
     format!("{script}.{session}")
 }
 
-fn main() {
-    let script_path = std::env::var("FAKE_AGENT_SCRIPT").unwrap_or_default();
-    let script = if script_path.is_empty() {
-        DEFAULT_SCRIPT.to_string()
-    } else {
-        std::fs::read_to_string(&script_path).unwrap_or_default()
+/// The options of a session: its model, set to `model`.
+fn config_options(version: Version, model: &str) -> Value {
+    let id = match version {
+        Version::V1 => "id",
+        Version::V2 => "configId",
     };
-    if let Ok(path) = std::env::var("FAKE_AGENT_DESCRIPTORS") {
-        std::fs::write(path, descriptors().join("\n")).unwrap();
+    json!([{
+        id: "model", "name": "Model", "category": "model",
+        "type": "select", "currentValue": model,
+        "options": [
+            {"value": "fast", "name": "Fast"},
+            {"value": "deep", "name": "Deep"},
+        ],
+    }])
+}
+
+/// How a turn ends.
+enum Stop {
+    /// With a stop reason and the tokens of the turn, if the script said.
+    Reason(&'static str, Option<Value>),
+    Failed(Value),
+}
+
+/// One run of the agent over one connection.
+struct Session<'a> {
+    script: &'a Script,
+    connection: Connection,
+    id: String,
+    directory: PathBuf,
+    /// How many operations of the script ran.
+    done: usize,
+    item: String,
+    messages: usize,
+    tool_calls: usize,
+    /// Requests that are never answered, kept so that they stay open.
+    unanswered: Vec<oneshot::Sender<Result<Value, Error>>>,
+}
+
+impl Script {
+    async fn run(&self, connection: Connection, mut incoming: mpsc::UnboundedReceiver<Incoming>) {
+        let mut session = Session {
+            script: self,
+            connection,
+            id: String::new(),
+            directory: std::env::current_dir().unwrap(),
+            done: 0,
+            item: String::new(),
+            messages: 0,
+            tool_calls: 0,
+            unanswered: Vec::new(),
+        };
+        while let Some(message) = incoming.recv().await {
+            session.receive(message, &mut incoming).await;
+        }
     }
-    let reopens = std::env::var("FAKE_AGENT_REOPENS").unwrap_or_default();
-    let all: Vec<String> = script.lines().map(str::to_string).collect();
-    if all
-        .first()
-        .is_some_and(|operation| operation == "unstartable")
-    {
-        std::process::exit(127);
+}
+
+impl Session<'_> {
+    fn version(&self) -> Version {
+        self.connection.version()
     }
-    let mut operations = all.iter();
-    let mut session = String::new();
-    let mut done = 0;
-    let mut lines = std::io::stdin().lock().lines();
-    let mut directory = std::env::current_dir().unwrap();
-    let mut item = String::new();
-    // A prompt was left without an answer by `silent`.
-    let mut unanswered = false;
-    'requests: while let Some(Ok(line)) = lines.next() {
-        let request: Value = serde_json::from_str(&line).unwrap();
-        let id = request["id"].clone();
-        match request["method"].as_str() {
-            Some("initialize") => send(json!({
-                "jsonrpc": "2.0", "id": id,
-                "result": {"protocolVersion": 1, "agentCapabilities": {
-                    "loadSession": reopens == "load",
-                    "sessionCapabilities":
-                        if reopens == "resume" { json!({"resume": {}}) } else { json!({}) },
-                }},
+
+    fn update(&self, session: &str, update: Value) {
+        self.connection.notify(
+            "session/update",
+            json!({"sessionId": session, "update": update}),
+        );
+    }
+
+    /// An agent message of its own, in one chunk.
+    fn say(&mut self, text: &str) {
+        self.messages += 1;
+        self.update(
+            &self.id,
+            json!({
+                "sessionUpdate": "agent_message_chunk",
+                "messageId": format!("message-{}", self.messages),
+                "content": {"type": "text", "text": text},
+            }),
+        );
+    }
+
+    fn state(&self, state: Value) {
+        if self.version() == Version::V2 {
+            let mut update = json!({"sessionUpdate": "state_update"});
+            update
+                .as_object_mut()
+                .unwrap()
+                .extend(state.as_object().unwrap().clone());
+            self.update(&self.id, update);
+        }
+    }
+
+    /// A new tool call the agent announces.
+    fn tool_call(&mut self, title: &str) {
+        self.tool_calls += 1;
+        let kind = match self.version() {
+            Version::V1 => "tool_call",
+            Version::V2 => "tool_call_update",
+        };
+        self.update(
+            &self.id,
+            json!({
+                "sessionUpdate": kind,
+                "toolCallId": format!("call-{}", self.tool_calls),
+                "title": title,
+                "status": "pending",
+            }),
+        );
+    }
+
+    async fn receive(
+        &mut self,
+        message: Incoming,
+        incoming: &mut mpsc::UnboundedReceiver<Incoming>,
+    ) {
+        let Incoming {
+            method,
+            params,
+            answer,
+        } = message;
+        if method == "session/prompt" {
+            if let Some(answer) = answer {
+                self.prompt(&params, answer, incoming).await;
+            }
+            return;
+        }
+        let reply = |result: Result<Value, Error>| {
+            if let Some(answer) = answer {
+                let _ = answer.send(result);
+            }
+        };
+        match method.as_str() {
+            "initialize" => reply(Ok(match self.version() {
+                Version::V1 => json!({
+                    "protocolVersion": 1,
+                    "agentCapabilities": {
+                        "loadSession": self.script.reopens == "load",
+                        "sessionCapabilities": if self.script.reopens == "resume" {
+                            json!({"resume": {}})
+                        } else {
+                            json!({})
+                        },
+                    },
+                }),
+                Version::V2 => json!({
+                    "protocolVersion": 2,
+                    "info": {"name": "fake-acp-agent", "version": "0"},
+                    "capabilities": {"session": {}},
+                }),
             })),
-            Some("session/new") => {
-                if let Some(cwd) = request["params"]["cwd"].as_str() {
-                    directory = cwd.into();
+            "session/new" => {
+                if let Some(cwd) = params["cwd"].as_str() {
+                    self.directory = cwd.into();
                 }
                 let nanos = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .unwrap()
                     .as_nanos();
-                session = format!("fake-{}-{nanos}", std::process::id());
-                send(json!({
-                    "jsonrpc": "2.0", "id": id,
-                    "result": {"sessionId": session, "configOptions": config_options("fast")},
-                }));
+                self.id = format!("fake-{}-{nanos}", std::process::id());
+                reply(Ok(json!({
+                    "sessionId": self.id,
+                    "configOptions": config_options(self.version(), "fast"),
+                })));
             }
-            Some("session/set_config_option") => {
-                let model = request["params"]["value"].as_str().unwrap();
-                send(json!({
-                    "jsonrpc": "2.0", "id": id,
-                    "result": {"configOptions": config_options(model)},
-                }));
+            "session/set_config_option" => {
+                let model = params["value"].as_str().unwrap();
+                reply(Ok(
+                    json!({"configOptions": config_options(self.version(), model)}),
+                ));
             }
-            Some(method @ ("session/resume" | "session/load")) => {
-                if let Some(cwd) = request["params"]["cwd"].as_str() {
-                    directory = cwd.into();
+            "session/resume" | "session/load" => {
+                if let Some(cwd) = params["cwd"].as_str() {
+                    self.directory = cwd.into();
                 }
-                session = request["params"]["sessionId"].as_str().unwrap().to_string();
-                if script_path.is_empty() {
-                    done = 0;
+                self.id = params["sessionId"].as_str().unwrap().to_string();
+                if self.script.path.is_empty() {
+                    self.done = 0;
                 } else {
                     let Ok(progress) =
-                        std::fs::read_to_string(progress_file(&script_path, &session))
+                        std::fs::read_to_string(progress_file(&self.script.path, &self.id))
                     else {
-                        send(json!({
-                            "jsonrpc": "2.0", "id": id,
-                            "error": {"code": -32002, "message": "no such session"},
-                        }));
-                        continue;
+                        reply(Err(Error::new(-32002, "no such session")));
+                        return;
                     };
-                    done = progress.trim().parse().unwrap();
+                    self.done = progress.trim().parse().unwrap();
                 }
-                operations = all.iter();
-                operations.by_ref().take(done).for_each(drop);
                 if method == "session/load" {
-                    say("what was said before");
+                    self.say("what was said before");
                 }
-                send(json!({"jsonrpc": "2.0", "id": id, "result": {}}));
+                self.state(json!({"state": "idle"}));
+                reply(Ok(json!({})));
             }
-            Some("session/prompt") => {
-                eprintln!("fake agent got a prompt");
-                let prompt = request["params"]["prompt"].to_string();
-                if let Some((_, rest)) = prompt.split_once("item #") {
-                    item = rest
-                        .chars()
-                        .take_while(char::is_ascii_alphanumeric)
-                        .collect();
-                }
-                let mut stop = "end_turn";
-                let mut usage = None;
-                let mut logged_out = false;
-                let mut limited = false;
-                for operation in operations.by_ref() {
-                    done += 1;
-                    if !script_path.is_empty() {
-                        std::fs::write(progress_file(&script_path, &session), done.to_string())
-                            .unwrap();
-                    }
-                    let (name, rest) = operation.split_once(' ').unwrap_or((operation, ""));
-                    match name {
-                        "say" => say(rest),
-                        "tool" => tool_call(rest),
-                        "commands" => available_commands(),
-                        "silent" => {
-                            unanswered = true;
-                            continue 'requests;
-                        }
-                        "sh" => {
-                            let status = Command::new("sh")
-                                .args(["-c", &rest.replace("{item}", &item)])
-                                .current_dir(&directory)
-                                .status()
-                                .unwrap();
-                            if !status.success() {
-                                say(&format!("sh failed: {rest}"));
-                            }
-                        }
-                        "wf" => {
-                            let output = Command::new(std::env::var("WF_BIN").unwrap())
-                                .args(words(&rest.replace("{item}", &item)))
-                                .current_dir(&directory)
-                                .output()
-                                .unwrap();
-                            say(&format!(
-                                "wf {rest}: {} {}",
-                                String::from_utf8_lossy(&output.stdout).trim(),
-                                String::from_utf8_lossy(&output.stderr).trim()
-                            ));
-                        }
-                        "permission" => {
-                            let tool_call = if rest.is_empty() {
-                                json!({"toolCallId": "call-1", "title": "Edit file"})
-                            } else {
-                                let command = rest.replace("{item}", &item);
-                                json!({
-                                    "toolCallId": "call-1", "title": command, "kind": "execute",
-                                    "rawInput": {"command": command},
-                                })
-                            };
-                            send(json!({
-                                "jsonrpc": "2.0", "id": 100, "method": "session/request_permission",
-                                "params": {
-                                    "sessionId": "fake",
-                                    "toolCall": tool_call,
-                                    "options": [
-                                        {"optionId": "yes", "name": "Yes", "kind": "allow_once"},
-                                        {"optionId": "no", "name": "No", "kind": "reject_once"},
-                                    ],
-                                },
-                            }));
-                            // As ACP asks, a cancel does not end the wait: the client answers
-                            // the request, `cancelled`, and the turn then ends cancelled.
-                            let mut cancelled = false;
-                            let reply = loop {
-                                let message: Value =
-                                    serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
-                                if message["method"] == "session/cancel" {
-                                    cancelled = true;
-                                } else if message["id"] == 100 {
-                                    break message;
-                                }
-                            };
-                            let chosen = match &reply["result"]["outcome"] {
-                                outcome if outcome["outcome"] == "cancelled" => "cancelled",
-                                outcome => outcome["optionId"].as_str().unwrap_or("cancelled"),
-                            };
-                            say(&format!("permission: {chosen}"));
-                            if cancelled || chosen == "cancelled" {
-                                stop = "cancelled";
-                                break;
-                            }
-                        }
-                        "hang" => {
-                            while let Some(Ok(line)) = lines.next() {
-                                let message: Value = serde_json::from_str(&line).unwrap();
-                                if message["method"] == "session/cancel" {
-                                    break;
-                                }
-                            }
-                            stop = "cancelled";
-                            break;
-                        }
-                        "crash" => std::process::exit(1),
-                        "login" => {
-                            logged_out = true;
-                            break;
-                        }
-                        "limit" => {
-                            limited = true;
-                            break;
-                        }
-                        "usage" => {
-                            let numbers: Vec<&str> = rest.split_whitespace().collect();
-                            let [input, output, cost] = numbers[..] else {
-                                panic!("usage <input> <output> <cost>");
-                            };
-                            send(json!({
-                                "jsonrpc": "2.0",
-                                "method": "session/update",
-                                "params": {"sessionId": session, "update": {
-                                    "sessionUpdate": "usage_update", "used": 1000, "size": 200000,
-                                    "cost": {"amount": cost.parse::<f64>().unwrap(), "currency": "USD"},
-                                }},
-                            }));
-                            usage = Some(json!({
-                                "inputTokens": input.parse::<u64>().unwrap(),
-                                "outputTokens": output.parse::<u64>().unwrap(),
-                            }));
-                        }
-                        "turn" => break,
-                        other => panic!("unknown operation {other}"),
-                    }
-                }
-                if limited {
-                    send(json!({
-                        "jsonrpc": "2.0", "id": id,
-                        "error": {
-                            "code": -32603,
-                            "message": "You've hit your session limit",
-                            "data": {"errorKind": "rate_limit"},
-                        },
-                    }));
-                } else if logged_out {
-                    send(json!({
-                        "jsonrpc": "2.0", "id": id,
-                        "error": {"code": -32000, "message": "Authentication required"},
-                    }));
-                } else {
-                    let mut result = json!({"stopReason": stop});
-                    if let Some(usage) = usage {
-                        result["usage"] = usage;
-                    }
-                    send(json!({"jsonrpc": "2.0", "id": id, "result": result}));
-                }
-            }
-            Some("session/cancel") if unanswered => std::process::exit(0),
-            _ => {}
+            "session/cancel" if !self.unanswered.is_empty() => std::process::exit(0),
+            _ => reply(Err(Error::method_not_found())),
         }
     }
+
+    async fn prompt(
+        &mut self,
+        params: &Value,
+        answer: oneshot::Sender<Result<Value, Error>>,
+        incoming: &mut mpsc::UnboundedReceiver<Incoming>,
+    ) {
+        eprintln!("fake agent got a prompt");
+        let prompt = params["prompt"].to_string();
+        if let Some((_, rest)) = prompt.split_once("item #") {
+            self.item = rest
+                .chars()
+                .take_while(char::is_ascii_alphanumeric)
+                .collect();
+        }
+        let answer = match self.version() {
+            Version::V1 => Some(answer),
+            Version::V2 => {
+                if self.next_operation() == Some("silent") {
+                    self.unanswered.push(answer);
+                    self.done += 1;
+                    self.keep_progress();
+                    return;
+                }
+                self.messages += 1;
+                let _ = answer.send(Ok(
+                    json!({"messageId": format!("message-{}", self.messages)}),
+                ));
+                self.state(json!({"state": "running"}));
+                None
+            }
+        };
+        let Some(stop) = self.turn(incoming).await else {
+            // `silent`: the prompt is never answered.
+            if let Some(answer) = answer {
+                self.unanswered.push(answer);
+            }
+            return;
+        };
+        self.end(stop, answer);
+    }
+
+    fn next_operation(&self) -> Option<&str> {
+        let operation = self.script.operations.get(self.done)?;
+        Some(
+            operation
+                .split_once(' ')
+                .map_or(operation.as_str(), |(name, _)| name),
+        )
+    }
+
+    fn keep_progress(&self) {
+        if !self.script.path.is_empty() {
+            std::fs::write(
+                progress_file(&self.script.path, &self.id),
+                self.done.to_string(),
+            )
+            .unwrap();
+        }
+    }
+
+    /// Ends the turn: in v1 by answering the prompt, in v2 with an idle state.
+    fn end(&self, stop: Stop, answer: Option<oneshot::Sender<Result<Value, Error>>>) {
+        match (answer, stop) {
+            (Some(answer), Stop::Reason(reason, usage)) => {
+                let _ = answer.send(Ok(stop_result(reason, usage)));
+            }
+            (Some(answer), Stop::Failed(error)) => {
+                let _ = answer.send(Err(serde_json::from_value(error).unwrap()));
+            }
+            (None, Stop::Reason(reason, usage)) => {
+                let mut idle = stop_result(reason, usage);
+                idle["state"] = json!("idle");
+                self.state(idle);
+            }
+            (None, Stop::Failed(error)) => {
+                self.state(json!({"state": "idle", "stopReason": "error", "error": error}));
+            }
+        }
+    }
+
+    /// Runs the operations of one turn; `None` when the turn is left without an end.
+    async fn turn(&mut self, incoming: &mut mpsc::UnboundedReceiver<Incoming>) -> Option<Stop> {
+        let mut usage = None;
+        let stop = loop {
+            let Some(operation) = self.script.operations.get(self.done).cloned() else {
+                break Stop::Reason("end_turn", None);
+            };
+            self.done += 1;
+            self.keep_progress();
+            let (name, rest) = operation.split_once(' ').unwrap_or((&operation, ""));
+            match name {
+                "say" => self.say(rest),
+                "tool" => self.tool_call(rest),
+                "commands" => self.update(
+                    &self.id,
+                    json!({
+                        "sessionUpdate": "available_commands_update",
+                        "availableCommands": [{"name": "review", "description": "Reviews the changes"}],
+                    }),
+                ),
+                "silent" => return None,
+                "sh" => {
+                    let status = Command::new("sh")
+                        .args(["-c", &rest.replace("{item}", &self.item)])
+                        .current_dir(&self.directory)
+                        .status()
+                        .unwrap();
+                    if !status.success() {
+                        self.say(&format!("sh failed: {rest}"));
+                    }
+                }
+                "wf" => {
+                    let output = Command::new(std::env::var("WF_BIN").unwrap())
+                        .args(words(&rest.replace("{item}", &self.item)))
+                        .current_dir(&self.directory)
+                        .output()
+                        .unwrap();
+                    self.say(&format!(
+                        "wf {rest}: {} {}",
+                        String::from_utf8_lossy(&output.stdout).trim(),
+                        String::from_utf8_lossy(&output.stderr).trim()
+                    ));
+                }
+                "permission" => {
+                    let (chosen, cancelled) = self.permission(rest, incoming).await;
+                    self.say(&format!("permission: {chosen}"));
+                    if cancelled || chosen == "cancelled" {
+                        break Stop::Reason("cancelled", None);
+                    }
+                }
+                "subagent" => {
+                    let child = format!("{}-child", self.id);
+                    self.update(
+                        &self.id,
+                        json!({"sessionUpdate": "subagent_update", "sessionId": child, "title": "Helper"}),
+                    );
+                    self.update(&child, json!({"sessionUpdate": "state_update", "state": "running"}));
+                    self.update(
+                        &child,
+                        json!({
+                            "sessionUpdate": "agent_message_chunk",
+                            "messageId": "child-message",
+                            "content": {"type": "text", "text": rest},
+                        }),
+                    );
+                    self.update(
+                        &child,
+                        json!({"sessionUpdate": "state_update", "state": "idle", "stopReason": "end_turn"}),
+                    );
+                }
+                "hang" => {
+                    while let Some(message) = incoming.recv().await {
+                        if message.method == "session/cancel" {
+                            break;
+                        }
+                    }
+                    break Stop::Reason("cancelled", None);
+                }
+                "crash" => std::process::exit(1),
+                "login" => {
+                    break Stop::Failed(json!({"code": -32000, "message": "Authentication required"}));
+                }
+                "limit" => {
+                    break Stop::Failed(json!({
+                        "code": -32603,
+                        "message": "You've hit your session limit",
+                        "data": {"errorKind": "rate_limit"},
+                    }));
+                }
+                "usage" => {
+                    let numbers: Vec<&str> = rest.split_whitespace().collect();
+                    let [input, output, cost] = numbers[..] else {
+                        panic!("usage <input> <output> <cost>");
+                    };
+                    self.update(
+                        &self.id,
+                        json!({
+                            "sessionUpdate": "usage_update", "used": 1000, "size": 200000,
+                            "cost": {"amount": cost.parse::<f64>().unwrap(), "currency": "USD"},
+                        }),
+                    );
+                    usage = Some(json!({
+                        "inputTokens": input.parse::<u64>().unwrap(),
+                        "outputTokens": output.parse::<u64>().unwrap(),
+                    }));
+                }
+                "turn" => break Stop::Reason("end_turn", None),
+                other => panic!("unknown operation {other}"),
+            }
+        };
+        Some(match stop {
+            Stop::Reason(reason, _) => Stop::Reason(reason, usage),
+            failed @ Stop::Failed(_) => failed,
+        })
+    }
+
+    /// Asks for a permission; the option chosen, and whether the turn was cancelled meanwhile.
+    async fn permission(
+        &mut self,
+        command: &str,
+        incoming: &mut mpsc::UnboundedReceiver<Incoming>,
+    ) -> (String, bool) {
+        self.tool_calls += 1;
+        let tool_call_id = format!("call-{}", self.tool_calls);
+        let command = command.replace("{item}", &self.item);
+        let options = json!([
+            {"optionId": "yes", "name": "Yes", "kind": "allow_once"},
+            {"optionId": "no", "name": "No", "kind": "reject_once"},
+        ]);
+        let params = match self.version() {
+            Version::V1 => {
+                let tool_call = if command.is_empty() {
+                    json!({"toolCallId": tool_call_id, "title": "Edit file"})
+                } else {
+                    json!({
+                        "toolCallId": tool_call_id, "title": command, "kind": "execute",
+                        "rawInput": {"command": command},
+                    })
+                };
+                json!({"sessionId": self.id, "toolCall": tool_call, "options": options})
+            }
+            Version::V2 => {
+                let (title, subject) = if command.is_empty() {
+                    (
+                        "Edit file",
+                        json!({"type": "tool_call", "toolCall": {"toolCallId": tool_call_id, "kind": "edit"}}),
+                    )
+                } else {
+                    (
+                        command.as_str(),
+                        json!({
+                            "type": "command", "command": command,
+                            "cwd": self.directory, "toolCallId": tool_call_id,
+                        }),
+                    )
+                };
+                self.state(json!({"state": "requires_action"}));
+                json!({"sessionId": self.id, "title": title, "subject": subject, "options": options})
+            }
+        };
+        // As ACP asks, a cancel does not end the wait: in v1 the client answers the request
+        // `cancelled`, in v2 the agent cancels the request, and the turn then ends cancelled.
+        let mut cancelled = false;
+        let answer = self
+            .connection
+            .clone()
+            .request("session/request_permission", params, incoming, |message| {
+                let cancel = message.method == "session/cancel";
+                cancelled |= cancel;
+                cancel
+            })
+            .await;
+        self.state(json!({"state": "running"}));
+        let chosen = match answer {
+            Ok(answer) => match &answer["outcome"] {
+                outcome if outcome["outcome"] == "cancelled" => "cancelled".to_string(),
+                outcome => outcome["optionId"]
+                    .as_str()
+                    .unwrap_or("cancelled")
+                    .to_string(),
+            },
+            Err(_) => "cancelled".to_string(),
+        };
+        (chosen, cancelled)
+    }
+}
+
+/// The stop reason and the tokens of a turn, as v1 answers a prompt and v2 says when it goes idle.
+fn stop_result(reason: &str, usage: Option<Value>) -> Value {
+    let mut result = json!({"stopReason": reason});
+    if let Some(usage) = usage {
+        result["usage"] = usage;
+    }
+    result
+}
+
+fn main() -> Result<(), Error> {
+    // Before the runtime opens descriptors of its own.
+    if let Ok(path) = std::env::var("FAKE_AGENT_DESCRIPTORS") {
+        std::fs::write(path, descriptors().join("\n")).unwrap();
+    }
+    let path = std::env::var("FAKE_AGENT_SCRIPT").unwrap_or_default();
+    let text = if path.is_empty() {
+        DEFAULT_SCRIPT.to_string()
+    } else {
+        std::fs::read_to_string(&path).unwrap_or_default()
+    };
+    let operations: Vec<String> = text.lines().map(str::to_string).collect();
+    if operations
+        .first()
+        .is_some_and(|operation| operation == "unstartable")
+    {
+        std::process::exit(127);
+    }
+    let script = |path: &str| Script {
+        path: path.to_string(),
+        operations: operations.clone(),
+        reopens: std::env::var("FAKE_AGENT_REOPENS").unwrap_or_default(),
+    };
+    let mut router =
+        AgentProtocolRouter::new().with_v1(scripted!(Agent.v1(), v1, V1, script(&path)));
+    if std::env::var("FAKE_AGENT_PROTOCOL").as_deref() != Ok("v1") {
+        router = router.with_v2(scripted!(Agent.v2(), v2, V2, script(&path)));
+    }
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(router.connect_to(Stdio::new()))
 }
