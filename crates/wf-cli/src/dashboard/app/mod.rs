@@ -11,6 +11,7 @@ use ratatui::text::Line;
 use wf_core::graph::Readiness;
 use wf_core::id::{BundleId, CommentId, HashId, ItemId, SessionId, TaskId};
 use wf_core::identity::AgentId;
+use wf_core::item::{BundleState, TaskState};
 use wf_core::search::{Query, SearchedText};
 use wf_core::session::{CommitId, GitOid};
 use wf_daemon::proto::TranscriptCopy;
@@ -138,6 +139,54 @@ impl ReadinessFilter {
     }
 }
 
+/// How the Items tab names the bundle of each task, where there is room for either.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BundleName {
+    Title,
+    Id,
+}
+
+impl BundleName {
+    fn toggled(self) -> Self {
+        match self {
+            BundleName::Title => BundleName::Id,
+            BundleName::Id => BundleName::Title,
+        }
+    }
+}
+
+/// Whether the Items tab lists the finished tasks, those `done` or `cancelled`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FinishedTasks {
+    Shown,
+    Hidden,
+}
+
+impl FinishedTasks {
+    fn toggled(self) -> Self {
+        match self {
+            FinishedTasks::Shown => FinishedTasks::Hidden,
+            FinishedTasks::Hidden => FinishedTasks::Shown,
+        }
+    }
+
+    /// Whether a task in `state` is listed.
+    fn accepts(self, state: TaskState) -> bool {
+        match self {
+            FinishedTasks::Shown => true,
+            FinishedTasks::Hidden => !state.is_terminal(),
+        }
+    }
+
+    /// Whether a bundle in `state` is listed without a task under it.
+    fn accepts_empty_bundle(self, state: BundleState) -> bool {
+        match self {
+            FinishedTasks::Shown => true,
+            FinishedTasks::Hidden => !state.is_terminal(),
+        }
+    }
+}
+
 /// A row of the Items tab: a task, or while they are grouped by bundle, a bundle above its tasks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ItemRow {
@@ -179,6 +228,9 @@ pub struct ItemsTab {
     /// id it starts; after [`FULL_TEXT`], with the words in their title, body or comments.
     pub filter: String,
     pub readiness: ReadinessFilter,
+    pub finished: FinishedTasks,
+    /// How the bundle of each task is named, while they are not grouped by bundle.
+    pub bundle_name: BundleName,
     /// The items marked to be changed at once. While any is, the list is in its marking mode:
     /// the cursor moves without marking, and the keys that change items change these.
     pub marked: BTreeSet<TaskId>,
@@ -217,7 +269,12 @@ const GROUPINGS: [TaskGrouping; 4] = [
 ];
 
 /// The orders `O` goes through, in order.
-const ORDERS: [TaskOrder; 3] = [TaskOrder::Priority, TaskOrder::Created, TaskOrder::Merged];
+const ORDERS: [TaskOrder; 4] = [
+    TaskOrder::Priority,
+    TaskOrder::Created,
+    TaskOrder::Merged,
+    TaskOrder::State,
+];
 
 /// The event stream, as `wf log --follow` prints it.
 #[derive(Clone, Debug)]
@@ -395,6 +452,8 @@ impl App {
                 order: TaskOrder::Priority,
                 filter: String::new(),
                 readiness: ReadinessFilter::All,
+                finished: FinishedTasks::Shown,
+                bundle_name: BundleName::Title,
                 marked: BTreeSet::new(),
                 extending: None,
             },
@@ -627,6 +686,15 @@ impl App {
         (self.width * 2 / 5).min(64)
     }
 
+    /// How many columns the list on screen has, beside the detail or in its place.
+    pub fn shown_list_width(&self) -> u16 {
+        match (self.is_wide(), self.split) {
+            (false, _) => self.width,
+            (true, Split::Both) => self.list_width(),
+            (true, Split::One) => self.width.saturating_sub(STRIP),
+        }
+    }
+
     /// How many columns the text of a detail has: what the list or the strip leave of the
     /// window, less the margin on the left and the padding column on the right.
     pub fn detail_width(&self) -> u16 {
@@ -840,18 +908,19 @@ impl App {
             .collect()
     }
 
-    /// The groups of the Items tab with the tasks that pass its readiness filter; empty groups
-    /// are left out, but for the bundles while nothing is filtered, so that a new one is there
-    /// to write tasks into. The text filter is applied when the snapshot is taken, as `wf task
-    /// search` does.
+    /// The groups of the Items tab with the tasks that pass its readiness filter, without the
+    /// finished ones while those are hidden; empty groups are left out, but for the bundles while
+    /// nothing is filtered, so that a new one is there to write tasks into. A finished bundle
+    /// without a listed task is hidden with the finished tasks. The text filter is applied when
+    /// the snapshot is taken, as `wf task search` does.
     pub fn item_groups(&self) -> Vec<ListedGroup<'_>> {
-        let readiness = self.items.readiness;
-        fn passing(tasks: &[ItemSummary], readiness: ReadinessFilter) -> Vec<&ItemSummary> {
-            tasks
-                .iter()
-                .filter(|task| readiness.accepts(task.readiness))
-                .collect()
-        }
+        let ItemsTab {
+            readiness,
+            finished,
+            ..
+        } = self.items;
+        let accepts =
+            |task: &&ItemSummary| readiness.accepts(task.readiness) && finished.accepts(task.state);
         let named = |name, tasks| ListedGroup {
             heading: Heading::Named(name),
             tasks,
@@ -862,24 +931,25 @@ impl App {
                     .snapshot
                     .items
                     .iter()
-                    .flat_map(|group| passing(&group.items, readiness))
+                    .flat_map(|group| group.items.iter().filter(accepts))
                     .collect();
                 let filtered = self.items_filtered();
                 let mut groups: Vec<ListedGroup<'_>> = self
                     .snapshot
                     .bundles
                     .iter()
-                    .map(|bundle| {
+                    .filter_map(|bundle| {
                         let (members, others) = tasks.iter().partition(|task| {
                             task.bundle.as_ref().map(|of| of.id) == Some(bundle.id)
                         });
                         tasks = others;
-                        ListedGroup {
+                        let group = ListedGroup {
                             heading: Heading::Bundle(bundle),
                             tasks: members,
-                        }
+                        };
+                        let listed_empty = !filtered && finished.accepts_empty_bundle(bundle.state);
+                        (listed_empty || !group.tasks.is_empty()).then_some(group)
                     })
-                    .filter(|group| !filtered || !group.tasks.is_empty())
                     .collect();
                 groups.push(named("no_bundle", tasks));
                 groups
@@ -892,7 +962,10 @@ impl App {
                 .snapshot
                 .items
                 .iter()
-                .map(|group| named(&group.group, passing(&group.items, readiness)))
+                .map(|group| {
+                    let tasks = group.items.iter().filter(accepts).collect();
+                    named(&group.group, tasks)
+                })
                 .collect(),
         };
         groups.retain(|group| match group.heading {

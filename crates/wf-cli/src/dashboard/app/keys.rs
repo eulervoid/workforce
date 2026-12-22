@@ -743,6 +743,14 @@ impl App {
                 let rows = self.item_rows();
                 self.keep_marks(&rows);
             }
+            (Tab::Items, KeyCode::Char('B')) => {
+                self.items.bundle_name = self.items.bundle_name.toggled();
+            }
+            (Tab::Items, KeyCode::Char('.')) => {
+                self.items.finished = self.items.finished.toggled();
+                let rows = self.item_rows();
+                self.keep_marks(&rows);
+            }
             (Tab::Items, KeyCode::Char('/')) => {
                 self.prompt = Some(Prompt::Filter {
                     list: Filtered::Items,

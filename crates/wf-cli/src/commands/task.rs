@@ -59,6 +59,10 @@ fn compare_items(order: TaskOrder, first: &Task, second: &Task) -> Ordering {
                 (None, None) => by_priority(first, second),
             }
         }
+        TaskOrder::State => first
+            .state()
+            .cmp(&second.state())
+            .then_with(|| by_priority(first, second)),
     }
 }
 
@@ -954,7 +958,7 @@ fn pick_dependency(workspace: &Workspace, id: TaskId) -> anyhow::Result<TaskId> 
 #[cfg(test)]
 mod tests {
     use wf_core::session::CommitId;
-    use wf_core::testing::{Fixture, create, define_agent, edit, merged, start_session};
+    use wf_core::testing::{Fixture, create, define_agent, edit, merged, moved, start_session};
 
     use super::*;
 
@@ -980,6 +984,46 @@ mod tests {
     fn commit(byte: u8) -> CommitId {
         let text: String = std::iter::repeat_n(format!("{byte:02x}"), 20).collect();
         CommitId::Git(text.parse().unwrap())
+    }
+
+    #[test]
+    fn items_sorted_by_state_go_from_draft_to_cancelled_and_by_priority_within_a_state() {
+        let fixture = Fixture::new(1);
+        let mut state = fixture.state();
+        let mut clock = 2_000;
+        let mut apply = |state: &mut State, body: EventBody| {
+            clock += 1;
+            fixture.apply(state, 0, clock, body)
+        };
+        for (title, to, priority) in [
+            ("cancelled", TaskState::Cancelled, Priority::P0),
+            ("done", TaskState::Done, Priority::P0),
+            ("review", TaskState::Review, Priority::P0),
+            ("active", TaskState::Active, Priority::P0),
+            ("open, later", TaskState::Open, Priority::P2),
+            ("open, soon", TaskState::Open, Priority::P1),
+            ("draft", TaskState::Draft, Priority::P3),
+        ] {
+            let id = TaskId::from(apply(&mut state, create(title)).id());
+            apply(&mut state, edit(id, Change::Priority(Some(priority))));
+            apply(&mut state, moved(id, to));
+        }
+        let sorted: Vec<String> = sorted_views(&state, Scope::Live, TaskOrder::State)
+            .into_iter()
+            .map(|view| view.title().to_string())
+            .collect();
+        assert_eq!(
+            sorted,
+            [
+                "draft",
+                "open, soon",
+                "open, later",
+                "active",
+                "review",
+                "done",
+                "cancelled"
+            ]
+        );
     }
 
     #[test]

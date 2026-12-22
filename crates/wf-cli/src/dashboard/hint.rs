@@ -93,6 +93,10 @@ pub const GROUP: Hint = Hint::key("o", KeyCode::Char('o'), "group");
 pub const FILTER: Hint = Hint::key("/", KeyCode::Char('/'), "filter");
 pub const CHANGE_FILTER: Hint = Hint::key("/", KeyCode::Char('/'), "change filter");
 pub const READINESS: Hint = Hint::key("F", KeyCode::Char('F'), "ready");
+pub const HIDE_FINISHED: Hint = Hint::key(".", KeyCode::Char('.'), "hide finished");
+pub const SHOW_FINISHED: Hint = Hint::key(".", KeyCode::Char('.'), "show finished");
+pub const BUNDLE_IDS: Hint = Hint::key("B", KeyCode::Char('B'), "bundle ids");
+pub const BUNDLE_TITLES: Hint = Hint::key("B", KeyCode::Char('B'), "bundle titles");
 pub const MARK: Hint = Hint::key("space", KeyCode::Char(' '), "mark");
 pub const MARK_OVER: Hint = Hint::keys("J/K", "mark over");
 pub const MOVE_MARKED: Hint = Hint::key("m", KeyCode::Char('m'), "move");
@@ -140,6 +144,8 @@ pub const HELP: &[Section] = &[
         hints: &[
             Hint::keys("o O", "grouping, order"),
             Hint::keys("/ F", "filter by title or id, by readiness"),
+            Hint::keys(".", "hide or show done and cancelled"),
+            Hint::keys("B", "name bundles by title or by id"),
             Hint::keys("space", "mark or unmark an item"),
             Hint::keys("J/K", "mark the items passed, also shift ↑/↓"),
             Hint::keys("", "m p E A then change every marked item"),

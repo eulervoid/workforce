@@ -8,7 +8,7 @@ use crate::dashboard::act;
 use crate::dashboard::app::{App, BundleField, Effect, ItemRow, NowRow, Prompt};
 use crate::dashboard::snapshot::{Detail, InView, Snapshot, Sources};
 use crate::theme;
-use crate::view::{BundleRefView, BundleSummary, ItemGroup, ItemSummary, ProgressView};
+use crate::view::{BundleRefView, BundleSummary, ItemGroup, ItemSummary, ProgressView, StepsView};
 use ratatui::crossterm::event::KeyCode;
 use ratatui::style::{Color, Style};
 use wf_core::event::{
@@ -677,4 +677,221 @@ fn a_mention_on_a_bundle_shows_in_the_inbox_names_the_bundle_and_opens_it() {
         planned.app.wanted().detail,
         Some(Detail::Bundle(planned.bundle))
     );
+}
+
+/// The tasks of [`with_bundles`] by state, with a longer title and with finished tasks: one in
+/// `Several principals`, and the one task of `Shipped`, done.
+fn with_bundles_by_state() -> Snapshot {
+    let mut snapshot = with_bundles();
+    let mut open = snapshot.items.remove(0).items;
+    open[0].title = "Dashboard: the Log tab scrolls through the whole event stream".to_owned();
+    open[0].steps = Some(StepsView { done: 0, total: 5 });
+    open[1].steps = Some(StepsView { done: 1, total: 4 });
+    open[1].priority = Some(Priority::P2);
+    open[2].readiness = Some(Readiness::Blocked);
+    let shipped = bundle(
+        43,
+        "Shipped with the first release",
+        BundleState::Done,
+        None,
+        &[(TaskState::Done, 1)],
+    );
+    let done = vec![
+        in_bundle(
+            item_row(8, "Invite flow", TaskState::Done),
+            &snapshot.bundles[0],
+        ),
+        in_bundle(item_row(9, "Install script", TaskState::Done), &shipped),
+    ];
+    let group = |group: &str, items| ItemGroup {
+        group: group.to_owned(),
+        items,
+    };
+    snapshot.items = vec![group("open", open), group("done", done)];
+    snapshot.bundles.push(shipped);
+    snapshot
+}
+
+/// The dashboard on the Items tab, grouped by state, in a window `width` wide.
+fn by_state_app(width: u16) -> App {
+    let mut app = app();
+    app.resize(width, 20);
+    press(&mut app, KeyCode::Char('2'));
+    app.refresh(with_bundles_by_state());
+    app
+}
+
+/// The line of the screen with `text`.
+#[track_caller]
+fn line_with(app: &mut App, width: u16, text: &str) -> String {
+    let shown = Drawn::of(app, width, 20);
+    let (_, row) = shown.find(text);
+    shown.lines()[usize::from(row)].clone()
+}
+
+#[test]
+fn a_wide_list_names_the_bundle_of_each_task_in_a_column() {
+    let mut app = by_state_app(100);
+    insta::assert_snapshot!("bundle_column_titles", screen(&mut app, 100, 20));
+    let drawn = Drawn::of(&mut app, 100, 20);
+    let (column, row) = drawn.find("Plan for later");
+    assert_eq!(
+        drawn.style_at(column, row).add_modifier,
+        Style::from(theme::text_dimmed()).add_modifier
+    );
+    press(&mut app, KeyCode::Char('B'));
+    insta::assert_snapshot!("bundle_column_ids", screen(&mut app, 100, 20));
+}
+
+#[test]
+fn a_narrower_list_names_bundles_by_id_until_there_is_room_for_the_chosen_titles() {
+    let mut app = by_state_app(89);
+    insta::assert_snapshot!("bundle_column_narrow", screen(&mut app, 89, 20));
+    app.resize(90, 20);
+    assert!(line_with(&mut app, 90, "Write the plan").contains("Plan for later"));
+}
+
+#[test]
+fn a_list_without_room_for_bundles_leaves_their_column_out() {
+    for width in [60, 71] {
+        let mut app = by_state_app(width);
+        let line = line_with(&mut app, width, "Write the plan");
+        assert!(!line.contains("Plan for"), "{line}");
+        assert!(!line.contains("#feussk"), "{line}");
+    }
+}
+
+#[test]
+fn a_list_beside_a_detail_has_bundles_by_its_own_width_not_that_of_the_window() {
+    let mut app = by_state_app(160);
+    let shown = screen(&mut app, 160, 20);
+    assert!(!shown.contains("Several principals"), "{shown}");
+    // `H` folds the detail away.
+    press(&mut app, KeyCode::Char('H'));
+    let shown = screen(&mut app, 160, 20);
+    assert!(shown.contains("Several principals"), "{shown}");
+}
+
+#[test]
+fn no_column_shows_grouped_by_bundle_or_while_no_listed_task_is_in_a_bundle() {
+    let mut app = by_state_app(100);
+    let mut snapshot = with_bundles_by_state();
+    for group in &mut snapshot.items {
+        for task in &mut group.items {
+            task.bundle = None;
+        }
+    }
+    app.refresh(snapshot);
+    let shown = screen(&mut app, 100, 20);
+    assert!(!shown.contains("Several principals"), "{shown}");
+    // The title has the room up to the annotations.
+    assert!(shown.contains("the whole event stream"), "{shown}");
+    assert!(!shown.contains("B bundle"), "{shown}");
+
+    let mut app = by_state_app(100);
+    press(&mut app, KeyCode::Char('o'));
+    app.refresh(with_bundles_by_state());
+    let line = line_with(&mut app, 100, "Write the plan");
+    assert!(!line.contains("Plan for later"), "{line}");
+}
+
+#[test]
+fn a_dot_hides_the_finished_tasks_and_shows_them_again() {
+    let mut app = by_state_app(100);
+    let shown = screen(&mut app, 100, 20);
+    assert!(shown.contains("Invite flow"), "{shown}");
+    assert!(shown.contains(". hide finished"), "{shown}");
+    press(&mut app, KeyCode::Char('.'));
+    let shown = screen(&mut app, 100, 20);
+    for hidden in ["done (", "Invite flow", "Install script"] {
+        assert!(!shown.contains(hidden), "{shown}");
+    }
+    assert!(shown.contains("Loose task"), "{shown}");
+    assert!(
+        shown.contains("by state · sorted by priority · finished hidden"),
+        "{shown}"
+    );
+    assert!(shown.contains(". show finished"), "{shown}");
+    press(&mut app, KeyCode::Char('.'));
+    let shown = screen(&mut app, 100, 20);
+    assert!(shown.contains("Invite flow"), "{shown}");
+    assert!(!shown.contains("finished hidden"), "{shown}");
+}
+
+#[test]
+fn the_heading_wraps_rather_than_cut_off_that_finished_tasks_are_hidden() {
+    let mut app = by_state_app(60);
+    press(&mut app, KeyCode::Char('F'));
+    press(&mut app, KeyCode::Char('.'));
+    press(&mut app, KeyCode::Char(' '));
+    let shown = screen(&mut app, 60, 20);
+    assert!(shown.contains("only ready"), "{shown}");
+    assert!(shown.contains("finished hidden · 1 marked"), "{shown}");
+}
+
+#[test]
+fn hiding_finished_tasks_hides_finished_bundles_and_keeps_the_open_ones_with_their_progress() {
+    let mut app = by_state_app(100);
+    press(&mut app, KeyCode::Char('o'));
+    let mut snapshot = with_bundles_by_state();
+    // An open bundle with nothing but finished tasks, and a done one with a task left.
+    let mut finished = bundle(44, "All done", BundleState::Open, None, &[]);
+    finished.progress.tasks = [(TaskState::Done, 1)].into();
+    let left_over = bundle(45, "Left over", BundleState::Cancelled, None, &[]);
+    snapshot.items[1].items.push(in_bundle(
+        item_row(10, "Sign the build", TaskState::Cancelled),
+        &finished,
+    ));
+    snapshot.items[0].items.push(in_bundle(
+        item_row(11, "Not dropped yet", TaskState::Open),
+        &left_over,
+    ));
+    snapshot.bundles.extend([finished, left_over]);
+    app.refresh(snapshot);
+    let before = app.item_rows();
+    assert!(before.contains(&ItemRow::Bundle(bundle_id(43))));
+    press(&mut app, KeyCode::Char('.'));
+    assert_eq!(
+        app.item_rows(),
+        vec![
+            ItemRow::Bundle(bundle_id(40)),
+            ItemRow::Task(task_id(4)),
+            ItemRow::Task(task_id(5)),
+            ItemRow::Bundle(bundle_id(41)),
+            ItemRow::Task(task_id(6)),
+            ItemRow::Bundle(bundle_id(42)),
+            ItemRow::Bundle(bundle_id(44)),
+            ItemRow::Bundle(bundle_id(45)),
+            ItemRow::Task(task_id(11)),
+            ItemRow::Task(task_id(7)),
+        ]
+    );
+    assert!(line_with(&mut app, 100, "All done").contains("open 1/1"));
+    assert!(line_with(&mut app, 100, "Several principals").contains("open 1/3"));
+}
+
+#[test]
+fn hiding_finished_tasks_unmarks_them() {
+    let mut app = by_state_app(100);
+    // Every task, from the first to the last.
+    for _ in 0..5 {
+        press(&mut app, KeyCode::Char('J'));
+    }
+    assert_eq!(app.marked_items().len(), 6);
+    press(&mut app, KeyCode::Char('.'));
+    let unfinished = [4, 5, 6, 7].map(task_id);
+    assert_eq!(app.marked_items(), unfinished);
+    press(&mut app, KeyCode::Char('.'));
+    assert_eq!(app.marked_items(), unfinished);
+}
+
+#[test]
+fn a_list_of_only_finished_tasks_says_that_none_is_unfinished_while_they_are_hidden() {
+    let mut app = by_state_app(100);
+    let mut snapshot = with_bundles_by_state();
+    snapshot.items.remove(0);
+    app.refresh(snapshot);
+    press(&mut app, KeyCode::Char('.'));
+    let shown = screen(&mut app, 100, 20);
+    assert!(shown.contains(" no unfinished items"), "{shown}");
 }
