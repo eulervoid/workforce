@@ -83,8 +83,9 @@ workforce is open to every member, from the first item on:
 
 * **the code**: the target and the branch of every item in wf's repository, with their history;
 * **every transcript**, of all agents on all machines, also of sessions that ended before they
-  joined: the prompts, the answers, and whatever an agent read or printed, so also a secret, if one
-  got in there;
+  joined: the prompts, the answers, and whatever an agent read or printed. Keys and personal data of
+  a known form are [scrubbed](machine-config.md#keys-and-personal-data) from them, but not all are
+  found, and transcripts from before wf did this are as they were;
 * **work not committed yet**: what an agent has changed so far, as `wf task diff` and the dashboard
   show it;
 * the log: items, comments, reviews, the policy.

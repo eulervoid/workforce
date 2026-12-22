@@ -385,7 +385,7 @@ known, and counts the others as `done items of unknown cost`.
 
 ```sh
 wf session list                  # live sessions first; --live for only those
-wf session show <session>        # one session, and why it ended
+wf session show <session>        # one session, why it ended, and what was scrubbed from it
 wf session watch <item>          # the transcript of the item's latest session, followed
 wf session watch <session>       # or of one session
 wf session stop <session>        # stop it, and hold its item with a blocker; --note says why
