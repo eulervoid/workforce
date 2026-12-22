@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use ratatui::layout::Position;
 use ratatui::style::Style;
@@ -36,6 +37,7 @@ use crate::dashboard::snapshot::{
     SessionInfo, Snapshot, Wanted,
 };
 use crate::dashboard::transcript_lines::{self, TranscriptLines};
+use crate::render;
 use crate::theme;
 use crate::transcript::{self, Format, Transcript, Verbosity};
 use crate::view::{BundleSummary, ItemSummary, SessionStatus};
@@ -217,14 +219,11 @@ const GROUPINGS: [TaskGrouping; 4] = [
 /// The orders `O` goes through, in order.
 const ORDERS: [TaskOrder; 3] = [TaskOrder::Priority, TaskOrder::Created, TaskOrder::Merged];
 
-/// How many lines of the event stream are kept.
-const LOG_LINES: usize = 1000;
-
 /// The event stream, as `wf log --follow` prints it.
 #[derive(Clone, Debug)]
 pub struct LogTab {
     /// One entry for each thing an event did, as `wf log --follow` prints it, the oldest first.
-    pub lines: Vec<String>,
+    pub entries: Vec<LogEntry>,
     pub scroll: Scroll,
     /// Only lines with this text are shown.
     pub filter: String,
@@ -232,10 +231,44 @@ pub struct LogTab {
     pub stack: Vec<Opened>,
     /// The stacks left by following a link from a detail, the latest last, for `ctrl+o`.
     pub jumped_from: Vec<Vec<Opened>>,
-    /// Counts the lines taken in, so that what was made of them is known to be current.
-    revision: u64,
-    /// The lines that pass the filter as drawn, kept until they or the filter change.
+    /// The entries that pass the filter as drawn, kept until the filter or the width changes.
     shown: ShownLog,
+}
+
+/// One thing an event did, as the Log tab shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogEntry {
+    /// The day it happened, which its text leaves out.
+    day: Date,
+    /// Its lines, styled with ANSI escapes.
+    text: String,
+    /// The text without styles and in lower case, for the filter.
+    searched: String,
+}
+
+impl LogEntry {
+    pub fn new(day: Date, text: String) -> Self {
+        let searched = anstream::adapter::strip_str(&text)
+            .to_string()
+            .to_lowercase();
+        Self {
+            day,
+            text,
+            searched,
+        }
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+}
+
+/// Those of `entries` with the text `filter`, in any case.
+fn passing<'a>(entries: &'a [LogEntry], filter: &str) -> impl Iterator<Item = &'a LogEntry> {
+    let filter = filter.to_lowercase();
+    entries
+        .iter()
+        .filter(move |entry| entry.searched.contains(&filter))
 }
 
 /// How many entries of a list pass its filters, of all it has: `12 of 48`.
@@ -251,12 +284,17 @@ impl std::fmt::Display for FilterCount {
     }
 }
 
-/// The lines of the Log tab that pass its filter, parsed for drawing.
+/// The entries of the Log tab that pass its filter, parsed for drawing, under the date of each day.
 #[derive(Clone, Debug, Default)]
 pub struct ShownLog {
-    /// The revision of the lines, the filter and the width these were made for; `None` before the
-    /// first.
-    made_for: Option<(u64, String, usize)>,
+    /// The filter and the width these were made for.
+    filter: String,
+    width: usize,
+    /// How many entries of the log were read for these, whether or not they passed: the log only
+    /// grows, so the rest are added below.
+    read: usize,
+    /// The day of the last entry in these.
+    day: Option<Date>,
     lines: Vec<Line<'static>>,
 }
 
@@ -362,12 +400,11 @@ impl App {
             },
             agents: ListTab::default(),
             log: LogTab {
-                lines: Vec::new(),
+                entries: Vec::new(),
                 scroll: Scroll::END,
                 filter: String::new(),
                 stack: Vec::new(),
                 jumped_from: Vec::new(),
-                revision: 0,
                 shown: ShownLog::default(),
             },
             prompt: None,
@@ -678,36 +715,47 @@ impl App {
         }
     }
 
-    /// Takes in the lines of new events.
-    pub fn logged(&mut self, lines: impl IntoIterator<Item = String>) {
-        self.log.lines.extend(lines);
-        let over = self.log.lines.len().saturating_sub(LOG_LINES);
-        self.log.lines.drain(..over);
-        self.log.revision += 1;
+    /// Takes in the entries of new events.
+    pub fn logged(&mut self, entries: impl IntoIterator<Item = LogEntry>) {
+        self.log.entries.extend(entries);
     }
 
-    /// Parses the lines of the Log tab that pass its filter, and breaks those wider than the tab
-    /// into rows, unless that was done for these lines, this filter and this window already.
+    /// Parses the entries of the Log tab that pass its filter, and breaks lines wider than the tab
+    /// into rows: only the new entries, unless the filter or the window changed. The whole log is
+    /// in the tab, so this waits until it is on screen.
     pub fn lay_out_log(&mut self) {
-        // The tab is the window less the margin on its left and the column kept off its right.
-        let width = usize::from(self.width.saturating_sub(2)).max(1);
-        if let Some((revision, filter, made_width)) = &self.log.shown.made_for
-            && *revision == self.log.revision
-            && filter == &self.log.filter
-            && *made_width == width
-        {
+        if self.tab != Tab::Log {
             return;
         }
-        let text: String = self.log_lines().map(String::as_str).collect();
-        let lines = draw::ansi_text(&text)
-            .lines
-            .into_iter()
-            .flat_map(|line| draw::break_line(line, width, draw::BreakAt::Spaces))
-            .collect();
-        self.log.shown = ShownLog {
-            made_for: Some((self.log.revision, self.log.filter.clone(), width)),
-            lines,
-        };
+        // The tab is the window less the margin on its left and the column kept off its right.
+        let width = usize::from(self.width.saturating_sub(2)).max(1);
+        let LogTab {
+            entries,
+            filter,
+            shown,
+            ..
+        } = &mut self.log;
+        if shown.filter != *filter || shown.width != width {
+            *shown = ShownLog {
+                filter: filter.clone(),
+                width,
+                ..ShownLog::default()
+            };
+        }
+        let mut text = String::new();
+        for entry in passing(&entries[shown.read..], filter) {
+            if shown.day.replace(entry.day) != Some(entry.day) {
+                text.push_str(&render::day_line(entry.day));
+            }
+            text.push_str(&entry.text);
+        }
+        shown.read = entries.len();
+        shown.lines.extend(
+            draw::ansi_text(&text)
+                .lines
+                .into_iter()
+                .flat_map(|line| draw::break_line(line, width, draw::BreakAt::Spaces)),
+        );
     }
 
     /// The lines of the Log tab that pass its filter, as [`App::lay_out_log`] parsed them.
@@ -741,23 +789,16 @@ impl App {
                 total: self.snapshot.counts.live_items,
             }),
             Tab::Log => Some(FilterCount {
-                passing: self.log_lines().count(),
-                total: self.log.lines.len(),
+                passing: self.log_entries().count(),
+                total: self.log.entries.len(),
             }),
             Tab::Now | Tab::Agents => None,
         }
     }
 
-    /// The lines of the Log tab that pass its filter.
-    pub fn log_lines(&self) -> impl Iterator<Item = &String> {
-        let filter = self.log.filter.to_lowercase();
-        self.log.lines.iter().filter(move |line| {
-            filter.is_empty()
-                || anstream::adapter::strip_str(line)
-                    .to_string()
-                    .to_lowercase()
-                    .contains(&filter)
-        })
+    /// The entries of the Log tab that pass its filter.
+    pub fn log_entries(&self) -> impl Iterator<Item = &LogEntry> {
+        passing(&self.log.entries, &self.log.filter)
     }
 
     /// The rows of the Now tab, in the order they are shown.

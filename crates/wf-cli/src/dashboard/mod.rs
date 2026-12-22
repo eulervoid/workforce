@@ -26,7 +26,7 @@ use wf_core::id::{CommentId, ItemId, SessionId, TaskId};
 use wf_core::identity::AgentId;
 use wf_daemon::proto::HeldPermission;
 
-use self::app::{App, Unsent, Wheel};
+use self::app::{App, LogEntry, Unsent, Wheel};
 use self::diff::{Changes, ItemWork, UncommittedFiles};
 use self::restart::{Executable, Mismatch};
 use self::snapshot::{Detail, InView, Snapshot, Sources, Wanted};
@@ -43,9 +43,6 @@ const REFRESH_EVERY: Duration = Duration::from_millis(500);
 /// How often the diff on screen is asked of the device of its session, which is a request over
 /// the network rather than a read of a branch.
 const ASK_DEVICE_EVERY: Duration = Duration::from_secs(3);
-
-/// How many of the latest events the Log tab starts with.
-const BACKLOG: usize = 200;
 
 /// How many items the dashboard keeps the events of: those opened or touched by an event last.
 const ITEMS_KEPT: usize = 64;
@@ -519,15 +516,14 @@ impl Asks {
 }
 
 impl Feed {
-    /// Reads the log so far, and hands the app the lines of its latest events; only how many
-    /// there were and the text of the comments are kept.
+    /// Reads the log so far, and hands the app its lines; of the events, only how many there were
+    /// and the text of the comments are kept.
     fn new(workspace: &Workspace, app: &mut App, executable: Executable) -> anyhow::Result<Self> {
         let events = workspace.events()?;
-        let backlog = &events[events.len().saturating_sub(BACKLOG)..];
         app.logged(log_lines(
             workspace.state(),
             &|_| &events,
-            backlog,
+            &events,
             app.width,
         ));
         Ok(Self {
@@ -986,12 +982,17 @@ fn log_lines<'a>(
     item_events: &dyn Fn(ItemId) -> &'a [Event],
     new: &[Event],
     width: u16,
-) -> Vec<String> {
+) -> Vec<LogEntry> {
     // Within the margin of the Log tab.
     let width = Some(usize::from(width.saturating_sub(1)).min(100));
     view::event_lines(state, item_events, new)
         .iter()
-        .map(|line| render::event_line_for(line, width, Format::Styled))
+        .map(|line| {
+            LogEntry::new(
+                render::event_day(line),
+                render::event_line_for(line, width, Format::Styled),
+            )
+        })
         .collect()
 }
 

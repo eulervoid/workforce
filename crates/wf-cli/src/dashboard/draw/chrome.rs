@@ -388,9 +388,9 @@ pub(super) fn latest_line(app: &App) -> Line<'static> {
         }
         None => {}
     }
-    match app.log.lines.last() {
-        Some(line) => {
-            let first = line.lines().next().unwrap_or_default();
+    match app.log.entries.last() {
+        Some(entry) => {
+            let first = entry.text().lines().next().unwrap_or_default();
             let text = ansi_text(first);
             let mut spans = vec![Span::raw(" ")];
             spans.extend(

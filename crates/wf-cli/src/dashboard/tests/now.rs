@@ -1,7 +1,7 @@
 //! Dashboard tests: now.
 
 use super::support::*;
-use crate::dashboard::app::{App, Effect, NowRow, Prompt, STATUS_LASTS_MS, Scroll, Tab};
+use crate::dashboard::app::{App, Effect, LogEntry, NowRow, Prompt, STATUS_LASTS_MS, Scroll, Tab};
 use crate::dashboard::snapshot::{Detail, InView, InboxEntry, MentionEntry, Mentioned, Snapshot};
 use crate::render;
 use crate::view::{Flag, HoldScopeView, HoldView};
@@ -403,7 +403,7 @@ fn scrolling_stops_at_the_end_of_a_detail() {
     // At its end, the log follows what is added.
     press(&mut app, KeyCode::PageDown);
     screen(&mut app, 60, 8);
-    app.logged(["07:09  #ambqga  @ada · resolved b72c\n".to_owned()]);
+    app.logged([log_entry("07:09  #ambqga  @ada · resolved b72c\n")]);
     assert!(screen(&mut app, 60, 8).contains("b72c"));
 }
 
@@ -411,9 +411,9 @@ fn scrolling_stops_at_the_end_of_a_detail() {
 fn scrolled_up_text_holds_still_and_follows_again_at_its_end() {
     let mut app = app();
     press(&mut app, KeyCode::Char('4'));
-    let lines = |from: usize, to: usize| -> Vec<String> {
+    let lines = |from: usize, to: usize| -> Vec<LogEntry> {
         (from..=to)
-            .map(|line| format!("07:{line:02}  @ada · line {line}\n"))
+            .map(|line| log_entry(format!("07:{line:02}  @ada · line {line}\n")))
             .collect()
     };
     app.logged(lines(10, 30));
@@ -457,15 +457,45 @@ fn the_log_tab_follows_the_stream_and_filters_it() {
     press(&mut app, KeyCode::Backspace);
     insta::assert_snapshot!("log_filtered", screen(&mut app, 60, 9));
     press(&mut app, KeyCode::Enter);
-    assert_eq!(app.log_lines().count(), 1);
+    assert_eq!(app.log_entries().count(), 1);
     // The filter stays in the footer, with how many lines pass it.
     let shown = screen(&mut app, 60, 9);
     let footer = shown.lines().last().unwrap();
     assert!(footer.starts_with("\"▐/▌ ambq  1 of 2 · "), "{footer}");
     press(&mut app, KeyCode::Esc);
-    assert_eq!(app.log_lines().count(), 2);
+    assert_eq!(app.log_entries().count(), 2);
     let shown = screen(&mut app, 60, 9);
     assert!(!shown.lines().last().unwrap().contains("▐/▌"), "{shown}");
+}
+
+#[test]
+fn the_log_tab_scrolls_to_the_first_event_and_dates_each_day() {
+    let mut app = app();
+    press(&mut app, KeyCode::Char('4'));
+    let next_day = jiff::civil::date(2026, 10, 10);
+    app.logged(
+        (1..=3000).map(|event| LogEntry::new(next_day, format!("08:00  @ada · event {event}\n"))),
+    );
+    assert!(screen(&mut app, 60, 12).contains("event 3000"));
+    press(&mut app, KeyCode::Char('g'));
+    insta::assert_snapshot!("log_from_the_start", screen(&mut app, 60, 12));
+    // What comes in later on a day already headed gets no second date.
+    app.logged([LogEntry::new(
+        next_day,
+        "08:01  @ada · the last\n".to_owned(),
+    )]);
+    press(&mut app, KeyCode::Char('G'));
+    let at_end = screen(&mut app, 60, 12);
+    assert!(at_end.contains("the last"), "{at_end}");
+    assert!(!at_end.contains("2026-10-10"), "{at_end}");
+    // A filter leaves out the days none of whose events pass.
+    press(&mut app, KeyCode::Char('/'));
+    for character in "event 2999".chars() {
+        press(&mut app, KeyCode::Char(character));
+    }
+    let filtered = screen(&mut app, 60, 12);
+    assert!(filtered.contains("── 2026-10-10 ──"), "{filtered}");
+    assert!(!filtered.contains("2026-10-09"), "{filtered}");
 }
 
 #[test]

@@ -50,9 +50,9 @@ fn a_link_in_the_log_opens_in_its_place_and_esc_goes_back_to_the_log() {
     let mut app = app_with_links();
     press(&mut app, KeyCode::Char('4'));
     let comment = CommentId::from_bytes([21; 32]).short();
-    app.logged([format!(
+    app.logged([log_entry(format!(
         "07:05  #aibaea  @ada · commented · {comment}\n         Keep the span on the error.\n"
-    )]);
+    ))]);
     // A comment is about the item on its line.
     let (column, row) = find(&mut app, 60, 24, &comment);
     app.click(column, row);
@@ -72,7 +72,7 @@ fn a_link_in_the_log_opens_in_its_place_and_esc_goes_back_to_the_log() {
 fn h_on_a_detail_opened_from_the_log_closes_it_as_the_log_has_no_pane_to_keep_it_beside() {
     let mut app = app_with_links();
     press(&mut app, KeyCode::Char('4'));
-    app.logged(["07:05  #aibaea  @ada · claimed\n".to_owned()]);
+    app.logged([log_entry("07:05  #aibaea  @ada · claimed\n")]);
     let (column, row) = find(&mut app, 60, 24, "#aibaea");
     app.click(column, row);
     assert_eq!(app.stack().len(), 1);

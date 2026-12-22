@@ -1,6 +1,6 @@
 //! What the dashboard tests share: snapshots and apps made by hand, and the drawn screen.
 
-use crate::dashboard::app::{App, Effect, ItemRow, Opened, Request, Scroll};
+use crate::dashboard::app::{App, Effect, ItemRow, LogEntry, Opened, Request, Scroll};
 use crate::dashboard::draw;
 use crate::dashboard::snapshot::{
     AgentInfo, Counts, Detail, InView, InboxEntry, ItemListing, Links, Listing, MovedBack, Place,
@@ -223,10 +223,15 @@ pub(super) fn app() -> App {
     let mut app = App::new(snapshot(), TimeZone::UTC);
     app.resize(60, 24);
     app.logged([
-        "06:59  #aibaea  @ada · resolved a91d\n         Fix the formatting of the body, nothing else\n".to_owned(),
-        "07:04  #ambqga  @ada/coder/pp74s3 · submitted 3e8a1c → in_review\n".to_owned(),
-    ]);
+        "06:59  #aibaea  @ada · resolved a91d\n         Fix the formatting of the body, nothing else\n",
+        "07:04  #ambqga  @ada/coder/pp74s3 · submitted 3e8a1c → in_review\n",
+    ].map(log_entry));
     app
+}
+
+/// An entry of the Log tab, on the day most of them are.
+pub(super) fn log_entry(text: impl Into<String>) -> LogEntry {
+    LogEntry::new(jiff::civil::date(2026, 10, 9), text.into())
 }
 
 /// How the items are listed, while the Items tab is on screen.
