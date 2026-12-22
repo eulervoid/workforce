@@ -720,7 +720,10 @@ mod tests {
         let codex = HarnessName::new("codex").unwrap();
         let opencode = HarnessName::new("opencode").unwrap();
         assert_eq!(acp("").protocol_of(&codex), Protocol::V2);
-        assert_eq!(acp("[acp]\nprotocol = \"v1\"\n").protocol_of(&codex), Protocol::V1);
+        assert_eq!(
+            acp("[acp]\nprotocol = \"v1\"\n").protocol_of(&codex),
+            Protocol::V1
+        );
         let one_back = acp("[acp.harness.codex]\nprotocol = \"v1\"\n");
         assert_eq!(one_back.protocol_of(&codex), Protocol::V1);
         assert_eq!(one_back.protocol_of(&opencode), Protocol::V2);

@@ -6057,7 +6057,6 @@ async fn background_work_that_runs_alone_too_long_is_asked_about_then_no_longer_
         until_released(&release)
     ))
     .await;
-    world.machine_config(ACP_V2);
     world
         .wf
         .run(&["agent", "edit", "coder", "--background-limit", "1s"]);
