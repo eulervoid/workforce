@@ -122,16 +122,24 @@ fn why_ended(workspace: &Workspace, session: &Session) -> anyhow::Result<Option<
         return Ok(None);
     }
     let events = workspace.item_events(&[session.task().into()])?;
-    let because = events.iter().find_map(|event| match &event.content.body {
-        EventBody::SessionEnded(ended) if ended.session == session.id() => ended.because,
-        _ => None,
+    let because = events.iter().find_map(|event| {
+        if let EventBody::SessionEnded(ended) = &event.content.body
+            && ended.session == session.id()
+        {
+            ended.because
+        } else {
+            None
+        }
     });
     Ok(because.and_then(|because| {
-        events.iter().find_map(|event| match &event.content.body {
-            EventBody::Commented(comment) if event.id() == because.into() => {
+        events.iter().find_map(|event| {
+            if let EventBody::Commented(comment) = &event.content.body
+                && event.id() == because.into()
+            {
                 Some(comment.text.clone())
+            } else {
+                None
             }
-            _ => None,
         })
     }))
 }
