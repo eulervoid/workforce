@@ -2,7 +2,8 @@
 //! lapsed or that cannot be reached, a target of `<wf>/git` that was rewritten so that it shares
 //! no history with the tip the log names, and, in merge mode `origin`, an origin that cannot be
 //! reached or was rewritten, a forge that cannot be asked about pull requests, and a push to `wf`
-//! that the origin does not have. The daemon remembers since when, so that the inbox tells the
+//! that the origin does not have; and approved work that this device cannot merge, as when the
+//! signer of its merges fails. The daemon remembers since when, so that the inbox tells the
 //! principal once what is wrong instead of a comment per session, and so that no session is
 //! started that would fail for it. It forgets a fault once the machine is fine again.
 
@@ -13,7 +14,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use wf_core::id::WorkforceId;
+use wf_core::id::{HashId, TaskId, WorkforceId};
 use wf_core::name::{AgentName, HarnessName};
 use wf_core::session::{CommitId, HarnessFault, MachineFault};
 
@@ -37,6 +38,9 @@ pub struct MachineFaults {
     /// In the workforce asked about, a push of the principal to `wf` that the origin does not
     /// have.
     pub push_not_on_origin: Option<PushNotOnOrigin>,
+    /// In the workforce asked about, the approved work this device tried to merge and could not,
+    /// by item.
+    pub cannot_merge: Vec<CannotMerge>,
 }
 
 impl MachineFaults {
@@ -53,6 +57,7 @@ impl MachineFaults {
             + usize::from(self.rewritten_origin.is_some())
             + usize::from(self.forge_unusable.is_some())
             + usize::from(self.push_not_on_origin.is_some())
+            + self.cannot_merge.len()
     }
 }
 
@@ -96,7 +101,27 @@ pub struct PushNotOnOrigin {
     pub since_ms: u64,
 }
 
-/// What is wrong in one workforce: with its `<wf>/git`, and with its origin.
+/// Approved work of `item` at `commit` that this device could not merge, as `why` says, such as
+/// a signer that fails: it waits on the principal until it merges. It is tried again at
+/// `retry_ms`, a wait that doubles with each failure up to [`MERGE_RETRY_MAX`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CannotMerge {
+    pub item: TaskId,
+    pub commit: CommitId,
+    /// What failed the last time.
+    pub why: String,
+    /// When merging this commit first failed, in milliseconds since the Unix epoch.
+    pub since_ms: u64,
+    /// How often it failed since.
+    pub failures: u32,
+    /// When it is tried again, in milliseconds since the Unix epoch.
+    pub retry_ms: u64,
+}
+
+/// The longest a merge that failed waits before it is tried again.
+pub const MERGE_RETRY_MAX: Duration = Duration::from_secs(10 * 60);
+
+/// What is wrong in one workforce: with its `<wf>/git`, with its origin, and with its merges.
 #[derive(Clone, Debug, Default)]
 struct WorkforceFaults {
     unrelated_target: Option<UnrelatedTarget>,
@@ -104,6 +129,7 @@ struct WorkforceFaults {
     rewritten_origin: Option<RewrittenOrigin>,
     forge_unusable: Option<ForgeUnusable>,
     push_not_on_origin: Option<PushNotOnOrigin>,
+    cannot_merge: BTreeMap<TaskId, CannotMerge>,
 }
 
 /// The target branch of `<wf>/git` has no history in common with the tip the log names, so it can
@@ -442,6 +468,100 @@ impl Faults {
         self.of_workforce(workforce, |faults| faults.push_not_on_origin.take());
     }
 
+    /// Remembers that the approved work of `item` at `commit` in `workforce` could not be merged,
+    /// as `why` says, and when to try it again: `first_wait` after the first failure of the
+    /// commit, twice as long after each one after it, up to [`MERGE_RETRY_MAX`]. Logged the first
+    /// time for the commit, and whenever `why` changes.
+    pub(crate) fn note_cannot_merge(
+        &self,
+        workforce: WorkforceId,
+        item: TaskId,
+        commit: CommitId,
+        why: String,
+        first_wait: Duration,
+    ) {
+        let now_ms = wf_store::now_ms();
+        let mut workforces = self.workforces();
+        let failures = &mut workforces.entry(workforce).or_default().cannot_merge;
+        match failures.get(&item) {
+            Some(known) if known.commit == commit => {
+                if known.why != why {
+                    tracing::warn!("#{} still cannot be merged: {why}", item.short());
+                }
+            }
+            Some(_) | None => {
+                tracing::warn!(
+                    "#{} cannot be merged; it is tried again: {why}",
+                    item.short()
+                );
+                failures.insert(
+                    item,
+                    CannotMerge {
+                        item,
+                        commit,
+                        why: why.clone(),
+                        since_ms: now_ms,
+                        failures: 0,
+                        retry_ms: now_ms,
+                    },
+                );
+            }
+        }
+        let Some(failed) = failures.get_mut(&item) else {
+            return;
+        };
+        failed.why = why;
+        failed.failures = failed.failures.saturating_add(1);
+        let doublings = failed.failures.saturating_sub(1).min(31);
+        let wait = first_wait
+            .saturating_mul(1 << doublings)
+            .min(MERGE_RETRY_MAX);
+        failed.retry_ms =
+            now_ms.saturating_add(u64::try_from(wait.as_millis()).unwrap_or(u64::MAX));
+    }
+
+    /// When the approved work of `item` at `commit` in `workforce`, which could not be merged, is
+    /// tried again; `None` if it did not fail.
+    pub(crate) fn merge_retry_ms(
+        &self,
+        workforce: WorkforceId,
+        item: TaskId,
+        commit: CommitId,
+    ) -> Option<u64> {
+        self.workforces()
+            .get(&workforce)?
+            .cannot_merge
+            .get(&item)
+            .filter(|failed| failed.commit == commit)
+            .map(|failed| failed.retry_ms)
+    }
+
+    /// Forgets the merges of `workforce` that failed, but for those `waiting` says still wait to
+    /// be merged: one that merged, went back to work or waits on a blocker is not held up by
+    /// this device any more.
+    pub(crate) fn retain_cannot_merge(
+        &self,
+        workforce: WorkforceId,
+        waiting: impl Fn(TaskId, CommitId) -> bool,
+    ) {
+        if let Some(faults) = self.workforces().get_mut(&workforce) {
+            faults.cannot_merge.retain(|item, failed| {
+                let keep = waiting(*item, failed.commit);
+                if !keep {
+                    tracing::info!("#{} no longer waits to be merged here", item.short());
+                }
+                keep
+            });
+        }
+    }
+
+    /// Forgets that the work of `item` in `workforce` could not be merged: it merged.
+    pub(crate) fn merged(&self, workforce: WorkforceId, item: TaskId) {
+        if self.of_workforce(workforce, |faults| faults.cannot_merge.remove(&item)) {
+            tracing::info!("#{} merged after all", item.short());
+        }
+    }
+
     /// Forgets what was wrong with `harness`: it has answered a turn.
     pub(crate) fn harness_answered(&self, harness: &HarnessName) {
         if self.lock().harnesses.remove(harness).is_some() {
@@ -489,6 +609,7 @@ impl Faults {
             rewritten_origin: of_workforce.rewritten_origin,
             forge_unusable: of_workforce.forge_unusable,
             push_not_on_origin: of_workforce.push_not_on_origin,
+            cannot_merge: of_workforce.cannot_merge.into_values().collect(),
             ..self.current()
         }
     }
@@ -750,5 +871,43 @@ mod tests {
         );
         assert!(faults.holds(&claude, reset_ms - 1));
         assert!(!faults.holds(&claude, reset_ms));
+    }
+
+    #[test]
+    fn a_merge_that_fails_waits_twice_as_long_each_time_up_to_the_most_and_a_new_commit_starts_over()
+     {
+        let faults = Faults::default();
+        let workforce = WorkforceId::from_bytes([1; 32]);
+        let item = TaskId::from_bytes([2; 32]);
+        let (commit, next) = (
+            CommitId::Git(wf_core::session::GitOid::from_bytes([3; 20])),
+            CommitId::Git(wf_core::session::GitOid::from_bytes([4; 20])),
+        );
+        let first_wait = Duration::from_secs(60);
+        let waits_after = |commit: CommitId| {
+            let before = wf_store::now_ms();
+            faults.note_cannot_merge(workforce, item, commit, "locked".into(), first_wait);
+            let after = wf_store::now_ms();
+            let retry_ms = faults.merge_retry_ms(workforce, item, commit).unwrap();
+            let wait = |at: u64| Duration::from_millis(retry_ms - at);
+            (wait(after), wait(before))
+        };
+        for doubled in [1, 2, 4, 8] {
+            let (at_least, at_most) = waits_after(commit);
+            assert!(at_least <= first_wait * doubled && first_wait * doubled <= at_most);
+        }
+        // 16 minutes would be more than the most.
+        let (at_least, at_most) = waits_after(commit);
+        assert!(at_least <= MERGE_RETRY_MAX && MERGE_RETRY_MAX <= at_most);
+        assert_eq!(faults.current_in(workforce).cannot_merge[0].failures, 5);
+
+        let (at_least, at_most) = waits_after(next);
+        assert!(at_least <= first_wait && first_wait <= at_most);
+        assert_eq!(faults.merge_retry_ms(workforce, item, commit), None);
+
+        faults.retain_cannot_merge(workforce, |_, waiting| waiting == next);
+        assert_eq!(faults.current_in(workforce).cannot_merge.len(), 1);
+        faults.merged(workforce, item);
+        assert!(faults.current_in(workforce).cannot_merge.is_empty());
     }
 }

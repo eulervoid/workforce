@@ -839,8 +839,8 @@ mod tests {
         ),
         (
             "MachineFaults",
-            8,
-            "ohqkteltkzetdqfyvtcs2jufvdrzyzg4klr5ai4q7wwcuevrkxfq",
+            9,
+            "tuktokyygbzvucrnauqum2pde4nhksvmi37dao3ixmyemaj2av2a",
         ),
         (
             "Merges",

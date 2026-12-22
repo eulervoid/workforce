@@ -184,6 +184,7 @@ fn the_dashboard_waits_on_as_many_things_as_wf_status_and_shows_the_machine_faul
             tip: commit(11),
             since_ms: 1_000,
         }),
+        cannot_merge: Vec::new(),
     };
     let graph = state.dependency_graph();
     let inbox = state.inbox(fixture.founder.key());

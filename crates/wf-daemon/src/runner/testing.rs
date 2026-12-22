@@ -90,6 +90,12 @@ impl Scene {
         std::fs::write(path, format!("{MACHINE_CONFIG}{more}")).unwrap();
     }
 
+    /// Has the daemon sign merges as the git config of `<wf>/git` says, not unsigned.
+    pub(super) fn signs_merges_as_configured(&self) {
+        let path = self.directory.path().join("config.toml");
+        std::fs::write(path, "[commits]\nmerge_signing = \"as_configured\"\n").unwrap();
+    }
+
     pub(super) fn bare(&self) -> PathBuf {
         self.daemon.bare_repository(self.fixture.workforce())
     }

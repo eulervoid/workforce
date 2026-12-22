@@ -1,6 +1,6 @@
 //! Merging reviewed work into the target branch.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
@@ -35,7 +35,7 @@ const CLAIM_SETTLE: Duration = Duration::from_secs(5);
 pub(super) enum Attempt {
     /// Made as the session that did the work ends, so the item moves for that session.
     First { session: SessionId },
-    /// Waiting again is not worth another comment.
+    /// Queued by the dispatcher for work that waits to be merged.
     Retry,
 }
 
@@ -99,6 +99,8 @@ pub enum MergeStep {
 pub(crate) struct MergeQueue {
     queued: Mutex<Queued>,
     added: Notify,
+    /// A merge could not be made: the dispatcher learns when to try it again.
+    failed: Notify,
 }
 
 #[derive(Default)]
@@ -110,6 +112,9 @@ struct Queued {
     /// The items whose session is ending and will queue the first attempt: no retry of them is
     /// queued meanwhile.
     reserved: BTreeSet<TaskId>,
+    /// What was said on each item about merging the commit, so that each is said once however
+    /// often the merge is tried.
+    told: BTreeMap<TaskId, (CommitId, BTreeSet<String>)>,
 }
 
 /// The first attempt at merging the work of a session that is ending, kept from the queue until
@@ -185,6 +190,31 @@ impl MergeQueue {
             }
             self.added.notified().await;
         }
+    }
+
+    /// Whether `note` about merging `commit` of `item` is new: not said yet of that commit.
+    /// Remembers it as said.
+    fn first_telling(&self, item: TaskId, commit: CommitId, note: &str) -> bool {
+        let mut queued = self.lock();
+        let (told_of, notes) = queued
+            .told
+            .entry(item)
+            .or_insert_with(|| (commit, BTreeSet::new()));
+        if *told_of != commit {
+            *told_of = commit;
+            notes.clear();
+        }
+        notes.insert(note.to_string())
+    }
+
+    /// Once a merge could not be made since the last call.
+    pub(super) async fn failed(&self) {
+        self.failed.notified().await;
+    }
+
+    /// Forgets what was said about merging `item`: it merged.
+    fn forget_told(&self, item: TaskId) {
+        self.lock().told.remove(&item);
     }
 
     /// Says that the current merge, of `item`, is at `step` now.
@@ -335,21 +365,30 @@ impl Daemon {
                 EventBody::Commented(Commented::plain(item.into(), body)),
             )
         };
+        // Said once for the item, the commit and what it says, whatever the attempt: a merge
+        // that is tried again until it works would say it each time.
+        let tell = |note: String| {
+            let comment = &comment;
+            async move {
+                if loaded.merges.first_telling(item, commit, &note) {
+                    comment(note).await?;
+                }
+                Ok::<_, SessionError>(())
+            }
+        };
         // What cannot start claims nothing: a claim would say a merge is under way, and hold up
         // the devices that could make it.
         match self.follow_target(workforce, loaded).await? {
             TargetAt::Tip { .. } => {}
             TargetAt::Elsewhere => return Ok(()),
             TargetAt::Unrelated { branch, tip } => {
-                if attempt != Attempt::Retry {
-                    comment(format!(
-                        "Waiting to merge: {target} is at {}, which has no history in common with \
-                         {}, the tip the log names. `wf inbox` says what to do.",
-                        branch.short(),
-                        tip.short()
-                    ))
-                    .await?;
-                }
+                tell(format!(
+                    "Waiting to merge: {target} is at {}, which has no history in common with {}, \
+                     the tip the log names. `wf inbox` says what to do.",
+                    branch.short(),
+                    tip.short()
+                ))
+                .await?;
                 return Ok(());
             }
         }
@@ -366,16 +405,23 @@ impl Daemon {
         let open = state.after_failed_merge(item, MergeFailure::Conflict);
 
         // A merge that cannot be made leaves the item in `review`, where the session that did the
-        // work moved it and the dispatcher tries again.
+        // work moved it, and waits on the principal; the dispatcher tries it again, later each
+        // time.
         let cannot_merge = |why: String| {
-            let note = format!("Could not merge into {target}: {why}. The daemon tries again.");
-            let comment = &comment;
-            async move {
-                if attempt != Attempt::Retry {
-                    comment(note).await?;
-                }
-                Ok::<_, SessionError>(())
-            }
+            let note = format!(
+                "Could not merge {} into {target}: {why}. The daemon tries again, and `wf inbox` \
+                 lists it until it merges.",
+                commit.short()
+            );
+            self.faults.note_cannot_merge(
+                workforce,
+                item,
+                commit,
+                why,
+                self.launch.intervals.retry_merge,
+            );
+            loaded.merges.failed.notify_one();
+            tell(note)
         };
         let repository = self.bare_repository(workforce);
         let signing = match self.merge_signing() {
@@ -522,6 +568,8 @@ impl Daemon {
                 if let Some(mut seen) = moving.take() {
                     *seen = Some(merged);
                 }
+                self.faults.merged(workforce, item);
+                loaded.merges.forget_told(item);
                 // The refs pass removes its branch and repository: a merged item is finished.
                 self.move_item(
                     loaded,
@@ -545,9 +593,8 @@ impl Daemon {
                         .await?;
                 }
             }
-            MergeOutcome::TargetMoved if attempt == Attempt::Retry => {}
             MergeOutcome::TargetMoved => {
-                comment(format!("Waiting to merge: {target} kept moving.")).await?;
+                tell(format!("Waiting to merge: {target} kept moving.")).await?;
             }
         }
         Ok(())
@@ -901,5 +948,133 @@ mod tests {
         drop(queue.reserve(request(1, Attempt::First { session })));
         queue.push(request(1, Attempt::Retry));
         assert_eq!(queue.progress().len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod cannot_merge_tests {
+    use std::path::Path;
+    use std::time::Duration;
+
+    use wf_core::id::TaskId;
+    use wf_core::item::TaskState;
+    use wf_vcs::testing::git_in;
+
+    use super::super::testing::Scene;
+
+    /// Makes `<wf>/git` sign merges with a fake gpg in `directory`, which fails while the file
+    /// `locked` is there beside it, as 1Password does while it is locked. Returns that file.
+    fn signer_that_fails_while_locked(bare: &Path, directory: &Path) -> std::path::PathBuf {
+        let locked = directory.join("locked");
+        std::fs::write(&locked, "").unwrap();
+        let program = directory.join("sign");
+        std::fs::write(
+            &program,
+            format!(
+                "#!/bin/sh\n\
+                 if [ -e '{}' ]; then echo 'error: 1Password: the agent is locked' >&2; exit 1; fi\n\
+                 cat >/dev/null\n\
+                 printf -- '-----BEGIN PGP SIGNATURE-----\\n\\nfake\\n-----END PGP SIGNATURE-----\\n'\n\
+                 printf '\\n[GNUPG:] SIG_CREATED \\n' >&2\n",
+                locked.display()
+            ),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        git_in(bare, &["config", "commit.gpgsign", "true"]);
+        // Not the format of the global git config, whose signer is not this one.
+        git_in(bare, &["config", "gpg.format", "openpgp"]);
+        git_in(
+            bare,
+            &["config", "gpg.program", &program.display().to_string()],
+        );
+        locked
+    }
+
+    /// How often merging `item` failed, as the inbox of the device tells it.
+    fn failures(scene: &Scene, item: TaskId) -> u32 {
+        scene
+            .faults()
+            .cannot_merge
+            .iter()
+            .find(|failed| failed.item == item)
+            .map_or(0, |failed| failed.failures)
+    }
+
+    async fn log_len(scene: &Scene) -> u64 {
+        scene
+            .loaded
+            .storage
+            .with(|replica| wf_store::EventStore::log_len(replica.store()).unwrap())
+            .await
+            .unwrap()
+    }
+
+    async fn notices(scene: &Scene, item: TaskId) -> Vec<String> {
+        scene
+            .comments(item)
+            .await
+            .into_iter()
+            .map(|(_, text)| text)
+            .filter(|text| text.starts_with("Could not merge"))
+            .collect()
+    }
+
+    /// Waits until merging `item` failed `count` times.
+    async fn failed(scene: &Scene, item: TaskId, count: u32) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        while failures(scene, item) < count {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "merging #{item:?} fails {count} times"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn approved_work_whose_signer_fails_is_told_once_waits_and_merges_once_it_works() {
+        let mut scene = Scene::looking(crate::Intervals {
+            retry_merge: Duration::from_millis(100),
+            ..crate::Intervals::default()
+        })
+        .await;
+        scene.signs_merges_as_configured();
+        let signer = tempfile::tempdir().unwrap();
+        let locked = signer_that_fails_while_locked(&scene.bare(), signer.path());
+        scene.tip_at_main().await;
+        let reviewed = scene.commit("reviewed");
+        let (item, _) = scene.submitted(reviewed).await;
+
+        failed(&scene, item, 1).await;
+        let notice = notices(&scene, item).await;
+        assert_eq!(notice.len(), 1, "{notice:?}");
+        assert!(notice[0].contains("1Password"), "{notice:?}");
+        let cannot_merge = scene.faults().cannot_merge;
+        assert_eq!(
+            (cannot_merge[0].item, cannot_merge[0].commit),
+            (item, reviewed)
+        );
+
+        // Tried again, each later than the one before, without a word in the log.
+        let before = log_len(&scene).await;
+        failed(&scene, item, 4).await;
+        assert_eq!(log_len(&scene).await, before, "the log does not grow");
+        std::fs::remove_file(&locked).unwrap();
+        let state = scene
+            .wait_for("the merge once the signer works", |state| {
+                state.live_state(item) == Some(TaskState::Done)
+            })
+            .await;
+        assert_eq!(
+            state.target_tip().unwrap().cause,
+            wf_core::target::MoveCause::Merge { task: item }
+        );
+        assert!(scene.faults().cannot_merge.is_empty());
+        assert_eq!(notices(&scene, item).await.len(), 1);
     }
 }
