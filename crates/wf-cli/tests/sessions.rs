@@ -3435,6 +3435,75 @@ wf work submit
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_supervisor_that_answers_more_blockers_than_its_nudges_one_at_a_time_is_not_released() {
+    let coder = "\
+wf comment {item} \"first?\" --block
+wf comment {item} \"second?\" --block
+wf comment {item} \"third?\" --block
+wf comment {item} \"fourth?\" --block
+wf comment {item} \"fifth?\" --block
+turn
+wf work submit
+";
+    let answer_one = "sh $WF_BIN comment {item} Yes \
+                      $($WF_BIN work brief | grep -o -e '--resolve [a-z0-9]*' | head -n 1)\n";
+    let supervisor = [answer_one; 5].join("turn\n");
+    let world = World::agents(&[("coder", coder), ("supervisor", &supervisor)]).await;
+    world.automate("coder", "default");
+    world.automate("supervisor", "supervision");
+    world.wf.run(&[
+        "device",
+        "edit",
+        "--max-sessions",
+        "2",
+        "--agent",
+        "coder=1",
+        "--agent",
+        "supervisor=1",
+    ]);
+    let item = world.wf.add(&["--title", "Ask a lot"]);
+    world
+        .wait("the item done", |world| {
+            world.item(&item)["state"] == "done"
+        })
+        .await;
+    // Each answer ends its session, and the next blocker gets a new one.
+    assert_eq!(ended_as(&world, "supervise", "supervised"), 5);
+    assert_eq!(ended_as(&world, "supervise", "released"), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_supervisor_that_answers_nothing_is_released_after_its_nudges() {
+    let coder = "wf comment {item} \"which crate?\" --block\n";
+    let world = World::agents(&[("coder", coder), ("supervisor", "")]).await;
+    world.automate("coder", "default");
+    world.automate("supervisor", "supervision");
+    world.wf.run(&[
+        "device",
+        "edit",
+        "--max-sessions",
+        "2",
+        "--agent",
+        "coder=1",
+        "--agent",
+        "supervisor=1",
+    ]);
+    let item = world.wf.add(&["--title", "Parse durations"]);
+    world
+        .wait("the supervisor to be released", |world| {
+            ended_as(world, "supervise", "released") >= 1
+        })
+        .await;
+    let shown = world.item(&item);
+    let gave_up = comments(&shown).as_array().unwrap().iter().any(|note| {
+        note["text"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("Gave up"))
+    });
+    assert!(gave_up, "{shown}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_diagnosis_comes_before_the_retry_and_the_principal_decides_after() {
     let coder = "wf work release --note \"npm cannot reach the registry\"\n";
     let doctor = "wf comment {item} \"The sandbox blocks the registry; vendor the package\"\n";

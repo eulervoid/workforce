@@ -1083,7 +1083,7 @@ When a prompt turn returns, the runner checks, in order (`State::turn_outcome`):
 | a work session's task moved on (review, done, cancelled, draft, archived) | end `Cancelled` |
 | the machine is at fault | end `MachineFault` |
 | a work session's task has an open blocker or an unfinished dependency | **park**: keep the harness and its conversation; once the task is ready, prompt again with what is untold; end `TimedOut` after `park_timeout` |
-| `nudges` turns in a row without a new commit on the branch (for other roles: without a verdict, answer or diagnosis) | end `Released`, by `@daemon`, with the agent's last words |
+| `nudges` turns in a row without a new commit on the branch (for other roles every turn counts: a verdict, an answer or a diagnosis ends the session) | end `Released`, by `@daemon`, with the agent's last words |
 | otherwise | nudge: what is untold, then a role-specific "continue"; with a rebase stopped by a refused submission, name its files |
 
 ### Recovery levels
