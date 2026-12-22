@@ -289,8 +289,8 @@ The `WHAT` column says what to do. The kinds:
 
 `wf inbox` shows permission requests, and what only the daemon knows (`cannot_merge`, `machine_fault`,
 `unrelated_target`, `rewritten_origin`, `at_origin`), while the daemon runs. These are the entries
-the dashboard's Now tab lists; [notifications](machine-config.md#notifications) tell you of the
-first seven kinds.
+the dashboard's Now tab lists, and [notifications](machine-config.md#notifications) tell you of
+each.
 
 ## `wf status`
 
