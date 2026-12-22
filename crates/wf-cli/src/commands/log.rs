@@ -104,7 +104,7 @@ fn show(
     new: &[Event],
     day: &mut Option<jiff::civil::Date>,
 ) -> anyhow::Result<()> {
-    for line in view::event_lines(workspace.state(), &|_| events, new) {
+    for line in view::event_lines(workspace.state(), workspace.device_key(), &|_| events, new) {
         emit_line(json, &line, |line| {
             let line_day = render::event_day(line);
             let heading = if day.replace(line_day) == Some(line_day) {

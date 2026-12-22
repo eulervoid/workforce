@@ -4,7 +4,7 @@ use jiff::Timestamp;
 use serde::{Serialize, Serializer};
 use wf_core::graph::DependencyGraph;
 use wf_core::id::{HashId, SessionId, TaskId};
-use wf_core::identity::AgentId;
+use wf_core::identity::{AgentId, DeviceKey};
 use wf_core::item::TaskEntry;
 use wf_core::resolve::MentionTarget;
 use wf_core::session::{EndReason, Session, SessionRole};
@@ -12,12 +12,13 @@ use wf_core::state::{AgentDefinition, State};
 use wf_scrub::ScrubCounts;
 
 use super::item::{StepsView, steps_view};
-use super::{mention_label, timestamp};
+use super::{agent_name, mention_label, timestamp};
 
-pub(super) fn session_label(session: &Session) -> String {
+/// `coder work k3f9ab`, with the agent as [`agent_name`] names it on the device `own`.
+pub(super) fn session_label(state: &State, own: DeviceKey, session: &Session) -> String {
     format!(
         "{} {} {}",
-        session.agent().name,
+        agent_name(state, session.agent(), own),
         session.role().name(),
         session.id().short()
     )

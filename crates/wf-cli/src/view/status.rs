@@ -10,11 +10,12 @@ use wf_core::claims::Presence;
 use wf_core::commits::{AwaitedCommit, Fetching, Naming};
 use wf_core::graph::{DependencyGraph, Readiness};
 use wf_core::id::{BundleId, HashId, TaskId};
-use wf_core::identity::{Actor, DeviceKey};
+use wf_core::identity::{Actor, AgentId, DeviceKey};
 use wf_core::inbox::{InboxEntry, Waiting};
 use wf_core::item::{BundleState, TaskEntry};
 use wf_core::name::{AgentName, ReviewStepName};
 use wf_core::policy::UnknownKey;
+use wf_core::resolve::MentionTarget;
 use wf_core::session::HarnessFault;
 use wf_core::shown::ShownState;
 use wf_core::state::State;
@@ -22,7 +23,7 @@ use wf_daemon::caches::CacheUsage;
 use wf_daemon::{MachineFaults, MergeProgress};
 use wf_vcs::{TargetStanding, Upstream};
 
-use super::{MergingView, PullRequestView, device_label, timestamp_ms};
+use super::{MergingView, PullRequestView, device_label, mention_label, timestamp_ms};
 
 #[derive(Serialize)]
 pub struct StatusView {
@@ -111,10 +112,10 @@ pub enum Flag {
         steps: Vec<ReviewStepName>,
     },
     AgentWithoutLane {
-        agent: AgentName,
+        agent: FlaggedAgent,
     },
     AgentWithoutDevice {
-        agent: AgentName,
+        agent: FlaggedAgent,
     },
     UnreadablePolicy {
         error: String,
@@ -179,6 +180,46 @@ pub fn unstaffed_steps(steps: &[ReviewStepName]) -> String {
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
+    }
+}
+
+/// The agent a flag is about. Only its own principal can edit or host it, so the flag of another
+/// member's agent names no command.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FlaggedAgent {
+    Own(AgentName),
+    /// Called `label`, such as `@bob/coder`.
+    OfOtherMember {
+        label: String,
+    },
+}
+
+impl FlaggedAgent {
+    fn new(state: &State, agent: &AgentId, own: Option<DeviceKey>) -> Self {
+        if own.and_then(|own| state.principal_of(&own)) == Some(agent.principal) {
+            FlaggedAgent::Own(agent.name.clone())
+        } else {
+            FlaggedAgent::OfOtherMember {
+                label: mention_label(state, &MentionTarget::Agent(agent.clone())),
+            }
+        }
+    }
+
+    /// The agent as an argument of a command of this principal.
+    fn own(&self) -> Option<&AgentName> {
+        match self {
+            FlaggedAgent::Own(name) => Some(name),
+            FlaggedAgent::OfOtherMember { .. } => None,
+        }
+    }
+}
+
+impl fmt::Display for FlaggedAgent {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            FlaggedAgent::Own(name) => write!(formatter, "{name}"),
+            FlaggedAgent::OfOtherMember { label } => write!(formatter, "{label}"),
+        }
     }
 }
 
@@ -291,10 +332,12 @@ impl Flag {
     /// The command that fixes it, where there is one.
     pub fn command(&self) -> Option<String> {
         match self {
-            Flag::AgentWithoutLane { agent } => {
-                Some(format!("wf agent edit {agent} --lane default"))
-            }
-            Flag::AgentWithoutDevice { agent } => Some(format!("wf device edit --agent {agent}=1")),
+            Flag::AgentWithoutLane { agent } => agent
+                .own()
+                .map(|name| format!("wf agent edit {name} --lane default")),
+            Flag::AgentWithoutDevice { agent } => agent
+                .own()
+                .map(|name| format!("wf device edit --agent {name}=1")),
             Flag::UnreadablePolicy { .. } | Flag::UnknownPolicyKeys { .. } => {
                 Some("wf policy edit".to_string())
             }
@@ -741,7 +784,7 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
         }
         if definition.lanes.is_empty() {
             flagged.push(Flag::AgentWithoutLane {
-                agent: id.name.clone(),
+                agent: FlaggedAgent::new(state, id, own),
             });
         }
         let hosted = state.devices().any(|device| {
@@ -752,7 +795,7 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
         });
         if !hosted {
             flagged.push(Flag::AgentWithoutDevice {
-                agent: id.name.clone(),
+                agent: FlaggedAgent::new(state, id, own),
             });
         }
     }
@@ -1022,7 +1065,7 @@ mod tests {
     #[test]
     fn a_flag_prints_and_serializes_as_one_line_with_its_command() {
         let flag = Flag::AgentWithoutDevice {
-            agent: AgentName::new("barbara").unwrap(),
+            agent: FlaggedAgent::Own(AgentName::new("barbara").unwrap()),
         };
         let line = "agent barbara starts automatically but no device hosts it; `wf device edit --agent barbara=1`";
         assert_eq!(flag.to_string(), line);
@@ -1058,6 +1101,29 @@ mod tests {
             },
         );
         view.flagged.iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn agents_of_another_member_are_flagged_with_their_principal_and_without_a_command() {
+        let fixture = Fixture::new(1);
+        let mut state = fixture.state();
+        let EventBody::AgentDefined(mut idle) = agent(StartMode::Auto) else {
+            unreachable!("`agent` makes an `AgentDefined`")
+        };
+        idle.lanes.clear();
+        fixture.apply(&mut state, 0, 2_000, EventBody::AgentDefined(idle.clone()));
+        fixture.apply_as_member(&mut state, 2_001, EventBody::AgentDefined(idle));
+        let mut flagged = flagged(&fixture, &state);
+        flagged.sort();
+        assert_eq!(
+            flagged,
+            [
+                "agent @grace/coder starts automatically but has no lane, so it never takes an item",
+                "agent @grace/coder starts automatically but no device hosts it",
+                "agent coder starts automatically but has no lane, so it never takes an item; `wf agent edit coder --lane default`",
+                "agent coder starts automatically but no device hosts it; `wf device edit --agent coder=1`",
+            ]
+        );
     }
 
     #[test]

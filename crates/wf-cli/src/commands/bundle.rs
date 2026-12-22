@@ -32,6 +32,7 @@ pub(super) fn bundle(
             let state = workspace.state();
             let mut detail = view::bundle_detail(
                 state,
+                workspace.device_key(),
                 &state.dependency_graph(),
                 state.bundle(id).expect("resolved ids exist"),
                 &events,

@@ -545,6 +545,7 @@ fn show(json: bool, mode: Mode, workspace: &Workspace, id: TaskId) -> anyhow::Re
             let events = workspace.item_events(&[id.into()])?;
             let mut detail = view::item_detail(
                 state,
+                workspace.device_key(),
                 &state.dependency_graph(),
                 &state.inbox(workspace.principal()),
                 item,

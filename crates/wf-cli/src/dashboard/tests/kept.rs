@@ -50,7 +50,7 @@ fn item_events(state: &State, items: &[ItemId], events: &[Event]) -> Vec<Event> 
 
 #[test]
 fn the_log_tab_reads_new_events_against_the_events_of_their_items_as_against_the_whole_log() {
-    let (_, state, _, events) = log();
+    let (fixture, state, _, events) = log();
     let new = &events[2..];
     // The items the new events are about, read in one go.
     let touched: Vec<ItemId> = new
@@ -59,8 +59,12 @@ fn the_log_tab_reads_new_events_against_the_events_of_their_items_as_against_the
         .collect();
     let mut kept = KeptEvents::new(ITEMS_KEPT);
     kept.keep(&state, &touched, &item_events(&state, &touched, &events));
-    let lines = EventStream::new(100).add(&state, &|item| kept.of(item), new);
-    assert_eq!(lines, EventStream::new(100).add(&state, &|_| &events, new));
+    let lines =
+        EventStream::new(100).add(&state, fixture.devices[0].key(), &|item| kept.of(item), new);
+    assert_eq!(
+        lines,
+        EventStream::new(100).add(&state, fixture.devices[0].key(), &|_| &events, new)
+    );
     assert_eq!(lines.len(), 3, "{lines:#?}");
 }
 
@@ -134,7 +138,7 @@ fn the_log_wraps_a_long_text_once_also_after_the_window_changed() {
     let mut app = App::new(Snapshot::default(), TimeZone::UTC);
     let mut stream = EventStream::new(120);
     press(&mut app, KeyCode::Char('4'));
-    app.logged(stream.add(&state, &|_| &events, &events));
+    app.logged(stream.add(&state, fixture.devices[0].key(), &|_| &events, &events));
     for width in 40..=100 {
         app.resize(width, 40);
         let wrapped = stream.wrap_to(app.log_width()).unwrap();

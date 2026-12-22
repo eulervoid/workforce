@@ -10,7 +10,7 @@ use wf_core::crdt::SetChange;
 use wf_core::event::{BundleChange, Change, CommentKind, Event};
 use wf_core::graph::{DependencyGraph, Readiness};
 use wf_core::id::{CommentId, HashId, ItemId};
-use wf_core::identity::Actor;
+use wf_core::identity::{Actor, DeviceKey};
 use wf_core::inbox::{InboxEntry, InboxKind, PrincipalReviewReason, Waiting, round_count};
 use wf_core::item::{BundleState, Item, Task, TaskEntry, TaskState, WrittenIn};
 use wf_core::lifecycle::Rounds;
@@ -26,7 +26,7 @@ use wf_core::usage::Usage;
 use super::item::{ItemSummary, summary};
 use super::session::session_label;
 use super::status::unstaffed_steps;
-use super::{ActorView, actor_view, mention_view, set_change, timestamp};
+use super::{ActorView, actor_view, agent_name, mention_view, set_change, timestamp};
 
 #[derive(Serialize)]
 pub struct LinkView {
@@ -394,6 +394,7 @@ fn review_status_view(status: ReviewStatus) -> Option<ReviewStatusView> {
 /// The activity of `item`, whose body with its ticks is `body`.
 pub(super) fn activity_views(
     state: &State,
+    own: DeviceKey,
     item: &Item,
     body: &Body,
     entries: &[Entry],
@@ -430,7 +431,7 @@ pub(super) fn activity_views(
                         .get(comment)
                         .and_then(|folded| folded.session())
                         .and_then(|session| state.session(session))
-                        .map(session_label),
+                        .map(|session| session_label(state, own, session)),
                     step: step.map(|step| step_ref(body, step)),
                     resolves: resolves.iter().map(HashId::short).collect(),
                     resolved_by: item
@@ -576,7 +577,7 @@ pub(super) fn activity_views(
                     .map(|taker| {
                         format!(
                             "{} on {}",
-                            session_label(taker),
+                            session_label(state, own, taker),
                             state.device_name(taker.device())
                         )
                     });
@@ -791,6 +792,7 @@ fn at_origin_waiting(pull_request: &super::PullRequestView) -> WaitingView {
 /// `inbox` of the state, the item's activity `entries` and its sessions.
 fn waiting_views(
     state: &State,
+    own: DeviceKey,
     inbox: &[InboxEntry],
     item: &Task,
     entries: &[Entry],
@@ -816,7 +818,7 @@ fn waiting_views(
                         .find(|blocker| blocker.comment == comment)
                         .map(|blocker| match blocker.waits_on {
                             WaitsOn::Principal(key) => state.actor_label(&Actor::Principal(key)),
-                            WaitsOn::Agent(agent) => agent.name.to_string(),
+                            WaitsOn::Agent(agent) => agent_name(state, &agent, own),
                             WaitsOn::Supervisor => "a supervisor".to_string(),
                         });
                     let mut points_to = Vec::new();
@@ -879,7 +881,10 @@ fn waiting_views(
                         let ended = session
                             .ended()
                             .map_or_else(|| "ended".to_string(), |ended| ended.reason.label());
-                        points_to.push(format!("the last, {}: {ended}", session_label(session)));
+                        points_to.push(format!(
+                            "the last, {}: {ended}",
+                            session_label(state, own, session)
+                        ));
                         if let Some((_, _, text)) = comments().rev().find(|(entry, _, _)| {
                             matches!(entry.by, Actor::Agent { session, .. } if session == last)
                         })
@@ -900,10 +905,11 @@ fn waiting_views(
         .collect()
 }
 
-/// The detail of a live item. `inbox` is [`State::inbox`], `events` the log, for the item's
+/// The detail of a live item, as the device `own` shows it. `inbox` is [`State::inbox`], `events` the log, for the item's
 /// activity.
 pub fn item_detail(
     state: &State,
+    own: DeviceKey,
     graph: &DependencyGraph,
     inbox: &[InboxEntry],
     item: &Task,
@@ -948,7 +954,7 @@ pub fn item_detail(
     }
 
     let entries = state.activity(item.id().into(), events);
-    let activity = activity_views(state, item.item(), &item.body(), &entries);
+    let activity = activity_views(state, own, item.item(), &item.body(), &entries);
     let open = item
         .item()
         .open_comments()
@@ -980,7 +986,7 @@ pub fn item_detail(
             }),
         merging: None,
         recovery: item.effective_recovery_level(policy).to_string(),
-        waiting: waiting_views(state, inbox, item, &entries),
+        waiting: waiting_views(state, own, inbox, item, &entries),
         requires: item.requires().values().map(ToString::to_string).collect(),
         depends_on,
         required_by,
@@ -1033,12 +1039,12 @@ mod tests {
     const UNSTAFFED: &str =
         "the review waits for an agent step that no agent started on this workforce can take";
 
-    fn flags(state: &State, item: TaskId) -> Vec<String> {
+    fn flags(state: &State, own: DeviceKey, item: TaskId) -> Vec<String> {
         let TaskEntry::Live(item) = state.task(item).unwrap() else {
             unreachable!("the item is live")
         };
         let inbox = state.inbox(item.author().principal());
-        item_detail(state, &state.dependency_graph(), &inbox, item, &[], 0).flags
+        item_detail(state, own, &state.dependency_graph(), &inbox, item, &[], 0).flags
     }
 
     #[test]
@@ -1065,7 +1071,7 @@ mod tests {
         apply(&mut state, moved(item, TaskState::Review));
         apply(&mut state, end_session(session, EndReason::Submitted));
         assert_eq!(state.unstaffed_reviews(), [(item, Vec::new())]);
-        assert!(flags(&state, item).contains(&UNSTAFFED.to_string()));
+        assert!(flags(&state, fixture.devices[0].key(), item).contains(&UNSTAFFED.to_string()));
 
         apply(
             &mut state,
@@ -1076,7 +1082,33 @@ mod tests {
                 max_sessions: 1,
             }),
         );
-        assert!(!flags(&state, item).contains(&UNSTAFFED.to_string()));
+        assert!(!flags(&state, fixture.devices[0].key(), item).contains(&UNSTAFFED.to_string()));
+    }
+
+    #[test]
+    fn a_session_of_another_member_is_named_with_its_principal() {
+        let fixture = Fixture::new(1);
+        let mut state = fixture.state();
+        fixture.apply(&mut state, 0, 2_000, define_agent("coder"));
+        fixture.apply_as_member(&mut state, 2_000, define_agent("coder"));
+        let item: TaskId = fixture
+            .apply(&mut state, 0, 2_001, create("work"))
+            .id()
+            .into();
+        let session: SessionId = fixture
+            .apply_as_member(&mut state, 2_002, start_session("coder", item))
+            .id()
+            .into();
+        let session = state.session(session).unwrap();
+        let short = session.id().short();
+        assert_eq!(
+            session_label(&state, fixture.devices[0].key(), session),
+            format!("@grace/coder work {short}")
+        );
+        assert_eq!(
+            session_label(&state, fixture.member_device.key(), session),
+            format!("coder work {short}")
+        );
     }
 
     /// A session that lost its claim says to which session, on which device.
@@ -1136,6 +1168,7 @@ mod tests {
             };
             item_detail(
                 state,
+                fixture.devices[0].key(),
                 &state.dependency_graph(),
                 &state.inbox(fixture.founder.key()),
                 live,
@@ -1161,7 +1194,11 @@ mod tests {
         )
         .id()
         .into();
-        let takeover = session_label(state.session(takeover).unwrap());
+        let takeover = session_label(
+            &state,
+            fixture.devices[0].key(),
+            state.session(takeover).unwrap(),
+        );
         let after = summaries(&state, &events);
         let taken_over = format!("was taken over by {takeover} on laptop: its device was gone");
         assert!(after.contains(&taken_over), "{after:?}");

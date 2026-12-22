@@ -6,13 +6,14 @@ use std::collections::HashMap;
 use wf_cli::view::{self, Envelope};
 use wf_core::event::{Change, Event, EventBody, Reviewed, SessionEnded};
 use wf_core::id::{BundleId, EventId, HashId, TaskId};
-use wf_core::identity::PrincipalKey;
+use wf_core::identity::{DeviceKey, PrincipalKey};
 use wf_core::item::{Priority, TaskEntry};
 use wf_core::session::{CommitId, EndReason, Verdict};
 use wf_core::state::State;
 use wf_core::testing::*;
 
 struct Scenario {
+    device: DeviceKey,
     state: State,
     /// The founder, whose inbox is shown.
     principal: PrincipalKey,
@@ -68,6 +69,7 @@ fn scenario() -> Scenario {
     apply(&mut state, comment(bundle, "Feed sync first"));
     apply(&mut state, bundle_moved(bundle, BundleState::Open));
     Scenario {
+        device: fixture.devices[0].key(),
         state,
         principal: fixture.founder.key(),
         events,
@@ -86,6 +88,7 @@ fn bundle_list_and_detail() {
     let events: Vec<_> = scenario.events.values().cloned().collect();
     let detail = view::bundle_detail(
         state,
+        scenario.device,
         &state.dependency_graph(),
         state.bundle(scenario.bundle).unwrap(),
         &events,
@@ -138,6 +141,7 @@ fn live_item_detail() {
     let events: Vec<_> = scenario.events.values().cloned().collect();
     let detail = view::item_detail(
         state,
+        scenario.device,
         &state.dependency_graph(),
         &state.inbox(scenario.principal),
         item,
@@ -157,6 +161,7 @@ fn dependency_detail_shows_backlinks_and_dependents() {
     let events: Vec<_> = scenario.events.values().cloned().collect();
     let detail = view::item_detail(
         state,
+        scenario.device,
         &state.dependency_graph(),
         &state.inbox(scenario.principal),
         item,
@@ -240,6 +245,7 @@ fn a_pull_request_at_the_origin() {
     };
     let mut detail = view::item_detail(
         &state,
+        fixture.devices[0].key(),
         &state.dependency_graph(),
         &state.inbox(fixture.founder.key()),
         item,

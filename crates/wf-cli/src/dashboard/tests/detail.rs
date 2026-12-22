@@ -150,6 +150,7 @@ fn a_list_inside_a_step_lines_up_under_the_step_text() {
     let text = crate::render::item_detail_for(
         &crate::view::item_detail(
             &state,
+            fixture.devices[0].key(),
             &state.dependency_graph(),
             &state.inbox(fixture.founder.key()),
             item,
@@ -215,6 +216,7 @@ fn a_line_too_wide_for_the_view_continues_under_its_indent() {
     let text = crate::render::item_detail_for(
         &crate::view::item_detail(
             &state,
+            fixture.devices[0].key(),
             &state.dependency_graph(),
             &state.inbox(fixture.founder.key()),
             item,

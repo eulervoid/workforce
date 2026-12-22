@@ -7,6 +7,7 @@ use serde::Serialize;
 use wf_core::event::Event;
 use wf_core::graph::DependencyGraph;
 use wf_core::id::{BundleId, HashId};
+use wf_core::identity::DeviceKey;
 use wf_core::item::{Bundle, BundleState, Priority, TaskEntry};
 use wf_core::shown::ShownState;
 use wf_core::state::State;
@@ -160,6 +161,7 @@ impl BundleDetail {
 
 pub fn bundle_detail(
     state: &State,
+    own: DeviceKey,
     graph: &DependencyGraph,
     bundle: &Bundle,
     events: &[Event],
@@ -207,7 +209,7 @@ pub fn bundle_detail(
         updated: timestamp(bundle.item().updated()),
         tasks,
         referenced_by: backlink_views(state, bundle.id().into()),
-        activity: activity_views(state, bundle.item(), body, &entries),
+        activity: activity_views(state, own, bundle.item(), body, &entries),
         flags,
     }
 }
