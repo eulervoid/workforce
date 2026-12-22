@@ -836,6 +836,7 @@ pub(super) fn items_heading(app: &App) -> Line<'static> {
         TaskOrder::Priority => "sorted by priority",
         TaskOrder::Created => "sorted by creation",
         TaskOrder::Merged => "sorted by merge",
+        TaskOrder::State => "sorted by state",
     };
     let mut parts = vec![format!("by {grouping}"), order.to_owned()];
     if let Some(readiness) = app.items.readiness.name() {

@@ -150,6 +150,37 @@ fn items_are_listed_by_priority_creation_or_merge() {
 }
 
 #[test]
+fn items_are_listed_by_state_then_priority_also_within_their_bundle() {
+    let wf = Sandbox::new();
+    wf.run(&["init", "--name", "demo"]);
+    let bundle = wf.json(&["bundle", "add", "--title", "Release"]);
+    let bundle = bundle["id"].as_str().unwrap();
+    let add = |title: &str, priority: &str, more: &[&str]| -> String {
+        let args = ["task", "add", "--title", title, "--priority", priority];
+        let added = wf.json(&[&args[..], more].concat());
+        added["id"].as_str().unwrap().to_owned()
+    };
+    let in_bundle = ["--bundle", bundle];
+    let done = add("Done", "P0", &in_bundle);
+    let cancelled = add("Cancelled", "P0", &[]);
+    add("Open later", "P3", &in_bundle);
+    add("Open soon", "P1", &in_bundle);
+    add("Draft", "P3", &["--draft"]);
+    wf.run(&["task", "done", &done]);
+    wf.run(&["task", "cancel", &cancelled]);
+    assert_eq!(
+        titles(&wf.json(&["task", "list", "--sort", "state"])),
+        ["Draft", "Open soon", "Open later", "Done", "Cancelled"]
+    );
+    let by_bundle = wf.json(&["task", "list", "--group-by", "bundle", "--sort", "state"]);
+    assert_eq!(
+        titles(&by_bundle[0]["items"]),
+        ["Open soon", "Open later", "Done"]
+    );
+    assert_eq!(titles(&by_bundle[1]["items"]), ["Draft", "Cancelled"]);
+}
+
+#[test]
 fn the_demo_script_works_end_to_end() {
     let wf = Sandbox::new();
 

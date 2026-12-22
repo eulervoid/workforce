@@ -119,6 +119,9 @@ fn the_items_tab_cycles_its_order_and_shows_it_in_its_title() {
     assert_eq!(order(&app), Some(TaskOrder::Merged));
     assert!(screen(&mut app, 60, 14).contains("sorted by merge"));
     press(&mut app, KeyCode::Char('O'));
+    assert_eq!(order(&app), Some(TaskOrder::State));
+    assert!(screen(&mut app, 60, 14).contains("sorted by state"));
+    press(&mut app, KeyCode::Char('O'));
     assert_eq!(order(&app), Some(TaskOrder::Priority));
 }
 

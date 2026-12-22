@@ -217,7 +217,12 @@ const GROUPINGS: [TaskGrouping; 4] = [
 ];
 
 /// The orders `O` goes through, in order.
-const ORDERS: [TaskOrder; 3] = [TaskOrder::Priority, TaskOrder::Created, TaskOrder::Merged];
+const ORDERS: [TaskOrder; 4] = [
+    TaskOrder::Priority,
+    TaskOrder::Created,
+    TaskOrder::Merged,
+    TaskOrder::State,
+];
 
 /// The event stream, as `wf log --follow` prints it.
 #[derive(Clone, Debug)]

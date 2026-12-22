@@ -1035,6 +1035,9 @@ pub enum TaskOrder {
     /// In the order their work went into the target, by the latest merge; tasks not merged
     /// after them, by priority.
     Merged,
+    /// By state, in the order `draft`, `open`, `active`, `review`, `done`, `cancelled`, then by
+    /// priority.
+    State,
 }
 
 /// What `wf task list --group-by` groups by.
