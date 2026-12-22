@@ -346,8 +346,7 @@ async fn dispatch_once(
                 .chain(waiting.iter().copied())
                 .collect();
             let candidate_of = agent.clone();
-            let presence = daemon.presence_now();
-            let now_ms = wf_store::now_ms();
+            let (presence, now_ms) = daemon.presence_now();
             let Ok(candidates) = daemon
                 .read(loaded, move |state| {
                     ranked_starts(state, device, &candidate_of, &skipped, &presence, now_ms)

@@ -34,34 +34,77 @@ pub struct ItemClaimed {
     pub holder: String,
 }
 
-/// What one daemon knows of which devices are still there: when it last heard from each and when it
-/// started. A device not heard from for the policy's `[claims] lease` is gone, counted by this
-/// daemon's clock and only once the daemon has run that long, since before that it could not have
-/// heard from anyone. Computed when asked, never stored.
+/// What one daemon hears of the other devices, and since when it has listened. The daemon keeps
+/// it while it runs and reads it as a [`Presence`], which says who is gone.
+#[derive(Clone, Debug)]
+pub struct Listener {
+    /// What was heard up to `listened_until_ms`.
+    presence: Presence,
+    /// Up to when the daemon is known to have listened, in milliseconds since the epoch.
+    listened_until_ms: u64,
+}
+
+impl Listener {
+    /// Of a daemon that starts to listen at `now_ms`.
+    pub fn new(now_ms: u64) -> Self {
+        Self {
+            presence: Presence::new(now_ms, []),
+            listened_until_ms: now_ms,
+        }
+    }
+
+    /// Notes that the daemon listens at `now_ms`.
+    pub fn listen(&mut self, now_ms: u64) {
+        self.listened_until_ms = now_ms;
+    }
+
+    /// Notes that `device` was heard from at `now_ms`.
+    pub fn hear(&mut self, device: DeviceKey, now_ms: u64) {
+        self.listen(now_ms);
+        self.presence.heard_ms.insert(device, now_ms);
+    }
+
+    /// Which devices are there as far as the daemon knows at `now_ms`.
+    pub fn presence(&mut self, now_ms: u64) -> Presence {
+        self.listen(now_ms);
+        self.presence.clone()
+    }
+
+    /// Has the daemon have listened since `by_ms` earlier, and heard what it heard that much
+    /// earlier. For the tests, which cannot wait out a lease.
+    #[doc(hidden)]
+    pub fn backdate(&mut self, by_ms: u64) {
+        let Presence {
+            listening_since_ms,
+            heard_ms,
+        } = &mut self.presence;
+        for at_ms in heard_ms.values_mut().chain([listening_since_ms]) {
+            *at_ms = at_ms.saturating_sub(by_ms);
+        }
+    }
+}
+
+/// What one daemon knows at one moment of which devices are still there: when it last heard from
+/// each and since when it has listened. A device not heard from for the policy's `[claims] lease`
+/// is gone, counted by this daemon's clock and only once the daemon has listened that long, since
+/// before that it could not have heard from anyone.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Presence {
-    /// When the daemon started, in milliseconds since the epoch.
-    started_ms: u64,
+    /// Since when the daemon has listened, in milliseconds since the epoch.
+    listening_since_ms: u64,
     /// When each device was last heard from, in milliseconds since the epoch.
     heard_ms: BTreeMap<DeviceKey, u64>,
 }
 
 impl Presence {
-    pub fn new(started_ms: u64, heard_ms: impl IntoIterator<Item = (DeviceKey, u64)>) -> Self {
+    pub fn new(
+        listening_since_ms: u64,
+        heard_ms: impl IntoIterator<Item = (DeviceKey, u64)>,
+    ) -> Self {
         Self {
-            started_ms,
+            listening_since_ms,
             heard_ms: heard_ms.into_iter().collect(),
         }
-    }
-
-    /// When the daemon started, in milliseconds since the epoch.
-    pub fn started_ms(&self) -> u64 {
-        self.started_ms
-    }
-
-    /// Notes that `device` was heard from at `at_ms`.
-    pub fn saw(&mut self, device: DeviceKey, at_ms: u64) {
-        self.heard_ms.insert(device, at_ms);
     }
 
     /// When each device was last heard from, in milliseconds since the epoch.
@@ -69,17 +112,19 @@ impl Presence {
         self.heard_ms.iter().map(|(device, at)| (*device, *at))
     }
 
-    /// Whether this daemon has heard from `device` since it started: before that, nothing `device`
+    /// Whether this daemon has heard from `device` since it listens: before that, nothing `device`
     /// wrote, a claim among it, could have reached it.
     pub fn heard(&self, device: DeviceKey) -> bool {
-        self.heard_ms.contains_key(&device)
+        self.heard_ms
+            .get(&device)
+            .is_some_and(|at_ms| *at_ms >= self.listening_since_ms)
     }
 
     /// Since when `device` has been silent as far as this daemon knows: since it was last heard
-    /// from, or since the daemon started when it was not heard from since.
+    /// from, or since the daemon listens when it was not heard from since.
     pub fn silent_since_ms(&self, device: DeviceKey) -> u64 {
         let heard = self.heard_ms.get(&device).copied().unwrap_or_default();
-        heard.max(self.started_ms)
+        heard.max(self.listening_since_ms)
     }
 
     /// Whether `device` has been silent for longer than `lease` at `now_ms`.

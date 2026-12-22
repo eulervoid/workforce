@@ -353,7 +353,7 @@ async fn call(
                 .node()
                 .await
                 .map_err(|error| wf_core::error_chain(&error))?;
-            let results = sync_all(&node, workforce, peers, Some(daemon.presence())).await;
+            let results = sync_all(&node, workforce, peers, Some(daemon.shared_listener())).await;
             reply(results)
         }
         Call::Fork(genesis) => {
@@ -384,10 +384,10 @@ async fn call(
                 .node()
                 .await
                 .map_err(|error| wf_core::error_chain(&error))?;
-            let results = sync_all(&node, workforce, peers, Some(daemon.presence())).await;
+            let results = sync_all(&node, workforce, peers, Some(daemon.shared_listener())).await;
             reply(results)
         }
-        Call::Presence => reply(daemon.presence_now()),
+        Call::Presence => reply(daemon.presence_now().0),
         Call::MachineFaults => reply(daemon.faults.current_in(workforce)),
         Call::Merges => {
             let mut merges = loaded.merges.progress();
