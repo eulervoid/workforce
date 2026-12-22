@@ -5268,6 +5268,95 @@ wf work submit
         .await;
 }
 
+/// A check that, the first time it runs, leaves a child that sleeps, writes the child's pid to
+/// `child` and waits for it; every later run writes to `seen` how `ps` sees that child: nothing
+/// once it is gone, `Z` while it waits to be reaped.
+fn check_leaving_a_child(world: &World, child: &Path, seen: &Path) -> String {
+    let (child, seen) = (child.display(), seen.display());
+    let (check, _) = counted_check(
+        world,
+        "leaves-a-child",
+        &format!(
+            "if [ -f \"{child}\" ]; then \
+                 ps -o stat= -p \"$(cat \"{child}\")\" > \"{seen}.tmp\"; mv \"{seen}.tmp\" \"{seen}\"; \
+             else \
+                 sleep 120 & echo $! > \"{child}.tmp\"; mv \"{child}.tmp\" \"{child}\"; wait; \
+             fi"
+        ),
+    );
+    check
+}
+
+/// The pid in `file`, once the check wrote it.
+async fn child_of_check(world: &World, file: &Path) -> libc::pid_t {
+    world
+        .wait("the check to start its child", |_| file.exists())
+        .await;
+    std::fs::read_to_string(file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap()
+}
+
+/// Whether `pid` ends within a moment, given to `launchd` or init to reap it.
+fn ends(pid: libc::pid_t) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    // SAFETY: signal 0 only asks whether the process exists.
+    while unsafe { libc::kill(pid, 0) } == 0 {
+        if Instant::now() > deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    true
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stopping_a_session_stops_what_its_check_started_before_the_next_check_runs() {
+    let world = World::new(ADD_HELLO).await;
+    let (child, seen) = (
+        world.wf.root.path().join("child.pid"),
+        world.wf.root.path().join("seen.txt"),
+    );
+    add_checks(&world, &check_leaving_a_child(&world, &child, &seen));
+    let first = world.wf.add(&["--title", "Leaves a child"]);
+    let first_session = start_session(&world, &first);
+    let pid = child_of_check(&world, &child).await;
+    let second = world.wf.add(&["--title", "Checked next"]);
+    start_session(&world, &second);
+    world
+        .wait("the second submission to be answered", |world| {
+            world.transcript(&second).contains("Checking #")
+        })
+        .await;
+
+    world.wf.run(&["session", "stop", short(&first_session)]);
+    world.wait("the next check to run", |_| seen.exists()).await;
+    let state = std::fs::read_to_string(&seen).unwrap();
+    assert!(
+        state.trim().is_empty() || state.trim().starts_with('Z'),
+        "the child of the stopped check ran while the next check did: {state:?}"
+    );
+    assert!(ends(pid), "the child of the stopped check runs on");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stopping_the_daemon_stops_what_a_check_started() {
+    let mut world = World::new(ADD_HELLO).await;
+    let (child, seen) = (
+        world.wf.root.path().join("child.pid"),
+        world.wf.root.path().join("seen.txt"),
+    );
+    add_checks(&world, &check_leaving_a_child(&world, &child, &seen));
+    let item = world.wf.add(&["--title", "Leaves a child"]);
+    start_session(&world, &item);
+    let pid = child_of_check(&world, &child).await;
+
+    world.halt().await;
+    assert!(ends(pid), "the child of the check outlives the daemon");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn failed_checks_go_back_to_the_session_twice_then_wait_for_the_principal() {
     // Each round adds another broken file, so that each merge is a new tree.
