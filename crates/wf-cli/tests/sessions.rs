@@ -3826,6 +3826,177 @@ sh if [ -f test.txt ]; then \"$WF_BIN\" review --approve; else \"$WF_BIN\" comme
     );
 }
 
+/// What the coder does in a new conversation, and what it does when it goes on in one whose work
+/// came back.
+const WORK_THEN_REWORK: &str = "\
+sh echo hi >> hello.txt && git add hello.txt && git commit -q -m hello
+sh \"$WF_BIN\" comment {item} \"did it\" --resolve-change-requests || true
+wf work submit
+turn
+say I still know what I did.
+sh echo test > test.txt && git add test.txt && git commit -q -m test
+wf comment {item} \"added one\" --resolve-change-requests
+wf work submit
+";
+
+const CONTINUE_WITHIN_AN_HOUR: &str = "[continue_within]\nfake-coder = \"1h\"\n";
+
+/// An item whose work by `coder` came back from review.
+struct CameBack {
+    world: World,
+    item: String,
+    first: String,
+}
+
+impl CameBack {
+    /// With the machine config `config`.
+    async fn new(config: &str) -> Self {
+        let world =
+            World::agents(&[("coder", WORK_THEN_REWORK), ("other", WORK_THEN_REWORK)]).await;
+        world.machine_config(config);
+        let item = world
+            .wf
+            .add(&["--title", "Add hello", "--review", "manual"]);
+        world
+            .wf
+            .run(&["comment", short(&item), "known from the brief"]);
+        let first = start_session(&world, &item);
+        world.sessions_ended(&["coder submitted"]).await;
+        let came_back = Self { world, item, first };
+        // The harness closes after the session ended, and only then its conversation can go on.
+        came_back
+            .world
+            .wait("the conversation to close", |_| {
+                came_back.record(&came_back.first)["last_sent_ms"].is_u64()
+            })
+            .await;
+        let wf = &came_back.world.wf;
+        let item = short(&came_back.item);
+        wf.run(&["comment", item, "add a test", "--request-change"]);
+        wf.run(&["comment", item, "nice names"]);
+        wf.run(&["review", item, "--request-changes"]);
+        came_back
+    }
+
+    fn record_path(&self, session: &str) -> PathBuf {
+        let (_, workforce) = wf_cli::workspace::find_workforce(&self.world.wf.repository).unwrap();
+        wf_daemon::DataDir::new(self.world.wf.data.join("workforce"))
+            .transcript(&workforce, session.parse().unwrap())
+            .with_file_name(format!("{session}.agent-session.json"))
+    }
+
+    fn record(&self, session: &str) -> Value {
+        serde_json::from_str(&std::fs::read_to_string(self.record_path(session)).unwrap()).unwrap()
+    }
+
+    /// Runs the next work session, by `agent`, until it submitted.
+    async fn rework(&self, agent: &str) -> String {
+        let started = self
+            .world
+            .wf(&["session", "start", short(&self.item), "--agent", agent]);
+        self.world
+            .sessions_ended(&["coder submitted", &format!("{agent} submitted")])
+            .await;
+        started["session"].as_str().unwrap().to_string()
+    }
+
+    fn whole_transcript(&self, session: &str) -> String {
+        self.world
+            .wf
+            .run(&["session", "watch", short(session), "--no-follow", "--full"])
+    }
+
+    fn assert_started_afresh(&self, session: &str) {
+        assert_eq!(sent_to_agent(&self.world, session, "session/new"), 1);
+        let shown = self.world.wf(&["session", "show", short(session)]);
+        assert_eq!(shown["continues"], Value::Null, "{shown}");
+        let transcript = self.whole_transcript(session);
+        for told in ["You are the agent `", "known from the brief", "add a test"] {
+            assert!(transcript.contains(told), "{told} is told: {transcript}");
+        }
+        assert!(!transcript.contains("continues the conversation"));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn work_that_came_back_goes_on_in_the_warm_conversation_with_what_is_new() {
+    let came_back = CameBack::new(CONTINUE_WITHIN_AN_HOUR).await;
+    let second = came_back.rework("coder").await;
+    let CameBack { world, first, .. } = &came_back;
+    assert_eq!(sent_to_agent(world, &second, "session/new"), 0);
+    assert_eq!(sent_to_agent(world, &second, "session/resume"), 1);
+    assert_eq!(
+        came_back.record(&second)["id"],
+        came_back.record(first)["id"],
+        "the same conversation"
+    );
+    let transcript = came_back.whole_transcript(&second);
+    let continues = format!("continues the conversation of session {}", short(first));
+    for shown in [
+        continues.as_str(),
+        "The work you submitted on item #",
+        "add a test",
+        "nice names",
+        "I still know what I did.",
+    ] {
+        assert!(transcript.contains(shown), "{shown} is shown: {transcript}");
+    }
+    for known in ["You are the agent `", "known from the brief", "did it"] {
+        assert!(
+            !transcript.contains(known),
+            "{known} is known: {transcript}"
+        );
+    }
+    let shown = world.wf(&["session", "show", short(&second)]);
+    assert_eq!(shown["continues"], first.as_str(), "{shown}");
+    let shown = world.wf.run(&["session", "show", short(&second)]);
+    assert!(shown.contains(&continues), "{shown}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn work_that_came_back_starts_afresh_once_the_conversation_is_cold() {
+    let came_back = CameBack::new(CONTINUE_WITHIN_AN_HOUR).await;
+    // As if the agent had last sent something two hours earlier.
+    let mut record = came_back.record(&came_back.first);
+    let last_sent = record["last_sent_ms"].as_u64().unwrap();
+    record["last_sent_ms"] = (last_sent - 2 * 60 * 60 * 1000).into();
+    std::fs::write(came_back.record_path(&came_back.first), record.to_string()).unwrap();
+    let second = came_back.rework("coder").await;
+    came_back.assert_started_afresh(&second);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_agent_starts_afresh_on_work_that_came_back() {
+    let config = format!("{CONTINUE_WITHIN_AN_HOUR}fake-other = \"1h\"\n");
+    let came_back = CameBack::new(&config).await;
+    let second = came_back.rework("other").await;
+    came_back.assert_started_afresh(&second);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_harness_that_never_continues_starts_afresh_on_work_that_came_back() {
+    let came_back = CameBack::new("[continue_within]\nfake-coder = \"never\"\n").await;
+    let second = came_back.rework("coder").await;
+    came_back.assert_started_afresh(&second);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_warm_conversation_that_cannot_be_opened_is_replaced_by_a_new_one_in_the_same_session() {
+    let came_back = CameBack::new(CONTINUE_WITHIN_AN_HOUR).await;
+    // The fake agent forgets the conversation with the file it keeps its progress in.
+    let conversation = came_back.record(&came_back.first)["id"].clone();
+    let script = came_back.world.scripts["fake-coder"].to_str().unwrap();
+    std::fs::remove_file(format!("{script}.{}", conversation.as_str().unwrap())).unwrap();
+    let second = came_back.rework("coder").await;
+    assert_eq!(
+        sent_to_agent(&came_back.world, &second, "session/resume"),
+        1,
+        "it was tried"
+    );
+    came_back.assert_started_afresh(&second);
+    assert_eq!(came_back.world.sessions().len(), 2, "no session was lost");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_principal_approving_at_the_round_limit_resolves_the_change_requests_it_overrules() {
     let coder = "\
