@@ -72,6 +72,10 @@ fn body_tag(event: &Event) -> u16 {
 fn every_tag_decodes_from_its_golden_event_and_encodes_to_the_same_bytes() {
     for (tag, bytes) in fixture_lines() {
         let event = Event::decode(&bytes).unwrap_or_else(|error| panic!("tag {tag}: {error}"));
+        assert!(
+            !matches!(event.content.body, EventBody::Unknown { .. }),
+            "tag {tag}: the payload no longer decodes"
+        );
         assert_eq!(
             body_tag(&event),
             tag,

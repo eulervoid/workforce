@@ -621,7 +621,8 @@ pub enum EventBody {
     BundleMoved(BundleMoved),
     HoldPlaced(HoldPlaced),
     HoldLifted(HoldLifted),
-    /// A body from a newer peer. Stored and relayed, ignored by the fold.
+    /// A body from a newer peer: its tag is not known here, or its payload does not decode, as with
+    /// a variant this version lacks. Stored and relayed byte for byte, ignored by the fold.
     Unknown {
         tag: u16,
         payload: Vec<u8>,
@@ -872,9 +873,21 @@ impl EventBody {
         Ok(TaggedBody { tag, payload })
     }
 
-    fn from_tagged(tagged: TaggedBody) -> Result<Self, EncodingError> {
+    /// Never fails: what this version cannot read is [`EventBody::Unknown`], under its tag.
+    fn from_tagged(tagged: TaggedBody) -> Self {
+        match Self::decode_known(&tagged) {
+            Ok(Some(body)) => body,
+            Ok(None) | Err(_) => EventBody::Unknown {
+                tag: tagged.tag,
+                payload: tagged.payload,
+            },
+        }
+    }
+
+    /// `None` for a tag this version does not know.
+    fn decode_known(tagged: &TaggedBody) -> Result<Option<Self>, EncodingError> {
         let payload = tagged.payload.as_slice();
-        Ok(match tagged.tag {
+        Ok(Some(match tagged.tag {
             tag::GENESIS => EventBody::Genesis(encoding::decode(payload)?),
             tag::POLICY_SET => EventBody::PolicySet(encoding::decode(payload)?),
             tag::AGENT_DEFINED => EventBody::AgentDefined(encoding::decode(payload)?),
@@ -907,11 +920,8 @@ impl EventBody {
             tag::BUNDLE_MOVED => EventBody::BundleMoved(encoding::decode(payload)?),
             tag::HOLD_PLACED => EventBody::HoldPlaced(encoding::decode(payload)?),
             tag::HOLD_LIFTED => EventBody::HoldLifted(encoding::decode(payload)?),
-            tag => EventBody::Unknown {
-                tag,
-                payload: tagged.payload,
-            },
-        })
+            _ => return Ok(None),
+        }))
     }
 }
 
@@ -925,8 +935,7 @@ impl Serialize for EventBody {
 
 impl<'de> Deserialize<'de> for EventBody {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let tagged = TaggedBody::deserialize(deserializer)?;
-        EventBody::from_tagged(tagged).map_err(serde::de::Error::custom)
+        TaggedBody::deserialize(deserializer).map(EventBody::from_tagged)
     }
 }
 
@@ -1203,13 +1212,29 @@ mod tests {
         decoded.verify_signature().unwrap();
     }
 
+    /// A newer version may add a variant to a body this one knows, such as a kind of comment.
     #[test]
-    fn known_tag_with_corrupt_payload_is_rejected() {
-        let tagged = TaggedBody {
-            tag: tag::COMMENTED,
-            payload: vec![1, 2, 3],
+    fn a_known_tag_with_a_payload_that_does_not_decode_round_trips_as_unknown() {
+        let (principal, device) = signers();
+        let mut payload = encoding::encode(&BundleMoved {
+            bundle: BundleId::from_bytes([7; 32]),
+            to: BundleState::Draft,
+            because: None,
+        })
+        .unwrap();
+        let state = payload.len() - 2;
+        payload[state] = 99;
+        let body = EventBody::Unknown {
+            tag: tag::BUNDLE_MOVED,
+            payload,
         };
-        let bytes = encoding::encode(&tagged).unwrap();
-        assert!(encoding::decode::<EventBody>(&bytes).is_err());
+        let event = EventBuilder::genesis(device.key(), Actor::Principal(principal.key()), 1)
+            .sign(&device, body.clone())
+            .unwrap();
+        let bytes = event.encode().unwrap();
+        let decoded = Event::decode(&bytes).unwrap();
+        assert_eq!(decoded.content.body, body);
+        assert_eq!(decoded.encode().unwrap(), bytes);
+        decoded.verify_signature().unwrap();
     }
 }
