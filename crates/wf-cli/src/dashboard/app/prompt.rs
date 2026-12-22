@@ -607,14 +607,14 @@ impl Prompt {
         match self {
             Prompt::Answer { input, .. }
             | Prompt::Comment { input, .. }
-            | Prompt::LineComment { input, .. } => {
+            | Prompt::LineComment { input, .. }
+            | Prompt::Stop { input, .. } => {
                 Some(input.value()).filter(|text| !text.trim().is_empty())
             }
             Prompt::Filter { .. }
             | Prompt::Verdict { .. }
             | Prompt::Choose(_)
             | Prompt::Set(_)
-            | Prompt::Stop { .. }
             | Prompt::Quit
             | Prompt::Keys { .. } => None,
         }
@@ -670,6 +670,10 @@ pub enum Unsent {
     BundleText {
         bundle: BundleId,
     },
+    /// Why a session is stopped.
+    StopNote {
+        session: SessionId,
+    },
 }
 
 impl Unsent {
@@ -680,6 +684,7 @@ impl Unsent {
             Unsent::Answer { .. } => "r, then ↑",
             Unsent::Changes { .. } => "the review, then r",
             Unsent::NewTask { .. } => "n",
+            Unsent::StopNote { .. } => "x, then ↑",
             Unsent::TaskText { .. } | Unsent::BundleText { .. } => "e",
         }
     }
@@ -697,10 +702,25 @@ enum Typed {
     Sent(String),
 }
 
+/// Keeps what was typed in `input` for `written`, unless that is nothing.
+fn keep_typed(input: &Input, unsent: &mut HashMap<Unsent, String>, written: Unsent) {
+    if !input.value().trim().is_empty() {
+        unsent.insert(written, input.value().to_owned());
+    }
+}
+
+/// Puts the text kept for `written` into `input`, if one is kept.
+fn bring_back(input: &mut Input, unsent: &HashMap<Unsent, String>, written: &Unsent) {
+    if let Some(kept) = unsent.get(written) {
+        *input = Input::new(kept.clone());
+    }
+}
+
 /// Takes a key of a prompt for a text that is posted, written for `written`. Esc keeps what was
 /// typed in `unsent`, `↑` in the empty input brings it back, and a text that is sent takes its
-/// place: sending it puts it back there when it fails ([`App::not_sent`]). `written` is `None` for a text that is kept elsewhere already, such as a draft of the
-/// review being edited: esc leaves that as it was, and nothing goes into `unsent`.
+/// place: sending it puts it back there when it fails ([`App::not_sent`]). `written` is `None` for
+/// a text that is kept elsewhere already, such as a draft of the review being edited: esc leaves
+/// that as it was, and nothing goes into `unsent`.
 #[expect(
     clippy::wildcard_enum_match_arm,
     reason = "crossterm's `KeyCode` has keys no binding uses"
@@ -714,16 +734,14 @@ fn type_into(
     let text = input.value().trim().to_owned();
     match key.code {
         KeyCode::Esc => {
-            if let Some(written) = written
-                && !text.is_empty()
-            {
-                unsent.insert(written, input.value().to_owned());
+            if let Some(written) = written {
+                keep_typed(input, unsent, written);
             }
             Typed::Cancelled
         }
         KeyCode::Up if input.value().is_empty() => {
-            if let Some(kept) = written.and_then(|written| unsent.get(&written)) {
-                *input = Input::new(kept.clone());
+            if let Some(written) = written {
+                bring_back(input, unsent, &written);
             }
             Typed::Typing
         }
@@ -1028,11 +1046,19 @@ impl App {
             Prompt::Set(input) => self.set_key(input, key),
             Prompt::Stop { session, mut input } => match key.code {
                 KeyCode::Enter => {
+                    self.unsent.remove(&Unsent::StopNote { session });
                     let note =
                         Some(input.value().trim().to_owned()).filter(|note| !note.is_empty());
                     (None, Some(Effect::StopSession { session, note }))
                 }
-                KeyCode::Esc => (None, None),
+                KeyCode::Esc => {
+                    keep_typed(&input, &mut self.unsent, Unsent::StopNote { session });
+                    (None, None)
+                }
+                KeyCode::Up if input.value().is_empty() => {
+                    bring_back(&mut input, &self.unsent, &Unsent::StopNote { session });
+                    (Some(Prompt::Stop { session, input }), None)
+                }
                 _ => {
                     input.handle_event(&TerminalEvent::Key(key));
                     (Some(Prompt::Stop { session, input }), None)

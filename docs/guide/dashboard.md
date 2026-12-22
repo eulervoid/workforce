@@ -107,11 +107,12 @@ is restarting, and the dashboard connects again on every refresh until the daemo
 that stays away is said not to run, with `wf daemon start` to start it.
 
 A daemon of a newer build speaks a newer protocol than the `wf` that is open. If the `wf` executable
-was rebuilt since the dashboard started, the dashboard restores the terminal and runs it with the same
-arguments, so the rebuilt `wf` takes over in the same terminal. That drops the drafts of a review and
-texts not sent, so while there are any it waits and says so: copy them, then quit with `q`. If it was not rebuilt, the status line says to
-rebuild wf and start it again. A daemon older than the dashboard needs `wf daemon restart`. Only the
-dashboard does this; other commands fail at once with the mismatch.
+was rebuilt since the dashboard started, the dashboard restores the terminal and runs it with the
+same arguments, so the rebuilt `wf` takes over in the same terminal. That drops the drafts of a
+review and texts not sent, so while there are any it waits and says so: copy them, then quit with
+`q`. If it was not rebuilt, the status line says to rebuild wf and start it again. A daemon older
+than the dashboard needs `wf daemon restart`. Only the dashboard does this; other commands fail at
+once with the mismatch.
 
 ### Keys
 
@@ -159,12 +160,13 @@ Answering a blocker posts a comment that resolves it. Requesting changes in a re
 request per line you write, then the verdict; the item goes back to the agent.
 
 While you write a comment, an answer, a comment on lines or why you stop a session, the wheel still
-scrolls the detail above, so you can read again what you are answering; clicks do nothing until the footer closes. `esc` keeps
-what you typed: the next time you write the same (on the same item, blocker or lines), `↑` in the
-empty footer brings it back, as a shell brings back the last command. A text that could not be sent
-is kept the same way, also one written in `$EDITOR`. Sending it drops it, and none is kept once the
-dashboard quits, which asks first. A review with drafts shows `✎ 2 drafts` in the lists. `esc` while editing a draft of the review with `e` leaves the
-draft as it was and keeps nothing else.
+scrolls the detail above, so you can read again what you are answering; clicks do nothing until the
+footer closes. `esc` keeps what you typed: the next time you write the same (on the same item,
+blocker or lines), `↑` in the empty footer brings it back, as a shell brings back the last command.
+A text that could not be sent is kept the same way, also one written in `$EDITOR`. Sending it drops
+it, and none is kept once the dashboard quits, which asks first. A review with drafts shows
+`✎ 2 drafts` in the lists. `esc` while editing a draft of the review with `e` leaves the draft as it was
+and keeps nothing else.
 
 `p` keeps `less` open however short the diff is, so quitting it goes straight back to the
 dashboard: it runs without the `F` of your `LESS`, or with `LESS=RX` when you have not set it. A

@@ -265,7 +265,9 @@ pub fn carry_out(
             start_agent(workspace, item, agent).map(Outcome::Did)
         }
         Effect::StopSession { session, note } => {
-            stop_session(workspace, session, note).map(Outcome::Did)
+            let text = note.clone().unwrap_or_default();
+            let stopped = stop_session(workspace, session, note);
+            Ok(Outcome::sent(stopped, Unsent::StopNote { session }, text))
         }
         Effect::Comment { item, text } => Ok(comment(workspace, item, text)),
         Effect::CommentInEditor { item, text } => {

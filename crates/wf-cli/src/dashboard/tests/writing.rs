@@ -1,7 +1,7 @@
 //! Dashboard tests: writing a comment while reading the detail, and the text left with esc.
 
 use super::support::*;
-use crate::dashboard::app::{Effect, Opened, Prompt, Scroll, Unsent, Wheel};
+use crate::dashboard::app::{App, Effect, Opened, Prompt, Scroll, Unsent, Wheel};
 use ratatui::crossterm::event::KeyCode;
 use wf_core::id::TaskId;
 
@@ -123,4 +123,36 @@ fn a_comment_that_could_not_be_sent_comes_back_with_up() {
     );
     let shown = screen(&mut app, 130, 24);
     assert!(shown.contains("A whole thought↵↵Another"), "{shown}");
+}
+
+#[test]
+fn why_a_session_is_stopped_is_kept_until_it_stopped() {
+    let mut app = app();
+    let session = app.snapshot.working[0].id;
+    let stop = |app: &mut App| {
+        press(app, KeyCode::Char('x'));
+        press(app, KeyCode::Up);
+        press(app, KeyCode::Enter)
+    };
+    let with_note = Some(Effect::StopSession {
+        session,
+        note: Some("wrong branch".to_owned()),
+    });
+    // The coder's session is on the row of its permission request.
+    press(&mut app, KeyCode::Char('x'));
+    type_text(&mut app, "wrong branch");
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(press(&mut app, KeyCode::Char('q')), None);
+    assert!(screen(&mut app, 130, 24).contains("quit and drop 1 text?"));
+    press(&mut app, KeyCode::Char('n'));
+    assert_eq!(stop(&mut app), with_note);
+    // Stopping it failed.
+    app.not_sent(
+        Unsent::StopNote { session },
+        "wrong branch".to_owned(),
+        &anyhow::anyhow!("no answer"),
+        NOW_MS,
+    );
+    assert!(screen(&mut app, 130, 24).contains("your text is kept: x, then ↑"));
+    assert_eq!(stop(&mut app), with_note);
 }
