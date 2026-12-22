@@ -26,6 +26,7 @@ use tokio::task::JoinHandle;
 
 pub use agent_client_protocol::v1::schema::StopReason;
 
+use crate::background::{Background, Cancellable, Tracked};
 use crate::permission::{PermissionRequest, Permissions};
 use crate::transcript::{Direction, TranscriptEntry, TranscriptWriter};
 
@@ -560,6 +561,11 @@ struct Shared {
     calls: AtomicU64,
     /// The ids of the tool calls the agent announced (v2).
     tool_calls: Mutex<HashSet<String>>,
+    /// The terminals, tool calls and subagents of the session, and what its latest state listed
+    /// as running in the background (v2).
+    tracked: Mutex<Tracked>,
+    /// What the session runs in the background, as [`Conversation::background`] tells it.
+    background: watch::Sender<Background>,
     /// Whether the prompt of the turn that runs was sent and not accepted yet (v1): the agent
     /// accepts it with its first update that works on the turn, or with its answer.
     unaccepted: AtomicBool,
@@ -642,6 +648,34 @@ impl Shared {
         cancelled_early
     }
 
+    /// Sets up for a turn the agent took up by itself: only a cancel from now on is meant for it.
+    /// What the agent said since the last turn is kept: the updates of this one are taken in as
+    /// they come, also before the turn is seen to start.
+    fn begin_unprompted(&self, cancelled_turn: &mut watch::Receiver<u64>) {
+        cancelled_turn.borrow_and_update();
+        self.hear();
+    }
+
+    /// Takes in an update of the session itself (v2).
+    fn track(&self, update: &v2::SessionUpdate) {
+        let mut tracked = self
+            .tracked
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        tracked.note(update);
+        if let v2::SessionUpdate::StateUpdate(_) = update {
+            self.background.send_replace(tracked.background());
+        }
+    }
+
+    /// The background work of the session that wf may cancel (v2).
+    fn cancellable(&self) -> Vec<Cancellable> {
+        self.tracked
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .cancellable()
+    }
+
     fn take_said(&self) -> String {
         std::mem::take(
             &mut *self
@@ -712,6 +746,14 @@ struct Driver {
     opened: Option<oneshot::Sender<Result<Opened, Error>>>,
     /// Told when the turns are over, so the connection can end.
     done: Option<oneshot::Sender<Result<(), Error>>>,
+    /// Told of the turns the agent takes up by itself (v2).
+    unprompted: mpsc::UnboundedSender<Unprompted>,
+}
+
+/// A turn the agent took up by itself, without a prompt (v2).
+enum Unprompted {
+    Started,
+    Ended(Result<(StopReason, String), Error>),
 }
 
 impl Driver {
@@ -937,6 +979,7 @@ fn client_v2(
                 if ends_a_block_v2(&notification.update, shared) {
                     shared.end_block();
                 }
+                shared.track(&notification.update);
                 if let v2::SessionUpdate::AgentMessageChunk(chunk) = &notification.update
                     && let v2::ContentBlock::Text(text) = &chunk.content
                 {
@@ -1030,7 +1073,37 @@ async fn run_v2(
     let cancel =
         || connection.send_notification(v2::CancelSessionNotification::new(session_id.clone()));
     let mut cancelled_turn = shared.cancel.subscribe();
-    while let Some(turn) = driver.turns.recv().await {
+    loop {
+        // Between turns the agent may take one up by itself.
+        let turn = tokio::select! {
+            turn = driver.turns.recv() => match turn {
+                Some(turn) => turn,
+                None => break,
+            },
+            Some(state) = states.recv() => {
+                if let v2::StateUpdate::Idle(_) = state {
+                    continue;
+                }
+                let _ = driver.unprompted.send(Unprompted::Started);
+                shared.begin_unprompted(&mut cancelled_turn);
+                let stop = shared
+                    .wait(
+                        unprompted_turn_end(states),
+                        &mut cancelled_turn,
+                        cancel,
+                        driver.silence_limit,
+                    )
+                    .await;
+                let failed = stop.is_err();
+                let _ = driver
+                    .unprompted
+                    .send(Unprompted::Ended(stop.map(|stop| (stop, shared.take_said()))));
+                if failed {
+                    break;
+                }
+                continue;
+            }
+        };
         let cancelled_early = shared.begin(&turn, &mut cancelled_turn);
         // States from before the prompt are not about its turn.
         while states.try_recv().is_ok() {}
@@ -1057,7 +1130,44 @@ async fn run_v2(
             break;
         }
     }
+    cancel_background(connection, &session_id, shared).await;
     Ok(())
+}
+
+/// Asks the agent to cancel each thing it runs in the background that it lets wf cancel, so that
+/// nothing it started outlives the conversation. An agent that refuses, as one whose work ended
+/// meanwhile does, is not asked again.
+async fn cancel_background(
+    connection: &acp_v2::ConnectionTo<Agent>,
+    session_id: &v2::SessionId,
+    shared: &Shared,
+) {
+    for cancellable in shared.cancellable() {
+        let _ = match cancellable {
+            Cancellable::Terminal(terminal) => connection
+                .send_request(v2::CancelTerminalRequest::new(session_id.clone(), terminal))
+                .block_task()
+                .await
+                .map(drop),
+            Cancellable::ToolCall(call) => connection
+                .send_request(v2::CancelToolCallRequest::new(session_id.clone(), call))
+                .block_task()
+                .await
+                .map(drop),
+        };
+    }
+}
+
+/// The end of a turn the agent took up by itself: its next `idle`.
+async fn unprompted_turn_end(
+    states: &mut mpsc::UnboundedReceiver<v2::StateUpdate>,
+) -> Result<StopReason, Error> {
+    while let Some(state) = states.recv().await {
+        if let v2::StateUpdate::Idle(idle) = state {
+            return stop_of(idle);
+        }
+    }
+    Err(Error::Ended)
 }
 
 /// The end of a v2 turn: the agent accepted the prompt with its answer, and went `idle` after
@@ -1155,8 +1265,19 @@ pub struct Conversation {
     model: Option<String>,
     protocol: Protocol,
     turns: mpsc::Sender<Turn>,
+    unprompted: mpsc::UnboundedReceiver<Unprompted>,
     shared: Arc<Shared>,
     task: AgentTask,
+}
+
+/// How the agent's work after a turn came to rest, as [`Conversation::settle`] waits for it.
+#[derive(Debug)]
+pub enum Settled {
+    /// Nothing runs in the background, or the agent does not say.
+    Idle,
+    /// The agent took up a turn by itself, as a v2 agent may once its background work is done,
+    /// which ended so, with what it said in it.
+    Turn(StopReason, String),
 }
 
 impl Conversation {
@@ -1165,6 +1286,7 @@ impl Conversation {
         let (turns, incoming) = mpsc::channel::<Turn>(1);
         let (opened, opening) = oneshot::channel();
         let (done, finished) = oneshot::channel();
+        let (unprompted, unprompted_turns) = mpsc::unbounded_channel();
         let shared = Arc::new(Shared {
             transcript: TranscriptWriter::new(Box::new(launch.transcript) as Box<dyn Write + Send>),
             heard_at: Mutex::new(tokio::time::Instant::now()),
@@ -1174,6 +1296,8 @@ impl Conversation {
             said: Mutex::new(String::new()),
             calls: AtomicU64::new(0),
             tool_calls: Mutex::new(HashSet::new()),
+            tracked: Mutex::new(Tracked::default()),
+            background: watch::Sender::new(Background::Unreported),
             unaccepted: AtomicBool::new(false),
             replaying: AtomicBool::new(false),
             cancel: watch::Sender::new(0),
@@ -1188,6 +1312,7 @@ impl Conversation {
             turns: incoming,
             opened: Some(opened),
             done: Some(done),
+            unprompted,
         }));
         let recorder = Arc::clone(&shared);
         let record = Arc::new(move |line: &str, direction: LineDirection| {
@@ -1264,6 +1389,7 @@ impl Conversation {
                 model: opened.model,
                 protocol: opened.protocol,
                 turns,
+                unprompted: unprompted_turns,
                 shared,
                 task,
             }),
@@ -1311,7 +1437,39 @@ impl Conversation {
             cancels_before: *self.shared.cancel.borrow(),
         };
         self.turns.send(turn).await.map_err(|_| Error::Ended)?;
-        answer.await.map_err(|_| Error::Ended)?
+        let reply = answer.await.map_err(|_| Error::Ended)?;
+        // A turn the agent took up by itself ended before this one began.
+        while self.unprompted.try_recv().is_ok() {}
+        reply
+    }
+
+    /// What the agent runs in the background, as its latest state said (v2). It changes with
+    /// each state, also between turns.
+    pub fn background(&self) -> watch::Receiver<Background> {
+        self.shared.background.subscribe()
+    }
+
+    /// Waits, after a turn, while the agent works on by itself: until nothing runs in the
+    /// background any more, or until the agent took up a turn by itself and ended it. The wait for
+    /// background work is not silence; a turn the agent takes up is, as a prompted one.
+    pub async fn settle(&mut self) -> Result<Settled, Error> {
+        let mut background = self.shared.background.subscribe();
+        let mut working = false;
+        loop {
+            tokio::select! {
+                biased;
+                unprompted = self.unprompted.recv() => match unprompted {
+                    Some(Unprompted::Started) => working = true,
+                    Some(Unprompted::Ended(ended)) => {
+                        return ended.map(|(stop, said)| Settled::Turn(stop, said));
+                    }
+                    None => return Err(Error::Ended),
+                },
+                _ = background.wait_for(|background| !background.is_running()), if !working => {
+                    return Ok(Settled::Idle);
+                }
+            }
+        }
     }
 
     /// Asks the agent to stop the turn that is running. The turn then ends with
@@ -1336,8 +1494,10 @@ impl Conversation {
     }
 
     /// Stops the agent and waits until it is gone, at most [`CLOSE_GRACE`]; an agent that takes
-    /// longer is killed.
+    /// longer is killed. A turn that still runs, as one the agent took up by itself, is cancelled,
+    /// and so is what the agent runs in the background and lets wf cancel (v2).
     pub async fn close(mut self) -> Result<(), Error> {
+        self.cancel().cancel();
         drop(self.turns);
         let task = self.task.0.take().expect("the task is there until closed");
         let abort = task.abort_handle();

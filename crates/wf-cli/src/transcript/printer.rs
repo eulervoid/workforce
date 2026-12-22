@@ -18,6 +18,10 @@ use super::{Block, Format, Layout, Transcript, Verbosity};
 /// How long agent text may wait for the rest of its paragraph before it is printed anyway.
 const STALL: SignedDuration = SignedDuration::from_secs(1);
 
+/// The key of the background's running line in [`Printer::shown`], beside the ids of calls and
+/// subagent sessions: ACP ids do not start with a space.
+const BACKGROUND: &str = " background";
+
 /// Whether the session of the transcript still runs, when the reader reaches its end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Session {
@@ -158,7 +162,8 @@ impl Printer {
         out
     }
 
-    /// A running line for each open call, and for each subagent at work, that says something new.
+    /// A running line for each open call, for each subagent at work, and for what runs in the
+    /// background, that says something new.
     fn open_calls(&mut self) -> String {
         // An append-only line cannot tick, so it says nothing of how long the call has run.
         let calls = self
@@ -172,7 +177,17 @@ impl Printer {
                 self.layout.running_subagent(subagent, None),
             )
         });
-        let running: Vec<(String, String)> = calls.chain(subagents).collect();
+        let mut running: Vec<(String, String)> = calls.chain(subagents).collect();
+        // Shown again whenever what runs in the background changes.
+        let background = self.transcript.background();
+        if !background.is_empty() {
+            running.push((
+                BACKGROUND.to_owned(),
+                self.layout.running_background(background),
+            ));
+        } else {
+            self.shown.remove(BACKGROUND);
+        }
         let mut out = String::new();
         for (id, running) in running {
             if self.shown.get(&id) == Some(&running) {
@@ -355,6 +370,44 @@ mod tests {
             serde_json::json!({"sessionUpdate": "tool_call_update", "toolCallId": "1", "status": "in_progress"}),
         ));
         assert_eq!(renderer.caught_up(at(33)), "");
+    }
+
+    #[test]
+    fn background_work_shows_as_running_whenever_it_changes() {
+        let mut renderer = renderer(Format::Raw, Verbosity::Abridged, 80);
+        let idle = |seconds, background: Value| {
+            update(
+                seconds,
+                serde_json::json!({"sessionUpdate": "state_update", "state": "idle", "background": background}),
+            )
+        };
+        for terminal in [("t1", "cargo test"), ("t2", "cargo clippy")] {
+            renderer.render(&update(
+                0,
+                serde_json::json!({"sessionUpdate": "terminal_update", "terminalId": terminal.0, "command": terminal.1}),
+            ));
+        }
+        let both = serde_json::json!([
+            {"type": "terminal", "terminalId": "t1"},
+            {"type": "terminal", "terminalId": "t2"},
+        ]);
+        renderer.render(&idle(1, both.clone()));
+        assert_eq!(
+            plain(&renderer.caught_up(at(1))),
+            "  … 2 in the background: cargo test, cargo clippy\n"
+        );
+        renderer.render(&idle(2, both));
+        assert_eq!(renderer.caught_up(at(2)), "");
+        renderer.render(&idle(
+            3,
+            serde_json::json!([{"type": "terminal", "terminalId": "t2"}]),
+        ));
+        assert_eq!(
+            plain(&renderer.caught_up(at(3))),
+            "  … 1 in the background: cargo clippy\n"
+        );
+        renderer.render(&idle(4, serde_json::json!([])));
+        assert_eq!(renderer.caught_up(at(4)), "");
     }
 
     #[test]

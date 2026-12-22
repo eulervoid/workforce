@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use agent_client_protocol::AcpAgentConfig;
 use wf_harness::{
-    Conversation, Direction, Error, Launch, Model, Opening, Permission, PermissionRequest,
-    Protocol, StopReason, TranscriptEntry,
+    Background, BackgroundKind, BackgroundWork, Conversation, Direction, Error, Launch, Model,
+    Opening, Permission, PermissionRequest, Protocol, Settled, StopReason, TranscriptEntry,
 };
 
 /// Long enough that the fake agent, which answers at once, is never silent for it.
@@ -803,4 +803,163 @@ async fn usage_and_tool_time_count_the_same_in_v1_and_v2() {
         (usage, kinds, commands)
     };
     assert_eq!(without_time(&v2), without_time(&v1));
+}
+
+/// A background command that runs until the file `release` is in the directory of the session,
+/// and ends by itself after half a minute if it never is.
+const UNTIL_RELEASED: &str =
+    "for tick in $(seq 600); do [ -e release ] && exit 0; sleep 0.05; done";
+
+/// The fake agent following `script` in v2.
+async fn start_v2(
+    directory: &tempfile::TempDir,
+    script: &str,
+    transcript: SharedBuffer,
+) -> Conversation {
+    let conversation = Conversation::start(launch(
+        Protocol::V2,
+        scripted_agent(directory, script),
+        directory,
+        transcript,
+    ))
+    .await
+    .unwrap();
+    assert_eq!(conversation.protocol(), Protocol::V2);
+    conversation
+}
+
+#[tokio::test]
+async fn a_turn_that_leaves_work_in_the_background_settles_once_it_is_done() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut conversation = start_v2(
+        &directory,
+        &format!("background {UNTIL_RELEASED}\nsay Tests started."),
+        SharedBuffer::default(),
+    )
+    .await;
+    let (stop_reason, said) = conversation.reply("test").await.unwrap();
+    assert!(matches!(stop_reason, StopReason::EndTurn));
+    assert_eq!(said, "Tests started.");
+    assert_eq!(
+        *conversation.background().borrow(),
+        Background::Reported(vec![BackgroundWork {
+            kind: BackgroundKind::Terminal,
+            title: Some(UNTIL_RELEASED.to_string()),
+        }])
+    );
+    let mut background = conversation.background();
+    let settled = {
+        let settle = conversation.settle();
+        tokio::pin!(settle);
+        // The command runs until released: the conversation is not settled.
+        assert!(
+            tokio::time::timeout(Duration::ZERO, &mut settle)
+                .await
+                .is_err()
+        );
+        std::fs::write(directory.path().join("release"), "").unwrap();
+        tokio::time::timeout(DEADLINE, settle).await
+    };
+    assert!(matches!(
+        settled.expect("the background work ends").unwrap(),
+        Settled::Idle
+    ));
+    assert_eq!(
+        *background.borrow_and_update(),
+        Background::Reported(Vec::new())
+    );
+    conversation.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_turn_the_agent_takes_up_by_itself_is_what_it_settles_with() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut conversation = start_v2(
+        &directory,
+        &format!("background {UNTIL_RELEASED}\nsay Tests started.\nturn\nwake\nsay Tests passed."),
+        SharedBuffer::default(),
+    )
+    .await;
+    conversation.reply("test").await.unwrap();
+    std::fs::write(directory.path().join("release"), "").unwrap();
+    let settled = tokio::time::timeout(DEADLINE, conversation.settle())
+        .await
+        .expect("the agent's own turn ends")
+        .unwrap();
+    let Settled::Turn(stop_reason, said) = settled else {
+        panic!("a turn, not {settled:?}");
+    };
+    assert!(matches!(stop_reason, StopReason::EndTurn));
+    assert_eq!(said, "Tests passed.");
+    // Once that turn is over, nothing runs.
+    let settled = tokio::time::timeout(DEADLINE, conversation.settle())
+        .await
+        .expect("nothing runs")
+        .unwrap();
+    assert!(matches!(settled, Settled::Idle), "{settled:?}");
+    conversation.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn closing_cancels_the_background_work_that_can_be_cancelled() {
+    let directory = tempfile::tempdir().unwrap();
+    let transcript = SharedBuffer::default();
+    let mut conversation = start_v2(
+        &directory,
+        &format!("background echo $$ > pid; {UNTIL_RELEASED}"),
+        transcript.clone(),
+    )
+    .await;
+    conversation.reply("test").await.unwrap();
+    assert!(conversation.background().borrow().is_running());
+    let written = async {
+        loop {
+            if let Ok(pid) = std::fs::read_to_string(directory.path().join("pid"))
+                && let Ok(pid) = pid.trim().parse::<i32>()
+            {
+                return pid;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let pid = tokio::time::timeout(DEADLINE, written)
+        .await
+        .expect("the background command starts");
+    conversation.close().await.unwrap();
+    assert_eq!(
+        sent_methods(&transcript.entries()).last(),
+        Some(&"terminal/cancel")
+    );
+    let gone = async {
+        // SAFETY: signal 0 only asks whether the process is there.
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(DEADLINE, gone)
+        .await
+        .expect("the background command is gone");
+}
+
+#[tokio::test]
+async fn an_agent_that_reports_no_background_work_settles_at_once() {
+    for protocol in BOTH {
+        let directory = tempfile::tempdir().unwrap();
+        let mut conversation = Conversation::start(launch(
+            protocol,
+            scripted_agent(&directory, "say done"),
+            &directory,
+            SharedBuffer::default(),
+        ))
+        .await
+        .unwrap();
+        conversation.reply("go").await.unwrap();
+        assert_eq!(*conversation.background().borrow(), Background::Unreported);
+        let settled = tokio::time::timeout(Duration::ZERO, conversation.settle())
+            .await
+            .expect("settled at once")
+            .unwrap();
+        assert!(matches!(settled, Settled::Idle), "{protocol}: {settled:?}");
+        conversation.close().await.unwrap();
+    }
 }

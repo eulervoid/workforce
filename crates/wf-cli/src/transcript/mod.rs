@@ -27,7 +27,7 @@ use wf_harness::{Decision, Direction, Permission, TranscriptEntry, UsageUpdate};
 
 pub use content::{CallContent, EditChange, FileEdit};
 pub use file::Reader;
-pub use layout::{Format, Layout, Spacing, Verbosity, call_line, terminal_width};
+pub use layout::{Format, Layout, Spacing, Verbosity, background_line, call_line, terminal_width};
 pub use printer::{Printer, Session};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -225,6 +225,9 @@ pub enum Now<'a> {
     /// Waiting for the agent: its turn is open, or a subagent is at work, but nothing is
     /// happening in it.
     Thinking,
+    /// The turn is over, and the agent works on in the background (v2): what runs there, by
+    /// title.
+    Background(&'a [String]),
     /// The turn is over; the agent waits for wf.
     Idle,
 }
@@ -285,6 +288,11 @@ pub struct Transcript {
     chunked: HashSet<String>,
     /// What each terminal of the agent printed, by its id (v2).
     terminals: HashMap<String, String>,
+    /// The title of each terminal, call and subagent the agent named, by its kind and id (v2): a
+    /// terminal's command, a call's or subagent's title.
+    titles: HashMap<(&'static str, String), String>,
+    /// What runs in the background, by title, as the latest state of the session listed it (v2).
+    background: Vec<String>,
     /// Subagents at work, in the order they started.
     subagents: Vec<Subagent>,
     /// The sessions of the subagents that are done: what still comes from them is left out.
@@ -314,6 +322,8 @@ impl Transcript {
             requests: VecDeque::new(),
             chunked: HashSet::new(),
             terminals: HashMap::new(),
+            titles: HashMap::new(),
+            background: Vec::new(),
             subagents: Vec::new(),
             ended_subagents: HashSet::new(),
             usage: None,
@@ -352,7 +362,16 @@ impl Transcript {
         &self.subagents
     }
 
+    /// What the agent runs in the background, by title, as its latest state listed it (v2):
+    /// empty when nothing runs there, or the agent does not say.
+    pub fn background(&self) -> &[String] {
+        &self.background
+    }
+
     pub fn now(&self) -> Now<'_> {
+        if matches!(self.turn, Turn::Closed) && !self.background.is_empty() {
+            return Now::Background(&self.background);
+        }
         if let Some(call) = self.latest_open_call() {
             return Now::Calling(call);
         }
@@ -860,9 +879,17 @@ impl Transcript {
             }
             Some("agent_message") => self.whole_message(at, Thinking::Message, update),
             Some("agent_thought") => self.whole_message(at, Thinking::Thought, update),
-            Some("tool_call" | "tool_call_update") => self.tool(at, update),
+            Some("tool_call" | "tool_call_update") => {
+                self.name("tool_call", update["toolCallId"].as_str(), &update["title"]);
+                self.tool(at, update);
+            }
             Some("tool_call_content_chunk") => self.tool_content_chunk(at, update),
             Some("terminal_update") => {
+                self.name(
+                    "terminal",
+                    update["terminalId"].as_str(),
+                    &update["command"],
+                );
                 if let (Some(id), Some(data)) = (
                     update["terminalId"].as_str(),
                     update["output"]["data"].as_str(),
@@ -881,8 +908,16 @@ impl Transcript {
                         .push_str(&content::terminal_text(data));
                 }
             }
-            Some("state_update") if update["state"] == "idle" => self.idle(at, update),
-            Some("subagent_update") => self.subagent(at, update),
+            Some("state_update") => {
+                self.listed(update.get("background"));
+                if update["state"] == "idle" {
+                    self.idle(at, update);
+                }
+            }
+            Some("subagent_update") => {
+                self.name("subagent", update["sessionId"].as_str(), &update["title"]);
+                self.subagent(at, update);
+            }
             Some("plan") => self.plan(at, &update["entries"]),
             Some("plan_update") if update["plan"]["type"] == "items" => {
                 self.plan(at, &update["plan"]["entries"]);
@@ -895,6 +930,43 @@ impl Transcript {
             Some("config_option_update") => self.model = model(&update["configOptions"]),
             _ => {}
         }
+    }
+
+    /// Takes in the title an upsert gives the terminal, call or subagent `id` of `kind`: one
+    /// left out stays as it is, and `null` clears it (v2).
+    fn name(&mut self, kind: &'static str, id: Option<&str>, title: &Value) {
+        let Some(id) = id else {
+            return;
+        };
+        match title {
+            Value::String(title) => {
+                self.titles.insert((kind, id.to_owned()), title.clone());
+            }
+            Value::Null => {
+                self.titles.remove(&(kind, id.to_owned()));
+            }
+            Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_) => {}
+        }
+    }
+
+    /// The `background` list of a state (v2), each by its title or else by what it is. A state
+    /// without one does not say what runs.
+    fn listed(&mut self, background: Option<&Value>) {
+        let listed = background.and_then(Value::as_array).into_iter().flatten();
+        self.background = listed
+            .map(|work| {
+                let (kind, id, untitled) = match work["type"].as_str() {
+                    Some("terminal") => ("terminal", &work["terminalId"], "a terminal"),
+                    Some("tool_call") => ("tool_call", &work["toolCallId"], "a call"),
+                    Some("subagent") => ("subagent", &work["sessionId"], "a subagent"),
+                    _ => ("", &Value::Null, "other work"),
+                };
+                id.as_str()
+                    .and_then(|id| self.titles.get(&(kind, id.to_owned())))
+                    .cloned()
+                    .unwrap_or_else(|| untitled.to_owned())
+            })
+            .collect();
     }
 
     fn plan(&mut self, at: Timestamp, entries: &Value) {
@@ -1097,6 +1169,59 @@ mod tests {
             json!({"id": 1, "result": {"stopReason": "end_turn"}}),
         ));
         assert!(matches!(transcript.now(), Now::Idle));
+    }
+
+    #[test]
+    fn background_work_is_named_by_its_upserts_and_is_what_happens_after_the_turn() {
+        let idle = |seconds, background: Value| {
+            update(
+                seconds,
+                json!({"sessionUpdate": "state_update", "state": "idle", "background": background}),
+            )
+        };
+        let mut transcript = fold(&[
+            prompt(0, "1", "Test it"),
+            update(
+                1,
+                json!({"sessionUpdate": "terminal_update", "terminalId": "t1", "command": "cargo test"}),
+            ),
+            update(
+                1,
+                json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "title": "Watch src"}),
+            ),
+            update(
+                2,
+                json!({"sessionUpdate": "state_update", "state": "running", "background": [{"type": "terminal", "terminalId": "t1"}]}),
+            ),
+        ]);
+        assert_eq!(transcript.background(), ["cargo test"]);
+        // While the turn runs, what it does shows.
+        assert!(matches!(transcript.now(), Now::Calling(call) if call.title == "Watch src"));
+        transcript.push(&idle(
+            3,
+            json!([
+                {"type": "terminal", "terminalId": "t1"},
+                {"type": "tool_call", "toolCallId": "c1"},
+                {"type": "terminal", "terminalId": "t9"},
+            ]),
+        ));
+        let Now::Background(titles) = transcript.now() else {
+            panic!("work in the background");
+        };
+        assert_eq!(titles, ["cargo test", "Watch src", "a terminal"]);
+        assert_eq!(
+            background_line(titles),
+            "3 in the background: cargo test, Watch src, a terminal"
+        );
+        transcript.push(&idle(4, json!([])));
+        assert!(matches!(transcript.now(), Now::Idle));
+        transcript.push(&idle(5, json!([{"type": "terminal", "terminalId": "t1"}])));
+        // A state that leaves the list out does not say what runs.
+        transcript.push(&update(
+            6,
+            json!({"sessionUpdate": "state_update", "state": "idle"}),
+        ));
+        assert!(transcript.background().is_empty());
     }
 
     #[test]

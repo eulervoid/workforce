@@ -19,6 +19,12 @@
 //!   v2 the agent itself cancels the request it waits on, with `$/cancel_request`.
 //! - `permission <command>`: asks to run the command.
 //! - `subagent <text>`: a subagent in a session of its own says the text and goes idle (v2).
+//! - `background <command>`: runs the command with `sh -c` in a terminal of its own and goes on
+//!   without waiting for it. From then on every state lists what runs in the background (v2),
+//!   and the terminal advertises `capabilities.cancel`: `terminal/cancel` kills it. Once it
+//!   exits the agent says so, and goes `idle` again with the shorter list.
+//! - `wake`, as the first operation of a turn: the agent takes the turn up by itself once a
+//!   background command exits, without a prompt (v2).
 //! - `hang`: does nothing until the turn is cancelled, then ends it `cancelled`.
 //! - `crash`: exits with an error.
 //! - `login`: fails the turn with `Authentication required`, as a harness whose login lapsed.
@@ -45,6 +51,7 @@
 //! `FAKE_AGENT_DESCRIPTORS` names a file it writes the descriptors it holds to when it starts, one
 //! per line. It tells on its standard error that it got a prompt.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -277,10 +284,17 @@ struct Session<'a> {
     tool_calls: usize,
     /// Requests that are never answered, kept so that they stay open.
     unanswered: Vec<oneshot::Sender<Result<Value, Error>>>,
+    /// The background commands that run, by terminal id, with their process id; `None` until
+    /// one was started, and the states do not list them.
+    background: Option<BTreeMap<String, u32>>,
+    terminals: usize,
+    /// Tells the id of each background terminal whose command exited.
+    exited: mpsc::UnboundedSender<String>,
 }
 
 impl Script {
     async fn run(&self, connection: Connection, mut incoming: mpsc::UnboundedReceiver<Incoming>) {
+        let (exited, mut exits) = mpsc::unbounded_channel();
         let mut session = Session {
             script: self,
             connection,
@@ -291,9 +305,18 @@ impl Script {
             messages: 0,
             tool_calls: 0,
             unanswered: Vec::new(),
+            background: None,
+            terminals: 0,
+            exited,
         };
-        while let Some(message) = incoming.recv().await {
-            session.receive(message, &mut incoming).await;
+        loop {
+            tokio::select! {
+                message = incoming.recv() => match message {
+                    Some(message) => session.receive(message, &mut incoming).await,
+                    None => break,
+                },
+                Some(terminal) = exits.recv() => session.exited(&terminal, &mut incoming).await,
+            }
         }
     }
 }
@@ -330,7 +353,69 @@ impl Session<'_> {
                 .as_object_mut()
                 .unwrap()
                 .extend(state.as_object().unwrap().clone());
+            if let Some(background) = &self.background {
+                update["background"] = background
+                    .keys()
+                    .map(|terminal| json!({"type": "terminal", "terminalId": terminal}))
+                    .collect();
+            }
             self.update(&self.id, update);
+        }
+    }
+
+    /// Starts `command` in a background terminal.
+    fn start_background(&mut self, command: &str) {
+        self.terminals += 1;
+        let terminal = format!("term-{}", self.terminals);
+        let mut child = Command::new("sh")
+            .args(["-c", command])
+            .current_dir(&self.directory)
+            .spawn()
+            .unwrap();
+        self.background
+            .get_or_insert_default()
+            .insert(terminal.clone(), child.id());
+        if self.version() == Version::V2 {
+            self.update(
+                &self.id,
+                json!({
+                    "sessionUpdate": "terminal_update", "terminalId": terminal,
+                    "command": command, "capabilities": {"cancel": {}},
+                }),
+            );
+        }
+        let exited = self.exited.clone();
+        std::thread::spawn(move || {
+            let _ = child.wait();
+            let _ = exited.send(terminal);
+        });
+    }
+
+    /// A background command exited: the agent says so, and takes up a turn by itself if the
+    /// script says `wake`.
+    async fn exited(&mut self, terminal: &str, incoming: &mut mpsc::UnboundedReceiver<Incoming>) {
+        if let Some(background) = &mut self.background {
+            background.remove(terminal);
+        }
+        if self.version() == Version::V1 {
+            return;
+        }
+        self.update(
+            &self.id,
+            json!({
+                "sessionUpdate": "terminal_update", "terminalId": terminal,
+                "exitStatus": {"exitCode": 0}, "capabilities": null,
+            }),
+        );
+        if self.next_operation() == Some("wake") {
+            self.done += 1;
+            self.keep_progress();
+            self.state(json!({"state": "running"}));
+            if let Some(stop) = self.turn(incoming).await {
+                self.end(stop, None);
+            }
+        } else {
+            self.state(json!({"state": "idle"}));
         }
     }
 
@@ -435,6 +520,21 @@ impl Session<'_> {
                 reply(Ok(json!({})));
             }
             "session/cancel" if !self.unanswered.is_empty() => std::process::exit(0),
+            "terminal/cancel" => {
+                let running = params["terminalId"]
+                    .as_str()
+                    .and_then(|terminal| self.background.as_ref()?.get(terminal));
+                match running {
+                    Some(process) => {
+                        Command::new("kill")
+                            .arg(process.to_string())
+                            .status()
+                            .unwrap();
+                        reply(Ok(json!({})));
+                    }
+                    None => reply(Err(Error::invalid_params())),
+                }
+            }
             _ => reply(Err(Error::method_not_found())),
         }
     }
@@ -532,6 +632,9 @@ impl Session<'_> {
             match name {
                 "say" => self.say(rest),
                 "tool" => self.tool_call(rest),
+                "background" => self.start_background(rest),
+                // The background command exited before the turn was prompted.
+                "wake" => {}
                 "commands" => self.update(
                     &self.id,
                     json!({

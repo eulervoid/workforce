@@ -225,6 +225,23 @@ impl Layout {
         )
     }
 
+    /// What shows while the agent works on in the background, after its turn:
+    /// `… 2 in the background: cargo test, Watch src`.
+    pub fn running_background(&self, titles: &[String]) -> String {
+        let glyph = "…";
+        let room = self
+            .width
+            .saturating_sub(MARGIN + display_width(glyph) + 1)
+            .max(10);
+        let line = cut(&background_line(titles), room);
+        format!(
+            "{}{} {}\n",
+            " ".repeat(MARGIN),
+            self.styled(glyph, theme::text_dimmed()),
+            self.styled(&line, theme::text_dimmed())
+        )
+    }
+
     /// `✓ Subagent  Read the tests  2 calls   4.1s`, and in full what it did, under it.
     fn subagent(&self, title: &str, blocks: &[Block], end: &SubagentEnd) -> String {
         let (glyph, right, style) = match end {
@@ -993,6 +1010,18 @@ pub fn call_line(call: &ToolCall) -> String {
         &call.name
     };
     format!("{name}  {}", first_line(&summary(call, name)))
+}
+
+/// `2 in the background: cargo test, Watch src`: what the agent runs in the background, by
+/// title, for a list of sessions.
+pub fn background_line(titles: &[String]) -> String {
+    let count = titles.len();
+    let titles = titles
+        .iter()
+        .map(|title| first_line(title))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("{count} in the background: {titles}")
 }
 
 /// Whether a call is still open, which decides how much of its command its header shows.

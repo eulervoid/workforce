@@ -580,6 +580,9 @@ pub(super) fn activity(app: &App, session: &SessionInfo) -> Option<Line<'static>
         }
         Now::Writing(text) => format!("  {text}"),
         Now::Thinking => format!("  {spinner} thinking"),
+        Now::Background(titles) => {
+            format!("  {spinner} {}", transcript::background_line(titles))
+        }
         Now::Idle => return None,
     };
     Some(Line::from(line).themed(theme::text_dimmed()))
