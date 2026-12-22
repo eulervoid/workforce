@@ -10,13 +10,13 @@ use wf_core::session::Outcome;
 
 use super::lists::{age, cut_spans};
 use super::{KeysAt, Themed, accent, ansi_text, highlight, highlight_ends, themed};
-use crate::dashboard::app::{App, Scroll, Spot, Status, Tab, Target};
+use crate::dashboard::app::{App, FinishedTasks, Scroll, Spot, Status, Tab, Target};
 use crate::dashboard::hint::{
     ALLOW, ANSWER, ANSWER_IN_EDITOR, ARCHIVE, BACK, CHANGE, CHANGE_FILTER, CLEAR_FILTER, COMMENT,
-    DENY, DIFF, DROP, EDIT, EDIT_MARKED, EXTEND, FILE, FILTER, FOLD, FOLLOW, FULL, GROUP, Hint,
-    ITEM, JUMP_BACK, KEYS, MARK, MARK_OVER, MARK_READ, MOVE, MOVE_MARKED, NEW_ITEM, NEXT_SESSION,
-    OPEN, OPEN_DIFF, OPEN_SESSION, PAGER, PRIORITY, PULL_REQUEST, READINESS, REVIEW,
-    REVIEW_IN_DIFF, SCROLL, SELECT, UNMARK, UNSELECT, WORK_AT,
+    DENY, DIFF, DROP, EDIT, EDIT_MARKED, EXTEND, FILE, FILTER, FOLD, FOLLOW, FULL, GROUP,
+    HIDE_FINISHED, Hint, ITEM, JUMP_BACK, KEYS, MARK, MARK_OVER, MARK_READ, MOVE, MOVE_MARKED,
+    NEW_ITEM, NEXT_SESSION, OPEN, OPEN_DIFF, OPEN_SESSION, PAGER, PRIORITY, PULL_REQUEST,
+    READINESS, REVIEW, REVIEW_IN_DIFF, SCROLL, SELECT, SHOW_FINISHED, UNMARK, UNSELECT, WORK_AT,
 };
 use crate::dashboard::snapshot::Detail;
 use crate::dashboard::snapshot::{InView, InboxEntry, MovedBack, SessionInfo};
@@ -584,6 +584,12 @@ fn hints(app: &App) -> Vec<Hint> {
         (Tab::Log, None) => &[FILTER, SCROLL],
         (Tab::Agents, None) => &[OPEN, MOVE],
     };
+    if app.tab == Tab::Items && opened.is_none() && app.marked_items().is_empty() {
+        acts.push(match app.items.finished {
+            FinishedTasks::Shown => HIDE_FINISHED,
+            FinishedTasks::Hidden => SHOW_FINISHED,
+        });
+    }
     // What follows what is added, once scrolled away from its end.
     let followed = match (app.tab, opened) {
         (_, Some(opened)) => match opened.detail {

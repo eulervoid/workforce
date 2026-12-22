@@ -14,7 +14,8 @@ use super::chrome::button;
 use super::{KeysAt, SPINNER, Themed, accent, list_top, selection_bar, themed};
 use crate::cli::{TaskGrouping, TaskOrder};
 use crate::dashboard::app::{
-    AgentRow, App, ClickableList, FirstRow, Heading, ItemRow, NowRow, Spot, Target, drafts_label,
+    AgentRow, App, ClickableList, FinishedTasks, FirstRow, Heading, ItemRow, NowRow, Spot, Target,
+    drafts_label,
 };
 use crate::dashboard::snapshot::{
     AgentInfo, InboxEntry, MentionEntry, Mentioned, MergingEntry, Place, SessionInfo,
@@ -821,9 +822,10 @@ fn device_line(device: &DeviceStatus, names: usize, now_ms: u64) -> Line<'static
     }
 }
 
-/// `by state · sorted by merge · only ready`: how the items are grouped, ordered and filtered by
-/// readiness. The footer shows the text filter.
-pub(super) fn items_heading(app: &App) -> Line<'static> {
+/// `by state · sorted by merge · only ready · finished hidden`: how the items are grouped and
+/// ordered, and which are left out, wrapped between its parts to `width`. The footer shows the
+/// text filter.
+pub(super) fn items_heading(app: &App, width: u16) -> Vec<Line<'static>> {
     let grouping = match app.items.grouping {
         TaskGrouping::State => "state",
         TaskGrouping::Lane => "lane",
@@ -842,13 +844,36 @@ pub(super) fn items_heading(app: &App) -> Line<'static> {
     if let Some(readiness) = app.items.readiness.name() {
         parts.push(format!("only {readiness}"));
     }
+    match app.items.finished {
+        FinishedTasks::Shown => {}
+        FinishedTasks::Hidden => parts.push("finished hidden".to_owned()),
+    }
     if !app.items.marked.is_empty() {
         parts.push(format!("{} marked", app.items.marked.len()));
     }
-    Line::from(format!(" {}", parts.join(" · "))).themed(theme::text_dimmed())
+    // Up to the edge, so that `finished hidden` fits beside the detail in a window 120 wide.
+    wrapped_parts(parts, usize::from(width).saturating_sub(1))
 }
 
-pub(super) fn item_row_lines(
+/// `parts` with ` · ` between them, in as many dimmed lines of `room` columns as they take.
+fn wrapped_parts(parts: Vec<String>, room: usize) -> Vec<Line<'static>> {
+    let mut lines: Vec<String> = Vec::new();
+    for part in parts {
+        match lines.last_mut() {
+            Some(line) if text::display_width(line) + 3 + text::display_width(&part) <= room => {
+                line.push_str(" · ");
+                line.push_str(&part);
+            }
+            Some(_) | None => lines.push(part),
+        }
+    }
+    lines
+        .into_iter()
+        .map(|line| Line::from(format!(" {line}")).themed(theme::text_dimmed()))
+        .collect()
+}
+
+fn item_row_lines(
     app: &App,
     item: &ItemSummary,
     indent: &'static str,
@@ -865,6 +890,13 @@ pub(super) fn item_row_lines(
         Span::raw(" "),
         Span::raw(item.title.clone()),
     ];
+    let right = annotations(app, item);
+    let right = (!right.is_empty()).then(|| Line::from(right));
+    row.lines(first, right, Vec::new())
+}
+
+/// `✎ 2 drafts blocked 0/5 P2`: what the row of a task says at its right end.
+fn annotations(app: &App, item: &ItemSummary) -> Vec<Span<'static>> {
     let mut annotations: Vec<String> = drafts_note(app, item.id).into_iter().collect();
     match item.readiness {
         Some(Readiness::Blocked) => annotations.push("blocked".to_owned()),
@@ -886,8 +918,7 @@ pub(super) fn item_row_lines(
         }
         right.push(themed(priority.to_string(), theme::priority(priority)));
     }
-    let right = (!right.is_empty()).then(|| Line::from(right));
-    row.lines(first, right, Vec::new())
+    right
 }
 
 /// `held: bundle draft`, `held: workforce`: what holds a task.
@@ -987,22 +1018,10 @@ pub(super) fn bundle_row_lines(bundle: &BundleSummary, row: RowLines) -> Vec<Lin
 /// `this week: 5 done · 3h05m start to done · 2 of 9 attempts failed · 0.5 change requests a
 /// merge`, leaving out what there is nothing to say about, wrapped between its parts to `width`.
 pub(super) fn stats_lines(stats: &ProjectStats, width: u16) -> Vec<Line<'static>> {
-    let parts = render::this_week(stats);
-    let room = usize::from(width).saturating_sub(2);
-    let mut lines: Vec<String> = Vec::new();
-    for part in parts {
-        match lines.last_mut() {
-            Some(line) if line.chars().count() + 3 + part.chars().count() <= room => {
-                line.push_str(" · ");
-                line.push_str(&part);
-            }
-            Some(_) | None => lines.push(part),
-        }
-    }
-    lines
-        .into_iter()
-        .map(|line| Line::from(format!(" {line}")).themed(theme::text_dimmed()))
-        .collect()
+    wrapped_parts(
+        render::this_week(stats),
+        usize::from(width).saturating_sub(2),
+    )
 }
 
 /// `claude-code · opus`
@@ -1095,8 +1114,12 @@ pub(super) fn agents_lines(app: &App, width: u16) -> ListText {
 pub(super) fn items_lines(app: &App, width: u16) -> ListText {
     let selected = app.items.list.selection.get();
     let mut list = ListText::default();
-    list.push(items_heading(app));
-    for group in app.item_groups() {
+    for line in items_heading(app, width) {
+        list.push(line);
+    }
+    let groups = app.item_groups();
+    let nothing_listed = groups.is_empty();
+    for group in groups {
         list.push(Line::default());
         let indent = match group.heading {
             Heading::Named(name) => {
@@ -1119,11 +1142,14 @@ pub(super) fn items_lines(app: &App, width: u16) -> ListText {
             );
         }
     }
-    if list.lines.len() == 1 {
+    if nothing_listed {
         let empty = if app.items_filtered() {
             " no items match"
         } else {
-            " no items"
+            match app.items.finished {
+                FinishedTasks::Shown => " no items",
+                FinishedTasks::Hidden => " no unfinished items",
+            }
         };
         list.push(Line::from(empty).themed(theme::text_dimmed()));
     }
