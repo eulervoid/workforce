@@ -52,6 +52,12 @@ fn one_item_key(code: KeyCode) -> Option<&'static str> {
     })
 }
 
+/// Whether `key` is pressed with a modifier other than shift, such as ctrl or alt: another key than
+/// the one without it.
+fn is_chord(key: KeyEvent) -> bool {
+    !key.modifiers.difference(KeyModifiers::SHIFT).is_empty()
+}
+
 /// Which way a key that extends the marks moves the cursor: `J`/`K` and shift ↓/↑.
 #[expect(
     clippy::wildcard_enum_match_arm,
@@ -75,6 +81,9 @@ impl App {
     pub fn key(&mut self, key: KeyEvent) -> Option<Effect> {
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
             return Some(Effect::Quit);
+        }
+        if is_chord(key) && !self.is_bound_chord(key) {
+            return None;
         }
         self.unconfirmed_allow = None;
         self.moved_back.clear();
@@ -110,9 +119,7 @@ impl App {
             Acted::Unhandled => {}
         }
         match key.code {
-            KeyCode::Char('o') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                self.jump_back();
-            }
+            KeyCode::Char('o') if is_chord(key) => self.jump_back(),
             KeyCode::Char('q') => return Some(Effect::Quit),
             // In a transcript, `n` goes to the next session.
             KeyCode::Char('n') if self.list_has_keys() => {
@@ -147,6 +154,30 @@ impl App {
             _ => self.list_key(key),
         }
         None
+    }
+
+    /// Whether a chord does something here: `ctrl+o` goes back from a link, and a text being typed
+    /// takes those that edit it, and `ctrl+g`. `ctrl+c` quits wherever it is pressed.
+    fn is_bound_chord(&self, key: KeyEvent) -> bool {
+        match &self.prompt {
+            None => key.code == KeyCode::Char('o') && key.modifiers == KeyModifiers::CONTROL,
+            Some(
+                Prompt::Filter { .. }
+                | Prompt::Answer { .. }
+                | Prompt::Comment { .. }
+                | Prompt::LineComment { .. }
+                | Prompt::Set(_),
+            ) => !matches!(
+                key.code,
+                KeyCode::Enter | KeyCode::Esc | KeyCode::Up | KeyCode::Down
+            ),
+            Some(
+                Prompt::Verdict { .. }
+                | Prompt::Choose(_)
+                | Prompt::Stop { .. }
+                | Prompt::Keys { .. },
+            ) => false,
+        }
     }
 
     /// `H` or `L`: one step of a wide window from the split towards the whole window for

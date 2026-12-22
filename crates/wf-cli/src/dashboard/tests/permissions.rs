@@ -1,8 +1,8 @@
 //! Dashboard tests: permissions.
 
 use super::support::*;
-use crate::dashboard::app::{App, CONFIRM_LASTS_MS, Tab};
-use ratatui::crossterm::event::KeyCode;
+use crate::dashboard::app::{App, CONFIRM_LASTS_MS, Prompt, Tab};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::Modifier;
 use wf_harness::Permission;
 
@@ -139,4 +139,39 @@ fn an_inactive_tab_under_the_pointer_is_drawn_stronger_than_the_others() {
     assert!(!app.hover(items + 3, row));
     assert!(app.hover(items, row + 3));
     assert!(modifiers(&mut app, items).contains(Modifier::DIM));
+}
+
+#[test]
+fn a_chord_that_is_not_bound_answers_nothing() {
+    let chords = |key| {
+        [KeyModifiers::CONTROL, KeyModifiers::ALT]
+            .map(|modifiers| KeyEvent::new(KeyCode::Char(key), modifiers))
+    };
+    let mut app = app();
+    let before = screen(&mut app, 60, 24);
+    for key in ('a'..='z').filter(|key| !['c', 'o'].contains(key)) {
+        for chord in chords(key) {
+            assert_eq!(app.key(chord), None, "{chord:?}");
+            assert_eq!(screen(&mut app, 60, 24), before, "{chord:?}");
+        }
+    }
+    // Nor does one answer the question in the footer, or send the text typed there.
+    press(&mut app, KeyCode::Char('j'));
+    press(&mut app, KeyCode::Char('j'));
+    press(&mut app, KeyCode::Char('v'));
+    for chord in chords('a').into_iter().chain(chords('r')) {
+        assert_eq!(app.key(chord), None, "{chord:?}");
+        assert!(matches!(app.prompt, Some(Prompt::Verdict { .. })));
+    }
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Char('c'));
+    type_text(&mut app, "Half a thought");
+    let alt_enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT);
+    assert_eq!(app.key(alt_enter), None);
+    // Those that edit the text still do.
+    app.key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL));
+    let Some(Prompt::Comment { input, .. }) = &app.prompt else {
+        panic!("{:?}", app.prompt);
+    };
+    assert_eq!(input.value(), "Half a ");
 }
