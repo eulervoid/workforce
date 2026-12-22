@@ -2211,10 +2211,10 @@ wf work submit
     let mut world = World::new(script).await;
     world.machine_config("[acp]\nprotocol = \"v1\"\n");
     let item = world.wf.add(&["--title", "Opened in v1"]);
-    start_session(&world, &item);
+    let session = start_session(&world, &item);
     world
         .wait("the first turn", |world| {
-            world.transcript(&item).contains("started")
+            sent_to_agent(world, &session, "session/prompt") == 1
         })
         .await;
     world.halt().await;
@@ -2567,10 +2567,10 @@ async fn a_session_whose_agent_cannot_reopen_it_is_interrupted_after_a_restart()
     // In v2 the fake agent always offers to resume.
     world.machine_config("[acp]\nprotocol = \"v1\"\n");
     let item = world.wf.add(&["--title", "Lost on restart"]);
-    start_session(&world, &item);
+    let session = start_session(&world, &item);
     world
         .wait("the first turn", |world| {
-            world.transcript(&item).contains("started")
+            sent_to_agent(world, &session, "session/prompt") == 1
         })
         .await;
     world.restart().await;
@@ -6509,4 +6509,155 @@ async fn a_v2_agent_that_reports_no_background_work_is_nudged_and_released_as_be
     assert!(sent_to_agent(&world, &session, "session/prompt") > 1);
     assert!(world.log.contains("speaks ACP v2"));
     assert!(!world.log.contains("in the background"));
+}
+
+/// The transcript of `session` as it is on disk.
+fn transcript_file(world: &World, session: &str) -> String {
+    let (_, workforce) = wf_cli::workspace::find_workforce(&world.wf.repository).unwrap();
+    let path = wf_daemon::DataDir::new(world.wf.data.join("workforce"))
+        .transcript(&workforce, session.parse().unwrap());
+    std::fs::read_to_string(path).unwrap()
+}
+
+/// What the machine config of the scrubbing tests gives agents: a key that is made up, and a value
+/// that is no secret.
+const KEYS: &str = "\
+[environment]
+set = { DEPLOY_KEY = 'no-real-key-0001', CACHE_NAME = 'shared-cache-0001' }
+not_secret = ['CACHE_NAME']
+
+[scrub]
+exceptions = ['desk@lovelace\\.dev']
+
+[[scrub.pattern]]
+kind = 'customer'
+regex = 'CUST-[0-9]+'
+";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn keys_and_personal_data_are_scrubbed_from_the_transcript_and_what_an_agent_writes() {
+    let world = World::new(
+        "\
+say $DEPLOY_KEY is no-real-key-0001, $CACHE_NAME is shared-cache-0001.
+tool curl -H 'X-Key: no-real-key-0001' for CUST-17
+sh echo no-real-key-0001 > key.txt && git add key.txt && git commit --quiet -m Key
+wf comment {item} \"Ask ann@lovelace.dev or desk@lovelace.dev about no-real-key-0001\"
+wf task add --draft --title \"Call ann@lovelace.dev\"
+usage 100 20 0.25
+wf work submit --note \"Works with bm8tcmVhbC1rZXktMDAwMQ==\"
+",
+    )
+    .await;
+    world.machine_config(KEYS);
+    let item = world.wf.add(&["--title", "Use the key"]);
+    world
+        .wf
+        .run(&["comment", short(&item), "Mail ann@lovelace.dev when done"]);
+    let session = start_session(&world, &item);
+    world.ended_session().await;
+    world
+        .wait("the count of the session", |world| {
+            logged_events(world)
+                .iter()
+                .any(|event| matches!(event.content.body, EventBody::SessionUsage(_)))
+        })
+        .await;
+
+    let file = transcript_file(&world, &session);
+    for secret in ["no-real-key-0001", "bm8tcmVhbC1rZXktMDAwMQ", "CUST-17"] {
+        assert!(!file.contains(secret), "{secret} in {file}");
+    }
+    let shown = world.transcript(&item);
+    for text in [
+        "$DEPLOY_KEY is [redacted: value of DEPLOY_KEY], $CACHE_NAME is shared-cache-0001.",
+        "[redacted: customer]",
+    ] {
+        assert!(shown.contains(text), "{text} in {shown}");
+    }
+
+    let texts: Vec<String> = logged_events(&world)
+        .into_iter()
+        .filter_map(|event| {
+            if let EventBody::Commented(comment) = event.content.body {
+                Some(comment.text)
+            } else if let EventBody::TaskCreated(created) = event.content.body {
+                Some(created.title)
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            "Use the key",
+            "Mail ann@lovelace.dev when done",
+            "Ask [redacted: e-mail address] or desk@lovelace.dev about \
+             [redacted: value of DEPLOY_KEY]",
+            "Call [redacted: e-mail address]",
+            "Works with [redacted: value of DEPLOY_KEY]",
+        ]
+    );
+
+    // The work is the code, and stays.
+    world
+        .wait("the merge", |world| world.item(&item)["state"] == "done")
+        .await;
+    let diff = world.wf.run(&["task", "diff", short(&item)]);
+    assert!(diff.contains("+no-real-key-0001"), "{diff}");
+
+    // What was scrubbed from the log is counted beside what was from the transcript.
+    let from_log: Vec<Value> = file
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|line| line["message"]["wrote"].is_string())
+        .map(|line| line["scrubbed"].clone())
+        .collect();
+    assert_eq!(
+        from_log,
+        [
+            serde_json::json!({"e-mail address": 1, "value of DEPLOY_KEY": 1}),
+            serde_json::json!({"e-mail address": 1}),
+            serde_json::json!({"value of DEPLOY_KEY": 1}),
+        ]
+    );
+    let detail = world.wf(&["session", "show", &session]);
+    let count = |kind: &str| detail["scrubbed"][kind].as_u64().unwrap();
+    assert_eq!(count("customer"), 1, "{detail}");
+    assert!(count("value of DEPLOY_KEY") > 2, "{detail}");
+    assert!(count("e-mail address") > 2, "{detail}");
+    let printed = world.wf.run(&["session", "show", &session]);
+    assert!(printed.contains("1 × customer"), "{printed}");
+    assert!(!printed.contains("no-real-key"), "{printed}");
+
+    let usage = &world.item(&item)["stats"]["usage"];
+    assert_eq!(usage["tool_calls"], 1, "{usage}");
+    assert_eq!(usage["cost"]["USD"], 250_000, "{usage}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_resumed_session_goes_on_in_a_scrubbed_transcript() {
+    let mut world = World::new(
+        "say One no-real-key-0001.\nhang\nturn\nsay Two no-real-key-0001.\nwf work release --note done\n",
+    )
+    .await;
+    world.machine_config(KEYS);
+    let item = world.wf.add(&["--title", "Go on"]);
+    let session = start_agent(&world, &item).await;
+    world
+        .wait("the first prompt", |world| {
+            sent_to_agent(world, &session, "session/prompt") == 1
+        })
+        .await;
+    world.restart().await;
+    let ended = world.ended_session().await;
+    assert_eq!(ended["id"], session.as_str());
+    let shown = world.transcript(&item);
+    for text in [
+        "One [redacted: value of DEPLOY_KEY].",
+        "Two [redacted: value of DEPLOY_KEY].",
+    ] {
+        assert!(shown.contains(text), "{text} in {shown}");
+    }
+    assert!(!transcript_file(&world, &session).contains("no-real-key"));
 }

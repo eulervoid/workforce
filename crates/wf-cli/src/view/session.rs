@@ -9,6 +9,7 @@ use wf_core::item::TaskEntry;
 use wf_core::resolve::MentionTarget;
 use wf_core::session::{EndReason, Session, SessionRole};
 use wf_core::state::{AgentDefinition, State};
+use wf_scrub::ScrubCounts;
 
 use super::item::{StepsView, steps_view};
 use super::{mention_label, timestamp};
@@ -186,6 +187,10 @@ pub struct SessionDetail {
     /// The comment written as the session ended, which says why: what failed, or the note of a
     /// submission or a release.
     pub because: Option<String>,
+    /// How often each kind of key or personal data was scrubbed from the transcript of the session
+    /// and from what its agent wrote into the log; `None` when the transcript is not on this
+    /// machine.
+    pub scrubbed: Option<ScrubCounts>,
 }
 
 /// Live sessions first, then the others, each the newest first. `model_of` tells the model a
