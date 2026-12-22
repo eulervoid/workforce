@@ -244,7 +244,8 @@ apply to:
   members can still read them. Replace a key that is in one;
 * what the harness keeps itself, in `~/.local/share/workforce/harness`, which stays on this machine.
 
-Text an agent writes shows up in its transcript line by line, as a key may come in two parts.
+Text an agent writes shows up in its transcript line by line, as a key may come in two parts; a line
+it has not ended shows up once it does something else.
 
 `[scrub]` adds forms of your own, and exceptions:
 
