@@ -1,6 +1,7 @@
 //! The state of the dashboard and what keys and the mouse do to it. Pure: what a key asks of the
 //! workforce comes back as an [`Effect`], which the loop carries out.
 
+use crate::report::Report;
 use std::collections::{BTreeSet, HashMap};
 
 use jiff::civil::Date;
@@ -616,13 +617,13 @@ impl App {
 
     /// Says why the workforce could not be read, unless an action's failure is still unseen.
     pub fn refresh_failed(&mut self, error: &anyhow::Error) {
-        self.fail_quietly(Status::RefreshFailed(format!("{error:#}")));
+        self.fail_quietly(Status::RefreshFailed(Report::of(error).footer()));
     }
 
     /// Says why a transcript could not be read, unless an action's failure is still unseen.
     pub fn transcript_failed(&mut self, error: &anyhow::Error) {
         self.fail_quietly(Status::TranscriptFailed {
-            error: format!("{error:#}"),
+            error: Report::of(error).footer(),
             at_ms: self.snapshot.now_ms,
         });
     }
@@ -643,7 +644,7 @@ impl App {
     /// Says why an action failed, at `now_ms`.
     pub fn action_failed(&mut self, error: &anyhow::Error, now_ms: u64) {
         self.status = Some(Status::ActionFailed {
-            error: format!("{error:#}"),
+            error: Report::of(error).footer(),
             at_ms: now_ms,
         });
     }

@@ -14,10 +14,7 @@ use serde::{Serialize, de::DeserializeOwned};
 pub enum EncodingError {
     #[error("canonical encoding failed")]
     Postcard(#[from] postcard::Error),
-    #[error(
-        "an event of version {0}, written by an older wf: export the workforce with that version \
-         and sign it again with `wf import --resign <export.jsonl>`"
-    )]
+    #[error("an event of version {0}, written by an older wf")]
     OlderEvent(u16),
     #[error("an event of version {0}, written by a newer wf")]
     NewerEvent(u16),

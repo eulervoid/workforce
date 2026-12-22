@@ -22,6 +22,7 @@ use crate::id::{BundleId, CommentId, EventId, HashId, ItemId, SessionId, TaskId,
 use crate::identity::{Actor, AgentId, DeviceKey, PrincipalKey, Role, Signed};
 use crate::item::{BundleState, TaskState};
 use crate::name::{Handle, LaneName, RecoveryLevelName, ReviewLevelName};
+use crate::remedy::{Remedy, Step};
 use crate::review::ReviewStatus;
 use crate::session::{EndReason, SessionRole, Verdict};
 use crate::state::{
@@ -195,11 +196,11 @@ impl std::fmt::Display for OneOf {
 /// A rule the author must satisfy before signing, checked against the author's current view.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum PolicyViolation {
-    #[error("unknown item {0}")]
+    #[error("unknown item #{}", .0.short())]
     UnknownItem(ItemId),
-    #[error("unknown task {0}")]
+    #[error("unknown task #{}", .0.short())]
     UnknownTask(TaskId),
-    #[error("unknown bundle {0}")]
+    #[error("unknown bundle #{}", .0.short())]
     UnknownBundle(BundleId),
     #[error("a task is created `open` or `draft`, not `{0}`")]
     CreatedInState(TaskState),
@@ -207,7 +208,7 @@ pub enum PolicyViolation {
     BundleCreatedInState(BundleState),
     #[error("an agent creates a bundle as a draft; the principal opens it")]
     AgentOpensBundle,
-    #[error("#{} is archived; unarchive it to add tasks to it", .0.short())]
+    #[error("#{} is archived, so no tasks can be added to it", .0.short())]
     BundleArchived(BundleId),
     #[error("a task needs a priority")]
     PriorityRequired,
@@ -219,9 +220,9 @@ pub enum PolicyViolation {
     ArchiveRequiresTerminal { state: TaskState },
     #[error("only done or cancelled bundles can be archived, not a `{state}` one")]
     BundleArchiveRequiresTerminal { state: BundleState },
-    #[error("{0} is already archived")]
+    #[error("#{} is already archived", .0.short())]
     AlreadyArchived(ItemId),
-    #[error("{0} is not archived")]
+    #[error("#{} is not archived", .0.short())]
     NotArchived(ItemId),
     #[error("there is no lane `{name}`; {valid}")]
     UnknownLane { name: LaneName, valid: OneOf },
@@ -229,9 +230,9 @@ pub enum PolicyViolation {
     Body(#[from] BodyError),
     #[error("the task has no step {0}")]
     UnknownStep(StepId),
-    #[error("unknown session {0}")]
+    #[error("unknown session {}", .0.short())]
     UnknownSession(SessionId),
-    #[error("session {0} is not live on this device")]
+    #[error("session {} is not live on this device", .0.short())]
     SessionNotLive(SessionId),
     #[error("an agent cannot write {0}")]
     AgentCannotWrite(&'static str),
@@ -240,7 +241,9 @@ pub enum PolicyViolation {
     #[error("a session cannot move its own item to `done`; it submits the work instead")]
     SessionFinishesItsItem,
     #[error(
-        "#{} is held by the live work session {}, so it cannot be opened until that session ends; `wf task draft {}` or `wf task cancel {}` stops it after its current turn from any machine, then `wf task open {}`; `wf session stop {}` stops it at once, on the session's machine, and leaves a blocker on the item", .item.short(), .session.short(), .item.short(), .item.short(), .item.short(), .session.short()
+        "#{} is held by the live work session {}, so it cannot be opened until that session ends",
+        .item.short(),
+        .session.short()
     )]
     OpenWhileHeld { item: TaskId, session: SessionId },
     #[error(transparent)]
@@ -253,15 +256,15 @@ pub enum PolicyViolation {
     NotInReview(TaskId),
     #[error("only an agent can escalate a review")]
     PrincipalCannotEscalate,
-    #[error("{0} was not submitted at that commit, so a verdict on it counts for nothing")]
+    #[error("#{} was not submitted at that commit, so a verdict on it counts for nothing", .0.short())]
     StaleReview(TaskId),
     #[error(
-        "the verdict on {0} does not say what its review level's `max_rounds` makes of it: whether it sends the work back or waits for the principal"
+        "the verdict on #{} does not say what its review level's `max_rounds` makes of it: whether it sends the work back or waits for the principal", .0.short()
     )]
     WrongRoundLimit(TaskId),
     #[error("there is no review level `{name}`; {valid}")]
     UnknownReviewLevel { name: ReviewLevelName, valid: OneOf },
-    #[error("an agent that worked on {0} cannot lower its review level")]
+    #[error("an agent that worked on #{} cannot lower its review level", .0.short())]
     AgentLowersReview(TaskId),
     #[error("there is no recovery level `{name}`; {valid}")]
     UnknownRecoveryLevel {
@@ -269,7 +272,7 @@ pub enum PolicyViolation {
         valid: OneOf,
     },
     #[error(
-        "an agent cannot change the recovery level of {0}; the principal decides how much is retried"
+        "an agent cannot change the recovery level of #{}; the principal decides how much is retried", .0.short()
     )]
     AgentChangesRecovery(TaskId),
     #[error(
@@ -279,14 +282,14 @@ pub enum PolicyViolation {
     #[error("a review session comments on the item, not on its steps")]
     StepInReviewComment,
     #[error(
-        "{0} has open change requests; resolve each with `wf comment <item> \"...\" --resolve <comment>` first"
+        "#{} has open change requests", .0.short()
     )]
     OpenChangeRequests(TaskId),
     #[error(
-        "requesting changes on {0} needs at least one open change request: write each with `wf comment <item> \"...\" --request-change`"
+        "requesting changes on #{} needs at least one open change request", .0.short()
     )]
     NoChangeRequests(TaskId),
-    #[error("{0} is not a comment of this item")]
+    #[error("comment {} is not a comment of this item", .0.short())]
     UnknownComment(CommentId),
     #[error("an item needs a title")]
     EmptyTitle,
@@ -294,9 +297,9 @@ pub enum PolicyViolation {
     EmptyComment,
     #[error("lines {first} to {last} are no lines: they count from 1, the last after the first")]
     NoLines { first: u32, last: u32 },
-    #[error("{0} is not a blocker or change request of this item")]
+    #[error("comment {} is not a blocker or change request of this item", .0.short())]
     NotResolvable(CommentId),
-    #[error("{0} is resolved already")]
+    #[error("comment {} is resolved already", .0.short())]
     AlreadyResolved(CommentId),
     #[error("a session cannot resolve a blocker it wrote; someone else has to")]
     SessionResolvesItsOwnBlocker,
@@ -304,6 +307,88 @@ pub enum PolicyViolation {
     MemberInviteByNonOwner,
     #[error("@{0} is taken: a member or an open member invite has it")]
     HandleTaken(Handle),
+}
+
+impl PolicyViolation {
+    /// What to do about it, if there is something.
+    pub fn remedy(&self) -> Option<Remedy> {
+        match self {
+            Self::BundleArchived(bundle) => Some(Remedy::run(
+                "unarchive it first",
+                format!("wf bundle unarchive {}", bundle.short()),
+            )),
+            Self::OpenWhileHeld { item, session } => {
+                let item = item.short();
+                Some(Remedy::in_order(
+                    "open it",
+                    [
+                        Step::run(
+                            format!(
+                                "stop the session after its current turn, from any machine, with \
+                                 `wf task draft {item}` or `wf task cancel {item}`; or at once, on \
+                                 the session's machine, which leaves a blocker on the item"
+                            ),
+                            format!("wf session stop {}", session.short()),
+                        ),
+                        Step::run(
+                            "open it once the session ended",
+                            format!("wf task open {item}"),
+                        ),
+                    ],
+                ))
+            }
+            Self::NotReviewable(reason) => reason.remedy(),
+            Self::OpenChangeRequests(task) => Some(Remedy::run(
+                "resolve each first",
+                format!("wf comment {} \"...\" --resolve <comment>", task.short()),
+            )),
+            Self::NoChangeRequests(task) => Some(Remedy::run(
+                "write each",
+                format!("wf comment {} \"...\" --request-change", task.short()),
+            )),
+            Self::UnknownItem(_)
+            | Self::UnknownTask(_)
+            | Self::UnknownBundle(_)
+            | Self::CreatedInState(_)
+            | Self::BundleCreatedInState(_)
+            | Self::AgentOpensBundle
+            | Self::PriorityRequired
+            | Self::LinkToSelf(_)
+            | Self::DependencyCycle { .. }
+            | Self::ArchiveRequiresTerminal { .. }
+            | Self::BundleArchiveRequiresTerminal { .. }
+            | Self::AlreadyArchived(_)
+            | Self::NotArchived(_)
+            | Self::UnknownLane { .. }
+            | Self::Body(_)
+            | Self::UnknownStep(_)
+            | Self::UnknownSession(_)
+            | Self::SessionNotLive(_)
+            | Self::AgentCannotWrite(_)
+            | Self::SessionEndsAnother
+            | Self::SessionFinishesItsItem
+            | Self::NotTheReviewer
+            | Self::NotInReview(_)
+            | Self::PrincipalCannotEscalate
+            | Self::StaleReview(_)
+            | Self::WrongRoundLimit(_)
+            | Self::UnknownReviewLevel { .. }
+            | Self::AgentLowersReview(_)
+            | Self::UnknownRecoveryLevel { .. }
+            | Self::AgentChangesRecovery(_)
+            | Self::AgentSetsRecovery
+            | Self::StepInReviewComment
+            | Self::UnknownComment(_)
+            | Self::EmptyTitle
+            | Self::EmptyComment
+            | Self::NoLines { .. }
+            | Self::NotResolvable(_)
+            | Self::AlreadyResolved(_)
+            | Self::SessionResolvesItsOwnBlocker
+            | Self::MemberInviteByNonOwner
+            | Self::HandleTaken(_) => None,
+        }
+    }
 }
 
 /// Whether the item has an open comment of the kind.

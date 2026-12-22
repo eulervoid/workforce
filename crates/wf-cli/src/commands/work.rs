@@ -20,7 +20,7 @@ pub(super) fn work(
 ) -> anyhow::Result<()> {
     let session = workspace.session().ok_or_else(|| {
         anyhow!(
-            "`wf work` is for agents inside a session; {} is not set",
+            "`wf work` is for agents inside a session, and {} is not set",
             wf_daemon::caller::SESSION_VARIABLE
         )
     })?;

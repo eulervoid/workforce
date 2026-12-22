@@ -6,6 +6,7 @@ use wf_core::hlc::HLC_TOLERANCE_MS;
 use wf_core::id::{EventId, WorkforceId};
 use wf_core::identity::{Actor, DeviceSigner};
 use wf_core::refs::PARSER_VERSION;
+use wf_core::remedy::Remedy;
 use wf_core::state::{BuildError, Disposition, EventIndex, FOLD_VERSION, Received, State, Trust};
 use wf_core::sync::BatchReceived;
 use wf_core::validate::{Invalid, PolicyViolation, ReplayError};
@@ -49,9 +50,7 @@ pub enum AuthorError {
     Policy(#[from] PolicyViolation),
     #[error("the signed statement names an hlc too far ahead of this device's clock")]
     SignedHlcInFuture,
-    #[error(
-        "another event was written under this device's key; join the workforce again as a new device"
-    )]
+    #[error("another event was written under this device's key")]
     OwnFeedEquivocated,
     #[error(transparent)]
     Sign(#[from] EventError),
@@ -67,6 +66,20 @@ pub enum ForkError {
     Store(#[from] StoreError),
     #[error("the history this fork was made from is not complete here")]
     HistoryIncomplete,
+}
+
+impl AuthorError {
+    /// What to do about it, if there is something.
+    pub fn remedy(&self) -> Option<Remedy> {
+        match self {
+            Self::Build(error) => error.remedy(),
+            Self::Policy(violation) => violation.remedy(),
+            Self::OwnFeedEquivocated => {
+                Some(Remedy::new("join the workforce again as a new device"))
+            }
+            Self::SignedHlcInFuture | Self::Sign(_) | Self::Receive(_) => None,
+        }
+    }
 }
 
 /// A local replica: the durable log plus the state folded from it.

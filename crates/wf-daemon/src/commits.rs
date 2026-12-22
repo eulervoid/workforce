@@ -62,7 +62,7 @@ impl CommitFetcher for DeviceFetcher {
             daemon
                 .fetch_commit_from(workforce, device, commit)
                 .await
-                .map_err(|error| wf_core::error_chain(&error))
+                .map_err(|error| crate::explain(&error))
         })
     }
 }
@@ -306,7 +306,7 @@ pub(crate) async fn reconcile(
         Err(error) => {
             tracing::warn!(
                 "could not tell which commits are missing: {}",
-                wf_core::error_chain(&error)
+                crate::explain(&error)
             );
             return None;
         }
@@ -348,7 +348,7 @@ pub(crate) async fn reconcile(
         Ok(Ok(())) => {}
         Ok(Err(error)) => tracing::warn!(
             "could not move the refs of the items: {}",
-            wf_core::error_chain(&error)
+            crate::explain(&error)
         ),
         Err(error) => tracing::warn!("could not move the refs of the items: {error}"),
     }

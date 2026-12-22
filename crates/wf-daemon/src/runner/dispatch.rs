@@ -242,7 +242,7 @@ async fn dispatch_once(
         Ok(Err(error)) => {
             tracing::warn!(
                 "could not tell which commits to merge are here: {}",
-                wf_core::error_chain(&error)
+                crate::explain(&error)
             );
             return None;
         }
@@ -282,7 +282,7 @@ async fn dispatch_once(
     {
         tracing::warn!(
             "could not check the offered reviews: {}",
-            wf_core::error_chain(&error)
+            crate::explain(&error)
         );
     }
     for item in finished {
@@ -296,7 +296,7 @@ async fn dispatch_once(
             tracing::warn!(
                 "could not finish #{}: {}",
                 item.short(),
-                wf_core::error_chain(&error)
+                crate::explain(&error)
             );
         }
     }
@@ -399,7 +399,7 @@ async fn dispatch_once(
                     "could not start {} on #{}: {}",
                     agent.name,
                     item.short(),
-                    wf_core::error_chain(&error)
+                    crate::explain(&error)
                 );
             }
         }

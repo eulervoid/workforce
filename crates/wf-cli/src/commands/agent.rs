@@ -1,9 +1,11 @@
 //! `wf agent`: the agents of the principal and where they run.
 
+use crate::report::advised;
 use anyhow::{Context, anyhow, bail};
 use wf_core::autonomy::Autonomy;
 use wf_core::event::{AgentDefined, AgentRemoved, EventBody};
 use wf_core::name::AgentName;
+use wf_core::remedy::Remedy;
 use wf_core::resolve::MentionTarget;
 use wf_core::validate::OneOf;
 
@@ -64,7 +66,10 @@ pub(super) fn agent(
                 }
             };
             if workspace.state().agent(&name, principal).is_some() {
-                bail!("agent `{name}` already exists; use `wf agent edit`");
+                return Err(advised(
+                    format!("agent `{name}` already exists"),
+                    Remedy::run("change it", format!("wf agent edit {name}")),
+                ));
             }
             let warning =
                 crate::harness::check_startable(&args.harness, args.harness_unknown_here)?;
@@ -102,7 +107,10 @@ pub(super) fn agent(
                 })
                 .count();
             if live > 0 {
-                bail!("{name} has {live} live session(s); stop them first with `wf session stop`");
+                return Err(advised(
+                    format!("{name} has {live} live session(s)"),
+                    Remedy::run("stop them first", "wf session stop"),
+                ));
             }
             let event =
                 workspace.author(EventBody::AgentRemoved(AgentRemoved { name: name.clone() }))?;

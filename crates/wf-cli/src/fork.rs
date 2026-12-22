@@ -1,8 +1,10 @@
 //! `wf fork`: a new workforce that starts where this one is, without what was lost.
 
+use crate::report::advised;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use wf_core::remedy::{Remedy, Step};
 
 use anyhow::{Context, anyhow, bail};
 use serde::Serialize;
@@ -75,10 +77,12 @@ fn resolve_exclusion(state: &State, text: &str) -> anyhow::Result<Exclusion> {
         return match matches.as_slice() {
             [principal] => Ok(Exclusion::Member(*principal)),
             [] => bail!("there is no member @{handle}"),
-            several => bail!(
-                "@{handle} names {} members; leave one out by its key, as `wf members` shows it",
-                several.len()
-            ),
+            several => {
+                return Err(advised(
+                    format!("@{handle} names {} members", several.len()),
+                    Remedy::run("leave one out by its key, which this shows", "wf members"),
+                ));
+            }
         };
     }
     let wanted = text.to_lowercase();
@@ -98,8 +102,18 @@ fn resolve_exclusion(state: &State, text: &str) -> anyhow::Result<Exclusion> {
     let mut matches: Vec<Exclusion> = devices.chain(members).collect();
     match matches.len() {
         1 => Ok(matches.remove(0)),
-        0 => bail!("there is no device or member `{text}`; see `wf device list` and `wf members`"),
-        several => bail!("`{text}` matches {several} devices or members; use more of its key"),
+        0 => {
+            return Err(advised(
+                format!("there is no device or member `{text}`"),
+                Remedy::new("see `wf device list` and `wf members`"),
+            ));
+        }
+        several => {
+            return Err(advised(
+                format!("`{text}` matches {several} devices or members"),
+                Remedy::new("use more of its key"),
+            ));
+        }
     }
 }
 
@@ -460,15 +474,25 @@ fn require_an_answer(results: &[PeerSync]) -> anyhow::Result<()> {
 
 fn check_member(state: &State, device: DeviceKey, child: WorkforceId) -> anyhow::Result<()> {
     if state.workforce_id() != Some(child) {
-        bail!("the devices that answered do not have the fork yet; try again later");
+        return Err(advised(
+            "the devices that answered do not have the fork yet",
+            Remedy::new("try again later"),
+        ));
     }
     if state.principal_of(&device).is_none() {
         bail!("this device is not part of the fork");
     }
     if state.history_incomplete() {
-        bail!(
-            "the history of the fork is still arriving; run `wf sync` and then `wf fork accept` again"
-        );
+        return Err(advised(
+            "the history of the fork is still arriving",
+            Remedy::in_order(
+                "follow it",
+                [
+                    Step::run("fetch the rest", "wf sync"),
+                    Step::run("accept it again", format!("wf fork accept {child}")),
+                ],
+            ),
+        ));
     }
     Ok(())
 }

@@ -234,7 +234,7 @@ async fn policy_violations_come_back_as_errors() {
     let result =
         blocking(move || connect(&socket).author(workforce, create_in("x", TaskState::Done))).await;
     assert!(
-        matches!(result, Err(ClientError::Failed(message)) if message.contains("created `open` or `draft`"))
+        matches!(result, Err(ClientError::Failed(failure)) if failure.to_string().contains("created `open` or `draft`"))
     );
 
     let unknown = wf_core::id::WorkforceId::from(wf_core::id::EventId::of(b"unknown"));

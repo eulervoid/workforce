@@ -3,7 +3,9 @@
 //!
 //! A draft is TOML front matter between `+++` fences followed by the body as plain markdown.
 
+use crate::report::advised;
 use std::collections::BTreeSet;
+use wf_core::remedy::Remedy;
 
 use anyhow::{Context, bail};
 
@@ -97,14 +99,18 @@ impl Draft {
             draft,
         } = Self::parse(text)?;
         if state.is_some() {
-            bail!(
-                "the state of an existing item is not edited; move it with `wf task open`, `wf task draft`, `wf task done` or `wf task cancel`"
-            );
+            return Err(advised(
+                "the state of an existing item is not edited",
+                Remedy::new(
+                    "move it with `wf task open`, `wf task draft`, `wf task done` or `wf task cancel`",
+                ),
+            ));
         }
         if depends_on.is_some() {
-            bail!(
-                "the dependencies of an existing item are not edited; change them with `wf task link`"
-            );
+            return Err(advised(
+                "the dependencies of an existing item are not edited",
+                Remedy::run("change them", "wf task link"),
+            ));
         }
         Ok(draft)
     }
@@ -278,9 +284,12 @@ impl BundleDraft {
     pub fn from_markdown(text: &str) -> anyhow::Result<Self> {
         let (state, draft) = Self::parse(text)?;
         if state.is_some() {
-            bail!(
-                "the state of an existing bundle is not edited; move it with `wf bundle open`, `wf bundle draft`, `wf bundle done` or `wf bundle cancel`"
-            );
+            return Err(advised(
+                "the state of an existing bundle is not edited",
+                Remedy::new(
+                    "move it with `wf bundle open`, `wf bundle draft`, `wf bundle done` or `wf bundle cancel`",
+                ),
+            ));
         }
         Ok(draft)
     }

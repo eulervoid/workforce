@@ -1,6 +1,8 @@
 //! `wf log`: the events of the workforce, and with `--follow` those that arrive.
 
+use crate::report::advised;
 use std::time::Duration;
+use wf_core::remedy::Remedy;
 
 use anyhow::bail;
 use wf_core::event::Event;
@@ -64,7 +66,10 @@ pub(super) fn log(
 /// Prints the whole log, then the events as they arrive, until interrupted.
 fn follow(json: bool, workspace: &mut Workspace, only: Option<ItemId>) -> anyhow::Result<()> {
     if !workspace.follows_daemon() {
-        bail!("`wf log --follow` follows the daemon; start it with `wf daemon start`");
+        return Err(advised(
+            "`wf log --follow` follows the daemon, which does not run",
+            Remedy::run("start it", "wf daemon start"),
+        ));
     }
     let mut events = workspace.events()?;
     let shown: Vec<Event> = events

@@ -186,7 +186,10 @@ fn ask_model(harness: &str, agent: &wf_core::name::AgentName) -> anyhow::Result<
             models
         }
         Err(error) => {
-            spinner.error(format!("could not ask {harness} for its models: {error:#}"));
+            spinner.error(format!(
+                "could not ask {harness} for its models: {}",
+                crate::report::Report::of(&error).line()
+            ));
             Vec::new()
         }
     };

@@ -230,7 +230,7 @@ impl Faults {
         }
         let mut faults = self.lock();
         if faults.out_of_space.is_none() {
-            let what = format!("{what}: {}", wf_core::error_chain(error));
+            let what = format!("{what}: {}", crate::explain(error));
             tracing::warn!("the disk is full; nothing moves until there is space: {what}");
             faults.out_of_space = Some(OutOfSpace {
                 since_ms: wf_store::now_ms(),

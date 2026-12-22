@@ -233,12 +233,12 @@ async fn fetch(
     let node = daemon
         .node()
         .await
-        .map_err(|error| wf_core::error_chain(&error))?;
-    let peer = wf_net::endpoint_id(device).map_err(|error| wf_core::error_chain(&error))?;
+        .map_err(|error| crate::explain(&error))?;
+    let peer = wf_net::endpoint_id(device).map_err(|error| crate::explain(&error))?;
     let answer = node
         .query_transcript(peer, workforce, session, from)
         .await
-        .map_err(|error| wf_core::error_chain(&error))?;
+        .map_err(|error| crate::explain(&error))?;
     let (bytes, fetched) = match answer {
         TranscriptAnswer::Part(bytes) => {
             let full = bytes.len() >= wf_net::TRANSCRIPT_PART_LEN;
@@ -251,7 +251,7 @@ async fn fetch(
         format!(
             "could not write the copy at {}: {}",
             copy.display(),
-            wf_core::error_chain(&error)
+            crate::explain(&error)
         )
     })?;
     Ok(fetched)

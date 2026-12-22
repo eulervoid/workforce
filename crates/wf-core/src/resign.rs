@@ -39,6 +39,7 @@ use crate::lifecycle::{AfterEnd, Closing, Interruption, SessionEnd};
 use crate::name::{Label, LaneName, RecoveryLevelName, Requirement, ReviewLevelName};
 use crate::policy::{Policy, PolicyError, RecoveryStep};
 use crate::refs::{self, Token};
+use crate::remedy::{Remedy, Step};
 use crate::session::{CommitId, EndReason, SessionRole};
 use crate::state::{BuildError, Disposition, Origin, State, Trust};
 use crate::validate::Invalid;
@@ -76,17 +77,11 @@ pub enum ResignError {
         principal: PrincipalKey,
     },
     #[error(
-        "sessions of other devices have not ended: {}; their daemons may still run them. Stop those \
-         daemons (`wf daemon stop` on each device), export again, and import with \
-         `--other-devices-stopped`, which ends these sessions; commits that are only on those \
-         devices stay there",
+        "sessions of other devices have not ended: {}; their daemons may still run them",
         .0.join(", ")
     )]
     SessionsElsewhere(Vec<String>),
-    #[error(
-        "the policy does not read in the current form; rewrite it with `wf policy edit` of the \
-         version that wrote the export, and export again"
-    )]
+    #[error("the policy does not read in the current form")]
     Policy(#[source] PolicyError),
     #[error("event {id}, a `{kind}`, is refused once signed again")]
     Refused {
@@ -105,6 +100,56 @@ pub enum ResignError {
     Sign(#[from] EventError),
     #[error(transparent)]
     Key(#[from] crate::identity::KeyError),
+}
+
+impl ResignError {
+    /// What to do about it, if there is something.
+    pub fn remedy(&self) -> Option<Remedy> {
+        let to = "sign it again";
+        let export = || {
+            Step::run(
+                "export again with the wf that wrote the export",
+                "wf export > old.jsonl",
+            )
+        };
+        match self {
+            Self::SessionsElsewhere(_) => Some(Remedy::in_order(
+                to,
+                [
+                    Step::run("stop the daemon on each of those devices", "wf daemon stop"),
+                    export(),
+                    Step::run(
+                        "import it, which ends these sessions; commits that are only on those \
+                         devices stay there",
+                        "wf import --resign --other-devices-stopped old.jsonl",
+                    ),
+                ],
+            )),
+            Self::Build(error) => error.remedy(),
+            Self::Policy(_) => Some(Remedy::in_order(
+                to,
+                [
+                    Step::run(
+                        "rewrite the policy with the wf that wrote the export",
+                        "wf policy edit",
+                    ),
+                    export(),
+                ],
+            )),
+            Self::Unreadable { .. }
+            | Self::Version { .. }
+            | Self::UnknownKind { .. }
+            | Self::NoGenesis
+            | Self::SeveralWorkforces(_)
+            | Self::NotFounder(_)
+            | Self::OtherPrincipal { .. }
+            | Self::Refused { .. }
+            | Self::Waits { .. }
+            | Self::Mismatch(_)
+            | Self::Sign(_)
+            | Self::Key(_) => None,
+        }
+    }
 }
 
 /// One line of `wf export` by version 2, 3 or 4. Its `event`, the signed bytes, is not read.

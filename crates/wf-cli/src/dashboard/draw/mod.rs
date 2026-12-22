@@ -14,7 +14,8 @@ use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Clear, Paragraph};
 
 use self::chrome::{
-    counts_line, draw_header, draw_hints, draw_rule, draw_tip, draw_warning, held_line, latest_line,
+    counts_line, draw_header, draw_hints, draw_rule, draw_tip, draw_warning, error_lines,
+    held_line, latest_line,
 };
 use self::detail::{draw_detail, draw_log, draw_notice};
 use self::lists::{
@@ -173,6 +174,12 @@ pub(super) fn draw_all(frame: &mut Frame, app: &App) -> Drawn {
     frame.buffer_mut().set_style(area, app.base);
     // A line above the tabs while a hold keeps this device from starting anything.
     let held_height = u16::from(!app.snapshot.holds.is_empty());
+    // An error says what to do about it on lines of its own, which the body makes room for.
+    let error_lines = error_lines(app, area.width);
+    let warning_height = u16::from(!app.moved_back.is_empty());
+    let latest_height = error_lines
+        .as_ref()
+        .map_or(1, |lines| lines.len() as u16 + warning_height);
     let [held, header, counts, rule, body, rule_below, latest, keys] = Layout::vertical([
         Constraint::Length(held_height),
         Constraint::Length(1),
@@ -180,7 +187,7 @@ pub(super) fn draw_all(frame: &mut Frame, app: &App) -> Drawn {
         Constraint::Length(1),
         Constraint::Fill(1),
         Constraint::Length(1),
-        Constraint::Length(1),
+        Constraint::Length(latest_height),
         Constraint::Length(1),
     ])
     .areas(frame.area());
@@ -191,22 +198,38 @@ pub(super) fn draw_all(frame: &mut Frame, app: &App) -> Drawn {
     let mut shown = draw_body(frame, app, body);
     shown.clickable.tabs = tabs;
     draw_rule(frame, rule_below);
-    // A warning takes the right of the line, and the latest event what is left.
+    // A warning takes the right of the last line, and the latest event what is left. An error
+    // needs its lines, so the warning has one below them.
+    let warning_line = Rect {
+        y: latest.bottom().saturating_sub(1),
+        height: latest.height.min(1),
+        ..latest
+    };
     let warning = app
         .moved_back
         .last()
-        .map(|moved| draw_warning(frame, moved, app.moved_back.len() - 1, latest));
+        .map(|moved| draw_warning(frame, moved, app.moved_back.len() - 1, warning_line));
     let event_area = match &warning {
         // Two columns apart, as a tip keeps from the event.
+        Some(_) if error_lines.is_some() => Rect {
+            height: latest.height.saturating_sub(1),
+            ..latest
+        },
         Some(warning) => Rect {
             width: warning.area.x.saturating_sub(latest.x + 2),
             ..latest
         },
         None => latest,
     };
-    let latest_line = latest_line(app);
-    let latest_width = latest_line.width().min(usize::from(event_area.width));
-    frame.render_widget(Paragraph::new(latest_line), event_area);
+    let shown_lines = error_lines.unwrap_or_else(|| vec![latest_line(app)]);
+    // What a tip on the last line has to stay clear of.
+    let latest_width = if event_area.bottom() == latest.bottom() {
+        shown_lines.last().map_or(0, Line::width)
+    } else {
+        0
+    }
+    .min(usize::from(event_area.width));
+    frame.render_widget(Paragraph::new(shown_lines), event_area);
     if app.status.is_none() {
         shown.clickable.spots.extend(links::find(
             frame.buffer_mut(),
@@ -272,13 +295,13 @@ pub(super) fn draw_all(frame: &mut Frame, app: &App) -> Drawn {
             // A tip takes the place of the warning while it shows.
             if warning.is_some() {
                 let cleared = Rect {
-                    x: event_area.right(),
-                    width: latest.right() - event_area.right(),
-                    ..latest
+                    x: latest.x + latest_width as u16,
+                    width: latest.width - latest_width as u16,
+                    ..warning_line
                 };
                 clear(frame, cleared, app.base);
             }
-            draw_tip(frame, &app.tip(&spot.target), latest_width, latest);
+            draw_tip(frame, &app.tip(&spot.target), latest_width, warning_line);
         }
         // An inactive tab under the pointer is no longer dim: stronger than the other inactive
         // tabs, weaker than the active one.

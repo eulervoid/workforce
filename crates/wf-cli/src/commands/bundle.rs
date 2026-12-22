@@ -1,9 +1,11 @@
 //! `wf bundle`: creating, showing, editing and moving bundles.
 
-use anyhow::{Context, bail};
+use crate::report::{advised, archived};
+use anyhow::Context;
 use wf_core::event::{BundleCreated, BundleEdited, BundleMoved, EventBody, ItemRef};
 use wf_core::id::{BundleId, HashId};
 use wf_core::item::{Bundle, BundleState, Priority};
+use wf_core::remedy::Remedy;
 
 use super::comment::comment_why;
 use super::{Done, done, edit_until_valid, emit, emit_paged};
@@ -88,7 +90,10 @@ fn choose_bundle(
         return workspace.resolve_bundle(&bundle);
     }
     if mode == Mode::Scripted {
-        bail!("missing bundle; pass a bundle id, or run at a terminal to pick one");
+        return Err(advised(
+            "missing bundle",
+            Remedy::new("pass a bundle id, or run at a terminal to pick one"),
+        ));
     }
     let choices: Vec<Choice> = view::bundle_list(workspace.state(), true)
         .iter()
@@ -103,7 +108,10 @@ fn choose_bundle(
         })
         .collect();
     if choices.is_empty() {
-        bail!("there is no bundle to pick; `wf bundle add` creates one");
+        return Err(advised(
+            "there is no bundle to pick",
+            Remedy::run("create one", "wf bundle add"),
+        ));
     }
     let picked = interactive::pick("bundle", choices)?;
     workspace.resolve_bundle(&picked)
@@ -117,7 +125,10 @@ fn add(
 ) -> anyhow::Result<()> {
     let wants_editor = args.edit || (args.title.is_none() && mode == Mode::Interactive);
     if args.title.is_none() && !wants_editor {
-        bail!("missing --title; run at a terminal to write the bundle in your editor");
+        return Err(advised(
+            "missing --title",
+            Remedy::new("pass it, or run at a terminal to write the bundle in your editor"),
+        ));
     }
     let mut new_bundle = NewBundleDraft {
         state: match args.draft {
@@ -166,11 +177,14 @@ fn edit(
     let changes = {
         let bundle: &Bundle = workspace.state().bundle(id).expect("resolved ids exist");
         if bundle.item().archived_at().is_some() {
-            bail!("#{} is archived; unarchive it to edit", id.short());
+            return Err(archived("bundle", &id));
         }
         let wants_editor = args.edit || (!has_flags && mode == Mode::Interactive);
         if !has_flags && !wants_editor {
-            bail!("nothing to change; pass flags, or run at a terminal to edit in your editor");
+            return Err(advised(
+                "nothing to change",
+                Remedy::new("pass flags, or run at a terminal to edit in your editor"),
+            ));
         }
         let mut draft = BundleDraft::of(bundle);
         if let Some(title) = args.title {
@@ -234,7 +248,7 @@ fn move_bundle(
         let state = workspace.state();
         let bundle = state.bundle(id).expect("resolved ids exist");
         if bundle.item().archived_at().is_some() {
-            bail!("#{} is archived; unarchive it first", id.short());
+            return Err(archived("bundle", &id));
         }
         if bundle.state() == to {
             return emit(

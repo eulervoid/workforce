@@ -49,6 +49,7 @@ use wf_core::id::{HashId, SessionId, TaskId, WorkforceId};
 use wf_core::identity::Actor;
 use wf_core::lifecycle::Interruption;
 use wf_core::name::{AgentName, HarnessName};
+use wf_core::remedy::Remedy;
 use wf_core::session::{CommitId, SessionRole};
 use wf_core::state::State;
 use wf_harness::{AcpAgentConfig, Permissions};
@@ -65,24 +66,21 @@ pub enum SessionError {
     NotBound,
     #[error("`{0}` is not an agent of this machine's member")]
     UnknownAgent(AgentName),
-    #[error("harness `{0}` is not one wf knows how to start; see `wf agent list`")]
+    #[error("harness `{0}` is not one wf knows how to start")]
     UnknownHarness(HarnessName),
     #[error("the workforce has no policy yet")]
     NoPolicy,
     #[error("the daemon stops")]
     Halted,
-    #[error("the target is not where the log says yet: adopt again once it is")]
+    #[error("the target is not where the log says yet")]
     TargetMoving,
-    #[error(
-        "{} is not in wf's repository: push the rewrite to a branch of `wf` first",
-        .0.short()
-    )]
+    #[error("{} is not in wf's repository", .0.short())]
     UnknownCommit(CommitId),
     #[error("{} is in the target already: there is nothing to adopt", .0.short())]
     InTarget(CommitId),
-    #[error("{} goes on from the target: push it instead", .0.short())]
+    #[error("{} goes on from the target, so there is nothing to adopt", .0.short())]
     AheadOfTarget(CommitId),
-    #[error("the target is at {}: look at it, and adopt that if it is right", .branch.short())]
+    #[error("the target is at {}", .branch.short())]
     TargetElsewhere { branch: CommitId },
     #[error("there is no item #{}", .0.short())]
     UnknownItem(TaskId),
@@ -106,15 +104,9 @@ pub enum SessionError {
     Vcs(#[from] VcsError),
     #[error(transparent)]
     Forge(#[from] wf_vcs::ForgeError),
-    #[error(
-        "the branch does not contain the tip of `{target}`, which moved since it was rebased; \
-         submit again to rebase it onto the new tip"
-    )]
+    #[error("the branch does not contain the tip of `{target}`, which moved since it was rebased")]
     BehindTarget { target: String },
-    #[error(
-        "the checks of the submission are running; you are told when they are done, so end your \
-         turn"
-    )]
+    #[error("the checks of the submission are running")]
     ChecksRunning,
     #[error(transparent)]
     Authoring(#[from] AuthorError),
@@ -137,10 +129,7 @@ pub enum SessionError {
         tail: String,
         log: PathBuf,
     },
-    #[error(
-        "agents run in Fence on this machine, but `fence` is not on PATH; install it, or set \
-         `kind = \"off\"` under `[sandbox]` in the machine config to run them without a sandbox"
-    )]
+    #[error("agents run in Fence on this machine, but `fence` is not on PATH")]
     NoFence,
     #[error("{path}: {source}")]
     Io {
@@ -153,6 +142,62 @@ pub enum SessionError {
 }
 
 impl SessionError {
+    /// What to do about it, if there is something.
+    pub fn remedy(&self) -> Option<Remedy> {
+        match self {
+            Self::UnknownHarness(_) => {
+                Some(Remedy::run("see what each agent runs", "wf agent list"))
+            }
+            Self::TargetMoving => Some(Remedy::new("adopt again once it is")),
+            Self::UnknownCommit(_) => Some(Remedy::run(
+                "push the rewrite to a branch of `wf` first",
+                "git push wf <branch>",
+            )),
+            Self::AheadOfTarget(_) => Some(Remedy::new("push it instead")),
+            Self::TargetElsewhere { .. } => {
+                Some(Remedy::new("look at it, and adopt that if it is right"))
+            }
+            Self::Archived(item) => Some(Remedy::run(
+                "unarchive it first",
+                format!("wf task unarchive {}", item.short()),
+            )),
+            Self::Claimed(error) => Some(error.remedy()),
+            Self::Blocked(error) => error.remedy(),
+            Self::Vcs(error) => error.remedy(),
+            Self::Forge(error) => error.remedy(),
+            Self::BehindTarget { .. } => {
+                Some(Remedy::new("submit again to rebase it onto the new tip"))
+            }
+            Self::ChecksRunning => Some(Remedy::new(
+                "end your turn; you are told when they are done",
+            )),
+            Self::Authoring(error) => error.remedy(),
+            Self::NoFence => Some(Remedy::new(
+                "install it, or set `kind = \"off\"` under `[sandbox]` in the machine config to \
+                 run them without a sandbox",
+            )),
+            Self::NotBound
+            | Self::UnknownAgent(_)
+            | Self::NoPolicy
+            | Self::Halted
+            | Self::InTarget(_)
+            | Self::UnknownItem(_)
+            | Self::Starting(..)
+            | Self::AwaitingCommit(_)
+            | Self::UnknownSession(_)
+            | Self::NotOurs(_)
+            | Self::NotWork
+            | Self::Storage(_)
+            | Self::MachineConfig(_)
+            | Self::SigningKey(_)
+            | Self::Check(_)
+            | Self::PrepareCommand(_)
+            | Self::PrepareFailed { .. }
+            | Self::Io { .. }
+            | Self::Task(_) => None,
+        }
+    }
+
     /// Whether something could not be written, so that the same call may succeed later, for
     /// example once there is space on the disk again.
     pub(crate) fn is_failed_write(&self) -> bool {
@@ -569,7 +614,7 @@ mod tests {
     fn an_error_of_git_reads_once_in_the_chain() {
         let git = || VcsError::NoBranch("wf/k3f9".into());
         assert_eq!(
-            wf_core::error_chain(&SessionError::from(git())),
+            crate::explain(&SessionError::from(git())),
             git().to_string()
         );
     }

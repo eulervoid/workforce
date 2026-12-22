@@ -97,7 +97,7 @@ impl Daemon {
             Err(error) => {
                 tracing::warn!(
                     "could not check the offered reviews against {target}: {}",
-                    wf_core::error_chain(&error)
+                    crate::explain(&error)
                 );
                 return Ok(());
             }
@@ -170,7 +170,7 @@ impl Daemon {
                     tracing::warn!(
                         "could not check whether #{} merges into {target}: {}",
                         item.short(),
-                        wf_core::error_chain(&error)
+                        crate::explain(&error)
                     );
                     continue;
                 }

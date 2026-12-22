@@ -95,7 +95,7 @@ impl Daemon {
             tracing::warn!(
                 "could not build the repository of workforce {workforce} from {}: {}",
                 device.fmt_short(),
-                wf_core::error_chain(&error)
+                crate::explain(&error)
             );
         }
     }
@@ -238,9 +238,6 @@ mod tests {
     #[test]
     fn an_error_of_git_reads_once_in_the_chain() {
         let git = || VcsError::NoBranch("wf/k3f9".into());
-        assert_eq!(
-            wf_core::error_chain(&FetchError::from(git())),
-            git().to_string()
-        );
+        assert_eq!(crate::explain(&FetchError::from(git())), git().to_string());
     }
 }

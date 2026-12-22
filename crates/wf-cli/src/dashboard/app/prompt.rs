@@ -1,5 +1,6 @@
 //! What the footer asks for, and the keys typed while it does.
 
+use crate::report::Report;
 use ratatui::crossterm::event::{Event as TerminalEvent, KeyCode, KeyEvent, KeyModifiers};
 use std::collections::{BTreeSet, HashMap};
 use tui_input::backend::crossterm::EventHandler;
@@ -777,7 +778,11 @@ impl App {
             return;
         }
         self.status = Some(Status::ActionFailed {
-            error: format!("{error:#}; your text is kept: {}", unsent.keys()),
+            error: format!(
+                "{}\nyour text is kept: {}",
+                Report::of(error).footer(),
+                unsent.keys()
+            ),
             at_ms: now_ms,
         });
         self.unsent

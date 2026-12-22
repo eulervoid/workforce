@@ -182,7 +182,10 @@ pub fn load() {
     };
     match ThemeConfig::load(&path) {
         Ok(config) => set(Theme::new(&config)),
-        Err(error) => eprintln!("warning: {error:#}\nwarning: using the built-in theme"),
+        Err(error) => eprintln!(
+            "warning: {}\nwarning: using the built-in theme",
+            crate::report::Report::of(&error).line()
+        ),
     }
 }
 

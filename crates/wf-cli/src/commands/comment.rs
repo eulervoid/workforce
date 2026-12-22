@@ -1,11 +1,13 @@
 //! `wf comment`, `wf mentions` and `wf mentions read`.
 
+use crate::report::{advised, archived};
 use anyhow::{anyhow, bail};
 use wf_core::event::{Change, CommentKind, Commented, EventBody, MentionsRead};
 use wf_core::id::{BundleId, CommentId, HashId, ItemId, TaskId};
 use wf_core::item::{Task, TaskEntry};
 use wf_core::lifecycle::Finish;
 use wf_core::refs::{self, Mention, Token};
+use wf_core::remedy::Remedy;
 use wf_core::session::SessionRole;
 
 use super::task::{Scope, choose_task};
@@ -186,10 +188,7 @@ fn comments_to_resolve(
         if args.resolve.is_empty() && !args.resolve_blockers && !args.resolve_change_requests {
             return Ok(Vec::new());
         }
-        bail!(
-            "#{} is archived; its comments cannot be resolved",
-            item.short()
-        );
+        return Err(archived("task", &item));
     };
     let mut resolves = Vec::new();
     for prefix in &args.resolve {
@@ -232,7 +231,10 @@ pub(super) fn mentions(json: bool, workspace: &Workspace, target: &str) -> anyho
     let mention = match refs::parse(target).into_iter().next() {
         Some(Token::Mention(mention)) => mention,
         Some(Token::ItemRef(_) | Token::CommentRef { .. }) | None => {
-            bail!("`{target}` is not a mention; write it like @ada or @ada/coder")
+            return Err(advised(
+                format!("`{target}` is not a mention"),
+                Remedy::new("write it like @ada or @ada/coder"),
+            ));
         }
     };
     let resolved: Option<_> = state.resolver().mention(&mention);

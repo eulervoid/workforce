@@ -1,12 +1,13 @@
 //! `wf hold` and `wf resume`: pause work on the workforce or one device, and let it go on.
 
-use anyhow::bail;
+use crate::report::advised;
 use serde::Serialize;
 use wf_core::event::{EventBody, HoldLifted, HoldPlaced};
 use wf_core::hold::HoldScope;
 use wf_core::id::SessionId;
 use wf_core::identity::DeviceKey;
 use wf_core::lifecycle::AfterStop;
+use wf_core::remedy::Remedy;
 use wf_core::state::State;
 
 use super::{Done, emit};
@@ -16,17 +17,25 @@ use crate::workspace::Workspace;
 
 pub(super) fn hold(json: bool, workspace: &mut Workspace, args: HoldArgs) -> anyhow::Result<()> {
     if workspace.session().is_some() {
-        bail!("an agent session cannot place a hold; a principal runs `wf hold`");
+        return Err(advised(
+            "an agent session cannot place a hold",
+            Remedy::run("ask your principal to run it", "wf hold"),
+        ));
     }
     let own = workspace.device_key();
     let scope = scope(workspace.state(), own, args.device.as_ref())?;
     let state = workspace.state();
     let stopping: Vec<SessionId> = match (args.stop, scope) {
         (false, _) => Vec::new(),
-        (true, HoldScope::Device(device)) if device != own => bail!(
-            "`--stop` stops the sessions of this machine; run `wf hold --device --stop` on {}",
-            state.device_name(device)
-        ),
+        (true, HoldScope::Device(device)) if device != own => {
+            return Err(advised(
+                "`--stop` stops the sessions of this machine only",
+                Remedy::run(
+                    format!("run it on {}", state.device_name(device)),
+                    "wf hold --device --stop",
+                ),
+            ));
+        }
         (true, HoldScope::Workforce | HoldScope::Device(_)) => state
             .live_sessions()
             .filter(|session| session.device() == own)
@@ -88,7 +97,10 @@ pub(super) fn resume(
     device: Option<Option<String>>,
 ) -> anyhow::Result<()> {
     if workspace.session().is_some() {
-        bail!("an agent session cannot lift a hold; a principal runs `wf resume`");
+        return Err(advised(
+            "an agent session cannot lift a hold",
+            Remedy::run("ask your principal to run it", "wf resume"),
+        ));
     }
     let scope = scope(workspace.state(), workspace.device_key(), device.as_ref())?;
     let state = workspace.state();
@@ -158,11 +170,18 @@ fn resolve_device(state: &State, text: &str) -> anyhow::Result<DeviceKey> {
         .collect();
     match matches.as_slice() {
         [device] => Ok(*device),
-        [] => bail!("there is no device `{text}`; see `wf device list`"),
-        several => bail!(
-            "`{text}` names {} devices; use more of its key",
-            several.len()
-        ),
+        [] => {
+            return Err(advised(
+                format!("there is no device `{text}`"),
+                Remedy::run("see the devices", "wf device list"),
+            ));
+        }
+        several => {
+            return Err(advised(
+                format!("`{text}` names {} devices", several.len()),
+                Remedy::new("use more of its key"),
+            ));
+        }
     }
 }
 

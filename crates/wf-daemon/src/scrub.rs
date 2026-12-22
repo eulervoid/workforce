@@ -81,7 +81,7 @@ pub(crate) fn rules(config: &MachineConfig, git: Option<&GitCli>) -> ScrubRules 
         Some(Err(error)) => {
             tracing::warn!(
                 "could not read the authors, so their addresses are scrubbed too: {}",
-                wf_core::error_chain(&error)
+                crate::explain(&error)
             );
             Default::default()
         }

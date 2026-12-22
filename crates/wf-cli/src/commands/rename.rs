@@ -1,8 +1,10 @@
 //! `wf rename`: an owner gives the workforce another name. Its id, and everything in it, stays.
 
+use crate::report::advised;
 use anyhow::bail;
 use wf_core::event::{EventBody, WorkforceRenamed};
 use wf_core::identity::{Role, Signed};
+use wf_core::remedy::Remedy;
 
 use super::signed::author_signed;
 use super::{done, emit};
@@ -14,7 +16,10 @@ pub(super) fn rename(json: bool, name: &str, workspace: &mut Workspace) -> anyho
         bail!("the workforce needs a name");
     }
     if workspace.session().is_some() {
-        bail!("an agent session cannot rename the workforce; its owner runs `wf rename`");
+        return Err(advised(
+            "an agent session cannot rename the workforce",
+            Remedy::run("ask its owner to run it", "wf rename"),
+        ));
     }
     let role = workspace
         .state()

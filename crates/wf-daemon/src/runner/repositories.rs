@@ -31,7 +31,7 @@ impl Daemon {
             }
         };
         let removed = match blocking(move || remove_agent_repository(&directory)).await {
-            Ok(removed) => removed.map_err(|error| wf_core::error_chain(&error)),
+            Ok(removed) => removed.map_err(|error| crate::explain(&error)),
             Err(error) => Err(error.to_string()),
         };
         if let Err(error) = removed {
@@ -115,7 +115,7 @@ impl Daemon {
         let storage = match self.machine_config() {
             Ok(config) => config.storage,
             Err(error) => {
-                tracing::warn!("caches not checked: {}", wf_core::error_chain(&error));
+                tracing::warn!("caches not checked: {}", crate::explain(&error));
                 return;
             }
         };

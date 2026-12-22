@@ -1,11 +1,14 @@
 //! Carrying out what the keys of the dashboard ask of the workforce: the same events the commands
 //! write, without their output, which would draw over the dashboard.
 
+use crate::report::Report;
+use crate::report::advised;
 use anyhow::{Context, anyhow, bail};
 use crossterm::clipboard::CopyToClipboard;
 use ratatui::crossterm::execute;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
+use wf_core::remedy::Remedy;
 
 use tui_input::Input;
 use wf_core::crdt::{AddWinsSet, SetChange};
@@ -339,7 +342,10 @@ pub(super) fn starters(
         agents.clear();
     }
     if agents.is_empty() && !draft {
-        bail!("you have no agents; add one with `wf agent add`");
+        return Err(advised(
+            "you have no agents",
+            Remedy::run("add one", "wf agent add"),
+        ));
     }
     let starters = draft
         .then_some(Starter::Dispatcher)
@@ -1248,7 +1254,7 @@ pub(super) fn summary(change: &ItemChange, fates: Vec<(TaskId, Fate)>) -> anyhow
     if changed.is_empty() {
         let failed = failed
             .iter()
-            .map(|(name, error)| format!("{name} failed: {error:#}"));
+            .map(|(name, error)| format!("{name} failed: {}", Report::of(error).line()));
         let why: Vec<String> = skipped.into_iter().chain(failed).collect();
         bail!("nothing changed: {}", why.join(", "));
     }
@@ -1284,7 +1290,7 @@ pub(super) fn summary(change: &ItemChange, fates: Vec<(TaskId, Fate)>) -> anyhow
     parts.extend(
         failed
             .iter()
-            .map(|(name, error)| format!("{name} failed: {error:#}")),
+            .map(|(name, error)| format!("{name} failed: {}", Report::of(error).line())),
     );
     // The dashboard lists no archived item, so it says how to bring one back.
     if *change == ItemChange::Archive {
@@ -1753,10 +1759,13 @@ fn submitted(
         .submission(item)
         .ok_or_else(|| anyhow!("#{} has no submitted work to review", item.short()))?;
     if commit != reviewed {
-        bail!(
-            "#{} was submitted again or its branch moved since you looked; look at the diff again",
-            item.short()
-        );
+        return Err(advised(
+            format!(
+                "#{} was submitted again or its branch moved since you looked",
+                item.short()
+            ),
+            Remedy::new("look at the diff again"),
+        ));
     }
     // Checked before the comments of the review are posted, which would stay behind a refused
     // verdict.

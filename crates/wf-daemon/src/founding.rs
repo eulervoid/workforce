@@ -7,20 +7,21 @@ use serde::{Deserialize, Serialize};
 use wf_core::event::{
     AgentDefined, DeviceProfile, Event, EventBody, EventBuilder, EventError, Genesis,
 };
-use wf_core::id::WorkforceId;
+use wf_core::id::{HashId, WorkforceId};
 use wf_core::identity::{Actor, DeviceSigner, Signed};
-use wf_store::{AuthorError, ReceiveError, RedbStore, Replica, StoreError};
+use wf_core::remedy::Remedy;
+use wf_store::{AuthorError, OpenError, ReceiveError, Replica};
 
 use crate::DataDir;
 
 #[derive(Debug, thiserror::Error)]
 pub enum FoundingError {
-    #[error("a local log for workforce {0} already exists")]
+    #[error("a local log for workforce {} already exists", .0.short())]
     Exists(WorkforceId),
     #[error(transparent)]
     Sign(#[from] EventError),
     #[error(transparent)]
-    Store(#[from] StoreError),
+    Open(#[from] OpenError),
     #[error(transparent)]
     Receive(#[from] ReceiveError),
     #[error(transparent)]
@@ -33,6 +34,18 @@ pub enum FoundingError {
         #[source]
         source: std::io::Error,
     },
+}
+
+impl FoundingError {
+    /// What to do about it, if there is something.
+    pub fn remedy(&self) -> Option<Remedy> {
+        match self {
+            Self::Open(error) => error.remedy(),
+            Self::Author(error) => error.remedy(),
+            Self::Vcs(error) => error.remedy(),
+            Self::Exists(_) | Self::Sign(_) | Self::Receive(_) | Self::Io { .. } => None,
+        }
+    }
 }
 
 /// What the principal founds a workforce with: the genesis they signed, and what this device
@@ -100,7 +113,7 @@ impl SignedFounding {
     fn create_in(self, data_dir: &DataDir, device: &DeviceSigner) -> Result<(), FoundingError> {
         let id = self.workforce();
         let actor = self.genesis.content.actor.clone();
-        let mut replica = Replica::open(RedbStore::open(data_dir.store(&id))?, id)?;
+        let mut replica = Replica::open_at(&data_dir.store(&id), id)?;
         replica.receive(self.genesis)?;
         replica.author(
             device,

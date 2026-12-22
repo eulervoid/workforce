@@ -14,7 +14,7 @@ use wf_core::identity::{DeviceKey, Signature};
 use wf_core::invite::JoinRefusal;
 use wf_core::sync::{BatchReceived, Versions};
 use wf_net::{LogError, SyncLog};
-use wf_store::{HistorySource, RedbStore, Replica, StoreError};
+use wf_store::{HistorySource, OpenError, RedbStore, Replica, StoreError};
 
 type Job = Box<dyn FnOnce(&mut Replica<RedbStore>) + Send>;
 
@@ -49,9 +49,9 @@ impl StorageHandle {
         workforce: WorkforceId,
         history: impl Fn() -> Option<Box<dyn HistorySource>> + Send + 'static,
         on_write_failure: impl Fn(&(dyn std::error::Error + 'static)) + Send + 'static,
-    ) -> Result<Self, StoreError> {
+    ) -> Result<Self, OpenError> {
         let open = move || {
-            let mut replica = Replica::open(RedbStore::open(&path)?, workforce)?;
+            let mut replica = Replica::open_at(&path, workforce)?;
             if let Some(source) = history() {
                 replica.set_history_source(source);
             }
@@ -66,7 +66,7 @@ impl StorageHandle {
 
     fn spawn(
         replica: Replica<RedbStore>,
-        reopen: impl Fn(&str) -> Result<Replica<RedbStore>, StoreError> + Send + 'static,
+        reopen: impl Fn(&str) -> Result<Replica<RedbStore>, OpenError> + Send + 'static,
     ) -> Self {
         let (jobs, queue) = mpsc::channel::<Job>();
         let (publish, heads) = watch::channel(replica.state().heads().clone());
@@ -251,6 +251,7 @@ mod tests {
         replica.receive(fixture.genesis.clone()).unwrap();
         StorageHandle::spawn(replica, move |_| {
             Replica::open(RedbStore::in_memory().unwrap(), workforce)
+                .map_err(OpenError::at(Path::new("in memory")))
         })
     }
 

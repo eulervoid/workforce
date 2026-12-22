@@ -5928,6 +5928,7 @@ dependencies = [
  "tempfile",
  "terminal_size",
  "textwrap",
+ "thiserror 2.0.21",
  "tokio",
  "toml",
  "tracing",

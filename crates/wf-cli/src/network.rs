@@ -1,5 +1,6 @@
 //! Commands that talk to other devices.
 
+use crate::report::advised;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -8,13 +9,15 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use serde::Serialize;
 use wf_core::event::{DeviceProfile, EventBody, InviteCreated, InviteKind, MemberAccepted};
+use wf_core::id::HashId;
 use wf_core::identity::{Actor, DeviceKey, InviteSigner, PrincipalSigner, Signed};
 use wf_core::invite::InviteCode;
 use wf_core::name::{AgentName, Handle, Requirement};
+use wf_core::remedy::{Advised, Remedy};
 use wf_core::state::State;
 use wf_daemon::{PeerOutcome, PeerSync, StorageHandle, peers_of, sync_all};
 use wf_net::{NetError, Network, Node};
-use wf_store::{RedbStore, Replica};
+use wf_store::Replica;
 
 use crate::cli::{InviteDeviceArgs, InviteMemberArgs, JoinArgs, SyncArgs};
 use crate::commands::emit;
@@ -125,7 +128,10 @@ pub fn sync(json: bool, workspace: Workspace, args: SyncArgs) -> anyhow::Result<
         Replicated::Local(replica, device) => (*replica, device),
         Replicated::Daemon(mut client) => {
             if args.serve {
-                bail!("the daemon of this machine is already serving; no need for --serve");
+                return Err(advised(
+                    "the daemon of this machine is already serving",
+                    Remedy::new("leave out --serve"),
+                ));
             }
             let peers = client.sync_now(workforce)?;
             let state = client.state(workforce)?;
@@ -378,8 +384,9 @@ pub fn join(
 
     let has_workforce_file = match workspace::find_workforce(cwd)? {
         Some((_, id)) if id != code.workforce => bail!(
-            "this directory belongs to workforce {id}, but the invite is for {}",
-            code.workforce
+            "this directory belongs to workforce {}, but the invite is for {}",
+            id.short(),
+            code.workforce.short()
         ),
         Some(_) => true,
         None => false,
@@ -390,9 +397,12 @@ pub fn join(
         let path = cwd.join(WORKFORCE_FILE);
         let file = toml::to_string(&WorkforceFile { id: code.workforce })?;
         std::fs::write(&path, file).with_context(|| {
-            format!(
-                "this machine joined, but {} could not be written; run the same `wf join` again",
-                path.display()
+            Advised::new(
+                format!(
+                    "this machine joined, but {} could not be written",
+                    path.display()
+                ),
+                Remedy::new("run the same `wf join` again"),
             )
         })?;
     }
@@ -438,7 +448,7 @@ fn join_with(
 
     let device = data.device_or_create()?;
     let store = workspace::store_path(data, &code.workforce)?;
-    let replica = Replica::open(RedbStore::open(&store)?, code.workforce)?;
+    let replica = Replica::open_at(&store, code.workforce)?;
     refuse_a_second_join(replica.state(), device.key(), code)?;
     drop(replica);
     let member_key = member_key(data, code)?;
@@ -490,7 +500,7 @@ fn join_with(
                     node.shutdown().await;
                     return Err(error.into());
                 }
-                Err(error) => failures.push(wf_core::error_chain(&error)),
+                Err(error) => failures.push(wf_daemon::explain(&error)),
             }
         }
         node.shutdown().await;

@@ -1,5 +1,6 @@
 use wf_core::encoding::EncodingError;
 use wf_core::event::Event;
+use wf_core::id::HashId;
 use wf_core::id::{EventId, WorkforceId};
 use wf_core::identity::DeviceKey;
 
@@ -23,8 +24,12 @@ pub enum StoreError {
     #[error("commit error")]
     Commit(#[from] redb::CommitError),
     #[error("stored data does not decode")]
-    Corrupt(#[from] EncodingError),
-    #[error("the store holds workforce {found}, not {expected}")]
+    Corrupt(#[source] EncodingError),
+    #[error("this workforce was written by an older wf (event version {0})")]
+    OlderEvents(u16),
+    #[error("this workforce was written by a newer wf (event version {0})")]
+    NewerEvents(u16),
+    #[error("the store holds workforce {}, not {}", .found.short(), .expected.short())]
     WrongWorkforce {
         expected: WorkforceId,
         found: WorkforceId,
@@ -32,18 +37,28 @@ pub enum StoreError {
     #[error("the stored log is inconsistent: {0}")]
     Inconsistent(String),
     #[error(
-        "the store has format {format}, written by wf {written_by}; this is wf {WF_VERSION}, which \
-         reads format {STORE_FORMAT}: export the workforce with wf {written_by} and import \
-         it here, with `wf import --resign` if its events are of an older version"
+        "this workforce was stored by an older wf (store format {format}, written by wf \
+         {written_by}; this is wf {WF_VERSION}, which reads format {STORE_FORMAT})"
     )]
     OlderFormat { format: u32, written_by: String },
     #[error(
-        "the store has format {format}, written by wf {written_by}; this is wf {WF_VERSION}, which \
-         reads format {STORE_FORMAT}: use wf {written_by} or a newer one"
+        "this workforce was stored by a newer wf (store format {format}, written by wf \
+         {written_by}; this is wf {WF_VERSION}, which reads format {STORE_FORMAT})"
     )]
     NewerFormat { format: u32, written_by: String },
     #[error("the database is locked by another wf process")]
     Locked,
+}
+
+/// An event of another version is not damage: its bytes are what that version wrote.
+impl From<EncodingError> for StoreError {
+    fn from(error: EncodingError) -> Self {
+        match error {
+            EncodingError::OlderEvent(version) => Self::OlderEvents(version),
+            EncodingError::NewerEvent(version) => Self::NewerEvents(version),
+            error @ EncodingError::Postcard(_) => Self::Corrupt(error),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

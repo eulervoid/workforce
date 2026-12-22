@@ -1,8 +1,10 @@
 //! Detects agent harnesses whose ACP command is installed on `PATH`, and asks them for the models
 //! they offer. There is no probe of the login yet.
 
+use crate::report::advised;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use wf_core::remedy::Remedy;
 
 use anyhow::{Context, anyhow, bail};
 use serde::{Deserialize, Serialize};
@@ -45,10 +47,13 @@ pub fn check_startable(
             "this machine cannot start the harness `{harness}`; wf knows {known}"
         )));
     }
-    bail!(
-        "this machine cannot start the harness `{harness}`; did you mean `{closest}`? wf knows {known}; \
-         `--harness-unknown-here` defines it anyway, for a machine that does know it"
-    )
+    Err(advised(
+        format!("this machine cannot start the harness `{harness}`; wf knows {known}"),
+        Remedy::new(format!(
+            "did you mean `{closest}`? `--harness-unknown-here` defines `{harness}` anyway, for a \
+             machine that does know it"
+        )),
+    ))
 }
 
 fn is_executable(path: &Path) -> bool {

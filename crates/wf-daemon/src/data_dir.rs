@@ -25,6 +25,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use data_encoding::HEXLOWER;
 use wf_core::id::{SessionId, WorkforceId};
 use wf_core::identity::{DeviceSigner, PrincipalSigner};
+use wf_core::remedy::Remedy;
 use wf_harness::KnownHarness;
 
 use crate::caller::{SESSION_TOKEN_VARIABLE, Token};
@@ -59,13 +60,29 @@ pub enum DataDirError {
     NotAToken,
     #[error(transparent)]
     Client(#[from] ClientError),
-    #[error("the daemon owns the stores, so {0} needs it stopped first: `wf daemon stop`")]
+    #[error("the daemon owns the stores, so {0} needs it stopped first")]
     DaemonRuns(String),
     #[error(
         "this session's daemon does not answer on {}; it may have stopped or restarted",
         .0.display()
     )]
     SessionWithoutDaemon(PathBuf),
+}
+
+impl DataDirError {
+    /// What to do about it, if there is something.
+    pub fn remedy(&self) -> Option<Remedy> {
+        match self {
+            Self::Client(error) => error.remedy(),
+            Self::DaemonRuns(_) => Some(Remedy::run("stop it", "wf daemon stop")),
+            Self::NoHome
+            | Self::Io { .. }
+            | Self::NotHex(_)
+            | Self::WrongLength(_)
+            | Self::NotAToken
+            | Self::SessionWithoutDaemon(_) => None,
+        }
+    }
 }
 
 /// Where wf keeps everything outside the repository.

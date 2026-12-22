@@ -174,12 +174,12 @@ pub(crate) async fn run_pull_requests(
             match strong.follow_pull_request(workforce, &loaded, *work).await {
                 Ok(()) => {}
                 Err(SessionError::Forge(error)) => {
-                    forge_failed.get_or_insert_with(|| wf_core::error_chain(&error));
+                    forge_failed.get_or_insert_with(|| crate::explain(&error));
                 }
                 Err(error) => tracing::warn!(
                     "could not follow the pull request of #{}: {}",
                     work.item.short(),
-                    wf_core::error_chain(&error)
+                    crate::explain(&error)
                 ),
             }
         }
@@ -383,7 +383,7 @@ impl Daemon {
             Ok(()) => AutoMerge::On,
             // The forge answered and said no.
             Err(error @ (ForgeError::Gh { .. } | ForgeError::RepositoryUnavailable { .. })) => {
-                let why = wf_core::error_chain(&error);
+                let why = crate::explain(&error);
                 tracing::info!(
                     "#{}: the origin refused to turn on auto-merge: {why}",
                     item.short()
@@ -419,7 +419,7 @@ impl Daemon {
             tracing::warn!(
                 "could not delete the branch of #{} at the origin: {}",
                 work.item.short(),
-                wf_core::error_chain(&error)
+                crate::explain(&error)
             );
         }
         Ok(())

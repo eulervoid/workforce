@@ -378,7 +378,7 @@ impl Notifier {
                 self.untold_config = None;
                 return Some(config.notify);
             }
-            Err(error) => wf_core::error_chain(&error),
+            Err(error) => crate::explain(&error),
         };
         let last = daemon.notifications.last_config();
         if last.is_none() && self.untold_config.as_ref() != Some(&error) {

@@ -1,6 +1,8 @@
 //! `wf device` and `wf members`.
 
+use crate::report::advised;
 use std::collections::BTreeMap;
+use wf_core::remedy::Remedy;
 
 use anyhow::{Context, bail};
 use serde::Serialize;
@@ -212,7 +214,10 @@ fn edit(json: bool, workspace: &mut Workspace, args: DeviceEditArgs) -> anyhow::
         && args.max_sessions.is_none()
         && args.agents.is_empty();
     if unchanged {
-        bail!("nothing to change; pass --name, --hardware, --max-sessions or --agent");
+        return Err(advised(
+            "nothing to change",
+            Remedy::new("pass --name, --hardware, --max-sessions or --agent"),
+        ));
     }
     if let Some(name) = args.name {
         if name.trim().is_empty() {

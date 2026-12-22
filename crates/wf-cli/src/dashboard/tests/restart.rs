@@ -45,8 +45,12 @@ fn a_deleted_suffix_from_proc_is_trimmed() {
 
 #[test]
 fn a_daemon_that_stays_away_is_said_not_to_run() {
-    assert_eq!(while_away(Duration::ZERO), "the daemon is restarting");
+    assert_eq!(
+        while_away(Duration::ZERO).to_string(),
+        "the daemon is restarting"
+    );
     let later = while_away(Duration::from_secs(60));
-    assert!(later.contains("does not run"), "{later}");
-    assert!(later.contains("`wf daemon start`"), "{later}");
+    assert!(later.to_string().contains("does not run"), "{later}");
+    let told = crate::report::Report::of(&later).line();
+    assert!(told.contains("`wf daemon start`"), "{told}");
 }

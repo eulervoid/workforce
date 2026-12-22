@@ -21,17 +21,24 @@ use crate::id::{HashId, SessionId, TaskId};
 use crate::identity::DeviceKey;
 use crate::item::MergeClaim;
 use crate::policy::Policy;
+use crate::remedy::Remedy;
 use crate::session::{CommitId, EndReason, Session, SessionRole};
 use crate::state::State;
 
 /// A session cannot start on what a live session holds.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("#{} already has a live {} session, {holder}; stop it first", .item.short(), .role.name())]
+#[error("#{} already has a live {} session, {holder}", .item.short(), .role.name())]
 pub struct ItemClaimed {
     pub item: TaskId,
     pub role: SessionRole,
     /// The session that holds the item, as [`State::actor_label`] names it.
     pub holder: String,
+}
+
+impl ItemClaimed {
+    pub fn remedy(&self) -> Remedy {
+        Remedy::run("stop it first", "wf session stop")
+    }
 }
 
 /// The longest a daemon goes between two notes that it listens ([`Listener::listen`]). A clock that

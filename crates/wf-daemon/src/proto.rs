@@ -18,15 +18,17 @@ use wf_core::id::{EventId, ItemId, SessionId, TaskId, WorkforceId};
 use wf_core::identity::{AgentId, DeviceKey, Signed};
 use wf_core::lifecycle::{AfterStop, Finish};
 use wf_core::name::{AgentName, ReviewStepName};
+use wf_core::remedy::Remedy;
 use wf_core::session::{CommentSnapshot, CommitId, GitOid};
 use wf_harness::Permission;
 use wf_net::frame::{FrameError, blocking as frame};
 use wf_net::{ChangesAnswer, DiffAnswer, WorkAt};
 
 use crate::caller::{Caller, Token};
+use crate::failure::Failure;
 use crate::founding::Founding;
 
-pub const PROTOCOL_VERSION: u32 = 53;
+pub const PROTOCOL_VERSION: u32 = 54;
 
 /// A frame holds this many events at most, so a long log does not need one huge frame.
 pub const EVENTS_PER_PAGE: usize = 512;
@@ -35,15 +37,28 @@ pub const EVENTS_PER_PAGE: usize = 512;
 pub enum ProtoError {
     #[error("socket failed")]
     Io(#[from] std::io::Error),
-    #[error(
-        "message does not decode; the daemon may be another build than this one, \
-         restart it with `wf daemon restart`"
-    )]
+    #[error("message does not decode; the daemon may be another build than this one")]
     Encoding(#[from] encoding::EncodingError),
     #[error(transparent)]
     Frame(#[from] FrameError),
-    #[error("the daemon speaks protocol {daemon}, this build speaks {client}; restart the daemon")]
+    #[error("the daemon speaks protocol {daemon}, this build speaks {client}")]
     VersionMismatch { daemon: u32, client: u32 },
+}
+
+impl ProtoError {
+    /// What to do about it, if there is something.
+    pub fn remedy(&self) -> Option<Remedy> {
+        match self {
+            Self::Encoding(_) => Some(Remedy::run("restart it", "wf daemon restart")),
+            Self::VersionMismatch { daemon, client } if daemon < client => {
+                Some(Remedy::run("restart the daemon", "wf daemon restart"))
+            }
+            Self::VersionMismatch { .. } => Some(Remedy::new(
+                "use the wf the daemon runs, which is newer than this one",
+            )),
+            Self::Io(_) | Self::Frame(_) => None,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -282,7 +297,7 @@ pub enum EndAnswer {
 
 /// What the daemon answers a [`Call`] with: what the call asks for, or why it failed. Each call
 /// says what it is answered with, so the client decodes the reply as the type it expects.
-pub type Reply<T> = Result<T, String>;
+pub type Reply<T> = Result<T, Failure>;
 
 /// `$XDG_RUNTIME_DIR/workforce/daemon.sock`, falling back to the data directory.
 pub fn socket_path(data_dir: &Path, runtime_dir: Option<&Path>) -> PathBuf {
@@ -468,7 +483,7 @@ mod tests {
             ),
             (
                 "failure",
-                encoding::encode(&Reply::<()>::Err("no".into())).unwrap(),
+                encoding::encode(&Reply::<()>::Err(golden_failure())).unwrap(),
             ),
         ];
         let hashes: Vec<(&str, usize, String)> = replies
@@ -488,6 +503,10 @@ mod tests {
              `GOLDEN_PROTOCOL_VERSION` and `GOLDEN_REPLIES` here and `GOLDEN_SNAPSHOT` there to \
              what these tests print"
         );
+    }
+
+    fn golden_failure() -> Failure {
+        Failure::of(&crate::data_dir::DataDirError::DaemonRuns("import".into()))
     }
 
     /// Names each `Call` variant for the golden requests. The match has no wildcard, so a new
@@ -836,7 +855,7 @@ mod tests {
         ),
     ];
 
-    const GOLDEN_PROTOCOL_VERSION: u32 = 53;
+    const GOLDEN_PROTOCOL_VERSION: u32 = 54;
     const GOLDEN_REPLIES: [(&str, usize, &str); 12] = [
         (
             "State",

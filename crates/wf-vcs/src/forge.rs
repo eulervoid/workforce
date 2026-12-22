@@ -14,6 +14,7 @@ use serde::Deserialize;
 use wait_timeout::ChildExt;
 use wf_core::lifecycle::{Mergeable, OriginWait, PullRequestState};
 use wf_core::policy::RemoteUrl;
+use wf_core::remedy::Remedy;
 use wf_core::session::{CommitId, GitOid};
 
 /// A pull request on the forge.
@@ -51,7 +52,7 @@ pub trait Forge: Send + Sync {
 pub enum ForgeError {
     #[error("`gh` is not installed or not on PATH; wf reaches GitHub through it")]
     GhMissing,
-    #[error("`gh` is not logged in to GitHub; run `gh auth login`")]
+    #[error("`gh` is not logged in to GitHub")]
     NotLoggedIn,
     #[error(
         "GitHub has no repository `{repository}`, or `gh`'s account may not do this in it: {stderr}"
@@ -67,6 +68,22 @@ pub enum ForgeError {
     Gh { command: String, stderr: String },
     #[error("unexpected output from `gh {command}`: {output}")]
     UnexpectedOutput { command: String, output: String },
+}
+
+impl ForgeError {
+    /// What to do about it, if there is something.
+    pub fn remedy(&self) -> Option<Remedy> {
+        match self {
+            Self::GhMissing => Some(Remedy::new("install `gh`")),
+            Self::NotLoggedIn => Some(Remedy::run("log in", "gh auth login")),
+            Self::RepositoryUnavailable { .. }
+            | Self::Network { .. }
+            | Self::TimedOut { .. }
+            | Self::Spawn(_)
+            | Self::Gh { .. }
+            | Self::UnexpectedOutput { .. } => None,
+        }
+    }
 }
 
 /// How long one `gh` command may take: a few requests to GitHub.
