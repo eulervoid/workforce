@@ -4,3 +4,4 @@ target
 result
 docs/videos
 *.snap.new
+.workforce.toml
