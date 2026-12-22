@@ -29,7 +29,8 @@ members and their machines are trusted (section 5).
   merges back when it reconnects. Work goes to the machine that fits, and two agents never silently
   take the same item.
 * **Stage 3.** Every change traces back to a principal; review by another principal is a useful
-  default; lots of asynchronous "why did we decide X?"; not every transcript is for everyone.
+  default; lots of asynchronous "why did we decide X?". Code and transcripts are open to every
+  member (section 5).
 * **Stage 4.** Donated agent work needs revocation, rate limits, sandboxing and probation;
   governance is advisory; prompt injection through item text is a real risk on donor machines.
 
@@ -144,6 +145,14 @@ join; start, end or stop a session; list and answer permission requests; machine
 takes a `principal` step of a review or recovery level, whom blockers escalate to. Code, CLI and docs
 say *principal*, never human, user or person. Stages 1 and 2 have one principal; in stage 3 every
 member is a principal, invited by the owner (section 14), and members trust each other.
+
+**Everything a workforce holds is open to every member**: the log, all code in wf's repository, the
+transcript of every session, and the work of a session not committed yet. The reason: members work
+on the same code, review each other's work and go on with each other's items, which needs the code
+and how it came about; and a member's agents already run on what the others write, so a member who
+is not trusted to read would not be trusted to take part. Access is therefore decided once, by the
+invite, and not per item, session or member. What is not of the workforce stays on its machine: the
+keys, the machine config, and the branches of a principal's own checkout.
 
 * **Principal key** (ed25519): signs authority statements (genesis, policy, invites, joining as a
   member, fork announcements). One per member of a workforce, at `<wf>/principal.key` on the devices
@@ -2057,12 +2066,12 @@ so: it never opens the store itself.
   memory only.
 * Those values are used to scrub: exact match plus base64, URL and hex encodings, then gitleaks-style
   pattern scanning. Comments of agent sessions pass this redaction before signing.
-* Transcripts are never synced. The principal follows a session of another device of their own by
-  asking that device for its transcript (`wf/query/3`, section 14); the asker keeps a copy as a
-  cache. No redaction comes first: every device of the workforce belongs to its one principal and
-  is trusted, and a transcript goes only to a bound device, which already runs that principal's
-  agents. A per-workforce `publish = none | redacted | full` comes with stage 3 and 4 (M7), when
-  devices of other principals could ask.
+* Transcripts are never synced. A principal follows a session of another device, their own or another
+  member's, by asking that device for its transcript (`wf/query/3`, section 14); the asker keeps a
+  copy as a cache. A device answers every bound device and no other: members trust each other, and
+  transcripts are open to all of them (section 5). No redaction comes first, so a transcript shows a
+  member whatever the agent read or printed. A per-workforce `publish = none | redacted | full`
+  is for stage 4 only (M7), when participants are not trusted.
 * What a session used is in the log, so that every device has it: the daemon of the device that ran
   the session counts it from the transcript once the session ended and its harness closed, and
   writes it as a `SessionUsage` (section 6). At start, it counts its ended sessions that have a
