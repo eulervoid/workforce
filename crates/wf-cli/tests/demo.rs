@@ -2326,6 +2326,51 @@ fn a_fork_starts_with_the_repository_of_its_parent_and_the_checkout_pushes_to_it
     );
 }
 
+/// A merge moves the target before the log records it as merged; the work is there all the while.
+#[test]
+fn the_diff_of_work_whose_merge_is_not_in_the_log_yet_is_what_the_merge_brought_in() {
+    use wf_core::id::{SessionId, TaskId};
+    use wf_core::item::TaskState;
+    use wf_core::session::CommitId;
+    use wf_core::testing::{moved, start_session, submit_session};
+    use wf_vcs::testing::{git_in, init_repository};
+
+    let wf = Sandbox::new();
+    init_repository(&wf.repository);
+    wf.run(&["init", "--name", "demo"]);
+    wf.run(&["agent", "add", "coder", "--harness", "claude-code"]);
+    let item = wf.add(&["--title", "Say hello"]);
+    let id: TaskId = item.parse().unwrap();
+    let git = |args: &[&str]| git_in(&wf.repository, args);
+
+    let branch = wf_vcs::item_branch(id);
+    git(&["checkout", "--quiet", "-b", &branch]);
+    std::fs::write(wf.repository.join("hello.txt"), "hello\n").unwrap();
+    git(&["add", "hello.txt"]);
+    git(&["commit", "--quiet", "-m", "say hello"]);
+    let commit = git(&["rev-parse", "HEAD"]);
+    git(&["push", "--quiet", "wf", &branch]);
+    git(&["checkout", "--quiet", "main"]);
+    let session = SessionId::from(wf.author(start_session("coder", id)).id());
+    wf.author(moved(id, TaskState::Review));
+    wf.author(submit_session(
+        session,
+        CommitId::Git(commit.parse().unwrap()),
+    ));
+    let before = wf.json(&["task", "diff", short(&item)]);
+    assert!(before["merge"].is_null(), "{before}");
+
+    git(&["merge", "--quiet", "--no-ff", "-m", "Merge", &branch]);
+    let merge = git(&["rev-parse", "main"]);
+    git(&["push", "--quiet", "wf", "main"]);
+    let diff = wf.json(&["task", "diff", short(&item)]);
+    assert_eq!(diff["merge"], merge.as_str(), "{diff}");
+    assert_eq!(diff["commit"], commit.as_str(), "{diff}");
+    assert_eq!(diff["committed"], before["committed"], "{diff}");
+    let text = wf.run(&["task", "diff", short(&item)]);
+    assert!(text.contains("+hello"), "{text}");
+}
+
 #[test]
 fn init_in_a_git_repository_makes_the_bare_repository_the_remote_of_the_checkout() {
     use wf_vcs::testing::{git_in, init_repository};

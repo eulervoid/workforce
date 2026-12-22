@@ -59,8 +59,9 @@ fn uncommitted_text(diff: &str, head: &str) -> String {
     )
 }
 
-/// The work on an item: once merged, the merge that brought it into the target; before, the head
-/// of its branch, or after the branch is gone, what was submitted.
+/// The work on an item: once merged, the merge that brought it into the target, also while the log
+/// does not record it yet; before, the head of its branch, or after the branch is gone, what was
+/// submitted.
 pub(crate) fn item_work(
     workspace: &Workspace,
     git: &wf_vcs::GitCli,
@@ -73,7 +74,17 @@ pub(crate) fn item_work(
         return Ok(wf_vcs::Work::Merged { merge, commit });
     }
     let target = target(workspace);
-    if let Some(work) = git.branch_work(id, &target)? {
+    let branch_work = git.branch_work(id, &target)?;
+    // A merge moves the target before it is recorded. Work that went on since is still unmerged.
+    if let Some((Some(submitted), _)) = submission
+        && branch_work
+            .as_ref()
+            .is_none_or(|work| work.commit() == submitted)
+        && let Some(landed) = git.landed_work(submitted, &target)?
+    {
+        return Ok(landed);
+    }
+    if let Some(work) = branch_work {
         return Ok(work);
     }
     match submission {
