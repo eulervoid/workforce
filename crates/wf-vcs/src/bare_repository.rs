@@ -215,9 +215,10 @@ impl GitCli {
 
     /// Makes the bare repository at `bare` the remote `wf` of this checkout and, with
     /// [`Upstream::Wf`], the upstream of `target`, and fetches it, so that `git pull` and `git
-    /// push` on `target` go to it. A push to it without refspecs pushes the target alone:
+    /// push` on `target` go to it. Without refspecs, both sides carry the target alone. A push:
     /// everything in the bare repository is shared with the workforce, so no other branch of the
-    /// principal is to go there by accident.
+    /// principal is to go there by accident. A fetch: the daemon deletes item branches at any
+    /// time, and git fails a fetch that asks for a branch deleted while it is listed.
     fn add_remote(&self, bare: &Path, target: &str, upstream: Upstream) -> Result<(), VcsError> {
         let url = bare.to_string_lossy();
         let known = self.run(&self.repository, &[], ["remote", "get-url", REMOTE])?;
@@ -231,6 +232,7 @@ impl GitCli {
         let merge = format!("refs/heads/{target}");
         let push_key = format!("remote.{REMOTE}.push");
         let push = format!("{merge}:{merge}");
+        let fetch = target_refspec(target);
         let tracking = match upstream {
             Upstream::Wf => vec![
                 (remote_key.as_str(), REMOTE),
@@ -238,21 +240,52 @@ impl GitCli {
             ],
             Upstream::Origin => Vec::new(),
         };
-        for (key, value) in tracking
-            .into_iter()
-            .chain([(push_key.as_str(), push.as_str())])
-        {
-            self.run(&self.repository, &[], ["config", key, value])?
-                .ok()?;
+        for (key, value) in tracking.into_iter().chain([
+            (push_key.as_str(), push.as_str()),
+            (FETCH_KEY, fetch.as_str()),
+        ]) {
+            self.run(
+                &self.repository,
+                &[],
+                ["config", "--replace-all", key, value],
+            )?
+            .ok()?;
         }
-        self.run(
-            &self.repository,
-            &[],
-            ["fetch", "--quiet", "--no-tags", REMOTE],
-        )?
-        .ok()?;
+        // A checkout without the target leaves a bare repository without it: nothing to fetch.
+        let has_target = self
+            .run(bare, &[], ["rev-parse", "--verify", "--quiet", &merge])?
+            .success;
+        if has_target {
+            self.run(
+                &self.repository,
+                &[],
+                ["fetch", "--quiet", "--no-tags", REMOTE],
+            )?
+            .ok()?;
+        }
         Ok(())
     }
+}
+
+/// The git config key of what a fetch from the remote `wf` without refspecs brings.
+const FETCH_KEY: &str = "remote.wf.fetch";
+
+/// Brings `target` of wf's bare repository to the checkout's remote-tracking branch of it.
+pub(crate) fn target_refspec(target: &str) -> String {
+    format!("+refs/heads/{target}:refs/remotes/{REMOTE}/{target}")
+}
+
+/// Makes the remote `wf` of the checkout at `checkout` fetch `target` alone if it fetches every
+/// branch, as git sets up a remote by default: one added by hand or by an earlier wf. A checkout
+/// without the remote, or with another refspec, stays as it is.
+pub(crate) fn fetch_target_only(checkout: &Path, target: &str) -> Result<(), VcsError> {
+    let every_branch = format!("+refs/heads/*:refs/remotes/{REMOTE}/*");
+    let found = crate::git::spawn(checkout, &[], ["config", "--local", "--get-all", FETCH_KEY])?;
+    if found.stdout.trim_end() == every_branch {
+        let refspec = target_refspec(target);
+        crate::git::spawn(checkout, &[], ["config", "--local", FETCH_KEY, &refspec])?.ok()?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -495,6 +528,66 @@ mod tests {
             .unwrap();
         assert!(!refused.status.success());
         assert_eq!(bare.branch_head("main").unwrap(), own);
+    }
+
+    #[test]
+    fn a_pull_gets_the_target_while_an_item_branch_cannot_be_read() {
+        let (repo, item_branch) = checkout_with_branches();
+        let checkout = repo.directory();
+        // The remote is there already, and fetches every branch.
+        git_in(&checkout, &["remote", "add", REMOTE, "/nowhere"]);
+        let path = repo.root.path().join("wf-git");
+        GitCli::create_bare_repository(&path, "main", Some(&checkout), Upstream::Wf).unwrap();
+        let merged = bare_commit(&path, "main", "merged.txt");
+        let work = bare_commit(&path, "wf/later", "later.txt");
+        make_unreadable(&path, &item_branch);
+
+        git_in(&checkout, &["pull", "--quiet", "--ff-only"]);
+        assert_eq!(repo.main(), merged);
+        // Checking out work asks for its commit, not for the branches.
+        GitCli::open(&checkout)
+            .unwrap()
+            .checkout_detached(work)
+            .unwrap();
+        assert!(checkout.join("later.txt").is_file());
+    }
+
+    #[test]
+    fn a_checkout_that_fetched_every_branch_fetches_the_target_alone_once_wf_moved_its_target() {
+        let (repo, item_branch) = checkout_with_branches();
+        let checkout = repo.directory();
+        let path = repo.root.path().join("wf-git");
+        GitCli::create_bare_repository(&path, "main", Some(&checkout), Upstream::Wf).unwrap();
+        // As an earlier wf, or `git remote add` by hand, set it up.
+        let every_branch = "+refs/heads/*:refs/remotes/wf/*";
+        git_in(&checkout, &["config", "remote.wf.fetch", every_branch]);
+        bare_commit(&path, "main", "first.txt");
+        crate::fast_forward_target(&checkout, &path, "main").unwrap();
+
+        let merged = bare_commit(&path, "main", "second.txt");
+        make_unreadable(&path, &item_branch);
+        git_in(&checkout, &["pull", "--quiet", "--ff-only"]);
+        assert_eq!(repo.main(), merged);
+    }
+
+    #[test]
+    fn a_checkout_without_the_target_gets_the_remote_and_pushes_the_target_to_it() {
+        let repo = TestRepository::new();
+        let checkout = repo.directory();
+        let path = repo.root.path().join("wf-git");
+        let bare =
+            GitCli::create_bare_repository(&path, "trunk", Some(&checkout), Upstream::Wf).unwrap();
+        git_in(&checkout, &["checkout", "--quiet", "-b", "trunk"]);
+        git_in(&checkout, &["push", "--quiet"]);
+        assert_eq!(bare.branch_head("trunk").unwrap(), repo.main());
+    }
+
+    /// Leaves `branch` of the bare repository at `path` listed but without a commit to read, as
+    /// git finds a branch that is deleted while it lists them.
+    fn make_unreadable(path: &Path, branch: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let file = path.join("refs/heads").join(branch);
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
     }
 
     #[test]

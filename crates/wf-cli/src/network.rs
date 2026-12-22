@@ -566,6 +566,12 @@ fn finish_join(
     let principal = state
         .principal_of(device)
         .context("the join did not bind this device")?;
+    let target = &state
+        .policy()
+        .context("the workforce has no policy")?
+        .policy
+        .merge
+        .target;
     let key_file = data.principal_key(&code.workforce);
     let principal_key = if principal == member_key.key() {
         Some(key_file.display().to_string())
@@ -609,7 +615,7 @@ fn finish_join(
             out.push_str(&format!(
                 "wf's repository is {}; the daemon keeps it current with the other devices. \
                  To work from a checkout of the project, in it run:\n  \
-                 git remote add wf {}\n  git fetch wf\n",
+                 git remote add -t {target} wf {}\n  git fetch wf\n",
                 view.repository, view.repository
             ));
             out

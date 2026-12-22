@@ -1175,13 +1175,16 @@ default level; a task can name another (`--recovery`).
   checkout); the principal's other branches are never in it. The checkout gets `<wf>/git` as its
   remote `wf`, the upstream of the target (`branch.<target>.remote`/`merge`), which pushes the
   target alone (`remote.wf.push = refs/heads/<target>:refs/heads/<target>`), so a plain `git push`
-  cannot carry another branch into `<wf>/git`: merged work comes in
+  cannot carry another branch into `<wf>/git`, and fetches the target alone (`remote.wf.fetch =
+  +refs/heads/<target>:refs/remotes/wf/<target>`), as git fails a fetch that asks for a task branch
+  the daemon deletes at that moment; a remote that fetches every branch, as `git remote add` sets
+  it up, is changed to this when wf next moves the target between the two (below). Merged work comes in
   with `git pull`, and the principal's own commits on the target go out with `git push`, taken only as
   a fast-forward (`receive.denyNonFastForwards`; `receive.autogc` is off, as the daemon never packs or
   prunes). The merge moves the target by compare-and-swap, so a push that landed first is not
   overwritten, and the merge is made again on top of it. A daemon that loads a workforce without
   `<wf>/git` makes it once, from the `<wf>/repository` an earlier version left (which it then
-  removes), or empty. `wf task checkout` fetches from `wf` (the branches, else the commit itself)
+  removes), or empty. `wf task checkout` fetches the commit from `wf` by its id
   before it checks the work out.
 * **The checkout follows `<wf>/git`.** The CLI, never the daemon, which does not know the checkout,
   compares the checkout's target with `<wf>/git`'s directly, without a fetch, and moves whichever is
@@ -1637,9 +1640,9 @@ devices, nothing new for the principal to run.
   branches of the device it joined through, so it has the target and the task branches at once:
   into a repository without branches they are taken as they are, and a branch the repository has
   already (made from a checkout) only moves forward. `wf join` prints where the repository is and
-  how to point a checkout at it: `git remote add wf <wf>/git` and `git fetch wf`. Without a daemon
-  there is nothing to fetch with, and the daemon fills the repository from the commits the log
-  names when it starts.
+  how to point a checkout at it: `git remote add -t <target> wf <wf>/git` and `git fetch wf`. Without
+  a daemon there is nothing to fetch with, and the daemon fills the repository from the commits the
+  log names when it starts.
 * **Not iroh-blobs.** Packs are built per request, so they have no stable hash to fetch by, and git
   verifies what it receives. iroh-blobs stays for files that are not git (transcripts, attachments).
 

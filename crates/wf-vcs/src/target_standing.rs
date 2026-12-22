@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use wf_core::session::CommitId;
 
 use crate::agent_repository::read_branch_head;
+use crate::bare_repository::{fetch_target_only, target_refspec};
 use crate::git::spawn;
 use crate::{REMOTE, VcsError};
 
@@ -156,9 +157,11 @@ pub fn fast_forward_target(checkout: &Path, bare: &Path, target: &str) -> Result
 }
 
 /// Sets the checkout's remote-tracking branch of `target` to where it is in the bare repository,
-/// as `git fetch wf` does, and brings its commits along.
+/// as `git fetch wf` does, and brings its commits along. A checkout whose remote `wf` still fetches
+/// every branch is made to fetch the target alone.
 fn fetch_tracking_branch(checkout: &Path, bare: &Path, target: &str) -> Result<(), VcsError> {
-    let refspec = format!("+refs/heads/{target}:refs/remotes/{REMOTE}/{target}");
+    fetch_target_only(checkout, target)?;
+    let refspec = target_refspec(target);
     let bare_text = bare.to_string_lossy();
     let args = [
         "fetch",
