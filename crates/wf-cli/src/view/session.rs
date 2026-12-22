@@ -185,6 +185,9 @@ impl Serialize for SessionView {
 pub struct SessionDetail {
     #[serde(flatten)]
     pub session: SessionView,
+    /// The session whose conversation this one goes on in; `None` when it opened a new one, or
+    /// when that is not known on this machine.
+    pub continues: Option<SessionId>,
     /// The comment written as the session ended, which says why: what failed, or the note of a
     /// submission or a release.
     pub because: Option<String>,

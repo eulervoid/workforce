@@ -130,6 +130,7 @@ pub fn session_choice(session: &SessionView) -> String {
 pub fn session(detail: &SessionDetail) -> String {
     let SessionDetail {
         session,
+        continues,
         because,
         scrubbed,
     } = detail;
@@ -143,6 +144,13 @@ pub fn session(detail: &SessionDetail) -> String {
     let _ = writeln!(out, "  role     {}", session.role.name());
     if let Some(model) = &session.model {
         let _ = writeln!(out, "  model    {model}");
+    }
+    if let Some(continues) = continues {
+        let _ = writeln!(
+            out,
+            "  continues the conversation of session {}",
+            continues.short()
+        );
     }
     let _ = writeln!(out, "  status   {}", session.status.label());
     let _ = writeln!(out, "  started  {}", short_time(session.started));
@@ -321,6 +329,7 @@ mod tests {
             assert!(session_choice(&view).contains(&format!("({label})")));
             let shown = session(&SessionDetail {
                 session: view,
+                continues: None,
                 because: None,
                 scrubbed: None,
             });

@@ -22,6 +22,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use wf_core::id::SessionId;
 use wf_core::session::{ChangedFile, GitOid, SnapshotChanges};
 use wf_harness::{Decision, Direction, Permission, TranscriptEntry, UsageUpdate};
 
@@ -36,8 +37,8 @@ pub enum Thinking {
     Thought,
 }
 
-/// Who wrote a prompt: the first one is the brief, wf sends the later ones to keep the session
-/// going, and an agent prompts the subagents it starts.
+/// Who wrote a prompt: the first one of a new conversation is the brief, wf sends the later ones
+/// to keep the session going, and an agent prompts the subagents it starts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Prompter {
     Brief,
@@ -151,6 +152,10 @@ pub enum SubagentEnd {
 /// A part of the transcript that no longer changes.
 #[derive(Clone, Debug)]
 pub enum Block {
+    /// The session goes on in the conversation the agent had in `session`.
+    Continues {
+        session: SessionId,
+    },
     Prompt {
         by: Prompter,
         at: Timestamp,
@@ -277,6 +282,8 @@ pub struct Transcript {
     paragraphs: usize,
     turn: Turn,
     prompts: usize,
+    /// The session goes on in the conversation of another, which had the brief.
+    continues: bool,
     /// Open calls, in the order they started.
     calls: Vec<ToolCall>,
     /// Calls of this turn that were denied: what the agent says of them later is left out.
@@ -317,6 +324,7 @@ impl Transcript {
             paragraphs: 0,
             turn: Turn::Closed,
             prompts: 0,
+            continues: false,
             calls: Vec::new(),
             denied: HashSet::new(),
             requests: VecDeque::new(),
@@ -422,6 +430,9 @@ impl Transcript {
                     self.decided(entry.at, message["toolCallId"].as_str(), &decision);
                 } else if let Some(snapshot) = message["snapshot"].as_str() {
                     self.snapshot(snapshot, &message["changes"]);
+                } else if let Ok(session) = serde_json::from_value(message["continues"].clone()) {
+                    self.continues = true;
+                    self.blocks.push(Block::Continues { session });
                 }
             }
             Direction::FromAgent => match method {
@@ -772,7 +783,7 @@ impl Transcript {
 
     fn prompt(&mut self, at: Timestamp, message: &Value) {
         let text = text_of(&message["params"]["prompt"]);
-        let by = if self.prompts == 0 {
+        let by = if self.prompts == 0 && !self.continues {
             Prompter::Brief
         } else {
             Prompter::Wf
@@ -1302,6 +1313,7 @@ mod tests {
         blocks
             .iter()
             .map(|block| match block {
+                Block::Continues { session } => format!("continues {}", session.short()),
                 Block::Prompt { by, text, .. } => format!("{by:?}: {text}"),
                 Block::Answer { .. } => "answer".to_owned(),
                 Block::Prose { kind, text, .. } => format!("{kind:?}: {}", text.trim()),
@@ -1349,6 +1361,22 @@ mod tests {
             transcript.push(entry);
         }
         transcript
+    }
+
+    #[test]
+    fn a_session_that_continues_another_says_so_and_has_no_brief() {
+        let previous = SessionId::from_bytes([7; 32]);
+        let transcript = fold(&[
+            TranscriptEntry::continues(Timestamp::UNIX_EPOCH, previous),
+            prompt(1, "1", "It came back"),
+        ]);
+        assert_eq!(
+            outline(transcript.blocks()),
+            [
+                format!("continues {}", previous.short()),
+                "Wf: It came back".to_owned()
+            ]
+        );
     }
 
     fn prompt(seconds: i64, id: &str, text: &str) -> TranscriptEntry {

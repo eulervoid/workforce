@@ -4,6 +4,7 @@
 use anstyle::Style;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
+use wf_core::id::{HashId, SessionId};
 use wf_core::session::{ChangedFile, FileChange};
 use wf_harness::{Decider, Decision, Permission};
 use wf_vcs::diff::{Content, DiffLine, FileDiff};
@@ -83,7 +84,8 @@ impl Block {
             // Right under the calls whose changes they are.
             Block::Call { .. } | Block::Changes { .. } | Block::Subagent { .. } => Spacing::Tool,
             Block::Log(_) => Spacing::Log,
-            Block::Prompt { .. }
+            Block::Continues { .. }
+            | Block::Prompt { .. }
             | Block::Answer { .. }
             | Block::Plan(_)
             | Block::Error { .. }
@@ -95,7 +97,8 @@ impl Block {
     pub fn leaves(&self) -> Spacing {
         match self {
             Block::Answer { .. } => Spacing::Header,
-            Block::Prompt { .. }
+            Block::Continues { .. }
+            | Block::Prompt { .. }
             | Block::Prose { .. }
             | Block::Call { .. }
             | Block::Log(_)
@@ -115,7 +118,8 @@ impl Block {
             | Block::Log(_)
             | Block::Changes { .. }
             | Block::Subagent { .. } => true,
-            Block::Answer { .. }
+            Block::Continues { .. }
+            | Block::Answer { .. }
             | Block::Prose { .. }
             | Block::Plan(_)
             | Block::Error { .. }
@@ -169,6 +173,7 @@ impl Layout {
     /// The lines of `block`, each ending in a newline; empty when it shows nothing.
     pub fn block(&self, block: &Block) -> String {
         match block {
+            Block::Continues { session } => self.continues(*session),
             Block::Prompt { by, at, text } => self.prompt(*by, *at, text),
             Block::Answer { at } => self.turn_header(&self.agent, theme::agent().bold(), *at, ""),
             Block::Prose { kind, text, .. } => self.prose(*kind, text),
@@ -537,6 +542,19 @@ impl Layout {
                 out
             }
         }
+    }
+
+    fn continues(&self, session: SessionId) -> String {
+        let text = format!("continues the conversation of session {}", session.short());
+        let mut out = String::new();
+        for line in self.fit(&text, MARGIN, true) {
+            out.push_str(&format!(
+                "{}{}\n",
+                " ".repeat(MARGIN),
+                self.styled(&line, theme::text_dimmed())
+            ));
+        }
+        out
     }
 
     /// A prompt keeps its lines, cut to its first line when it is long, unless `--full`.
@@ -1062,7 +1080,8 @@ fn count_calls(blocks: &[Block]) -> usize {
         .map(|block| match block {
             Block::Call { .. } => 1,
             Block::Subagent { blocks, .. } => count_calls(blocks),
-            Block::Prompt { .. }
+            Block::Continues { .. }
+            | Block::Prompt { .. }
             | Block::Answer { .. }
             | Block::Prose { .. }
             | Block::Log(_)
