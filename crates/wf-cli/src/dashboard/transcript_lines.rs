@@ -185,9 +185,9 @@ impl TranscriptLines {
             .map(|_| index)
     }
 
-    /// The lines of what is still open in `transcript` (its prose, its running calls), which go
-    /// below [`TranscriptLines::lines`], at `now` while they can still go on. They change until
-    /// they are done, so they are laid out for each frame.
+    /// The lines of what is still open in `transcript` (its prose, its running calls and
+    /// subagents), which go below [`TranscriptLines::lines`], at `now` while they can still go
+    /// on. They change until they are done, so they are laid out for each frame.
     pub fn open_lines(
         &self,
         transcript: &Transcript,
@@ -201,6 +201,10 @@ impl TranscriptLines {
         }
         for call in transcript.open_calls() {
             let text = self.layout.running(call, now);
+            add(&mut lines, &mut last, Spacing::Tool, Spacing::Tool, &text);
+        }
+        for subagent in transcript.open_subagents() {
+            let text = self.layout.running_subagent(subagent, now);
             add(&mut lines, &mut last, Spacing::Tool, Spacing::Tool, &text);
         }
         lines

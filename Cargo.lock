@@ -5860,6 +5860,7 @@ dependencies = [
  "anstyle",
  "anstyle-git",
  "anyhow",
+ "base64 0.22.1",
  "bytesize",
  "clap",
  "cliclack",
