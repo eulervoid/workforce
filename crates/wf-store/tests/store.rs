@@ -4,7 +4,8 @@ use wf_core::id::EventId;
 use wf_core::state::{Disposition, State, Trust};
 use wf_core::testing::*;
 use wf_store::{
-    Commit, EventStore, PendingChange, RedbStore, Replica, SNAPSHOT_INTERVAL, SnapshotChange,
+    Commit, EventStore, PendingChange, RedbStore, Replica, SNAPSHOT_INTERVAL, STORE_FORMAT,
+    SnapshotChange, WF_VERSION,
 };
 
 fn open(directory: &TempDir) -> RedbStore {
@@ -204,35 +205,61 @@ fn unusable_snapshots_are_discarded_and_refolded() {
     }
 }
 
+/// What a snapshot starts with: the formats and versions it was written by.
+type SnapshotKey = (u32, u16, u32, String);
+
 #[test]
-fn a_snapshot_of_the_previous_format_is_discarded_and_refolded() {
-    const PREVIOUS_FORMAT: u32 = 10;
+fn a_snapshot_by_a_version_that_skipped_a_body_is_discarded_and_refolded() {
     let directory = TempDir::new().unwrap();
     let fixture = Fixture::new(1);
-    let expected = {
+    let (task, current) = {
         let mut replica = new_replica(&directory, &fixture);
-        add(&mut replica, &fixture, 10);
-        replica.state().clone()
+        let task = add(&mut replica, &fixture, 1)[0];
+        drop(replica);
+        let replica = Replica::refold(open(&directory), fixture.workforce()).unwrap();
+        let snapshot = replica.store().snapshot().unwrap().unwrap();
+        let key: SnapshotKey = wf_core::encoding::decode_leading(&snapshot).unwrap();
+        (task, key)
     };
-    let previous =
-        wf_core::encoding::encode(&(PREVIOUS_FORMAT, wf_core::refs::PARSER_VERSION, &expected))
+    // The state of a version that did not know the body: it has the event, not what it says.
+    let mut skipped = fixture.state();
+    let mut unread = open(&directory).event(&task).unwrap().unwrap();
+    let body = wf_core::encoding::encode(&unread.content.body).unwrap();
+    let (tag, payload) = wf_core::encoding::decode(&body).unwrap();
+    unread.content.body = EventBody::Unknown { tag, payload };
+    assert_eq!(unread.id(), task);
+    skipped.receive(unread, Trust::Stored).unwrap();
+
+    let open_with_snapshot = |key: &SnapshotKey| {
+        let snapshot = wf_core::encoding::encode(&(key, &skipped)).unwrap();
+        let store = open(&directory);
+        store
+            .commit(Commit {
+                snapshot: SnapshotChange::Replace(&snapshot),
+                ..Commit::default()
+            })
             .unwrap();
-    let store = open(&directory);
-    store
-        .commit(Commit {
-            snapshot: SnapshotChange::Replace(&previous),
-            ..Commit::default()
-        })
-        .unwrap();
-    let replica = Replica::open(store, fixture.workforce()).unwrap();
-    assert_eq!(replica.state(), &expected);
-    let rewritten = replica.store().snapshot().unwrap().unwrap();
-    let (format, _, _) =
-        wf_core::encoding::decode::<(u32, u16, wf_core::state::State)>(&rewritten).unwrap();
-    assert_ne!(
-        format, PREVIOUS_FORMAT,
-        "refolding writes a snapshot of the current format"
-    );
+        Replica::open(store, fixture.workforce()).unwrap()
+    };
+    let used = open_with_snapshot(&current);
+    assert!(titles(used.state()).is_empty(), "a current one is used");
+    drop(used);
+    let (format, parser, fold, version) = current.clone();
+    for key in [
+        (format - 1, parser, fold, version.clone()),
+        (format, parser - 1, fold, version.clone()),
+        (format, parser, fold - 1, version.clone()),
+        (format, parser, fold, "0.0.0-older".to_string()),
+    ] {
+        let replica = open_with_snapshot(&key);
+        assert_eq!(titles(replica.state()), ["task 0"], "{key:?}");
+        let rewritten = replica.store().snapshot().unwrap().unwrap();
+        assert_eq!(
+            wf_core::encoding::decode_leading::<SnapshotKey>(&rewritten).unwrap(),
+            current,
+            "refolding writes a snapshot of this version"
+        );
+    }
 }
 
 #[test]
@@ -253,6 +280,75 @@ fn a_store_of_an_older_event_version_is_refused_with_how_to_sign_it_again() {
     };
     let message = wf_core::error_chain(&error);
     assert!(message.contains("wf import --resign"), "{message}");
+}
+
+fn write_meta(directory: &TempDir, row: &str, value: &[u8]) {
+    let database = redb::Database::open(directory.path().join("store.redb")).unwrap();
+    let transaction = database.begin_write().unwrap();
+    transaction
+        .open_table(redb::TableDefinition::<&str, &[u8]>::new("meta"))
+        .unwrap()
+        .insert(row, value)
+        .unwrap();
+    transaction.commit().unwrap();
+}
+
+#[test]
+fn a_store_of_another_format_is_refused_with_both_versions() {
+    for (format, advice) in [
+        (STORE_FORMAT - 1, "wf import --resign"),
+        (STORE_FORMAT + 1, "use wf 9.8.7 or a newer one"),
+    ] {
+        let directory = TempDir::new().unwrap();
+        drop(open(&directory));
+        write_meta(&directory, "format", &format.to_le_bytes());
+        write_meta(&directory, "written_by", b"9.8.7");
+        // Refusing it changes nothing, so a second attempt says the same.
+        for _ in 0..2 {
+            let Err(error) = RedbStore::open(directory.path().join("store.redb")) else {
+                panic!("a store of format {format} opened");
+            };
+            let message = error.to_string();
+            for part in [
+                &format!("format {format}, written by wf 9.8.7"),
+                &format!("this is wf {WF_VERSION}, which reads format {STORE_FORMAT}"),
+                advice,
+            ] {
+                assert!(message.contains(part), "{message}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_stored_event_with_a_variant_this_version_lacks_does_not_keep_the_store_from_opening() {
+    let directory = TempDir::new().unwrap();
+    let fixture = Fixture::new(1);
+    let mut author = fixture.state();
+    let unread = fixture.apply(
+        &mut author,
+        0,
+        2_000,
+        // Tag 30 is `BundleMoved`; this payload is none.
+        EventBody::Unknown {
+            tag: 30,
+            payload: vec![1, 2, 3],
+        },
+    );
+    let after = fixture.apply(&mut author, 0, 2_001, create("after"));
+    open(&directory)
+        .commit(Commit {
+            append: &[fixture.genesis.clone(), unread.clone(), after],
+            ..Commit::default()
+        })
+        .unwrap();
+    let replica = Replica::open(open(&directory), fixture.workforce()).unwrap();
+    assert_eq!(titles(replica.state()), ["after"]);
+    assert_eq!(
+        replica.store().event(&unread.id()).unwrap(),
+        Some(unread),
+        "kept as it was written"
+    );
 }
 
 #[test]

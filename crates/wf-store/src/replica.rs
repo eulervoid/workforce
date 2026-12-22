@@ -6,12 +6,12 @@ use wf_core::hlc::HLC_TOLERANCE_MS;
 use wf_core::id::{EventId, WorkforceId};
 use wf_core::identity::{Actor, DeviceSigner};
 use wf_core::refs::PARSER_VERSION;
-use wf_core::state::{BuildError, Disposition, Received, State, Trust};
+use wf_core::state::{BuildError, Disposition, FOLD_VERSION, Received, State, Trust};
 use wf_core::sync::BatchReceived;
 use wf_core::validate::{Invalid, PolicyViolation};
 
 use crate::history::HistorySource;
-use crate::store::{Commit, EventStore, PendingChange, SnapshotChange, StoreError};
+use crate::store::{Commit, EventStore, PendingChange, SnapshotChange, StoreError, WF_VERSION};
 
 /// A snapshot is written once this many events have been applied since the last one.
 pub const SNAPSHOT_INTERVAL: usize = 256;
@@ -19,6 +19,19 @@ pub const SNAPSHOT_INTERVAL: usize = 256;
 /// Bumped whenever the serialized shape of [`State`] changes. Snapshots are a cache: a mismatch
 /// discards the snapshot and refolds from the log.
 const SNAPSHOT_FORMAT: u32 = 31;
+
+/// What a snapshot depends on besides the log. The version of wf covers what a release changed;
+/// the others what changed between two builds of one version.
+type SnapshotKey = (u32, u16, u32, String);
+
+fn snapshot_key() -> SnapshotKey {
+    (
+        SNAPSHOT_FORMAT,
+        PARSER_VERSION,
+        FOLD_VERSION,
+        WF_VERSION.to_owned(),
+    )
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum ReceiveError {
@@ -379,11 +392,7 @@ impl<S: EventStore> Replica<S> {
     }
 
     fn snapshot(&self) -> Result<Vec<u8>, StoreError> {
-        Ok(wf_core::encoding::encode(&(
-            SNAPSHOT_FORMAT,
-            PARSER_VERSION,
-            &self.state,
-        ))?)
+        Ok(wf_core::encoding::encode(&(snapshot_key(), &self.state))?)
     }
 
     fn write_snapshot(&mut self) -> Result<(), StoreError> {
@@ -402,13 +411,13 @@ fn load_snapshot<S: EventStore>(store: &S) -> Result<Option<State>, StoreError> 
     let Some(stored) = store.snapshot()? else {
         return Ok(None);
     };
-    let Ok((format, parser, state)) = wf_core::encoding::decode::<(u32, u16, State)>(&stored)
-    else {
-        return Ok(None);
-    };
-    if format != SNAPSHOT_FORMAT || parser != PARSER_VERSION {
+    let key = wf_core::encoding::decode_leading::<SnapshotKey>(&stored);
+    if !key.is_ok_and(|key| key == snapshot_key()) {
         return Ok(None);
     }
+    let Ok((_, state)) = wf_core::encoding::decode::<(SnapshotKey, State)>(&stored) else {
+        return Ok(None);
+    };
     let position = state.event_count() as u64;
     if position > store.log_len()? {
         return Ok(None);
