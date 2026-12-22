@@ -31,6 +31,7 @@ fn clear_session_identity() {
             "WF_SESSION_TOKEN",
             "WF_WORKFORCE",
             "WF_DATA_DIR",
+            "WF_DAEMON_SOCKET",
             "GIT_CONFIG_COUNT",
             "XDG_RUNTIME_DIR",
         ] {

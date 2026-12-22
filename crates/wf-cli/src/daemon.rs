@@ -105,13 +105,13 @@ fn log(data: &DataDir) -> anyhow::Result<()> {
 }
 
 fn start(json: bool, args: DaemonArgs, data: &DataDir) -> anyhow::Result<()> {
-    spawn_daemon(args, data)?;
+    spawn_daemon(this_wf()?, args, data)?;
     emit(json, &status(data), render_status)
 }
 
 /// Stops the daemon if one runs, then starts one of this binary in the background.
 fn restart(json: bool, args: DaemonArgs, data: &DataDir) -> anyhow::Result<()> {
-    if !stop_running(data)? && !json {
+    if stop_running(data)?.is_none() && !json {
         eprintln!("the daemon did not run; starting it");
     }
     start(json, args, data)
@@ -134,8 +134,23 @@ impl std::fmt::Display for StartedDaemon {
     }
 }
 
-/// Starts the daemon in the background and waits until it answers.
-pub fn spawn_daemon(args: DaemonArgs, data: &DataDir) -> anyhow::Result<StartedDaemon> {
+/// The binary of this command, to run as the daemon.
+pub fn this_wf() -> anyhow::Result<Command> {
+    Ok(Command::new(
+        std::env::current_exe().context("finding the wf binary")?,
+    ))
+}
+
+/// Starts the daemon in the background as `wf daemon run` and waits until it answers.
+///
+/// A thread of this process waits for the daemon to exit, so that a process that outlives it,
+/// as the dashboard does, leaves no zombie behind: `wf daemon stop` would take that for a daemon
+/// that still runs.
+pub fn spawn_daemon(
+    mut command: Command,
+    args: DaemonArgs,
+    data: &DataDir,
+) -> anyhow::Result<StartedDaemon> {
     if answers(&data.daemon_socket()) {
         bail!("the daemon already runs; `wf daemon status` says where it logs");
     }
@@ -147,7 +162,6 @@ pub fn spawn_daemon(args: DaemonArgs, data: &DataDir) -> anyhow::Result<StartedD
         .append(true)
         .open(&log_path)
         .with_context(|| format!("opening {}", log_path.display()))?;
-    let mut command = Command::new(std::env::current_exe().context("finding the wf binary")?);
     command.args(["daemon", "run"]);
     if let Some(relay) = &args.relay {
         command.args(["--relay", relay]);
@@ -161,8 +175,6 @@ pub fn spawn_daemon(args: DaemonArgs, data: &DataDir) -> anyhow::Result<StartedD
         .stdout(log.try_clone()?)
         .stderr(log)
         .process_group(0);
-    // The daemon outlives this command; nothing waits for it here.
-    #[allow(clippy::zombie_processes)]
     let mut child = command.spawn().context("starting the daemon")?;
     let deadline = Instant::now() + START_WAIT;
     while !answers(&data.daemon_socket()) {
@@ -182,22 +194,24 @@ pub fn spawn_daemon(args: DaemonArgs, data: &DataDir) -> anyhow::Result<StartedD
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    Ok(StartedDaemon {
-        pid: child.id(),
-        log: log_path,
-    })
+    let pid = child.id();
+    std::thread::spawn(move || child.wait());
+    Ok(StartedDaemon { pid, log: log_path })
 }
 
 fn stop(json: bool, data: &DataDir) -> anyhow::Result<()> {
-    stop_running(data)?;
-    emit(json, &status(data), render_status)
+    let stopped = stop_running(data)?;
+    emit(json, &status(data), |status| match stopped {
+        Some(pid) => format!("stopped the daemon (pid {pid})\n"),
+        None => render_status(status),
+    })
 }
 
-/// Stops the daemon and waits until it has exited; whether one ran.
-fn stop_running(data: &DataDir) -> anyhow::Result<bool> {
+/// Stops the daemon and waits until it has exited; the process id of the one that ran.
+fn stop_running(data: &DataDir) -> anyhow::Result<Option<u32>> {
     // The socket names the process: a pid file left by a crash may name any other.
     let pid = match daemon_process(data) {
-        DaemonProcess::Stopped => return Ok(false),
+        DaemonProcess::Stopped => return Ok(None),
         DaemonProcess::Running { pid: Some(pid) } => pid,
         DaemonProcess::Running { pid: None } => bail!(
             "a daemon answers on {} but does not say which process it is; \
@@ -217,7 +231,7 @@ fn stop_running(data: &DataDir) -> anyhow::Result<bool> {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    Ok(true)
+    Ok(Some(pid))
 }
 
 fn run(json: bool, args: DaemonArgs, data: DataDir) -> anyhow::Result<()> {
