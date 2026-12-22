@@ -162,7 +162,7 @@ async fn dispatch_loop(
             &mut waits,
         )
         .await;
-        notifier.announce(&strong, loaded).await;
+        notifier.announce(&strong, workforce, loaded).await;
         let tick = next.map_or(DISPATCH_TICK, |at| {
             at.saturating_duration_since(Instant::now())
                 .min(DISPATCH_TICK)
@@ -182,6 +182,10 @@ async fn dispatch_loop(
             _ = backdated.changed() => {
                 tracing::debug!("dispatching: the presence was backdated");
             }
+            // Not to try it at once: the next pass waits until it is due.
+            () = loaded.merges.failed() => {
+                tracing::debug!("dispatching: a merge could not be made");
+            }
             () = halted => return,
             () = tokio::time::sleep(tick) => {
                 tracing::debug!("dispatching: {tick:?} passed");
@@ -195,8 +199,8 @@ async fn dispatch_loop(
 /// first item it may take. Whatever could not be started is tried again after
 /// [`RETRY_FAILED_START`]. Nothing is started while the disk is full, and no agent of a harness
 /// whose login lapsed or that cannot be reached until it is tried again. What another device
-/// ranks before this one waits its turn, and the agent with it ([`Waits::choose`]); returns when
-/// the first of those is due.
+/// ranks before this one waits its turn, and the agent with it ([`Waits::choose`]), and approved
+/// work this device could not merge waits for its retry; returns when the first of those is due.
 async fn dispatch_once(
     daemon: &Arc<Daemon>,
     workforce: WorkforceId,
@@ -241,10 +245,26 @@ async fn dispatch_once(
         }
         Err(_) => return None,
     };
+    // When the first thing that waits is due: a merge to try again, or a start for its rank.
+    let mut next = None;
+    daemon
+        .faults
+        .retain_cannot_merge(workforce, |item, commit| {
+            pending.contains(&PendingMerge { item, commit })
+        });
+    let now_ms = wf_store::now_ms();
     for PendingMerge { item, commit } in pending
         .into_iter()
         .filter(|pending| !missing.contains(&pending.commit))
     {
+        // Work that could not be merged is tried again at its time, not whenever the log changes.
+        if let Some(retry_ms) = daemon.faults.merge_retry_ms(workforce, item, commit)
+            && retry_ms > now_ms
+        {
+            let at = Instant::now() + Duration::from_millis(retry_ms - now_ms);
+            next = Some(next.map_or(at, |next: Instant| next.min(at)));
+            continue;
+        }
         loaded.merges.push(MergeRequest {
             item,
             commit,
@@ -304,8 +324,6 @@ async fn dispatch_once(
         .collect();
     // Items that wait for a commit to arrive; the next pass looks again.
     let mut waiting = BTreeSet::new();
-    // When the first thing that waits for its rank is due.
-    let mut next = None;
     for agent in agents {
         loop {
             let skipped: BTreeSet<TaskId> = failed
@@ -589,7 +607,7 @@ mod tests {
 
         let directory = tempfile::tempdir().unwrap();
         Notifier::load(directory.path())
-            .announce(&scene.daemon, &scene.loaded)
+            .announce(&scene.daemon, scene.fixture.workforce(), &scene.loaded)
             .await;
         let announced: Vec<InboxEntry> = serde_json::from_slice(
             &std::fs::read(directory.path().join("announced.json")).unwrap(),

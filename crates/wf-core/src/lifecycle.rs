@@ -170,6 +170,8 @@ pub enum PullRequestState {
     Open {
         mergeable: Mergeable,
         waits_for: OriginWait,
+        /// Whether auto-merge is on at the origin: it merges by itself once nothing holds it.
+        auto_merge: bool,
     },
     /// Merged into the target as `commit`: a merge, or the last commit a squash or rebase made.
     Merged { commit: CommitId },
@@ -253,6 +255,9 @@ pub enum AfterPullRequest {
     /// The pull request is open on an earlier push, as when the work was rebased after a
     /// conflict: push the branch at the reviewed commit, and the same pull request goes on.
     Push,
+    /// The pull request is open and may merge, and the policy's `auto_merge` is on, but it is
+    /// not on at the origin, as when turning it on failed: turn it on.
+    TurnOnAutoMerge,
     /// The origin merged it as `commit`, which the target has: write the merge and move the item
     /// to `done`. The origin decides in this mode, so approved in wf or not.
     Merged { commit: CommitId },
@@ -449,13 +454,32 @@ impl State {
             (Some(PullRequestState::Open { .. }), true) if found.branch != Some(work.commit) => {
                 AfterPullRequest::Push
             }
-            (Some(PullRequestState::Open { mergeable, .. }), true) => match mergeable {
+            (
+                Some(PullRequestState::Open {
+                    mergeable,
+                    auto_merge,
+                    ..
+                }),
+                true,
+            ) => match mergeable {
                 Mergeable::Conflicting => AfterPullRequest::Conflicts {
                     back_to: self.after_failed_merge(work.item, MergeFailure::Conflict),
                 },
+                Mergeable::Yes | Mergeable::Unknown if !auto_merge && self.wants_auto_merge() => {
+                    AfterPullRequest::TurnOnAutoMerge
+                }
                 Mergeable::Yes | Mergeable::Unknown => AfterPullRequest::Nothing,
             },
         }
+    }
+
+    /// Whether the policy has wf turn on the origin's auto-merge for its pull requests.
+    fn wants_auto_merge(&self) -> bool {
+        self.policy()
+            .is_some_and(|document| match document.policy.merge.mode {
+                MergeMode::Origin { auto_merge, .. } => auto_merge,
+                MergeMode::Local => false,
+            })
     }
 
     /// What follows when checks fail on the merge result of `item` by its own fault: back to work,

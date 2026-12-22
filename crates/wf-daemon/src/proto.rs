@@ -372,6 +372,9 @@ mod tests {
                 step: MergeStep::AtOrigin {
                     url: "https://github.com/owner/repo/pull/12".into(),
                     waits_for: wf_core::lifecycle::OriginWait::Review,
+                    auto_merge: crate::AutoMerge::Refused {
+                        why: "auto-merge is not allowed".into(),
+                    },
                 },
             },
         ];
@@ -839,13 +842,13 @@ mod tests {
         ),
         (
             "MachineFaults",
-            8,
-            "ohqkteltkzetdqfyvtcs2jufvdrzyzg4klr5ai4q7wwcuevrkxfq",
+            9,
+            "tuktokyygbzvucrnauqum2pde4nhksvmi37dao3ixmyemaj2av2a",
         ),
         (
             "Merges",
-            297,
-            "7sqchxjhiridmbwsletjfpoo3c3g6r3oyhzjoyu4f6znwfetyocq",
+            324,
+            "utoa3pdvef5qxytfonf2gsh7ndoojnc56yg2wczntam2ba2pns3a",
         ),
         (
             "CacheUsage",

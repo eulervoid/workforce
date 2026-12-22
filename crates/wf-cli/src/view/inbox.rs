@@ -9,8 +9,8 @@ use wf_core::state::State;
 use wf_core::target::TargetMove;
 use wf_daemon::proto::HeldPermission;
 use wf_daemon::{
-    ForgeUnusable, MachineFaults, MergeProgress, PushNotOnOrigin, Retry, RewrittenOrigin,
-    UnrelatedTarget,
+    CannotMerge, ForgeUnusable, MachineFaults, MergeProgress, PushNotOnOrigin, Retry,
+    RewrittenOrigin, UnrelatedTarget,
 };
 
 #[derive(Serialize)]
@@ -94,6 +94,12 @@ pub fn inbox_views(state: &State, own: DeviceKey, kept: DaemonKept) -> Vec<Inbox
             url: None,
         }
     }));
+    entries.extend(
+        machine_faults
+            .cannot_merge
+            .iter()
+            .map(|failed| cannot_merge_view(state, failed)),
+    );
     entries.extend(machine_fault_views(machine_faults));
     entries.extend(
         machine_faults
@@ -227,6 +233,38 @@ pub fn unrelated_target_view(state: &State, unrelated: &UnrelatedTarget) -> Inbo
         passed: Vec::new(),
         url: None,
     }
+}
+
+/// The entry for approved work this device could not merge: it waits on the principal until it
+/// merges.
+pub fn cannot_merge_view(state: &State, failed: &CannotMerge) -> InboxEntryView {
+    InboxEntryView {
+        kind: InboxKind::CannotMerge,
+        item: Some(failed.item.into()),
+        session: None,
+        title: state.inbox_title(failed.item.into()),
+        what: cannot_merge_what(state, failed),
+        passed: Vec::new(),
+        url: None,
+    }
+}
+
+/// What keeps the approved work of an item from merging on this device, and when it is tried
+/// again.
+pub fn cannot_merge_what(state: &State, failed: &CannotMerge) -> String {
+    let target = target_name(state);
+    let times = match failed.failures {
+        1 => "once".to_string(),
+        failures => format!("{failures} times"),
+    };
+    format!(
+        "{} cannot be merged into {target} on this device; fix what fails, and it merges when it \
+         is tried again at {}. Failed {times} since {}: {}",
+        failed.commit.short(),
+        timestamp(failed.retry_ms),
+        timestamp(failed.since_ms),
+        failed.why.trim()
+    )
 }
 
 /// What the daemon knows of one thing wrong with the machine: what the principal does about it,

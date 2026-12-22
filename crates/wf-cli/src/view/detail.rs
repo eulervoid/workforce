@@ -752,6 +752,26 @@ impl ItemDetail {
     }
 }
 
+impl ItemDetail {
+    /// Sets what keeps the approved work of the item from merging on this device, if anything,
+    /// from what the daemon says is wrong with the machine.
+    pub fn set_cannot_merge(&mut self, state: &State, faults: &wf_daemon::MachineFaults) {
+        let id = self.summary.id;
+        self.waiting.extend(
+            faults
+                .cannot_merge
+                .iter()
+                .filter(|failed| failed.item == id)
+                .map(|failed| WaitingView {
+                    kind: InboxKind::CannotMerge,
+                    heading: "cannot merge".to_string(),
+                    what: super::cannot_merge_what(state, failed),
+                    points_to: Vec::new(),
+                }),
+        );
+    }
+}
+
 /// What a pull request that waits for the principal at the origin says in the item's notices.
 fn at_origin_waiting(pull_request: &super::PullRequestView) -> WaitingView {
     WaitingView {

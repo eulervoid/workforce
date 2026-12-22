@@ -9,7 +9,8 @@ expression: "Envelope::new(serde_json::json!({\n    \"merging\": detail.merging,
       "step": "at_origin",
       "url": "https://github.com/owner/repo/pull/12",
       "waits_for": "review",
-      "waits_on_you": true
+      "waits_on_you": true,
+      "auto_merge_refused": null
     },
     "waiting": [
       {
@@ -25,7 +26,8 @@ expression: "Envelope::new(serde_json::json!({\n    \"merging\": detail.merging,
         "title": "Implement feed sync",
         "url": "https://github.com/owner/repo/pull/12",
         "waits_for": "review",
-        "waits_on_you": true
+        "waits_on_you": true,
+        "auto_merge_refused": null
       }
     ],
     "inbox": [

@@ -106,9 +106,10 @@ fn drafts_that_were_posted_before_a_failure_are_not_drafts_any_more() {
 fn the_dashboard_waits_on_as_many_things_as_wf_status_and_shows_the_machine_faults_and_lost_pushes()
 {
     use crate::dashboard::snapshot::{Sources, Wanted};
+    use wf_core::inbox::InboxKind;
     use wf_core::testing::*;
     use wf_daemon::{
-        ForgeUnusable, HarnessAtFault, MachineFaults, OriginUnreachable, OutOfSpace,
+        CannotMerge, ForgeUnusable, HarnessAtFault, MachineFaults, OriginUnreachable, OutOfSpace,
         PushNotOnOrigin, RewrittenOrigin, UnrelatedTarget,
     };
 
@@ -184,6 +185,14 @@ fn the_dashboard_waits_on_as_many_things_as_wf_status_and_shows_the_machine_faul
             tip: commit(11),
             since_ms: 1_000,
         }),
+        cannot_merge: vec![CannotMerge {
+            item,
+            commit: commit(51),
+            why: "error: 1Password: the agent is locked".to_owned(),
+            since_ms: 1_000,
+            failures: 3,
+            retry_ms: 2_000,
+        }],
     };
     let graph = state.dependency_graph();
     let inbox = state.inbox(fixture.founder.key());
@@ -213,7 +222,18 @@ fn the_dashboard_waits_on_as_many_things_as_wf_status_and_shows_the_machine_faul
         in_inbox,
         "the count is of the entries, none of them a mention"
     );
-    assert_eq!(snapshot.waiting.len(), 9);
+    assert_eq!(snapshot.waiting.len(), 10);
+    assert!(snapshot.waiting.iter().any(|entry| matches!(
+        entry,
+        InboxEntry::Notice { item: held, kind: InboxKind::CannotMerge, what }
+            if held.id == item && what.contains("1Password") && what.contains("3 times")
+    )));
+    let in_inbox: Vec<_> = crate::view::inbox_views(&state, own, kept)
+        .into_iter()
+        .filter(|entry| entry.kind == InboxKind::CannotMerge)
+        .map(|entry| (entry.item, entry.title))
+        .collect();
+    assert_eq!(in_inbox, [(Some(item.into()), "Held".to_string())]);
     assert!(snapshot.waiting.iter().any(|entry| matches!(
         entry,
         InboxEntry::UnrelatedTarget { branch, .. } if *branch == commit(21)

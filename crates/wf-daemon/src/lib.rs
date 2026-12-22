@@ -49,14 +49,16 @@ use wf_store::{ForkError, HistorySource, RedbStore, Replica, StoreError};
 
 pub use data_dir::DataDir;
 pub use faults::{
-    ForgeUnusable, HarnessAtFault, MachineFaults, OriginUnreachable, OutOfSpace, PushNotOnOrigin,
-    RETRY_HARNESS, Retry, RewrittenOrigin, UnrelatedTarget,
+    CannotMerge, ForgeUnusable, HarnessAtFault, MERGE_RETRY_MAX, MachineFaults, OriginUnreachable,
+    OutOfSpace, PushNotOnOrigin, RETRY_HARNESS, Retry, RewrittenOrigin, UnrelatedTarget,
 };
 pub use git_service::{FetchError, run_git_bridge};
 pub use open_files::raise_open_file_limit;
 pub use panics::{Panics, watch_panics};
 pub use peers::{PeerOutcome, PeerSync, peers_of, sync_all};
-pub use runner::{MergeProgress, MergeStep, SessionError, copy_session_record, session_model};
+pub use runner::{
+    AutoMerge, MergeProgress, MergeStep, SessionError, copy_session_record, session_model,
+};
 pub use storage::{StorageClosed, StorageHandle};
 
 /// The file in the directory of a workforce that said where its repository was on this machine,
@@ -135,6 +137,9 @@ pub struct Intervals {
     pub import_commits: std::time::Duration,
     /// For what is new in a transcript of another device that the principal follows.
     pub ask_for_transcripts: std::time::Duration,
+    /// For whether approved work that could not be merged, as when its signer failed, can be now:
+    /// the first wait, which doubles after each failure up to [`MERGE_RETRY_MAX`].
+    pub retry_merge: std::time::Duration,
 }
 
 impl Default for Intervals {
@@ -143,6 +148,7 @@ impl Default for Intervals {
             look_for_pushes: std::time::Duration::from_secs(5),
             import_commits: std::time::Duration::from_secs(3),
             ask_for_transcripts: std::time::Duration::from_secs(1),
+            retry_merge: std::time::Duration::from_secs(10),
         }
     }
 }

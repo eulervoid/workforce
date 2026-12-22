@@ -56,10 +56,20 @@ pub struct StatusView {
     pub awaiting_commits: Vec<String>,
     /// In merge mode `origin`, the approved items whose pull request is open at the origin.
     pub at_origin: Vec<AtOriginView>,
+    /// The approved items this device could not merge, and why.
+    pub cannot_merge: Vec<CannotMergeView>,
     /// That the target of wf's repository shares no history with the tip the log names.
     pub unrelated_target: Option<String>,
     /// How the target branch of the principal's checkout differs from wf's, if it does.
     pub checkout_target: Option<CheckoutTarget>,
+}
+
+/// An approved item this device could not merge: it waits on the principal until it merges.
+#[derive(Serialize)]
+pub struct CannotMergeView {
+    pub item: TaskId,
+    pub title: String,
+    pub what: String,
 }
 
 /// An approved item whose pull request is open at the origin, which merges it.
@@ -842,6 +852,15 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
                 | MergingView::AwaitingChecks { .. }
                 | MergingView::Checking { .. }
                 | MergingView::CheckingTarget { .. } => None,
+            })
+            .collect(),
+        cannot_merge: machine_faults
+            .cannot_merge
+            .iter()
+            .map(|failed| CannotMergeView {
+                item: failed.item,
+                title: state.inbox_title(failed.item.into()),
+                what: super::cannot_merge_what(state, failed),
             })
             .collect(),
         unrelated_target: machine_faults

@@ -707,6 +707,13 @@ fn waiting(
             what: view.what,
         }
     }));
+    waiting.extend(machine_faults.cannot_merge.iter().filter_map(|failed| {
+        Some(InboxEntry::Notice {
+            item: item_ref(state, failed.item)?,
+            kind: InboxKind::CannotMerge,
+            what: view::cannot_merge_what(state, failed),
+        })
+    }));
     waiting.extend(
         view::machine_fault_notices(machine_faults)
             .into_iter()
