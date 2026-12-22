@@ -20,6 +20,7 @@ use wf_vcs::GitCli;
 use super::SessionError;
 use super::merge::{Attempt, MergeRequest};
 use super::offered::CheckedReviews;
+use crate::machine_config::SandboxConfig;
 use crate::notify::Notifier;
 use crate::{Daemon, Loaded};
 
@@ -317,6 +318,18 @@ async fn dispatch_once(
         return None;
     };
     sync_unknown_harnesses(daemon, workforce, unknown_harnesses);
+    // What the machine config keeps from starting and resuming: Fence counts only where an
+    // agent is to run. Once it is fine, what it held resumes before anything new starts.
+    let sandbox = daemon.machine_config().map(|config| config.sandbox);
+    let to_run = !auto_agents.is_empty() || daemon.holds_sessions(loaded);
+    daemon.faults.note_fence(
+        to_run
+            && matches!(sandbox, Ok(SandboxConfig::Fence(_)))
+            && !crate::sandbox::fence_installed(),
+    );
+    if !daemon.faults.config_holds() {
+        daemon.resume_held_sessions(workforce, loaded).await;
+    }
     let agents: Vec<_> = auto_agents
         .into_iter()
         .filter(|(_, harness)| !daemon.faults.holds(harness, now_ms))

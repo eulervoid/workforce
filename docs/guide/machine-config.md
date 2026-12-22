@@ -11,6 +11,12 @@ is set. Without a file, every default below applies. Unknown keys are an error, 
 pass silently. The daemon reads the file anew each time it needs it, so a change applies to the next
 session or permission request without a restart.
 
+A file that cannot be read keeps every agent from starting. `wf daemon start` and `restart` refuse
+it, naming the key and its line, and leave a daemon that runs as it is. A daemon that runs, or one
+that started by itself, shows it in `wf inbox`, `wf status` and the dashboard as a machine fault
+until the file is fixed: no agent starts meanwhile, and the sessions an earlier daemon left live wait
+and resume once it is. Permission requests go to you, with the reason, and nothing is notified.
+
 A complete example:
 
 ```toml
@@ -54,7 +60,8 @@ state.review = "bold yellow"
 ## The sandbox
 
 The daemon runs every agent in [Fence](https://github.com/fencesandbox/fence), which has to be
-installed. Inside it, an agent may:
+installed, on the daemon's `PATH`. Without it, no agent starts, and `wf inbox` says so as a machine
+fault while an agent is to start on this machine. Inside it, an agent may:
 
 * write in its own repository, temporary files, and talk to the daemon (your repository is
   read-only to it);
@@ -339,8 +346,12 @@ git config gpg.ssh.allowedSignersFile .git/allowed_signers
 ## Notifications
 
 With a command under `[notify]`, the daemon runs it once for each new entry of `wf inbox`: a
-blocker, a review that is yours, sessions that did not
-finish, a comment that mentions you, a draft an agent wrote, a permission request.
+blocker, a review that is yours, sessions that did not finish, a comment that mentions you, a draft
+an agent wrote, a permission request, approved work this machine could not merge. What is wrong with
+the machine (`machine_fault`, such as a full
+disk or a lapsed login, or this file itself), a push the target lost (`lost_push`), a target or
+origin that went its own way (`unrelated_target`, `rewritten_origin`) and pull requests that wait at
+the origin (`at_origin`) are not notified: `wf inbox`, `wf status` and the dashboard show them.
 
 ```toml
 [notify]
@@ -350,8 +361,8 @@ command = ["terminal-notifier", "-title", "wf: {title}", "-message", "{what}"]  
 ```
 
 The command runs without a shell. In its arguments, `{kind}`, `{item}`, `{title}` and `{what}` are
-replaced as `wf inbox` shows them; `{kind}` is one of `blocker`, `principal_review`,
-`merge`, `recovery`, `mention`, `draft` and `permission`. What it already told you of is not told again after a
+replaced as `wf inbox` shows them; `{kind}` is one of `blocker`, `principal_review`, `recovery`,
+`mention`, `draft`, `permission` and `cannot_merge`. What it already told you of is not told again after a
 restart. A command that fails is logged in the daemon's log.
 
 ## Colours

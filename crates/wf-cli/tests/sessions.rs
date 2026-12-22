@@ -1723,6 +1723,91 @@ async fn an_agent_on_an_unknown_harness_is_one_machine_fault_and_no_start_attemp
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_machine_config_that_cannot_be_read_holds_every_agent_and_the_inbox_says_so_until_fixed()
+{
+    let world = World::new("turn\n").await;
+    let item = world.wf.add(&["--title", "Held by the config"]);
+    world.machine_config("allow_wrte = []\n");
+    world.automate("coder", "default");
+    world
+        .dispatched(|world| {
+            world
+                .wf
+                .run(&["comment", short(&item), "the config is broken"]);
+        })
+        .await;
+    assert!(world.sessions().is_empty(), "{:?}", world.sessions());
+    let entries = inbox(&world);
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!(entries[0]["kind"], "machine_fault");
+    assert_eq!(entries[0]["title"], "The machine config cannot be read");
+    let what = entries[0]["what"].as_str().unwrap();
+    assert!(
+        what.contains("config.toml:4: unknown field `allow_wrte`"),
+        "{what}"
+    );
+    let status = world.wf.run(&["status"]);
+    assert!(status.contains("1 waiting on you"), "{status}");
+
+    world.machine_config("");
+    world.wf.run(&["comment", short(&item), "fixed"]);
+    world
+        .wait("the fault to clear and a session to start", |world| {
+            !world.sessions().is_empty()
+        })
+        .await;
+    assert!(inbox(&world).is_empty(), "{:?}", inbox(&world));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_live_session_waits_over_a_restart_with_a_broken_machine_config_and_resumes_once_fixed() {
+    let script = "\
+say started
+hang
+sh echo done > a.txt && git add a.txt && git commit -q -m a
+wf work submit
+";
+    let mut world = World::new(script).await;
+    let item = world.wf.add(&["--title", "Survives a broken config"]);
+    start_session(&world, &item);
+    world
+        .wait("the first turn", |world| {
+            world.transcript(&item).contains("started")
+        })
+        .await;
+    world.halt().await;
+    world.machine_config("allow_wrte = []\n");
+    world.start_again().await;
+    world
+        .wait("the session to wait for the config", |world| {
+            world
+                .log
+                .contains("resumes once the machine config is fixed")
+        })
+        .await;
+    let sessions = world.sessions();
+    assert_eq!(sessions[0]["status"], "live", "{sessions:?}");
+    let entries = inbox(&world);
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!(entries[0]["title"], "The machine config cannot be read");
+
+    world.machine_config("");
+    world
+        .wf
+        .run(&["comment", short(&item), "The config is fixed"]);
+    let session = world.ended_session().await;
+    assert_eq!(world.sessions().len(), 1, "the same session went on");
+    assert_eq!(session["status"], "submitted", "{session}");
+    assert!(
+        world
+            .transcript(&item)
+            .contains("wf restarted while you were working"),
+        "{}",
+        world.transcript(&item)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_lapsed_login_ends_sessions_for_the_machine_and_the_inbox_says_so_once() {
     let world = World::new("login\n").await;
     // Without a recovery level, one failure would leave the item to the principal.
