@@ -615,6 +615,8 @@ impl WorkBrief {
             text,
             "## How to work\n\n\
              - You are in your own clone of the repository, on the branch `{branch}`, started from `{target}`. Work only here.\n\
+             - Before you change or remove something whose reason is not clear, look up why it is \
+             as it is; not for every line. {LOOK_UP}\n\
              - Commit small and often: only commits carry over to a later session.\n\
              - Tick each step as soon as it is done, not all at the end: `wf task check {item} <number>`\n\
              - Report while you work: `wf comment {item} \"<what you chose, what you rejected, and why>\" --step <number>`\n  \
@@ -765,6 +767,8 @@ impl ReviewBrief {
             text,
             "## How to review\n\n\
              - Read the change or the answer, and run the tests if there are any.\n\
+             - Where the work changes or removes something whose reason is not clear, or you would \
+             ask for that, look up why it is as it is; not for every line. {LOOK_UP}\n\
              {checks}\
              - Do not change anything.\n\
              - Request changes for anything that must change before the merge, also when it is \
@@ -986,6 +990,13 @@ pub fn checks_failed_nudge(item: TaskId, comment: &str, failures: &str) -> Strin
     )
 }
 
+/// How the work and review briefs tell to find the reasons for earlier work, which wf keeps with
+/// its task. The merges of the target into a branch are left out, as they name no task.
+const LOOK_UP: &str = "`git blame <file>` or `git log <file>` leads to a commit; the first line of \
+     `git log --reverse --oneline --merges --ancestry-path --grep='^Merge #' <commit>..` is the \
+     merge that brought it in and names its task (`Merge #k3f7ab: ...`); `wf task show <task>` has \
+     the reports, submit notes and reviews. `wf task search <words>` finds tasks by words.";
+
 /// How the work and review briefs tell to write down what lies beside the item, so that the
 /// principal reads it before anything starts.
 const DRAFT_TASK: &str = "Write it down as a draft task, one for each thing, which waits for your \
@@ -1173,6 +1184,9 @@ mod tests {
             "wf work release",
             "wf work brief",
             "wf task add --draft",
+            "git blame <file>",
+            "wf task show <task>",
+            "wf task search <words>",
         ] {
             assert!(text.contains(command), "{command}");
         }
@@ -1268,6 +1282,9 @@ mod tests {
             "--request-changes",
             "--escalate",
             "wf task add --draft",
+            "git blame <file>",
+            "wf task show <task>",
+            "wf task search <words>",
         ] {
             assert!(text.contains(command), "{command}");
         }
