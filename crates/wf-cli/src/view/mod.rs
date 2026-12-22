@@ -2,6 +2,7 @@
 //! versioned [`Envelope`], text output is rendered from the same struct in `render`.
 
 mod agent;
+mod blame;
 mod bundle;
 mod detail;
 mod event;
@@ -14,6 +15,7 @@ mod session;
 mod status;
 
 pub use agent::*;
+pub use blame::*;
 pub use bundle::*;
 pub use detail::*;
 pub use event::*;

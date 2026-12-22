@@ -1,4 +1,5 @@
 pub mod agent_names;
+mod blame;
 pub mod cli;
 pub mod commands;
 pub mod daemon;

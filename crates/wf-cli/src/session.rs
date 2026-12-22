@@ -105,6 +105,15 @@ pub fn session(
                 bail!("`wf session watch` has no --json output; the transcript is JSON lines");
             }
             let id = choose_session_or_item(workspace, mode, args.session)?;
+            if let Some(snapshot) = args.at {
+                return watch_passage(
+                    workspace,
+                    id,
+                    &snapshot,
+                    watch_format(args.raw),
+                    watch_verbosity(args.full),
+                );
+            }
             let follow = if args.no_follow {
                 Follow::Once
             } else {
@@ -576,6 +585,52 @@ fn watch_verbosity(full: bool) -> Verbosity {
     }
 }
 
+fn printer(
+    workspace: &Workspace,
+    session: SessionId,
+    format: Format,
+    verbosity: Verbosity,
+) -> Printer {
+    let agent = workspace.state().session(session).map_or_else(
+        || "agent".to_owned(),
+        |session| view::agent_name(workspace.state(), session.agent(), workspace.device_key()),
+    );
+    Printer::new(
+        &agent,
+        transcript::terminal_width(),
+        format,
+        verbosity,
+        jiff::tz::TimeZone::system(),
+    )
+}
+
+/// Prints the transcript of `session` from the block with the snapshot `snapshot`, or the start
+/// of its id, to the end of its turn.
+fn watch_passage(
+    workspace: &Workspace,
+    session: SessionId,
+    snapshot: &str,
+    format: Format,
+    verbosity: Verbosity,
+) -> anyhow::Result<()> {
+    let path = transcript_path(workspace, session);
+    if let Some(mut copy) = FollowedCopy::of(workspace, session)? {
+        wait_for_copy(workspace, &mut copy, &path)?;
+        // The passage may be in a part still on its way.
+        while !copy.answered() {
+            std::thread::sleep(FOLLOW_INTERVAL);
+            copy.ask(workspace)?;
+        }
+    }
+    let read = crate::blame::ReadTranscript::open(&path)?;
+    let blocks = read.blocks_from(snapshot)?;
+    anstream::print!(
+        "{}",
+        printer(workspace, session, format, verbosity).blocks(blocks)
+    );
+    Ok(())
+}
+
 fn watch(
     workspace: &mut Workspace,
     session: SessionId,
@@ -594,17 +649,7 @@ fn watch(
         }
     }
     let mut reader = transcript::Reader::open(&path)?;
-    let agent = workspace.state().session(session).map_or_else(
-        || "agent".to_owned(),
-        |session| view::agent_name(workspace.state(), session.agent(), workspace.device_key()),
-    );
-    let mut printer = Printer::new(
-        &agent,
-        transcript::terminal_width(),
-        format,
-        verbosity,
-        jiff::tz::TimeZone::system(),
-    );
+    let mut printer = printer(workspace, session, format, verbosity);
     let session_ended = |workspace: &Workspace| {
         workspace
             .state()

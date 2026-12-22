@@ -2,6 +2,7 @@
 
 mod activity;
 mod agent;
+mod blame;
 mod bundle;
 mod item;
 mod stats;
@@ -11,6 +12,7 @@ mod text;
 
 pub use activity::{day_line, event_day, event_line, event_line_for};
 pub use agent::{agent_detail, agent_detail_for};
+pub use blame::{blame, blame_for};
 pub use bundle::{bundle_choice, bundle_detail, bundle_detail_for, bundle_list};
 pub(crate) use item::{bundle_state_icon, state_icon};
 pub use item::{

@@ -731,7 +731,7 @@ fn edit_summary(body: &Body, change: &Change) -> (String, Option<String>) {
     (summary, None)
 }
 
-fn step_ref(body: &Body, step: StepId) -> StepRefView {
+pub(crate) fn step_ref(body: &Body, step: StepId) -> StepRefView {
     match body.step(step) {
         Some(found) => StepRefView {
             number: Some(found.number),
