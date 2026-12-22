@@ -1645,7 +1645,10 @@ fn a_session_that_continues_is_told_the_change_requests_and_what_the_conversatio
     let untold = scene.state.untold(second, &told);
     let text = came_back_text(&scene.state, second, &untold, &texts);
     assert!(
-        text.starts_with("The work you submitted came back."),
+        text.starts_with(&format!(
+            "The work you submitted on item #{} came back.",
+            task.short()
+        )),
         "{text}"
     );
     assert_eq!(text.matches("use serde").count(), 1, "{text}");

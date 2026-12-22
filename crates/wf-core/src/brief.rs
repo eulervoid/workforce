@@ -245,13 +245,16 @@ pub fn came_back_text(
     untold: &Untold,
     sources: &impl Sources,
 ) -> String {
-    let mut text = String::from(
-        "The work you submitted came back. You go on with it in this conversation, as a new \
-         session, in the same repository and on the same branch.\n\n",
-    );
+    let mut text = String::new();
     if let Some(folded) = state.session(session)
         && let Some(TaskEntry::Live(item)) = state.task(folded.task())
     {
+        let _ = write!(
+            text,
+            "The work you submitted on item #{} came back. You go on with it in this \
+             conversation, as a new session, in the same repository and on the same branch.\n\n",
+            HashId::short(&item.id())
+        );
         let change_requests = open_change_requests(state, item, sources);
         if !change_requests.is_empty() {
             let _ = write!(
