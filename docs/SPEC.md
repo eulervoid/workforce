@@ -1018,6 +1018,12 @@ mention the agent and were written since its previous session started (the agent
   blocker mentioning the principal that resolves the old one.
 * **Diagnose:** the attempts that did not finish, with their reasons and last words.
 
+Both work and review briefs say how to look up **why code is as it is**, before changing or removing
+something whose reason is not clear and not for every line: `git blame` or `git log` leads to a
+commit, the merge that brought it in names its task (`Merge #k3f7ab: ...`), `wf task show` has the
+task's reports, submit notes and reviews, and `wf task search` finds tasks by words. So a session
+does not undo an earlier decision without knowing there was one.
+
 Both work and review briefs say how to write a **draft task**: `wf task add --draft`, one for each
 thing, with a title that says what is wrong and a body that someone without the session's context
 can act on. A draft starts nothing, and it waits in `wf inbox` until the principal reads it and acts
