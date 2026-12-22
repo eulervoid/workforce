@@ -1,8 +1,11 @@
 [package]
 name = "wf-daemon"
+description = "The daemon of workforce: runs agents, reviews, checks and merges, and serves the CLI"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
 
 [lints]
 workspace = true

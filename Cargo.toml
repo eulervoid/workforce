@@ -6,6 +6,9 @@ members = ["crates/*"]
 version = "0.0.0"
 edition = "2024"
 license = "GPL-3.0-only"
+# What `nucleo-picker` needs.
+rust-version = "1.100"
+publish = false
 
 [workspace.dependencies]
 wf-core = { path = "crates/wf-core" }

@@ -1,8 +1,11 @@
 [package]
 name = "wf-harness"
+description = "Runs coding agent harnesses over ACP for workforce"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
 
 [lints]
 workspace = true
