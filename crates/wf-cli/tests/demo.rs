@@ -468,6 +468,22 @@ fn agents_and_policy() {
         wf.fail(&["policy", "apply", file.to_str().unwrap()])
             .contains("`[types]` is gone")
     );
+
+    for (typo, refused) in [
+        (
+            format!("{policy}\n[claim]\nlease = \"5m\"\n"),
+            "`claim`; did you mean `claims`?",
+        ),
+        (
+            policy.replace("target = \"main\"", "target = \"--force\""),
+            "`--force` is no branch name",
+        ),
+    ] {
+        std::fs::write(&file, typo).unwrap();
+        let error = wf.fail(&["policy", "apply", file.to_str().unwrap()]);
+        assert!(error.contains(refused), "{error}");
+    }
+    assert!(wf.run(&["policy", "show"]).contains("review = \"none\""));
 }
 
 #[test]

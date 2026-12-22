@@ -39,7 +39,7 @@ pub(super) fn policy(
         }
         PolicyCommand::Edit => {
             let edited = edit_until_valid(&current, ".toml", |source| {
-                Policy::parse(source)?;
+                Policy::parse_to_set(source)?;
                 Ok(source.to_string())
             })?;
             if edited == current {
@@ -51,7 +51,7 @@ pub(super) fn policy(
 }
 
 fn apply_policy(json: bool, workspace: &mut Workspace, source: String) -> anyhow::Result<()> {
-    Policy::parse(&source)?;
+    Policy::parse_to_set(&source)?;
     let principal = workspace.principal_signer()?;
     let event = author_signed(workspace, |workforce, hlc| {
         Ok(EventBody::PolicySet(Signed::sign(
@@ -117,7 +117,7 @@ mod tests {
             (PolicyPreset::Simple, "manual"),
             (PolicyPreset::Automated, "standard"),
         ] {
-            let policy = Policy::parse(&super::preset(preset)).unwrap();
+            let policy = Policy::parse_to_set(&super::preset(preset)).unwrap();
             assert_eq!(policy.tasks.review.to_string(), review, "{preset:?}");
         }
     }
