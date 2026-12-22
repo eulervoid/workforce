@@ -29,6 +29,7 @@ pub mod proto;
 mod query;
 mod runner;
 mod sandbox;
+mod scrub;
 mod server;
 mod storage;
 mod transcript_copy;
@@ -352,6 +353,7 @@ pub struct Daemon {
     held: Arc<permissions::Held>,
     /// Whom each connection to the socket acts for.
     callers: caller::Callers,
+    scrubbers: scrub::Scrubbers,
     judges: judges::Judges,
     loaded: Mutex<BTreeMap<WorkforceId, Arc<Loaded>>>,
     /// Stores that failed to open, so each is reported once.
@@ -414,6 +416,7 @@ impl Daemon {
             repositories: Default::default(),
             held: Arc::default(),
             callers: caller::Callers::default(),
+            scrubbers: scrub::Scrubbers::default(),
             judges: judges::Judges::default(),
             loaded: Mutex::new(BTreeMap::new()),
             failed: Mutex::new(Default::default()),

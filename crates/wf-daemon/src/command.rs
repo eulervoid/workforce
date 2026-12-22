@@ -588,6 +588,7 @@ mod tests {
         let environment = EnvironmentConfig {
             inherit: Vec::new(),
             set: BTreeMap::from([(SLEEP.to_string(), pid_file.to_string_lossy().into_owned())]),
+            ..EnvironmentConfig::default()
         };
         // It forks, leaves the command's session and forks again, so that init adopts it, and
         // the command exits once it runs.
@@ -633,6 +634,7 @@ mod tests {
                 (CARGO_TARGET_DIR.to_string(), "/shared/target".to_string()),
                 ("WF_TEST_VALUE".to_string(), "set".to_string()),
             ]),
+            ..EnvironmentConfig::default()
         };
         let run = setup
             .run_with(
@@ -685,6 +687,7 @@ git cat-file commit HEAD | grep -q gpgsig"#;
                 .environment()
                 .into_iter()
                 .collect(),
+            ..EnvironmentConfig::default()
         };
         let run = setup
             .run_with(

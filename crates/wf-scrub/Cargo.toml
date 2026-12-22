@@ -1,0 +1,16 @@
+[package]
+name = "wf-scrub"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+aho-corasick.workspace = true
+data-encoding.workspace = true
+percent-encoding.workspace = true
+regex.workspace = true
+serde.workspace = true
+toml.workspace = true

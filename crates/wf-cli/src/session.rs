@@ -3,7 +3,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::transcript::{self, Format, Printer, Verbosity};
-use anyhow::{anyhow, bail};
+use anyhow::{Context, anyhow, bail};
 use wf_core::event::EventBody;
 use wf_core::id::{HashId, SessionId, TaskId};
 use wf_core::lifecycle::AfterStop;
@@ -12,6 +12,7 @@ use wf_core::review::step_names;
 use wf_core::session::{EndReason, Session};
 use wf_daemon::proto::TranscriptCopy;
 use wf_harness::Permission;
+use wf_scrub::ScrubCounts;
 
 use crate::cli::{SessionCommand, SessionStartArgs};
 use crate::commands::{Scope, choose_task, emit};
@@ -53,6 +54,7 @@ pub fn session(
                     session_model(workspace)(id),
                 ),
                 because: why_ended(workspace, session)?,
+                scrubbed: scrubbed(workspace, id)?,
             };
             emit(json, &shown, render::session)
         }
@@ -460,6 +462,20 @@ pub(crate) fn copy_behind(device: &str, now: &TranscriptCopy) -> Option<String> 
 fn session_model(workspace: &Workspace) -> impl Fn(SessionId) -> Option<String> {
     let transcripts = transcripts(workspace);
     move |session| wf_daemon::session_model(&transcripts, session)
+}
+
+/// What was scrubbed in `session`, as its transcript on this machine counts it; `None` when it has
+/// none.
+fn scrubbed(workspace: &Workspace, session: SessionId) -> anyhow::Result<Option<ScrubCounts>> {
+    let path = workspace.data.transcript(&workspace.workforce(), session);
+    let transcript = match std::fs::File::open(&path) {
+        Ok(transcript) => transcript,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error).with_context(|| path.display().to_string()),
+    };
+    let counts = wf_harness::scrubbed_in(std::io::BufReader::new(transcript))
+        .with_context(|| path.display().to_string())?;
+    Ok(Some(counts))
 }
 
 /// Waits until the daemon has a copy of the transcript at `path`, or says why it has none.

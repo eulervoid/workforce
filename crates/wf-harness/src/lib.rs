@@ -3,6 +3,7 @@
 mod background;
 mod permission;
 mod run;
+mod scrub;
 mod transcript;
 pub mod usage;
 
@@ -16,5 +17,5 @@ pub use run::{
     AgentSessionId, BLOCK_CALLS, CancelHandle, Conversation, Error, KnownHarness, Launch, Model,
     Opening, Protocol, Settled, StopReason, UsageLimit, models,
 };
-pub use transcript::{Direction, TranscriptEntry};
+pub use transcript::{Direction, TranscriptEntry, TranscriptLine, scrubbed_in};
 pub use usage::UsageUpdate;

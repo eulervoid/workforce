@@ -1088,7 +1088,17 @@ mod cannot_merge_tests {
         let (item, _) = scene.submitted(reviewed).await;
 
         failed(&scene, item, 1).await;
-        let notice = notices(&scene, item).await;
+        // Written after the failure is noted.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        let mut notice = notices(&scene, item).await;
+        while notice.is_empty() {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the item says why it does not merge"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            notice = notices(&scene, item).await;
+        }
         assert_eq!(notice.len(), 1, "{notice:?}");
         assert!(notice[0].contains("1Password"), "{notice:?}");
         let cannot_merge = scene.faults().cannot_merge;

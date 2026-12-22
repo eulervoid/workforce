@@ -11,6 +11,7 @@ use wf_core::item::{TaskEntry, TaskState};
 use wf_core::lifecycle::{AfterEnd, Closing, ClosingNote, Finish, Interruption, SessionEnd};
 use wf_core::session::{CommitId, SessionRole};
 use wf_core::state::State;
+use wf_scrub::ScrubCounts;
 use wf_vcs::{GitCli, Import, ImportMode, VcsError, item_branch, item_repository};
 
 use super::merge::{Attempt, MergeRequest, Reservation};
@@ -100,6 +101,17 @@ impl Daemon {
             })
             .await?;
         Ok(found)
+    }
+
+    /// Scrubs `note` as [`Daemon::author`] would for who it is by, and counts what was scrubbed.
+    async fn scrub_note(&self, loaded: &Loaded, note: &mut ClosingNote) -> ScrubCounts {
+        let session = match &note.by {
+            Actor::Principal(_) => return ScrubCounts::default(),
+            Actor::Agent { session, .. } => Some(*session),
+            Actor::Daemon(_) => None,
+        };
+        self.scrub_texts(loaded, session, vec![&mut note.text])
+            .await
     }
 
     /// Ends a live session of this machine and applies what follows to its item. Ending one that
@@ -222,25 +234,31 @@ impl Daemon {
         // The comment comes first: once the session has ended it can no longer write. A retry
         // after a failed write finds what an earlier try wrote and goes on from there.
         let because = match note {
-            Some(note) => match self
-                .written_note(loaded, &state, item, folded.started().hlc, &note)
-                .await?
-            {
-                Some(written) => Some(written),
-                None => {
-                    let written = self
-                        .author(
-                            loaded,
-                            note.by,
-                            EventBody::Commented(Commented {
-                                kind: note.kind,
-                                ..Commented::plain(item.into(), note.text)
-                            }),
-                        )
-                        .await?;
-                    Some(CommentId::from(written.id()))
+            Some(mut note) => {
+                // As it is in the log if an earlier try wrote it.
+                let scrubbed = self.scrub_note(loaded, &mut note).await;
+                match self
+                    .written_note(loaded, &state, item, folded.started().hlc, &note)
+                    .await?
+                {
+                    Some(written) => Some(written),
+                    None => {
+                        let written = self
+                            .author(
+                                loaded,
+                                note.by,
+                                EventBody::Commented(Commented {
+                                    kind: note.kind,
+                                    ..Commented::plain(item.into(), note.text)
+                                }),
+                            )
+                            .await?;
+                        let transcript = self.launch.data_dir.transcript(&workforce, session);
+                        crate::scrub::note_scrubbed(&transcript, written.id(), scrubbed);
+                        Some(CommentId::from(written.id()))
+                    }
                 }
-            },
+            }
             None => None,
         };
         // The item moves while the session still holds it, so that it is never ready in between.

@@ -67,6 +67,7 @@ fn launch<W>(
         directory: directory.path().to_path_buf(),
         permissions: Arc::new(Permission::Allow),
         transcript,
+        scrubber: Default::default(),
         silence_limit: SILENCE_LIMIT,
     }
 }

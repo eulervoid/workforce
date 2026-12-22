@@ -642,3 +642,45 @@ fn a_v2_turn_the_agent_takes_up_by_itself_counts_but_no_state_of_a_subagent_or_a
     assert_eq!(usage.tokens[0].tokens.input, 110);
     assert_eq!(usage.turn_time_ms, 1_000 + 2_000);
 }
+
+#[test]
+fn a_scrubbed_transcript_counts_the_same() {
+    use std::sync::Arc;
+    use wf_scrub::{KnownValue, Pattern, ScrubRules, Scrubber};
+
+    let known = |value: &str| KnownValue {
+        kind: "value of A_VARIABLE".to_string(),
+        value: value.to_string(),
+    };
+    for transcript in [
+        include_str!("claude_tool_calls.jsonl"),
+        include_str!("claude_resumed.jsonl"),
+    ] {
+        let entries = entries(transcript);
+        let models: Vec<KnownValue> = count(&entries)
+            .usage
+            .tokens
+            .iter()
+            .filter_map(|model| model.model.as_deref())
+            .map(known)
+            .collect();
+        assert!(!models.is_empty());
+        let mut scrubber = crate::scrub::EntryScrubber::new(Arc::new(Scrubber::new(ScrubRules {
+            // The names of the models, and every path.
+            known: models,
+            patterns: vec![Pattern {
+                kind: "path".to_string(),
+                regex: "/[^ \";]+".parse().unwrap(),
+            }],
+            ..ScrubRules::default()
+        })));
+        let mut scrubbed: Vec<TranscriptEntry> = entries
+            .iter()
+            .flat_map(|entry| scrubber.take(entry.clone()))
+            .map(|line| line.entry)
+            .collect();
+        scrubbed.extend(scrubber.release().into_iter().map(|line| line.entry));
+        assert_ne!(scrubbed, entries);
+        assert_eq!(count(&scrubbed), count(&entries));
+    }
+}

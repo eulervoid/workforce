@@ -69,6 +69,7 @@ wf CLI, dashboard, agents ──unix socket──► wf daemon (one per machine,
                                             ├─ wf-core: admission, fold, policy, lifecycle (pure)
                                             ├─ runner: dispatcher, ACP sessions, merge task, checks
                                             ├─ permission deciders, notifications
+                                            ├─ wf-scrub: keys and personal data out of transcripts and what agents write
                                             ├─ wf-vcs: agent repositories, import, rebase, merge (the only crate that runs git)
                                             └─ iroh endpoint, started once a second device exists
                                                  ├─ wf/join/2   invites
@@ -84,6 +85,7 @@ wf CLI, dashboard, agents ──unix socket──► wf daemon (one per machine,
 | `wf-net` | sync, join and gossip over generic streams and a `SyncLog` trait, so convergence is tested in memory; iroh only carries them |
 | `wf-vcs` | git |
 | `wf-harness` | the ACP client |
+| `wf-scrub` | finds keys and personal data in text and puts their kind in their place, with the rules of gitleaks. Pure |
 | `wf-daemon` | socket, runner, machine config, sandbox, deciders, the storage task that owns each replica and serves it to the network |
 | `wf-cli` | the `wf` binary: commands, views, the dashboard |
 
@@ -1782,7 +1784,7 @@ required; nothing depends on commit messages.
   changes later, the comment keeps pointing at a hash no longer in the body and shows without a step.
 * Ticks are their own edit (`StepDone{step, done}`), written by `wf task check` or `--step <n> --done`,
   so a comment never becomes invalid because a step changed. Review sessions do not comment on steps.
-* *Planned (M3):* comments of agent sessions pass redaction before signing (section 13).
+* What an agent writes is scrubbed of keys and personal data before it is signed (section 13).
 
 ### Activity
 
@@ -2003,7 +2005,8 @@ start on the machine or a session waits to resume.
 | Section | Sets |
 |---|---|
 | `[sandbox]` | `kind = "fence"` (the default, also when `[sandbox]` has no `kind`) with `allow_write` and `allow_domains`, `"off"`, or `"external"` |
-| `[environment]` | `inherit` from the daemon's environment, `set` values (with `~`, `$NAME` expanded) |
+| `[environment]` | `inherit` from the daemon's environment, `set` values (with `~`, `$NAME` expanded), and `not_secret`, which of these are not scrubbed |
+| `[scrub]` | `[[scrub.pattern]]` (`kind`, `regex`) and `exceptions`, on top of what is scrubbed anyway |
 | `[agent.<name>]` | more `environment` and `sandbox` for one agent |
 | `[commits]` | `agent_signing`, `merge_signing` (section 10) |
 | `[check]` | `max_timeout` |
@@ -2114,18 +2117,54 @@ the daemon has a runtime directory, the data directory otherwise); a session is 
 `XDG_RUNTIME_DIR`. A `wf` with `WF_SESSION_TOKEN` whose daemon does not answer fails at once, saying
 so: it never opens the store itself.
 
-### Planned: secrets and transcripts (M3, M7)
+### Scrubbing
+
+Transcripts are open to every member and the log is for good, so the daemon scrubs keys and personal
+data before it writes either. Each is replaced by its kind, `[redacted: <kind>]`. `wf-scrub` finds, in
+this order, which decides the kind where two overlap:
+
+1. **Known values**: those of the variables the machine config gives any agent of the machine, unless
+   named in `not_secret`, and the session's `WF_SESSION_TOKEN`. Exactly, escaped in JSON, in base64
+   (also within a longer text), hex and URL encoding, and each line of a value of several. Values
+   under 8 characters are left out, as they are in every text.
+2. **Patterns** of `[[scrub.pattern]]`.
+3. **Known forms**: the rules of gitleaks, vendored as its own config file
+   (`crates/wf-scrub/rules/gitleaks.toml`) with keywords, entropy limits and allowlists. Left out are
+   `generic-api-key`, which takes hashes and ids for keys, and the rules that need the path of a
+   file. On top: private keys that are cut, numbered or escaped, passwords and tokens in URLs, and
+   `Authorization` headers.
+4. **Personal data with a form**: e-mail addresses, except the reserved domains, `git@` and
+   `noreply@`, and those the history of `<wf>/git` has published (authors, committers, co-authors,
+   `user.email`); the user name in the path of the home directory.
+
+What `exceptions` match whole stays, except known values. A key without a known form and names in
+prose are not found; the guide says so.
+
+* **Transcripts** are scrubbed line by line as they are written, by `wf-harness`: every string of a
+  message, a terminal's output in its base64. Ids, states and choices of ACP by which wf reads a
+  transcript (`toolCallId`, `status`, `model`, ...) stay, so counting usage and showing it work on
+  the scrubbed one. Resuming uses the session record, not the transcript. Text that comes in chunks
+  is held back until its line is whole, or something else happens in the session, as a chunk can cut
+  a key in two; an unfinished private key is held back up to 64 KiB. A line says what was scrubbed
+  from it: `"scrubbed": {"<kind>": <count>}`.
+* **The log**: the texts an agent writes (comments, notes, reports, items, holds) and those the
+  daemon writes for it or quotes from a check. The transcript notes what was scrubbed from an event
+  as an entry by wf, `{"wrote": <event>}` with its `scrubbed`. What a principal writes stays.
+* **Not scrubbed**: commits and snapshots, which are the work; transcripts and events from before.
+* `wf session show` adds up the counts of the transcript, on the device that has it.
+* A session keeps the scrubber it started with, as its agent keeps the environment. What the daemon
+  writes by itself uses the config of now, or the last one that could be read.
+
+### Transcripts and planned secrets (M3, M7)
 
 * `wf` brokers secrets, it does not store them: sources such as `secretspec.toml`, 1Password `op://`
   references and the system keyring; values are injected into the harness environment and kept in
   memory only.
-* Those values are used to scrub: exact match plus base64, URL and hex encodings, then gitleaks-style
-  pattern scanning. Comments of agent sessions pass this redaction before signing.
+  *Planned.* Its values become known values to scrub (above).
 * Transcripts are never synced. A principal follows a session of another device, their own or another
   member's, by asking that device for its transcript (`wf/query/3`, section 14); the asker keeps a
   copy as a cache. A device answers every bound device and no other: members trust each other, and
-  transcripts are open to all of them (section 5). No redaction comes first, so a transcript shows a
-  member whatever the agent read or printed. A per-workforce `publish = none | redacted | full`
+  transcripts are open to all of them (section 5), scrubbed as they were written. A per-workforce `publish = none | redacted | full`
   is for stage 4 only (M7), when participants are not trusted.
 * What a session used is in the log, so that every device has it: the daemon of the device that ran
   the session counts it from the transcript once the session ended and its harness closed, and
@@ -2499,7 +2538,7 @@ when the daemon sends approved work back after a conflict. Keys are in `docs/gui
 | M2.3 | The dashboard | built |
 | — | Since: merge checks and `wf check`, rebase at submit, fixed states with verbs, commit signing, storage budget, `[theme]`, `wf stats` | built |
 | M2.4 | Items as tasks or bundles (types, decisions and distills removed), holds on the workforce, a device and a bundle | next |
-| M3 | Sessions across devices (**stage 2**): claims and leases, placement, repositories across devices (`wf/git/1`, `<wf>/git`), mention delivery, overlap notifications from touched files, secret brokering, redaction, merge mode `origin` | next |
+| M3 | Sessions across devices (**stage 2**): claims and leases, placement, repositories across devices (`wf/git/1`, `<wf>/git`), mention delivery, overlap notifications from touched files, secret brokering, scrubbing (done), merge mode `origin` | next |
 | M4 | Hybrid search; decisions as a kind of item, if needed | |
 | M5 | Several principals (**stage 3**): member invites, the inbox per principal | next |
 | M5.1 | Threads, scopes, `wf attach`, review requests to a principal, more owners | |

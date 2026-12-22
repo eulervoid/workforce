@@ -172,10 +172,10 @@ fn changes(
     }))
 }
 
-/// Appends `entry` to the transcript at `path` in one write, beside the harness, which appends
+/// Appends `line` to the transcript at `path` in one write, beside the harness, which appends
 /// whole lines to the same file.
-fn append(path: &Path, entry: &TranscriptEntry) -> std::io::Result<()> {
-    let mut line = serde_json::to_vec(entry)?;
+pub(crate) fn append(path: &Path, line: &impl serde::Serialize) -> std::io::Result<()> {
+    let mut line = serde_json::to_vec(line)?;
     line.push(b'\n');
     std::fs::OpenOptions::new()
         .append(true)

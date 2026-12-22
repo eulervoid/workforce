@@ -128,7 +128,11 @@ pub fn session_choice(session: &SessionView) -> String {
 }
 
 pub fn session(detail: &SessionDetail) -> String {
-    let SessionDetail { session, because } = detail;
+    let SessionDetail {
+        session,
+        because,
+        scrubbed,
+    } = detail;
     let mut out = format!(
         "session {} of {} on #{} {}\n",
         session.id.short(),
@@ -154,6 +158,13 @@ pub fn session(detail: &SessionDetail) -> String {
             "  because  {}",
             indented(because, "           ").trim_start()
         );
+    }
+    if let Some(scrubbed) = scrubbed.as_ref().filter(|scrubbed| !scrubbed.is_empty()) {
+        let counts: Vec<String> = scrubbed
+            .iter()
+            .map(|(kind, count)| format!("{count} × {kind}"))
+            .collect();
+        let _ = writeln!(out, "  scrubbed {}", counts.join(", "));
     }
     out
 }
@@ -306,8 +317,10 @@ mod tests {
             let shown = session(&SessionDetail {
                 session: view,
                 because: None,
+                scrubbed: None,
             });
             assert!(shown.contains(&format!("  status   {label}\n")), "{shown}");
+            assert!(!shown.contains("scrubbed"), "{shown}");
         }
     }
 }

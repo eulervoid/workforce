@@ -2,11 +2,12 @@
 //! here, such as programs to run and model APIs to call. It is never part of the signed policy,
 //! because policy that syncs must not make other machines run programs or call paid APIs.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use bytesize::ByteSize;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use url::Url;
 use wf_core::autonomy::PermissionMode;
@@ -15,6 +16,7 @@ use wf_core::inbox::InboxKind;
 use wf_core::name::{AgentName, HarnessName};
 use wf_core::policy::CheckConfig;
 use wf_harness::{Decider, Protocol};
+use wf_scrub::KnownValue;
 use wf_vcs::CommitSigning;
 
 /// Why the machine config cannot be read. Each says all it knows in its own message, without
@@ -62,6 +64,8 @@ pub struct MachineConfig {
     pub prepare: Option<PrepareConfig>,
     #[serde(default)]
     pub acp: AcpConfig,
+    #[serde(default)]
+    pub scrub: ScrubConfig,
     /// `[theme]` is the CLI's: the daemon accepts it and reads nothing from it.
     #[serde(default)]
     theme: serde::de::IgnoredAny,
@@ -93,6 +97,46 @@ impl AcpConfig {
         self.harness
             .get(harness)
             .map_or(self.protocol, |own| own.protocol)
+    }
+}
+
+/// What is scrubbed from transcripts and from what agents write, on top of the known forms:
+/// `[scrub]`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ScrubConfig {
+    #[serde(rename = "pattern")]
+    pub patterns: Vec<ScrubPatternConfig>,
+    /// What stays: whatever one of these matches from its start to its end.
+    pub exceptions: Vec<RegexConfig>,
+}
+
+/// One more form of what is scrubbed: `[[scrub.pattern]]`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScrubPatternConfig {
+    /// What it is, as the text says in its place: `[redacted: <kind>]`.
+    pub kind: String,
+    /// Matches what is scrubbed, or has it as its first group.
+    pub regex: RegexConfig,
+}
+
+/// A regex, compiled as the config is read, so that a broken one is refused by its line.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(try_from = "String")]
+pub struct RegexConfig(pub Regex);
+
+impl TryFrom<String> for RegexConfig {
+    type Error = regex::Error;
+
+    fn try_from(text: String) -> Result<Self, regex::Error> {
+        Regex::new(&text).map(Self)
+    }
+}
+
+impl PartialEq for RegexConfig {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.as_str() == other.0.as_str()
     }
 }
 
@@ -184,6 +228,10 @@ pub struct EnvironmentConfig {
     /// the agent runs in.
     #[serde(default)]
     pub set: BTreeMap<String, String>,
+    /// Which of these variables hold no secret. The values of the others are scrubbed from
+    /// transcripts and from what agents write.
+    #[serde(default)]
+    pub not_secret: BTreeSet<String>,
 }
 
 /// What this machine gives one agent, on top of what it gives every agent.
@@ -667,6 +715,14 @@ impl MachineConfig {
         if let Some(storage) = &config.storage {
             storage.check().map_err(ParseError::Invalid)?;
         }
+        for pattern in &config.scrub.patterns {
+            if pattern.kind.trim().is_empty() || pattern.kind.contains(['[', ']', '\n']) {
+                return Err(ParseError::Invalid(format!(
+                    "`kind` under `[[scrub.pattern]]` needs a name without brackets, not `{}`",
+                    pattern.kind
+                )));
+            }
+        }
         config
             .environment
             .check()
@@ -706,8 +762,42 @@ impl MachineConfig {
                 .inherit
                 .extend(own.environment.inherit.iter().cloned());
             environment.set.extend(own.environment.set.clone());
+            environment
+                .not_secret
+                .extend(own.environment.not_secret.iter().cloned());
         }
         environment
+    }
+
+    /// The values of the variables that agents on this machine get, except those marked as no
+    /// secret, with what is inherited from `variable`. Of all agents, as what one was given is as
+    /// secret in the transcript of another.
+    pub fn secrets(&self, variable: &dyn Fn(&str) -> Option<String>) -> Vec<KnownValue> {
+        let environments = std::iter::once(self.environment.clone())
+            .chain(self.agents.keys().map(|agent| self.environment_of(agent)));
+        let mut secrets = Vec::new();
+        for environment in environments {
+            for name in environment.names() {
+                if environment.not_secret.contains(name) {
+                    continue;
+                }
+                let value = environment
+                    .set
+                    .get(name)
+                    .cloned()
+                    .or_else(|| variable(name));
+                if let Some(value) = value {
+                    let secret = KnownValue {
+                        kind: format!("value of {name}"),
+                        value,
+                    };
+                    if !secrets.contains(&secret) {
+                        secrets.push(secret);
+                    }
+                }
+            }
+        }
+        secrets
     }
 
     /// The sandbox `agent` runs in: what Fence allows every agent, and what it allows the agent.
@@ -1252,5 +1342,50 @@ mod tests {
         ] {
             assert!(MachineConfig::parse(text).is_err(), "{text}");
         }
+    }
+
+    #[test]
+    fn the_values_agents_get_are_secret_unless_marked() {
+        let text = "\
+[environment]
+inherit = ['API_KEY', 'UNSET']
+set = { TARGET = '/cache', SHARED = 'every' }
+not_secret = ['TARGET']
+
+[agent.coder.environment]
+set = { SHARED = 'own', LEVEL = 'debug' }
+not_secret = ['LEVEL']
+";
+        let daemon = |name: &str| (name == "API_KEY").then(|| "k-1".to_string());
+        let config = MachineConfig::parse_in(text, &daemon).ok().unwrap();
+        let secrets: Vec<(String, String)> = config
+            .secrets(&daemon)
+            .into_iter()
+            .map(|secret| (secret.kind, secret.value))
+            .collect();
+        assert_eq!(
+            secrets,
+            [
+                ("value of API_KEY", "k-1"),
+                ("value of SHARED", "every"),
+                ("value of SHARED", "own"),
+            ]
+            .map(|(kind, value)| (kind.to_string(), value.to_string()))
+        );
+    }
+
+    #[test]
+    fn a_pattern_to_scrub_needs_a_kind_and_a_regex_that_compiles() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("config.toml");
+        let problem = |text: &str| {
+            std::fs::write(&path, text).unwrap();
+            MachineConfig::load(&path).unwrap_err().to_string()
+        };
+        let broken = problem("[[scrub.pattern]]\nkind = 'customer'\nregex = 'CUST-('\n");
+        assert!(broken.contains("config.toml:3: "), "{broken}");
+        assert!(broken.contains("unclosed group"), "{broken}");
+        let unnamed = problem("[[scrub.pattern]]\nkind = ' '\nregex = 'CUST'\n");
+        assert!(unnamed.contains("[[scrub.pattern]]"), "{unnamed}");
     }
 }

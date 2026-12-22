@@ -5980,6 +5980,7 @@ dependencies = [
  "n0-future",
  "nix 0.32.0",
  "rand 0.10.5",
+ "regex",
  "reqwest",
  "rlimit",
  "rustls",
@@ -5998,6 +5999,7 @@ dependencies = [
  "wf-core",
  "wf-harness",
  "wf-net",
+ "wf-scrub",
  "wf-store",
  "wf-vcs",
 ]
@@ -6007,6 +6009,7 @@ name = "wf-harness"
 version = "0.0.0"
 dependencies = [
  "agent-client-protocol",
+ "data-encoding",
  "humantime",
  "jiff 1.1.1",
  "libc",
@@ -6016,6 +6019,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "wf-core",
+ "wf-scrub",
 ]
 
 [[package]]
@@ -6033,6 +6037,18 @@ dependencies = [
  "tokio",
  "wf-core",
  "wf-store",
+]
+
+[[package]]
+name = "wf-scrub"
+version = "0.0.0"
+dependencies = [
+ "aho-corasick",
+ "data-encoding",
+ "percent-encoding",
+ "regex",
+ "serde",
+ "toml",
 ]
 
 [[package]]

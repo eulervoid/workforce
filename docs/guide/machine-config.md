@@ -35,6 +35,9 @@ set = { CARGO_TARGET_DIR = "~/.cache/workforce/target", CARGO_HOME = "~/.cache/w
 environment = { set = { RUST_LOG = "debug" } }
 sandbox = { allow_domains = ["docs.rs"] }
 
+[scrub]
+exceptions = ['ops@acme\.dev']
+
 [commits]
 agent_signing = "unsigned"
 merge_signing = "as_configured"
@@ -159,6 +162,17 @@ path is relative to the agent's directory, its repository. wf's own variables (`
 variables of a harness's directory can, and replace wf's: with your value under `set`, or under
 `inherit` with the daemon's, or none when the daemon has none, so the harness uses its default.
 
+The values of these variables are [scrubbed](#keys-and-personal-data) from transcripts and from what
+agents write, as most are keys. Name those that hold no secret, such as the path of a cache, under
+`not_secret`; otherwise their values are missing where you read what an agent did:
+
+```toml
+[environment]
+inherit = ["ANTHROPIC_API_KEY"]
+set = { CARGO_TARGET_DIR = "~/.cache/workforce/target" }
+not_secret = ["CARGO_TARGET_DIR"]
+```
+
 Setting a variable allows nothing by itself: a directory an agent is to write to goes in
 `allow_write` as well.
 
@@ -195,6 +209,66 @@ allow_write = ["~/.cache/workforce/agents"]
 Agents then download the crates and packages once for the machine. Your `~/.cargo/config.toml`
 does not apply to them, and nothing they install globally lands on your `PATH`. Checks run with
 the same environment and sandbox, so they need the same setup.
+
+## Keys and personal data
+
+Every member can read every transcript, and what an agent writes into the log is there for good. So
+the daemon scrubs both before it writes them, and puts the kind in place of what it found, such as
+`[redacted: github token]`:
+
+* **the values of the variables you give agents** (`[environment]`, of all agents on this machine),
+  unless marked `not_secret`, as they are and in JSON, base64, hex and URLs, as
+  `[redacted: value of ANTHROPIC_API_KEY]`. Values shorter than 8 characters stay. A value of
+  several lines is also found line by line;
+* **keys and tokens with a known form**: those the rules of
+  [gitleaks](https://github.com/gitleaks/gitleaks) know, private keys, and passwords and tokens in
+  URLs and `Authorization` headers;
+* **e-mail addresses**, except those git publishes already (the authors, committers and co-authors
+  in wf's repository, and the address your commits get) and those of nobody, such as
+  `ann@example.com` or `noreply@...`;
+* **your user name** in the path of your home directory: `/Users/[redacted: user name]/code`.
+
+**This does not find everything.** A key without a known form that you did not give agents through
+`[environment]`, a password in a sentence, the name, address or phone number of a person: nothing
+recognises them, and they are written as they are. So is a key an agent splits or encodes in some
+other way. Do not give agents what the other members must not see.
+
+It applies to the transcripts of sessions on this machine, to the comments, reports, notes and drafts
+of its agents, and to what the daemon quotes, such as the output of a failed check. It does not
+apply to:
+
+* what you write yourself;
+* the work: commits, diffs of the work and [snapshots](dashboard.md) are the code, and stay as the
+  agent made them;
+* **transcripts and comments written before wf scrubbed them**: they are left as they are, and other
+  members can still read them. Replace a key that is in one;
+* what the harness keeps itself, in `~/.local/share/workforce/harness`, which stays on this machine.
+
+Text an agent writes shows up in its transcript line by line, as a key may come in two parts; a line
+it has not ended shows up once it does something else.
+
+`[scrub]` adds forms of your own, and exceptions:
+
+```toml
+[scrub]
+exceptions = ['ops@acme\.dev', '.*@lists\.acme\.dev']
+
+[[scrub.pattern]]
+kind = "customer number"         # shown as [redacted: customer number]
+regex = 'CUST-[0-9]{6}'
+```
+
+Both are [regular expressions](https://docs.rs/regex/latest/regex/#syntax), best in single quotes. A
+pattern scrubs what it matches, or its first group if it has one. An exception keeps what it matches
+from start to end, whatever would scrub it except the value of a variable: that takes `not_secret`.
+A session keeps the config it started with; a change applies to the next one.
+
+`wf session show <session>` counts what was scrubbed, by kind and never with the value, on the
+machine the session ran on:
+
+```text
+  scrubbed 1 × e-mail address, 3 × value of ANTHROPIC_API_KEY
+```
 
 ## Storage
 

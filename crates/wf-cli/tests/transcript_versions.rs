@@ -109,6 +109,7 @@ async fn start(protocol: Protocol, script: &str) -> Run {
             release: Arc::clone(&release),
         }),
         transcript: transcript.clone(),
+        scrubber: Default::default(),
         silence_limit: DEADLINE,
     })
     .await

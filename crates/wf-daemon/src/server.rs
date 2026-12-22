@@ -311,11 +311,13 @@ async fn call(
             reply(events)
         }
         Call::Author { body } => {
-            let body = match caller {
+            let (body, scrubbed) = match caller {
                 Caller::Session { session, .. } => {
-                    Box::new(daemon.with_head(workforce, loaded, session, *body).await)
+                    let body = daemon.with_head(workforce, loaded, session, *body).await;
+                    let (body, scrubbed) = daemon.scrub_body(loaded, Some(session), body).await;
+                    (Box::new(body), scrubbed)
                 }
-                Caller::Principal => body,
+                Caller::Principal => (body, Default::default()),
             };
             let signer = daemon.signer().clone();
             let now_ms = wf_store::now_ms();
@@ -329,6 +331,8 @@ async fn call(
                 .await
                 .map_err(closed)??;
             if let Caller::Session { session, .. } = caller {
+                let transcript = daemon.launch.data_dir.transcript(&workforce, session);
+                crate::scrub::note_scrubbed(&transcript, event.id(), scrubbed);
                 daemon
                     .snapshot_at_comment(workforce, loaded, session, &event)
                     .await;

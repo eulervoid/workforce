@@ -384,6 +384,8 @@ struct Run {
     autonomy_permissions: wf_core::autonomy::PermissionMode,
     /// The highest version of ACP to speak to the harness.
     protocol: wf_harness::Protocol,
+    /// The machine config the session starts with, which says what to scrub.
+    machine_config: MachineConfig,
 }
 
 impl Run {
@@ -438,7 +440,7 @@ enum End {
     Interrupt(Interruption),
 }
 
-async fn blocking<T: Send + 'static>(
+pub(crate) async fn blocking<T: Send + 'static>(
     job: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, SessionError> {
     tokio::task::spawn_blocking(job)
@@ -474,11 +476,13 @@ impl Daemon {
             .note_config_read(config.as_ref().err().map(ToString::to_string));
         if let Ok(config) = &config {
             self.notifications.config_read(&config.notify);
+            self.scrubbers.note_config(config);
         }
         config
     }
 
-    /// Writes an event as the device. `actor` says on whose behalf.
+    /// Writes an event as the device. `actor` says on whose behalf. What an agent or the daemon
+    /// writes is scrubbed.
     pub(crate) async fn author(
         &self,
         loaded: &Loaded,
@@ -491,6 +495,11 @@ impl Daemon {
                 source: std::io::Error::other("write failed on purpose"),
             });
         }
+        let body = match &actor {
+            Actor::Principal(_) => body,
+            Actor::Agent { session, .. } => self.scrub_body(loaded, Some(*session), body).await.0,
+            Actor::Daemon(_) => self.scrub_body(loaded, None, body).await.0,
+        };
         let signer = self.signer().clone();
         let now_ms = wf_store::now_ms();
         Ok(loaded
