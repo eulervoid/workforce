@@ -549,6 +549,18 @@ impl GitCli {
         self.oid("merge-base", &output).map(Some)
     }
 
+    /// `commit` as merged work when the branch `target` has it already; `None` when it does not,
+    /// or when there is no such branch.
+    pub fn landed_work(&self, commit: CommitId, target: &str) -> Result<Option<Work>, VcsError> {
+        let head = match self.branch_head(target) {
+            Ok(head) => head,
+            Err(VcsError::NoBranch(_)) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let merge = self.landed(commit, head)?;
+        Ok(merge.map(|merge| Work::Merged { merge, commit }))
+    }
+
     /// The commit that brought `commit` into `head`, when it is there already: the merge with
     /// `commit` as a parent, or `commit` itself when it came in without a merge.
     fn landed(&self, commit: CommitId, head: CommitId) -> Result<Option<CommitId>, VcsError> {

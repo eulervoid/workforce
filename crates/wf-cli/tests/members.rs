@@ -161,7 +161,7 @@ impl Machine {
 
     /// wf's bare repository of the workforce, where the daemon merges.
     fn bare(&self) -> PathBuf {
-        let (_, workforce) = wf_cli::workspace::find_workforce(&self.wf.repository).unwrap();
+        let (_, workforce) = wf_cli::workspace::require_workforce(&self.wf.repository).unwrap();
         wf_vcs::bare_repository(&self.data().workforce(&workforce))
     }
 }
@@ -233,7 +233,7 @@ async fn a_member_joins_and_their_agent_works_an_item_of_the_owner_into_the_owne
     // the CLI, in his data directory.
     let joined = bob.json(&["join", &code, "--name", "bobs-laptop"]).await;
     assert_eq!(joined["principal"], "@bob", "{joined}");
-    let (_, workforce) = wf_cli::workspace::find_workforce(&bob.wf.repository).unwrap();
+    let (_, workforce) = wf_cli::workspace::require_workforce(&bob.wf.repository).unwrap();
     let bob_key = bob
         .data()
         .principal(&workforce)

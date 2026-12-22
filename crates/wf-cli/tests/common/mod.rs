@@ -4,13 +4,16 @@
 
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
 use serde_json::Value;
 use tempfile::TempDir;
+use wf_core::event::{Event, EventBody};
+use wf_core::identity::{Actor, DeviceSigner, PrincipalSigner};
+use wf_store::{RedbStore, Replica};
 
 pub struct Sandbox {
     pub root: TempDir,
@@ -120,6 +123,34 @@ impl Sandbox {
         all.extend_from_slice(args);
         self.json(&all)["id"].as_str().unwrap().to_string()
     }
+
+    /// Writes `body` straight into the store, as the daemon would.
+    pub fn author(&self, body: EventBody) -> Event {
+        let id = self.json(&["status"])["id"].as_str().unwrap().to_string();
+        let data = self.data.join("workforce");
+        let directory = data.join(&id);
+        let principal =
+            PrincipalSigner::from_bytes(&read_key(&directory.join("principal.key"))).unwrap();
+        let device = DeviceSigner::from_bytes(&read_key(&data.join("keys/device.key"))).unwrap();
+        let store = RedbStore::open(directory.join("store.redb")).unwrap();
+        Replica::open(store, id.parse().unwrap())
+            .unwrap()
+            .author(
+                &device,
+                Actor::Daemon(principal.key()),
+                wf_store::now_ms(),
+                body,
+            )
+            .unwrap()
+    }
+}
+
+fn read_key(path: &Path) -> [u8; 32] {
+    let text = std::fs::read_to_string(path).unwrap();
+    let bytes = data_encoding::HEXLOWER
+        .decode(text.trim().as_bytes())
+        .unwrap();
+    bytes.try_into().unwrap()
 }
 
 /// Has `command` inherit no descriptor beyond stdin, stdout and stderr. The tests spawn from many

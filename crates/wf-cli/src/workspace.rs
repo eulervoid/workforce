@@ -48,12 +48,14 @@ fn session_actor(state: &State, id: SessionId) -> anyhow::Result<Actor> {
 }
 
 /// Looks for `.workforce.toml` in `start` and its parents. Inside a session the workforce is the
-/// session's, whatever the file says.
-pub fn find_workforce(start: &Path) -> anyhow::Result<(PathBuf, WorkforceId)> {
+/// session's, whatever the file says. `None` when there is no such file; one that cannot be read
+/// is an error, so that nobody takes it for a missing one and overwrites it.
+pub fn find_workforce(start: &Path) -> anyhow::Result<Option<(PathBuf, WorkforceId)>> {
     for directory in start.ancestors() {
         let path = directory.join(WORKFORCE_FILE);
         if path.is_file() {
-            let text = std::fs::read_to_string(&path)?;
+            let text = std::fs::read_to_string(&path)
+                .with_context(|| format!("reading {}", path.display()))?;
             let file: WorkforceFile = toml::from_str(&text)
                 .with_context(|| format!("{} is not a valid workforce file", path.display()))?;
             let id = match std::env::var(WORKFORCE_VARIABLE) {
@@ -62,10 +64,17 @@ pub fn find_workforce(start: &Path) -> anyhow::Result<(PathBuf, WorkforceId)> {
                     .with_context(|| format!("{WORKFORCE_VARIABLE} is not a workforce id"))?,
                 Err(_) => file.id,
             };
-            return Ok((path, id));
+            return Ok(Some((path, id)));
         }
     }
-    bail!("no {WORKFORCE_FILE} found here or in a parent directory; run `wf init` first")
+    Ok(None)
+}
+
+/// [`find_workforce`], for what only works in the directory of a workforce.
+pub fn require_workforce(start: &Path) -> anyhow::Result<(PathBuf, WorkforceId)> {
+    find_workforce(start)?.with_context(|| {
+        format!("no {WORKFORCE_FILE} found here or in a parent directory; run `wf init` first")
+    })
 }
 
 pub fn store_path(data: &DataDir, id: &WorkforceId) -> anyhow::Result<PathBuf> {
@@ -143,15 +152,16 @@ impl Workspace {
         if refold {
             data.require_no_daemon("refolding the log")?;
         }
-        // A session may run in an empty directory, without a workforce file to find.
+        // A session may run in an empty directory, without a workforce file to find, or resolve a
+        // merge conflict in it; its workforce is known without the file.
         let (file, id) = match std::env::var(WORKFORCE_VARIABLE) {
             Ok(id) => (
-                find_workforce(start).ok().map(|(file, _)| file),
+                find_workforce(start).ok().flatten().map(|(file, _)| file),
                 id.parse()
                     .with_context(|| format!("{WORKFORCE_VARIABLE} is not a workforce id"))?,
             ),
             Err(_) => {
-                let (file, id) = find_workforce(start)?;
+                let (file, id) = require_workforce(start)?;
                 (Some(file), id)
             }
         };

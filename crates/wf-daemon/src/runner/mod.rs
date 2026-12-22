@@ -102,7 +102,7 @@ pub enum SessionError {
     NotOurs(SessionId),
     #[error("only a work session can be started this way")]
     NotWork,
-    #[error("{0}")]
+    #[error(transparent)]
     Vcs(#[from] VcsError),
     #[error(transparent)]
     Forge(#[from] wf_vcs::ForgeError),
@@ -548,5 +548,19 @@ impl Daemon {
         }
         let git = blocking(move || GitCli::open(&repository)).await??;
         Ok(Some(loaded.bare.get_or_init(|| git).clone()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_error_of_git_reads_once_in_the_chain() {
+        let git = || VcsError::NoBranch("wf/k3f9".into());
+        assert_eq!(
+            wf_core::error_chain(&SessionError::from(git())),
+            git().to_string()
+        );
     }
 }

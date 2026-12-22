@@ -54,6 +54,11 @@ pub fn import(json: bool, file: &Path, data: &DataDir, cwd: &Path) -> anyhow::Re
     data.require_no_daemon("signing a workforce again")?;
     let export = read(file)?;
     let old = export.workforce()?;
+    // Before anything is written, as a workforce file that cannot be read is an error.
+    let (workforce_file, checkout) = match workspace::find_workforce(cwd)? {
+        Some((path, id)) if id == old => (Some(path), wf_vcs::GitCli::checkout_root(cwd).ok()),
+        Some(_) | None => (None, None),
+    };
     let principal = data.principal(&old)?.with_context(|| {
         format!(
             "this machine has no principal key of workforce {old}; sign it again on the device \
@@ -91,10 +96,6 @@ pub fn import(json: bool, file: &Path, data: &DataDir, cwd: &Path) -> anyhow::Re
     let id_map = directory.join(ID_MAP_FILE);
     std::fs::write(&id_map, id_map_text(&resigned))?;
 
-    let (workforce_file, checkout) = match workspace::find_workforce(cwd) {
-        Ok((path, id)) if id == old => (Some(path), wf_vcs::GitCli::checkout_root(cwd).ok()),
-        Ok(_) | Err(_) => (None, None),
-    };
     let mut moved_data = Moved::default();
     move_repository(
         data,

@@ -794,6 +794,23 @@ fn work_without_commits_is_reviewed_and_finished_by_its_approval() {
 }
 
 #[test]
+fn work_without_commits_is_finished_when_its_review_level_loses_its_steps_after_the_submission() {
+    let mut scene = Scene::new();
+    let finding = scene
+        .apply(create_reviewed("check the parser", "manual"))
+        .id()
+        .into();
+    let session: SessionId = scene.apply(start_session("coder", finding)).id().into();
+    scene.apply(moved(finding, TaskState::Review));
+    scene.apply(end_session(session, EndReason::Submitted));
+    assert_eq!(scene.status(finding), Some(awaiting_human()));
+
+    scene.apply(review_of(finding, Some("none")));
+    assert_eq!(scene.state.finished_reviews(), [finding]);
+    assert!(scene.state.pending_merges().is_empty());
+}
+
+#[test]
 fn work_is_shown_in_review_until_it_is_approved_and_merging_until_it_is_done() {
     let mut scene = Scene::new();
     let item = scene.submitted("critical");

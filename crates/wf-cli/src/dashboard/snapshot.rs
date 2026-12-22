@@ -852,7 +852,7 @@ impl InView {
                 let text = match item {
                     TaskEntry::Live(live) => {
                         let mut detail =
-                            view::item_detail(state, graph, inbox, live, events, now_ms);
+                            view::item_detail(state, own, graph, inbox, live, events, now_ms);
                         detail.set_merging(view::merging(state, merges, id, now_ms));
                         detail.set_cannot_merge(state, machine_faults);
                         render::item_detail_for(
@@ -869,7 +869,7 @@ impl InView {
                 Some(InView::Item { id, text, session })
             }
             Detail::Bundle(id) => {
-                let mut detail = view::bundle_detail(state, graph, state.bundle(id)?, events);
+                let mut detail = view::bundle_detail(state, own, graph, state.bundle(id)?, events);
                 detail.set_cannot_merge(machine_faults);
                 Some(InView::Bundle {
                     id,

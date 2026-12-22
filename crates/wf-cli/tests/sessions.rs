@@ -117,7 +117,7 @@ impl World {
         let halted = self.daemon.take().expect("a daemon");
         halted.halt().await;
         drop(halted);
-        let (_, workforce) = wf_cli::workspace::find_workforce(&self.wf.repository).unwrap();
+        let (_, workforce) = wf_cli::workspace::require_workforce(&self.wf.repository).unwrap();
         let store = wf_daemon::DataDir::new(self.wf.data.join("workforce")).store(&workforce);
         let deadline = Instant::now() + WAIT_LIMIT;
         loop {
@@ -149,7 +149,7 @@ impl World {
 
     /// wf's bare repository of the workforce, where the daemon merges.
     fn bare(&self) -> PathBuf {
-        let (_, workforce) = wf_cli::workspace::find_workforce(&self.wf.repository).unwrap();
+        let (_, workforce) = wf_cli::workspace::require_workforce(&self.wf.repository).unwrap();
         wf_vcs::bare_repository(
             &wf_daemon::DataDir::new(self.wf.data.join("workforce")).workforce(&workforce),
         )
@@ -174,7 +174,7 @@ impl World {
     fn push(&self) {
         git_in(&self.wf.repository, &["push", "--quiet"]);
         let socket = self.wf.root.path().join("run/workforce/daemon.sock");
-        let (_, workforce) = wf_cli::workspace::find_workforce(&self.wf.repository).unwrap();
+        let (_, workforce) = wf_cli::workspace::require_workforce(&self.wf.repository).unwrap();
         let token = wf_daemon::DataDir::new(self.wf.data.join("workforce")).read_principal_token();
         wf_daemon::client::DaemonClient::connect(&socket, token)
             .unwrap()
@@ -458,7 +458,7 @@ fn start_session(world: &World, item: &str) -> String {
 /// has made the agent's repository, and its agent starts only then.
 async fn start_agent(world: &World, item: &str) -> String {
     let session = start_session(world, item);
-    let (_, workforce) = wf_cli::workspace::find_workforce(&world.wf.repository).unwrap();
+    let (_, workforce) = wf_cli::workspace::require_workforce(&world.wf.repository).unwrap();
     let transcript = wf_daemon::DataDir::new(world.wf.data.join("workforce"))
         .transcript(&workforce, session.parse().unwrap());
     world
@@ -976,7 +976,7 @@ fn wf_in_a_session_says_at_once_that_its_daemon_does_not_answer() {
 /// The events of the log, read from the daemon of the world.
 fn logged_events(world: &World) -> Vec<wf_core::event::Event> {
     let socket = world.wf.root.path().join("run/workforce/daemon.sock");
-    let (_, workforce) = wf_cli::workspace::find_workforce(&world.wf.repository).unwrap();
+    let (_, workforce) = wf_cli::workspace::require_workforce(&world.wf.repository).unwrap();
     let token = wf_daemon::DataDir::new(world.wf.data.join("workforce")).read_principal_token();
     let mut client = wf_daemon::client::DaemonClient::connect(&socket, token)
         .unwrap()
@@ -4301,7 +4301,7 @@ wf review --approve
         use wf_core::id::CommentId;
         use wf_core::item::TaskState;
         let socket = world.wf.root.path().join("run/workforce/daemon.sock");
-        let (_, workforce) = wf_cli::workspace::find_workforce(&world.wf.repository).unwrap();
+        let (_, workforce) = wf_cli::workspace::require_workforce(&world.wf.repository).unwrap();
         let token = wf_daemon::DataDir::new(world.wf.data.join("workforce")).read_principal_token();
         let mut client = wf_daemon::client::DaemonClient::connect(&socket, token)
             .unwrap()
@@ -5175,7 +5175,7 @@ hang
         .await;
     let token: Token = std::fs::read_to_string(&leaked).unwrap().parse().unwrap();
     let socket = world.wf.root.path().join("run/workforce/daemon.sock");
-    let (_, workforce) = wf_cli::workspace::find_workforce(&world.wf.repository).unwrap();
+    let (_, workforce) = wf_cli::workspace::require_workforce(&world.wf.repository).unwrap();
     let item: wf_core::id::TaskId = item_text.parse().unwrap();
     let session_text = world.sessions()[0]["id"].as_str().unwrap().to_string();
     let session = session_text.parse().unwrap();
@@ -6408,7 +6408,7 @@ fn until_released(release: &Path) -> String {
 
 /// How many messages with `method` wf sent the agent of `session`.
 fn sent_to_agent(world: &World, session: &str, method: &str) -> usize {
-    let (_, workforce) = wf_cli::workspace::find_workforce(&world.wf.repository).unwrap();
+    let (_, workforce) = wf_cli::workspace::require_workforce(&world.wf.repository).unwrap();
     let transcript = wf_daemon::DataDir::new(world.wf.data.join("workforce"))
         .transcript(&workforce, session.parse().unwrap());
     std::fs::read_to_string(transcript)
@@ -6526,7 +6526,7 @@ async fn a_v2_agent_that_reports_no_background_work_is_nudged_and_released_as_be
 
 /// The transcript of `session` as it is on disk.
 fn transcript_file(world: &World, session: &str) -> String {
-    let (_, workforce) = wf_cli::workspace::find_workforce(&world.wf.repository).unwrap();
+    let (_, workforce) = wf_cli::workspace::require_workforce(&world.wf.repository).unwrap();
     let path = wf_daemon::DataDir::new(world.wf.data.join("workforce"))
         .transcript(&workforce, session.parse().unwrap());
     std::fs::read_to_string(path).unwrap()

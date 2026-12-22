@@ -3,22 +3,12 @@
 
 mod common;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use common::{Sandbox, comments, short};
 use serde_json::Value;
 use wf_core::id::{SessionId, TaskId};
-use wf_core::identity::{Actor, DeviceSigner, PrincipalSigner};
 use wf_core::session::EndReason;
-use wf_store::{RedbStore, Replica};
-
-fn read_key(path: &Path) -> [u8; 32] {
-    let text = std::fs::read_to_string(path).unwrap();
-    let bytes = data_encoding::HEXLOWER
-        .decode(text.trim().as_bytes())
-        .unwrap();
-    bytes.try_into().unwrap()
-}
 
 fn workforce_id(sandbox: &Sandbox) -> String {
     sandbox.json(&["status"])["id"]
@@ -34,36 +24,9 @@ fn workforce_directory(sandbox: &Sandbox, id: &str) -> PathBuf {
 /// Starts and ends a session of `agent` on `item` by writing the events the daemon would,
 /// straight into the store of the sandbox.
 fn ended_session(sandbox: &Sandbox, agent: &str, item: TaskId) -> SessionId {
-    let id = workforce_id(sandbox);
-    let directory = workforce_directory(sandbox, &id);
-    let principal =
-        PrincipalSigner::from_bytes(&read_key(&directory.join("principal.key"))).unwrap();
-    let device =
-        DeviceSigner::from_bytes(&read_key(&sandbox.data.join("workforce/keys/device.key")))
-            .unwrap();
-    let mut replica = Replica::open(
-        RedbStore::open(directory.join("store.redb")).unwrap(),
-        id.parse().unwrap(),
-    )
-    .unwrap();
-    let actor = Actor::Principal(principal.key());
-    let started = replica
-        .author(
-            &device,
-            actor.clone(),
-            wf_store::now_ms(),
-            wf_core::testing::start_session(agent, item),
-        )
-        .unwrap();
+    let started = sandbox.author(wf_core::testing::start_session(agent, item));
     let session = SessionId::from(started.id());
-    replica
-        .author(
-            &device,
-            actor,
-            wf_store::now_ms(),
-            wf_core::testing::end_session(session, EndReason::Released),
-        )
-        .unwrap();
+    sandbox.author(wf_core::testing::end_session(session, EndReason::Released));
     session
 }
 
@@ -222,6 +185,15 @@ fn the_export_of_a_fork_is_signed_again_as_one_workforce_with_its_local_data() {
     let export = as_version_two(&sandbox.run(&["export"]));
     let file = sandbox.root.path().join("export.jsonl");
     std::fs::write(&file, export).unwrap();
+
+    // A workforce file that cannot be read stops the import before it writes anything.
+    let workforce_file = sandbox.repository.join(".workforce.toml");
+    let valid = std::fs::read_to_string(&workforce_file).unwrap();
+    std::fs::write(&workforce_file, format!("<<<<<<< HEAD\n{valid}")).unwrap();
+    let error = sandbox.fail(&["import", "--resign", file.to_str().unwrap()]);
+    assert!(error.contains("not a valid workforce file"), "{error}");
+    std::fs::write(&workforce_file, valid).unwrap();
+
     let resigned = sandbox.json(&["import", "--resign", file.to_str().unwrap()]);
 
     let new = resigned["workforce"].as_str().unwrap().to_string();

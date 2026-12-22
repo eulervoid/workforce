@@ -19,7 +19,7 @@ pub enum FetchError {
     NoBridge,
     #[error(transparent)]
     Net(#[from] NetError),
-    #[error("{0}")]
+    #[error(transparent)]
     Git(#[from] VcsError),
     #[error("could not set up the bridge: {0}")]
     Io(#[from] std::io::Error),
@@ -228,5 +228,19 @@ fn is_open_socket(descriptor: std::os::fd::RawFd) -> bool {
     unsafe {
         libc::fstat(descriptor, stat.as_mut_ptr()) == 0
             && (stat.assume_init().st_mode & libc::S_IFMT) == libc::S_IFSOCK
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_error_of_git_reads_once_in_the_chain() {
+        let git = || VcsError::NoBranch("wf/k3f9".into());
+        assert_eq!(
+            wf_core::error_chain(&FetchError::from(git())),
+            git().to_string()
+        );
     }
 }

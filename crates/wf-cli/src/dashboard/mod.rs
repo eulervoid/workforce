@@ -23,7 +23,7 @@ use ratatui::crossterm::event::{
 };
 use wf_core::event::Event;
 use wf_core::id::{CommentId, ItemId, SessionId, TaskId};
-use wf_core::identity::AgentId;
+use wf_core::identity::{AgentId, DeviceKey};
 use wf_daemon::proto::HeldPermission;
 
 use self::app::{App, LogEntry, Tab, Unsent, Wheel};
@@ -523,7 +523,12 @@ impl Feed {
     fn new(workspace: &Workspace, app: &mut App, executable: Executable) -> anyhow::Result<Self> {
         let events = workspace.events()?;
         let mut stream = EventStream::new(app.log_width());
-        app.logged(stream.add(workspace.state(), &|_| &events, &events));
+        app.logged(stream.add(
+            workspace.state(),
+            workspace.device_key(),
+            &|_| &events,
+            &events,
+        ));
         Ok(Self {
             read: events.len() as u64,
             stream,
@@ -635,7 +640,10 @@ impl Feed {
         // leaves them to the next refresh.
         self.read += new.len() as u64;
         let events_of = |item| self.kept.of(item);
-        app.logged(self.stream.add(state, &events_of, &new));
+        app.logged(
+            self.stream
+                .add(state, workspace.device_key(), &events_of, &new),
+        );
         app.warn(snapshot::moves_back(&new, &events_of));
         self.kept.trim();
         Ok(())
@@ -1006,10 +1014,11 @@ impl EventStream {
     fn add<'a>(
         &mut self,
         state: &wf_core::state::State,
+        own: DeviceKey,
         item_events: &dyn Fn(ItemId) -> &'a [Event],
         new: &[Event],
     ) -> Vec<LogEntry> {
-        let entries = view::event_lines(state, item_events, new);
+        let entries = view::event_lines(state, own, item_events, new);
         let wrapped = wrapped(&entries, self.width);
         self.entries.extend(entries);
         wrapped

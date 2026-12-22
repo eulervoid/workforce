@@ -783,6 +783,7 @@ mod tests {
         };
         let detail = crate::view::item_detail(
             &state,
+            fixture.devices[0].key(),
             &state.dependency_graph(),
             &state.inbox(fixture.founder.key()),
             item,
@@ -1080,6 +1081,7 @@ mod tests {
         };
         let detail = crate::view::item_detail(
             &state,
+            fixture.devices[0].key(),
             &state.dependency_graph(),
             &state.inbox(fixture.founder.key()),
             live,

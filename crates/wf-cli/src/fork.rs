@@ -306,7 +306,7 @@ pub fn fork(
 }
 
 fn find_file(cwd: &Path) -> anyhow::Result<std::path::PathBuf> {
-    Ok(workspace::find_workforce(cwd)?.0)
+    Ok(workspace::require_workforce(cwd)?.0)
 }
 
 #[derive(Serialize)]
@@ -379,7 +379,7 @@ pub fn accept(
         }
     };
     let file = toml::to_string(&WorkforceFile { id: child })?;
-    std::fs::write(workspace::find_workforce(cwd)?.0, file)?;
+    std::fs::write(workspace::require_workforce(cwd)?.0, file)?;
     unfinished.keep();
     emit(
         json,

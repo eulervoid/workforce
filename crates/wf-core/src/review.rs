@@ -384,9 +384,10 @@ impl State {
             .collect()
     }
 
-    /// Items whose review is over and that wait in `review` only to be moved to `done`: approved
-    /// work submitted without commits, so there is nothing to merge. Merged work is moved by its
-    /// merge, see [`State::pending_merges`]. An item that moved on after the submission was moved
+    /// Items whose review is over and that wait in `review` only to be moved to `done`: work
+    /// submitted without commits, so there is nothing to merge, that is approved or whose review
+    /// level has no steps, as when the level changed after the submission. Merged work is moved by
+    /// its merge, see [`State::pending_merges`]. An item that moved on after the submission was moved
     /// by someone, and is left where it is.
     pub fn finished_reviews(&self) -> Vec<TaskId> {
         self.live_tasks()
@@ -397,7 +398,10 @@ impl State {
                     Some((_, submitted)) if item.moved() < submitted
                 ) && matches!(
                     self.review_status(item.id()),
-                    Some(ReviewStatus::Approved { commit: None })
+                    Some(
+                        ReviewStatus::Approved { commit: None }
+                            | ReviewStatus::NotNeeded { commit: None }
+                    )
                 )
             })
             .filter_map(|item| {

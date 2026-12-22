@@ -10,6 +10,7 @@ use wf_core::event::{
 };
 use wf_core::hold::HoldScope;
 use wf_core::id::{CommentId, HashId, ItemId, SessionId};
+use wf_core::identity::DeviceKey;
 use wf_core::item::TaskEntry;
 use wf_core::session::{EndReason, Verdict};
 use wf_core::state::State;
@@ -33,6 +34,7 @@ pub struct EventLineView {
 /// the events known so far that can show in its activity (more do no harm), which it needs.
 pub fn event_lines<'a>(
     state: &State,
+    own: DeviceKey,
     item_events: &dyn Fn(ItemId) -> &'a [Event],
     new: &[Event],
 ) -> Vec<EventLineView> {
@@ -57,7 +59,7 @@ pub fn event_lines<'a>(
                     Some(TaskEntry::Live(task)) => task.body(),
                     Some(TaskEntry::Archived(_)) | None => item.written_body().clone(),
                 };
-                for activity in activity_views(state, item, &body, &entries) {
+                for activity in activity_views(state, own, item, &body, &entries) {
                     lines.push(EventLineView {
                         event: event.id().to_string(),
                         item: Some(item.id()),
