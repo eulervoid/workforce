@@ -3,6 +3,13 @@ use wf_core::event::Event;
 use wf_core::id::{EventId, WorkforceId};
 use wf_core::identity::DeviceKey;
 
+/// The version of this wf, which it leaves in the stores and the snapshots it writes.
+pub const WF_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The format of the store: its tables, and the version of the events in them. Bumped when either
+/// changes.
+pub const STORE_FORMAT: u32 = 1;
+
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
     #[error("database error")]
@@ -24,6 +31,17 @@ pub enum StoreError {
     },
     #[error("the stored log is inconsistent: {0}")]
     Inconsistent(String),
+    #[error(
+        "the store has format {format}, written by wf {written_by}; this is wf {WF_VERSION}, which \
+         reads format {STORE_FORMAT}: export the workforce with wf {written_by} and import \
+         it here, with `wf import --resign` if its events are of an older version"
+    )]
+    OlderFormat { format: u32, written_by: String },
+    #[error(
+        "the store has format {format}, written by wf {written_by}; this is wf {WF_VERSION}, which \
+         reads format {STORE_FORMAT}: use wf {written_by} or a newer one"
+    )]
+    NewerFormat { format: u32, written_by: String },
     #[error("the database is locked by another wf process")]
     Locked,
 }
@@ -101,4 +119,21 @@ pub trait EventStore {
     /// Atomic. Events are appended in the order they were applied, which is not always causal: a
     /// fork takes in the history it was made from starting with the newest event.
     fn commit(&self, commit: Commit<'_>) -> Result<(), StoreError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use wf_core::event::EVENT_VERSION;
+
+    use super::*;
+
+    /// An event of another version does not decode, so its store is of another format.
+    #[test]
+    fn a_new_event_version_comes_with_a_new_store_format() {
+        assert_eq!(
+            (STORE_FORMAT, EVENT_VERSION),
+            (1, 5),
+            "`EVENT_VERSION` changed. Bump `STORE_FORMAT`, then update both here"
+        );
+    }
 }
