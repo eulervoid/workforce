@@ -300,7 +300,7 @@ statement cannot be replayed into another workforce; an invite proof covers `wf/
 |---|---|---|
 | 1 | `Genesis` | `Signed<Genesis>`: `name`, `founder: MemberSeed`, `members: Vec<MemberSeed>`, `policy` (TOML text), `forked_from: Option<ForkPoint{workforce, heads}>` |
 | 2 | `PolicySet` | `Signed<PolicySet>`: `policy` (TOML text, verbatim), and the `hlc` of the event that carries it, so the signed statement cannot be written into a newer event to roll the policy back |
-| 3 | `AgentDefined` | `name`, `harness`, `model: Option`, `capabilities`, `lanes`, `autonomy{start, nudges, park_timeout, max_duration: Option, permissions}`, `instructions: Option` |
+| 3 | `AgentDefined` | `name`, `harness`, `model: Option`, `capabilities`, `lanes`, `autonomy{start, nudges, park_timeout, background_limit, max_duration: Option, permissions}`, `instructions: Option` |
 | 4 | `AgentRemoved` | `name`: gone until defined again; its sessions stay valid |
 | 5 | `InviteCreated` | `Signed<InviteCreated>`: `kind` (`Device`: another device of the signer; `Member{handle}`: a new member, by an owner), `invite: InviteKey`, `expires_ms` |
 | 6 | `DeviceBound` | `invite: EventId`, `proof` by the invite key |
@@ -385,7 +385,8 @@ module, deleted once no log of the older version is left. It writes a new workfo
 * Older bodies are read as they were meant: an item of any type becomes a task with its fields and
   state, a `supersedes` link is dropped, and the policy's `[types.task]` gives `[tasks]` its lane,
   review level and recovery level (a type without a level gets one that does the same: no review, or
-  the principal after the first attempt). It reads exports of the version before the current one.
+  the principal after the first attempt). An agent's autonomy without a `background_limit` gets the
+  default. It reads exports of versions 2 (with types) and 3 (without `background_limit`).
 * Before the new store is kept, the old and the new log fold to the same items under the id map
   (title, body, state, step ticks, comments, links, review verdicts, merges, the target chain); the
   import refuses otherwise. It refuses too a log with a session that has not ended, an actor of
@@ -705,6 +706,7 @@ model, capabilities, lanes, instructions told in every brief, and its **autonomy
 | `permissions` | `allow` | `allow`, `ask` or `deny` the harness's permission requests (section 12) |
 | `nudges` | 3 | turns in a row without a new commit before the session is released |
 | `park_timeout` | 2h | how long a parked session waits |
+| `background_limit` | 30m | how long only the work a v2 agent left running in the background may hold a turn before the agent is asked about it (section 12) |
 | `max_duration` | none | the longest a session runs |
 
 Agents are named by role, not harness; names are unique per principal and immutable, so mentions
@@ -1778,7 +1780,10 @@ A v2 agent may go `idle` with terminals, tool calls or subagents still running, 
 `background` list of each `state_update` names. The daemon takes the turn as over only once that
 list is empty or left out: it waits for the work, within `max_duration`, and the wait is not
 silence. An agent that takes up a turn by itself meanwhile, without a prompt, is followed as a
-prompted turn is, and the last such turn counts as the turn. A stop or the end of the session
+prompted turn is, and the last such turn counts as the turn. Once only background work has run for
+the agent's `background_limit`, the agent is prompted with what still runs and asked to stop what it
+no longer needs and go on; its answer is the turn. What it leaves running then no longer holds this
+turn or a later one, and runs until the session ends. A stop or the end of the session
 cancels each listed terminal and tool call that advertises `capabilities.cancel` before the harness
 closes. The dashboard's session line and `wf session watch` say what runs
 (`⠋ 2 in the background: cargo test, cargo clippy`).

@@ -17,6 +17,7 @@ expression: "Envelope::new(detail.unwrap())"
     "permissions": "allow",
     "nudges": 3,
     "park_timeout": "2h",
+    "background_limit": "30m",
     "max_duration": null,
     "instructions": null,
     "hosts": [],
@@ -55,9 +56,9 @@ expression: "Envelope::new(detail.unwrap())"
     },
     "sessions": [
       {
-        "id": "ups2pmhpzcgluvrhncq4lcy25dbxq4jvjoxb2ek2jj6py5pay4ta",
+        "id": "hhzjnahhkfibnbk7yvgiuncn7oweyqjkk7ycub6uinvmnh5xjrba",
         "agent": "@ada/coder",
-        "item": "mhh3lhzv75agwsfo7bjtkmssejqbhhar62cavsppa5wjs65dii4a",
+        "item": "3sxhrxjyfqyxz3ms5v4nvhl2er65jmjzi3itfx7zwnpybotdo2gq",
         "title": "Implement feed sync",
         "role": "work",
         "status": "live",

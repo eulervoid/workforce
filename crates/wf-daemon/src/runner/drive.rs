@@ -14,7 +14,9 @@ use wf_core::lifecycle::{Finish, Interruption, Resume, SessionEnd, TurnOutcome};
 use wf_core::session::{CommitId, HarnessFault, MachineFault, SessionRole};
 use wf_core::state::State;
 use wf_core::told::Told;
-use wf_harness::{AgentSessionId, Background, Conversation, Launch, Opening, Settled};
+use wf_harness::{
+    AgentSessionId, BackgroundKind, BackgroundWork, Conversation, Launch, Opening, Settled,
+};
 use wf_vcs::{ImportMode, StoppedRebase};
 
 use super::brief::{Prompt, after_turn, brief, restarted, resumed, untold_at_submission};
@@ -358,6 +360,8 @@ async fn turns(
             .await;
     }
     let mut turns_without_commit = 0;
+    // What the agent was asked about and may leave running until the session ends.
+    let mut kept: Vec<BackgroundWork> = Vec::new();
     let mut imported = None;
     let mut importing = tokio::time::interval(daemon.launch.intervals.import_commits);
     importing.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -375,19 +379,31 @@ async fn turns(
             let mut reply = conversation.reply(prompt.text).await?;
             replied.send_replace(true);
             loop {
-                let running = conversation.background().borrow().clone();
-                if let Background::Reported(work) = &running
-                    && !work.is_empty()
-                {
+                let waiting = conversation.background().borrow().besides(&kept).len();
+                if waiting > 0 {
                     tracing::info!(
-                        "session {}: waiting on {} in the background",
+                        "session {}: waiting on {waiting} in the background",
                         run.session.short(),
-                        work.len()
                     );
                 }
-                match conversation.settle().await? {
+                match conversation.settle(&kept, run.background_limit).await? {
                     Settled::Idle => return Ok(reply),
                     Settled::Turn(stop, said) => reply = (stop, said),
+                    // The agent is asked about what only runs; what still runs after its answer
+                    // no longer holds a turn.
+                    Settled::Lingering(work) => {
+                        tracing::info!(
+                            "session {}: {} ran alone in the background for {}, asking the agent about it",
+                            run.session.short(),
+                            work.len(),
+                            humantime::format_duration(run.background_limit)
+                        );
+                        let described: Vec<String> = work.iter().map(describe).collect();
+                        reply = conversation
+                            .reply(wf_core::brief::lingering(&described, run.background_limit))
+                            .await?;
+                        kept.extend(work);
+                    }
                 }
             }
         };
@@ -800,6 +816,20 @@ fn usage_limit(daemon: &Daemon, run: &Run, error: &wf_harness::Error) -> End {
         resets_at_ms,
     );
     End::Interrupt(Interruption::MachineFault(MachineFault::UsageLimit))
+}
+
+/// One line about `work`, as the agent is told it runs.
+fn describe(work: &BackgroundWork) -> String {
+    let kind = match work.kind {
+        BackgroundKind::Terminal => "terminal",
+        BackgroundKind::ToolCall => "tool call",
+        BackgroundKind::Subagent => "subagent",
+        BackgroundKind::Other => "other work",
+    };
+    match &work.title {
+        Some(title) => format!("{kind}: `{title}`"),
+        None => format!("{kind}, untitled"),
+    }
 }
 
 async fn sleep_until(deadline: Option<Instant>) {

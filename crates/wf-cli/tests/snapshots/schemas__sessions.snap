@@ -6,9 +6,9 @@ expression: "Envelope::new(&sessions)"
   "schema": 13,
   "data": [
     {
-      "id": "lys3wokdknbvguptt3la2bgsmt4ybtacyhq7jweiyhamkjgq3hfa",
+      "id": "ccczbclrzs5sqepj7xxslc4w67nsvhbkvwwdcmuo4ojoe2wemh7q",
       "agent": "@ada/coder",
-      "item": "pj6ii7nnv6ywwh2osakvz6eg472sm6kg5dywv5vb2yktj5gdeevq",
+      "item": "a6jstalpsinpih2sopvjmwtjfuows6hy3qleswa3vkxfo6zmb2dq",
       "title": "Implement feed sync",
       "role": "work",
       "status": "live",
@@ -19,9 +19,9 @@ expression: "Envelope::new(&sessions)"
       "steps": null
     },
     {
-      "id": "eet2ubq3zkubezs6khir57nnn2o7t7kvdwwlt75ypxfk4autfafa",
+      "id": "jnwulrs6wx5cmbklwtqtk7ycen3gw6l4bnsle775sl3zzw5auiqa",
       "agent": "@ada/coder",
-      "item": "pj6ii7nnv6ywwh2osakvz6eg472sm6kg5dywv5vb2yktj5gdeevq",
+      "item": "a6jstalpsinpih2sopvjmwtjfuows6hy3qleswa3vkxfo6zmb2dq",
       "title": "Implement feed sync",
       "role": "work",
       "status": "live",

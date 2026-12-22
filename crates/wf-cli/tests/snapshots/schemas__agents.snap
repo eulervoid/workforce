@@ -16,6 +16,7 @@ expression: "Envelope::new(view::agent_views(&scenario.state))"
       "permissions": "allow",
       "nudges": 3,
       "park_timeout": "2h",
+      "background_limit": "30m",
       "max_duration": null,
       "instructions": null
     }

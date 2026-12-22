@@ -1,12 +1,14 @@
-//! Signing a log of event version 2 again in the current version: `wf import --resign`.
+//! Signing a log of event version 2 or 3 again in the current version: `wf import --resign`.
 //!
-//! It reads the `content` of each line of a `wf export` by version 2, as that version showed it,
-//! not the signed bytes, so no decoder of version 2 is kept. The whole log becomes one feed of this
+//! It reads the `content` of each line of a `wf export` by version 2 or 3, as that version showed
+//! it, not the signed bytes, so no decoder of an older version is kept. Version 3 differs from the
+//! current one only in that an agent's autonomy has no `background_limit`, which is then the
+//! default. The whole log becomes one feed of this
 //! device under a new genesis: every id changes, and every id an event names, or a text refers to,
 //! is changed with it. Version 2 had types of items: every item becomes a task with its fields and
 //! state, a `supersedes` link is dropped, and the policy's `[types]` become `[tasks]`. Before the
 //! result is handed out, the export and the new log fold to the same items under the map of ids.
-//! Delete this module, with `wf import --resign`, once no log of version 2 is left (SPEC §6,
+//! Delete this module, with `wf import --resign`, once no log of version 2 or 3 is left (SPEC §6,
 //! §17.7).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,17 +38,24 @@ use crate::refs::{self, Token};
 use crate::state::{Disposition, Origin, State, Trust};
 use crate::validate::Invalid;
 
-/// The event version whose exports this module reads.
-pub const OLD_VERSION: u16 = 2;
+/// The event version that had types of items.
+const TYPED_VERSION: u16 = 2;
+
+/// The event versions whose exports this module reads.
+pub const OLD_VERSIONS: [u16; 2] = [TYPED_VERSION, 3];
 
 #[derive(Debug, thiserror::Error)]
 pub enum ResignError {
     #[error("event {id}: {message}")]
     Unreadable { id: EventId, message: String },
-    #[error("event {id} is of version {version}; this reads exports of version {OLD_VERSION}")]
+    #[error("event {id} is of version {version}; this reads exports of versions 2 and 3")]
     Version { id: EventId, version: u16 },
-    #[error("event {id} is a `{kind}`, which version {OLD_VERSION} did not write")]
-    UnknownKind { id: EventId, kind: String },
+    #[error("event {id} is a `{kind}`, which version {version} did not write")]
+    UnknownKind {
+        id: EventId,
+        kind: String,
+        version: u16,
+    },
     #[error("the export holds no genesis, so not a whole workforce")]
     NoGenesis,
     #[error("the export holds the geneses of {0} workforces that are not forks of one another")]
@@ -88,7 +97,7 @@ pub enum ResignError {
     Key(#[from] crate::identity::KeyError),
 }
 
-/// One line of `wf export` by version 2. Its `event`, the signed bytes, is not read.
+/// One line of `wf export` by version 2 or 3. Its `event`, the signed bytes, is not read.
 #[derive(Deserialize)]
 pub struct ExportedEvent {
     id: EventId,
@@ -154,7 +163,7 @@ fn event_id(id: impl HashId) -> EventId {
     EventId::from_bytes(*id.as_bytes())
 }
 
-/// The envelope as version 2 showed it. `seq` and `prev` are made again.
+/// The envelope as versions 2 and 3 showed it. `seq` and `prev` are made again.
 #[derive(Deserialize)]
 struct Content {
     v: u16,
@@ -248,42 +257,49 @@ impl OldEvent {
             message: error.to_string(),
         };
         let content: Content = serde_json::from_value(exported.content).map_err(unreadable)?;
-        if content.v != OLD_VERSION {
+        if !OLD_VERSIONS.contains(&content.v) {
             return Err(ResignError::Version {
                 id,
                 version: content.v,
             });
         }
         let mut kind = exported.kind;
+        let typed = content.v == TYPED_VERSION;
         let value = match kind.as_str() {
             "ItemMoved" | "ItemEdited" | "SessionStarted" | "CheckRun" | "Reviewed" | "Merged"
-            | "MergeClaimed" => item_named_task(content.body),
+            | "MergeClaimed"
+                if typed =>
+            {
+                item_named_task(content.body)
+            }
             _ => content.body,
         };
         let carried = |body: Result<EventBody, serde_json::Error>| {
             body.map(OldBody::Carried).map_err(unreadable)
         };
         use serde_json::from_value;
-        let body = match kind.as_str() {
-            "Genesis" => OldBody::Genesis(
+        let body = match (kind.as_str(), typed) {
+            ("Genesis", _) => OldBody::Genesis(
                 from_value::<Statement<Genesis>>(value)
                     .map_err(unreadable)?
                     .statement,
             ),
-            "PolicySet" => OldBody::Policy(
+            ("PolicySet", _) => OldBody::Policy(
                 from_value::<Statement<PolicyStatement>>(value)
                     .map_err(unreadable)?
                     .statement
                     .policy,
             ),
-            "WorkforceRenamed" => OldBody::Renamed(
+            ("WorkforceRenamed", _) => OldBody::Renamed(
                 from_value::<Statement<RenameStatement>>(value)
                     .map_err(unreadable)?
                     .statement
                     .name,
             ),
-            "InviteCreated" | "DeviceBound" | "MemberJoined" | "ForkAnnounced" => OldBody::Dropped,
-            "ItemCreated" => {
+            ("InviteCreated" | "DeviceBound" | "MemberJoined" | "ForkAnnounced", _) => {
+                OldBody::Dropped
+            }
+            ("ItemCreated", true) => {
                 let created: OldItemCreated = from_value(value).map_err(unreadable)?;
                 OldBody::Carried(EventBody::TaskCreated(TaskCreated {
                     title: created.title,
@@ -297,7 +313,7 @@ impl OldEvent {
                     state: created.state,
                 }))
             }
-            "ItemLinked" => {
+            ("ItemLinked", true) => {
                 let linked: OldItemLinked = from_value(value).map_err(unreadable)?;
                 match linked.link {
                     OldLink::DependsOn(depends_on) => {
@@ -312,28 +328,39 @@ impl OldEvent {
                     }
                 }
             }
-            "ItemMoved" => carried(from_value(value).map(EventBody::TaskMoved))?,
-            "AgentDefined" => carried(from_value(value).map(EventBody::AgentDefined))?,
-            "AgentRemoved" => carried(from_value(value).map(EventBody::AgentRemoved))?,
-            "DeviceProfile" => carried(from_value(value).map(EventBody::DeviceProfile))?,
-            "ItemEdited" => carried(from_value(value).map(EventBody::TaskEdited))?,
-            "ItemArchived" => carried(from_value(value).map(EventBody::ItemArchived))?,
-            "ItemUnarchived" => carried(from_value(value).map(EventBody::ItemUnarchived))?,
-            "Commented" => carried(from_value(value).map(EventBody::Commented))?,
-            "SessionStarted" => carried(from_value(value).map(EventBody::SessionStarted))?,
-            "SessionEnded" => carried(from_value(value).map(EventBody::SessionEnded))?,
-            "SessionUsage" => carried(from_value(value).map(EventBody::SessionUsage))?,
-            "SessionTime" => carried(from_value(value).map(EventBody::SessionTime))?,
-            "CheckRun" => carried(from_value(value).map(EventBody::CheckRun))?,
-            "HoldPlaced" => carried(from_value(value).map(EventBody::HoldPlaced))?,
-            "HoldLifted" => carried(from_value(value).map(EventBody::HoldLifted))?,
-            "Reviewed" => carried(from_value(value).map(EventBody::Reviewed))?,
-            "Merged" => carried(from_value(value).map(EventBody::Merged))?,
-            "TargetMoved" => carried(from_value(value).map(EventBody::TargetMoved))?,
-            "MergeClaimed" => carried(from_value(value).map(EventBody::MergeClaimed))?,
-            "MentionsRead" => carried(from_value(value).map(EventBody::MentionsRead))?,
+            ("ItemMoved", true) => carried(from_value(value).map(EventBody::TaskMoved))?,
+            ("ItemEdited", true) => carried(from_value(value).map(EventBody::TaskEdited))?,
+            ("TaskCreated", false) => carried(from_value(value).map(EventBody::TaskCreated))?,
+            ("TaskLinked", false) => carried(from_value(value).map(EventBody::TaskLinked))?,
+            ("TaskMoved", false) => carried(from_value(value).map(EventBody::TaskMoved))?,
+            ("TaskEdited", false) => carried(from_value(value).map(EventBody::TaskEdited))?,
+            ("BundleCreated", false) => carried(from_value(value).map(EventBody::BundleCreated))?,
+            ("BundleEdited", false) => carried(from_value(value).map(EventBody::BundleEdited))?,
+            ("BundleMoved", false) => carried(from_value(value).map(EventBody::BundleMoved))?,
+            ("AgentDefined", _) => carried(from_value(value).map(EventBody::AgentDefined))?,
+            ("AgentRemoved", _) => carried(from_value(value).map(EventBody::AgentRemoved))?,
+            ("DeviceProfile", _) => carried(from_value(value).map(EventBody::DeviceProfile))?,
+            ("ItemArchived", _) => carried(from_value(value).map(EventBody::ItemArchived))?,
+            ("ItemUnarchived", _) => carried(from_value(value).map(EventBody::ItemUnarchived))?,
+            ("Commented", _) => carried(from_value(value).map(EventBody::Commented))?,
+            ("SessionStarted", _) => carried(from_value(value).map(EventBody::SessionStarted))?,
+            ("SessionEnded", _) => carried(from_value(value).map(EventBody::SessionEnded))?,
+            ("SessionUsage", _) => carried(from_value(value).map(EventBody::SessionUsage))?,
+            ("SessionTime", _) => carried(from_value(value).map(EventBody::SessionTime))?,
+            ("CheckRun", _) => carried(from_value(value).map(EventBody::CheckRun))?,
+            ("HoldPlaced", _) => carried(from_value(value).map(EventBody::HoldPlaced))?,
+            ("HoldLifted", _) => carried(from_value(value).map(EventBody::HoldLifted))?,
+            ("Reviewed", _) => carried(from_value(value).map(EventBody::Reviewed))?,
+            ("Merged", _) => carried(from_value(value).map(EventBody::Merged))?,
+            ("TargetMoved", _) => carried(from_value(value).map(EventBody::TargetMoved))?,
+            ("MergeClaimed", _) => carried(from_value(value).map(EventBody::MergeClaimed))?,
+            ("MentionsRead", _) => carried(from_value(value).map(EventBody::MentionsRead))?,
             _ => {
-                return Err(ResignError::UnknownKind { id, kind });
+                return Err(ResignError::UnknownKind {
+                    id,
+                    kind,
+                    version: content.v,
+                });
             }
         };
         Ok(OldEvent {
@@ -1268,20 +1295,17 @@ fn folded(state: &State, rename: &impl Fn(EventId) -> EventId) -> Folded {
 mod tests {
     use super::*;
     use crate::event::DeviceProfile;
-    use crate::testing::{Fixture, comment, create, create_with_body, define_agent, start_session};
+    use crate::testing::{
+        Fixture, comment, create, create_bundle, create_with_body, define_agent, put_in_bundle,
+        start_session,
+    };
 
     /// The line `wf export` writes for `event`, marked as of version 2, as far as an import reads
     /// it: an `TaskCreated` without a type or a recovery level reads as one of a task without one.
     fn exported(event: &Event) -> ExportedEvent {
-        struct Payload<'a>(&'a EventBody);
-        impl serde::Serialize for Payload<'_> {
-            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                self.0.serialize_payload(serializer)
-            }
-        }
         let mut content = serde_json::to_value(&event.content).unwrap();
-        content["v"] = OLD_VERSION.into();
-        let mut body = serde_json::to_value(Payload(&event.content.body)).unwrap();
+        content["v"] = TYPED_VERSION.into();
+        let mut body = payload(&event.content.body);
         // Version 2 said item where the current version says task.
         if let Some(fields) = body.as_object_mut()
             && let Some(task) = fields.remove("task")
@@ -1295,6 +1319,34 @@ mod tests {
             kind: kind
                 .strip_prefix("Task")
                 .map_or(kind.to_string(), |rest| format!("Item{rest}")),
+            content,
+        }
+    }
+
+    /// The body of `body` as `wf export` writes it.
+    fn payload(body: &EventBody) -> Value {
+        struct Payload<'a>(&'a EventBody);
+        impl serde::Serialize for Payload<'_> {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                self.0.serialize_payload(serializer)
+            }
+        }
+        serde_json::to_value(Payload(body)).unwrap()
+    }
+
+    /// The line `wf export` of version 3 writes for `event`: as the current version does, but
+    /// with no `background_limit` in an agent's autonomy.
+    fn exported_v3(event: &Event) -> ExportedEvent {
+        let mut content = serde_json::to_value(&event.content).unwrap();
+        content["v"] = 3.into();
+        let mut body = payload(&event.content.body);
+        if let Some(autonomy) = body.get_mut("autonomy").and_then(Value::as_object_mut) {
+            autonomy.remove("background_limit").unwrap();
+        }
+        content["body"] = body;
+        ExportedEvent {
+            id: event.id(),
+            kind: event.content.body.name().to_string(),
             content,
         }
     }
@@ -1365,6 +1417,49 @@ mod tests {
             })
             .unwrap();
         assert_eq!(written, format!("after #{}", &new_first.to_string()[..6]));
+    }
+
+    #[test]
+    fn an_export_of_version_three_keeps_tasks_bundles_and_agents() {
+        let fixture = Fixture::new(1);
+        let mut state = fixture.state();
+        let agent = fixture.apply(&mut state, 0, 2_000, define_agent("coder"));
+        let bundle = fixture.apply(
+            &mut state,
+            0,
+            3_000,
+            create_bundle("Release", crate::item::BundleState::Open),
+        );
+        let task = fixture.apply(&mut state, 0, 4_000, create("First"));
+        let put = fixture.apply(
+            &mut state,
+            0,
+            5_000,
+            put_in_bundle(task.id().into(), Some(bundle.id().into())),
+        );
+        let lines = [&fixture.genesis, &agent, &bundle, &task, &put]
+            .into_iter()
+            .map(exported_v3)
+            .collect();
+        let resigned = Export::read(lines)
+            .unwrap()
+            .resign(&fixture.devices[0], &fixture.founder)
+            .unwrap();
+        let mut state = State::new();
+        for event in &resigned.events {
+            assert_eq!(event.content.v, EVENT_VERSION);
+            state.receive(event.clone(), Trust::Untrusted).unwrap();
+        }
+        let new_bundle = resigned.event(bundle.id()).unwrap();
+        assert_eq!(
+            by_title(&state, "First").bundle().map(EventId::from),
+            Some(new_bundle)
+        );
+        let (_, coder) = state.agents().next().unwrap();
+        assert_eq!(
+            coder.autonomy.background_limit,
+            crate::autonomy::Autonomy::default().background_limit
+        );
     }
 
     #[test]

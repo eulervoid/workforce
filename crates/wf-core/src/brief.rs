@@ -910,6 +910,23 @@ impl DiagnoseBrief {
     }
 }
 
+/// The prompt that goes out when, for `limit`, nothing ran in a session but what its agent left
+/// running in the background: `work` says what, one line each.
+pub fn lingering(work: &[String], limit: std::time::Duration) -> String {
+    let mut text = format!(
+        "For {} only your background work ran, and your turn waits for it:\n\n",
+        humantime_serde::re::humantime::format_duration(limit)
+    );
+    for work in work {
+        let _ = writeln!(text, "- {work}");
+    }
+    text.push_str(
+        "\nStop what you no longer need, then go on with your work. What still runs after your \
+         answer is no longer waited for: it runs on until your session ends.",
+    );
+    text
+}
+
 /// The prompt that goes out when a turn ended and the session on `item` is still going: how a
 /// session of `role` ends.
 pub fn nudge(item: TaskId, role: SessionRole) -> String {

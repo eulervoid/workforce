@@ -35,6 +35,7 @@ pub struct AgentView {
     pub permissions: String,
     pub nudges: u32,
     pub park_timeout: String,
+    pub background_limit: String,
     pub max_duration: Option<String>,
     pub instructions: Option<String>,
 }
@@ -62,6 +63,8 @@ pub fn agent_view(state: &State, id: &AgentId, definition: &AgentDefinition) -> 
         permissions: definition.autonomy.permissions.to_string(),
         nudges: definition.autonomy.nudges,
         park_timeout: humantime::format_duration(definition.autonomy.park_timeout).to_string(),
+        background_limit: humantime::format_duration(definition.autonomy.background_limit)
+            .to_string(),
         max_duration: definition
             .autonomy
             .max_duration

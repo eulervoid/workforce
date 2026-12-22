@@ -79,7 +79,7 @@ expression: "Envelope::new(view::stats_view(&state, 10_000))"
     ],
     "items": [
       {
-        "id": "73ugvi4ns7zkfjb2ojdjpw6g6wcuhnc3ulsykthyxeewzuo5hzpa",
+        "id": "vrwik3uw2uzthogg5yivkqk5jitm4hxearkprhyh2ot7fnzephua",
         "title": "Implement feed sync",
         "state": "open",
         "priority": "P2",

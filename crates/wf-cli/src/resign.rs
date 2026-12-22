@@ -1,7 +1,7 @@
-//! `wf import --resign`: the export of a workforce of event version 2 signed again as a new
+//! `wf import --resign`: the export of a workforce of event version 2 or 3 signed again as a new
 //! workforce of the current version, with what this machine keeps of it by id moved over. The
 //! directory of the old workforce is left as it is, as the backup. Delete this module with
-//! `wf_core::resign` once no log of version 2 is left.
+//! `wf_core::resign` once no log of version 2 or 3 is left.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};
