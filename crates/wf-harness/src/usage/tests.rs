@@ -2,6 +2,7 @@ use serde_json::{Value, json};
 use wf_core::usage::{ModelTokens, ToolKind, ToolTime};
 
 use super::*;
+use crate::Protocol;
 
 /// Lines of a real Claude session that wf resumed after a restart: two connections, a turn each.
 /// The prompts are cut short and the tool calls left without their content; the failed call is
@@ -346,5 +347,242 @@ fn a_call_in_a_turn_that_ended_without_a_response_ends_with_the_connection() {
     assert_eq!(
         counted.tool_time.by_command,
         BTreeMap::from([("cargo test".into(), 3_000)])
+    );
+}
+
+/// The lines of one script in `protocol`: two connections, the second resumed, with tool calls of
+/// the session and of a subagent's, a cost and tokens in each, a turn that fails and one whose
+/// prompt is refused. v2 adds what only v2 sends: a subagent's own `idle`, the `idle` of a resumed
+/// session and a repeated one, each with tokens that must not count again.
+fn script(protocol: Protocol) -> Vec<TranscriptEntry> {
+    const SESSION: &str = "session";
+    const CHILD: &str = "session-child";
+    let v2 = protocol == Protocol::V2;
+    let answer = |millis: i64, id: i64, result: Value| {
+        entry(
+            millis,
+            Direction::FromAgent,
+            json!({"id": id, "result": result}),
+        )
+    };
+    let initialize = |millis: i64| {
+        let result = match protocol {
+            Protocol::V1 => json!({"protocolVersion": 1, "agentInfo": {"name": "claude"}}),
+            Protocol::V2 => json!({"protocolVersion": 2, "info": {"name": "claude"}}),
+        };
+        [
+            entry(
+                millis,
+                Direction::ToAgent,
+                json!({"id": 0, "method": "initialize", "params": {"protocolVersion": 2}}),
+            ),
+            answer(millis, 0, result),
+        ]
+    };
+    let prompt = |millis: i64, id: i64| {
+        entry(
+            millis,
+            Direction::ToAgent,
+            json!({"id": id, "method": "session/prompt", "params": {"sessionId": SESSION, "prompt": []}}),
+        )
+    };
+    let notify = |millis: i64, session: &str, update: Value| {
+        entry(
+            millis,
+            Direction::FromAgent,
+            json!({"method": "session/update", "params": {"sessionId": session, "update": update}}),
+        )
+    };
+    // In v1 a subagent's updates come in the parent's session.
+    let child = if v2 { CHILD } else { SESSION };
+    let call = |millis: i64, session: &str, id: &str, extra: Value| {
+        let mut update = json!({
+            "sessionUpdate": if v2 { "tool_call_update" } else { "tool_call" },
+            "toolCallId": id,
+            "status": "pending",
+        });
+        update
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        notify(millis, session, update)
+    };
+    let ended = |millis: i64, session: &str, id: &str, status: &str| {
+        notify(
+            millis,
+            session,
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": id, "status": status}),
+        )
+    };
+    let cost = |millis: i64, amount: f64| {
+        notify(
+            millis,
+            SESSION,
+            json!({"sessionUpdate": "usage_update", "used": 1, "size": 10, "cost": {"amount": amount, "currency": "USD"}}),
+        )
+    };
+    let idle = |millis: i64, session: &str, end: Value| {
+        let mut update = json!({"sessionUpdate": "state_update", "state": "idle"});
+        update
+            .as_object_mut()
+            .unwrap()
+            .extend(end.as_object().unwrap().clone());
+        notify(millis, session, update)
+    };
+    // The end of turn `id`: its response in v1, its `idle` in v2 after the response accepted it.
+    let mut lines = Vec::new();
+    let end = |lines: &mut Vec<TranscriptEntry>, millis: i64, id: i64, result: Value| {
+        if v2 {
+            let accepted = json!({"messageId": format!("message-{id}")});
+            lines.push(answer(millis - 900, id, accepted));
+            lines.push(idle(millis, SESSION, result));
+        } else {
+            lines.push(answer(millis, id, result));
+        }
+    };
+    let model_usage = json!({"stopReason": "end_turn", "_meta": {"quota": {"model_usage": [
+        {"model": "opus", "token_count": {"inputTokens": 100, "outputTokens": 20, "cachedInputTokens": 5_000}},
+        {"model": "haiku", "token_count": {"inputTokens": 30, "outputTokens": 3}},
+    ]}}});
+    let usage = json!({"stopReason": "end_turn", "usage": {"inputTokens": 10, "outputTokens": 5, "totalTokens": 15}});
+
+    lines.extend(initialize(0));
+    lines.push(prompt(1_000, 1));
+    lines.push(call(
+        1_500,
+        SESSION,
+        "a",
+        json!({"kind": "execute", "rawInput": {}}),
+    ));
+    lines.push(call(
+        2_000,
+        SESSION,
+        "a",
+        json!({"rawInput": {"command": "cargo test -p wf-core"}}),
+    ));
+    lines.push(call(
+        3_000,
+        SESSION,
+        "b",
+        json!({"kind": "search", "rawInput": {"pattern": "x"}}),
+    ));
+    if v2 {
+        lines.push(notify(
+            3_500,
+            SESSION,
+            json!({"sessionUpdate": "subagent_update", "sessionId": CHILD}),
+        ));
+        lines.push(notify(
+            3_600,
+            CHILD,
+            json!({"sessionUpdate": "state_update", "state": "running"}),
+        ));
+    }
+    lines.push(call(
+        4_000,
+        child,
+        "c",
+        json!({"kind": "read", "rawInput": {"path": "a.rs"}}),
+    ));
+    lines.push(ended(5_000, child, "c", "completed"));
+    if v2 {
+        lines.push(idle(5_500, CHILD, usage.clone()));
+    }
+    lines.push(ended(6_000, SESSION, "a", "completed"));
+    lines.push(ended(7_000, SESSION, "b", "failed"));
+    lines.push(cost(7_500, 0.5));
+    end(&mut lines, 8_000, 1, model_usage.clone());
+    if v2 {
+        lines.push(idle(8_100, SESSION, model_usage.clone()));
+    }
+
+    lines.extend(initialize(60_000));
+    if v2 {
+        lines.push(idle(60_100, SESSION, model_usage));
+    }
+    lines.push(prompt(61_000, 2));
+    lines.push(call(
+        61_200,
+        SESSION,
+        "d",
+        json!({"kind": "execute", "rawInput": {"command": "cargo build"}}),
+    ));
+    lines.push(cost(61_500, 0.25));
+    end(&mut lines, 62_000, 2, usage);
+
+    lines.push(prompt(64_000, 3));
+    let failed = json!({"code": -32603, "message": "overloaded"});
+    if v2 {
+        lines.push(answer(64_100, 3, json!({"messageId": "message-3"})));
+        lines.push(idle(
+            64_500,
+            SESSION,
+            json!({"stopReason": "error", "error": failed}),
+        ));
+    } else {
+        lines.push(entry(
+            64_500,
+            Direction::FromAgent,
+            json!({"id": 3, "error": failed}),
+        ));
+    }
+    // A prompt the agent refuses: in either version the error ends the turn.
+    lines.push(prompt(65_000, 4));
+    lines.push(entry(
+        65_100,
+        Direction::FromAgent,
+        json!({"id": 4, "error": failed}),
+    ));
+    lines
+}
+
+#[test]
+fn a_v2_transcript_counts_as_the_v1_transcript_of_the_same_script() {
+    let v1 = count(&script(Protocol::V1));
+    let v2 = count(&script(Protocol::V2));
+    assert_eq!(v2, v1);
+    assert_eq!(
+        v2.usage,
+        Usage {
+            counting: COUNTING,
+            tokens: vec![
+                ModelTokens {
+                    model: Some("opus".into()),
+                    tokens: tokens(100, 20, 5_000, 0),
+                },
+                ModelTokens {
+                    model: Some("haiku".into()),
+                    tokens: tokens(30, 3, 0, 0),
+                },
+                ModelTokens {
+                    model: None,
+                    tokens: tokens(10, 5, 0, 0),
+                },
+            ],
+            cost: BTreeMap::from([("USD".into(), 500_000 + 250_000)]),
+            turns: 4,
+            turns_without_tokens: 2,
+            turns_without_cost: 2,
+            turn_time_ms: 7_000 + 1_000 + 500 + 100,
+            tool_calls: 4,
+            failed_tool_calls: 1,
+        }
+    );
+    assert_eq!(
+        v2.tool_time,
+        ToolTime {
+            counting: COUNTING,
+            // `a` from its input at 2 s to 6 s, `b` 3 s to 7 s, the subagent's `c` 4 s to 5 s,
+            // and `d` from 61.2 s to the end of its turn at 62 s.
+            total_ms: 5_000 + 800,
+            by_kind: BTreeMap::from([
+                (ToolKind::Execute, 4_000 + 800),
+                (ToolKind::Search, 4_000),
+                (ToolKind::Read, 1_000),
+            ]),
+            by_command: BTreeMap::from(
+                [("cargo test".into(), 4_000), ("cargo build".into(), 800),]
+            ),
+        }
     );
 }
