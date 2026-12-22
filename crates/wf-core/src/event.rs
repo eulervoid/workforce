@@ -23,7 +23,7 @@ use crate::name::{
 use crate::session::{CommitId, EndReason, SessionRole, Verdict};
 use crate::usage::{ToolTime, Usage};
 
-pub const EVENT_VERSION: u16 = 3;
+pub const EVENT_VERSION: u16 = 4;
 
 /// Longer events are refused at admission, so every event fits a sync frame with room to spare.
 pub const MAX_EVENT_LEN: usize = 1024 * 1024;
@@ -1143,7 +1143,7 @@ mod tests {
     }
 
     const GOLDEN_LEN: usize = 343;
-    const GOLDEN_ID: &str = "znuclnmirjao7zap4ul7w6oq6aby6gmdlwzsxcru6t4aaqvhmtza";
+    const GOLDEN_ID: &str = "7kgd52fs6j7qtr3aohmcqrvswvoyp56p3chwr7dazxbhrxc7ctqa";
 
     #[test]
     fn round_trips_and_verifies() {

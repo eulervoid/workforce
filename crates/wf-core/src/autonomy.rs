@@ -88,8 +88,18 @@ pub struct Autonomy {
     pub nudges: u32,
     /// How long a session may wait for an answer before it ends.
     pub park_timeout: Duration,
+    /// How long only work the agent left running in the background (ACP v2) may hold a turn
+    /// before the agent is asked about it. Left out of the exports of event versions 2 and 3.
+    #[serde(default = "Autonomy::default_background_limit")]
+    pub background_limit: Duration,
     pub max_duration: Option<Duration>,
     pub permissions: PermissionMode,
+}
+
+impl Autonomy {
+    fn default_background_limit() -> Duration {
+        Duration::from_secs(30 * 60)
+    }
 }
 
 impl Default for Autonomy {
@@ -100,6 +110,7 @@ impl Default for Autonomy {
             start: StartMode::Manual,
             nudges: 3,
             park_timeout: Duration::from_secs(2 * 60 * 60),
+            background_limit: Autonomy::default_background_limit(),
             max_duration: None,
             permissions: PermissionMode::Allow,
         }
