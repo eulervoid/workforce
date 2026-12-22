@@ -809,8 +809,11 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
     let warned = checkout_target.as_ref().filter(|target| target.warns());
     let next = if let Some(target) = warned {
         Some(target.to_string())
-    } else if own.is_some_and(|device| state.held_on(device)) {
-        Some("work here is held: `wf resume` lets it go on".to_string())
+    } else if let Some(hold) = own.and_then(|device| state.holds_on(device).next()) {
+        Some(format!(
+            "work here is held: `{}` lets it go on",
+            super::hold_view(state, hold).resume_command()
+        ))
     } else if state.agents().next().is_none() {
         Some("add an agent: `wf agent add`".to_string())
     } else if !daemon && auto_agents {

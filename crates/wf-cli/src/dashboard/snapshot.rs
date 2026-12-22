@@ -4,7 +4,6 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use wf_core::event::{Event, EventBody};
 use wf_core::graph::{DependencyGraph, Readiness};
-use wf_core::hold::HoldScope;
 use wf_core::id::{BundleId, CommentId, EventId, HashId, ItemId, SessionId, TaskId};
 use wf_core::identity::AgentId;
 use wf_core::identity::{Actor, DeviceKey};
@@ -562,12 +561,7 @@ impl Snapshot {
             awaiting_commits: view::awaiting_lines(state, awaited),
             devices,
             holds: state
-                .holds()
-                .into_iter()
-                .filter(|hold| match hold.scope {
-                    HoldScope::Workforce => true,
-                    HoldScope::Device(device) => device == own,
-                })
+                .holds_on(own)
                 .map(|hold| view::hold_view(state, hold))
                 .collect(),
             checkout_target,

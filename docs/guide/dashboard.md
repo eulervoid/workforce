@@ -57,7 +57,12 @@ Piped, plain `wf` prints the help instead; `wf log --follow` prints the event st
 | `4 Log` | the whole event stream, as `wf log --follow` prints it, under the date of each day |
 
 While a hold on the workforce or this machine stands, a line above the tabs says so, with who
-placed it, for how long it has stood and why ([Pausing work](agents.md#pausing-work)).
+placed it, for how long it has stood, why, and the `wf resume` that lifts it
+([Pausing work](agents.md#pausing-work)).
+
+The last line hints at the keys that work on what is on screen: first those that answer what waits
+on you, such as `a allow` or `R review`. A window too narrow for all of them says how many it leaves
+out, `… 5 more`; `?` lists every key.
 
 Each tab is a list with a detail. From 120 columns the detail sits right of the list and follows the
 selection; narrower, `enter` opens it and `esc` goes back. An item's detail shows its body, steps,
@@ -145,7 +150,7 @@ session that is open.
 | `m` | move the item to another state (pick it) |
 | `c` | comment on the item |
 | `e` | edit the item in `$EDITOR` |
-| `E` | the edit menu: every field of the item, its bundle too |
+| `E` | the edit menu: state, priority, lane, review, recovery, labels, requirements, bundle, and the text. Dependencies are not in it: `wf task link` changes them |
 | `A` | archive the item, once it is done or cancelled; the footer says that `wf task unarchive` brings it back |
 | `i` | on a session or a diff: open its item |
 | `f` | on a session: the full transcript, without the abridged tool output |

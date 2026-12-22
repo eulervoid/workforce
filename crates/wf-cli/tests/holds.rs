@@ -24,7 +24,8 @@ fn holds_are_placed_and_lifted_by_scope_and_open_items_read_held_under_a_workfor
 
     let status = wf.run(&["status"]);
     assert!(
-        status.contains("held: the workforce by @") && status.contains(": the release is cut"),
+        status.contains("held: the workforce by @")
+            && status.contains("(`wf resume` lifts it): the release is cut"),
         "{status}"
     );
     assert!(
@@ -43,6 +44,13 @@ fn holds_are_placed_and_lifted_by_scope_and_open_items_read_held_under_a_workfor
     assert!(
         resumed.contains("lifted the hold on the workforce"),
         "{resumed}"
+    );
+    // What is left names the command that lifts it.
+    let status = wf.run(&["status"]);
+    assert!(status.contains("(`wf resume --device "), "{status}");
+    assert!(
+        status.contains("next: work here is held: `wf resume --device "),
+        "{status}"
     );
     assert!(
         resumed.contains("work here stays held by the hold on device"),

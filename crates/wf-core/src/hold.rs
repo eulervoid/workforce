@@ -73,9 +73,16 @@ impl State {
     /// Whether a hold stands that keeps the dispatcher of `device` from starting or waking
     /// anything: one on the workforce or on the device.
     pub fn held_on(&self, device: DeviceKey) -> bool {
-        self.holds().iter().any(|hold| match hold.scope {
-            HoldScope::Workforce => true,
-            HoldScope::Device(held) => held == device,
-        })
+        self.holds_on(device).next().is_some()
+    }
+
+    /// The holds that stand on the workforce or on `device`, the oldest first.
+    pub fn holds_on(&self, device: DeviceKey) -> impl Iterator<Item = &Hold> {
+        self.holds()
+            .into_iter()
+            .filter(move |hold| match hold.scope {
+                HoldScope::Workforce => true,
+                HoldScope::Device(held) => held == device,
+            })
     }
 }

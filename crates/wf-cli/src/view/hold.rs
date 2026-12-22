@@ -39,6 +39,17 @@ impl HoldView {
             HoldScopeView::Device { name, .. } => format!("device {name}"),
         }
     }
+
+    /// The command that lifts it: `wf resume`, `wf resume --device laptop`.
+    pub fn resume_command(&self) -> String {
+        match &self.scope {
+            HoldScopeView::Workforce => "wf resume".to_string(),
+            HoldScopeView::Device { name, .. } if name.contains(char::is_whitespace) => {
+                format!("wf resume --device '{name}'")
+            }
+            HoldScopeView::Device { name, .. } => format!("wf resume --device {name}"),
+        }
+    }
 }
 
 pub fn hold_view(state: &State, hold: &Hold) -> HoldView {
