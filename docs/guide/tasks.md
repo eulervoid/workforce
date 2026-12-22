@@ -126,7 +126,7 @@ lists the tasks of one bundle.
 - `created`: the oldest first
 - `merged`: in the order their work went into the target, by the latest merge; tasks not merged
   come after them, by priority
-- `state`: `draft`, `open`, `active`, `review`, `done`, then `cancelled`, and by priority within
+- `state`: `draft`, `open`, `active`, `review`, `merging`, `done`, then `cancelled`, and by priority within
   each; with `--group-by bundle`, it shows what is left of each bundle before what is finished
 
 Archived tasks, with `--archived`, come after the live ones in every order, by when they were

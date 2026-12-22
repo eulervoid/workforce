@@ -18,7 +18,8 @@ use wf_core::graph::{HeldBy, Readiness};
 use wf_core::id::{BundleId, TaskId};
 use wf_core::id::{CommentId, HashId};
 use wf_core::identity::Actor;
-use wf_core::item::{BundleState, Priority, TaskState};
+use wf_core::item::{BundleState, Priority};
+use wf_core::shown::ShownState;
 use wf_core::state::{State, Trust};
 use wf_core::testing::{Fixture, comment, create, edit};
 
@@ -35,7 +36,7 @@ fn bundle(
     title: &str,
     state: BundleState,
     priority: Option<Priority>,
-    tasks: &[(TaskState, usize)],
+    tasks: &[(ShownState, usize)],
 ) -> BundleSummary {
     BundleSummary {
         id: bundle_id(seed),
@@ -70,14 +71,14 @@ fn with_bundles() -> Snapshot {
         "Several principals",
         BundleState::Open,
         Some(Priority::P1),
-        &[(TaskState::Open, 2), (TaskState::Done, 1)],
+        &[(ShownState::Open, 2), (ShownState::Done, 1)],
     );
     let later = bundle(
         41,
         "Plan for later",
         BundleState::Draft,
         Some(Priority::P2),
-        &[(TaskState::Open, 1)],
+        &[(ShownState::Open, 1)],
     );
     let empty = bundle(42, "Empty", BundleState::Open, None, &[]);
     let mut snapshot = snapshot();
@@ -87,22 +88,22 @@ fn with_bundles() -> Snapshot {
             ItemSummary {
                 priority: Some(Priority::P1),
                 readiness: Some(Readiness::Ready),
-                ..in_bundle(item_row(4, "Dashboard", TaskState::Open), &principals)
+                ..in_bundle(item_row(4, "Dashboard", ShownState::Open), &principals)
             },
             ItemSummary {
                 readiness: Some(Readiness::Blocked),
                 ..in_bundle(
-                    item_row(5, "Session subscription", TaskState::Open),
+                    item_row(5, "Session subscription", ShownState::Open),
                     &principals,
                 )
             },
             ItemSummary {
                 readiness: Some(Readiness::Held(HeldBy::Bundle(later.id))),
-                ..in_bundle(item_row(6, "Write the plan", TaskState::Open), &later)
+                ..in_bundle(item_row(6, "Write the plan", ShownState::Open), &later)
             },
             ItemSummary {
                 readiness: Some(Readiness::Ready),
-                ..item_row(7, "Loose task", TaskState::Open)
+                ..item_row(7, "Loose task", ShownState::Open)
             },
         ],
     }];
@@ -144,7 +145,7 @@ fn grouped_by_bundle_each_bundle_is_a_row_above_its_tasks_and_tasks_without_one_
 /// The part of a bar that a test expects: how many cells, and of which state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Cells {
-    Of(TaskState, usize),
+    Of(ShownState, usize),
     /// The tasks that are open or draft.
     Left(usize),
 }
@@ -152,7 +153,7 @@ enum Cells {
 /// Asserts that the row of a bundle with `tasks` shows `count` and then a bar of `expected`, each
 /// cell in its symbol and colour.
 #[track_caller]
-fn assert_bar(tasks: &[(TaskState, usize)], count: &str, expected: &[Cells]) {
+fn assert_bar(tasks: &[(ShownState, usize)], count: &str, expected: &[Cells]) {
     let mut app = bundles_app();
     let mut snapshot = with_bundles();
     // The second bundle, as the first is selected and drawn in bold on the accent.
@@ -198,7 +199,7 @@ fn assert_bar(tasks: &[(TaskState, usize)], count: &str, expected: &[Cells]) {
 #[test]
 fn the_bar_of_a_bundle_shares_its_cells_out_by_the_states_of_its_tasks() {
     use Cells::{Left, Of};
-    use TaskState::{Active, Cancelled, Done, Draft, Open, Review};
+    use ShownState::{Active, Cancelled, Done, Draft, Merging, Open, Review};
 
     assert_bar(
         &[(Done, 8), (Active, 4), (Open, 5)],
@@ -207,6 +208,12 @@ fn the_bar_of_a_bundle_shares_its_cells_out_by_the_states_of_its_tasks() {
     );
     // Nothing finished; open and draft are one part.
     assert_bar(&[(Open, 3), (Draft, 4)], "0/7", &[Left(10)]);
+    // Approved work is a part of its own, between what is finished and what is in review.
+    assert_bar(
+        &[(Review, 1), (Merging, 1), (Done, 2)],
+        "2/4",
+        &[Of(Done, 5), Of(Merging, 2), Of(Review, 3)],
+    );
     // Everything finished.
     assert_bar(&[(Done, 7)], "7/7", &[Of(Done, 10)]);
     assert_bar(
@@ -238,7 +245,7 @@ fn the_bar_of_a_bundle_shares_its_cells_out_by_the_states_of_its_tasks() {
 #[test]
 fn one_task_of_many_still_has_a_cell_in_the_bar_of_its_bundle() {
     use Cells::{Left, Of};
-    use TaskState::{Active, Cancelled, Done, Open, Review};
+    use ShownState::{Active, Cancelled, Done, Open, Review};
 
     assert_bar(
         &[(Done, 1), (Review, 1), (Active, 1), (Open, 9)],
@@ -355,18 +362,11 @@ impl Planned {
             event: &|_| None,
             own: self.fixture.devices[0].key(),
             merges: &[],
+            machine_faults: &Default::default(),
             now_ms: NOW_MS,
             detail_width: 80,
         };
-        let snapshot = Snapshot::take(
-            &sources,
-            &[],
-            &Default::default(),
-            &[],
-            None,
-            None,
-            self.app.wanted(),
-        );
+        let snapshot = Snapshot::take(&sources, &[], &[], None, None, self.app.wanted());
         self.app.refresh(snapshot);
     }
 
@@ -694,14 +694,14 @@ fn with_bundles_by_state() -> Snapshot {
         "Shipped with the first release",
         BundleState::Done,
         None,
-        &[(TaskState::Done, 1)],
+        &[(ShownState::Done, 1)],
     );
     let done = vec![
         in_bundle(
-            item_row(8, "Invite flow", TaskState::Done),
+            item_row(8, "Invite flow", ShownState::Done),
             &snapshot.bundles[0],
         ),
-        in_bundle(item_row(9, "Install script", TaskState::Done), &shipped),
+        in_bundle(item_row(9, "Install script", ShownState::Done), &shipped),
     ];
     let group = |group: &str, items| ItemGroup {
         group: group.to_owned(),
@@ -836,14 +836,14 @@ fn hiding_finished_tasks_hides_finished_bundles_and_keeps_the_open_ones_with_the
     let mut snapshot = with_bundles_by_state();
     // An open bundle with nothing but finished tasks, and a done one with a task left.
     let mut finished = bundle(44, "All done", BundleState::Open, None, &[]);
-    finished.progress.tasks = [(TaskState::Done, 1)].into();
+    finished.progress.tasks = [(ShownState::Done, 1)].into();
     let left_over = bundle(45, "Left over", BundleState::Cancelled, None, &[]);
     snapshot.items[1].items.push(in_bundle(
-        item_row(10, "Sign the build", TaskState::Cancelled),
+        item_row(10, "Sign the build", ShownState::Cancelled),
         &finished,
     ));
     snapshot.items[0].items.push(in_bundle(
-        item_row(11, "Not dropped yet", TaskState::Open),
+        item_row(11, "Not dropped yet", ShownState::Open),
         &left_over,
     ));
     snapshot.bundles.extend([finished, left_over]);

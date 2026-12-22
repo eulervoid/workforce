@@ -12,10 +12,11 @@ use wf_core::graph::{DependencyGraph, Readiness};
 use wf_core::id::{BundleId, HashId, TaskId};
 use wf_core::identity::{Actor, DeviceKey};
 use wf_core::inbox::{InboxEntry, Waiting};
-use wf_core::item::{BundleState, TaskEntry, TaskState};
+use wf_core::item::{BundleState, TaskEntry};
 use wf_core::name::{AgentName, ReviewStepName};
 use wf_core::policy::UnknownKey;
 use wf_core::session::HarnessFault;
+use wf_core::shown::ShownState;
 use wf_core::state::State;
 use wf_daemon::caches::CacheUsage;
 use wf_daemon::{MachineFaults, MergeProgress};
@@ -40,6 +41,10 @@ pub struct StatusView {
     /// The holds that stand, the oldest first.
     pub holds: Vec<super::HoldView>,
     pub ready_items: usize,
+    /// Live items whose submitted work waits for a verdict.
+    pub review_items: usize,
+    /// Live items whose submitted work is approved, or needs no review, and is not merged yet.
+    pub merging_items: usize,
     /// The sessions that work: a parked one is not among them.
     pub live_sessions: usize,
     /// Work sessions whose item waits on a dependency or an open blocker.
@@ -95,7 +100,7 @@ pub enum Flag {
     InFinishedBundle {
         item: TaskId,
         title: String,
-        state: TaskState,
+        state: ShownState,
         bundle: BundleId,
         bundle_state: BundleState,
     },
@@ -687,12 +692,25 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
         inbox,
         gh,
     } = context;
+    let (mut review_items, mut merging_items) = (0, 0);
     let mut flagged = Vec::new();
     let mut archived_items = 0;
     for view in state.tasks() {
         match view {
             TaskEntry::Archived(_) => archived_items += 1,
             TaskEntry::Live(item) => {
+                let shown = state
+                    .shown_state(item.id())
+                    .expect("the task is one of the state");
+                match shown {
+                    ShownState::Review => review_items += 1,
+                    ShownState::Merging => merging_items += 1,
+                    ShownState::Draft
+                    | ShownState::Open
+                    | ShownState::Active
+                    | ShownState::Done
+                    | ShownState::Cancelled => {}
+                }
                 if state.readiness(graph, item) == Some(Readiness::Stranded) {
                     flagged.push(Flag::Stranded {
                         item: item.id(),
@@ -706,7 +724,7 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
                     flagged.push(Flag::InFinishedBundle {
                         item: item.id(),
                         title: item.title().to_string(),
-                        state: item.state(),
+                        state: shown,
                         bundle: bundle.id(),
                         bundle_state: bundle.state(),
                     });
@@ -892,6 +910,8 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
         daemon,
         holds: super::hold_views(state),
         ready_items,
+        review_items,
+        merging_items,
         live_sessions: sessions.live,
         parked_sessions: sessions.parked,
         after_failures,

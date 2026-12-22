@@ -17,6 +17,7 @@ use wf_core::lifecycle::Rounds;
 use wf_core::policy::ReviewStep;
 use wf_core::review::{ReviewStatus, step_names};
 use wf_core::session::{CommitId, EndReason, SessionRole, Verdict};
+use wf_core::shown::ShownState;
 use wf_core::state::State;
 use wf_core::stats::ItemStats;
 use wf_core::supervision::WaitsOn;
@@ -40,7 +41,7 @@ pub struct LinkView {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
 pub enum ItemStateView {
-    Task(TaskState),
+    Task(ShownState),
     Bundle(BundleState),
 }
 
@@ -49,7 +50,8 @@ fn link_view(state: &State, id: impl Into<ItemId>, ignored: bool) -> LinkView {
     let (title, item_state) = match (state.task_id(id), state.bundle_id(id)) {
         (Some(task), _) => {
             let view = state.task(task).expect("linked items exist");
-            (view.title().to_string(), ItemStateView::Task(view.state()))
+            let shown = state.shown_state(task).expect("linked items exist");
+            (view.title().to_string(), ItemStateView::Task(shown))
         }
         (None, Some(bundle)) => {
             let bundle = state.bundle(bundle).expect("linked items exist");
@@ -344,8 +346,10 @@ pub enum ReviewStatusView {
     },
 }
 
-fn review_status_view(status: ReviewStatus) -> ReviewStatusView {
-    match status {
+/// `None` for work that needs no review: there is no review to tell about.
+fn review_status_view(status: ReviewStatus) -> Option<ReviewStatusView> {
+    Some(match status {
+        ReviewStatus::NotNeeded { .. } => return None,
         ReviewStatus::Awaiting { steps, approved } => ReviewStatusView::Awaiting {
             open: steps
                 .iter()
@@ -384,7 +388,7 @@ fn review_status_view(status: ReviewStatus) -> ReviewStatusView {
         ReviewStatus::Merged { commit } => ReviewStatusView::Merged {
             commit: commit.to_string(),
         },
-    }
+    })
 }
 
 /// The activity of `item`, whose body with its ticks is `body`.
@@ -756,6 +760,7 @@ impl ItemDetail {
     /// Sets what keeps the approved work of the item from merging on this device, if anything,
     /// from what the daemon says is wrong with the machine.
     pub fn set_cannot_merge(&mut self, state: &State, faults: &wf_daemon::MachineFaults) {
+        self.summary.set_cannot_merge(faults);
         let id = self.summary.id;
         self.waiting.extend(
             faults
@@ -965,7 +970,7 @@ pub fn item_detail(
             .item_stats(item.id(), now_ms)
             .expect("a live item of the state has stats"),
         review: item.effective_review_level(policy).to_string(),
-        review_status: state.review_status(item.id()).map(review_status_view),
+        review_status: state.review_status(item.id()).and_then(review_status_view),
         review_rounds: policy
             .review_level(item.effective_review_level(policy))
             .and_then(|level| level.max_rounds)

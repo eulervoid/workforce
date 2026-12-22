@@ -286,7 +286,9 @@ fn a_merge_that_lost_a_fork_waits_for_its_merge_again() {
     assert!(live.all_merges().all(|merge| merge.lost()));
     assert_eq!(
         merge_of(&state, task),
-        None,
+        Some(ReviewStatus::NotNeeded {
+            commit: Some(commit(1))
+        }),
         "needs no review, and is not merged"
     );
 

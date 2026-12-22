@@ -32,6 +32,7 @@ pub mod resolve;
 pub mod review;
 pub mod search;
 pub mod session;
+pub mod shown;
 pub mod state;
 pub mod stats;
 pub mod supervision;

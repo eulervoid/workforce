@@ -11,9 +11,10 @@ use ratatui::text::Line;
 use wf_core::graph::Readiness;
 use wf_core::id::{BundleId, CommentId, HashId, ItemId, SessionId, TaskId};
 use wf_core::identity::AgentId;
-use wf_core::item::{BundleState, TaskState};
+use wf_core::item::BundleState;
 use wf_core::search::{Query, SearchedText};
 use wf_core::session::{CommitId, GitOid};
+use wf_core::shown::ShownState;
 use wf_daemon::proto::TranscriptCopy;
 use wf_harness::TranscriptEntry;
 use wf_vcs::diff::FileDiff;
@@ -171,7 +172,7 @@ impl FinishedTasks {
     }
 
     /// Whether a task in `state` is listed.
-    fn accepts(self, state: TaskState) -> bool {
+    fn accepts(self, state: ShownState) -> bool {
         match self {
             FinishedTasks::Shown => true,
             FinishedTasks::Hidden => !state.is_terminal(),

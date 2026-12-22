@@ -64,8 +64,8 @@ pub fn status(view: &StatusView) -> String {
     );
     let _ = writeln!(
         out,
-        "items: {} ready, {} archived",
-        view.ready_items, view.archived_items,
+        "items: {} ready, {} in review, {} merging, {} archived",
+        view.ready_items, view.review_items, view.merging_items, view.archived_items,
     );
     let _ = writeln!(out, "waiting on you: {}", view.waiting_on_you);
     for line in &view.after_failures {
@@ -191,6 +191,8 @@ mod tests {
             daemon: true,
             holds: Vec::new(),
             ready_items: 6,
+            review_items: 2,
+            merging_items: 1,
             live_sessions: 2,
             parked_sessions: 0,
             after_failures: Vec::new(),
@@ -212,7 +214,10 @@ mod tests {
         let view = demo_status();
         let output = status(&view);
         let lines: Vec<&str> = output.lines().collect();
-        assert!(lines.contains(&"items: 6 ready, 3 archived"), "{output}");
+        assert!(
+            lines.contains(&"items: 6 ready, 2 in review, 1 merging, 3 archived"),
+            "{output}"
+        );
         assert!(lines.contains(&"waiting on you: 2"), "{output}");
         let items_line = lines
             .iter()

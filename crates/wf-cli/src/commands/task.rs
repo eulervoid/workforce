@@ -33,7 +33,9 @@ pub(crate) fn sorted_views(state: &State, scope: Scope, order: TaskOrder) -> Vec
         .filter(|view| scope.includes(state, view))
         .collect();
     views.sort_by(|first, second| match (first, second) {
-        (TaskEntry::Live(first), TaskEntry::Live(second)) => compare_items(order, first, second),
+        (TaskEntry::Live(first), TaskEntry::Live(second)) => {
+            compare_items(state, order, first, second)
+        }
         (TaskEntry::Live(_), TaskEntry::Archived(_)) => Ordering::Less,
         (TaskEntry::Archived(_), TaskEntry::Live(_)) => Ordering::Greater,
         (TaskEntry::Archived(first), TaskEntry::Archived(second)) => {
@@ -43,7 +45,7 @@ pub(crate) fn sorted_views(state: &State, scope: Scope, order: TaskOrder) -> Vec
     views
 }
 
-fn compare_items(order: TaskOrder, first: &Task, second: &Task) -> Ordering {
+fn compare_items(state: &State, order: TaskOrder, first: &Task, second: &Task) -> Ordering {
     let by_priority = |first: &Task, second: &Task| first.cmp_by_priority(second);
     match order {
         TaskOrder::Priority => by_priority(first, second),
@@ -59,9 +61,9 @@ fn compare_items(order: TaskOrder, first: &Task, second: &Task) -> Ordering {
                 (None, None) => by_priority(first, second),
             }
         }
-        TaskOrder::State => first
-            .state()
-            .cmp(&second.state())
+        TaskOrder::State => state
+            .shown_state(first.id())
+            .cmp(&state.shown_state(second.id()))
             .then_with(|| by_priority(first, second)),
     }
 }
@@ -258,13 +260,17 @@ pub(super) fn task(
             );
             let dispatchable = dispatchable_items(workspace, &args.filters)?;
             let bundle = bundle_filter(workspace, &args.filters)?;
-            let entries: Vec<ItemSummary> = views
+            let mut entries: Vec<ItemSummary> = views
                 .into_iter()
                 .map(|view| view::summary(state, &graph, view))
                 .filter(|summary| {
                     passes_filters(summary, &args.filters, dispatchable.as_ref(), bundle)
                 })
                 .collect();
+            let faults = workspace.machine_faults()?;
+            for entry in &mut entries {
+                entry.set_cannot_merge(&faults);
+            }
             match args.group_by {
                 None => emit(json, &entries, |items| render::item_list(items)),
                 Some(grouping) => {
@@ -801,7 +807,7 @@ fn search(json: bool, workspace: &Workspace, args: TaskSearchArgs) -> anyhow::Re
     let bundle = bundle_filter(workspace, &args.filters)?;
     let comment_texts = view::comment_texts(&workspace.events()?);
     let graph = state.dependency_graph();
-    let hits: Vec<SearchHitView> = search_state(
+    let mut hits: Vec<SearchHitView> = search_state(
         state,
         &query,
         &comment_texts,
@@ -815,6 +821,10 @@ fn search(json: bool, workspace: &Workspace, args: TaskSearchArgs) -> anyhow::Re
     .map(|hit| view::search_hit_view(state, &graph, hit))
     .filter(|hit| passes_filters(&hit.item, &args.filters, dispatchable.as_ref(), bundle))
     .collect();
+    let faults = workspace.machine_faults()?;
+    for hit in &mut hits {
+        hit.item.set_cannot_merge(&faults);
+    }
     emit(json, &hits, |hits| render::search_hits(hits))
 }
 
@@ -958,7 +968,9 @@ fn pick_dependency(workspace: &Workspace, id: TaskId) -> anyhow::Result<TaskId> 
 #[cfg(test)]
 mod tests {
     use wf_core::session::CommitId;
-    use wf_core::testing::{Fixture, create, define_agent, edit, merged, moved, start_session};
+    use wf_core::testing::{
+        Fixture, create, define_agent, edit, merged, moved, start_session, submit_session,
+    };
 
     use super::*;
 
@@ -998,7 +1010,7 @@ mod tests {
         for (title, to, priority) in [
             ("cancelled", TaskState::Cancelled, Priority::P0),
             ("done", TaskState::Done, Priority::P0),
-            ("review", TaskState::Review, Priority::P0),
+            ("review", TaskState::Review, Priority::P1),
             ("active", TaskState::Active, Priority::P0),
             ("open, later", TaskState::Open, Priority::P2),
             ("open, soon", TaskState::Open, Priority::P1),
@@ -1008,6 +1020,18 @@ mod tests {
             apply(&mut state, edit(id, Change::Priority(Some(priority))));
             apply(&mut state, moved(id, to));
         }
+        // More urgent than `review`, but approved work comes after the work that waits for a verdict.
+        apply(&mut state, define_agent("coder"));
+        let merging = TaskId::from(apply(&mut state, create("merging")).id());
+        apply(
+            &mut state,
+            edit(merging, Change::Priority(Some(Priority::P0))),
+        );
+        let session = apply(&mut state, start_session("coder", merging))
+            .id()
+            .into();
+        apply(&mut state, moved(merging, TaskState::Review));
+        apply(&mut state, submit_session(session, commit(1)));
         let sorted: Vec<String> = sorted_views(&state, Scope::Live, TaskOrder::State)
             .into_iter()
             .map(|view| view.title().to_string())
@@ -1020,6 +1044,7 @@ mod tests {
                 "open, later",
                 "active",
                 "review",
+                "merging",
                 "done",
                 "cancelled"
             ]

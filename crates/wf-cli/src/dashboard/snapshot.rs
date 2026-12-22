@@ -471,6 +471,8 @@ pub struct Sources<'a> {
     pub own: DeviceKey,
     /// What the merge task of the daemon does, as it said.
     pub merges: &'a [wf_daemon::MergeProgress],
+    /// What is wrong with the machine, as the daemon said.
+    pub machine_faults: &'a wf_daemon::MachineFaults,
     pub now_ms: u64,
     /// How many columns the text of a detail has.
     pub detail_width: u16,
@@ -482,7 +484,6 @@ impl Snapshot {
     pub fn take(
         sources: &Sources,
         held: &[HeldPermission],
-        machine_faults: &wf_daemon::MachineFaults,
         awaited: &[wf_core::commits::AwaitedCommit],
         presence: Option<&wf_core::claims::Presence>,
         checkout_target: Option<view::CheckoutTarget>,
@@ -497,6 +498,7 @@ impl Snapshot {
             event,
             own,
             merges,
+            machine_faults,
             now_ms,
             detail_width: _,
         } = *sources;
@@ -611,7 +613,7 @@ fn item_ref(state: &State, id: impl Into<ItemId>) -> Option<ItemRefView> {
     state
         .task_id(id.into())
         .and_then(|task| state.task(task))
-        .map(view::item_ref_view)
+        .map(|task| view::item_ref_view(state, task))
 }
 
 /// `coder` for an agent of the principal of `own`, `@bob/coder` for one of another member, `@ada`
@@ -840,6 +842,7 @@ impl InView {
             event: _,
             own,
             merges,
+            machine_faults,
             now_ms,
             detail_width: width,
         } = *sources;
@@ -851,6 +854,7 @@ impl InView {
                         let mut detail =
                             view::item_detail(state, graph, inbox, live, events, now_ms);
                         detail.set_merging(view::merging(state, merges, id, now_ms));
+                        detail.set_cannot_merge(state, machine_faults);
                         render::item_detail_for(
                             &detail,
                             Some(usize::from(width).min(100)),
@@ -865,7 +869,8 @@ impl InView {
                 Some(InView::Item { id, text, session })
             }
             Detail::Bundle(id) => {
-                let detail = view::bundle_detail(state, graph, state.bundle(id)?, events);
+                let mut detail = view::bundle_detail(state, graph, state.bundle(id)?, events);
+                detail.set_cannot_merge(machine_faults);
                 Some(InView::Bundle {
                     id,
                     text: render::bundle_detail_for(
@@ -1005,6 +1010,7 @@ fn item_groups(sources: &Sources, listing: ItemListing) -> Vec<ItemGroup> {
         state,
         graph,
         comment_texts,
+        machine_faults,
         ..
     } = *sources;
     let found: Option<BTreeSet<TaskId>> = listing.search.map(|query| {
@@ -1020,7 +1026,11 @@ fn item_groups(sources: &Sources, listing: ItemListing) -> Vec<ItemGroup> {
                 .as_ref()
                 .is_none_or(|found| found.contains(&item.id()))
         })
-        .map(|view| view::summary(state, graph, view))
+        .map(|view| {
+            let mut summary = view::summary(state, graph, view);
+            summary.set_cannot_merge(machine_faults);
+            summary
+        })
         .collect();
     view::group_items(listing.grouping, summaries)
 }

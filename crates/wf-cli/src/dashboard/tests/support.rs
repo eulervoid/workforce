@@ -19,10 +19,11 @@ use wf_core::graph::Readiness;
 use wf_core::id::{CommentId, HashId, SessionId, TaskId};
 use wf_core::identity::AgentId;
 use wf_core::inbox::PrincipalReviewReason;
-use wf_core::item::{Priority, TaskState};
+use wf_core::item::Priority;
 use wf_core::name::AgentName;
 use wf_core::session::EndReason;
 use wf_core::session::SessionRole;
+use wf_core::shown::ShownState;
 use wf_core::stats::{AgentStats, ProjectStats};
 use wf_harness::{Direction, Permission, TranscriptEntry};
 
@@ -100,7 +101,7 @@ pub(super) fn item(seed: u8, title: &str) -> ItemRefView {
     ItemRefView {
         id: TaskId::from_bytes([seed; 32]),
         title: title.to_owned(),
-        state: TaskState::Open,
+        state: ShownState::Open,
         priority: None,
     }
 }
@@ -472,7 +473,7 @@ pub(super) fn footer(app: &mut App, width: u16) -> String {
     lines[lines.len() - 3..].join("\n")
 }
 
-pub(super) fn item_row(seed: u8, title: &str, state: TaskState) -> ItemSummary {
+pub(super) fn item_row(seed: u8, title: &str, state: ShownState) -> ItemSummary {
     ItemSummary {
         id: TaskId::from_bytes([seed; 32]),
         title: title.to_owned(),
@@ -500,11 +501,11 @@ pub(super) fn with_items() -> Snapshot {
                 ItemSummary {
                     priority: Some(Priority::P1),
                     readiness: Some(Readiness::Ready),
-                    ..item_row(4, "Dashboard", TaskState::Open)
+                    ..item_row(4, "Dashboard", ShownState::Open)
                 },
                 ItemSummary {
                     readiness: Some(Readiness::Blocked),
-                    ..item_row(5, "Session subscription", TaskState::Open)
+                    ..item_row(5, "Session subscription", ShownState::Open)
                 },
             ],
         },
@@ -513,7 +514,7 @@ pub(super) fn with_items() -> Snapshot {
             items: vec![ItemSummary {
                 steps: Some(crate::view::StepsView { done: 2, total: 5 }),
                 priority: Some(Priority::P0),
-                ..item_row(1, "Parse config lazily", TaskState::Active)
+                ..item_row(1, "Parse config lazily", ShownState::Active)
             }],
         },
     ];
@@ -662,7 +663,7 @@ pub(super) fn long_item_list() -> App {
     snapshot.items = vec![ItemGroup {
         group: "open".to_owned(),
         items: (1..=30)
-            .map(|seed| item_row(seed, &format!("Item {seed}"), TaskState::Open))
+            .map(|seed| item_row(seed, &format!("Item {seed}"), ShownState::Open))
             .collect(),
     }];
     app.refresh(snapshot);

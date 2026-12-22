@@ -30,12 +30,13 @@ pub(super) fn bundle(
             let id = choose_bundle(workspace, mode, bundle, Archived::Included)?;
             let events = workspace.item_events(&[id.into()])?;
             let state = workspace.state();
-            let detail = view::bundle_detail(
+            let mut detail = view::bundle_detail(
                 state,
                 &state.dependency_graph(),
                 state.bundle(id).expect("resolved ids exist"),
                 &events,
             );
+            detail.set_cannot_merge(&workspace.machine_faults()?);
             emit_paged(json, mode, &detail, render::bundle_detail)
         }
         BundleCommand::Edit(args) => edit(json, mode, workspace, args),

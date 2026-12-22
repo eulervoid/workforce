@@ -6,10 +6,12 @@ use serde::Serialize;
 use wf_core::graph::{DependencyGraph, Readiness};
 use wf_core::id::{BundleId, TaskId};
 use wf_core::identity::AgentId;
-use wf_core::item::{Priority, Task, TaskEntry, TaskState};
+use wf_core::item::{Priority, Task, TaskEntry};
 use wf_core::resolve::MentionTarget;
+use wf_core::shown::ShownState;
 use wf_core::state::State;
 use wf_core::stats::{AgentStats, ItemStats, ProjectStats};
+use wf_daemon::MachineFaults;
 
 use super::bundle::{BundleRefView, bundle_label, bundle_ref_view};
 use crate::cli::TaskGrouping;
@@ -18,7 +20,7 @@ use crate::cli::TaskGrouping;
 pub struct ItemRefView {
     pub id: TaskId,
     pub title: String,
-    pub state: TaskState,
+    pub state: ShownState,
     pub priority: Option<Priority>,
 }
 
@@ -26,11 +28,11 @@ pub struct ItemRefView {
 pub struct ItemSummary {
     pub id: TaskId,
     pub title: String,
-    pub state: TaskState,
+    pub state: ShownState,
     pub priority: Option<Priority>,
     /// `None` unless the item is open.
     pub readiness: Option<Readiness>,
-    /// What open comments the item waits on; `None` when nothing does.
+    /// What holds the item up; `None` when nothing does.
     pub waiting: Option<Waiting>,
     pub blocked_by: Vec<ItemRefView>,
     /// Live items waiting on this one, highest priority first.
@@ -45,7 +47,7 @@ pub struct ItemSummary {
     pub archived: bool,
 }
 
-/// What open comments hold an item up. Not [`Readiness::Blocked`], which waits on dependencies.
+/// What holds an item up. Not [`Readiness::Blocked`], which waits on dependencies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Waiting {
@@ -53,10 +55,30 @@ pub enum Waiting {
     Blocker,
     /// The item is in review and changes were requested that nothing resolved yet.
     ChangeRequests,
+    /// The work is approved, and this device could not merge it; it is tried again. Only the daemon
+    /// knows, so [`ItemSummary::set_cannot_merge`] sets it.
+    CannotMerge,
+}
+
+impl ItemSummary {
+    /// Marks approved work that this device could not merge, from what the daemon says is wrong
+    /// with the machine.
+    pub fn set_cannot_merge(&mut self, faults: &MachineFaults) {
+        let failed = || {
+            faults
+                .cannot_merge
+                .iter()
+                .any(|failed| failed.item == self.id)
+        };
+        // The log may have moved on since the daemon was asked, and an open blocker comes first.
+        if self.state == ShownState::Merging && self.waiting.is_none() && failed() {
+            self.waiting = Some(Waiting::CannotMerge);
+        }
+    }
 }
 
 /// An open blocker comes first: it waits for an answer before anything else goes on.
-fn waiting(item: &Task) -> Option<Waiting> {
+fn waiting(item: &Task, shown: ShownState) -> Option<Waiting> {
     if item.item().has_open_blocker() {
         return Some(Waiting::Blocker);
     }
@@ -65,7 +87,8 @@ fn waiting(item: &Task) -> Option<Waiting> {
         .comments()
         .values()
         .any(|comment| comment.kind.is_change_request() && comment.is_open());
-    (item.state() == TaskState::Review && changes_open).then_some(Waiting::ChangeRequests)
+    // Once the work is approved, change requests hold it up no more.
+    (shown == ShownState::Review && changes_open).then_some(Waiting::ChangeRequests)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -81,7 +104,14 @@ pub(super) fn steps_view(item: &Task) -> Option<StepsView> {
     (total > 0).then_some(StepsView { done, total })
 }
 
-pub fn item_ref_view(view: TaskEntry<'_>) -> ItemRefView {
+/// The shown state of a task taken from `state`.
+fn shown_state(state: &State, view: TaskEntry<'_>) -> ShownState {
+    state
+        .shown_state(view.id())
+        .expect("the task is one of the state")
+}
+
+pub fn item_ref_view(state: &State, view: TaskEntry<'_>) -> ItemRefView {
     let priority = match view {
         TaskEntry::Live(item) => item.priority(),
         TaskEntry::Archived(_) => None,
@@ -89,7 +119,7 @@ pub fn item_ref_view(view: TaskEntry<'_>) -> ItemRefView {
     ItemRefView {
         id: view.id(),
         title: view.title().to_string(),
-        state: view.state(),
+        state: shown_state(state, view),
         priority,
     }
 }
@@ -148,7 +178,7 @@ pub fn item_stats_views(state: &State, now_ms: u64) -> Vec<ItemStatsView> {
         .filter_map(|view| {
             let stats = state.item_stats(view.id(), now_ms)?;
             (stats.sessions > 0).then(|| ItemStatsView {
-                item: item_ref_view(view),
+                item: item_ref_view(state, view),
                 archived: matches!(view, TaskEntry::Archived(_)),
                 stats,
             })
@@ -180,12 +210,13 @@ fn blocking_views(state: &State, graph: &DependencyGraph, item: &Task) -> Vec<It
     });
     waiting
         .into_iter()
-        .map(|waiting| item_ref_view(TaskEntry::Live(waiting)))
+        .map(|waiting| item_ref_view(state, TaskEntry::Live(waiting)))
         .collect()
 }
 
 pub fn summary(state: &State, graph: &DependencyGraph, view: TaskEntry<'_>) -> ItemSummary {
     let policy = &state.policy().expect("a workforce has a policy").policy;
+    let shown = shown_state(state, view);
     let steps = match view {
         TaskEntry::Live(item) => steps_view(item),
         TaskEntry::Archived(_) => None,
@@ -198,12 +229,15 @@ pub fn summary(state: &State, graph: &DependencyGraph, view: TaskEntry<'_>) -> I
         TaskEntry::Live(item) => (
             item.priority(),
             state.readiness(graph, item),
-            waiting(item),
+            waiting(item, shown),
             state
                 .unfinished_dependencies(graph, item.id())
                 .iter()
                 .map(|dependency| {
-                    item_ref_view(state.task(dependency.item).expect("dependencies exist"))
+                    item_ref_view(
+                        state,
+                        state.task(dependency.item).expect("dependencies exist"),
+                    )
                 })
                 .collect(),
             blocking_views(state, graph, item),
@@ -225,7 +259,7 @@ pub fn summary(state: &State, graph: &DependencyGraph, view: TaskEntry<'_>) -> I
     ItemSummary {
         id: view.id(),
         title: view.title().to_string(),
-        state: view.state(),
+        state: shown,
         priority,
         readiness,
         waiting,

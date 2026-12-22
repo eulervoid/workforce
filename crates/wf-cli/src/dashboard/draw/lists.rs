@@ -30,7 +30,7 @@ use crate::view::{
 };
 use wf_core::id::TaskId;
 use wf_core::inbox::PrincipalReviewReason;
-use wf_core::item::TaskState;
+use wf_core::shown::ShownState;
 use wf_core::stats::ProjectStats;
 use wf_harness::UsageUpdate;
 
@@ -1025,23 +1025,26 @@ const PROGRESS_CELLS: usize = 10;
 
 /// `━━━━━━━───`: the tasks of a bundle by state, in cells coloured by it: what is finished, then
 /// what is under way, then what is left as a thin line. Empty without tasks.
-fn progress_bar(tasks: &BTreeMap<TaskState, usize>) -> Vec<Span<'static>> {
-    let (mut done, mut cancelled, mut review, mut active, mut left) = (0, 0, 0, 0, 0);
+fn progress_bar(tasks: &BTreeMap<ShownState, usize>) -> Vec<Span<'static>> {
+    let (mut done, mut cancelled, mut merging) = (0, 0, 0);
+    let (mut review, mut active, mut left) = (0, 0, 0);
     for (state, count) in tasks {
         match state {
-            TaskState::Done => done += count,
-            TaskState::Cancelled => cancelled += count,
-            TaskState::Review => review += count,
-            TaskState::Active => active += count,
-            TaskState::Open | TaskState::Draft => left += count,
+            ShownState::Done => done += count,
+            ShownState::Cancelled => cancelled += count,
+            ShownState::Merging => merging += count,
+            ShownState::Review => review += count,
+            ShownState::Active => active += count,
+            ShownState::Open | ShownState::Draft => left += count,
         }
     }
-    let cells = share_cells([done, cancelled, review, active, left]);
+    let cells = share_cells([done, cancelled, merging, review, active, left]);
     let looks = [
-        ("━", theme::state(TaskState::Done)),
-        ("━", theme::state(TaskState::Cancelled)),
-        ("━", theme::state(TaskState::Review)),
-        ("━", theme::state(TaskState::Active)),
+        ("━", theme::state(ShownState::Done)),
+        ("━", theme::state(ShownState::Cancelled)),
+        ("━", theme::state(ShownState::Merging)),
+        ("━", theme::state(ShownState::Review)),
+        ("━", theme::state(ShownState::Active)),
         ("─", theme::text_dimmed()),
     ];
     cells

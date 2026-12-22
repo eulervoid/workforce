@@ -854,13 +854,13 @@ impl Feed {
             event: &|id| workspace.event(&id).ok().flatten(),
             own: workspace.device_key(),
             merges: &taken.merges,
+            machine_faults: &taken.machine_faults,
             now_ms,
             detail_width: taken.detail_width,
         };
         let snapshot = Snapshot::take(
             &sources,
             &taken.held,
-            &taken.machine_faults,
             &taken.awaited,
             taken.presence.as_ref(),
             taken.checkout_target.clone(),
@@ -933,6 +933,7 @@ impl Feed {
         };
         let detail_events = self.kept.of_detail(workspace, Some(&detail))?;
         let merges = workspace.merges()?;
+        let machine_faults = workspace.machine_faults()?;
         let state = workspace.state();
         let graph = state.dependency_graph();
         let inbox = state.inbox(workspace.principal());
@@ -945,6 +946,7 @@ impl Feed {
             event: &|_| None,
             own: workspace.device_key(),
             merges: &merges,
+            machine_faults: &machine_faults,
             now_ms: wf_store::now_ms(),
             detail_width: app.detail_width(),
         };

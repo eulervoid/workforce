@@ -505,7 +505,8 @@ pub(super) fn path(
                 format!("; its work was merged as {}", commit.short())
             }
             Some(
-                ReviewStatus::Awaiting { .. }
+                ReviewStatus::NotNeeded { .. }
+                | ReviewStatus::Awaiting { .. }
                 | ReviewStatus::ChangesRequested
                 | ReviewStatus::RoundLimitReached { .. }
                 | ReviewStatus::Approved { .. },

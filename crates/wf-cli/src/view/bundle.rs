@@ -7,8 +7,10 @@ use serde::Serialize;
 use wf_core::event::Event;
 use wf_core::graph::DependencyGraph;
 use wf_core::id::{BundleId, HashId};
-use wf_core::item::{Bundle, BundleState, Priority, TaskEntry, TaskState};
+use wf_core::item::{Bundle, BundleState, Priority, TaskEntry};
+use wf_core::shown::ShownState;
 use wf_core::state::State;
+use wf_daemon::MachineFaults;
 
 use super::detail::{
     ActivityView, BacklinkView, BodyPartView, activity_views, backlink_views, body_parts,
@@ -49,7 +51,7 @@ pub fn bundle_label(bundle: &BundleRefView) -> String {
 pub struct ProgressView {
     /// How many of its tasks, archived ones too, are in each state; states without any are left
     /// out.
-    pub tasks: BTreeMap<TaskState, usize>,
+    pub tasks: BTreeMap<ShownState, usize>,
     /// How many steps of its live tasks are checked off; `None` without steps.
     pub steps: Option<StepsView>,
 }
@@ -73,8 +75,8 @@ fn progress(state: &State, bundle: BundleId) -> ProgressView {
     let mut tasks = BTreeMap::new();
     let (mut done, mut total) = (0, 0);
     for member in state.bundle_members(bundle) {
-        if let Some(entry) = state.task(member.id()) {
-            *tasks.entry(entry.state()).or_default() += 1;
+        if let Some(shown) = state.shown_state(member.id()) {
+            *tasks.entry(shown).or_default() += 1;
         }
         if member.item().archived_at().is_none()
             && let Some(steps) = steps_view(member)
@@ -144,6 +146,16 @@ pub struct BundleDetail {
     /// Everything that happened to the bundle, oldest first.
     pub activity: Vec<ActivityView>,
     pub flags: Vec<String>,
+}
+
+impl BundleDetail {
+    /// Marks the tasks whose approved work this device could not merge, from what the daemon says
+    /// is wrong with the machine.
+    pub fn set_cannot_merge(&mut self, faults: &MachineFaults) {
+        for task in &mut self.tasks {
+            task.set_cannot_merge(faults);
+        }
+    }
 }
 
 pub fn bundle_detail(
