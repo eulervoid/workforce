@@ -539,7 +539,7 @@ fn watch(
     let mut reader = transcript::Reader::open(&path)?;
     let agent = workspace.state().session(session).map_or_else(
         || "agent".to_owned(),
-        |session| session.agent().name.to_string(),
+        |session| view::agent_name(workspace.state(), session.agent(), workspace.device_key()),
     );
     let mut printer = Printer::new(
         &agent,

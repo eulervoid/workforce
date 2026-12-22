@@ -133,6 +133,21 @@ impl Machine {
         value["data"].clone()
     }
 
+    /// Runs `wf` with `args` and returns what it printed.
+    async fn text(&self, args: &[&str]) -> String {
+        let mut command = self.wf.command(args);
+        let ran = format!("wf {args:?}");
+        let output = tokio::task::spawn_blocking(move || common::output(&mut command))
+            .await
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{ran} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    }
+
     /// Runs `wf` with `args`, which fails, and returns what it said.
     async fn fail(&self, args: &[&str]) -> String {
         let mut command = self.wf.command(args);
@@ -301,6 +316,14 @@ async fn a_member_joins_and_their_agent_works_an_item_of_the_owner_into_the_owne
             .is_ok_and(|status| status.success())
     })
     .await;
+
+    // Transcripts are open to every member: the owner watches the session of bob's agent.
+    let session = started["session"].as_str().unwrap();
+    let watched = ada
+        .text(&["session", "watch", session, "--no-follow", "--raw"])
+        .await;
+    assert!(watched.contains("@bob/coder"), "{watched}");
+    assert!(watched.contains("wrote the file"), "{watched}");
 
     let shown = ada.json(&["task", "show", short(item)]).await;
     let agents: Vec<&str> = shown["activity"]

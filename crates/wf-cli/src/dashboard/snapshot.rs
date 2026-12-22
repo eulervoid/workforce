@@ -10,7 +10,6 @@ use wf_core::identity::AgentId;
 use wf_core::identity::{Actor, DeviceKey};
 use wf_core::inbox::{InboxKind, PrincipalReviewReason, Stale, Waiting as InboxWaiting};
 use wf_core::item::{TaskEntry, TaskState};
-use wf_core::name::AgentName;
 use wf_core::resolve::MentionTarget;
 use wf_core::search::{Query, SearchScope, search};
 use wf_core::session::CommentSnapshot;
@@ -63,6 +62,8 @@ pub struct Snapshot {
     pub bundles: Vec<BundleSummary>,
     /// The agents, when the Agents tab is on screen.
     pub agents: Vec<AgentInfo>,
+    /// Every agent as the rows and the breadcrumb name it ([`view::agent_name`]).
+    pub agent_names: HashMap<AgentId, String>,
     /// How the workforce is doing, when the Agents tab is on screen.
     pub stats: ProjectStats,
     pub links: Links,
@@ -323,8 +324,8 @@ pub enum Place {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionInfo {
     pub view: view::SessionView,
-    /// The name of its agent, which the rows show where the view has the label.
-    pub agent_name: AgentName,
+    /// Its agent as the rows name it ([`view::agent_name`]), where the view has the label.
+    pub agent_name: String,
     pub place: Place,
 }
 
@@ -499,7 +500,7 @@ impl Snapshot {
             detail_width: _,
         } = *sources;
         let waiting = waiting(state, inbox, own, event, held, machine_faults, merges);
-        let mentions = mentions(state, inbox, event);
+        let mentions = mentions(state, inbox, own, event);
         let context = view::StatusContext {
             machine_faults,
             merges,
@@ -574,6 +575,10 @@ impl Snapshot {
                 Some(Listing::Agents) => agents(state, graph, own),
                 Some(Listing::Items(_)) | None => Vec::new(),
             },
+            agent_names: state
+                .agents()
+                .map(|(id, _)| (id.clone(), view::agent_name(state, id, own)))
+                .collect(),
             stats: match wanted.listing {
                 Some(Listing::Agents) => state.project_stats(now_ms),
                 Some(Listing::Items(_)) | None => ProjectStats::default(),
@@ -611,10 +616,11 @@ fn item_ref(state: &State, id: impl Into<ItemId>) -> Option<ItemRefView> {
         .map(view::item_ref_view)
 }
 
-/// `coder` for an agent, `@ada` for a principal.
-fn who(state: &State, actor: &Actor) -> String {
+/// `coder` for an agent of the principal of `own`, `@bob/coder` for one of another member, `@ada`
+/// for a principal.
+fn who(state: &State, own: DeviceKey, actor: &Actor) -> String {
     match actor {
-        Actor::Agent { agent, .. } => agent.name.to_string(),
+        Actor::Agent { agent, .. } => view::agent_name(state, agent, own),
         Actor::Principal(_) | Actor::Daemon(_) => state.actor_label(actor),
     }
 }
@@ -637,7 +643,7 @@ fn waiting(
                 since_ms: request.since_ms,
                 agent: session.map_or_else(
                     || "an agent".to_owned(),
-                    |session| session.agent().name.to_string(),
+                    |session| view::agent_name(state, session.agent(), own),
                 ),
                 item: session.and_then(|session| item_ref(state, session.task())),
                 what: request.what.clone(),
@@ -660,7 +666,7 @@ fn waiting(
                         } else {
                             String::new()
                         };
-                        (who(state, &event.content.actor), text)
+                        (who(state, own, &event.content.actor), text)
                     })
                     .unwrap_or_default();
                 InboxEntry::Blocker {
@@ -769,6 +775,7 @@ fn merging_entries(
 fn mentions(
     state: &State,
     inbox: &[wf_core::inbox::InboxEntry],
+    own: DeviceKey,
     event: &dyn Fn(EventId) -> Option<Event>,
 ) -> Vec<MentionEntry> {
     inbox
@@ -792,7 +799,7 @@ fn mentions(
                     } else {
                         String::new()
                     };
-                    (who(state, &event.content.actor), text)
+                    (who(state, own, &event.content.actor), text)
                 })
                 .unwrap_or_default();
             Some(MentionEntry {
@@ -818,7 +825,7 @@ fn session_info(
     };
     SessionInfo {
         view: view::session_view(state, graph, session, None),
-        agent_name: session.agent().name.clone(),
+        agent_name: view::agent_name(state, session.agent(), own),
         place,
     }
 }
@@ -912,7 +919,7 @@ impl InView {
                             .get(&CommentId::from(event.id()))
                             .is_some_and(|folded| folded.resolved().is_some());
                         Some(PostedComment {
-                            by: who(state, &event.content.actor),
+                            by: who(state, own, &event.content.actor),
                             comment: LineComment {
                                 kind: comment.kind,
                                 lines,
@@ -928,7 +935,7 @@ impl InView {
                 let TaskEntry::Live(live) = state.task(item)? else {
                     return None;
                 };
-                let by = who(state, &live.item().comments().get(&comment)?.by);
+                let by = who(state, own, &live.item().comments().get(&comment)?.by);
                 let shown = match state.comment_snapshot(item, comment)? {
                     CommentSnapshot::Taken { .. } => "as it was then".to_owned(),
                     CommentSnapshot::Parked { blocker, .. } => {
@@ -979,7 +986,11 @@ fn agents(state: &State, graph: &DependencyGraph, own: DeviceKey) -> Vec<AgentIn
             AgentInfo {
                 id: id.clone(),
                 view: view::agent_view(state, id, definition),
-                capacity: hosted.get(&id.name).copied(),
+                // A device runs the agents of its own principal only; another member's may have the
+                // same name.
+                capacity: (state.principal_of(&own) == Some(id.principal))
+                    .then(|| hosted.get(&id.name).copied())
+                    .flatten(),
                 stats: state.agent_stats(id),
                 sessions: sessions
                     .into_iter()

@@ -234,7 +234,9 @@ pub(super) fn draw_breadcrumb(frame: &mut Frame, app: &App, area: Rect) -> Vec<S
             Detail::Bundle(bundle) => {
                 crumbs.push((vec![Span::raw(format!("#{}", bundle.short()))], depth));
             }
-            Detail::Agent(agent) => crumbs.push((vec![Span::raw(agent.name.to_string())], depth)),
+            Detail::Agent(agent) => {
+                crumbs.push((vec![Span::raw(app.agent_name(agent).to_owned())], depth))
+            }
             Detail::Flag(flag) => crumbs.push((vec![Span::raw(flag.heading())], depth)),
             Detail::Diff(item) => {
                 // A diff is of an item: named, unless the way here went through it.
