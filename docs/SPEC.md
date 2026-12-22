@@ -1908,6 +1908,8 @@ the principal with the reason. A mistake in `[theme]` only warns and keeps the b
 | `[commits]` | `agent_signing`, `merge_signing` (section 10) |
 | `[check]` | `max_timeout` |
 | `[storage]` | `budget` and the rebuildable `caches` paths inside agent repositories (section 9) |
+| `[prepare]` | `run`, the command that prepares each new agent repository before its agent starts, and its `timeout` |
+| `[acp]` | `protocol`, the highest version of ACP spoken to the harnesses: `"v1"` (default) or `"v2"` |
 | `[notify]` | `command` (section 12) |
 | `[permissions]` | `guidance` text for models and agents, and the `[[permissions.decider]]` chain |
 | `[theme]` | colours of the CLI and dashboard, in git's colour syntax |
