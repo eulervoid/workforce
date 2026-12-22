@@ -1,0 +1,55 @@
+---
+source: crates/wf-cli/tests/transcript.rs
+expression: raw
+---
+  log [authStatus] discarding a probe that predates the latest auth change
+
+brief  03:15
+  Make exactly these tool calls, one at a time, in this order, and no others: (1) Read notes.txt
+  with the Read tool. (2) Edit notes.txt with the Edit tool, replacing beta with BETA. (3) Create
+  hello.txt with the Write tool, content: hi (4) Bash: mv hello.txt greeting.txt && rm blob.bin
+  (5) Agent tool with a general-purpose subagent, described as 'Read greeting', prompted: 'Read
+  greeting.txt with the Read tool and reply with its content only, no other tool calls.' Then reply
+  with the single word: done
+
+coder  03:15
+  ✓ Read  /repo/notes.txt                                                                       0.1s
+      1	alpha
+      2	beta
+      3	gamma
+  ✓ Edit  /repo/notes.txt  +1 -1                                                                0.3s
+      ⋯
+       alpha
+      -beta
+      +BETA
+       gamma
+  ✓ Write  /repo/hello.txt  +1 -0                                                               0.2s
+      ⋯
+      +hi
+  ✓ Bash  mv hello.txt greeting.txt && rm blob.bin                                              2.3s
+
+  done
+
+finished                                                                                       11.1s
+
+wf  03:15
+  Make exactly one tool call, Bash: cat notes.txt. Then reply with the single word: done
+
+coder  03:15
+  ✓ Subagent  Read greeting  1 call                                                             2.7s
+  coder  03:15
+    Read greeting.txt with the Read tool and reply with its content only, no other tool calls. The
+    file is in /repo/greeting.txt.
+
+    ✓ Read  /repo/greeting.txt                                                                  0.0s
+        1	hi
+
+    hi
+  ✓ Bash  cat notes.txt                                                                         0.6s
+      alpha
+      BETA
+      gamma
+
+  done
+
+finished                                                                                        2.3s
