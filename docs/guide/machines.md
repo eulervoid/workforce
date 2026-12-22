@@ -346,16 +346,20 @@ version yet: keep the `wf` it runs on, or start a new workforce without the hist
    `[types]` become `[tasks]`, which takes the lane, review level and recovery level of the type
    `task`; if the import refuses the policy anyway, rewrite it with the old binary (`wf policy
    edit`). Every item becomes a task with its fields and state, and a `supersedes` link is left out.
-2. Let no session be live: `wf session list --live` shows none, then `wf daemon stop`. The import
-   refuses an export with a session that has not ended.
+2. Stop the daemon: `wf daemon stop`, on every device you have. Sessions may still be open: the
+   import ends them as interrupted, and the tasks they worked on are open again, with their commits
+   and uncommitted work. An agent's work on another device is not moved, so let the sessions there
+   finish before you stop its daemon and sync (`wf sync`).
 3. With the old binary, export: `wf export > old.jsonl`.
 4. With the new binary, from the checkout: `wf import --resign old.jsonl`. It prints the new
-   workforce id, what was left out (policy events, invites, binds, other devices' profiles, a
-   fork's link to its parent), and what of this machine's data was moved: the repository and its
+   workforce id, the sessions it ended, what was left out (policy events, invites, binds, other
+   devices' profiles, a fork's link to its parent), and what of this machine's data was moved: the repository and its
    item branches, each item's agent repository and snapshots of the work, transcripts, session
    records and check logs. A map
    of every old id to its new one, `resigned-ids.tsv`, is beside the new store. The checkout's
-   `.workforce.toml` and its remote `wf` now name the new workforce.
+   `.workforce.toml` and its remote `wf` now name the new workforce. If a session of another device
+   has not ended, the import refuses and names it: once the daemon there is stopped, export
+   again and add `--other-devices-stopped` to end it too.
 5. Start the daemon (`wf daemon start`) and look around: `wf status`, `wf task list`.
 6. Other devices join the new workforce again: `wf invite device` here, `wf join` there.
 7. Archive the old workforce's directory under the data directory (`~/.local/share/workforce/<old
