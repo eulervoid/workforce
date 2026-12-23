@@ -13,7 +13,7 @@ use std::time::Duration;
 use serde::Deserialize;
 use wait_timeout::ChildExt;
 use wf_core::lifecycle::{Mergeable, OriginWait, PullRequestState};
-use wf_core::policy::RemoteUrl;
+use wf_core::policy::{LandingConfig, RemoteUrl};
 use wf_core::remedy::Remedy;
 use wf_core::session::{CommitId, GitOid};
 
@@ -44,8 +44,12 @@ pub trait Forge: Send + Sync {
 
     fn state(&self, pull_request: &PullRequest) -> Result<PullRequestState, ForgeError>;
 
-    /// Has the forge merge the pull request once its checks and reviews allow.
-    fn enable_auto_merge(&self, pull_request: &PullRequest) -> Result<(), ForgeError>;
+    /// Has the forge merge the pull request as `landing` says once its checks and reviews allow.
+    fn enable_auto_merge(
+        &self,
+        pull_request: &PullRequest,
+        landing: LandingConfig,
+    ) -> Result<(), ForgeError>;
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -284,9 +288,12 @@ impl Forge for GhCli {
         })
     }
 
-    fn enable_auto_merge(&self, pull_request: &PullRequest) -> Result<(), ForgeError> {
-        // Without a terminal `gh` needs the method; a merge commit keeps the commits as wf's
-        // `local` mode does. A branch with a merge queue ignores it.
+    fn enable_auto_merge(
+        &self,
+        pull_request: &PullRequest,
+        landing: LandingConfig,
+    ) -> Result<(), ForgeError> {
+        // Without a terminal `gh` needs the method. A branch with a merge queue ignores it.
         self.run(
             &[
                 "pr",
@@ -294,11 +301,20 @@ impl Forge for GhCli {
                 &pull_request.number.to_string(),
                 &format!("--repo={}", self.repository),
                 "--auto",
-                "--merge",
+                merge_method(landing),
             ],
             Stdio::piped(),
         )
         .map(drop)
+    }
+}
+
+/// The flag of `gh pr merge` for what the target gets.
+pub(crate) fn merge_method(landing: LandingConfig) -> &'static str {
+    match landing {
+        LandingConfig::Merge => "--merge",
+        LandingConfig::Commits => "--rebase",
+        LandingConfig::Squash => "--squash",
     }
 }
 
@@ -727,13 +743,23 @@ mod tests {
     }
 
     #[test]
-    fn auto_merge_is_turned_on_for_the_pull_request() {
-        let gh = FakeGh::new();
-        gh.forge().enable_auto_merge(&pull_request(12)).unwrap();
-        assert_eq!(
-            gh.calls(),
-            ["pr merge 12 --repo=git@github.com:owner/repo.git --auto --merge"]
-        );
+    fn auto_merge_is_turned_on_for_the_pull_request_with_the_method_of_the_landing() {
+        for (landing, method) in [
+            (LandingConfig::Merge, "--merge"),
+            (LandingConfig::Commits, "--rebase"),
+            (LandingConfig::Squash, "--squash"),
+        ] {
+            let gh = FakeGh::new();
+            gh.forge()
+                .enable_auto_merge(&pull_request(12), landing)
+                .unwrap();
+            assert_eq!(
+                gh.calls(),
+                [format!(
+                    "pr merge 12 --repo=git@github.com:owner/repo.git --auto {method}"
+                )]
+            );
+        }
     }
 
     #[test]
@@ -804,7 +830,10 @@ mod tests {
         for (code, stderr, expected) in cases {
             let gh = FakeGh::new();
             gh.fail("pr-merge", code, stderr);
-            let error = gh.forge().enable_auto_merge(&pull_request(12)).unwrap_err();
+            let error = gh
+                .forge()
+                .enable_auto_merge(&pull_request(12), LandingConfig::Merge)
+                .unwrap_err();
             assert!(expected(&error), "{stderr}: {error:?}");
         }
     }

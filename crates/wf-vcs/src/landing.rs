@@ -234,12 +234,7 @@ impl GitCli {
             }
             Landing::Commits => head,
             Landing::Squash { message, author } => {
-                let author = match author {
-                    SquashAuthor::AsConfigured => None,
-                    SquashAuthor::OfTheWork => Some(self.author_of(head)?),
-                };
-                let environment: Vec<(&str, &str)> = author.iter().flat_map(as_author).collect();
-                self.commit_tree(tree, &[base], message, &environment, signing)?
+                self.squash(tree, base, head, message, *author, signing)?
             }
         };
         let reference = format!("refs/heads/{target}");
@@ -255,6 +250,93 @@ impl GitCli {
             Err(_) if self.branch_head(target)? != base => Ok(MergeOutcome::TargetMoved),
             Err(error) => Err(error),
         }
+    }
+
+    /// The commit that a branch at the origin has for the work reviewed at `commit`, which goes
+    /// into the target at `tip` as `landing` says: that commit itself, or one with all of its
+    /// changes when they are squashed, on the commit of the target the work began at. `known` is
+    /// where the branch is now, which stays when it has the work already.
+    pub fn commit_for_origin(
+        &self,
+        known: Option<CommitId>,
+        tip: CommitId,
+        commit: CommitId,
+        landing: &Landing,
+        signing: &CommitSigning,
+    ) -> Result<CommitId, VcsError> {
+        if let Some(known) = known
+            && self.has_work(known, tip, commit, landing)?
+        {
+            return Ok(known);
+        }
+        match (landing, self.merge_base(tip, commit)?) {
+            (Landing::Squash { message, author }, Some(base)) => self.squash(
+                self.tree_of(commit)?,
+                base,
+                commit,
+                message,
+                *author,
+                signing,
+            ),
+            // Without a commit in common there is nothing to squash onto: the origin says that
+            // it cannot merge.
+            (Landing::Squash { .. }, None) | (Landing::Merge { .. } | Landing::Commits, _) => {
+                Ok(commit)
+            }
+        }
+    }
+
+    /// Whether `known` is what [`GitCli::commit_for_origin`] makes of the same work. Another
+    /// device may have made it, at another time and with another signature, so what tells is what
+    /// it has: the files, the parent and the message.
+    pub fn has_work(
+        &self,
+        known: CommitId,
+        tip: CommitId,
+        commit: CommitId,
+        landing: &Landing,
+    ) -> Result<bool, VcsError> {
+        let message = match landing {
+            Landing::Merge { .. } | Landing::Commits => return Ok(known == commit),
+            Landing::Squash { message, .. } => message,
+        };
+        let Some(base) = self.merge_base(tip, commit)? else {
+            return Ok(known == commit);
+        };
+        let shown = self
+            .run(
+                self.repository(),
+                &[],
+                [
+                    "-c",
+                    "log.showSignature=false",
+                    "log",
+                    "--max-count=1",
+                    "--format=%T%x00%P%x00%B",
+                    &known.to_string(),
+                ],
+            )?
+            .ok()?;
+        let expected = format!("{}\0{base}\0{}", self.tree_of(commit)?, message.trim_end());
+        Ok(shown.trim_end() == expected)
+    }
+
+    /// Commits `tree` on `base` with `message`, as the one commit of the work that ends in `head`.
+    fn squash(
+        &self,
+        tree: GitOid,
+        base: CommitId,
+        head: CommitId,
+        message: &str,
+        author: SquashAuthor,
+        signing: &CommitSigning,
+    ) -> Result<CommitId, VcsError> {
+        let author = match author {
+            SquashAuthor::AsConfigured => None,
+            SquashAuthor::OfTheWork => Some(self.author_of(head)?),
+        };
+        let environment: Vec<(&str, &str)> = author.iter().flat_map(as_author).collect();
+        self.commit_tree(tree, &[base], message, &environment, signing)
     }
 
     /// Forgets what `reviewed` landed as, once the log says it.
@@ -601,5 +683,76 @@ mod tests {
                 .all(|commit| commit.author == "Test" && commit.committer == "Test")
         );
         assert_eq!(repo.git.written_commits("main", repo.main()).unwrap(), []);
+    }
+
+    #[test]
+    fn squashed_work_goes_to_the_origin_as_one_commit_that_another_device_recognizes() {
+        let repo = TestRepository::new();
+        let base = repo.main();
+        repo.work("work", "a.txt", "a\n");
+        let again = |file: &str| {
+            let worktree = repo.worktree_path("work");
+            repo.write(&worktree, file, "x\n");
+            repo.commit(&worktree, "wip")
+        };
+        let work = again("b.txt");
+        // The target went on since the work began.
+        let ahead = repo.work("ahead", "c.txt", "c\n");
+        let landing = squash(SquashAuthor::OfTheWork);
+        let make = |known, tip, commit, landing: &Landing| {
+            repo.git
+                .commit_for_origin(known, tip, commit, landing, &CommitSigning::Unsigned)
+                .unwrap()
+        };
+        let pushed = make(None, ahead, work, &landing);
+        let shown = |format: &str| {
+            git_in(
+                &repo.directory(),
+                &[
+                    "log",
+                    "-1",
+                    &format!("--format={format}"),
+                    &pushed.to_string(),
+                ],
+            )
+        };
+        assert_eq!(shown("%P"), base.to_string());
+        assert_eq!(shown("%B").trim_end(), MESSAGE);
+        assert_eq!(
+            repo.git.tree_of(pushed).unwrap(),
+            repo.git.tree_of(work).unwrap()
+        );
+
+        // Made by another device: the same work at another time.
+        let elsewhere = git_in(
+            &repo.directory(),
+            &[
+                "-c",
+                "user.name=Other",
+                "-c",
+                "user.email=other@example.com",
+                "commit-tree",
+                &format!("{work}^{{tree}}"),
+                "-p",
+                &base.to_string(),
+                "-m",
+                MESSAGE,
+            ],
+        );
+        let elsewhere = CommitId::Git(elsewhere.parse().unwrap());
+        assert_ne!(elsewhere, pushed);
+        assert_eq!(make(Some(elsewhere), ahead, work, &landing), elsewhere);
+
+        let more = again("d.txt");
+        let has_work =
+            |commit, landing: &Landing| repo.git.has_work(pushed, ahead, commit, landing).unwrap();
+        assert!(has_work(work, &landing));
+        assert!(!has_work(more, &landing), "other files");
+        let reworded = Landing::Squash {
+            message: "Parse units".into(),
+            author: SquashAuthor::OfTheWork,
+        };
+        assert!(!has_work(work, &reworded), "another message");
+        assert_eq!(make(Some(pushed), ahead, work, &Landing::Commits), work);
     }
 }

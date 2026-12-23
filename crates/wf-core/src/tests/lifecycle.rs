@@ -1452,10 +1452,10 @@ impl Scene {
     }
 }
 
-fn at_origin(pull_request: Option<PullRequestState>, branch: Option<CommitId>) -> AtOrigin {
+fn at_origin(pull_request: Option<PullRequestState>, branch_has_work: bool) -> AtOrigin {
     AtOrigin {
         pull_request,
-        branch,
+        branch_has_work,
         merge_in_target: false,
     }
 }
@@ -1484,7 +1484,7 @@ fn auto_merge_is_turned_on_while_the_policy_wants_it_and_the_origin_does_not_hav
                 waits_for: OriginWait::Merge,
                 auto_merge,
             }),
-            Some(commit()),
+            true,
         );
         scene.state.after_pull_request(work, &found)
     };
@@ -1521,27 +1521,26 @@ fn approved_work_is_opened_pushed_again_and_waits_while_its_pull_request_may_mer
         commit: commit(),
     };
     let after = |found| scene.state.after_pull_request(work, &found);
-    assert_eq!(after(at_origin(None, None)), AfterPullRequest::Open);
-    let earlier = CommitId::Git("33221100ffeeddccbbaa99887766554433221100".parse().unwrap());
+    assert_eq!(after(at_origin(None, false)), AfterPullRequest::Open);
     assert_eq!(
-        after(at_origin(open(Mergeable::Conflicting), Some(earlier))),
+        after(at_origin(open(Mergeable::Conflicting), false)),
         AfterPullRequest::Push,
         "rebased since it was pushed: the same pull request goes on"
     );
     for mergeable in [Mergeable::Yes, Mergeable::Unknown] {
         assert_eq!(
-            after(at_origin(open(mergeable), Some(commit()))),
+            after(at_origin(open(mergeable), true)),
             AfterPullRequest::Nothing
         );
     }
     assert_eq!(
-        after(at_origin(open(Mergeable::Conflicting), Some(commit()))),
+        after(at_origin(open(Mergeable::Conflicting), true)),
         AfterPullRequest::Conflicts {
             back_to: Some(TaskState::Open)
         }
     );
     assert_eq!(
-        after(at_origin(Some(PullRequestState::Closed), Some(commit()))),
+        after(at_origin(Some(PullRequestState::Closed), true)),
         AfterPullRequest::Closed
     );
 }
@@ -1556,10 +1555,7 @@ fn a_merge_at_the_origin_finishes_the_item_once_the_target_has_it() {
         commit: commit(),
     };
     let merge = CommitId::Git("33221100ffeeddccbbaa99887766554433221100".parse().unwrap());
-    let mut found = at_origin(
-        Some(PullRequestState::Merged { commit: merge }),
-        Some(commit()),
-    );
+    let mut found = at_origin(Some(PullRequestState::Merged { commit: merge }), true);
     assert_eq!(
         scene.state.after_pull_request(work, &found),
         AfterPullRequest::Nothing,
@@ -1606,14 +1602,14 @@ fn work_that_no_longer_waits_to_merge_is_followed_only_for_a_merge_at_the_origin
         assert_eq!(
             scene
                 .state
-                .after_pull_request(work, &at_origin(pull_request, Some(commit()))),
+                .after_pull_request(work, &at_origin(pull_request, true)),
             AfterPullRequest::Nothing
         );
     }
     let merge = CommitId::Git("33221100ffeeddccbbaa99887766554433221100".parse().unwrap());
     let found = AtOrigin {
         pull_request: Some(PullRequestState::Merged { commit: merge }),
-        branch: Some(commit()),
+        branch_has_work: true,
         merge_in_target: true,
     };
     assert_eq!(
@@ -1625,10 +1621,9 @@ fn work_that_no_longer_waits_to_merge_is_followed_only_for_a_merge_at_the_origin
     scene.apply_by_daemon(moved(task, TaskState::Review));
     scene.apply_by_daemon(blocker(task, "the pull request was closed"));
     assert_eq!(
-        scene.state.after_pull_request(
-            work,
-            &at_origin(Some(PullRequestState::Closed), Some(commit()))
-        ),
+        scene
+            .state
+            .after_pull_request(work, &at_origin(Some(PullRequestState::Closed), true)),
         AfterPullRequest::Nothing
     );
     assert_eq!(scene.state.work_at_origin(), [work]);
