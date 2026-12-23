@@ -22,7 +22,7 @@ use wf_core::usage::{ToolTime, Usage};
 use wf_daemon::{Daemon, Intervals, Launch};
 use wf_harness::AcpAgentConfig;
 use wf_net::Network;
-use wf_vcs::testing::{FakeForge, git_in, init_repository};
+use wf_vcs::testing::{FakeForge, git_in, init_repository, set_identity};
 
 mod common;
 
@@ -5699,17 +5699,12 @@ async fn the_diff_says_when_the_agent_has_not_made_any_commits() {
 
     // Commits that change nothing are an empty diff.
     let path = world.wf.run(&["task", "path", short(&item)]);
+    let repository = Path::new(path.trim());
+    // The agent has its name from its environment, which the test commits without.
+    set_identity(repository);
     git_in(
-        Path::new(path.trim()),
-        &[
-            "-c",
-            "commit.gpgsign=false",
-            "commit",
-            "-q",
-            "--allow-empty",
-            "-m",
-            "nothing",
-        ],
+        repository,
+        &["commit", "-q", "--allow-empty", "-m", "nothing"],
     );
     world
         .wait("the commit to be copied", |world| {
@@ -5738,11 +5733,10 @@ async fn the_diff_of_a_working_item_follows_the_commits_the_daemon_copies_and_ha
     assert!(diff.get("uncommitted").is_none(), "{diff}");
 
     // A commit is copied into the principal's repository within a few seconds.
+    // The agent has its name from its environment, which the test commits without.
+    set_identity(repository);
     git_in(repository, &["add", "--all"]);
-    git_in(
-        repository,
-        &["-c", "commit.gpgsign=false", "commit", "-q", "-m", "edit"],
-    );
+    git_in(repository, &["commit", "-q", "-m", "edit"]);
     world
         .wait("the commit to be copied", |world| {
             world.wf.json(&["task", "diff", short(&item)])["committed"]

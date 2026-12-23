@@ -15,7 +15,7 @@ use wf_core::name::HarnessName;
 use wf_daemon::{Daemon, DataDir, Launch};
 use wf_harness::AcpAgentConfig;
 use wf_net::Network;
-use wf_vcs::testing::{git_in, init_repository};
+use wf_vcs::testing::{git_in, init_repository, set_identity};
 
 mod common;
 
@@ -301,6 +301,8 @@ async fn a_member_joins_and_their_agent_works_an_item_of_the_owner_into_the_owne
             .is_ok()
     })
     .await;
+    // He joined without a checkout to copy one from.
+    set_identity(&bob.bare());
 
     let started = bob
         .json(&["session", "start", short(item), "--agent", "coder"])

@@ -35,6 +35,7 @@ struct Device {
 impl Device {
     /// Its fetches run `bridge` in place of `wf git-bridge`, given the same way.
     async fn start(fixture: &Fixture, device: usize, bridge: &Path) -> Self {
+        wf_vcs::testing::ignore_machine_config();
         let directory = TempDir::new().unwrap();
         let store_directory = directory.path().join(fixture.workforce().to_string());
         std::fs::create_dir_all(&store_directory).unwrap();

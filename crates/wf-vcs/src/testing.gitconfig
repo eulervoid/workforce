@@ -1,0 +1,4 @@
+# The global git config of every test, instead of the machine's: a repository that is committed or
+# merged in without an identity of its own fails on every machine, not only where there is none.
+[user]
+	useConfigOnly = true

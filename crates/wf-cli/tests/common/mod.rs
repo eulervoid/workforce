@@ -35,7 +35,6 @@ fn clear_session_identity() {
             "WF_WORKFORCE",
             "WF_DATA_DIR",
             "WF_DAEMON_SOCKET",
-            "GIT_CONFIG_COUNT",
             "XDG_RUNTIME_DIR",
         ] {
             // SAFETY: runs once, before the test that called it spawns or reads anything.
@@ -47,6 +46,7 @@ fn clear_session_identity() {
 impl Sandbox {
     pub fn new() -> Self {
         clear_session_identity();
+        wf_vcs::testing::ignore_machine_config();
         let root = TempDir::new().unwrap();
         let repository = root.path().join("repo");
         let data = root.path().join("data");
@@ -86,9 +86,7 @@ impl Sandbox {
             .env_remove("WF_SESSION")
             .env_remove("WF_SESSION_TOKEN")
             .env_remove("WF_WORKFORCE")
-            .env_remove("WF_DATA_DIR")
-            // A session's `commit.gpgsign=false` would win over a test repository's signing.
-            .env_remove("GIT_CONFIG_COUNT");
+            .env_remove("WF_DATA_DIR");
         inherit_only_stdio(&mut command);
         command
     }
@@ -334,6 +332,7 @@ pub fn bare_repository_with_main(
 ) {
     let bare = wf_vcs::bare_repository(&data_dir.workforce(&workforce));
     wf_vcs::GitCli::create_bare_repository(&bare, "main", None, wf_vcs::Upstream::Wf).unwrap();
+    wf_vcs::testing::set_identity(&bare);
     let source = repository.directory().display().to_string();
     wf_vcs::testing::git_in(
         &bare,

@@ -11,16 +11,48 @@ use wf_core::session::{CommitId, GitOid};
 
 use crate::{Forge, ForgeError, GitCli, PullRequest};
 
+/// The global git config of the tests.
+const GLOBAL_CONFIG: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/testing.gitconfig");
+
+/// Has git in this process, and in what it spawns, ignore the git config of the machine and the
+/// identity a session gives its agent, so that a test passes or fails alike on every machine. It
+/// leaves git without an identity: a repository gets one from [`set_identity`].
+///
+/// The helpers here call it; a fixture that starts a daemon before it uses one calls it first.
+pub fn ignore_machine_config() {
+    static IGNORED: std::sync::Once = std::sync::Once::new();
+    IGNORED.call_once(|| {
+        // SAFETY: runs once, before the test that called it starts anything. Tests on other threads
+        // read and spawn through std, which locks the environment.
+        unsafe {
+            std::env::set_var(crate::config::GLOBAL_CONFIG_VARIABLE, GLOBAL_CONFIG);
+            std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
+            for variable in [
+                crate::CONFIG_COUNT,
+                "GIT_AUTHOR_NAME",
+                "GIT_AUTHOR_EMAIL",
+                "GIT_COMMITTER_NAME",
+                "GIT_COMMITTER_EMAIL",
+            ] {
+                std::env::remove_var(variable);
+            }
+        }
+    });
+}
+
+/// Gives `repository` the identity its commits and merges are made with.
+pub fn set_identity(repository: &Path) {
+    git_in(repository, &["config", "user.name", "Test"]);
+    git_in(repository, &["config", "user.email", "test@example.com"]);
+}
+
 /// Runs `git` in `directory`, which must succeed, and returns its trimmed standard output.
 pub fn git_in(directory: &Path, args: &[&str]) -> String {
+    ignore_machine_config();
     let output = Command::new("git")
         .args(args)
         .current_dir(directory)
         .env_remove("GIT_DIR")
-        .env_remove("GIT_CONFIG_COUNT")
-        // A session's own, which would win over the config of the test repository.
-        .env_remove("GIT_AUTHOR_NAME")
-        .env_remove("GIT_COMMITTER_NAME")
         .output()
         .unwrap();
     assert!(
@@ -34,10 +66,7 @@ pub fn git_in(directory: &Path, args: &[&str]) -> String {
 /// Makes `directory` a repository on `main` with one commit that has `file.txt` of three lines.
 pub fn init_repository(directory: &Path) {
     git_in(directory, &["init", "--quiet", "--initial-branch=main"]);
-    git_in(directory, &["config", "user.name", "Test"]);
-    git_in(directory, &["config", "user.email", "test@example.com"]);
-    // Not the principal's global signing, which would need their agent.
-    git_in(directory, &["config", "commit.gpgsign", "false"]);
+    set_identity(directory);
     std::fs::write(directory.join("file.txt"), "one\ntwo\nthree\n").unwrap();
     git_in(directory, &["add", "--all"]);
     git_in(directory, &["commit", "--quiet", "-m", "first"]);
@@ -334,5 +363,32 @@ impl Forge for FakeForge {
         }
         self.with(pull_request, |opened| opened.auto_merge = true);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_repository_without_an_identity_cannot_be_committed_in_on_any_machine() {
+        ignore_machine_config();
+        let directory = tempfile::TempDir::new().unwrap();
+        git_in(directory.path(), &["init", "--quiet"]);
+        let commit = || {
+            Command::new("git")
+                .args(["commit", "--quiet", "--allow-empty", "-m", "first"])
+                .current_dir(directory.path())
+                .output()
+                .unwrap()
+        };
+
+        let refused = commit();
+        assert!(!refused.status.success());
+        let said = String::from_utf8_lossy(&refused.stderr);
+        assert!(said.contains("identity unknown"), "{said}");
+
+        set_identity(directory.path());
+        assert!(commit().status.success());
     }
 }
