@@ -98,6 +98,12 @@ the one before, shell commands such as `sed`, formatters or `rm` included, folde
 `enter` on them opens their diff in place, read once from the machine the session runs on, and
 closes it again.
 
+When an agent compacts its context, its transcript says so where it began: that it runs, that the
+context was compacted, or that it failed. Under it is the summary the agent goes on with, which
+explains what it still knows; it is abridged as long output is, and `enter` opens it. A notice the
+agent sends, such as that a usage limit is reached, shows with its severity (`info`, `warning`,
+`error`, or the agent's own word). Only agents that report these, as some do in ACP v2, have them.
+
 The work at a comment shows the files as they were when it was written: `w` on an item picks one of
 its comments that show work, the newest first, and in the item's detail the id of such a comment is a
 link to it. A comment by the agent's work session shows its files then; an answer to a blocker shows

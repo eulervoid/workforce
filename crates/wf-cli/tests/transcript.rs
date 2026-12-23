@@ -124,7 +124,9 @@ fn turns(transcript: &str) -> Vec<Vec<String>> {
             | Block::Log(_)
             | Block::Plan(_)
             | Block::Error { .. }
-            | Block::Changes { .. } => {}
+            | Block::Changes { .. }
+            | Block::Compaction(_)
+            | Block::Notice { .. } => {}
         }
     }
     turns.pop();
@@ -166,7 +168,9 @@ fn outline(block: &Block) -> String {
         | Block::Plan(_)
         | Block::Error { .. }
         | Block::Footer { .. }
-        | Block::Changes { .. } => unreachable!("only calls and subagents"),
+        | Block::Changes { .. }
+        | Block::Compaction(_)
+        | Block::Notice { .. } => unreachable!("only calls and subagents"),
     }
 }
 

@@ -260,3 +260,45 @@ fn a_v2_session_shows_its_open_calls_its_request_and_its_subagent_while_they_run
     assert!(line_with(&mut app, "rm -rf target").contains("waiting for permission"));
     assert!(line_with(&mut app, "Subagent  Read the notes").contains("running 1m"));
 }
+
+/// A compaction changes in place, where it began, and its summary opens as a long output does.
+#[test]
+fn a_compaction_changes_where_it_began_and_enter_opens_its_summary() {
+    let mut app = transcript_app();
+    let coder = app.snapshot.working[0].clone();
+    let compaction = |seconds, status: &str, summary: serde_json::Value| {
+        update(
+            seconds,
+            json!({"sessionUpdate": "compaction_update", "compactionId": "96deb2fa", "status": status, "summary": summary}),
+        )
+    };
+    let mut entries = vec![compaction(10, "in_progress", json!(null))];
+    entries.extend(long_call(11, "3", "third"));
+    app.transcribed(coder.id, &entries);
+    line_with(&mut app, "compacting the context");
+
+    let summary: String = (1..=30).map(|line| format!("kept {line}\n")).collect();
+    app.transcribed(
+        coder.id,
+        &[compaction(
+            13,
+            "completed",
+            json!([{"type": "text", "text": summary}]),
+        )],
+    );
+    let shown = tall(&mut app);
+    assert!(!shown.contains("compacting the context"), "{shown}");
+    assert!(
+        shown.contains("kept 30") && !shown.contains("kept 15"),
+        "{shown}"
+    );
+    let line_of = |text: &str| shown.lines().position(|line| line.contains(text)).unwrap();
+    assert!(line_of("second 30") < line_of("context compacted"));
+    assert!(line_of("kept 30") < line_of("print third"));
+
+    press(&mut app, KeyCode::Char('k'));
+    press(&mut app, KeyCode::Enter);
+    let shown = tall(&mut app);
+    assert!(shown.contains("kept 15"), "{shown}");
+    assert!(!shown.contains("third 15"), "{shown}");
+}

@@ -110,7 +110,9 @@ impl ReadTranscript {
             | Block::Plan(_)
             | Block::Error { .. }
             | Block::Footer { .. }
-            | Block::Subagent { .. } => None,
+            | Block::Subagent { .. }
+            | Block::Compaction(_)
+            | Block::Notice { .. } => None,
         })
     }
 
@@ -135,7 +137,9 @@ impl ReadTranscript {
                 | Block::Plan(_)
                 | Block::Error { .. }
                 | Block::Footer { .. }
-                | Block::Changes { .. } => None,
+                | Block::Changes { .. }
+                | Block::Compaction(_)
+                | Block::Notice { .. } => None,
             })
             .collect();
         Passage {
@@ -209,7 +213,9 @@ fn said(block: &Block) -> Option<Said> {
         | Block::Error { .. }
         | Block::Footer { .. }
         | Block::Changes { .. }
-        | Block::Subagent { .. } => None,
+        | Block::Subagent { .. }
+        | Block::Compaction(_)
+        | Block::Notice { .. } => None,
     }
 }
 

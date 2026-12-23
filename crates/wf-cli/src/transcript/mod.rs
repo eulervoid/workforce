@@ -1,9 +1,9 @@
 //! ACP transcripts, read as turns: what wf told the agent, then what the agent did, closed by a
 //! footer.
 //!
-//! [`Transcript`] folds the entries of a transcript file into blocks that no longer change, and an
-//! open tail that still does: the paragraph the agent is writing, the tool calls that have not
-//! finished and the subagents still at work. [`Layout`] draws a block or the tail for a width; the
+//! [`Transcript`] folds the entries of a transcript file into blocks that no longer change, save a
+//! compaction, which stays where it began, and an open tail that still does: the paragraph the
+//! agent is writing, the tool calls that have not finished and the subagents still at work. [`Layout`] draws a block or the tail for a width; the
 //! append-only [`Printer`] of `wf session watch` and the dashboard both draw with it.
 //!
 //! ACP v1 and v2 lines fold into the same blocks, each read by its shape, so the fold needs no
@@ -12,6 +12,7 @@
 //! and a subject, and a subagent is a session of its own whose updates come on the connection of
 //! its parent.
 
+mod compaction;
 mod content;
 mod file;
 mod layout;
@@ -27,6 +28,7 @@ use wf_core::session::{ChangedFile, GitOid, SnapshotChanges};
 use wf_harness::{Decision, Direction, Permission, TranscriptEntry, UsageUpdate};
 
 pub use crate::markdown::WideTables;
+pub use compaction::{Compaction, CompactionStatus};
 pub use content::{CallContent, EditChange, FileEdit};
 pub use file::Reader;
 pub use layout::{Format, Layout, Spacing, Verbosity, background_line, call_line, terminal_width};
@@ -150,7 +152,28 @@ pub enum SubagentEnd {
     Unfinished,
 }
 
-/// A part of the transcript that no longer changes.
+/// How grave a notice is, as the agent says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Severity {
+    Info,
+    Warning,
+    Error,
+    /// A severity ACP does not name.
+    Other(String),
+}
+
+impl Severity {
+    fn parse(severity: &str) -> Self {
+        match severity {
+            "info" => Self::Info,
+            "warning" => Self::Warning,
+            "error" => Self::Error,
+            other => Self::Other(other.to_owned()),
+        }
+    }
+}
+
+/// A part of the transcript that no longer changes, save [`Block::Compaction`].
 #[derive(Clone, Debug)]
 pub enum Block {
     /// The session goes on in the conversation the agent had in `session`.
@@ -204,6 +227,15 @@ pub enum Block {
         title: String,
         blocks: Vec<Block>,
         end: SubagentEnd,
+    },
+    /// The agent compacted its context, or is at it. It stands where the compaction began, and
+    /// changes with what the agent reports of it later.
+    Compaction(Compaction),
+    /// What the agent, not its model, tells the reader, such as that a limit is used up.
+    Notice {
+        severity: Severity,
+        title: String,
+        description: Option<String>,
     },
 }
 
@@ -279,6 +311,8 @@ impl Subagent {
 
 pub struct Transcript {
     blocks: Vec<Block>,
+    /// Which of the blocks are compactions, in order.
+    compactions: Vec<usize>,
     prose: Option<Prose>,
     paragraphs: usize,
     turn: Turn,
@@ -321,6 +355,7 @@ impl Transcript {
     pub fn new() -> Self {
         Self {
             blocks: Vec::new(),
+            compactions: Vec::new(),
             prose: None,
             paragraphs: 0,
             turn: Turn::Closed,
@@ -351,9 +386,20 @@ impl Transcript {
         self.usage.as_ref()
     }
 
-    /// The blocks that no longer change, in order. New ones are only ever appended.
+    /// The blocks, in order. New ones are only ever appended, and only those of
+    /// [`Transcript::compactions`] still change.
     pub fn blocks(&self) -> &[Block] {
         &self.blocks
+    }
+
+    /// The compactions among the blocks, in order, each with the index of its block.
+    pub fn compactions(&self) -> impl Iterator<Item = (usize, &Compaction)> {
+        self.compactions.iter().filter_map(|index| {
+            let Block::Compaction(compaction) = &self.blocks[*index] else {
+                return None;
+            };
+            Some((*index, compaction))
+        })
     }
 
     /// The paragraph the agent is writing.
@@ -471,6 +517,11 @@ impl Transcript {
     /// The session ended: what is still open will not finish.
     pub fn end(&mut self) {
         self.unfinished_calls();
+        for index in &self.compactions {
+            if let Block::Compaction(compaction) = &mut self.blocks[*index] {
+                compaction.end();
+            }
+        }
         for subagent in std::mem::take(&mut self.subagents) {
             self.answering(subagent.since);
             self.close_subagent(subagent, SubagentEnd::Unfinished);
@@ -934,6 +985,17 @@ impl Transcript {
             Some("plan_update") if update["plan"]["type"] == "items" => {
                 self.plan(at, &update["plan"]["entries"]);
             }
+            Some("compaction_update") => {
+                if let Some(compaction) = self.compaction(update) {
+                    compaction.update(update);
+                }
+            }
+            Some("compaction_summary_chunk") => {
+                if let Some(compaction) = self.compaction(update) {
+                    compaction.append(&update["content"]);
+                }
+            }
+            Some("notice") => self.notice(update),
             Some("usage_update") => {
                 if let Some(usage) = UsageUpdate::parse(update) {
                     self.usage = Some(usage);
@@ -942,6 +1004,36 @@ impl Transcript {
             Some("config_option_update") => self.model = model(&update["configOptions"]),
             _ => {}
         }
+    }
+
+    /// The compaction `update` is about. The first update of one makes its block, and it stays
+    /// there; it neither opens nor ends the agent's part of the turn.
+    fn compaction(&mut self, update: &Value) -> Option<&mut Compaction> {
+        let id = update["compactionId"].as_str()?;
+        let known = self
+            .compactions()
+            .find(|(_, compaction)| compaction.id == id)
+            .map(|(index, _)| index);
+        let index = known.unwrap_or_else(|| {
+            self.close_prose();
+            self.blocks.push(Block::Compaction(Compaction::new(id)));
+            self.compactions.push(self.blocks.len() - 1);
+            self.blocks.len() - 1
+        });
+        let Block::Compaction(compaction) = &mut self.blocks[index] else {
+            return None;
+        };
+        Some(compaction)
+    }
+
+    /// A notice: it goes after what the agent wrote before it, and leaves the turn as it is.
+    fn notice(&mut self, update: &Value) {
+        self.close_prose();
+        self.blocks.push(Block::Notice {
+            severity: Severity::parse(update["severity"].as_str().unwrap_or("notice")),
+            title: update["title"].as_str().unwrap_or_default().to_owned(),
+            description: update["description"].as_str().map(str::to_owned),
+        });
     }
 
     /// Takes in the title an upsert gives the terminal, call or subagent `id` of `kind`: one
@@ -1353,6 +1445,17 @@ mod tests {
                     };
                     format!("subagent {title} {end} {:?}", outline(blocks))
                 }
+                Block::Compaction(Compaction {
+                    status,
+                    summary,
+                    error,
+                    ..
+                }) => format!("compaction {status:?} {summary:?} {error:?}"),
+                Block::Notice {
+                    severity,
+                    title,
+                    description,
+                } => format!("notice {severity:?} {title} {description:?}"),
             })
             .collect()
     }
@@ -1733,5 +1836,180 @@ mod tests {
                 "subagent general-purpose unfinished [\"answer\", \"Bash sleep 100: unfinished []\"]",
             ]
         );
+    }
+
+    /// As `claude-agent-acp` reports it, with the summary shortened.
+    fn compaction(seconds: i64, fields: Value) -> TranscriptEntry {
+        let mut fields = fields;
+        fields["sessionUpdate"] = json!("compaction_update");
+        fields["compactionId"] = json!("96deb2fa");
+        update(seconds, fields)
+    }
+
+    fn summary_chunk(seconds: i64, text: &str) -> TranscriptEntry {
+        update(
+            seconds,
+            json!({"sessionUpdate": "compaction_summary_chunk", "compactionId": "96deb2fa",
+                "content": {"type": "text", "text": text}}),
+        )
+    }
+
+    fn message(seconds: i64, text: &str) -> TranscriptEntry {
+        update(
+            seconds,
+            json!({"sessionUpdate": "agent_message_chunk", "messageId": "m", "content": {"type": "text", "text": text}}),
+        )
+    }
+
+    fn limit_notice(seconds: i64) -> TranscriptEntry {
+        update(
+            seconds,
+            json!({"sessionUpdate": "notice", "severity": "error",
+                "title": "You've hit your 5-hour limit · resets 1:10am (Europe/Berlin)"}),
+        )
+    }
+
+    #[test]
+    fn a_compaction_reported_several_times_is_one_block_where_it_began() {
+        let mut transcript = fold(&[
+            prompt(0, "1", "Do it"),
+            message(1, "Reading."),
+            compaction(2, json!({"status": "in_progress"})),
+            message(3, "Going on.\n\n"),
+        ]);
+        let around = |compaction: &str| {
+            [
+                "Brief: Do it",
+                "answer",
+                "Message: Reading.",
+                compaction,
+                "Message: Going on.",
+            ]
+            .map(str::to_owned)
+        };
+        assert_eq!(
+            outline(transcript.blocks()),
+            around(r#"compaction Running "" None"#)
+        );
+        let summary = json!([{"type": "text", "text": "## 1. Primary Request and Intent"}, {"type": "text", "text": "Do it"}]);
+        let kept = r###""## 1. Primary Request and Intent\nDo it""###;
+        for (fields, expected) in [
+            (
+                json!({"status": "completed", "summary": summary}),
+                format!("compaction Completed {kept} None"),
+            ),
+            // What is left out stays as it is.
+            (json!({}), format!("compaction Completed {kept} None")),
+            (
+                json!({"status": "failed", "error": "Out of tokens"}),
+                format!("compaction Failed {kept} Some(\"Out of tokens\")"),
+            ),
+            // `null` clears.
+            (
+                json!({"status": null, "summary": null, "error": null}),
+                r#"compaction Running "" None"#.to_owned(),
+            ),
+            (
+                json!({"status": "_paused"}),
+                r#"compaction Other("_paused") "" None"#.to_owned(),
+            ),
+        ] {
+            transcript.push(&compaction(4, fields));
+            assert_eq!(outline(transcript.blocks()), around(&expected));
+        }
+    }
+
+    #[test]
+    fn chunks_of_a_summary_join_and_the_first_may_begin_the_compaction() {
+        let mut transcript = fold(&[summary_chunk(0, "## 1. Pri"), summary_chunk(1, "mary\n")]);
+        assert_eq!(
+            outline(transcript.blocks()),
+            [r###"compaction Running "## 1. Primary\n" None"###]
+        );
+        transcript.push(&compaction(2, json!({"status": "completed"})));
+        transcript.push(&summary_chunk(3, "Do it"));
+        assert_eq!(
+            outline(transcript.blocks()),
+            [r###"compaction Completed "## 1. Primary\nDo it" None"###]
+        );
+    }
+
+    #[test]
+    fn a_compaction_still_running_when_the_session_ends_is_unfinished() {
+        let mut transcript = fold(&[compaction(0, json!({"status": "in_progress"}))]);
+        transcript.end();
+        assert_eq!(
+            outline(transcript.blocks()),
+            [r#"compaction Unfinished "" None"#]
+        );
+    }
+
+    #[test]
+    fn a_notice_has_its_severity_title_and_description() {
+        let transcript = fold(&[
+            limit_notice(0),
+            update(
+                1,
+                json!({"sessionUpdate": "notice", "severity": "_urgent", "title": "Moved", "description": "To another model"}),
+            ),
+        ]);
+        assert_eq!(
+            outline(transcript.blocks()),
+            [
+                "notice Error You've hit your 5-hour limit · resets 1:10am (Europe/Berlin) None",
+                r#"notice Other("_urgent") Moved Some("To another model")"#,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_compaction_and_a_notice_leave_the_turn_and_the_agents_words_as_they_are() {
+        let asides = || {
+            [
+                compaction(5, json!({"status": "completed"})),
+                limit_notice(5),
+            ]
+        };
+        let idle = |seconds| {
+            update(
+                seconds,
+                json!({"sessionUpdate": "state_update", "state": "idle", "stopReason": "end_turn"}),
+            )
+        };
+        // Outside a turn they open none.
+        let mut transcript = fold(&asides());
+        assert!(matches!(transcript.now(), Now::Idle));
+        transcript.push(&idle(6));
+        assert_eq!(transcript.blocks().len(), 2);
+
+        // In one, before the agent answers and after, it goes on until the agent is idle.
+        let mut transcript = fold(&[prompt(0, "1", "Do it"), limit_notice(1)]);
+        assert!(matches!(transcript.now(), Now::Thinking));
+        transcript.push(&message(2, "Done."));
+        for aside in asides() {
+            transcript.push(&aside);
+        }
+        assert!(matches!(transcript.now(), Now::Thinking));
+        transcript.push(&idle(10));
+        let kinds: Vec<String> = outline(transcript.blocks())
+            .iter()
+            .map(|line| line.split(' ').next().unwrap().to_owned())
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                "Brief:",
+                "notice",
+                "answer",
+                "Message:",
+                "compaction",
+                "notice",
+                "footer"
+            ]
+        );
+        assert!(matches!(
+            transcript.blocks().last(),
+            Some(Block::Footer { elapsed: Some(elapsed), .. }) if elapsed.as_secs() == 10
+        ));
     }
 }

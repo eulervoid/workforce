@@ -5,6 +5,10 @@
 //! its permission request and its result. A call still open when the reader catches up shows as a
 //! running line first, and again when what that line says changes: an agent often names its command
 //! only after the call started.
+//!
+//! A compaction prints once, with what the agent reported of it, before whatever comes after it.
+//! When that comes while it still runs, or the reader catches up, its line says so, and it prints
+//! again when it says something new.
 
 use std::collections::HashMap;
 
@@ -13,7 +17,7 @@ use jiff::{SignedDuration, Timestamp};
 use wf_harness::TranscriptEntry;
 
 use super::layout::Spacing;
-use super::{Block, Format, Layout, Transcript, Verbosity};
+use super::{Block, Compaction, Format, Layout, Transcript, Verbosity};
 
 /// How long agent text may wait for the rest of its paragraph before it is printed anyway.
 const STALL: SignedDuration = SignedDuration::from_secs(1);
@@ -40,6 +44,8 @@ pub struct Printer {
     printed_prose: Option<(usize, usize)>,
     /// The running line of each open call as it went out last, so each is shown once.
     shown: HashMap<String, String>,
+    /// Each compaction as it went out last, and its text, by the index of its block.
+    shown_compactions: HashMap<usize, (Compaction, String)>,
 }
 
 impl Printer {
@@ -57,6 +63,7 @@ impl Printer {
             last: Spacing::Nothing,
             printed_prose: None,
             shown: HashMap::new(),
+            shown_compactions: HashMap::new(),
         }
     }
 
@@ -85,7 +92,7 @@ impl Printer {
     /// that waited too long for the rest of its paragraph, and the calls that are still open.
     /// Call it whenever the transcript has no more lines for now.
     pub fn caught_up(&mut self, now: Timestamp) -> String {
-        let mut out = String::new();
+        let mut out = self.compactions(self.printed);
         if self
             .transcript
             .open_prose()
@@ -102,20 +109,24 @@ impl Printer {
     pub fn finish(&mut self, session: Session) -> String {
         match session {
             Session::Live => {
-                let mut out = self.open_prose();
+                let mut out = self.compactions(self.printed);
+                out.push_str(&self.open_prose());
                 out.push_str(&self.open_calls());
                 out
             }
             Session::Ended => {
                 self.transcript.end();
-                self.new_blocks()
+                let mut out = self.new_blocks();
+                out.push_str(&self.compactions(self.printed));
+                out
             }
         }
     }
 
     fn new_blocks(&mut self) -> String {
         let mut out = String::new();
-        for block in &self.transcript.blocks()[self.printed..] {
+        for index in self.printed..self.transcript.blocks().len() {
+            let block = &self.transcript.blocks()[index];
             let text = match block {
                 Block::Prose {
                     kind,
@@ -145,16 +156,43 @@ impl Printer {
                 | Block::Plan(_)
                 | Block::Error { .. }
                 | Block::Footer { .. }
-                | Block::Changes { .. } => self.layout.block(block),
+                | Block::Changes { .. }
+                | Block::Notice { .. } => self.layout.block(block),
+                // Printed before the next block, as more may be reported of it until then.
+                Block::Compaction(_) => continue,
             };
             if text.is_empty() {
                 continue;
             }
-            out.push_str(self.last.before(block.opens()));
+            let (opens, leaves) = (block.opens(), block.leaves());
+            out.push_str(&self.compactions(index));
+            out.push_str(self.last.before(opens));
             out.push_str(text.as_str());
-            self.last = block.leaves();
+            self.last = leaves;
         }
         self.printed = self.transcript.blocks().len();
+        out
+    }
+
+    /// The compactions among the first `end` blocks that say something new.
+    fn compactions(&mut self, end: usize) -> String {
+        let mut out = String::new();
+        for (index, compaction) in self.transcript.compactions() {
+            let shown = self.shown_compactions.get(&index);
+            if index >= end || shown.is_some_and(|(shown, _)| shown == compaction) {
+                continue;
+            }
+            let block = &self.transcript.blocks()[index];
+            let text = self.layout.block(block).as_str().to_owned();
+            // While it runs, its line is the same whatever came of the summary.
+            if shown.is_none_or(|(_, shown)| *shown != text) {
+                out.push_str(self.last.before(block.opens()));
+                out.push_str(&text);
+                self.last = block.leaves();
+            }
+            self.shown_compactions
+                .insert(index, (compaction.clone(), text));
+        }
         out
     }
 
@@ -983,6 +1021,103 @@ coder  00:00
         assert!(
             output.contains("  - @ada: Use humantime\n  Continue.\n"),
             "{output}"
+        );
+    }
+
+    fn compaction(seconds: i64, fields: Value) -> TranscriptEntry {
+        let mut fields = fields;
+        fields["sessionUpdate"] = "compaction_update".into();
+        fields["compactionId"] = "96deb2fa".into();
+        update(seconds, fields)
+    }
+
+    fn compacted(seconds: i64, lines: usize) -> TranscriptEntry {
+        let summary: String = (1..=lines).map(|line| format!("kept {line}\n")).collect();
+        compaction(
+            seconds,
+            serde_json::json!({"status": "completed", "summary": [{"type": "text", "text": summary}]}),
+        )
+    }
+
+    #[test]
+    fn a_compaction_prints_once_with_its_summary_abridged_or_in_full() {
+        let entries = [
+            said(0, "a", "Reading."),
+            compaction(1, serde_json::json!({"status": "in_progress"})),
+            compacted(2, 30),
+            compaction(2, serde_json::json!({"status": "completed"})),
+            said(3, "b", "Going on."),
+        ];
+        let abridged = render_all(
+            &mut renderer(Format::Raw, Verbosity::Abridged, 60),
+            &entries,
+        );
+        assert!(
+            abridged.contains("  Reading.\n\n  ✓ context compacted\n      kept 1\n"),
+            "{abridged}"
+        );
+        assert!(
+            abridged.contains("… 20 lines hidden") && !abridged.contains("kept 15"),
+            "{abridged}"
+        );
+        assert!(
+            abridged.ends_with("      kept 30\n\n  Going on.\n"),
+            "{abridged}"
+        );
+        assert_eq!(abridged.matches("compact").count(), 1, "{abridged}");
+        let full = render_all(&mut renderer(Format::Raw, Verbosity::Full, 60), &entries);
+        assert!(
+            full.contains("kept 15") && !full.contains("hidden"),
+            "{full}"
+        );
+    }
+
+    #[test]
+    fn a_compaction_that_runs_says_so_once_and_then_how_it_ended() {
+        let mut renderer = renderer(Format::Raw, Verbosity::Abridged, 60);
+        renderer.render(&compaction(0, serde_json::json!({"status": "in_progress"})));
+        assert_eq!(renderer.caught_up(at(0)), "  … compacting the context\n");
+        renderer.render(&update(
+            1,
+            serde_json::json!({"sessionUpdate": "compaction_summary_chunk", "compactionId": "96deb2fa",
+                "content": {"type": "text", "text": "kept"}}),
+        ));
+        assert_eq!(renderer.caught_up(at(1)), "");
+        renderer.render(&compaction(
+            2,
+            serde_json::json!({"status": "failed", "summary": null, "error": "Out of tokens"}),
+        ));
+        assert_eq!(
+            renderer.caught_up(at(2)),
+            "\n  ✗ compacting the context failed\n    Out of tokens\n"
+        );
+        assert_eq!(renderer.finish(Session::Ended), "");
+    }
+
+    #[test]
+    fn a_notice_names_its_severity_and_shows_whole() {
+        let notice = |severity: &str, title: &str, description: Value| {
+            update(
+                0,
+                serde_json::json!({"sessionUpdate": "notice", "severity": severity, "title": title, "description": description}),
+            )
+        };
+        let output = render_all(
+            &mut renderer(Format::Raw, Verbosity::Abridged, 40),
+            &[
+                notice(
+                    "error",
+                    "You've hit your 5-hour limit · resets 1:10am (Europe/Berlin)",
+                    Value::Null,
+                ),
+                notice("warning", "Slow", "The provider is busy".into()),
+                notice("info", "Updated", Value::Null),
+                notice("_urgent", "Moved", Value::Null),
+            ],
+        );
+        assert_eq!(
+            output,
+            "  ✗ error  You've hit your 5-hour limit\n           · resets 1:10am (Europe/\n           Berlin)\n\n  ! warning  Slow\n    The provider is busy\n\n  · info  Updated\n\n  · _urgent  Moved\n"
         );
     }
 }
