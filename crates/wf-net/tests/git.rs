@@ -170,6 +170,38 @@ async fn a_fetch_where_nothing_moves_is_given_up_and_the_process_is_waited_for()
     assert!(matches!(fetched, Err(GitError::Silent(_))), "{fetched:?}");
 }
 
+/// A process that does not exit, whatever happens to its input and output.
+struct Stuck;
+
+impl GitSource for Stuck {
+    fn upload_pack(&self, _: WorkforceId) -> BoxFuture<Result<GitProcess, SourceError>> {
+        Box::pin(async {
+            Ok(GitProcess {
+                input: Box::new(tokio::io::sink()),
+                output: Box::new(tokio::io::empty()),
+                finished: Box::pin(std::future::pending()),
+            })
+        })
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_process_that_does_not_exit_after_the_fetch_is_given_up() {
+    let fixture = Fixture::new(1);
+    let request = GitRequest {
+        workforce: fixture.workforce(),
+    };
+    let (initiator, responder) = tokio::io::duplex(1024);
+    drop(initiator);
+    let served = tokio::time::timeout(
+        SILENCE * 10,
+        git_respond(responder, request, &Stuck, SILENCE),
+    )
+    .await
+    .expect("it is given up");
+    assert!(matches!(served, Err(GitError::Silent(_))), "{served:?}");
+}
+
 fn replica(fixture: &Fixture) -> SharedReplica<RedbStore> {
     let mut replica = Replica::open(RedbStore::in_memory().unwrap(), fixture.workforce()).unwrap();
     replica.receive(fixture.genesis.clone()).unwrap();

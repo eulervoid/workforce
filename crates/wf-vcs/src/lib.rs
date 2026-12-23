@@ -13,6 +13,7 @@ mod item_refs;
 mod origin;
 pub mod signing;
 mod snapshot;
+mod stop;
 mod target_standing;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
@@ -36,6 +37,7 @@ pub use snapshot::{
     record_start, show_snapshot_diff, snapshot_changes, snapshot_diff, snapshot_diff_with,
     snapshot_repository, snapshots, started_on, take_snapshot,
 };
+pub use stop::{StopOnDrop, Stoppable};
 pub use target_standing::{
     TargetStanding, TargetTips, fast_forward_target, push_target, target_standing, target_tips,
 };

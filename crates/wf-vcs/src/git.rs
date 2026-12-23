@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command};
 use std::str::FromStr;
 use std::sync::OnceLock;
 
@@ -10,6 +10,7 @@ use wf_core::id::TaskId;
 use wf_core::session::{CommitId, GitOid};
 
 use crate::diff;
+use crate::transfer::Bridge;
 use crate::{
     CommitSigning, DirtyCheckout, MergeOutcome, MergeTree, Pager, Rebase, StoppedRebase, VcsError,
     Work, item_branch,
@@ -176,7 +177,38 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    spawn_inheriting(directory, environment, args, None)
+    let args: Vec<S> = args.into_iter().collect();
+    let child = piped(directory, environment, &args)
+        .spawn()
+        .map_err(VcsError::Spawn)?;
+    finished(child, &args)
+}
+
+/// `git` with `args`, its output piped, as [`spawn`] runs it.
+fn piped<S: AsRef<OsStr>>(directory: &Path, environment: &[(&str, &str)], args: &[S]) -> Command {
+    use std::process::Stdio;
+    let mut command = git();
+    command
+        .args(args)
+        .envs(environment.iter().copied())
+        .current_dir(directory)
+        .env("LC_ALL", "C")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    command
+}
+
+/// Waits for `child`, which runs git with `args`, and reads what it said.
+fn finished<S: AsRef<OsStr>>(child: Child, args: &[S]) -> Result<Finished, VcsError> {
+    let output = child.wait_with_output().map_err(VcsError::Spawn)?;
+    Ok(Finished {
+        command: describe(args),
+        success: output.status.success(),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    })
 }
 
 /// The descriptor number a command run by git finds the bridge on: the one descriptor, beside
@@ -203,46 +235,29 @@ pub fn inherit_as_bridge(command: &mut Command, source: std::os::fd::RawFd) {
     }
 }
 
-/// Like [`spawn`], with `inherit` as descriptor [`BRIDGE_DESCRIPTOR`] of git and so of what git
-/// runs. Nothing else can reach it, as no path leads to it. This process closes its copy once git
-/// is started.
-pub(crate) fn spawn_inheriting<I, S>(
+/// Like [`spawn`], with the descriptor of `bridge` as descriptor [`BRIDGE_DESCRIPTOR`] of git and so
+/// of what git runs, and stopped as `bridge` says. Nothing else can reach the descriptor, as no path
+/// leads to it. This process closes its copy once git is started.
+pub(crate) fn spawn_with_bridge<S: AsRef<OsStr>>(
     directory: &Path,
-    environment: &[(&str, &str)],
-    args: I,
-    inherit: Option<std::os::fd::OwnedFd>,
-) -> Result<Finished, VcsError>
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<OsStr>,
-{
+    args: &[S],
+    bridge: Bridge,
+) -> Result<Finished, VcsError> {
     use std::os::fd::AsRawFd;
-    use std::process::Stdio;
-    let args: Vec<S> = args.into_iter().collect();
-    let mut command = git();
-    command
-        .args(&args)
-        .envs(environment.iter().copied())
-        .current_dir(directory)
-        .env("LC_ALL", "C")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if let Some(descriptor) = &inherit {
+    let mut command = piped(directory, &[], args);
+    if let Some(descriptor) = &bridge.descriptor {
         // It runs after the closing of every descriptor above 2 on exec, so the one it makes is
         // the only one git inherits.
         inherit_as_bridge(&mut command, descriptor.as_raw_fd());
     }
-    let child = command.spawn().map_err(VcsError::Spawn)?;
-    drop(inherit);
-    let output = child.wait_with_output().map_err(VcsError::Spawn)?;
-    Ok(Finished {
-        command: describe(&args),
-        success: output.status.success(),
-        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-    })
+    let child = bridge
+        .stoppable
+        .start(&mut command)
+        .map_err(VcsError::Spawn)?;
+    drop(bridge.descriptor);
+    let finished = finished(child, args);
+    bridge.stoppable.ended();
+    finished
 }
 
 /// Like [`spawn`], with `input` on the standard input of git.

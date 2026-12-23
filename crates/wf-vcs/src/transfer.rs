@@ -8,7 +8,7 @@ use std::process::{Child, Stdio};
 use wf_core::session::CommitId;
 
 use crate::git::git;
-use crate::{GitCli, VcsError};
+use crate::{GitCli, Stoppable, VcsError};
 
 /// Escapes `word` for the command of an `ext::` URL, where a space separates words and `%`
 /// starts a sequence.
@@ -28,6 +28,8 @@ pub struct Bridge {
     /// A descriptor the program finds as [`crate::BRIDGE_DESCRIPTOR`] and talks to this process
     /// over. No path leads to it, so no other process can take the place of the program on it.
     pub descriptor: Option<OwnedFd>,
+    /// What stops git and the program, should the program not end once its descriptor does.
+    pub stoppable: Stoppable,
 }
 
 impl GitCli {
@@ -38,8 +40,11 @@ impl GitCli {
     /// a ref reaches it or not: everything in wf's repository is shared with the workforce. The
     /// server sets the version, as a client behind an `ext::` bridge cannot ask for one; git
     /// fetching follows what the server speaks.
-    pub fn spawn_upload_pack(&self) -> Result<Child, VcsError> {
-        git()
+    ///
+    /// Whoever waits for it says so with [`Stoppable::ended`].
+    pub fn spawn_upload_pack(&self, stoppable: &Stoppable) -> Result<Child, VcsError> {
+        let mut command = git();
+        command
             .args(["upload-pack", "--strict"])
             .arg(&self.repository)
             .env("LC_ALL", "C")
@@ -47,9 +52,8 @@ impl GitCli {
             .env("GIT_PROTOCOL", "version=2")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(VcsError::Spawn)
+            .stderr(Stdio::null());
+        stoppable.start(&mut command).map_err(VcsError::Spawn)
     }
 
     /// Whether this repository has the commit.
@@ -160,7 +164,7 @@ impl GitCli {
             &url,
             what,
         ];
-        crate::git::spawn_inheriting(&self.repository, &[], args, bridge.descriptor)?.ok()?;
+        crate::git::spawn_with_bridge(&self.repository, &args, bridge)?.ok()?;
         Ok(())
     }
 }
@@ -222,7 +226,7 @@ mod tests {
                         .success()
                 );
             }
-            let mut upload_pack = server.spawn_upload_pack().unwrap();
+            let mut upload_pack = server.spawn_upload_pack(&Stoppable::default()).unwrap();
             let mut input = upload_pack.stdin.take().unwrap();
             let mut output = upload_pack.stdout.take().unwrap();
             let (ended_sender, ended) = std::sync::mpsc::channel();
@@ -264,6 +268,7 @@ mod tests {
                     ),
                 ],
                 descriptor: None,
+                stoppable: Stoppable::default(),
             }
         }
 
@@ -462,6 +467,51 @@ mod tests {
         assert!(served.server.has_commit(served.second).unwrap());
         let unknown = CommitId::Git(wf_core::session::GitOid::from_bytes([9; 20]));
         assert!(!served.server.has_commit(unknown).unwrap());
+    }
+
+    #[test]
+    fn a_fetch_whose_bridge_does_not_end_is_stopped_and_does_not_start_once_it_was() {
+        let served = served();
+        let into = fetcher(served.repository.root.path());
+        let started = served.repository.root.path().join("started");
+        let bridge = |stoppable| Bridge {
+            command: vec![
+                "sh".into(),
+                "-c".into(),
+                format!("touch {} && exec sleep 120", started.display()),
+            ],
+            descriptor: None,
+            stoppable,
+        };
+        let (stop, stoppable) = crate::StopOnDrop::new();
+        let (sender, fetched) = std::sync::mpsc::channel();
+        std::thread::spawn({
+            let (into, bridge) = (into.clone(), bridge(stoppable.clone()));
+            let commit = served.second;
+            move || sender.send(into.fetch_commit(bridge, commit))
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !started.exists() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the bridge does not start"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        drop(stop);
+        let fetched = fetched
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .expect("the fetch ends once it is stopped");
+        assert!(fetched.is_err());
+
+        std::fs::remove_file(&started).unwrap();
+        let (stop, stoppable) = crate::StopOnDrop::new();
+        drop(stop);
+        assert!(
+            into.fetch_commit(bridge(stoppable), served.second).is_err(),
+            "stopped before it started"
+        );
+        assert!(!started.exists());
     }
 
     #[test]
