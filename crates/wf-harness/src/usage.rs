@@ -37,7 +37,7 @@ use crate::transcript::{Direction, TranscriptEntry};
 
 /// The version of the counting below. Counting the same transcript in another way, such as after
 /// a fix, takes a higher one, so that daemons count the sessions an older one counted again.
-pub const COUNTING: u32 = 4;
+pub const COUNTING: u32 = 5;
 
 mod command;
 pub use command::WF_COMMAND_GROUPS;

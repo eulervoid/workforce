@@ -12,6 +12,9 @@ use tracing::instrument::WithSubscriber;
 use wf_core::event::{CheckOutcome, CheckStage, EventBody};
 use wf_core::lifecycle::AfterStop;
 use wf_core::name::HarnessName;
+use wf_core::session::EndReason;
+use wf_core::testing::{count_time, count_usage, end_session, start_session as session_started};
+use wf_core::usage::{ToolTime, Usage};
 use wf_daemon::{Daemon, Intervals, Launch};
 use wf_harness::AcpAgentConfig;
 use wf_net::Network;
@@ -1056,6 +1059,59 @@ wf work release --note \"done\"
     assert_eq!(body["usage"]["turns"], 2, "{body}");
     assert_eq!(body["usage"]["cost"]["USD"], 400_000, "{body}");
     assert_eq!(body["usage"]["tokens"][0]["tokens"]["input"], 150, "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_an_older_wf_counted_gets_the_names_of_its_commands_from_the_next_daemon() {
+    let setup = World::without_daemon(&[("coder", "")]);
+    let item = setup.wf.add(&["--title", "Count me again"]);
+    let session = setup
+        .wf
+        .author(session_started("coder", item.parse().unwrap()))
+        .id()
+        .into();
+    setup.wf.author(end_session(session, EndReason::Released));
+    let older = wf_harness::usage::COUNTING - 1;
+    setup.wf.author(count_usage(
+        session,
+        Usage {
+            counting: older,
+            turns: 1,
+            turn_time_ms: 60_000,
+            tool_calls: 1,
+            ..Usage::default()
+        },
+    ));
+    setup.wf.author(count_time(
+        session,
+        ToolTime {
+            counting: older,
+            total_ms: 50_000,
+            by_command: [("for; do; done".to_owned(), 50_000)].into(),
+            ..ToolTime::default()
+        },
+    ));
+    let (_, workforce) = wf_cli::workspace::require_workforce(&setup.wf.repository).unwrap();
+    let transcript =
+        wf_daemon::DataDir::new(setup.wf.data.join("workforce")).transcript(&workforce, session);
+    std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    let lines = [
+        r#"{"at":"2026-11-18T12:00:00Z","direction":"to_agent","message":{"id":"1","method":"session/prompt","params":{"prompt":[]}}}"#,
+        r#"{"at":"2026-11-18T12:00:05Z","direction":"from_agent","message":{"method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"a","kind":"execute","rawInput":{"command":"for c in a b; do cargo test -p $c; done"}}}}}"#,
+        r#"{"at":"2026-11-18T12:00:55Z","direction":"from_agent","message":{"method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"a","status":"completed"}}}}"#,
+        r#"{"at":"2026-11-18T12:01:00Z","direction":"from_agent","message":{"id":"1","result":{}}}"#,
+    ];
+    std::fs::write(&transcript, lines.join("\n")).unwrap();
+    let shown = |wf: &Sandbox| wf.run(&["task", "show", short(&item)]);
+    let before = shown(&setup.wf);
+    assert!(before.contains("(for; do; done 50.0s)"), "{before}");
+
+    let world = setup.start_daemon().await;
+    world
+        .wait("the new names of the commands", |world| {
+            shown(&world.wf).contains("(cargo test 50.0s)")
+        })
+        .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
