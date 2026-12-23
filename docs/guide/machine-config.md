@@ -166,13 +166,13 @@ was tried, and nothing on x86.
   Docker and of your systemd, and have them copy wf's keys. Fence has no way to deny this, so the
   sandbox fails the probe.
 * **nono comes in two variants**, which `isolate` in the script chooses. With `yes`, agents have a
-  localhost and a `/tmp` of their own, except for their `TMPDIR`: tests can listen on any port, and servers on your localhost
-  are out of reach. It needs user namespaces, which Ubuntu gives only programs with an AppArmor
-  profile. With `no`, they share your `/tmp` and your localhost, on which they can listen on ports
-  1024 to 65535 they name; a test that asks the system for a free port (port 0) fails. `auto`, the
-  default, takes `yes` where nono can start that way, and `wf sandbox init` and `check` say so when it
-  cannot. For the profile, save this as `/etc/apparmor.d/nono`, with the path of your nono, and run
-  `sudo apparmor_parser -r /etc/apparmor.d/nono`:
+  localhost and a `/tmp` of their own, except for their `TMPDIR`: tests can listen on any port, and
+  servers on your localhost are out of reach. It needs user namespaces, which Ubuntu gives only
+  programs with an AppArmor profile. With `no`, they share your `/tmp` and your localhost, on which
+  they can listen on ports 1024 to 65535 they name; a test that asks the system for a free port
+  (port 0) fails. `auto`, the default, takes `yes` where nono can start that way, and `wf sandbox
+  init` and `check` say so when it cannot. For the profile, save this as `/etc/apparmor.d/nono`,
+  with the path of your nono, and run `sudo apparmor_parser -r /etc/apparmor.d/nono`:
 
   ```text
   abi <abi/4.0>,
