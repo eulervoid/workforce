@@ -406,8 +406,9 @@ pub enum CommentKind {
     /// result failed, one per failed run. Counted by [`State::failed_check_runs`](crate::state::State), and otherwise
     /// a change request.
     CheckFailure,
-    /// The message of the one commit the work lands as when the policy squashes, which the agent
-    /// gives as it submits. It holds up nothing.
+    /// The message the agent gives as it submits, for a history that is not made from the task:
+    /// of the one commit the work lands as when the policy squashes, and the text of a pull
+    /// request that does not name its task. It holds up nothing.
     CommitMessage,
 }
 

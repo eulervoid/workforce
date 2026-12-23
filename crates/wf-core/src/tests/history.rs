@@ -2,10 +2,10 @@
 //! messages of what lands.
 
 use crate::event::{CommentKind, Commented, EventBody};
-use crate::history::WrittenCommit;
+use crate::history::{WrittenCommit, unnamed_branch};
 use crate::id::{CommentId, HashId, SessionId, TaskId};
 use crate::item::Task;
-use crate::session::{CommitId, GitOid};
+use crate::session::{CommitId, GitOid, Verdict};
 use crate::state::{State, Trust};
 use crate::testing::*;
 
@@ -307,4 +307,107 @@ fn the_message_of_a_submission_is_that_of_the_session_that_submitted_last() {
         scene.state.commit_message_comment(scene.task),
         Some(written)
     );
+}
+
+#[test]
+fn a_branch_that_does_not_name_its_task_has_the_words_of_the_title_it_was_created_with() {
+    let task = |byte| TaskId::from_bytes([byte; 32]);
+    let words = |title: &str| {
+        let name = unnamed_branch(task(1), title);
+        let (words, suffix) = name.rsplit_once('-').unwrap();
+        assert_eq!(suffix.len(), 6, "{name}");
+        assert!(!name.contains(&HashId::short(&task(1))), "{name}");
+        words.to_string()
+    };
+    assert_eq!(words("Parse durations: `1h 30m`"), "parse-durations-1h-30m");
+    assert_eq!(
+        words("wf blame, after #k3f7ab/c7f2 and @ada/coder: Größe"),
+        "blame-after-and-grosse"
+    );
+    assert_eq!(words("#k3f7ab"), "change");
+    assert_eq!(words("wf"), "change");
+    let long = words(&"several words ".repeat(20));
+    assert!(long.len() <= 50, "{long}");
+    assert!(
+        long.split('-')
+            .all(|word| ["several", "words"].contains(&word)),
+        "only whole words: {long}"
+    );
+
+    assert_eq!(
+        unnamed_branch(task(1), "Parse"),
+        unnamed_branch(task(1), "Parse")
+    );
+    assert_ne!(
+        unnamed_branch(task(1), "Parse"),
+        unnamed_branch(task(2), "Parse"),
+        "two tasks with the same title"
+    );
+}
+
+/// The title and body of the pull request of the task of `scene` once `@ada/coder` and the
+/// founder approved it.
+fn pull_request(scene: &mut Scene, written: Option<&str>) -> (String, String) {
+    let reviewed = CommitId::Git(GitOid::from_bytes([7; 20]));
+    let end = submit_session(scene.session, reviewed);
+    scene.fixture.apply(&mut scene.state, 0, 2_000, end);
+    let session: SessionId = scene
+        .fixture
+        .apply(
+            &mut scene.state,
+            0,
+            2_100,
+            start_review("coder", scene.task, reviewed),
+        )
+        .id()
+        .into();
+    let agent = scene.fixture.agent_actor("coder", session);
+    for (at, by) in [(2_200, agent), (2_300, scene.fixture.founder_actor())] {
+        let approved = verdict(scene.task, reviewed, Verdict::Approve);
+        let written = scene.fixture.author_as(&scene.state, 0, by, at, approved);
+        scene.state.receive(written, Trust::Untrusted).unwrap();
+    }
+    let text = scene
+        .state
+        .pull_request_text(scene.task(), reviewed, BRANCH, written);
+    (text.title, text.body)
+}
+
+#[test]
+fn a_pull_request_names_its_task_and_who_approved_it_unless_the_history_does_not() {
+    let title = |_: &str| "Units, as @ada/coder said".to_string();
+    let mut named = scene("agent", "included", title);
+    let (heading, body) = pull_request(&mut named, None);
+    assert_eq!(
+        heading,
+        format!("#{}: Units, as @ada/coder said", named.id())
+    );
+    assert!(body.contains("approved in wf by @ada"), "{body}");
+    assert!(body.contains("@ada/coder"), "{body}");
+
+    let mut without_agents = scene("principal", "included", title);
+    let (heading, body) = pull_request(&mut without_agents, None);
+    assert_eq!(heading, format!("#{}: Units, as said", without_agents.id()));
+    assert!(body.contains("approved in wf by @ada."), "{body}");
+    assert!(!body.contains("coder"), "{body}");
+}
+
+#[test]
+fn a_pull_request_that_does_not_name_its_task_says_what_the_agent_wrote_for_it() {
+    let mut scene = scene("principal", "omitted", |other| format!("Units (#{other})"));
+    let written = "Parse units\n\nOne was not enough.\n\n- `1h`\n";
+    let (title, body) = pull_request(&mut scene, Some(written));
+    assert_eq!(
+        (title.as_str(), body.as_str()),
+        ("Parse units", "One was not enough.\n\n- `1h`")
+    );
+    let reviewed = CommitId::Git(GitOid::from_bytes([7; 20]));
+    let text = |written| {
+        let text = scene
+            .state
+            .pull_request_text(scene.task(), reviewed, BRANCH, written);
+        (text.title, text.body)
+    };
+    // Submitted before the policy left tasks out.
+    assert_eq!(text(None), ("Units".to_string(), String::new()));
 }
