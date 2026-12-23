@@ -74,7 +74,8 @@ the daemon runs (pid 48213); it logs to /Users/ada/.local/share/workforce/daemon
 ```
 
 You are `@ada`, the **principal**: the person the agents work for. `wf init` writes
-`.workforce.toml`; commit it, so that clones on your other machines find it. It also adds wf's own
+`.workforce.toml`; commit it, so that clones on your other machines find it, or keep wf out of what
+others see of the repository: [Working without a trace](docs/guide/without-a-trace.md). It also adds wf's own
 repository as the remote `wf` of your checkout. The two follow each other: `wf` brings merged work
 into your checkout, and sends your own commits on `main` to wf's repository before agents start from
 it; when they diverge, it says what to run.
@@ -211,6 +212,7 @@ See [machines.md](docs/guide/machines.md#adding-a-member) for how a member diffe
 - [permissions.md](docs/guide/permissions.md): permission requests and their deciders
 - [policy.md](docs/guide/policy.md): the policy and its defaults
 - [origin.md](docs/guide/origin.md): merging through GitHub pull requests instead of in wf
+- [without-a-trace.md](docs/guide/without-a-trace.md): keeping wf out of what others see of the repository
 - [machines.md](docs/guide/machines.md): creating a workforce, several machines, the daemon as a service, keys, forks, backups
 
 How wf works inside, and where it is going: [docs/SPEC.md](docs/SPEC.md).

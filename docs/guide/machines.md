@@ -19,6 +19,7 @@ wf init --interactive            # asks for the name, and which agents to define
 | `--interactive`, `-i` | asks for the name and for which of the harnesses it finds to define agents, with their permissions and model |
 | `--handle` | your handle, the `ada` in `@ada`; `$USER` when left out |
 | `--device-name` | what this machine is called in `wf device list`; its host name when left out |
+| `--without-trace` | keeps wf, its tasks and its agents out of what others see: [Working without a trace](without-a-trace.md) |
 
 Your other machines and other people join this workforce, as below; they do not run `wf init`.
 

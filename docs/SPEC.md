@@ -128,7 +128,7 @@ harnesses inherit it rather than the 256 a macOS terminal gives; it logs a warni
 | `<wf>/prepare-logs/` | the output of the machine config's `[prepare]` command, per session |
 | `<wf>/sandbox/`, `judges/`, `announced.json` | sandbox profiles, agent deciders, notified inbox entries |
 | `$XDG_CONFIG_HOME/workforce/config.toml` | the machine config (section 13) |
-| `.workforce.toml` in the repository | only the workforce id, committed so clones find it |
+| `.workforce.toml` in the repository | only the workforce id, committed so clones find it, or ignored where the repository should not name wf |
 
 ### Socket
 
@@ -183,7 +183,7 @@ Attribution: principal → agent → session → device signature. Actors show a
 and `@daemon`.
 
 * **Workforce id**: the hash of the genesis event. It identifies but grants nothing, so it is
-  committed in `.workforce.toml`.
+  committed in `.workforce.toml`, unless the principal keeps wf out of the repository.
 
 ### Who the daemon acts for
 
@@ -2580,7 +2580,9 @@ prose are not found; the guide says so.
 policy and the principal as founder (handle `$USER` by default), a fresh principal key, a
 `DeviceProfile` (host name; hardware `os:…, arch:…`) and `.workforce.toml`. It lists the harnesses
 found on `PATH` with the `wf agent add` command for each, and defines no agent; `wf init -i` asks for
-the name and which agents to define. The CLI keeps what is the principal's (the dialog, the principal
+the name and which agents to define. With `--without-trace` the policy starts with `attribution =
+"principal"`, `landing = "commits"` and `task_reference = "omitted"` (section 10); it is refused where
+`merge_signing = "device"`, as applying such a policy is. The CLI keeps what is the principal's (the dialog, the principal
 key, signing the `Genesis`, `.workforce.toml`); the device wraps the genesis, writes the log and makes
 wf's repository. When a daemon runs, it does that part (`Request::Found`) and serves the workforce at
 once; otherwise the CLI does it with the device key. Outside a git repository it warns: wf's repository

@@ -330,7 +330,8 @@ refused, with the commits, while a commit message still has it: a reference to a
 of the workforce, an agent's name, or the `Co-Authored-By` line a harness adds. `#123` of your issue
 tracker is fine. In mode `"origin"` that holds too, and pull requests follow the three keys: see
 [What a pull request shows](origin.md#what-a-pull-request-shows). What landed before you changed the
-policy stays as it is, and so does work that was submitted before.
+policy stays as it is, and so does work that was submitted before. To have others see nothing of wf at
+all, see [Working without a trace](without-a-trace.md).
 
 ## Claims
 
