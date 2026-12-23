@@ -18,7 +18,7 @@ pub enum Naming {
     Head { item: TaskId, session: SessionId },
     /// The commit an item in review was submitted at, which a review and the merge start on.
     Submitted { item: TaskId },
-    /// The tip of the target branch, the end of its chain in the log.
+    /// The tip of a target branch work still goes into, the end of its chain in the log.
     Target,
 }
 
@@ -79,8 +79,9 @@ pub struct ItemHeads {
 impl State {
     /// The commits that something on a device still needs: the heads of items that are not
     /// finished (the holder's, and the others' to keep apart), the commit an item in review
-    /// was submitted at, which its reviews and its merge start on, and the tip of the target. What finished items or heads
-    /// rewritten away once named, or verdicts on them, is not here: no device is asked for it.
+    /// was submitted at, which its reviews and its merge start on, and the tip of each target in
+    /// use. What finished items or heads rewritten away once named, or verdicts on them, is not
+    /// here: no device is asked for it.
     pub fn named_commits(&self) -> Vec<NamedCommit> {
         let mut named = Vec::new();
         for heads in self.item_heads().iter().filter(|heads| !heads.finished) {
@@ -112,7 +113,11 @@ impl State {
                 });
             }
         }
-        if let Some(tip) = self.target_tip() {
+        for tip in self
+            .targets_in_use()
+            .into_iter()
+            .filter_map(|target| self.target_tip(target))
+        {
             named.push(NamedCommit {
                 commit: tip.commit,
                 author: tip.device,

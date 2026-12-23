@@ -486,6 +486,8 @@ pub(super) fn activity_views(
                     BundleChange::Body(_) => "edited the body".to_string(),
                     BundleChange::Priority(Some(priority)) => format!("set priority {priority}"),
                     BundleChange::Priority(None) => "cleared the priority".to_string(),
+                    BundleChange::Target(Some(target)) => format!("target → {target}"),
+                    BundleChange::Target(None) => "target → the policy's".to_string(),
                 },
             ),
             Activity::Reviewed {
@@ -715,6 +717,8 @@ fn edit_summary(body: &Body, change: &Change) -> (String, Option<String>) {
         Change::RecoveryLevel(None) => "recovery → the policy's level for tasks".to_string(),
         Change::Bundle(Some(bundle)) => format!("put it in bundle {}", item_label(bundle)),
         Change::Bundle(None) => "took it out of its bundle".to_string(),
+        Change::Target(Some(target)) => format!("target → {target}"),
+        Change::Target(None) => "target → its bundle's or the policy's".to_string(),
         Change::StepDone { step, done } => {
             let verb = if *done { "checked" } else { "unchecked" };
             return match step_ref(body, *step) {

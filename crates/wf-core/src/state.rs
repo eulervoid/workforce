@@ -13,11 +13,11 @@ use crate::id::{BundleId, EventId, HashId, ItemId, SessionId, TaskId, WorkforceI
 use crate::identity::{Actor, AgentId, DeviceKey, InviteKey, PrincipalKey, Role};
 use crate::item::{Bundle, Item, Task, TaskEntry};
 use crate::name::{AgentName, Handle, HarnessName, Requirement};
-use crate::policy::{DEFAULT_POLICY_TOML, Policy, PolicyError, UnknownKey};
+use crate::policy::{BranchName, DEFAULT_POLICY_TOML, Policy, PolicyError, UnknownKey};
 use crate::remedy::Remedy;
-use crate::session::{AgentRoles, CommitId, Session, SessionRole};
+use crate::session::{AgentRoles, Session, SessionRole};
 use crate::sync::{FeedVersion, Versions};
-use crate::target::TargetMove;
+use crate::target::TargetChain;
 use crate::validate::Invalid;
 
 /// Events that wait for missing parents are capped so a malformed `deps` cannot grow memory forever.
@@ -31,7 +31,7 @@ pub const MAX_PENDING_BINDINGS: usize = 64;
 /// Bumped whenever the same log folds to another state than before: a body or a variant this
 /// version learned to read, a changed rule of admission or of the fold. A state folded under
 /// another version is folded again from the log.
-pub const FOLD_VERSION: u32 = 3;
+pub const FOLD_VERSION: u32 = 4;
 
 /// Whether an event's signatures still need checking. The store only holds verified events.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -323,14 +323,8 @@ pub(crate) struct Workforce {
     pub(crate) sessions: BTreeMap<SessionId, Session>,
     /// The ids of the sessions of each item, kept by the fold next to `sessions`.
     pub(crate) sessions_by_item: BTreeMap<TaskId, BTreeSet<SessionId>>,
-    /// Every move of the target branch that names the tip it moved from.
-    pub(crate) target_moves: BTreeMap<EventId, TargetMove>,
-    /// The moves of the target's chain, oldest first, made again by the fold from
-    /// `target_moves` whenever one is added.
-    pub(crate) target_chain: Vec<EventId>,
-    /// The `onto` of every move in `target_moves`, so that the fold sees at once whether a new
-    /// move only extends the chain.
-    pub(crate) target_moved_from: BTreeSet<CommitId>,
+    /// The chain of moves of each branch that was a target.
+    pub(crate) target_chains: BTreeMap<BranchName, TargetChain>,
     /// Every hold placed, by the id of its `HoldPlaced`; lifted ones stay, so a lift is admitted
     /// in any order.
     pub(crate) holds: BTreeMap<EventId, Hold>,

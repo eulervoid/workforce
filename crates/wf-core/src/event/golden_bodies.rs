@@ -120,7 +120,7 @@ fn a_new_golden_event_comes_with_a_new_fold_version() {
     );
 }
 
-const GOLDEN_FIXTURE: (u32, &str) = (3, "dbfie7occhj57nhhg6lrscdewgyabtam3hqdx2lu5mdmsnu57ugq");
+const GOLDEN_FIXTURE: (u32, &str) = (4, "lykjokosf5jc4vce72tqha5xx24myrktx5gelgfudm2bzosukaga");
 
 fn bodies() -> Vec<EventBody> {
     let principal = PrincipalSigner::from_bytes(&[1; 32]).unwrap();
@@ -223,6 +223,7 @@ fn bodies() -> Vec<EventBody> {
             recovery: Some(RecoveryLevelName::new("diagnose").unwrap()),
             bundle: Some(bundle),
             depends_on: vec![item],
+            target: Some(BranchName::new("release/2.0").unwrap()),
             state: TaskState::Draft,
         }),
         EventBody::TaskEdited(TaskEdited {
@@ -285,9 +286,11 @@ fn bodies() -> Vec<EventBody> {
             task: item,
             reviewed: commit,
             commit,
+            target: BranchName::new("main").unwrap(),
             onto: Some(commit),
         }),
         EventBody::TargetMoved(TargetMoved {
+            target: BranchName::new("main").unwrap(),
             commit,
             onto: commit,
         }),
@@ -434,6 +437,7 @@ fn bodies() -> Vec<EventBody> {
             title: "Several principals".into(),
             body: "The goal".into(),
             priority: Some(Priority::P1),
+            target: Some(BranchName::new("release/2.0").unwrap()),
             state: BundleState::Draft,
         }),
         EventBody::BundleEdited(BundleEdited {
@@ -442,6 +446,8 @@ fn bodies() -> Vec<EventBody> {
                 BundleChange::Title("new".into()),
                 BundleChange::Body("plan".into()),
                 BundleChange::Priority(None),
+                BundleChange::Target(Some(BranchName::new("release/2.0").unwrap())),
+                BundleChange::Target(None),
             ],
         }),
         EventBody::BundleMoved(BundleMoved {
@@ -451,7 +457,12 @@ fn bodies() -> Vec<EventBody> {
         }),
         EventBody::TaskEdited(TaskEdited {
             task: item,
-            changes: vec![Change::Bundle(Some(bundle)), Change::Bundle(None)],
+            changes: vec![
+                Change::Bundle(Some(bundle)),
+                Change::Bundle(None),
+                Change::Target(Some(BranchName::new("release/2.0").unwrap())),
+                Change::Target(None),
+            ],
         }),
     ]
 }

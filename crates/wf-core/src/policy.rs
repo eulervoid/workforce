@@ -164,7 +164,7 @@ impl std::fmt::Display for RemoteUrl {
 /// A local branch as git names it, such as `main` or `release/2.0`: what `git check-ref-format
 /// --branch` accepts. The target is given to `git` and `gh` as an argument, so a name such as
 /// `--force` would be read as an option, and one git refuses would fail every merge.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct BranchName(String);
 

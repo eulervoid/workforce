@@ -331,6 +331,7 @@ impl Planned {
             title: "Several principals".to_owned(),
             body: String::new(),
             priority: Some(Priority::P2),
+            target: None,
             state: BundleState::Open,
         }))
         .id()

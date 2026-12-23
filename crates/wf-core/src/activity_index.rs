@@ -49,7 +49,9 @@ impl ActivityIndex {
                     .iter()
                     .filter_map(|change| match change {
                         BundleChange::Body(body) => Some(body.as_str()),
-                        BundleChange::Title(_) | BundleChange::Priority(_) => None,
+                        BundleChange::Title(_)
+                        | BundleChange::Priority(_)
+                        | BundleChange::Target(_) => None,
                     })
                     .collect();
                 (!bodies.is_empty()).then(|| bodies.join("\n"))
@@ -68,7 +70,8 @@ impl ActivityIndex {
                         | Change::ReviewLevel(_)
                         | Change::StepDone { .. }
                         | Change::RecoveryLevel(_)
-                        | Change::Bundle(_) => None,
+                        | Change::Bundle(_)
+                        | Change::Target(_) => None,
                     })
                     .collect();
                 (!bodies.is_empty()).then(|| bodies.join("\n"))

@@ -382,7 +382,8 @@ impl Daemon {
         }
         self.ensure_bare_repository(workforce, &loaded.storage)
             .await;
-        let target = policy.merge.target.to_string();
+        let target_branch = policy.merge.target.clone();
+        let target = target_branch.to_string();
         let comment = |body: String| {
             self.author(
                 loaded,
@@ -430,7 +431,7 @@ impl Daemon {
         }
         let checks = policy.merge.checks.clone();
         let message = format!("Merge #{}: {}", HashId::short(&item), live.title());
-        let chain = state.chain_commits();
+        let chain = state.chain_commits(&target_branch);
         let open = state.after_failed_merge(item, MergeFailure::Conflict);
 
         // A merge that cannot be made leaves the item in `review`, where the session that did the
@@ -591,6 +592,7 @@ impl Daemon {
                         task: item,
                         reviewed: commit,
                         commit: merged,
+                        target: target_branch,
                         onto,
                     }),
                 )
@@ -1133,7 +1135,10 @@ mod cannot_merge_tests {
             })
             .await;
         assert_eq!(
-            state.target_tip().unwrap().cause,
+            state
+                .target_tip(&wf_core::testing::main_branch())
+                .unwrap()
+                .cause,
             wf_core::target::MoveCause::Merge { task: item }
         );
         assert!(scene.faults().cannot_merge.is_empty());

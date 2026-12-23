@@ -1,5 +1,5 @@
 use crate::claims::{Listener, Presence};
-use crate::event::{Event, EventBody};
+use crate::event::{BundleChange, Change, Event, EventBody};
 use crate::id::{EventId, TaskId};
 use crate::identity::Actor;
 use crate::item::{TaskEntry, TaskState};
@@ -66,7 +66,11 @@ fn merge_of(state: &State, item: TaskId) -> Option<ReviewStatus> {
 #[test]
 fn the_target_is_the_end_of_the_chain_of_moves() {
     let (fixture, mut state, task) = submitted();
-    assert_eq!(state.target(), None, "no move named a tip yet");
+    assert_eq!(
+        state.target_commit(&main_branch()),
+        None,
+        "no move named a tip yet"
+    );
     write(
         &fixture,
         &mut state,
@@ -74,7 +78,7 @@ fn the_target_is_the_end_of_the_chain_of_moves() {
         3_000,
         target_moved(commit(11), commit(10)),
     );
-    assert_eq!(state.target(), Some(commit(11)));
+    assert_eq!(state.target_commit(&main_branch()), Some(commit(11)));
     write(
         &fixture,
         &mut state,
@@ -82,8 +86,11 @@ fn the_target_is_the_end_of_the_chain_of_moves() {
         3_001,
         merged_onto(task, commit(1), commit(12), commit(11)),
     );
-    assert_eq!(state.target(), Some(commit(12)));
-    assert_eq!(state.target_tip().unwrap().cause, MoveCause::Merge { task });
+    assert_eq!(state.target_commit(&main_branch()), Some(commit(12)));
+    assert_eq!(
+        state.target_tip(&main_branch()).unwrap().cause,
+        MoveCause::Merge { task }
+    );
     // A merge that found the work landed already moved nothing.
     write(
         &fixture,
@@ -92,7 +99,7 @@ fn the_target_is_the_end_of_the_chain_of_moves() {
         3_002,
         merged(task, commit(1), commit(12)),
     );
-    assert_eq!(state.target(), Some(commit(12)));
+    assert_eq!(state.target_commit(&main_branch()), Some(commit(12)));
     assert_eq!(state.lost_moves(fixture.devices[0].key()).count(), 0);
 }
 
@@ -136,7 +143,7 @@ fn of_two_moves_onto_the_same_tip_the_earliest_wins_on_every_device() {
     let one = received(&state, &[&merge, &push, &after]);
     let other = received(&state, &[&push, &after, &merge]);
     assert_eq!(one, other);
-    assert_eq!(one.target(), Some(commit(12)));
+    assert_eq!(one.target_commit(&main_branch()), Some(commit(12)));
     let lost: Vec<EventId> = one
         .lost_moves(fixture.devices[0].key())
         .map(|step| step.event())
@@ -164,6 +171,159 @@ fn of_two_moves_onto_the_same_tip_the_earliest_wins_on_every_device() {
         target_moved(commit(15), commit(12)),
     );
     assert_eq!(rebased.lost_pushes(principal), []);
+}
+
+/// Moves of two branches from the same tip, by two devices at once, are no fork: each branch has a
+/// chain of its own.
+#[test]
+fn each_target_branch_has_its_own_chain_and_its_own_forks() {
+    let (fixture, mut state, task) = submitted();
+    let (main, release) = (main_branch(), branch("release"));
+    write(
+        &fixture,
+        &mut state,
+        0,
+        3_000,
+        target_moved(commit(11), commit(10)),
+    );
+    let released = write(
+        &fixture,
+        &mut state.clone(),
+        0,
+        4_000,
+        into_target(target_moved(commit(12), commit(11)), "release"),
+    );
+    let mut merging = state.clone();
+    let merge = write(
+        &fixture,
+        &mut merging,
+        1,
+        4_001,
+        merged_onto(task, commit(1), commit(13), commit(11)),
+    );
+    let one = received(&state, &[&released, &merge]);
+    assert_eq!(one, received(&state, &[&merge, &released]));
+    assert_eq!(one.target_commit(&main), Some(commit(13)));
+    assert_eq!(one.target_commit(&release), Some(commit(12)));
+    assert_eq!(one.target_commit(&branch("other")), None);
+    assert_eq!(
+        one.chain_commits(&release),
+        [commit(11), commit(12)].into(),
+        "without the commits only `main` was at"
+    );
+    assert!(!one.move_lost(released.id()) && !one.move_lost(merge.id()));
+    let live = one.live_tasks().find(|live| live.id() == task).unwrap();
+    assert_eq!(live.latest_merge().unwrap().target, main);
+
+    // The merge lost a fork of `main` to a push before it: the push to `release` stays. A later
+    // push that lost on `release` waits beside the one that lost on `main`.
+    let first = fixture.author_as(
+        &state,
+        0,
+        daemon(&fixture),
+        3_500,
+        target_moved(commit(14), commit(11)),
+    );
+    let mut both = received(&one, &[&first]);
+    fixture.apply(&mut both, 1, 5_000, moved(task, TaskState::Done));
+    let there = everyone_there(&fixture);
+    let device = fixture.devices[1].key();
+    assert_eq!(both.target_commit(&main), Some(commit(14)));
+    assert_eq!(both.target_commit(&release), Some(commit(12)));
+    assert_eq!(both.lost_merges(device, &there, NOW_MS), vec![task]);
+    for (now_ms, target) in [(6_000, "main"), (6_001, "release")] {
+        write(
+            &fixture,
+            &mut both,
+            0,
+            now_ms,
+            into_target(target_moved(commit(15), commit(11)), target),
+        );
+    }
+    let lost_on = |state: &State| -> Vec<String> {
+        state
+            .lost_pushes(fixture.founder.key())
+            .iter()
+            .map(|push| push.target.to_string())
+            .collect()
+    };
+    assert_eq!(lost_on(&both), ["main", "release"]);
+    // A push that lands on `release` settles only the one that lost there.
+    write(
+        &fixture,
+        &mut both,
+        0,
+        6_002,
+        into_target(target_moved(commit(16), commit(12)), "release"),
+    );
+    assert_eq!(lost_on(&both), ["main"]);
+}
+
+#[test]
+fn a_task_goes_into_its_own_target_else_its_bundles_else_the_policys() {
+    let fixture = Fixture::new(1);
+    let mut state = fixture.state();
+    let bundle = into_target(create_bundle("Release", BundleState::Open), "release");
+    let bundle = fixture.apply(&mut state, 0, 2_000, bundle).id().into();
+    let task: TaskId = fixture
+        .apply(&mut state, 0, 2_001, create("work"))
+        .id()
+        .into();
+    let target = |state: &State| {
+        let live = state.live_tasks().find(|live| live.id() == task).unwrap();
+        state.target_of(live).unwrap().to_string()
+    };
+    assert_eq!(target(&state), "main");
+    fixture.apply(&mut state, 0, 2_002, put_in_bundle(task, Some(bundle)));
+    assert_eq!(target(&state), "release");
+    fixture.apply(
+        &mut state,
+        0,
+        2_003,
+        edit(task, Change::Target(Some(branch("hotfix")))),
+    );
+    assert_eq!(target(&state), "hotfix");
+    fixture.apply(&mut state, 0, 2_004, edit(task, Change::Target(None)));
+    fixture.apply(
+        &mut state,
+        0,
+        2_005,
+        edit_bundle(bundle, BundleChange::Target(None)),
+    );
+    assert_eq!(target(&state), "main");
+}
+
+#[test]
+fn a_device_fetches_the_tips_of_the_targets_work_still_goes_into() {
+    let (fixture, mut state, _) = submitted();
+    let released = fixture
+        .apply(&mut state, 0, 3_000, into_target(create("fix"), "release"))
+        .id()
+        .into();
+    for (now_ms, target, tip) in [
+        (3_001, "main", 11),
+        (3_002, "release", 12),
+        (3_003, "old", 13),
+    ] {
+        write(
+            &fixture,
+            &mut state,
+            0,
+            now_ms,
+            into_target(target_moved(commit(tip), commit(10)), target),
+        );
+    }
+    let tips = |state: &State| -> Vec<CommitId> {
+        state
+            .named_commits()
+            .iter()
+            .filter(|named| named.naming == crate::commits::Naming::Target)
+            .map(|named| named.commit)
+            .collect()
+    };
+    assert_eq!(tips(&state), [commit(11), commit(12)]);
+    fixture.apply(&mut state, 0, 3_004, moved(released, TaskState::Done));
+    assert_eq!(tips(&state), [commit(11)]);
 }
 
 /// In merge mode `origin` the daemon of every device that fetches the origin writes the move it
@@ -214,7 +374,7 @@ fn the_same_move_written_by_two_devices_at_once_loses_nothing() {
     let one = received(&state, &[&early, &late, &merge, &push]);
     let other = received(&state, &[&merge, &push, &late, &early]);
     assert_eq!(one, other);
-    assert_eq!(one.target(), Some(commit(13)));
+    assert_eq!(one.target_commit(&main_branch()), Some(commit(13)));
     assert!(!one.move_lost(late.id()) && !one.move_lost(early.id()));
     assert_eq!(one.lost_moves(fixture.devices[1].key()).count(), 0);
     assert!(matches!(
@@ -272,7 +432,7 @@ fn a_merge_that_lost_a_fork_waits_for_its_merge_again() {
     assert!(lost_merges(&state, device).is_empty());
 
     state.receive(push, Trust::Untrusted).unwrap();
-    assert_eq!(state.target(), Some(commit(13)));
+    assert_eq!(state.target_commit(&main_branch()), Some(commit(13)));
     assert_eq!(lost_merges(&state, device), vec![task]);
     assert!(lost_merges(&state, fixture.devices[0].key()).is_empty());
     let Some(TaskEntry::Live(live)) = state.task(task) else {
@@ -310,7 +470,7 @@ fn a_merge_that_lost_a_fork_waits_for_its_merge_again() {
         6_001,
         merged_onto(task, commit(1), commit(14), commit(13)),
     );
-    assert_eq!(state.target(), Some(commit(14)));
+    assert_eq!(state.target_commit(&main_branch()), Some(commit(14)));
     assert!(matches!(
         merge_of(&state, task),
         Some(ReviewStatus::Merged { .. })
@@ -385,7 +545,7 @@ fn the_chain_starts_at_the_earliest_move() {
         target_moved(commit(21), commit(20)),
     );
     let both = received(&state, &[&late, &early]);
-    assert_eq!(both.target(), Some(commit(11)));
+    assert_eq!(both.target_commit(&main_branch()), Some(commit(11)));
     assert_eq!(
         both.lost_moves(fixture.devices[1].key())
             .map(|step| step.event())
@@ -418,7 +578,7 @@ fn moves_that_go_round_in_a_circle_are_followed_round_it() {
         3_002,
         target_moved(commit(11), commit(12)),
     );
-    assert_eq!(state.target(), Some(commit(11)));
+    assert_eq!(state.target_commit(&main_branch()), Some(commit(11)));
     assert_eq!(state.lost_moves(fixture.devices[0].key()).count(), 0);
 }
 
@@ -442,7 +602,7 @@ fn a_circle_before_the_log_named_a_tip_leaves_the_target_where_it_went() {
             target_moved(moved_to, onto),
         )
     });
-    assert_eq!(pushing.target(), Some(commit(12)));
+    assert_eq!(pushing.target_commit(&main_branch()), Some(commit(12)));
     assert_eq!(pushing.lost_moves(fixture.devices[0].key()).count(), 0);
     let [first, second, third] = &moves;
     assert_eq!(received(&state, &[third, second, first]), pushing);

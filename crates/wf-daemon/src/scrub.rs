@@ -175,7 +175,8 @@ fn texts(body: &mut EventBody) -> Vec<&mut String> {
                 | Change::ReviewLevel(_)
                 | Change::StepDone { .. }
                 | Change::RecoveryLevel(_)
-                | Change::Bundle(_) => None,
+                | Change::Bundle(_)
+                | Change::Target(_) => None,
             })
             .collect(),
         EventBody::BundleEdited(edited) => edited
@@ -183,7 +184,7 @@ fn texts(body: &mut EventBody) -> Vec<&mut String> {
             .iter_mut()
             .filter_map(|change| match change {
                 BundleChange::Title(text) | BundleChange::Body(text) => Some(text),
-                BundleChange::Priority(_) => None,
+                BundleChange::Priority(_) | BundleChange::Target(_) => None,
             })
             .collect(),
         EventBody::HoldPlaced(hold) => hold.note.iter_mut().collect(),

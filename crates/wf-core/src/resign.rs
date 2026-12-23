@@ -1,7 +1,9 @@
-//! Signing a log of event version 2, 3, 4 or 5 again in the current version: `wf import --resign`.
+//! Signing a log of event version 2 to 6 again in the current version: `wf import --resign`.
 //!
-//! It reads the `content` of each line of a `wf export` by version 2, 3, 4 or 5, as that version
-//! showed it, not the signed bytes, so no decoder of an older version is kept. Up to version 5
+//! It reads the `content` of each line of a `wf export` by version 2 to 6, as that version
+//! showed it, not the signed bytes, so no decoder of an older version is kept. Up to version 6
+//! a task had no target of its own, and a merge or a move of the target did not name its branch:
+//! it gets the target of the policy in force when it was written. Up to version 5, in addition,
 //! there were lanes: an agent gets the roles its lanes stood for, and tasks and the policy lose
 //! theirs. In version 4, in addition, a task was created in no bundle and without dependencies,
 //! which events of their own gave it right after. In version 3, in addition, an agent's autonomy had
@@ -13,7 +15,7 @@
 //! the policy's `[types]` become `[tasks]`. Before the result is handed out, the export and the new
 //! log, both read without lanes, fold to the same agents and items under the map of ids, but for
 //! what the ends of those sessions change.
-//! Delete this module, with `wf import --resign`, once no log of version 2, 3, 4 or 5 is left (SPEC §6,
+//! Delete this module, with `wf import --resign`, once no log of version 2 to 6 is left (SPEC §6,
 //! §17.7).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -41,7 +43,7 @@ use crate::identity::{
 use crate::item::{Priority, TaskState};
 use crate::lifecycle::{AfterEnd, Closing, Interruption, SessionEnd};
 use crate::name::{AgentName, HarnessName, Label, RecoveryLevelName, Requirement, ReviewLevelName};
-use crate::policy::{Policy, PolicyError, RecoveryStep};
+use crate::policy::{BranchName, MergeConfig, Policy, PolicyError, RecoveryStep};
 use crate::refs::{self, Token};
 use crate::remedy::{Remedy, Step};
 use crate::session::{AgentRole, AgentRoles, CommitId, EndReason, SessionRole};
@@ -51,8 +53,11 @@ use crate::validate::Invalid;
 /// The event version that had types of items.
 const TYPED_VERSION: u16 = 2;
 
+/// The last event version that had lanes.
+const LAST_LANED_VERSION: u16 = 5;
+
 /// The event versions whose exports this module reads.
-pub const OLD_VERSIONS: [u16; 4] = [TYPED_VERSION, 3, 4, 5];
+pub const OLD_VERSIONS: [u16; 5] = [TYPED_VERSION, 3, 4, LAST_LANED_VERSION, 6];
 
 /// The lane whose agents answered blockers. It held no tasks.
 const SUPERVISION_LANE: &str = "supervision";
@@ -64,7 +69,7 @@ const DEFAULT_LANE: &str = "default";
 pub enum ResignError {
     #[error("event {id}: {message}")]
     Unreadable { id: EventId, message: String },
-    #[error("event {id} is of version {version}; this reads exports of versions 2 to 5")]
+    #[error("event {id} is of version {version}; this reads exports of versions 2 to 6")]
     Version { id: EventId, version: u16 },
     #[error("event {id} is a `{kind}`, which version {version} did not write")]
     UnknownKind {
@@ -162,7 +167,7 @@ impl ResignError {
     }
 }
 
-/// One line of `wf export` by version 2, 3, 4 or 5. Its `event`, the signed bytes, is not read.
+/// One line of `wf export` by version 2 to 6. Its `event`, the signed bytes, is not read.
 #[derive(Deserialize)]
 pub struct ExportedEvent {
     id: EventId,
@@ -281,7 +286,7 @@ fn event_id(id: impl HashId) -> EventId {
     EventId::from_bytes(*id.as_bytes())
 }
 
-/// The envelope as versions 2 to 5 showed it. `seq` and `prev` are made again.
+/// The envelope as versions 2 to 6 showed it. `seq` and `prev` are made again.
 #[derive(Deserialize)]
 struct Content {
     v: u16,
@@ -308,7 +313,8 @@ struct RenameStatement {
     name: String,
 }
 
-/// `TaskCreated` as versions 2 to 5 showed it, with a lane. Up to version 4 it named no bundle and
+/// `TaskCreated` as versions 2 to 6 showed it, without a target. Up to version 5 it had a lane,
+/// which reads as none in version 6. Up to version 4 it named no bundle and
 /// no dependencies; version 2 had no recovery level, and the type of the item, which is left out.
 #[derive(Deserialize)]
 struct OldTaskCreated {
@@ -326,8 +332,8 @@ struct OldTaskCreated {
     state: TaskState,
 }
 
-/// `TaskEdited` as versions 2 to 5 showed it: each change is one of the current version or
-/// `Lane`.
+/// `TaskEdited` as versions 2 to 6 showed it: each change is one of the current version or, up to
+/// version 5, `Lane`.
 #[derive(Deserialize)]
 struct OldTaskEdited {
     task: TaskId,
@@ -420,8 +426,57 @@ fn item_named_task(mut body: Value) -> Value {
     body
 }
 
+/// The targets the policies of an export named, by workforce, each from when its policy was set.
+/// An export of a fork holds the policies of its parents too.
+struct PolicyTargets(BTreeMap<WorkforceId, BTreeMap<(Hlc, EventId), BranchName>>);
+
+impl PolicyTargets {
+    /// Leaves out what does not read: reading the events says why.
+    fn read(exported: &[ExportedEvent]) -> Self {
+        let mut targets: BTreeMap<WorkforceId, BTreeMap<_, _>> = BTreeMap::new();
+        for event in exported {
+            if !matches!(event.kind.as_str(), "Genesis" | "PolicySet") {
+                continue;
+            }
+            let Ok(content) = Content::deserialize(&event.content) else {
+                continue;
+            };
+            let Ok(signed) = Statement::<PolicyStatement>::deserialize(&content.body) else {
+                continue;
+            };
+            if let Some(target) = merge_target(&signed.statement.policy) {
+                targets
+                    .entry(content.workforce.unwrap_or(event.id.into()))
+                    .or_default()
+                    .insert((content.hlc, event.id), target);
+            }
+        }
+        Self(targets)
+    }
+
+    /// The target of the policy `workforce` ran on at `stamp`: the latest one before it.
+    fn in_force(&self, workforce: Option<WorkforceId>, stamp: (Hlc, EventId)) -> BranchName {
+        workforce
+            .and_then(|workforce| self.0.get(&workforce))
+            .and_then(|targets| targets.range(..stamp).next_back())
+            .map_or_else(
+                || MergeConfig::default().target,
+                |(_, target)| target.clone(),
+            )
+    }
+}
+
+/// The `[merge] target` of a policy of any version. `None` for a policy no version could run on.
+fn merge_target(policy: &str) -> Option<BranchName> {
+    let policy: toml::Table = policy.parse().ok()?;
+    match policy.get("merge").and_then(|merge| merge.get("target")) {
+        Some(target) => BranchName::new(target.as_str()?).ok(),
+        None => Some(MergeConfig::default().target),
+    }
+}
+
 impl OldEvent {
-    fn read(exported: ExportedEvent) -> Result<Self, ResignError> {
+    fn read(exported: ExportedEvent, targets: &PolicyTargets) -> Result<Self, ResignError> {
         let id = exported.id;
         let unreadable = |error: serde_json::Error| ResignError::Unreadable {
             id,
@@ -436,7 +491,7 @@ impl OldEvent {
         }
         let mut kind = exported.kind;
         let typed = content.v == TYPED_VERSION;
-        let value = match kind.as_str() {
+        let mut value = match kind.as_str() {
             "ItemMoved" | "ItemEdited" | "SessionStarted" | "CheckRun" | "Reviewed" | "Merged"
             | "MergeClaimed"
                 if typed =>
@@ -445,6 +500,10 @@ impl OldEvent {
             }
             _ => content.body,
         };
+        if let ("Merged" | "TargetMoved", Some(fields)) = (kind.as_str(), value.as_object_mut()) {
+            let target = targets.in_force(content.workforce, (content.hlc, id));
+            fields.insert("target".to_string(), target.as_str().into());
+        }
         let carried = |body: Result<EventBody, serde_json::Error>| {
             body.map(OldBody::Carried).map_err(unreadable)
         };
@@ -487,6 +546,7 @@ impl OldEvent {
                     recovery: created.recovery,
                     bundle: created.bundle,
                     depends_on: created.depends_on,
+                    target: None,
                     state: created.state,
                 }))
             }
@@ -535,6 +595,9 @@ impl OldEvent {
             ("BundleCreated", false) => carried(from_value(value).map(EventBody::BundleCreated))?,
             ("BundleEdited", false) => carried(from_value(value).map(EventBody::BundleEdited))?,
             ("BundleMoved", false) => carried(from_value(value).map(EventBody::BundleMoved))?,
+            ("AgentDefined", _) if content.v > LAST_LANED_VERSION => {
+                carried(from_value(value).map(EventBody::AgentDefined))?
+            }
             ("AgentDefined", _) => {
                 let defined: OldAgentDefined = from_value(value).map_err(unreadable)?;
                 OldBody::Carried(EventBody::AgentDefined(AgentDefined {
@@ -598,9 +661,10 @@ pub struct Export {
 
 impl Export {
     pub fn read(exported: Vec<ExportedEvent>) -> Result<Self, ResignError> {
+        let targets = PolicyTargets::read(&exported);
         let events = exported
             .into_iter()
-            .map(OldEvent::read)
+            .map(|event| OldEvent::read(event, &targets))
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Export { events })
     }
@@ -1267,7 +1331,8 @@ fn rename_body(body: &EventBody, rename: &impl Fn(EventId) -> EventId) -> EventB
                     | Change::Priority(_)
                     | Change::ReviewLevel(_)
                     | Change::StepDone { .. }
-                    | Change::RecoveryLevel(_) => {}
+                    | Change::RecoveryLevel(_)
+                    | Change::Target(_) => {}
                     Change::Bundle(bundle) => {
                         *bundle = bundle.map(|bundle| rename_id(bundle, rename));
                     }
@@ -1429,7 +1494,8 @@ impl Rewriter {
                         | Change::Requires(_)
                         | Change::ReviewLevel(_)
                         | Change::RecoveryLevel(_)
-                        | Change::Bundle(_) => {}
+                        | Change::Bundle(_)
+                        | Change::Target(_) => {}
                     }
                 }
                 EventBody::TaskEdited(edited)
@@ -1445,7 +1511,7 @@ impl Rewriter {
                         BundleChange::Title(text) | BundleChange::Body(text) => {
                             *text = self.text(text)
                         }
-                        BundleChange::Priority(_) => {}
+                        BundleChange::Priority(_) | BundleChange::Target(_) => {}
                     }
                 }
                 EventBody::BundleEdited(edited)
@@ -1562,7 +1628,7 @@ struct Folded {
     agents: BTreeMap<AgentId, String>,
     items: BTreeMap<TaskId, Vec<(&'static str, String)>>,
     sessions: BTreeMap<SessionId, FoldedSession>,
-    target_chain: Vec<EventId>,
+    target_chains: BTreeMap<BranchName, Vec<EventId>>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -1641,8 +1707,10 @@ fn compare(
     if before.agents != after.agents {
         return Err(ResignError::Mismatch("the agents differ".into()));
     }
-    if before.target_chain != after.target_chain {
-        return Err(ResignError::Mismatch("the target's chain differs".into()));
+    if before.target_chains != after.target_chains {
+        return Err(ResignError::Mismatch(
+            "the chains of the targets differ".into(),
+        ));
     }
     Ok(())
 }
@@ -1657,7 +1725,7 @@ fn folded(state: &State, rename: &impl Fn(EventId) -> EventId) -> Folded {
             agents: BTreeMap::new(),
             items: BTreeMap::new(),
             sessions: BTreeMap::new(),
-            target_chain: Vec::new(),
+            target_chains: BTreeMap::new(),
         };
     };
     let id = |id: EventId| rename(id);
@@ -1740,10 +1808,13 @@ fn folded(state: &State, rename: &impl Fn(EventId) -> EventId) -> Folded {
             (rename_id(session.id(), rename), folded)
         })
         .collect();
-    let target_chain = workforce
-        .target_chain
+    let target_chains = workforce
+        .target_chains
         .iter()
-        .map(|event| id(*event))
+        .map(|(target, chain)| {
+            let moves = chain.chain().map(|step| id(step.event())).collect();
+            (target.clone(), moves)
+        })
         .collect();
     let agents = workforce
         .agents
@@ -1754,7 +1825,7 @@ fn folded(state: &State, rename: &impl Fn(EventId) -> EventId) -> Folded {
         agents,
         items,
         sessions,
-        target_chain,
+        target_chains,
     }
 }
 
@@ -1763,8 +1834,9 @@ mod tests {
     use super::*;
     use crate::event::DeviceProfile;
     use crate::testing::{
-        Fixture, comment, create, create_bundle, create_with_body, define_agent, end_session_at,
-        moved, put_in_bundle, start_review, start_session,
+        Fixture, branch, comment, create, create_bundle, create_with_body, define_agent,
+        define_supervisor, end_session_at, merged_onto, moved, put_in_bundle, start_review,
+        start_session, target_moved,
     };
 
     fn ending() -> EndSessions {
@@ -1817,6 +1889,7 @@ mod tests {
             if fields.remove("roles").is_some() {
                 fields.insert("lanes".to_string(), vec!["default"].into());
             }
+            fields.remove("target");
             if matches!(event.content.body, EventBody::TaskCreated(_)) {
                 fields.insert("lane".to_string(), Value::Null);
             }
@@ -2141,6 +2214,82 @@ mod tests {
              review = \"manual\"\nrecovery = \"twice\"\n\n\
              [[review]]\nname = \"manual\"\nsteps = [\"principal\"]\n\n\
              [[recovery]]\nname = \"twice\"\nsteps = [\"retry\", \"principal\"]\n"
+        );
+    }
+
+    /// The line `wf export` of version 6 writes for `event`: no body names a target.
+    fn exported_v6(event: &Event) -> ExportedEvent {
+        let mut content = serde_json::to_value(&event.content).unwrap();
+        content["v"] = 6.into();
+        let mut body = payload(&event.content.body);
+        if let Some(fields) = body.as_object_mut() {
+            fields.remove("target");
+        }
+        content["body"] = body;
+        ExportedEvent {
+            id: event.id(),
+            kind: event.content.body.name().to_string(),
+            content,
+        }
+    }
+
+    #[test]
+    fn an_export_of_version_six_gives_moves_and_merges_the_target_of_the_policy_in_force() {
+        let fixture = Fixture::new(1);
+        let mut state = fixture.state();
+        let mut lines = vec![exported_v6(&fixture.genesis)];
+        let mut clock = 2_000;
+        let at = |byte: u8| CommitId::Git(format!("{byte:02x}").repeat(20).parse().unwrap());
+        let mut write = |state: &mut State, body| {
+            clock += 1_000;
+            let event = fixture.apply(state, 0, clock, body);
+            lines.push(exported_v6(&event));
+            event.id()
+        };
+        write(&mut state, define_supervisor("boss"));
+        write(
+            &mut state,
+            create_bundle("Release", crate::item::BundleState::Open),
+        );
+        let task: TaskId = write(&mut state, create("Work")).into();
+        let push = write(&mut state, target_moved(at(11), at(10)));
+        for (policy_ms, policy) in [
+            // One no version could run on changes nothing.
+            (7_000, "[merge]\ntarget = 7\n".to_string()),
+            (
+                8_000,
+                crate::policy::DEFAULT_POLICY_TOML
+                    .replace("target = \"main\"", "target = \"release\""),
+            ),
+        ] {
+            let policy = fixture.policy_set(&state, 0, policy_ms, &fixture.founder, &policy);
+            write(&mut state, policy);
+        }
+        let merge = write(&mut state, merged_onto(task, commit(), at(12), at(11)));
+        write(&mut state, moved(task, TaskState::Done));
+
+        let resigned = Export::read(lines)
+            .unwrap()
+            .resign(&fixture.devices[0], &fixture.founder, &ending())
+            .unwrap();
+        let mut state = State::new();
+        for event in &resigned.events {
+            state.receive(event.clone(), Trust::Untrusted).unwrap();
+        }
+        let tip = |target: &str| {
+            let tip = state.target_tip(&branch(target)).unwrap();
+            (tip.event(), tip.commit)
+        };
+        assert_eq!(tip("main"), (resigned.event(push).unwrap(), at(11)));
+        assert_eq!(tip("release"), (resigned.event(merge).unwrap(), at(12)));
+        let work = by_title(&state, "Work");
+        assert_eq!(work.latest_merge().unwrap().target, branch("release"));
+        assert_eq!(work.own_target(), None);
+        let (_, boss) = state.agents().next().unwrap();
+        assert_eq!(
+            boss.roles.iter().collect::<Vec<_>>(),
+            [AgentRole::Supervise],
+            "the roles an agent has since version 6"
         );
     }
 

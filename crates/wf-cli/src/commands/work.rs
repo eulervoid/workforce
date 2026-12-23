@@ -1,6 +1,6 @@
 //! `wf work`: what an agent in a work session runs, to read its brief and end the session.
 
-use anyhow::{anyhow, bail};
+use anyhow::{Context, anyhow, bail};
 use serde::Serialize;
 use wf_core::brief::{Brief, Sources};
 use wf_core::event::EventBody;
@@ -115,10 +115,13 @@ fn rebase_onto_target(workspace: &mut Workspace, session: SessionId) -> anyhow::
     let target = workspace
         .state()
         .policy()
-        .map(|config| config.policy.merge.target.to_string())
-        .unwrap_or_default();
+        .context("the workforce has no policy")?
+        .policy
+        .merge
+        .target
+        .clone();
     let onto = workspace.target_commit()?;
-    let chain = workspace.state().chain_commits();
+    let chain = workspace.state().chain_commits(&target);
     let directory =
         wf_vcs::item_repository(&workspace.data.workforce(&workspace.workforce()), item);
     match wf_vcs::GitCli::open(&directory)?.rebase(onto, &chain)? {

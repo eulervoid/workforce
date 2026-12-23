@@ -62,6 +62,7 @@ fn merged(wf: &Sandbox, task: &str, reviewed: CommitId, merge: CommitId) {
         task,
         reviewed,
         commit: merge,
+        target: wf_core::testing::main_branch(),
         onto: None,
     }));
 }

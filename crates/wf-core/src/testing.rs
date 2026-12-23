@@ -20,7 +20,7 @@ use crate::identity::{
 use crate::item::Priority;
 pub use crate::item::{BundleState, TaskState};
 use crate::name::{AgentName, Handle, HarnessName, ReviewLevelName};
-use crate::policy::DEFAULT_POLICY_TOML;
+use crate::policy::{BranchName, DEFAULT_POLICY_TOML};
 use crate::session::{AgentRole, AgentRoles, CommitId, EndReason, SessionRole, Verdict};
 use crate::state::{State, Trust};
 use crate::usage::{Tokens, Usage};
@@ -396,6 +396,7 @@ pub fn create(title: &str) -> EventBody {
         recovery: None,
         bundle: None,
         depends_on: vec![],
+        target: None,
         state: TaskState::Open,
     })
 }
@@ -444,6 +445,7 @@ pub fn create_bundle(title: &str, state: BundleState) -> EventBody {
         title: title.into(),
         body: String::new(),
         priority: Some(Priority::DEFAULT),
+        target: None,
         state,
     })
 }
@@ -690,6 +692,7 @@ pub fn merged(item: TaskId, reviewed: CommitId, commit: CommitId) -> EventBody {
         task: item,
         reviewed,
         commit,
+        target: main_branch(),
         onto: None,
     })
 }
@@ -705,12 +708,39 @@ pub fn merged_onto(
         task: item,
         reviewed,
         commit,
+        target: main_branch(),
         onto: Some(onto),
     })
 }
 
+/// `main` moved from `onto` to `commit`, by a push.
 pub fn target_moved(commit: CommitId, onto: CommitId) -> EventBody {
-    EventBody::TargetMoved(crate::event::TargetMoved { commit, onto })
+    EventBody::TargetMoved(crate::event::TargetMoved {
+        target: main_branch(),
+        commit,
+        onto,
+    })
+}
+
+pub fn branch(name: &str) -> BranchName {
+    BranchName::new(name).unwrap()
+}
+
+/// `main`, the target of the default policy.
+pub fn main_branch() -> BranchName {
+    branch("main")
+}
+
+/// `body`, a `TaskCreated`, `BundleCreated`, `Merged` or `TargetMoved`, with the target `name`.
+pub fn into_target(mut body: EventBody, name: &str) -> EventBody {
+    match &mut body {
+        EventBody::TaskCreated(created) => created.target = Some(branch(name)),
+        EventBody::BundleCreated(created) => created.target = Some(branch(name)),
+        EventBody::Merged(merged) => merged.target = branch(name),
+        EventBody::TargetMoved(moved) => moved.target = branch(name),
+        other => panic!("a `{}` names no target", other.name()),
+    }
+    body
 }
 
 pub fn merge_claimed(item: TaskId, commit: CommitId) -> EventBody {
@@ -938,6 +968,27 @@ pub fn golden_state() -> State {
         0,
         7_010,
         target_moved(golden_commit(10), golden_commit(8)),
+    );
+    act(
+        &mut state,
+        0,
+        7_010,
+        into_target(
+            target_moved(golden_commit(12), golden_commit(11)),
+            "release",
+        ),
+    );
+    act(
+        &mut state,
+        0,
+        7_010,
+        into_target(create("Released work"), "release"),
+    );
+    act(
+        &mut state,
+        0,
+        7_010,
+        into_target(create_bundle("Release", BundleState::Open), "release"),
     );
     let lifted = act(&mut state, 0, 7_011, place_hold(HoldScope::Workforce));
     act(&mut state, 0, 7_012, lift_hold(&lifted));

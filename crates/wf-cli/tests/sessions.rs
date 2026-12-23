@@ -522,7 +522,7 @@ async fn starting_a_session_pushes_the_commits_wfs_repository_lacks() {
         "main: pushed 2 commits to wf\n"
     );
     assert_eq!(git_in(&world.bare(), &["rev-parse", "main"]), second);
-    let moved = format!("target moved to {second}");
+    let moved = format!("main moved to {second}");
     world
         .wait("the daemon to write the push", |world| {
             world.wf.run(&["log"]).contains(&moved)

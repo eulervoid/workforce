@@ -1037,6 +1037,7 @@ impl State {
                     | Change::ReviewLevel(_)
                     | Change::StepDone { .. }
                     | Change::RecoveryLevel(_)
+                    | Change::Target(_)
                     | Change::Bundle(None) => Ok(()),
                 })
             }
@@ -1745,7 +1746,10 @@ impl State {
                             }
                         }
                         Change::Priority(None) => return Err(PolicyViolation::PriorityRequired),
-                        Change::Priority(Some(_)) | Change::Labels(_) | Change::Requires(_) => {}
+                        Change::Priority(Some(_))
+                        | Change::Labels(_)
+                        | Change::Requires(_)
+                        | Change::Target(_) => {}
                         Change::ReviewLevel(review) => known_review(review)?,
                         Change::RecoveryLevel(recovery) => known_recovery(recovery)?,
                         Change::Bundle(bundle) => bundle.iter().try_for_each(joinable_bundle)?,
@@ -1771,9 +1775,10 @@ impl State {
                     BundleChange::Title(title) if title.trim().is_empty() => {
                         Err(PolicyViolation::EmptyTitle)
                     }
-                    BundleChange::Title(_) | BundleChange::Body(_) | BundleChange::Priority(_) => {
-                        Ok(())
-                    }
+                    BundleChange::Title(_)
+                    | BundleChange::Body(_)
+                    | BundleChange::Priority(_)
+                    | BundleChange::Target(_) => Ok(()),
                 })
             }
             EventBody::BundleMoved(moved) => {

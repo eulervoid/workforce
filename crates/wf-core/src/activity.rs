@@ -206,7 +206,9 @@ impl State {
                         .iter()
                         .flat_map(|change| match change {
                             BundleChange::Body(body) => referenced_here(body),
-                            BundleChange::Title(_) | BundleChange::Priority(_) => BTreeSet::new(),
+                            BundleChange::Title(_)
+                            | BundleChange::Priority(_)
+                            | BundleChange::Target(_) => BTreeSet::new(),
                         })
                         .collect();
                     referenced_in(edited.bundle.into(), referenced);
@@ -263,7 +265,8 @@ impl State {
                             | Change::ReviewLevel(_)
                             | Change::StepDone { .. }
                             | Change::RecoveryLevel(_)
-                            | Change::Bundle(_) => Activity::Edited(change.clone()),
+                            | Change::Bundle(_)
+                            | Change::Target(_) => Activity::Edited(change.clone()),
                         };
                         entries.push(Entry {
                             event: event.id(),
@@ -287,7 +290,8 @@ impl State {
                             | Change::ReviewLevel(_)
                             | Change::StepDone { .. }
                             | Change::RecoveryLevel(_)
-                            | Change::Bundle(_) => BTreeSet::new(),
+                            | Change::Bundle(_)
+                            | Change::Target(_) => BTreeSet::new(),
                         })
                         .collect();
                     referenced_in(edited.task.into(), referenced);
@@ -413,7 +417,9 @@ impl State {
                 ItemId::from(edited.bundle) == item
                     || edited.changes.iter().any(|change| match change {
                         BundleChange::Body(body) => mentions(body),
-                        BundleChange::Title(_) | BundleChange::Priority(_) => false,
+                        BundleChange::Title(_)
+                        | BundleChange::Priority(_)
+                        | BundleChange::Target(_) => false,
                     })
             }
             EventBody::Commented(comment) => comment.item == item || mentions(&comment.text),
@@ -428,7 +434,8 @@ impl State {
                         | Change::ReviewLevel(_)
                         | Change::StepDone { .. }
                         | Change::RecoveryLevel(_)
-                        | Change::Bundle(_) => false,
+                        | Change::Bundle(_)
+                        | Change::Target(_) => false,
                     })
             }
             EventBody::TaskMoved(moved) => {

@@ -20,10 +20,11 @@ use crate::name::{
     AgentName, CommandName, Handle, HarnessName, Label, NameError, RecoveryLevelName, Requirement,
     ReviewLevelName,
 };
+use crate::policy::BranchName;
 use crate::session::{AgentRoles, CommitId, EndReason, SessionRole, Verdict};
 use crate::usage::{ToolTime, Usage};
 
-pub const EVENT_VERSION: u16 = 6;
+pub const EVENT_VERSION: u16 = 7;
 
 /// Longer events are refused at admission, so every event fits a sync frame with room to spare.
 pub const MAX_EVENT_LEN: usize = 1024 * 1024;
@@ -199,6 +200,8 @@ pub struct TaskCreated {
     pub bundle: Option<BundleId>,
     /// The tasks it waits for from the start, for the same reason.
     pub depends_on: Vec<TaskId>,
+    /// The branch its work goes into; `None` for its bundle's, else the policy's.
+    pub target: Option<BranchName>,
     pub state: TaskState,
 }
 
@@ -221,6 +224,9 @@ pub enum Change {
     RecoveryLevel(Option<RecoveryLevelName>),
     /// The bundle the task is in, if any: a register, so a task is in one bundle at most.
     Bundle(Option<BundleId>),
+    /// The branch the work of the task goes into; `None` goes back to its bundle's, else the
+    /// policy's.
+    Target(Option<BranchName>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -253,6 +259,8 @@ pub struct BundleCreated {
     pub title: String,
     pub body: String,
     pub priority: Option<Priority>,
+    /// The target of its tasks that name none of their own; `None` for the policy's.
+    pub target: Option<BranchName>,
     /// `Draft` or `Open`.
     pub state: BundleState,
 }
@@ -263,6 +271,8 @@ pub enum BundleChange {
     Title(String),
     Body(String),
     Priority(Option<Priority>),
+    /// The target of its tasks that name none of their own; `None` goes back to the policy's.
+    Target(Option<BranchName>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -542,16 +552,19 @@ pub struct Merged {
     pub task: TaskId,
     pub reviewed: CommitId,
     pub commit: CommitId,
+    /// The target branch it went into.
+    pub target: BranchName,
     /// The tip of the target the merge moved it from: a link of the target's chain. `None` for a
     /// merge that did not move the target, as one found landed already, and in merges from
     /// before the target was a chain.
     pub onto: Option<CommitId>,
 }
 
-/// The target branch moved from `onto` to `commit` by other than a merge: a push of the principal
+/// The branch `target` moved from `onto` to `commit` by other than a merge: a push of the principal
 /// to the device's `<wf>/git`, as its daemon saw it. A link of the target's chain, like a merge.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TargetMoved {
+    pub target: BranchName,
     pub commit: CommitId,
     pub onto: CommitId,
 }
@@ -1170,7 +1183,7 @@ mod tests {
     }
 
     const GOLDEN_LEN: usize = 343;
-    const GOLDEN_ID: &str = "iso6ewpnu2rtim75crvuzopyq6laif27pk6gk2asddmt4du7qtoq";
+    const GOLDEN_ID: &str = "swsdrn4flu5nx6luencm2mcej3xvy35za3byyxqg25c5kjfihpmq";
 
     #[test]
     fn round_trips_and_verifies() {

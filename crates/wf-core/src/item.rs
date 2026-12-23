@@ -218,7 +218,7 @@ use crate::hlc::Hlc;
 use crate::id::{BundleId, CommentId, EventId, HashId, ItemId, SessionId, TaskId};
 use crate::identity::{Actor, DeviceKey, PrincipalKey};
 use crate::name::{Label, RecoveryLevelName, Requirement, ReviewLevelName};
-use crate::policy::Policy;
+use crate::policy::{BranchName, Policy};
 use crate::refs::Token;
 use crate::session::{CommitId, Verdict};
 
@@ -274,13 +274,15 @@ pub struct Review {
     pub(crate) stamp: Stamp,
 }
 
-/// A commit of the item that went into the target branch.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// A commit of the item that went into a target branch.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Merge {
     /// What was reviewed.
     pub reviewed: CommitId,
     /// The merge commit on the target branch.
     pub commit: CommitId,
+    /// The branch it went into.
+    pub target: BranchName,
     /// Whether it moved the target on a fork that lost ([`crate::target`]): the work is not in the
     /// target, and waits for its merge again.
     pub(crate) lost: bool,
@@ -506,6 +508,7 @@ pub struct Task {
     pub(crate) check_runs: BTreeMap<EventId, CheckRun>,
     /// The bundle it is in, if any.
     pub(crate) bundle: Lww<Option<BundleId>>,
+    pub(crate) target: Lww<Option<BranchName>>,
 }
 
 impl Task {
@@ -607,6 +610,12 @@ impl Task {
         *self.bundle.value()
     }
 
+    /// The target the task names for itself, if any. What its work goes into is
+    /// [`State::target_of`](crate::state::State::target_of).
+    pub fn own_target(&self) -> Option<&BranchName> {
+        self.target.value().as_ref()
+    }
+
     pub fn verdicts(&self) -> &BTreeMap<EventId, Review> {
         &self.verdicts
     }
@@ -696,6 +705,7 @@ impl Task {
             merge_claims: BTreeMap::new(),
             check_runs: BTreeMap::new(),
             bundle: Lww::new(created.bundle, stamp),
+            target: Lww::new(created.target.clone(), stamp),
         }
     }
 }
@@ -707,6 +717,7 @@ pub struct Bundle {
     pub(crate) item: Item,
     pub(crate) state: Lww<BundleState>,
     pub(crate) priority: Lww<Option<Priority>>,
+    pub(crate) target: Lww<Option<BranchName>>,
 }
 
 impl Bundle {
@@ -720,6 +731,7 @@ impl Bundle {
             item: Item::new(id.into(), author, stamp, &created.title, &created.body),
             state: Lww::new(created.state, stamp),
             priority: Lww::new(created.priority, stamp),
+            target: Lww::new(created.target.clone(), stamp),
         }
     }
 
@@ -746,6 +758,11 @@ impl Bundle {
 
     pub fn priority(&self) -> Option<Priority> {
         *self.priority.value()
+    }
+
+    /// The target of its tasks that name none of their own, if it names one.
+    pub fn target(&self) -> Option<&BranchName> {
+        self.target.value().as_ref()
     }
 
     /// When the bundle last changed state.
