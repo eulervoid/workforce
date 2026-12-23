@@ -95,11 +95,12 @@ pub(crate) fn find_snapshot(transcript: &str, at: CommentSnapshot) -> Option<Rec
         let snapshot = recorded(&entry)?;
         (entry.message["comment"] == comment.as_str()).then_some(snapshot)
     })?;
+    let mut turns = Turns::default();
     match at {
         CommentSnapshot::Taken { .. } => Some(at_comment),
         CommentSnapshot::Parked { .. } => Some(
             entries
-                .take_while(|entry| !is_prompt(entry))
+                .take_while(|entry| !turns.begins(entry))
                 .filter_map(|entry| recorded(&entry))
                 .last()
                 .unwrap_or(at_comment),
@@ -140,11 +141,33 @@ fn recorded(entry: &TranscriptEntry) -> Option<RecordedSnapshot> {
     })
 }
 
-/// Whether `entry` prompts the agent: a turn begins.
-fn is_prompt(entry: &TranscriptEntry) -> bool {
-    match entry.direction {
-        Direction::ToAgent => entry.message["method"] == "session/prompt",
-        Direction::FromAgent | Direction::AgentLog | Direction::Wf => false,
+/// Finds where the next turn begins in a transcript read from within a turn. In v2 a prompt may
+/// also come while the turn runs, and begins none.
+#[derive(Default)]
+struct Turns {
+    /// The agent answered the prompt of the turn (v1), or a new agent process began.
+    ended: bool,
+    /// The sessions that went idle (v2), which may be a subagent's.
+    idle: Vec<serde_json::Value>,
+}
+
+impl Turns {
+    /// Whether the next turn begins with `entry`, which comes after those asked about before.
+    fn begins(&mut self, entry: &TranscriptEntry) -> bool {
+        let message = &entry.message;
+        let session = &message["params"]["sessionId"];
+        match entry.direction {
+            Direction::ToAgent if message["method"] == "session/prompt" => {
+                return self.ended || self.idle.contains(session);
+            }
+            Direction::ToAgent => self.ended |= message["method"] == "initialize",
+            Direction::FromAgent if message["params"]["update"]["state"] == "idle" => {
+                self.idle.push(session.clone());
+            }
+            Direction::FromAgent => self.ended |= message["result"]["stopReason"].is_string(),
+            Direction::AgentLog | Direction::Wf => {}
+        }
+        false
     }
 }
 
@@ -397,6 +420,7 @@ mod tests {
             snapshot_at(SnapshotPoint::Comment(comment(1)), 1),
             snapshot_at(SnapshotPoint::Comment(comment(2)), 2),
             to_agent(serde_json::json!({"method": "session/cancel"})),
+            from_agent(serde_json::json!({"id": 1, "result": {"stopReason": "cancelled"}})),
             snapshot_at(SnapshotPoint::TurnEnd, 3),
             prompt.clone(),
             snapshot_at(SnapshotPoint::TurnEnd, 4),
@@ -444,6 +468,11 @@ mod tests {
             snapshot_at(SnapshotPoint::Comment(comment(1)), 1),
             idle("s-child"),
             snapshot_at(SnapshotPoint::Block, 2),
+            // Told something while its turn runs, which goes on.
+            to_agent(
+                serde_json::json!({"id": 5, "method": "session/prompt", "params": {"sessionId": "s"}}),
+            ),
+            from_agent(serde_json::json!({"id": 5, "result": {"messageId": "m2"}})),
             idle("s"),
             snapshot_at(SnapshotPoint::TurnEnd, 3),
             to_agent(
