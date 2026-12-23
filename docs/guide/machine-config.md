@@ -80,7 +80,7 @@ fault while an agent is to start on this machine. Inside it, an agent may:
 Everything else is denied, your home included: what an agent writes in `~/.cache`, `~/.npm`,
 `~/.bun`, `~/.cargo` or a harness's directory would run the next time *you* run `npx`, a global
 install, pre-commit, a build or the harness, outside the sandbox. Whatever you add, an agent never
-reads wf's keys or config, and never changes git's config. Agents cannot write `.env*` or key files
+reads wf's keys or config, and never changes git's config. On macOS agents cannot write `.env*` or key files
 (`*.pem`, `*.p12`, `*.pfx`) in their repository and temporary files; what you allow with
 `allow_write` they can write whole. Because the sandbox holds agents in, an agent with
 `--permissions allow` (the default) is allowed what it asks without anyone being asked.
@@ -103,6 +103,23 @@ use your own harness directories and caches.
 `kind = "external"` is for a machine that is a sandbox itself, such as a container or a virtual
 machine: agents run without Fence, as with `"off"`, but an agent set to `allow` is allowed what it
 asks without anyone being asked. Whatever the machine can reach, its agents can reach too.
+
+### On Linux
+
+Programs from Nix run in the sandbox, on NixOS and in a Nix shell: agents can read and run what is
+in `/nix/store`, and never write there. Some things differ from macOS, as Fence works differently
+there:
+
+* **Servers on your localhost are out of reach.** The sandbox has a localhost of its own. An agent
+  reaches the servers it starts itself, but not a database or a development server you run outside
+  the sandbox. On macOS it reaches both.
+* **`/tmp` is the sandbox's own**, empty when the session starts and gone when it ends. An agent
+  does not see what is in your `/tmp`, except paths you name in `allow_write`.
+* **Key files can be written.** Fence does not apply the rule against writing `.env*`, `*.pem`,
+  `*.p12` and `*.pfx` in the agent's repository and temporary files.
+* **Unix sockets are not restricted.** An agent can connect to every socket outside `/tmp` that your
+  account can, such as that of Docker or of an SSH agent. If your account may use Docker without
+  `sudo`, an agent can leave the sandbox through it.
 
 ### Harness logins
 

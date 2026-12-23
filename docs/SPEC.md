@@ -2414,10 +2414,14 @@ and keeps `allow`.
   `[environment] set` and `allow_write`, apart from the principal's own caches.
 * **Network:** model APIs, git hosts and package registries, plus `allow_domains`; cloud metadata and
   telemetry are denied. Local binding and outbound connections to local ports stay allowed, as
-  tests bind and reach local ports; a local service that trusts any local caller is reachable from
-  the sandbox.
+  tests bind and reach local ports; on macOS a local service that trusts any local caller is
+  reachable from the sandbox. On Linux the sandbox has a loopback of its own, so only what runs
+  inside it is reachable.
+* **Nix:** `/nix/store` is readable and what is in it runs, but it is never writable; on Linux Fence
+  runs nothing there by itself.
 * **Commands denied:** pushing and merging with git (`reset`, `clean`, `checkout --` and `rebase` only change the agent's own repository), publishing packages, `sudo`,
-  and `gh` commands that change anything.
+  and `gh` commands that change anything. Fence's own defaults stay, but `chroot` is blocked only
+  where it has a binary of its own: where coreutils is one binary, `cat` and the rest would go with it.
 * **Always denied, whatever the config adds:**
   * reading or writing the device key, principal keys, the principal token and the machine config,
     with which an agent could sign as the device or the principal, have the daemon act for the
@@ -2431,7 +2435,9 @@ and keeps `allow`.
 **Remaining gaps:** what the principal adds to `allow_write` can hold code they run later, outside
 the sandbox: their own directory of a harness, given to agents for their login, holds its settings
 with hooks and MCP servers; a cache the principal's own tools read holds what an agent put there.
-Which of these agents need is the principal's call, not a default.
+Which of these agents need is the principal's call, not a default. On Linux, Fence ignores the deny
+of key files below a directory, and does not restrict Unix sockets: an agent reaches those outside
+`/tmp` that the principal's account can, such as Docker's, which leads out of the sandbox.
 
 **What can outlive a session** (section 9): its processes are found by the mark in their
 environment, and on macOS an orphan of an Apple program by its directory, so
