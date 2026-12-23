@@ -5693,7 +5693,7 @@ hang
     // refused only because it is no other device's.
     let transcript = client.follow_transcript(workforce, session);
     assert!(
-        matches!(&transcript, Err(ClientError::Failed(message)) if message.contains("is no copy")),
+        matches!(&transcript, Err(ClientError::Failed(failure)) if failure.to_string().contains("is no copy")),
         "{transcript:?}"
     );
     let answer = client.answer_permission(workforce, session, 0, wf_harness::Permission::Allow);
