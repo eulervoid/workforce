@@ -1383,7 +1383,10 @@ conversation too.
   log](#the-target-is-a-chain-in-the-log)), so one that is missing, rewritten or moving holds up no
   other. `wf` pushes a target other than the policy's from the checkout to `<wf>/git` when a task or
   bundle names it (section 8, Target); `git push wf release` does the same by hand. A target
-  no longer in use keeps its branch, and is followed again once a task needs it.
+  no longer in use that the log has a move of is **left**: its branch still goes to the tip of the log
+  on every device, and is made there where it is missing, so that the merge that finished its last
+  task arrives. Nothing else is done with it: a push to it stays in `<wf>/git` and is written as a
+  move once a task needs the target again.
 * One branch per task, `wf/<task>`, where `<task>` is the first 12 characters of the task id, and one
   **agent repository** per task, `<wf>/repos/<task>`: a repository of the agent's own, outside the
   principal's. Its `objects/info/alternates` points at `<wf>/git/objects`, it has no
@@ -1853,7 +1856,8 @@ devices, nothing new for the principal to run.
   bridge's place.
 * **What is fetched.** A device fetches the commits something still needs: the head of the session
   holding each live task's claim, the heads of its other work sessions (to keep apart), and the
-  submitted commit of a task in review, which its reviews and its merge start on. Not the history
+  submitted commit of a task in review, which its reviews and its merge start on, and the tip of each
+  target the log has a move of. Not the history
   of done or cancelled tasks, nor verdicts on heads rebased away since. Each is fetched as its event
   arrives, from its author's device first, else from any other bound device, four at a time, beside
   everything else the daemon does: a fetch that hangs holds up no other fetch, no ref and no start.
@@ -1923,8 +1927,7 @@ Every move of a target names the branch and the tip it moved from, so every devi
   made, and at each tip goes on with the earliest later move onto it. Moves that go round in a
   circle (before the log names a tip, a branch the principal deleted and pushed again goes back) are
   followed round it, and the chain cannot loop, as every move on it is later than the one before.
-  The target is the end of the chain. The tip of the policy's target, and of each one that work still
-  goes into, is fetched like any other commit the log names, from the device that moved it there.
+  The target is the end of the chain. The tip of each target, also of one that is left, is fetched like any other commit the log names, from the device that moved it there.
 * **Forks.** Two moves onto the same tip of the chain are a fork: the earliest wins, on every device
   alike, and the moves off the chain are lost, with every move made on top of them. A move off the
   chain that makes the same move as one on it, from the same tip to the same commit, is not lost:

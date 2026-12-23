@@ -239,12 +239,7 @@ fn targets(state: &State) -> BTreeSet<&BranchName> {
         .tasks()
         .filter_map(|task| state.task_including_archived(task.id()))
         .flat_map(|task| task.merges().map(|merge| &merge.target));
-    state
-        .targets_in_use()
-        .into_iter()
-        .chain(state.targets_in_log())
-        .chain(merged_into)
-        .collect()
+    state.targets().into_keys().chain(merged_into).collect()
 }
 
 /// How a commit got into a target.

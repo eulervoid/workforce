@@ -14,6 +14,7 @@ use wf_core::policy::{BranchName, MergeMode};
 use wf_core::remedy::Remedy;
 use wf_core::session::CommitId;
 use wf_core::state::State;
+use wf_core::target::TargetUse;
 use wf_daemon::caches::CacheUsage;
 use wf_daemon::caller::Caller;
 use wf_daemon::client::{ClientError, DaemonClient};
@@ -149,14 +150,6 @@ struct FollowedTarget<'a> {
     branch: &'a BranchName,
     named_by: TargetNamedBy,
     usage: TargetUse,
-}
-
-/// Whether work goes into a target.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TargetUse {
-    InUse,
-    /// Work went into it, and no task that is not finished has it as its target.
-    Left,
 }
 
 /// Which side [`Workspace::follow_targets`] may move to bring the targets of the principal's
@@ -568,7 +561,7 @@ impl Workspace {
     fn followed_targets(&self) -> Vec<FollowedTarget<'_>> {
         let state = self.state();
         let policy_target = state.policy().map(|document| &document.policy.merge.target);
-        let in_use = state.targets_in_use();
+        let targets = state.targets();
         let mut followed: Vec<FollowedTarget<'_>> = policy_target
             .into_iter()
             .map(|branch| FollowedTarget {
@@ -577,23 +570,18 @@ impl Workspace {
                 usage: TargetUse::InUse,
             })
             .collect();
-        let of_items = |branch, usage| FollowedTarget {
-            branch,
-            named_by: TargetNamedBy::Items,
-            usage,
-        };
-        followed.extend(
-            in_use
-                .iter()
-                .filter(|branch| Some(**branch) != policy_target)
-                .map(|branch| of_items(*branch, TargetUse::InUse)),
-        );
-        followed.extend(
-            state
-                .targets_in_log()
-                .filter(|branch| !in_use.contains(branch))
-                .map(|branch| of_items(branch, TargetUse::Left)),
-        );
+        for listed in [TargetUse::InUse, TargetUse::Left] {
+            followed.extend(
+                targets
+                    .iter()
+                    .filter(|(branch, usage)| **usage == listed && Some(**branch) != policy_target)
+                    .map(|(branch, usage)| FollowedTarget {
+                        branch,
+                        named_by: TargetNamedBy::Items,
+                        usage: *usage,
+                    }),
+            );
+        }
         followed
     }
 

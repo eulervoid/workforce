@@ -6,7 +6,7 @@ use crate::item::{TaskEntry, TaskState};
 use crate::review::{PendingMerge, ReviewStatus};
 use crate::session::CommitId;
 use crate::state::{State, Trust};
-use crate::target::MoveCause;
+use crate::target::{MoveCause, TargetUse};
 use crate::testing::*;
 use crate::validate::PolicyViolation;
 
@@ -532,17 +532,13 @@ fn the_target_of_a_task_that_work_has_begun_on_does_not_change() {
 }
 
 #[test]
-fn a_device_fetches_the_tips_of_the_targets_work_still_goes_into() {
+fn a_device_fetches_the_tip_of_every_target_also_of_one_left() {
     let (fixture, mut state, _) = submitted();
     let released = fixture
         .apply(&mut state, 0, 3_000, into_target(create("fix"), "release"))
         .id()
         .into();
-    for (now_ms, target, tip) in [
-        (3_001, "main", 11),
-        (3_002, "release", 12),
-        (3_003, "old", 13),
-    ] {
+    for (now_ms, target, tip) in [(3_001, "main", 11), (3_002, "release", 12)] {
         write(
             &fixture,
             &mut state,
@@ -560,8 +556,14 @@ fn a_device_fetches_the_tips_of_the_targets_work_still_goes_into() {
             .collect()
     };
     assert_eq!(tips(&state), [commit(11), commit(12)]);
-    fixture.apply(&mut state, 0, 3_004, moved(released, TaskState::Done));
-    assert_eq!(tips(&state), [commit(11)]);
+    fixture.apply(&mut state, 0, 3_003, moved(released, TaskState::Done));
+    let release = branch("release");
+    assert_eq!(state.targets()[&release], TargetUse::Left);
+    assert_eq!(
+        tips(&state),
+        [commit(11), commit(12)],
+        "its last merge may still be on its way"
+    );
 }
 
 /// In merge mode `origin` the daemon of every device that fetches the origin writes the move it
