@@ -120,7 +120,7 @@ fn a_reference_to_an_item_or_a_comment_is_refused_and_an_unrelated_number_passes
     ] {
         assert_eq!(scene.refused(passes), Vec::<String>::new(), "{passes}");
     }
-    // The settings are apart from each other.
+    // What agents write of themselves is for `attribution` to leave out.
     assert_eq!(
         scene.refused(&format!("By @ada/coder\n\n{HARNESS}")),
         Vec::<String>::new()
@@ -193,6 +193,23 @@ fn a_merge_names_the_task_only_when_the_history_does() {
             .state
             .merge_message(only_a_reference.task(), BRANCH),
         "Merge"
+    );
+}
+
+#[test]
+fn a_text_without_what_is_left_out_keeps_its_markdown() {
+    let scene = scene("principal", "omitted", |_| "Parse".into());
+    let id = scene.id();
+    let text = format!(
+        "Goes on from #{id}, and (see #{id}) reads `a[]`.\n\n\
+         - [ ] parse  it (#{id}), then\n  - #{id}: `call()` #{id}\n#{id}\n\
+         \x20   indented code #123"
+    );
+    assert_eq!(
+        scene.state.without_left_out(&text, BRANCH),
+        "Goes on from, and (see) reads `a[]`.\n\n\
+         - [ ] parse  it, then\n  - `call()`\n\
+         \x20   indented code #123"
     );
 }
 

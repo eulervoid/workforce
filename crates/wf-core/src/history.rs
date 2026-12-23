@@ -276,7 +276,8 @@ fn without_spans(line: &str, spans: &[Range<usize>]) -> String {
             kept.truncate(end);
             rest = &after[1..];
         }
-        if kept.trim().is_empty() {
+        if !kept.contains(char::is_alphanumeric) {
+            // At most the marker of a list item is before it.
             rest = rest.trim_start_matches(|character: char| {
                 character.is_whitespace() || SEPARATORS.contains(&character)
             });
