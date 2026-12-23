@@ -34,6 +34,8 @@ The first release, 0.1. wf runs on macOS and Linux.
 
 ### Known limits
 
+- Codex and Gemini CLI have not been tried yet with version 2 of ACP, which wf speaks by default. If a
+  session with one fails, [send it back to version 1](docs/guide/machine-config.md#the-protocol).
 - A workforce with several members cannot move to a new event version yet.
 - Scrubbing finds keys and personal data of a known form, not all of them. Members can read all code
   and all transcripts.
