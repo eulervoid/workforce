@@ -259,6 +259,8 @@ enum Turn {
 struct FurtherPrompt {
     request: Value,
     text: String,
+    /// It is among the blocks, as the agent said that it inserted it before it answered.
+    shown: bool,
 }
 
 /// What a session is doing at the end of its transcript so far.
@@ -327,7 +329,7 @@ pub struct Transcript {
     /// The prompts sent into the open turn, by the id of their request, and the `idle` that came
     /// while one was unanswered, with when it did (v2).
     turn_end: TurnEnd<Value, (Timestamp, Value)>,
-    /// Those of them the agent did not answer yet: each is shown where it does.
+    /// Those of them the agent did not answer yet: each is shown where the agent inserted it.
     further: Vec<FurtherPrompt>,
     prompts: usize,
     /// The session goes on in the conversation of another, which had the brief.
@@ -855,6 +857,22 @@ impl Transcript {
         self.denied.remove(&id);
     }
 
+    /// The agent inserted `text`, a prompt sent into the open turn.
+    fn further_inserted(&mut self, at: Timestamp, text: String) {
+        self.close_prose();
+        self.blocks.push(Block::Prompt {
+            by: Prompter::WfDuringTurn,
+            at,
+            text,
+        });
+        match std::mem::replace(&mut self.turn, Turn::Closed) {
+            Turn::Answering { since, request } => {
+                self.turn = Turn::Prompted { at: since, request };
+            }
+            turn @ (Turn::Prompted { .. } | Turn::Closed) => self.turn = turn,
+        }
+    }
+
     /// The answer to a prompt sent into the open turn; whether `message` is one. One the agent
     /// inserted is shown here, and the agent's part of the turn goes on after it.
     fn further_answered(&mut self, at: Timestamp, message: &Value) -> bool {
@@ -865,20 +883,14 @@ impl Transcript {
         else {
             return false;
         };
-        let FurtherPrompt { request, text } = self.further.remove(index);
+        let FurtherPrompt {
+            request,
+            text,
+            shown,
+        } = self.further.remove(index);
         let inserted = message["result"]["messageId"].as_str();
-        if inserted.is_some() {
-            self.close_prose();
-            self.blocks.push(Block::Prompt {
-                by: Prompter::WfDuringTurn,
-                at,
-                text,
-            });
-            if let Turn::Answering { since, request } =
-                std::mem::replace(&mut self.turn, Turn::Closed)
-            {
-                self.turn = Turn::Prompted { at: since, request };
-            }
+        if inserted.is_some() && !shown {
+            self.further_inserted(at, text);
         }
         let answer = inserted.map_or(Answer::NotInserted, Answer::Inserted);
         if let Some((idle_at, state)) = self.turn_end.answered(&request, answer) {
@@ -892,7 +904,11 @@ impl Transcript {
         if !matches!(self.turn, Turn::Closed) {
             let request = message["id"].clone();
             self.turn_end.prompted(request.clone());
-            self.further.push(FurtherPrompt { request, text });
+            self.further.push(FurtherPrompt {
+                request,
+                text,
+                shown: false,
+            });
             return;
         }
         let by = if self.prompts == 0 && !self.continues {
@@ -1041,8 +1057,15 @@ impl Transcript {
                 }
             }
             Some("user_message" | "user_message_chunk") => {
-                if let Some(message) = update["messageId"].as_str() {
-                    self.turn_end.inserted(message);
+                // Prompts are inserted in the order they were sent, so it is the first one left:
+                // the answer that names the message may come only later.
+                if let Some(message) = update["messageId"].as_str()
+                    && self.turn_end.inserted(message)
+                    && let Some(further) = self.further.iter_mut().find(|further| !further.shown)
+                {
+                    further.shown = true;
+                    let text = further.text.clone();
+                    self.further_inserted(at, text);
                 }
             }
             Some("subagent_update") => {
@@ -1702,9 +1725,12 @@ mod tests {
         transcript
             .blocks()
             .iter()
-            .filter_map(|block| match block {
-                Block::Footer { elapsed, .. } => Some(*elapsed),
-                _ => None,
+            .filter_map(|block| {
+                if let Block::Footer { elapsed, .. } = block {
+                    Some(*elapsed)
+                } else {
+                    None
+                }
             })
             .collect()
     }
@@ -1764,6 +1790,18 @@ mod tests {
             result(6, "2", json!({"messageId": "u2"})),
         ]);
         assert_eq!(turn_length(&held), [Some(SignedDuration::from_secs(6))]);
+        assert_eq!(
+            outline(held.blocks()),
+            [
+                "Brief: Do it",
+                "answer",
+                "Message: Done.",
+                "WfDuringTurn: Change of plan",
+                "answer",
+                "Message: On it.",
+                "footer EndTurn",
+            ]
+        );
         let dropped = fold(&[
             prompt(0, "1", "Do it"),
             says(1, "m1", "Working."),
