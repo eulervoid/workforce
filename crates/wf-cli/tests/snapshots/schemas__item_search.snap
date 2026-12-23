@@ -30,6 +30,7 @@ expression: "Envelope::new(&found)"
           "state": "open",
           "priority": "P2"
         },
+        "target": null,
         "archived": false
       },
       "matches": [

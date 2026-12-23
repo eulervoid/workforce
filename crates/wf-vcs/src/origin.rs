@@ -71,6 +71,25 @@ impl GitCli {
         self.origin_branch(branch)
     }
 
+    /// Whether the repository at `url` has the branch `branch`, asked of it without fetching
+    /// anything.
+    pub fn has_branch_at(&self, url: &str, branch: &str) -> Result<bool, VcsError> {
+        let reference = format!("refs/heads/{branch}");
+        let listed = self.run(
+            self.repository(),
+            &[],
+            ["ls-remote", "--quiet", "--heads", "--", url, &reference],
+        )?;
+        if !listed.success {
+            return Err(listed.origin_error());
+        }
+        // The pattern also matches a branch whose name ends in it.
+        Ok(listed
+            .stdout
+            .lines()
+            .any(|line| line.split_whitespace().nth(1) == Some(&reference)))
+    }
+
     /// Where `branch` of the origin was when this repository last fetched or pushed it.
     pub fn origin_branch(&self, branch: &str) -> Result<Option<CommitId>, VcsError> {
         self.find_commit(&tracking_ref(branch))
@@ -245,6 +264,24 @@ mod tests {
         let scene = Scene::new();
         assert_eq!(scene.wf.fetch_origin_branch("trunk").unwrap(), None);
         assert_eq!(scene.wf.origin_branch("trunk").unwrap(), None);
+    }
+
+    #[test]
+    fn the_origin_is_asked_for_a_branch_without_fetching_it() {
+        let scene = Scene::new();
+        scene.move_origin("main", "release");
+        scene.move_origin("main", "old/refs/heads/next");
+        let url = scene.origin.display().to_string();
+        assert!(scene.wf.has_branch_at(&url, "release").unwrap());
+        assert!(!scene.wf.has_branch_at(&url, "next").unwrap());
+        assert_eq!(scene.wf.origin_branch("release").unwrap(), None);
+        let gone = scene.checkout.root.path().join("gone.git");
+        assert!(matches!(
+            scene
+                .wf
+                .has_branch_at(&gone.display().to_string(), "release"),
+            Err(VcsError::Origin { .. })
+        ));
     }
 
     #[test]

@@ -7,7 +7,7 @@ use wf_core::item::{Bundle, BundleState, Priority};
 use wf_core::remedy::Remedy;
 
 use super::comment::comment_why;
-use super::{Done, done, edit_until_valid, emit, emit_paged};
+use super::{Done, done, edit_until_valid, emit, emit_paged, say_brought};
 use crate::cli::*;
 use crate::draft::{BundleDraft, NewBundleDraft};
 use crate::interactive::{self, Choice, Mode};
@@ -139,6 +139,7 @@ fn add(
             title: args.title.unwrap_or_default(),
             body: args.body.unwrap_or_default(),
             priority: Some(args.priority.unwrap_or(Priority::DEFAULT)),
+            target: args.target,
         },
     };
     if wants_editor {
@@ -148,13 +149,15 @@ fn add(
             NewBundleDraft::from_markdown,
         )?;
     }
-    let event = workspace.author(EventBody::BundleCreated(BundleCreated {
+    let body = EventBody::BundleCreated(BundleCreated {
         title: new_bundle.draft.title,
         body: new_bundle.draft.body,
         priority: new_bundle.draft.priority,
-        target: None,
+        target: new_bundle.draft.target,
         state: new_bundle.state,
-    }))?;
+    });
+    say_brought(json, workspace.bring_target_of(&body)?);
+    let event = workspace.author(body)?;
     let id = BundleId::from(event.id());
     let state = workspace.state();
     let created = view::bundle_summary(state, state.bundle(id).expect("just created"));
@@ -174,7 +177,11 @@ fn edit(
     args: BundleEditArgs,
 ) -> anyhow::Result<()> {
     let id = choose_bundle(workspace, mode, args.bundle.clone(), Archived::Excluded)?;
-    let has_flags = args.title.is_some() || args.body.is_some() || args.priority.is_some();
+    let has_flags = args.title.is_some()
+        || args.body.is_some()
+        || args.priority.is_some()
+        || args.target.is_some()
+        || args.no_target;
     let changes = {
         let bundle: &Bundle = workspace.state().bundle(id).expect("resolved ids exist");
         if bundle.item().archived_at().is_some() {
@@ -197,6 +204,12 @@ fn edit(
         if let Some(priority) = args.priority {
             draft.priority = Some(priority);
         }
+        if args.target.is_some() {
+            draft.target = args.target;
+        }
+        if args.no_target {
+            draft.target = None;
+        }
         if wants_editor {
             draft = edit_until_valid(&draft.to_markdown()?, ".md", BundleDraft::from_markdown)?;
         }
@@ -214,10 +227,12 @@ fn edit(
             |done| format!("{}\n", done.message),
         );
     }
-    let event = workspace.author(EventBody::BundleEdited(BundleEdited {
+    let body = EventBody::BundleEdited(BundleEdited {
         bundle: id,
         changes,
-    }))?;
+    });
+    say_brought(json, workspace.bring_target_of(&body)?);
+    let event = workspace.author(body)?;
     done(
         json,
         format!("edited bundle #{}", id.short()),

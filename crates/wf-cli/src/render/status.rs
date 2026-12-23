@@ -22,7 +22,7 @@ pub fn hold_line(hold: &HoldView) -> String {
 pub fn status(view: &StatusView) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "workforce \"{}\" {}", view.name, view.id);
-    if let Some(target) = &view.checkout_target {
+    for target in &view.checkout_targets {
         let _ = writeln!(out, "target: {target}");
     }
     if let Some(parent) = &view.forked_from {
@@ -70,6 +70,19 @@ pub fn status(view: &StatusView) -> String {
         "items: {} ready, {} in review, {} merging, {} archived",
         view.ready_items, view.review_items, view.merging_items, view.archived_items,
     );
+    if !view.other_targets.is_empty() {
+        let targets: Vec<String> = view
+            .other_targets
+            .iter()
+            .map(|OtherTargetView { target, tasks }| {
+                format!(
+                    "{target} ({tasks} task{})",
+                    if *tasks == 1 { "" } else { "s" }
+                )
+            })
+            .collect();
+        let _ = writeln!(out, "other targets: {}", targets.join(", "));
+    }
     let _ = writeln!(out, "waiting on you: {}", view.waiting_on_you);
     for line in &view.after_failures {
         let _ = writeln!(out, "waits for you: {line}");
@@ -204,6 +217,7 @@ mod tests {
             ready_items: 6,
             review_items: 2,
             merging_items: 1,
+            other_targets: Vec::new(),
             live_sessions: 2,
             parked_sessions: 0,
             after_failures: Vec::new(),
@@ -217,7 +231,7 @@ mod tests {
             cannot_merge: Vec::new(),
             unrelated_targets: Vec::new(),
             missing_targets: Vec::new(),
-            checkout_target: None,
+            checkout_targets: Vec::new(),
         }
     }
 

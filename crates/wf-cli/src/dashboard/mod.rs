@@ -855,7 +855,7 @@ impl Feed {
         app: &mut App,
     ) -> anyhow::Result<Option<Snapshot>> {
         let now_ms = wf_store::now_ms();
-        let checkout_target = self.follow_target(workspace, app, now_ms);
+        let checkout_targets = self.follow_targets(workspace, app, now_ms);
         let taken = Taken {
             minute: now_ms / MINUTE_MS,
             events: self.read,
@@ -864,7 +864,7 @@ impl Feed {
             awaited: workspace.awaited_commits()?,
             presence: workspace.presence()?,
             merges: workspace.merges()?,
-            checkout_target,
+            checkout_targets,
             wanted: app.wanted(),
             detail_width: app.detail_width(),
         };
@@ -895,57 +895,58 @@ impl Feed {
             &taken.held,
             &taken.awaited,
             taken.presence.as_ref(),
-            taken.checkout_target.clone(),
+            taken.checkout_targets.clone(),
             taken.wanted.clone(),
         );
         self.taken = Some(taken);
         Ok(Some(snapshot))
     }
 
-    /// How the target of the principal's checkout stands against wf's, after the checkout was
+    /// How the targets of the principal's checkout stand against wf's, after the checkout was
     /// fast-forwarded to the work merged there, which the app says. The fast-forward is tried when
-    /// the standing changes, not on every refresh while uncommitted changes keep it from moving.
-    fn follow_target(
+    /// a standing changes, not on every refresh while uncommitted changes keep one from moving.
+    fn follow_targets(
         &mut self,
         workspace: &Workspace,
         app: &mut App,
         now_ms: u64,
-    ) -> Option<view::CheckoutTarget> {
-        let standing = self.checkout_target(workspace);
-        let shown = self
-            .taken
-            .as_ref()
-            .and_then(|taken| taken.checkout_target.as_ref());
-        if standing.is_none() || standing.as_ref() == shown {
+    ) -> Vec<view::CheckoutTarget> {
+        let standing = self.checkout_targets(workspace);
+        let shown = self.taken.as_ref().map(|taken| &taken.checkout_targets);
+        if standing.is_empty() || Some(&standing) == shown {
             return standing;
         }
-        match workspace.follow_target(Movable::Checkout)? {
-            view::TargetFollowed::Moved(moved) => {
-                app.did(moved.to_string(), now_ms);
-                None
+        let (mut moved, mut apart) = (Vec::new(), Vec::new());
+        for followed in workspace.follow_targets(Movable::Checkout) {
+            match followed {
+                view::TargetFollowed::Moved(target) => moved.push(target.to_string()),
+                view::TargetFollowed::Apart(target) => apart.push(target),
             }
-            view::TargetFollowed::Apart(apart) => Some(apart),
         }
+        if !moved.is_empty() {
+            app.did(moved.join("; "), now_ms);
+        }
+        apart
     }
 
-    /// [`Workspace::checkout_target`], asked of git again only once new events came in or the
+    /// [`Workspace::checkout_targets`], asked of git again only once new events came in or a
     /// target moved in the checkout or in wf's repository: not for a key that only changes what
     /// is on screen.
-    fn checkout_target(&mut self, workspace: &Workspace) -> Option<view::CheckoutTarget> {
+    fn checkout_targets(&mut self, workspace: &Workspace) -> Vec<view::CheckoutTarget> {
         let events = self.read;
         let tips = workspace.target_tips();
         match &self.standing {
             Some(standing) if standing.events == events && standing.tips == tips => {
-                standing.target.clone()
+                standing.targets.clone()
             }
             Some(_) | None => {
-                let target = workspace.checkout_target();
+                let targets = workspace.checkout_targets();
                 self.standing = Some(Standing {
                     events,
                     tips,
-                    target: target.clone(),
+                    targets: targets.clone(),
                 });
-                target
+                targets
             }
         }
     }
@@ -990,12 +991,12 @@ impl Feed {
 
 const MINUTE_MS: u64 = 60_000;
 
-/// How the checkout's target stood, and what it was asked at.
+/// How the checkout's targets stood, and what they were asked at.
 struct Standing {
     /// How many events the log had.
     events: u64,
-    tips: Option<wf_vcs::TargetTips>,
-    target: Option<view::CheckoutTarget>,
+    tips: Vec<wf_vcs::TargetTips>,
+    targets: Vec<view::CheckoutTarget>,
 }
 
 /// What the last snapshot was taken from.
@@ -1013,7 +1014,7 @@ struct Taken {
     /// What the merge task did; the time a check runs is worded in minutes, so `minute` keeps it
     /// fresh.
     merges: Vec<wf_daemon::MergeProgress>,
-    checkout_target: Option<view::CheckoutTarget>,
+    checkout_targets: Vec<view::CheckoutTarget>,
     wanted: Wanted,
     detail_width: u16,
 }

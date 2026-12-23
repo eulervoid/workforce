@@ -153,7 +153,7 @@ pub(super) fn draw_header(frame: &mut Frame, app: &App, area: Rect) -> Vec<(Tab,
         Span::raw(" "),
         Span::raw(app.snapshot.name.clone()).themed(theme::text_bold()),
     ];
-    if let Some(target) = &app.snapshot.checkout_target {
+    for target in &app.snapshot.checkout_targets {
         // Agents miss what was never pushed, so that warns; being behind is normal after merges.
         let (mark, style) = if target.warns() {
             ("⚠ ", theme::attention())

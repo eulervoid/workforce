@@ -10,6 +10,7 @@ use wf_core::name::{
     AgentName, CommandName, HarnessName, Label, RecoveryLevelName, Requirement, ReviewLevelName,
     ReviewStepName,
 };
+use wf_core::policy::{BranchName, BranchNameError};
 use wf_core::session::AgentRole;
 use wf_core::shown::ShownState;
 
@@ -362,8 +363,8 @@ pub enum TargetCommand {
         commit: String,
         /// The target branch it rewrites, if not the policy's: that of a task that is not
         /// finished.
-        #[arg(long, value_name = "BRANCH", value_parser = |name: &str| wf_core::policy::BranchName::new(name))]
-        target: Option<wf_core::policy::BranchName>,
+        #[arg(long, value_name = "BRANCH", value_parser = branch_name)]
+        target: Option<BranchName>,
     },
 }
 
@@ -766,6 +767,11 @@ pub enum AgentCommand {
     },
 }
 
+/// The name of a target branch.
+fn branch_name(name: &str) -> Result<BranchName, BranchNameError> {
+    BranchName::new(name)
+}
+
 /// A model as the harness is given it. An empty name is refused: every session with it fails.
 fn model_parser(text: &str) -> Result<String, String> {
     match text.trim() {
@@ -1039,6 +1045,10 @@ pub struct TaskAddArgs {
     /// The bundle to put it in: the start of its id.
     #[arg(long)]
     pub bundle: Option<String>,
+    /// The branch its work starts from and is merged into, if not that of its bundle or the
+    /// policy's `[merge] target`. A branch that only your checkout has is pushed to `wf`.
+    #[arg(long, value_name = "BRANCH", value_parser = branch_name)]
+    pub target: Option<BranchName>,
     /// A task that has to be done before this one can start: the start of its id; repeat for
     /// several.
     #[arg(long = "depends-on", value_name = "TASK")]
@@ -1202,6 +1212,13 @@ pub struct TaskEditArgs {
     /// Take it out of its bundle.
     #[arg(long)]
     pub no_bundle: bool,
+    /// The branch its work starts from and is merged into. A branch that only your checkout has
+    /// is pushed to `wf`. It stays once work on the task has begun.
+    #[arg(long, value_name = "BRANCH", value_parser = branch_name, conflicts_with = "no_target")]
+    pub target: Option<BranchName>,
+    /// Name no target of its own: its work goes into that of its bundle, else the policy's.
+    #[arg(long)]
+    pub no_target: bool,
 }
 
 #[derive(Subcommand)]
@@ -1256,6 +1273,11 @@ pub struct BundleAddArgs {
     /// `P0` (most urgent) to `P3`: its tasks go before those of less urgent bundles.
     #[arg(long)]
     pub priority: Option<Priority>,
+    /// The branch the work on its tasks starts from and is merged into, but for a task that names
+    /// its own, if not the policy's `[merge] target`. A branch that only your checkout has is
+    /// pushed to `wf`.
+    #[arg(long, value_name = "BRANCH", value_parser = branch_name)]
+    pub target: Option<BranchName>,
     /// Create it as a draft: nothing starts its tasks until `wf bundle open`.
     #[arg(long)]
     pub draft: bool,
@@ -1282,6 +1304,15 @@ pub struct BundleEditArgs {
     /// `P0` (most urgent) to `P3`.
     #[arg(long)]
     pub priority: Option<Priority>,
+    /// The branch the work on its tasks starts from and is merged into, but for a task that names
+    /// its own. A branch that only your checkout has is pushed to `wf`. It stays once work on one
+    /// of those tasks has begun.
+    #[arg(long, value_name = "BRANCH", value_parser = branch_name, conflicts_with = "no_target")]
+    pub target: Option<BranchName>,
+    /// Name no target: the work on its tasks goes into the policy's, but for a task that names
+    /// its own.
+    #[arg(long)]
+    pub no_target: bool,
 }
 
 #[derive(Args)]
@@ -1335,6 +1366,8 @@ impl TaskEditArgs {
             || !self.remove_requires.is_empty()
             || self.bundle.is_some()
             || self.no_bundle
+            || self.target.is_some()
+            || self.no_target
     }
 }
 

@@ -13,6 +13,7 @@ use wf_core::event::{BundleChange, Change};
 use wf_core::id::HashId;
 use wf_core::item::{Bundle, BundleState, Priority, Task, TaskState};
 use wf_core::name::{Label, RecoveryLevelName, Requirement, ReviewLevelName};
+use wf_core::policy::BranchName;
 use wf_core::remedy::Remedy;
 
 use crate::report::advised;
@@ -33,6 +34,8 @@ pub struct Draft {
     /// The bundle it is in, as written: the start of its id. The command resolves it, as only the
     /// state knows the bundles.
     pub bundle: Option<String>,
+    /// The item's own target, not the one it gets from its bundle or the policy.
+    pub target: Option<BranchName>,
 }
 
 /// Everything in a draft except the body, which is the markdown after the front matter.
@@ -56,6 +59,8 @@ struct FrontMatter {
     recovery: Option<RecoveryLevelName>,
     #[serde(default)]
     bundle: Option<String>,
+    #[serde(default)]
+    target: Option<BranchName>,
     /// Only for a new item; those of an existing one change with `wf task link`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     depends_on: Option<BTreeSet<String>>,
@@ -82,6 +87,7 @@ impl Draft {
             review: item.review_level().cloned(),
             recovery: item.recovery_level().cloned(),
             bundle: item.bundle().map(|bundle| bundle.short()),
+            target: item.own_target().cloned(),
         }
     }
 
@@ -125,6 +131,7 @@ impl Draft {
             review: self.review.clone(),
             recovery: self.recovery.clone(),
             bundle: self.bundle.clone(),
+            target: self.target.clone(),
             depends_on: new
                 .map(|new| new.depends_on.clone())
                 .filter(|depends_on| !depends_on.is_empty()),
@@ -140,6 +147,9 @@ impl Draft {
         }
         if self.bundle.is_none() {
             front_matter.push_str("# bundle = \"k3f7a2\"  # the start of a bundle's id\n");
+        }
+        if self.target.is_none() {
+            front_matter.push_str("# target = \"release\"  # the branch its work goes into, if not its bundle's or the policy's\n");
         }
         if new.is_some_and(|new| new.depends_on.is_empty()) {
             front_matter.push_str(
@@ -169,6 +179,7 @@ impl Draft {
             review: front_matter.review,
             recovery: front_matter.recovery,
             bundle: front_matter.bundle,
+            target: front_matter.target,
         };
         Ok(Parsed {
             state: front_matter.state,
@@ -196,6 +207,9 @@ impl Draft {
         }
         if self.recovery != current.recovery {
             changes.push(Change::RecoveryLevel(self.recovery.clone()));
+        }
+        if self.target != current.target {
+            changes.push(Change::Target(self.target.clone()));
         }
         for label in self.labels.difference(&current.labels) {
             changes.push(Change::Labels(SetChange::Add(label.clone())));
@@ -237,12 +251,14 @@ fn split(text: &str) -> anyhow::Result<(String, String)> {
     Ok((front_matter, body))
 }
 
-/// The draft of a bundle: its title, priority and body.
+/// The draft of a bundle: its title, priority, target and body.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BundleDraft {
     pub title: String,
     pub body: String,
     pub priority: Option<Priority>,
+    /// The target of its tasks that name none of their own.
+    pub target: Option<BranchName>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -255,6 +271,8 @@ struct BundleFrontMatter {
     state: Option<BundleState>,
     #[serde(default)]
     priority: Option<Priority>,
+    #[serde(default)]
+    target: Option<BranchName>,
 }
 
 impl BundleDraft {
@@ -263,6 +281,7 @@ impl BundleDraft {
             title: bundle.title().to_string(),
             body: bundle.item().written_body().render(),
             priority: bundle.priority(),
+            target: bundle.target().cloned(),
         }
     }
 
@@ -288,9 +307,15 @@ impl BundleDraft {
             title: self.title.clone(),
             state: state.filter(|state| *state != BundleState::Open),
             priority: self.priority,
+            target: self.target.clone(),
         })?;
         if self.priority.is_none() {
             front_matter.push_str("# priority = \"P2\"  # P0, P1, P2 or P3\n");
+        }
+        if self.target.is_none() {
+            front_matter.push_str(
+                "# target = \"release\"  # the branch its tasks go into, if not the policy's\n",
+            );
         }
         if state == Some(BundleState::Open) {
             front_matter.push_str(
@@ -311,6 +336,7 @@ impl BundleDraft {
             title: front_matter.title,
             body: body.trim().to_string(),
             priority: front_matter.priority,
+            target: front_matter.target,
         };
         Ok((front_matter.state, draft))
     }
@@ -327,6 +353,9 @@ impl BundleDraft {
         }
         if self.priority != current.priority {
             changes.push(BundleChange::Priority(self.priority));
+        }
+        if self.target != current.target {
+            changes.push(BundleChange::Target(self.target.clone()));
         }
         changes
     }
@@ -490,6 +519,50 @@ mod tests {
         assert!(refused.contains("wf task link"), "{refused}");
         let existing = Draft::default().to_markdown().unwrap();
         assert!(!existing.contains("depends_on"), "{existing}");
+    }
+
+    #[test]
+    fn the_target_is_in_the_draft_of_a_task_and_of_a_bundle() {
+        let fixture = Fixture::new(1);
+        let mut state = fixture.state();
+        let id = fixture
+            .apply(&mut state, 0, 2_000, create("Task"))
+            .id()
+            .into();
+        let TaskEntry::Live(item) = state.task(id).unwrap() else {
+            panic!()
+        };
+        let text = Draft::of(item).to_markdown().unwrap();
+        assert!(text.contains("\n# target = \"release\""), "{text}");
+        let named = Draft::from_markdown(&text.replace("# target", "target")).unwrap();
+        assert_eq!(
+            named.changes(item),
+            [Change::Target(Some(branch("release")))]
+        );
+        let text = named.to_markdown().unwrap();
+        assert!(text.contains("\ntarget = \"release\"\n"), "{text}");
+        assert!(
+            Draft::from_markdown("+++\ntitle = \"x\"\ntarget = \"--force\"\n+++\n").is_err(),
+            "no branch name"
+        );
+
+        let id = fixture
+            .apply(
+                &mut state,
+                0,
+                2_001,
+                into_target(create_bundle("Bundle", BundleState::Open), "release"),
+            )
+            .id()
+            .into();
+        let bundle = state.bundle(id).unwrap();
+        let text = BundleDraft::of(bundle).to_markdown().unwrap();
+        assert!(text.contains("\ntarget = \"release\"\n"), "{text}");
+        let unnamed =
+            BundleDraft::from_markdown(&text.replace("target = \"release\"\n", "")).unwrap();
+        assert_eq!(unnamed.changes(bundle), [BundleChange::Target(None)]);
+        let text = unnamed.to_markdown().unwrap();
+        assert!(text.contains("\n# target = \"release\""), "{text}");
     }
 
     #[test]

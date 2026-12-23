@@ -1,4 +1,4 @@
-//! How the target branch of the principal's checkout stands against the target in wf's bare
+//! How a target branch of the principal's checkout stands against the same one in wf's bare
 //! repository, which agents start from: commits the principal never pushed are invisible to them.
 //!
 //! The two are compared directly, without a fetch and without writing anything: the checkout's
@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use wf_core::session::CommitId;
 
 use crate::agent_repository::read_branch_head;
-use crate::bare_repository::{fetch_target_only, target_refspec};
+use crate::bare_repository::target_refspec;
 use crate::git::spawn;
 use crate::{REMOTE, VcsError};
 
@@ -22,6 +22,8 @@ use crate::{REMOTE, VcsError};
 pub enum TargetStanding {
     /// Both are at the same commit.
     Same,
+    /// The checkout has the branch and wf's repository does not.
+    OnlyInCheckout,
     /// The checkout has `commits` that wf's repository lacks, and lacks none of its.
     Ahead { commits: usize },
     /// wf's repository has `commits` that the checkout lacks, as after merges.
@@ -32,7 +34,7 @@ pub enum TargetStanding {
 
 /// How the branch `target` of the checkout at `checkout` stands against `target` in the bare
 /// repository at `bare`. `None` when there is nothing to compare: no bare repository yet, or no
-/// branch `target` in the checkout. A bare repository without the branch lacks every commit.
+/// branch `target` in the checkout.
 ///
 /// Two git calls when both are at the same commit, and four at most: the comparison runs in
 /// whichever repository has both commits.
@@ -48,8 +50,7 @@ pub fn target_standing(
         return Ok(None);
     };
     let Some(target_tip) = branch_tip(bare, target)? else {
-        let commits = count(checkout, &tip)?;
-        return Ok(Some(TargetStanding::Ahead { commits }));
+        return Ok(Some(TargetStanding::OnlyInCheckout));
     };
     if tip == target_tip {
         return Ok(Some(TargetStanding::Same));
@@ -78,6 +79,18 @@ pub fn target_standing(
 pub struct TargetTips {
     checkout: Option<CommitId>,
     bare: Option<CommitId>,
+}
+
+impl TargetTips {
+    /// Whether both are known and at the same commit, so that git has nothing to compare.
+    pub fn are_same(&self) -> bool {
+        self.checkout.is_some() && self.checkout == self.bare
+    }
+
+    /// Whether both are known.
+    pub fn are_known(&self) -> bool {
+        self.checkout.is_some() && self.bare.is_some()
+    }
 }
 
 /// The [`TargetTips`] of `target` in the checkout at `checkout` and the bare repository at `bare`.
@@ -157,10 +170,8 @@ pub fn fast_forward_target(checkout: &Path, bare: &Path, target: &str) -> Result
 }
 
 /// Sets the checkout's remote-tracking branch of `target` to where it is in the bare repository,
-/// as `git fetch wf` does, and brings its commits along. A checkout whose remote `wf` still fetches
-/// every branch is made to fetch the target alone.
+/// as `git fetch wf <target>` does, and brings its commits along.
 fn fetch_tracking_branch(checkout: &Path, bare: &Path, target: &str) -> Result<(), VcsError> {
-    fetch_target_only(checkout, target)?;
     let refspec = target_refspec(target);
     let bare_text = bare.to_string_lossy();
     let args = [
@@ -190,12 +201,6 @@ fn branch_tip(directory: &Path, branch: &str) -> Result<Option<String>, VcsError
 fn has_commit(directory: &Path, commit: &str) -> Result<bool, VcsError> {
     let object = format!("{commit}^{{commit}}");
     Ok(spawn(directory, &[], ["cat-file", "-e", &object])?.success)
-}
-
-/// How many commits `commit` and its ancestors are.
-fn count(directory: &Path, commit: &str) -> Result<usize, VcsError> {
-    let output = spawn(directory, &[], ["rev-list", "--count", commit])?.ok()?;
-    parse_count("rev-list --count", &output)
 }
 
 /// How many commits `tip` has that `target_tip` lacks, and the other way round.
@@ -368,14 +373,11 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_bare_repository_lacks_every_commit_of_the_checkout() {
+    fn a_target_that_a_bare_repository_lacks_is_only_in_the_checkout() {
         let repo = TestRepository::new();
         let bare = repo.root.path().join("wf-git");
         GitCli::create_bare_repository(&bare, "main", None, crate::Upstream::Wf).unwrap();
-        assert_eq!(
-            standing(&repo, &bare),
-            Some(TargetStanding::Ahead { commits: 1 })
-        );
+        assert_eq!(standing(&repo, &bare), Some(TargetStanding::OnlyInCheckout));
     }
 
     #[test]
@@ -425,6 +427,25 @@ mod tests {
             "1\n"
         );
         assert_eq!(git_in(&checkout, &["status", "--porcelain"]), "");
+    }
+
+    #[test]
+    fn another_target_moves_both_ways_without_a_change_to_how_the_checkout_is_configured() {
+        let (repo, bare) = checkout_and_bare();
+        let checkout = repo.directory();
+        git_in(&checkout, &["config", "branch.release.remote", "elsewhere"]);
+        let config = git_in(&checkout, &["config", "--local", "--list"]);
+        git_in(&checkout, &["branch", "--quiet", "release"]);
+        let first = tip(&checkout, "release");
+        push_target(&checkout, &bare, "release").unwrap();
+        assert_eq!(tip(&bare, "release"), first);
+
+        advance_bare(&repo, &bare, 1);
+        let second = tip(&bare, "main");
+        git_in(&bare, &["branch", "--quiet", "--force", "release", "main"]);
+        fast_forward_target(&checkout, &bare, "release").unwrap();
+        assert_eq!(tip(&checkout, "release"), second);
+        assert_eq!(git_in(&checkout, &["config", "--local", "--list"]), config);
     }
 
     #[test]

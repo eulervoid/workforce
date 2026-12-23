@@ -53,7 +53,7 @@ pub struct Snapshot {
     /// What waits for a commit that has not arrived from another device, one line each.
     pub awaiting_commits: Vec<String>,
     /// How the target branch of the principal's checkout differs from wf's, if it does.
-    pub checkout_target: Option<view::CheckoutTarget>,
+    pub checkout_targets: Vec<view::CheckoutTarget>,
     /// What the detail on screen shows.
     pub in_view: Option<InView>,
     /// The live items in groups, when the Items tab is on screen.
@@ -508,7 +508,7 @@ impl Snapshot {
         held: &[HeldPermission],
         awaited: &[wf_core::commits::AwaitedCommit],
         presence: Option<&wf_core::claims::Presence>,
-        checkout_target: Option<view::CheckoutTarget>,
+        checkout_targets: Vec<view::CheckoutTarget>,
         wanted: Wanted,
     ) -> Self {
         let Sources {
@@ -538,7 +538,7 @@ impl Snapshot {
             refolded: false,
             // Measuring them walks the caches, too slow for every frame.
             caches: None,
-            checkout_target: checkout_target.clone(),
+            checkout_targets: checkout_targets.clone(),
             inbox,
             // Asking `gh` is too slow for every frame.
             gh: None,
@@ -589,7 +589,7 @@ impl Snapshot {
                 .holds_on(own)
                 .map(|hold| view::hold_view(state, hold))
                 .collect(),
-            checkout_target,
+            checkout_targets,
             agents: match wanted.listing {
                 Some(Listing::Agents) => agents(state, graph, own),
                 Some(Listing::Items(_)) | None => Vec::new(),

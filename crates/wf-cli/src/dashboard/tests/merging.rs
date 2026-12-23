@@ -147,7 +147,7 @@ fn the_snapshot_shows_the_merges_of_items_in_review_and_their_line_in_the_item_d
         detail: Some(Detail::Item(checked)),
         listing: None,
     };
-    let snapshot = Snapshot::take(&sources, &[], &[], None, None, wanted);
+    let snapshot = Snapshot::take(&sources, &[], &[], None, Vec::new(), wanted);
     let listed: Vec<(TaskId, &MergingView)> = snapshot
         .merging
         .iter()

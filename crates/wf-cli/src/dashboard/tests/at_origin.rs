@@ -180,7 +180,7 @@ fn the_snapshot_has_what_waits_at_the_origin_and_the_item_says_it_in_its_notices
         detail: Some(Detail::Item(reviewed)),
         listing: None,
     };
-    let snapshot = Snapshot::take(&sources, &[], &[], None, None, wanted);
+    let snapshot = Snapshot::take(&sources, &[], &[], None, Vec::new(), wanted);
     let waiting: Vec<(TaskId, &str)> = snapshot
         .waiting
         .iter()

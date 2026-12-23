@@ -16,13 +16,13 @@ use wf_core::state::State;
 
 use super::comment::comment_why;
 use super::vcs::{checkout, diff, diff_at, path};
-use super::{Done, done, edit_until_valid, emit, emit_paged};
+use super::{Done, done, edit_until_valid, emit, emit_paged, say_brought};
 use crate::cli::*;
 use crate::draft::{Draft, NewItemDraft};
 use crate::interactive::{self, Choice, Mode};
 use crate::render;
 use crate::report::{advised, archived};
-use crate::view::{self, ItemSummary, SearchHitView};
+use crate::view::{self, ItemSummary, SearchHitView, TargetFollowed};
 use crate::workspace::Workspace;
 
 /// The items, the live ones in `order` and the archived ones after them by when they were
@@ -142,6 +142,8 @@ pub(crate) fn preset_priority(new_item: &mut NewItemDraft) {
 /// A task that was created, and whether the state could be read again after.
 pub(crate) struct Created {
     pub task: TaskId,
+    /// What was done to have its target there.
+    pub brought: Option<TargetFollowed>,
     pub settled: anyhow::Result<()>,
 }
 
@@ -162,7 +164,7 @@ pub(crate) fn create_task(
         .iter()
         .map(|target| workspace.resolve_task(target))
         .collect::<anyhow::Result<_>>()?;
-    let event = workspace.author_without_refresh(EventBody::TaskCreated(TaskCreated {
+    let body = EventBody::TaskCreated(TaskCreated {
         title: draft.title,
         body: draft.body,
         priority: draft.priority,
@@ -172,11 +174,14 @@ pub(crate) fn create_task(
         recovery: draft.recovery,
         bundle,
         depends_on: depends_on.into_iter().collect(),
-        target: None,
+        target: draft.target,
         state: new_item.state,
-    }))?;
+    });
+    let brought = workspace.bring_target_of(&body)?;
+    let event = workspace.author_without_refresh(body)?;
     Ok(Created {
         task: TaskId::from(event.id()),
+        brought,
         settled: workspace.refresh(),
     })
 }
@@ -229,6 +234,7 @@ pub(super) fn task(
                     review: args.review,
                     recovery: args.recovery,
                     bundle: args.bundle,
+                    target: args.target,
                 },
             };
             preset_priority(&mut new_item);
@@ -237,6 +243,7 @@ pub(super) fn task(
                     edit_until_valid(&new_item.to_markdown()?, ".md", NewItemDraft::from_markdown)?;
             }
             let created = create_task(workspace, new_item)?;
+            say_brought(json, created.brought);
             created.settled?;
             let id = created.task;
             let state = workspace.state();
@@ -422,6 +429,7 @@ fn move_items(
                 .check_actor(workspace.device_key(), workspace.actor(), &probe)
                 .and_then(|()| state.check_policy(&probe))
                 .with_context(|| format!("#{} cannot be moved, so nothing was", id.short()))?;
+            say_brought(json, workspace.bring_target_of(&probe)?);
             moving.push(*id);
         }
     }
@@ -591,6 +599,12 @@ fn edit(
         if args.no_bundle {
             draft.bundle = None;
         }
+        if args.target.is_some() {
+            draft.target = args.target;
+        }
+        if args.no_target {
+            draft.target = None;
+        }
         if wants_editor {
             draft = edit_until_valid(&draft.to_markdown()?, ".md", Draft::from_markdown)?;
         }
@@ -608,10 +622,9 @@ fn edit(
             |done| format!("{}\n", done.message),
         );
     }
-    let event = workspace.author(EventBody::TaskEdited(wf_core::event::TaskEdited {
-        task: id,
-        changes,
-    }))?;
+    let body = EventBody::TaskEdited(wf_core::event::TaskEdited { task: id, changes });
+    say_brought(json, workspace.bring_target_of(&body)?);
+    let event = workspace.author(body)?;
     done(
         json,
         format!("edited #{}", id.short()),

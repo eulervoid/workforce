@@ -10,7 +10,7 @@ use wf_core::id::{BundleId, CommentId, EventId, HashId, ItemId, SessionId, TaskI
 use wf_core::identity::{Actor, AgentId, DeviceKey, DeviceSigner, PrincipalKey, PrincipalSigner};
 use wf_core::inbox::Unread;
 use wf_core::lifecycle::{AfterStop, Finish};
-use wf_core::policy::BranchName;
+use wf_core::policy::{BranchName, MergeMode};
 use wf_core::remedy::Remedy;
 use wf_core::session::CommitId;
 use wf_core::state::State;
@@ -29,6 +29,7 @@ use wf_daemon::DataDir;
 use wf_daemon::caller::{SESSION_VARIABLE, WORKFORCE_VARIABLE};
 
 use crate::report::{WorkforceUnreadable, advised};
+use crate::view::{CheckoutMove, CheckoutTarget, TargetFollowed, TargetNamedBy};
 
 pub const WORKFORCE_FILE: &str = ".workforce.toml";
 
@@ -127,7 +128,38 @@ pub struct Workspace {
     checkout: Option<PathBuf>,
 }
 
-/// Which side [`Workspace::follow_target`] may move to bring the target of the principal's
+/// The two repositories whose target branches follow each other.
+struct TargetRepositories<'a> {
+    checkout: &'a Path,
+    /// wf's own.
+    bare: PathBuf,
+    /// Where the checkout's commits on a target go.
+    upstream: wf_vcs::Upstream,
+    policy_target: &'a BranchName,
+}
+
+impl TargetRepositories<'_> {
+    fn tips(&self, target: &BranchName) -> wf_vcs::TargetTips {
+        wf_vcs::target_tips(self.checkout, &self.bare, target.as_str())
+    }
+}
+
+/// A target branch the checkout and wf's repository keep in step.
+struct FollowedTarget<'a> {
+    branch: &'a BranchName,
+    named_by: TargetNamedBy,
+    usage: TargetUse,
+}
+
+/// Whether work goes into a target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TargetUse {
+    InUse,
+    /// Work went into it, and no task that is not finished has it as its target.
+    Left,
+}
+
+/// Which side [`Workspace::follow_targets`] may move to bring the targets of the principal's
 /// checkout and wf's in step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Movable {
@@ -323,46 +355,186 @@ impl Workspace {
         Ok(wf_vcs::GitCli::open(directory)?)
     }
 
-    /// How the target branch of the principal's checkout differs from the target in wf's
-    /// repository, which agents start from. Nothing inside a session, whose checkout is the
-    /// agent's, outside a checkout, before wf's repository is there, or when git cannot tell:
-    /// the comparison only informs, and never keeps a command from running.
-    pub fn checkout_target(&self) -> Option<crate::view::CheckoutTarget> {
-        let (_, _, target, upstream, standing) = self.target_standing()?;
-        crate::view::CheckoutTarget::new(target, standing, upstream)
+    /// How the target branches of the principal's checkout differ from those of wf's repository,
+    /// which agents start from, those that do: the policy's first. Nothing inside a session, whose
+    /// checkout is the agent's, outside a checkout, before wf's repository is there, or when git
+    /// cannot tell: the comparison only informs, and never keeps a command from running.
+    pub fn checkout_targets(&self) -> Vec<CheckoutTarget> {
+        let Some(repositories) = self.target_repositories() else {
+            return Vec::new();
+        };
+        self.followed_targets()
+            .into_iter()
+            .filter_map(|target| {
+                let standing = self.target_standing(&repositories, &target)?;
+                self.checkout_target(&repositories, &target, standing)
+            })
+            .collect()
     }
 
-    /// Brings the target of the principal's checkout and wf's in step where one fast-forwards the
-    /// other and `movable` lets that side move, and says what moved or how they still stand
-    /// apart. In merge mode `origin` nothing pushes to wf's repository, which follows the origin. Nothing where [`Workspace::checkout_target`] has nothing to say. A move that fails,
-    /// as on uncommitted changes the fast-forward would touch, leaves both as they were.
-    pub fn follow_target(&self, movable: Movable) -> Option<crate::view::TargetFollowed> {
-        use crate::view::{CheckoutMove, CheckoutTarget, TargetFollowed};
+    /// Brings each target branch of the principal's checkout and wf's in step where one
+    /// fast-forwards the other and `movable` lets that side move, and says what moved or how they
+    /// still stand apart. It does not matter which branch is checked out. In merge mode `origin`
+    /// nothing pushes to wf's repository, which follows the origin. A branch that is no target is
+    /// never looked at, and one no work goes into any more only takes what was merged. Nothing
+    /// where [`Workspace::checkout_targets`] has nothing to say. A move that fails, as on
+    /// uncommitted changes the fast-forward would touch, leaves both as they were.
+    pub fn follow_targets(&self, movable: Movable) -> Vec<TargetFollowed> {
+        let Some(repositories) = self.target_repositories() else {
+            return Vec::new();
+        };
+        self.followed_targets()
+            .into_iter()
+            .filter_map(|target| self.follow_target(&repositories, &target, movable))
+            .collect()
+    }
+
+    /// [`Workspace::follow_targets`] for one of them.
+    fn follow_target(
+        &self,
+        repositories: &TargetRepositories<'_>,
+        target: &FollowedTarget<'_>,
+        movable: Movable,
+    ) -> Option<TargetFollowed> {
         use wf_vcs::{TargetStanding, Upstream};
-        let (checkout, bare, target, upstream, standing) = self.target_standing()?;
-        let moved = match (standing, movable, upstream) {
-            (TargetStanding::Behind { commits }, Movable::Checkout | Movable::Both, _) => {
-                wf_vcs::fast_forward_target(checkout, &bare, target)
+        let standing = self.target_standing(repositories, target)?;
+        let TargetRepositories {
+            checkout,
+            bare,
+            upstream,
+            ..
+        } = repositories;
+        let branch = target.branch.as_str();
+        let pushes = match (movable, upstream, target.usage) {
+            (Movable::Both, Upstream::Wf, TargetUse::InUse) => true,
+            (Movable::Checkout, _, _)
+            | (Movable::Both, Upstream::Origin, _)
+            | (Movable::Both, Upstream::Wf, TargetUse::Left) => false,
+        };
+        let push = |moved: CheckoutMove| {
+            self.fetch_policy_target_only(repositories);
+            wf_vcs::push_target(checkout, bare, branch).ok()?;
+            self.tell_target_pushed();
+            Some(moved)
+        };
+        let moved = match standing {
+            TargetStanding::Behind { commits } => {
+                self.fetch_policy_target_only(repositories);
+                wf_vcs::fast_forward_target(checkout, bare, branch)
                     .ok()
-                    .map(|()| CheckoutMove::fast_forwarded(target, commits))
+                    .map(|()| CheckoutMove::fast_forwarded(branch, commits))
             }
-            (TargetStanding::Ahead { commits }, Movable::Both, Upstream::Wf) => {
-                wf_vcs::push_target(checkout, &bare, target).ok().map(|()| {
-                    self.tell_target_pushed();
-                    CheckoutMove::pushed(target, commits)
-                })
+            TargetStanding::OnlyInCheckout if pushes => push(CheckoutMove::created(branch)),
+            TargetStanding::Ahead { commits } if pushes => {
+                push(CheckoutMove::pushed(branch, commits))
             }
-            (TargetStanding::Ahead { .. }, Movable::Checkout, _)
-            | (TargetStanding::Ahead { .. }, Movable::Both, Upstream::Origin)
-            | (TargetStanding::Same | TargetStanding::Diverged, _, _) => None,
+            TargetStanding::OnlyInCheckout
+            | TargetStanding::Ahead { .. }
+            | TargetStanding::Same
+            | TargetStanding::Diverged => None,
         };
         match moved {
             Some(moved) => Some(TargetFollowed::Moved(moved)),
-            None => CheckoutTarget::new(target, standing, upstream).map(TargetFollowed::Apart),
+            None => self
+                .checkout_target(repositories, target, standing)
+                .map(TargetFollowed::Apart),
         }
     }
 
-    /// Tells a running daemon that the checkout pushed the target, so it writes the push now. A
+    /// Makes sure that the branch `body` gives work to is there for agents to start from, before
+    /// `body` is written: pushes it to wf's repository where only the principal's checkout has it,
+    /// or has more of it, and says so. One that is nowhere is refused. Nothing for the policy's
+    /// target, which [`Workspace::follow_targets`] follows, and for an event that is refused
+    /// anyway, whose author says why.
+    pub fn bring_target_of(&self, body: &EventBody) -> anyhow::Result<Option<TargetFollowed>> {
+        let state = self.state();
+        let Some(branch) = state.target_given_by(body) else {
+            return Ok(None);
+        };
+        let allowed = state
+            .check_actor(self.device, &self.actor, body)
+            .and_then(|()| state.check_policy(body));
+        if allowed.is_err() {
+            return Ok(None);
+        }
+        let repositories = self.target_repositories();
+        // Work is about to go into it.
+        let target = FollowedTarget {
+            branch: &branch,
+            named_by: TargetNamedBy::Items,
+            usage: TargetUse::InUse,
+        };
+        let followed = repositories
+            .as_ref()
+            .and_then(|repositories| self.follow_target(repositories, &target, Movable::Both));
+        self.require_target(&branch, repositories.as_ref())?;
+        // How a target that work goes into already stands was said as the command started.
+        Ok(followed.filter(|followed| match followed {
+            TargetFollowed::Moved(_) => true,
+            TargetFollowed::Apart(_) => !state.targets_in_use().contains(&branch),
+        }))
+    }
+
+    /// Refuses `target` when it is neither in the log, nor in wf's repository, nor in merge mode
+    /// `origin` at the origin, and says how to create it. An origin that cannot be asked is no
+    /// reason to refuse: once it can be, the daemon tells if the branch is missing.
+    fn require_target(
+        &self,
+        target: &BranchName,
+        repositories: Option<&TargetRepositories<'_>>,
+    ) -> anyhow::Result<()> {
+        if self.state().target_commit(target).is_some() {
+            return Ok(());
+        }
+        let git = self.repository()?;
+        match git.branch_head(target.as_str()) {
+            Ok(_) => return Ok(()),
+            Err(wf_vcs::VcsError::NoBranch(_)) => {}
+            Err(error) => return Err(error.into()),
+        }
+        let origin = self
+            .state()
+            .policy()
+            .and_then(|document| match &document.policy.merge.mode {
+                MergeMode::Local => None,
+                MergeMode::Origin { repository, .. } => Some(repository),
+            });
+        let in_checkout = repositories.is_some_and(|repositories| {
+            let standing =
+                wf_vcs::target_standing(repositories.checkout, &repositories.bare, target.as_str());
+            matches!(standing, Ok(Some(_)))
+        });
+        let (place, remote) = match origin {
+            None => ("in wf's repository", wf_vcs::REMOTE),
+            Some(repository) => {
+                match git.has_branch_at(&repository.to_string(), target.as_str()) {
+                    Ok(false) => {}
+                    Ok(true) | Err(_) => return Ok(()),
+                }
+                ("at the origin", wf_vcs::ORIGIN)
+            }
+        };
+        let push = format!("git push {remote} {target}");
+        let create = format!("git branch {target} <commit>");
+        let remedy = if self.session().is_some() {
+            Remedy::run("ask your principal to push it from their checkout", push)
+        } else if in_checkout {
+            Remedy::run("push it from your checkout", push)
+        } else if origin.is_some() {
+            Remedy::run(
+                "create it at the commit its work starts from, and push it",
+                format!("{create} && {push}"),
+            )
+        } else {
+            Remedy::run("create it at the commit its work starts from", create)
+        };
+        Err(advised(
+            format!("there is no branch {target} {place} for the work to start from"),
+            remedy,
+        ))
+    }
+
+    /// Tells a running daemon that the checkout pushed a target, so it writes the push now. A
     /// daemon that is not told finds the push when it next looks, so a failure is not reported.
     fn tell_target_pushed(&self) {
         if let Source::Daemon { client, .. } = &self.source {
@@ -370,42 +542,121 @@ impl Workspace {
         }
     }
 
-    /// Where the target is in the checkout and in wf's repository, read without git: while they
-    /// stay, so does [`Workspace::checkout_target`]. Nothing where that has nothing to say for
-    /// lack of a checkout or a policy.
-    pub fn target_tips(&self) -> Option<wf_vcs::TargetTips> {
-        let (checkout, bare, merge) = self.target_repositories()?;
-        Some(wf_vcs::target_tips(checkout, &bare, merge.target.as_str()))
+    /// Before the checkout's `wf/` branches move: a remote `wf` that fetches every branch, the
+    /// task branches too, fetches the policy's target alone from now on. Pulls go on without it,
+    /// so a failure is not reported.
+    fn fetch_policy_target_only(&self, repositories: &TargetRepositories<'_>) {
+        let _ =
+            wf_vcs::fetch_target_only(repositories.checkout, repositories.policy_target.as_str());
     }
 
-    /// The checkout, wf's repository, the target, where the checkout's commits on it go, and how
-    /// the target stands in the two. Nothing inside a session, outside a checkout, before wf's
-    /// repository is there, or when git cannot tell.
+    /// Where each target is in the checkout and in wf's repository, read without git: while they
+    /// stay, so does [`Workspace::checkout_targets`]. Empty where that has nothing to say for
+    /// lack of a checkout or a policy.
+    pub fn target_tips(&self) -> Vec<wf_vcs::TargetTips> {
+        let Some(repositories) = self.target_repositories() else {
+            return Vec::new();
+        };
+        self.followed_targets()
+            .into_iter()
+            .map(|target| repositories.tips(target.branch))
+            .collect()
+    }
+
+    /// The targets the checkout follows: the policy's first, then the others work goes into, then
+    /// those it went into before, whose last merges the checkout still takes.
+    fn followed_targets(&self) -> Vec<FollowedTarget<'_>> {
+        let state = self.state();
+        let policy_target = state.policy().map(|document| &document.policy.merge.target);
+        let in_use = state.targets_in_use();
+        let mut followed: Vec<FollowedTarget<'_>> = policy_target
+            .into_iter()
+            .map(|branch| FollowedTarget {
+                branch,
+                named_by: TargetNamedBy::Policy,
+                usage: TargetUse::InUse,
+            })
+            .collect();
+        let of_items = |branch, usage| FollowedTarget {
+            branch,
+            named_by: TargetNamedBy::Items,
+            usage,
+        };
+        followed.extend(
+            in_use
+                .iter()
+                .filter(|branch| Some(**branch) != policy_target)
+                .map(|branch| of_items(*branch, TargetUse::InUse)),
+        );
+        followed.extend(
+            state
+                .targets_in_log()
+                .filter(|branch| !in_use.contains(branch))
+                .map(|branch| of_items(branch, TargetUse::Left)),
+        );
+        followed
+    }
+
+    /// What there is to say about `target` standing as `standing`. A target no work goes into any
+    /// more is the principal's own again: agents miss nothing of it, so only merged work that did
+    /// not get into the checkout is worth a word.
+    fn checkout_target(
+        &self,
+        repositories: &TargetRepositories<'_>,
+        target: &FollowedTarget<'_>,
+        standing: wf_vcs::TargetStanding,
+    ) -> Option<CheckoutTarget> {
+        let told = CheckoutTarget::new(
+            target.branch.as_str(),
+            target.named_by,
+            standing,
+            repositories.upstream,
+        )?;
+        match target.usage {
+            TargetUse::InUse => Some(told),
+            TargetUse::Left => (!told.warns()).then_some(told),
+        }
+    }
+
+    /// How `target` stands in the checkout and in wf's repository, asked of git only when their
+    /// files do not say that it is the same. Nothing when git cannot tell, or while wf's repository
+    /// waits for a branch the log knows, which the daemon makes at the commit the log has.
     fn target_standing(
         &self,
-    ) -> Option<(
-        &Path,
-        PathBuf,
-        &str,
-        wf_vcs::Upstream,
-        wf_vcs::TargetStanding,
-    )> {
-        let (checkout, bare, merge) = self.target_repositories()?;
-        let standing = wf_vcs::target_standing(checkout, &bare, merge.target.as_str()).ok()??;
-        let upstream = wf_vcs::Upstream::from(&merge.mode);
-        Some((checkout, bare, merge.target.as_str(), upstream, standing))
+        repositories: &TargetRepositories<'_>,
+        target: &FollowedTarget<'_>,
+    ) -> Option<wf_vcs::TargetStanding> {
+        let tips = repositories.tips(target.branch);
+        if tips.are_same() {
+            return Some(wf_vcs::TargetStanding::Same);
+        }
+        if target.usage == TargetUse::Left && !tips.are_known() {
+            return None;
+        }
+        let standing = wf_vcs::target_standing(
+            repositories.checkout,
+            &repositories.bare,
+            target.branch.as_str(),
+        )
+        .ok()??;
+        let awaited = standing == wf_vcs::TargetStanding::OnlyInCheckout
+            && self.state().target_commit(target.branch).is_some();
+        (!awaited).then_some(standing)
     }
 
-    /// The checkout, wf's repository and how the policy merges to the target. Nothing inside a
-    /// session, whose checkout is the agent's, or outside a checkout.
-    fn target_repositories(&self) -> Option<(&Path, PathBuf, &wf_core::policy::MergeConfig)> {
+    /// The checkout and wf's repository, and how the policy merges. Nothing inside a session,
+    /// whose checkout is the agent's, or outside a checkout.
+    fn target_repositories(&self) -> Option<TargetRepositories<'_>> {
         if self.session().is_some() {
             return None;
         }
-        let checkout = self.checkout.as_deref()?;
         let merge = &self.state().policy()?.policy.merge;
-        let bare = wf_vcs::bare_repository(&self.data.workforce(&self.workforce));
-        Some((checkout, bare, merge))
+        Some(TargetRepositories {
+            checkout: self.checkout.as_deref()?,
+            bare: wf_vcs::bare_repository(&self.data.workforce(&self.workforce)),
+            upstream: wf_vcs::Upstream::from(&merge.mode),
+            policy_target: &merge.target,
+        })
     }
 
     /// When devices were last heard from and when the daemon started. Only a running daemon

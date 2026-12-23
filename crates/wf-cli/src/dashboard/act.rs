@@ -818,11 +818,10 @@ fn edit_bundle(
             if changes.is_empty() {
                 return Ok("nothing changed".to_owned());
             }
-            workspace.author_without_refresh(EventBody::BundleEdited(BundleEdited {
-                bundle,
-                changes,
-            }))?;
-            Ok(format!("edited #{}", bundle.short()))
+            let body = EventBody::BundleEdited(BundleEdited { bundle, changes });
+            let brought = moved_note(workspace.bring_target_of(&body)?);
+            workspace.author_without_refresh(body)?;
+            Ok(format!("edited #{}{brought}", bundle.short()))
         },
     ))
 }
@@ -1005,7 +1004,7 @@ fn start_agent(
     item: TaskId,
     agent: AgentName,
 ) -> anyhow::Result<String> {
-    let pushed = push_target(workspace);
+    let pushed = push_targets(workspace);
     let session = workspace.start_session(agent.clone(), item, None)?;
     Ok(format!(
         "started {agent} on #{} ({}){pushed}",
@@ -1014,11 +1013,20 @@ fn start_agent(
     ))
 }
 
-/// Pushes the principal's commits on the target to wf's repository before an agent may start
-/// from it, and says so after what the action did: `; main: pushed 2 commits to wf`. The header
+/// Pushes the principal's commits on the targets to wf's repository before an agent may start
+/// from them, and says so after what the action did: `; main: pushed 2 commits to wf`. The header
 /// goes on warning of commits that could not be pushed.
-fn push_target(workspace: &Workspace) -> String {
-    match workspace.follow_target(Movable::Both) {
+fn push_targets(workspace: &Workspace) -> String {
+    workspace
+        .follow_targets(Movable::Both)
+        .into_iter()
+        .map(|followed| moved_note(Some(followed)))
+        .collect()
+}
+
+/// What moved, after what the action did.
+fn moved_note(followed: Option<TargetFollowed>) -> String {
+    match followed {
         Some(TargetFollowed::Moved(moved)) => format!("; {moved}"),
         Some(TargetFollowed::Apart(_)) | None => String::new(),
     }
@@ -1166,6 +1174,13 @@ pub(super) enum Fate {
     Failed(anyhow::Error),
 }
 
+/// Writes `body` once the target it gives work to is there, and says what that moved.
+fn author_work(workspace: &mut Workspace, body: EventBody) -> anyhow::Result<String> {
+    let brought = moved_note(workspace.bring_target_of(&body)?);
+    workspace.author(body)?;
+    Ok(brought)
+}
+
 /// Makes `change` to each of `items` that can take it, with an event each, and says what it
 /// did. Fails only when it changed nothing for an error.
 fn change_items(
@@ -1178,8 +1193,8 @@ fn change_items(
         .map(|item| (*item, change_event(workspace.state(), *item, change)))
         .collect();
     let opens = *change == ItemChange::Move(TaskState::Open);
-    let pushed = if opens && events.iter().any(|(_, event)| event.is_ok()) {
-        push_target(workspace)
+    let mut pushed = if opens && events.iter().any(|(_, event)| event.is_ok()) {
+        push_targets(workspace)
     } else {
         String::new()
     };
@@ -1187,8 +1202,11 @@ fn change_items(
         .into_iter()
         .map(|(item, event)| {
             let fate = match event {
-                Ok(body) => match workspace.author(body) {
-                    Ok(_) => Fate::Changed,
+                Ok(body) => match author_work(workspace, body) {
+                    Ok(brought) => {
+                        pushed.push_str(&brought);
+                        Fate::Changed
+                    }
                     Err(error) => Fate::Failed(error),
                 },
                 Err(why) => Fate::Skipped(why),
@@ -1289,7 +1307,7 @@ fn add_task(
             let created = create_task(workspace, new_item)?;
             let what = format!("created #{}", created.task.short());
             settled = created.settled.with_context(|| format!("{what}, but"));
-            Ok(what)
+            Ok(format!("{what}{}", moved_note(created.brought)))
         },
     );
     // The task is there by now: its text is not kept to create it again.
@@ -1328,11 +1346,13 @@ fn edit_item(
             if changes.is_empty() {
                 return Ok("nothing changed".to_owned());
             }
-            workspace.author_without_refresh(EventBody::TaskEdited(TaskEdited {
+            let body = EventBody::TaskEdited(TaskEdited {
                 task: item,
                 changes,
-            }))?;
-            Ok(format!("edited #{}", item.short()))
+            });
+            let brought = moved_note(workspace.bring_target_of(&body)?);
+            workspace.author_without_refresh(body)?;
+            Ok(format!("edited #{}{brought}", item.short()))
         },
     ))
 }
