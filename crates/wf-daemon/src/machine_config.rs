@@ -142,7 +142,8 @@ pub struct ScrubConfig {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScrubPatternConfig {
-    /// What it is, as the text says in its place: `[redacted: <kind>]`.
+    /// What it is, as the text says in its place, in capitals: `[CUSTOMER_NUMBER]` for
+    /// `customer number`.
     pub kind: String,
     /// Matches what is scrubbed, or has it as its first group.
     pub regex: RegexConfig,
@@ -743,7 +744,9 @@ impl MachineConfig {
             storage.check().map_err(ParseError::Invalid)?;
         }
         for pattern in &config.scrub.patterns {
-            if pattern.kind.trim().is_empty() || pattern.kind.contains(['[', ']', '\n']) {
+            if !pattern.kind.contains(char::is_alphanumeric)
+                || pattern.kind.contains(['[', ']', '\n'])
+            {
                 return Err(ParseError::Invalid(format!(
                     "`kind` under `[[scrub.pattern]]` needs a name without brackets, not `{}`",
                     pattern.kind
@@ -815,7 +818,7 @@ impl MachineConfig {
                     .or_else(|| variable(name));
                 if let Some(value) = value {
                     let secret = KnownValue {
-                        kind: format!("value of {name}"),
+                        kind: name.clone(),
                         value,
                     };
                     if !secrets.contains(&secret) {
@@ -1412,12 +1415,8 @@ not_secret = ['LEVEL']
             .collect();
         assert_eq!(
             secrets,
-            [
-                ("value of API_KEY", "k-1"),
-                ("value of SHARED", "every"),
-                ("value of SHARED", "own"),
-            ]
-            .map(|(kind, value)| (kind.to_string(), value.to_string()))
+            [("API_KEY", "k-1"), ("SHARED", "every"), ("SHARED", "own"),]
+                .map(|(kind, value)| (kind.to_string(), value.to_string()))
         );
     }
 
@@ -1432,7 +1431,11 @@ not_secret = ['LEVEL']
         let broken = problem("[[scrub.pattern]]\nkind = 'customer'\nregex = 'CUST-('\n");
         assert!(broken.contains("config.toml:3: "), "{broken}");
         assert!(broken.contains("unclosed group"), "{broken}");
-        let unnamed = problem("[[scrub.pattern]]\nkind = ' '\nregex = 'CUST'\n");
-        assert!(unnamed.contains("[[scrub.pattern]]"), "{unnamed}");
+        for kind in [" ", "-"] {
+            let unnamed = problem(&format!(
+                "[[scrub.pattern]]\nkind = '{kind}'\nregex = 'CUST'\n"
+            ));
+            assert!(unnamed.contains("[[scrub.pattern]]"), "{unnamed}");
+        }
     }
 }

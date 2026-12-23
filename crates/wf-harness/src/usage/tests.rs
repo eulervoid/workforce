@@ -649,7 +649,7 @@ fn a_scrubbed_transcript_counts_the_same() {
     use wf_scrub::{KnownValue, Pattern, ScrubRules, Scrubber};
 
     let known = |value: &str| KnownValue {
-        kind: "value of A_VARIABLE".to_string(),
+        kind: "A_VARIABLE".to_string(),
         value: value.to_string(),
     };
     for transcript in [

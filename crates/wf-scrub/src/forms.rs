@@ -29,15 +29,15 @@ static KEY_END: LazyLock<Regex> = LazyLock::new(|| compiled(KEY_ENDS));
 static CREDENTIALS: LazyLock<[(&str, Regex); 4]> = LazyLock::new(|| {
     [
         (
-            "password in a url",
+            "password in url",
             compiled(r#"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s/?#:@"'<>`]*:([^\s/?#@"'<>`]+)@"#),
         ),
         (
-            "token in a url",
+            "token in url",
             compiled(r#"\b[A-Za-z][A-Za-z0-9+.-]*://([^\s/?#:@"'<>`]{20,})@"#),
         ),
         (
-            "token in a url",
+            "token in url",
             compiled(
                 r#"(?i)[?&](?:access_token|api_?key|auth_token|client_secret|id_token|password|refresh_token|sig|signature|token|x-amz-signature|x-goog-signature)=([^\s&#"'<>`\\]{8,})"#,
             ),
@@ -51,7 +51,7 @@ static CREDENTIALS: LazyLock<[(&str, Regex); 4]> = LazyLock::new(|| {
     ]
 });
 
-/// A stand-in for a credential: `$TOKEN`, `${TOKEN}`, `<token>`, `{token}`, `***`, `[redacted: ...]`.
+/// A stand-in for a credential: `$TOKEN`, `${TOKEN}`, `<token>`, `{token}`, `***`, `[GITHUB_TOKEN]`.
 static STAND_IN: LazyLock<Regex> =
     LazyLock::new(|| compiled(r"^(?:\$.*|%[A-Za-z_]+%|<.*|\{.*|\[.*|\*+|\.+|x+|X+)$"));
 
@@ -136,7 +136,7 @@ pub(crate) fn emails(text: &str, published: &BTreeSet<String>) -> Vec<Found> {
             && !published.contains(&address)
     };
     let url_users: Vec<_> = URL_USER.find_iter(text).map(|user| user.range()).collect();
-    matches(&EMAIL, "e-mail address", text)
+    matches(&EMAIL, "email", text)
         .into_iter()
         .filter(|found| is_private(&text[found.range.clone()]))
         .filter(|found| {

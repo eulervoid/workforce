@@ -1,6 +1,6 @@
 //! Scrubs keys and personal data from text before it is written where others read it: transcripts
 //! and what agents write into the log (SPEC §13). Each is replaced by its kind, such as
-//! `[redacted: github token]`. Pure: text in, text out.
+//! `[GITHUB_TOKEN]`. Pure: text in, text out.
 //!
 //! Scrubbing finds what it knows, in this order, which decides the kind where two overlap:
 //! 1. known values, exactly and in their usual encodings;
@@ -40,7 +40,7 @@ pub struct ScrubRules {
 /// A value that is a secret, such as that of an environment variable.
 #[derive(Clone, PartialEq, Eq)]
 pub struct KnownValue {
-    /// What it is called where it was.
+    /// What it is called, such as the name of the variable.
     pub kind: String,
     pub value: String,
 }
@@ -63,7 +63,7 @@ pub struct Pattern {
     pub regex: Regex,
 }
 
-/// How many times each kind was scrubbed.
+/// How many times each kind was scrubbed, by its name in the text: `EMAIL` for `[EMAIL]`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ScrubCounts(BTreeMap<String, u64>);
@@ -124,7 +124,8 @@ impl Scrubber {
         let mut end = 0;
         for Found { range, kind } in found {
             scrubbed.push_str(&text[end..range.start]);
-            scrubbed.push_str(&format!("[redacted: {kind}]"));
+            let kind = in_capitals(&kind);
+            scrubbed.push_str(&format!("[{kind}]"));
             end = range.end;
             *counts.0.entry(kind).or_default() += 1;
         }
@@ -162,6 +163,15 @@ impl Scrubber {
                 .any(|excepted| excepted.range() == (0..secret.len()))
         })
     }
+}
+
+/// `kind` as it is written in place of what was scrubbed: `customer number` as `CUSTOMER_NUMBER`.
+fn in_capitals(kind: &str) -> String {
+    kind.split(|character: char| !character.is_alphanumeric() && character != '_')
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join("_")
+        .to_uppercase()
 }
 
 /// `found` in the order of the text, with what overlaps made one of the kind that was found first.

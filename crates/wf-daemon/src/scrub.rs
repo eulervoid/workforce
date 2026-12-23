@@ -46,7 +46,7 @@ impl Scrubbers {
     ) -> Arc<Scrubber> {
         let mut rules = rules(config, Some(git));
         rules.known.push(KnownValue {
-            kind: format!("value of {SESSION_TOKEN_VARIABLE}"),
+            kind: SESSION_TOKEN_VARIABLE.to_string(),
             value: token.to_string(),
         });
         let scrubber = Arc::new(Scrubber::new(rules));
