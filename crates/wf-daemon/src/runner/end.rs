@@ -9,6 +9,7 @@ use wf_core::id::{CommentId, EventId, HashId, ItemId, SessionId, TaskId, Workfor
 use wf_core::identity::Actor;
 use wf_core::item::{TaskEntry, TaskState};
 use wf_core::lifecycle::{AfterEnd, Closing, ClosingNote, Finish, Interruption, SessionEnd};
+use wf_core::policy::{AttributionConfig, LandingConfig, TaskReferenceConfig};
 use wf_core::session::{CommitId, SessionRole};
 use wf_core::state::State;
 use wf_scrub::ScrubCounts;
@@ -104,6 +105,102 @@ impl Daemon {
         Ok(found)
     }
 
+    /// Writes `note` on the item of `session`, which ends. A retry after a failed write finds what
+    /// an earlier try wrote and goes on from there.
+    async fn write_closing_note(
+        &self,
+        workforce: WorkforceId,
+        loaded: &Loaded,
+        state: &State,
+        session: SessionId,
+        mut note: ClosingNote,
+    ) -> Result<CommentId, SessionError> {
+        let folded = state
+            .session(session)
+            .ok_or(SessionError::UnknownSession(session))?;
+        let item = folded.task();
+        // As it is in the log if an earlier try wrote it.
+        let scrubbed = self.scrub_note(loaded, &mut note).await;
+        if let Some(written) = self
+            .written_note(loaded, state, item, folded.started().hlc, &note)
+            .await?
+        {
+            return Ok(written);
+        }
+        let written = self
+            .author(
+                loaded,
+                note.by,
+                EventBody::Commented(Commented {
+                    kind: note.kind,
+                    ..Commented::plain(item.into(), note.text)
+                }),
+            )
+            .await?;
+        let transcript = self.launch.data_dir.transcript(&workforce, session);
+        crate::scrub::note_scrubbed(&transcript, written.id(), scrubbed);
+        Ok(CommentId::from(written.id()))
+    }
+
+    /// Refuses a submission of `head` with something the policy leaves out of the history in a
+    /// commit or in `message`, the one for the squashed commit, and one without that message when
+    /// the policy squashes. Work without commits puts nothing into the history.
+    async fn check_history(
+        &self,
+        workforce: WorkforceId,
+        state: &State,
+        item: TaskId,
+        head: Option<CommitId>,
+        message: Option<&str>,
+    ) -> Result<(), SessionError> {
+        let message = message.filter(|message| !message.trim().is_empty());
+        let Some(head) = head else {
+            return match message {
+                Some(_) => Err(SessionError::UnusedCommitMessage),
+                None => Ok(()),
+            };
+        };
+        let config = state.history_config();
+        match (config.landing, message) {
+            (LandingConfig::Squash, None) => return Err(SessionError::NoCommitMessage),
+            (LandingConfig::Merge | LandingConfig::Commits, Some(_)) => {
+                return Err(SessionError::UnusedCommitMessage);
+            }
+            (LandingConfig::Squash, Some(_))
+            | (LandingConfig::Merge | LandingConfig::Commits, None) => {}
+        }
+        let branch = item_branch(item);
+        let names = message
+            .map(|message| state.left_out_in(message, &branch))
+            .unwrap_or_default();
+        if !names.is_empty() {
+            return Err(SessionError::LeftOutOfMessage { names });
+        }
+        match (config.attribution, config.task_reference) {
+            (AttributionConfig::Agent, TaskReferenceConfig::Included) => return Ok(()),
+            (AttributionConfig::Principal, _) | (_, TaskReferenceConfig::Omitted) => {}
+        }
+        let (repository, target) = (self.bare_repository(workforce), target_of(state, item)?);
+        let (written, base, principal) = blocking(move || {
+            let git = GitCli::open(&repository)?;
+            let tip = git.branch_head(&target)?;
+            let base = git.merge_base(tip, head)?.unwrap_or(tip);
+            let principal = git.configured_identity().ok();
+            Ok::<_, VcsError>((git.written_commits(&target, head)?, base, principal))
+        })
+        .await??;
+        let commits = state.refused_commits(&written, &branch);
+        if commits.is_empty() {
+            return Ok(());
+        }
+        let by_agent = commits.iter().any(|commit| commit.by_agent);
+        Err(SessionError::LeftOutOfHistory {
+            principal: principal.filter(|_| by_agent),
+            commits,
+            base,
+        })
+    }
+
     /// Scrubs `note` as [`Daemon::author`] would for who it is by, and counts what was scrubbed.
     async fn scrub_note(&self, loaded: &Loaded, note: &mut ClosingNote) -> ScrubCounts {
         let session = match &note.by {
@@ -192,6 +289,7 @@ impl Daemon {
         let Closing {
             reason,
             actor,
+            message,
             note,
             head,
         } = state
@@ -206,6 +304,11 @@ impl Daemon {
                 head,
             }))
             .map_err(|violation| SessionError::Authoring(violation.into()))?;
+        if let SessionEnd::Finish(Finish::Submit { .. }) = &end {
+            let message = message.as_ref().map(|message| message.text.as_str());
+            self.check_history(workforce, &state, item, head, message)
+                .await?;
+        }
         // A submission made without knowing what was written for the session meanwhile is
         // refused, before any check runs, with what that was. Nothing is told in another way until
         // the submission is decided.
@@ -250,34 +353,16 @@ impl Daemon {
                 return self.begin_submission_checks(loaded, submission, checks);
             }
         }
-        // The comment comes first: once the session has ended it can no longer write. A retry
-        // after a failed write finds what an earlier try wrote and goes on from there.
+        // The comments come first: once the session has ended it can no longer write.
+        if let Some(message) = message {
+            self.write_closing_note(workforce, loaded, &state, session, message)
+                .await?;
+        }
         let because = match note {
-            Some(mut note) => {
-                // As it is in the log if an earlier try wrote it.
-                let scrubbed = self.scrub_note(loaded, &mut note).await;
-                match self
-                    .written_note(loaded, &state, item, folded.started().hlc, &note)
-                    .await?
-                {
-                    Some(written) => Some(written),
-                    None => {
-                        let written = self
-                            .author(
-                                loaded,
-                                note.by,
-                                EventBody::Commented(Commented {
-                                    kind: note.kind,
-                                    ..Commented::plain(item.into(), note.text)
-                                }),
-                            )
-                            .await?;
-                        let transcript = self.launch.data_dir.transcript(&workforce, session);
-                        crate::scrub::note_scrubbed(&transcript, written.id(), scrubbed);
-                        Some(CommentId::from(written.id()))
-                    }
-                }
-            }
+            Some(note) => Some(
+                self.write_closing_note(workforce, loaded, &state, session, note)
+                    .await?,
+            ),
             None => None,
         };
         // Before the end is written, which may be the last that is seen of the agent's files: the
@@ -390,6 +475,7 @@ impl Daemon {
         let Closing {
             reason,
             actor,
+            message: _,
             note: _,
             head,
         } = state

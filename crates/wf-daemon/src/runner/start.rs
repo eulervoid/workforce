@@ -1,6 +1,6 @@
 //! Starting sessions: the repository or directory a session runs in, its harness and sandbox.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use tokio::sync::mpsc;
@@ -11,6 +11,7 @@ use wf_core::identity::{Actor, AgentId, PrincipalKey};
 use wf_core::item::TaskEntry;
 use wf_core::lifecycle::{Interruption, SessionEnd};
 use wf_core::name::{AgentName, HarnessName};
+use wf_core::policy::AttributionConfig;
 use wf_core::session::{MachineFault, SessionRole};
 use wf_core::state::{AgentDefinition, State};
 use wf_harness::{AcpAgentConfig, Permission, PermissionRequest, Permissions};
@@ -72,18 +73,36 @@ pub(crate) fn sandboxed_in(
     crate::sandbox::wrap(config, &access, &agent, profile_file).map_err(|error| error.to_string())
 }
 
-/// The name an agent of `principal` commits under: `@principal/agent`, as it is named everywhere
-/// else.
-pub(super) fn git_identity(
+/// The environment that says whom the commits of an agent of `principal` name: `@principal/agent`,
+/// as it is named everywhere else, or whom the git config of `repository` does, as the policy says.
+fn git_identity(
     state: &State,
     principal: PrincipalKey,
     agent: &AgentName,
-) -> Result<String, SessionError> {
+    role: &SessionRole,
+    repository: &Path,
+) -> Result<Vec<(String, String)>, SessionError> {
+    match (state.history_config().attribution, role) {
+        (AttributionConfig::Agent, _) => {}
+        (AttributionConfig::Principal, SessionRole::Work) => {
+            return Ok(GitCli::open(repository)?
+                .configured_identity()?
+                .environment());
+        }
+        // They hand in no commits.
+        (
+            AttributionConfig::Principal,
+            SessionRole::Review { .. } | SessionRole::Supervise | SessionRole::Diagnose,
+        ) => return Ok(Vec::new()),
+    }
     let handle = &state
         .member(&principal)
         .ok_or(SessionError::NotBound)?
         .handle;
-    Ok(format!("@{handle}/{agent}"))
+    let name = format!("@{handle}/{agent}");
+    Ok(["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"]
+        .map(|variable| (variable.to_string(), name.clone()))
+        .into())
 }
 
 impl Daemon {
@@ -98,7 +117,13 @@ impl Daemon {
         role: &SessionRole,
     ) -> Result<Setup, SessionError> {
         let principal = self.principal_of_device(state)?;
-        let git_identity = git_identity(state, principal, &agent)?;
+        let git_identity = git_identity(
+            state,
+            principal,
+            &agent,
+            role,
+            &self.bare_repository(workforce),
+        )?;
         let definition = state
             .agent(&agent, principal)
             .ok_or_else(|| SessionError::UnknownAgent(agent.clone()))?
@@ -491,11 +516,8 @@ impl Daemon {
             protocol,
             machine_config,
         } = setup;
-        // The agent commits as itself, `@principal/agent`, as it is named everywhere else.
         let mut git_environment = agent_signing.environment();
-        for variable in ["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"] {
-            git_environment.push((variable.to_string(), git_identity.clone()));
-        }
+        git_environment.extend(git_identity);
         let protocol = match &begin {
             Begin::New { .. } => protocol,
             Begin::Resume(record) => record.protocol_up_to(protocol),
@@ -593,8 +615,8 @@ pub(super) struct Setup {
     pub(super) harness: AcpAgentConfig,
     pub(super) sandbox: SandboxConfig,
     pub(super) environment: EnvironmentConfig,
-    /// The name the agent commits under.
-    pub(super) git_identity: String,
+    /// The environment that says whom the agent's commits name.
+    pub(super) git_identity: Vec<(String, String)>,
     pub(super) agent_signing: wf_vcs::CommitSigning,
     pub(super) item_context: ItemContext,
     pub(super) target: String,

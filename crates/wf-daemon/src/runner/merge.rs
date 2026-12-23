@@ -8,15 +8,16 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use wf_core::event::{CheckStage, Commented, EventBody, MergeClaimed, Merged};
-use wf_core::id::{CommentId, HashId, SessionId, TaskId, WorkforceId};
+use wf_core::id::{CommentId, EventId, HashId, SessionId, TaskId, WorkforceId};
 use wf_core::identity::{Actor, DeviceKey, PrincipalKey};
 use wf_core::item::{TaskEntry, TaskState};
 use wf_core::lifecycle::{MergeFailure, MergePlan, OriginWait};
 use wf_core::name::CommandName;
-use wf_core::policy::MergeMode;
+use wf_core::policy::{AttributionConfig, LandingConfig, MergeMode};
 use wf_core::review::PendingMerge;
 use wf_core::session::CommitId;
-use wf_vcs::{CommitSigning, GitCli, MergeOutcome, MergeTree};
+use wf_core::state::State;
+use wf_vcs::{CommitSigning, GitCli, Landing, MergeOutcome, MergeTree, SquashAuthor, item_branch};
 
 use super::target::TargetAt;
 use super::{SessionError, blocking};
@@ -432,18 +433,6 @@ impl Daemon {
                 return Ok(());
             }
         }
-        // Another device that is there holds the merge: it makes it.
-        if !self
-            .hold_merge(workforce, loaded, principal, item, commit, Claiming::Claim)
-            .await?
-        {
-            return Ok(());
-        }
-        let checks = policy.merge.checks.clone();
-        let message = format!("Merge #{}: {}", HashId::short(&item), live.title());
-        let chain = state.chain_commits(&target_branch);
-        let open = state.after_failed_merge(item, MergeFailure::Conflict);
-
         // A merge that cannot be made leaves the item in `review`, where the session that did the
         // work moved it, and waits on the principal; the dispatcher tries it again, later each
         // time.
@@ -463,6 +452,27 @@ impl Daemon {
             loaded.merges.failed.notify_one();
             tell(note)
         };
+        if policy.commits.attribution == AttributionConfig::Principal
+            && self.machine_config()?.commits.merge_signing == MergeSigningConfig::Device
+        {
+            let (holder, may_merge) = self.merge_holder(loaded, item, commit).await?;
+            // Only the device that would merge says so.
+            if !may_merge || holder.is_some_and(|holder| holder != self.device()) {
+                return Ok(());
+            }
+            return cannot_merge(crate::explain(&SessionError::DeviceSignsForPrincipal)).await;
+        }
+        // Another device that is there holds the merge: it makes it.
+        if !self
+            .hold_merge(workforce, loaded, principal, item, commit, Claiming::Claim)
+            .await?
+        {
+            return Ok(());
+        }
+        let checks = policy.merge.checks.clone();
+        let landing = self.landing(loaded, &state, item).await?;
+        let chain = state.chain_commits(&target_branch);
+        let open = state.after_failed_merge(item, MergeFailure::Conflict);
         let repository = self.bare_repository(workforce);
         let signing = match self.merge_signing() {
             Ok(signing) => signing,
@@ -491,11 +501,20 @@ impl Daemon {
                 hook();
             }
             let made = {
-                let (repository, target, chain) =
-                    (repository.clone(), target.clone(), chain.clone());
-                blocking(move || GitCli::open(&repository)?.merge_tree(&target, commit, &chain))
-                    .await
-                    .and_then(|made| made.map_err(SessionError::from))
+                let (repository, target, chain, landing, signing) = (
+                    repository.clone(),
+                    target.clone(),
+                    chain.clone(),
+                    landing.clone(),
+                    signing.clone(),
+                );
+                let worktree = self.launch.data_dir.replay_worktree(&workforce);
+                blocking(move || {
+                    GitCli::open(&repository)?
+                        .landing_tree(&target, commit, &chain, &landing, &signing, &worktree)
+                })
+                .await
+                .and_then(|made| made.map_err(SessionError::from))
             };
             let made = match made {
                 Ok(made) => made,
@@ -533,7 +552,7 @@ impl Daemon {
                 // A push came since the pass, which the next one writes down first: merged onto
                 // it now, the merge would start from a commit no move made, and lose.
                 MergeTree::Clean { base, .. } if base != at => MergeOutcome::TargetMoved,
-                MergeTree::Clean { base, tree } => {
+                MergeTree::Clean { base, tree, head } => {
                     onto = Some(base);
                     let failed = match self
                         .check_merge(
@@ -570,15 +589,15 @@ impl Daemon {
                     }
                     loaded.merges.step(item, MergeStep::Merging);
                     moving = Some(loaded.targets.seen.lock().await);
-                    let (repository, target, message, signing) = (
+                    let (repository, target, landing, signing) = (
                         repository.clone(),
                         target.clone(),
-                        message.clone(),
+                        landing.clone(),
                         signing.clone(),
                     );
                     let merged = blocking(move || {
                         GitCli::open(&repository)?
-                            .commit_merge(&target, base, tree, commit, &message, &signing)
+                            .land(&target, base, tree, head, commit, &landing, &signing)
                     })
                     .await
                     .and_then(|merged| merged.map_err(SessionError::from));
@@ -615,6 +634,17 @@ impl Daemon {
                 }
                 self.faults.merged(workforce, item);
                 loaded.merges.forget_told(item);
+                let repository = repository.clone();
+                let forgotten =
+                    blocking(move || GitCli::open(&repository)?.forget_landing(commit)).await;
+                if let Err(error) = forgotten.and_then(|forgotten| Ok(forgotten?)) {
+                    // Nothing reads it any more.
+                    tracing::warn!(
+                        "could not remove the ref of what #{} landed as: {}",
+                        item.short(),
+                        crate::explain(&error)
+                    );
+                }
                 // The refs pass removes its branch and repository: a merged item is finished.
                 self.move_item(
                     loaded,
@@ -643,6 +673,64 @@ impl Daemon {
             }
         }
         Ok(())
+    }
+}
+
+impl Daemon {
+    /// How the work of `item` goes onto its target, and with which message, as the policy says.
+    async fn landing(
+        &self,
+        loaded: &Loaded,
+        state: &State,
+        item: TaskId,
+    ) -> Result<Landing, SessionError> {
+        let Some(TaskEntry::Live(live)) = state.task(item) else {
+            return Err(SessionError::UnknownItem(item));
+        };
+        let config = state.history_config();
+        let branch = item_branch(item);
+        Ok(match config.landing {
+            LandingConfig::Merge => Landing::Merge {
+                message: state.merge_message(live, &branch),
+            },
+            LandingConfig::Commits => Landing::Commits,
+            LandingConfig::Squash => Landing::Squash {
+                message: self.squash_message(loaded, state, item).await?,
+                author: match config.attribution {
+                    AttributionConfig::Agent => SquashAuthor::OfTheWork,
+                    AttributionConfig::Principal => SquashAuthor::AsConfigured,
+                },
+            },
+        })
+    }
+
+    /// The message of the one commit `item` is squashed into: what its agent wrote for it, with
+    /// what the policy adds and leaves out.
+    pub(super) async fn squash_message(
+        &self,
+        loaded: &Loaded,
+        state: &State,
+        item: TaskId,
+    ) -> Result<String, SessionError> {
+        let Some(TaskEntry::Live(live)) = state.task(item) else {
+            return Err(SessionError::UnknownItem(item));
+        };
+        let written = match state.commit_message_comment(item) {
+            Some(comment) => {
+                loaded
+                    .storage
+                    .with(move |replica| {
+                        wf_store::EventStore::event(replica.store(), &EventId::from(comment))
+                    })
+                    .await??
+            }
+            None => None,
+        };
+        let written = written.and_then(|event| match event.content.body {
+            EventBody::Commented(commented) => Some(commented.text),
+            _ => None,
+        });
+        Ok(state.squash_message(live, &item_branch(item), written.as_deref()))
     }
 }
 

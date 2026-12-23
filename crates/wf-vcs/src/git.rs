@@ -10,11 +10,9 @@ use wf_core::id::TaskId;
 use wf_core::session::{CommitId, GitOid};
 
 use crate::diff;
+use crate::landing::landed_ref;
 use crate::transfer::Bridge;
-use crate::{
-    CommitSigning, DirtyCheckout, MergeOutcome, MergeTree, Pager, Rebase, StoppedRebase, VcsError,
-    Work, item_branch,
-};
+use crate::{DirtyCheckout, MergeTree, Pager, Rebase, StoppedRebase, VcsError, Work, item_branch};
 
 const MINIMUM_VERSION: (u32, u32) = (2, 38);
 
@@ -31,7 +29,10 @@ fn diff_revisions(work: &Work) -> Vec<String> {
         Work::Unmerged { target, commit } => {
             vec![format!("refs/heads/{target}...{commit}")]
         }
-        Work::Merged { merge, .. } => vec![format!("{merge}^1"), merge.to_string()],
+        Work::Merged { merge, onto, .. } => {
+            let before = onto.map_or_else(|| format!("{merge}^1"), |onto| onto.to_string());
+            vec![before, merge.to_string()]
+        }
     }
 }
 
@@ -158,7 +159,7 @@ impl Finished {
     }
 
     /// The error of the command, whether or not it failed.
-    fn error(self) -> VcsError {
+    pub(crate) fn error(self) -> VcsError {
         VcsError::Git {
             command: self.command,
             stderr: self.stderr.trim().to_string(),
@@ -411,7 +412,7 @@ impl GitCli {
     }
 
     /// Whether the git config asks for commits to be signed (`commit.gpgsign`).
-    fn signs_commits(&self) -> Result<bool, VcsError> {
+    pub(crate) fn signs_commits(&self) -> Result<bool, VcsError> {
         let configured = self.run(
             &self.repository,
             &[],
@@ -476,22 +477,6 @@ impl GitCli {
 
     fn is_clean(&self, directory: &Path) -> Result<bool, VcsError> {
         Ok(self.changed_paths(directory)?.is_empty())
-    }
-
-    /// Moves `target` from `old` to `new`, if nothing moved it in the meantime: a compare-and-swap
-    /// of the reference, so a push of the principal that landed first is never overwritten.
-    fn advance(&self, target: &str, old: &CommitId, new: &CommitId) -> Result<Advance, VcsError> {
-        let reference = format!("refs/heads/{target}");
-        let updated = self.run(
-            &self.repository,
-            &[],
-            ["update-ref", &reference, &new.to_string(), &old.to_string()],
-        )?;
-        match updated.ok() {
-            Ok(_) => Ok(Advance::Done),
-            Err(_) if self.rev_parse(&reference)? != *old => Ok(Advance::Moved),
-            Err(error) => Err(error),
-        }
     }
 
     /// Moves the branch `target` from `from` to `commit`, forward or not, unless something moved
@@ -578,21 +563,24 @@ impl GitCli {
             Err(error) => return Err(error),
         };
         let merge = self.landed(commit, head)?;
-        Ok(merge.map(|merge| Work::Merged { merge, commit }))
+        Ok(merge.map(|merge| Work::Merged {
+            merge,
+            onto: None,
+            commit,
+        }))
     }
 
     /// The commit that brought `commit` into `head`, when it is there already: the merge with
-    /// `commit` as a parent, or `commit` itself when it came in without a merge.
+    /// `commit` as a parent, `commit` itself when it came in without a merge, or the last of the
+    /// commits it was squashed or replayed into.
     fn landed(&self, commit: CommitId, head: CommitId) -> Result<Option<CommitId>, VcsError> {
-        let (commit, head) = (commit.to_string(), head.to_string());
-        let ancestor = self.run(
-            &self.repository,
-            &[],
-            ["merge-base", "--is-ancestor", &commit, &head],
-        )?;
-        if !ancestor.success {
-            return Ok(None);
+        if !self.is_ancestor(commit, head)? {
+            return Ok(match self.find_commit(&landed_ref(commit))? {
+                Some(landed) if self.is_ancestor(landed, head)? => Some(landed),
+                Some(_) | None => None,
+            });
         }
+        let (commit, head) = (commit.to_string(), head.to_string());
         let range = format!("{commit}..{head}");
         let listed = self
             .run(
@@ -616,14 +604,6 @@ impl GitCli {
         });
         self.oid("rev-list", merge.unwrap_or(&commit)).map(Some)
     }
-
-    fn rev_parse(&self, reference: &str) -> Result<CommitId, VcsError> {
-        let revision = format!("{reference}^{{commit}}");
-        let output = self
-            .run(&self.repository, &[], ["rev-parse", "--verify", &revision])?
-            .ok()?;
-        self.oid("rev-parse", &output)
-    }
 }
 
 struct Worktree {
@@ -645,11 +625,6 @@ fn parse_worktrees(listing: &str) -> Vec<Worktree> {
         }
     }
     worktrees
-}
-
-enum Advance {
-    Done,
-    Moved,
 }
 
 /// Git lists worktrees by their real path, so a path through a symbolic link has to be resolved.
@@ -906,7 +881,11 @@ impl GitCli {
         let tree = fields.next().unwrap_or_default();
         if merged.success {
             let tree = parse_output("merge-tree --write-tree", tree)?;
-            return Ok(MergeTree::Clean { base, tree });
+            return Ok(MergeTree::Clean {
+                base,
+                tree,
+                head: commit,
+            });
         }
         // A failure that names no tree is git failing, not a conflict.
         if tree.trim().is_empty() {
@@ -920,47 +899,6 @@ impl GitCli {
             .map(str::to_string)
             .collect();
         Ok(MergeTree::Conflict { paths })
-    }
-
-    /// Commits `tree`, made by [`GitCli::merge_tree`], as the merge of `commit` into `target`
-    /// at `base`, signed as `signing` says, and moves `target` to it. Never a conflict: the
-    /// outcome is the merge, or `target` no longer at `base`.
-    pub fn commit_merge(
-        &self,
-        target: &str,
-        base: CommitId,
-        tree: GitOid,
-        commit: CommitId,
-        message: &str,
-        signing: &CommitSigning,
-    ) -> Result<MergeOutcome, VcsError> {
-        // Unlike `git commit`, `commit-tree` signs only when told to.
-        let sign = match signing {
-            CommitSigning::AsConfigured if self.signs_commits()? => "-S",
-            CommitSigning::Key(_) => "-S",
-            CommitSigning::AsConfigured | CommitSigning::Unsigned => "--no-gpg-sign",
-        };
-        let mut args = signing.arguments();
-        args.extend(
-            [
-                "commit-tree",
-                sign,
-                &tree.to_string(),
-                "-p",
-                &base.to_string(),
-                "-p",
-                &commit.to_string(),
-                "-m",
-                message,
-            ]
-            .map(str::to_string),
-        );
-        let made = self.run(&self.repository, &[], &args)?.ok()?;
-        let new = self.oid("commit-tree", &made)?;
-        Ok(match self.advance(target, &base, &new)? {
-            Advance::Done => MergeOutcome::Merged { commit: new },
-            Advance::Moved => MergeOutcome::TargetMoved,
-        })
     }
 
     /// The tree of `commit`.
@@ -1209,7 +1147,10 @@ impl GitCli {
 mod tests {
     use super::*;
     use crate::testing::{TestRepository as TestRepo, git_in};
-    use crate::{Import, ImportMode, agent_branch_head, remove_agent_repository};
+    use crate::{
+        CommitSigning, Import, ImportMode, Landing, MergeOutcome, agent_branch_head,
+        remove_agent_repository,
+    };
 
     impl GitCli {
         /// A rebase without the git config of this process's environment, which a test run in a
@@ -1233,8 +1174,11 @@ mod tests {
                 MergeTree::Landed { commit } => Ok(MergeOutcome::Merged { commit }),
                 MergeTree::Conflict { paths } => Ok(MergeOutcome::Conflict { paths }),
                 MergeTree::Rewritten => unreachable!("the tests merge related histories"),
-                MergeTree::Clean { base, tree } => {
-                    self.commit_merge(target, base, tree, commit, message, signing)
+                MergeTree::Clean { base, tree, head } => {
+                    let landing = Landing::Merge {
+                        message: message.into(),
+                    };
+                    self.land(target, base, tree, head, commit, &landing, signing)
                 }
             }
         }
@@ -1526,7 +1470,11 @@ mod tests {
         repo.commit(&main, "after the merge");
         assert_eq!(repo.git.diff(&unmerged(commit), &[]).unwrap(), "");
 
-        let work = Work::Merged { merge, commit };
+        let work = Work::Merged {
+            merge,
+            onto: None,
+            commit,
+        };
         let diff = repo.git.diff(&work, &[]).unwrap();
         assert!(diff.contains("+four"), "{diff}");
         assert!(!diff.contains("already there"), "{diff}");
@@ -1686,7 +1634,7 @@ mod tests {
     fn a_merge_tree_is_committed_only_while_the_target_is_where_it_was_made() {
         let repo = TestRepo::new();
         let work = repo.work("wf/k3f9", "a.txt", "a\n");
-        let MergeTree::Clean { base, tree } =
+        let MergeTree::Clean { base, tree, .. } =
             repo.git.merge_tree("main", work, &BTreeSet::new()).unwrap()
         else {
             panic!("expected a clean merge");
@@ -1703,18 +1651,38 @@ mod tests {
         repo.commit(&main, "main moves on");
         let moved = repo
             .git
-            .commit_merge("main", base, tree, work, "Merge", &CommitSigning::Unsigned)
+            .land(
+                "main",
+                base,
+                tree,
+                work,
+                work,
+                &Landing::Merge {
+                    message: "Merge".into(),
+                },
+                &CommitSigning::Unsigned,
+            )
             .unwrap();
         assert_eq!(moved, MergeOutcome::TargetMoved);
 
-        let MergeTree::Clean { base, tree } =
+        let MergeTree::Clean { base, tree, .. } =
             repo.git.merge_tree("main", work, &BTreeSet::new()).unwrap()
         else {
             panic!("expected a clean merge");
         };
         let MergeOutcome::Merged { commit } = repo
             .git
-            .commit_merge("main", base, tree, work, "Merge", &CommitSigning::Unsigned)
+            .land(
+                "main",
+                base,
+                tree,
+                work,
+                work,
+                &Landing::Merge {
+                    message: "Merge".into(),
+                },
+                &CommitSigning::Unsigned,
+            )
             .unwrap()
         else {
             panic!("expected a merge");
@@ -2672,19 +2640,6 @@ mod tests {
             dirty.files(),
             "1.txt, 2.txt, 3.txt, 4.txt, 5.txt, 6.txt, 7.txt, 8.txt, 9.txt, 10.txt and 3 more"
         );
-    }
-
-    #[test]
-    fn a_target_that_moved_during_the_merge_is_left_alone() {
-        let repo = TestRepo::new();
-        let work = repo.work("wf/k3f9", "a.txt", "a\n");
-        let old = repo.main();
-        let main = repo.directory();
-        repo.write(&main, "b.txt", "b\n");
-        let moved_to = repo.commit(&main, "someone else merged first");
-        let outcome = repo.git.advance("main", &old, &work).unwrap();
-        assert!(matches!(outcome, Advance::Moved));
-        assert_eq!(repo.main(), moved_to);
     }
 
     #[test]

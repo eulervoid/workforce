@@ -29,7 +29,7 @@ use crate::caller::{Caller, Token};
 use crate::failure::Failure;
 use crate::founding::Founding;
 
-pub const PROTOCOL_VERSION: u32 = 59;
+pub const PROTOCOL_VERSION: u32 = 60;
 
 /// A frame holds this many events at most, so a long log does not need one huge frame.
 pub const EVENTS_PER_PAGE: usize = 512;
@@ -631,6 +631,7 @@ mod tests {
             Call::EndSession {
                 finish: Finish::Submit {
                     note: Some("done".into()),
+                    message: Some("Parse durations".into()),
                 },
             },
             Call::StopSession {
@@ -801,8 +802,8 @@ mod tests {
         ),
         (
             "EndSession",
-            42,
-            "g6kpqbwx65qroypmldijzma77ph6np4uvhfbhjlffqek37b3ytqq",
+            59,
+            "hjv4xq7tmo7iqwidl5eyptsknb34zh4phbbxqy536cmsag7omurq",
         ),
         (
             "StopSession",
@@ -881,12 +882,12 @@ mod tests {
         ),
     ];
 
-    const GOLDEN_PROTOCOL_VERSION: u32 = 59;
+    const GOLDEN_PROTOCOL_VERSION: u32 = 60;
     const GOLDEN_REPLIES: [(&str, usize, &str); 12] = [
         (
             "State",
-            14290,
-            "z464jzvu7h76cah6nurmw5v26kfkdwrgcsyqcgw3733ryiqodw3a",
+            14319,
+            "uo2o4ykoav6asnbcjis43rcip7l6a67pmeqsye44kdmnpdbsc27a",
         ),
         (
             "Permissions",

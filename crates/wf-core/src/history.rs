@@ -83,23 +83,16 @@ impl State {
         found
     }
 
-    /// `text` without what the policy leaves out of the history.
-    fn without_left_out(&self, text: &str, branch: &str) -> String {
+    /// `text` without what the policy leaves out of the history. Lines that say nothing else go.
+    pub fn without_left_out(&self, text: &str, branch: &str) -> String {
         text.lines()
             .filter_map(|line| {
                 let spans = self.left_out_spans(line, branch);
                 if spans.is_empty() {
                     return Some(line.to_string());
                 }
-                let mut kept = String::with_capacity(line.len());
-                let mut copied = 0;
-                for span in spans {
-                    kept.push_str(&line[copied..span.start]);
-                    copied = span.end;
-                }
-                kept.push_str(&line[copied..]);
-                let tidy = tidied(&kept);
-                (!tidy.is_empty()).then_some(tidy)
+                let kept = without_spans(line, &spans);
+                kept.contains(char::is_alphanumeric).then_some(kept)
             })
             .collect::<Vec<_>>()
             .join("\n")
@@ -262,22 +255,52 @@ impl State {
     }
 }
 
-/// `line` after something was taken out of it: without the brackets and spaces that held it.
-fn tidied(line: &str) -> String {
-    let mut line = line.to_string();
-    for empty in ["()", "[]", "{}", "``", "( )", "[ ]"] {
-        line = line.replace(empty, "");
-    }
-    let mut tidy = String::with_capacity(line.len());
-    for word in line.split_whitespace() {
-        let punctuation = word.chars().all(|character| ",.;:)".contains(character));
-        if !tidy.is_empty() && !punctuation {
-            tidy.push(' ');
+/// `line` without `spans`, and without the brackets, spaces and separators that held only them.
+fn without_spans(line: &str, spans: &[Range<usize>]) -> String {
+    const SEPARATORS: [char; 3] = [',', ';', ':'];
+    let indentation = line.len() - line.trim_start().len();
+    let mut kept = String::with_capacity(line.len());
+    let mut copied = 0;
+    for span in spans {
+        kept.push_str(&line[copied.min(span.start)..span.start]);
+        let mut rest = &line[span.end..];
+        loop {
+            let (before, after) = (kept.trim_end(), rest.trim_start());
+            let emptied = ["()", "[]", "{}", "``"]
+                .iter()
+                .any(|pair| before.ends_with(&pair[..1]) && after.starts_with(&pair[1..]));
+            if !emptied {
+                break;
+            }
+            let end = before.len() - 1;
+            kept.truncate(end);
+            rest = &after[1..];
         }
-        tidy.push_str(word);
+        if kept.trim().is_empty() {
+            rest = rest.trim_start_matches(|character: char| {
+                character.is_whitespace() || SEPARATORS.contains(&character)
+            });
+        } else if rest.trim_start().starts_with([',', '.', ';', ':', ')']) || rest.trim().is_empty()
+        {
+            kept.truncate(kept.trim_end().len());
+            rest = rest.trim_start();
+        } else if kept.ends_with(' ') {
+            rest = rest.trim_start();
+        }
+        copied = line.len() - rest.len();
     }
-    tidy.trim_matches(|character: char| character.is_whitespace() || ",;:".contains(character))
-        .to_string()
+    let ends_with_removal = copied == line.len();
+    kept.push_str(&line[copied..]);
+    if ends_with_removal {
+        kept.truncate(
+            kept.trim_end_matches(|character: char| {
+                character.is_whitespace() || SEPARATORS.contains(&character)
+            })
+            .len()
+            .max(indentation.min(kept.len())),
+        );
+    }
+    kept
 }
 
 /// Whether the last paragraph of `message`, not its subject, is made of trailers.

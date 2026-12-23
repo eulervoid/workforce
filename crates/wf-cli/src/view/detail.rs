@@ -153,6 +153,7 @@ pub enum CommentKindView {
     Comment,
     Blocker,
     ChangeRequest,
+    CommitMessage,
 }
 
 impl From<CommentKind> for CommentKindView {
@@ -163,6 +164,7 @@ impl From<CommentKind> for CommentKindView {
             CommentKind::ChangeRequest | CommentKind::CheckFailure => {
                 CommentKindView::ChangeRequest
             }
+            CommentKind::CommitMessage => CommentKindView::CommitMessage,
         }
     }
 }

@@ -26,13 +26,13 @@ pub(super) fn work(
     })?;
     match command {
         WorkCommand::Brief => brief(json, workspace, session),
-        WorkCommand::Submit { note } => {
+        WorkCommand::Submit { note, message } => {
             rebase_onto_target(workspace, session)?;
             end(
                 json,
                 workspace,
                 session,
-                Finish::Submit { note },
+                Finish::Submit { note, message },
                 "submitted",
             )
         }

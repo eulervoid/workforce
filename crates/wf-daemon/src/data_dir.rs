@@ -165,6 +165,11 @@ impl DataDir {
         self.workforce(id).join("check")
     }
 
+    /// The worktree commits are replayed in that go onto a target that moved, one task's at a time.
+    pub fn replay_worktree(&self, id: &WorkforceId) -> PathBuf {
+        self.workforce(id).join("replay")
+    }
+
     /// The principal key of one workforce, which lives next to its store.
     pub fn principal_key(&self, id: &WorkforceId) -> PathBuf {
         self.workforce(id).join(PRINCIPAL_KEY_FILE)
