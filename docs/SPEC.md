@@ -75,6 +75,7 @@ wf CLI, dashboard, agents ──unix socket──► wf daemon (one per machine,
                                                  ├─ wf/join/2   invites
                                                  ├─ wf/sync/3   feed sync
                                                  ├─ wf/git/1    git objects
+                                                 ├─ wf/query/3  transcripts and unmerged work, asked of their device
                                                  └─ iroh-gossip heads
 ```
 
@@ -117,11 +118,13 @@ harnesses inherit it rather than the 256 a macOS terminal gives; it logs a warni
 | `$XDG_RUNTIME_DIR/workforce/daemon.sock` | the socket (else `<data>/daemon.sock`), 0600 in a 0700 directory |
 | `<wf>/principal.key` | the principal key for this workforce |
 | `<wf>/store.redb` | the event store |
-| `<wf>/git` | wf's own bare repository: the target and the item branches, and nothing else (section 10) |
-| `<wf>/repos/` | the repository of each item's agent and the repositories and directories of other sessions (section 10) |
+| `<wf>/git` | wf's own bare repository: the target and the task branches, and nothing else (section 10) |
+| `<wf>/repos/` | the repository of each task's agent and the repositories and directories of other sessions (section 10) |
 | `<wf>/transcripts/` | ACP transcripts and resume records of sessions (local, never synced) |
-| `<wf>/snapshots/` | the snapshots of each item's work, committed or not (section 10; local, never synced) |
+| `<wf>/transcript-copies/` | copies of the transcripts of other devices' sessions, a cache |
+| `<wf>/snapshots/` | the snapshots of each task's work, committed or not (section 10; local, never synced) |
 | `<wf>/check/`, `check-logs/`, `checks-passed/` | the check worktree, logs, passes |
+| `<wf>/prepare-logs/` | the output of the machine config's `[prepare]` command, per session |
 | `<wf>/sandbox/`, `judges/`, `announced.json` | sandbox profiles, agent deciders, notified inbox entries |
 | `$XDG_CONFIG_HOME/workforce/config.toml` | the machine config (section 13) |
 | `.workforce.toml` in the repository | only the workforce id, committed so clones find it |
@@ -129,10 +132,10 @@ harnesses inherit it rather than the 256 a macOS terminal gives; it logs a warni
 ### Socket
 
 Length-prefixed postcard frames (u32 big-endian length, at most 32 MiB). The client sends
-`Hello{version}` and a `Credential{token}`; the daemon answers `Ready{version, device, caller}`, or
+`Hello{version}` and a `Credential{token}`; the daemon answers `Ready{version, pid, device, caller}`, or
 refuses. The protocol version must match exactly: agents run the daemon's own copy of `wf`
-(`<data>/bin/wf`), so rebuilding wf never changes what running agents speak. Requests name a
-workforce and a call: read the state, events or a page of the log; author a body; sync now; fork;
+(`<data>/bin/wf`), so rebuilding wf never changes what running agents speak. Requests found a
+workforce, or name one and a call: read the state, events or a page of the log; author a body; sync now; fork;
 join; start, end or stop a session; list and answer permission requests; machine faults.
 
 ## 5. Identity and authority
@@ -245,7 +248,7 @@ Each device writes an append-only, gapless feed; events also name what their aut
 ```rust
 struct Event { content: EventContent, sig: Signature }   // device signature
 struct EventContent {
-    v: u16,                          // 5
+    v: u16,                          // 6
     workforce: Option<WorkforceId>,  // None only in genesis
     author: DeviceKey,
     actor: Actor,
@@ -323,7 +326,7 @@ received bytes (the decoder does not insist on minimal varints).
 | `Signature` | 64 bytes, no prefix |
 | `Duration` | `(secs: u64, nanos: u32)` |
 | `CommitId` | `Git(oid)`: variant 0, then the 20-byte oid, length-prefixed |
-| names (`Handle`, `AgentName`, `TypeName`, `HarnessName`, `Label`, `Requirement`, `ReviewLevelName`, `RecoveryLevelName`, `CommandName`) | strings validated on decode: `a-z 0-9 - _` (labels and requirements also `:` `.`), starting with a letter or digit, at most 64 characters |
+| names (`Handle`, `AgentName`, `HarnessName`, `Label`, `Requirement`, `ReviewLevelName`, `ReviewStepName`, `RecoveryLevelName`, `CommandName`) | strings validated on decode: `a-z 0-9 - _` (labels and requirements also `:` `.`), starting with a letter or digit, at most 64 characters |
 
 **Signatures** have four domains: the device signature covers `wf/event/1\0` + `EventContent`; a
 principal signature in an authority body covers `wf/authority/1\0` + `(workforce, statement)`, so a
@@ -430,8 +433,9 @@ module, deleted once no log of the older version is left. It writes a new workfo
   it named; `#refs` in titles, bodies and comments are rewritten, and so are the steps named by their
   text. An old→new map is written beside the new store.
 * A fork's export carries the history of its parent: it is taken in as part of the one log, and the
-  fork point and `ForkAnnounced` are dropped. Dropped too: policy events (the genesis holds the
-  policy), invites, binds, and the profiles of other devices.
+  fork point and `ForkAnnounced` are dropped. Dropped too: policy events and renames (the genesis
+  holds the policy and the latest name), invites, member joins, binds, and the profiles of other
+  devices.
 * Older bodies are read as they were meant: an item of any type becomes a task with its fields and
   state, a `supersedes` link is dropped, and the policy's `[types.task]` gives `[tasks]` its
   review level and recovery level (a type without a level gets one that does the same: no review, or
@@ -573,7 +577,8 @@ A fork is a **new genesis that points at a frozen point of the parent's history*
   there whether a branch reaches them or not. The checkout they run in gets it as its remote `wf`.
 * What carries over: items, comments, links, the agents of kept members and the profiles of kept
   devices. What does not: policy, renames (the fork's genesis names it; `wf fork` defaults to the
-  current name and " (fork)"), invites, bindings, sessions, reviews and merges.
+  current name and " (fork)"), invites, bindings, holds, sessions, reviews
+  and merges.
 * Excluded members and devices are absent from the new seeds, so their events are not admitted and
   their sync connections are refused once they name the fork. A lost machine is excluded as a device;
   the forker cannot exclude itself.
@@ -720,13 +725,13 @@ showing the draft marks nothing.
 ### Bundles
 
 A **bundle** is a piece of work planned, run and followed as one, such as "several principals": a
-record of its own, not an item. It has a title, a body (the goal, and the plan while it is drafted),
+record of its own, not a task. It has a title, a body (the goal, and the plan while it is drafted),
 comments, a priority and a state, and holds tasks. A task is in at most one bundle, and bundles do
 not nest.
 
 | State | Meaning | Its open members |
 |---|---|---|
-| `draft` | being planned: items are added and thought through | `held` |
+| `draft` | being planned: tasks are added and thought through | `held` |
 | `open` | running | as their own state and readiness say |
 | `done` | finished | `held`; `wf status` flags them |
 | `cancelled` | dropped | `held`; `wf status` flags them |
@@ -818,7 +823,7 @@ model, capabilities, roles, instructions told in every brief, and its **autonomy
 |---|---|---|
 | `start` | `manual` | `auto`: the dispatcher starts it; `manual`: only `wf session start` |
 | `permissions` | `allow` | `allow`, `ask` or `deny` the harness's permission requests (section 12) |
-| `nudges` | 3 | turns in a row without a new commit before the session is released |
+| `nudges` | 3 | how many turns in a row without a new commit are answered with a nudge; the next one releases the session |
 | `park_timeout` | 2h | how long a parked session waits |
 | `background_limit` | 30m | how long only the work a v2 agent left running in the background may hold a turn before the agent is asked about it (section 12) |
 | `max_duration` | none | the longest a session runs |
@@ -848,7 +853,8 @@ it with one session.
   its agent starts and writes a transcript. A setup that fails ends the session `Failed`, saying
   why; a stop meanwhile ends it, and a repository not prepared is removed, so the next start makes
   and prepares it again.
-* `SessionEnded{session, reason, because}`. `because` names the comment that says why, written just
+* `SessionEnded{session, reason, because, head}`. `head` is where the work stands (section 10).
+  `because` names the comment that says why, written just
   before (the agent's note, how it failed, or the blocker of a stop).
 
 | Reason | Ends when |
@@ -860,7 +866,7 @@ it with one session.
 | `Failed` | the harness failed or went silent |
 | `Cancelled` | the principal stopped it, or its task moved on (cancelled, done, drafted, archived) |
 | `Interrupted` | the daemon stopped and could not resume it |
-| `MachineFault` | `LoginLapsed`, `UsageLimit`, `NoSpace` or `HarnessUnreachable`: the machine, not the attempt |
+| `MachineFault` | `LoginLapsed`, `UsageLimit`, `NoSpace`, `HarnessUnreachable` or `HarnessUnknown` (no command is known that starts it): the machine, not the attempt |
 | `LeaseExpired` | another device took over what the session claimed, after the lease of the session's device ran out |
 | `Outclaimed` | an earlier claim on the same thing arrived |
 
@@ -1151,9 +1157,10 @@ When a prompt turn returns, the runner checks, in order (`State::turn_outcome`):
 |---|---|
 | the session ended | close the harness |
 | a work session's task moved on (review, done, cancelled, draft, archived) | end `Cancelled` |
+| new work replaced the commit a review session judges | end `Cancelled` |
 | the machine is at fault | end `MachineFault` |
 | a work session's task has an open blocker or an unfinished dependency | **park**: keep the harness and its conversation; once the task is ready, prompt again with what is untold; end `TimedOut` after `park_timeout` |
-| `nudges` turns in a row without a new commit on the branch (for other roles every turn counts: a verdict, an answer or a diagnosis ends the session) | end `Released`, by `@daemon`, with the agent's last words |
+| more than `nudges` turns in a row without a new commit on the branch (for other roles every turn counts: a verdict, an answer or a diagnosis ends the session) | end `Released`, by `@daemon`, with the agent's last words |
 | otherwise | nudge: what is untold, then a role-specific "continue"; with a rebase stopped by a refused submission, name its files |
 
 ### Recovery levels
@@ -1315,13 +1322,15 @@ conversation too.
   without commits makes it done), and the task's snapshots of the work stay. A review gets a throwaway repository of the same kind with the commit
   checked out, detached, in `<task>-review-<session>` (an empty `<task>-review-<session>` directory
   for a submission without commits), removed when it ends.
-* **Import.** The daemon copies the agent's commits into `<wf>/git` at the end of
-  every turn of a work session (so that `wf task diff` and the live diff follow the work) and when
-  it submits. It reads the agent's ref from the file (or `packed-refs`) itself, accepting only a
+* **Import.** The daemon copies the agent's commits into `<wf>/git` while a turn of a work session
+  runs (it looks for new ones every 3 s), at the end of every turn (so that `wf task diff` and the
+  live diff follow the work) and when the session ends. It reads the agent's ref from the file (or `packed-refs`) itself, accepting only a
   regular file holding a commit id, and in `<wf>/git`, with
   `GIT_ALTERNATE_OBJECT_DIRECTORIES=<agent repo>/.git/objects`, runs
-  `git rev-list --objects <commit> --not <target> [wf/<task>] | git pack-objects .git/objects/pack/pack`
-  and then `git update-ref refs/heads/wf/<task>`. A submission must name a commit that contains the
+  `git rev-list --objects <commit> --not <target> [wf/<task>] | git pack-objects --stdout`.
+  The pack goes into `<wf>/git` through `git index-pack --strict`, without the agent's objects, which
+  refuses malformed objects and a pack that does not connect; then `git update-ref` moves
+  `refs/heads/wf/<task>`. A submission must name a commit that contains the
   tip of the target, else it is refused and the agent rebases again; work in progress is copied as it
   is. No git process runs with the agent repository's config, hooks or attributes, and the objects
   copied are only those the commit reaches, so an edited `alternates` file adds nothing. Review,
@@ -1337,8 +1346,8 @@ conversation too.
 Review levels are an ordered list in the policy, least strict first. Each is a sequence of entries; an
 entry is a step or a list of steps that run at once and must all approve; a step is an agent matched
 by capabilities, with an optional `name` and `instructions` (in the signed policy, never in a file of
-the repository), or the principal. The stored form `{ agent = { requires } }` still reads, as an agent
-step without a name. Steps of one entry with the same name, or both without, are identical. Default levels: `none` (no steps),
+the repository), or the principal. Steps of one entry with the same name, or both without, are
+identical. Default levels: `none` (no steps),
 `light`, `standard`, `critical` (an agent, then the principal) and `manual` (the principal alone, the
 default for tasks).
 
@@ -1356,7 +1365,8 @@ default for tasks).
 * Entries run in order, the steps of one at once. A review session records the name of the step it
   was started for, and its verdict counts for an open step of that name in the current entry. The
   status (`Awaiting{steps, approved}` with the steps of the entry still open and those that approved,
-  `ChangesRequested`, `Approved`, `Merged`) is
+  `ChangesRequested`, `RoundLimitReached` (below), `Approved`, `Merged`, or `NotNeeded` for a level
+  without steps) is
   computed from the latest submitted commit, the level and the verdicts on that commit. A new
   submission starts the level over; what was reviewed is what gets merged.
 * **Verdicts** (`wf review <task>`; in a review session it also ends the session `Reviewed`) name the
@@ -1415,11 +1425,11 @@ default for tasks).
   (the principal's pager and diff settings apply) from `<wf>/git`; `wf task checkout` fetches it from
   the remote `wf` and puts the main checkout on it, detached, since the task's agent repository may
   have it checked out.
-* When the last step approves, the task is merged and then done, which unblocks its dependents. An
+* When the last step approves, the task is merged and then done, which unblocks its dependents. A
   task someone moved after the submission is left where it is.
 
 *Planned:* `wf review --annotate`, turning annotations made in a diff tool (such as lumen) into change
-requests; a comment naming a file and lines as data.
+requests.
 
 ### Merge
 
@@ -1630,8 +1640,8 @@ is, so that the log says every commit another device needs.
 
 * On `Commented`, the daemon sets it, never the agent (a head the agent brings is dropped): when a
   work session comments on its task and its head moved since the log last named one for the
-  session, the daemon imports first, so the commit exists in the principal's repository when the
-  event is written. Step reports make this about once per step. A comment is not held up by commits
+  session, the daemon imports first, so the commit is in `<wf>/git` when the event is
+  written. Step reports make this about once per step. A comment is not held up by commits
   that cannot be imported.
 * On `SessionEnded`, for a work session, it is where the branch was when the session ended,
   whatever the reason, or `None` when the branch has no commits of its own. `Submitted` carries no
@@ -1641,8 +1651,8 @@ is, so that the log says every commit another device needs.
   comment on the session's task or on the end of a work session; any other event naming one is
   invalid.
 * Fold: a session's head is the last one named, by `(hlc, EventId)`; the task's head
-  (`State::work_head`) is that of its latest work session that named one (the session holding the
-  claim, once claims across devices exist).
+  (`State::work_head`) is the one any of its work sessions named last. The branch `wf/<task>` follows
+  the session that holds the claim first (Repositories across devices, below).
 
 With the submission (the `head` of a submitted end) these are every commit another device needs.
 Task heads get no event of their own and stay out of gossip.
@@ -1763,7 +1773,8 @@ devices, nothing new for the principal to run.
   a daemon there is nothing to fetch with, and the daemon fills the repository from the commits the
   log names when it starts.
 * **Not iroh-blobs.** Packs are built per request, so they have no stable hash to fetch by, and git
-  verifies what it receives. iroh-blobs stays for files that are not git (transcripts, attachments).
+  verifies what it receives. iroh-blobs is planned for large files that are not git
+  (attachments).
 
 ### The target is a chain in the log
 
@@ -1855,13 +1866,14 @@ All text about an item, a task or a bundle (section 8), is a comment: discussion
 or a verdict, and what the working agent reports. There is no second kind of note.
 
 ```rust
-struct Comment {
+struct Commented {
     item: ItemId,                   // the task or bundle it is on
     text: String,
-    kind: CommentKind,              // Plain | Blocker | ChangeRequest
+    kind: CommentKind,              // Plain | Blocker | ChangeRequest | CheckFailure
     resolves: Vec<CommentId>,       // blockers and change requests this comment resolves
     step: Option<StepId>,           // the step it is about: the hash of the step's text
     lines: Option<LineAnchor>,      // the lines of the diff of the item's work it is about
+    head: Option<CommitId>,         // where the branch of the work session that comments was (section 10)
 }
 
 struct LineAnchor {
@@ -1908,9 +1920,7 @@ quotes the lines, so it reads without git: everywhere a comment's text is shown 
 under it. The dashboard's diff shows each under the last line it is about. One about lines of a commit other
 than the one on screen is outdated: it shows under the header of its file with the lines it quotes,
 not under lines that may now say something else. While a review waits, comments written in the diff
-are drafts of it, sent just before the verdict; otherwise they are posted at once. One about lines is
-written under its own tag (`COMMENT_ON_LINES`), one without them as before, so earlier comments keep
-their bytes.
+are drafts of it, sent just before the verdict; otherwise they are posted at once.
 
 ### Comment ids
 
@@ -2039,7 +2049,7 @@ model the harness does not offer fails the session with the list.
 | `session/prompt` | the brief, "the work you submitted came back", nudges, "what you were waiting for is resolved", "wf restarted"; in v2 also what is written for the session during its turn (section 9) |
 | `session/update` | the transcript (kept on the session's device; `wf session watch` and the dashboard, on any device of the workforce) |
 | `session/request_permission` | answered by the agent's `permissions` (below) |
-| `session/cancel` | `wf session stop`, `max_duration`, the item moved on, daemon halt; not when the agent ended its own session, which gets 20 s to finish its turn |
+| `session/cancel` | `wf session stop`, `max_duration`, a lost claim, daemon halt; not when the item moved on, which ends the session after its turn, nor when the agent ended its own session, which gets 20 s to finish its turn |
 | `terminal/cancel`, `tool_call/cancel` (v2) | when a session ends, for each item of the agent's `background` list that advertises `capabilities.cancel` |
 | `terminal/*`, `fs/*` (client side) | not offered; harnesses use their own tools |
 
@@ -2085,9 +2095,9 @@ An agent's `permissions` decide its harness's requests: `deny` refuses, `allow` 
 without a sandbox it is treated as `ask`), and `ask` passes the request through a chain of
 **deciders**, in the machine config's order, until one allows or denies:
 
-* **`rules`** (built in): a command that only runs `wf task show|list|check|path`, `wf comment|work|
-  review|inbox|status|log|mentions`, `wf task add --draft` with no flags but `--title`,
-  `--body`, `--priority`, `--label`, `--requires` and `--json` (so `--draft` cannot be
+* **`rules`** (built in): a command that only runs `wf task show|list|check|path`, `wf bundle
+  show|list`, `wf comment|work|review|inbox|status|log|mentions`, `wf task add --draft` with no flags
+  but `--title`, `--body`, `--priority`, `--label`, `--requires`, `--bundle` and `--json` (so `--draft` cannot be
   the value of another flag; `--review` and `--recovery` are passed on, as an agent sets no level), or asks any `wf` command for `--help`, alone or joined by `;` or
   `&&`, optionally piped into `head`, `tail`, `grep`, `rg`, `wc`, `sort`, `uniq`, `cut` or `jq`. A
   filter takes only flags from a short list per filter and, for `grep`, `rg` and `jq`, one pattern or
@@ -2103,8 +2113,8 @@ without a sandbox it is treated as `ask`), and `ask` passes the request through 
   or to choose (`choice`, taken above a minimum confidence). Its key comes from a daemon environment
   variable that agents do not get.
 * **`agent`**: an agent of the workforce, in a harness session the daemon keeps per agent, replaced
-  after `turns` requests, answering like a hook. It runs outside Fence and every permission request of
-  its own is denied. The model decider is preferred: one judge session serializes requests, and an
+  after `turns` requests, answering like a hook. It runs in the sandbox of its agent, in a directory
+  of its own, and every permission request of its own is denied. The model decider is preferred: one judge session serializes requests, and an
   injection stays in its context for later decisions.
 
 A decider that fails, times out or answers something unparseable passes the request on; it never
@@ -2276,7 +2286,7 @@ the daemon never packs or prunes it itself; the principal's own git does as it a
 An agent's environment is only: what wf sets (`WF_SESSION`, `WF_SESSION_TOKEN`, `WF_WORKFORCE`,
 `WF_DATA_DIR`, `WF_DAEMON_SOCKET`, `PATH` with `<data>/bin` first, `GIT_AUTHOR_NAME`, `GIT_COMMITTER_NAME`, signing
 through `GIT_CONFIG_*`, and in Fence the variables that give the harness its directory); what every program expects (`HOME`, `USER`, `LOGNAME`,
-`SHELL`, `TMPDIR`, `LANG`, `LC_*`, `XDG_*_HOME`); and what the machine config inherits or sets, for
+`SHELL`, `TMPDIR`, `LANG`, `LC_ALL`, `LC_CTYPE`, `XDG_*_HOME`); and what the machine config inherits or sets, for
 all agents or one (the agent's value wins). wf's own variables cannot be set or inherited there; the
 variables of the harness's directory can, and replace wf's, whether set or inherited (an inherited
 one the daemon does not have is then unset, and the harness uses its default), which is how the
@@ -2525,7 +2535,7 @@ mDNS for LAN-only use.
 | connectivity, NAT traversal, relays, encryption | `iroh` endpoint, dialed by `EndpointId` |
 | announce heads | `iroh-gossip` (digests only; events go over `wf/sync/3`) |
 | git objects | `git upload-pack` over an iroh stream (`wf/git/1`) |
-| large artifacts (*Planned*: transcripts, attachments) | `iroh-blobs` |
+| large artifacts (*Planned*: attachments) | `iroh-blobs` |
 
 **Not iroh-docs:** it is a mutable key-value store, not a log. Each `(author, key)` keeps only its
 latest value by wall clock, and a write removes the author's older entries under a prefix, so a device
@@ -2568,9 +2578,9 @@ needs `repository`. A policy that does not parse is refused when written, and fl
 (section 6).
 
 Checks are the one place the policy names programs. They run what the branch contains, as agents
-already do, with no secrets: at submission in the agents' sandbox, at the merge in the sandbox this
-machine's config gives checks, so each machine's principal decides what they may do. Being in the policy puts them out of reach of the work
-they check.
+already do, in the environment and `[sandbox]` the machine config gives agents, at submission and at
+the merge alike, so each machine's principal decides what they may do. Being in the policy puts them
+out of reach of the work they check.
 
 *Planned:* `[compaction] after` (M6),
 `[[merge.after]]` and `[merge] after_device` (M3.1, section 10; a policy that names them is refused
@@ -2582,7 +2592,7 @@ until then),
 
 ```
 wf [--item <item>]                                  # the dashboard at a terminal; piped, the help
-wf init | status [--refold] | stats | members | log [--follow] [--item] | export | import [--resign [--other-devices-stopped]] <file>
+wf init | status [--refold] | stats [agents | items] | members | log [--follow] [--item] | export | import [--resign [--other-devices-stopped]] <file>
 wf rename <name>                                    # owners
 wf policy show | edit | apply <file> | preset <barebones|simple|automated>
 wf task add [--draft] [--bundle <bundle>] [--depends-on <task>]... | list [--sort priority|created|merged|state] [--group-by bundle|state|readiness|label|priority] | search <word>... | show | edit | link | check | archive | unarchive | diff | checkout | path
@@ -2614,12 +2624,12 @@ wf fork [--exclude <device|@member|member key>]... [--new-principal] | fork acce
   own, the causes that do not fit on it, the workforce when the error is about reading it, and what
   to do. What to do is kept apart from the message by type (`Remedy`), also in what the daemon answers,
   so the dashboard shows it on its own lines too and a log line ends with it.
-* **`wf task search <word>...`** finds items by text with a plain scan of the folded state and the
+* **`wf task search <word>...`** finds tasks by text with a plain scan of the folded state and the
   comment texts read from the log, no index. Matching is case-insensitive; every word must occur
-  somewhere in the item (title, body or comment texts together), and an item id or its start of at
+  somewhere in the task (title, body or comment texts together), and a task id or its start of at
   least 4 characters, with or without `#`, counts as an occurrence. It takes the filters of `task list`
-  (`--state`, `--label`, `--priority`, `--ready`, `--blocked`, `--stranded`,
-  `--archived`). Items named by an id come first, then those with a word in the title, then in the
+  (`--state`, `--label`, `--priority`, `--ready`, `--for`, `--blocked`, `--held`, `--stranded`,
+  `--bundle`, `--archived`). Tasks named by an id come first, then those with a word in the title, then in the
   body, then only in comments; within each the order of `task list`. The text output is the list row
   with one line under it per field that matched (`body: …`, or the comment's author), the words
   highlighted. `--json` gives, per item, `item` (the list summary) and `matches`: each with `field`
@@ -2653,15 +2663,15 @@ wf fork [--exclude <device|@member|member key>]... [--new-principal] | fork acce
   4), 2m`, `merging: queued behind #abc123`, `merging: checks wait for a submission's checks, 1m`,
   `merging: checks running · test on the target alone, 3m` or `merging: making the merge`. `--json`
   has it as `merging` (`step`: `queued` with `behind`, `merging`, `awaiting_checks` with `for_ms`,
-  `checking` with `check`, `number`, `of` and `for_ms`, `at_origin` with `url`, `waits_for` and
-  `waits_on_you` (`merging: waits at origin · a review is required · <url>`), `checking_target` with `check` and
+  `checking` with `check`, `number`, `of` and `for_ms`, `at_origin` with `url`, `waits_for`,
+  `waits_on_you` and `auto_merge_refused` (`merging: waits at origin · a review is required · <url>`), `checking_target` with `check` and
   `for_ms`), null otherwise. Without a daemon nothing merges, and there is no line.
 * **`wf task add` and `edit`** without flags open a draft in `$EDITOR`: TOML front matter between
   `+++` fences (`title`, `priority`, `labels`, `requires`, `review`, `recovery`, `bundle`;
   and for new tasks `depends_on` and a commented `state = "draft"`), then the body verbatim. Unknown keys are refused. State
   changes only through the verbs.
 * **`wf inbox`** lists what waits on the principal: `blocker`, `principal_review`, `recovery`, `mention` (a comment that
-  mentions the principal, section 8), `draft` (an item an agent's session created as a draft, until a
+  mentions the principal, section 8), `draft` (a task an agent's session created as a draft, until a
   principal opens, edits, comments on, moves or links it, or its principal marks it read; showing it is
   neither),
   `permission`, `machine_fault`, `lost_push`, `unrelated_target`, `rewritten_origin`,
