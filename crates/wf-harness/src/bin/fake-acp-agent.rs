@@ -37,10 +37,19 @@
 //! - `usage <input> <output> <cost>`: says the connection cost `<cost>` USD so far, and ends the
 //!   turn with `<input>` and `<output>` tokens.
 //! - `turn`: ends the turn.
+//! - `hold`: holds the prompts that come during this turn until it is idle, see below.
+//! - `await-prompt`: waits until a prompt came during this turn that `await-prompt` did not wait
+//!   for yet (v2).
 //! - `unstartable`, as the first line: exits before it answers `initialize`, as a harness that is
 //!   not installed.
 //! - `unclean`, as the first line: exits with an error once its standard input closes, as a harness
 //!   that was still writing when the connection ended.
+//!
+//! A prompt that comes while a turn runs is taken in before the next operation (v2): the agent
+//! says so with a `user_message`, answers it and goes on in the script. After `hold` it is held
+//! instead: the agent goes idle at the end of the turn, then takes it in and runs the operations
+//! up to the next `turn` for it. A cancel while the turn hangs answers the held ones with
+//! `Request cancelled`. In v1 it waits for the end of the turn, as any prompt.
 //!
 //! In `sh`, `wf` and `permission` lines, `{item}` is the item named in the prompt, as in
 //! `item #k3f9ab`.
@@ -58,7 +67,7 @@
 //! `fake-acp-agent --source` prints the source it was built from and exits, so a test can tell
 //! a binary built before the last change from one that is up to date.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -300,6 +309,19 @@ struct Session<'a> {
     terminals: usize,
     /// Tells the id of each background terminal whose command exited.
     exited: mpsc::UnboundedSender<String>,
+    /// Messages that came during a turn and are not about it.
+    postponed: VecDeque<Incoming>,
+    /// Whether the prompts that come during the turn are held.
+    holds: bool,
+    held: Vec<FurtherPrompt>,
+    /// How many prompts came during the turn that `await-prompt` did not wait for yet.
+    unawaited: usize,
+}
+
+/// A prompt that came while a turn ran (v2).
+struct FurtherPrompt {
+    prompt: Value,
+    answer: oneshot::Sender<Result<Value, Error>>,
 }
 
 impl Script {
@@ -318,8 +340,16 @@ impl Script {
             background: None,
             terminals: 0,
             exited,
+            postponed: VecDeque::new(),
+            holds: false,
+            held: Vec::new(),
+            unawaited: 0,
         };
         loop {
+            if let Some(message) = session.postponed.pop_front() {
+                session.receive(message, &mut incoming).await;
+                continue;
+            }
             tokio::select! {
                 message = incoming.recv() => match message {
                     Some(message) => session.receive(message, &mut incoming).await,
@@ -422,7 +452,7 @@ impl Session<'_> {
             self.keep_progress();
             self.state(json!({"state": "running"}));
             if let Some(stop) = self.turn(incoming).await {
-                self.end(stop, None);
+                self.finish(stop, incoming).await;
             }
         } else {
             self.state(json!({"state": "idle"}));
@@ -587,7 +617,62 @@ impl Session<'_> {
             }
             return;
         };
-        self.end(stop, answer);
+        match answer {
+            Some(answer) => self.end(stop, Some(answer)),
+            None => self.finish(stop, incoming).await,
+        }
+    }
+
+    /// Ends a v2 turn, then takes in the prompts it held and goes on with them.
+    async fn finish(&mut self, stop: Stop, incoming: &mut mpsc::UnboundedReceiver<Incoming>) {
+        self.end(stop, None);
+        while !self.held.is_empty() {
+            self.holds = false;
+            for further in std::mem::take(&mut self.held) {
+                self.take_in(further);
+            }
+            self.state(json!({"state": "running"}));
+            let Some(stop) = self.turn(incoming).await else {
+                return;
+            };
+            self.end(stop, None);
+        }
+    }
+
+    fn take_in(&mut self, further: FurtherPrompt) {
+        self.messages += 1;
+        let message = format!("message-{}", self.messages);
+        self.update(
+            &self.id,
+            json!({"sessionUpdate": "user_message", "messageId": message, "content": further.prompt}),
+        );
+        let _ = further.answer.send(Ok(json!({"messageId": message})));
+    }
+
+    /// Takes in or holds `message` if it is a prompt during a v2 turn; gives back any other.
+    fn further(&mut self, message: Incoming) -> Option<Incoming> {
+        if self.version() == Version::V1 || message.method != "session/prompt" {
+            return Some(message);
+        }
+        let answer = message.answer?;
+        let further = FurtherPrompt {
+            prompt: message.params["prompt"].clone(),
+            answer,
+        };
+        self.unawaited += 1;
+        if self.holds {
+            self.held.push(further);
+        } else {
+            self.take_in(further);
+        }
+        None
+    }
+
+    /// Answers the prompts it holds, now that the turn is cancelled.
+    fn drop_held(&mut self) {
+        for further in std::mem::take(&mut self.held) {
+            let _ = further.answer.send(Err(Error::request_cancelled()));
+        }
     }
 
     fn next_operation(&self) -> Option<&str> {
@@ -632,7 +717,13 @@ impl Session<'_> {
     /// Runs the operations of one turn; `None` when the turn is left without an end.
     async fn turn(&mut self, incoming: &mut mpsc::UnboundedReceiver<Incoming>) -> Option<Stop> {
         let mut usage = None;
+        self.unawaited = 0;
         let stop = loop {
+            while let Ok(message) = incoming.try_recv() {
+                if let Some(other) = self.further(message) {
+                    self.postponed.push_back(other);
+                }
+            }
             let Some(operation) = self.script.operations.get(self.done).cloned() else {
                 break Stop::Reason("end_turn", None);
             };
@@ -702,12 +793,32 @@ impl Session<'_> {
                         json!({"sessionUpdate": "state_update", "state": "idle", "stopReason": "end_turn"}),
                     );
                 }
+                "hold" => self.holds = true,
+                "await-prompt" => {
+                    while self.unawaited == 0 {
+                        let message = incoming.recv().await?;
+                        if let Some(other) = self.further(message) {
+                            self.postponed.push_back(other);
+                        }
+                    }
+                    self.unawaited -= 1;
+                }
                 "hang" => {
-                    while let Some(message) = incoming.recv().await {
-                        if message.method == "session/cancel" {
+                    loop {
+                        let message = match self.postponed.pop_front() {
+                            Some(message) => message,
+                            None => match incoming.recv().await {
+                                Some(message) => message,
+                                None => break,
+                            },
+                        };
+                        if let Some(other) = self.further(message)
+                            && other.method == "session/cancel"
+                        {
                             break;
                         }
                     }
+                    self.drop_held();
                     break Stop::Reason("cancelled", None);
                 }
                 "crash" => std::process::exit(1),
@@ -799,15 +910,24 @@ impl Session<'_> {
         // As ACP asks, a cancel does not end the wait: in v1 the client answers the request
         // `cancelled`, in v2 the agent cancels the request, and the turn then ends cancelled.
         let mut cancelled = false;
+        let mut meanwhile = Vec::new();
         let answer = self
             .connection
             .clone()
             .request("session/request_permission", params, incoming, |message| {
                 let cancel = message.method == "session/cancel";
                 cancelled |= cancel;
+                meanwhile.push(message);
                 cancel
             })
             .await;
+        for message in meanwhile {
+            // The cancel is over with the request.
+            self.further(message);
+        }
+        if cancelled {
+            self.drop_held();
+        }
         self.state(json!({"state": "running"}));
         let chosen = match answer {
             Ok(answer) => match &answer["outcome"] {

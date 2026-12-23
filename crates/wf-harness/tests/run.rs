@@ -4,8 +4,9 @@ use std::time::Duration;
 
 use agent_client_protocol::AcpAgentConfig;
 use wf_harness::{
-    Background, BackgroundKind, BackgroundWork, Conversation, Direction, Error, Launch, Model,
-    Opening, Permission, PermissionRequest, Protocol, Settled, StopReason, TranscriptEntry,
+    Background, BackgroundKind, BackgroundWork, Conversation, Direction, Error, FurtherPrompts,
+    Launch, Model, NotInserted, Opening, Permission, PermissionRequest, Protocol, Settled,
+    StopReason, TranscriptEntry,
 };
 
 /// Long enough that the fake agent, which answers at once, is never silent for it.
@@ -1109,4 +1110,181 @@ async fn an_agent_that_reports_no_background_work_settles_at_once() {
         assert!(matches!(settled, Settled::Idle), "{protocol}: {settled:?}");
         conversation.close().await.unwrap();
     }
+}
+
+/// Prompts the fake agent, which follows `script` in v2, and sends it `further` once it took the
+/// first prompt up; what came of each, and the transcript.
+async fn prompt_further(
+    script: &str,
+    further: &str,
+) -> (
+    Result<(StopReason, String), Error>,
+    Result<(), NotInserted>,
+    Vec<TranscriptEntry>,
+) {
+    let directory = tempfile::tempdir().unwrap();
+    let transcript = SharedBuffer::default();
+    let mut conversation = start_v2(&directory, script, transcript.clone()).await;
+    let prompts = further_prompts(&conversation);
+    let mut accepted = conversation.accepted();
+    let send = async {
+        accepted.wait_for(|turns| *turns == 1).await.unwrap();
+        prompts.send(further).await
+    };
+    let (reply, sent) = tokio::time::timeout(DEADLINE, async {
+        tokio::join!(conversation.reply("the plan"), send)
+    })
+    .await
+    .expect("the turn ends");
+    conversation.close().await.unwrap();
+    (reply, sent, transcript.entries())
+}
+
+fn further_prompts(conversation: &Conversation) -> FurtherPrompts {
+    conversation
+        .further_prompts()
+        .expect("a v2 agent takes further prompts")
+}
+
+fn idle_count(entries: &[TranscriptEntry]) -> usize {
+    entries
+        .iter()
+        .filter(|entry| entry.message["params"]["update"]["state"] == "idle")
+        .count()
+}
+
+#[tokio::test]
+async fn a_further_prompt_is_taken_in_during_the_turn_that_runs() {
+    let (reply, sent, entries) = prompt_further(
+        "say Working.\nawait-prompt\nsay  Changed.\nusage 10 5 0.5\nturn\nsay another turn",
+        "a new plan",
+    )
+    .await;
+    let (stop_reason, said) = reply.unwrap();
+    assert!(matches!(stop_reason, StopReason::EndTurn));
+    assert_eq!(said, "Working. Changed.", "one turn says both");
+    sent.unwrap();
+    assert_eq!(idle_count(&entries), 1);
+    let counted = wf_harness::usage::count(&entries).usage;
+    assert_eq!(counted.turns, 1);
+    assert_eq!(counted.turns_without_tokens, 0);
+    assert_eq!(counted.tokens[0].tokens.input, 10);
+}
+
+#[tokio::test]
+async fn a_turn_goes_on_with_a_further_prompt_the_agent_held_until_it_was_idle() {
+    let (reply, sent, entries) = prompt_further(
+        "hold\nawait-prompt\nsay First.\nusage 100 20 0.5\nturn\n\
+         say  Second.\nusage 10 5 0.75\nturn\nsay another turn",
+        "a new plan",
+    )
+    .await;
+    let (_, said) = reply.unwrap();
+    assert_eq!(said, "First. Second.");
+    sent.unwrap();
+    assert_eq!(idle_count(&entries), 2);
+    let counted = wf_harness::usage::count(&entries).usage;
+    assert_eq!(counted.turns, 1, "the turn is counted once");
+    assert_eq!(counted.turns_without_tokens, 0);
+    assert_eq!(
+        (
+            counted.tokens[0].tokens.input,
+            counted.tokens[0].tokens.output
+        ),
+        (110, 25),
+        "with all it used"
+    );
+}
+
+#[tokio::test]
+async fn a_cancel_drops_the_further_prompt_the_agent_holds() {
+    let directory = tempfile::tempdir().unwrap();
+    let transcript = SharedBuffer::default();
+    let mut conversation = start_v2(
+        &directory,
+        "hold\nawait-prompt\ntool holds it\nhang",
+        transcript.clone(),
+    )
+    .await;
+    let prompts = further_prompts(&conversation);
+    let cancel = conversation.cancel();
+    let mut accepted = conversation.accepted();
+    let send = async {
+        accepted.wait_for(|turns| *turns == 1).await.unwrap();
+        prompts.send("a new plan").await
+    };
+    let cancel_once_held = async {
+        while !transcript
+            .entries()
+            .iter()
+            .any(|entry| entry.message.to_string().contains("holds it"))
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        cancel.cancel();
+    };
+    let (reply, sent, ()) = tokio::time::timeout(DEADLINE, async {
+        tokio::join!(conversation.reply("the plan"), send, cancel_once_held)
+    })
+    .await
+    .expect("the turn ends");
+    assert!(matches!(reply, Ok((StopReason::Cancelled, _))), "{reply:?}");
+    assert!(matches!(sent, Err(NotInserted::Refused(_))), "{sent:?}");
+    // The cancelled turn is over: it takes no prompt any more.
+    let sent = tokio::time::timeout(DEADLINE, prompts.send("too late")).await;
+    assert!(matches!(sent, Ok(Err(NotInserted::NoTurn))), "{sent:?}");
+    conversation.close().await.unwrap();
+    let counted = wf_harness::usage::count(&transcript.entries()).usage;
+    assert_eq!(counted.turns, 1);
+}
+
+#[tokio::test]
+async fn a_turn_the_agent_takes_up_by_itself_takes_a_further_prompt_in() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut conversation = start_v2(
+        &directory,
+        &format!(
+            "background {UNTIL_RELEASED}\nturn\nwake\nsay Passed.\nawait-prompt\nsay  Changed."
+        ),
+        SharedBuffer::default(),
+    )
+    .await;
+    conversation.reply("test").await.unwrap();
+    let prompts = further_prompts(&conversation);
+    let mut background = conversation.background();
+    std::fs::write(directory.path().join("release"), "").unwrap();
+    // The state the agent takes the turn up with lists nothing any more.
+    let send = async {
+        background
+            .wait_for(|work| !work.is_running())
+            .await
+            .unwrap();
+        prompts.send("a new plan").await
+    };
+    let (settled, sent) = tokio::time::timeout(DEADLINE, async {
+        tokio::join!(conversation.settle(&[], NO_LIMIT), send)
+    })
+    .await
+    .expect("the agent's own turn ends");
+    sent.unwrap();
+    assert!(
+        matches!(&settled, Ok(Settled::Turn(_, said)) if said == "Passed. Changed."),
+        "{settled:?}"
+    );
+    conversation.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_v1_agent_takes_no_further_prompt() {
+    let directory = tempfile::tempdir().unwrap();
+    let conversation = Conversation::start(launch(
+        Protocol::V1,
+        fake_agent(),
+        &directory,
+        SharedBuffer::default(),
+    ))
+    .await
+    .unwrap();
+    assert!(conversation.further_prompts().is_none());
+    conversation.close().await.unwrap();
 }
