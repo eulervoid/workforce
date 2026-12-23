@@ -1176,6 +1176,13 @@ async fn merged_by_pull_request_without_a_trace(landing: &str) {
     let forge = Arc::new(FakeForge::default());
     world.daemon().use_forge(forge.clone());
     let item = add_to_own_branch(&world);
+    // The daemon fetches the branch once a task goes into it.
+    let own_branch = format!("refs/heads/{OWN_BRANCH}");
+    world
+        .wait("the branch to come from the origin", |world| {
+            refs_of(&world.bare()).contains(&own_branch)
+        })
+        .await;
     start_session(&world, &item);
     world
         .wait("the pull request", |_| !forge.pull_requests().is_empty())
@@ -1187,7 +1194,7 @@ async fn merged_by_pull_request_without_a_trace(landing: &str) {
     );
     let mut expected = [
         format!("refs/heads/{}", opened.branch),
-        format!("refs/heads/{OWN_BRANCH}"),
+        own_branch.clone(),
         "refs/heads/main".to_string(),
     ];
     expected.sort();
@@ -1196,7 +1203,6 @@ async fn merged_by_pull_request_without_a_trace(landing: &str) {
     assert_no_trace_in_objects(&world, &origin, &item);
 
     // The origin merges with a fast-forward, which keeps the commits as they were pushed.
-    let own_branch = format!("refs/heads/{OWN_BRANCH}");
     git_in(&origin, &["update-ref", &own_branch, &opened.branch]);
     let merged = git_in(&origin, &["rev-parse", OWN_BRANCH]);
     forge.set_state(
