@@ -125,6 +125,24 @@ only in comments; a task id (`#k3f7`) in the query finds that task. Under each t
 of each field that matched, with the words highlighted, and the author for a comment. Archived tasks
 are included with `--archived`, and `wf task show` shows them in full, as it does live ones.
 
+## Why a line is there
+
+```sh
+wf blame src/main.rs:42
+```
+
+`wf blame` goes from a line of your checkout to the reason it was written: the commit and the task
+that brought it in, the reports and the submit note of the session that wrote it, and the passage of
+its transcript where it did, with the command that opens the transcript there. Agents use it too,
+before they change something whose reason is not clear.
+
+When it cannot tell all of it, it shows what it knows and says why it stopped: the commit was made
+outside wf, say, or the session ran on a machine that does not answer. Transcripts stay on the
+machine that ran the session, so for those of other machines the daemon has to run and the machine
+has to be reachable.
+
+## Grouping and sorting
+
 `--group-by` takes `state`, `readiness`, `label`, `lane`, `priority` or `bundle`, and `--bundle k3f7`
 lists the tasks of one bundle.
 

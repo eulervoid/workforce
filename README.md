@@ -139,6 +139,7 @@ wf                               # the dashboard: keep it open next to your edit
 wf inbox                         # blockers, reviews, merges, permission requests
 wf status                        # a summary, and what to do next
 wf log --follow                  # the events as they arrive; --item for one item
+wf blame src/main.rs:42          # why a line is there: its task, the reports, the conversation
 
 # Items
 wf task list --ready             # what can be worked on now
