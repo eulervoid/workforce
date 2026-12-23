@@ -89,7 +89,7 @@ pub(crate) async fn run_origin(daemon: Weak<Daemon>, workforce: WorkforceId, loa
             }
             Err(error) => tracing::warn!(
                 "could not fetch the target of the origin: {}",
-                wf_core::error_chain(&error)
+                crate::explain(&error)
             ),
         }
     }

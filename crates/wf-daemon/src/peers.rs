@@ -52,7 +52,7 @@ impl PeerSync {
                 received: report.applied,
                 rejected: report.rejected,
             },
-            Err(error) => PeerOutcome::NoAnswer(wf_core::error_chain(&error)),
+            Err(error) => PeerOutcome::NoAnswer(crate::explain(&error)),
         };
         Self {
             device,

@@ -5,12 +5,14 @@ use std::time::Duration;
 use anyhow::bail;
 use wf_core::event::Event;
 use wf_core::id::ItemId;
+use wf_core::remedy::Remedy;
 use wf_core::state::{State, Trust};
 
 use super::{emit_line, emit_paged};
 use crate::cli::LogArgs;
 use crate::interactive::Mode;
 use crate::render;
+use crate::report::advised;
 use crate::view;
 use crate::workspace::Workspace;
 
@@ -64,7 +66,10 @@ pub(super) fn log(
 /// Prints the whole log, then the events as they arrive, until interrupted.
 fn follow(json: bool, workspace: &mut Workspace, only: Option<ItemId>) -> anyhow::Result<()> {
     if !workspace.follows_daemon() {
-        bail!("`wf log --follow` follows the daemon; start it with `wf daemon start`");
+        return Err(advised(
+            "`wf log --follow` follows the daemon, which does not run",
+            Remedy::run("start it", "wf daemon start"),
+        ));
     }
     let mut events = workspace.events()?;
     let shown: Vec<Event> = events

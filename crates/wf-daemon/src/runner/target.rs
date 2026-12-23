@@ -360,7 +360,7 @@ pub(crate) async fn run_target(daemon: Weak<Daemon>, workforce: WorkforceId, loa
                 Err(error) => {
                     tracing::warn!(
                         "could not follow the target branch: {}",
-                        wf_core::error_chain(&error)
+                        crate::explain(&error)
                     );
                     None
                 }

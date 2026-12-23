@@ -5,16 +5,23 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use wf_core::remedy::Remedy;
+
+use crate::report::advised;
+
 /// How long a daemon that does not answer is taken to restart: one that stops gives its checks up
 /// to ten seconds to end.
 const RESTART_TAKES: Duration = Duration::from_secs(15);
 
 /// What the dashboard says when no daemon has answered for `away`.
-pub(super) fn while_away(away: Duration) -> &'static str {
+pub(super) fn while_away(away: Duration) -> anyhow::Error {
     if away < RESTART_TAKES {
-        "the daemon is restarting"
+        anyhow::anyhow!("the daemon is restarting")
     } else {
-        "the daemon does not run; start it with `wf daemon start`"
+        advised(
+            "the daemon does not run",
+            Remedy::run("start it", "wf daemon start"),
+        )
     }
 }
 

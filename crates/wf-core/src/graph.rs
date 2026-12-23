@@ -11,6 +11,7 @@ use serde::Serialize;
 use crate::crdt::Stamp;
 use crate::id::{BundleId, CommentId, HashId, TaskId};
 use crate::item::{Task, TaskEntry, TaskState};
+use crate::remedy::Remedy;
 use crate::session::SessionRole;
 use crate::shown::ShownState;
 use crate::state::State;
@@ -50,24 +51,35 @@ pub enum Blocked {
         task: TaskId,
         unfinished: Vec<UnfinishedDependency>,
     },
-    #[error(
-        "#{} is blocked: a blocker on it is open; answer it with `wf comment {} --resolve-blockers`",
-        .task.short(),
-        .task.short()
-    )]
+    #[error("#{} is blocked: a blocker on it is open", .task.short())]
     OpenBlocker { task: TaskId },
-    #[error(
-        "the {} of #{} was stopped; `wf comment {} \"...\" --resolve {}` lets it start again",
-        .role.name(),
-        .task.short(),
-        .task.short(),
-        .blocker.short()
-    )]
+    #[error("the {} of #{} was stopped", .role.name(), .task.short())]
     Stopped {
         task: TaskId,
         role: SessionRole,
         blocker: CommentId,
     },
+}
+
+impl Blocked {
+    /// What to do about it, if there is something.
+    pub fn remedy(&self) -> Option<Remedy> {
+        match self {
+            Self::Dependencies { .. } => None,
+            Self::OpenBlocker { task } => Some(Remedy::run(
+                "answer it",
+                format!("wf comment {} --resolve-blockers", task.short()),
+            )),
+            Self::Stopped { task, blocker, .. } => Some(Remedy::run(
+                "let it start again",
+                format!(
+                    "wf comment {} \"...\" --resolve {}",
+                    task.short(),
+                    blocker.short()
+                ),
+            )),
+        }
+    }
 }
 
 /// `#a (draft), #b (cancelled)`.

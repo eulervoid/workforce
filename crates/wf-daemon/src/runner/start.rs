@@ -259,7 +259,7 @@ impl Daemon {
             {
                 tracing::warn!(
                     "could not end session {session} after it failed to start: {}",
-                    wf_core::error_chain(&ending)
+                    crate::explain(&ending)
                 );
             }
             return Err(error);
@@ -340,7 +340,7 @@ impl Daemon {
                             tracing::warn!(
                                 "could not remove the unprepared repository of session {}: {}",
                                 run.session.short(),
-                                wf_core::error_chain(&error)
+                                crate::explain(&error)
                             );
                         }
                     }
@@ -367,7 +367,7 @@ impl Daemon {
                 tracing::warn!(
                     "session {}: could not be set up: {}",
                     run.session.short(),
-                    wf_core::error_chain(&error)
+                    crate::explain(&error)
                 );
                 SetUp::Failed(self.start_failure(&error))
             }
@@ -380,10 +380,7 @@ impl Daemon {
             Interruption::MachineFault(MachineFault::NoSpace)
         } else {
             Interruption::Failed {
-                because: format!(
-                    "the daemon could not set it up: {}",
-                    wf_core::error_chain(error)
-                ),
+                because: format!("the daemon could not set it up: {}", crate::explain(error)),
             }
         }
     }

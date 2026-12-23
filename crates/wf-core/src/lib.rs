@@ -28,6 +28,7 @@ pub mod placement;
 pub mod policy;
 pub mod recovery;
 pub mod refs;
+pub mod remedy;
 pub mod resign;
 pub mod resolve;
 pub mod review;
@@ -43,7 +44,7 @@ pub mod told;
 pub mod usage;
 pub mod validate;
 
-pub use error_chain::error_chain;
+pub use error_chain::{error_chain, error_messages};
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;

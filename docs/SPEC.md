@@ -2509,6 +2509,10 @@ wf fork [--exclude <device|@member|member key>]... [--new-principal] | fork acce
 * **Ids** print as 6 characters of base32 for items (any unique prefix of at least 4 is accepted,
   with or without `#`) and 4 for comments. Missing item or session arguments open a picker at a
   terminal; a missing text opens `$EDITOR`.
+* **Errors** go to stderr as plain text: what is wrong on the first line, then, each on lines of its
+  own, the causes that do not fit on it, the workforce when the error is about reading it, and what
+  to do. What to do is kept apart from the message by type (`Remedy`), also in what the daemon answers,
+  so the dashboard shows it on its own lines too and a log line ends with it.
 * **`wf task search <word>...`** finds items by text with a plain scan of the folded state and the
   comment texts read from the log, no index. Matching is case-insensitive; every word must occur
   somewhere in the item (title, body or comment texts together), and an item id or its start of at

@@ -10,6 +10,7 @@ mod commits;
 pub mod data_dir;
 pub mod decide;
 mod environment;
+pub mod failure;
 mod faults;
 pub mod founding;
 mod git_service;
@@ -43,13 +44,15 @@ use tokio::net::UnixListener;
 use tracing::instrument::WithSubscriber;
 use wf_core::claims::{Listener, Presence};
 use wf_core::event::{DeviceProfile, Event, EventBody, MemberAccepted};
-use wf_core::id::{SessionId, WorkforceId};
+use wf_core::id::{HashId, SessionId, WorkforceId};
 use wf_core::identity::{DeviceSigner, Signed};
 use wf_core::invite::InviteCode;
+use wf_core::remedy::Remedy;
 use wf_net::{NetError, Network, Node};
-use wf_store::{ForkError, HistorySource, RedbStore, Replica, StoreError};
+use wf_store::{ForkError, HistorySource, OpenError, RedbStore, Replica};
 
 pub use data_dir::DataDir;
+pub use failure::{Failure, explain, remedy_of};
 pub use faults::{
     CannotMerge, ConfigAtFault, ConfigFault, ForgeUnusable, HarnessAtFault, MERGE_RETRY_MAX,
     MachineFaults, OriginUnreachable, OutOfSpace, PushNotOnOrigin, RETRY_HARNESS, Retry,
@@ -97,10 +100,10 @@ pub enum DaemonError {
     },
     #[error(transparent)]
     Net(#[from] NetError),
-    #[error("workforce {0} is not stored on this machine")]
+    #[error("workforce {} is not stored on this machine", .0.short())]
     UnknownWorkforce(WorkforceId),
     #[error(transparent)]
-    Store(#[from] StoreError),
+    Open(#[from] OpenError),
     #[error(transparent)]
     Fork(#[from] ForkError),
     #[error(transparent)]
@@ -116,6 +119,27 @@ pub enum DaemonError {
         #[source]
         source: std::io::Error,
     },
+}
+
+impl DaemonError {
+    /// What to do about it, if there is something.
+    pub fn remedy(&self) -> Option<Remedy> {
+        match self {
+            Self::UnknownWorkforce(_) => Some(Remedy::run(
+                "join it with an invite from a device that has it, which `wf invite device` makes",
+                "wf join <code>",
+            )),
+            Self::Open(error) => error.remedy(),
+            Self::Founding(error) => error.remedy(),
+            Self::AlreadyRunning(_)
+            | Self::Socket { .. }
+            | Self::Net(_)
+            | Self::Fork(_)
+            | Self::StorageClosed(_)
+            | Self::JoinFailed(_)
+            | Self::Io { .. } => None,
+        }
+    }
 }
 
 /// What a daemon is started with: where it keeps its data and listens, and what it runs for agents.
@@ -229,10 +253,7 @@ async fn go_online_when_needed(
     let node = match daemon.node().await {
         Ok(node) => node,
         Err(error) => {
-            tracing::warn!(
-                "workforce {id} stays offline: {}",
-                wf_core::error_chain(&error)
-            );
+            tracing::warn!("workforce {id} stays offline: {}", crate::explain(&error));
             return;
         }
     };
@@ -580,19 +601,7 @@ impl Daemon {
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .insert(id);
                 if first_time {
-                    let store = self.launch.data_dir.store(&id);
-                    let hint = if let DaemonError::Store(StoreError::Corrupt(_)) = &error {
-                        format!(
-                            "; move {} away, then `wf import` an export of the workforce, or join it again from another device",
-                            store.display()
-                        )
-                    } else {
-                        String::new()
-                    };
-                    tracing::warn!(
-                        "not serving workforce {id}: {}{hint}",
-                        wf_core::error_chain(&error)
-                    );
+                    tracing::warn!("not serving workforce {id}: {}", explain(&error));
                 }
             }
         }
@@ -765,11 +774,11 @@ impl Daemon {
             }
             Ok(Err(error)) => tracing::warn!(
                 "could not make the repository of workforce {id}: {}",
-                wf_core::error_chain(&error)
+                crate::explain(&error)
             ),
             Err(error) => tracing::warn!(
                 "could not make the repository of workforce {id}: {}",
-                wf_core::error_chain(&error)
+                crate::explain(&error)
             ),
         }
     }
@@ -803,7 +812,7 @@ impl Daemon {
                         path: directory.clone(),
                         source,
                     })?;
-                    drop(RedbStore::open(store)?);
+                    drop(RedbStore::open(&store).map_err(OpenError::at(&store))?);
                     Ok::<_, DaemonError>(())
                 })
                 .await
@@ -938,7 +947,7 @@ impl Daemon {
                 Err(error @ (NetError::JoinRefused { .. } | NetError::JoinAuthoring(_))) => {
                     return Err(error.into());
                 }
-                Err(error) => failures.push(wf_core::error_chain(&error)),
+                Err(error) => failures.push(crate::explain(&error)),
             }
         }
         Err(DaemonError::JoinFailed(failures.join("; ")))

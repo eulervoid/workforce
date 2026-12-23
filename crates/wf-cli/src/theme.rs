@@ -4,14 +4,14 @@
 //! The theme is set once at startup with [`set`]; until then, and in tests, it is the built-in
 //! one.
 
+use wf_daemon::machine_config::MachineConfig;
+
 use std::sync::OnceLock;
 
 use anstyle::{AnsiColor, Color, RgbColor, Style};
 use wf_core::graph::Readiness;
 use wf_core::item::{BundleState, Priority};
 use wf_core::shown::ShownState;
-
-use wf_daemon::machine_config::MachineConfig;
 
 use crate::view::ActorKind;
 
@@ -182,7 +182,10 @@ pub fn load() {
     };
     match ThemeConfig::load(&path) {
         Ok(config) => set(Theme::new(&config)),
-        Err(error) => eprintln!("warning: {error:#}\nwarning: using the built-in theme"),
+        Err(error) => eprintln!(
+            "warning: {}\nwarning: using the built-in theme",
+            crate::report::Report::of(&error).line()
+        ),
     }
 }
 

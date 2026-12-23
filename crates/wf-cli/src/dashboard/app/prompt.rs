@@ -17,6 +17,7 @@ use super::nav::Scroll;
 use super::{App, Status};
 use crate::dashboard::diff::LineComment;
 use crate::dashboard::snapshot::Detail;
+use crate::report::Report;
 use crate::view::BundleRefView;
 
 /// Who starts work on an item.
@@ -777,7 +778,11 @@ impl App {
             return;
         }
         self.status = Some(Status::ActionFailed {
-            error: format!("{error:#}; your text is kept: {}", unsent.keys()),
+            error: format!(
+                "{}\nyour text is kept: {}",
+                Report::of(error).footer(),
+                unsent.keys()
+            ),
             at_ms: now_ms,
         });
         self.unsent

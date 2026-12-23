@@ -14,6 +14,7 @@ use crate::identity::{Actor, AgentId, DeviceKey, InviteKey, PrincipalKey, Role};
 use crate::item::{Bundle, Item, Task, TaskEntry};
 use crate::name::{AgentName, Handle, HarnessName, LaneName, Requirement};
 use crate::policy::{DEFAULT_POLICY_TOML, Policy, PolicyError, UnknownKey};
+use crate::remedy::Remedy;
 use crate::session::{CommitId, Session, SessionRole};
 use crate::sync::{FeedVersion, Versions};
 use crate::target::TargetMove;
@@ -386,10 +387,20 @@ impl Pending {
 pub enum BuildError {
     #[error("the workforce has no genesis yet")]
     NoWorkforce,
-    #[error("the history of this fork is still arriving; run `wf sync`")]
+    #[error("the history of this fork is still arriving")]
     HistoryIncomplete,
     #[error("the hybrid logical clock is used up: a past event is too far ahead for a successor")]
     ClockExhausted,
+}
+
+impl BuildError {
+    /// What to do about it, if there is something.
+    pub fn remedy(&self) -> Option<Remedy> {
+        match self {
+            Self::HistoryIncomplete => Some(Remedy::run("fetch the rest of it", "wf sync")),
+            Self::NoWorkforce | Self::ClockExhausted => None,
+        }
+    }
 }
 
 /// What happened to the submitted event.

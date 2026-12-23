@@ -637,10 +637,9 @@ fn commands_outside_a_workforce_explain_what_to_do() {
 fn item_add_opens_the_editor_on_request_and_asks_for_a_title_otherwise() {
     let wf = Sandbox::new();
     wf.run(&["init", "--name", "demo"]);
-    assert!(
-        wf.fail(&["task", "add"])
-            .contains("missing --title; run at a terminal")
-    );
+    let untitled = wf.fail(&["task", "add"]);
+    assert!(untitled.contains("missing --title\n"), "{untitled}");
+    assert!(untitled.contains("run at a terminal"), "{untitled}");
 
     let editor = wf.bin.join("fake-editor");
     std::fs::write(
@@ -772,7 +771,7 @@ fn missing_items_and_states_are_errors_without_a_terminal() {
         &["comment"],
     ] {
         assert!(
-            wf.fail(args).contains("missing task; pass a task id"),
+            wf.fail(args).contains("missing task\n\n  pass a task id"),
             "{args:?}"
         );
     }

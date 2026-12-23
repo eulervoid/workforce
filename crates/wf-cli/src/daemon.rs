@@ -8,11 +8,13 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, bail};
 use rustix::process::{Pid, Signal};
 use serde::Serialize;
+use wf_core::remedy::{Advised, Remedy};
 use wf_net::Network;
 
 use crate::cli::{DaemonArgs, DaemonCommand};
 use crate::commands::emit;
 use crate::network::network_for;
+use crate::report::advised;
 use wf_daemon::DataDir;
 use wf_daemon::machine_config::MachineConfig;
 
@@ -96,10 +98,12 @@ fn log(data: &DataDir) -> anyhow::Result<()> {
     let path = data.daemon_log();
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => bail!(
-            "there is no daemon log yet at {}; `wf daemon start` writes it",
-            path.display()
-        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(advised(
+                format!("there is no daemon log yet at {}", path.display()),
+                Remedy::run("start the daemon, which writes it", "wf daemon start"),
+            ));
+        }
         Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
     };
     crate::interactive::page(&String::from_utf8_lossy(&bytes))
@@ -131,10 +135,10 @@ fn refuse_unreadable_machine_config() -> anyhow::Result<()> {
     };
     match MachineConfig::load(&path) {
         Ok(_) => Ok(()),
-        Err(error) => bail!(
-            "{error}\nthe machine config cannot be read, so no agent would start; fix it, then \
-             start the daemon again"
-        ),
+        Err(error) => Err(anyhow::Error::from(error).context(Advised::new(
+            "the machine config cannot be read, so no agent would start",
+            Remedy::new("fix it, then start the daemon again"),
+        ))),
     }
 }
 
@@ -173,7 +177,10 @@ pub fn spawn_daemon(
     data: &DataDir,
 ) -> anyhow::Result<StartedDaemon> {
     if answers(&data.daemon_socket()) {
-        bail!("the daemon already runs; `wf daemon status` says where it logs");
+        return Err(advised(
+            "the daemon already runs",
+            Remedy::run("see where it logs", "wf daemon status"),
+        ));
     }
     std::fs::create_dir_all(data.root())
         .with_context(|| format!("creating {}", data.root().display()))?;
@@ -207,11 +214,10 @@ pub fn spawn_daemon(
             );
         }
         if Instant::now() > deadline {
-            bail!(
-                "the daemon did not answer within {}s; see {} or `wf daemon log`",
-                START_WAIT.as_secs(),
-                log_path.display()
-            );
+            return Err(advised(
+                format!("the daemon did not answer within {}s", START_WAIT.as_secs()),
+                Remedy::run(format!("see {}", log_path.display()), "wf daemon log"),
+            ));
         }
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -234,11 +240,15 @@ fn stop_running(data: &DataDir) -> anyhow::Result<Option<u32>> {
     let pid = match daemon_process(data) {
         DaemonProcess::Stopped => return Ok(None),
         DaemonProcess::Running { pid: Some(pid) } => pid,
-        DaemonProcess::Running { pid: None } => bail!(
-            "a daemon answers on {} but does not say which process it is; \
-             stop it by its process id, or from the terminal it runs in",
-            data.daemon_socket().display()
-        ),
+        DaemonProcess::Running { pid: None } => {
+            return Err(advised(
+                format!(
+                    "a daemon answers on {} but does not say which process it is",
+                    data.daemon_socket().display()
+                ),
+                Remedy::new("stop it by its process id, or from the terminal it runs in"),
+            ));
+        }
     };
     rustix::process::kill_process(pid_of(pid)?, Signal::TERM)
         .with_context(|| format!("stopping the daemon (pid {pid})"))?;
@@ -266,9 +276,12 @@ fn run(json: bool, args: DaemonArgs, data: DataDir) -> anyhow::Result<()> {
     let mut panics = wf_daemon::watch_panics();
     wf_daemon::raise_open_file_limit();
 
-    let device = data
-        .device()?
-        .context("no device key; run `wf init` or `wf join` first")?;
+    let device = data.device()?.ok_or_else(|| {
+        advised(
+            "no device key",
+            Remedy::new("run `wf init` or `wf join` first"),
+        )
+    })?;
     let socket = data.daemon_socket();
     if answers(&socket) {
         bail!("a daemon is already listening on {}", socket.display());

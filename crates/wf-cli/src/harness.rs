@@ -7,9 +7,11 @@ use std::time::Duration;
 use anyhow::{Context, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use wf_core::name::HarnessName;
+use wf_core::remedy::Remedy;
 use wf_harness::KnownHarness;
 
 use crate::commands::emit;
+use crate::report::advised;
 
 /// Whether this machine can start `harness`: wf knows it by name.
 pub fn is_startable(harness: &str) -> bool {
@@ -45,10 +47,13 @@ pub fn check_startable(
             "this machine cannot start the harness `{harness}`; wf knows {known}"
         )));
     }
-    bail!(
-        "this machine cannot start the harness `{harness}`; did you mean `{closest}`? wf knows {known}; \
-         `--harness-unknown-here` defines it anyway, for a machine that does know it"
-    )
+    Err(advised(
+        format!("this machine cannot start the harness `{harness}`; wf knows {known}"),
+        Remedy::new(format!(
+            "did you mean `{closest}`? `--harness-unknown-here` defines `{harness}` anyway, for a \
+             machine that does know it"
+        )),
+    ))
 }
 
 fn is_executable(path: &Path) -> bool {

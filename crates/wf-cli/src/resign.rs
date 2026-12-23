@@ -9,8 +9,9 @@ use std::path::Path;
 
 use anyhow::{Context, bail};
 use serde::Serialize;
-use wf_core::id::{SessionId, TaskId};
+use wf_core::id::{HashId, SessionId, TaskId};
 use wf_core::identity::DeviceKey;
+use wf_core::remedy::Remedy;
 use wf_core::resign::{EndSessions, Export, ExportedEvent, OtherDevices, Resigned};
 use wf_core::session::{CommitId, SessionRole};
 use wf_core::state::State;
@@ -18,6 +19,7 @@ use wf_store::{RedbStore, Replica};
 
 use crate::commands::emit;
 use crate::fork::Unfinished;
+use crate::report::advised;
 use crate::workspace::{self, WORKFORCE_FILE, WorkforceFile};
 use wf_daemon::DataDir;
 
@@ -84,10 +86,13 @@ pub fn import(
         Some((path, id)) if id == old => (Some(path), wf_vcs::GitCli::checkout_root(cwd).ok()),
         Some(_) | None => (None, None),
     };
-    let principal = data.principal(&old)?.with_context(|| {
-        format!(
-            "this machine has no principal key of workforce {old}; sign it again on the device \
-             that founded it"
+    let principal = data.principal(&old)?.ok_or_else(|| {
+        advised(
+            format!(
+                "this machine has no principal key of workforce {}",
+                old.short()
+            ),
+            Remedy::new("sign it again on the device that founded it"),
         )
     })?;
     let device = data.device()?.context("no device key on this machine")?;

@@ -9,6 +9,7 @@ use wf_core::crdt::SetChange;
 use wf_core::event::{Change, EventBody, ItemRef, TaskCreated, TaskLinked, TaskMoved};
 use wf_core::id::{BundleId, HashId, TaskId};
 use wf_core::item::{Merge, Priority, Task, TaskEntry, TaskState};
+use wf_core::remedy::Remedy;
 use wf_core::search::{Query, SearchScope, SearchedText, search as search_state};
 use wf_core::session::SessionRole;
 use wf_core::state::State;
@@ -21,6 +22,7 @@ use crate::cli::*;
 use crate::draft::{Draft, NewItemDraft};
 use crate::interactive::{self, Choice, Mode};
 use crate::render;
+use crate::report::{advised, archived};
 use crate::view::{self, ItemSummary, SearchHitView};
 use crate::workspace::Workspace;
 
@@ -106,7 +108,10 @@ fn pick_item(
     what: &str,
 ) -> anyhow::Result<TaskId> {
     if mode == Mode::Scripted {
-        bail!("missing {what}; pass a task id, or run at a terminal to pick one");
+        return Err(advised(
+            format!("missing {what}"),
+            Remedy::new("pass a task id, or run at a terminal to pick one"),
+        ));
     }
     let state = workspace.state();
     let graph = state.dependency_graph();
@@ -205,7 +210,10 @@ pub(super) fn task(
         TaskCommand::Add(args) => {
             let wants_editor = args.edit || (args.title.is_none() && mode == Mode::Interactive);
             if args.title.is_none() && !wants_editor {
-                bail!("missing --title; run at a terminal to write the task in your editor");
+                return Err(advised(
+                    "missing --title",
+                    Remedy::new("pass it, or run at a terminal to write the task in your editor"),
+                ));
             }
             let mut new_item = NewItemDraft {
                 state: match args.draft {
@@ -401,7 +409,7 @@ fn move_items(
         let state = workspace.state();
         for id in &ids {
             let TaskEntry::Live(live) = state.task(*id).expect("resolved ids exist") else {
-                bail!("#{} is archived; unarchive it first", id.short());
+                return Err(archived("task", id));
             };
             if live.state() == to {
                 unchanged.push(*id);
@@ -546,12 +554,15 @@ fn edit(
     let changes = {
         let state = workspace.state();
         let TaskEntry::Live(item) = state.task(id).expect("resolved ids exist") else {
-            bail!("#{} is archived; unarchive it to edit", id.short());
+            return Err(archived("task", &id));
         };
         let current = Draft::of(item);
         let wants_editor = args.edit || (!args.has_changes() && mode == Mode::Interactive);
         if !args.has_changes() && !wants_editor {
-            bail!("nothing to change; pass flags, or run at a terminal to edit in your editor");
+            return Err(advised(
+                "nothing to change",
+                Remedy::new("pass flags, or run at a terminal to edit in your editor"),
+            ));
         }
         let mut draft = current;
         if let Some(title) = args.title {
@@ -620,7 +631,7 @@ fn check(json: bool, workspace: &mut Workspace, args: TaskCheckArgs) -> anyhow::
     let ticked = !args.remove;
     let (changes, message) = {
         let TaskEntry::Live(item) = workspace.state().task(id).expect("resolved ids exist") else {
-            bail!("#{} is archived; unarchive it to edit", id.short());
+            return Err(archived("task", &id));
         };
         let steps: Vec<_> = item.steps().collect();
         let mut chosen = Vec::new();
@@ -716,7 +727,10 @@ fn dispatchable_items(
     let device = workspace.device_key();
     let principal = workspace.principal();
     if state.agent(name, principal).is_none() {
-        bail!("{name} is not an agent of yours; see `wf agent list`");
+        return Err(advised(
+            format!("{name} is not an agent of yours"),
+            Remedy::run("see yours", "wf agent list"),
+        ));
     }
     let agent = wf_core::identity::AgentId {
         principal,
@@ -813,7 +827,10 @@ fn link(
     } else if let Some(target) = args.remove_depends_on {
         remove_depends_on(workspace, id, workspace.resolve_task(&target)?)?
     } else if mode == Mode::Scripted {
-        bail!("missing link; pass --depends-on or --remove-depends-on");
+        return Err(advised(
+            "missing link",
+            Remedy::new("pass --depends-on or --remove-depends-on"),
+        ));
     } else {
         match pick_link_action()? {
             LinkAction::DependsOn => {
@@ -922,7 +939,7 @@ fn remove_depends_on(workspace: &Workspace, id: TaskId, target: TaskId) -> anyho
 fn live_task(workspace: &Workspace, id: TaskId) -> anyhow::Result<&Task> {
     match workspace.state().task(id).expect("resolved ids exist") {
         TaskEntry::Live(task) => Ok(task),
-        TaskEntry::Archived(_) => bail!("#{} is archived; unarchive it first", id.short()),
+        TaskEntry::Archived(_) => Err(archived("task", &id)),
     }
 }
 

@@ -176,7 +176,7 @@ impl Daemon {
                                 tracing::warn!(
                                     "could not copy the commits of session {}: {}",
                                     session.short(),
-                                    wf_core::error_chain(&error)
+                                    crate::explain(&error)
                                 );
                                 None
                             }
@@ -459,7 +459,7 @@ impl Daemon {
                 tracing::warn!(
                     "could not copy the commits of session {}: {}",
                     session.short(),
-                    wf_core::error_chain(&error)
+                    crate::explain(&error)
                 );
                 return None;
             }

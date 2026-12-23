@@ -32,6 +32,7 @@ use wf_core::event::Event;
 use wf_core::id::{HashId, ItemId};
 use wf_core::identity::DeviceKey;
 use wf_core::name::Handle;
+use wf_core::remedy::Remedy;
 use wf_core::resign::OtherDevices;
 use wf_core::state::State;
 
@@ -39,6 +40,7 @@ use crate::cli::*;
 use crate::harness;
 use crate::interactive::{self, Mode};
 use crate::render;
+use crate::report::{Report, advised};
 use crate::view::{self, Envelope};
 use crate::workspace::{Movable, Workspace};
 use agent::agent;
@@ -356,7 +358,7 @@ fn gh_problem(state: &State, device: DeviceKey) -> Option<view::GhProblem> {
             | ForgeError::Gh { .. }
             | ForgeError::UnexpectedOutput { .. }),
         ) => Some(view::GhProblem::Failed {
-            error: wf_core::error_chain(&error),
+            error: wf_daemon::explain(&error),
         }),
     }
 }
@@ -366,9 +368,13 @@ fn dashboard(mode: Mode, data: DataDir, cwd: &Path, item: Option<&str>) -> anyho
     match (mode, item) {
         (Mode::Interactive, _) => {}
         (Mode::Scripted, Some(item)) => {
-            bail!(
-                "the dashboard needs a terminal; `wf log --follow --item {item}` prints the events of the item"
-            )
+            return Err(advised(
+                "the dashboard needs a terminal",
+                Remedy::run(
+                    "print the events of the item",
+                    format!("wf log --follow --item {item}"),
+                ),
+            ));
         }
         (Mode::Scripted, None) => {
             anstream::eprint!("{}", crate::cli::command().render_help().ansi());
@@ -385,7 +391,10 @@ fn dashboard(mode: Mode, data: DataDir, cwd: &Path, item: Option<&str>) -> anyho
             crate::daemon::spawn_daemon(crate::daemon::this_wf()?, Default::default(), &data)?;
         workspace = Workspace::open(data, cwd, false)?;
         if !workspace.follows_daemon() {
-            bail!("the daemon stopped as the dashboard started it; see `wf daemon log`");
+            return Err(advised(
+                "the daemon stopped as the dashboard started it",
+                Remedy::run("see why", "wf daemon log"),
+            ));
         }
         Some(started)
     };
@@ -483,7 +492,7 @@ fn edit_until_valid_with<T>(
         if edited == shown && shown != initial {
             return Err(error.context("the text is still invalid; nothing was changed"));
         }
-        let message = format!("{error:#}");
+        let message = Report::of(&error).line();
         let comment = if suffix == ".toml" {
             message
                 .lines()

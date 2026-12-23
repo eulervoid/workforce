@@ -12,11 +12,13 @@ use wf_core::identity::{AgentId, DeviceKey, Signed};
 use wf_core::invite::InviteCode;
 use wf_core::lifecycle::{AfterStop, Finish};
 use wf_core::name::{AgentName, ReviewStepName};
+use wf_core::remedy::Remedy;
 use wf_core::session::CommitId;
 use wf_core::state::State;
 use wf_harness::Permission;
 
 use crate::caller::{Caller, Token};
+use crate::failure::Failure;
 use crate::founding::Founding;
 use crate::peers::PeerSync;
 use crate::proto::{
@@ -28,13 +30,25 @@ use crate::proto::{
 pub enum ClientError {
     #[error(transparent)]
     Proto(#[from] ProtoError),
-    #[error("the daemon refused: {0}")]
-    Failed(String),
+    /// The daemon answered why it did not do what it was asked.
+    #[error(transparent)]
+    Failed(Failure),
     #[error(
         "the daemon does not know whom this connection acts for: a session presents its token, \
          the principal the daemon's principal token"
     )]
     Unrecognized,
+}
+
+impl ClientError {
+    /// What to do about it, if there is something.
+    pub fn remedy(&self) -> Option<Remedy> {
+        match self {
+            Self::Proto(error) => error.remedy(),
+            Self::Failed(failure) => failure.remedy(),
+            Self::Unrecognized => None,
+        }
+    }
 }
 
 pub struct DaemonClient {

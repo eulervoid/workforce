@@ -334,8 +334,8 @@ backup. The keys are not part of an export: back them up yourself.
 
 ## Moving to a new event version
 
-A wf that writes a new event version refuses the store of an older one and says so: `an event of
-version 2, written by an older wf`. The workforce is signed again, as a new workforce with new ids,
+A wf that writes a new event version refuses the store of an older one and says so, with these
+steps in short: `this workforce was written by an older wf (event version 2)`. The workforce is signed again, as a new workforce with new ids,
 on the device that holds its principal key. Keep the older `wf` binary until this is done. All 0.1.x
 versions read each other's logs, so an update within 0.1 needs none of this.
 

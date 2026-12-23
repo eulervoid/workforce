@@ -233,7 +233,7 @@ impl Daemon {
                     tracing::info!(
                         "session {}: not resumed, {}",
                         session.short(),
-                        wf_core::error_chain(&reason)
+                        crate::explain(&reason)
                     );
                     Interruption::Interrupted
                 }
@@ -249,7 +249,7 @@ impl Daemon {
             {
                 tracing::warn!(
                     "could not end stale session {session}: {}",
-                    wf_core::error_chain(&error)
+                    crate::explain(&error)
                 );
             }
         }

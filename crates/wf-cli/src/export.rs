@@ -7,11 +7,14 @@ use std::path::Path;
 use anyhow::{Context, bail};
 use data_encoding::BASE64;
 use serde::{Deserialize, Serialize};
+use wf_core::encoding::EncodingError;
 use wf_core::event::{Event, EventBody};
 use wf_core::id::{EventId, WorkforceId};
-use wf_store::{RedbStore, Replica};
+use wf_core::remedy::{Advised, Remedy};
+use wf_store::Replica;
 
 use crate::commands::emit;
+use crate::report::advised;
 use crate::workspace::{self, Workspace};
 use wf_daemon::DataDir;
 
@@ -64,9 +67,31 @@ struct ImportView {
     waiting: usize,
 }
 
+/// Why the event on line `number` of the export `file` is not read.
+fn undecodable(error: EncodingError, number: usize, file: &Path) -> anyhow::Error {
+    let problem = format!("the event on line {number} does not decode");
+    match error {
+        EncodingError::OlderEvent(_) => {
+            let command = format!("wf import --resign {}", file.display());
+            anyhow::Error::from(error).context(Advised::new(
+                problem,
+                Remedy::run("sign the export again as a new workforce", command),
+            ))
+        }
+        EncodingError::NewerEvent(_) => anyhow::Error::from(error).context(Advised::new(
+            problem,
+            Remedy::new("import it with the wf that wrote it, or a newer one"),
+        )),
+        EncodingError::Postcard(_) => anyhow::Error::from(error).context(problem),
+    }
+}
+
 pub fn import(json: bool, file: &Path, data: &DataDir) -> anyhow::Result<()> {
     if std::os::unix::net::UnixStream::connect(data.daemon_socket()).is_ok() {
-        bail!("the daemon owns the stores while it runs; stop it first with `wf daemon stop`");
+        return Err(advised(
+            "the daemon owns the stores while it runs",
+            Remedy::run("stop it first", "wf daemon stop"),
+        ));
     }
     let reader = BufReader::new(
         std::fs::File::open(file).with_context(|| format!("opening {}", file.display()))?,
@@ -83,8 +108,7 @@ pub fn import(json: bool, file: &Path, data: &DataDir) -> anyhow::Result<()> {
         let bytes = BASE64
             .decode(exported.event.as_bytes())
             .with_context(|| format!("the event on line {number} is not base64"))?;
-        let event = Event::decode(&bytes)
-            .with_context(|| format!("the event on line {number} does not decode"))?;
+        let event = Event::decode(&bytes).map_err(|error| undecodable(error, number, file))?;
         events.push(event);
     }
     let Some(genesis) = events
@@ -103,8 +127,7 @@ pub fn import(json: bool, file: &Path, data: &DataDir) -> anyhow::Result<()> {
         bail!("importing a fork is not supported yet");
     }
     let read: BTreeSet<EventId> = events.iter().map(Event::id).collect();
-    let store = RedbStore::open(workspace::store_path(data, &workforce)?)?;
-    let mut replica = Replica::open(store, workforce)?;
+    let mut replica = Replica::open_at(&workspace::store_path(data, &workforce)?, workforce)?;
     let received = replica.receive_batch(events)?;
     let waiting = replica
         .state()
@@ -137,11 +160,13 @@ pub fn import(json: bool, file: &Path, data: &DataDir) -> anyhow::Result<()> {
             1 => ("event", "waits"),
             _ => ("events", "wait"),
         };
-        bail!(
-            "{waiting} {events} {wait} for events they follow, which {} does not have; \
-             import an export that has them",
-            file.display()
-        );
+        return Err(advised(
+            format!(
+                "{waiting} {events} {wait} for events they follow, which {} does not have",
+                file.display()
+            ),
+            Remedy::new("import an export that has them"),
+        ));
     }
     Ok(())
 }

@@ -28,7 +28,7 @@ impl Daemon {
             tracing::warn!(
                 "could not count what session {} used: {}",
                 session.short(),
-                wf_core::error_chain(&error)
+                crate::explain(&error)
             );
         }
     }

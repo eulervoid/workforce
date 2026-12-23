@@ -197,7 +197,7 @@ impl Daemon {
             Ok(answer) => ChangesDiff::Answer(answer),
             Err(error) => ChangesDiff::NoAnswer {
                 device,
-                reason: wf_core::error_chain(&error),
+                reason: crate::explain(&error),
             },
         })
     }
@@ -239,7 +239,7 @@ impl Daemon {
             Ok(answer) => LiveDiff::Answer(answer),
             Err(error) => LiveDiff::NoAnswer {
                 device,
-                reason: wf_core::error_chain(&error),
+                reason: crate::explain(&error),
             },
         })
     }
@@ -279,7 +279,7 @@ impl Daemon {
             Ok(answer) => SnapshotDiff::Answer(answer),
             Err(error) => SnapshotDiff::NoAnswer {
                 device,
-                reason: wf_core::error_chain(&error),
+                reason: crate::explain(&error),
             },
         })
     }

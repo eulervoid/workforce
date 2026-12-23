@@ -1141,7 +1141,7 @@ mod tests {
     fn an_event_of_another_version_is_refused_before_its_body() {
         let (_, device) = signers();
         let mut content = genesis_event().content;
-        for (version, names_the_import) in [(1, true), (EVENT_VERSION + 1, false)] {
+        for (version, written_by) in [(1, "an older"), (EVENT_VERSION + 1, "a newer")] {
             content.v = version;
             let bytes = Event::sign_content(content.clone(), &device)
                 .unwrap()
@@ -1149,9 +1149,8 @@ mod tests {
                 .unwrap();
             let error = Event::decode(&bytes).unwrap_err();
             assert_eq!(
-                error.to_string().contains("wf import --resign"),
-                names_the_import,
-                "{error}"
+                error.to_string(),
+                format!("an event of version {version}, written by {written_by} wf")
             );
         }
     }

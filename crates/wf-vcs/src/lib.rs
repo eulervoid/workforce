@@ -20,6 +20,7 @@ mod transfer;
 use std::path::{Path, PathBuf};
 
 use wf_core::id::{HashId, SessionId, TaskId};
+use wf_core::remedy::Remedy;
 use wf_core::session::{CommitId, GitOid, SessionRole};
 
 pub use agent_repository::{agent_branch_head, remove_agent_repository};
@@ -166,10 +167,10 @@ pub enum VcsError {
     NoBranch(String),
     #[error("{} is not a git repository", .0.display())]
     NotARepository(PathBuf),
-    #[error("{} has uncommitted changes; commit or stash them first", .0.display())]
+    #[error("{} has uncommitted changes", .0.display())]
     DirtyCheckout(PathBuf),
     #[error(
-        "{} has no remote `{}` to fetch the work from; add wf's repository as that remote",
+        "{} has no remote `{}` to fetch the work from",
         .0.display(),
         REMOTE
     )]
@@ -180,6 +181,25 @@ pub enum VcsError {
     /// repository that is not there.
     #[error("`git {command}` could not reach the origin: {stderr}")]
     Origin { command: String, stderr: String },
+}
+
+impl VcsError {
+    /// What to do about it, if there is something.
+    pub fn remedy(&self) -> Option<Remedy> {
+        match self {
+            Self::DirtyCheckout(_) => Some(Remedy::new("commit or stash them first")),
+            Self::NoRemote(_) => Some(Remedy::new("add wf's repository as that remote")),
+            Self::TooOld { .. } => Some(Remedy::new("install a newer git")),
+            Self::Spawn(_)
+            | Self::Git { .. }
+            | Self::UnexpectedOutput { .. }
+            | Self::Io(_)
+            | Self::NoBranch(_)
+            | Self::NotARepository(_)
+            | Self::Unserved(_)
+            | Self::Origin { .. } => None,
+        }
+    }
 }
 
 /// The work on an item, as far as git can show it.

@@ -123,7 +123,7 @@ async fn interrupt(
             tracing::warn!(
                 "could not end session {}: {}",
                 run.session,
-                wf_core::error_chain(&error)
+                crate::explain(&error)
             );
             return loaded;
         }
@@ -132,7 +132,7 @@ async fn interrupt(
                 "could not end session {}, trying again every {}: {}",
                 run.session,
                 humantime::format_duration(RETRY_END),
-                wf_core::error_chain(&error)
+                crate::explain(&error)
             );
             reported = true;
         }
@@ -202,7 +202,7 @@ async fn drive(
     };
     let scrubber = match opened {
         Ok(scrubber) => scrubber,
-        Err(error) => return failed(wf_core::error_chain(&error)),
+        Err(error) => return failed(crate::explain(&error)),
     };
     let continued = match &run.begin {
         Begin::New {
@@ -395,7 +395,7 @@ async fn reopen(
         {
             return Err(NotOpened::Failed(error));
         }
-        Err(NotOpened::Failed(error)) => wf_core::error_chain(&error),
+        Err(NotOpened::Failed(error)) => crate::explain(&error),
         Err(NotOpened::TooSlow) => format!(
             "it did not open within {}",
             humantime::format_duration(START_TIMEOUT)
@@ -440,7 +440,7 @@ fn not_started(daemon: &Daemon, run: &Run, failed_to_open: NotOpened) -> End {
             "session {}: {} could not resume it: {}",
             run.session,
             run.agent,
-            wf_core::error_chain(&error)
+            crate::explain(&error)
         );
         return End::Interrupt(Interruption::Interrupted);
     }
@@ -456,7 +456,7 @@ fn not_started(daemon: &Daemon, run: &Run, failed_to_open: NotOpened) -> End {
         error @ wf_harness::Error::UnknownModel { .. } => failed(format!(
             "{} did not start: {}",
             run.agent,
-            wf_core::error_chain(&error)
+            crate::explain(&error)
         )),
         error @ (wf_harness::Error::Protocol(_)
         | wf_harness::Error::Panicked
@@ -465,7 +465,7 @@ fn not_started(daemon: &Daemon, run: &Run, failed_to_open: NotOpened) -> End {
         | wf_harness::Error::Ended
         | wf_harness::Error::Silent(_)
         | wf_harness::Error::CannotResume) => {
-            let report = wf_core::error_chain(&error);
+            let report = crate::explain(&error);
             tracing::warn!(
                 "could not start {} for session {}: {report}",
                 run.agent,
@@ -654,7 +654,7 @@ async fn turns(
                 return failed(format!(
                     "{} stopped answering: {}",
                     run.agent,
-                    wf_core::error_chain(&error)
+                    crate::explain(&error)
                 ));
             }
         };
@@ -817,7 +817,7 @@ async fn end_submitted(
             Submitted::WentOn(Prompt::plain(format!(
                 "Your submission passed its checks, but was not sent to review: {}\nSubmit \
                  again to try again; the checks do not run again on the same work.",
-                wf_core::error_chain(&error)
+                crate::explain(&error)
             )))
         }
     }
@@ -958,7 +958,7 @@ fn misunderstood(run: &Run, what: &str, error: &wf_harness::Error) -> End {
          may differ between the harness and wf: `[acp.harness.{}] protocol = \"v1\"` in the \
          machine config goes back to v1 for it",
         run.agent,
-        wf_core::error_chain(error),
+        crate::explain(error),
         run.harness,
         run.harness,
     );
@@ -999,7 +999,7 @@ fn harness_fault(daemon: &Daemon, run: &Run, fault: HarnessFault, what: String) 
 /// keeps its state in a directory of wf's unless the machine config moves it, the principal is
 /// told how to give it one.
 fn login_lapsed(daemon: &Daemon, run: &Run, error: &wf_harness::Error) -> End {
-    let mut what = wf_core::error_chain(error);
+    let mut what = crate::explain(error);
     let harness = wf_harness::KnownHarness::from_name(run.harness.as_str());
     match (&run.sandbox, harness) {
         (SandboxConfig::Fence(_), Some(harness)) => {
@@ -1024,7 +1024,7 @@ fn usage_limit(daemon: &Daemon, run: &Run, error: &wf_harness::Error) -> End {
     daemon.faults.note_harness(
         &run.harness,
         HarnessFault::UsageLimit,
-        wf_core::error_chain(error),
+        crate::explain(error),
         resets_at_ms,
     );
     End::Interrupt(Interruption::MachineFault(MachineFault::UsageLimit))
@@ -1122,7 +1122,7 @@ async fn import_progress(
         Ok(Err(error)) => tracing::warn!(
             "session {}: could not copy its commits: {}",
             run.session,
-            wf_core::error_chain(&error)
+            crate::explain(&error)
         ),
         Err(error) => tracing::warn!("session {}: {error}", run.session),
     }

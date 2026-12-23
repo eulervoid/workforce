@@ -203,7 +203,7 @@ impl Daemon {
         let target = self.read(loaded, target_of).await.ok().flatten();
         let recorded = blocking(move || {
             let snapshot = wf_vcs::take_snapshot(&workforce_directory, item, session)
-                .map_err(|error| wf_core::error_chain(&error))?;
+                .map_err(|error| crate::explain(&error))?;
             let unchanged = snapshot.previous == Some(snapshot.tree);
             match point {
                 SnapshotPoint::Comment(_) => {}
@@ -224,7 +224,7 @@ impl Daemon {
                 _ => None,
             };
             let changes = changes(&workforce_directory, item, session, &snapshot)
-                .map_err(|error| wf_core::error_chain(&error))?;
+                .map_err(|error| crate::explain(&error))?;
             let entry = snapshot_entry(
                 Timestamp::now(),
                 &snapshot,
@@ -238,7 +238,7 @@ impl Daemon {
             // Only a snapshot in the transcript is the previous one of the next, so that one not
             // written is taken again.
             wf_vcs::record_snapshot(&workforce_directory, item, session, snapshot.tree)
-                .map_err(|error| wf_core::error_chain(&error))
+                .map_err(|error| crate::explain(&error))
         })
         .await;
         match recorded {
@@ -269,7 +269,7 @@ impl Daemon {
             Ok(Err(error)) => tracing::warn!(
                 "session {}: could not keep where its branch started: {}",
                 session.short(),
-                wf_core::error_chain(&error)
+                crate::explain(&error)
             ),
             Err(error) => tracing::warn!("session {}: {error}", session.short()),
         }

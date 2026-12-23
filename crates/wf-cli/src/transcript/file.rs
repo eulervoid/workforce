@@ -5,6 +5,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
+use wf_core::remedy::{Advised, Remedy};
 use wf_harness::TranscriptEntry;
 
 /// Follows a transcript file: each read returns the entries written since the last one.
@@ -20,9 +21,9 @@ pub struct Reader {
 impl Reader {
     pub fn open(path: &Path) -> anyhow::Result<Self> {
         let file = File::open(path).with_context(|| {
-            format!(
-                "opening {}; is this the machine the session ran on?",
-                path.display()
+            Advised::new(
+                format!("opening {}", path.display()),
+                Remedy::new("read it on the machine the session ran on"),
             )
         })?;
         Ok(Self {

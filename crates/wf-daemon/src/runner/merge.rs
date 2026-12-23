@@ -311,7 +311,7 @@ pub(crate) async fn run_merger(daemon: Weak<Daemon>, workforce: WorkforceId, loa
             tracing::warn!(
                 "could not merge #{}: {}",
                 item.short(),
-                wf_core::error_chain(&error)
+                crate::explain(&error)
             );
         }
     };
@@ -451,7 +451,7 @@ impl Daemon {
         let repository = self.bare_repository(workforce);
         let signing = match self.merge_signing() {
             Ok(signing) => signing,
-            Err(error) => return cannot_merge(wf_core::error_chain(&error)).await,
+            Err(error) => return cannot_merge(crate::explain(&error)).await,
         };
         // Held through the checks, the snapshot would cost a copy of the state when an event comes.
         drop(state);
@@ -482,7 +482,7 @@ impl Daemon {
             let made = match made {
                 Ok(made) => made,
                 Err(error) => {
-                    cannot_merge(wf_core::error_chain(&error)).await?;
+                    cannot_merge(crate::explain(&error)).await?;
                     return Err(error);
                 }
             };
@@ -533,7 +533,7 @@ impl Daemon {
                     {
                         Ok(failed) => failed,
                         Err(error) => {
-                            cannot_merge(wf_core::error_chain(&error)).await?;
+                            cannot_merge(crate::explain(&error)).await?;
                             return Err(error);
                         }
                     };
@@ -566,7 +566,7 @@ impl Daemon {
                     match merged {
                         Ok(outcome) => outcome,
                         Err(error) => {
-                            cannot_merge(wf_core::error_chain(&error)).await?;
+                            cannot_merge(crate::explain(&error)).await?;
                             return Err(error);
                         }
                     }

@@ -101,7 +101,7 @@ fn a_comment_that_could_not_be_sent_comes_back_with_up() {
     );
     let shown = screen(&mut app, 130, 24);
     assert!(
-        shown.contains("error: no answer; your text is kept: c, then ↑"),
+        shown.contains("error: no answer") && shown.contains("  your text is kept: c, then ↑"),
         "{shown}"
     );
     press(&mut app, KeyCode::Char('c'));

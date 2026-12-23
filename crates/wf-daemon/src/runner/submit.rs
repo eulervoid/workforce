@@ -220,14 +220,14 @@ impl Daemon {
                         tracing::warn!(
                             "could not check the submission of session {}: {}",
                             submission.session.short(),
-                            wf_core::error_chain(&error)
+                            crate::explain(&error)
                         );
                         Some(Checks::Failed(ChecksFailed {
                             prompt: format!(
                                 "Your submission was not sent to review: the checks could not \
                                  run: {}\nSubmit again to try again, or release the item with \
                                  `wf work release --note \"<why>\"`.",
-                                wf_core::error_chain(&error)
+                                crate::explain(&error)
                             ),
                             comment: None,
                         }))

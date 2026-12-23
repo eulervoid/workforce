@@ -8,12 +8,14 @@ use wf_core::claims::Presence;
 use wf_core::event::{DeviceProfile, EventBody};
 use wf_core::identity::{DeviceKey, Role};
 use wf_core::name::AgentName;
+use wf_core::remedy::Remedy;
 use wf_core::state::State;
 
 use crate::cli::{DeviceCommand, DeviceEditArgs};
 use crate::commands::emit;
 use crate::network::parse_agents;
 use crate::render;
+use crate::report::advised;
 use crate::view::DevicePresence;
 use crate::workspace::Workspace;
 
@@ -212,7 +214,10 @@ fn edit(json: bool, workspace: &mut Workspace, args: DeviceEditArgs) -> anyhow::
         && args.max_sessions.is_none()
         && args.agents.is_empty();
     if unchanged {
-        bail!("nothing to change; pass --name, --hardware, --max-sessions or --agent");
+        return Err(advised(
+            "nothing to change",
+            Remedy::new("pass --name, --hardware, --max-sessions or --agent"),
+        ));
     }
     if let Some(name) = args.name {
         if name.trim().is_empty() {

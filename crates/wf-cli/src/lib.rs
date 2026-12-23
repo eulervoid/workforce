@@ -13,6 +13,7 @@ mod markdown;
 pub mod network;
 pub mod permissions;
 pub mod render;
+pub mod report;
 pub mod resign;
 pub mod session;
 pub mod text;

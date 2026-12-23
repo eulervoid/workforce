@@ -85,11 +85,11 @@ pub(super) async fn brief(loaded: &Arc<Loaded>, run: &Run) -> Result<Prompt, Str
             };
             blocking(move || git.diff(&work, &[]))
                 .await
-                .map_err(|error| wf_core::error_chain(&error))?
+                .map_err(|error| crate::explain(&error))?
                 .map_err(|error| {
                     format!(
                         "the change to review could not be read: {}",
-                        wf_core::error_chain(&error)
+                        crate::explain(&error)
                     )
                 })?
         }

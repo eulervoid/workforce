@@ -2,12 +2,14 @@ use std::io::Write;
 use std::path::Path;
 use std::time::Duration;
 
+use crate::report::{Report, advised};
 use crate::transcript::{self, Format, Printer, Verbosity};
 use anyhow::{Context, anyhow, bail};
 use wf_core::event::EventBody;
 use wf_core::id::{HashId, SessionId, TaskId};
 use wf_core::lifecycle::AfterStop;
 use wf_core::name::ReviewStepName;
+use wf_core::remedy::Remedy;
 use wf_core::review::step_names;
 use wf_core::session::{EndReason, Session};
 use wf_daemon::proto::TranscriptCopy;
@@ -202,7 +204,10 @@ fn choose_session(
 
 fn pick_session(workspace: &Workspace, mode: Mode, which: Which) -> anyhow::Result<SessionId> {
     if mode == Mode::Scripted {
-        bail!("missing session; pass a session id, or run at a terminal to pick one");
+        return Err(advised(
+            "missing session",
+            Remedy::new("pass a session id, or run at a terminal to pick one"),
+        ));
     }
     let state = workspace.state();
     let permissions = match which {
@@ -277,7 +282,10 @@ fn start(
             .policy()
             .and_then(|stored| stored.policy.default_agent.clone())
             .ok_or_else(|| {
-                anyhow!("missing --agent; pass one, or set `default_agent` in the policy")
+                advised(
+                    "missing --agent",
+                    Remedy::new("pass one, or set `default_agent` in the policy"),
+                )
             })?,
     };
     let item = choose_task(workspace, mode, args.item, Scope::Unclaimed)?;
@@ -344,10 +352,10 @@ fn wait_for_transcript(path: &Path) -> anyhow::Result<()> {
     let deadline = std::time::Instant::now() + TRANSCRIPT_TIMEOUT;
     while !path.exists() {
         if std::time::Instant::now() >= deadline {
-            bail!(
-                "no transcript at {} yet; try `wf session watch`",
-                path.display()
-            );
+            return Err(advised(
+                format!("no transcript at {} yet", path.display()),
+                Remedy::run("wait for it", "wf session watch"),
+            ));
         }
         std::thread::sleep(FOLLOW_INTERVAL);
     }
@@ -410,11 +418,7 @@ impl FollowedCopy {
     /// to.
     pub(crate) fn ask(&mut self, workspace: &Workspace) -> anyhow::Result<()> {
         self.now = workspace.follow_transcript(self.session)?.ok_or_else(|| {
-            anyhow!(
-                "the session runs on {}, and the daemon fetches its transcript; start it with \
-                 `wf daemon start`",
-                self.device
-            )
+            advised(format!("the session runs on {}, and the daemon, which fetches its transcript, does not run", self.device), Remedy::run("start it", "wf daemon start"))
         })?;
         Ok(())
     }
@@ -621,7 +625,7 @@ fn watch(
     loop {
         let written = reader.read()?;
         if let Some(error) = written.malformed {
-            anstream::eprintln!("wf: {error:#}");
+            anstream::eprintln!("wf: {}", Report::of(&error).line());
         }
         let entries = written.entries;
         if entries.is_empty() {

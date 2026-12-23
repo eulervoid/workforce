@@ -9,6 +9,7 @@ use wf_core::event::{Event, EventBody};
 use wf_core::id::{BundleId, CommentId, EventId, HashId, ItemId, SessionId, TaskId, WorkforceId};
 use wf_core::identity::{Actor, AgentId, DeviceKey, DeviceSigner, PrincipalKey, PrincipalSigner};
 use wf_core::lifecycle::{AfterStop, Finish};
+use wf_core::remedy::Remedy;
 use wf_core::session::CommitId;
 use wf_core::state::State;
 use wf_daemon::caches::CacheUsage;
@@ -18,12 +19,14 @@ use wf_daemon::data_dir::DataDirError;
 use wf_daemon::proto::{
     ChangesDiff, EndAnswer, HeldPermission, LiveDiff, ProtoError, SnapshotDiff, TranscriptCopy,
 };
-use wf_daemon::{MachineFaults, MergeProgress};
+use wf_daemon::{DaemonError, Failure, MachineFaults, MergeProgress};
 use wf_harness::Permission;
 use wf_store::{EventStore, RedbStore, Replica};
 
 use wf_daemon::DataDir;
 use wf_daemon::caller::{SESSION_VARIABLE, WORKFORCE_VARIABLE};
+
+use crate::report::{WorkforceUnreadable, advised};
 
 pub const WORKFORCE_FILE: &str = ".workforce.toml";
 
@@ -43,7 +46,7 @@ fn agent_actor(state: &State, session: &str) -> anyhow::Result<Actor> {
 fn session_actor(state: &State, id: SessionId) -> anyhow::Result<Actor> {
     let folded = state
         .session(id)
-        .ok_or_else(|| anyhow!("session {id} is not one of this workforce"))?;
+        .ok_or_else(|| anyhow!("session {} is not one of this workforce", id.short()))?;
     Ok(folded.actor())
 }
 
@@ -72,9 +75,24 @@ pub fn find_workforce(start: &Path) -> anyhow::Result<Option<(PathBuf, Workforce
 
 /// [`find_workforce`], for what only works in the directory of a workforce.
 pub fn require_workforce(start: &Path) -> anyhow::Result<(PathBuf, WorkforceId)> {
-    find_workforce(start)?.with_context(|| {
-        format!("no {WORKFORCE_FILE} found here or in a parent directory; run `wf init` first")
+    find_workforce(start)?.ok_or_else(|| {
+        advised(
+            format!("no {WORKFORCE_FILE} found here or in a parent directory"),
+            Remedy::run("make this repository a workforce first", "wf init"),
+        )
     })
+}
+
+/// `file`, which is in `start` or a parent of it, as a path from `start`.
+fn seen_from(start: &Path, file: &Path) -> String {
+    let above = file
+        .parent()
+        .and_then(|directory| start.strip_prefix(directory).ok())
+        .map(|below| below.components().count());
+    match (above, file.file_name()) {
+        (Some(above), Some(name)) => format!("{}{}", "../".repeat(above), name.display()),
+        (None, _) | (_, None) => file.display().to_string(),
+    }
 }
 
 pub fn store_path(data: &DataDir, id: &WorkforceId) -> anyhow::Result<PathBuf> {
@@ -165,10 +183,14 @@ impl Workspace {
                 (Some(file), id)
             }
         };
-        let named_by = file.as_ref().map_or_else(
-            || WORKFORCE_VARIABLE.to_string(),
-            |file| file.display().to_string(),
-        );
+        let unreadable = |failure| WorkforceUnreadable {
+            workforce: id,
+            named_by: file.as_deref().map_or_else(
+                || WORKFORCE_VARIABLE.to_string(),
+                |file| seen_from(start, file),
+            ),
+            failure,
+        };
         let checkout = file
             .as_deref()
             .and_then(Path::parent)
@@ -176,8 +198,11 @@ impl Workspace {
         // With a daemon, only the daemon reads the device key: agents are not let to.
         if !refold && let Some(mut client) = data.connect_daemon()? {
             let device = client.device();
-            let state = client.state(id).with_context(|| {
-                format!("the daemon cannot serve workforce {id}, named by {named_by}")
+            let state = client.state(id).map_err(|error| match error {
+                ClientError::Failed(failure) => unreadable(failure).into(),
+                error @ (ClientError::Proto(_) | ClientError::Unrecognized) => {
+                    anyhow::Error::from(error)
+                }
             })?;
             return Self::bound(
                 Source::Daemon {
@@ -193,16 +218,15 @@ impl Workspace {
         let signer = data
             .device()?
             .ok_or_else(|| anyhow!("no device key; this machine has not joined the workforce"))?;
-        let store = RedbStore::open(store_path(&data, &id)?)?;
-        let replica = if refold {
-            Replica::refold(store, id)?
+        let store = store_path(&data, &id)?;
+        let opened = if refold {
+            Replica::refold_at(&store, id)
         } else {
-            Replica::open(store, id)?
+            Replica::open_at(&store, id)
         };
+        let replica = opened.map_err(|error| unreadable(Failure::of(&error)))?;
         if replica.state().workforce_id() != Some(id) {
-            bail!(
-                "the local log for workforce {id} is missing or does not match; is this machine part of it?"
-            );
+            return Err(unreadable(Failure::of(&DaemonError::UnknownWorkforce(id))).into());
         }
         let device = signer.key();
         Self::bound(
@@ -690,10 +714,13 @@ impl Workspace {
         // Only the daemon writes the move, so without one nothing else is worth looking at.
         self.daemon("adopt a rewrite of the target")?;
         let Some(commit) = self.repository()?.find_commit(revision)? else {
-            bail!(
-                "`{revision}` names no commit in wf's repository: push the rewrite to a branch of \
-                 `wf` first, such as `git push wf <branch>`"
-            );
+            return Err(advised(
+                format!("`{revision}` names no commit in wf's repository"),
+                Remedy::run(
+                    "push the rewrite to a branch of `wf` first",
+                    "git push wf <branch>",
+                ),
+            ));
         };
         let (client, state) = self.daemon("adopt a rewrite of the target")?;
         client.adopt_target(workforce, commit)?;
@@ -722,9 +749,10 @@ impl Workspace {
     fn daemon(&mut self, what: &str) -> anyhow::Result<(&mut DaemonClient, &mut State)> {
         match &mut self.source {
             Source::Daemon { client, state } => Ok((client.get_mut(), state)),
-            Source::Local(..) => {
-                bail!("only the daemon can {what}; start it with `wf daemon start`")
-            }
+            Source::Local(..) => Err(advised(
+                format!("only the daemon can {what}, and it does not run"),
+                Remedy::run("start it", "wf daemon start"),
+            )),
         }
     }
 
@@ -748,7 +776,7 @@ impl Workspace {
     /// The key that signs what only the principal may change.
     pub fn principal_signer(&self) -> anyhow::Result<PrincipalSigner> {
         let signer = self.data.principal(&self.workforce)?.ok_or_else(|| {
-            anyhow!("this machine has no principal key for this workforce, so it cannot sign invites, policy changes, renames or forks; run this on a machine that has it")
+            advised("this machine has no principal key for this workforce, so it cannot sign invites, policy changes, renames or forks", Remedy::new("run this on a machine that has it"))
         })?;
         if signer.key() != self.principal {
             bail!("the principal key on this machine belongs to someone else");

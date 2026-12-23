@@ -1029,7 +1029,7 @@ mod tests {
         let path = directory.path().join("config.toml");
         std::fs::write(&path, text).unwrap();
         let error = MachineConfig::load(&path).unwrap_err();
-        let chain = wf_core::error_chain(&error);
+        let chain = crate::explain(&error);
         assert_eq!(chain, error.to_string(), "said once");
         chain
             .strip_prefix(&format!("{}", path.display()))

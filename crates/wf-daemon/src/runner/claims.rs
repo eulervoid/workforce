@@ -46,7 +46,7 @@ impl Daemon {
                 Err(error) => tracing::warn!(
                     "could not end session {}, which lost its claim: {}",
                     session.short(),
-                    wf_core::error_chain(&error)
+                    crate::explain(&error)
                 ),
             }
         }
@@ -81,7 +81,7 @@ impl Daemon {
                 tracing::warn!(
                     "could not name the last head of session {}, which was taken over: {}",
                     session.short(),
-                    wf_core::error_chain(&error)
+                    crate::explain(&error)
                 );
             }
             self.runners.stop(session, Stop::Now);

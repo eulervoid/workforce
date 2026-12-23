@@ -24,6 +24,7 @@ use ratatui::crossterm::event::{
 use wf_core::event::Event;
 use wf_core::id::{CommentId, ItemId, SessionId, TaskId};
 use wf_core::identity::{AgentId, DeviceKey};
+use wf_core::remedy::Remedy;
 use wf_daemon::proto::HeldPermission;
 
 use self::app::{App, LogEntry, Tab, Unsent, Wheel};
@@ -33,6 +34,7 @@ use self::snapshot::{Detail, InView, Snapshot, Sources, Wanted};
 use self::terminal::{Ending, Terminal};
 use crate::commands::{DeviceDiff, ItemDiff};
 use crate::daemon::StartedDaemon;
+use crate::report::{Report, advised};
 use crate::transcript::Format;
 use crate::workspace::{self, Movable, Reconnect, Workspace};
 use crate::{commands, render, transcript, view};
@@ -575,17 +577,22 @@ impl Feed {
                     Mismatch::RunRebuilt => match app.unsent_work() {
                         None => Ok(Refreshed::RunRebuilt),
                         // It would be gone, and only the principal can say that it may.
-                        Some(unsent) => Err(anyhow!(
-                            "wf was rebuilt and waits to restart, as that drops {unsent}; q quits"
+                        Some(unsent) => Err(advised(
+                            format!("wf was rebuilt and waits to restart, as that drops {unsent}"),
+                            Remedy::new("press q to quit"),
                         )),
                     },
-                    Mismatch::RestartDaemon => Err(anyhow!(
-                        "the daemon speaks protocol {daemon}, older than this build's {client}; \
-                         restart it with `wf daemon restart`"
+                    Mismatch::RestartDaemon => Err(advised(
+                        format!(
+                            "the daemon speaks protocol {daemon}, older than this build's {client}"
+                        ),
+                        Remedy::run("restart it", "wf daemon restart"),
                     )),
-                    Mismatch::RebuildAndStart => Err(anyhow!(
-                        "the daemon speaks protocol {daemon}, newer than this build's {client}; \
-                         rebuild wf and start it again"
+                    Mismatch::RebuildAndStart => Err(advised(
+                        format!(
+                            "the daemon speaks protocol {daemon}, newer than this build's {client}"
+                        ),
+                        Remedy::new("rebuild wf and start it again"),
                     )),
                 }
             }
@@ -595,7 +602,7 @@ impl Feed {
     /// What to say while no daemon answers, by how long none has.
     fn away(&mut self) -> anyhow::Error {
         let since = *self.away_since.get_or_insert_with(Instant::now);
-        anyhow!(restart::while_away(since.elapsed()))
+        restart::while_away(since.elapsed())
     }
 
     /// Why what is on screen could not be read: `error`, or that no daemon answers when the
@@ -707,7 +714,7 @@ impl Feed {
         app.read_changes(|session, against, snapshot| {
             match commands::snapshot_changes(workspace, session, against, snapshot) {
                 Err(error) if workspace::connection_broke(&error) => None,
-                read => Some(read.map_err(|error| format!("{error:#}"))),
+                read => Some(read.map_err(|error| Report::of(&error).line())),
             }
         });
     }
@@ -736,7 +743,7 @@ impl Feed {
             )),
             // Read once the daemon is back.
             Err(error) if workspace::connection_broke(&error) => return,
-            Err(error) => Err(format!("{error:#}")),
+            Err(error) => Err(Report::of(&error).line()),
         };
         pane.read(read);
     }
@@ -818,7 +825,7 @@ impl Feed {
             Ok(()) => {}
             // The diff on screen stays, and is read again once the daemon is back.
             Err(error) if workspace::connection_broke(&error) => {}
-            Err(error) => pane.read(Err(format!("{error:#}"))),
+            Err(error) => pane.read(Err(Report::of(&error).line())),
         }
     }
 

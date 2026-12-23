@@ -801,7 +801,7 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
     }
     if let Some(error) = state.unreadable_policy() {
         flagged.push(Flag::UnreadablePolicy {
-            error: wf_core::error_chain(&error),
+            error: wf_daemon::explain(&error),
         });
     }
     let keys = state.unknown_policy_keys();

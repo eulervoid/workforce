@@ -12,6 +12,7 @@ use crate::inbox::Stale;
 use crate::item::{Task, TaskEntry, TaskState};
 use crate::name::{Requirement, ReviewStepName};
 use crate::policy::ReviewStep;
+use crate::remedy::Remedy;
 use crate::session::{CommitId, Outcome, Session, SessionRole, Verdict};
 use crate::state::State;
 
@@ -83,14 +84,10 @@ pub enum NotReviewable {
     NothingSubmitted(TaskId),
     #[error("the submitted work of #{} was merged already", .0.short())]
     Merged(TaskId),
-    #[error(
-        "session {} works on #{}; stop it first, then put the task back in review",
-        .session.short(),
-        .task.short()
-    )]
+    #[error("session {} works on #{}", .session.short(), .task.short())]
     Held { task: TaskId, session: SessionId },
     #[error(
-        "the work on #{} went on after its submission, to {}; a session submits it for review",
+        "the work on #{} went on after its submission, to {}",
         .task.short(),
         .head.short()
     )]
@@ -100,6 +97,20 @@ pub enum NotReviewable {
         submitted: Option<CommitId>,
         head: CommitId,
     },
+}
+
+impl NotReviewable {
+    /// What to do about it, if there is something.
+    pub fn remedy(&self) -> Option<Remedy> {
+        match self {
+            Self::InReview(_) | Self::NothingSubmitted(_) | Self::Merged(_) => None,
+            Self::Held { session, .. } => Some(Remedy::run(
+                "stop it first, then put the task back in review",
+                format!("wf session stop {}", session.short()),
+            )),
+            Self::WentOn { .. } => Some(Remedy::new("have a session submit it for review")),
+        }
+    }
 }
 
 impl State {

@@ -253,7 +253,7 @@ fn a_snapshot_by_a_version_that_skipped_a_body_is_discarded_and_refolded() {
 }
 
 #[test]
-fn a_store_of_an_older_event_version_is_refused_with_how_to_sign_it_again() {
+fn a_store_of_an_older_event_version_is_refused_and_not_taken_for_damaged() {
     let directory = TempDir::new().unwrap();
     let fixture = Fixture::new(1);
     let mut content = fixture.genesis.content.clone();
@@ -265,11 +265,20 @@ fn a_store_of_an_older_event_version_is_refused_with_how_to_sign_it_again() {
             ..Commit::default()
         })
         .unwrap();
-    let Err(error) = Replica::open(open(&directory), fixture.workforce()) else {
+    let path = directory.path().join("store.redb");
+    let Err(error) = Replica::open_at(&path, fixture.workforce()) else {
         panic!("a store of an older event version opened");
     };
-    let message = wf_core::error_chain(&error);
-    assert!(message.contains("wf import --resign"), "{message}");
+    assert_eq!(
+        wf_core::error_chain(&error),
+        format!(
+            "this workforce was written by an older wf (event version {})",
+            wf_core::event::EVENT_VERSION - 1
+        )
+    );
+    let remedy = error.remedy().unwrap().to_string();
+    assert!(remedy.contains("wf import --resign"), "{remedy}");
+    assert!(!remedy.contains("away"), "{remedy}");
 }
 
 fn write_meta(directory: &TempDir, row: &str, value: &[u8]) {
@@ -295,12 +304,13 @@ fn a_store_of_another_format_is_refused_with_both_versions() {
         write_meta(&directory, "written_by", b"9.8.7");
         // Refusing it changes nothing, so a second attempt says the same.
         for _ in 0..2 {
-            let Err(error) = RedbStore::open(directory.path().join("store.redb")) else {
+            let path = directory.path().join("store.redb");
+            let Err(error) = Replica::open_at(&path, Fixture::new(1).workforce()) else {
                 panic!("a store of format {format} opened");
             };
-            let message = error.to_string();
+            let message = format!("{error}; {}", error.remedy().unwrap());
             for part in [
-                &format!("format {format}, written by wf 9.8.7"),
+                &format!("store format {format}, written by wf 9.8.7"),
                 &format!("this is wf {WF_VERSION}, which reads format {STORE_FORMAT}"),
                 advice,
             ] {

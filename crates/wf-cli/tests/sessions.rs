@@ -5428,7 +5428,10 @@ async fn an_item_with_a_live_session_is_not_started_twice() {
         "{message}"
     );
     assert!(
-        message.contains(&format!("/coder/{}; stop it first", short(session))),
+        message.contains(&format!(
+            "/coder/{}\n\n  stop it first:  wf session stop\n",
+            short(session)
+        )),
         "{message}"
     );
 }
@@ -5522,7 +5525,7 @@ hang
     assert!(client.author(workforce, finish).is_err());
     let answer = client.answer_permission(workforce, session, 0, wf_harness::Permission::Allow);
     assert!(
-        matches!(&answer, Err(ClientError::Failed(message)) if message.contains("only the principal")),
+        matches!(&answer, Err(ClientError::Failed(failure)) if failure.to_string().contains("only the principal")),
         "{:?}",
         answer.map(|_| ())
     );

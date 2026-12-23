@@ -1,12 +1,12 @@
 //! Carrying out what the keys of the dashboard ask of the workforce: the same events the commands
 //! write, without their output, which would draw over the dashboard.
 
-use anyhow::{Context, anyhow, bail};
-use crossterm::clipboard::CopyToClipboard;
-use ratatui::crossterm::execute;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 
+use anyhow::{Context, anyhow, bail};
+use crossterm::clipboard::CopyToClipboard;
+use ratatui::crossterm::execute;
 use tui_input::Input;
 use wf_core::crdt::{AddWinsSet, SetChange};
 use wf_core::event::{
@@ -19,6 +19,7 @@ use wf_core::item::{Bundle, BundleState, Priority, Task, TaskEntry, TaskState};
 use wf_core::lifecycle::AfterStop;
 use wf_core::name::{AgentName, Label, LaneName, Requirement};
 use wf_core::policy::Policy;
+use wf_core::remedy::Remedy;
 use wf_core::session::{CommitId, SessionRole, Verdict};
 use wf_core::state::State;
 use wf_core::validate::PolicyViolation;
@@ -35,6 +36,7 @@ use crate::commands::{
     resolving, write_verdict,
 };
 use crate::draft::{BundleDraft, Draft, NewItemDraft};
+use crate::report::{Report, advised};
 use crate::view::{BundleRefView, TargetFollowed, bundle_ref_view};
 use crate::workspace::{Movable, Workspace};
 
@@ -339,7 +341,10 @@ pub(super) fn starters(
         agents.clear();
     }
     if agents.is_empty() && !draft {
-        bail!("you have no agents; add one with `wf agent add`");
+        return Err(advised(
+            "you have no agents",
+            Remedy::run("add one", "wf agent add"),
+        ));
     }
     let starters = draft
         .then_some(Starter::Dispatcher)
@@ -1248,7 +1253,7 @@ pub(super) fn summary(change: &ItemChange, fates: Vec<(TaskId, Fate)>) -> anyhow
     if changed.is_empty() {
         let failed = failed
             .iter()
-            .map(|(name, error)| format!("{name} failed: {error:#}"));
+            .map(|(name, error)| format!("{name} failed: {}", Report::of(error).line()));
         let why: Vec<String> = skipped.into_iter().chain(failed).collect();
         bail!("nothing changed: {}", why.join(", "));
     }
@@ -1284,7 +1289,7 @@ pub(super) fn summary(change: &ItemChange, fates: Vec<(TaskId, Fate)>) -> anyhow
     parts.extend(
         failed
             .iter()
-            .map(|(name, error)| format!("{name} failed: {error:#}")),
+            .map(|(name, error)| format!("{name} failed: {}", Report::of(error).line())),
     );
     // The dashboard lists no archived item, so it says how to bring one back.
     if *change == ItemChange::Archive {
@@ -1753,10 +1758,13 @@ fn submitted(
         .submission(item)
         .ok_or_else(|| anyhow!("#{} has no submitted work to review", item.short()))?;
     if commit != reviewed {
-        bail!(
-            "#{} was submitted again or its branch moved since you looked; look at the diff again",
-            item.short()
-        );
+        return Err(advised(
+            format!(
+                "#{} was submitted again or its branch moved since you looked",
+                item.short()
+            ),
+            Remedy::new("look at the diff again"),
+        ));
     }
     // Checked before the comments of the review are posted, which would stay behind a refused
     // verdict.
@@ -1835,7 +1843,9 @@ mod tests {
         let moved_on = CommitId::Git("b8d4948400000000000000000000000000000000".parse().unwrap());
         let refused = submitted(&state, item, Some(moved_on)).unwrap_err();
         assert!(
-            refused.to_string().contains("look at the diff again"),
+            Report::of(&refused)
+                .line()
+                .contains("look at the diff again"),
             "{refused}"
         );
         assert!(submitted(&state, item, None).is_err());

@@ -15,6 +15,7 @@ use wf_net::frame::{FrameError, read_frame, write_encoded_frame, write_frame};
 use wf_store::{RedbStore, Replica};
 
 use crate::caller::Caller;
+use crate::failure::Failure;
 use crate::peers::{PeerSync, peers_of, sync_all};
 use crate::proto::{
     Call, Credential, EVENTS_PER_PAGE, Hello, HelloReply, PROTOCOL_VERSION, Reply, Request,
@@ -66,21 +67,16 @@ async fn converse(daemon: &Arc<Daemon>, stream: &mut UnixStream) -> Result<(), F
                 let message = format!(
                     "the answer is {size} bytes, more than fits in one message on the socket"
                 );
-                write_frame(stream, &failed(message)).await?;
+                write_frame(stream, &Reply::<()>::Err(message.into())).await?;
             }
             other => other?,
         }
     }
 }
 
-/// A failed [`Reply`], which reads the same whatever the call was answered with.
-fn failed(message: String) -> Reply<()> {
-    Err(message)
-}
-
 /// Encodes what a call is answered with.
-fn reply<T: Serialize>(value: T) -> Result<Vec<u8>, String> {
-    wf_core::encoding::encode(&Reply::Ok(value)).map_err(|error| wf_core::error_chain(&error))
+fn reply<T: Serialize>(value: T) -> Result<Vec<u8>, Failure> {
+    wf_core::encoding::encode(&Reply::Ok(value)).map_err(|error| Failure::of(&error))
 }
 
 /// The encoded [`Reply`] to a request.
@@ -92,12 +88,14 @@ async fn answer(daemon: &Arc<Daemon>, caller: Caller, request: Request) -> Vec<u
         Request::Found(founding) => {
             if let Caller::Session { .. } = caller {
                 return encode_failed(
-                    "only the principal can found a workforce, not a session".to_string(),
+                    &"only the principal can found a workforce, not a session"
+                        .to_string()
+                        .into(),
                 );
             }
             match daemon.found(*founding).await {
-                Ok(id) => reply(id).unwrap_or_else(encode_failed),
-                Err(error) => encode_failed(wf_core::error_chain(&error)),
+                Ok(id) => reply(id).unwrap_or_else(|failure| encode_failed(&failure)),
+                Err(error) => encode_failed(&Failure::of(&error)),
             }
         }
     }
@@ -110,13 +108,13 @@ async fn answer_call(
     workforce: WorkforceId,
     call: Call,
 ) -> Vec<u8> {
-    if let Err(message) = permit(caller, workforce, &call) {
-        return encode_failed(message);
+    if let Err(failure) = permit(caller, workforce, &call) {
+        return encode_failed(&failure);
     }
     let opened = match call {
         Call::Join { ref code, .. } => match check_invite(code, workforce) {
             Ok(_) => daemon.follow(workforce).await,
-            Err(message) => return encode_failed(message),
+            Err(failure) => return encode_failed(&failure),
         },
         Call::Follow(_) => daemon.follow(workforce).await,
         Call::State
@@ -147,29 +145,29 @@ async fn answer_call(
     };
     let loaded = match opened {
         Ok(loaded) => loaded,
-        Err(error) => return encode_failed(wf_core::error_chain(&error)),
+        Err(error) => return encode_failed(&Failure::of(&error)),
     };
     match self::call(daemon, caller, workforce, &loaded, call).await {
         Ok(reply) => reply,
-        Err(message) => encode_failed(message),
+        Err(failure) => encode_failed(&failure),
     }
 }
 
 /// The invite `code` names, if it is a valid one for `workforce`. Checked before the workforce
 /// is created, so a bad join leaves nothing behind.
-fn check_invite(code: &str, workforce: WorkforceId) -> Result<InviteCode, String> {
+fn check_invite(code: &str, workforce: WorkforceId) -> Result<InviteCode, Failure> {
     let code: InviteCode = code
         .parse()
-        .map_err(|error: InviteCodeError| wf_core::error_chain(&error))?;
+        .map_err(|error: InviteCodeError| Failure::of(&error))?;
     if code.workforce != workforce {
-        return Err("the invite is for another workforce".to_string());
+        return Err("the invite is for another workforce".to_string().into());
     }
     Ok(code)
 }
 
 /// Refuses what a session may not do, before anything is opened for it. A session acts in its
 /// own workforce, and the calls that act for the principal are the principal's.
-fn permit(caller: Caller, workforce: WorkforceId, call: &Call) -> Result<(), String> {
+fn permit(caller: Caller, workforce: WorkforceId, call: &Call) -> Result<(), Failure> {
     let Caller::Session {
         workforce: own,
         session,
@@ -179,10 +177,15 @@ fn permit(caller: Caller, workforce: WorkforceId, call: &Call) -> Result<(), Str
     };
     if own != workforce {
         return Err(format!(
-            "session {session} acts in workforce {own} only, not in {workforce}"
-        ));
+            "session {} acts in workforce {} only, not in {}",
+            session.short(),
+            own.short(),
+            workforce.short()
+        )
+        .into());
     }
-    let principals = |what: &str| Err(format!("only the principal can {what}, not a session"));
+    let principals =
+        |what: &str| Err(format!("only the principal can {what}, not a session").into());
     match call {
         Call::State
         | Call::Event(_)
@@ -215,23 +218,26 @@ fn permit(caller: Caller, workforce: WorkforceId, call: &Call) -> Result<(), Str
 }
 
 /// Who writes what a connection of `caller` authors through the daemon of `device`.
-fn actor(state: &State, device: DeviceKey, caller: Caller) -> Result<Actor, String> {
+fn actor(state: &State, device: DeviceKey, caller: Caller) -> Result<Actor, Failure> {
     match caller {
         Caller::Principal => state
             .principal_of(&device)
             .map(Actor::Principal)
             .ok_or_else(|| {
-                "this machine's device is not bound to a member of the workforce".to_string()
+                "this machine's device is not bound to a member of the workforce"
+                    .to_string()
+                    .into()
             }),
         Caller::Session { session, .. } => state
             .session(session)
             .map(wf_core::session::Session::actor)
-            .ok_or_else(|| format!("session {session} is not in the workforce")),
+            .ok_or_else(|| format!("session {} is not in the workforce", session.short()).into()),
     }
 }
 
-fn encode_failed(message: String) -> Vec<u8> {
-    wf_core::encoding::encode(&failed(message)).expect("a message encodes")
+/// A failed [`Reply`], which reads the same whatever the call was answered with.
+fn encode_failed(failure: &Failure) -> Vec<u8> {
+    wf_core::encoding::encode(&Reply::<&()>::Err(failure.clone())).expect("a failure encodes")
 }
 
 /// The events of the log that `keep` accepts, in log order, read a page at a time.
@@ -260,16 +266,16 @@ async fn call(
     workforce: WorkforceId,
     loaded: &Arc<Loaded>,
     call: Call,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, Failure> {
     let storage = &loaded.storage;
-    let closed = |error: crate::StorageClosed| wf_core::error_chain(&error);
+    let closed = |error: crate::StorageClosed| Failure::of(&error);
     match call {
         Call::State => {
             let bytes = storage
                 .with(|replica| wf_core::encoding::encode(replica.state()))
                 .await
                 .map_err(closed)?
-                .map_err(|error| wf_core::error_chain(&error))?;
+                .map_err(|error| Failure::of(&error))?;
             reply(bytes)
         }
         Call::Event(id) => {
@@ -277,7 +283,7 @@ async fn call(
                 .with(move |replica| wf_store::EventStore::event(replica.store(), &id))
                 .await
                 .map_err(closed)?
-                .map_err(|error| wf_core::error_chain(&error))?;
+                .map_err(|error| Failure::of(&error))?;
             reply(event)
         }
         Call::Events { from } => {
@@ -287,7 +293,7 @@ async fn call(
                 })
                 .await
                 .map_err(closed)?
-                .map_err(|error| wf_core::error_chain(&error))?;
+                .map_err(|error| Failure::of(&error))?;
             reply(events)
         }
         Call::ItemEvents(items) => {
@@ -295,7 +301,7 @@ async fn call(
                 .item_events(items)
                 .await
                 .map_err(closed)?
-                .map_err(|error| wf_core::error_chain(&error))?;
+                .map_err(|error| Failure::of(&error))?;
             reply(events)
         }
         Call::AgentEvents(agent) => {
@@ -307,7 +313,7 @@ async fn call(
                 })
                 .await
                 .map_err(closed)?
-                .map_err(|error| wf_core::error_chain(&error))?;
+                .map_err(|error| Failure::of(&error))?;
             reply(events)
         }
         Call::Author { body } => {
@@ -326,7 +332,7 @@ async fn call(
                     let actor = actor(replica.state(), signer.key(), caller)?;
                     replica
                         .author(&signer, actor, now_ms, *body)
-                        .map_err(|error| wf_core::error_chain(&error))
+                        .map_err(|error| Failure::of(&error))
                 })
                 .await
                 .map_err(closed)??;
@@ -353,10 +359,7 @@ async fn call(
             if peers.is_empty() {
                 return reply(Vec::<PeerSync>::new());
             }
-            let node = daemon
-                .node()
-                .await
-                .map_err(|error| wf_core::error_chain(&error))?;
+            let node = daemon.node().await.map_err(|error| Failure::of(&error))?;
             let results = sync_all(&node, workforce, peers, Some(daemon.shared_listener())).await;
             reply(results)
         }
@@ -364,7 +367,7 @@ async fn call(
             daemon
                 .create_fork(loaded, *genesis)
                 .await
-                .map_err(|error| wf_core::error_chain(&error))?;
+                .map_err(|error| Failure::of(&error))?;
             reply(())
         }
         Call::Join {
@@ -376,7 +379,7 @@ async fn call(
             daemon
                 .join(loaded, &code, profile, *accepted)
                 .await
-                .map_err(|error| wf_core::error_chain(&error))?;
+                .map_err(|error| Failure::of(&error))?;
             reply(())
         }
         Call::Follow(devices) => {
@@ -384,10 +387,7 @@ async fn call(
                 .into_iter()
                 .map(|device| (device, device.fmt_short()))
                 .collect();
-            let node = daemon
-                .node()
-                .await
-                .map_err(|error| wf_core::error_chain(&error))?;
+            let node = daemon.node().await.map_err(|error| Failure::of(&error))?;
             let results = sync_all(&node, workforce, peers, Some(daemon.shared_listener())).await;
             reply(results)
         }
@@ -402,7 +402,7 @@ async fn call(
             daemon
                 .adopt_target(workforce, loaded, commit)
                 .await
-                .map_err(|error| wf_core::error_chain(&error))?;
+                .map_err(|error| Failure::of(&error))?;
             reply(())
         }
         Call::TargetPushed => {
@@ -415,14 +415,14 @@ async fn call(
             let diff = daemon
                 .live_diff(workforce, item, since)
                 .await
-                .map_err(|error| wf_core::error_chain(&error))?;
+                .map_err(|error| Failure::of(&error))?;
             reply(diff)
         }
         Call::SnapshotDiff { item, at } => {
             let diff = daemon
                 .snapshot_diff(workforce, item, at)
                 .await
-                .map_err(|error| wf_core::error_chain(&error))?;
+                .map_err(|error| Failure::of(&error))?;
             reply(diff)
         }
         Call::SnapshotChanges {
@@ -441,42 +441,43 @@ async fn call(
             let diff = daemon
                 .snapshot_changes(request)
                 .await
-                .map_err(|error| wf_core::error_chain(&error))?;
+                .map_err(|error| Failure::of(&error))?;
             reply(diff)
         }
         Call::FollowTranscript(session) => {
             let copy = daemon
                 .follow_transcript(workforce, session)
                 .await
-                .map_err(|error| wf_core::error_chain(&error))?;
+                .map_err(|error| Failure::of(&error))?;
             reply(copy)
         }
         Call::TargetCommit => {
             let commit = daemon
                 .target_commit(workforce, loaded)
                 .await
-                .map_err(|error| wf_core::error_chain(&error))?;
+                .map_err(|error| Failure::of(&error))?;
             reply(commit)
         }
         Call::StartSession { agent, item, step } => {
             let state = daemon
                 .snapshot(loaded)
                 .await
-                .map_err(|error| wf_core::error_chain(&error))?;
+                .map_err(|error| Failure::of(&error))?;
             let role = match state.review_to_start(item, step.as_ref()) {
-                Some(role) => role.map_err(|error| error.to_string())?,
+                Some(role) => role.map_err(|error| Failure::of(&error))?,
                 None if step.is_some() => {
                     return Err(format!(
                         "#{} awaits no review, so there is no step to review",
                         item.short()
-                    ));
+                    )
+                    .into());
                 }
                 None => SessionRole::Work,
             };
             let session = daemon
                 .start_session(workforce, loaded, agent, item, role)
                 .await
-                .map_err(|error| wf_core::error_chain(&error))?;
+                .map_err(|error| Failure::of(&error))?;
             reply(session)
         }
         Call::Permissions => reply(daemon.held.list(workforce)),
@@ -487,18 +488,20 @@ async fn call(
         } => daemon
             .held
             .answer(session, since_ms, answer)
-            .map_err(|refused| refused.to_string())
+            .map_err(|refused| Failure::of(&refused))
             .and_then(reply),
         Call::EndSession { finish } => {
             let Caller::Session { session, .. } = caller else {
                 return Err(
-                    "only a session ends itself; the principal stops a session instead".to_string(),
+                    "only a session ends itself; the principal stops a session instead"
+                        .to_string()
+                        .into(),
                 );
             };
             daemon
                 .finish_session(workforce, loaded, session, SessionEnd::Finish(finish))
                 .await
-                .map_err(|error| wf_core::error_chain(&error))
+                .map_err(|error| Failure::of(&error))
                 .and_then(reply)
         }
         Call::StopSession { session, after } => {
@@ -510,7 +513,7 @@ async fn call(
                     SessionEnd::Interruption(Interruption::Stop(after)),
                 )
                 .await
-                .map_err(|error| wf_core::error_chain(&error))?;
+                .map_err(|error| Failure::of(&error))?;
             reply(())
         }
     }
