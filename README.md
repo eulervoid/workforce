@@ -2,9 +2,9 @@
 
 <p align="center"><img src="docs/images/demo.gif" alt="The wf dashboard at work: four items wait, three agents start on them and the items turn active, the agents' live transcripts and the Agents tab show them working, the principal reads the diff of a submission and approves it, a second approval unblocks the last item, and an agent starts on it" width="100%"></p>
 
-Workforce (`wf`) coordinates coding agents working on a git repository across machines. 
-You write down the work as **items**. A daemon on your machine starts **agents** (Claude Code, opencode, Codex, Gemini CLI) on them, each in its own clone of the repository, 
-on the item's own branch. You answer their questions, review what they submit, and
+Workforce (`wf`) coordinates coding agents working on a git repository across machines.
+You write down the work as **tasks**. A daemon on your machine starts **agents** (Claude Code, opencode, Codex, Gemini CLI) on them, each in its own clone of the repository,
+on the task's own branch. You answer their questions, review what they submit, and
 approved work is merged into your target branch.
 
 Everything that happens is an event in a signed log that every machine of yours keeps a copy of and
@@ -67,6 +67,8 @@ wf daemon start
 ```
 created workforce "app" (vyxpmlnxamsk37bpvfy7x6ba52ck3vpkhwjn3dhtkarek5zkr7ka)
 you are @ada
+merged work comes into this checkout with `git pull` and your commits go out with `git push`: wf/main
+...
 defined agent cecilia; this device runs it, `wf device edit --agent` changes that
 the daemon runs (pid 48213); it logs to /Users/ada/.local/share/workforce/daemon.log
 ```
@@ -77,7 +79,11 @@ repository as the remote `wf` of your checkout. The two follow each other: `wf` 
 into your checkout, and sends your own commits on `main` to wf's repository before agents start from
 it; when they diverge, it says what to run.
 
-Add an item. The `- [ ]` lines are **steps** the agent ticks off and reports on:
+Agents run in a sandbox, where your login of the harness may not be found: on Linux, Claude Code needs
+a token passed on to it, for example. [Harness logins](docs/guide/machine-config.md#harness-logins)
+says what each harness needs.
+
+Add a task. The `- [ ]` lines are **steps** the agent ticks off and reports on:
 
 ```sh
 wf task add --title "Parse durations in policy" --priority P1 --body "$(cat <<'EOF'
@@ -119,7 +125,7 @@ wf inbox
 Look at the work, then approve it or send it back:
 
 ```sh
-wf task show k3f7                # the item, its comments, the agent's reports
+wf task show k3f7                # the task, its comments, the agent's reports
 wf task diff k3f7                # the diff, in your pager
 
 wf review k3f7 --approve         # merged into main as `Merge #k3f7ab: Parse durations in policy`
@@ -129,7 +135,7 @@ wf review k3f7 --request-changes # back to the agent, on the same branch
 ```
 
 All of this works in the dashboard too: `enter` on a session opens its live transcript, `c`
-comments on an item, `D` opens the diff, `v` reviews.
+comments on a task, `D` opens the diff, `v` reviews.
 
 ## Everyday use
 
@@ -138,17 +144,17 @@ comments on an item, `D` opens the diff, `v` reviews.
 wf                               # the dashboard: keep it open next to your editor
 wf inbox                         # blockers, reviews, merges, permission requests
 wf status                        # a summary, and what to do next
-wf log --follow                  # the events as they arrive; --item for one item
+wf log --follow                  # the whole log, then events as they arrive; --item for one task
 wf blame src/main.rs:42          # why a line is there: its task, the reports, the conversation
 
-# Items
+# Tasks
 wf task list --ready             # what can be worked on now
 wf task add --draft --title "…"  # held back until `wf task open`
 wf task link k3f7 --depends-on x7k2      # k3f7 starts once x7k2 is done
 wf comment k3f7 "Use PolicyError." --resolve q4tz    # answer a blocker
 
 # Sessions
-wf session watch k3f7            # the transcript of the item's latest session
+wf session watch k3f7            # the transcript of the task's latest session
 wf session start k3f7 --agent cecilia   # start an agent by hand
 wf session allow s4k2            # or deny: answer a permission request
 ```
@@ -157,7 +163,7 @@ Agents run in a sandbox and are allowed what they ask inside it by default. An a
 `--permissions ask` holds each request for the deciders of your machine config, and then for you.
 
 Every command explains itself (`wf <command> --help`), offers a picker at a terminal when you leave
-out the item or session, and prints machine-readable output with `--json`.
+out the task or session, and prints machine-readable output with `--json`.
 
 ## Agents, review and policy
 
@@ -211,12 +217,14 @@ How wf works inside, and where it is going: [docs/SPEC.md](docs/SPEC.md).
 
 ## Working on wf
 
+`just check` needs [`cargo-nextest`](https://nexte.st), which `nix develop` brings along.
+
 ```sh
 just check                                                  # formatting, clippy and all tests
 PROPTEST_CASES=10000 cargo test --release -p wf-core        # the 10k-case property tests
 cargo test --release -p wf-store -- --ignored --nocapture   # the 100k-event startup check
 cargo test --release -p wf-net --test scale -- --ignored --nocapture   # a 100k-event join
-cargo test -p wf-net --test simulation                      # 1,000 sync schedules, about a minute
+cargo test --release -p wf-net --test simulation -- --ignored   # 1,000 random sync schedules
 ```
 
 ## License
