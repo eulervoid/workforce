@@ -26,7 +26,7 @@ jobs:
       - name: Allow user namespaces
         if: runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      # The flake has the toolchain, just, git and Fence.
+      # The flake has the toolchain, cargo-nextest, just, git and Fence.
       - uses: cachix/install-nix-action@v32
       - uses: Swatinem/rust-cache@v2
         with:
