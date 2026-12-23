@@ -3,7 +3,9 @@
 use anyhow::Context;
 use wf_core::event::{EventBody, PolicySet};
 use wf_core::identity::Signed;
-use wf_core::policy::{DEFAULT_POLICY_TOML, Policy};
+use wf_core::policy::{AttributionConfig, DEFAULT_POLICY_TOML, Policy};
+use wf_daemon::SessionError;
+use wf_daemon::machine_config::{MachineConfig, MergeSigningConfig};
 
 use super::signed::author_signed;
 use super::{done, edit_until_valid, emit};
@@ -51,7 +53,8 @@ pub(super) fn policy(
 }
 
 fn apply_policy(json: bool, workspace: &mut Workspace, source: String) -> anyhow::Result<()> {
-    Policy::parse_to_set(&source)?;
+    let policy = Policy::parse_to_set(&source)?;
+    refuse_device_signatures_for_principal(&policy)?;
     let principal = workspace.principal_signer()?;
     let event = author_signed(workspace, |workforce, hlc| {
         Ok(EventBody::PolicySet(Signed::sign(
@@ -64,6 +67,22 @@ fn apply_policy(json: bool, workspace: &mut Workspace, source: String) -> anyhow
         )?))
     })?;
     done(json, "policy replaced".to_string(), &event, None)
+}
+
+/// Fails when this machine signs merges with its device key, which names wf in the history, and
+/// `policy` has the history name only the principal. Another machine that does says so when it
+/// would merge.
+fn refuse_device_signatures_for_principal(policy: &Policy) -> anyhow::Result<()> {
+    let names_only_principal = policy.commits.attribution == AttributionConfig::Principal;
+    // One that cannot be read is a fault of the machine, which the inbox lists.
+    let signing = MachineConfig::path_from_env()
+        .filter(|_| names_only_principal)
+        .and_then(|path| MachineConfig::load(&path).ok())
+        .map(|config| config.commits.merge_signing);
+    match signing {
+        Some(MergeSigningConfig::Device) => Err(SessionError::DeviceSignsForPrincipal.into()),
+        Some(MergeSigningConfig::AsConfigured | MergeSigningConfig::Unsigned) | None => Ok(()),
+    }
 }
 
 /// The policy of `preset`: the default policy with the review level of tasks the preset gives

@@ -4,7 +4,7 @@
 
 use serde::de::{self, Deserializer, Visitor};
 
-use super::{CheckConfig, ClaimsConfig, MergeConfig, Policy, RecoveryLevelConfig};
+use super::{CheckConfig, ClaimsConfig, CommitsConfig, MergeConfig, Policy, RecoveryLevelConfig};
 use super::{ReviewLevelConfig, TaskConfig, review_steps};
 
 /// A key of policy text this version of wf does not read, such as `claim` for `claims`.
@@ -128,6 +128,7 @@ fn known_keys(table: &[&str]) -> &'static [&'static str] {
     match table {
         [] => fields_of::<Policy>(),
         ["tasks"] => fields_of::<TaskConfig>(),
+        ["commits"] => fields_of::<CommitsConfig>(),
         ["merge"] => fields_of::<MergeConfig>(),
         ["merge", "check"] => fields_of::<CheckConfig>(),
         ["claims"] => fields_of::<ClaimsConfig>(),

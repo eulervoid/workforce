@@ -21,7 +21,11 @@ use crate::state::State;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Finish {
     /// The work is done.
-    Submit { note: Option<String> },
+    Submit {
+        note: Option<String>,
+        /// The message of the one commit the work lands as, when the policy squashes.
+        message: Option<String>,
+    },
     /// The agent gives the item back.
     Release { note: Option<String> },
     /// A review session has given its verdict.
@@ -80,11 +84,13 @@ pub struct ClosingNote {
     pub text: String,
 }
 
-/// What is written when a session ends: the comment `note`, then the end by `actor`.
+/// What is written when a session ends: the comments `message` and `note`, then the end by `actor`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Closing {
     pub reason: EndReason,
     pub actor: Actor,
+    /// The message for the squashed commit of a submission.
+    pub message: Option<ClosingNote>,
     pub note: Option<ClosingNote>,
     /// For a work session, where its branch is: what a submission hands in, `None` when the branch
     /// has no commits of its own.
@@ -334,6 +340,7 @@ impl State {
         };
         let closing = |reason, actor: Actor, note: Option<String>| Closing {
             reason,
+            message: None,
             note: note.map(|text| ClosingNote {
                 by: actor.clone(),
                 kind: CommentKind::Plain,
@@ -346,9 +353,14 @@ impl State {
             SessionEnd::Finish(finish) => {
                 let by_agent = session.actor();
                 match finish {
-                    Finish::Submit { note } => {
-                        closing(EndReason::Submitted, by_agent, note.clone())
-                    }
+                    Finish::Submit { note, message } => Closing {
+                        message: message.clone().map(|text| ClosingNote {
+                            by: by_agent.clone(),
+                            kind: CommentKind::CommitMessage,
+                            text,
+                        }),
+                        ..closing(EndReason::Submitted, by_agent, note.clone())
+                    },
                     Finish::Release { note } => {
                         closing(EndReason::Released, by_agent, note.clone())
                     }
@@ -378,6 +390,7 @@ impl State {
                         Closing {
                             reason: EndReason::Cancelled,
                             actor: by_daemon,
+                            message: None,
                             // It mentions the principal first, so that it waits on them and not
                             // on a supervisor, who would answer it.
                             note: Some(ClosingNote {

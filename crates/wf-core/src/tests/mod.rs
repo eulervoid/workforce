@@ -8,6 +8,7 @@ mod devices;
 mod dispatch;
 mod fork;
 mod heads;
+mod history;
 mod holds;
 mod inbox;
 mod items;

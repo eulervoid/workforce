@@ -21,6 +21,7 @@ fn briefs() -> Vec<String> {
         }]
     };
     let work = WorkBrief {
+        history: Default::default(),
         agent: "coder".into(),
         instructions: Some("Prefer the standard library.".into()),
         item: "k3f9ab".into(),
@@ -41,6 +42,7 @@ fn briefs() -> Vec<String> {
         diverged: vec![],
     };
     let review = |commit: Option<&str>| ReviewBrief {
+        history: Default::default(),
         agent: "reviewer".into(),
         instructions: None,
         item: "k3f9ab".into(),

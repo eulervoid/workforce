@@ -8,15 +8,16 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use wf_core::event::{CheckStage, Commented, EventBody, MergeClaimed, Merged};
-use wf_core::id::{CommentId, HashId, SessionId, TaskId, WorkforceId};
+use wf_core::id::{CommentId, EventId, HashId, SessionId, TaskId, WorkforceId};
 use wf_core::identity::{Actor, DeviceKey, PrincipalKey};
 use wf_core::item::{TaskEntry, TaskState};
 use wf_core::lifecycle::{MergeFailure, MergePlan, OriginWait};
 use wf_core::name::CommandName;
-use wf_core::policy::MergeMode;
+use wf_core::policy::{AttributionConfig, LandingConfig, MergeMode};
 use wf_core::review::PendingMerge;
 use wf_core::session::CommitId;
-use wf_vcs::{CommitSigning, GitCli, MergeOutcome, MergeTree};
+use wf_core::state::State;
+use wf_vcs::{CommitSigning, GitCli, Landing, MergeOutcome, MergeTree, SquashAuthor, item_branch};
 
 use super::target::TargetAt;
 use super::{SessionError, blocking};
@@ -432,18 +433,6 @@ impl Daemon {
                 return Ok(());
             }
         }
-        // Another device that is there holds the merge: it makes it.
-        if !self
-            .hold_merge(workforce, loaded, principal, item, commit, Claiming::Claim)
-            .await?
-        {
-            return Ok(());
-        }
-        let checks = policy.merge.checks.clone();
-        let message = format!("Merge #{}: {}", HashId::short(&item), live.title());
-        let chain = state.chain_commits(&target_branch);
-        let open = state.after_failed_merge(item, MergeFailure::Conflict);
-
         // A merge that cannot be made leaves the item in `review`, where the session that did the
         // work moved it, and waits on the principal; the dispatcher tries it again, later each
         // time.
@@ -463,6 +452,27 @@ impl Daemon {
             loaded.merges.failed.notify_one();
             tell(note)
         };
+        if policy.commits.attribution == AttributionConfig::Principal
+            && self.machine_config()?.commits.merge_signing == MergeSigningConfig::Device
+        {
+            let (holder, may_merge) = self.merge_holder(loaded, item, commit).await?;
+            // Only the device that would merge says so.
+            if !may_merge || holder.is_some_and(|holder| holder != self.device()) {
+                return Ok(());
+            }
+            return cannot_merge(crate::explain(&SessionError::DeviceSignsForPrincipal)).await;
+        }
+        // Another device that is there holds the merge: it makes it.
+        if !self
+            .hold_merge(workforce, loaded, principal, item, commit, Claiming::Claim)
+            .await?
+        {
+            return Ok(());
+        }
+        let checks = policy.merge.checks.clone();
+        let landing = self.landing(loaded, &state, item).await?;
+        let chain = state.chain_commits(&target_branch);
+        let open = state.after_failed_merge(item, MergeFailure::Conflict);
         let repository = self.bare_repository(workforce);
         let signing = match self.merge_signing() {
             Ok(signing) => signing,
@@ -491,11 +501,20 @@ impl Daemon {
                 hook();
             }
             let made = {
-                let (repository, target, chain) =
-                    (repository.clone(), target.clone(), chain.clone());
-                blocking(move || GitCli::open(&repository)?.merge_tree(&target, commit, &chain))
-                    .await
-                    .and_then(|made| made.map_err(SessionError::from))
+                let (repository, target, chain, landing, signing) = (
+                    repository.clone(),
+                    target.clone(),
+                    chain.clone(),
+                    landing.clone(),
+                    signing.clone(),
+                );
+                let worktree = self.launch.data_dir.replay_worktree(&workforce);
+                blocking(move || {
+                    GitCli::open(&repository)?
+                        .landing_tree(&target, commit, &chain, &landing, &signing, &worktree)
+                })
+                .await
+                .and_then(|made| made.map_err(SessionError::from))
             };
             let made = match made {
                 Ok(made) => made,
@@ -533,7 +552,7 @@ impl Daemon {
                 // A push came since the pass, which the next one writes down first: merged onto
                 // it now, the merge would start from a commit no move made, and lose.
                 MergeTree::Clean { base, .. } if base != at => MergeOutcome::TargetMoved,
-                MergeTree::Clean { base, tree } => {
+                MergeTree::Clean { base, tree, head } => {
                     onto = Some(base);
                     let failed = match self
                         .check_merge(
@@ -570,15 +589,15 @@ impl Daemon {
                     }
                     loaded.merges.step(item, MergeStep::Merging);
                     moving = Some(loaded.targets.seen.lock().await);
-                    let (repository, target, message, signing) = (
+                    let (repository, target, landing, signing) = (
                         repository.clone(),
                         target.clone(),
-                        message.clone(),
+                        landing.clone(),
                         signing.clone(),
                     );
                     let merged = blocking(move || {
                         GitCli::open(&repository)?
-                            .commit_merge(&target, base, tree, commit, &message, &signing)
+                            .land(&target, base, tree, head, commit, &landing, &signing)
                     })
                     .await
                     .and_then(|merged| merged.map_err(SessionError::from));
@@ -615,6 +634,17 @@ impl Daemon {
                 }
                 self.faults.merged(workforce, item);
                 loaded.merges.forget_told(item);
+                let repository = repository.clone();
+                let forgotten =
+                    blocking(move || GitCli::open(&repository)?.forget_landing(commit)).await;
+                if let Err(error) = forgotten.and_then(|forgotten| Ok(forgotten?)) {
+                    // Nothing reads it any more.
+                    tracing::warn!(
+                        "could not remove the ref of what #{} landed as: {}",
+                        item.short(),
+                        crate::explain(&error)
+                    );
+                }
                 // The refs pass removes its branch and repository: a merged item is finished.
                 self.move_item(
                     loaded,
@@ -643,6 +673,66 @@ impl Daemon {
             }
         }
         Ok(())
+    }
+}
+
+impl Daemon {
+    /// How the work of `item` goes onto its target, and with which message, as the policy says.
+    async fn landing(
+        &self,
+        loaded: &Loaded,
+        state: &State,
+        item: TaskId,
+    ) -> Result<Landing, SessionError> {
+        let Some(TaskEntry::Live(live)) = state.task(item) else {
+            return Err(SessionError::UnknownItem(item));
+        };
+        let config = state.history_config();
+        let branch = item_branch(item);
+        Ok(match config.landing {
+            LandingConfig::Merge => Landing::Merge {
+                message: state.merge_message(live, &branch),
+            },
+            LandingConfig::Commits => Landing::Commits,
+            LandingConfig::Squash => Landing::Squash {
+                message: self.squash_message(loaded, state, item).await?,
+                author: match config.attribution {
+                    AttributionConfig::Agent => SquashAuthor::OfTheWork,
+                    AttributionConfig::Principal => SquashAuthor::AsConfigured,
+                },
+            },
+        })
+    }
+
+    /// The message of the one commit `item` is squashed into: what its agent wrote for it, with
+    /// what the policy adds and leaves out.
+    pub(super) async fn squash_message(
+        &self,
+        loaded: &Loaded,
+        state: &State,
+        item: TaskId,
+    ) -> Result<String, SessionError> {
+        let Some(TaskEntry::Live(live)) = state.task(item) else {
+            return Err(SessionError::UnknownItem(item));
+        };
+        let written = match state.commit_message_comment(item) {
+            Some(comment) => {
+                loaded
+                    .storage
+                    .with(move |replica| {
+                        wf_store::EventStore::event(replica.store(), &EventId::from(comment))
+                    })
+                    .await??
+            }
+            None => None,
+        };
+        let written = written.and_then(|event| {
+            let EventBody::Commented(commented) = event.content.body else {
+                return None;
+            };
+            Some(commented.text)
+        });
+        Ok(state.squash_message(live, &item_branch(item), written.as_deref()))
     }
 }
 
@@ -1158,5 +1248,197 @@ mod cannot_merge_tests {
         assert_eq!(notices(&scene, item).await.len(), 1);
         let notified = std::fs::read_to_string(&notified).unwrap();
         assert_eq!(notified.matches(&told).count(), 1, "{notified}");
+    }
+}
+#[cfg(test)]
+mod landing_tests {
+    use std::collections::BTreeSet;
+
+    use wf_core::id::{HashId, SessionId, TaskId};
+    use wf_core::item::{TaskEntry, TaskState};
+    use wf_core::policy::DEFAULT_POLICY_TOML;
+    use wf_core::session::CommitId;
+    use wf_core::testing::*;
+    use wf_vcs::testing::git_in;
+    use wf_vcs::{CommitSigning, GitCli, Landing, MergeOutcome, MergeTree, SquashAuthor};
+
+    use super::super::testing::Scene;
+    use super::{Attempt, MergeRequest};
+
+    /// Stands for the short id of the task.
+    const SHORT: &str = "task";
+
+    /// Submitted work, a commit each on `one.txt` and `two.txt`, under a policy that lands it as
+    /// `landing` says. The principal has yet to review it, so the daemon merges nothing by itself
+    /// and only the test does.
+    async fn submitted(landing: &str) -> (Scene, TaskId, SessionId, CommitId) {
+        let mut scene = Scene::new().await;
+        scene.tip_at_main().await;
+        let source = DEFAULT_POLICY_TOML.replace(
+            "mode = \"local\"",
+            &format!("mode = \"local\"\nlanding = \"{landing}\""),
+        );
+        let state = scene.state().await;
+        let fixture = &scene.fixture;
+        let set = fixture.policy_set(&state, 0, scene.clock + 1, &fixture.founder, &source);
+        let founder = scene.fixture.founder_actor();
+        scene.write(0, founder, set).await;
+        scene.repository.work("work", "one.txt", "one");
+        let worktree = scene.repository.worktree_path("work");
+        scene.repository.write(&worktree, "two.txt", "two");
+        let reviewed = scene.repository.commit(&worktree, "change two.txt");
+        scene.fetch("work", "refs/test/work");
+        let (item, session) = scene.submitted(reviewed).await;
+        (scene, item, session, reviewed)
+    }
+
+    async fn merge(scene: &Scene, item: TaskId, session: SessionId, reviewed: CommitId) {
+        let request = MergeRequest {
+            item,
+            commit: reviewed,
+            because: None,
+            attempt: Attempt::First { session },
+        };
+        scene
+            .daemon
+            .merge_item(scene.fixture.workforce(), &scene.loaded, request)
+            .await
+            .unwrap();
+    }
+
+    /// The reviewed commit, the one it landed as, and where the target was before, of each merge
+    /// of `item`.
+    async fn merges(scene: &Scene, item: TaskId) -> Vec<(CommitId, CommitId, Option<CommitId>)> {
+        let state = scene.state().await;
+        let Some(TaskEntry::Live(live)) = state.task(item) else {
+            panic!("the item is live");
+        };
+        live.merges()
+            .map(|merge| (merge.reviewed, merge.commit, merge.onto))
+            .collect()
+    }
+
+    fn landed_refs(scene: &Scene) -> String {
+        git_in(&scene.bare(), &["for-each-ref", "refs/wf/landed"])
+    }
+
+    #[tokio::test]
+    async fn commits_are_replayed_onto_a_target_that_moved_after_the_submission() {
+        let (scene, item, session, reviewed) = submitted("commits").await;
+        let pushed = scene.commit("pushed");
+        scene.push("pushed");
+        assert_eq!(scene.follow().await, Some(pushed));
+
+        merge(&scene, item, session, reviewed).await;
+        let landed = scene.main();
+        let subjects = git_in(
+            &scene.bare(),
+            &[
+                "log",
+                "--reverse",
+                "--format=%s",
+                &format!("{pushed}..main"),
+            ],
+        );
+        assert_eq!(subjects, "change one.txt\nchange two.txt");
+        assert_eq!(
+            merges(&scene, item).await,
+            [(reviewed, landed, Some(pushed))]
+        );
+        let state = scene.state().await;
+        assert_eq!(state.live_state(item), Some(TaskState::Done));
+        assert_eq!(state.target_commit(&main_branch()), Some(landed));
+        assert_eq!(landed_refs(&scene), "", "only the log names it now");
+    }
+
+    #[tokio::test]
+    async fn commits_that_conflict_with_a_target_that_moved_send_the_task_back() {
+        for landing in ["commits", "squash"] {
+            let (scene, item, session, reviewed) = submitted(landing).await;
+            let pushed = scene.repository.work("pushed", "one.txt", "other");
+            scene.fetch("pushed", "refs/heads/main");
+            assert_eq!(scene.follow().await, Some(pushed));
+
+            merge(&scene, item, session, reviewed).await;
+            assert_eq!(scene.main(), pushed);
+            assert_eq!(
+                scene.state().await.live_state(item),
+                Some(TaskState::Open),
+                "{landing}"
+            );
+            let said = scene.comments(item).await;
+            assert!(
+                said.iter()
+                    .any(|(_, text)| text.contains("conflicts in one.txt")),
+                "{said:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn work_whose_landing_lost_a_fork_lands_again_on_the_winner() {
+        for (landing, subjects) in [
+            ("commits", "change one.txt\nchange two.txt"),
+            ("squash", &*format!("Merge #{SHORT}: work")),
+        ] {
+            let (scene, item, session, reviewed) = submitted(landing).await;
+            let winner = scene.commit("winner");
+            let before = scene.main();
+            let apart = scene.written_apart(&scene.state().await, target_moved(winner, before));
+
+            merge(&scene, item, session, reviewed).await;
+            let lost = scene.main();
+            assert_eq!(merges(&scene, item).await, [(reviewed, lost, Some(before))]);
+            scene.receive(apart).await;
+            assert_eq!(scene.follow().await, Some(winner));
+            assert_eq!(scene.main(), winner);
+
+            merge(&scene, item, session, reviewed).await;
+            let landed = scene.main();
+            assert_ne!(landed, lost);
+            let range = format!("{winner}..main");
+            let log = git_in(&scene.bare(), &["log", "--reverse", "--format=%s", &range]);
+            assert_eq!(log.replace(&HashId::short(&item), SHORT), subjects);
+            let again = (reviewed, landed, Some(winner));
+            assert!(merges(&scene, item).await.contains(&again), "{landing}");
+        }
+    }
+
+    #[tokio::test]
+    async fn work_that_landed_before_the_log_said_so_does_not_land_twice() {
+        let (scene, item, session, reviewed) = submitted("squash").await;
+        // As a daemon leaves it that stops right after it moved the target.
+        let git = GitCli::open(&scene.bare()).unwrap();
+        let landing = Landing::Squash {
+            message: "Count".into(),
+            author: SquashAuthor::OfTheWork,
+        };
+        let signing = CommitSigning::Unsigned;
+        let worktree = scene.repository.worktree_path("replay");
+        let made = git
+            .landing_tree(
+                "main",
+                reviewed,
+                &BTreeSet::new(),
+                &landing,
+                &signing,
+                &worktree,
+            )
+            .unwrap();
+        let MergeTree::Clean { base, tree, head } = made else {
+            panic!("{made:?}");
+        };
+        let landed = git
+            .land("main", base, tree, head, reviewed, &landing, &signing)
+            .unwrap();
+        let MergeOutcome::Merged { commit: landed } = landed else {
+            panic!("{landed:?}");
+        };
+
+        merge(&scene, item, session, reviewed).await;
+        assert_eq!(scene.main(), landed);
+        assert_eq!(merges(&scene, item).await, [(reviewed, landed, None)]);
+        assert_eq!(scene.state().await.live_state(item), Some(TaskState::Done));
+        assert_eq!(landed_refs(&scene), "");
     }
 }

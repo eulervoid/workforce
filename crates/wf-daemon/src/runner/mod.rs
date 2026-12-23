@@ -45,6 +45,7 @@ use tokio::sync::mpsc;
 use wf_core::claims::ItemClaimed;
 use wf_core::event::{Event, EventBody};
 use wf_core::graph::Blocked;
+use wf_core::history::RefusedCommit;
 use wf_core::id::{HashId, SessionId, TaskId, WorkforceId};
 use wf_core::identity::Actor;
 use wf_core::lifecycle::Interruption;
@@ -55,11 +56,53 @@ use wf_core::session::{CommitId, SessionRole};
 use wf_core::state::State;
 use wf_harness::{AcpAgentConfig, Permissions};
 use wf_store::{AuthorError, ReceiveError};
-use wf_vcs::{GitCli, VcsError};
+use wf_vcs::{GitCli, GitIdentity, VcsError};
 
 use crate::command::CommandError;
 use crate::machine_config::{MachineConfig, MachineConfigError, SandboxConfig};
 use crate::{Daemon, Loaded, StorageClosed};
+
+/// Which commits of a submission have what the policy leaves out of the history, and how the agent
+/// takes it out.
+fn left_out_of_history(
+    commits: &[RefusedCommit],
+    base: CommitId,
+    principal: Option<&GitIdentity>,
+) -> String {
+    let mut text = String::from("these commits have what the policy leaves out of the history:");
+    for commit in commits {
+        let mut what = commit.in_message.clone();
+        if commit.by_agent {
+            what.push("made in the name of an agent".to_string());
+        }
+        text.push_str(&format!(
+            "\n- {} {}: {}",
+            commit.id.short(),
+            commit.subject,
+            what.join(", ")
+        ));
+    }
+    text.push_str("\nChange them, then submit again.");
+    if commits.iter().any(|commit| !commit.in_message.is_empty()) {
+        text.push_str(&format!(
+            " To reword: `git commit --amend` changes the last one; for earlier ones, `git reset \
+             --soft {base}` and commit the work again."
+        ));
+    }
+    if let Some(principal) = principal {
+        let variables: Vec<String> = principal
+            .environment()
+            .into_iter()
+            .map(|(variable, value)| format!("{variable}='{}'", value.replace('\'', "'\\''")))
+            .collect();
+        text.push_str(&format!(
+            " To give them the name of your principal: `{} git rebase --force-rebase --exec \
+             'git commit --amend --no-edit --reset-author' {base}`.",
+            variables.join(" ")
+        ));
+    }
+    text
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError {
@@ -71,6 +114,8 @@ pub enum SessionError {
     UnknownHarness(HarnessName),
     #[error("the workforce has no policy yet")]
     NoPolicy,
+    #[error(transparent)]
+    Store(#[from] wf_store::StoreError),
     #[error("the daemon stops")]
     Halted,
     #[error("the target is not where the log says yet")]
@@ -111,6 +156,31 @@ pub enum SessionError {
     Forge(#[from] wf_vcs::ForgeError),
     #[error("the branch does not contain the tip of `{target}`, which moved since it was rebased")]
     BehindTarget { target: String },
+    #[error("{}", left_out_of_history(.commits, *.base, .principal.as_ref()))]
+    LeftOutOfHistory {
+        commits: Vec<RefusedCommit>,
+        /// Whose name the commits must have, when some have an agent's.
+        principal: Option<GitIdentity>,
+        /// The commit of the target that the first of the work's commits is on.
+        base: CommitId,
+    },
+    #[error(
+        "the message for the target has what the policy leaves out of the history: {}",
+        .names.join(", ")
+    )]
+    LeftOutOfMessage { names: Vec<String> },
+    #[error(
+        "the policy lands work as one commit (`[merge] landing = \"squash\"`), which needs a message"
+    )]
+    NoCommitMessage,
+    #[error("the policy does not squash work into one commit, so nothing would use the message")]
+    UnusedCommitMessage,
+    #[error(
+        "`[commits] merge_signing = \"device\"` of the machine config signs with the key of this \
+         device, and the policy has the principal alone in the history (`[commits] attribution = \
+         \"principal\"`)"
+    )]
+    DeviceSignsForPrincipal,
     #[error("the checks of the submission are running")]
     ChecksRunning,
     #[error(transparent)]
@@ -176,6 +246,17 @@ impl SessionError {
             Self::BehindTarget { .. } => {
                 Some(Remedy::new("submit again to rebase it onto the new tip"))
             }
+            Self::LeftOutOfHistory { .. } => None,
+            Self::LeftOutOfMessage { .. } => Some(Remedy::new("reword it, then submit again")),
+            Self::NoCommitMessage => Some(Remedy::run(
+                "give the message of that commit",
+                "wf work submit --note \"<what the reviewer should know>\" \
+                 --message \"<commit message>\"",
+            )),
+            Self::UnusedCommitMessage => Some(Remedy::new("submit without --message")),
+            Self::DeviceSignsForPrincipal => Some(Remedy::new(
+                "set `merge_signing` to \"as_configured\" or \"unsigned\" in the machine config",
+            )),
             Self::ChecksRunning => Some(Remedy::new(
                 "end your turn; you are told when they are done",
             )),
@@ -187,6 +268,7 @@ impl SessionError {
             Self::NotBound
             | Self::UnknownAgent(_)
             | Self::NoPolicy
+            | Self::Store(_)
             | Self::Halted
             | Self::InTarget(_)
             | Self::MissingTarget(_)
@@ -228,6 +310,7 @@ impl SessionError {
             )
             | Self::NotBound
             | Self::NoPolicy
+            | Self::Store(_)
             | Self::Halted
             | Self::TargetMoving
             | Self::MissingTarget(_)
@@ -250,6 +333,11 @@ impl SessionError {
             | Self::Vcs(_)
             | Self::Forge(_)
             | Self::BehindTarget { .. }
+            | Self::LeftOutOfHistory { .. }
+            | Self::LeftOutOfMessage { .. }
+            | Self::NoCommitMessage
+            | Self::UnusedCommitMessage
+            | Self::DeviceSignsForPrincipal
             | Self::ChecksRunning
             | Self::DiskFullDuringCheck(_)
             | Self::MachineConfig(_)

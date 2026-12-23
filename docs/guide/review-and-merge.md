@@ -145,7 +145,9 @@ Once the last step approves, the daemon merges the reviewed commit into the targ
 policy's, `main` by default, or the one [the task or its bundle names](tasks.md#a-branch-other-than-main). It builds the merge commit,
 `Merge #k3f7ab: Parse durations in policy`, in wf's own repository and moves the branch there. Then it
 removes the agent's repository and the item's `wf/<item>` branch, and the item is done; what depended on
-it can start.
+it can start. The policy can have the work land as its own commits or as one squashed commit instead,
+and leave the item or the agent out of the history: see
+[What the history shows](policy.md#what-the-history-shows).
 
 `wf init` made wf's own repository, `~/.local/share/workforce/<workforce id>/git`, with only the
 target and the item branches, and gave your checkout its path as the remote `wf`, the upstream of the

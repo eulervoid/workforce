@@ -124,6 +124,7 @@ harnesses inherit it rather than the 256 a macOS terminal gives; it logs a warni
 | `<wf>/transcript-copies/` | copies of the transcripts of other devices' sessions, a cache |
 | `<wf>/snapshots/` | the snapshots of each task's work, committed or not (section 10; local, never synced) |
 | `<wf>/check/`, `check-logs/`, `checks-passed/` | the check worktree, logs, passes |
+| `<wf>/replay/` | the worktree in which commits are replayed on a target that moved, there only meanwhile (section 10) |
 | `<wf>/prepare-logs/` | the output of the machine config's `[prepare]` command, per session |
 | `<wf>/sandbox/`, `judges/`, `announced.json` | sandbox profiles, agent deciders, notified inbox entries |
 | `$XDG_CONFIG_HOME/workforce/config.toml` | the machine config (section 13) |
@@ -352,7 +353,7 @@ statement cannot be replayed into another workforce; an invite proof covers `wf/
 | 11 | `TaskMoved` | `task`, `to: TaskState`, `by_session: Option<SessionId>`, `because: Option<CommentId>` |
 | 12 | `TaskLinked` | `task`, `depends_on: SetChange<TaskId>` |
 | 13, 14 | `ItemArchived`, `ItemUnarchived` | `item`: a task or a bundle |
-| 15 | `Commented` | `item`, a task or a bundle (section 8, Items), `text`, `kind` (`Plain`, `Blocker`, `ChangeRequest`, `CheckFailure`), `resolves: Vec<CommentId>`, `step: Option<StepId>`, `lines: Option<LineAnchor>`, the lines of the diff it is about (section 11), `head: Option<CommitId>`, where the branch of the work session that comments was (section 10) |
+| 15 | `Commented` | `item`, a task or a bundle (section 8, Items), `text`, `kind` (`Plain`, `Blocker`, `ChangeRequest`, `CheckFailure`, `CommitMessage`), `resolves: Vec<CommentId>`, `step: Option<StepId>`, `lines: Option<LineAnchor>`, the lines of the diff it is about (section 11), `head: Option<CommitId>`, where the branch of the work session that comments was (section 10) |
 | 16 | `SessionStarted` | `agent`, `task`, `role`: `Work`, `Review{commit: Option, step: Option<name>}`, `Supervise`, `Diagnose` |
 | 17 | `SessionEnded` | `session`, `reason` (section 9), `because: Option<CommentId>`, the comment that says why, `head: Option<CommitId>`, where the branch of the work session was when it ended (section 10) |
 | 18 | `Reviewed` | `task`, `commit: Option` (none: submitted without commits), `verdict` (`Approve`, `RequestChanges`, `Escalate`), `because: Option<CommentId>`, `round_limit_reached: Option<u32>`, for a `RequestChanges` at the round limit of its level (section 10) |
@@ -1123,9 +1124,14 @@ Both work and review briefs say how to look up **why code is as it is**, before 
 something whose reason is not clear and not for every line: `wf blame <file>:<line>` tells the task
 behind a line, the reports of the session that wrote it and what the agent said as it did (section
 16). For what is no longer there, `git log` leads to a commit, the merge that brought it in names
-its task (`Merge #k3f7ab: ...`), and `wf task show` has the task's reports, submit notes and
+its task (`Merge #k3f7ab: ...`, unless the policy leaves tasks out of the history), and `wf task show` has the task's reports, submit notes and
 reviews; `wf task search --archived` finds tasks by words. So a session does not undo an earlier
 decision without knowing there was one.
+
+A work brief says what the policy leaves out of the history (section 10): which names and
+references do not go into commit messages, code and comments in it, and how the work lands, with
+`--message` in the command that submits when it is squashed. A review brief says the same of what it
+reviews, and that the message of the squashed commit is among the comments.
 
 Both work and review briefs say how to write a **draft task**: `wf task add --draft`, one for each
 thing, with a title that says what is wrong and a body that someone without the session's context
@@ -1429,7 +1435,8 @@ default for tasks).
   rebase stays stopped in the repository, the agent resolves the files and submits again, and
   `wf work submit` continues the rebase. A rebase left stopped when the turn ends is named in the
   next prompt. Once the rebase is through and the daemon has imported the commits, the session ends
-  `Submitted` and the task moves to `review`.
+  `Submitted` and the task moves to `review`. A submission with something the policy leaves out of
+  the history is refused too (*What the history names*, below).
 * Entries run in order, the steps of one at once. A review session records the name of the step it
   was started for, and its verdict counts for an open step of that name in the current entry. The
   status (`Awaiting{steps, approved}` with the steps of the entry still open and those that approved,
@@ -1511,9 +1518,10 @@ approved work, it shows as `merging` (section 8).
    claim holds it (below). Then sync with the other devices that are there and meet `[merge]
    requires` (5 s at most), so that a claim one of them wrote at the same time is seen, and go on
    only if this claim still holds.
-2. Build the merge with `git merge-tree --write-tree` on the target's tip in the log (below).
+2. Build the result with `git merge-tree --write-tree` on the target's tip in the log (below), or by
+   replaying the commits (*How work lands*).
 3. Run the policy's checks on that tree (below), unless they passed on it already.
-4. Commit it (`Merge #<task>: <title>`) with `git commit-tree`, and advance the target by
+4. Commit it as `[merge] landing` says, with `git commit-tree`, and advance the target by
    compare-and-swap with `git update-ref`, if the claim still holds. A target that moved meanwhile
    (a push of the principal, say) is tried again on top of the new tip (3 times, then one comment).
 5. Write `Merged{task, reviewed, commit, target, onto}`, remove the branch and the agent repository, move the
@@ -1525,8 +1533,42 @@ approved work, it shows as `merging` (section 8).
   No event ends a claim; a device writes one only when none holds the merge. Devices that reach each
   other therefore never merge the same task at once; only devices cut off from each other can.
 
+* **How work lands** (`[merge] landing`):
+  * `"merge"`: a merge commit, `Merge #<task>: <title>`, with the target's tip and the reviewed
+    commit as its parents.
+  * `"commits"`: the target is fast-forwarded to the agent's commits, and no commit is added. When
+    the target moved after the submission, the commits are first replayed on its tip with `git rebase
+    --merge` in the worktree `<wf>/replay`, and the checks run on the result; they keep their authors,
+    dates and messages. (`git replay` needs no worktree, but a newer git than wf asks for.)
+  * `"squash"`: one commit on the target's tip with the message the agent gave with `wf work submit
+    --message`, which is in the log as a comment of the kind `CommitMessage` right before the
+    submission's note, so the reviewer reads it and any device can merge. A submission without the
+    message is refused, and one that brings it under another `landing`. Work submitted before the
+    policy squashed has none, and lands with the message of its merge. The author is that of the last
+    commit of the work.
+* **Landed, and not in the log yet.** A squashed or replayed commit does not have the reviewed one in
+  its history. So the ref `refs/wf/landed/<reviewed commit>` is set to it in one transaction with
+  the target: a daemon that stops before it writes `Merged` finds there that the work landed, and as
+  what. It is removed once `Merged` is written, which names both. A merge that lost a fork is made
+  again from the reviewed commit, whatever `landing` says.
+* **What the history names.** `[merge] task_reference` and `[commits] attribution` each leave
+  something out of it:
+  * `task_reference = "included"`: the merge commit names the task as above, and a squashed one in the
+    trailer `Task: #<task>`. `"omitted"`: `Merge: <title>`, no trailer, and no reference to an item or
+    a comment, also not one the title has.
+  * `attribution = "agent"`: agents commit under their own name. `"principal"`: under the name and
+    email of the git config (*Commit identity and signatures*, below), and no mention of an agent.
+  * A submission is refused while a commit it brings, or its `--message`, has what is left out, with
+    the commits, what each has and how to change them: with `"omitted"` a reference that an item or
+    a comment of the workforce answers to, or the branch of the task; with `"principal"` an agent as
+    author or committer, a mention of one, or a `Co-Authored-By` trailer of a harness (an address
+    `noreply@`, or one named like the harness of an agent). `#123` of another tracker is no
+    reference and passes. The agent rewords: the daemon never changes a message it was given, as the
+    reviewer read it.
+  * Nothing that landed is rewritten, and commits submitted before the policy changed land with
+    the names and messages they have.
 * A **conflict** sends the task back to its open state with a comment naming the files; approved work
-  is never rewritten. The next session's submission rebases it.
+  is never resolved by the daemon. The next session's submission rebases it.
 * Any other failure, such as a signer of the merge commit that fails, leaves the task in `review`,
   shown as `merging` and marked `!`, to retry and waits on the principal until it merges: `wf inbox` (`cannot_merge`), `wf status`,
   `wf task show`, the dashboard and a notification say what failed and when it is tried again. It
@@ -1655,6 +1697,10 @@ reach each other (below). The origin's branches are the truth for the targets, a
   as when turning it on failed. A forge that cannot be asked is the fault of the machine below; one
   that refuses it (a repository that does not allow auto-merge, say) leaves the pull request
   waiting on the principal, with what the forge said, until it merges or auto-merge goes on.
+* **Not yet as the policy says of the history.** A submission is held to `task_reference`,
+  `attribution` and `landing` as in `local` mode, but the pull request does not follow them: its
+  branch and title name the task, its body who approved it, and auto-merge makes a merge commit.
+  *Planned:* it follows them.
 * `wf status` on a device that may make merges flags it when `gh` is missing there or has no
   account (`gh auth token` fails); it does not ask GitHub.
 * No checks run at the merge: the origin's decide. `[[merge.check]]` still runs at submission.
@@ -1934,7 +1980,10 @@ Every move of a target names the branch and the tip it moved from, so every devi
 
 * An agent commits as itself: the daemon sets `GIT_AUTHOR_NAME` and `GIT_COMMITTER_NAME` to
   `@principal/agent`, with the email of the git config. `SessionEnded` says which session made a
-  commit.
+  commit. With `[commits] attribution = "principal"` in the policy, name and email of authors and
+  committers are those of the git config of `<wf>/git`; a session does not start without them.
+* The commits the daemon makes, merges and squashed ones, and its replays have the committer the git
+  config names, whatever the environment the daemon was started in says.
 * Agents commit unsigned by default (`[commits] agent_signing`), so they never wait for a key the
   principal has to unlock; `as_configured` lets the git config decide. Git config reaches agents only
   through `GIT_CONFIG_*` variables.
@@ -1944,6 +1993,12 @@ Every move of a target names the branch and the tip it moved from, so every devi
   `ssh-keygen` with `<data>/keys/device-ssh`; `wf device allowed-signers` prints every bound device as
   `<handle>@<device name>` for `git verify-commit`. An SSH signature covers a blob starting with
   `SSHSIG` in namespace `git`, so it never collides with an event signature.
+* The signature of a device names the workforce, so `device` conflicts with `attribution =
+  "principal"`. `wf policy edit` and `apply` refuse such a policy on a machine that signs so; on
+  another, which the one who sets the policy cannot see, approved work is not merged and waits in
+  `wf inbox` as `cannot_merge`, with what to change. Neither is ignored.
+* A squashed commit and replayed ones are signed as merges are. Commits the target is fast-forwarded to
+  stay as the agent made them.
 * *Planned:* a signing key per session, readable only by its sandbox, with its public key in
   `SessionStarted`, so a commit's signature names the session, not just "some agent of the machine".
 
@@ -1956,7 +2011,7 @@ or a verdict, and what the working agent reports. There is no second kind of not
 struct Commented {
     item: ItemId,                   // the task or bundle it is on
     text: String,
-    kind: CommentKind,              // Plain | Blocker | ChangeRequest | CheckFailure
+    kind: CommentKind,              // Plain | Blocker | ChangeRequest | CheckFailure | CommitMessage
     resolves: Vec<CommentId>,       // blockers and change requests this comment resolves
     step: Option<StepId>,           // the step it is about: the hash of the step's text
     lines: Option<LineAnchor>,      // the lines of the diff of the item's work it is about
@@ -2654,15 +2709,17 @@ an old owner-signed policy written into a new event is refused and cannot roll t
 | `[[review]]` | `name`, `steps`: `{ name, requires, instructions }`, `"principal"` or a list of them that run at once, `max_rounds` (optional, positive; section 10) |
 | `[[recovery]]` | `name`, `steps`: `"retry"`, `{ agent = { requires = [...] } }` or `"principal"` (section 9) |
 | `[merge]` | `mode`: `"local"` (default) or `"origin"`, `target` (default `main`), `requires`: what the hardware of a device must offer for it to merge (default none: any device; section 10) |
+| `[merge]`, in both modes | `landing`: `"merge"` (default), `"commits"` or `"squash"`, what the target gets; `task_reference`: `"included"` (default) or `"omitted"`, whether the history names the task (section 10) |
+| `[commits]` | `attribution`: `"agent"` (default) or `"principal"`, whose name commits have (section 10) |
 | `[merge]`, `mode = "origin"` only | `repository`: the origin's, as git reaches it (a URL or `git@host:owner/repo.git`; required, not empty, no whitespace, no leading `-`), `auto_merge` (default `false`): whether wf turns on the origin's auto-merge for its pull requests |
 | `[[merge.check]]` | `name` (unique), `run` (argv, no shell, not empty), `timeout` (default 30m); in both modes |
 | `[claims]` | `lease` (default and least `3m`): how long a device may be silent before its claims can be taken over (section 9) |
 
 Validation: level and check names are unique, and `default` is reserved; `[tasks]` names existing
-levels; `[types]` is refused, pointing to `[tasks]`, and `[lanes]` and the `lane` of `[tasks]` are,
-pointing to the roles of agents; `repository` and `auto_merge` only with `mode = "origin"`, which
-needs `repository`. A policy that does not parse is refused when written, and flagged if it arrives
-(section 6).
+levels; `landing`, `task_reference` and `attribution` go together in every combination; `[types]` is
+refused, pointing to `[tasks]`, and `[lanes]` and the `lane` of `[tasks]` are, pointing to the roles
+of agents; `repository` and `auto_merge` only with `mode = "origin"`, which needs `repository`. A
+policy that does not parse is refused when written, and flagged if it arrives (section 6).
 
 Checks are the one place the policy names programs. They run what the branch contains, as agents
 already do, in the environment and `[sandbox]` the machine config gives agents, at submission and at

@@ -10,6 +10,7 @@ pub mod diff;
 mod forge;
 mod git;
 mod item_refs;
+mod landing;
 mod origin;
 pub mod signing;
 mod snapshot;
@@ -31,6 +32,7 @@ pub use blame::{BlamedLine, CommittedLine, blame_line};
 pub use forge::{Forge, ForgeError, GhCli, PullRequest};
 pub use git::{BRIDGE_DESCRIPTOR, GitCli, inherit_as_bridge};
 pub use item_refs::diverged_ref;
+pub use landing::GitIdentity;
 pub use origin::{ORIGIN, OriginPush};
 pub use snapshot::{
     LARGEST_FILE, Snapshot, adopt_snapshot_repository, latest_snapshot, record_snapshot,
@@ -179,6 +181,11 @@ pub enum VcsError {
         REMOTE
     )]
     NoRemote(PathBuf),
+    #[error("the git config of {} has no `{key}`", .repository.display())]
+    NotConfigured {
+        repository: PathBuf,
+        key: &'static str,
+    },
     #[error("the device does not have commit {}", .0.short())]
     Unserved(CommitId),
     /// The origin of merge mode `origin` could not be reached: the network, the credentials, or a
@@ -193,6 +200,10 @@ impl VcsError {
         match self {
             Self::DirtyCheckout(_) => Some(Remedy::new("commit or stash them first")),
             Self::NoRemote(_) => Some(Remedy::new("add wf's repository as that remote")),
+            Self::NotConfigured { key, .. } => Some(Remedy::run(
+                "set it for your account",
+                format!("git config --global {key} '<value>'"),
+            )),
             Self::TooOld { .. } => Some(Remedy::new("install a newer git")),
             Self::Spawn(_)
             | Self::Git { .. }
@@ -211,9 +222,15 @@ impl VcsError {
 pub enum Work {
     /// Not merged yet: `commit` changes the target from where it left it, `<target>...<commit>`.
     Unmerged { target: String, commit: CommitId },
-    /// Merged as `merge`, whose first parent is the target: what it brought in is
-    /// `<merge>^1 <merge>`, however far the target moved since. `commit` is the merged work.
-    Merged { merge: CommitId, commit: CommitId },
+    /// Merged as `merge`, the last commit the target got for it: what it brought in is
+    /// `<onto> <merge>`, however far the target moved since. `onto` is the tip of the target
+    /// before, `None` when the log does not say: then it is the first parent of `merge`. `commit`
+    /// is the merged work.
+    Merged {
+        merge: CommitId,
+        onto: Option<CommitId>,
+        commit: CommitId,
+    },
 }
 
 impl Work {
@@ -245,7 +262,8 @@ pub enum Pager {
 /// What happened when reviewed work was merged into the target branch.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MergeOutcome {
-    /// The target branch now points at the merge commit.
+    /// The target branch now points at `commit`: the merge commit, the squashed one, or the last
+    /// of the work's own.
     Merged { commit: CommitId },
     /// The work does not merge cleanly. The paths are the files in conflict.
     Conflict { paths: Vec<String> },
@@ -253,13 +271,41 @@ pub enum MergeOutcome {
     TargetMoved,
 }
 
-/// What merging work into the target branch makes, before anything is committed.
+/// How work goes onto the target branch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Landing {
+    /// As a merge commit with this message.
+    Merge { message: String },
+    /// As its own commits, replayed onto the target when it moved since they were made.
+    Commits,
+    /// As one commit with this message, by `author`.
+    Squash {
+        message: String,
+        author: SquashAuthor,
+    },
+}
+
+/// Who is the author of the one commit that squashed work lands as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SquashAuthor {
+    /// The author of the last commit of the work.
+    OfTheWork,
+    /// Whom the git config names.
+    AsConfigured,
+}
+
+/// What merging work into the target branch makes, before the target moves.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MergeTree {
     /// The work is in the target already, brought in by `commit`.
     Landed { commit: CommitId },
-    /// The work merges cleanly with the target at `base` into `tree`.
-    Clean { base: CommitId, tree: GitOid },
+    /// The work goes cleanly onto the target at `base`, which makes `tree`. `head` is the last
+    /// commit of the work: the work itself, or as it was replayed onto `base`.
+    Clean {
+        base: CommitId,
+        tree: GitOid,
+        head: CommitId,
+    },
     /// The work does not merge cleanly. The paths are the files in conflict.
     Conflict { paths: Vec<String> },
     /// The work is on a history of the target that was rewritten under it: it has none in common

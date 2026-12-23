@@ -394,7 +394,7 @@ impl LineAnchor {
     }
 }
 
-/// What a comment holds up until it is resolved.
+/// What a comment is for: most kinds hold something up until they are resolved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CommentKind {
     Plain,
@@ -406,15 +406,26 @@ pub enum CommentKind {
     /// result failed, one per failed run. Counted by [`State::failed_check_runs`](crate::state::State), and otherwise
     /// a change request.
     CheckFailure,
+    /// The message of the one commit the work lands as when the policy squashes, which the agent
+    /// gives as it submits. It holds up nothing.
+    CommitMessage,
 }
 
 impl CommentKind {
+    /// Whether the comment holds something up until another comment resolves it.
+    pub fn is_resolvable(self) -> bool {
+        match self {
+            CommentKind::Blocker | CommentKind::ChangeRequest | CommentKind::CheckFailure => true,
+            CommentKind::Plain | CommentKind::CommitMessage => false,
+        }
+    }
+
     /// Whether the comment asks the work to change before it is submitted: a change request,
     /// whoever wrote it.
     pub fn is_change_request(self) -> bool {
         match self {
             CommentKind::ChangeRequest | CommentKind::CheckFailure => true,
-            CommentKind::Plain | CommentKind::Blocker => false,
+            CommentKind::Plain | CommentKind::Blocker | CommentKind::CommitMessage => false,
         }
     }
 
@@ -423,6 +434,7 @@ impl CommentKind {
             CommentKind::Plain => "comment",
             CommentKind::Blocker => "blocker",
             CommentKind::ChangeRequest | CommentKind::CheckFailure => "change_request",
+            CommentKind::CommitMessage => "commit_message",
         }
     }
 

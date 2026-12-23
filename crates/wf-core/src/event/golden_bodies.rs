@@ -120,7 +120,7 @@ fn a_new_golden_event_comes_with_a_new_fold_version() {
     );
 }
 
-const GOLDEN_FIXTURE: (u32, &str) = (4, "lykjokosf5jc4vce72tqha5xx24myrktx5gelgfudm2bzosukaga");
+const GOLDEN_FIXTURE: (u32, &str) = (5, "y6ay373dxtg7go5qkewh5fp36v2gz73bnxwzgmzt24gqhgfvxksa");
 
 fn bodies() -> Vec<EventBody> {
     let principal = PrincipalSigner::from_bytes(&[1; 32]).unwrap();
@@ -260,6 +260,10 @@ fn bodies() -> Vec<EventBody> {
                 quote: "+fn f() {}".into(),
             }),
             head: Some(commit),
+        }),
+        EventBody::Commented(Commented {
+            kind: CommentKind::CommitMessage,
+            ..Commented::plain(item.into(), "Parse durations")
         }),
         EventBody::SessionStarted(SessionStarted {
             agent: agent.clone(),

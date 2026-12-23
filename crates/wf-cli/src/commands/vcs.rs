@@ -71,7 +71,17 @@ pub(crate) fn item_work(
     if let (Some(ReviewStatus::Merged { commit: merge }), Some((Some(commit), _))) =
         (workspace.state().review_status(id), submission)
     {
-        return Ok(wf_vcs::Work::Merged { merge, commit });
+        let task = workspace.state().task_including_archived(id);
+        let onto = task
+            .into_iter()
+            .flat_map(|task| task.merges())
+            .find(|recorded| recorded.commit == merge)
+            .and_then(|recorded| recorded.onto);
+        return Ok(wf_vcs::Work::Merged {
+            merge,
+            onto,
+            commit,
+        });
     }
     let target = target(workspace, id)?;
     let branch_work = git.branch_work(id, &target)?;

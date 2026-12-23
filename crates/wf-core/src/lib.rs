@@ -15,6 +15,7 @@ mod error_chain;
 pub mod event;
 mod fold;
 pub mod graph;
+pub mod history;
 pub mod hlc;
 pub mod hold;
 pub mod id;

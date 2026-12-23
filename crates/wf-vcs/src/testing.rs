@@ -17,6 +17,9 @@ pub fn git_in(directory: &Path, args: &[&str]) -> String {
         .current_dir(directory)
         .env_remove("GIT_DIR")
         .env_remove("GIT_CONFIG_COUNT")
+        // A session's own, which would win over the config of the test repository.
+        .env_remove("GIT_AUTHOR_NAME")
+        .env_remove("GIT_COMMITTER_NAME")
         .output()
         .unwrap();
     assert!(

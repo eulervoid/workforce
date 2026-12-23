@@ -81,6 +81,9 @@ pub(super) fn activity_entry(
                     parts.push(paint(theme::text_bold(), "commented"))
                 }
                 CommentKindView::Comment => {}
+                CommentKindView::CommitMessage => {
+                    parts.push(paint(theme::text_bold(), "wrote the commit message"))
+                }
             }
             if !comment.resolves.is_empty() {
                 parts.push(paint(
@@ -169,7 +172,7 @@ pub(super) fn comment_marker(kind: CommentKindView) -> &'static str {
     match kind {
         CommentKindView::Blocker => "⧗",
         CommentKindView::ChangeRequest => "△",
-        CommentKindView::Comment => "",
+        CommentKindView::Comment | CommentKindView::CommitMessage => "",
     }
 }
 
@@ -178,6 +181,7 @@ pub(super) fn comment_kind_label(kind: CommentKindView) -> &'static str {
         CommentKindView::Comment => "comment",
         CommentKindView::Blocker => "blocker",
         CommentKindView::ChangeRequest => "change request",
+        CommentKindView::CommitMessage => "commit message",
     }
 }
 

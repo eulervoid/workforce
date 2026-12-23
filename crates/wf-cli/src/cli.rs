@@ -407,6 +407,11 @@ pub enum WorkCommand {
         /// What the next reader should know.
         #[arg(long)]
         note: Option<String>,
+        /// The message of the one commit the work lands as, for a policy with
+        /// `landing = "squash"`: a subject, an empty line and why. The history keeps it, so it
+        /// says what the change does, not how the work went.
+        #[arg(long)]
+        message: Option<String>,
     },
     /// Give up: end the session so the item can be picked up again.
     Release {

@@ -291,6 +291,7 @@ pub fn fetch_target_only(checkout: &Path, target: &str) -> Result<(), VcsError> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Landing;
     use crate::testing::{TestRepository, git_in};
     use crate::{Import, ImportMode, item_branch};
     use wf_core::id::TaskId;
@@ -599,7 +600,7 @@ mod tests {
         let bare =
             GitCli::create_bare_repository(&path, "main", Some(&checkout), Upstream::Wf).unwrap();
         let work = bare.branch_head(&item_branch).unwrap();
-        let MergeTree::Clean { base, tree } = bare
+        let MergeTree::Clean { base, tree, .. } = bare
             .merge_tree("main", work, &std::collections::BTreeSet::new())
             .unwrap()
         else {
@@ -611,19 +612,39 @@ mod tests {
         let own = repo.commit(&checkout, "own");
         git_in(&checkout, &["push", "--quiet"]);
         let outcome = bare
-            .commit_merge("main", base, tree, work, "Merge", &CommitSigning::Unsigned)
+            .land(
+                "main",
+                base,
+                tree,
+                work,
+                work,
+                &Landing::Merge {
+                    message: "Merge".into(),
+                },
+                &CommitSigning::Unsigned,
+            )
             .unwrap();
         assert_eq!(outcome, MergeOutcome::TargetMoved);
         assert_eq!(bare.branch_head("main").unwrap(), own);
 
-        let MergeTree::Clean { base, tree } = bare
+        let MergeTree::Clean { base, tree, .. } = bare
             .merge_tree("main", work, &std::collections::BTreeSet::new())
             .unwrap()
         else {
             panic!("the work merges cleanly");
         };
         let MergeOutcome::Merged { commit } = bare
-            .commit_merge("main", base, tree, work, "Merge", &CommitSigning::Unsigned)
+            .land(
+                "main",
+                base,
+                tree,
+                work,
+                work,
+                &Landing::Merge {
+                    message: "Merge".into(),
+                },
+                &CommitSigning::Unsigned,
+            )
             .unwrap()
         else {
             panic!("the target did not move");

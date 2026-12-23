@@ -321,7 +321,7 @@ impl Daemon {
                 .await??
         };
         let failed = match made {
-            MergeTree::Clean { base, tree } => {
+            MergeTree::Clean { base, tree, .. } => {
                 self.check_merge(
                     workforce,
                     loaded,
