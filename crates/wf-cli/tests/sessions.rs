@@ -901,6 +901,216 @@ wf work submit
     assert!(said.contains("ada@"), "{said}");
 }
 
+/// Sets keys of `[merge]` in the policy, and `[commits] attribution`.
+fn history_policy(world: &World, merge: &str, attribution: &str) {
+    let policy = world.wf.run(&["policy", "show"]);
+    let source = policy.replace("[merge]\n", &format!("[merge]\n{merge}"))
+        + &format!("\n[commits]\nattribution = \"{attribution}\"\n");
+    let path = world.wf.root.path().join("history-policy.toml");
+    std::fs::write(&path, source).unwrap();
+    world.wf.run(&["policy", "apply", path.to_str().unwrap()]);
+}
+
+#[test]
+fn a_policy_without_agents_in_the_history_is_refused_where_merges_have_the_device_signature() {
+    let wf = Sandbox::new();
+    init_repository(&wf.repository);
+    wf.run(&["init", "--name", "demo"]);
+    let config = wf.root.path().join("config/workforce");
+    std::fs::create_dir_all(&config).unwrap();
+    let config = config.join("config.toml");
+    std::fs::write(&config, "[commits]\nmerge_signing = \"device\"\n").unwrap();
+    let before = wf.run(&["policy", "show"]);
+    let policy = wf.root.path().join("policy.toml");
+    let source = format!("{before}\n[commits]\nattribution = \"principal\"\n");
+    std::fs::write(&policy, &source).unwrap();
+    let apply = ["policy", "apply", policy.to_str().unwrap()];
+    let refused = wf.fail(&apply);
+    assert!(refused.contains("merge_signing"), "{refused}");
+    assert_eq!(wf.run(&["policy", "show"]), before);
+
+    std::fs::write(&config, "[commits]\nmerge_signing = \"unsigned\"\n").unwrap();
+    wf.run(&apply);
+    assert_eq!(wf.run(&["policy", "show"]), source);
+}
+
+/// The author, the committer and the message of each commit on the target after `base`, the
+/// oldest first.
+fn landed_since(world: &World, base: &str) -> Vec<String> {
+    let range = format!("{base}..main");
+    let format = "--format=%an|%cn|%B%x00";
+    git_in(&world.bare(), &["log", "--reverse", format, &range])
+        .split('\0')
+        .map(|commit| commit.trim().to_string())
+        .filter(|commit| !commit.is_empty())
+        .collect()
+}
+
+fn main_of(world: &World) -> String {
+    git_in(&world.bare(), &["rev-parse", "main"])
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn work_that_lands_as_its_commits_is_the_target_itself_and_is_still_known_as_the_tasks() {
+    let script = "\
+sh echo one > one.txt && git add one.txt && git commit -q -m \"add one\"
+sh echo two > two.txt && git add two.txt && git commit -q -m \"add two\"
+wf work submit
+";
+    let world = World::new(script).await;
+    history_policy(&world, "landing = \"commits\"\n", "agent");
+    let base = main_of(&world);
+    let item = world.wf.add(&["--title", "Count to two"]);
+    start_session(&world, &item);
+    let session = world.ended_session().await;
+    assert_eq!(session["status"], "submitted", "{session}");
+    world
+        .wait("the merge", |world| world.item(&item)["state"] == "done")
+        .await;
+    assert_eq!(main_of(&world), session["commit"].as_str().unwrap());
+    assert_eq!(
+        landed_since(&world, &base),
+        [
+            "@ada/coder|@ada/coder|add one",
+            "@ada/coder|@ada/coder|add two"
+        ]
+    );
+    let diff = world.wf.run(&["task", "diff", short(&item)]);
+    assert!(diff.contains("+one") && diff.contains("+two"), "{diff}");
+    world.pull();
+    for file in ["one.txt:1", "two.txt:1"] {
+        let line = world.wf(&["blame", file]);
+        assert_eq!(line["origin"]["kind"], "merged", "{line}");
+        assert_eq!(line["task"]["title"], "Count to two", "{line}");
+    }
+    let before = world.wf(&["blame", ".workforce.toml:1"]);
+    assert_eq!(before["origin"]["kind"], "outside_wf", "{before}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn squashed_work_has_the_message_the_agent_gives_when_it_submits() {
+    let script = "\
+sh echo one > one.txt && git add one.txt && git commit -q -m \"wip\"
+sh echo two > two.txt && git add two.txt && git commit -q -m \"more wip\"
+sh \"$WF_BIN\" work submit --note done > \"$XDG_DATA_HOME/refused\" 2>&1
+sh \"$WF_BIN\" work submit --note done --message \"$(printf 'Count to two\\n\\nOne was not enough.')\"
+";
+    let world = World::new(script).await;
+    history_policy(&world, "landing = \"squash\"\n", "agent");
+    let base = main_of(&world);
+    let item = world.wf.add(&["--title", "Counting"]);
+    start_session(&world, &item);
+    assert_eq!(world.ended_session().await["status"], "submitted");
+    let refused = std::fs::read_to_string(world.wf.data.join("refused")).unwrap();
+    assert!(refused.contains("--message"), "{refused}");
+    world
+        .wait("the merge", |world| world.item(&item)["state"] == "done")
+        .await;
+    assert_eq!(
+        landed_since(&world, &base),
+        [format!(
+            "@ada/coder|Test|Count to two\n\nOne was not enough.\n\nTask: #{}",
+            short(&item)
+        )]
+    );
+    let written: Vec<(String, String)> = comments(&world.item(&item))
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|comment| {
+            let text = |key: &str| comment[key].as_str().unwrap().to_string();
+            (text("kind"), text("text"))
+        })
+        .collect();
+    let expected = [
+        ("commit_message", "Count to two\n\nOne was not enough."),
+        ("comment", "done"),
+    ]
+    .map(|(kind, text)| (kind.to_string(), text.to_string()));
+    assert_eq!(written, expected);
+    let diff = world.wf.run(&["task", "diff", short(&item)]);
+    assert!(diff.contains("+one") && diff.contains("+two"), "{diff}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_history_that_names_neither_wf_nor_its_tasks_refuses_commits_that_do() {
+    let script = "\
+sh echo hi > hello.txt && git add hello.txt && git commit -q -m \"add hello for #{item}\" -m \"Fixes #123\"
+sh git commit -q --allow-empty -m \"by an agent\" --author \"@ada/coder <ada@example.com>\" -m \"Co-Authored-By: Claude <noreply@anthropic.com>\"
+sh \"$WF_BIN\" work submit > \"$XDG_DATA_HOME/refused\" 2>&1
+sh git reset -q --soft HEAD~2 && git commit -q -m \"add hello\" -m \"Fixes #123\"
+wf work submit
+";
+    let world = World::new(script).await;
+    history_policy(&world, "task_reference = \"omitted\"\n", "principal");
+    let base = main_of(&world);
+    let item = world.wf.add(&["--title", "Add hello"]);
+    start_session(&world, &item);
+    let session = world.ended_session().await;
+    assert_eq!(session["status"], "submitted", "{session}");
+    let refused = std::fs::read_to_string(world.wf.data.join("refused")).unwrap();
+    for told in [
+        format!("#{}", short(&item)).as_str(),
+        "add hello for",
+        "by an agent",
+        "Co-Authored-By",
+        "git reset",
+        "--reset-author",
+    ] {
+        assert!(refused.contains(told), "{told}: {refused}");
+    }
+    assert!(!refused.contains("`#123`"), "{refused}");
+    world
+        .wait("the merge", |world| world.item(&item)["state"] == "done")
+        .await;
+    assert_eq!(
+        landed_since(&world, &base),
+        [
+            "Test|Test|add hello\n\nFixes #123",
+            "Test|Test|Merge: Add hello"
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_machine_that_signs_merges_with_its_device_key_cannot_leave_wf_out_of_the_history() {
+    let script = "\
+sh echo hi > hello.txt && git add hello.txt && git commit -q -m \"add hello\"
+wf work submit
+";
+    let world = World::new(script).await;
+    history_policy(&world, "", "principal");
+    // Set after the policy, as on another machine than the one that set the policy.
+    world.machine_config("[commits]\nmerge_signing = \"device\"\n");
+    let base = main_of(&world);
+    let item = world.wf.add(&["--title", "Add hello"]);
+    start_session(&world, &item);
+    assert_eq!(world.ended_session().await["status"], "submitted");
+    world
+        .wait("the conflict in the inbox", |world| {
+            inbox(world).iter().any(|entry| {
+                entry["kind"] == "cannot_merge"
+                    && entry["what"]
+                        .as_str()
+                        .is_some_and(|what| what.contains("merge_signing"))
+            })
+        })
+        .await;
+    assert_eq!(main_of(&world), base, "nothing is merged");
+
+    world.machine_config("[commits]\nmerge_signing = \"unsigned\"\n");
+    world
+        .wait("the merge", |world| world.item(&item)["state"] == "done")
+        .await;
+    assert_eq!(
+        landed_since(&world, &base),
+        [
+            "Test|Test|add hello".to_string(),
+            format!("Test|Test|Merge #{}: Add hello", short(&item))
+        ]
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn packing_and_collecting_garbage_in_either_repository_changes_nothing() {
     let script = "\
