@@ -122,6 +122,8 @@ pub enum SessionError {
     TargetMoving,
     #[error("there is no branch {0}, the target of the task, yet: `wf inbox` says what to do")]
     MissingTarget(BranchName),
+    #[error("{0}, the target of the task, has not arrived yet")]
+    AwaitingTarget(BranchName),
     #[error("{0} is the target of no task that is not finished, nor the policy's")]
     NotATarget(BranchName),
     #[error("{} is not in wf's repository", .0.short())]
@@ -285,6 +287,7 @@ impl SessionError {
             | Self::Halted
             | Self::InTarget(_)
             | Self::MissingTarget(_)
+            | Self::AwaitingTarget(_)
             | Self::NotATarget(_)
             | Self::UnknownItem(_)
             | Self::Starting(..)
@@ -327,6 +330,7 @@ impl SessionError {
             | Self::Halted
             | Self::TargetMoving
             | Self::MissingTarget(_)
+            | Self::AwaitingTarget(_)
             | Self::NotATarget(_)
             | Self::UnknownCommit(_)
             | Self::InTarget(_)

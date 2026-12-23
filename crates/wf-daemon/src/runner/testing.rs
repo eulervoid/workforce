@@ -324,7 +324,10 @@ impl Scene {
     pub(super) async fn follow(&self) -> Option<CommitId> {
         match self.follow_target("main").await {
             TargetAt::Tip { at } => Some(at),
-            TargetAt::Elsewhere | TargetAt::Unrelated { .. } | TargetAt::Missing => None,
+            TargetAt::Elsewhere
+            | TargetAt::Awaited
+            | TargetAt::Unrelated { .. }
+            | TargetAt::Missing => None,
         }
     }
 

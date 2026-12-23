@@ -500,7 +500,7 @@ async fn call(
                 None => SessionRole::Work,
             };
             let session = daemon
-                .start_session(workforce, loaded, agent, item, role)
+                .start_session_by_hand(workforce, loaded, agent, item, role)
                 .await
                 .map_err(|error| Failure::of(&error))?;
             reply(session)

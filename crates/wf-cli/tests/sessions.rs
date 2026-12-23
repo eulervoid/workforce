@@ -1145,6 +1145,30 @@ async fn squashed_work_merged_by_pull_request_leaves_no_trace_of_wf_at_the_origi
     merged_by_pull_request_without_a_trace("squash").await;
 }
 
+/// The origin cannot be reached when the task is written, so its target is fetched only later.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_auto_agent_starts_once_the_target_of_its_task_came_from_the_origin() {
+    let (mut setup, origin) = without_trace("commits", MergedBy::Origin);
+    setup.intervals.ask_origin = Duration::from_millis(200);
+    let away = origin.with_extension("away");
+    std::fs::rename(&origin, &away).unwrap();
+    let world = setup.start_daemon().await;
+    world.daemon().use_forge(Arc::new(FakeForge::default()));
+    world.automate("coder", "work");
+    add_to_own_branch(&world);
+    world
+        .wait("the dispatcher to leave the task", |world| {
+            let waits = format!("waits for its target {OWN_BRANCH} to arrive");
+            world.log.after(0).contains(&waits)
+        })
+        .await;
+    assert!(world.sessions().is_empty());
+
+    std::fs::rename(&away, &origin).unwrap();
+    assert_eq!(world.ended_session().await["status"], "submitted");
+    assert_eq!(world.sessions().len(), 1);
+}
+
 /// The branch the work without a trace goes into.
 const OWN_BRANCH: &str = "durations";
 
@@ -1178,13 +1202,7 @@ async fn merged_by_pull_request_without_a_trace(landing: &str) {
     let forge = Arc::new(FakeForge::default());
     world.daemon().use_forge(forge.clone());
     let item = add_to_own_branch(&world);
-    // The daemon fetches the branch once a task goes into it.
     let own_branch = format!("refs/heads/{OWN_BRANCH}");
-    world
-        .wait("the branch to come from the origin", |world| {
-            refs_of(&world.bare()).contains(&own_branch)
-        })
-        .await;
     start_session(&world, &item);
     world.ended_session().await;
     world

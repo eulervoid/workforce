@@ -1939,6 +1939,10 @@ Every move of a target names the branch and the tip it moved from, so every devi
   keeps it as a fault of its device, and `wf inbox` (`missing_target`), `wf status` and the dashboard
   say what to run, `git push wf <target>` or `git push origin <target>`; a notification waits 60 s, as the
   branch is often pushed right after the task is written. The work goes on once the branch is there.
+* **A target still to arrive.** Before the first fetch of a target from the origin, or while the commit
+  a move names for it is on its way, no session starts on its tasks either, which is no failed start and
+  no fault. The dispatcher starts them once the branch is there; `wf session start` waits up to 10 s
+  for that first fetch, then is refused.
 
 * **Moves.** A merge writes `Merged{.., onto}`; a push of the principal to `wf` is written by the
   daemon of the device pushed to as `TargetMoved{target, commit, onto}`, and in merge mode `origin` a move

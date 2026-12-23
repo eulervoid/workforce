@@ -372,7 +372,7 @@ impl Daemon {
                     .follow_target(workforce, loaded, &target_branch)
                     .await?
                 {
-                    TargetAt::Missing => return Ok(()),
+                    TargetAt::Missing | TargetAt::Awaited => return Ok(()),
                     TargetAt::Tip { at } => at,
                     TargetAt::Unrelated { branch, .. } => branch,
                     TargetAt::Elsewhere => {

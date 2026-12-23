@@ -389,6 +389,9 @@ async fn dispatch_once(
                     commit.short()
                 );
                 waiting.insert(item);
+            } else if let Err(SessionError::AwaitingTarget(target)) = &started {
+                tracing::info!("#{} waits for its target {target} to arrive", item.short());
+                waiting.insert(item);
             } else if let Err(SessionError::MissingTarget(_)) = &started {
                 // The inbox says so. The pass after the target came starts it.
                 waiting.insert(item);
