@@ -605,13 +605,13 @@ fn the_edit_menu_of_a_task_takes_it_out_of_its_bundle_and_puts_it_back() {
     let shown = screen(&mut planned.app, 72, 24);
     let line = shown
         .lines()
-        .find(|line| line.contains("9  bundle"))
+        .find(|line| line.contains("8  bundle"))
         .unwrap();
     assert!(
         line.contains(&format!("#{} Several principals", planned.bundle.short())),
         "{line}"
     );
-    planned.press(KeyCode::Char('9'));
+    planned.press(KeyCode::Char('8'));
     // The live bundles, then none; it starts on the task's.
     let shown = screen(&mut planned.app, 72, 24);
     assert!(shown.contains("bundle of #"), "{shown}");
@@ -628,7 +628,7 @@ fn the_edit_menu_of_a_task_takes_it_out_of_its_bundle_and_puts_it_back() {
     );
     assert!(screen(&mut planned.app, 72, 24).contains("no_bundle (1)"));
     planned.press(KeyCode::Char('E'));
-    planned.press(KeyCode::Char('9'));
+    planned.press(KeyCode::Char('8'));
     planned.press(KeyCode::Char('k'));
     planned.press(KeyCode::Enter);
     assert_eq!(

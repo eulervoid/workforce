@@ -7,8 +7,9 @@ use serde::Serialize;
 use wf_core::autonomy::Autonomy;
 use wf_core::event::{AgentDefined, DeviceProfile, Genesis};
 use wf_core::identity::{DeviceSigner, MemberSeed, PrincipalSigner, Signed};
-use wf_core::name::{Handle, LaneName};
+use wf_core::name::Handle;
 use wf_core::policy::{DEFAULT_POLICY_TOML, Policy};
+use wf_core::session::AgentRoles;
 use wf_daemon::client::DaemonClient;
 use wf_daemon::founding::Founding;
 
@@ -107,7 +108,7 @@ pub(super) fn init(
             model: setup.model.clone(),
             instructions: None,
             capabilities: Vec::new(),
-            lanes: vec![LaneName::new("default")?],
+            roles: AgentRoles::default(),
             autonomy,
         });
         let model = setup.model.as_deref().unwrap_or("its default model");

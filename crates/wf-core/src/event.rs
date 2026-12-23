@@ -17,13 +17,13 @@ use crate::identity::{
 };
 use crate::item::{BundleState, Priority, TaskState};
 use crate::name::{
-    AgentName, CommandName, Handle, HarnessName, Label, LaneName, NameError, RecoveryLevelName,
-    Requirement, ReviewLevelName,
+    AgentName, CommandName, Handle, HarnessName, Label, NameError, RecoveryLevelName, Requirement,
+    ReviewLevelName,
 };
-use crate::session::{CommitId, EndReason, SessionRole, Verdict};
+use crate::session::{AgentRoles, CommitId, EndReason, SessionRole, Verdict};
 use crate::usage::{ToolTime, Usage};
 
-pub const EVENT_VERSION: u16 = 5;
+pub const EVENT_VERSION: u16 = 6;
 
 /// Longer events are refused at admission, so every event fits a sync frame with room to spare.
 pub const MAX_EVENT_LEN: usize = 1024 * 1024;
@@ -83,7 +83,8 @@ pub struct AgentDefined {
     pub harness: HarnessName,
     pub model: Option<String>,
     pub capabilities: Vec<Requirement>,
-    pub lanes: Vec<LaneName>,
+    /// The kinds of session the dispatcher starts it for.
+    pub roles: AgentRoles,
     pub autonomy: Autonomy,
     /// What the agent is told in every brief, before the item: how its owner wants it to work.
     pub instructions: Option<String>,
@@ -187,7 +188,6 @@ pub struct TaskCreated {
     pub title: String,
     pub body: String,
     pub priority: Option<Priority>,
-    pub lane: Option<LaneName>,
     pub labels: Vec<Label>,
     pub requires: Vec<Requirement>,
     /// The review level of the item; `None` for the policy's for tasks.
@@ -208,7 +208,6 @@ pub enum Change {
     Title(String),
     Body(String),
     Priority(Option<Priority>),
-    Lane(Option<LaneName>),
     Labels(SetChange<Label>),
     Requires(SetChange<Requirement>),
     ReviewLevel(Option<ReviewLevelName>),
@@ -1171,7 +1170,7 @@ mod tests {
     }
 
     const GOLDEN_LEN: usize = 343;
-    const GOLDEN_ID: &str = "gzprikarvidfaj4eixxrj3eherggx422dknn67px553l6rc6rvza";
+    const GOLDEN_ID: &str = "iso6ewpnu2rtim75crvuzopyq6laif27pk6gk2asddmt4du7qtoq";
 
     #[test]
     fn round_trips_and_verifies() {

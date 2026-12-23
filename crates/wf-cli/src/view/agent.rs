@@ -4,7 +4,7 @@
 use serde::Serialize;
 use wf_core::event::{AgentDefined, Event};
 use wf_core::identity::{AgentId, DeviceKey};
-use wf_core::session::Session;
+use wf_core::session::{AgentRole, Session};
 use wf_core::state::{AgentChange, State};
 use wf_core::stats::AgentStats;
 
@@ -141,8 +141,9 @@ fn changes(before: &AgentDefined, after: &AgentDefined) -> String {
             None => "left the model to the harness".to_string(),
         });
     }
-    if before.lanes != after.lanes {
-        changes.push(format!("set the lanes to {}", list(&after.lanes)));
+    if before.roles != after.roles {
+        let roles: Vec<AgentRole> = after.roles.iter().collect();
+        changes.push(format!("set its roles to {}", list(&roles)));
     }
     if before.capabilities != after.capabilities {
         changes.push(format!(

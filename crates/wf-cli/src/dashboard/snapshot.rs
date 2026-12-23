@@ -535,7 +535,6 @@ impl Snapshot {
                     TaskGrouping::State
                     | TaskGrouping::Readiness
                     | TaskGrouping::Label
-                    | TaskGrouping::Lane
                     | TaskGrouping::Priority => Vec::new(),
                 };
                 (items, bundles)

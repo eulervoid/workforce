@@ -19,7 +19,7 @@ fn titles(items: &Value) -> Vec<String> {
 }
 
 #[test]
-fn items_are_listed_by_label_lane_and_priority() {
+fn items_are_listed_by_label_and_priority() {
     let wf = Sandbox::new();
     wf.run(&["init", "--name", "demo"]);
     wf.add(&[
@@ -31,11 +31,6 @@ fn items_are_listed_by_label_lane_and_priority() {
         "bug",
     ]);
     wf.add(&["--title", "Later", "--priority", "P3"]);
-    let policy = wf.run(&["policy", "show"]);
-    let file = wf.repository.join("policy.toml");
-    std::fs::write(&file, format!("{policy}\n[lanes.docs]\n")).unwrap();
-    wf.run(&["policy", "apply", file.to_str().unwrap()]);
-    wf.add(&["--title", "Summary", "--lane", "docs"]);
     assert_eq!(
         titles(&wf.json(&["task", "list", "--label", "bug"])),
         ["Urgent fix"]
@@ -44,12 +39,6 @@ fn items_are_listed_by_label_lane_and_priority() {
         titles(&wf.json(&["task", "list", "--priority", "P3"])),
         ["Later"]
     );
-    assert_eq!(
-        titles(&wf.json(&["task", "list", "--lane", "docs"])),
-        ["Summary"]
-    );
-    let error = wf.fail(&["task", "list", "--lane", "nowhere"]);
-    assert!(error.contains("valid: `default`, `docs`"), "{error}");
     let error = wf.fail(&["task", "list", "--state", "nowhere"]);
     assert!(error.contains("draft, open, active"), "{error}");
     let draft = wf.add(&["--title", "Think first", "--draft"]);
@@ -330,7 +319,6 @@ fn the_demo_script_works_end_to_end() {
         "state",
         "priority",
         "labels",
-        "lane",
         "steps",
         "body",
         "depends_on",
@@ -507,14 +495,37 @@ fn agents_and_policy() {
         "codex",
         "--capability",
         "rust",
-        "--lane",
-        "default",
+        "--role",
+        "supervise",
+        "--role",
+        "review",
     ]);
     assert!(
         wf.fail(&["agent", "add", "reviewer", "--harness", "codex"])
             .contains("already exists")
     );
     wf.run(&["agent", "edit", "reviewer", "--model", "big"]);
+    let agents = wf.json(&["agent", "list"]);
+    assert_eq!(
+        agents[0]["roles"],
+        serde_json::json!(["review", "supervise"])
+    );
+    wf.run(&["agent", "edit", "reviewer", "--role", "diagnose"]);
+    let shown = wf.run(&["agent", "show", "reviewer"]);
+    assert!(shown.contains("takes diagnose · can rust"), "{shown}");
+    assert!(shown.contains("set its roles to diagnose"), "{shown}");
+    assert!(
+        wf.fail(&["agent", "edit", "reviewer", "--role", "cook"])
+            .contains("one of work, review, supervise, diagnose")
+    );
+    wf.run(&["agent", "add", "coder", "--harness", "codex"]);
+    let agents = wf.json(&["agent", "list"]);
+    assert_eq!(agents[0]["id"], "@ada/coder");
+    assert_eq!(
+        agents[0]["roles"],
+        serde_json::json!(["work", "review", "diagnose"])
+    );
+    wf.run(&["agent", "remove", "coder"]);
     let agents = wf.json(&["agent", "list"]);
     assert_eq!(agents[0]["id"], "@ada/reviewer");
     assert_eq!(agents[0]["model"], "big");
@@ -552,9 +563,7 @@ fn agents_and_policy() {
     let crash = wf.add(&["--title", "crash"]);
     assert_eq!(wf.json(&["task", "show", short(&crash)])["review"], "none");
 
-    let old = format!(
-        "{policy}\n[types.task]\nlane = \"default\"\ninitial = \"open\"\nstates = [\"open\"]\n"
-    );
+    let old = format!("{policy}\n[types.task]\ninitial = \"open\"\nstates = [\"open\"]\n");
     std::fs::write(&file, old).unwrap();
     assert!(
         wf.fail(&["policy", "apply", file.to_str().unwrap()])
@@ -562,6 +571,10 @@ fn agents_and_policy() {
     );
 
     for (typo, refused) in [
+        (
+            format!("{policy}\n[lanes.default]\n"),
+            "`wf agent edit <agent> --role <role>`",
+        ),
         (
             format!("{policy}\n[claim]\nlease = \"5m\"\n"),
             "`claim`; did you mean `claims`?",
@@ -2651,9 +2664,6 @@ fn archived_tasks_are_filtered_and_grouped_as_live_ones() {
         let live = wf.json(&[&["task", "list"][..], &filter].concat());
         assert_eq!(live, serde_json::json!([]), "{filter:?}");
     }
-    // Neither names a lane, so both are in the policy's for tasks.
-    let in_lane = wf.json(&["task", "list", "--archived", "--lane", "default"]);
-    assert_eq!(titles(&in_lane).len(), 2);
 
     let groups = wf.json(&["task", "list", "--archived", "--group-by", "label"]);
     let names: Vec<&str> = (groups.as_array().unwrap().iter())

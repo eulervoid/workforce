@@ -46,7 +46,7 @@ fn workforce_with_a_task(fixture: &Fixture) -> (Vec<Event>, TaskId) {
         model: None,
         instructions: None,
         capabilities: vec![],
-        lanes: vec![],
+        roles: Default::default(),
         autonomy: Default::default(),
     });
     let defined = fixture.apply(&mut state, 0, 2_000, coder);
@@ -65,7 +65,7 @@ fn workforce_with_an_auto_agent(fixture: &Fixture) -> (Vec<Event>, TaskId, [usiz
         model: None,
         instructions: None,
         capabilities: vec![],
-        lanes: vec![wf_core::name::LaneName::new("default").unwrap()],
+        roles: Default::default(),
         autonomy: wf_core::autonomy::Autonomy {
             start: wf_core::autonomy::StartMode::Auto,
             ..Default::default()

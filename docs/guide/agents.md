@@ -42,7 +42,7 @@ with `wf agent edit`.
 | `--harness` | `claude-code`, `opencode`, `codex` or `gemini-cli` |
 | `--model` | the model, as `wf harness models` lists it; left out, the harness's own choice |
 | `--capability` | what it can do, matched against what items and review steps require, such as `rust`, `review` or `strong-model`; repeat for several |
-| `--lane` | the lanes it takes items from; `default` when left out. `supervision` alone makes a supervisor |
+| `--role` | the kinds of session the daemon starts it for: `work`, `review`, `supervise` (answer blockers) or `diagnose` (say why work failed); repeat for several. `work`, `review` and `diagnose` when left out |
 | `--instructions` | what it is told in every brief, such as how strictly to review |
 
 Its autonomy:
@@ -80,23 +80,25 @@ that answers the coder's questions where it can:
 
 ```sh
 wf agent add coder --harness opencode --capability rust --start auto
-wf agent add reviewer --harness claude-code --capability review --capability strong-model --start auto
-wf agent add supervisor --harness claude-code --lane supervision --start auto
+wf agent add reviewer --harness claude-code --role review --capability review --capability strong-model --start auto
+wf agent add supervisor --harness claude-code --role supervise --start auto
 wf device edit --max-sessions 3 --agent coder=1 --agent reviewer=1 --agent supervisor=1
 wf task add --title "Parse durations in policy" --review standard
 ```
 
-* **Workers** take items from their lanes whose `requires` their capabilities (and the machine's
-  hardware) meet.
-* **Reviewers** are agents whose capabilities meet a review step's `requires`. A reviewer never
+* **Workers** are agents with the role `work`. They take items whose `requires` their capabilities (and
+  the machine's hardware) meet.
+* **Reviewers** are agents with the role `review` whose capabilities meet a review step's `requires`. A reviewer never
   reviews an item it worked on. When a review level has steps that run at once, the daemon starts
   a session of a different agent for each, told the step's name and instructions in its brief.
-* **Supervisors** are agents in the `supervision` lane. When an agent asks a question with a blocker
+* **Supervisors** are agents with the role `supervise`. When an agent asks a question with a blocker
   that mentions no one, a supervisor that never worked on the item gets it, with the item's history.
   It answers, or escalates the question to you. Without a supervisor, questions come to you.
 
 When the daemon has a free slot for an agent with `--start auto`, it starts, in this order: a review
-the agent can take, a blocker to supervise, then the first ready item in its lanes.
+the agent can take, a blocker to supervise, work to diagnose, then
+the first ready item, each only if the agent has the role for it. A blocker that mentions an agent goes
+to that agent whatever its roles, and `wf session start` starts any agent by hand.
 
 ## Where agents run
 

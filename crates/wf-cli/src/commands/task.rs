@@ -13,7 +13,6 @@ use wf_core::remedy::Remedy;
 use wf_core::search::{Query, SearchScope, SearchedText, search as search_state};
 use wf_core::session::SessionRole;
 use wf_core::state::State;
-use wf_core::validate::OneOf;
 
 use super::comment::comment_why;
 use super::vcs::{checkout, diff, diff_at, path};
@@ -167,7 +166,6 @@ pub(crate) fn create_task(
         title: draft.title,
         body: draft.body,
         priority: draft.priority,
-        lane: draft.lane,
         labels: draft.labels.into_iter().collect(),
         requires: draft.requires.into_iter().collect(),
         review: draft.review,
@@ -225,7 +223,6 @@ pub(super) fn task(
                     title: args.title.unwrap_or_default(),
                     body: args.body.unwrap_or_default(),
                     priority: args.priority,
-                    lane: args.lane,
                     labels: args.labels.into_iter().collect(),
                     requires: args.requires.into_iter().collect(),
                     review: args.review,
@@ -254,7 +251,6 @@ pub(super) fn task(
         }
         TaskCommand::List(args) => {
             let state = workspace.state();
-            check_list_filters(state, &args.filters)?;
             let graph = state.dependency_graph();
             let views = sorted_views(
                 state,
@@ -574,9 +570,6 @@ fn edit(
         if let Some(priority) = args.priority {
             draft.priority = Some(priority);
         }
-        if let Some(lane) = args.lane {
-            draft.lane = Some(lane);
-        }
         if let Some(review) = args.review {
             draft.review = review.into_level();
         }
@@ -701,20 +694,6 @@ fn check(json: bool, workspace: &mut Workspace, args: TaskCheckArgs) -> anyhow::
     done(json, message, &event, Some(id.into()))
 }
 
-/// Refuses a `--lane` that no item can have, instead of listing nothing.
-fn check_list_filters(state: &State, args: &TaskFilterArgs) -> anyhow::Result<()> {
-    let policy = &state.policy().expect("a workforce has a policy").policy;
-    if let Some(lane) = &args.lane
-        && !policy.lanes.contains_key(lane)
-    {
-        bail!(
-            "there is no lane `{lane}`; {}",
-            OneOf::new(policy.lanes.keys())
-        );
-    }
-    Ok(())
-}
-
 /// The items the `--for` agent would be given, when the filters name one.
 fn dispatchable_items(
     workspace: &Workspace,
@@ -758,10 +737,6 @@ fn passes_filters(
             .as_ref()
             .is_none_or(|wanted| summary.labels.contains(&wanted.to_string()))
         && filters
-            .lane
-            .as_ref()
-            .is_none_or(|wanted| summary.lane == wanted.as_str())
-        && filters
             .priority
             .is_none_or(|wanted| summary.priority == Some(wanted))
         && dispatchable.is_none_or(|offered| offered.contains(&summary.id))
@@ -787,7 +762,6 @@ fn bundle_filter(
 
 fn search(json: bool, workspace: &Workspace, args: TaskSearchArgs) -> anyhow::Result<()> {
     let state = workspace.state();
-    check_list_filters(state, &args.filters)?;
     let query = Query::parse(&args.query.join(" "), SearchedText::FullText)
         .context("give at least one word to search for")?;
     let dispatchable = dispatchable_items(workspace, &args.filters)?;

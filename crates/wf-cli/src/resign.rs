@@ -1,7 +1,7 @@
-//! `wf import --resign`: the export of a workforce of event version 2, 3 or 4 signed again as a new
-//! workforce of the current version, with what this machine keeps of it by id moved over. The
+//! `wf import --resign`: the export of a workforce of event version 2, 3, 4 or 5 signed again as a
+//! new workforce of the current version, with what this machine keeps of it by id moved over. The
 //! directory of the old workforce is left as it is, as the backup. Delete this module with
-//! `wf_core::resign` once no log of version 2, 3 or 4 is left.
+//! `wf_core::resign` once no log of version 2, 3, 4 or 5 is left.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};
@@ -48,6 +48,9 @@ pub struct ResignView {
     pub dropped_events: BTreeMap<String, usize>,
     /// The sessions that had not ended, which the import ended as interrupted.
     pub ended_sessions: Vec<EndedSessionView>,
+    /// The tasks that were in another lane than the policy's for tasks. There are no lanes now, so
+    /// every agent that takes work and meets what they require may take them.
+    pub laned_tasks: Vec<LanedTaskView>,
     pub id_map: String,
     /// What was moved to the new workforce, by where it is now.
     pub moved: Vec<String>,
@@ -69,6 +72,15 @@ pub struct EndedSessionView {
     pub state: &'static str,
     /// Where the branch of the task of a work session was.
     pub head: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct LanedTaskView {
+    pub task: String,
+    pub title: String,
+    pub state: &'static str,
+    /// The lane it was in.
+    pub lane: String,
 }
 
 pub fn import(
@@ -128,6 +140,7 @@ pub fn import(
         .merge
         .clone();
     let ended_sessions = ended_sessions(replica.state(), &resigned);
+    let laned_tasks = laned_tasks(replica.state(), &resigned);
     drop(replica);
     let id_map = directory.join(ID_MAP_FILE);
     std::fs::write(&id_map, id_map_text(&resigned))?;
@@ -181,6 +194,7 @@ pub fn import(
             events: resigned.events.len(),
             dropped_events: resigned.dropped.clone(),
             ended_sessions,
+            laned_tasks,
             id_map: id_map.display().to_string(),
             moved: moved_data.moved,
             dropped: moved_data.dropped,
@@ -209,6 +223,16 @@ pub fn import(
                     wf_core::id::short(&ended.task),
                     ended.title,
                     ended.state
+                ));
+            }
+            for laned in &view.laned_tasks {
+                out.push_str(&format!(
+                    "#{} {}, which is {}, was in the lane {}: any agent that takes work and has \
+                     what it requires may take it now\n",
+                    wf_core::id::short(&laned.task),
+                    laned.title,
+                    laned.state,
+                    laned.lane
                 ));
             }
             out.push_str(&format!("old ids and their new ones: {}\n", view.id_map));
@@ -306,6 +330,22 @@ fn ended_sessions(state: &State, resigned: &Resigned) -> Vec<EndedSessionView> {
                 title: task.title().to_string(),
                 state: task.state().name(),
                 head: ended.head.map(|head| head.to_string()),
+            })
+        })
+        .collect()
+}
+
+fn laned_tasks(state: &State, resigned: &Resigned) -> Vec<LanedTaskView> {
+    resigned
+        .laned
+        .iter()
+        .filter_map(|laned| {
+            let task = state.task(laned.task)?;
+            Some(LanedTaskView {
+                task: laned.task.to_string(),
+                title: task.title().to_string(),
+                state: task.state().name(),
+                lane: laned.lane.clone(),
             })
         })
         .collect()

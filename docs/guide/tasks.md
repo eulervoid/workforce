@@ -33,7 +33,6 @@ can run in parallel, need a different review level or different capabilities.
 | `--title`, `--body` | what the task is about; the body in markdown |
 | `--priority` | `P0` (most urgent) to `P3`; `P2` unless given |
 | `--label` | a label; repeat for several |
-| `--lane` | the lane whose agents take it, instead of the policy's for tasks |
 | `--requires` | what an agent or machine needs to take it, such as `rust` or `gpu`; repeat for several |
 | `--review` | its review level, such as `light` or `critical` |
 | `--recovery` | what happens when a session ends without finishing, such as `diagnose` |
@@ -143,7 +142,7 @@ has to be reachable.
 
 ## Grouping and sorting
 
-`--group-by` takes `state`, `readiness`, `label`, `lane`, `priority` or `bundle`, and `--bundle k3f7`
+`--group-by` takes `state`, `readiness`, `label`, `priority` or `bundle`, and `--bundle k3f7`
 lists the tasks of one bundle.
 
 `--sort` orders the tasks within each group, and `--json` lists them in that order:
@@ -221,7 +220,7 @@ Two kinds of comments stay **open** until a later comment resolves them:
 * A **blocker** says the work cannot start or go on until someone answers or acts. The task is not
   ready while it is open, and a session working on it **parks**: it waits, and continues once the
   blocker is resolved. An agent asks its questions this way. A blocker that mentions someone goes to
-  them; otherwise to a supervisor agent (one in the `supervision` lane), and without one, to you.
+  them; otherwise to a supervisor agent (one with the role `supervise`), and without one, to you.
 * A **change request** says what the work has to do before it is submitted. The agent cannot submit,
   and the work cannot be approved, while one is open. Reviewers write them; you can too.
 

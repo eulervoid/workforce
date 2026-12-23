@@ -18,10 +18,10 @@ use wf_core::identity::{DeviceKey, PrincipalKey};
 use wf_core::inbox::Unread;
 use wf_core::item::{Bundle, BundleState, Priority, Task, TaskEntry, TaskState};
 use wf_core::lifecycle::AfterStop;
-use wf_core::name::{AgentName, Label, LaneName, Requirement};
+use wf_core::name::{AgentName, Label, Requirement};
 use wf_core::policy::Policy;
 use wf_core::remedy::Remedy;
-use wf_core::session::{CommitId, SessionRole, Verdict};
+use wf_core::session::{AgentRole, CommitId, SessionRole, Verdict};
 use wf_core::state::State;
 use wf_core::validate::PolicyViolation;
 use wf_harness::Permission;
@@ -581,9 +581,6 @@ fn field_values(state: &State, item: TaskId, fields: &[Field]) -> Result<Vec<Str
         Field::Priority => live
             .priority()
             .map_or_else(|| "—".to_owned(), |priority| priority.to_string()),
-        Field::Lane => live
-            .lane()
-            .map_or_else(|| of_policy(&tasks.lane), ToString::to_string),
         Field::Review => live
             .review_level()
             .map_or_else(|| of_policy(&tasks.review), ToString::to_string),
@@ -629,7 +626,6 @@ pub(super) fn asked(
         Field::Text => return Ok(None),
         Field::State => Prompt::Choose(states(state, items)?),
         Field::Priority => Prompt::Choose(priorities(state, items)?),
-        Field::Lane => Prompt::Choose(lanes(state, items)?),
         Field::Review => Prompt::Choose(review_levels(state, items)?),
         Field::Recovery => Prompt::Choose(recovery_levels(state, items)?),
         Field::Labels => Prompt::Set(labels(state, items)?),
@@ -853,23 +849,6 @@ fn priorities(state: &State, items: &[TaskId]) -> anyhow::Result<Choice> {
     })
 }
 
-/// The lanes of the policy, starting on the items' when they are in the same.
-fn lanes(state: &State, items: &[TaskId]) -> anyhow::Result<Choice> {
-    let policy = policy(state);
-    let (lanes, index) = united(items, |item| {
-        let live = live_or_why(state, item)?;
-        Ok(Offer {
-            options: policy.lanes.keys().cloned().collect(),
-            current: Some(live.effective_lane(policy).clone()),
-        })
-    })?;
-    Ok(Choice::Lane {
-        items: items.to_vec(),
-        lanes,
-        index,
-    })
-}
-
 /// The policy's review level for tasks, then all of its, starting on the items' when they have the
 /// same.
 fn review_levels(state: &State, items: &[TaskId]) -> anyhow::Result<Choice> {
@@ -972,11 +951,11 @@ fn labels(state: &State, items: &[TaskId]) -> anyhow::Result<SetInput> {
     Ok(set_input(items, Set::Labels, members))
 }
 
-/// What the agents of `lane` offer, on the devices of their principal.
-fn offered_in(state: &State, lane: &LaneName) -> BTreeSet<Requirement> {
+/// What the agents that take work offer, on the devices of their principal.
+fn offered_for_work(state: &State) -> BTreeSet<Requirement> {
     state
         .agents()
-        .filter(|(_, agent)| agent.lanes.contains(lane))
+        .filter(|(_, agent)| agent.roles.contains(AgentRole::Work))
         .flat_map(|(id, agent)| {
             let hardware = state
                 .devices()
@@ -989,14 +968,10 @@ fn offered_in(state: &State, lane: &LaneName) -> BTreeSet<Requirement> {
 }
 
 /// The capabilities of the agents and the requirements of the live items, each marked by which
-/// of `items` require it; with what the agents of the lane of every one of them offer.
+/// of `items` require it; with what the agents that take work offer.
 fn requirements(state: &State, items: &[TaskId]) -> anyhow::Result<SetInput> {
     let having = live_of(state, items)?;
-    let offered = having
-        .iter()
-        .map(|item| offered_in(state, item.effective_lane(policy(state))))
-        .reduce(|all, each| all.intersection(&each).cloned().collect())
-        .unwrap_or_default();
+    let offered = offered_for_work(state);
     let known: BTreeSet<&Requirement> = state
         .agents()
         .flat_map(|(_, agent)| agent.capabilities.iter())
@@ -1100,13 +1075,6 @@ pub(super) fn change_event(
                 priority.map_or_else(|| "without a priority".to_owned(), |p| p.to_string()),
             )?;
             Change::Priority(*priority)
-        }
-        ItemChange::Lane(lane) => {
-            already(
-                live.effective_lane(policy(state)) == lane,
-                format!("in {lane}"),
-            )?;
-            Change::Lane(Some(lane.clone()))
         }
         ItemChange::Review(level) => {
             already(
@@ -1267,7 +1235,6 @@ pub(super) fn summary(change: &ItemChange, fates: Vec<(TaskId, Fate)>) -> anyhow
             "set the priority of {who} to {}",
             priority.map_or_else(|| "none".to_owned(), |p| p.to_string())
         ),
-        ItemChange::Lane(lane) => format!("moved {who} to the lane {lane}"),
         ItemChange::Review(review) => format!(
             "set the review of {who} to {}",
             level(review.as_ref().map(ToString::to_string))

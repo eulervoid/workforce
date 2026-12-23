@@ -12,7 +12,7 @@ use wf_core::crdt::SetChange;
 use wf_core::event::{BundleChange, Change};
 use wf_core::id::HashId;
 use wf_core::item::{Bundle, BundleState, Priority, Task, TaskState};
-use wf_core::name::{Label, LaneName, RecoveryLevelName, Requirement, ReviewLevelName};
+use wf_core::name::{Label, RecoveryLevelName, Requirement, ReviewLevelName};
 use wf_core::remedy::Remedy;
 
 use crate::report::advised;
@@ -24,7 +24,6 @@ pub struct Draft {
     pub title: String,
     pub body: String,
     pub priority: Option<Priority>,
-    pub lane: Option<LaneName>,
     pub labels: BTreeSet<Label>,
     pub requires: BTreeSet<Requirement>,
     /// The item's own review level, not the one it gets from the policy's `[tasks]`.
@@ -47,8 +46,6 @@ struct FrontMatter {
     state: Option<TaskState>,
     #[serde(default)]
     priority: Option<Priority>,
-    #[serde(default)]
-    lane: Option<LaneName>,
     #[serde(default)]
     labels: BTreeSet<Label>,
     #[serde(default)]
@@ -80,7 +77,6 @@ impl Draft {
             title: item.title().to_string(),
             body: item.body().render(),
             priority: item.priority(),
-            lane: item.lane().cloned(),
             labels: item.labels().values().cloned().collect(),
             requires: item.requires().values().cloned().collect(),
             review: item.review_level().cloned(),
@@ -124,7 +120,6 @@ impl Draft {
                 .filter(|state| *state != TaskState::Open),
             title: self.title.clone(),
             priority: self.priority,
-            lane: self.lane.clone(),
             labels: self.labels.clone(),
             requires: self.requires.clone(),
             review: self.review.clone(),
@@ -136,9 +131,6 @@ impl Draft {
         })?;
         if self.priority.is_none() {
             front_matter.push_str("# priority = \"P2\"  # P0, P1, P2 or P3\n");
-        }
-        if self.lane.is_none() {
-            front_matter.push_str("# lane = \"default\"\n");
         }
         if self.review.is_none() {
             front_matter.push_str("# review = \"standard\"\n");
@@ -172,7 +164,6 @@ impl Draft {
             title: front_matter.title,
             body: body.trim().to_string(),
             priority: front_matter.priority,
-            lane: front_matter.lane,
             labels: front_matter.labels,
             requires: front_matter.requires,
             review: front_matter.review,
@@ -199,9 +190,6 @@ impl Draft {
         }
         if self.priority != current.priority {
             changes.push(Change::Priority(self.priority));
-        }
-        if self.lane != current.lane {
-            changes.push(Change::Lane(self.lane.clone()));
         }
         if self.review != current.review {
             changes.push(Change::ReviewLevel(self.review.clone()));
@@ -417,7 +405,7 @@ mod tests {
 
         let text = draft.to_markdown().unwrap();
         assert!(text.starts_with("+++\ntitle = \"Old\"\n"));
-        assert!(text.contains("\npriority = \"P2\"\n") && text.contains("# lane = "));
+        assert!(text.contains("\npriority = \"P2\"\n") && text.contains("# review = "));
         let unset = Draft {
             priority: None,
             ..draft.clone()

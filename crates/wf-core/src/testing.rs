@@ -19,9 +19,9 @@ use crate::identity::{
 };
 use crate::item::Priority;
 pub use crate::item::{BundleState, TaskState};
-use crate::name::{AgentName, Handle, HarnessName, LaneName, ReviewLevelName};
+use crate::name::{AgentName, Handle, HarnessName, ReviewLevelName};
 use crate::policy::DEFAULT_POLICY_TOML;
-use crate::session::{CommitId, EndReason, SessionRole, Verdict};
+use crate::session::{AgentRole, AgentRoles, CommitId, EndReason, SessionRole, Verdict};
 use crate::state::{State, Trust};
 use crate::usage::{Tokens, Usage};
 
@@ -390,7 +390,6 @@ pub fn create(title: &str) -> EventBody {
         title: title.into(),
         body: String::new(),
         priority: Some(Priority::DEFAULT),
-        lane: None,
         labels: vec![],
         requires: vec![],
         review: None,
@@ -532,7 +531,7 @@ pub fn define_agent(name: &str) -> EventBody {
         model: None,
         instructions: None,
         capabilities: vec![],
-        lanes: vec![],
+        roles: AgentRoles::default(),
         autonomy: Autonomy::default(),
     })
 }
@@ -626,12 +625,12 @@ pub fn create_reviewed(title: &str, review: &str) -> EventBody {
     EventBody::TaskCreated(created)
 }
 
-/// An agent in the `supervision` lane.
+/// An agent that only supervises.
 pub fn define_supervisor(name: &str) -> EventBody {
     let EventBody::AgentDefined(mut defined) = define_agent(name) else {
         unreachable!("`define_agent` makes an `AgentDefined`")
     };
-    defined.lanes = vec![LaneName::supervision()];
+    defined.roles = [AgentRole::Supervise].into();
     EventBody::AgentDefined(defined)
 }
 

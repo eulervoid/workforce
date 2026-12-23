@@ -9,6 +9,7 @@
 use super::*;
 use crate::identity::{InviteSigner, PrincipalSigner};
 use crate::name::{CommandName, Handle, ReviewStepName};
+use crate::session::AgentRole;
 
 const FIXTURE: &str = include_str!("golden_bodies.txt");
 
@@ -119,7 +120,7 @@ fn a_new_golden_event_comes_with_a_new_fold_version() {
     );
 }
 
-const GOLDEN_FIXTURE: (u32, &str) = (2, "lr5tclmozfgfrsd7lqnbg3jnlxwlvwubkpq5b3cxi76tal6pu7gq");
+const GOLDEN_FIXTURE: (u32, &str) = (3, "dbfie7occhj57nhhg6lrscdewgyabtam3hqdx2lu5mdmsnu57ugq");
 
 fn bodies() -> Vec<EventBody> {
     let principal = PrincipalSigner::from_bytes(&[1; 32]).unwrap();
@@ -176,7 +177,7 @@ fn bodies() -> Vec<EventBody> {
             harness: HarnessName::new("claude").unwrap(),
             model: Some("opus".into()),
             capabilities: vec![Requirement::new("gpu").unwrap()],
-            lanes: vec![LaneName::new("backend").unwrap()],
+            roles: [AgentRole::Work, AgentRole::Supervise].into(),
             autonomy: Autonomy::default(),
             instructions: Some("Be brief.".into()),
         }),
@@ -216,7 +217,6 @@ fn bodies() -> Vec<EventBody> {
             title: "t".into(),
             body: "- [ ] step".into(),
             priority: Some(Priority::P2),
-            lane: Some(LaneName::new("backend").unwrap()),
             labels: vec![Label::new("db").unwrap()],
             requires: vec![Requirement::new("gpu").unwrap()],
             review: Some(ReviewLevelName::new("strict").unwrap()),

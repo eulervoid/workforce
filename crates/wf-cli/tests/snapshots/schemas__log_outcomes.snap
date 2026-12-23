@@ -3,21 +3,21 @@ source: crates/wf-cli/tests/schemas.rs
 expression: "Envelope::new(&views)"
 ---
 {
-  "schema": 14,
+  "schema": 15,
   "data": [
     {
-      "id": "npicmvt4cdcck2rlmon3ktk3j6ncis5444w7luyq5p2dhsk5iloq",
+      "id": "ddsuygotqv6byo3sga2m4qog6sunpujgxrxe5k7acl5g2qxclzrq",
       "seq": 6,
       "device": "43a72e7144",
       "actor": "@ada",
       "at": "1970-01-01T00:00:07Z",
       "kind": "SessionEnded",
-      "item": "pa4tgnesu5jqxgntlru2tpgxswl6ji5fl6ie4rel73tgkvfledma",
+      "item": "ex4tqg6qoupg4bxoeie2srpnw234l6gbttx7khmtjk4rqkbvwpoa",
       "title": "Implement feed sync",
-      "summary": "session dl4taw ended: released",
+      "summary": "session wftwrf ended: released",
       "outcome": {
         "session_ended": {
-          "session": "dl4taw2tizpsched7khttme52x4toi75ffbgosvfz6swt7z7bjpa",
+          "session": "wftwrfrzcmx54nl6g5vcgzgpitkstpnyhmz7oz2cbkdos55yqb6q",
           "reason": "released",
           "commit": null,
           "because": "the relay is down"
@@ -26,15 +26,15 @@ expression: "Envelope::new(&views)"
       "verified": true
     },
     {
-      "id": "wbdx4zg6rz2vkm3s6qkivuzd3qdzozdhkyqcsvqail6bcqfmzh7a",
+      "id": "s4yxj3mwmpjtkfirhqi3b6bnbzbguhmynzihjtuzmgpdtr5v5mwa",
       "seq": 8,
       "device": "43a72e7144",
       "actor": "@ada",
       "at": "1970-01-01T00:00:09Z",
       "kind": "Reviewed",
-      "item": "pa4tgnesu5jqxgntlru2tpgxswl6ji5fl6ie4rel73tgkvfledma",
+      "item": "ex4tqg6qoupg4bxoeie2srpnw234l6gbttx7khmtjk4rqkbvwpoa",
       "title": "Implement feed sync",
-      "summary": "#pa4tgn reviewed: changes requested",
+      "summary": "#ex4tqg reviewed: changes requested",
       "outcome": {
         "reviewed": {
           "commit": "00112233445566778899aabbccddeeff00112233",

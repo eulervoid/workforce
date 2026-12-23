@@ -10,7 +10,7 @@ use super::{ReviewLevelConfig, TaskConfig, review_steps};
 /// A key of policy text this version of wf does not read, such as `claim` for `claims`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnknownKey {
-    /// Where it is, such as `lanes.default.claim` or `review[2].nmae`, counting from 0.
+    /// Where it is, such as `tasks.priority` or `review[2].nmae`, counting from 0.
     path: String,
     /// The keys this version reads in the same table.
     known: &'static [&'static str],
@@ -136,7 +136,7 @@ fn known_keys(table: &[&str]) -> &'static [&'static str] {
         // The `agent` of a recovery step needs none: `toml` refuses the keys of an enum variant
         // it does not know itself, naming the known ones.
         ["recovery"] => fields_of::<RecoveryLevelConfig>(),
-        // A lane has no keys yet, and a table wf does not read has none it knows.
+        // A table wf does not read has none it knows.
         _ => &[],
     }
 }
@@ -181,10 +181,7 @@ mod tests {
 
     #[test]
     fn the_keys_of_a_table_are_those_serde_reads() {
-        assert_eq!(
-            fields_of::<TaskConfig>(),
-            &["lane", "review", "recovery"][..]
-        );
+        assert_eq!(fields_of::<TaskConfig>(), &["review", "recovery"][..]);
         assert!(fields_of::<MergeConfig>().contains(&"check"));
         assert!(review_steps::agent_step_keys().contains(&"instructions"));
     }
@@ -198,6 +195,6 @@ mod tests {
         assert_eq!(key("claim").closest(), Some("claims"));
         assert_eq!(key("reviews").closest(), Some("review"));
         assert_eq!(key("assignment").closest(), None);
-        assert!(key("assignment").to_string().contains("`lanes`"));
+        assert!(key("assignment").to_string().contains("`tasks`"));
     }
 }

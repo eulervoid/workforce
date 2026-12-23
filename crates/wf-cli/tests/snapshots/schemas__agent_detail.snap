@@ -3,7 +3,7 @@ source: crates/wf-cli/tests/schemas.rs
 expression: "Envelope::new(detail.unwrap())"
 ---
 {
-  "schema": 14,
+  "schema": 15,
   "data": {
     "id": "@ada/coder",
     "harness": "opencode",
@@ -12,7 +12,11 @@ expression: "Envelope::new(detail.unwrap())"
     "capabilities": [
       "rust"
     ],
-    "lanes": [],
+    "roles": [
+      "work",
+      "review",
+      "diagnose"
+    ],
     "start": "manual",
     "permissions": "allow",
     "nudges": 3,
@@ -56,9 +60,9 @@ expression: "Envelope::new(detail.unwrap())"
     },
     "sessions": [
       {
-        "id": "qga5rcwvu4by3g5wfroqz6p5rk7apychuwm2mafthhpd32x4nnea",
+        "id": "eanzw2u2yyptioae35dxausym66ik573ovsqnxi3rtnt7u6rytgq",
         "agent": "@ada/coder",
-        "item": "2jda4vodtamkij7xt5xll7uizrni7f3nlhatqwnuiuhclxnnuvdq",
+        "item": "kbupajfaxfziwf263woxx67lfkf65xc3e6usiodkxw3xtlzk53kq",
         "title": "Implement feed sync",
         "role": "work",
         "status": "live",

@@ -3,7 +3,7 @@
 use wf_core::id::{BundleId, CommentId, ItemId, SessionId, TaskId};
 use wf_core::inbox::Unread;
 use wf_core::item::{BundleState, Priority, TaskState};
-use wf_core::name::{AgentName, Label, LaneName, RecoveryLevelName, Requirement, ReviewLevelName};
+use wf_core::name::{AgentName, Label, RecoveryLevelName, Requirement, ReviewLevelName};
 use wf_core::session::CommitId;
 use wf_harness::Permission;
 
@@ -216,7 +216,6 @@ pub enum ItemChange {
     Move(TaskState),
     /// `None` for none.
     Priority(Option<Priority>),
-    Lane(LaneName),
     /// `None` for that of the item's type.
     Review(Option<ReviewLevelName>),
     /// `None` for that of the item's type.

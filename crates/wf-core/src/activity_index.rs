@@ -63,7 +63,6 @@ impl ActivityIndex {
                         Change::Body(body) => Some(body.as_str()),
                         Change::Title(_)
                         | Change::Priority(_)
-                        | Change::Lane(_)
                         | Change::Labels(_)
                         | Change::Requires(_)
                         | Change::ReviewLevel(_)

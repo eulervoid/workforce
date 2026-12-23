@@ -7,7 +7,7 @@ use wf_core::id::{HashId, SessionId, TaskId};
 use wf_core::identity::{AgentId, DeviceKey};
 use wf_core::item::TaskEntry;
 use wf_core::resolve::MentionTarget;
-use wf_core::session::{EndReason, Session, SessionRole};
+use wf_core::session::{AgentRole, EndReason, Session, SessionRole};
 use wf_core::state::{AgentDefinition, State};
 use wf_scrub::ScrubCounts;
 
@@ -32,7 +32,8 @@ pub struct AgentView {
     pub harness_startable_here: bool,
     pub model: Option<String>,
     pub capabilities: Vec<String>,
-    pub lanes: Vec<String>,
+    /// The kinds of session the dispatcher starts it for.
+    pub roles: Vec<&'static str>,
     pub start: String,
     pub permissions: String,
     pub nudges: u32,
@@ -60,7 +61,7 @@ pub fn agent_view(state: &State, id: &AgentId, definition: &AgentDefinition) -> 
             .iter()
             .map(ToString::to_string)
             .collect(),
-        lanes: definition.lanes.iter().map(ToString::to_string).collect(),
+        roles: definition.roles.iter().map(AgentRole::name).collect(),
         start: definition.autonomy.start.to_string(),
         permissions: definition.autonomy.permissions.to_string(),
         nudges: definition.autonomy.nudges,

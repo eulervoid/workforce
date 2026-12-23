@@ -34,7 +34,7 @@ fn workforce_with_two_items(fixture: &Fixture) -> (Vec<Event>, TaskId, TaskId) {
         model: None,
         instructions: None,
         capabilities: vec![],
-        lanes: vec![],
+        roles: Default::default(),
         autonomy: Default::default(),
     });
     let defined = fixture.apply(&mut state, 0, 2_000, coder);

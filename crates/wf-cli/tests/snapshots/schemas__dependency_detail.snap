@@ -3,9 +3,9 @@ source: crates/wf-cli/tests/schemas.rs
 expression: "Envelope::new(&detail)"
 ---
 {
-  "schema": 14,
+  "schema": 15,
   "data": {
-    "id": "ctxvj3cq4h4hxcmwxgqgs24xnhik2ebkgy3nn7rnixnehldgsjva",
+    "id": "hzscrm4zl3k7tiao5ghfhjyviluxuhy5u5mfodwng2oyxrnibuoq",
     "title": "Pick a hash for event ids",
     "state": "open",
     "priority": "P2",
@@ -14,14 +14,13 @@ expression: "Envelope::new(&detail)"
     "blocked_by": [],
     "blocking": [
       {
-        "id": "k2hf4u4roudx733tctbnknbvev3ht5l33wtak5cfamukgtds3puq",
+        "id": "buppo3utabivos3qafecc76x7qnzfuzycx564bwhbckpfyegfueq",
         "title": "Implement feed sync",
         "state": "open",
         "priority": "P1"
       }
     ],
     "labels": [],
-    "lane": "default",
     "steps": null,
     "bundle": null,
     "archived": false,
@@ -88,7 +87,7 @@ expression: "Envelope::new(&detail)"
     "depends_on": [],
     "required_by": [
       {
-        "id": "k2hf4u4roudx733tctbnknbvev3ht5l33wtak5cfamukgtds3puq",
+        "id": "buppo3utabivos3qafecc76x7qnzfuzycx564bwhbckpfyegfueq",
         "title": "Implement feed sync",
         "state": "open",
         "ignored": false
@@ -97,7 +96,7 @@ expression: "Envelope::new(&detail)"
     "references": [],
     "referenced_by": [
       {
-        "item": "k2hf4u4roudx733tctbnknbvev3ht5l33wtak5cfamukgtds3puq",
+        "item": "buppo3utabivos3qafecc76x7qnzfuzycx564bwhbckpfyegfueq",
         "title": "Implement feed sync",
         "comment": null
       }
@@ -123,7 +122,7 @@ expression: "Envelope::new(&detail)"
           "label": "@ada"
         },
         "kind": "referenced_in",
-        "summary": "referenced in #k2hf4u",
+        "summary": "referenced in #buppo3",
         "comment": null,
         "text": null,
         "usage": null
@@ -135,7 +134,7 @@ expression: "Envelope::new(&detail)"
           "label": "@ada"
         },
         "kind": "dependent",
-        "summary": "#k2hf4u now depends on this",
+        "summary": "#buppo3 now depends on this",
         "comment": null,
         "text": null,
         "usage": null
@@ -147,7 +146,7 @@ expression: "Envelope::new(&detail)"
           "label": "@ada"
         },
         "kind": "referenced_in",
-        "summary": "referenced in #k2hf4u",
+        "summary": "referenced in #buppo3",
         "comment": null,
         "text": null,
         "usage": null

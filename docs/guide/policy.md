@@ -1,6 +1,6 @@
 # The policy
 
-The policy says how the workforce works: the lanes, what every task has unless it names its own, the
+The policy says how the workforce works: what every task has unless it names its own, the
 review and recovery levels, and where approved work is merged. It is part of the log, signed with your principal
 key, so every machine follows the same policy. It is not a file in the repository.
 
@@ -32,14 +32,8 @@ programs outside the agents' sandbox or calling paid APIs, goes in the
 `wf init` starts with this policy. Each part is explained below.
 
 ```toml
-[lanes.default]
-
-# Holds no items: its agents answer and escalate blockers.
-[lanes.supervision]
-
 # What every task has unless it names its own.
 [tasks]
-lane = "default"
 review = "manual"
 recovery = "standard"
 
@@ -114,21 +108,15 @@ default_agent = "ada"
 
 Every item is a task, and every task can have a priority, labels and requirements, uses all the
 states (`draft`, `open`, `active`, `review`, `merging`, `done` and `cancelled`), starts `open` (or `draft` with
-`wf task add --draft`), and depends only on other tasks. `[tasks]` gives every task the levels and the
-lane it has unless it names its own:
+`wf task add --draft`), and depends only on other tasks. `[tasks]` gives every task the levels it
+has unless it names its own:
 
-* `lane`: the lane it goes to (`default`);
 * `review`: its review level (`manual`);
 * `recovery`: its recovery level (`standard`).
 
 A policy with the `[types]` of an earlier version is refused; `[tasks]` takes their place.
-
-## Lanes
-
-A lane is a queue that agents take items from. An item is in one lane, the one of `[tasks]` or its own
-(`--lane`); an agent takes items from the lanes in its definition (`wf agent add --lane`). The
-`supervision` lane holds no items: agents in it answer the blockers of other agents, or escalate them
-to you.
+So is one with `[lanes]`, or a `lane` in `[tasks]`: the [roles](agents.md#defining-agents) of an agent
+say which kinds of session it takes, and what a task requires says which agents can take it.
 
 ## Review levels
 

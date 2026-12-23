@@ -167,7 +167,6 @@ pub fn describe(body: &EventBody) -> String {
                     Change::Title(_) => "title",
                     Change::Body(_) => "body",
                     Change::Priority(_) => "priority",
-                    Change::Lane(_) => "lane",
                     Change::Labels(_) => "labels",
                     Change::Requires(_) => "requires",
                     Change::ReviewLevel(_) => "review",

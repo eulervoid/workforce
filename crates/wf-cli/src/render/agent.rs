@@ -49,9 +49,7 @@ pub fn agent_detail_for(
 
     let field = |name: &str, value: &str| format!("{} {value}", paint(theme::text_dimmed(), name));
     let mut fields = Vec::new();
-    if !agent.lanes.is_empty() {
-        fields.push(field("lanes", &agent.lanes.join(", ")));
-    }
+    fields.push(field("takes", &agent.roles.join(", ")));
     if !agent.capabilities.is_empty() {
         fields.push(field("can", &agent.capabilities.join(", ")));
     }

@@ -1,17 +1,19 @@
-//! Signing a log of event version 2, 3 or 4 again in the current version: `wf import --resign`.
+//! Signing a log of event version 2, 3, 4 or 5 again in the current version: `wf import --resign`.
 //!
-//! It reads the `content` of each line of a `wf export` by version 2, 3 or 4, as that version
-//! showed it, not the signed bytes, so no decoder of an older version is kept. In version 4 a
-//! task was created in no bundle and without dependencies, which events of their own gave it right
-//! after. In version 3, in addition, an agent's autonomy had no `background_limit`, which is then
-//! the default. The whole log becomes one feed of this
-//! device under a new genesis: every id changes, and every id an event names, or a text refers to,
-//! is changed with it. A session that has not ended ends `Interrupted` after the last event, as the
-//! daemon ends one it cannot resume: nothing runs it in the new workforce. Version 2 had types of items: every item becomes a task with its fields and
-//! state, a `supersedes` link is dropped, and the policy's `[types]` become `[tasks]`. Before the
-//! result is handed out, the export and the new log fold to the same items under the map of ids,
-//! but for what the ends of those sessions change.
-//! Delete this module, with `wf import --resign`, once no log of version 2, 3 or 4 is left (SPEC §6,
+//! It reads the `content` of each line of a `wf export` by version 2, 3, 4 or 5, as that version
+//! showed it, not the signed bytes, so no decoder of an older version is kept. Up to version 5
+//! there were lanes: an agent gets the roles its lanes stood for, and tasks and the policy lose
+//! theirs. In version 4, in addition, a task was created in no bundle and without dependencies,
+//! which events of their own gave it right after. In version 3, in addition, an agent's autonomy had
+//! no `background_limit`, which is then the default. The whole log becomes one feed of this device
+//! under a new genesis: every id changes, and every id an event names, or a text refers to, is
+//! changed with it. A session that has not ended ends `Interrupted` after the last event, as the
+//! daemon ends one it cannot resume: nothing runs it in the new workforce. Version 2 had types of
+//! items: every item becomes a task with its fields and state, a `supersedes` link is dropped, and
+//! the policy's `[types]` become `[tasks]`. Before the result is handed out, the export and the new
+//! log, both read without lanes, fold to the same agents and items under the map of ids, but for
+//! what the ends of those sessions change.
+//! Delete this module, with `wf import --resign`, once no log of version 2, 3, 4 or 5 is left (SPEC §6,
 //! §17.7).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,27 +22,29 @@ use std::fmt::Debug;
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::autonomy::Autonomy;
 use crate::body::{Body, StepId};
 use crate::crdt::SetChange;
 use crate::event::{
-    BundleChange, Change, EVENT_VERSION, Event, EventBody, EventBuilder, EventContent, EventError,
-    Genesis, ItemRef, SessionEnded, TaskCreated, TaskLinked, TaskMoved,
+    AgentDefined, BundleChange, Change, EVENT_VERSION, Event, EventBody, EventBuilder,
+    EventContent, EventError, Genesis, ItemRef, SessionEnded, TaskCreated, TaskEdited, TaskLinked,
+    TaskMoved,
 };
 use crate::hlc::Hlc;
 use crate::id::{
-    CommentId, EventId, HashId, ItemId, PrefixIndex, SHORT_COMMENT_ID_LEN, SHORT_ID_LEN, SessionId,
-    TaskId, WorkforceId,
+    BundleId, CommentId, EventId, HashId, ItemId, PrefixIndex, SHORT_COMMENT_ID_LEN, SHORT_ID_LEN,
+    SessionId, TaskId, WorkforceId,
 };
 use crate::identity::{
     Actor, AgentId, DeviceKey, DeviceSigner, MemberSeed, PrincipalKey, PrincipalSigner, Signed,
 };
 use crate::item::{Priority, TaskState};
 use crate::lifecycle::{AfterEnd, Closing, Interruption, SessionEnd};
-use crate::name::{Label, LaneName, RecoveryLevelName, Requirement, ReviewLevelName};
+use crate::name::{AgentName, HarnessName, Label, RecoveryLevelName, Requirement, ReviewLevelName};
 use crate::policy::{Policy, PolicyError, RecoveryStep};
 use crate::refs::{self, Token};
 use crate::remedy::{Remedy, Step};
-use crate::session::{CommitId, EndReason, SessionRole};
+use crate::session::{AgentRole, AgentRoles, CommitId, EndReason, SessionRole};
 use crate::state::{BuildError, Disposition, Origin, State, Trust};
 use crate::validate::Invalid;
 
@@ -48,13 +52,19 @@ use crate::validate::Invalid;
 const TYPED_VERSION: u16 = 2;
 
 /// The event versions whose exports this module reads.
-pub const OLD_VERSIONS: [u16; 3] = [TYPED_VERSION, 3, 4];
+pub const OLD_VERSIONS: [u16; 4] = [TYPED_VERSION, 3, 4, 5];
+
+/// The lane whose agents answered blockers. It held no tasks.
+const SUPERVISION_LANE: &str = "supervision";
+
+/// The lane tasks went to when neither they nor the policy named one.
+const DEFAULT_LANE: &str = "default";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ResignError {
     #[error("event {id}: {message}")]
     Unreadable { id: EventId, message: String },
-    #[error("event {id} is of version {version}; this reads exports of versions 2, 3 and 4")]
+    #[error("event {id} is of version {version}; this reads exports of versions 2 to 5")]
     Version { id: EventId, version: u16 },
     #[error("event {id} is a `{kind}`, which version {version} did not write")]
     UnknownKind {
@@ -152,7 +162,7 @@ impl ResignError {
     }
 }
 
-/// One line of `wf export` by version 2, 3 or 4. Its `event`, the signed bytes, is not read.
+/// One line of `wf export` by version 2, 3, 4 or 5. Its `event`, the signed bytes, is not read.
 #[derive(Deserialize)]
 pub struct ExportedEvent {
     id: EventId,
@@ -200,6 +210,14 @@ pub struct EndedSession {
     pub head: Option<CommitId>,
 }
 
+/// A task that was in another lane than the policy's for tasks, so other agents may take it now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LanedTask {
+    /// Its new id.
+    pub task: TaskId,
+    pub lane: String,
+}
+
 /// The log signed again.
 pub struct Resigned {
     pub old_workforce: WorkforceId,
@@ -213,6 +231,8 @@ pub struct Resigned {
     pub dropped: BTreeMap<String, usize>,
     /// The sessions that were open, in the order they started.
     pub ended: Vec<EndedSession>,
+    /// The tasks whose lane was not the one of the policy's `[tasks]`.
+    pub laned: Vec<LanedTask>,
 }
 
 impl Resigned {
@@ -261,7 +281,7 @@ fn event_id(id: impl HashId) -> EventId {
     EventId::from_bytes(*id.as_bytes())
 }
 
-/// The envelope as versions 2, 3 and 4 showed it. `seq` and `prev` are made again.
+/// The envelope as versions 2 to 5 showed it. `seq` and `prev` are made again.
 #[derive(Deserialize)]
 struct Content {
     v: u16,
@@ -288,19 +308,62 @@ struct RenameStatement {
     name: String,
 }
 
-/// `TaskCreated` as versions 2, 3 and 4 showed it: in no bundle and without dependencies. Version 2
-/// had no recovery level, and the type of the item, which is left out.
+/// `TaskCreated` as versions 2 to 5 showed it, with a lane. Up to version 4 it named no bundle and
+/// no dependencies; version 2 had no recovery level, and the type of the item, which is left out.
 #[derive(Deserialize)]
 struct OldTaskCreated {
     title: String,
     body: String,
     priority: Option<Priority>,
-    lane: Option<LaneName>,
+    lane: Option<String>,
     labels: Vec<Label>,
     requires: Vec<Requirement>,
     review: Option<ReviewLevelName>,
     recovery: Option<RecoveryLevelName>,
+    bundle: Option<BundleId>,
+    #[serde(default)]
+    depends_on: Vec<TaskId>,
     state: TaskState,
+}
+
+/// `TaskEdited` as versions 2 to 5 showed it: each change is one of the current version or
+/// `Lane`.
+#[derive(Deserialize)]
+struct OldTaskEdited {
+    task: TaskId,
+    changes: Vec<Value>,
+}
+
+/// `AgentDefined` as versions 2 to 5 showed it, with lanes in place of roles.
+#[derive(Deserialize)]
+struct OldAgentDefined {
+    name: AgentName,
+    harness: HarnessName,
+    model: Option<String>,
+    capabilities: Vec<Requirement>,
+    lanes: Vec<String>,
+    autonomy: Autonomy,
+    instructions: Option<String>,
+}
+
+/// The roles an agent in `lanes` had: the `supervision` lane answered blockers, any other gave
+/// work, and an agent was offered reviews and diagnoses whatever its lanes. One in `supervision`
+/// alone was meant to supervise and nothing else.
+fn roles_of_lanes(lanes: &[String]) -> AgentRoles {
+    let supervises = lanes.iter().any(|lane| lane == SUPERVISION_LANE);
+    let works = lanes.iter().any(|lane| lane != SUPERVISION_LANE);
+    match (works, supervises) {
+        (true, true) => [
+            AgentRole::Work,
+            AgentRole::Review,
+            AgentRole::Supervise,
+            AgentRole::Diagnose,
+        ]
+        .into(),
+        (true, false) => [AgentRole::Work, AgentRole::Review, AgentRole::Diagnose].into(),
+        (false, true) => [AgentRole::Supervise].into(),
+        (false, false) => [AgentRole::Review, AgentRole::Diagnose].into(),
+    }
 }
 
 /// `TaskLinked` as version 2 showed it, with a link that was a dependency or a `supersedes`.
@@ -321,8 +384,8 @@ enum OldBody {
     Policy(String),
     /// The workforce was given this name.
     Renamed(String),
-    /// An invite, a bind, a join, a fork announcement or a `supersedes` link: nothing of it is
-    /// carried over.
+    /// An invite, a bind, a join, a fork announcement, a `supersedes` link or an edit of nothing
+    /// but a lane: nothing of it is carried over.
     Dropped,
     Carried(EventBody),
 }
@@ -336,6 +399,14 @@ struct OldEvent {
     deps: Vec<EventId>,
     hlc: Hlc,
     body: OldBody,
+    /// The lane it put a task in, if it did.
+    lane: Option<LaneSet>,
+}
+
+/// An event put `task` in `lane`, or with `None` back in the policy's for tasks.
+struct LaneSet {
+    task: TaskId,
+    lane: Option<String>,
 }
 
 /// Version 2 named the task of a move, an edit, a session, a review, a merge, a merge claim and a
@@ -377,6 +448,7 @@ impl OldEvent {
         let carried = |body: Result<EventBody, serde_json::Error>| {
             body.map(OldBody::Carried).map_err(unreadable)
         };
+        let mut lane = None;
         use serde_json::from_value;
         let body = match (kind.as_str(), typed) {
             ("Genesis", _) => OldBody::Genesis(
@@ -401,17 +473,20 @@ impl OldEvent {
             }
             ("ItemCreated", true) | ("TaskCreated", false) => {
                 let created: OldTaskCreated = from_value(value).map_err(unreadable)?;
+                lane = Some(LaneSet {
+                    task: id.into(),
+                    lane: created.lane,
+                });
                 OldBody::Carried(EventBody::TaskCreated(TaskCreated {
                     title: created.title,
                     body: created.body,
                     priority: created.priority,
-                    lane: created.lane,
                     labels: created.labels,
                     requires: created.requires,
                     review: created.review,
                     recovery: created.recovery,
-                    bundle: None,
-                    depends_on: Vec::new(),
+                    bundle: created.bundle,
+                    depends_on: created.depends_on,
                     state: created.state,
                 }))
             }
@@ -431,14 +506,47 @@ impl OldEvent {
                 }
             }
             ("ItemMoved", true) => carried(from_value(value).map(EventBody::TaskMoved))?,
-            ("ItemEdited", true) => carried(from_value(value).map(EventBody::TaskEdited))?,
+            ("ItemEdited", true) | ("TaskEdited", false) => {
+                let edited: OldTaskEdited = from_value(value).map_err(unreadable)?;
+                let mut changes = Vec::new();
+                for change in edited.changes {
+                    match change.get("Lane") {
+                        Some(set) => {
+                            lane = Some(LaneSet {
+                                task: edited.task,
+                                lane: from_value(set.clone()).map_err(unreadable)?,
+                            });
+                        }
+                        None => changes.push(from_value::<Change>(change).map_err(unreadable)?),
+                    }
+                }
+                if changes.is_empty() && lane.is_some() {
+                    kind = format!("{kind} (lane)");
+                    OldBody::Dropped
+                } else {
+                    OldBody::Carried(EventBody::TaskEdited(TaskEdited {
+                        task: edited.task,
+                        changes,
+                    }))
+                }
+            }
             ("TaskLinked", false) => carried(from_value(value).map(EventBody::TaskLinked))?,
             ("TaskMoved", false) => carried(from_value(value).map(EventBody::TaskMoved))?,
-            ("TaskEdited", false) => carried(from_value(value).map(EventBody::TaskEdited))?,
             ("BundleCreated", false) => carried(from_value(value).map(EventBody::BundleCreated))?,
             ("BundleEdited", false) => carried(from_value(value).map(EventBody::BundleEdited))?,
             ("BundleMoved", false) => carried(from_value(value).map(EventBody::BundleMoved))?,
-            ("AgentDefined", _) => carried(from_value(value).map(EventBody::AgentDefined))?,
+            ("AgentDefined", _) => {
+                let defined: OldAgentDefined = from_value(value).map_err(unreadable)?;
+                OldBody::Carried(EventBody::AgentDefined(AgentDefined {
+                    roles: roles_of_lanes(&defined.lanes),
+                    name: defined.name,
+                    harness: defined.harness,
+                    model: defined.model,
+                    capabilities: defined.capabilities,
+                    autonomy: defined.autonomy,
+                    instructions: defined.instructions,
+                }))
+            }
             ("AgentRemoved", _) => carried(from_value(value).map(EventBody::AgentRemoved))?,
             ("DeviceProfile", _) => carried(from_value(value).map(EventBody::DeviceProfile))?,
             ("ItemArchived", _) => carried(from_value(value).map(EventBody::ItemArchived))?,
@@ -474,6 +582,7 @@ impl OldEvent {
             deps: content.deps,
             hlc: content.hlc,
             body,
+            lane,
         })
     }
 
@@ -678,6 +787,13 @@ fn resign(
         });
     }
     compare(&old_state, &state, &text.renamed, &ended)?;
+    let laned = laned(events, &latest_policy(events, old_workforce, own))
+        .into_iter()
+        .filter_map(|(task, lane)| {
+            let task = renamed(&text.renamed, task)?;
+            Some(LanedTask { task, lane })
+        })
+        .collect();
 
     Ok(Resigned {
         old_workforce,
@@ -686,6 +802,7 @@ fn resign(
         renamed: text.renamed,
         dropped,
         ended,
+        laned,
     })
 }
 
@@ -833,7 +950,7 @@ fn current_policy(
     workforce: WorkforceId,
     own: &Genesis,
 ) -> Result<(String, Policy), ResignError> {
-    let source = policy_without_types(&latest_policy(events, workforce, own))
+    let source = policy_in_current_form(&latest_policy(events, workforce, own))
         .map_err(ResignError::Policy)?;
     let policy = Policy::parse(&source).map_err(ResignError::Policy)?;
     Ok((source, policy))
@@ -861,8 +978,71 @@ fn latest(
         .map_or_else(|| of_genesis.to_string(), |(_, value)| value.clone())
 }
 
-/// The policy of version 2 in the current form: `[tasks]` takes the lane, review level and
-/// recovery level of `[types.task]`, and the types go. A task type without a review level was not
+/// The tasks whose lane was not the one `policy`, the old one, gave to tasks, with that lane.
+fn laned(events: &[OldEvent], policy: &str) -> BTreeMap<TaskId, String> {
+    let mut sets: Vec<_> = events
+        .iter()
+        .filter_map(|event| Some((event.stamp(), event.lane.as_ref()?)))
+        .collect();
+    sets.sort_by_key(|(stamp, _)| *stamp);
+    let mut lanes = BTreeMap::new();
+    for (_, set) in sets {
+        lanes.insert(set.task, set.lane.clone());
+    }
+    let of_tasks = lane_of_tasks(policy);
+    lanes
+        .into_iter()
+        .filter_map(|(task, lane)| Some((task, lane?)))
+        .filter(|(_, lane)| *lane != of_tasks)
+        .collect()
+}
+
+/// The lane an old policy gave to tasks that named none, in `[tasks]` or, in version 2, in
+/// `[types.task]`.
+fn lane_of_tasks(policy: &str) -> String {
+    let policy: toml::Table = policy.parse().unwrap_or_default();
+    policy
+        .get("tasks")
+        .or_else(|| policy.get("types")?.get("task"))
+        .and_then(|tasks| tasks.get("lane")?.as_str())
+        .unwrap_or(DEFAULT_LANE)
+        .to_string()
+}
+
+/// An old policy without its types and lanes. The comment at its top, up to the last blank line
+/// before its first key or table, is about the whole policy and stays also when that goes.
+fn policy_in_current_form(source: &str) -> Result<String, PolicyError> {
+    let new = policy_without_lanes(&policy_without_types(source)?)?;
+    let comment: String = source
+        .split_inclusive('\n')
+        .take_while(|line| line.trim().is_empty() || line.starts_with('#'))
+        .collect();
+    let header = comment
+        .rfind("\n\n")
+        .map_or("", |blank_line| &comment[..blank_line + 2]);
+    if new == source {
+        return Ok(new);
+    }
+    let rest = new.strip_prefix(header).unwrap_or(&new);
+    Ok(format!("{header}{}", rest.trim_start_matches('\n')))
+}
+
+/// The policy without `[lanes]` and the `lane` of `[tasks]`: the roles of agents say what the
+/// lanes were used for.
+fn policy_without_lanes(source: &str) -> Result<String, PolicyError> {
+    use toml_edit::{DocumentMut, Item};
+    let mut document: DocumentMut = source
+        .parse()
+        .map_err(|error: toml_edit::TomlError| PolicyError::Parse(error.to_string()))?;
+    document.remove("lanes");
+    if let Some(tasks) = document.get_mut("tasks").and_then(Item::as_table_like_mut) {
+        tasks.remove("lane");
+    }
+    Ok(document.to_string())
+}
+
+/// The policy of version 2 without types: `[tasks]` takes the review level and recovery
+/// level of `[types.task]`, and the types go. A task type without a review level was not
 /// reviewed, and one without a recovery level went to the principal after the first unsuccessful
 /// attempt: `[tasks]` then names a level that does the same, added as `none` when there is none.
 fn policy_without_types(source: &str) -> Result<String, PolicyError> {
@@ -911,10 +1091,6 @@ fn policy_without_types(source: &str) -> Result<String, PolicyError> {
     tasks
         .decor_mut()
         .set_prefix("\n# What every task has unless it names its own.\n");
-    tasks.insert(
-        "lane",
-        value(of_task("lane").unwrap_or_else(|| "default".to_string())),
-    );
     tasks.insert("review", value(review));
     tasks.insert("recovery", value(recovery));
     document.insert("tasks", Item::Table(tasks));
@@ -1089,7 +1265,6 @@ fn rename_body(body: &EventBody, rename: &impl Fn(EventId) -> EventId) -> EventB
                     Change::Title(_)
                     | Change::Body(_)
                     | Change::Priority(_)
-                    | Change::Lane(_)
                     | Change::ReviewLevel(_)
                     | Change::StepDone { .. }
                     | Change::RecoveryLevel(_) => {}
@@ -1250,7 +1425,6 @@ impl Rewriter {
                             *step = self.step(edited.task.into(), *step)
                         }
                         Change::Priority(_)
-                        | Change::Lane(_)
                         | Change::Labels(_)
                         | Change::Requires(_)
                         | Change::ReviewLevel(_)
@@ -1380,9 +1554,12 @@ fn prefix_of(id: impl HashId, length: usize) -> String {
     text[..length.min(text.len())].to_string()
 }
 
-/// What the comparison looks at: per item, each field as text, ids renamed.
+/// What the comparison looks at: the agents and, per item, each field as text, ids renamed. The
+/// export was read without lanes, so they are on neither side of it.
 #[derive(PartialEq, Eq)]
 struct Folded {
+    /// Every agent's definition, as text, or that it was removed.
+    agents: BTreeMap<AgentId, String>,
     items: BTreeMap<TaskId, Vec<(&'static str, String)>>,
     sessions: BTreeMap<SessionId, FoldedSession>,
     target_chain: Vec<EventId>,
@@ -1461,6 +1638,9 @@ fn compare(
             );
         return Err(ResignError::Mismatch(format!("{differs} differs")));
     }
+    if before.agents != after.agents {
+        return Err(ResignError::Mismatch("the agents differ".into()));
+    }
     if before.target_chain != after.target_chain {
         return Err(ResignError::Mismatch("the target's chain differs".into()));
     }
@@ -1474,6 +1654,7 @@ fn text(value: impl Debug) -> String {
 fn folded(state: &State, rename: &impl Fn(EventId) -> EventId) -> Folded {
     let Some(workforce) = &state.workforce else {
         return Folded {
+            agents: BTreeMap::new(),
             items: BTreeMap::new(),
             sessions: BTreeMap::new(),
             target_chain: Vec::new(),
@@ -1528,7 +1709,6 @@ fn folded(state: &State, rename: &impl Fn(EventId) -> EventId) -> Folded {
                 ("body", text(item.item().written_body().render())),
                 ("state", text(item.state.value())),
                 ("priority", text(item.priority.value())),
-                ("lane", text(item.lane.value())),
                 ("review level", text(item.review.value())),
                 ("recovery level", text(item.recovery.value())),
                 ("labels", text(item.labels.values().collect::<Vec<_>>())),
@@ -1565,7 +1745,13 @@ fn folded(state: &State, rename: &impl Fn(EventId) -> EventId) -> Folded {
         .iter()
         .map(|event| id(*event))
         .collect();
+    let agents = workforce
+        .agents
+        .iter()
+        .map(|(agent, definition)| (agent.clone(), text(definition.value())))
+        .collect();
     Folded {
+        agents,
         items,
         sessions,
         target_chain,
@@ -1623,10 +1809,39 @@ mod tests {
         serde_json::to_value(Payload(body)).unwrap()
     }
 
+    /// The body of `event` as version 5 showed it: an agent in the `default` lane, and a task
+    /// without a lane of its own.
+    fn payload_v5(event: &Event) -> Value {
+        let mut body = payload(&event.content.body);
+        if let Some(fields) = body.as_object_mut() {
+            if fields.remove("roles").is_some() {
+                fields.insert("lanes".to_string(), vec!["default"].into());
+            }
+            if matches!(event.content.body, EventBody::TaskCreated(_)) {
+                fields.insert("lane".to_string(), Value::Null);
+            }
+        }
+        body
+    }
+
+    /// The line `wf export` of version 5 writes for `event`, its body as `change` leaves it.
+    fn exported_v5(event: &Event, change: impl FnOnce(&mut Value)) -> ExportedEvent {
+        let mut content = serde_json::to_value(&event.content).unwrap();
+        content["v"] = 5.into();
+        let mut body = payload_v5(event);
+        change(&mut body);
+        content["body"] = body;
+        ExportedEvent {
+            id: event.id(),
+            kind: event.content.body.name().to_string(),
+            content,
+        }
+    }
+
     /// The body of `event` as versions 2, 3 and 4 showed it: a task is created in no bundle and
     /// without dependencies.
     fn payload_v4(event: &Event) -> Value {
-        let mut body = payload(&event.content.body);
+        let mut body = payload_v5(event);
         if let (EventBody::TaskCreated(created), Some(fields)) =
             (&event.content.body, body.as_object_mut())
         {
@@ -1821,6 +2036,128 @@ mod tests {
             [resigned.item(first.into()).unwrap()]
         );
         assert_eq!(second.recovery_level().unwrap().to_string(), "diagnose");
+    }
+
+    #[test]
+    fn an_export_of_version_five_gives_agents_the_roles_of_their_lanes_and_tasks_none() {
+        const POLICY: &str = "# How we work.\n\n[lanes.default]\n\n# Answers blockers.\n\
+                              [lanes.supervision]\n[lanes.docs]\n\n# For every task.\n[tasks]\n\
+                              lane = \"docs\"\nreview = \"manual\"\nrecovery = \"twice\"\n\n\
+                              [[review]]\nname = \"manual\"\nsteps = [\"principal\"]\n\n\
+                              [[recovery]]\nname = \"twice\"\nsteps = [\"retry\", \"principal\"]\n";
+        let fixture = Fixture::new(1);
+        let mut state = fixture.state();
+        let mut lines = vec![exported_v5(&fixture.genesis, |body| {
+            body["statement"]["policy"] = POLICY.into();
+        })];
+        let mut clock = 2_000;
+        let mut write = |body: EventBody, change: &dyn Fn(&mut Value)| {
+            clock += 1_000;
+            let event = fixture.apply(&mut state, 0, clock, body);
+            lines.push(exported_v5(&event, change));
+            event.id()
+        };
+        let agents: [(&str, &[&str], &[AgentRole]); 4] = [
+            ("boss", &["supervision"], &[AgentRole::Supervise]),
+            (
+                "coder",
+                &["docs"],
+                &[AgentRole::Work, AgentRole::Review, AgentRole::Diagnose],
+            ),
+            (
+                "both",
+                &["default", "supervision"],
+                &[
+                    AgentRole::Work,
+                    AgentRole::Review,
+                    AgentRole::Supervise,
+                    AgentRole::Diagnose,
+                ],
+            ),
+            ("reviewer", &[], &[AgentRole::Review, AgentRole::Diagnose]),
+        ];
+        for (name, lanes, _) in agents {
+            write(define_agent(name), &|body| body["lanes"] = lanes.into());
+        }
+        let bundle = write(
+            create_bundle("Release", crate::item::BundleState::Open),
+            &|_| {},
+        );
+        let first = write(create("Default"), &|body| body["lane"] = "default".into());
+        write(create("Docs"), &|body| body["lane"] = "docs".into());
+        let placed = write(
+            crate::testing::create_placed("Placed", Some(bundle.into()), &[first.into()]),
+            &|_| {},
+        );
+        let back = write(create("Back"), &|body| body["lane"] = "default".into());
+        let retitle = |task: EventId, title: &str| {
+            crate::testing::edit(task.into(), Change::Title(title.to_string()))
+        };
+        let lane_only = write(retitle(back, "Back"), &|body| {
+            body["changes"] = serde_json::json!([{ "Lane": null }]);
+        });
+        write(retitle(placed, "Placed again"), &|body| {
+            let title = body["changes"][0].clone();
+            body["changes"] = serde_json::json!([{ "Lane": "default" }, title]);
+        });
+
+        let resigned = Export::read(lines)
+            .unwrap()
+            .resign(&fixture.devices[0], &fixture.founder, &ending())
+            .unwrap();
+        let mut state = State::new();
+        for event in &resigned.events {
+            state.receive(event.clone(), Trust::Untrusted).unwrap();
+        }
+
+        for (name, _, roles) in agents {
+            let (_, definition) = state
+                .agents()
+                .find(|(id, _)| id.name.as_str() == name)
+                .unwrap();
+            assert_eq!(definition.roles.iter().collect::<Vec<_>>(), roles, "{name}");
+        }
+        let placed = by_title(&state, "Placed again");
+        assert_eq!(placed.bundle().map(EventId::from), resigned.event(bundle));
+        assert_eq!(placed.depends_on().values().count(), 1);
+        assert_eq!(resigned.event(lane_only), None);
+        assert_eq!(resigned.dropped.get("TaskEdited (lane)"), Some(&1));
+        // Not the one in the lane of `[tasks]`, nor the one put back in it.
+        let mut laned: Vec<(TaskId, &str)> = resigned
+            .laned
+            .iter()
+            .map(|laned| (laned.task, laned.lane.as_str()))
+            .collect();
+        laned.sort();
+        let mut expected = [
+            (by_title(&state, "Default").id(), "default"),
+            (placed.id(), "default"),
+        ];
+        expected.sort();
+        assert_eq!(laned, expected);
+        assert_eq!(
+            state.policy().unwrap().source,
+            "# How we work.\n\n# For every task.\n[tasks]\n\
+             review = \"manual\"\nrecovery = \"twice\"\n\n\
+             [[review]]\nname = \"manual\"\nsteps = [\"principal\"]\n\n\
+             [[recovery]]\nname = \"twice\"\nsteps = [\"retry\", \"principal\"]\n"
+        );
+    }
+
+    #[test]
+    fn the_comparison_refuses_an_agent_that_differs() {
+        let fixture = Fixture::new(1);
+        let mut old = fixture.state();
+        let mut new = old.clone();
+        fixture.apply(&mut old, 0, 2_000, define_agent("coder"));
+        fixture.apply(
+            &mut new,
+            0,
+            2_000,
+            crate::testing::define_supervisor("coder"),
+        );
+        let error = compare(&old, &new, &BTreeMap::new(), &[]).unwrap_err();
+        assert!(matches!(error, ResignError::Mismatch(_)), "{error}");
     }
 
     fn commit() -> CommitId {
@@ -2076,7 +2413,13 @@ mod tests {
             second.body().render(),
             format!("after #{}\n\n- [ ] one step", &first.id().to_string()[..6])
         );
-        assert_eq!(second.lane().map(LaneName::as_str), Some("meta"));
+        assert_eq!(
+            resigned.laned,
+            [LanedTask {
+                task: second.id(),
+                lane: "meta".to_string()
+            }]
+        );
         assert_eq!(
             second.review_level().map(ReviewLevelName::as_str),
             Some("light")
@@ -2112,7 +2455,7 @@ mod tests {
                    # A type lists the states it uses.\n\
                    [types.task]\nlane = \"default\"\nreview = \"manual\"\nrecovery = \"twice\"\n\
                    initial = \"open\"\nstates = [\"open\"]\n";
-        let new = policy_without_types(old).unwrap();
+        let new = policy_in_current_form(old).unwrap();
         assert!(
             !new.contains("types") && !new.contains("A type lists"),
             "{new}"
@@ -2121,6 +2464,6 @@ mod tests {
         assert_eq!(policy.tasks.review.as_str(), "manual");
         assert_eq!(policy.tasks.recovery.as_str(), "twice");
         assert_eq!(policy.recovery.len(), 1);
-        assert_eq!(policy_without_types(&new).unwrap(), new);
+        assert_eq!(policy_in_current_form(&new).unwrap(), new);
     }
 }

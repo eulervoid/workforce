@@ -222,10 +222,10 @@ impl World {
         self.wf(&["session", "list"]).as_array().unwrap().clone()
     }
 
-    /// Lets the dispatcher start `agent`, which works items of `lane`, one session at a time.
-    fn automate(&self, agent: &str, lane: &str) {
+    /// Lets the dispatcher start `agent`, in the role `role` alone, one session at a time.
+    fn automate(&self, agent: &str, role: &str) {
         self.wf
-            .run(&["agent", "edit", agent, "--start", "auto", "--lane", lane]);
+            .run(&["agent", "edit", agent, "--start", "auto", "--role", role]);
     }
 
     /// `wf session list` with a bound of its own, so a stalled `wf` fails the wait that polls it.
@@ -1794,7 +1794,7 @@ async fn an_agent_on_an_unknown_harness_is_one_machine_fault_and_no_start_attemp
         "claud-code",
         "--harness-unknown-here",
     ]);
-    world.automate("coder", "default");
+    world.automate("coder", "work");
     world
         .dispatched(|world| {
             world.wf.run(&["comment", short(&first), "no harness yet"]);
@@ -1838,7 +1838,7 @@ async fn a_machine_config_that_cannot_be_read_holds_every_agent_and_the_inbox_sa
     let world = World::new("turn\n").await;
     let item = world.wf.add(&["--title", "Held by the config"]);
     world.machine_config("allow_wrte = []\n");
-    world.automate("coder", "default");
+    world.automate("coder", "work");
     world
         .dispatched(|world| {
             world
@@ -1966,7 +1966,7 @@ async fn a_lapsed_login_ends_sessions_for_the_machine_and_the_inbox_says_so_once
     let item = world
         .wf
         .add(&["--title", "Logged out", "--recovery", "none"]);
-    world.automate("coder", "default");
+    world.automate("coder", "work");
     let session = world.ended_session().await;
     assert_eq!(session["status"], "login_lapsed");
     let shown = world.item(&item);
@@ -2013,7 +2013,7 @@ async fn a_lapsed_login_ends_sessions_for_the_machine_and_the_inbox_says_so_once
 async fn a_usage_limit_ends_the_session_for_the_machine_and_the_inbox_says_so() {
     let world = World::new("limit\n").await;
     let item = world.wf.add(&["--title", "Limited", "--recovery", "none"]);
-    world.automate("coder", "default");
+    world.automate("coder", "work");
     let session = world.ended_session().await;
     assert_eq!(session["status"], "usage_limit");
     let shown = world.item(&item);
@@ -3144,7 +3144,7 @@ sh f=$(date +%N).txt && echo hi > $f && git add $f && git commit -q -m work
 wf work submit
 ";
     let world = World::new(script).await;
-    world.automate("coder", "default");
+    world.automate("coder", "work");
     world.wf.run(&["device", "edit", "--agent", "coder=1"]);
     let first = world.wf.add(&["--title", "First"]);
     let second = world.wf.add(&["--title", "Second"]);
@@ -3181,7 +3181,7 @@ wf work submit
 #[tokio::test(flavor = "multi_thread")]
 async fn no_session_starts_on_a_task_added_to_a_draft_bundle_or_with_a_dependency_to_wait_for() {
     let world = World::new("hang\n").await;
-    world.automate("coder", "default");
+    world.automate("coder", "work");
     world.wf.run(&[
         "device",
         "edit",
@@ -3234,7 +3234,7 @@ async fn no_session_starts_on_a_task_added_to_a_draft_bundle_or_with_a_dependenc
 #[tokio::test(flavor = "multi_thread")]
 async fn nothing_is_started_for_agents_the_device_does_not_host() {
     let world = World::new(COMMIT_AND_SUBMIT).await;
-    world.automate("coder", "default");
+    world.automate("coder", "work");
     // Defining an automatic agent hosts it here; hosting only another agent takes it away again.
     world
         .wf
@@ -3261,7 +3261,7 @@ async fn nothing_is_started_for_agents_the_device_does_not_host() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_hold_starts_nothing_until_it_is_lifted_and_stop_ends_what_runs() {
     let world = World::new("hang\n").await;
-    world.automate("coder", "default");
+    world.automate("coder", "work");
     world.wf.run(&[
         "device",
         "edit",
@@ -3361,7 +3361,7 @@ fn blocker_left(stopped: &Value, item: &str) -> String {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stopped_item_waits_for_the_answer_to_its_blocker_which_the_next_session_reads() {
     let world = World::new("hang\n").await;
-    world.automate("coder", "default");
+    world.automate("coder", "work");
     let item = world.wf.add(&["--title", "Parse durations"]);
     let stopped = stop_live(&world, "work", Some("wrong crate")).await;
     let blocker = blocker_left(&stopped, &item);
@@ -3455,7 +3455,7 @@ async fn a_stopped_review_is_not_started_again_until_its_blocker_is_resolved() {
 async fn stopped_supervision_is_not_started_again_and_no_supervisor_answers_the_stop() {
     let coder = "wf comment {item} \"which crate?\" --block\n";
     let world = World::agents(&[("coder", coder), ("supervisor", "hang\n")]).await;
-    world.automate("supervisor", "supervision");
+    world.automate("supervisor", "supervise");
     world.wf.run(&[
         "device",
         "edit",
@@ -3499,8 +3499,8 @@ wf work submit
 ";
     let supervisor = "wf comment {item} \"Use humantime\" --resolve-blockers\n";
     let world = World::agents(&[("coder", coder), ("supervisor", supervisor)]).await;
-    world.automate("coder", "default");
-    world.automate("supervisor", "supervision");
+    world.automate("coder", "work");
+    world.automate("supervisor", "supervise");
     world.wf.run(&[
         "device",
         "edit",
@@ -3553,8 +3553,8 @@ wf work submit
                       $($WF_BIN work brief | grep -o -e '--resolve [a-z0-9]*' | head -n 1)\n";
     let supervisor = [answer_one; 5].join("turn\n");
     let world = World::agents(&[("coder", coder), ("supervisor", &supervisor)]).await;
-    world.automate("coder", "default");
-    world.automate("supervisor", "supervision");
+    world.automate("coder", "work");
+    world.automate("supervisor", "supervise");
     world.wf.run(&[
         "device",
         "edit",
@@ -3580,8 +3580,8 @@ wf work submit
 async fn a_supervisor_that_answers_nothing_is_released_after_its_nudges() {
     let coder = "wf comment {item} \"which crate?\" --block\n";
     let world = World::agents(&[("coder", coder), ("supervisor", "")]).await;
-    world.automate("coder", "default");
-    world.automate("supervisor", "supervision");
+    world.automate("coder", "work");
+    world.automate("supervisor", "supervise");
     world.wf.run(&[
         "device",
         "edit",
@@ -3612,8 +3612,8 @@ async fn a_diagnosis_comes_before_the_retry_and_the_principal_decides_after() {
     let coder = "wf work release --note \"npm cannot reach the registry\"\n";
     let doctor = "wf comment {item} \"The sandbox blocks the registry; vendor the package\"\n";
     let world = World::agents(&[("coder", coder), ("doctor", doctor)]).await;
-    world.automate("coder", "default");
-    world.automate("doctor", "supervision");
+    world.automate("coder", "work");
+    world.automate("doctor", "diagnose");
     world
         .wf
         .run(&["agent", "edit", "doctor", "--capability", "review"]);
@@ -3692,8 +3692,8 @@ wf work submit
 ";
     let supervisor = "wf comment {item} \"@ada this is about intent\" --block --resolve-blockers\n";
     let world = World::agents(&[("coder", coder), ("supervisor", supervisor)]).await;
-    world.automate("coder", "default");
-    world.automate("supervisor", "supervision");
+    world.automate("coder", "work");
+    world.automate("supervisor", "supervise");
     world.wf.run(&[
         "device",
         "edit",
@@ -3734,7 +3734,7 @@ async fn only_the_items_an_agent_would_be_given_are_listed_for_it() {
         "unknown-here",
         "--harness-unknown-here",
     ]);
-    world.automate("coder", "default");
+    world.automate("coder", "work");
     world.wf.add(&["--title", "Plain"]);
     world
         .wf
@@ -3766,18 +3766,17 @@ fn told_of(file: &Path) -> Vec<String> {
 /// A coder and a reviewer, both started by the dispatcher.
 async fn review_world(coder: &str, reviewer: &str) -> World {
     let world = World::agents(&[("coder", coder), ("reviewer", reviewer)]).await;
-    world.automate("coder", "default");
-    // Out of the lane of the work, so the reviewer only reviews: an item that arrives while a pass
-    // of the dispatcher is past the coder would otherwise be worked on by the reviewer.
-    add_lane(&world, "reviews");
+    world.automate("coder", "work");
+    // The reviewer only reviews: an item that arrives while a pass of the dispatcher is past the
+    // coder would otherwise be worked on by the reviewer.
     world.wf.run(&[
         "agent",
         "edit",
         "reviewer",
         "--start",
         "auto",
-        "--lane",
-        "reviews",
+        "--role",
+        "review",
         "--capability",
         "review",
         "--capability",
@@ -4158,7 +4157,7 @@ async fn wide_review_world(reviewers: [&str; 3]) -> World {
         ("gamma", reviewers[2]),
     ])
     .await;
-    world.automate("coder", "default");
+    world.automate("coder", "work");
     let mut device = vec![
         "device",
         "edit",
@@ -4168,7 +4167,6 @@ async fn wide_review_world(reviewers: [&str; 3]) -> World {
         "coder=1",
     ];
     let hosted = ["alpha=1", "beta=1", "gamma=1"];
-    add_lane(&world, "reviews");
     for (name, hosted) in ["alpha", "beta", "gamma"].into_iter().zip(hosted) {
         world.wf.run(&[
             "agent",
@@ -4176,8 +4174,8 @@ async fn wide_review_world(reviewers: [&str; 3]) -> World {
             name,
             "--start",
             "auto",
-            "--lane",
-            "reviews",
+            "--role",
+            "review",
             "--capability",
             "review",
         ]);
@@ -5855,14 +5853,6 @@ fn what_the_tests_spawn_inherits_no_descriptor_another_thread_just_opened() {
     assert_eq!(held, [0, 1, 2, 3], "the pipe {ends:?} reached the child");
 }
 
-/// Adds the lane `lane` to the policy.
-fn add_lane(world: &World, lane: &str) {
-    let policy = world.wf.run(&["policy", "show"]);
-    let path = world.wf.root.path().join("laned-policy.toml");
-    std::fs::write(&path, format!("{policy}\n[lanes.{lane}]\n")).unwrap();
-    world.wf.run(&["policy", "apply", path.to_str().unwrap()]);
-}
-
 /// Adds `checks`, `[[merge.check]]` tables, to the policy.
 fn add_checks(world: &World, checks: &str) {
     let policy = world.wf.run(&["policy", "show"]);
@@ -6740,7 +6730,7 @@ wf work release --note \"not yet\"
     assert!(!head_is_here(), "the head is gone");
     world.start_again().await;
 
-    world.automate("coder", "default");
+    world.automate("coder", "work");
     world
         .dispatched(|world| {
             world.wf.run(&["comment", short(&item), "the head is gone"]);

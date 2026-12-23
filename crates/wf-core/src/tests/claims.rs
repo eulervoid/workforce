@@ -7,7 +7,7 @@ use crate::id::{SessionId, TaskId};
 use crate::identity::{Actor, AgentId, DeviceKey};
 use crate::item::TaskState;
 use crate::lifecycle::{Interruption, SessionEnd};
-use crate::name::{AgentName, LaneName, ReviewStepName};
+use crate::name::{AgentName, ReviewStepName};
 use crate::session::{CommitId, EndReason, SessionRole};
 use crate::state::{State, Trust};
 use crate::testing::*;
@@ -607,14 +607,6 @@ fn a_session_that_lost_its_claim_names_the_session_that_has_it() {
 fn the_dispatcher_is_offered_the_work_of_a_gone_device() {
     let (fixture, mut state, task) = with_task();
     let asking = fixture.devices[0].key();
-    let EventBody::AgentDefined(coder) = define_agent("coder") else {
-        unreachable!()
-    };
-    let in_the_default_lane = EventBody::AgentDefined(crate::event::AgentDefined {
-        lanes: vec![LaneName::new("default").unwrap()],
-        ..coder
-    });
-    fixture.apply(&mut state, 0, 2_500, in_the_default_lane);
     let gone: SessionId = fixture
         .apply(&mut state, 1, 3_000, start_session("coder", task))
         .id()

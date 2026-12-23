@@ -5,16 +5,15 @@ use std::collections::BTreeSet;
 use crate::id::{CommentId, SessionId, TaskId};
 use crate::identity::{AgentId, PrincipalKey};
 use crate::item::{Comment, Task};
-use crate::name::LaneName;
 use crate::refs::Token;
 use crate::resolve::MentionTarget;
-use crate::session::SessionRole;
+use crate::session::{AgentRole, SessionRole};
 use crate::state::State;
 
 /// Whoever has to resolve a blocker.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WaitsOn {
-    /// No one is named and agents in the `supervision` lane exist: one of them answers it.
+    /// No one is named and agents with the `supervise` role exist: one of them answers it.
     Supervisor,
     /// The blocker mentions this agent first.
     Agent(AgentId),
@@ -71,12 +70,12 @@ impl State {
     }
 
     /// Whether `agent` may answer `blocker`: it waits on a supervisor and the agent is one, or on
-    /// the agent itself.
+    /// the agent itself, whatever its roles.
     pub fn answers(&self, agent: &AgentId, blocker: &OpenBlocker) -> bool {
         match &blocker.waits_on {
             WaitsOn::Supervisor => self
                 .agent(&agent.name, agent.principal)
-                .is_some_and(|definition| definition.lanes.contains(&LaneName::supervision())),
+                .is_some_and(|definition| definition.roles.contains(AgentRole::Supervise)),
             WaitsOn::Agent(waited_on) => waited_on == agent,
             WaitsOn::Principal(_) => false,
         }
@@ -113,9 +112,9 @@ impl State {
         items.into_iter().map(|(_, item)| item).collect()
     }
 
-    /// Whether some agent is in the `supervision` lane.
+    /// Whether some agent has the `supervise` role.
     fn has_supervisor(&self) -> bool {
         self.agents()
-            .any(|(_, definition)| definition.lanes.contains(&LaneName::supervision()))
+            .any(|(_, definition)| definition.roles.contains(AgentRole::Supervise))
     }
 }

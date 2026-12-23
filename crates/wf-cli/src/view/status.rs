@@ -111,9 +111,6 @@ pub enum Flag {
         /// The named steps nobody can take.
         steps: Vec<ReviewStepName>,
     },
-    AgentWithoutLane {
-        agent: FlaggedAgent,
-    },
     AgentWithoutDevice {
         agent: FlaggedAgent,
     },
@@ -230,7 +227,6 @@ impl Flag {
             Flag::Stranded { .. } => "stranded",
             Flag::InFinishedBundle { .. } => "in a finished bundle",
             Flag::UnstaffedReview { .. } => "review no agent can take",
-            Flag::AgentWithoutLane { .. } => "agent without a lane",
             Flag::AgentWithoutDevice { .. } => "agent no device hosts",
             Flag::UnreadablePolicy { .. } => "unreadable policy",
             Flag::UnknownPolicyKeys { .. } => "policy keys wf does not read",
@@ -265,9 +261,6 @@ impl Flag {
                 "the review of #{} waits for {} that no agent started on this workforce can take",
                 item.short(),
                 unstaffed_steps(steps)
-            ),
-            Flag::AgentWithoutLane { agent } => format!(
-                "agent {agent} starts automatically but has no lane, so it never takes an item"
             ),
             Flag::AgentWithoutDevice { agent } => {
                 format!("agent {agent} starts automatically but no device hosts it")
@@ -332,9 +325,6 @@ impl Flag {
     /// The command that fixes it, where there is one.
     pub fn command(&self) -> Option<String> {
         match self {
-            Flag::AgentWithoutLane { agent } => agent
-                .own()
-                .map(|name| format!("wf agent edit {name} --lane default")),
             Flag::AgentWithoutDevice { agent } => agent
                 .own()
                 .map(|name| format!("wf device edit --agent {name}=1")),
@@ -367,8 +357,7 @@ impl Flag {
             | Flag::InFinishedBundle { item, .. }
             | Flag::UnstaffedReview { item, .. }
             | Flag::IgnoredDependency { from: item, .. } => Some(*item),
-            Flag::AgentWithoutLane { .. }
-            | Flag::AgentWithoutDevice { .. }
+            Flag::AgentWithoutDevice { .. }
             | Flag::UnreadablePolicy { .. }
             | Flag::UnknownPolicyKeys { .. }
             | Flag::RefusedEvents { .. }
@@ -398,8 +387,7 @@ impl fmt::Display for Flag {
             Flag::InFinishedBundle { .. } => {
                 write!(formatter, "{what}; finish or cancel it, or `{command}`")
             }
-            Flag::AgentWithoutLane { .. }
-            | Flag::AgentWithoutDevice { .. }
+            Flag::AgentWithoutDevice { .. }
             | Flag::Stranded { .. }
             | Flag::UnstaffedReview { .. }
             | Flag::RefusedEvents { .. }
@@ -782,11 +770,6 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
         if definition.autonomy.start != StartMode::Auto {
             continue;
         }
-        if definition.lanes.is_empty() {
-            flagged.push(Flag::AgentWithoutLane {
-                agent: FlaggedAgent::new(state, id, own),
-            });
-        }
         let hosted = state.devices().any(|device| {
             device.principal == id.principal
                 && device
@@ -1002,7 +985,7 @@ mod tests {
 
     use wf_core::autonomy::{Autonomy, StartMode};
     use wf_core::event::{AgentDefined, DeviceProfile, EventBody};
-    use wf_core::name::{AgentName, HarnessName, LaneName};
+    use wf_core::name::{AgentName, HarnessName};
     use wf_core::testing::*;
 
     use super::*;
@@ -1014,7 +997,7 @@ mod tests {
             model: None,
             instructions: None,
             capabilities: vec![],
-            lanes: vec![LaneName::new("default").unwrap()],
+            roles: Default::default(),
             autonomy: Autonomy {
                 start,
                 ..Autonomy::default()
@@ -1107,20 +1090,14 @@ mod tests {
     fn agents_of_another_member_are_flagged_with_their_principal_and_without_a_command() {
         let fixture = Fixture::new(1);
         let mut state = fixture.state();
-        let EventBody::AgentDefined(mut idle) = agent(StartMode::Auto) else {
-            unreachable!("`agent` makes an `AgentDefined`")
-        };
-        idle.lanes.clear();
-        fixture.apply(&mut state, 0, 2_000, EventBody::AgentDefined(idle.clone()));
-        fixture.apply_as_member(&mut state, 2_001, EventBody::AgentDefined(idle));
+        fixture.apply(&mut state, 0, 2_000, agent(StartMode::Auto));
+        fixture.apply_as_member(&mut state, 2_001, agent(StartMode::Auto));
         let mut flagged = flagged(&fixture, &state);
         flagged.sort();
         assert_eq!(
             flagged,
             [
-                "agent @grace/coder starts automatically but has no lane, so it never takes an item",
                 "agent @grace/coder starts automatically but no device hosts it",
-                "agent coder starts automatically but has no lane, so it never takes an item; `wf agent edit coder --lane default`",
                 "agent coder starts automatically but no device hosts it; `wf device edit --agent coder=1`",
             ]
         );
@@ -1220,7 +1197,7 @@ mod tests {
                 model: None,
                 instructions: None,
                 capabilities: vec![],
-                lanes: vec![LaneName::new("default").unwrap()],
+                roles: Default::default(),
                 autonomy: Autonomy {
                     start: StartMode::Auto,
                     ..Autonomy::default()

@@ -277,9 +277,7 @@ fn group_heading(grouping: TaskGrouping, group: &ItemGroup) -> String {
             ),
             None => ("·", theme::text_dimmed()),
         },
-        TaskGrouping::Label | TaskGrouping::Lane | TaskGrouping::Priority => {
-            ("·", theme::text_dimmed())
-        }
+        TaskGrouping::Label | TaskGrouping::Priority => ("·", theme::text_dimmed()),
     };
     format!(
         "{} {}",
@@ -367,7 +365,7 @@ pub fn item_detail_for(detail: &ItemDetail, width: Option<usize>, format: Format
     out
 }
 
-/// Priority, lane, review and the other facts about the item that fit on one line, or nothing when
+/// Priority, review and the other facts about the item that fit on one line, or nothing when
 /// there are none.
 fn status_line(detail: &ItemDetail) -> Option<String> {
     let summary = &detail.summary;
@@ -375,10 +373,6 @@ fn status_line(detail: &ItemDetail) -> Option<String> {
     if let Some(priority) = summary.priority {
         status.push(paint(theme::priority(priority), priority));
     }
-    status.push(paint(
-        theme::text_dimmed(),
-        format!("lane={}", summary.lane),
-    ));
     status.push(paint(
         theme::text_dimmed(),
         format!("review={}", detail.review),
@@ -867,7 +861,6 @@ mod tests {
                 blocked_by: Vec::new(),
                 blocking: Vec::new(),
                 labels: Vec::new(),
-                lane: "default".to_string(),
                 steps: None,
                 bundle: None,
                 archived: false,
@@ -921,8 +914,7 @@ mod tests {
                 "○ #dm3q4j (open) Wrap the header of wf\n\
                  \x20                task show under its\n\
                  \x20                indent\n\
-                 \x20 lane=default  review=manual\n\
-                 \x20 recovery=standard\n\
+                 \x20 review=manual  recovery=standard\n\
                  \x20 @ada/coder/bh2m · created {date}\n\
                  \x20 {clock} · updated {time}\n\
                  \x20 ↳ references ○ #kvb7vj (open) \"Wrap\n\
@@ -937,7 +929,7 @@ mod tests {
             shown,
             format!(
                 "○ #dm3q4j (open) Wrap the header of wf task show under its indent\n\
-                 \x20 lane=default  review=manual  recovery=standard\n\
+                 \x20 review=manual  recovery=standard\n\
                  \x20 @ada/coder/bh2m · created {time} · updated {time}\n\
                  \x20 ↳ references ○ #kvb7vj (open) \"Wrap long activity lines under their indent\"\n"
             )

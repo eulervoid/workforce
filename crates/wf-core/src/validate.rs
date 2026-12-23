@@ -21,10 +21,10 @@ use crate::hold::HoldScope;
 use crate::id::{BundleId, CommentId, EventId, HashId, ItemId, SessionId, TaskId, WorkforceId};
 use crate::identity::{Actor, AgentId, DeviceKey, PrincipalKey, Role, Signed};
 use crate::item::{BundleState, TaskState};
-use crate::name::{Handle, LaneName, RecoveryLevelName, ReviewLevelName};
+use crate::name::{Handle, RecoveryLevelName, ReviewLevelName};
 use crate::remedy::{Remedy, Step};
 use crate::review::ReviewStatus;
-use crate::session::{EndReason, SessionRole, Verdict};
+use crate::session::{AgentRole, EndReason, SessionRole, Verdict};
 use crate::state::{
     Disposition, ForkState, Invite, Joined, MAX_PENDING, MAX_PENDING_BINDINGS, Origin, PendingOn,
     Received, State, Trust,
@@ -228,8 +228,6 @@ pub enum PolicyViolation {
     AlreadyArchived(ItemId),
     #[error("#{} is not archived", .0.short())]
     NotArchived(ItemId),
-    #[error("there is no lane `{name}`; {valid}")]
-    UnknownLane { name: LaneName, valid: OneOf },
     #[error(transparent)]
     Body(#[from] BodyError),
     #[error("the task has no step {0}")]
@@ -363,7 +361,6 @@ impl PolicyViolation {
             | Self::BundleArchiveRequiresTerminal { .. }
             | Self::AlreadyArchived(_)
             | Self::NotArchived(_)
-            | Self::UnknownLane { .. }
             | Self::Body(_)
             | Self::UnknownStep(_)
             | Self::UnknownSession(_)
@@ -1035,7 +1032,6 @@ impl State {
                     Change::Title(_)
                     | Change::Body(_)
                     | Change::Priority(_)
-                    | Change::Lane(_)
                     | Change::Labels(_)
                     | Change::Requires(_)
                     | Change::ReviewLevel(_)
@@ -1521,17 +1517,16 @@ impl State {
     }
 
     /// Whether an edit by an agent lowers the review level of an item the agent has worked on.
-    /// Supervisors, agents in the `supervision` lane, may lower it.
+    /// Supervisors, agents with the `supervise` role, may lower it.
     fn lowers_review(&self, actor: &Actor, edited: &TaskEdited) -> bool {
         let (Some(workforce), Actor::Agent { agent, .. }) = (&self.workforce, actor) else {
             return false;
         };
-        let supervision = LaneName::supervision();
         let supervises = workforce
             .agents
             .get(agent)
             .and_then(|definition| definition.value().as_ref())
-            .is_some_and(|definition| definition.lanes.contains(&supervision));
+            .is_some_and(|definition| definition.roles.contains(AgentRole::Supervise));
         let worked_on = workforce
             .sessions
             .values()
@@ -1565,16 +1560,6 @@ impl State {
             return Ok(());
         };
         let policy = &workforce.policy.value().policy;
-        let known_lane = |lane: &LaneName| {
-            if policy.lanes.contains_key(lane) {
-                Ok(())
-            } else {
-                Err(PolicyViolation::UnknownLane {
-                    name: lane.clone(),
-                    valid: OneOf::new(policy.lanes.keys()),
-                })
-            }
-        };
         let item_of = |id: &TaskId| {
             workforce
                 .tasks
@@ -1715,8 +1700,7 @@ impl State {
                     Verdict::Approve | Verdict::RequestChanges | Verdict::Escalate => Ok(()),
                 }
             }
-            EventBody::AgentDefined(defined) => defined.lanes.iter().try_for_each(known_lane),
-            EventBody::AgentRemoved(_) => Ok(()),
+            EventBody::AgentDefined(_) | EventBody::AgentRemoved(_) => Ok(()),
             EventBody::TaskCreated(created) => {
                 if created.title.trim().is_empty() {
                     return Err(PolicyViolation::EmptyTitle);
@@ -1736,7 +1720,6 @@ impl State {
                 Body::parse(&created.body)?;
                 known_review(&created.review)?;
                 known_recovery(&created.recovery)?;
-                created.lane.iter().try_for_each(known_lane)?;
                 created.bundle.iter().try_for_each(joinable_bundle)?;
                 // No cycle to look for: nothing depends on a task that does not exist yet.
                 created
@@ -1763,7 +1746,6 @@ impl State {
                         }
                         Change::Priority(None) => return Err(PolicyViolation::PriorityRequired),
                         Change::Priority(Some(_)) | Change::Labels(_) | Change::Requires(_) => {}
-                        Change::Lane(lane) => lane.iter().try_for_each(known_lane)?,
                         Change::ReviewLevel(review) => known_review(review)?,
                         Change::RecoveryLevel(recovery) => known_recovery(recovery)?,
                         Change::Bundle(bundle) => bundle.iter().try_for_each(joinable_bundle)?,

@@ -830,7 +830,6 @@ fn device_line(device: &DeviceStatus, names: usize, now_ms: u64) -> Line<'static
 pub(super) fn items_heading(app: &App, width: u16) -> Vec<Line<'static>> {
     let grouping = match app.items.grouping {
         TaskGrouping::State => "state",
-        TaskGrouping::Lane => "lane",
         TaskGrouping::Priority => "priority",
         TaskGrouping::Label => "label",
         TaskGrouping::Readiness => "readiness",
