@@ -1104,12 +1104,12 @@ async fn a_session_an_older_wf_counted_gets_the_names_of_its_commands_from_the_n
     std::fs::write(&transcript, lines.join("\n")).unwrap();
     let shown = |wf: &Sandbox| wf.run(&["task", "show", short(&item)]);
     let before = shown(&setup.wf);
-    assert!(before.contains("(for; do; done 50s)"), "{before}");
+    assert!(before.contains("(for; do; done 50.0s)"), "{before}");
 
     let world = setup.start_daemon().await;
     world
         .wait("the new names of the commands", |world| {
-            shown(&world.wf).contains("(cargo test 50s)")
+            shown(&world.wf).contains("(cargo test 50.0s)")
         })
         .await;
 }
