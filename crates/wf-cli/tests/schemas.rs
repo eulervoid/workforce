@@ -3,12 +3,15 @@
 
 use std::collections::HashMap;
 
-use wf_cli::view::{self, Envelope};
+use wf_cli::view::{
+    self, BlameView, BlamedCommitView, BlamedSessionView, BlamedTaskView, Envelope, LineOriginView,
+    NotFoundView, PassageView, ReportKind, ReportView, SaidKind, SaidView, WhyNotFound,
+};
 use wf_core::event::{Change, Event, EventBody, Reviewed, SessionEnded};
-use wf_core::id::{BundleId, EventId, HashId, TaskId};
+use wf_core::id::{BundleId, EventId, HashId, SessionId, TaskId};
 use wf_core::identity::{DeviceKey, PrincipalKey};
 use wf_core::item::{Priority, TaskEntry};
-use wf_core::session::{CommitId, EndReason, Verdict};
+use wf_core::session::{ChangedFile, CommitId, EndReason, FileChange, Verdict};
 use wf_core::state::State;
 use wf_core::testing::*;
 
@@ -381,4 +384,84 @@ fn agent_detail() {
     let agent = state.agents().next().unwrap().0.clone();
     let detail = view::agent_detail(&state, &agent, &events, Some(fixture.devices[0].key()));
     insta::assert_json_snapshot!("agent_detail", Envelope::new(detail.unwrap()));
+}
+
+#[test]
+fn blame() {
+    let fixture = Fixture::new(1);
+    let mut state = fixture.state();
+    fixture.apply(&mut state, 0, 2_000, define_agent("coder"));
+    let task: TaskId = fixture
+        .apply(&mut state, 0, 3_000, create("Implement feed sync"))
+        .id()
+        .into();
+    let mut session = |now| -> SessionId {
+        fixture
+            .apply(&mut state, 0, now, start_session("coder", task))
+            .id()
+            .into()
+    };
+    let (wrote, unreachable) = (session(4_000), session(5_000));
+    let at = jiff::Timestamp::from_second(6).unwrap();
+    let said = |kind, text: &str| SaidView {
+        kind,
+        text: text.into(),
+    };
+    let view = BlameView {
+        file: "src/sync.rs".into(),
+        line: 42,
+        text: "    retry(peer);".into(),
+        commit: Some(BlamedCommitView {
+            id: "1".repeat(40),
+            summary: "Retry a peer".into(),
+            author: "@ada/coder".into(),
+            at,
+            path: "src/feed.rs".into(),
+        }),
+        origin: LineOriginView::Merged {
+            merge: "2".repeat(40),
+        },
+        task: Some(BlamedTaskView {
+            id: task,
+            title: "Implement feed sync".into(),
+            state: "done".into(),
+            archived: false,
+        }),
+        sessions: vec![BlamedSessionView {
+            id: wrote,
+            label: "@ada/coder/7c2k".into(),
+            reports: vec![ReportView {
+                comment: "q4tz".into(),
+                kind: ReportKind::Note,
+                step: None,
+                at,
+                text: "retries once".into(),
+            }],
+        }],
+        passage: Some(PassageView {
+            session: wrote,
+            snapshot: "3".repeat(40),
+            at: Some(at),
+            likely: false,
+            before: vec![said(SaidKind::Thought, "Peers drop out.")],
+            calls: vec!["Edit  src/feed.rs".into()],
+            files: vec![ChangedFile {
+                path: "src/feed.rs".into(),
+                change: FileChange::Modified,
+                added: 1,
+                removed: 0,
+            }],
+            after: vec![said(SaidKind::Message, "It retries now.")],
+            open: "wf session watch 7c2k --at 333333333333".into(),
+        }),
+        not_found_in: vec![NotFoundView {
+            session: unreachable,
+            label: "@ada/coder/9d3m".into(),
+            device: "laptop".into(),
+            why: WhyNotFound::NoAnswer {
+                reason: "it is offline".into(),
+            },
+        }],
+    };
+    insta::assert_json_snapshot!("blame", Envelope::new(&view));
 }

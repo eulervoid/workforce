@@ -1,0 +1,83 @@
+---
+source: crates/wf-cli/tests/schemas.rs
+expression: "Envelope::new(&view)"
+---
+{
+  "schema": 14,
+  "data": {
+    "file": "src/sync.rs",
+    "line": 42,
+    "text": "    retry(peer);",
+    "commit": {
+      "id": "1111111111111111111111111111111111111111",
+      "summary": "Retry a peer",
+      "author": "@ada/coder",
+      "at": "1970-01-01T00:00:06Z",
+      "path": "src/feed.rs"
+    },
+    "origin": {
+      "kind": "merged",
+      "merge": "2222222222222222222222222222222222222222"
+    },
+    "task": {
+      "id": "mw4bxtrsh2jm7tqbj6lpunvpxirjxd2drstgdtqnrxffh7xwnhaa",
+      "title": "Implement feed sync",
+      "state": "done",
+      "archived": false
+    },
+    "sessions": [
+      {
+        "id": "a2uh2gcldzmwejki2gvobybinre5pj2fjig7abutbeyf3x5k6e3a",
+        "label": "@ada/coder/7c2k",
+        "reports": [
+          {
+            "comment": "q4tz",
+            "kind": "note",
+            "step": null,
+            "at": "1970-01-01T00:00:06Z",
+            "text": "retries once"
+          }
+        ]
+      }
+    ],
+    "passage": {
+      "session": "a2uh2gcldzmwejki2gvobybinre5pj2fjig7abutbeyf3x5k6e3a",
+      "snapshot": "3333333333333333333333333333333333333333",
+      "at": "1970-01-01T00:00:06Z",
+      "likely": false,
+      "before": [
+        {
+          "kind": "thought",
+          "text": "Peers drop out."
+        }
+      ],
+      "calls": [
+        "Edit  src/feed.rs"
+      ],
+      "files": [
+        {
+          "path": "src/feed.rs",
+          "change": "modified",
+          "added": 1,
+          "removed": 0
+        }
+      ],
+      "after": [
+        {
+          "kind": "message",
+          "text": "It retries now."
+        }
+      ],
+      "open": "wf session watch 7c2k --at 333333333333"
+    },
+    "not_found_in": [
+      {
+        "session": "ock6qqwqv3puyqef4cps2stnsvwos66b3div2pkocbycnjkfaqgq",
+        "label": "@ada/coder/9d3m",
+        "device": "laptop",
+        "why": "no_answer",
+        "reason": "it is offline"
+      }
+    ]
+  }
+}

@@ -417,7 +417,8 @@ wf session stop <session>        # stop it, and hold its item with a blocker; --
 plans and diffs, and under each run of tool calls the files it changed. Tool output and diffs are
 cut at 20 lines a block; `--full` shows everything. `--raw` prints plain text without markdown or
 color, and streams text as it comes instead of a paragraph at a time. `--no-follow` prints what is
-there and stops. `Ctrl-C` stops watching; the session goes on.
+there and stops. `--at <snapshot>`, as `wf blame` prints it, shows one block of tool calls and what
+follows in its turn. `Ctrl-C` stops watching; the session goes on.
 
 A session that runs on another machine, yours or another member's, is watched the same way. The
 daemon fetches its transcript from that machine every second while you watch, into a copy beside

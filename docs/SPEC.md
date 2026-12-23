@@ -1047,10 +1047,12 @@ mention the agent and were written since its previous session started (the agent
 * **Diagnose:** the attempts that did not finish, with their reasons and last words.
 
 Both work and review briefs say how to look up **why code is as it is**, before changing or removing
-something whose reason is not clear and not for every line: `git blame` or `git log` leads to a
-commit, the merge that brought it in names its task (`Merge #k3f7ab: ...`), `wf task show` has the
-task's reports, submit notes and reviews, and `wf task search --archived` finds tasks by words. So a session
-does not undo an earlier decision without knowing there was one.
+something whose reason is not clear and not for every line: `wf blame <file>:<line>` tells the task
+behind a line, the reports of the session that wrote it and what the agent said as it did (section
+16). For what is no longer there, `git log` leads to a commit, the merge that brought it in names
+its task (`Merge #k3f7ab: ...`), and `wf task show` has the task's reports, submit notes and
+reviews; `wf task search --archived` finds tasks by words. So a session does not undo an earlier
+decision without knowing there was one.
 
 Both work and review briefs say how to write a **draft task**: `wf task add --draft`, one for each
 thing, with a title that says what is wrong and a body that someone without the session's context
@@ -2412,7 +2414,7 @@ mDNS for LAN-only use.
   `Last` (the session ended and these are the last bytes, maybe none) or `NotHere` (the session is
   not one of the answering device, which answers only for its own). The device reads whether the
   session ended before it reads the transcript, so `Last` is never early. The asking daemon keeps a
-  copy while the principal follows the session (`wf session watch`, the dashboard): each follow
+  copy while someone follows the session (`wf session watch`, the dashboard, `wf blame`): each follow
   call keeps it followed for 10 s more, and meanwhile it asks for what follows the end of the copy
   every second, at once while parts come full, and backing off up to 30 s while the device cannot
   be reached. It stops once the copy is complete. Copies live in `<workforce>/transcript-copies/`,
@@ -2512,6 +2514,7 @@ wf comment <item> [<text>] [--block | --request-change] [--resolve <c>... | --re
 wf mentions <@handle | @handle/agent> | mentions read <item> [--up-to <comment>]
 wf review <item> --approve | --request-changes | --escalate [--note]
 wf check [<name>...]
+wf blame <file>:<line>
 wf inbox | inbox read <item>...
 wf agent add | list | show | edit | remove;  wf harness models <harness>
 wf target adopt <commit>
@@ -2543,6 +2546,27 @@ wf fork [--exclude <device|@member|member key>]... [--new-principal] | fork acce
   with a word in it, cropped) and `highlights` (byte ranges in `text`). The matching is
   `wf_core::search`, a pure function over `State` that the dashboard shares; hybrid search (section
   11, M4) can replace what is behind it without changing the command or the shape.
+* **`wf blame <file>:<line>`** tells why a line of the checkout is there, the short answer first: its
+  commit and the task that brought it in; the reports and the note of the session that wrote it; the
+  passage of the transcript where it was written, which is what the agent said around that block of
+  tool calls, and the command that opens it there (`wf session watch <session> --at <snapshot>`). It
+  is computed when asked, and nothing of it goes into the log.
+  * **The task:** `git blame -w` names the commit, and the merges the log records name the task whose
+    merge brought it into the target. Of a pull request the origin rebased, the log names the last
+    commit alone; the ones before it are matched by author, time and subject with the work that was
+    reviewed. A commit that is not in the target is looked for on the branches of the tasks.
+  * **The block:** commits are rebased at submission, so it is found by the text of the line, not by
+    commit id: from the newest snapshot of the task's work sessions back, the block from which on
+    the line is there. White space does not count, a line moved within its file is not written
+    again, and renames of the file are followed. Where the file has the text more than once, the
+    lines around it choose the block, and the answer says it is likely.
+  * **Where it ends, it says why:** not committed yet; made outside wf; changed by the merge itself;
+    maybe a rebased commit, without the reviewed work to compare it with; and per session searched,
+    that no snapshot brought the line in, that it has no snapshots, that they left the file out, or
+    that its device did not answer or has no transcript. What is known up to there is still shown.
+  * **In a session** it works too: transcripts and snapshots of this device are read from disk, and
+    the daemon asks for those of another device on behalf of a session as it does for the principal,
+    as transcripts are open to every member (section 13).
 * **`wf task show`** says, while the item's approved work is in the merge of the daemon (Where a
   merge is, section 10), where it is, under the status line: `merging: checks running · test (2 of
   4), 2m`, `merging: queued behind #abc123`, `merging: checks wait for a submission's checks, 1m`,

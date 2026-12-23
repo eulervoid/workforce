@@ -212,6 +212,8 @@ async fn connect(one: &Machine, other: &Machine) {
 }
 
 const BOBS_AGENT: &str = "\
+say One word is enough.
+tool Write hello.txt
 sh echo hi > hello.txt && git add hello.txt && git commit -q -m \"add hello\"
 wf comment {item} \"wrote the file\"
 wf work submit --note \"all done\"
@@ -282,7 +284,8 @@ async fn a_member_joins_and_their_agent_works_an_item_of_the_owner_into_the_owne
         .unwrap()
         .to_string();
     ada.json(&["sync"]).await;
-    let (ada, bob, item) = (&ada, &bob, item.as_str());
+    let bobs_laptop = bob;
+    let (ada, bob, item) = (&ada, &bobs_laptop, item.as_str());
     wait_for("the item reaches bob", || async move {
         bob.json(&["task", "list"])
             .await
@@ -325,6 +328,18 @@ async fn a_member_joins_and_their_agent_works_an_item_of_the_owner_into_the_owne
     assert!(watched.contains("@bob/coder"), "{watched}");
     assert!(watched.contains("wrote the file"), "{watched}");
 
+    // `wf blame` asks bob's device for the transcript and for what the block changed.
+    wait_for("the owner's checkout has bob's work", || async move {
+        ada.json(&["status"]).await;
+        ada.wf.repository.join("hello.txt").is_file()
+    })
+    .await;
+    let line = ada.json(&["blame", "hello.txt:1"]).await;
+    assert_eq!(
+        line["passage"]["before"][0]["text"], "One word is enough.",
+        "{line}"
+    );
+
     let shown = ada.json(&["task", "show", short(item)]).await;
     let agents: Vec<&str> = shown["activity"]
         .as_array()
@@ -343,6 +358,22 @@ async fn a_member_joins_and_their_agent_works_an_item_of_the_owner_into_the_owne
     assert!(
         authors.lines().any(|author| author == "@bob/coder"),
         "{authors}"
+    );
+
+    // Once bob's device is gone, and nothing of the transcript was kept, the task and the
+    // reports are still told, and which device did not answer.
+    let (_, workforce) = wf_cli::workspace::require_workforce(&ada.wf.repository).unwrap();
+    let copies = ada.data().transcript_copies(&workforce);
+    bob.daemon.halt().await;
+    drop(bobs_laptop);
+    std::fs::remove_dir_all(copies).unwrap();
+    let line = ada.json(&["blame", "hello.txt:1"]).await;
+    assert_eq!(line["passage"], Value::Null, "{line}");
+    assert_eq!(line["not_found_in"][0]["why"], "no_answer", "{line}");
+    assert_eq!(line["not_found_in"][0]["device"], "bobs-laptop", "{line}");
+    assert_eq!(
+        line["sessions"][0]["reports"][0]["text"], "wrote the file",
+        "{line}"
     );
 }
 

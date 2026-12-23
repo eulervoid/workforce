@@ -1,6 +1,7 @@
 //! The commands of `wf`: `run` hands each to its module; the output helpers they share live here.
 
 mod agent;
+mod blame;
 mod bundle;
 mod check;
 mod comment;
@@ -45,6 +46,7 @@ use crate::report::{Report, advised};
 use crate::view::{self, Envelope};
 use crate::workspace::{Movable, Workspace};
 use agent::agent;
+use blame::blame;
 use bundle::bundle;
 use check::check;
 use comment::{comment, mentions, mentions_read};
@@ -214,6 +216,7 @@ pub fn run(cli: Cli, data: DataDir, cwd: &Path) -> anyhow::Result<()> {
         }
         Command::Work(command) => work(json, command, &mut open(json, movable, data, cwd)?),
         Command::Review(args) => review(json, mode, &mut open(json, movable, data, cwd)?, args),
+        Command::Blame { at } => blame(json, mode, &open(json, movable, data, cwd)?, cwd, &at),
         Command::Check { names } => check(json, &open(json, movable, data, cwd)?, cwd, names),
         Command::Target(TargetCommand::Adopt { commit }) => {
             adopt_target(json, &mut open(json, movable, data, cwd)?, &commit)

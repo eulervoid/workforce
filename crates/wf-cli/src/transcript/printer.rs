@@ -66,6 +66,21 @@ impl Printer {
         self.new_blocks()
     }
 
+    /// Some blocks of a transcript on their own.
+    pub fn blocks(&mut self, blocks: &[Block]) -> String {
+        let mut out = String::new();
+        for block in blocks {
+            let text = self.layout.block(block);
+            if text.is_empty() {
+                continue;
+            }
+            out.push_str(self.last.before(block.opens()));
+            out.push_str(text.as_str());
+            self.last = block.leaves();
+        }
+        out
+    }
+
     /// What there is to say once everything written so far is rendered, at `now`: agent text
     /// that waited too long for the rest of its paragraph, and the calls that are still open.
     /// Call it whenever the transcript has no more lines for now.

@@ -225,6 +225,8 @@ fn permit(caller: Caller, workforce: WorkforceId, call: &Call) -> Result<(), Fai
         | Call::Permissions
         | Call::TargetCommit
         | Call::AwaitedCommits
+        | Call::FollowTranscript(_)
+        | Call::SnapshotChanges { .. }
         | Call::EndSession { .. } => Ok(()),
         Call::Fork(_) => principals("found a fork"),
         Call::AdoptTarget(_) => principals("adopt a rewritten target"),
@@ -236,8 +238,6 @@ fn permit(caller: Caller, workforce: WorkforceId, call: &Call) -> Result<(), Fai
         Call::AnswerPermission { .. } => principals("answer permission requests"),
         Call::LiveDiff { .. } => principals("ask for a live diff"),
         Call::SnapshotDiff { .. } => principals("ask for the work at a comment"),
-        Call::FollowTranscript(_) => principals("follow the transcripts of other devices"),
-        Call::SnapshotChanges { .. } => principals("ask for what a block of tool calls changed"),
     }
 }
 

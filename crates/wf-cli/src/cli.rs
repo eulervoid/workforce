@@ -1,4 +1,4 @@
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::path::PathBuf;
 
 use clap::builder::{PossibleValuesParser, TypedValueParser};
@@ -36,6 +36,30 @@ pub struct Cli {
     pub command: Option<Command>,
 }
 
+/// A line of a file: `src/main.rs:42`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileLine {
+    pub file: PathBuf,
+    /// Counted from 1.
+    pub line: NonZeroU32,
+}
+
+impl std::str::FromStr for FileLine {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        text.rsplit_once(':')
+            .filter(|(file, _)| !file.is_empty())
+            .and_then(|(file, line)| {
+                Some(Self {
+                    file: file.into(),
+                    line: line.parse().ok()?,
+                })
+            })
+            .ok_or_else(|| "give a file and a line, such as `src/main.rs:42`".to_owned())
+    }
+}
+
 /// How the commands are grouped in `wf --help`, a blank line between groups. Clap lists
 /// subcommands in one flat block.
 const COMMAND_GROUPS: &[&[&str]] = &[
@@ -44,7 +68,7 @@ const COMMAND_GROUPS: &[&[&str]] = &[
         "fork", "target",
     ],
     &[
-        "task", "bundle", "comment", "mentions", "review", "check", "inbox",
+        "task", "bundle", "comment", "mentions", "review", "check", "blame", "inbox",
     ],
     &[
         "agent",
@@ -121,6 +145,16 @@ pub enum Command {
     /// Plan, run and follow tasks as one: bundles.
     #[command(subcommand)]
     Bundle(BundleCommand),
+    /// Tell why a line of code is there: the task, the reports and the conversation behind it.
+    ///
+    /// Goes from the line's commit to the task that brought it in, to the reports of the session
+    /// that wrote it, and to the passage of the session's transcript where it was written. Says
+    /// how far it got when it cannot tell all of it.
+    Blame {
+        /// The line, such as `src/main.rs:42`, in the file as it is in the checkout.
+        #[arg(value_name = "FILE:LINE")]
+        at: FileLine,
+    },
     /// Comment on an item: a task or a bundle.
     ///
     /// Without text, opens the editor when run at a terminal.
@@ -441,6 +475,10 @@ pub struct SessionWatchArgs {
     /// Print what is there and stop, instead of waiting for more.
     #[arg(long)]
     pub no_follow: bool,
+    /// Print only from the block of tool calls with this snapshot to the end of its turn, as
+    /// `wf blame` names it.
+    #[arg(long, value_name = "SNAPSHOT")]
+    pub at: Option<String>,
     /// Show all tool output and diff lines.
     #[arg(long)]
     pub full: bool,
