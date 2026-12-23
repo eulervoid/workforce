@@ -2219,14 +2219,16 @@ so: it never opens the store itself.
 ### Scrubbing
 
 Transcripts are open to every member and the log is for good, so the daemon scrubs keys and personal
-data before it writes either. Each is replaced by its kind, `[redacted: <kind>]`. `wf-scrub` finds, in
-this order, which decides the kind where two overlap:
+data before it writes either. Each is replaced by just its kind, in capitals with `_` between words:
+`[EMAIL]`, `[GITHUB_TOKEN]`, or the name of the variable a known value is from, `[DEPLOY_KEY]`.
+`wf-scrub` finds, in this order, which decides the kind where two overlap:
 
 1. **Known values**: those of the variables the machine config gives any agent of the machine, unless
    named in `not_secret`, and the session's `WF_SESSION_TOKEN`. Exactly, escaped in JSON, in base64
    (also within a longer text), hex and URL encoding, and each line of a value of several. Values
    under 8 characters are left out, as they are in every text.
-2. **Patterns** of `[[scrub.pattern]]`.
+2. **Patterns** of `[[scrub.pattern]]`, whose `kind` is written the same way: `customer number` as
+   `[CUSTOMER_NUMBER]`.
 3. **Known forms**: the rules of gitleaks, vendored as its own config file
    (`crates/wf-scrub/rules/gitleaks.toml`) with keywords, entropy limits and allowlists. Left out are
    `generic-api-key`, which takes hashes and ids for keys, and the rules that need the path of a
@@ -2234,7 +2236,7 @@ this order, which decides the kind where two overlap:
    `Authorization` headers.
 4. **Personal data with a form**: e-mail addresses, except the reserved domains, `git@` and
    `noreply@`, and those the history of `<wf>/git` has published (authors, committers, co-authors,
-   `user.email`); the user name in the path of the home directory.
+   `user.email`).
 
 What `exceptions` match whole stays, except known values. A key without a known form and names in
 prose are not found; the guide says so.
@@ -2245,7 +2247,7 @@ prose are not found; the guide says so.
   the scrubbed one. Resuming uses the session record, not the transcript. Text that comes in chunks
   is held back until its line is whole, or something else happens in the session, as a chunk can cut
   a key in two; an unfinished private key is held back up to 64 KiB. A line says what was scrubbed
-  from it: `"scrubbed": {"<kind>": <count>}`.
+  from it, by the same names: `"scrubbed": {"EMAIL": 1}`.
 * **The log**: the texts an agent writes (comments, notes, reports, items, holds) and those the
   daemon writes for it or quotes from a check. The transcript notes what was scrubbed from an event
   as an entry by wf, `{"wrote": <event>}` with its `scrubbed`. What a principal writes stays.
