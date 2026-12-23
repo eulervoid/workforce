@@ -38,7 +38,9 @@ impl AtTerminal {
                 &mut follower,
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
-                &mut size,
+                // A raw pointer, as `openpty` takes a `*mut` on macOS and a `*const` on Linux, where
+                // clippy refuses a `&mut`.
+                &raw mut size,
             )
         };
         assert_eq!(opened, 0, "{}", std::io::Error::last_os_error());

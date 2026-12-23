@@ -2196,7 +2196,7 @@ mod tests {
         let (path, item, branch) = agent_repository_of_item(&repo);
         let script = r#"
             blob=$(echo x | git hash-object -w --stdin)
-            tree=$({ printf '100644 .git\0'; printf %s "$blob" | xxd -r -p; } | git hash-object -t tree -w --stdin --literally)
+            tree=$({ printf '100644 .git\0'; perl -e 'print pack "H*", shift' "$blob"; } | git hash-object -t tree -w --stdin --literally)
             commit=$(git commit-tree "$tree" -p HEAD -m bad)
             git update-ref "refs/heads/$1" "$commit"
         "#;

@@ -7232,8 +7232,11 @@ wf work release --note \"not yet\"
 /// Starts `/bin/sleep 120` as a daemon does, by a double fork out of the session's process group
 /// and session, so that `launchd` or init adopts it, and writes its pid to the file it is given.
 /// macOS hides the environment of its own programs, such as `sleep`.
-const DAEMONIZE_SLEEP: &str = "use POSIX; exit if fork; POSIX::setsid(); exit if fork;
-select undef, undef, undef, 0.01 while getppid() != 1;
+/// The orphan waits until the process that forked it is no longer its parent, not until pid 1 is:
+/// on Linux a subreaper, such as the `systemd` of a login, may adopt it instead.
+const DAEMONIZE_SLEEP: &str =
+    "use POSIX; exit if fork; POSIX::setsid(); $forker = $$; exit if fork;
+select undef, undef, undef, 0.01 while getppid() == $forker;
 open F, '>', \"$ARGV[0].written\"; print F $$; close F; rename \"$ARGV[0].written\", $ARGV[0];
 open STDIN, '<', '/dev/null'; open STDOUT, '>', '/dev/null'; open STDERR, '>', '/dev/null';
 exec '/bin/sleep', '120';

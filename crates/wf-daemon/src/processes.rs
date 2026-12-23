@@ -137,11 +137,16 @@ enum Seen {
     /// The environment it was started with.
     Environment(Vec<OsString>),
     /// macOS hides the environment of Apple's own programs: for an orphan of those, reparented to
-    /// `launchd`, when it started and its working directory, if macOS gives one.
-    HiddenOrphan {
-        started: Timestamp,
-        directory: Option<PathBuf>,
-    },
+    /// `launchd`, where it runs and when it started.
+    HiddenOrphan(HiddenOrphan),
+}
+
+/// An orphan whose environment is hidden. Only macOS has them ([`hidden_orphan`]); whom one
+/// belongs to is judged by the same code everywhere.
+struct HiddenOrphan {
+    started: Timestamp,
+    /// Its working directory, if macOS gives one.
+    directory: Option<PathBuf>,
 }
 
 /// By what a process that belongs to an owner was found, for the log.
@@ -149,7 +154,7 @@ impl fmt::Display for Seen {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Seen::Environment(_) => write!(formatter, "its environment"),
-            Seen::HiddenOrphan { started, directory } => {
+            Seen::HiddenOrphan(HiddenOrphan { started, directory }) => {
                 write!(formatter, "its start at {started} and its directory ")?;
                 match directory {
                     Some(directory) => write!(formatter, "{}", directory.display()),
@@ -177,7 +182,7 @@ impl Process {
             Seen::Environment(environment) => environment
                 .iter()
                 .find_map(|entry| entry.to_str()?.strip_prefix(name)?.strip_prefix('=')),
-            Seen::HiddenOrphan { .. } => None,
+            Seen::HiddenOrphan(_) => None,
         }
     }
 
@@ -193,7 +198,7 @@ impl Process {
                     .all(|(name, value)| self.variable(name) == Some(value));
                 if carries { Belongs::Yes } else { Belongs::No }
             }
-            Seen::HiddenOrphan { started, directory } => {
+            Seen::HiddenOrphan(HiddenOrphan { started, directory }) => {
                 let Some(place) = &owner.place else {
                     return Belongs::No;
                 };
@@ -253,7 +258,7 @@ fn list() -> Vec<Process> {
         .filter_map(|(pid, process)| {
             let pid = Pid::from_raw(i32::try_from(pid.as_u32()).ok()?);
             let seen = if process.environ().is_empty() {
-                hidden_orphan(pid, user)?
+                Seen::HiddenOrphan(hidden_orphan(pid, user)?)
             } else {
                 Seen::Environment(process.environ().to_vec())
             };
@@ -268,7 +273,7 @@ fn list() -> Vec<Process> {
 
 /// `pid`, whose environment is hidden, if it is an orphan of `user`.
 #[cfg(target_os = "macos")]
-fn hidden_orphan(pid: Pid, user: libc::uid_t) -> Option<Seen> {
+fn hidden_orphan(pid: Pid, user: libc::uid_t) -> Option<HiddenOrphan> {
     use std::os::unix::ffi::OsStrExt;
 
     // SAFETY: both structs are plain data that `proc_pidinfo` fills up to the size it is given.
@@ -317,12 +322,12 @@ fn hidden_orphan(pid: Pid, user: libc::uid_t) -> Option<Seen> {
             .unwrap_or(bytes.len())];
         (!bytes.is_empty()).then(|| PathBuf::from(std::ffi::OsStr::from_bytes(bytes)))
     });
-    Some(Seen::HiddenOrphan { started, directory })
+    Some(HiddenOrphan { started, directory })
 }
 
 /// Linux shows the environment of every process of the user: one with none carries no mark.
 #[cfg(not(target_os = "macos"))]
-fn hidden_orphan(_pid: Pid, _user: libc::uid_t) -> Option<Seen> {
+fn hidden_orphan(_pid: Pid, _user: libc::uid_t) -> Option<HiddenOrphan> {
     None
 }
 
@@ -589,8 +594,10 @@ pub(crate) mod testing {
 
     /// An orphaned `/bin/sleep 120`, an Apple program whose environment macOS hides, started by a
     /// double fork in `directory`. Killed when dropped; one a failed test leaves ends by itself.
+    #[cfg(target_os = "macos")]
     pub(crate) struct OrphanedSleep(pub(crate) Pid);
 
+    #[cfg(target_os = "macos")]
     impl OrphanedSleep {
         pub(crate) fn start(directory: &Path) -> Self {
             let pid_file = directory.join(format!(".{}.pid", rand::random::<u64>()));
@@ -627,6 +634,7 @@ pub(crate) mod testing {
     }
 
     /// Whether `pid` runs `/bin/sleep`.
+    #[cfg(target_os = "macos")]
     fn runs_sleep(pid: Pid) -> bool {
         use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
         let pid = sysinfo::Pid::from_u32(pid.as_raw() as u32);
@@ -642,6 +650,7 @@ pub(crate) mod testing {
             .is_some_and(|executable| executable == Path::new("/bin/sleep"))
     }
 
+    #[cfg(target_os = "macos")]
     impl Drop for OrphanedSleep {
         fn drop(&mut self) {
             let _ = nix::sys::signal::kill(self.0, nix::sys::signal::Signal::SIGKILL);
@@ -816,10 +825,10 @@ mod tests {
         Process {
             pid: Pid::from_raw(1),
             program: "program".to_string(),
-            seen: Seen::HiddenOrphan {
+            seen: Seen::HiddenOrphan(HiddenOrphan {
                 started,
                 directory: directory.map(PathBuf::from),
-            },
+            }),
         }
     }
 
