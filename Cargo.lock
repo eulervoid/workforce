@@ -5985,6 +5985,7 @@ dependencies = [
  "regex",
  "reqwest",
  "rlimit",
+ "rustix",
  "rustls",
  "serde",
  "serde_json",

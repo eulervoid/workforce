@@ -20,6 +20,7 @@ use super::merge::{Attempt, MergeStep};
 use super::{SessionError, blocking};
 use crate::command::{CommandRun, CommandRunner, Confinement, Outcome};
 use crate::machine_config::{CheckRunConfig, SandboxConfig};
+use crate::space::{FullDisk, measured_during};
 use crate::{Daemon, Loaded};
 
 /// A check that did not pass on the merge result, and whose fault that is.
@@ -198,7 +199,7 @@ enum Ran {
     Passed {
         ms: u64,
     },
-    /// It failed or timed out.
+    /// It failed or timed out, and the disk was not full.
     NotPassed {
         run: CommandRun,
         ms: u64,
@@ -206,25 +207,44 @@ enum Ran {
 }
 
 impl Checker<'_> {
-    /// Runs `check` on `tree`, unless it passed there already.
+    /// Runs `check` on `tree`, unless it passed there already. One that does not pass while the
+    /// disk is full is an error and a fault of the machine: what failed for that and what for the
+    /// work cannot be told apart.
     async fn run(&self, check: &CheckConfig, tree: GitOid) -> Result<Ran, SessionError> {
         if self.passed.contains(tree, check, self.sandbox) {
             return Ok(Ran::PassedBefore);
         }
         let started = Instant::now();
-        let run = tokio::select! {
+        let data_dir = self.daemon.launch.data_dir.root();
+        let running = self
+            .runner
+            .run(tree, &check.name, &check.run, self.limits.timeout(check));
+        let (run, full_disk) = tokio::select! {
             biased;
             // Dropping the run stops what it started, before the turn at the checks is handed on.
             () = self.daemon.until_halted() => return Err(SessionError::Halted),
-            run = self.runner.run(tree, &check.name, &check.run, self.limits.timeout(check)) => run?,
+            measured = measured_during(running, || self.daemon.faults.full_disk(data_dir)) => measured,
         };
+        let run = run?;
         let ms = millis_since(started);
         match run.outcome {
             Outcome::Passed => {
                 self.passed.insert(tree, check, self.sandbox)?;
                 Ok(Ran::Passed { ms })
             }
-            Outcome::Failed(_) | Outcome::TimedOut => Ok(Ran::NotPassed { run, ms }),
+            Outcome::Failed(_) | Outcome::TimedOut => match full_disk {
+                None => Ok(Ran::NotPassed { run, ms }),
+                Some(FullDisk { directory, free }) => {
+                    self.daemon.faults.note_full_disk(format!(
+                        "the check `{}` did not pass while only {free} were free on the disk of \
+                         {}; its log is {}",
+                        check.name,
+                        directory.display(),
+                        run.log.display()
+                    ));
+                    Err(SessionError::DiskFullDuringCheck(check.name.clone()))
+                }
+            },
         }
     }
 }
@@ -238,7 +258,8 @@ impl Daemon {
     /// `base`, in order, in the sandbox of every agent, and returns those that did not pass. A
     /// check that failed runs on the target's own tree too, to tell whose fault it is. `step` is
     /// told where the run is, as a merge would say it. What the run took is written as a
-    /// `CheckRun` once it ended, if any check ran.
+    /// `CheckRun` once it ended, if any check ran. A run that the full disk made fail ends with
+    /// [`SessionError::DiskFullDuringCheck`] and writes none: it is to run again.
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn check_merge(
         &self,

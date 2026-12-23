@@ -48,7 +48,7 @@ use wf_core::graph::Blocked;
 use wf_core::id::{HashId, SessionId, TaskId, WorkforceId};
 use wf_core::identity::Actor;
 use wf_core::lifecycle::Interruption;
-use wf_core::name::{AgentName, HarnessName};
+use wf_core::name::{AgentName, CommandName, HarnessName};
 use wf_core::remedy::Remedy;
 use wf_core::session::{CommitId, SessionRole};
 use wf_core::state::State;
@@ -116,6 +116,9 @@ pub enum SessionError {
     MachineConfig(#[from] MachineConfigError),
     #[error(transparent)]
     SigningKey(#[from] wf_vcs::signing::SigningKeyError),
+    /// It did not pass, which says nothing of the work. The fault of the machine says how full.
+    #[error("the disk was full while the check `{0}` ran")]
+    DiskFullDuringCheck(CommandName),
     #[error("cannot run a check")]
     Check(#[from] CommandError),
     #[error("cannot run the prepare command of the machine config")]
@@ -190,6 +193,7 @@ impl SessionError {
             | Self::Storage(_)
             | Self::MachineConfig(_)
             | Self::SigningKey(_)
+            | Self::DiskFullDuringCheck(_)
             | Self::Check(_)
             | Self::PrepareCommand(_)
             | Self::PrepareFailed { .. }
@@ -238,6 +242,7 @@ impl SessionError {
             | Self::Forge(_)
             | Self::BehindTarget { .. }
             | Self::ChecksRunning
+            | Self::DiskFullDuringCheck(_)
             | Self::MachineConfig(_)
             | Self::SigningKey(_)
             | Self::Task(_)

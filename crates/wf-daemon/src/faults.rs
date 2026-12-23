@@ -1,22 +1,26 @@
-//! What is wrong with this machine: writes that fail for lack of space, and harnesses whose login
-//! lapsed or that cannot be reached, a target of `<wf>/git` that was rewritten so that it shares
-//! no history with the tip the log names, and, in merge mode `origin`, an origin that cannot be
-//! reached or was rewritten, a forge that cannot be asked about pull requests, and a push to `wf`
-//! that the origin does not have; and approved work that this device cannot merge, as when the
-//! signer of its merges fails. The daemon remembers since when, so that the inbox tells the
-//! principal once what is wrong instead of a comment per session, and so that no session is
-//! started that would fail for it. It forgets a fault once the machine is fine again.
+//! What is wrong with this machine: writes and checks that fail for lack of space, and harnesses
+//! whose login lapsed or that cannot be reached, a target of `<wf>/git` that was rewritten so that
+//! it shares no history with the tip the log names, and, in merge mode `origin`, an origin that
+//! cannot be reached or was rewritten, a forge that cannot be asked about pull requests, and a push
+//! to `wf` that the origin does not have; and approved work that this device cannot merge, as when
+//! the signer of its merges fails. The daemon remembers since when, so that the inbox tells the
+//! principal once what is wrong instead of a comment per session, and so that no session is started
+//! that would fail for it. It forgets a fault once the machine is fine again.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::path::Path;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use tokio::sync::Notify;
 use wf_core::id::{HashId, TaskId, WorkforceId};
 use wf_core::name::{AgentName, HarnessName};
 use wf_core::session::{CommitId, HarnessFault, MachineFault};
+
+use crate::space::FullDisk;
 
 /// What is wrong with this machine now.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -168,9 +172,9 @@ pub struct UnrelatedTarget {
 /// The disk the daemon writes to is full.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutOfSpace {
-    /// When a write first failed for lack of space, in milliseconds since the Unix epoch.
+    /// When something first failed for lack of space, in milliseconds since the Unix epoch.
     pub since_ms: u64,
-    /// What could not be written then, with the error.
+    /// What failed then, such as a write, with its error, or a check.
     pub what: String,
 }
 
@@ -219,6 +223,10 @@ pub(crate) struct Faults {
     /// as long as there is one; locked before `machine`.
     without_fence: Mutex<BTreeSet<WorkforceId>>,
     workforces: Mutex<BTreeMap<WorkforceId, WorkforceFaults>>,
+    /// Told when the disk is not full any more.
+    space_back: Notify,
+    /// For the tests: the disks measure as full.
+    disks_measure_as_full: AtomicBool,
 }
 
 impl Faults {
@@ -228,16 +236,47 @@ impl Faults {
         if !is_out_of_space(error) {
             return false;
         }
+        self.note_full_disk(format!("could not write {what}: {}", crate::explain(error)));
+        true
+    }
+
+    /// Remembers that the disk is full, as `what` failed for it; logged the first time.
+    pub(crate) fn note_full_disk(&self, what: String) {
         let mut faults = self.lock();
         if faults.out_of_space.is_none() {
-            let what = format!("{what}: {}", crate::explain(error));
             tracing::warn!("the disk is full; nothing moves until there is space: {what}");
             faults.out_of_space = Some(OutOfSpace {
                 since_ms: wf_store::now_ms(),
                 what,
             });
         }
-        true
+    }
+
+    /// The first full disk among those that checks write to, with the data in `data_dir`.
+    pub(crate) fn full_disk(&self, data_dir: &Path) -> Option<FullDisk> {
+        if self.disks_measure_as_full.load(Ordering::Relaxed) {
+            return Some(FullDisk {
+                directory: data_dir.to_path_buf(),
+                free: bytesize::ByteSize::b(0),
+            });
+        }
+        crate::space::full_disk(data_dir)
+    }
+
+    pub(crate) fn measure_disks_as_full(&self, full: bool) {
+        self.disks_measure_as_full.store(full, Ordering::Relaxed);
+    }
+
+    /// Completes once the disk is not known to be full.
+    pub(crate) async fn until_space(&self) {
+        loop {
+            let mut back = std::pin::pin!(self.space_back.notified());
+            back.as_mut().enable();
+            if self.blocking_all().is_none() {
+                return;
+            }
+            back.await;
+        }
     }
 
     /// Remembers that a session of `harness` failed for `fault`, as `what` says.
@@ -747,7 +786,8 @@ impl Faults {
         }
     }
 
-    /// Forgets that the disk is full once a probe write in `directory` succeeds.
+    /// Forgets that the disk is full once a probe write in `directory`, the data directory,
+    /// succeeds and no disk that checks write to is full.
     pub(crate) fn check_space(&self, directory: &Path) {
         if self.lock().out_of_space.is_none() {
             return;
@@ -755,9 +795,10 @@ impl Faults {
         let probe = directory.join(PROBE_FILE);
         let written = std::fs::write(&probe, vec![0u8; PROBE_BYTES]);
         let _ = std::fs::remove_file(&probe);
-        if written.is_ok() {
+        if written.is_ok() && self.full_disk(directory).is_none() {
             tracing::info!("there is space on the disk again");
             self.lock().out_of_space = None;
+            self.space_back.notify_waiters();
         }
     }
 
@@ -880,7 +921,11 @@ mod tests {
             .current()
             .out_of_space
             .expect("a full disk is remembered");
-        assert!(first.what.starts_with("the log: writing the log failed"));
+        assert!(
+            first
+                .what
+                .starts_with("could not write the log: writing the log failed")
+        );
         faults.note_space(
             "an agent repository",
             &std::io::Error::other("fatal: Unable to create 'x.lock': No space left on device"),
@@ -897,6 +942,13 @@ mod tests {
             faults.current().out_of_space.is_some(),
             "a probe that fails keeps it"
         );
+        faults.measure_disks_as_full(true);
+        faults.check_space(directory.path());
+        assert!(
+            faults.current().out_of_space.is_some(),
+            "a small write that succeeds on a disk that is still full keeps it"
+        );
+        faults.measure_disks_as_full(false);
         faults.check_space(directory.path());
         assert!(faults.current().is_empty());
         assert!(!directory.path().join(PROBE_FILE).exists());

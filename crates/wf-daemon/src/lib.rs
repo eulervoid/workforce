@@ -32,6 +32,7 @@ mod runner;
 mod sandbox;
 mod scrub;
 mod server;
+mod space;
 mod storage;
 mod transcript_copy;
 
@@ -502,6 +503,12 @@ impl Daemon {
     #[doc(hidden)]
     pub fn write_failed(&self, what: &str, error: &std::io::Error) -> bool {
         self.faults.note_space(what, error)
+    }
+
+    /// Has the disks measure as full, or again as they are. For the tests, which cannot fill a disk.
+    #[doc(hidden)]
+    pub fn measure_disks_as_full(&self, full: bool) {
+        self.faults.measure_disks_as_full(full);
     }
 
     /// Has this daemon start, and hear what it heard, `by` earlier, and look for what to start
