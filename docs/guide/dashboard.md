@@ -86,9 +86,9 @@ While an agent works on the item on this machine, the diff follows what it has c
 daemon copies its commits into wf's repository at the end of every turn. The daemon also keeps a
 snapshot of the agent's files, committed or not, at the end of each run of tool calls (when the
 agent writes again after them, and after every 50 calls without a word), after each of its comments,
-at the end of each turn and when it submits or releases the item, in `snapshots/` of the workforce's data, without running anything of
-the agent's repository's own git config. The snapshots stay after the item is merged, as long as its
-transcripts. Under the committed part, the diff shows the uncommitted one: the latest snapshot
+at the end of each turn and when its session ends, also when it is stopped, runs out of time or
+fails, in `snapshots/` of the workforce's data, without running anything of the agent's repository's
+own git config. The snapshots stay after the item is merged, as long as its transcripts. Under the committed part, the diff shows the uncommitted one: the latest snapshot
 against the head. Only the committed part takes comments on lines: the uncommitted lines are not in
 any commit to anchor to, and `c` and `r` do nothing on them. `p` shows the committed part through
 git.

@@ -31,9 +31,9 @@ mod common;
 
 use common::{DaemonLog, LOG_TAIL, bare_repository_with_main, fake_agent, serving};
 
-/// Commits once, then works until it is stopped.
+/// Commits once, with a file left uncommitted, then works until it is stopped.
 const SCRIPT: &str = "\
-sh echo work > work.txt && git add work.txt && git -c user.email=coder@example.com commit -q -m work
+sh echo draft > draft.txt && echo work > work.txt && git add work.txt && git -c user.email=coder@example.com commit -q -m work
 hang
 ";
 
@@ -271,6 +271,20 @@ impl Device {
         .await;
     }
 
+    /// Whether the transcript of `session` here has a snapshot recorded at `point` that brought in
+    /// the file the agent did not commit.
+    fn has_snapshot(&self, workforce: WorkforceId, session: SessionId, point: &str) -> bool {
+        let transcript =
+            DataDir::new(self.directory.path().to_path_buf()).transcript(&workforce, session);
+        std::fs::read_to_string(transcript)
+            .unwrap()
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .map(|entry| entry["message"].clone())
+            .filter(|message| message["snapshot"].is_string() && message["at"] == point)
+            .any(|message| message["changes"].to_string().contains("draft.txt"))
+    }
+
     fn bare(&self, workforce: WorkforceId) -> PathBuf {
         wf_vcs::bare_repository(
             &DataDir::new(self.directory.path().to_path_buf()).workforce(&workforce),
@@ -457,6 +471,10 @@ async fn two_devices_that_claim_one_item_before_they_sync_end_the_later_session_
         state.session(loser).unwrap().head().is_some(),
         "the lost session keeps its commit, named at its end"
     );
+    assert!(
+        losing_device.has_snapshot(workforce, loser, "turn_end"),
+        "what it did not commit is in a snapshot"
+    );
     laptop.daemon.halt().await;
     vm.daemon.halt().await;
 }
@@ -551,6 +569,10 @@ async fn a_silent_device_is_taken_over_after_the_lease_and_stops_its_session_whe
     let laptop_bare = laptop.bare(workforce);
     eventually("the head arrives on the laptop", || {
         has_commit(&laptop_bare, head)
+    })
+    .await;
+    eventually("the vm takes a snapshot of what was not committed", || {
+        vm.has_snapshot(workforce, on_vm, "comment")
     })
     .await;
     let vm_state = vm.state(workforce).await;

@@ -5,11 +5,12 @@
 use std::sync::Arc;
 
 use wf_core::event::{Commented, EventBody};
-use wf_core::id::{HashId, SessionId, WorkforceId};
+use wf_core::id::{CommentId, HashId, SessionId, WorkforceId};
 use wf_core::lifecycle::{Interruption, SessionEnd};
 use wf_core::session::SessionRole;
 use wf_vcs::ImportMode;
 
+use super::snapshots::SnapshotPoint;
 use super::{SessionError, Stop};
 
 use crate::{Daemon, Loaded};
@@ -54,7 +55,8 @@ impl Daemon {
 
     /// Stops the harnesses of the sessions that run here but ended on another device, which took
     /// them over while this one was gone. A work session's commits are copied first and its last
-    /// head is named in a comment, so they reach every device and the next brief names them.
+    /// head is named in a comment, so they reach every device and the next brief names them; what
+    /// it did not commit is in a last snapshot here.
     pub(super) async fn stop_sessions_ended_elsewhere(
         &self,
         workforce: WorkforceId,
@@ -111,21 +113,27 @@ impl Daemon {
             .import_commits(workforce, loaded, &state, item, ImportMode::InProgress)
             .await?;
         let Some(head) = head.filter(|head| folded.head() != Some(*head)) else {
+            self.snapshot_interrupted(workforce, loaded, item, session, SnapshotPoint::TurnEnd)
+                .await;
             return Ok(());
         };
         let note = format!(
             "This session was taken over while its device was gone; its last commit is {}.",
             head.short()
         );
-        self.author(
-            loaded,
-            folded.actor(),
-            EventBody::Commented(Commented {
-                head: Some(head),
-                ..Commented::plain(item.into(), note)
-            }),
-        )
-        .await?;
+        let written = self
+            .author(
+                loaded,
+                folded.actor(),
+                EventBody::Commented(Commented {
+                    head: Some(head),
+                    ..Commented::plain(item.into(), note)
+                }),
+            )
+            .await?;
+        let point = SnapshotPoint::Comment(CommentId::from(written.id()));
+        self.snapshot_interrupted(workforce, loaded, item, session, point)
+            .await;
         tracing::info!(
             "session {}: taken over elsewhere, its last head {} named",
             session.short(),

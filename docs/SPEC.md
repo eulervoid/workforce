@@ -1645,7 +1645,13 @@ was when it was written.
     submission or release is one, and its snapshot is taken before the end is written;
   * the **end of a turn**, which is also where a session parks on a blocker. A submission or release
     without a note counts as the end of the last turn: its snapshot, too, is taken before the end is
-    written.
+    written. So does any interruption (a stop, no time left, a failure of the harness or the machine,
+    a lost claim, or a session an earlier daemon left that cannot be resumed) once the agent was
+    prompted. On a stop the harness still runs then, and what it changes until it closes is in no
+    snapshot of the session: once the end is written, the next session may work in the same
+    repository. A session that another device took over takes its last snapshot when its own device
+    hears of it, before the harness is stopped, at the comment that names its last head if it
+    writes one.
 * **How:** in the task's snapshot repository, `<wf>/snapshots/<task>`, a bare repository of the
   daemon's own whose alternates point at `<wf>/git/objects`, git runs with `--work-tree=<agent
   repository>` and an index of the session's own (`<wf>/snapshots/<task>/<session>.index`, kept

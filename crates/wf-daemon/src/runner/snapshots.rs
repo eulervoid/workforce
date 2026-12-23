@@ -24,8 +24,8 @@ pub(super) enum SnapshotPoint {
     /// After the import of a comment by the session on its item, the note of its submission or
     /// release included.
     Comment(CommentId),
-    /// At the end of a turn, which is also where a session parks, and at a submission or release
-    /// without a note, which ends the session's last turn.
+    /// At the end of a turn, which is also where a session parks, and at an end of the session that
+    /// has no comment by it: a submission or release without a note, or an interruption.
     TurnEnd,
 }
 
@@ -248,6 +248,38 @@ impl Daemon {
             Ok(Err(error)) => tracing::warn!(
                 "session {}: could not take a snapshot of the work: {error}",
                 session.short()
+            ),
+            Err(error) => {
+                tracing::warn!("session {}: {}", session.short(), crate::explain(&error))
+            }
+        }
+    }
+
+    /// Takes a snapshot of what the interrupted work session `session` leaves, unless its agent was
+    /// never prompted: its repository may be missing or half prepared then, and what is in it is
+    /// not the agent's work.
+    pub(super) async fn snapshot_interrupted(
+        &self,
+        workforce: WorkforceId,
+        loaded: &Loaded,
+        item: TaskId,
+        session: SessionId,
+        point: SnapshotPoint,
+    ) {
+        let workforce_directory = self.workforce_directory(workforce);
+        // Kept right before the first prompt.
+        let started =
+            blocking(move || wf_vcs::started_on(&workforce_directory, item, session)).await;
+        match started {
+            Ok(Ok(Some(_))) => {
+                self.snapshot_work(workforce, loaded, item, session, point)
+                    .await;
+            }
+            Ok(Ok(None)) => {}
+            Ok(Err(error)) => tracing::warn!(
+                "session {}: could not read where its branch started: {}",
+                session.short(),
+                crate::explain(&error)
             ),
             Err(error) => {
                 tracing::warn!("session {}: {}", session.short(), crate::explain(&error))
