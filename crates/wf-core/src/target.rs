@@ -156,14 +156,17 @@ impl Workforce {
         own.or_else(|| self.bundles.get(&bundle?)?.target())
             .unwrap_or(&self.policy.value().policy.merge.target)
     }
+
+    pub(crate) fn target_of_task<'a>(&'a self, task: &'a Task) -> &'a BranchName {
+        self.target_of(task.own_target(), task.bundle())
+    }
 }
 
 impl State {
     /// The branch the work of `task` goes into: its own target, else its bundle's, else the
     /// policy's. `None` without a workforce.
     pub fn target_of<'a>(&'a self, task: &'a Task) -> Option<&'a BranchName> {
-        let workforce = self.workforce.as_ref()?;
-        Some(workforce.target_of(task.own_target(), task.bundle()))
+        Some(self.workforce.as_ref()?.target_of_task(task))
     }
 
     /// The branches work still goes into: the policy's target and those of the tasks that are not

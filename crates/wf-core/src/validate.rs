@@ -20,14 +20,15 @@ use crate::hlc::HLC_TOLERANCE_MS;
 use crate::hold::HoldScope;
 use crate::id::{BundleId, CommentId, EventId, HashId, ItemId, SessionId, TaskId, WorkforceId};
 use crate::identity::{Actor, AgentId, DeviceKey, PrincipalKey, Role, Signed};
-use crate::item::{BundleState, TaskState};
+use crate::item::{BundleState, Task, TaskState};
 use crate::name::{Handle, RecoveryLevelName, ReviewLevelName};
+use crate::policy::BranchName;
 use crate::remedy::{Remedy, Step};
 use crate::review::ReviewStatus;
 use crate::session::{AgentRole, EndReason, SessionRole, Verdict};
 use crate::state::{
     Disposition, ForkState, Invite, Joined, MAX_PENDING, MAX_PENDING_BINDINGS, Origin, PendingOn,
-    Received, State, Trust,
+    Received, State, Trust, Workforce,
 };
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -197,6 +198,16 @@ impl std::fmt::Display for OneOf {
     }
 }
 
+/// A dependency between tasks whose work goes into two branches. Boxed in [`PolicyViolation`], which
+/// it would make large for every other rule.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyAcrossTargets {
+    pub dependent: TaskId,
+    pub dependent_target: BranchName,
+    pub dependency: TaskId,
+    pub dependency_target: BranchName,
+}
+
 /// A rule the author must satisfy before signing, checked against the author's current view.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum PolicyViolation {
@@ -220,6 +231,35 @@ pub enum PolicyViolation {
     LinkToSelf(TaskId),
     #[error("#{} cannot depend on #{}: that would make a cycle", .from.short(), .to.short())]
     DependencyCycle { from: TaskId, to: TaskId },
+    #[error(
+        "#{}, whose target is `{}`, cannot depend on #{}, whose target is `{}`: it would start \
+         without that work, which does not go into `{}`",
+        .0.dependent.short(),
+        .0.dependent_target,
+        .0.dependency.short(),
+        .0.dependency_target,
+        .0.dependent_target
+    )]
+    DependencyAcrossTargets(Box<DependencyAcrossTargets>),
+    #[error(
+        "a task whose target is `{target}` cannot depend on #{}, whose target is \
+         `{dependency_target}`: it would start without that work, which does not go into `{target}`",
+        .dependency.short()
+    )]
+    NewDependencyAcrossTargets {
+        target: BranchName,
+        dependency: TaskId,
+        dependency_target: BranchName,
+    },
+    #[error(
+        "work on #{} has begun on `{from}`, so its target cannot become `{to}`",
+        .task.short()
+    )]
+    TargetOfBegunWork {
+        task: TaskId,
+        from: BranchName,
+        to: BranchName,
+    },
     #[error("only done or cancelled tasks can be archived, not a `{state}` one")]
     ArchiveRequiresTerminal { state: TaskState },
     #[error("only done or cancelled bundles can be archived, not a `{state}` one")]
@@ -357,6 +397,9 @@ impl PolicyViolation {
             | Self::PriorityRequired
             | Self::LinkToSelf(_)
             | Self::DependencyCycle { .. }
+            | Self::DependencyAcrossTargets(_)
+            | Self::NewDependencyAcrossTargets { .. }
+            | Self::TargetOfBegunWork { .. }
             | Self::ArchiveRequiresTerminal { .. }
             | Self::BundleArchiveRequiresTerminal { .. }
             | Self::AlreadyArchived(_)
@@ -397,6 +440,27 @@ fn has_open(item: &crate::item::Task, kind: CommentKind) -> bool {
     item.item().open_comments().iter().any(|(_, comment)| {
         comment.kind == kind || (kind.is_change_request() && comment.kind.is_change_request())
     })
+}
+
+/// Refuses a dependency between tasks of two targets, as `target_of` gives them: the dependent
+/// starts on its own target, which never gets the work of the dependency.
+fn same_target<'a>(
+    dependent: &'a Task,
+    dependency: &'a Task,
+    target_of: impl Fn(&'a Task) -> &'a BranchName,
+) -> Result<(), PolicyViolation> {
+    let (dependent_target, dependency_target) = (target_of(dependent), target_of(dependency));
+    if dependent_target == dependency_target {
+        return Ok(());
+    }
+    Err(PolicyViolation::DependencyAcrossTargets(Box::new(
+        DependencyAcrossTargets {
+            dependent: dependent.id(),
+            dependent_target: dependent_target.clone(),
+            dependency: dependency.id(),
+            dependency_target: dependency_target.clone(),
+        },
+    )))
 }
 
 enum Admission {
@@ -1554,6 +1618,40 @@ impl State {
             .any(|after| rank(after).unwrap_or(0) < before.unwrap_or(0))
     }
 
+    /// Checks an edit after which the target of each task is what `target_after` says. A task that
+    /// work has begun on keeps its target: its commits are on top of that branch. And a task whose
+    /// target changes leaves no dependency between two targets, whichever end of it it is.
+    fn check_targets_after<'a>(
+        &'a self,
+        workforce: &'a Workforce,
+        target_after: impl Fn(&'a Task) -> &'a BranchName,
+    ) -> Result<(), PolicyViolation> {
+        let changes = |task: &'a Task| target_after(task) != workforce.target_of_task(task);
+        for task in workforce.tasks.values().filter(|task| changes(task)) {
+            let begun = self.work_head(task.id()).is_some()
+                || self.holder(task.id(), &SessionRole::Work).is_some();
+            if begun {
+                return Err(PolicyViolation::TargetOfBegunWork {
+                    task: task.id(),
+                    from: workforce.target_of_task(task).clone(),
+                    to: target_after(task).clone(),
+                });
+            }
+        }
+        for dependent in workforce.tasks.values() {
+            for dependency in dependent
+                .depends_on()
+                .values()
+                .filter_map(|id| workforce.tasks.get(id))
+            {
+                if changes(dependent) || changes(dependency) {
+                    same_target(dependent, dependency, &target_after)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Checks the rules that depend on the current policy and item states. Run by the author
     /// before signing; see the module documentation for why peers do not repeat it.
     pub fn check_policy(&self, body: &EventBody) -> Result<(), PolicyViolation> {
@@ -1723,13 +1821,23 @@ impl State {
                 known_recovery(&created.recovery)?;
                 created.bundle.iter().try_for_each(joinable_bundle)?;
                 // No cycle to look for: nothing depends on a task that does not exist yet.
-                created
-                    .depends_on
-                    .iter()
-                    .try_for_each(|target| item_of(target).map(|_| ()))
+                let target = workforce.target_of(created.target.as_ref(), created.bundle);
+                created.depends_on.iter().try_for_each(|dependency| {
+                    let of_dependency = workforce.target_of_task(item_of(dependency)?);
+                    if of_dependency == target {
+                        Ok(())
+                    } else {
+                        Err(PolicyViolation::NewDependencyAcrossTargets {
+                            target: target.clone(),
+                            dependency: *dependency,
+                            dependency_target: of_dependency.clone(),
+                        })
+                    }
+                })
             }
             EventBody::TaskEdited(edited) => {
                 let item = item_of(&edited.task)?;
+                let (mut own_target, mut bundle) = (item.own_target(), item.bundle());
                 for change in &edited.changes {
                     match change {
                         Change::Title(title) => {
@@ -1746,16 +1854,23 @@ impl State {
                             }
                         }
                         Change::Priority(None) => return Err(PolicyViolation::PriorityRequired),
-                        Change::Priority(Some(_))
-                        | Change::Labels(_)
-                        | Change::Requires(_)
-                        | Change::Target(_) => {}
+                        Change::Priority(Some(_)) | Change::Labels(_) | Change::Requires(_) => {}
+                        Change::Target(target) => own_target = target.as_ref(),
                         Change::ReviewLevel(review) => known_review(review)?,
                         Change::RecoveryLevel(recovery) => known_recovery(recovery)?,
-                        Change::Bundle(bundle) => bundle.iter().try_for_each(joinable_bundle)?,
+                        Change::Bundle(joined) => {
+                            joined.iter().try_for_each(joinable_bundle)?;
+                            bundle = *joined;
+                        }
                     }
                 }
-                Ok(())
+                self.check_targets_after(workforce, |task| {
+                    if task.id() == edited.task {
+                        workforce.target_of(own_target, bundle)
+                    } else {
+                        workforce.target_of_task(task)
+                    }
+                })
             }
             EventBody::TaskMoved(moved) => because_on(item_of(&moved.task)?.item(), moved.because),
             EventBody::BundleCreated(created) => {
@@ -1770,22 +1885,31 @@ impl State {
                 }
             }
             EventBody::BundleEdited(edited) => {
-                bundle_of(&edited.bundle)?;
-                edited.changes.iter().try_for_each(|change| match change {
-                    BundleChange::Title(title) if title.trim().is_empty() => {
-                        Err(PolicyViolation::EmptyTitle)
+                let mut bundle_target = bundle_of(&edited.bundle)?.target();
+                for change in &edited.changes {
+                    match change {
+                        BundleChange::Title(title) if title.trim().is_empty() => {
+                            return Err(PolicyViolation::EmptyTitle);
+                        }
+                        BundleChange::Title(_)
+                        | BundleChange::Body(_)
+                        | BundleChange::Priority(_) => {}
+                        BundleChange::Target(target) => bundle_target = target.as_ref(),
                     }
-                    BundleChange::Title(_)
-                    | BundleChange::Body(_)
-                    | BundleChange::Priority(_)
-                    | BundleChange::Target(_) => Ok(()),
+                }
+                self.check_targets_after(workforce, |task| {
+                    if task.bundle() == Some(edited.bundle) {
+                        workforce.target_of(task.own_target().or(bundle_target), None)
+                    } else {
+                        workforce.target_of_task(task)
+                    }
                 })
             }
             EventBody::BundleMoved(moved) => {
                 because_on(bundle_of(&moved.bundle)?.item(), moved.because)
             }
             EventBody::TaskLinked(linked) => {
-                item_of(&linked.task)?;
+                let dependent = item_of(&linked.task)?;
                 let target = match &linked.depends_on {
                     crate::crdt::SetChange::Add(target)
                     | crate::crdt::SetChange::Remove { value: target, .. } => target,
@@ -1796,14 +1920,14 @@ impl State {
                 match &linked.depends_on {
                     crate::crdt::SetChange::Remove { .. } => Ok(()),
                     crate::crdt::SetChange::Add(target) => {
-                        item_of(target)?;
+                        let dependency = item_of(target)?;
                         if self.dependency_graph().reaches(*target, linked.task) {
                             return Err(PolicyViolation::DependencyCycle {
                                 from: linked.task,
                                 to: *target,
                             });
                         }
-                        Ok(())
+                        same_target(dependent, dependency, |task| workforce.target_of_task(task))
                     }
                 }
             }

@@ -733,12 +733,16 @@ pub fn main_branch() -> BranchName {
 
 /// `body`, a `TaskCreated`, `BundleCreated`, `Merged` or `TargetMoved`, with the target `name`.
 pub fn into_target(mut body: EventBody, name: &str) -> EventBody {
-    match &mut body {
-        EventBody::TaskCreated(created) => created.target = Some(branch(name)),
-        EventBody::BundleCreated(created) => created.target = Some(branch(name)),
-        EventBody::Merged(merged) => merged.target = branch(name),
-        EventBody::TargetMoved(moved) => moved.target = branch(name),
-        other => panic!("a `{}` names no target", other.name()),
+    if let EventBody::TaskCreated(created) = &mut body {
+        created.target = Some(branch(name));
+    } else if let EventBody::BundleCreated(created) = &mut body {
+        created.target = Some(branch(name));
+    } else if let EventBody::Merged(merged) = &mut body {
+        merged.target = branch(name);
+    } else if let EventBody::TargetMoved(moved) = &mut body {
+        moved.target = branch(name);
+    } else {
+        panic!("a `{}` names no target", body.name());
     }
     body
 }

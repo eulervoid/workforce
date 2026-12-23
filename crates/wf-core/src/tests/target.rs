@@ -1,6 +1,6 @@
 use crate::claims::{Listener, Presence};
 use crate::event::{BundleChange, Change, Event, EventBody};
-use crate::id::{EventId, TaskId};
+use crate::id::{BundleId, EventId, HashId, TaskId};
 use crate::identity::Actor;
 use crate::item::{TaskEntry, TaskState};
 use crate::review::{PendingMerge, ReviewStatus};
@@ -291,6 +291,188 @@ fn a_task_goes_into_its_own_target_else_its_bundles_else_the_policys() {
         edit_bundle(bundle, BundleChange::Target(None)),
     );
     assert_eq!(target(&state), "main");
+}
+
+/// Writes `body` after the checks its author makes.
+fn checked(
+    fixture: &Fixture,
+    state: &mut State,
+    now_ms: u64,
+    body: EventBody,
+) -> Result<EventId, PolicyViolation> {
+    state.check_policy(&body)?;
+    Ok(fixture.apply(state, 0, now_ms, body).id())
+}
+
+/// `dependent` and `dependency` with their targets, when `result` refuses the dependency for them.
+fn across(result: Result<EventId, PolicyViolation>) -> (TaskId, String, TaskId, String) {
+    let error = result.unwrap_err();
+    let PolicyViolation::DependencyAcrossTargets(across) = error else {
+        panic!("{error}");
+    };
+    (
+        across.dependent,
+        across.dependent_target.to_string(),
+        across.dependency,
+        across.dependency_target.to_string(),
+    )
+}
+
+#[test]
+fn a_dependency_between_two_targets_is_refused_from_both_sides() {
+    let fixture = Fixture::new(1);
+    let mut state = fixture.state();
+    let mut now_ms = 2_000;
+    let mut write = |state: &mut State, body| {
+        now_ms += 1;
+        checked(&fixture, state, now_ms, body)
+    };
+    let (main, release) = ("main".to_string(), "release".to_string());
+    let into_release = |task| edit(task, Change::Target(Some(branch("release"))));
+    let first: TaskId = write(&mut state, create("first")).unwrap().into();
+    let second: TaskId = write(&mut state, create("second")).unwrap().into();
+    let released: TaskId = write(&mut state, into_target(create("fix"), "release"))
+        .unwrap()
+        .into();
+
+    // As the link is written, on its own or with the task.
+    let error = state
+        .check_policy(&depends_on(released, first))
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "#{}, whose target is `release`, cannot depend on #{}, whose target is `main`: it \
+             would start without that work, which does not go into `release`",
+            released.short(),
+            first.short()
+        )
+    );
+    let new = create_placed("later", None, &[released]);
+    assert!(matches!(
+        write(&mut state, new),
+        Err(PolicyViolation::NewDependencyAcrossTargets { dependency, .. })
+            if dependency == released
+    ));
+    let new = into_target(create_placed("later", None, &[released]), "release");
+    write(&mut state, new).unwrap();
+    write(&mut state, depends_on(second, first)).unwrap();
+
+    // As the target of either end changes, or a bundle changes it.
+    assert_eq!(
+        across(write(&mut state, into_release(second))),
+        (second, release.clone(), first, main.clone())
+    );
+    assert_eq!(
+        across(write(&mut state, into_release(first))),
+        (second, main.clone(), first, release.clone())
+    );
+    let bundle = into_target(create_bundle("Release", BundleState::Open), "release");
+    let bundle: BundleId = write(&mut state, bundle).unwrap().into();
+    assert_eq!(
+        across(write(&mut state, put_in_bundle(first, Some(bundle)))),
+        (second, main.clone(), first, release.clone())
+    );
+    // One edit counts as a whole, and naming the target a task has already changes nothing.
+    let joins_and_stays = EventBody::TaskEdited(crate::event::TaskEdited {
+        task: first,
+        changes: vec![
+            Change::Bundle(Some(bundle)),
+            Change::Target(Some(main_branch())),
+        ],
+    });
+    write(&mut state, joins_and_stays).unwrap();
+
+    // The tasks of a bundle change their target together.
+    let plan: BundleId = write(&mut state, create_bundle("Plan", BundleState::Open))
+        .unwrap()
+        .into();
+    write(&mut state, put_in_bundle(second, Some(plan))).unwrap();
+    let retarget = |bundle| edit_bundle(bundle, BundleChange::Target(Some(branch("release"))));
+    assert_eq!(
+        across(write(&mut state, retarget(plan))),
+        (second, release, first, main)
+    );
+    let leaves = EventBody::TaskEdited(crate::event::TaskEdited {
+        task: first,
+        changes: vec![Change::Bundle(Some(plan)), Change::Target(None)],
+    });
+    write(&mut state, leaves).unwrap();
+    write(&mut state, retarget(plan)).unwrap();
+    let targets: Vec<String> = state
+        .bundle_members(plan)
+        .map(|task| state.target_of(task).unwrap().to_string())
+        .collect();
+    assert_eq!(targets, ["release", "release"]);
+}
+
+#[test]
+fn the_target_of_a_task_that_work_has_begun_on_does_not_change() {
+    let fixture = Fixture::new(1);
+    let mut state = fixture.state();
+    fixture.apply(&mut state, 0, 2_000, define_agent("coder"));
+    let plan: BundleId = fixture
+        .apply(
+            &mut state,
+            0,
+            2_001,
+            create_bundle("Plan", BundleState::Open),
+        )
+        .id()
+        .into();
+    let task: TaskId = fixture
+        .apply(&mut state, 0, 2_002, create_placed("work", Some(plan), &[]))
+        .id()
+        .into();
+    let into_release = [
+        edit(task, Change::Target(Some(branch("release")))),
+        edit_bundle(plan, BundleChange::Target(Some(branch("release")))),
+    ];
+    let refused = |state: &State| {
+        into_release
+            .iter()
+            .map(|body| match state.check_policy(body) {
+                Ok(()) => false,
+                Err(PolicyViolation::TargetOfBegunWork { task: begun, .. }) => begun == task,
+                Err(other) => panic!("{other}"),
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(refused(&state), [false, false]);
+
+    // A session that ends without commits leaves nothing behind; while it runs, it may commit.
+    let session = fixture
+        .apply(&mut state, 0, 3_000, start_session("coder", task))
+        .id()
+        .into();
+    assert_eq!(refused(&state), [true, true]);
+    fixture.apply(
+        &mut state,
+        0,
+        3_001,
+        end_session(session, crate::session::EndReason::Released),
+    );
+    assert_eq!(refused(&state), [false, false]);
+
+    let session = fixture
+        .apply(&mut state, 0, 4_000, start_session("coder", task))
+        .id()
+        .into();
+    fixture.apply(
+        &mut state,
+        0,
+        4_001,
+        end_session_at(session, crate::session::EndReason::Released, commit(1)),
+    );
+    assert_eq!(refused(&state), [true, true]);
+    // Leaving the bundle keeps the target, so that is fine, and so is what does not concern it.
+    for body in [
+        put_in_bundle(task, None),
+        edit(task, Change::Target(Some(main_branch()))),
+        edit(task, Change::Title("still work".into())),
+    ] {
+        state.check_policy(&body).unwrap();
+    }
 }
 
 #[test]
