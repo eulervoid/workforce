@@ -1613,8 +1613,11 @@ was when it was written.
   * a **block**: the agent writes text again after one or more tool calls (the first message chunk
     after them), so each snapshot holds what one run of tool calls changed, shell commands
     included; and after every 50 tool calls without text in between;
-  * a **comment** by the session on its task, after the import that sets its `head`;
-  * the **end of a turn**, which is also where a session parks on a blocker.
+  * a **comment** by the session on its task, after the import that sets its `head`; the note of a
+    submission or release is one, and its snapshot is taken before the end is written;
+  * the **end of a turn**, which is also where a session parks on a blocker. A submission or release
+    without a note counts as the end of the last turn: its snapshot, too, is taken before the end is
+    written.
 * **How:** in the task's snapshot repository, `<wf>/snapshots/<task>`, a bare repository of the
   daemon's own whose alternates point at `<wf>/git/objects`, git runs with `--work-tree=<agent
   repository>` and an index of the session's own (`<wf>/snapshots/<task>/<session>.index`, kept

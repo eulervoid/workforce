@@ -15,6 +15,7 @@ use wf_scrub::ScrubCounts;
 use wf_vcs::{GitCli, Import, ImportMode, VcsError, item_branch, item_repository};
 
 use super::merge::{Attempt, MergeRequest, Reservation};
+use super::snapshots::SnapshotPoint;
 use super::submit::Submission;
 use super::{SessionError, Stop, blocking};
 use crate::proto::EndAnswer;
@@ -261,6 +262,24 @@ impl Daemon {
             }
             None => None,
         };
+        // Before the end is written, which may be the last that is seen of the agent's files: the
+        // turn does not come to its own snapshot once the session ended, and a merge removes them.
+        match (&role, &end) {
+            (
+                SessionRole::Work,
+                SessionEnd::Finish(Finish::Submit { .. } | Finish::Release { .. }),
+            ) => {
+                let point = because.map_or(SnapshotPoint::TurnEnd, SnapshotPoint::Comment);
+                self.snapshot_work(workforce, loaded, item, session, point)
+                    .await;
+            }
+            (
+                SessionRole::Work,
+                SessionEnd::Finish(Finish::Reviewed | Finish::Supervised | Finish::Diagnosed)
+                | SessionEnd::Interruption(_),
+            )
+            | (SessionRole::Review { .. } | SessionRole::Supervise | SessionRole::Diagnose, _) => {}
+        }
         // The item moves while the session still holds it, so that it is never ready in between.
         // A move that could not be written is tried again with the whole end, which is not
         // written before it; one that is refused does not hold up the end.
