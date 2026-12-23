@@ -177,6 +177,7 @@ fn the_snapshot_shows_the_merges_of_items_in_review_and_their_line_in_the_item_d
     let Some(InView::Item { text, .. }) = snapshot.in_view else {
         panic!("the item is in view");
     };
+    let text = text.as_str();
     assert!(
         text.contains("merging: checks running · clippy (1 of 2), 1m"),
         "{text}"

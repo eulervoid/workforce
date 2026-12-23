@@ -5,7 +5,8 @@ use super::stats::item_stats_lines;
 use super::table::table;
 use super::text::*;
 use crate::cli::TaskGrouping;
-use crate::markdown;
+use crate::markdown::{self, WideTables};
+use crate::rendered::RenderedText;
 use crate::theme;
 use crate::transcript::Format;
 use crate::view::*;
@@ -312,13 +313,13 @@ pub fn item_groups(grouping: TaskGrouping, groups: &[ItemGroup]) -> String {
 }
 
 pub fn item_detail(detail: &ItemDetail) -> String {
-    item_detail_for(detail, text_width(), text_format())
+    item_detail_for(detail, text_width(), text_format()).into_string()
 }
 
 /// [`item_detail`] with prose wrapped to `width`, or not at all, and its markdown in `format`.
-pub fn item_detail_for(detail: &ItemDetail, width: Option<usize>, format: Format) -> String {
+pub fn item_detail_for(detail: &ItemDetail, width: Option<usize>, format: Format) -> RenderedText {
     let summary = &detail.summary;
-    let mut out = String::new();
+    let mut out = RenderedText::default();
     // A header line continues under its text: past the label for the title, past `↳ ` for a link.
     let mut line = |text: String, indent: &str| {
         let _ = writeln!(out, "{}", fill(&text, width, indent));
@@ -355,13 +356,13 @@ pub fn item_detail_for(detail: &ItemDetail, width: Option<usize>, format: Format
     for link in link_lines(detail) {
         line(link, LINK_INDENT);
     }
-    out.push_str(&notices(detail, width, format));
+    out.push(notices(detail, width, format));
     if !detail.body.is_empty() {
-        out.push('\n');
-        out.push_str(&body(&detail.body, width, format));
+        out.push_str("\n");
+        out.push(body(&detail.body, width, format));
     }
     if !detail.activity.is_empty() {
-        out.push_str(&activity(&detail.activity, width, format));
+        out.push(activity(&detail.activity, width, format));
     }
     out
 }
@@ -583,10 +584,10 @@ fn link_lines(detail: &ItemDetail) -> Vec<String> {
 /// What about an item waits on the principal and what needs attention, in full. Styled, a block
 /// under a bar: yellow for what waits, red for failed sessions and the item's flags, each entry
 /// under a heading. Raw, one `!` line per entry with what it points to indented below.
-pub(super) fn notices(detail: &ItemDetail, width: Option<usize>, format: Format) -> String {
-    let mut out = String::new();
+pub(super) fn notices(detail: &ItemDetail, width: Option<usize>, format: Format) -> RenderedText {
+    let mut out = RenderedText::default();
     match format {
-        Format::Styled => {
+        Format::Styled(wide_tables) => {
             let mut entries: Vec<Notice> = detail
                 .waiting
                 .iter()
@@ -623,8 +624,8 @@ pub(super) fn notices(detail: &ItemDetail, width: Option<usize>, format: Format)
             if entries.is_empty() {
                 return out;
             }
-            out.push('\n');
-            out.push_str(&notice_box(entries, width));
+            out.push_str("\n");
+            out.push(notice_box(entries, width, wide_tables));
         }
         Format::Raw => {
             for waiting in &detail.waiting {
@@ -655,10 +656,11 @@ type Notice<'a> = (anstyle::Style, &'a str, Vec<String>);
 
 /// Notices under a bar in their style, each under its heading, the paragraphs wrapped to `width`
 /// and never cut.
-fn notice_box(entries: Vec<Notice>, width: Option<usize>) -> String {
-    let mut out = String::new();
-    // The bar and the space after it.
-    let inner = width.map(|width| width.saturating_sub(4));
+fn notice_box(entries: Vec<Notice>, width: Option<usize>, wide_tables: WideTables) -> RenderedText {
+    let mut out = RenderedText::default();
+    // The indent, the bar and the space after it.
+    let left = 4;
+    let inner = width.map(|width| width.saturating_sub(left));
     for (index, (style, heading, paragraphs)) in entries.into_iter().enumerate() {
         let bar = paint(style, "┃");
         if index > 0 {
@@ -667,12 +669,9 @@ fn notice_box(entries: Vec<Notice>, width: Option<usize>) -> String {
         let heading = paint(style.bold(), heading);
         let _ = writeln!(out, "  {bar} {heading}");
         for paragraph in paragraphs {
-            for line in markdown::render(&paragraph, inner, "")
-                .trim_end_matches('\n')
-                .lines()
-            {
-                let _ = writeln!(out, "  {bar} {line}");
-            }
+            let mut text = markdown::render(&paragraph, inner, "", wide_tables);
+            text.trim_end();
+            out.push(text.indented(left, |line| format!("  {bar} {line}")));
         }
     }
     out
@@ -681,7 +680,12 @@ fn notice_box(entries: Vec<Notice>, width: Option<usize>) -> String {
 /// What is wrong with the machine, or a push that lost, in the notice box of an item without the
 /// item: its heading, and what it is and what to do about it.
 pub fn machine_notice_for(title: &str, paragraphs: Vec<String>, width: Option<usize>) -> String {
-    notice_box(vec![(theme::error(), title, paragraphs)], width)
+    notice_box(
+        vec![(theme::error(), title, paragraphs)],
+        width,
+        WideTables::Wrapped,
+    )
+    .into_string()
 }
 
 /// A flag of `wf status` alone, in the notice box of an item: its heading, what is wrong, and the
@@ -689,14 +693,19 @@ pub fn machine_notice_for(title: &str, paragraphs: Vec<String>, width: Option<us
 pub fn flag_detail_for(flag: &Flag, width: Option<usize>) -> String {
     let mut paragraphs = vec![flag.what()];
     paragraphs.extend(flag.command().map(|command| format!("`{command}`")));
-    notice_box(vec![(theme::error(), flag.heading(), paragraphs)], width)
+    notice_box(
+        vec![(theme::error(), flag.heading(), paragraphs)],
+        width,
+        WideTables::Wrapped,
+    )
+    .into_string()
 }
 
 /// The body, indented by two columns, a step as its markdown: `- [ ] write parser`. Styled, a
 /// step is numbered as `(1)[ ] write parser`, the markdown is rendered and wrapped to `width` and
 /// a step's text continues under its text.
-pub(super) fn body(parts: &[BodyPartView], width: Option<usize>, format: Format) -> String {
-    let mut out = String::new();
+pub(super) fn body(parts: &[BodyPartView], width: Option<usize>, format: Format) -> RenderedText {
+    let mut out = RenderedText::default();
     let mut previous_was_step = false;
     for (index, part) in parts.iter().enumerate() {
         let is_step = matches!(part, BodyPartView::Step { .. });
@@ -709,31 +718,28 @@ pub(super) fn body(parts: &[BodyPartView], width: Option<usize>, format: Format)
         }
         match part {
             BodyPartView::Markdown { text } => {
-                out.push_str(&markdown_text(text, width, "  ", format));
+                out.push(markdown_text(text, width, "  ", format));
             }
             BodyPartView::Step { number, done, text } => {
                 let checkbox = if *done { "[x]" } else { "[ ]" };
                 // Rendered, a step is numbered in parentheses; raw, it is the markdown it was written as.
                 let step = match format {
-                    Format::Styled => markdown::render_after(
-                        &format!(
-                            "{}{checkbox} ",
-                            paint(theme::text_dimmed(), format!("({number})"))
-                        ),
-                        text,
-                        width,
-                        "  ",
-                    )
-                    .trim_end_matches('\n')
-                    .to_string(),
-                    Format::Raw => indented(&format!("- {checkbox} {text}"), "  "),
+                    Format::Styled(wide_tables) => {
+                        let number = paint(theme::text_dimmed(), format!("({number})"));
+                        let marker = format!("{number}{checkbox} ");
+                        let mut step =
+                            markdown::render_after(&marker, text, width, "  ", wide_tables);
+                        step.trim_end();
+                        step
+                    }
+                    Format::Raw => indented(&format!("- {checkbox} {text}"), "  ").into(),
                 };
-                out.push_str(&step);
+                out.push(step);
             }
         }
         previous_was_step = is_step;
     }
-    out.push('\n');
+    out.push_str("\n");
     out
 }
 
@@ -792,7 +798,8 @@ mod tests {
             0,
         );
         let shown =
-            anstream::adapter::strip_str(&item_detail_for(&detail, None, Format::Raw)).to_string();
+            anstream::adapter::strip_str(item_detail_for(&detail, None, Format::Raw).as_str())
+                .to_string();
         let mut backlinks: Vec<&str> = shown
             .lines()
             .filter(|line| line.contains("referenced by"))
@@ -902,9 +909,10 @@ mod tests {
             "Wrap the header of wf task show under its indent",
             "Wrap long activity lines under their indent",
         );
-        let shown =
-            anstream::adapter::strip_str(&item_detail_for(&detail, Some(40), Format::Styled))
-                .to_string();
+        let shown = anstream::adapter::strip_str(
+            item_detail_for(&detail, Some(40), Format::Styled(WideTables::Wrapped)).as_str(),
+        )
+        .to_string();
         let time = short_time(jiff::Timestamp::UNIX_EPOCH);
         let (date, clock) = time.split_once(' ').unwrap();
         assert_eq!(
@@ -923,7 +931,8 @@ mod tests {
             )
         );
         let shown =
-            anstream::adapter::strip_str(&item_detail_for(&detail, None, Format::Raw)).to_string();
+            anstream::adapter::strip_str(item_detail_for(&detail, None, Format::Raw).as_str())
+                .to_string();
         assert_eq!(
             shown,
             format!(
@@ -966,7 +975,12 @@ mod tests {
 
     #[test]
     fn a_body_is_rendered_when_styled() {
-        let shown = item_detail_for(&detail_with_a_body(), Some(30), Format::Styled);
+        let shown = item_detail_for(
+            &detail_with_a_body(),
+            Some(30),
+            Format::Styled(WideTables::Wrapped),
+        )
+        .into_string();
         assert!(shown.contains(&paint(theme::text_bold(), "bold")));
         assert!(shown.contains(&paint(theme::text_dimmed(), "(2)")));
         assert_eq!(
@@ -981,9 +995,10 @@ mod tests {
              \n\
              \x20     let value = 1;\n\
              \n\
-             \x20 | who | what it does to the item |\n\
-             \x20 |-----|--------------------------|\n\
-             \x20 | ada | renders it               |\n\
+             \x20 who │ what it does to the\n\
+             \x20     │ item\n\
+             \x20 ────┼───────────────────────\n\
+             \x20 ada │ renders it\n\
              \n\
              \x20 (1)[x] render the body\n\
              \x20 (2)[ ] render the comments\n\
@@ -993,7 +1008,7 @@ mod tests {
 
     #[test]
     fn a_body_is_its_markdown_when_raw() {
-        let shown = item_detail_for(&detail_with_a_body(), None, Format::Raw);
+        let shown = item_detail_for(&detail_with_a_body(), None, Format::Raw).into_string();
         let indented: String = BODY
             .lines()
             .map(|line| match line {
@@ -1031,22 +1046,39 @@ mod tests {
                 resolves: Vec::new(),
                 resolved_by: None,
             }),
-            text: Some("Chose **this**:\n\n- see `#k3f9`".to_string()),
+            text: Some(
+                "Chose **this**:\n\n- see `#k3f9`\n\n| a | b |\n|--|--|\n| 1 | **2** |".to_string(),
+            ),
             usage: None,
         };
-        let (line, text) = activity_entry(&entry, "  00:27  ", Some(60), Format::Styled);
+        let (line, text) = activity_entry(
+            &entry,
+            "  00:27  ",
+            Some(60),
+            Format::Styled(WideTables::Wrapped),
+        );
         assert_eq!(
             anstream::adapter::strip_str(&line).to_string(),
             "  00:27  @ada/coder/bh2m · commented · nn73"
         );
+        let table = ["a │ b", "──┼──", "1 │ 2"]
+            .map(|row| format!("{ACTIVITY_TEXT_INDENT}{row}"))
+            .join("\n");
         assert_eq!(
-            anstream::adapter::strip_str(&text.unwrap()).to_string(),
-            format!("{ACTIVITY_TEXT_INDENT}Chose this:\n\n{ACTIVITY_TEXT_INDENT}• see #k3f9")
+            anstream::adapter::strip_str(text.unwrap().as_str()).to_string(),
+            format!(
+                "{ACTIVITY_TEXT_INDENT}Chose this:\n\n{ACTIVITY_TEXT_INDENT}• see #k3f9\n\n{table}"
+            )
         );
+        let source = ["| a | b |", "|--|--|", "| 1 | **2** |"]
+            .map(|row| format!("{ACTIVITY_TEXT_INDENT}{row}"))
+            .join("\n");
         let (_, text) = activity_entry(&entry, "  00:27  ", None, Format::Raw);
         assert_eq!(
-            text.unwrap(),
-            format!("{ACTIVITY_TEXT_INDENT}Chose **this**:\n\n{ACTIVITY_TEXT_INDENT}- see `#k3f9`")
+            text.unwrap().as_str(),
+            format!(
+                "{ACTIVITY_TEXT_INDENT}Chose **this**:\n\n{ACTIVITY_TEXT_INDENT}- see `#k3f9`\n\n{source}"
+            )
         );
     }
 
@@ -1090,7 +1122,8 @@ mod tests {
             &events,
             0,
         );
-        let shown = item_detail_for(&detail, Some(40), Format::Styled);
+        let shown =
+            item_detail_for(&detail, Some(40), Format::Styled(WideTables::Wrapped)).into_string();
         let boxed = boxed(&shown);
         assert!(boxed.iter().any(|line| line == "Which one?"), "{boxed:?}");
         assert!(boxed.iter().any(|line| line == "• that"), "{boxed:?}");
@@ -1099,7 +1132,12 @@ mod tests {
 
     #[test]
     fn an_item_with_nothing_waiting_has_no_box() {
-        let shown = item_detail_for(&detail_with_a_body(), Some(40), Format::Styled);
+        let shown = item_detail_for(
+            &detail_with_a_body(),
+            Some(40),
+            Format::Styled(WideTables::Wrapped),
+        )
+        .into_string();
         assert!(boxed(&shown).is_empty(), "{shown}");
     }
 

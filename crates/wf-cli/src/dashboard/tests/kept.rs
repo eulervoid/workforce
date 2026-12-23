@@ -100,7 +100,7 @@ fn an_item_kept_up_with_since_it_was_opened_shows_what_the_whole_log_did() {
             detail_width: 80,
         };
         match InView::take(&sources, &[], Detail::Item(state.task_id(item).unwrap())) {
-            Some(InView::Item { text, .. }) => text,
+            Some(InView::Item { text, .. }) => text.into_string(),
             other => panic!("{other:?}"),
         }
     };

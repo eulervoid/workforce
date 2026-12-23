@@ -1,11 +1,13 @@
 //! What drawing shows of where a click can land, kept for the clicks and moves that follow.
 
+use std::ops::Range;
+
 use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::{Position, Rect};
 use wf_core::id::{SessionId, TaskId};
 
 use super::Tab;
-use super::nav::Scroll;
+use super::nav::{Scroll, TableId};
 use crate::dashboard::snapshot::Detail;
 use crate::dashboard::transcript_lines::EntryCursor;
 
@@ -190,6 +192,42 @@ pub struct DrawnText {
     pub marks: u16,
     /// The line of the text on the top row.
     pub top: usize,
+    /// Its tables on screen that are too wide for it, from the top.
+    pub tables: Vec<DrawnTable>,
+}
+
+/// A table wider than its view, as drawn.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DrawnTable {
+    pub id: TableId,
+    /// Its lines of the text, on screen or not.
+    pub lines: Range<usize>,
+    /// How many columns left of it stay where they are.
+    pub indent: u16,
+    /// How many columns it is scrolled to the right, of at most `last_scroll`.
+    pub scroll: u16,
+    pub last_scroll: u16,
+}
+
+impl DrawnTable {
+    /// The column of the text shown at `column` of its rows on screen.
+    fn text_column(&self, column: u16) -> u16 {
+        if column < self.indent {
+            column
+        } else {
+            column.saturating_add(self.scroll)
+        }
+    }
+
+    /// Where on its rows on screen the column `column` of the text is; at the first one it
+    /// shows for a column scrolled off to the left.
+    pub fn shown_column(&self, column: u16) -> u16 {
+        if column < self.indent {
+            column
+        } else {
+            column.saturating_sub(self.scroll).max(self.indent)
+        }
+    }
 }
 
 impl DrawnText {
@@ -205,15 +243,30 @@ impl DrawnText {
         } else {
             (position.y - area.y, position.x.saturating_sub(text_x))
         };
-        TextPoint {
-            line: self.top + usize::from(row),
-            column,
+        let line = self.top + usize::from(row);
+        let column = match self.table_at(line) {
+            Some(table) => table.text_column(column),
+            None => column,
+        };
+        TextPoint { line, column }
+    }
+
+    /// The table too wide for its view that the line `line` is of.
+    fn table_at(&self, line: usize) -> Option<&DrawnTable> {
+        self.tables.iter().find(|table| table.lines.contains(&line))
+    }
+
+    /// The table too wide for its view under `position`.
+    pub fn table_under(&self, position: Position) -> Option<&DrawnTable> {
+        if !self.area.contains(position) {
+            return None;
         }
+        self.table_at(self.top + usize::from(position.y - self.area.y))
     }
 }
 
 /// A place in the text of a detail: a line of it as drawn, wrapped rows each a line, and a column
-/// of that line.
+/// of that line, in a table scrolled sideways that of its whole line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct TextPoint {
     pub line: usize,

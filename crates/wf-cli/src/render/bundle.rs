@@ -4,6 +4,7 @@ use super::activity::activity;
 use super::item::{body, bundle_state_icon, bundle_state_label, bundle_tasks};
 use super::table::table;
 use super::text::*;
+use crate::rendered::RenderedText;
 use crate::theme;
 use crate::transcript::Format;
 use crate::view::*;
@@ -56,13 +57,17 @@ pub fn bundle_list(bundles: &[BundleSummary]) -> String {
 }
 
 pub fn bundle_detail(detail: &BundleDetail) -> String {
-    bundle_detail_for(detail, text_width(), text_format())
+    bundle_detail_for(detail, text_width(), text_format()).into_string()
 }
 
 /// [`bundle_detail`] with prose wrapped to `width`, or not at all, and its markdown in `format`.
-pub fn bundle_detail_for(detail: &BundleDetail, width: Option<usize>, format: Format) -> String {
+pub fn bundle_detail_for(
+    detail: &BundleDetail,
+    width: Option<usize>,
+    format: Format,
+) -> RenderedText {
     let summary = &detail.summary;
-    let mut out = String::new();
+    let mut out = RenderedText::default();
     let mut line = |text: String, indent: &str| {
         let _ = writeln!(out, "{}", fill(&text, width, indent));
     };
@@ -122,13 +127,13 @@ pub fn bundle_detail_for(detail: &BundleDetail, width: Option<usize>, format: Fo
         );
     }
     if !detail.body.is_empty() {
-        out.push('\n');
-        out.push_str(&body(&detail.body, width, format));
+        out.push_str("\n");
+        out.push(body(&detail.body, width, format));
     }
-    out.push('\n');
+    out.push_str("\n");
     out.push_str(&bundle_tasks(&detail.tasks, width));
     if !detail.activity.is_empty() {
-        out.push_str(&activity(&detail.activity, width, format));
+        out.push(activity(&detail.activity, width, format));
     }
     out
 }
@@ -136,6 +141,7 @@ pub fn bundle_detail_for(detail: &BundleDetail, width: Option<usize>, format: Fo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::markdown::WideTables;
     use wf_core::item::{BundleState, Priority};
     use wf_core::shown::ShownState;
 
@@ -203,8 +209,8 @@ mod tests {
             activity: Vec::new(),
             flags: Vec::new(),
         };
-        let shown = bundle_detail_for(&detail, Some(76), Format::Styled);
-        let shown = anstream::adapter::strip_str(&shown).to_string();
+        let shown = bundle_detail_for(&detail, Some(76), Format::Styled(WideTables::Wrapped));
+        let shown = anstream::adapter::strip_str(shown.as_str()).to_string();
         for line in shown.lines() {
             assert!(textwrap::core::display_width(line) <= 76, "{shown}");
         }

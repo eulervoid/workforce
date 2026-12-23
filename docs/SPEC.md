@@ -2602,7 +2602,9 @@ An item's detail is `wf task show`, with its `merging:` line while it is in the 
 another device's comes from the copy the daemon keeps while it is on screen, under a line that says
 when that device cannot be reached. Keys answer what waits in place (allow or deny a request, answer a blocker, approve or request
 changes, mark a draft or the mentions on an item read, start, stop, move, comment, edit), the mouse selects and follows links, and a footer warns
-when the daemon sends approved work back after a conflict. Keys are in `docs/guide/dashboard.md`.
+when the daemon sends approved work back after a conflict. Markdown tables are laid out in columns; in
+an item's detail and a transcript one wider than the view keeps a line per row and scrolls sideways by
+itself (the wheel, `ctrl+h`/`ctrl+l`), where the commands wrap the text in its cells. Keys are in `docs/guide/dashboard.md`.
 *Planned:* a push subscription instead of polling.
 
 ## 17. Not yet decided

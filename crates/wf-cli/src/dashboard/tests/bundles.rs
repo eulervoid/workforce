@@ -444,6 +444,7 @@ fn enter_on_a_bundle_opens_it_as_wf_bundle_show_prints_it() {
         panic!("not a bundle: {:?}", planned.app.snapshot.in_view);
     };
     assert_eq!(*id, planned.bundle);
+    let text = text.as_str();
     assert!(text.contains("Several principals"), "{text}");
     assert!(text.contains("Member invites"), "{text}");
     let shown = screen(&mut planned.app, 120, 20);

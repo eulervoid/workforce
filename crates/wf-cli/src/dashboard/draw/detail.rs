@@ -5,24 +5,27 @@ use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Style};
-use ratatui::text::{Line, Span, Text};
+use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::chrome::{SEPARATOR, button, draw_breadcrumb, session_crumb};
 use super::lists::{RowLines, context_line, right_start};
+use super::tables::{ShownTable, TextView, draw_tables};
 use super::{
     BreakAt, KeysAt, Themed, accent, ansi_text, break_line, continued_indent, draw_position,
     padded, selection_bar, themed,
 };
 use crate::dashboard::app::{
-    App, Drawn, DrawnDetail, DrawnText, Opened, Request, Scroll, Spot, Target, TextSelection,
+    App, Drawn, DrawnDetail, DrawnText, Opened, PlacedTable, Request, Scroll, Spot, Target,
+    TextSelection,
 };
 use crate::dashboard::draw_diff;
 use crate::dashboard::hint::{ALLOW, DENY, NEXT_SESSION};
 use crate::dashboard::links;
 use crate::dashboard::snapshot::Detail;
 use crate::dashboard::snapshot::{InView, InboxEntry, Place, SessionInfo};
-use crate::dashboard::transcript_lines::{EntryCursor, Extent, MARKS, TranscriptLines};
+use crate::dashboard::transcript_lines::{EntryCursor, Extent, MARKS, OpenLines, TranscriptLines};
+use crate::rendered::RenderedText;
 use crate::theme;
 use crate::transcript::Transcript;
 use crate::view::SessionStatus;
@@ -59,11 +62,11 @@ pub(super) fn draw_detail(
             let Some(InView::Item { text, .. }) = in_view else {
                 return;
             };
-            let mut text = ansi_text(text);
             let asked = request_of(
                 app,
                 |entry| matches!(entry, InboxEntry::Permission { item: Some(item), .. } if item.id == *id),
             );
+            let mut above = Vec::new();
             let mut asked_rows = 0;
             if let Some(asked) = &asked {
                 let lines = asked.lines();
@@ -72,10 +75,10 @@ pub(super) fn draw_detail(
                     .iter()
                     .map(|line| break_line(line.clone(), width, BreakAt::Edge).len())
                     .sum();
-                text.lines
-                    .splice(0..0, lines.into_iter().chain([Line::default()]));
+                above = lines;
+                above.push(Line::default());
             }
-            let shown = draw_scrolled(frame, text, opened.scroll, body, app.base, selection);
+            let shown = draw_scrolled(frame, above, text, &opened, body, app.base, selection);
             // A long request goes on as the text scrolls: it was read once its last row shows.
             let on_screen = shown.scroll.top()..shown.scroll.top() + usize::from(body.height);
             drawn.request = asked
@@ -87,24 +90,21 @@ pub(super) fn draw_detail(
             let Some(InView::Bundle { text, .. }) = in_view else {
                 return;
             };
-            let text = ansi_text(text);
-            let shown = draw_scrolled(frame, text, opened.scroll, body, app.base, selection);
+            let shown = draw_scrolled(frame, Vec::new(), text, &opened, body, app.base, selection);
             (DrawnDetail::Text(shown.scroll), shown, None)
         }
         Detail::Agent(_) => {
             let Some(InView::Agent { text, .. }) = in_view else {
                 return;
             };
-            let text = ansi_text(text);
-            let shown = draw_scrolled(frame, text, opened.scroll, body, app.base, selection);
+            let shown = draw_scrolled(frame, Vec::new(), text, &opened, body, app.base, selection);
             (DrawnDetail::Text(shown.scroll), shown, None)
         }
         Detail::Flag(_) => {
             let Some(InView::Flag { text, .. }) = in_view else {
                 return;
             };
-            let text = ansi_text(text);
-            let shown = draw_scrolled(frame, text, opened.scroll, body, app.base, selection);
+            let shown = draw_scrolled(frame, Vec::new(), text, &opened, body, app.base, selection);
             (DrawnDetail::Text(shown.scroll), shown, None)
         }
         Detail::Session(_) => {
@@ -116,7 +116,7 @@ pub(super) fn draw_detail(
                 app,
                 info,
                 successor.as_deref(),
-                opened.scroll,
+                &opened,
                 body,
                 spots,
                 selection,
@@ -171,13 +171,14 @@ pub(super) fn draw_detail(
             return;
         }
     };
-    spots.extend(links::find(
-        frame.buffer_mut(),
-        body,
-        item,
-        Some(&opened.detail),
-        &app.snapshot.links,
-    ));
+    let links = &app.snapshot.links;
+    let found = links::find(frame.buffer_mut(), body, item, Some(&opened.detail), links);
+    // The rows of a table that is cut off are searched whole.
+    let in_table = |spot: &Spot| text.tables.iter().any(|table| table.has_row(spot.area.y));
+    spots.extend(found.into_iter().filter(|spot| !in_table(spot)));
+    for table in &text.tables {
+        spots.extend(table.links(item, Some(&opened.detail), links));
+    }
     drawn.detail = Some(detail);
     drawn.selected = text.selected;
     drawn.clickable.text = Some(DrawnText {
@@ -185,20 +186,22 @@ pub(super) fn draw_detail(
         area: text.area,
         marks: text.marks,
         top: text.scroll.top(),
+        tables: text.tables.into_iter().map(|table| table.drawn).collect(),
     });
 }
 
 /// A text as drawn: at what scroll, where its rows went, how many columns left of them the
-/// dashboard marks, and what the selection covers of them.
+/// dashboard marks, what the selection covers of them, and the tables too wide for the view.
 pub(super) struct ShownText {
     pub scroll: Scroll,
     pub area: Rect,
     pub marks: u16,
     pub selected: Option<String>,
+    pub tables: Vec<ShownTable>,
 }
 
-/// A text drawn in `area` at `scroll`, `marks` columns in, with what `selection` covers of it
-/// highlighted. `continued` holds the columns of the indent each line continues under, which the
+/// A text drawn in `area` at `scroll`, `marks` columns in, with its `tables` marked where they go
+/// on and what `selection` covers of it highlighted. `continued` holds the columns of the indent each line continues under, which the
 /// dashboard draws rather than the text; a line not in it has none.
 fn shown_text(
     frame: &mut Frame,
@@ -206,37 +209,40 @@ fn shown_text(
     scroll: Scroll,
     marks: u16,
     continued: &[u16],
+    tables: Vec<ShownTable>,
     selection: Option<&TextSelection>,
 ) -> ShownText {
-    let selected = selection.map(|selection| {
-        draw_selection(
-            frame.buffer_mut(),
-            selection,
-            area,
-            marks,
-            scroll.top(),
-            continued,
-        )
-    });
+    let view = TextView {
+        area,
+        marks,
+        top: scroll.top(),
+    };
+    let selected = selection
+        .map(|selection| draw_selection(frame.buffer_mut(), selection, view, continued, &tables));
+    // After the selection was read: the marks are not part of the text.
+    for table in &tables {
+        table.draw_marks(frame.buffer_mut());
+    }
     ShownText {
         scroll,
         area,
         marks,
         selected,
+        tables,
     }
 }
 
-/// Highlights what `selection` covers of the rows of a text drawn in `area` from its line `top`,
-/// `marks` columns in, leaving out the indent a line continues under; returns the text it
-/// covers, a line for each row, without the spaces at their ends or the empty rows at its end.
+/// Highlights what `selection` covers of the rows of a text drawn in `view`, leaving out the indent
+/// a line continues under; returns the text it covers, a line for each row, without the spaces at
+/// their ends or the empty rows at its end. Of a table scrolled sideways, that is what shows.
 fn draw_selection(
     buffer: &mut Buffer,
     selection: &TextSelection,
-    area: Rect,
-    marks: u16,
-    top: usize,
+    view: TextView,
     continued: &[u16],
+    tables: &[ShownTable],
 ) -> String {
+    let TextView { area, marks, top } = view;
     let (start, end) = selection.ends();
     let text_x = (area.x + marks).min(area.right());
     let highlight = Style::new().bg(Color::from(theme::accent_dimmed()));
@@ -256,6 +262,13 @@ fn draw_selection(
             end.column.saturating_add(1)
         } else {
             u16::MAX
+        };
+        let table = tables
+            .iter()
+            .find(|table| table.drawn.lines.contains(&line));
+        let (from, to) = match table {
+            Some(table) => (table.drawn.shown_column(from), table.drawn.shown_column(to)),
+            None => (from, to),
         };
         let from_x = text_x.saturating_add(from).min(area.right());
         let to_x = text_x.saturating_add(to).min(area.right());
@@ -404,7 +417,7 @@ pub(super) fn draw_session(
     app: &App,
     session: &SessionInfo,
     successor: Option<&SessionInfo>,
-    scroll: Scroll,
+    opened: &Opened,
     body: Rect,
     spots: &mut Vec<Spot>,
     selection: Option<&TextSelection>,
@@ -415,7 +428,10 @@ pub(super) fn draw_session(
         .get(&session.id)
         .and(app.transcript_lines.get(&session.id));
     let mut open = match (app.transcripts.get(&session.id), laid_out) {
-        (None, _) => vec![dimmed(no_transcript(session, copy))],
+        (None, _) => OpenLines {
+            lines: vec![dimmed(no_transcript(session, copy))],
+            tables: Vec::new(),
+        },
         (Some(transcript), Some(laid_out)) => {
             // A call left open when its session ended does not run on.
             let now = match session.status {
@@ -428,17 +444,20 @@ pub(super) fn draw_session(
             let mut open = laid_out.open_lines(transcript, now);
             // The scroll position goes on the last row, where it would cover the state of a call.
             if !transcript.open_calls().is_empty() || !transcript.open_subagents().is_empty() {
-                open.push(Line::default());
+                open.lines.push(Line::default());
             }
             open
         }
-        (Some(_), None) => Vec::new(),
+        (Some(_), None) => OpenLines {
+            lines: Vec::new(),
+            tables: Vec::new(),
+        },
     };
     if let (Place::Elsewhere(device), Some(copy), Some(_)) =
         (&session.place, copy, app.transcripts.get(&session.id))
         && let Some(behind) = crate::session::copy_behind(device, copy)
     {
-        open.push(dimmed(behind));
+        open.lines.push(dimmed(behind));
     }
     let asked = request_of(app, |entry| {
         entry
@@ -488,7 +507,7 @@ pub(super) fn draw_session(
     let shown = match laid_out {
         Some(laid_out) => {
             let (shown, cursor) =
-                draw_transcript(frame, app, laid_out, &open, scroll, body, selection);
+                draw_transcript(frame, app, laid_out, &open, opened, body, selection);
             let detail = DrawnDetail::Transcript {
                 session: session.id,
                 area: body,
@@ -498,8 +517,8 @@ pub(super) fn draw_session(
             (detail, shown)
         }
         None => {
-            let scroll = draw_lines(frame, &[], &open, scroll, body, app.base);
-            let shown = shown_text(frame, padded(body), scroll, 0, &[], selection);
+            let scroll = draw_lines(frame, &open.lines, opened.scroll, body, app.base);
+            let shown = shown_text(frame, padded(body), scroll, 0, &[], Vec::new(), selection);
             (DrawnDetail::Text(scroll), shown)
         }
     };
@@ -576,7 +595,7 @@ pub(super) fn draw_session(
     (detail, shown, readable)
 }
 
-/// Draws the lines of a transcript then `more`, as [`draw_lines`] does, each entry with the
+/// Draws the lines of a transcript then those of `open`, as [`draw_scrolled`] does, each entry with the
 /// chevron of how much of it is shown on its first line (`▸` abridged, `▾` in full, as a file of
 /// a diff folded or not), the cursor's bar along the entry it is on, and the `selection` made in
 /// it; returns how it was drawn and the cursor it was drawn at, the cursor kept on screen.
@@ -584,14 +603,14 @@ fn draw_transcript(
     frame: &mut Frame,
     app: &App,
     laid_out: &TranscriptLines,
-    more: &[Line<'static>],
-    scroll: Scroll,
+    open: &OpenLines,
+    opened: &Opened,
     area: Rect,
     selection: Option<&TextSelection>,
 ) -> (ShownText, EntryCursor) {
     let height = usize::from(area.height);
     let lines = laid_out.lines();
-    let (scroll, cursor) = laid_out.placed(scroll, more.len(), height);
+    let (scroll, cursor) = laid_out.placed(opened.scroll, open.lines.len(), height);
     let cursor_lines = laid_out
         .block_of(cursor)
         .and_then(|block| laid_out.entry(block))
@@ -600,7 +619,7 @@ fn draw_transcript(
     let accent = accent(app, KeysAt::Detail);
     let shown: Vec<Line> = lines
         .iter()
-        .chain(more)
+        .chain(&open.lines)
         .enumerate()
         .skip(scroll.top())
         .take(height)
@@ -627,19 +646,43 @@ fn draw_transcript(
         .collect();
     let text = padded(area);
     frame.render_widget(Paragraph::new(shown), text);
-    let shown = shown_text(frame, text, scroll, MARKS, &[], selection);
-    let last_top = (lines.len() + more.len()).saturating_sub(height);
+    let view = TextView {
+        area: text,
+        marks: MARKS,
+        top: scroll.top(),
+    };
+    let open_tables = open.tables.iter().map(|placed| PlacedTable {
+        id: placed.id,
+        table: placed.table.moved_down(lines.len()),
+    });
+    let line = |index: usize| {
+        lines
+            .get(index)
+            .or_else(|| open.lines.get(index - lines.len()))
+    };
+    let tables = draw_tables(
+        frame.buffer_mut(),
+        view,
+        laid_out.tables().chain(open_tables),
+        &opened.tables,
+        line,
+        app.base,
+    );
+    let shown = shown_text(frame, text, scroll, MARKS, &[], tables, selection);
+    let last_top = (lines.len() + open.lines.len()).saturating_sub(height);
     draw_position(frame, area, scroll.top(), last_top, app.base);
     (shown, cursor)
 }
 
-/// Draws `text` at `scroll`, kept to what the text allows, as [`draw_lines`] does, with the
-/// `selection` made in it; a line too wide for `area` without its last column is broken at its
-/// edge and continues under its indent. Returns how it was drawn.
+/// Draws the lines `above` and then `text` at the scroll of `opened`, kept to what they allow, as
+/// [`draw_lines`] does, with the `selection` made in it; a line too wide for `area` without its
+/// last column is broken at its edge and continues under its indent, but the lines of a table stay
+/// whole and are drawn from the column the table is scrolled to. Returns how it was drawn.
 pub(super) fn draw_scrolled(
     frame: &mut Frame,
-    text: Text<'static>,
-    scroll: Scroll,
+    above: Vec<Line<'static>>,
+    text: &RenderedText,
+    opened: &Opened,
     area: Rect,
     base: Style,
     selection: Option<&TextSelection>,
@@ -647,41 +690,78 @@ pub(super) fn draw_scrolled(
     let width = usize::from(padded(area).width).max(1);
     let mut rows: Vec<Line<'static>> = Vec::new();
     let mut continued: Vec<u16> = Vec::new();
-    for line in text.lines {
+    let mut tables: Vec<PlacedTable> = Vec::new();
+    let mut coming = PlacedTable::of_block(0, above.len(), text.tables()).peekable();
+    let lines = above.into_iter().chain(ansi_text(text.as_str()).lines);
+    for (index, line) in lines.enumerate() {
+        if let Some(PlacedTable { id, table }) =
+            coming.next_if(|placed| placed.table.lines.start == index)
+        {
+            // The lines above it may have taken several rows each.
+            let table = table.moved_down(rows.len() - index);
+            tables.push(PlacedTable { id, table });
+        }
+        let in_table = tables
+            .last()
+            .is_some_and(|placed| placed.table.lines.contains(&rows.len()));
+        if in_table {
+            continued.push(0);
+            rows.push(line);
+            continue;
+        }
         let indent = u16::try_from(continued_indent(&line, width)).unwrap_or(0);
         let broken = break_line(line, width, BreakAt::Edge);
         continued.push(0);
         continued.extend(std::iter::repeat_n(indent, broken.len() - 1));
         rows.extend(broken);
     }
-    let scroll = draw_lines(frame, &rows, &[], scroll, area, base);
-    shown_text(frame, padded(area), scroll, 0, &continued, selection)
+    let last_top = rows.len().saturating_sub(usize::from(area.height));
+    let scroll = opened.scroll.within(last_top);
+    draw_rows(frame, &rows, scroll, area);
+    let view = TextView {
+        area: padded(area),
+        marks: 0,
+        top: scroll.top(),
+    };
+    let tables = draw_tables(
+        frame.buffer_mut(),
+        view,
+        tables,
+        &opened.tables,
+        |row| rows.get(row),
+        base,
+    );
+    let shown = shown_text(frame, view.area, scroll, 0, &continued, tables, selection);
+    draw_position(frame, area, scroll.top(), last_top, base);
+    shown
 }
 
-/// Draws `lines` then `more`, wrapped already to `area` without its last column, at `scroll`,
-/// kept to what they allow; returns the scroll they were drawn at. Only the lines on screen are
-/// handed to ratatui, so a frame costs what is shown rather than all there is.
+/// Draws `lines`, wrapped already to `area` without its last column, at `scroll`, kept to what
+/// they allow; returns the scroll they were drawn at.
 pub(super) fn draw_lines(
     frame: &mut Frame,
     lines: &[Line<'static>],
-    more: &[Line<'static>],
     scroll: Scroll,
     area: Rect,
     base: Style,
 ) -> Scroll {
-    let height = usize::from(area.height);
-    let last_top = (lines.len() + more.len()).saturating_sub(height);
+    let last_top = lines.len().saturating_sub(usize::from(area.height));
     let scroll = scroll.within(last_top);
-    let shown: Vec<Line> = lines
+    draw_rows(frame, lines, scroll, area);
+    draw_position(frame, area, scroll.top(), last_top, base);
+    scroll
+}
+
+/// Draws the `rows` on screen at `scroll`, in `area` without its last column. Only those are handed
+/// to ratatui, so a frame costs what is shown rather than all there is.
+fn draw_rows(frame: &mut Frame, rows: &[Line<'static>], scroll: Scroll, area: Rect) {
+    let shown: Vec<Line> = rows
         .iter()
-        .chain(more)
         .skip(scroll.top())
-        .take(height)
+        .take(usize::from(area.height))
         .cloned()
         .collect();
     frame.render_widget(Paragraph::new(shown), padded(area));
-    draw_position(frame, area, scroll.top(), last_top, base);
-    scroll
 }
 
 pub(super) fn draw_log(
@@ -705,7 +785,7 @@ pub(super) fn draw_log(
         frame.render_widget(Paragraph::new(empty).themed(theme::text_dimmed()), area);
         return None;
     }
-    let scroll = draw_lines(frame, shown.lines(), &[], app.log.scroll, area, app.base);
+    let scroll = draw_lines(frame, shown.lines(), app.log.scroll, area, app.base);
     spots.extend(links::find(
         frame.buffer_mut(),
         area,

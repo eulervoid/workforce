@@ -18,7 +18,8 @@ use ratatui::text::Line;
 use wf_core::session::GitOid;
 use wf_vcs::diff::FileDiff;
 
-use super::app::Scroll;
+use super::app::{PlacedTable, Scroll};
+use crate::rendered::{RenderedText, TableLines};
 use crate::transcript::{Block, Layout, Spacing, Transcript, Verbosity};
 
 /// The columns left of the lines of a transcript: the bar of the cursor, then the chevron of an
@@ -41,6 +42,14 @@ pub struct Entry {
     /// Its lines, without the blank line before it; empty when it shows nothing.
     pub lines: Range<usize>,
     pub extent: Extent,
+    /// Its tables, by its own lines, the first being 0.
+    tables: Vec<TableLines>,
+}
+
+/// The lines of what is still open in a transcript, and their tables, by these lines.
+pub struct OpenLines {
+    pub lines: Vec<Line<'static>>,
+    pub tables: Vec<PlacedTable>,
 }
 
 /// The entry the cursor is on.
@@ -115,18 +124,22 @@ impl TranscriptLines {
                 block.leaves(),
                 &text,
             );
-            self.entries.push(Entry { lines, extent });
+            self.entries.push(Entry {
+                lines,
+                extent,
+                tables: text.tables().to_vec(),
+            });
         }
     }
 
     /// The text of the block at `index`, as much of it as opened or closed by hand, else as the
     /// layout says, and how much of it that is.
-    fn lay_out(&self, index: usize, block: &Block) -> (String, Extent) {
+    fn lay_out(&self, index: usize, block: &Block) -> (RenderedText, Extent) {
         if let Block::Changes { files, .. } = block {
             return match self.opened_changes.get(&index) {
                 None => (self.layout.block(block), Extent::Abridged),
                 Some(diff) => (
-                    self.layout.opened_changes(files, diff.as_ref()),
+                    self.layout.opened_changes(files, diff.as_ref()).into(),
                     Extent::Full,
                 ),
             };
@@ -169,6 +182,13 @@ impl TranscriptLines {
         &self.lines
     }
 
+    /// The tables of the finished blocks, by the lines of [`TranscriptLines::lines`].
+    pub fn tables(&self) -> impl Iterator<Item = PlacedTable> + '_ {
+        self.entries.iter().enumerate().flat_map(|(block, entry)| {
+            PlacedTable::of_block(block, entry.lines.start, &entry.tables)
+        })
+    }
+
     /// The entry of the block at `index`, once laid out.
     pub fn entry(&self, index: usize) -> Option<&Entry> {
         self.entries.get(index)
@@ -188,26 +208,26 @@ impl TranscriptLines {
     /// The lines of what is still open in `transcript` (its prose, its running calls and
     /// subagents), which go below [`TranscriptLines::lines`], at `now` while they can still go
     /// on. They change until they are done, so they are laid out for each frame.
-    pub fn open_lines(
-        &self,
-        transcript: &Transcript,
-        now: Option<Timestamp>,
-    ) -> Vec<Line<'static>> {
+    pub fn open_lines(&self, transcript: &Transcript, now: Option<Timestamp>) -> OpenLines {
         let mut lines = Vec::new();
+        let mut tables = Vec::new();
         let mut last = self.last;
         if let Some(prose) = transcript.open_prose() {
             let text = self.layout.prose(prose.kind, &prose.text);
-            add(&mut lines, &mut last, Spacing::Prose, Spacing::Prose, &text);
+            let added = add(&mut lines, &mut last, Spacing::Prose, Spacing::Prose, &text);
+            // The block it becomes once it is done, so its tables stay where they are scrolled.
+            let block = self.entries.len();
+            tables.extend(PlacedTable::of_block(block, added.start, text.tables()));
         }
         for call in transcript.open_calls() {
-            let text = self.layout.running(call, now);
+            let text = self.layout.running(call, now).into();
             add(&mut lines, &mut last, Spacing::Tool, Spacing::Tool, &text);
         }
         for subagent in transcript.open_subagents() {
-            let text = self.layout.running_subagent(subagent, now);
+            let text = self.layout.running_subagent(subagent, now).into();
             add(&mut lines, &mut last, Spacing::Tool, Spacing::Tool, &text);
         }
-        lines
+        OpenLines { lines, tables }
     }
 
     /// Opens the entry of the block at `index` in full, or closes it back to abridged, whatever
@@ -278,12 +298,13 @@ impl TranscriptLines {
     fn lay_out_again(&mut self, index: usize, block: &Block) -> Option<usize> {
         let old = self.entries.get(index)?.lines.clone();
         let (text, extent) = self.lay_out(index, block);
-        let lines = super::draw::ansi_text(&text).lines;
+        let lines = super::draw::ansi_text(text.as_str()).lines;
         let new = old.start..old.start + lines.len();
         self.lines.splice(old.clone(), lines);
         self.entries[index] = Entry {
             lines: new.clone(),
             extent,
+            tables: text.tables().to_vec(),
         };
         for later in &mut self.entries[index + 1..] {
             later.lines =
@@ -457,7 +478,7 @@ fn add(
     last: &mut Spacing,
     opens: Spacing,
     leaves: Spacing,
-    text: &str,
+    text: &RenderedText,
 ) -> Range<usize> {
     if text.is_empty() {
         return lines.len()..lines.len();
@@ -466,7 +487,7 @@ fn add(
         lines.push(Line::default());
     }
     let start = lines.len();
-    lines.extend(super::draw::ansi_text(text).lines);
+    lines.extend(super::draw::ansi_text(text.as_str()).lines);
     *last = leaves;
     start..lines.len()
 }

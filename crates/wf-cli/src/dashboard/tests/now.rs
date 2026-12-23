@@ -216,7 +216,7 @@ fn a_flag_about_no_item_opens_in_full_with_its_command_on_its_own_line() {
     press(&mut app, KeyCode::Enter);
     assert_eq!(app.wanted().detail, Some(Detail::Flag(flag.clone())));
     flagged.in_view = Some(InView::Flag {
-        text: render::flag_detail_for(&flag, Some(42)),
+        text: render::flag_detail_for(&flag, Some(42)).into(),
         flag,
     });
     app.refresh(flagged);

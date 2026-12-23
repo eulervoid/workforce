@@ -1,60 +1,161 @@
 //! Markdown for a terminal: bold, italic, headings, lists with hanging indents, quotes, inline
-//! code and fenced code, as text with escape codes for its styles.
+//! code, fenced code and tables, as text with escape codes for its styles.
 
 use anstyle::Style;
-use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
+use comfy_table::{
+    Cell, CellAlignment, ColumnConstraint, ContentArrangement, ContentLineStyle, LineStyle, Table,
+    TableStyle, Width,
+};
+use pulldown_cmark::{Alignment, Event, LinkType, Options, Parser, Tag, TagEnd};
 
+use crate::rendered::RenderedText;
+use crate::text::display_width;
 use crate::theme;
+
+/// What becomes of a table wider than the width its text is rendered for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WideTables {
+    /// The text in its cells wraps between words until it fits; it stays wider than the width
+    /// when its longest words do not fit.
+    Wrapped,
+    /// Each row stays on one line, for a view that scrolls sideways.
+    Unwrapped,
+}
 
 /// `text` rendered with every line indented by `indent` and wrapped to `width` columns, indent
 /// included, or not at all. Words longer than the width, such as URLs, are left whole.
-pub fn render(text: &str, width: Option<usize>, indent: &str) -> String {
-    write(text, width, indent, None)
+pub fn render(
+    text: &str,
+    width: Option<usize>,
+    indent: &str,
+    wide_tables: WideTables,
+) -> RenderedText {
+    write(text, width, indent, wide_tables, None)
 }
 
 /// [`render`] of `text` as the list item it was written as, with `marker` for its bullet: the
 /// lines after the first, and the paragraphs and lists nested in it, continue under the text
 /// rather than under the marker: `(1)[ ] text` for a step.
-pub fn render_after(marker: &str, text: &str, width: Option<usize>, indent: &str) -> String {
-    write(&format!("- {text}"), width, indent, Some(marker.to_owned()))
+pub fn render_after(
+    marker: &str,
+    text: &str,
+    width: Option<usize>,
+    indent: &str,
+    wide_tables: WideTables,
+) -> RenderedText {
+    write(
+        &format!("- {text}"),
+        width,
+        indent,
+        wide_tables,
+        Some(marker.to_owned()),
+    )
 }
 
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "pulldown-cmark's `Event` has variants this function does not read"
-)]
-fn write(text: &str, width: Option<usize>, indent: &str, first_marker: Option<String>) -> String {
+fn write(
+    text: &str,
+    width: Option<usize>,
+    indent: &str,
+    wide_tables: WideTables,
+    first_marker: Option<String>,
+) -> RenderedText {
     let mut writer = MarkdownWriter {
         width,
         base: indent.to_owned(),
+        wide_tables,
+        out: RenderedText::default(),
+        line: String::new(),
+        lists: Vec::new(),
+        quotes: 0,
         first_marker,
-        ..MarkdownWriter::default()
+        marker: None,
+        styles: Vec::new(),
+        links: Vec::new(),
+        in_code: false,
+        table: TableCells::default(),
     };
-    let mut in_table = false;
-    for (event, range) in Parser::new_ext(text, Options::ENABLE_TABLES).into_offset_iter() {
-        match event {
-            Event::Start(Tag::Table(_)) => {
-                in_table = true;
-                writer.table(&text[range]);
-            }
-            Event::End(TagEnd::Table) => in_table = false,
-            _ if in_table => {}
-            event => writer.event(event),
-        }
+    for event in Parser::new_ext(text, Options::ENABLE_TABLES) {
+        writer.event(event);
     }
     writer.out
 }
 
-fn width_of(text: &str) -> usize {
-    textwrap::core::display_width(text)
+/// The cells of the table being written, as their styled text.
+#[derive(Default)]
+struct TableCells {
+    alignments: Vec<Alignment>,
+    header: Vec<String>,
+    rows: Vec<Vec<String>>,
 }
 
-#[derive(Default)]
+/// A rule under the header, and a line between the columns.
+const TABLE_STYLE: TableStyle = TableStyle::new()
+    .header_lines(ContentLineStyle::none().junction('│'))
+    .header_separator(LineStyle::none().fill('─').junction('┼'))
+    .content_lines(ContentLineStyle::none().junction('│'));
+
+impl TableCells {
+    /// The lines of the table, its columns as wide as their widest cell; with `room`, the cells
+    /// wrap between words to fit it, as far as the longest words allow.
+    fn lay_out(self, room: Option<usize>) -> Vec<String> {
+        let mut table = Table::new();
+        table.load_style(TABLE_STYLE);
+        match room {
+            Some(room) => table
+                .set_content_arrangement(ContentArrangement::Dynamic)
+                .set_width(columns(room)),
+            None => table.set_content_arrangement(ContentArrangement::Disabled),
+        };
+        let longest_words: Vec<usize> = (0..self.alignments.len())
+            .map(|index| {
+                std::iter::once(&self.header)
+                    .chain(&self.rows)
+                    .filter_map(|row| row.get(index))
+                    .flat_map(|cell| cell.split(' '))
+                    .map(display_width)
+                    .max()
+                    .unwrap_or(0)
+            })
+            .collect();
+        table.set_header(self.header.into_iter().map(Cell::new_owned));
+        for row in self.rows {
+            table.add_row(row.into_iter().map(Cell::new_owned));
+        }
+        // The table starts and ends with its text, not with a space.
+        let last = self.alignments.len().saturating_sub(1);
+        for (index, (alignment, longest_word)) in
+            self.alignments.iter().zip(longest_words).enumerate()
+        {
+            let Some(column) = table.column_mut(index) else {
+                continue;
+            };
+            column.set_padding((u16::from(index > 0), u16::from(index < last)));
+            column.set_cell_alignment(match alignment {
+                Alignment::None | Alignment::Left => CellAlignment::Left,
+                Alignment::Center => CellAlignment::Center,
+                Alignment::Right => CellAlignment::Right,
+            });
+            let narrowest = columns(longest_word).saturating_add(column.padding_width());
+            column.set_constraint(ColumnConstraint::LowerBoundary(Width::Fixed(narrowest)));
+        }
+        table
+            .lines()
+            .map(|line| line.trim_end().to_owned())
+            .collect()
+    }
+}
+
+/// A width as `comfy-table` counts it.
+fn columns(width: usize) -> u16 {
+    u16::try_from(width).unwrap_or(u16::MAX)
+}
+
 struct MarkdownWriter {
     width: Option<usize>,
     /// What every line starts with.
     base: String,
-    out: String,
+    wide_tables: WideTables,
+    out: RenderedText,
     /// The inline text of the block being written.
     line: String,
     lists: Vec<List>,
@@ -67,6 +168,7 @@ struct MarkdownWriter {
     /// Where each open link goes, shown after its text when that is not the address itself.
     links: Vec<Option<String>>,
     in_code: bool,
+    table: TableCells,
 }
 
 #[derive(Default)]
@@ -90,11 +192,9 @@ impl MarkdownWriter {
         )
     }
 
-    fn flush(&mut self) {
-        if self.line.is_empty() {
-            return;
-        }
-        let line = std::mem::take(&mut self.line);
+    /// What the first line of a block starts with, the marker of its item if that is not out yet,
+    /// and what its other lines start with, as wide.
+    fn line_starts(&mut self) -> (String, String) {
         let indent = self.indent();
         let first = match self.marker.take() {
             Some(marker) => format!("{indent}{marker}"),
@@ -105,8 +205,17 @@ impl MarkdownWriter {
         };
         let rest = format!(
             "{indent}{}",
-            " ".repeat(width_of(&first) - width_of(&indent))
+            " ".repeat(display_width(&first) - display_width(&indent))
         );
+        (first, rest)
+    }
+
+    fn flush(&mut self) {
+        if self.line.is_empty() {
+            return;
+        }
+        let line = std::mem::take(&mut self.line);
+        let (first, rest) = self.line_starts();
         match self.width {
             Some(width) => {
                 let options = textwrap::Options::new(width)
@@ -120,19 +229,19 @@ impl MarkdownWriter {
             None => {
                 for (index, part) in line.split('\n').enumerate() {
                     if index > 0 {
-                        self.out.push('\n');
+                        self.out.push_str("\n");
                     }
                     self.out.push_str(if index == 0 { &first } else { &rest });
                     self.out.push_str(part);
                 }
             }
         }
-        self.out.push('\n');
+        self.out.push_str("\n");
     }
 
     fn blank(&mut self) {
         if self.lists.is_empty() {
-            self.out.push('\n');
+            self.out.push_str("\n");
         }
     }
 
@@ -154,19 +263,18 @@ impl MarkdownWriter {
         }
     }
 
-    /// A table's rows as written, not wrapped, so its columns still line up.
-    fn table(&mut self, source: &str) {
-        self.flush();
-        let indent = self.indent();
-        for row in source.lines() {
-            let mut row = row.trim_start();
-            for _ in 0..self.quotes {
-                row = row.strip_prefix('>').unwrap_or(row).trim_start();
-            }
-            if !row.is_empty() {
-                self.out.push_str(&format!("{indent}{row}\n"));
-            }
-        }
+    /// Writes the table whose cells were read, in place of the text of its item or its quote.
+    fn write_table(&mut self) {
+        let table = std::mem::take(&mut self.table);
+        let (first, rest) = self.line_starts();
+        let indent = display_width(&first);
+        let room = match self.wide_tables {
+            WideTables::Wrapped => self.width.map(|width| width.saturating_sub(indent)),
+            WideTables::Unwrapped => None,
+        };
+        let starts = std::iter::once(first).chain(std::iter::repeat(rest));
+        let lines: Vec<(String, String)> = starts.zip(table.lay_out(room)).collect();
+        self.out.push_table(&lines, indent);
         self.blank();
     }
 
@@ -209,7 +317,7 @@ impl MarkdownWriter {
                         }
                         (None, None) => "• ".to_owned(),
                     };
-                    list.hang = width_of(&marker);
+                    list.hang = display_width(&marker);
                     self.marker = Some(marker);
                 }
             }
@@ -227,6 +335,27 @@ impl MarkdownWriter {
                 self.flush();
                 self.blank();
             }
+            Event::Start(Tag::Table(alignments)) => {
+                self.flush();
+                self.table.alignments = alignments;
+            }
+            // Each cell of the header is styled by itself, so that no style reaches past it.
+            Event::Start(Tag::TableHead) => self.styles.push(theme::text_bold()),
+            Event::End(TagEnd::TableHead) => {
+                self.styles.pop();
+            }
+            Event::Start(Tag::TableRow) => self.table.rows.push(Vec::new()),
+            Event::End(TagEnd::TableCell) => {
+                let cell = std::mem::take(&mut self.line);
+                match self.table.rows.last_mut() {
+                    Some(row) => row.push(cell),
+                    None => {
+                        let bold = theme::text_bold();
+                        self.table.header.push(format!("{bold}{cell}{bold:#}"));
+                    }
+                }
+            }
+            Event::End(TagEnd::Table) => self.write_table(),
             Event::Start(Tag::CodeBlock(_)) => {
                 self.flush();
                 self.in_code = true;
@@ -275,7 +404,7 @@ impl MarkdownWriter {
                 let room = self
                     .width
                     .unwrap_or(40)
-                    .saturating_sub(width_of(&self.indent()));
+                    .saturating_sub(display_width(&self.indent()));
                 let divider = theme::divider();
                 self.out.push_str(&format!(
                     "{}{divider}{}{divider:#}\n",
@@ -294,8 +423,27 @@ impl MarkdownWriter {
 mod tests {
     use super::*;
 
-    fn plain(text: &str) -> String {
-        anstream::adapter::strip_str(text).to_string()
+    fn plain(text: &RenderedText) -> String {
+        anstream::adapter::strip_str(text.as_str()).to_string()
+    }
+
+    fn render(text: &str, width: Option<usize>, indent: &str) -> RenderedText {
+        super::render(text, width, indent, WideTables::Wrapped)
+    }
+
+    fn render_after(marker: &str, text: &str, width: Option<usize>, indent: &str) -> RenderedText {
+        super::render_after(marker, text, width, indent, WideTables::Wrapped)
+    }
+
+    /// The text of each table in `rendered`, by the lines it says they have.
+    fn tables(rendered: &RenderedText) -> Vec<String> {
+        let plain = plain(rendered);
+        let lines: Vec<&str> = plain.lines().collect();
+        rendered
+            .tables()
+            .iter()
+            .map(|table| lines[table.lines.clone()].join("\n"))
+            .collect()
     }
 
     #[test]
@@ -376,15 +524,98 @@ mod tests {
     }
 
     #[test]
-    fn tables_keep_their_rows_as_written() {
+    fn a_table_is_laid_out_in_columns_aligned_as_its_delimiter_row_says() {
+        let source = "Before.\n\n| step | who | n | mid |\n|:-|---|--:|:-:|\n| one | ada **now** `x` | 7 | a |\n| 日本 | b | 12 | abcde |\n\nAfter.";
+        let rendered = render(source, Some(60), "  ");
+        let table = "  step │ who       │  n │  mid
+  ─────┼───────────┼────┼──────
+  one  │ ada now x │  7 │   a
+  日本 │ b         │ 12 │ abcde";
         assert_eq!(
-            plain(&render(
-                "Before.\n\n| step | who |\n|------|-----|\n| one  | ada **now** |\n\n> | a | b |\n> |---|---|\n> | 1 | 2 |",
-                Some(12),
-                "  "
-            )),
-            "  Before.\n\n  | step | who |\n  |------|-----|\n  | one  | ada **now** |\n\n  │ | a | b |\n  │ |---|---|\n  │ | 1 | 2 |\n\n\n"
+            plain(&rendered),
+            format!("  Before.\n\n{table}\n\n  After.\n\n")
         );
+        assert_eq!(tables(&rendered), [table]);
+        assert_eq!(rendered.tables()[0].indent, 2);
+        assert_eq!(rendered.tables()[0].width, 29);
+        let bold = theme::text_bold();
+        let code = theme::code();
+        for styled in [
+            format!("{bold}who{bold:#}"),
+            format!("{bold}now{bold:#}"),
+            format!("{code}x{code:#}"),
+        ] {
+            assert!(rendered.as_str().contains(&styled), "{rendered:?}");
+        }
+    }
+
+    #[test]
+    fn a_table_in_a_list_or_a_quote_goes_under_its_text() {
+        let table = "| a | b |\n  |---|---|\n  | 1 | 2 |";
+        assert_eq!(
+            plain(&render(&format!("- one\n\n  {table}"), Some(20), "  ")),
+            "  • one\n    a │ b\n    ──┼──\n    1 │ 2\n\n"
+        );
+        // The first thing in its item, it starts at the bullet or the number of the step.
+        assert_eq!(
+            plain(&render_after("(1)[ ] ", table, Some(20), "  ")),
+            "  (1)[ ] a │ b\n         ──┼──\n         1 │ 2\n\n"
+        );
+        let quoted = render(
+            "> | a | b |\n> |---|---|\n> | 1 | 2 |\n\nAfter.",
+            Some(20),
+            "",
+        );
+        assert_eq!(plain(&quoted), "│ a │ b\n│ ──┼──\n│ 1 │ 2\n\n\nAfter.\n\n");
+        assert_eq!(quoted.tables()[0].lines, 0..3);
+        assert_eq!(quoted.tables()[0].indent, 2);
+    }
+
+    const WIDE: &str = "| id | what |\n|---|---|\n| #k3f9ab | **one two** three four five |";
+
+    #[test]
+    fn the_cells_of_a_table_too_wide_wrap_between_words() {
+        let rendered = render(WIDE, Some(24), "  ");
+        assert_eq!(
+            plain(&rendered),
+            "  id      │ what
+  ────────┼─────────────
+  #k3f9ab │ one two
+          │ three four
+          │ five
+
+"
+        );
+        for line in plain(&rendered).lines() {
+            assert!(display_width(line) <= 24, "{line:?}");
+        }
+        // Its longest words do not fit: they stay whole, and the table is wider.
+        assert_eq!(
+            plain(&render(WIDE, Some(10), "  ")),
+            "  id      │ what
+  ────────┼──────
+  #k3f9ab │ one
+          │ two
+          │ three
+          │ four
+          │ five
+
+"
+        );
+    }
+
+    #[test]
+    fn a_table_for_a_view_that_scrolls_keeps_each_row_on_one_line() {
+        let rendered = super::render(WIDE, Some(10), "  ", WideTables::Unwrapped);
+        assert_eq!(
+            plain(&rendered),
+            "  id      │ what
+  ────────┼────────────────────────
+  #k3f9ab │ one two three four five
+
+"
+        );
+        assert_eq!(rendered.tables()[0].width, 33);
     }
 
     #[test]

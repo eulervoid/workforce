@@ -26,6 +26,7 @@ use wf_core::id::SessionId;
 use wf_core::session::{ChangedFile, GitOid, SnapshotChanges};
 use wf_harness::{Decision, Direction, Permission, TranscriptEntry, UsageUpdate};
 
+pub use crate::markdown::WideTables;
 pub use content::{CallContent, EditChange, FileEdit};
 pub use file::Reader;
 pub use layout::{Format, Layout, Spacing, Verbosity, background_line, call_line, terminal_width};

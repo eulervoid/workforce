@@ -122,6 +122,7 @@ pub const HELP: &[Section] = &[
             Hint::keys("enter esc", "open, go back"),
             Hint::keys("H L", "one pane or both, also shift ←/→"),
             Hint::keys("wheel", "move what is under the pointer"),
+            Hint::keys("ctrl+h/l", "scroll a wide table, as its wheel does"),
             Hint::keys("click", "pick a tab or an entry, again to open"),
             Hint::keys("", "follow a link, a key hint, a crumb"),
             Hint::keys("drag", "select text in a detail, copy it"),

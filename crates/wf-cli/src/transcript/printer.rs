@@ -136,7 +136,7 @@ impl Printer {
                 continue;
             }
             out.push_str(self.last.before(block.opens()));
-            out.push_str(&text);
+            out.push_str(text.as_str());
             self.last = block.leaves();
         }
         self.printed = self.transcript.blocks().len();
@@ -155,10 +155,10 @@ impl Printer {
         self.printed_prose = Some((prose.paragraph, prose.text.len()));
         let text = self.layout.prose(prose.kind, &prose.text[from..]);
         if text.is_empty() {
-            return text;
+            return String::new();
         }
         let mut out = self.last.before(Spacing::Prose).to_owned();
-        out.push_str(&text);
+        out.push_str(text.as_str());
         self.last = Spacing::Prose;
         out
     }
@@ -210,6 +210,7 @@ mod tests {
     use wf_harness::{Decider, Decision, Direction, Permission, TranscriptEntry};
 
     use super::*;
+    use crate::markdown::WideTables;
 
     fn width_of(text: &str) -> usize {
         textwrap::core::display_width(text)
@@ -254,7 +255,7 @@ mod tests {
 
     #[test]
     fn chunk_boundaries_do_not_break_markdown_or_fences() {
-        let mut renderer = renderer(Format::Styled, Verbosity::Abridged, 80);
+        let mut renderer = renderer(Format::Styled(WideTables::Wrapped), Verbosity::Abridged, 80);
         let output: String = [
             "**Hel",
             "lo**\n\n```",
@@ -305,7 +306,7 @@ mod tests {
             ),
         ];
         let output = render_all(
-            &mut renderer(Format::Styled, Verbosity::Abridged, 60),
+            &mut renderer(Format::Styled(WideTables::Wrapped), Verbosity::Abridged, 60),
             &entries,
         );
         assert_eq!(output.matches("Bash").count(), 1, "{output}");
@@ -499,6 +500,30 @@ mod tests {
         let output = renderer.render(&said(0, "a", "**kept**"));
         let output = output + &renderer.finish(Session::Live);
         assert!(output.contains("  **kept**") && !output.contains('\x1b'));
+    }
+
+    #[test]
+    fn a_table_is_its_source_when_raw_and_wraps_in_its_cells_when_styled() {
+        let table = "| id | what |\n|---|---|\n| #k3f9ab | one two three four five six |";
+        let printed = |format| {
+            let mut renderer = renderer(format, Verbosity::Abridged, 30);
+            let output = renderer.render(&said(0, "a", table));
+            let output = output + &renderer.finish(Session::Live);
+            anstream::adapter::strip_str(&output).to_string()
+        };
+        let raw = printed(Format::Raw);
+        for line in ["  | id | what |\n", "  |---|---|\n"] {
+            assert!(raw.contains(line), "{raw}");
+        }
+        assert!(!raw.contains('│'), "{raw}");
+        let styled = printed(Format::Styled(WideTables::Wrapped));
+        assert!(
+            styled.contains("  id      │ what\n") && styled.contains("  #k3f9ab │ one two"),
+            "{styled}"
+        );
+        for line in styled.lines() {
+            assert!(textwrap::core::display_width(line) <= 30, "{styled}");
+        }
     }
 
     #[test]
@@ -937,7 +962,7 @@ coder  00:00
     #[test]
     fn prompts_keep_their_lines_when_styled() {
         let output = plain(&render_all(
-            &mut renderer(Format::Styled, Verbosity::Abridged, 60),
+            &mut renderer(Format::Styled(WideTables::Wrapped), Verbosity::Abridged, 60),
             &[prompt(0, "Resolved.\n- @ada: Use humantime\nContinue.")],
         ));
         assert!(

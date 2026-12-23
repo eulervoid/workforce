@@ -4,6 +4,7 @@ mod chrome;
 mod detail;
 mod lists;
 mod popups;
+mod tables;
 
 use crate::theme::Background;
 use ansi_to_tui::IntoText;

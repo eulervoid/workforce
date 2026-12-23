@@ -24,6 +24,7 @@ mod refresh;
 mod restart;
 mod select;
 mod support;
+mod tables;
 mod transcript;
 mod warnings;
 mod work_at;

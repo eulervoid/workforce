@@ -44,7 +44,7 @@ use crate::dashboard::snapshot::{
 use crate::dashboard::transcript_lines::{self, TranscriptLines};
 use crate::render;
 use crate::theme;
-use crate::transcript::{self, Format, Transcript, Verbosity};
+use crate::transcript::{self, Format, Transcript, Verbosity, WideTables};
 use crate::view::{BundleSummary, ItemSummary, SessionStatus};
 
 /// `1 draft`, `2 drafts`: comments on lines written for a review.
@@ -767,7 +767,7 @@ impl App {
         let layout = transcript::Layout::new(
             &info.agent_name,
             usize::from(self.detail_width().saturating_sub(transcript_lines::MARKS)).max(20),
-            Format::Styled,
+            Format::Styled(WideTables::Unwrapped),
             self.verbosity,
             self.time_zone.clone(),
         );
@@ -1449,10 +1449,7 @@ impl App {
             return Some(opened.clone());
         }
         let detail = self.selected_detail()?;
-        Some(Opened {
-            scroll: detail.start(),
-            detail,
-        })
+        Some(Opened::new(detail))
     }
 
     /// What the workspace is asked about, for what is on screen.
@@ -1729,10 +1726,7 @@ impl App {
 
     /// Puts `detail` on top of the stack.
     fn push(&mut self, detail: Detail) {
-        self.stack_mut().push(Opened {
-            scroll: detail.start(),
-            detail,
-        });
+        self.stack_mut().push(Opened::new(detail));
     }
 
     /// `i` in a diff or session of `item`: the item stands left of it, so back to the nearest

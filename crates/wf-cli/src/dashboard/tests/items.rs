@@ -270,7 +270,9 @@ fn going_back_from_a_session_opened_on_an_item_leaves_the_item_as_it_was() {
     let mut snapshot = with_items();
     snapshot.in_view = Some(item_in_view(
         parse,
-        (1..=40).map(|line| format!("line {line}\n")).collect(),
+        (1..=40)
+            .map(|line| format!("line {line}\n"))
+            .collect::<String>(),
         Some(coder),
     ));
     app.refresh(snapshot);
@@ -286,6 +288,7 @@ fn going_back_from_a_session_opened_on_an_item_leaves_the_item_as_it_was() {
         Some(Opened {
             detail: Detail::Item(parse),
             scroll: Scroll::At(1),
+            tables: Default::default(),
         })
     );
 }
