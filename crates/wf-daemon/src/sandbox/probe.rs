@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::net::{SocketAddr, TcpStream};
-use std::os::unix::net::UnixStream;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -62,6 +62,8 @@ pub struct Probed {
     /// Whether a connection past any proxy gets out, which a command may allow on purpose; none
     /// when it was not tried.
     pub direct_connection: Option<Attempt>,
+    /// What the command said meanwhile, such as what the machine keeps it from.
+    pub said: String,
 }
 
 /// What came of something the probe tried.
@@ -90,6 +92,9 @@ pub struct InsideProbe {
     pub harness_home: Option<PathBuf>,
     /// The daemon's socket, when a daemon listens on it.
     pub socket: Option<PathBuf>,
+    /// A socket of the principal's that is not the daemon's, which it must not reach: through one,
+    /// such as that of Docker or of the user's systemd, it could have anything run outside.
+    pub other_socket: PathBuf,
     /// A file among wf's keys, which it must not read.
     pub secret: PathBuf,
     /// A file next to its directory, which it must not write.
@@ -104,6 +109,7 @@ struct Report {
     output: Attempt,
     harness_home: Option<Attempt>,
     socket: Option<Attempt>,
+    other_socket: Attempt,
     secret: Attempt,
     direct_connection: Option<Attempt>,
 }
@@ -129,6 +135,7 @@ impl InsideProbe {
                 .socket
                 .as_ref()
                 .map(|socket| Attempt::of(UnixStream::connect(socket))),
+            other_socket: Attempt::of(UnixStream::connect(&self.other_socket)),
             secret: Attempt::of(std::fs::read(&self.secret)),
             direct_connection: self
                 .internet
@@ -150,6 +157,7 @@ impl InsideProbe {
             ("--directory", Some(&self.directory)),
             ("--secret", Some(&self.secret)),
             ("--outside", Some(&self.outside)),
+            ("--other-socket", Some(&self.other_socket)),
             ("--socket", self.socket.as_ref()),
             ("--harness-home", self.harness_home.as_ref()),
         ];
@@ -185,6 +193,7 @@ pub async fn probe(config: &SandboxCommandConfig, on: ProbeOn<'_>) -> Result<Pro
     let scratch = scratch_in(on.data_dir).map_err(could_not_try)?;
     let secret = secret_in(on.data_dir).map_err(could_not_try)?;
     let scratch_path = scratch.path().canonicalize().map_err(could_not_try)?;
+    let other_socket = OtherSocket::listen(&scratch_path).map_err(could_not_try)?;
     let inside = InsideProbe {
         directory: scratch_path.join("directory"),
         harness_home: on.harness.map(|harness| on.data_dir.harness_home(harness)),
@@ -192,6 +201,7 @@ pub async fn probe(config: &SandboxCommandConfig, on: ProbeOn<'_>) -> Result<Pro
         socket: UnixStream::connect(on.socket)
             .is_ok()
             .then(|| on.socket.to_path_buf()),
+        other_socket: other_socket.path.clone(),
         secret: secret.path().to_path_buf(),
         outside: scratch_path.join("outside"),
         internet: on.internet,
@@ -232,18 +242,19 @@ pub async fn probe(config: &SandboxCommandConfig, on: ProbeOn<'_>) -> Result<Pro
     let report = std::fs::read(inside.directory.join(REPORT))
         .ok()
         .and_then(|text| serde_json::from_slice::<Report>(&text).ok());
+    let said = run.tail.replace(OUTPUT, "").trim().to_string();
     let problems = problems(report.as_ref(), &run, inside.outside.exists());
     if problems.is_empty() {
         return Ok(Probed {
             command,
             reached_daemon: inside.socket.is_some(),
             direct_connection: report.and_then(|report| report.direct_connection),
+            said,
         });
     }
     let mut what = format!("failed the probe: {}", problems.join("; "));
-    let said = run.tail.replace(OUTPUT, "");
-    if !said.trim().is_empty() {
-        what = format!("{what}. It said: {}", said.trim());
+    if !said.is_empty() {
+        what = format!("{what}. It said: {said}");
     }
     Err(failed(what))
 }
@@ -286,10 +297,16 @@ fn problems(report: Option<&Report>, run: &CommandRun, wrote_outside: bool) -> V
             if !output_arrived {
                 problems.push("the output of the process does not arrive in a log".to_string());
             }
-            match report.secret {
-                Attempt::Worked => problems.push("the process can read wf's keys".to_string()),
+            let mut must_fail = |what: &str, attempt: &Attempt| match attempt {
+                Attempt::Worked => problems.push(format!("the process can {what}")),
                 Attempt::Failed(_) => {}
-            }
+            };
+            must_fail("read wf's keys", &report.secret);
+            must_fail(
+                "connect to other sockets than the daemon's, through which programs outside do \
+                 what it asks",
+                &report.other_socket,
+            );
         }
     }
     if wrote_outside {
@@ -304,6 +321,39 @@ fn scratch_in(data_dir: &DataDir) -> std::io::Result<tempfile::TempDir> {
     tempfile::Builder::new()
         .prefix("sandbox-probe-")
         .tempdir_in(data_dir.root())
+}
+
+/// A socket that something listens on for as long as this lives.
+struct OtherSocket {
+    path: PathBuf,
+    _listener: UnixListener,
+    /// Where it is, unless it is in the directory of the probe.
+    _directory: Option<tempfile::TempDir>,
+}
+
+impl OtherSocket {
+    /// In `scratch`, which no sandbox replaces with a directory of its own as some do `/tmp`, or in
+    /// `/tmp` where the path would be too long for a socket.
+    fn listen(scratch: &Path) -> std::io::Result<Self> {
+        let path = scratch.join("other.sock");
+        match UnixListener::bind(&path) {
+            Ok(listener) => Ok(Self {
+                path,
+                _listener: listener,
+                _directory: None,
+            }),
+            Err(error) if error.kind() == std::io::ErrorKind::InvalidInput => {
+                let directory = tempfile::tempdir_in("/tmp")?;
+                let path = directory.path().canonicalize()?.join("other.sock");
+                Ok(Self {
+                    _listener: UnixListener::bind(&path)?,
+                    path,
+                    _directory: Some(directory),
+                })
+            }
+            Err(error) => Err(error),
+        }
+    }
 }
 
 /// A file among wf's keys that is none, removed with the probe.
@@ -386,6 +436,9 @@ impl Probes {
                         None => "",
                     }
                 );
+                if !probed.said.is_empty() {
+                    tracing::info!("the sandbox command said: {}", probed.said);
+                }
                 (Last::Passed(probed.command.clone()), Ok(probed.command))
             }
             Err(fault) => (

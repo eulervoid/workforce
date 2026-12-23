@@ -448,7 +448,7 @@ impl Drop for BackgroundDaemon<'_> {
 pub const HOLDING_SANDBOX: &str = r#"for word do
   shift
   case "$word" in
-    */keys/* | */outside) word=/nonexistent/denied ;;
+    */keys/* | */outside | */other.sock) word=/nonexistent/denied ;;
     --internet) continue ;;
   esac
   set -- "$@" "$word"

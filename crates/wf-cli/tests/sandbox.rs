@@ -46,15 +46,20 @@ fn a_command_that_holds_passes_the_probe_and_leaves_nothing_behind() {
 #[test]
 fn the_probe_says_what_a_command_gets_wrong() {
     let wf = Sandbox::new();
-    let hiding = |hidden: &str| HOLDING_SANDBOX.replace("*/keys/* | */outside", hidden);
+    let hiding =
+        |hidden: &str| HOLDING_SANDBOX.replace("*/keys/* | */outside | */other.sock", hidden);
     for (script, problem) in [
         (
-            format!("{}exec \"$@\"\n", hiding("*/outside")),
+            format!("{}exec \"$@\"\n", hiding("*/outside | */other.sock")),
             "can read wf's keys",
         ),
         (
-            format!("{}exec \"$@\"\n", hiding("*/keys/*")),
+            format!("{}exec \"$@\"\n", hiding("*/keys/* | */other.sock")),
             "can write outside its directory",
+        ),
+        (
+            format!("{}exec \"$@\"\n", hiding("*/keys/* | */outside")),
+            "can connect to other sockets",
         ),
         (
             format!("{HOLDING_SANDBOX}\"$@\"\nexit 0\n"),

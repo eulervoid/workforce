@@ -23,6 +23,13 @@ extra='{
 # a token from `claude setup-token` as CLAUDE_CODE_OAUTH_TOKEN with `[environment] inherit`.
 keychain=no
 
+# On Linux: `yes` gives agents a localhost and a `/tmp` of their own, with which tests can listen on
+# any port, and hides the sockets of Docker, systemd and the like. Servers on your localhost are then
+# out of reach. It needs user namespaces, which Ubuntu allows only programs with an AppArmor profile.
+# `no` shares your localhost, where agents can listen on ports 1024 to 65535 they name, but not on a
+# free one the system picks, and your `/tmp`. `auto` is `yes` where the machine permits it.
+isolate=auto
+
 # The version this was tested with. Older ones have known holes.
 required=0.84.0
 
@@ -36,8 +43,12 @@ version=$(nono --version | sed -n 's/^nono \([0-9][0-9.]*\).*/\1/p')
 [ "$(printf '%s\n' "$required" "${version:-0}" | sort -V | head -n 1)" = "$required" ] ||
   fail "nono $required or later is needed, not ${version:-an unknown version}"
 
+system=$(uname -s)
 profile="${WF_SANDBOX_ACCESS%.json}.nono.json"
-jq --argjson extra "$extra" --arg keychain "$keychain" --arg system "$(uname -s)" '
+
+# Writes the profile, isolated or not, as `$1` says.
+write_profile() {
+jq --argjson extra "$extra" --arg keychain "$keychain" --arg system "$system" --arg isolate "$1" '
   def expanded: if . == "~" or startswith("~/") then env.HOME + .[1:] else . end;
   def covers($path): . as $root | $path == $root or ($path | startswith($root + "/"));
   ($extra.write | map(expanded)) as $extra_write
@@ -82,8 +93,17 @@ jq --argjson extra "$extra" --arg keychain "$keychain" --arg system "$(uname -s)
       # Every port of localhost, which tests serve on and connect to.
       .network.open_port = [0]
     else
-      # Without it, agents could connect to every socket of yours, such as that of Docker.
+      # Without it agents connect to every socket of yours, and through that of systemd or Docker
+      # have anything run outside, such as a copy of the keys of wf.
       .linux.af_unix_mediation = "pathname"
+      # The compiler and the linker of gcc, and temporary files, which nono only lets be written.
+      | .filesystem.read += ["/usr/libexec"]
+      | .filesystem.allow += ["/tmp"]
+      | if $isolate == "yes" then
+          .linux.isolate = {network: true, loopback: true, ipc: true, mounts: true}
+        else
+          .network.open_port_range = [[1024, 65535]]
+        end
     end
   | if $system == "Darwin" and $keychain == "yes" then
       "~/Library/Keychains/login.keychain-db" as $login
@@ -91,5 +111,26 @@ jq --argjson extra "$extra" --arg keychain "$keychain" --arg system "$(uname -s)
       | .filesystem.bypass_protection = [$login]
     else . end
 ' "$WF_SANDBOX_ACCESS" >"$profile" || fail "could not write the profile $profile"
+}
 
-exec nono run --silent --no-diagnostics --no-audit --profile "$profile" -- "$@"
+run="nono run --silent --no-diagnostics --no-audit --profile"
+case "$system-$isolate" in
+  Linux-yes) write_profile yes ;;
+  Linux-auto)
+    write_profile yes
+    if ! $run "$profile" -- true >/dev/null 2>&1; then
+      write_profile no
+      case " $* " in
+        # Only said when wf tries this out, not in the output of every check.
+        *" probe-inside "*)
+          echo "wf sandbox (nono): this machine does not let nono isolate agents, so they share" \
+            "your localhost and /tmp, and tests that listen on a free port fail. On Ubuntu, give" \
+            "$(command -v nono) an AppArmor profile that allows userns." >&2
+          ;;
+      esac
+    fi
+    ;;
+  *) write_profile no ;;
+esac
+
+exec $run "$profile" -- "$@"

@@ -1,6 +1,5 @@
 //! `wf sandbox`: sets up the command agents and checks are confined with, and tries it out.
 
-use std::collections::BTreeMap;
 use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -193,6 +192,8 @@ struct CheckedView {
     reached_daemon: bool,
     /// Whether a connection past any proxy gets out.
     direct_connection: bool,
+    /// What the command said while it was tried out; empty when nothing.
+    said: String,
 }
 
 fn check(json: bool, config_path: &Path, data: &DataDir) -> anyhow::Result<()> {
@@ -212,9 +213,13 @@ fn check(json: bool, config_path: &Path, data: &DataDir) -> anyhow::Result<()> {
                     }
                     false => "no connection past any proxy got out",
                 };
+                let said = match checked.said.as_str() {
+                    "" => String::new(),
+                    said => format!("\n{said}\n"),
+                };
                 format!(
                     "`{}` works: an agent writes in its directory{daemon}, reads no keys of wf's \
-                     and writes nothing next to it; {direct}\n",
+                     and writes nothing next to it; {direct}\n{said}",
                     checked.command
                 )
             })
@@ -247,7 +252,7 @@ fn try_out(config_path: &Path, data: &DataDir) -> anyhow::Result<Vec<CheckedView
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let mut checked = BTreeMap::new();
+    let mut checked = Vec::new();
     for (command, environment) in commands {
         let on = ProbeOn {
             data_dir: data,
@@ -262,24 +267,14 @@ fn try_out(config_path: &Path, data: &DataDir) -> anyhow::Result<Vec<CheckedView
         let probed = runtime
             .block_on(probe(&command, on))
             .map_err(|fault| advised(fault.to_string(), fault.remedy()))?;
-        checked.insert(
-            probed.command.to_string(),
-            (
-                probed.reached_daemon,
-                matches!(probed.direct_connection, Some(Attempt::Worked)),
-            ),
-        );
+        checked.push(CheckedView {
+            command: probed.command.to_string(),
+            reached_daemon: probed.reached_daemon,
+            direct_connection: matches!(probed.direct_connection, Some(Attempt::Worked)),
+            said: probed.said,
+        });
     }
-    Ok(checked
-        .into_iter()
-        .map(
-            |(command, (reached_daemon, direct_connection))| CheckedView {
-                command,
-                reached_daemon,
-                direct_connection,
-            },
-        )
-        .collect())
+    Ok(checked)
 }
 
 #[cfg(test)]

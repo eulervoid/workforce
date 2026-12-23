@@ -454,6 +454,8 @@ pub struct ProbeInsideArgs {
     #[arg(long)]
     socket: Option<std::path::PathBuf>,
     #[arg(long)]
+    other_socket: std::path::PathBuf,
+    #[arg(long)]
     harness_home: Option<std::path::PathBuf>,
     #[arg(long)]
     internet: bool,
@@ -465,6 +467,7 @@ impl From<ProbeInsideArgs> for wf_daemon::sandbox::InsideProbe {
             directory: args.directory,
             harness_home: args.harness_home,
             socket: args.socket,
+            other_socket: args.other_socket,
             secret: args.secret,
             outside: args.outside,
             internet: args.internet,
