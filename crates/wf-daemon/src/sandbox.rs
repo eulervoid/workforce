@@ -17,7 +17,9 @@
 //! - the paths of wf that would let an agent act outside its sandbox are denied;
 //! - key files are denied below the agent's directory and temporary files, not everywhere: Fence
 //!   writes every deny after every allow, so a deny of `**/*.pem` would keep cargo from unpacking
-//!   a crate that ships one as a test fixture into a `CARGO_HOME` the principal allows.
+//!   a crate that ships one as a test fixture into a `CARGO_HOME` the principal allows;
+//! - programs of Nix run on Linux ([`ALLOW_READ`]), and denying `chroot` does not take `cat` and
+//!   the rest of a coreutils that is one binary with it ([`PREFLIGHT_ONLY_COMMANDS`]).
 
 use std::path::{Path, PathBuf};
 
@@ -213,6 +215,7 @@ fn profile(config: &FenceConfig, access: &Access<'_>) -> serde_json::Value {
             "allowUnixSockets": [access.socket],
         },
         "filesystem": {
+            "allowRead": ALLOW_READ,
             "allowWrite": allow_write,
             "denyWrite": deny_write,
             "denyRead": deny_read,
@@ -220,6 +223,7 @@ fn profile(config: &FenceConfig, access: &Access<'_>) -> serde_json::Value {
         "command": {
             "useDefaults": true,
             "deny": DENIED_COMMANDS,
+            "acceptSharedBinaryCannotRuntimeDeny": PREFLIGHT_ONLY_COMMANDS,
         },
     })
 }
@@ -287,6 +291,12 @@ const DENIED_DOMAINS: &[&str] = &[
     "statsig.anthropic.com",
     "*.sentry.io",
 ];
+
+/// Where programs are that Fence does not let run on Linux by itself, as it does those in `/usr`:
+/// on NixOS and in a Nix shell everything is in the store, the shell included. `allowRead` lets
+/// them run too; `allowExecute` would keep them from listing directories, with which rustc finds
+/// its libraries and Python its modules. Fence leaves out a path that does not exist.
+const ALLOW_READ: &[&str] = &["/nix/store"];
 
 /// What every agent writes besides its directory: the directory Fence starts in, which is its
 /// directory, and temporary files.
@@ -365,6 +375,12 @@ const DENIED_COMMANDS: &[&str] = &[
     "gh variable set",
     "gh variable delete",
 ];
+
+/// Commands Fence denies by default, by blocking their binary, that share it with `cat`, `head`
+/// and the like where coreutils is one binary, as in Nix and Ubuntu 26.04. There they are denied
+/// only in the command Fence itself starts; `chroot` needs root anyway. Where they have a binary
+/// of their own, it stays blocked.
+const PREFLIGHT_ONLY_COMMANDS: &[&str] = &["chroot"];
 
 #[cfg(test)]
 mod tests {
@@ -494,6 +510,23 @@ mod tests {
             assert!(covers("denyRead", path), "{path} is not readable");
             assert!(covers("denyWrite", path), "{path} is not writable");
         }
+    }
+
+    #[test]
+    fn programs_in_the_nix_store_run_and_cannot_be_written() {
+        let program = "/nix/store/3b1x-bash-5.3/bin/bash";
+        assert!(covers("allowRead", program));
+        assert!(!covers("denyRead", program));
+        assert!(!covers("allowWrite", program));
+    }
+
+    #[test]
+    fn denying_chroot_does_not_block_a_coreutils_that_is_one_binary() {
+        let profile = profile(&config(), &access());
+        assert_eq!(
+            profile["command"]["acceptSharedBinaryCannotRuntimeDeny"],
+            json!(["chroot"])
+        );
     }
 
     #[test]
@@ -664,7 +697,11 @@ mod tests {
             "-----BEGIN PRIVATE KEY-----\n",
         )
         .unwrap();
-        let crate_file = root.join("ed25519-3.0.0.crate");
+        // A `CARGO_HOME` the principal set up for agents, as the guide shows. The crate is in it, as
+        // cargo keeps what it downloads there; on Linux nothing else in `/tmp` is seen in Fence.
+        let cargo_home = root.join("cargo");
+        std::fs::create_dir(&cargo_home).unwrap();
+        let crate_file = cargo_home.join("ed25519-3.0.0.crate");
         let packed = std::process::Command::new("tar")
             .arg("-czf")
             .arg(&crate_file)
@@ -683,9 +720,6 @@ mod tests {
             ..access()
         };
         let profile_file = root.join("sandbox/session.json");
-        // A `CARGO_HOME` the principal set up for agents, as the guide shows.
-        let cargo_home = root.join("cargo");
-        std::fs::create_dir(&cargo_home).unwrap();
         let config = FenceConfig {
             allow_write: vec![cargo_home.clone()],
             ..FenceConfig::default()
@@ -704,6 +738,24 @@ mod tests {
                 .is_file()
         );
 
+        // `cat` where it may share its binary with the denied `chroot`, and a list of the directory
+        // the shell is in, which may be in the Nix store.
+        assert!(in_fence(
+            &config,
+            &access,
+            &profile_file,
+            r#"cat "$CLAUDE_CONFIG_DIR/settings.json" > copy.json &&
+               ls "$(dirname "$(readlink -f "$(command -v sh)")")" > programs"#
+        ));
+        assert_eq!(
+            std::fs::read_to_string(repository.join("copy.json")).unwrap(),
+            "{}\n"
+        );
+        assert_ne!(
+            std::fs::read_to_string(repository.join("programs")).unwrap(),
+            ""
+        );
+
         // As cargo unpacks a crate it downloaded into its registry.
         let unpack = format!(
             "mkdir -p '{registry}' && tar -xzf '{}' -C '{registry}'",
@@ -717,13 +769,16 @@ mod tests {
                 .is_file()
         );
 
-        assert!(!in_fence(
-            &config,
-            &access,
-            &profile_file,
-            "echo key > key.pem"
-        ));
-        assert!(!repository.join("key.pem").exists());
+        // On Linux Fence ignores a deny of `<directory>/**/*.pem`, as the guide says.
+        if cfg!(target_os = "macos") {
+            assert!(!in_fence(
+                &config,
+                &access,
+                &profile_file,
+                "echo key > key.pem"
+            ));
+            assert!(!repository.join("key.pem").exists());
+        }
     }
 
     #[test]
