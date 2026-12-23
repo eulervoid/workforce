@@ -42,7 +42,7 @@ fn knowing(kind: &str, value: &str) -> Scrubber {
 fn a_known_value_is_found_in_its_usual_encodings() {
     use data_encoding::{BASE64, BASE64URL, HEXLOWER, HEXUPPER};
     let value = "correct/horse+battery \"staple\"";
-    let scrubber = knowing("value of PASSPHRASE", value);
+    let scrubber = knowing("PASSPHRASE", value);
     let texts = [
         value.to_string(),
         serde_json_string(value),
@@ -56,16 +56,16 @@ fn a_known_value_is_found_in_its_usual_encodings() {
     for text in texts {
         assert_eq!(
             scrubbed(&scrubber, &format!("it is {text}, he said")),
-            "it is [redacted: value of PASSPHRASE], he said",
+            "it is [PASSPHRASE], he said",
             "{text}"
         );
     }
     for user in ["a", "ab", "abc"] {
         let basic = BASE64.encode(format!("{user}:{value}").as_bytes());
         let text = scrubbed(&scrubber, &basic);
-        assert!(text.contains("[redacted: value of PASSPHRASE]"), "{text}");
+        assert!(text.contains("[PASSPHRASE]"), "{text}");
         // At most the user and the characters it shares with the value are left.
-        let left = text.replace("[redacted: value of PASSPHRASE]", "");
+        let left = text.replace("[PASSPHRASE]", "");
         assert!(left.len() <= 12, "{text}");
     }
 }
@@ -76,18 +76,15 @@ fn serde_json_string(value: &str) -> String {
 
 #[test]
 fn each_line_of_a_known_value_is_found_and_a_short_value_is_not() {
-    let scrubber = knowing("value of NOTE", "first line of it\nsecond line of it\nend");
+    let scrubber = knowing("NOTE", "first line of it\nsecond line of it\nend");
     assert_eq!(
         scrubbed(
             &scrubber,
             "  1  first line of it\n  2  second line of it\n  3  end"
         ),
-        "  1  [redacted: value of NOTE]\n  2  [redacted: value of NOTE]\n  3  end"
+        "  1  [NOTE]\n  2  [NOTE]\n  3  end"
     );
-    assert_eq!(
-        scrubbed(&knowing("value of LOG", "debug"), "debug"),
-        "debug"
-    );
+    assert_eq!(scrubbed(&knowing("LOG", "debug"), "debug"), "debug");
 }
 
 #[test]
@@ -102,18 +99,18 @@ fn keys_of_known_forms_are_replaced_by_their_kind() {
     ]
     .concat();
     for (key, kind) in [
-        (&token, "github token"),
-        (&anthropic, "anthropic api key"),
-        (&aws, "aws access token"),
-        (&slack, "slack bot token"),
+        (&token, "GITHUB_TOKEN"),
+        (&anthropic, "ANTHROPIC_API_KEY"),
+        (&aws, "AWS_ACCESS_TOKEN"),
+        (&slack, "SLACK_BOT_TOKEN"),
     ] {
         assert_eq!(
             plain(&format!("export KEY={key}\n")),
-            format!("export KEY=[redacted: {kind}]\n")
+            format!("export KEY=[{kind}]\n")
         );
         assert_eq!(
             plain(&format!("{{\"key\": \"{key}\"}}")),
-            format!("{{\"key\": \"[redacted: {kind}]\"}}")
+            format!("{{\"key\": \"[{kind}]\"}}")
         );
     }
 }
@@ -123,23 +120,23 @@ fn a_private_key_is_replaced_whole_also_when_cut_numbered_or_escaped() {
     let key = private_key();
     assert_eq!(
         plain(&format!("before\n{key}\nafter")),
-        "before\n[redacted: private key]\nafter"
+        "before\n[PRIVATE_KEY]\nafter"
     );
     let escaped = key.replace('\n', "\\n");
     assert_eq!(
         plain(&format!("{{\"key\": \"{escaped}\"}}")),
-        "{\"key\": \"[redacted: private key]\"}"
+        "{\"key\": \"[PRIVATE_KEY]\"}"
     );
     let numbered: String = key
         .lines()
         .enumerate()
         .map(|(index, line)| format!("{:>6}→{line}\n", index + 1))
         .collect();
-    assert_eq!(plain(&numbered), "     1→[redacted: private key]\n");
+    assert_eq!(plain(&numbered), "     1→[PRIVATE_KEY]\n");
     let (cut, _) = key.split_once("\n-----END").unwrap();
     assert_eq!(
         plain(&format!("{cut}\n... (cut)")),
-        "[redacted: private key]\n... (cut)"
+        "[PRIVATE_KEY]\n... (cut)"
     );
 }
 
@@ -147,15 +144,15 @@ fn a_private_key_is_replaced_whole_also_when_cut_numbered_or_escaped() {
 fn credentials_in_urls_and_headers_are_scrubbed_and_stand_ins_are_not() {
     assert_eq!(
         plain("postgres://app:hunter2@db.internal:5432/app"),
-        "postgres://app:[redacted: password in a url]@db.internal:5432/app"
+        "postgres://app:[PASSWORD_IN_URL]@db.internal:5432/app"
     );
     assert_eq!(
         plain("https://files.internal/a?id=7&access_token=q8w7e6r5t4&page=2"),
-        "https://files.internal/a?id=7&access_token=[redacted: token in a url]&page=2"
+        "https://files.internal/a?id=7&access_token=[TOKEN_IN_URL]&page=2"
     );
     assert_eq!(
         plain("Authorization: Bearer q8w7e6r5t4y3u2i1"),
-        "Authorization: Bearer [redacted: authorization header]"
+        "Authorization: Bearer [AUTHORIZATION_HEADER]"
     );
     for text in [
         "https://user:$PASSWORD@db.internal/app",
@@ -177,7 +174,7 @@ fn an_address_is_scrubbed_unless_git_publishes_it_or_it_is_nobodys() {
     });
     assert_eq!(
         scrubbed(&scrubber, "Ada <Ada@lovelace.dev>, Bob <bob@lovelace.dev>."),
-        "Ada <Ada@lovelace.dev>, Bob <[redacted: e-mail address]>."
+        "Ada <Ada@lovelace.dev>, Bob <[EMAIL]>."
     );
     for text in [
         "git@github.com:a/b.git",
@@ -190,34 +187,10 @@ fn an_address_is_scrubbed_unless_git_publishes_it_or_it_is_nobodys() {
 }
 
 #[test]
-fn the_user_name_is_scrubbed_in_the_path_of_the_home_directory_only() {
-    let scrubber = Scrubber::new(ScrubRules {
-        home: Some("/Users/ann".into()),
-        ..ScrubRules::default()
-    });
-    assert_eq!(
-        scrubbed(
-            &scrubber,
-            "/Users/ann/code, /Users/ann. ~/.claude/projects/-Users-ann-code"
-        ),
-        "/Users/[redacted: user name]/code, /Users/[redacted: user name]. \
-         ~/.claude/projects/-Users-[redacted: user name]-code"
-    );
-    for text in ["/Users/anna/code", "/Users/ann-marie", "@ann/coder", "ann"] {
-        assert_eq!(scrubbed(&scrubber, text), text);
-    }
-    let root = Scrubber::new(ScrubRules {
-        home: Some("/root".into()),
-        ..ScrubRules::default()
-    });
-    assert_eq!(scrubbed(&root, "/root/code"), "/root/code");
-}
-
-#[test]
 fn the_config_adds_patterns_and_exceptions() {
     let scrubber = Scrubber::new(ScrubRules {
         patterns: vec![Pattern {
-            kind: "customer".to_string(),
+            kind: "customer number".to_string(),
             regex: Regex::new("CUST-[0-9]+").unwrap(),
         }],
         exceptions: vec![
@@ -231,7 +204,7 @@ fn the_config_adds_patterns_and_exceptions() {
             &scrubber,
             "CUST-0017 CUST-000 ops@acme.dev ops@acme.dev.evil.io"
         ),
-        "[redacted: customer] CUST-000 ops@acme.dev [redacted: e-mail address]"
+        "[CUSTOMER_NUMBER] CUST-000 ops@acme.dev [EMAIL]"
     );
 }
 
@@ -239,15 +212,15 @@ fn the_config_adds_patterns_and_exceptions() {
 fn what_overlaps_is_scrubbed_once_and_counted_by_kind() {
     let token = github_token();
     let mut text = format!("https://bot:{token}@github.com/a/b {token} ann@lovelace.dev");
-    let counts = knowing("value of GITHUB_TOKEN", &token).scrub(&mut text);
+    let counts = knowing("GITHUB_TOKEN", &token).scrub(&mut text);
     assert_eq!(
         text,
-        "https://bot:[redacted: value of GITHUB_TOKEN]@github.com/a/b \
-         [redacted: value of GITHUB_TOKEN] [redacted: e-mail address]"
+        "https://bot:[GITHUB_TOKEN]@github.com/a/b \
+         [GITHUB_TOKEN] [EMAIL]"
     );
     assert_eq!(
         counts.iter().collect::<Vec<_>>(),
-        [("e-mail address", 1), ("value of GITHUB_TOKEN", 2)]
+        [("EMAIL", 1), ("GITHUB_TOKEN", 2)]
     );
 }
 
@@ -255,21 +228,41 @@ fn what_overlaps_is_scrubbed_once_and_counted_by_kind() {
 fn scrubbed_text_stays_as_it_is_when_scrubbed_again() {
     let scrubber = Scrubber::new(ScrubRules {
         known: vec![KnownValue {
-            kind: "value of A_TOKEN".to_string(),
-            value: "0123456789".to_string(),
+            kind: "A_TOKEN".to_string(),
+            value: "9876543210".to_string(),
         }],
-        home: Some("/home/ann".into()),
         ..ScrubRules::default()
     });
     let text = format!(
-        "{} {} postgres://a:0123456789@h/ postgres://a:b-c-d@h/ Authorization: Bearer abcdefgh1 \
-         /home/ann/x bob@lovelace.dev ?token=abcdefgh1",
+        "{} {} postgres://a:9876543210@h/ postgres://a:b-c-d@h/ Authorization: Bearer abcdefgh1 \
+         bob@lovelace.dev ?token=abcdefgh1",
         github_token(),
         private_key()
     );
     let once = scrubbed(&scrubber, &text);
-    assert_eq!(once.matches("[redacted: ").count(), 8, "{once}");
+    assert_eq!(
+        once,
+        "[GITHUB_TOKEN] [PRIVATE_KEY] postgres://a:[A_TOKEN]@h/ postgres://a:[PASSWORD_IN_URL]@h/ \
+         Authorization: Bearer [AUTHORIZATION_HEADER] [EMAIL] ?token=[TOKEN_IN_URL]"
+    );
     assert_eq!(scrubbed(&scrubber, &once), once);
+}
+
+#[test]
+fn a_kind_is_written_in_capitals_however_it_is_spelled() {
+    for (kind, written) in [
+        ("customer number", "[CUSTOMER_NUMBER]"),
+        ("Customer-Number", "[CUSTOMER_NUMBER]"),
+        (" customer / number ", "[CUSTOMER_NUMBER]"),
+        ("CUSTOMER_NUMBER", "[CUSTOMER_NUMBER]"),
+        ("__npm_token", "[__NPM_TOKEN]"),
+    ] {
+        let mut text = "no-real-key".to_string();
+        let counts = knowing(kind, "no-real-key").scrub(&mut text);
+        assert_eq!(text, written);
+        let name = written.trim_matches(['[', ']']);
+        assert_eq!(counts.iter().collect::<Vec<_>>(), [(name, 1)]);
+    }
 }
 
 #[test]
@@ -291,7 +284,8 @@ fn what_agents_write_about_code_is_left_as_it_is() {
         "session k3f9ab: `WF_SESSION_TOKEN` is set, `password: String` is a field",
         "sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=",
         "toolu_01Q8nYkzJ5m7hWcVx2pR4tLb 550e8400-e29b-41d4-a716-446655440000",
-        "[redacted: github token] and -----BEGIN PRIVATE KEY----- in prose",
+        "/Users/ann/.local/share/workforce/logs/test.log ~/.claude/projects/-Users-ann-code",
+        "[GITHUB_TOKEN] and -----BEGIN PRIVATE KEY----- in prose",
     ] {
         assert_eq!(plain(text), text);
     }

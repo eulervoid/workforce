@@ -300,4 +300,18 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn the_name_of_a_rule_in_place_of_a_secret_is_none() {
+        let scrubber = crate::Scrubber::default();
+        for rule in &GITLEAKS.rules {
+            let name = crate::in_capitals(&rule.kind);
+            let text = format!(
+                "{name}=[{name}]\n\"{name}\": \"[{name}]\"\ncurl -u \"a:[{name}]\" -H 'X-Key: [{name}]' h"
+            );
+            let mut again = text.clone();
+            scrubber.scrub(&mut again);
+            assert_eq!(again, text);
+        }
+    }
 }

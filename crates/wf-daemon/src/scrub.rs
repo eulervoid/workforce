@@ -46,7 +46,7 @@ impl Scrubbers {
     ) -> Arc<Scrubber> {
         let mut rules = rules(config, Some(git));
         rules.known.push(KnownValue {
-            kind: format!("value of {SESSION_TOKEN_VARIABLE}"),
+            kind: SESSION_TOKEN_VARIABLE.to_string(),
             value: token.to_string(),
         });
         let scrubber = Arc::new(Scrubber::new(rules));
@@ -73,8 +73,7 @@ impl Scrubbers {
     }
 }
 
-/// What `config` says to scrub, the user name of this machine's home, and the addresses that the
-/// history of `git` has published already.
+/// What `config` says to scrub, and the addresses that the history of `git` has published already.
 pub(crate) fn rules(config: &MachineConfig, git: Option<&GitCli>) -> ScrubRules {
     let published_emails = match git.map(GitCli::author_emails) {
         Some(Ok(emails)) => emails,
@@ -104,7 +103,6 @@ pub(crate) fn rules(config: &MachineConfig, git: Option<&GitCli>) -> ScrubRules 
             .iter()
             .map(|exception| exception.0.clone())
             .collect(),
-        home: std::env::var_os("HOME").map(Into::into),
         published_emails,
     }
 }

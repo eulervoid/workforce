@@ -7105,8 +7105,8 @@ wf work submit --note \"Works with bm8tcmVhbC1rZXktMDAwMQ==\"
     }
     let shown = world.transcript(&item);
     for text in [
-        "$DEPLOY_KEY is [redacted: value of DEPLOY_KEY], $CACHE_NAME is shared-cache-0001.",
-        "[redacted: customer]",
+        "$DEPLOY_KEY is [DEPLOY_KEY], $CACHE_NAME is shared-cache-0001.",
+        "[CUSTOMER]",
     ] {
         assert!(shown.contains(text), "{text} in {shown}");
     }
@@ -7128,10 +7128,10 @@ wf work submit --note \"Works with bm8tcmVhbC1rZXktMDAwMQ==\"
         [
             "Use the key",
             "Mail ann@lovelace.dev when done",
-            "Ask [redacted: e-mail address] or desk@lovelace.dev about \
-             [redacted: value of DEPLOY_KEY]",
-            "Call [redacted: e-mail address]",
-            "Works with [redacted: value of DEPLOY_KEY]",
+            "Ask [EMAIL] or desk@lovelace.dev about \
+             [DEPLOY_KEY]",
+            "Call [EMAIL]",
+            "Works with [DEPLOY_KEY]",
         ]
     );
 
@@ -7152,18 +7152,18 @@ wf work submit --note \"Works with bm8tcmVhbC1rZXktMDAwMQ==\"
     assert_eq!(
         from_log,
         [
-            serde_json::json!({"e-mail address": 1, "value of DEPLOY_KEY": 1}),
-            serde_json::json!({"e-mail address": 1}),
-            serde_json::json!({"value of DEPLOY_KEY": 1}),
+            serde_json::json!({"EMAIL": 1, "DEPLOY_KEY": 1}),
+            serde_json::json!({"EMAIL": 1}),
+            serde_json::json!({"DEPLOY_KEY": 1}),
         ]
     );
     let detail = world.wf(&["session", "show", &session]);
     let count = |kind: &str| detail["scrubbed"][kind].as_u64().unwrap();
-    assert_eq!(count("customer"), 1, "{detail}");
-    assert!(count("value of DEPLOY_KEY") > 2, "{detail}");
-    assert!(count("e-mail address") > 2, "{detail}");
+    assert_eq!(count("CUSTOMER"), 1, "{detail}");
+    assert!(count("DEPLOY_KEY") > 2, "{detail}");
+    assert!(count("EMAIL") > 2, "{detail}");
     let printed = world.wf.run(&["session", "show", &session]);
-    assert!(printed.contains("1 × customer"), "{printed}");
+    assert!(printed.contains("1 × CUSTOMER"), "{printed}");
     assert!(!printed.contains("no-real-key"), "{printed}");
 
     let usage = &world.item(&item)["stats"]["usage"];
@@ -7189,10 +7189,7 @@ async fn a_resumed_session_goes_on_in_a_scrubbed_transcript() {
     let ended = world.ended_session().await;
     assert_eq!(ended["id"], session.as_str());
     let shown = world.transcript(&item);
-    for text in [
-        "One [redacted: value of DEPLOY_KEY].",
-        "Two [redacted: value of DEPLOY_KEY].",
-    ] {
+    for text in ["One [DEPLOY_KEY].", "Two [DEPLOY_KEY]."] {
         assert!(shown.contains(text), "{text} in {shown}");
     }
     assert!(!transcript_file(&world, &session).contains("no-real-key"));

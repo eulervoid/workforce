@@ -1,7 +1,6 @@
 //! Forms that gitleaks has no rule for, or one that fits files rather than transcripts.
 
 use std::collections::BTreeSet;
-use std::path::Path;
 use std::sync::LazyLock;
 
 use regex::{Captures, Regex};
@@ -30,15 +29,15 @@ static KEY_END: LazyLock<Regex> = LazyLock::new(|| compiled(KEY_ENDS));
 static CREDENTIALS: LazyLock<[(&str, Regex); 4]> = LazyLock::new(|| {
     [
         (
-            "password in a url",
+            "password in url",
             compiled(r#"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s/?#:@"'<>`]*:([^\s/?#@"'<>`]+)@"#),
         ),
         (
-            "token in a url",
+            "token in url",
             compiled(r#"\b[A-Za-z][A-Za-z0-9+.-]*://([^\s/?#:@"'<>`]{20,})@"#),
         ),
         (
-            "token in a url",
+            "token in url",
             compiled(
                 r#"(?i)[?&](?:access_token|api_?key|auth_token|client_secret|id_token|password|refresh_token|sig|signature|token|x-amz-signature|x-goog-signature)=([^\s&#"'<>`\\]{8,})"#,
             ),
@@ -52,7 +51,7 @@ static CREDENTIALS: LazyLock<[(&str, Regex); 4]> = LazyLock::new(|| {
     ]
 });
 
-/// A stand-in for a credential: `$TOKEN`, `${TOKEN}`, `<token>`, `{token}`, `***`, `[redacted: ...]`.
+/// A stand-in for a credential: `$TOKEN`, `${TOKEN}`, `<token>`, `{token}`, `***`, `[GITHUB_TOKEN]`.
 static STAND_IN: LazyLock<Regex> =
     LazyLock::new(|| compiled(r"^(?:\$.*|%[A-Za-z_]+%|<.*|\{.*|\[.*|\*+|\.+|x+|X+)$"));
 
@@ -137,7 +136,7 @@ pub(crate) fn emails(text: &str, published: &BTreeSet<String>) -> Vec<Found> {
             && !published.contains(&address)
     };
     let url_users: Vec<_> = URL_USER.find_iter(text).map(|user| user.range()).collect();
-    matches(&EMAIL, "e-mail address", text)
+    matches(&EMAIL, "email", text)
         .into_iter()
         .filter(|found| is_private(&text[found.range.clone()]))
         .filter(|found| {
@@ -145,37 +144,6 @@ pub(crate) fn emails(text: &str, published: &BTreeSet<String>) -> Vec<Found> {
                 .iter()
                 .any(|user| user.contains(&found.range.start))
         })
-        .collect()
-}
-
-/// Patterns with the user name in the path of `home` as their group: in the path as it is, and
-/// with dashes for its slashes, as harnesses name directories after a path. None for a home that is
-/// named after nobody.
-pub(crate) fn home_patterns(home: &Path) -> Vec<Regex> {
-    let (Some(parent), Some(name)) = (
-        home.parent().and_then(Path::to_str),
-        home.file_name().and_then(|name| name.to_str()),
-    ) else {
-        return Vec::new();
-    };
-    // `/root`, and homes in containers such as `/app`.
-    if parent == "/" {
-        return Vec::new();
-    }
-    let dashed = |text: &str| text.replace(|character: char| !character.is_alphanumeric(), "-");
-    let path = format!(
-        r"{}/({})(?:[^\w.-]|[.-]+(?:\W|$)|$)",
-        regex::escape(parent),
-        regex::escape(name)
-    );
-    let directory = format!(
-        r"{}-({})(?:\W|$)",
-        regex::escape(&dashed(parent)),
-        regex::escape(&dashed(name))
-    );
-    [path, directory]
-        .iter()
-        .map(|text| compiled(text))
         .collect()
 }
 

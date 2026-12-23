@@ -342,13 +342,13 @@ mod tests {
 
     use super::*;
 
-    const SECRET: &str = "[redacted: value of A_KEY]";
+    const SECRET: &str = "[A_KEY]";
 
     /// Knows the value `0123456789abcdef`.
     fn scrubber() -> EntryScrubber {
         EntryScrubber::new(Arc::new(Scrubber::new(ScrubRules {
             known: vec![KnownValue {
-                kind: "value of A_KEY".to_string(),
+                kind: "A_KEY".to_string(),
                 value: "0123456789abcdef".to_string(),
             }],
             ..ScrubRules::default()
@@ -489,7 +489,7 @@ mod tests {
             message: "0123456789abcdef 0123456789abcdef".into(),
         });
         let counts: Vec<_> = lines[0].scrubbed.iter().collect();
-        assert_eq!(counts, [("value of A_KEY", 2)]);
+        assert_eq!(counts, [("A_KEY", 2)]);
         assert_eq!(lines[0].entry.message, format!("{SECRET} {SECRET}"));
     }
 }

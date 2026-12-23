@@ -253,8 +253,8 @@ mod tests {
         assert_eq!(file.text(), "");
         drop(writer);
         let text = file.text();
-        assert!(text.contains("ask [redacted: e-mail address]"), "{text}");
+        assert!(text.contains("ask [EMAIL]"), "{text}");
         let counts = scrubbed_in(text.as_bytes()).unwrap();
-        assert_eq!(counts.iter().collect::<Vec<_>>(), [("e-mail address", 1)]);
+        assert_eq!(counts.iter().collect::<Vec<_>>(), [("EMAIL", 1)]);
     }
 }

@@ -216,20 +216,19 @@ the same environment and sandbox, so they need the same setup.
 ## Keys and personal data
 
 Every member can read every transcript, and what an agent writes into the log is there for good. So
-the daemon scrubs both before it writes them, and puts the kind in place of what it found, such as
-`[redacted: github token]`:
+the daemon scrubs both before it writes them, and puts the kind in place of what it found, in
+capitals, such as `[GITHUB_TOKEN]`:
 
 * **the values of the variables you give agents** (`[environment]`, of all agents on this machine),
-  unless marked `not_secret`, as they are and in JSON, base64, hex and URLs, as
-  `[redacted: value of ANTHROPIC_API_KEY]`. Values shorter than 8 characters stay. A value of
-  several lines is also found line by line;
+  unless marked `not_secret`, as they are and in JSON, base64, hex and URLs, as the name of the
+  variable: `[ANTHROPIC_API_KEY]`. Values shorter than 8 characters stay. A value of several lines is
+  also found line by line;
 * **keys and tokens with a known form**: those the rules of
   [gitleaks](https://github.com/gitleaks/gitleaks) know, private keys, and passwords and tokens in
   URLs and `Authorization` headers;
-* **e-mail addresses**, except those git publishes already (the authors, committers and co-authors
-  in wf's repository, and the address your commits get) and those of nobody, such as
-  `ann@example.com` or `noreply@...`;
-* **your user name** in the path of your home directory: `/Users/[redacted: user name]/code`.
+* **e-mail addresses**, as `[EMAIL]`, except those git publishes already (the authors, committers and
+  co-authors in wf's repository, and the address your commits get) and those of nobody, such as
+  `ann@example.com` or `noreply@...`.
 
 **This does not find everything.** A key without a known form that you did not give agents through
 `[environment]`, a password in a sentence, the name, address or phone number of a person: nothing
@@ -257,7 +256,7 @@ it has not ended shows up once it does something else.
 exceptions = ['ops@acme\.dev', '.*@lists\.acme\.dev']
 
 [[scrub.pattern]]
-kind = "customer number"         # shown as [redacted: customer number]
+kind = "customer number"         # shown as [CUSTOMER_NUMBER]
 regex = 'CUST-[0-9]{6}'
 ```
 
@@ -270,7 +269,7 @@ A session keeps the config it started with; a change applies to the next one.
 machine the session ran on:
 
 ```text
-  scrubbed 1 × e-mail address, 3 × value of ANTHROPIC_API_KEY
+  scrubbed 3 × ANTHROPIC_API_KEY, 1 × EMAIL
 ```
 
 ## Storage
