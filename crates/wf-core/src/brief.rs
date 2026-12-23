@@ -1048,7 +1048,9 @@ pub fn checks_failed_nudge(item: TaskId, comment: &str, failures: &str) -> Strin
 
 /// How the work and review briefs tell to find the reasons for earlier work, which wf keeps with
 /// its task. The merges of the target into a branch are left out, as they name no task.
-const LOOK_UP: &str = "`git blame <file>` or `git log <file>` leads to a commit; the first line of \
+const LOOK_UP: &str = "`wf blame <file>:<line>` tells why a line is there: its commit and task, the \
+     reports of the session that wrote it, and what the agent said as it did. For what is no longer \
+     there, `git log <file>` leads to a commit, and the first line of \
      `git log --reverse --oneline --merges --ancestry-path --grep='^Merge #' <commit>..` is the \
      merge that brought it in and names its task (`Merge #k3f7ab: ...`); `wf task show <task>` has \
      the reports, submit notes and reviews. `wf task search --archived <words>` finds tasks by words.";
@@ -1240,7 +1242,7 @@ mod tests {
             "wf work release",
             "wf work brief",
             "wf task add --draft",
-            "git blame <file>",
+            "wf blame <file>:<line>",
             "wf task show <task>",
             "wf task search --archived <words>",
         ] {
@@ -1338,7 +1340,7 @@ mod tests {
             "--request-changes",
             "--escalate",
             "wf task add --draft",
-            "git blame <file>",
+            "wf blame <file>:<line>",
             "wf task show <task>",
             "wf task search --archived <words>",
         ] {

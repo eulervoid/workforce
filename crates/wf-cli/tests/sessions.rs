@@ -5450,13 +5450,16 @@ wf work submit --note \"greets in one word\"
     let data = &world.wf.data;
     let brief = std::fs::read_to_string(data.join("brief")).unwrap();
 
-    let blame = command_in(&brief, "git blame").replace("<file>", "hello.txt");
+    let blame = command_in(&brief, "wf blame").replace("<file>:<line>", "hello.txt:1");
+    let log = command_in(&brief, "git log <file>").replace("<file>", "hello.txt");
     let merge = command_in(&brief, "git log --reverse").replace("<commit>", "\"$commit\"");
     let show = command_in(&brief, "wf task show").replace("<task>", "\"$task\"");
     let search = command_in(&brief, "wf task search").replace("<words>", "too long");
     let script = format!(
         "wf() {{ \"$WF_BIN\" \"$@\"; }}\n\
-         commit=$({blame} | cut -d' ' -f1)\n\
+         {blame}\n\
+         echo SHOW\n\
+         commit=$({log} | head -n 1 | cut -d' ' -f2)\n\
          task=$({merge} | head -n 1 | sed 's/.*Merge #\\([a-z0-9]*\\):.*/\\1/')\n\
          {show}\n\
          echo SEARCH\n\
@@ -5468,11 +5471,108 @@ wf work submit --note \"greets in one word\"
     world.sessions_ended(&["coder submitted"; 3]).await;
 
     let found = std::fs::read_to_string(data.join("found")).unwrap();
-    let (shown, searched) = found.split_once("SEARCH\n").expect(&found);
+    let (blamed, found) = found.split_once("SHOW\n").expect(&found);
+    assert!(blamed.contains("Add a greeting"), "{blamed}");
+    assert!(blamed.contains("hi, as hello is too long"), "{blamed}");
+    assert!(blamed.contains("greets in one word"), "{blamed}");
+    assert!(
+        blamed.contains("open it there: `wf session watch"),
+        "{blamed}"
+    );
+    let (shown, searched) = found.split_once("SEARCH\n").expect(found);
     assert!(shown.contains("Add a greeting"), "{found}");
     assert!(shown.contains("hi, as hello is too long"), "{found}");
     assert!(shown.contains("greets in one word"), "{found}");
     assert!(searched.contains("Add a greeting"), "{found}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn wf_blame_leads_from_a_line_to_the_reports_and_the_passage_of_the_session_that_wrote_it() {
+    // The session waits for the snapshot of its first block, as an agent that writes on for a
+    // while after its calls. Its second block changes another line of the file, which the snapshot
+    // at its last comment has.
+    let script = "\
+say One word, as the greeting has to fit the badge.
+tool Write hello.txt
+sh printf 'hi\\nbye\\n' > hello.txt && git add hello.txt && git commit -q -m hello
+say Wrote the greeting.
+sh until grep -q '\"at\":\"block\"' \"$WF_DATA_DIR\"/*/transcripts/$WF_SESSION.jsonl; do sleep 0.05; done
+wf comment {item} \"kept it to one word\"
+say Now the farewell.
+tool Change hello.txt
+sh printf 'hi\\nsee you\\n' > hello.txt && git commit -q -a -m farewell
+wf comment {item} \"a farewell for the way out\"
+wf work submit --note \"greets and parts\"
+";
+    let world = World::new(script).await;
+    let item = world.wf.add(&["--title", "Add a greeting"]);
+    start_session(&world, &item);
+    world
+        .wait("the merge", |world| world.item(&item)["state"] == "done")
+        .await;
+    world.pull();
+
+    let line = world.wf(&["blame", "hello.txt:1"]);
+    assert_eq!(line["origin"]["kind"], "merged", "{line}");
+    assert_eq!(line["task"]["title"], "Add a greeting", "{line}");
+    let reports: Vec<_> = line["sessions"][0]["reports"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|report| (report["kind"].as_str().unwrap(), &report["text"]))
+        .collect();
+    assert_eq!(
+        reports,
+        [
+            ("report", &Value::from("kept it to one word")),
+            ("report", &Value::from("a farewell for the way out")),
+            ("note", &Value::from("greets and parts")),
+        ]
+    );
+    let passage = &line["passage"];
+    assert_eq!(
+        passage["before"],
+        serde_json::json!([
+            {"kind": "message", "text": "One word, as the greeting has to fit the badge."}
+        ]),
+        "{line}"
+    );
+    assert_eq!(passage["after"][0]["text"], "Wrote the greeting.", "{line}");
+    assert_eq!(line["not_found_in"], serde_json::json!([]), "{line}");
+
+    // The command it names shows the transcript from that passage on.
+    let open: Vec<&str> = passage["open"]
+        .as_str()
+        .unwrap()
+        .split_whitespace()
+        .skip(1)
+        .collect();
+    let opened = world.wf.run(&open);
+    assert!(opened.contains("One word, as the greeting"), "{opened}");
+    assert!(opened.contains("Wrote the greeting"), "{opened}");
+
+    // The other line is from the later block, and the reports come before its passage.
+    let shown = world.wf.run(&["blame", "hello.txt:2"]);
+    let place = |text: &str| {
+        shown
+            .find(text)
+            .unwrap_or_else(|| panic!("no `{text}` in {shown}"))
+    };
+    assert!(place("Add a greeting") < place("kept it to one word"));
+    assert!(place("greets and parts") < place("Now the farewell."));
+    assert!(!shown.contains("has to fit the badge"), "{shown}");
+
+    // Without the transcript the task and the reports are still told, and why there is no more.
+    let session = line["sessions"][0]["id"].as_str().unwrap();
+    let transcripts = world.bare().parent().unwrap().join("transcripts");
+    std::fs::remove_file(transcripts.join(format!("{session}.jsonl"))).unwrap();
+    let line = world.wf(&["blame", "hello.txt:1"]);
+    assert_eq!(line["passage"], Value::Null, "{line}");
+    assert_eq!(line["not_found_in"][0]["why"], "no_transcript", "{line}");
+    assert_eq!(
+        line["sessions"][0]["reports"][0]["text"], "kept it to one word",
+        "{line}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -5589,6 +5689,13 @@ hang
         because: None,
     });
     assert!(client.author(workforce, finish).is_err());
+    // Transcripts are open to every member, so `wf blame` reads them in a session too: this one is
+    // refused only because it is no other device's.
+    let transcript = client.follow_transcript(workforce, session);
+    assert!(
+        matches!(&transcript, Err(ClientError::Failed(message)) if message.contains("is no copy")),
+        "{transcript:?}"
+    );
     let answer = client.answer_permission(workforce, session, 0, wf_harness::Permission::Allow);
     assert!(
         matches!(&answer, Err(ClientError::Failed(failure)) if failure.to_string().contains("only the principal")),
