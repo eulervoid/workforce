@@ -156,12 +156,17 @@ are included with `--archived`, and `wf task show` shows them in full, as it doe
 
 ```sh
 wf blame src/main.rs:42
+wf blame 3e8a1c4f                # the same for a commit, when the code is no longer there
 ```
 
 `wf blame` goes from a line of your checkout to the reason it was written: the commit and the task
 that brought it in, the reports and the submit note of the session that wrote it, and the passage of
 its transcript where it did, with the command that opens the transcript there. Agents use it too,
 before they change something whose reason is not clear.
+
+For code that is gone, find a commit that had or removed it with `git log -- <file>` and give that:
+`wf blame <commit>` tells the task it came from and the reports. Both work however the policy lets
+work land, also when the history does not name tasks.
 
 When it cannot tell all of it, it shows what it knows and says why it stopped: the commit was made
 outside wf, say, or the session ran on a machine that does not answer. Transcripts stay on the
