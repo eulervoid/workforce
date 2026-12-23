@@ -323,7 +323,11 @@ pub fn item_stats(stats: &ItemStats) -> String {
 }
 
 fn count(count: usize, one: &str, many: &str) -> String {
-    format!("{count} {}", if count == 1 { one } else { many })
+    format!(
+        "{} {}",
+        crate::text::count(count as u64),
+        if count == 1 { one } else { many }
+    )
 }
 
 /// `1.2M tokens`, `$4.12 estimated, 2 turns unreported`, `1h02m in turns`, `120 tool calls, 7
@@ -357,10 +361,13 @@ pub fn usage_stats(usage: &UsageStats) -> Vec<String> {
         ));
         let mut tool_calls = match usage.tool_calls {
             1 => "1 tool call".to_string(),
-            calls => format!("{calls} tool calls"),
+            calls => format!("{} tool calls", crate::text::count(calls)),
         };
         if usage.failed_tool_calls > 0 {
-            tool_calls.push_str(&format!(", {} failed", usage.failed_tool_calls));
+            tool_calls.push_str(&format!(
+                ", {} failed",
+                crate::text::count(usage.failed_tool_calls)
+            ));
         }
         parts.push(tool_calls);
     }

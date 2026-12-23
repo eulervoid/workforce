@@ -328,7 +328,7 @@ A summary of the workforce, and what to do next:
 $ wf status
 workforce "eulerforce" kjfllqz46iuxrcrez4e4kqnmvkuxdtbupjm7t3a5v5bno6qqniva
 members: @eulervoid (owner)
-events: 1274  heads: 1  pending: 0  agents: 4
+events: 1,274  heads: 1  pending: 0  agents: 4
 devices: namioka (this)
 daemon: running
 sessions: 2 live, 0 parked
