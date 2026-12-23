@@ -261,17 +261,19 @@ fn ctrl_c_in_the_editor_leaves_the_dashboard_open() {
     let sandbox = Sandbox::new();
     sandbox.run(&["init", "--name", "demo"]);
     let _daemon = BackgroundDaemon(&sandbox);
-    // An editor that takes ctrl+c as a key does, and ends with enter.
+    // An editor that shows the file, lives on after ctrl+c, and ends with enter. `cat` waits for
+    // ctrl+c, not the shell: a shell runs its trap only once `read` returns when the signal
+    // comes just before it, while `cat` ends by the signal whenever it comes.
     let editor = sandbox.root.path().join("editor");
     std::fs::write(
         &editor,
-        "trap 'echo interrupted' INT\necho editing\nuntil read line; do :; done\n",
+        "trap : INT\n/bin/cat \"$1\" -\necho interrupted\nuntil read line; do :; done\n",
     )
     .unwrap();
     let editor = format!("/bin/sh '{}'", editor.display());
     let mut dashboard = open_dashboard(&sandbox, &[("VISUAL", &editor)]);
     dashboard.press("n");
-    dashboard.wait_for("editing");
+    dashboard.wait_for("title = \"\"");
     dashboard.press("\x03");
     dashboard.wait_for("interrupted");
     dashboard.press("\n");
