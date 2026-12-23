@@ -1124,7 +1124,7 @@ async fn import_progress(
             run.session,
             crate::explain(&error)
         ),
-        Err(error) => tracing::warn!("session {}: {error}", run.session),
+        Err(error) => tracing::warn!("session {}: {}", run.session, crate::explain(&error)),
     }
 }
 

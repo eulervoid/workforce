@@ -202,7 +202,7 @@ async fn a_node_is_reached_at_each_address_it_names_while_another_socket_holds_i
         let alone = iroh::EndpointAddr::new(named.id).with_ip_addr(*ip);
         let result = laptop.sync_with(fixture.workforce(), alone).await;
         laptop.shutdown().await;
-        result.unwrap_or_else(|error| panic!("{ip}: {error}"));
+        result.unwrap_or_else(|error| panic!("{ip}: {}", wf_core::error_chain(&error)));
         assert_eq!(dialing.lock().state().tasks().count(), 1);
     }
 
