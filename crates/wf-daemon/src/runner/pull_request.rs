@@ -21,7 +21,6 @@ use wf_core::state::State;
 use wf_vcs::{Forge, ForgeError, GitCli, Landing, OriginPush, PullRequest, item_branch};
 
 use super::merge::{AutoMerge, Claiming, MergeProgress, MergeStep};
-use super::origin::FETCH_ORIGIN;
 use super::target::TargetAt;
 use super::{SessionError, blocking};
 use crate::machine_config::MergeSigningConfig;
@@ -147,18 +146,23 @@ impl PullRequests {
 }
 
 /// Follows the pull requests of a workforce in merge mode `origin` for as long as the daemon runs
-/// and its storage does: every [`FETCH_ORIGIN`] while there is work at the origin, and when the
+/// and its storage does: every [`Intervals::ask_origin`](crate::Intervals) while there is work at the origin, and when the
 /// work or the target changes in the log, as when the origin's target moved.
 pub(crate) async fn run_pull_requests(
     daemon: Weak<Daemon>,
     workforce: WorkforceId,
     loaded: Arc<Loaded>,
 ) {
-    let Some(mut halted) = daemon.upgrade().map(|strong| strong.halted.subscribe()) else {
+    let Some((mut halted, ask_origin)) = daemon.upgrade().map(|strong| {
+        (
+            strong.halted.subscribe(),
+            strong.launch.intervals.ask_origin,
+        )
+    }) else {
         return;
     };
     let mut heads = loaded.storage.watch_heads();
-    let mut ask = tokio::time::interval(FETCH_ORIGIN);
+    let mut ask = tokio::time::interval(ask_origin);
     ask.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut asked_for = None;
     loop {
@@ -229,7 +233,6 @@ pub(crate) async fn run_pull_requests(
 impl Daemon {
     /// The forge of the origin `repository`.
     fn forge(&self, repository: &RemoteUrl) -> Arc<dyn Forge> {
-        #[cfg(test)]
         if let Some(forge) = self.forge.get() {
             return Arc::clone(forge);
         }
@@ -653,8 +656,7 @@ mod tests {
         async fn with(merge_keys: &str, more: &str) -> Self {
             let mut scene = Scene::new().await;
             let forge = Arc::new(FakeForge::default());
-            let as_forge: Arc<dyn wf_vcs::Forge> = forge.clone();
-            assert!(scene.daemon.forge.set(as_forge).is_ok());
+            scene.daemon.use_forge(forge.clone());
             scene.tip_at_main().await;
             let origin = scene.origin_mode_with(None, merge_keys, more).await;
             Self {

@@ -5,7 +5,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Weak};
-use std::time::Duration;
 
 use wf_core::id::WorkforceId;
 use wf_core::identity::DeviceKey;
@@ -16,9 +15,6 @@ use wf_vcs::VcsError;
 use super::target::FetchedTarget;
 use super::{SessionError, blocking};
 use crate::{Daemon, Loaded};
-
-/// How often the targets of the origin are fetched. Nothing announces their moves.
-pub(super) const FETCH_ORIGIN: Duration = Duration::from_secs(60);
 
 /// The origin this device follows, with the targets work goes into: in merge mode `origin` on a
 /// device that meets `[merge] requires`, which are those with the credentials for it.
@@ -39,15 +35,21 @@ pub(super) fn followed_origin(state: &State, own: DeviceKey) -> Option<Followed>
     }
 }
 
-/// Fetches the targets of the origin of a workforce every [`FETCH_ORIGIN`], and at once when the
+/// Fetches the targets of the origin of a workforce every [`Intervals::ask_origin`](crate::Intervals), as nothing
+/// announces their moves, and at once when the
 /// policy names another origin or a task another target, for as long as the daemon runs and its
 /// storage does; after each fetch the follower of the targets runs.
 pub(crate) async fn run_origin(daemon: Weak<Daemon>, workforce: WorkforceId, loaded: Arc<Loaded>) {
-    let Some(mut halted) = daemon.upgrade().map(|strong| strong.halted.subscribe()) else {
+    let Some((mut halted, ask_origin)) = daemon.upgrade().map(|strong| {
+        (
+            strong.halted.subscribe(),
+            strong.launch.intervals.ask_origin,
+        )
+    }) else {
         return;
     };
     let mut heads = loaded.storage.watch_heads();
-    let mut fetch = tokio::time::interval(FETCH_ORIGIN);
+    let mut fetch = tokio::time::interval(ask_origin);
     fetch.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut fetched_from: Option<Followed> = None;
     loop {
