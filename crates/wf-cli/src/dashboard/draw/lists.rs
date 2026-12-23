@@ -9,6 +9,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use wf_core::graph::{HeldBy, Readiness};
 use wf_core::id::HashId;
+use wf_core::policy::BranchName;
 
 use super::chrome::button;
 use super::{KeysAt, SPINNER, Themed, accent, list_top, selection_bar, themed};
@@ -970,7 +971,7 @@ fn item_row_lines(
     } else {
         theme::id()
     };
-    let first = vec![
+    let mut first = vec![
         Span::raw(indent),
         themed(
             format!("{icon} "),
@@ -980,12 +981,18 @@ fn item_row_lines(
         Span::raw(" "),
         Span::raw(item.title.clone()),
     ];
+    first.extend(into_target(item.target.as_ref()));
     let mut right = annotations(app, item);
     if let (Some(column), Some(bundle)) = (bundle_column, &item.bundle) {
         right = column.spans(bundle, right);
     }
     let right = (!right.is_empty()).then(|| Line::from(right));
     row.lines(first, right, Vec::new())
+}
+
+/// ` → release` after the title of what goes into another target than the policy's.
+fn into_target(target: Option<&BranchName>) -> Option<Span<'static>> {
+    target.map(|target| Span::raw(format!(" → {target}")).themed(theme::text_dimmed()))
 }
 
 /// `✎ 2 drafts blocked 0/5 P2`: what the row of a task says at its right end.
@@ -1085,7 +1092,7 @@ fn share_cells<const PARTS: usize>(counts: [usize; PARTS]) -> [usize; PARTS] {
 /// state, how many of its tasks are finished, a bar of their states, and its priority.
 pub(super) fn bundle_row_lines(bundle: &BundleSummary, row: RowLines) -> Vec<Line<'static>> {
     let state = theme::bundle_state(bundle.state);
-    let first = vec![
+    let mut first = vec![
         themed(
             format!("{} ", render::bundle_state_icon(bundle.state)),
             state,
@@ -1094,6 +1101,7 @@ pub(super) fn bundle_row_lines(bundle: &BundleSummary, row: RowLines) -> Vec<Lin
         Span::raw(" "),
         Span::raw(bundle.title.clone()).themed(theme::text_bold()),
     ];
+    first.extend(into_target(bundle.target.as_ref()));
     let mut right = vec![themed(bundle.state.name(), state)];
     let total = bundle.progress.total();
     if total > 0 {

@@ -32,6 +32,7 @@ use jiff::Timestamp;
 use serde::Serialize;
 use wf_core::hlc::Hlc;
 use wf_core::identity::{Actor, AgentId, DeviceKey};
+use wf_core::policy::BranchName;
 use wf_core::resolve::MentionTarget;
 use wf_core::state::State;
 
@@ -106,6 +107,12 @@ pub fn device_label(state: &State, device: DeviceKey) -> String {
 
 pub fn timestamp_now() -> Timestamp {
     Timestamp::now()
+}
+
+/// `target` where it is another than the policy's: what every task goes into is not worth naming.
+fn not_the_policys(state: &State, target: &BranchName) -> Option<BranchName> {
+    let policy_target = &state.policy()?.policy.merge.target;
+    (target != policy_target).then(|| target.clone())
 }
 
 pub fn mention_view(state: &State, target: &MentionTarget) -> ActorView {

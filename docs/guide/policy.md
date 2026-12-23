@@ -202,7 +202,8 @@ waits for you.
 
 ## Merge
 
-`[merge] target` is the branch approved work is merged into, `main` by default. It must be a name
+`[merge] target` is the branch approved work is merged into, `main` by default, unless
+[its task or bundle names another](tasks.md#a-branch-other-than-main). It must be a name
 git accepts for a branch (`git check-ref-format --branch`), and must not start with `-`. `mode = "local"`
 merges in this repository; see [review-and-merge.md](review-and-merge.md#the-merge).
 

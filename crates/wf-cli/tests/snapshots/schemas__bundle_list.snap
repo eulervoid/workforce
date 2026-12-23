@@ -10,6 +10,7 @@ expression: "Envelope::new(view::bundle_list(state, true))"
       "title": "Sync",
       "state": "open",
       "priority": "P2",
+      "target": null,
       "progress": {
         "tasks": {
           "open": 1,

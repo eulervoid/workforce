@@ -706,8 +706,22 @@ never copied: a task that names none follows its bundle and the policy.
   dependency between two targets, which the fold keeps. So can a change of `[merge] target`, which
   moves every task that names no target, directly or by its bundle, and is not refused.
 
-Sessions, checks, merges and pull requests of a task use its target (section 10). *Not yet:* `wf` has
-no option to name one.
+Sessions, checks, merges and pull requests of a task use its target (section 10). `--target <branch>`
+names one for `wf task add` and `edit` and for `wf bundle add` and `edit`, `--no-target` takes it back,
+and the editor form has it as `target`.
+
+* **The branch has to be there.** Before `wf` writes an event that gives work to a target other than
+  the policy's (a task or bundle created with it, an edit that changes it, also by moving a task into a
+  bundle, a task that is opened), it looks for the branch: in the log, in `<wf>/git`, and in merge mode
+  `origin` at the origin (`git ls-remote`; an origin that cannot be asked refuses nothing). One that
+  only the checkout has is pushed to `<wf>/git` first (in merge mode `origin` it is refused, with the
+  `git push origin <branch>` to run). One that is nowhere is refused, with the command that creates it.
+  A session cannot see the principal's checkout, so there a branch that is only in it is refused too,
+  and the agent is told to ask for the push. This is a check of the CLI, not of the author: an event of
+  another device or an older `wf` can still name a branch that is missing (section 10).
+* **Where it shows.** `wf task show` and `list`, `wf bundle show` and `list` and the dashboard name the
+  target of a task or bundle where it is not the policy's (`target` in the JSON, else null), and `wf
+  status` lists those targets with how many unfinished tasks go into each (`other_targets`).
 
 ### Relations
 
@@ -1311,7 +1325,7 @@ conversation too.
   are a `vcs` enum with one variant, so jj can be added without a format change.
 * **wf's own repository.** Each device keeps a bare repository, `<wf>/git`, with only the
   targets (the policy's, and each branch that is the target of a task, below) and the task branches. Agent repositories take their alternates from it; imports, rebases, the check
-  worktree and merges work in it; in the principal's checkout wf only keeps the target in step, below,
+  worktree and merges work in it; in the principal's checkout wf only keeps the targets in step, below,
   and fetches for `wf task checkout`. `wf init`
   makes it: from the checkout it is run in (when that is a git repository) it starts with the target
   and the `wf/*` branches the checkout has, and takes the checkout's own `user.*` and signing config,
@@ -1323,7 +1337,9 @@ conversation too.
   cannot carry another branch into `<wf>/git`, and fetches the target alone (`remote.wf.fetch =
   +refs/heads/<target>:refs/remotes/wf/<target>`), as git fails a fetch that asks for a task branch
   the daemon deletes at that moment; a remote that fetches every branch, as `git remote add` sets
-  it up, is changed to this when wf next moves the target between the two (below). Merged work comes in
+  it up, is changed to this when wf next moves a target between the two (below). This config is about
+  the policy's target alone: wf sets no upstream for another, which may have one at the origin, and
+  moves it by naming the branch and both repositories. Merged work comes in
   with `git pull`, and the principal's own commits on the target go out with `git push`, taken only as
   a fast-forward (`receive.denyNonFastForwards`; `receive.autogc` is off, as the daemon never packs or
   prunes). The merge moves the target by compare-and-swap, so a push that landed first is not
@@ -1332,29 +1348,36 @@ conversation too.
   removes), or empty. `wf task checkout` fetches the commit from `wf` by its id
   before it checks the work out.
 * **The checkout follows `<wf>/git`.** The CLI, never the daemon, which does not know the checkout,
-  compares the checkout's target with `<wf>/git`'s directly, without a fetch, and moves whichever is
+  compares each target in the checkout with `<wf>/git`'s directly, without a fetch, and moves whichever is
   behind where the other fast-forwards it, never inside a session. Behind: every command run in the
-  checkout, and the dashboard when the standing it shows changes, fast-forwards the checkout's target,
+  checkout, and the dashboard when the standing it shows changes, fast-forwards the checkout's branch,
   with `git merge --ff-only` when it is checked out (which refuses to touch uncommitted changes), and
   otherwise by a fetch into the branch, which only fast-forwards and refuses a branch another worktree
   has checked out or is rebasing. Ahead: `wf task add`, `wf task open`, `wf session start`, and the
   dashboard when it starts or opens a task, push it to `<wf>/git`, unforced, which the daemon writes
-  as `TargetMoved` like any push. Either keeps `wf/<target>` in step and is said in one line
+  as `TargetMoved` like any push; a target in use that `<wf>/git` and the log lack is pushed as a new
+  branch. Either keeps `wf/<target>` in step and is said in one line
   (`main: pushed 2 commits to wf`). Diverged, a move that failed, and ahead for the other commands:
-  every command warns on stderr (not with `--json`), `wf status` has a `target:` line with the git
-  command to run, and so does the dashboard's header; behind is only a hint there. In merge mode
+  every command warns on stderr (not with `--json`), `wf status` has a `target:` line for each with the
+  git command to run (`checkout_targets` in the JSON), and so does the dashboard's header; behind is only a
+  hint there. In merge mode
   `origin` nothing pushes the checkout's target to `wf`, which follows the origin (below): ahead
   only warns, and the commands named push to and rebase onto `origin` (`git push origin main`). Nothing rebases,
   merges or force-pushes the principal's work. No machine config turns it off: it only does what
   `git pull --ff-only` and `git push` would, and what it cannot do it leaves as it was.
+
+  The targets it follows are those in use (below), whichever branch is checked out, and every other
+  branch the log has a move of: that one is only fast-forwarded, so that the merge that finished its
+  last task comes in, and is neither pushed nor warned of, as no agent starts from it. A branch that
+  is no target is never looked at, and one the checkout does not have is not made there.
 * **A target per task.** Work on a task starts at the tip of the task's target (section 8), its
   submission is rebased onto it, and its diff, checks, merge and pull request are against it; "the
   target" of a task means that one below. The **targets in use** are the policy's and those of the
   tasks that are not finished: the daemon follows each on its own ([the target is a chain in the
   log](#the-target-is-a-chain-in-the-log)), so one that is missing, rewritten or moving holds up no
-  other. The principal brings a target other than the policy's into `<wf>/git` by a push that names it,
-  `git push wf release`. A target no longer in use keeps its branch, and is followed again once a
-  task needs it. The principal's checkout and its remote `wf` follow the policy's target alone.
+  other. `wf` pushes a target other than the policy's from the checkout to `<wf>/git` when a task or
+  bundle names it (section 8, Target); `git push wf release` does the same by hand. A target
+  no longer in use keeps its branch, and is followed again once a task needs it.
 * One branch per task, `wf/<task>`, where `<task>` is the first 12 characters of the task id, and one
   **agent repository** per task, `<wf>/repos/<task>`: a repository of the agent's own, outside the
   principal's. Its `objects/info/alternates` points at `<wf>/git/objects`, it has no
@@ -2659,9 +2682,10 @@ wf [--item <item>]                                  # the dashboard at a termina
 wf init | status [--refold] | stats [agents | items] | members | log [--follow] [--item] | export | import [--resign [--other-devices-stopped]] <file>
 wf rename <name>                                    # owners
 wf policy show | edit | apply <file> | preset <barebones|simple|automated>
-wf task add [--draft] [--bundle <bundle>] [--depends-on <task>]... | list [--sort priority|created|merged|state] [--group-by bundle|state|readiness|label|priority] | search <word>... | show | edit | link | check | archive | unarchive | diff | checkout | path
+wf task add [--draft] [--bundle <bundle>] [--target <branch>] [--depends-on <task>]... | list [--sort priority|created|merged|state] [--group-by bundle|state|readiness|label|priority] | search <word>... | show | edit | link | check | archive | unarchive | diff | checkout | path
+wf task edit <task> [--target <branch> | --no-target]       # as wf bundle edit; and the flags of add
 wf task open | draft | review | done | cancel <task>...     # [--note]
-wf bundle add [--draft] | list | show | edit | archive | unarchive
+wf bundle add [--draft] [--target <branch>] | list | show | edit | archive | unarchive
 wf bundle open | draft | done | cancel <bundle>             # [--note]
 wf hold [--device [<device>]] [--note <text>] [--stop] | resume [--device [<device>]]
 wf comment <item> [<text>] [--block | --request-change] [--resolve <c>... | --resolve-blockers |

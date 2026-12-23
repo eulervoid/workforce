@@ -219,7 +219,7 @@ pub(super) fn snapshot() -> Snapshot {
         }],
         awaiting_commits: Vec::new(),
         devices: Vec::new(),
-        checkout_target: None,
+        checkout_targets: Vec::new(),
         in_view: None,
         items: Vec::new(),
         bundles: Vec::new(),
@@ -495,6 +495,7 @@ pub(super) fn item_row(seed: u8, title: &str, state: ShownState) -> ItemSummary 
         labels: Vec::new(),
         steps: None,
         bundle: None,
+        target: None,
         archived: false,
     }
 }

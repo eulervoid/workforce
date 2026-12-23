@@ -9,6 +9,7 @@ use wf_core::graph::DependencyGraph;
 use wf_core::id::{BundleId, HashId};
 use wf_core::identity::DeviceKey;
 use wf_core::item::{Bundle, BundleState, Priority, TaskEntry};
+use wf_core::policy::BranchName;
 use wf_core::shown::ShownState;
 use wf_core::state::State;
 use wf_daemon::MachineFaults;
@@ -99,6 +100,8 @@ pub struct BundleSummary {
     pub title: String,
     pub state: BundleState,
     pub priority: Option<Priority>,
+    /// The target of its tasks that name none of their own; `None` where that is the policy's.
+    pub target: Option<BranchName>,
     pub progress: ProgressView,
     pub archived: bool,
 }
@@ -109,6 +112,9 @@ pub fn bundle_summary(state: &State, bundle: &Bundle) -> BundleSummary {
         title: bundle.title().to_string(),
         state: bundle.state(),
         priority: bundle.priority(),
+        target: bundle
+            .target()
+            .and_then(|target| super::not_the_policys(state, target)),
         progress: progress(state, bundle.id()),
         archived: bundle.item().archived_at().is_some(),
     }

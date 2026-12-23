@@ -1,7 +1,7 @@
 use std::fmt::Write;
 
 use super::activity::activity;
-use super::item::{body, bundle_state_icon, bundle_state_label, bundle_tasks};
+use super::item::{body, bundle_state_icon, bundle_state_label, bundle_tasks, into_target};
 use super::table::table;
 use super::text::*;
 use crate::rendered::RenderedText;
@@ -49,7 +49,7 @@ pub fn bundle_list(bundles: &[BundleSummary]) -> String {
             bundle.priority.map_or_else(String::new, |priority| {
                 paint(theme::priority(priority), priority)
             }),
-            bundle.title.clone(),
+            format!("{}{}", bundle.title, into_target(bundle.target.as_ref())),
             progress_label(&bundle.progress),
         ]);
     }
@@ -90,6 +90,9 @@ pub fn bundle_detail_for(
         theme::text_dimmed(),
         progress_label(&summary.progress),
     ));
+    if let Some(target) = &summary.target {
+        status.push(paint(theme::text_dimmed(), format!("target={target}")));
+    }
     line(format!("  {}", status.join(" ")), "  ");
     line(
         format!(
@@ -167,6 +170,7 @@ mod tests {
             labels: Vec::new(),
             steps: Some(StepsView { done: 3, total: 3 }),
             bundle: None,
+            target: None,
             archived: false,
         }
     }
@@ -179,6 +183,7 @@ mod tests {
                 title: "ACP v2 loose ends".to_string(),
                 state: BundleState::Open,
                 priority: None,
+                target: None,
                 progress: ProgressView {
                     tasks: [(ShownState::Done, 2)].into(),
                     steps: None,

@@ -314,7 +314,8 @@ As it refreshes, the dashboard fast-forwards your checkout's `main` to the work 
 repository, and when it starts or opens an item it pushes the commits of yours that wf's lacks; the
 line of what it did says so, `main: pushed 2 commits to wf`. What it cannot do the header says beside
 the name: `⚠ main 3 ahead of wf: git push wf main`, how to rebase when the two have diverged, or a
-dimmed `main 2 behind wf: git pull` when uncommitted changes keep `main` from moving. See
+dimmed `main 2 behind wf: git pull` when uncommitted changes keep `main` from moving. It does the same
+for the other branches that tasks have as their target, whose rows name it: `Fix the crash → release/1.2`. See
 [The merge](review-and-merge.md#the-merge).
 
 ### Focus
@@ -393,7 +394,8 @@ counts as parked, not as live.
 `wf status` first fast-forwards your checkout's `main` to merged work, as every command does. Under the
 workforce, a `target:` line says when your checkout's `main` and wf's still differ, with the git
 command that fixes it: `git push wf main` when yours has commits agents cannot see, `git pull` when
-uncommitted changes keep it behind. See [The merge](review-and-merge.md#the-merge).
+uncommitted changes keep it behind. Each other target of unfinished tasks gets such a line too, and an
+`other targets:` line counts the tasks that go into each: `other targets: release/1.2 (2 tasks)`. See [The merge](review-and-merge.md#the-merge).
 
 ## `wf log`
 

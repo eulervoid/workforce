@@ -28,6 +28,7 @@ expression: "Envelope::new(&detail)"
       "state": "open",
       "priority": "P2"
     },
+    "target": null,
     "archived": false,
     "body": [
       {

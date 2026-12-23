@@ -275,10 +275,10 @@ pub(crate) fn target_refspec(target: &str) -> String {
     format!("+refs/heads/{target}:refs/remotes/{REMOTE}/{target}")
 }
 
-/// Makes the remote `wf` of the checkout at `checkout` fetch `target` alone if it fetches every
-/// branch, as git sets up a remote by default: one added by hand or by an earlier wf. A checkout
-/// without the remote, or with another refspec, stays as it is.
-pub(crate) fn fetch_target_only(checkout: &Path, target: &str) -> Result<(), VcsError> {
+/// Makes the remote `wf` of the checkout at `checkout` fetch `target`, the policy's, alone if it
+/// fetches every branch, as git sets up a remote by default: one added by hand or by an earlier wf.
+/// A checkout without the remote, or with another refspec, stays as it is.
+pub fn fetch_target_only(checkout: &Path, target: &str) -> Result<(), VcsError> {
     let every_branch = format!("+refs/heads/*:refs/remotes/{REMOTE}/*");
     let found = crate::git::spawn(checkout, &[], ["config", "--local", "--get-all", FETCH_KEY])?;
     if found.stdout.trim_end() == every_branch {
@@ -553,7 +553,7 @@ mod tests {
     }
 
     #[test]
-    fn a_checkout_that_fetched_every_branch_fetches_the_target_alone_once_wf_moved_its_target() {
+    fn a_checkout_that_fetched_every_branch_is_made_to_fetch_the_target_alone() {
         let (repo, item_branch) = checkout_with_branches();
         let checkout = repo.directory();
         let path = repo.root.path().join("wf-git");
@@ -561,8 +561,7 @@ mod tests {
         // As an earlier wf, or `git remote add` by hand, set it up.
         let every_branch = "+refs/heads/*:refs/remotes/wf/*";
         git_in(&checkout, &["config", "remote.wf.fetch", every_branch]);
-        bare_commit(&path, "main", "first.txt");
-        crate::fast_forward_target(&checkout, &path, "main").unwrap();
+        fetch_target_only(&checkout, "main").unwrap();
 
         let merged = bare_commit(&path, "main", "second.txt");
         make_unreadable(&path, &item_branch);

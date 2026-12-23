@@ -2073,7 +2073,7 @@ fn the_checkout_and_wfs_repository_follow_each_other_where_one_fast_forwards_the
     );
     let tip = |directory: &std::path::Path| git_in(directory, &["rev-parse", "main"]);
     assert_eq!(stderr(&["task", "list"]), "");
-    assert!(wf.json(&["status"])["checkout_target"].is_null());
+    assert!(wf.json(&["status"])["checkout_targets"] == serde_json::json!([]));
 
     // Ahead: commands that start no agent warn, those that lead to one push.
     commit("own.txt", "own\n");
@@ -2171,6 +2171,182 @@ fn the_checkout_and_wfs_repository_follow_each_other_where_one_fast_forwards_the
     assert_eq!((tip(&wf.repository), tip(&bare)), (checkout_tip, bare_tip));
 }
 
+/// A branch the principal makes in the checkout becomes a target by naming it.
+#[test]
+fn a_target_that_a_task_names_is_taken_from_the_checkout_and_followed_both_ways() {
+    use wf_vcs::testing::{git_in, init_repository};
+
+    let wf = Sandbox::new();
+    init_repository(&wf.repository);
+    wf.run(&["init", "--name", "demo"]);
+    let git = |args: &[&str]| git_in(&wf.repository, args);
+    let stderr = |args: &[&str]| {
+        let output = common::output(&mut wf.command(args));
+        assert!(output.status.success(), "wf {args:?} failed");
+        String::from_utf8(output.stderr).unwrap()
+    };
+    let (_, workforce) = wf_cli::workspace::require_workforce(&wf.repository).unwrap();
+    let bare = wf_vcs::bare_repository(
+        &wf_daemon::DataDir::new(wf.data.join("workforce")).workforce(&workforce),
+    );
+    let branches = || git_in(&bare, &["branch", "--format=%(refname:short)"]);
+    let tip = |directory: &std::path::Path| git_in(directory, &["rev-parse", "release"]);
+    let commit_on_release = |name: &str| {
+        git(&["switch", "--quiet", "release"]);
+        git(&["commit", "--quiet", "--allow-empty", "-m", name]);
+        git(&["switch", "--quiet", "main"]);
+    };
+
+    // One that is nowhere is refused, and no task is there.
+    let refused = wf.fail(&["task", "add", "--title", "Fix", "--target", "release"]);
+    assert!(refused.contains("there is no branch release"), "{refused}");
+    assert!(refused.contains("git branch release <commit>"), "{refused}");
+    wf.fail(&["bundle", "add", "--title", "Fixes", "--target", "release"]);
+    assert_eq!(wf.json(&["task", "list"]).as_array().unwrap().len(), 0);
+    assert_eq!(wf.json(&["bundle", "list"]).as_array().unwrap().len(), 0);
+
+    git(&["branch", "release"]);
+    git(&["branch", "private"]);
+    git(&["config", "branch.release.remote", "origin"]);
+    git(&["config", "branch.release.merge", "refs/heads/release"]);
+    let config = || git(&["config", "--local", "--list"]);
+    let configured = config();
+    assert_eq!(stderr(&["task", "list"]), "", "it is no target yet");
+    assert_eq!(
+        stderr(&["task", "add", "--title", "Fix", "--target", "release"]),
+        "release: pushed to wf, as a new branch\n"
+    );
+    assert_eq!(branches(), "main\nrelease");
+
+    let listed = wf.json(&["task", "list"]);
+    let fix = listed[0]["id"].as_str().unwrap().to_string();
+    assert_eq!(listed[0]["target"], "release");
+    assert!(wf.run(&["task", "list"]).contains("Fix → release"));
+    let shown = wf.run(&["task", "show", short(&fix)]);
+    assert!(shown.contains("target=release"), "{shown}");
+    let status = wf.run(&["status"]);
+    assert!(
+        status.contains("other targets: release (1 task)\n"),
+        "{status}"
+    );
+    let plain = wf.add(&["--title", "Plain", "--target", "main"]);
+    let shown = wf.run(&["task", "show", short(&plain)]);
+    assert!(!shown.contains("target="), "the policy's: {shown}");
+
+    // Ahead: a command that starts no agent warns, one that leads to one pushes.
+    commit_on_release("first");
+    let warned = stderr(&["task", "list"]);
+    assert!(
+        warned.starts_with("warning: release here has 1 commit"),
+        "{warned}"
+    );
+    assert!(warned.ends_with("`git push wf release`\n"), "{warned}");
+    assert_eq!(
+        stderr(&["task", "open", short(&fix)]),
+        "release: pushed 1 commit to wf\n"
+    );
+    assert_eq!(tip(&bare), tip(&wf.repository));
+
+    // Behind, though another branch is checked out.
+    git(&["branch", "--quiet", "--force", "release", "release~1"]);
+    assert_eq!(
+        stderr(&["task", "list"]),
+        "release: fast-forwarded 1 merged commit from wf\n"
+    );
+    assert_eq!(tip(&bare), tip(&wf.repository));
+
+    // Diverged: the command does not rebase what is checked out onto it.
+    git(&["branch", "--quiet", "--force", "release", "release~1"]);
+    commit_on_release("other");
+    let warned = stderr(&["task", "list"]);
+    assert!(
+        warned.contains("`git switch release && git pull --rebase wf release`"),
+        "{warned}"
+    );
+    git(&["branch", "--quiet", "--force", "release", "wf/release"]);
+
+    // Once nothing goes into it, it is the principal's own again.
+    wf.run(&["task", "edit", short(&fix), "--no-target"]);
+    assert!(wf.json(&["task", "show", short(&fix)])["target"].is_null());
+    commit_on_release("private again");
+    assert_eq!(stderr(&["task", "add", "--title", "Other"]), "");
+    assert_ne!(tip(&bare), tip(&wf.repository));
+
+    // A bundle gives it to its tasks, and the branch is brought up to date.
+    assert_eq!(
+        stderr(&["bundle", "add", "--title", "Fixes", "--target", "release"]),
+        "release: pushed 1 commit to wf\n"
+    );
+    let bundle = wf.json(&["bundle", "list"])[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    wf.run(&["task", "edit", short(&fix), "--bundle", short(&bundle)]);
+    assert_eq!(wf.json(&["task", "show", short(&fix)])["target"], "release");
+    let shown = wf.run(&["bundle", "show", short(&bundle)]);
+    assert!(shown.contains("target=release"), "{shown}");
+    wf.run(&["bundle", "edit", short(&bundle), "--no-target"]);
+    assert!(wf.json(&["task", "show", short(&fix)])["target"].is_null());
+
+    // A branch that went away since keeps its task from being opened.
+    let gone = wf.add(&["--title", "Gone", "--target", "release", "--draft"]);
+    // Not `branch --delete`, which takes the upstream along.
+    git(&["update-ref", "-d", "refs/heads/release"]);
+    git_in(
+        &bare,
+        &["branch", "--quiet", "--delete", "--force", "release"],
+    );
+    let refused = wf.fail(&["task", "open", short(&gone)]);
+    assert!(refused.contains("there is no branch release"), "{refused}");
+    assert_eq!(
+        wf.json(&["task", "show", short(&gone)])["state"],
+        "draft",
+        "nothing moved"
+    );
+    git(&["branch", "--quiet", "release"]);
+    assert_eq!(
+        stderr(&["task", "open", short(&gone)]),
+        "release: pushed to wf, as a new branch\n"
+    );
+
+    // Nothing of this touched the upstream, or sent another branch along.
+    assert_eq!(config(), configured);
+    git(&["switch", "--quiet", "private"]);
+    git(&["commit", "--quiet", "--allow-empty", "-m", "private"]);
+    git(&["push", "--quiet", "wf"]);
+    assert_eq!(branches(), "main\nrelease");
+}
+
+/// Work goes into the checkout's branch also with the merge that finishes its last task.
+#[test]
+fn the_last_merge_into_a_target_still_reaches_the_checkout() {
+    use wf_core::session::CommitId;
+    use wf_core::testing::{into_target, target_moved};
+    use wf_vcs::testing::{git_in, init_repository};
+
+    let wf = Sandbox::new();
+    init_repository(&wf.repository);
+    wf.run(&["init", "--name", "demo"]);
+    git_in(&wf.repository, &["branch", "release"]);
+    let fix = wf.add(&["--title", "Fix", "--target", "release"]);
+    let (_, workforce) = wf_cli::workspace::require_workforce(&wf.repository).unwrap();
+    let bare = wf_vcs::bare_repository(
+        &wf_daemon::DataDir::new(wf.data.join("workforce")).workforce(&workforce),
+    );
+    let start = git_in(&bare, &["rev-parse", "release"]);
+    let start = CommitId::Git(start.parse().unwrap());
+    wf.author(into_target(target_moved(start, start), "release"));
+    wf.run(&["task", "done", short(&fix)]);
+    let merged = git_in(
+        &wf.repository,
+        &["commit-tree", "main^{tree}", "-p", "main", "-m", "merged"],
+    );
+    let refspec = format!("{merged}:refs/heads/release");
+    git_in(&wf.repository, &["push", "--quiet", "wf", &refspec]);
+    wf.run(&["task", "list"]);
+    assert_eq!(git_in(&wf.repository, &["rev-parse", "release"]), merged);
+}
+
 /// In merge mode `origin` wf's repository follows the origin: the checkout's commits go to the
 /// origin, so nothing pushes them to `wf`, and the hints say `origin`.
 #[test]
@@ -2235,6 +2411,26 @@ fn in_merge_mode_origin_the_checkout_is_not_pushed_to_wf_and_the_hints_say_origi
         warned.contains("`git pull --rebase origin main`"),
         "{warned}"
     );
+
+    // A task's own target has to be at the origin, where the principal pushes it.
+    let into_release = ["task", "add", "--title", "Fix", "--target", "release"];
+    let refused = wf.fail(&into_release);
+    assert!(
+        refused.contains("git branch release <commit> && git push origin release"),
+        "{refused}"
+    );
+    git_in(&wf.repository, &["branch", "release"]);
+    let refused = wf.fail(&into_release);
+    assert!(
+        refused.contains("no branch release at the origin"),
+        "{refused}"
+    );
+    assert!(refused.contains("git push origin release"), "{refused}");
+    let origin = origin.to_str().unwrap();
+    git_in(&wf.repository, &["push", "--quiet", origin, "release"]);
+    wf.run(&into_release);
+    let branches = git_in(&bare, &["branch", "--format=%(refname:short)"]);
+    assert_eq!(branches, "main", "the daemon brings it from the origin");
 }
 
 #[test]
@@ -2354,14 +2550,14 @@ fn a_fork_starts_with_the_repository_of_its_parent_and_the_checkout_pushes_to_it
     wf.run(&["init", "--name", "demo"]);
     let fork = wf.json(&["fork"]);
     let child: wf_core::id::WorkforceId = fork["workforce"].as_str().unwrap().parse().unwrap();
-    assert!(wf.json(&["status"])["checkout_target"].is_null());
+    assert!(wf.json(&["status"])["checkout_targets"] == serde_json::json!([]));
 
     std::fs::write(wf.repository.join("own.txt"), "own\n").unwrap();
     git_in(&wf.repository, &["add", "own.txt"]);
     git_in(&wf.repository, &["commit", "--quiet", "-m", "own"]);
-    assert!(!wf.json(&["status"])["checkout_target"].is_null());
+    assert!(wf.json(&["status"])["checkout_targets"] != serde_json::json!([]));
     git_in(&wf.repository, &["push", "--quiet", "wf", "main"]);
-    assert!(wf.json(&["status"])["checkout_target"].is_null());
+    assert!(wf.json(&["status"])["checkout_targets"] == serde_json::json!([]));
     let bare = wf_vcs::bare_repository(
         &wf_daemon::DataDir::new(wf.data.join("workforce")).workforce(&child),
     );

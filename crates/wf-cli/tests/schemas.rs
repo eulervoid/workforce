@@ -200,11 +200,14 @@ fn events_and_status() {
                 waiting_on_you: 0,
                 refolded: false,
                 caches: None,
-                checkout_target: view::CheckoutTarget::new(
+                checkout_targets: view::CheckoutTarget::new(
                     "main",
+                    view::TargetNamedBy::Policy,
                     wf_vcs::TargetStanding::Behind { commits: 2 },
                     wf_vcs::Upstream::Wf
-                ),
+                )
+                .into_iter()
+                .collect(),
                 inbox: &scenario.state.inbox(scenario.principal),
                 gh: Some(view::GhProblem::NotLoggedIn),
             }
@@ -271,7 +274,7 @@ fn a_pull_request_at_the_origin() {
             waiting_on_you: 1,
             refolded: false,
             caches: None,
-            checkout_target: None,
+            checkout_targets: Vec::new(),
             gh: None,
         },
     );

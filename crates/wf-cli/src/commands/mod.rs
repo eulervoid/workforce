@@ -136,7 +136,17 @@ pub fn run(cli: Cli, data: DataDir, cwd: &Path) -> anyhow::Result<()> {
     let movable = if matches!(
         &command,
         Command::Task(TaskCommand::Add(_) | TaskCommand::Open(_))
-            | Command::Bundle(BundleCommand::Open(_))
+            | Command::Task(TaskCommand::Edit(TaskEditArgs {
+                target: Some(_),
+                ..
+            }))
+            | Command::Bundle(
+                BundleCommand::Open(_)
+                    | BundleCommand::Edit(BundleEditArgs {
+                        target: Some(_),
+                        ..
+                    })
+            )
             | Command::Session(SessionCommand::Start(_))
     ) {
         Movable::Both
@@ -173,7 +183,7 @@ pub fn run(cli: Cli, data: DataDir, cwd: &Path) -> anyhow::Result<()> {
         Command::Harness(HarnessCommand::Models { harness }) => harness::models(json, &harness),
         Command::Status { refold } => {
             let workspace = Workspace::open(data, cwd, refold)?;
-            let checkout_target = follow_target(json, &workspace, Movable::Checkout);
+            let checkout_targets = follow_targets(json, &workspace, Movable::Checkout);
             let machine_faults = workspace.machine_faults()?;
             let merges = workspace.merges()?;
             let waiting_on_you = view::waiting_on_you(
@@ -198,7 +208,7 @@ pub fn run(cli: Cli, data: DataDir, cwd: &Path) -> anyhow::Result<()> {
                 waiting_on_you,
                 refolded: refold,
                 caches: workspace.cache_usage()?,
-                checkout_target,
+                checkout_targets,
                 inbox: &workspace.state().inbox(workspace.principal()),
                 gh: gh_problem(workspace.state(), workspace.device_key()),
             };
@@ -325,36 +335,58 @@ fn adopt_target(
 }
 
 /// The workforce of the working directory, for the commands that read or write its log, with the
-/// target of the principal's checkout and wf's brought in step as `movable` lets it. When the
-/// checkout still has commits on the target that agents cannot see, one line on stderr says so;
-/// never with `--json`, and never in a session.
+/// targets of the principal's checkout and wf's brought in step as `movable` lets it. When the
+/// checkout still has commits on one that agents cannot see, a line on stderr says so; never with `--json`, and never in a session.
 fn open(json: bool, movable: Movable, data: DataDir, cwd: &Path) -> anyhow::Result<Workspace> {
     let workspace = Workspace::open(data, cwd, false)?;
-    let apart = follow_target(json, &workspace, movable);
-    if !json && let Some(target) = apart.filter(|target| target.warns()) {
-        anstream::eprintln!(
-            "{} {target}",
-            render::paint(crate::theme::warning(), "warning:")
-        );
+    for apart in follow_targets(json, &workspace, movable) {
+        warn_apart(json, &apart);
     }
     Ok(workspace)
 }
 
-/// Brings the target of the principal's checkout and wf's in step as `movable` lets it, says on
-/// stderr what moved, unless with `--json`, and returns how they still stand apart.
-fn follow_target(
+/// Warns on stderr of commits that agents cannot see, unless with `--json`.
+fn warn_apart(json: bool, apart: &view::CheckoutTarget) {
+    if !json && apart.warns() {
+        anstream::eprintln!(
+            "{} {apart}",
+            render::paint(crate::theme::warning(), "warning:")
+        );
+    }
+}
+
+/// Brings the targets of the principal's checkout and wf's in step as `movable` lets it, says on
+/// stderr what moved, unless with `--json`, and returns how the others still stand apart.
+fn follow_targets(
     json: bool,
     workspace: &Workspace,
     movable: Movable,
-) -> Option<view::CheckoutTarget> {
-    match workspace.follow_target(movable)? {
-        view::TargetFollowed::Moved(moved) => {
-            if !json {
-                anstream::eprintln!("{moved}");
+) -> Vec<view::CheckoutTarget> {
+    workspace
+        .follow_targets(movable)
+        .into_iter()
+        .filter_map(|followed| match followed {
+            view::TargetFollowed::Moved(moved) => {
+                say_moved(json, &moved);
+                None
             }
-            None
-        }
-        view::TargetFollowed::Apart(apart) => Some(apart),
+            view::TargetFollowed::Apart(apart) => Some(apart),
+        })
+        .collect()
+}
+
+fn say_moved(json: bool, moved: &view::CheckoutMove) {
+    if !json {
+        anstream::eprintln!("{moved}");
+    }
+}
+
+/// Says on stderr what [`Workspace::bring_target_of`] did, unless with `--json`.
+fn say_brought(json: bool, brought: Option<view::TargetFollowed>) {
+    match brought {
+        Some(view::TargetFollowed::Moved(moved)) => say_moved(json, &moved),
+        Some(view::TargetFollowed::Apart(apart)) => warn_apart(json, &apart),
+        None => {}
     }
 }
 

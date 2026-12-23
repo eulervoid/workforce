@@ -141,8 +141,8 @@ changes from another step still under way waits with it.
 
 ## The merge
 
-Once the last step approves, the daemon merges the reviewed commit into the target branch of the
-policy, `main` by default. It builds the merge commit,
+Once the last step approves, the daemon merges the reviewed commit into the target branch: the
+policy's, `main` by default, or the one [the task or its bundle names](tasks.md#a-branch-other-than-main). It builds the merge commit,
 `Merge #k3f7ab: Parse durations in policy`, in wf's own repository and moves the branch there. Then it
 removes the agent's repository and the item's `wf/<item>` branch, and the item is done; what depended on
 it can start.
@@ -166,6 +166,12 @@ follow each other on their own, where one fast-forwards the other:
 * **Diverged**, each has commits the other lacks: nothing moves, and every command warns, as your
   push would be refused. Rebase onto `wf/main`, `git pull --rebase wf main`, then push.
 
+The same goes for every other branch that unfinished tasks have as their target, checked out or not;
+the messages name it: `release/1.2: pushed 1 commit to wf`. Once no unfinished task goes into it, wf
+still brings its last merges into your checkout, and leaves commits of yours on it alone. wf sets no
+upstream for such a branch, so one it has at your origin stays; to pull or push it by hand, name it,
+as in `git push wf release/1.2`.
+
 wf never forces a push, nor rebases or merges your work: anything but a fast-forward is yours to do.
 It compares the two directly, without a fetch, as `wf/main` in your checkout may be stale, and leaves
 your checkout alone inside a session. With `--json` it says nothing of what moved, and warns of
@@ -176,12 +182,12 @@ git pull                         # brings in what the daemon merged into main
 git push                         # sends your own commits on main to wf's repository
 ```
 
-The remote `wf` fetches `main` only, so your checkout has no `wf/<item>` branches: look at an item's
+The remote `wf` fetches `main` only, and a plain `git push wf` pushes `main` only, so your checkout has no `wf/<item>` branches: look at an item's
 work with `wf task diff` or `wf task checkout`.
 
 Your pushes are taken only as fast-forwards: a push that rewrites `main` is refused, as wf's merges
-build on it; see [machines.md](machines.md#rewriting-the-target) for a rewrite you mean. If your push and a merge cross, the daemon merges again on top of yours. Your other
-branches are never sent to wf's repository, and nothing in it is pushed anywhere. The merge commit is
+build on it; see [machines.md](machines.md#rewriting-the-target) for a rewrite you mean. If your push
+and a merge cross, the daemon merges again on top of yours. Your branches that are no target are never sent to wf's repository, and nothing in it is pushed anywhere. The merge commit is
 made and signed as the git config of wf's repository and of your account say (`wf init` copied your
 checkout's `user.name`, `user.email` and signing config into it; `git -C ~/.local/share/workforce/<workforce
 id>/git config` changes them); see `merge_signing` in [machine-config.md](machine-config.md#commits-and-signatures).

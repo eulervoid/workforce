@@ -201,7 +201,8 @@ impl World {
         commit
     }
 
-    /// A task whose work goes into `target`, which `wf task add` cannot name.
+    /// A task whose work goes into `target`, whether or not there is such a branch, which `wf task
+    /// add` refuses.
     fn add_into(&self, target: &str, title: &str) -> String {
         let (mut client, workforce) = self.principal_client();
         client
@@ -6430,6 +6431,36 @@ async fn a_merge_into_one_target_leaves_the_approved_work_of_another_checked() {
     assert_eq!(runs(&check_runs), 2, "nothing is checked again");
     assert_eq!(git_in(&world.bare(), &["rev-parse", "main^1"]), main);
     assert_eq!(git_in(&world.bare(), &["rev-parse", "release"]), release);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn work_starts_from_and_merges_into_the_checkouts_branch_that_a_task_names() {
+    let script = "\
+sh \"$WF_BIN\" task add --draft --title Later --target nowhere 2> \"$XDG_DATA_HOME/refused\" || true
+sh \"$WF_BIN\" task add --draft --title Next --target release
+sh echo hi > hello.txt && git add hello.txt && git commit -q -m \"add hello\"
+wf work submit
+";
+    let world = World::new(script).await;
+    let repository = &world.wf.repository;
+    git_in(repository, &["branch", "release"]);
+    let item = world
+        .wf
+        .add(&["--title", "Add hello", "--target", "release"]);
+    start_session(&world, &item);
+    world
+        .wait("the merge", |world| world.item(&item)["state"] == "done")
+        .await;
+    let refused = std::fs::read_to_string(world.wf.data.join("refused")).unwrap();
+    assert!(refused.contains("there is no branch nowhere"), "{refused}");
+    assert!(refused.contains("ask your principal"), "{refused}");
+    let next = world.wf(&["task", "list", "--state", "draft"]);
+    assert_eq!(next[0]["title"], "Next", "{next}");
+    assert_eq!(next[0]["target"], "release", "{next}");
+
+    world.wf(&["task", "list"]);
+    assert!(git_in(repository, &["ls-tree", "release", "hello.txt"]).contains("hello.txt"));
+    assert_eq!(git_in(repository, &["ls-tree", "main", "hello.txt"]), "");
 }
 
 #[tokio::test(flavor = "multi_thread")]

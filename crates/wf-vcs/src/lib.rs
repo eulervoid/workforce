@@ -26,7 +26,7 @@ use wf_core::remedy::Remedy;
 use wf_core::session::{CommitId, GitOid, SessionRole};
 
 pub use agent_repository::{agent_branch_head, remove_agent_repository};
-pub use bare_repository::{REMOTE, Upstream};
+pub use bare_repository::{REMOTE, Upstream, fetch_target_only};
 pub use blame::{BlamedLine, CommittedLine, blame_line};
 pub use forge::{Forge, ForgeError, GhCli, PullRequest};
 pub use git::{BRIDGE_DESCRIPTOR, GitCli, inherit_as_bridge};

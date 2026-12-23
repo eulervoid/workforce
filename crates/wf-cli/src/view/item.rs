@@ -7,6 +7,7 @@ use wf_core::graph::{DependencyGraph, Readiness};
 use wf_core::id::{BundleId, TaskId};
 use wf_core::identity::AgentId;
 use wf_core::item::{Priority, Task, TaskEntry};
+use wf_core::policy::BranchName;
 use wf_core::resolve::MentionTarget;
 use wf_core::shown::ShownState;
 use wf_core::state::State;
@@ -42,6 +43,8 @@ pub struct ItemSummary {
     pub steps: Option<StepsView>,
     /// The bundle it is in, if any.
     pub bundle: Option<BundleRefView>,
+    /// The branch its work goes into, its own or its bundle's; `None` where that is the policy's.
+    pub target: Option<BranchName>,
     pub archived: bool,
 }
 
@@ -240,6 +243,9 @@ pub fn summary(state: &State, graph: &DependencyGraph, view: TaskEntry<'_>) -> I
         labels: item.labels().values().map(ToString::to_string).collect(),
         steps: steps_view(item),
         bundle: state.bundle_of(item).map(bundle_ref_view),
+        target: state
+            .target_of(item)
+            .and_then(|target| super::not_the_policys(state, target)),
         archived: item.item().archived_at().is_some(),
     }
 }

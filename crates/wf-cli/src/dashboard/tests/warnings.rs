@@ -119,17 +119,20 @@ fn only_new_daemon_moves_from_review_back_to_open_with_a_reason_warn() {
 
 #[test]
 fn the_header_says_how_the_checkouts_target_stands_against_wfs() {
-    use crate::view::CheckoutTarget;
+    use crate::view::{CheckoutTarget, TargetNamedBy};
     use wf_vcs::TargetStanding;
 
     let mut app = app();
     let header = |app: &mut App| screen(app, ROOMY, 24).lines().next().unwrap().to_owned();
     app.refresh(Snapshot {
-        checkout_target: CheckoutTarget::new(
+        checkout_targets: CheckoutTarget::new(
             "main",
+            TargetNamedBy::Policy,
             TargetStanding::Ahead { commits: 3 },
             wf_vcs::Upstream::Wf,
-        ),
+        )
+        .into_iter()
+        .collect(),
         ..snapshot()
     });
     insta::assert_snapshot!("checkout_ahead", header(&mut app));
@@ -137,17 +140,67 @@ fn the_header_says_how_the_checkouts_target_stands_against_wfs() {
     let style = Drawn::of(&mut app, ROOMY, 24).style_at(column, row);
     assert_eq!(style.fg, Some(Color::Yellow));
     app.refresh(Snapshot {
-        checkout_target: CheckoutTarget::new(
+        checkout_targets: CheckoutTarget::new(
             "main",
+            TargetNamedBy::Policy,
             TargetStanding::Behind { commits: 2 },
             wf_vcs::Upstream::Wf,
-        ),
+        )
+        .into_iter()
+        .collect(),
         ..snapshot()
     });
     insta::assert_snapshot!("checkout_behind", header(&mut app));
     app.refresh(Snapshot {
-        checkout_target: CheckoutTarget::new("main", TargetStanding::Same, wf_vcs::Upstream::Wf),
+        checkout_targets: CheckoutTarget::new(
+            "main",
+            TargetNamedBy::Policy,
+            TargetStanding::Same,
+            wf_vcs::Upstream::Wf,
+        )
+        .into_iter()
+        .collect(),
         ..snapshot()
     });
     assert!(!header(&mut app).contains("main"), "{}", header(&mut app));
+}
+
+#[test]
+fn the_header_names_each_target_that_stands_apart_and_the_rows_what_goes_into_another() {
+    use crate::view::{CheckoutTarget, TargetNamedBy};
+    use wf_vcs::{TargetStanding, Upstream};
+
+    let mut app = app();
+    let ahead = TargetStanding::Ahead { commits: 3 };
+    let mut taken = with_items();
+    taken.checkout_targets = [
+        CheckoutTarget::new("main", TargetNamedBy::Policy, ahead, Upstream::Wf),
+        CheckoutTarget::new(
+            "release",
+            TargetNamedBy::Items,
+            TargetStanding::OnlyInCheckout,
+            Upstream::Wf,
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let task = &mut taken.items[0].items[0];
+    task.target = Some(wf_core::testing::branch("release"));
+    let title = task.title.clone();
+    app.refresh(taken.clone());
+    let shown = screen(&mut app, 200, 24);
+    let header = shown.lines().next().unwrap();
+    assert!(
+        header.contains("⚠ main 3 ahead of wf: git push wf main"),
+        "{header}"
+    );
+    assert!(
+        header.contains("⚠ release not in wf: git push wf release"),
+        "{header}"
+    );
+    press(&mut app, KeyCode::Char('2'));
+    app.refresh(taken);
+    let shown = screen(&mut app, 200, 24);
+    assert!(shown.contains(&format!("{title} → release")), "{shown}");
 }

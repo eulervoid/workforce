@@ -37,15 +37,43 @@ can run in parallel, need a different review level or different capabilities.
 | `--review` | its review level, such as `light` or `critical` |
 | `--recovery` | what happens when a session ends without finishing, such as `diagnose` |
 | `--bundle` | the [bundle](#bundles) it is in |
+| `--target` | the [branch](#a-branch-other-than-main) its work starts from and is merged into, if not `main` |
 | `--depends-on` | a task that has to be done first; repeat for several |
 | `--draft` | hold it back: nothing starts it until `wf task open` |
 | `--edit` | open the editor, filled in with the flags given |
 
 `wf task edit <task>` changes a task, in the editor or with the same flags (`--add-label`,
-`--remove-requires`, `--review default` and so on).
+`--remove-requires`, `--review default`, `--no-target` and so on).
 
 Tasks, like every item, are named by the start of their id, as `#k3f7ab` (`k3f7` is enough while it
 is unique). Every command that takes one offers a picker at a terminal when you leave it out.
+
+### A branch other than `main`
+
+Work starts from and is merged into the policy's `[merge] target`, `main` by default. For work on
+another branch, such as a fix for a release, make the branch in your checkout and name it:
+
+```sh
+git branch release/1.2 v1.2.0
+wf task add --title "Fix the crash on start" --target release/1.2
+wf bundle add --title "Release 1.2.1" --target release/1.2   # for every task in it that names none
+```
+```
+release/1.2: pushed to wf, as a new branch
+created #k3f7ab
+...
+```
+
+`wf` pushes the branch to its own repository, where agents start from it, and from then on the two
+[follow each other](review-and-merge.md#the-merge) as `main` does, whichever branch you have checked
+out. A branch that is nowhere is refused, with the command that creates it. In merge mode `origin` the
+branch has to be at the origin: `git push origin release/1.2` first. An agent can name a branch only
+once it is in wf's repository, or at the origin.
+
+A task's own target goes before that of its bundle, and that before the policy's. It stays once work
+on the task has begun, and a task cannot depend on one with another target, as it would start without
+that work. `wf task list`, `wf task show` and the dashboard name the target where it is not the
+policy's (`Fix the crash on start → release/1.2`), and `wf status` counts the tasks of each.
 
 ## States
 

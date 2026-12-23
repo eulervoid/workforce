@@ -119,7 +119,7 @@ fn coders_of_two_members(wanted: Wanted) -> (Snapshot, SessionId) {
         now_ms: 3_000,
         detail_width: 80,
     };
-    let taken = Snapshot::take(&sources, &[], &[], None, None, wanted);
+    let taken = Snapshot::take(&sources, &[], &[], None, Vec::new(), wanted);
     (taken, session)
 }
 

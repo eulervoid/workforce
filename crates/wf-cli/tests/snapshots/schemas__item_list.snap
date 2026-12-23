@@ -24,6 +24,7 @@ expression: "Envelope::new(&all)"
       "labels": [],
       "steps": null,
       "bundle": null,
+      "target": null,
       "archived": false
     },
     {
@@ -43,6 +44,7 @@ expression: "Envelope::new(&all)"
         "state": "open",
         "priority": "P2"
       },
+      "target": null,
       "archived": true
     },
     {
@@ -69,6 +71,7 @@ expression: "Envelope::new(&all)"
         "state": "open",
         "priority": "P2"
       },
+      "target": null,
       "archived": false
     }
   ]

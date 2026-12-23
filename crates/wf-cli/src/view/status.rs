@@ -1,5 +1,6 @@
 //! `wf status`: whether the workforce is working, and what is next.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use jiff::Timestamp;
@@ -14,7 +15,7 @@ use wf_core::identity::{Actor, AgentId, DeviceKey};
 use wf_core::inbox::{InboxEntry, Waiting};
 use wf_core::item::{BundleState, TaskEntry};
 use wf_core::name::{AgentName, ReviewStepName};
-use wf_core::policy::UnknownKey;
+use wf_core::policy::{BranchName, UnknownKey};
 use wf_core::resolve::MentionTarget;
 use wf_core::session::HarnessFault;
 use wf_core::shown::ShownState;
@@ -46,6 +47,8 @@ pub struct StatusView {
     pub review_items: usize,
     /// Live items whose submitted work is approved, or needs no review, and is not merged yet.
     pub merging_items: usize,
+    /// The targets other than the policy's that unfinished tasks have.
+    pub other_targets: Vec<OtherTargetView>,
     /// The sessions that work: a parked one is not among them.
     pub live_sessions: usize,
     /// Work sessions whose item waits on a dependency or an open blocker.
@@ -71,8 +74,38 @@ pub struct StatusView {
     pub unrelated_targets: Vec<String>,
     /// The targets of tasks that are not there, one line each.
     pub missing_targets: Vec<String>,
-    /// How the target branch of the principal's checkout differs from wf's, if it does.
-    pub checkout_target: Option<CheckoutTarget>,
+    /// How the target branches of the principal's checkout differ from wf's, those that do: the
+    /// policy's first.
+    pub checkout_targets: Vec<CheckoutTarget>,
+}
+
+/// A target other than the policy's, and how many tasks that are not finished go into it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct OtherTargetView {
+    pub target: BranchName,
+    pub tasks: usize,
+}
+
+fn other_targets(state: &State) -> Vec<OtherTargetView> {
+    let mut tasks: BTreeMap<BranchName, usize> = BTreeMap::new();
+    for view in state.tasks() {
+        let TaskEntry::Live(task) = view else {
+            continue;
+        };
+        if task.state().is_terminal() {
+            continue;
+        }
+        let other = state
+            .target_of(task)
+            .and_then(|target| super::not_the_policys(state, target));
+        if let Some(target) = other {
+            *tasks.entry(target).or_default() += 1;
+        }
+    }
+    tasks
+        .into_iter()
+        .map(|(target, tasks)| OtherTargetView { target, tasks })
+        .collect()
 }
 
 /// An approved item this device could not merge: it waits on the principal until it merges.
@@ -407,20 +440,32 @@ impl Serialize for Flag {
     }
 }
 
-/// How the target branch of the principal's checkout differs from the target in wf's repository,
+/// How a target branch of the principal's checkout differs from the same one in wf's repository,
 /// which agents start from. `wf status` prints it as one line, and its JSON has that line.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CheckoutTarget {
     branch: String,
+    named_by: TargetNamedBy,
     standing: CheckoutStanding,
     /// Where the checkout's commits on the target go: to `wf`, or in merge mode `origin` to the
     /// origin, which wf's repository follows.
     upstream: Upstream,
 }
 
+/// What makes a branch a target, which decides the commands for it: wf sets the upstream of the
+/// policy's target, so a plain `git pull` brings that up to date, and the principal mostly has it
+/// checked out. Of any other target neither is known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TargetNamedBy {
+    Policy,
+    /// Tasks and bundles.
+    Items,
+}
+
 /// [`TargetStanding`] without `Same`, which says nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CheckoutStanding {
+    OnlyInCheckout,
     Ahead { commits: usize },
     Behind { commits: usize },
     Diverged,
@@ -429,15 +474,22 @@ enum CheckoutStanding {
 impl CheckoutTarget {
     /// What there is to say about `branch` standing as `standing`, for a checkout whose commits
     /// go to `upstream`; nothing when it is the same.
-    pub fn new(branch: &str, standing: TargetStanding, upstream: Upstream) -> Option<Self> {
+    pub fn new(
+        branch: &str,
+        named_by: TargetNamedBy,
+        standing: TargetStanding,
+        upstream: Upstream,
+    ) -> Option<Self> {
         let standing = match standing {
             TargetStanding::Same => return None,
+            TargetStanding::OnlyInCheckout => CheckoutStanding::OnlyInCheckout,
             TargetStanding::Ahead { commits } => CheckoutStanding::Ahead { commits },
             TargetStanding::Behind { commits } => CheckoutStanding::Behind { commits },
             TargetStanding::Diverged => CheckoutStanding::Diverged,
         };
         Some(Self {
             branch: branch.to_string(),
+            named_by,
             standing,
             upstream,
         })
@@ -455,7 +507,9 @@ impl CheckoutTarget {
     /// is normal after merges, and only `wf status` and the dashboard say so.
     pub fn warns(&self) -> bool {
         match self.standing {
-            CheckoutStanding::Ahead { .. } | CheckoutStanding::Diverged => true,
+            CheckoutStanding::OnlyInCheckout
+            | CheckoutStanding::Ahead { .. }
+            | CheckoutStanding::Diverged => true,
             CheckoutStanding::Behind { .. } => false,
         }
     }
@@ -464,6 +518,7 @@ impl CheckoutTarget {
     pub fn brief(&self) -> String {
         let (branch, remote) = (&self.branch, wf_vcs::REMOTE);
         match self.standing {
+            CheckoutStanding::OnlyInCheckout => format!("{branch} not in {remote}"),
             CheckoutStanding::Ahead { commits } => format!("{branch} {commits} ahead of {remote}"),
             CheckoutStanding::Behind { commits } => {
                 format!("{branch} {commits} behind {remote}")
@@ -480,6 +535,15 @@ impl CheckoutTarget {
             count => format!("{count} commits"),
         };
         match self.standing {
+            CheckoutStanding::OnlyInCheckout => match self.upstream {
+                Upstream::Wf => format!(
+                    "{branch} is only here and not in wf's repository, which agents start from"
+                ),
+                Upstream::Origin => format!(
+                    "{branch} is only here and not in wf's repository, which agents start from \
+                     and which follows the origin"
+                ),
+            },
             CheckoutStanding::Ahead { commits: count } => match self.upstream {
                 Upstream::Wf => format!(
                     "{branch} here has {} that wf's repository lacks, and agents start from wf's",
@@ -501,13 +565,24 @@ impl CheckoutTarget {
         }
     }
 
-    /// The command that fixes it.
+    /// The command that fixes it. A pull works on the branch that is checked out, so one for a
+    /// target other than the policy's switches to it first.
     pub fn command(&self) -> String {
         let (remote, branch) = (self.push_remote(), &self.branch);
-        match self.standing {
-            CheckoutStanding::Ahead { .. } => format!("git push {remote} {branch}"),
-            CheckoutStanding::Behind { .. } => "git pull".to_string(),
-            CheckoutStanding::Diverged => format!("git pull --rebase {remote} {branch}"),
+        match (self.standing, self.named_by) {
+            (CheckoutStanding::OnlyInCheckout | CheckoutStanding::Ahead { .. }, _) => {
+                format!("git push {remote} {branch}")
+            }
+            (CheckoutStanding::Behind { .. }, TargetNamedBy::Policy) => "git pull".to_string(),
+            (CheckoutStanding::Behind { .. }, TargetNamedBy::Items) => {
+                format!("git switch {branch} && git pull --ff-only {remote} {branch}")
+            }
+            (CheckoutStanding::Diverged, TargetNamedBy::Policy) => {
+                format!("git pull --rebase {remote} {branch}")
+            }
+            (CheckoutStanding::Diverged, TargetNamedBy::Items) => {
+                format!("git switch {branch} && git pull --rebase {remote} {branch}")
+            }
         }
     }
 }
@@ -525,7 +600,7 @@ impl Serialize for CheckoutTarget {
     }
 }
 
-/// What came of bringing the target of the principal's checkout and wf's in step.
+/// What came of bringing a target of the principal's checkout and wf's in step.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TargetFollowed {
     /// One fast-forwarded the other, and they are at the same commit now.
@@ -534,7 +609,7 @@ pub enum TargetFollowed {
     Apart(CheckoutTarget),
 }
 
-/// What wf moved to bring the target of the principal's checkout and wf's in step, said in one
+/// What wf moved to bring a target of the principal's checkout and wf's in step, said in one
 /// line: `main: pushed 2 commits to wf`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CheckoutMove {
@@ -544,6 +619,8 @@ pub struct CheckoutMove {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MoveDirection {
+    /// The branch went to wf's repository, which had none of its name.
+    Created,
     /// The checkout's commits went to wf's repository.
     Pushed { commits: usize },
     /// The checkout took the commits merged in wf's repository.
@@ -551,6 +628,14 @@ enum MoveDirection {
 }
 
 impl CheckoutMove {
+    /// The checkout's `branch`, which wf's repository lacked, was pushed to it.
+    pub fn created(branch: &str) -> Self {
+        Self {
+            branch: branch.to_string(),
+            direction: MoveDirection::Created,
+        }
+    }
+
     /// `commits` of the checkout's `branch` were pushed to wf's repository.
     pub fn pushed(branch: &str, commits: usize) -> Self {
         Self {
@@ -573,6 +658,9 @@ impl fmt::Display for CheckoutMove {
         let (branch, remote) = (&self.branch, wf_vcs::REMOTE);
         let plural = |count: usize| if count == 1 { "" } else { "s" };
         match self.direction {
+            MoveDirection::Created => {
+                write!(formatter, "{branch}: pushed to {remote}, as a new branch")
+            }
             MoveDirection::Pushed { commits } => write!(
                 formatter,
                 "{branch}: pushed {commits} commit{} to {remote}",
@@ -589,8 +677,8 @@ impl fmt::Display for CheckoutMove {
 
 /// What `wf status` knows besides the state.
 pub struct StatusContext<'a> {
-    /// How the target branch of the principal's checkout differs from wf's, if it does.
-    pub checkout_target: Option<CheckoutTarget>,
+    /// How the target branches of the principal's checkout differ from wf's, those that do.
+    pub checkout_targets: Vec<CheckoutTarget>,
     /// [`State::inbox`].
     pub inbox: &'a [InboxEntry],
     pub own: Option<DeviceKey>,
@@ -722,7 +810,7 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
         machine_faults,
         merges,
         awaited,
-        checkout_target,
+        checkout_targets,
         inbox,
         gh,
     } = context;
@@ -882,7 +970,7 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
     };
     let an_agent_starts_here = own.is_some_and(|device| takes_here(device, false));
     let unknown_harness_stops_some = own.is_some_and(|device| takes_here(device, true));
-    let warned = checkout_target.as_ref().filter(|target| target.warns());
+    let warned = checkout_targets.iter().find(|target| target.warns());
     let next = if let Some(target) = warned {
         Some(target.to_string())
     } else if let Some(hold) = own.and_then(|device| state.holds_on(device).next()) {
@@ -917,7 +1005,7 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
                 .to_string(),
         )
     } else {
-        checkout_target.as_ref().map(ToString::to_string)
+        checkout_targets.first().map(ToString::to_string)
     };
     StatusView {
         name: state.name().unwrap_or_default().to_string(),
@@ -941,6 +1029,7 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
         ready_items,
         review_items,
         merging_items,
+        other_targets: other_targets(state),
         live_sessions: sessions.live,
         parked_sessions: sessions.parked,
         after_failures,
@@ -987,7 +1076,7 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
                 format!("{}: {}", notice.title, notice.what)
             })
             .collect(),
-        checkout_target,
+        checkout_targets,
     }
 }
 
@@ -1049,7 +1138,7 @@ mod tests {
                 waiting_on_you: 0,
                 refolded: false,
                 caches: None,
-                checkout_target: None,
+                checkout_targets: Vec::new(),
                 inbox: &state.inbox(fixture.founder.key()),
                 gh: None,
             },
@@ -1090,7 +1179,7 @@ mod tests {
                 waiting_on_you: 0,
                 refolded: false,
                 caches: None,
-                checkout_target: None,
+                checkout_targets: Vec::new(),
                 inbox: &state.inbox(fixture.founder.key()),
                 gh: None,
             },
