@@ -1906,7 +1906,7 @@ requests and the time from its first work session to done, and what its sessions
 * **Tokens**: all kinds (input, output, thought, cache read and write) of all models, of the turns
   whose tokens the harness reported.
 * **Cost**: the harness's estimate, such as Claude Code's at list price, not what was paid; shown
-  as `estimated`. Each currency is summed apart; currencies are never added up.
+  as `estimated` by `wf task show`. Each currency is summed apart; currencies are never added up.
 * **Time in turns**: from each prompt to its response, the time the agent worked, apart from the
   wall clock of the session, split as the latest `SessionTime` of each session says (section 13):
   `time in turns 2h10m: model 25m · tools 1h45m (cargo test 1h02m, cargo build 18m, git 6m, ...)`.
@@ -1928,8 +1928,19 @@ requests and the time from its first work session to done, and what its sessions
 What is not known is said, not estimated: tokens and cost name the turns the harness did not
 report them for (`$4.12 estimated, 2 turns unreported`), and a session without a count yet (live,
 or not counted by its device) is left out of the sums and counted as `1 session not counted yet`.
-A session's own count is shown on the line of its end. `wf stats` gives the same for all sessions
-and for each agent, and the median cost of an item done in the last seven days, over the items whose
+A session's own count is shown on the line of its end.
+
+`wf stats` gives the same for all sessions and for each agent as a summary of one screen, with bars
+that compare the agents by cost and split their time in turns into model and tools. `wf stats
+agents` and `wf stats items` print the full tables, of each agent and of each item that had
+sessions, archived ones included. Agents are sorted by cost, the highest first; with costs in more
+than one currency, or none, by time in turns, since currencies are never compared. All three mark
+with a `*` a figure that leaves out turns, model and tools time that leaves out sessions, and a
+count of sessions of which some are not counted yet. One footnote names everything left out, and that
+costs are estimates; it is absent when nothing is left out. With `--json`, `wf stats` prints the
+figures of the workforce, the agents and the items, and the other two their part of it.
+
+`wf stats` also gives the median cost of an item done in the last seven days, over the items whose
 whole cost is known (every session counted, every turn's cost reported, one currency); the others
 are counted as of unknown cost.
 
