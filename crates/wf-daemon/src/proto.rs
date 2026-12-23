@@ -21,14 +21,14 @@ use wf_core::name::{AgentName, ReviewStepName};
 use wf_core::remedy::Remedy;
 use wf_core::session::{CommentSnapshot, CommitId, GitOid};
 use wf_harness::Permission;
-use wf_net::frame::{FrameError, blocking as frame};
+use wf_net::frame::{FrameError, MAX_FRAME_LEN, blocking as frame};
 use wf_net::{ChangesAnswer, DiffAnswer, WorkAt};
 
 use crate::caller::{Caller, Token};
 use crate::failure::Failure;
 use crate::founding::Founding;
 
-pub const PROTOCOL_VERSION: u32 = 54;
+pub const PROTOCOL_VERSION: u32 = 56;
 
 /// A frame holds this many events at most, so a long log does not need one huge frame.
 pub const EVENTS_PER_PAGE: usize = 512;
@@ -100,7 +100,8 @@ pub enum Request {
     Found(Box<Founding>),
 }
 
-/// Each call is answered with a [`Reply`] of the type its documentation names.
+/// Each call is answered with a [`Reply`] of the type its documentation names. Only `State` is
+/// answered with more than that one frame.
 ///
 /// A connection that acts for a session makes calls in the session's workforce only: the reads
 /// (`State`, `Event`, `Events`, `ItemEvents`, `AgentEvents`, `Presence`, `Permissions`,
@@ -108,8 +109,10 @@ pub enum Request {
 /// sessions only; the other calls are for the principal only.
 #[derive(Serialize, Deserialize)]
 pub enum Call {
-    /// The encoded [`wf_core::state::State`], as `Vec<u8>`: to read, not to take in events,
-    /// because its [`wf_core::state::EventIndex`] is not part of it.
+    /// The [`wf_core::state::State`]: to read, not to take in events, because its
+    /// [`wf_core::state::EventIndex`] is not part of it. It grows with the log past what one
+    /// frame holds, so it is answered with the number of its parts, as `u32`, and then a frame
+    /// for each part: the encoded state, cut every [`MAX_FRAME_LEN`] bytes.
     State,
     /// `Option<Event>`.
     Event(EventId),
@@ -318,6 +321,20 @@ pub fn read_message<R: Read, T: DeserializeOwned>(reader: &mut R) -> Result<T, P
     Ok(frame::read_frame(reader)?)
 }
 
+/// The parts an encoded state is sent in, each the bytes of one frame.
+pub(crate) fn state_parts(encoded: &[u8]) -> std::slice::Chunks<'_, u8> {
+    encoded.chunks(MAX_FRAME_LEN as usize)
+}
+
+/// Reads the `count` parts of an encoded state and puts them together.
+pub(crate) fn read_state_parts<R: Read>(reader: &mut R, count: u32) -> Result<Vec<u8>, ProtoError> {
+    let mut encoded = Vec::new();
+    for _ in 0..count {
+        encoded.extend(frame::read_encoded_frame(reader)?);
+    }
+    Ok(encoded)
+}
+
 #[cfg(test)]
 mod tests {
     use wf_core::claims::Presence;
@@ -449,7 +466,10 @@ mod tests {
         ];
         let state = encoding::encode(&(golden_state(), golden_forking_state())).unwrap();
         let replies: Vec<(&str, Vec<u8>)> = vec![
-            ("State", encoding::encode(&Reply::Ok(state)).unwrap()),
+            (
+                "State",
+                [encoding::encode(&Reply::Ok(1u32)).unwrap(), state].concat(),
+            ),
             (
                 "Permissions",
                 encoding::encode(&Reply::Ok(vec![held])).unwrap(),
@@ -855,12 +875,12 @@ mod tests {
         ),
     ];
 
-    const GOLDEN_PROTOCOL_VERSION: u32 = 54;
+    const GOLDEN_PROTOCOL_VERSION: u32 = 56;
     const GOLDEN_REPLIES: [(&str, usize, &str); 12] = [
         (
             "State",
-            13546,
-            "egcukoci27r757oaaoanyrnc5k4ndyvlrjys2w7ekvyermjethua",
+            13545,
+            "j4zqwmxzckj6yxph2rwmushz75vrr77rhmx7xg6injioynhnax7a",
         ),
         (
             "Permissions",

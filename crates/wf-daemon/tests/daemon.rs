@@ -789,6 +789,39 @@ async fn a_log_longer_than_a_page_arrives_whole_and_in_order() {
 }
 
 #[tokio::test]
+#[ignore = "slow: authors more than MAX_FRAME_LEN bytes of events"]
+async fn a_state_larger_than_a_frame_arrives_whole_and_the_connection_goes_on() {
+    use wf_core::event::MAX_EVENT_LEN;
+    use wf_net::frame::MAX_FRAME_LEN;
+
+    // Bodies near the limit of an event, so that few events make a large state.
+    let body = "x".repeat(MAX_EVENT_LEN - 1000);
+    let count = MAX_FRAME_LEN as usize / body.len() + 1;
+    let running = start().await;
+    let socket = running.socket.clone();
+    let workforce = running.fixture.workforce();
+    let (large, authored, after) = blocking(move || {
+        let mut client = connect(&socket);
+        for index in 0..count {
+            let task = create_with_body(&format!("t{index}"), &body);
+            client.author(workforce, task).unwrap();
+        }
+        let large = client.state(workforce).unwrap();
+        let authored = client.author(workforce, create("afterwards")).unwrap();
+        let after = client.state(workforce).unwrap();
+        (large, authored, after)
+    })
+    .await;
+    let encoded = wf_core::encoding::encode(&large).unwrap();
+    assert!(encoded.len() > MAX_FRAME_LEN as usize);
+    assert_eq!(large.tasks().count(), count + 1);
+    assert!(after.task(authored.id().into()).is_some());
+
+    running.shutdown.send(()).unwrap();
+    running.task.await.unwrap().unwrap();
+}
+
+#[tokio::test]
 async fn a_daemon_starts_with_an_empty_store_in_its_data_directory() {
     use tracing::instrument::WithSubscriber;
 
