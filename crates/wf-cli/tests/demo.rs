@@ -2129,7 +2129,9 @@ fn the_checkout_and_wfs_repository_follow_each_other_where_one_fast_forwards_the
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "mine\n");
     let status = wf.run(&["status"]);
     assert!(
-        status.contains("target: main here is 1 commit behind wf's repository: `git pull`"),
+        status.contains(
+            "target: main here is 1 commit behind wf's repository: `git switch main && git pull`"
+        ),
         "{status}"
     );
     git_in(&wf.repository, &["checkout", "--quiet", "--", "file.txt"]);
@@ -2166,9 +2168,29 @@ fn the_checkout_and_wfs_repository_follow_each_other_where_one_fast_forwards_the
     ] {
         let warned = stderr(args);
         assert!(warned.contains("have diverged"), "{warned}");
-        assert!(warned.contains("`git pull --rebase wf main`"), "{warned}");
+        assert!(
+            warned.contains("`git switch main && git pull --rebase wf main`"),
+            "{warned}"
+        );
     }
     assert_eq!((tip(&wf.repository), tip(&bare)), (checkout_tip, bare_tip));
+
+    // The command it names rebases main, not the branch that happens to be checked out.
+    git_in(&wf.repository, &["switch", "--quiet", "own"]);
+    commit("unrelated.txt", "unrelated\n");
+    let own_tip = git_in(&wf.repository, &["rev-parse", "own"]);
+    let warned = stderr(&["task", "list"]);
+    let command = warned.split('`').nth(1).expect("a command in backticks");
+    for step in command.split(" && ") {
+        let arguments: Vec<&str> = step.split(' ').skip(1).collect();
+        git_in(&wf.repository, &arguments);
+    }
+    assert_eq!(git_in(&wf.repository, &["rev-parse", "own"]), own_tip);
+    assert_eq!(
+        git_in(&wf.repository, &["rev-parse", "main~1"]),
+        tip(&bare),
+        "main is rebased onto wf's"
+    );
 }
 
 /// A branch the principal makes in the checkout becomes a target by naming it.
@@ -2408,7 +2430,7 @@ fn in_merge_mode_origin_the_checkout_is_not_pushed_to_wf_and_the_hints_say_origi
     git_in(&bare, &["update-ref", "refs/heads/main", &merged]);
     let warned = stderr(&["task", "list"]);
     assert!(
-        warned.contains("`git pull --rebase origin main`"),
+        warned.contains("`git switch main && git pull --rebase origin main`"),
         "{warned}"
     );
 
