@@ -528,6 +528,7 @@ mod tests {
     use wf_core::testing::*;
     use wf_vcs::testing::{FakeForge, OpenedPullRequest, git_in};
 
+    use super::super::target::TargetAt;
     use super::super::testing::Scene;
 
     /// A daemon in merge mode `origin`, with a bare copy of the repository as the origin and a
@@ -768,6 +769,63 @@ mod tests {
                 .all(|(kind, _)| *kind != CommentKind::CheckFailure),
             "no check runs at the merge"
         );
+    }
+
+    #[tokio::test]
+    async fn a_pull_request_goes_into_the_target_of_its_task_and_finishes_with_its_merge_there() {
+        let mut origin = AtOrigin::new().await;
+        let release = origin.scene.commit("release");
+        origin
+            .scene
+            .move_at_origin(&origin.origin, "release", "release");
+        let reviewed = origin.scene.commit_on(release, "fix");
+        git_in(
+            &origin.scene.repository.directory(),
+            &[
+                "fetch",
+                "--quiet",
+                &origin.scene.bare().display().to_string(),
+                "refs/test/fix:refs/heads/fix",
+            ],
+        );
+        let created = into_target(create("fix"), "release");
+        let (item, _) = origin.scene.submitted_as(created, reviewed).await;
+        origin.scene.fetch_origin().await;
+        assert_eq!(
+            origin.scene.follow_target("release").await,
+            TargetAt::Tip { at: release },
+            "it begins where the origin has it"
+        );
+        let main = origin.scene.main();
+        origin.approve(item, reviewed).await;
+
+        let opened = origin.opened(1).await;
+        assert_eq!(opened[0].target, "release");
+        assert_eq!(opened[0].branch, branch_of(item));
+
+        // The origin merges by fast forward.
+        origin
+            .scene
+            .move_at_origin(&origin.origin, "fix", "release");
+        origin.scene.fetch_origin().await;
+        assert_eq!(
+            origin.scene.follow_target("release").await,
+            TargetAt::Tip { at: reviewed }
+        );
+        origin.forge.set_state(
+            &opened[0].pull_request,
+            PullRequestState::Merged { commit: reviewed },
+        );
+        origin.ask_forge();
+        let state = origin
+            .scene
+            .wait_for("the item is done", |state| {
+                state.live_state(item) == Some(TaskState::Done)
+            })
+            .await;
+        assert_eq!(state.target_commit(&branch("release")), Some(reviewed));
+        assert_eq!(state.target_commit(&main_branch()), Some(main));
+        assert_eq!(origin.scene.main(), main);
     }
 
     #[tokio::test]

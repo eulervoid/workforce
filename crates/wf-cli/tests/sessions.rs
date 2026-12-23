@@ -10,10 +10,14 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use tracing::instrument::WithSubscriber;
 use wf_core::event::{CheckOutcome, CheckStage, EventBody};
+use wf_core::id::WorkforceId;
 use wf_core::lifecycle::AfterStop;
 use wf_core::name::HarnessName;
-use wf_core::session::EndReason;
-use wf_core::testing::{count_time, count_usage, end_session, start_session as session_started};
+use wf_core::session::{EndReason, Verdict};
+use wf_core::testing::{
+    count_time, count_usage, create, end_session, into_target, start_session as session_started,
+    verdict,
+};
 use wf_core::usage::{ToolTime, Usage};
 use wf_daemon::{Daemon, Intervals, Launch};
 use wf_harness::AcpAgentConfig;
@@ -176,14 +180,50 @@ impl World {
     /// its own pushes, so the daemon writes the push at once instead of finding it on its next look.
     fn push(&self) {
         git_in(&self.wf.repository, &["push", "--quiet"]);
+        self.tell_of_push();
+    }
+
+    /// Makes the branch `name` at `start`, with a commit on top that adds `<name>.txt`, and pushes
+    /// it to wf's repository as a target; the checkout goes back to `main`. Returns the commit.
+    fn push_target(&self, name: &str, start: &str) -> String {
+        let repository = &self.wf.repository;
+        git_in(repository, &["checkout", "--quiet", "-B", name, start]);
+        let file = format!("{name}.txt");
+        let path = repository.join(&file);
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        std::fs::write(&path, text + "line\n").unwrap();
+        git_in(repository, &["add", &file]);
+        git_in(repository, &["commit", "--quiet", "-m", name]);
+        git_in(repository, &["push", "--quiet", "wf", name]);
+        let commit = git_in(repository, &["rev-parse", "HEAD"]);
+        git_in(repository, &["checkout", "--quiet", "main"]);
+        self.tell_of_push();
+        commit
+    }
+
+    /// A task whose work goes into `target`, which `wf task add` cannot name.
+    fn add_into(&self, target: &str, title: &str) -> String {
+        let (mut client, workforce) = self.principal_client();
+        client
+            .author(workforce, into_target(create(title), target))
+            .unwrap()
+            .id()
+            .to_string()
+    }
+
+    fn tell_of_push(&self) {
+        let (mut client, workforce) = self.principal_client();
+        client.target_pushed(workforce).unwrap();
+    }
+
+    fn principal_client(&self) -> (wf_daemon::client::DaemonClient, WorkforceId) {
         let socket = self.wf.root.path().join("run/workforce/daemon.sock");
         let (_, workforce) = wf_cli::workspace::require_workforce(&self.wf.repository).unwrap();
         let token = wf_daemon::DataDir::new(self.wf.data.join("workforce")).read_principal_token();
-        wf_daemon::client::DaemonClient::connect(&socket, token)
+        let client = wf_daemon::client::DaemonClient::connect(&socket, token)
             .unwrap()
-            .expect("a daemon")
-            .target_pushed(workforce)
-            .unwrap();
+            .expect("a daemon");
+        (client, workforce)
     }
 
     fn transcript(&self, item: &str) -> String {
@@ -978,12 +1018,7 @@ fn wf_in_a_session_says_at_once_that_its_daemon_does_not_answer() {
 
 /// The events of the log, read from the daemon of the world.
 fn logged_events(world: &World) -> Vec<wf_core::event::Event> {
-    let socket = world.wf.root.path().join("run/workforce/daemon.sock");
-    let (_, workforce) = wf_cli::workspace::require_workforce(&world.wf.repository).unwrap();
-    let token = wf_daemon::DataDir::new(world.wf.data.join("workforce")).read_principal_token();
-    let mut client = wf_daemon::client::DaemonClient::connect(&socket, token)
-        .unwrap()
-        .expect("a daemon");
+    let (mut client, workforce) = world.principal_client();
     client.events(workforce).unwrap()
 }
 
@@ -6298,6 +6333,147 @@ async fn checks_that_pass_let_the_work_merge_and_a_moved_target_is_checked_again
         .find(|path| path.is_dir())
         .expect("the check worktree of the workforce");
     assert!(checked_in.join("hello.txt").is_file());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_starts_at_the_target_of_its_task_and_its_work_is_rebased_checked_and_merged_there()
+ {
+    let script = "\
+sh git rev-parse HEAD > \"$XDG_DATA_HOME/started\"
+sh echo hi > hello.txt && git add hello.txt && git commit -q -m \"add hello\"
+sh touch \"$XDG_DATA_HOME/committed\"
+sh while [ ! -f \"$XDG_DATA_HOME/go\" ]; do sleep 0.1; done
+wf work submit
+";
+    let world = World::new(script).await;
+    let (check, check_runs) = counted_check(&world, "release", "test -f release.txt");
+    add_checks(&world, &check);
+    let first = world.push_target("release", "main");
+    // What only `main` has must not come into the work.
+    world.push_file("main.txt", "main\n", "main moves on");
+    let main = git_in(&world.bare(), &["rev-parse", "main"]);
+    let item = world.add_into("release", "Add hello");
+    start_session(&world, &item);
+    world
+        .wait("the agent to commit", |world| {
+            world.wf.data.join("committed").exists()
+        })
+        .await;
+    let started = std::fs::read_to_string(world.wf.data.join("started")).unwrap();
+    assert_eq!(started.trim(), first, "the session starts at release");
+
+    let second = world.push_target("release", "release");
+    std::fs::write(world.wf.data.join("go"), "").unwrap();
+    let session = world.ended_session().await;
+    assert_eq!(session["status"], "submitted", "{session}");
+    let commit = session["commit"].as_str().unwrap();
+    let bare = world.bare();
+    assert_eq!(
+        git_in(&bare, &["rev-parse", &format!("{commit}^")]),
+        second,
+        "the work is on top of release as it is now"
+    );
+    world
+        .wait("the merge", |world| world.item(&item)["state"] == "done")
+        .await;
+    assert_eq!(runs(&check_runs), 1, "at the submission");
+    assert_eq!(
+        git_in(&bare, &["rev-parse", "release^1", "release^2"]),
+        format!("{second}\n{commit}")
+    );
+    assert_eq!(git_in(&bare, &["rev-parse", "main"]), main, "main stays");
+    let diff = world.wf.json(&["task", "diff", short(&item)]);
+    let committed = diff["committed"].as_str().unwrap();
+    assert!(
+        committed.contains("hello.txt") && !committed.contains("release.txt"),
+        "against release: {diff}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_merge_into_one_target_leaves_the_approved_work_of_another_checked() {
+    let world = World::new(ADD_HELLO).await;
+    let (check, check_runs) = counted_check(&world, "hello", "test -f hello.txt");
+    add_checks(&world, &check);
+    let main = git_in(&world.bare(), &["rev-parse", "main"]);
+    world.push_target("release", "main");
+    let into_main = world.wf.add(&["--title", "For main", "--review", "manual"]);
+    start_session(&world, &into_main);
+    world.sessions_ended(&["coder submitted"]).await;
+    assert_eq!(runs(&check_runs), 1);
+    let submitted = world.sessions()[0]["commit"].as_str().unwrap().to_string();
+
+    let into_release = world.add_into("release", "For release");
+    start_session(&world, &into_release);
+    world
+        .wait("the merge into release", |world| {
+            world.item(&into_release)["state"] == "done"
+        })
+        .await;
+    assert_eq!(runs(&check_runs), 2, "the work for release has its own");
+    assert_eq!(git_in(&world.bare(), &["rev-parse", "main"]), main);
+    let release = git_in(&world.bare(), &["rev-parse", "release"]);
+
+    let (mut client, workforce) = world.principal_client();
+    let commit = wf_core::session::CommitId::Git(submitted.parse().unwrap());
+    client
+        .author(
+            workforce,
+            verdict(into_main.parse().unwrap(), commit, Verdict::Approve),
+        )
+        .unwrap();
+    world
+        .wait("the merge into main", |world| {
+            world.item(&into_main)["state"] == "done"
+        })
+        .await;
+    assert_eq!(runs(&check_runs), 2, "nothing is checked again");
+    assert_eq!(git_in(&world.bare(), &["rev-parse", "main^1"]), main);
+    assert_eq!(git_in(&world.bare(), &["rev-parse", "release"]), release);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missing_target_holds_back_only_its_own_tasks_until_it_is_pushed() {
+    let world = World::new(ADD_HELLO).await;
+    let held = world.add_into("release", "For release");
+    let error = world
+        .wf
+        .fail(&["session", "start", short(&held), "--agent", "coder"]);
+    assert!(error.contains("no branch release"), "{error}");
+    let free = world.wf.add(&["--title", "For main"]);
+    world.automate("coder", "work");
+    world
+        .wait("the work for main", |world| {
+            world.item(&free)["state"] == "done"
+        })
+        .await;
+    world
+        .wait("the inbox to say what is missing", |world| {
+            inbox(world)
+                .iter()
+                .any(|entry| entry["kind"] == "missing_target")
+        })
+        .await;
+    let entries = inbox(&world);
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert!(
+        entries[0]["what"]
+            .as_str()
+            .unwrap()
+            .contains("`git push wf release`"),
+        "{entries:?}"
+    );
+    assert_eq!(world.sessions().len(), 1, "none started for release");
+    assert_eq!(world.item(&held)["state"], "open");
+
+    world.push_target("release", "main");
+    world
+        .wait("the work for release", |world| {
+            world.item(&held)["state"] == "done"
+        })
+        .await;
+    assert!(inbox(&world).is_empty(), "{:?}", inbox(&world));
+    assert!(git_in(&world.bare(), &["ls-tree", "release", "hello.txt"]).contains("hello.txt"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
