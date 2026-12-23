@@ -48,7 +48,8 @@ pub struct GitProcess {
     pub input: Box<dyn AsyncWrite + Send + Unpin>,
     /// What the process answers.
     pub output: Box<dyn AsyncRead + Send + Unpin>,
-    /// Resolves when the process has exited, with the error of one that failed.
+    /// Resolves when the process has exited, with the error of one that failed. Dropping it stops
+    /// a process that still runs.
     pub finished: n0_future::boxed::BoxFuture<Result<(), SourceError>>,
 }
 
@@ -71,7 +72,8 @@ where
 }
 
 /// Pipes `stream` to the process of `source` until both are done, or until neither side has said
-/// anything for `silence`. The process is waited for either way, so none is left behind.
+/// anything for `silence`. The process is waited for either way, for `silence` at most: dropping
+/// [`GitProcess::finished`] stops it.
 pub async fn respond<S>(
     stream: S,
     request: GitRequest,
@@ -91,9 +93,11 @@ where
         .map_err(GitError::Source)?;
     let spliced = splice(stream, output, input, silence).await;
     // Its input and output are closed by now, so the process ends whatever it was doing.
-    let finished = finished.await;
+    let finished = tokio::time::timeout(silence, finished).await;
     spliced?;
-    finished.map_err(GitError::Process)
+    finished
+        .map_err(|_| GitError::Silent(silence))?
+        .map_err(GitError::Process)
 }
 
 /// Asks the responder for its repository over `stream`, and pipes it to `local`, the side of

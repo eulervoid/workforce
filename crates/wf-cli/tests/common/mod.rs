@@ -341,6 +341,53 @@ pub fn bare_repository_with_main(
     );
 }
 
+/// How long the runtime of a test may take to stop once the test is over.
+const RUNTIME_STOP_LIMIT: Duration = Duration::from_secs(30);
+
+/// Runs `test` on a multi-threaded runtime, as daemons serve on it while the test waits on them,
+/// and fails when something still blocks one of its threads after the test, passed or failed.
+/// `#[tokio::test]` waits for such a thread forever, and so hides the failure of the test as well.
+pub fn on_runtime(test: impl Future<Output = ()>) {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| runtime.block_on(test)));
+    let stopping = std::time::Instant::now();
+    runtime.shutdown_timeout(RUNTIME_STOP_LIMIT);
+    let stuck = (stopping.elapsed() >= RUNTIME_STOP_LIMIT).then(|| {
+        format!(
+            "a blocking call still runs {}s after the test; the processes this one started:\n{}",
+            RUNTIME_STOP_LIMIT.as_secs(),
+            child_processes()
+        )
+    });
+    match (outcome, stuck) {
+        (Ok(()), None) => {}
+        (Ok(()), Some(stuck)) => panic!("{stuck}"),
+        (Err(failure), stuck) => {
+            if let Some(stuck) = stuck {
+                eprintln!("{stuck}");
+            }
+            std::panic::resume_unwind(failure)
+        }
+    }
+}
+
+/// The processes this one started that still run, one per line.
+fn child_processes() -> String {
+    let own = std::process::id().to_string();
+    let listed = output_within(
+        Command::new("ps").args(["-axo", "ppid=,pid=,etime=,command="]),
+        Duration::from_secs(10),
+    );
+    String::from_utf8_lossy(&listed.stdout)
+        .lines()
+        .filter(|line| line.split_whitespace().next() == Some(own.as_str()))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Waits until a daemon serves on `socket`, for up to five seconds.
 pub async fn serving(socket: &std::path::Path) {
     for _ in 0..200 {

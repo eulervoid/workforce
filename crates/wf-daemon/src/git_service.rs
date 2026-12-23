@@ -3,15 +3,20 @@
 //! bridge, a small program that `git fetch` runs and that pipes to a socket of this daemon.
 
 use std::sync::{Arc, Weak};
+use std::time::Duration;
 
 use n0_future::boxed::BoxFuture;
 use wf_core::id::WorkforceId;
 use wf_core::identity::DeviceKey;
 use wf_core::session::CommitId;
 use wf_net::{GitProcess, GitSource, NetError, SourceError};
-use wf_vcs::{BRIDGE_DESCRIPTOR, Bridge, GitCli, VcsError};
+use wf_vcs::{BRIDGE_DESCRIPTOR, Bridge, GitCli, StopOnDrop, VcsError};
 
 use crate::Daemon;
+
+/// How long `git fetch` may take to end after the relay to the other device broke, which ends the
+/// input of its bridge.
+const HANG_UP_GRACE: Duration = Duration::from_secs(10);
 
 #[derive(Debug, thiserror::Error)]
 pub enum FetchError {
@@ -55,15 +60,24 @@ impl GitSource for UploadPack {
             if !repository.join("HEAD").is_file() {
                 return Err(ServeError::NoRepository(workforce).into());
             }
-            let mut child =
-                tokio::task::spawn_blocking(move || GitCli::open(&repository)?.spawn_upload_pack())
-                    .await??;
+            let (stop, stoppable) = StopOnDrop::new();
+            let started = stoppable.clone();
+            let mut child = tokio::task::spawn_blocking(move || {
+                GitCli::open(&repository)?.spawn_upload_pack(&started)
+            })
+            .await??;
             let input = tokio::process::ChildStdin::from_std(child.stdin.take().expect("piped"))?;
             let output =
                 tokio::process::ChildStdout::from_std(child.stdout.take().expect("piped"))?;
             // Waited for from the start, so that it is reaped even when nobody asks how it ended.
-            let waiting = tokio::task::spawn_blocking(move || child.wait());
+            let waiting = tokio::task::spawn_blocking(move || {
+                let status = child.wait();
+                stoppable.ended();
+                status
+            });
             let finished = async move {
+                // Dropped before git ended, this stops it.
+                let _stop = stop;
                 let status = waiting.await??;
                 if status.success() {
                     Ok(())
@@ -132,7 +146,8 @@ impl Daemon {
     /// binary of this daemon as its `ext::` bridge, which talks to this daemon over one end of a
     /// socket pair that git inherits: no path leads to it, so no other process, an agent's
     /// included, can take the place of the bridge. Bounded by the silence of the relay: when it
-    /// ends, the bridge's input ends, and so does git.
+    /// ends, the bridge's input ends, and so does git. A git that does not, or that still runs when
+    /// this is dropped, as when the daemon halts, is stopped.
     async fn fetch_through_bridge(
         self: &Arc<Self>,
         workforce: WorkforceId,
@@ -148,9 +163,11 @@ impl Daemon {
         let (ours, theirs) = std::os::unix::net::UnixStream::pair()?;
         ours.set_nonblocking(true)?;
         let ours = tokio::net::UnixStream::from_std(ours)?;
+        let (_stop, stoppable) = StopOnDrop::new();
         let bridge = Bridge {
             command: vec![binary.display().to_string(), "git-bridge".to_string()],
             descriptor: Some(theirs.into()),
+            stoppable,
         };
         let repository = self.bare_repository(workforce);
         let mut fetch =
@@ -161,7 +178,10 @@ impl Daemon {
             relayed = relay => {
                 // The relay ending first is a refusal or a broken connection, which says more
                 // than git's hanging up; ending well, git is about to finish.
-                relayed?;
+                if let Err(error) = relayed {
+                    let _ = tokio::time::timeout(HANG_UP_GRACE, &mut fetch).await;
+                    return Err(error.into());
+                }
                 Ok(fetch.await??)
             }
         }
