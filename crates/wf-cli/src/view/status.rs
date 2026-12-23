@@ -452,9 +452,9 @@ pub struct CheckoutTarget {
     upstream: Upstream,
 }
 
-/// What makes a branch a target, which decides the commands for it: wf sets the upstream of the
-/// policy's target, so a plain `git pull` brings that up to date, and the principal mostly has it
-/// checked out. Of any other target neither is known.
+/// What makes a branch a target, which decides the command that brings it up to date: wf sets the
+/// upstream of the policy's target, so a plain `git pull` does on it. The upstream of any other
+/// target is not known.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TargetNamedBy {
     Policy,
@@ -565,22 +565,21 @@ impl CheckoutTarget {
         }
     }
 
-    /// The command that fixes it. A pull works on the branch that is checked out, so one for a
-    /// target other than the policy's switches to it first.
+    /// The command that fixes it. A pull works on the branch that is checked out, which may be
+    /// another one by the time the command is run, so it always switches to the target first.
     pub fn command(&self) -> String {
         let (remote, branch) = (self.push_remote(), &self.branch);
         match (self.standing, self.named_by) {
             (CheckoutStanding::OnlyInCheckout | CheckoutStanding::Ahead { .. }, _) => {
                 format!("git push {remote} {branch}")
             }
-            (CheckoutStanding::Behind { .. }, TargetNamedBy::Policy) => "git pull".to_string(),
+            (CheckoutStanding::Behind { .. }, TargetNamedBy::Policy) => {
+                format!("git switch {branch} && git pull")
+            }
             (CheckoutStanding::Behind { .. }, TargetNamedBy::Items) => {
                 format!("git switch {branch} && git pull --ff-only {remote} {branch}")
             }
-            (CheckoutStanding::Diverged, TargetNamedBy::Policy) => {
-                format!("git pull --rebase {remote} {branch}")
-            }
-            (CheckoutStanding::Diverged, TargetNamedBy::Items) => {
+            (CheckoutStanding::Diverged, _) => {
                 format!("git switch {branch} && git pull --rebase {remote} {branch}")
             }
         }

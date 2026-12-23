@@ -49,7 +49,7 @@ expression: "Envelope::new(view::status(&scenario.state,\n&scenario.state.depend
     "unrelated_targets": [],
     "missing_targets": [],
     "checkout_targets": [
-      "main here is 2 commits behind wf's repository: `git pull`"
+      "main here is 2 commits behind wf's repository: `git switch main && git pull`"
     ]
   }
 }

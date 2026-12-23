@@ -157,14 +157,15 @@ follow each other on their own, where one fast-forwards the other:
   `main: fast-forwarded 3 merged commits from wf`. With `main` checked out, the files move with it as
   `git merge --ff-only` moves them, which refuses to touch uncommitted changes; then it stays behind,
   a hint in `wf status` and the dashboard's header, until you commit or stash them, or run
-  `git pull`. With another branch checked out, `main` moves alone.
+  `git switch main && git pull`. With another branch checked out, `main` moves alone.
 * **Ahead**, your `main` has commits wf's lacks: the commands that lead to agents starting from it,
   `wf task add`, `wf task open`, `wf session start`, and the dashboard when it starts or opens an
   item, push it to `wf` first, as `git push wf main` would: `main: pushed 2 commits to wf`. Other
   commands warn on stderr until then, `wf status` says it first in `next:`, and the dashboard's header
   has it.
 * **Diverged**, each has commits the other lacks: nothing moves, and every command warns, as your
-  push would be refused. Rebase onto `wf/main`, `git pull --rebase wf main`, then push.
+  push would be refused. Rebase onto `wf/main`, `git switch main && git pull --rebase wf main`, then
+  push.
 
 The same goes for every other branch that unfinished tasks have as their target, checked out or not;
 the messages name it: `release/1.2: pushed 1 commit to wf`. Once no unfinished task goes into it, wf
