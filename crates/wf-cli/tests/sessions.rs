@@ -6436,8 +6436,8 @@ async fn a_merge_into_one_target_leaves_the_approved_work_of_another_checked() {
 #[tokio::test(flavor = "multi_thread")]
 async fn work_starts_from_and_merges_into_the_checkouts_branch_that_a_task_names() {
     let script = "\
-sh wf task add --draft --title Later --target nowhere 2> \"$XDG_DATA_HOME/refused\" || true
-sh wf task add --draft --title Next --target release
+sh \"$WF_BIN\" task add --draft --title Later --target nowhere 2> \"$XDG_DATA_HOME/refused\" || true
+sh \"$WF_BIN\" task add --draft --title Next --target release
 sh echo hi > hello.txt && git add hello.txt && git commit -q -m \"add hello\"
 wf work submit
 ";
