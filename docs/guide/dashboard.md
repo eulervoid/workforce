@@ -328,7 +328,7 @@ A summary of the workforce, and what to do next:
 $ wf status
 workforce "eulerforce" kjfllqz46iuxrcrez4e4kqnmvkuxdtbupjm7t3a5v5bno6qqniva
 members: @eulervoid (owner)
-events: 1274  heads: 1  pending: 0  agents: 4
+events: 1,274  heads: 1  pending: 0  agents: 4
 devices: namioka (this)
 daemon: running
 sessions: 2 live, 0 parked
@@ -360,13 +360,48 @@ ended, the commit it submitted and its note.
 
 ## `wf stats`
 
-`wf stats` starts with what all sessions used and how this week went: the items done, the median
-time from start to done, the median cost of a done item, the attempts that failed and the change
-requests a merge. Then it lists each agent that had sessions, with what they used, and each item
-that had sessions, archived ones included: its sessions, its submissions (each a round of review),
-its change requests, the time from its first work session to done, and its tokens and cost. The
-items with the most rounds come first. `wf task show` prints the same for one item, and each
-session's own count on the line of its end in the activity.
+`wf stats` shows on one screen how this week went and what all sessions used, and compares the
+agents:
+
+```
+  this week   43 done · 33m start to done · $3.39 an item · 1 done item of unknown cost
+  quality     13 of 500 attempts failed · 1.3 change requests a merge
+  used        $1,068.28* · 2.2B* tokens · 22,431 tool calls, 504 failed
+  time        4d 13h  ██████████░░░░░░░░░░░░░░  █ model 1d 20h · ░ tools 2d 17h
+  commands    cargo test 7h42m, python3; cargo test 1h55m, ...
+
+  @ada/betty    $439.54* ██████████████████████████  1d 18h █████░░░░░░░  251 sessions   6 failed
+  @ada/irene    $324.18* ███████████████████▏         1d 6h █████░░░░░░░  139 sessions*  4 failed
+  @ada/richard   $26.98  █▋                           1h47m ██████░░░░░░   22 sessions
+
+  wf stats agents · wf stats items for the full tables
+
+* leaves out 21 turns without tokens, 10 turns without cost, 4 sessions not counted yet · costs are
+  the harness's estimates
+```
+
+* **this week**: the items done in the last seven days, the median time from start to done and the
+  median cost of a done item;
+* **quality**: the attempts that failed and the change requests a merge, over all time;
+* **used**, **time** and **commands**: what all sessions used, how their time in turns splits into
+  model and tools, and the three commands that ran longest;
+* **a line for each agent**, the highest cost first: its cost, a bar of it against the most
+  expensive agent's, its time in turns, a bar that splits it into model (`█`) and tools (`░`), and
+  its sessions. Costs in different currencies do not compare: with more than one, or without any
+  cost, the time in turns orders the agents and draws their first bar.
+
+A narrow terminal leaves out the second bar, then the first, then the start of the names.
+
+`wf stats agents` prints every figure of each agent in the same order: its sessions and those that
+failed, tokens, cost, time in turns, model, tools, tool calls and failed calls. `wf stats items`
+lists every item that had sessions, archived ones included: its sessions, its submissions (each a
+round of review), its change requests, the time from its first work session to done, its tokens and
+cost, and its title, cut to the width of the terminal. The items with the most rounds come first.
+`wf task show` prints the same for one item, and each session's own count on the line of its end in
+the activity.
+
+`wf stats --json` prints the figures of the workforce, the agents and the items; `wf stats agents
+--json` and `wf stats items --json` print only theirs, agents by name.
 
 What sessions used is counted by the daemon of the machine that ran them once they end, so a
 session on another machine counts as soon as its count arrives:
@@ -377,7 +412,7 @@ session on another machine counts as soon as its count arrives:
 * **in turns**: the time the agent spent working, from each prompt to its response;
 * **tool calls**, and how many failed or were denied.
 
-Where the time in turns went is counted with it: `time in turns 2h10m: model 25m · tools 1h45m
+Where the time in turns went is counted with it, as `wf task show` says: `time in turns 2h10m: model 25m · tools 1h45m
 (cargo test 1h02m, cargo build 18m, git 6m, ...)`. **Tools** is the time any tool call ran, from
 the moment its input was whole to its end, so calls at the same time count once. **Model** is the
 rest of the turn: no harness says how much of it was thinking and how much writing. The commands
@@ -387,10 +422,9 @@ are left out; so are `cd`, `export` and other builtins that only prepare the she
 else ran. A program that runs another counts as that one, so `timeout 60 cargo test` is `cargo
 test`. A chain keeps its commands, as `cargo fmt && cargo test`, since nothing says how long each
 part ran. Each command and each kind of tool counts the time its calls ran, so those at the same
-time each count it and the parts can add up to more than the tools. `wf stats` shows the model, the
-tools and the top three commands of each agent. Sessions counted before wf counted tool time, or
-when it named commands in another way, are counted again when the daemon starts; until then the
-former are `time not counted yet`, not time without tools.
+time each count it and the parts can add up to more than the tools. Sessions counted before wf
+counted tool time, or when it named commands in another way, are counted again when the daemon
+starts; until then the former are `time not counted yet`, not time without tools.
 
 `wf task show` also says what the merge checks took, from each run the daemon wrote at submission
 and at the merge: `checks 3 runs in 12m (2 at submission, 1 at the merge): test 10m, clippy 2m ·
@@ -401,7 +435,11 @@ merge`. Waiting on a principal is the time a blocker waited on one, until it was
 time a principal's review step waited, from the submission or the agent review before it to the
 verdict; each counts time that overlaps once, and all end when the item is done or cancelled.
 
-What is not known is said: `$4.12 estimated, 2 turns unreported` is the cost of the turns the
+What is not known is said. In `wf stats` and its tables, a `*` marks a figure that leaves turns
+out, model and tools time that leaves sessions out, and a number of sessions of which some are not
+counted yet, so that the other figures of the line leave them out. One footnote names all that is
+left out; without one, nothing is. A `-` is a figure that is not known, or that there is nothing to
+know of. In `wf task show`, `$4.12 estimated, 2 turns unreported` is the cost of the turns the
 harness reported a cost for, and `1 session not counted yet` is a session, live or not counted yet,
 left out of the sums. The median cost of a done item takes only the items whose whole cost is
 known, and counts the others as `done items of unknown cost`.

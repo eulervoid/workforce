@@ -16,6 +16,7 @@ pub const WF_COMMAND_GROUPS: &[&str] = &[
     "permissions",
     "policy",
     "session",
+    "stats",
     "target",
     "task",
     "work",
@@ -624,6 +625,7 @@ mod tests {
             ("wf comment n4yf3g 'text' --step 1", "wf comment"),
             ("wf mentions @ada", "wf mentions"),
             ("wf stats --json", "wf stats"),
+            ("wf stats agents --json", "wf stats agents"),
             ("ls", "ls"),
         ] {
             assert_eq!(key(command).as_deref(), Some(expected), "{command}");

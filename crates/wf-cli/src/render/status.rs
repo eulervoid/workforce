@@ -32,7 +32,10 @@ pub fn status(view: &StatusView) -> String {
     let _ = writeln!(
         out,
         "events: {}  heads: {}  pending: {}  agents: {}",
-        view.events, view.heads, view.pending, view.agents
+        crate::text::count(view.events as u64),
+        view.heads,
+        crate::text::count(view.pending as u64),
+        view.agents
     );
     let devices: Vec<String> = view
         .devices

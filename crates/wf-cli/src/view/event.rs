@@ -305,13 +305,13 @@ pub fn describe_usage(usage: &Usage) -> String {
         0 => String::new(),
         without => format!(
             " ({} of {} turns)",
-            usage.turns.saturating_sub(without),
-            usage.turns
+            text::count(u64::from(usage.turns.saturating_sub(without))),
+            text::count(u64::from(usage.turns))
         ),
     };
     let turns = match usage.turns {
         1 => "1 turn".to_string(),
-        turns => format!("{turns} turns"),
+        turns => format!("{} turns", text::count(u64::from(turns))),
     };
     let mut parts = vec![format!("{turns} in {}", text::duration(usage.turn_time_ms))];
     if usage.tokens.is_empty() {
@@ -335,10 +335,13 @@ pub fn describe_usage(usage: &Usage) -> String {
     }
     parts.push(match usage.tool_calls {
         1 => "1 tool call".to_string(),
-        calls => format!("{calls} tool calls"),
+        calls => format!("{} tool calls", text::count(u64::from(calls))),
     });
     if usage.failed_tool_calls > 0 {
-        parts.push(format!("{} failed", usage.failed_tool_calls));
+        parts.push(format!(
+            "{} failed",
+            text::count(u64::from(usage.failed_tool_calls))
+        ));
     }
     parts.join(", ")
 }

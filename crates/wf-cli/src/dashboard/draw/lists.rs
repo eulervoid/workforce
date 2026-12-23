@@ -562,7 +562,7 @@ fn fault_lines(title: &str, what: &str, row: RowLines) -> Vec<Line<'static>> {
     row.lines(first, None, vec![more])
 }
 
-/// How long ago `since` was: `12m`, `3h05m` or `2d`.
+/// How long ago `since` was: `12m`, `3h05m` or `4d 13h`.
 pub(super) fn age(since: jiff::Timestamp, now_ms: u64) -> String {
     let since_ms = u64::try_from(since.as_millisecond()).unwrap_or(0);
     duration(now_ms.saturating_sub(since_ms))

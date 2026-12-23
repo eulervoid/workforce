@@ -197,14 +197,19 @@ pub enum Command {
     Policy(PolicyCommand),
     /// Print every event of the log, verified.
     Log(LogArgs),
-    /// What the work took and used: of the workforce, each agent and each item worked on.
+    /// What the work took and used, on one screen: this week, all sessions and each agent.
     ///
-    /// What all sessions used and how this week went; for each agent its sessions and what they
-    /// used; for each item that was worked on its sessions, submissions, change requests, the
-    /// time from its first work session to done and what its sessions used, the most submissions
-    /// first. Tokens, cost, time in turns and tool calls are summed over the sessions that were
-    /// counted; the cost is the harness's estimate, per currency.
-    Stats,
+    /// How this week went, how attempts ended, and what all sessions used; then a line for each
+    /// agent, the highest cost first: its cost, with a bar against the most expensive agent's, its
+    /// time in turns, with a bar that splits it into model and tools, and its sessions. Without a
+    /// cost, or with costs in several currencies, the time in turns orders the agents and draws
+    /// their first bar. Costs are the harness's estimates. A `*` marks what leaves something out,
+    /// and a footnote says what. `wf stats agents` and `wf stats items` print the full tables;
+    /// `--json` prints both with the figures of the workforce.
+    Stats {
+        #[command(subcommand)]
+        command: Option<StatsCommand>,
+    },
     /// Start agents on items, and watch, stop or answer their sessions.
     #[command(subcommand)]
     Session(SessionCommand),
@@ -510,6 +515,22 @@ pub struct ForkArgs {
     /// The name of the new workforce. Defaults to the old name and "(fork)".
     #[arg(long)]
     pub name: Option<String>,
+}
+
+#[derive(Subcommand)]
+pub enum StatsCommand {
+    /// Every agent that had sessions, and what they used.
+    ///
+    /// Its sessions and those that failed, tokens, estimated cost, time in turns, how much of it
+    /// the model and the tools took, and tool calls with those that failed. In the order of
+    /// `wf stats`: the highest cost first.
+    Agents,
+    /// Every item that had sessions, archived ones included.
+    ///
+    /// Its sessions, submissions, change requests, the time from its first work session to done,
+    /// and the tokens and estimated cost of its sessions, the most submissions first. At a
+    /// terminal, titles are cut to its width.
+    Items,
 }
 
 #[derive(Subcommand)]

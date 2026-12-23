@@ -252,10 +252,18 @@ pub fn run(cli: Cli, data: DataDir, cwd: &Path) -> anyhow::Result<()> {
         Command::Resume { device } => resume(json, &mut open(json, movable, data, cwd)?, device),
         Command::Rename { name } => rename(json, &name, &mut open(json, movable, data, cwd)?),
         Command::Log(args) => log(json, mode, &mut open(json, movable, data, cwd)?, args),
-        Command::Stats => {
+        Command::Stats { command } => {
             let workspace = open(json, movable, data, cwd)?;
             let view = view::stats_view(workspace.state(), wf_store::now_ms());
-            emit_paged(json, mode, &view, render::stats)
+            match command {
+                None => emit_paged(json, mode, &view, render::stats),
+                Some(StatsCommand::Agents) => {
+                    emit_paged(json, mode, &view.agents, |_| render::agent_stats(&view))
+                }
+                Some(StatsCommand::Items) => {
+                    emit_paged(json, mode, &view.items, |_| render::item_stats_table(&view))
+                }
+            }
         }
         Command::Export => crate::export::export(&open(json, movable, data, cwd)?),
         Command::Device(command) => {

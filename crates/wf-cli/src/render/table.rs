@@ -147,7 +147,11 @@ pub fn log(events: &[EventView]) -> String {
         ]);
     }
     let verified = events.iter().filter(|event| event.verified).count();
-    format!("{table}\n{verified}/{} events verified\n", events.len())
+    format!(
+        "{table}\n{}/{} events verified\n",
+        crate::text::count(verified as u64),
+        crate::text::count(events.len() as u64)
+    )
 }
 
 pub fn sessions(sessions: &[SessionView]) -> String {
