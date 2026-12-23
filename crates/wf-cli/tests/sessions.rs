@@ -283,8 +283,6 @@ impl World {
         value["data"].as_array().unwrap().clone()
     }
 
-    /// Waits until `condition` holds. The 20s are for a daemon that starts a session while the rest
-    /// of the suite loads the machine (about 1s alone); the polls and the report count against them.
     /// Waits until the bare repository has no item branches: the refs pass removes those of
     /// finished items after the event that finishes them.
     async fn no_item_branches(&self) {
@@ -312,6 +310,9 @@ impl World {
         .await;
     }
 
+    /// Waits until `condition` holds. The 20s are for a daemon that starts a session while the rest
+    /// of the suite loads the machine (about 1s alone); the polls and the report count against them.
+    /// They are for one step: a session and the merge after it, with its checks, get a wait each.
     async fn wait(&self, what: &str, condition: impl Fn(&World) -> bool) {
         let deadline = Instant::now() + WAIT_LIMIT;
         while Instant::now() < deadline {
@@ -1154,6 +1155,7 @@ async fn merged_here_without_a_trace(landing: &str) {
     let world = setup.start_daemon().await;
     let item = add_to_own_branch(&world);
     start_session(&world, &item);
+    world.ended_session().await;
     world
         .wait("the merge", |world| world.item(&item)["state"] == "done")
         .await;
@@ -1184,6 +1186,7 @@ async fn merged_by_pull_request_without_a_trace(landing: &str) {
         })
         .await;
     start_session(&world, &item);
+    world.ended_session().await;
     world
         .wait("the pull request", |_| !forge.pull_requests().is_empty())
         .await;
@@ -3976,11 +3979,8 @@ wf work submit
     world.wf.run(&["device", "edit", "--agent", "coder=1"]);
     let first = world.wf.add(&["--title", "First"]);
     let second = world.wf.add(&["--title", "Second"]);
-    world
-        .wait("an item done", |world| {
-            world.item(&first)["state"] == "done" || world.item(&second)["state"] == "done"
-        })
-        .await;
+    world.sessions_ended(&["coder submitted"]).await;
+    world.sessions_ended(&["coder submitted"; 2]).await;
     world
         .wait("both items done", |world| {
             world.item(&first)["state"] == "done" && world.item(&second)["state"] == "done"
@@ -4077,6 +4077,7 @@ async fn nothing_is_started_for_agents_the_device_does_not_host() {
     assert_eq!(world.item(&item)["state"], "open");
 
     world.wf.run(&["device", "edit", "--agent", "coder=1"]);
+    world.ended_session().await;
     world
         .wait("the item done", |world| {
             world.item(&item)["state"] == "done"
@@ -4394,6 +4395,18 @@ wf work submit
         "supervisor=1",
     ]);
     let item = world.wf.add(&["--title", "Ask a lot"]);
+    for answered in 1..=5 {
+        world
+            .wait(&format!("blocker {answered} to be answered"), |world| {
+                ended_as(world, "supervise", "supervised") >= answered
+            })
+            .await;
+    }
+    world
+        .wait("the work to be submitted", |world| {
+            ended_as(world, "work", "submitted") == 1
+        })
+        .await;
     world
         .wait("the item done", |world| {
             world.item(&item)["state"] == "done"
@@ -4542,6 +4555,11 @@ wf work submit
     world
         .wf
         .run(&["comment", short(&item), "Yes, go on", "--resolve-blockers"]);
+    world
+        .wait("the work to be submitted", |world| {
+            ended_as(world, "work", "submitted") == 1
+        })
+        .await;
     world
         .wait("the item done", |world| {
             world.item(&item)["state"] == "done"
@@ -6431,9 +6449,13 @@ sh if [ -f \"$XDG_DATA_HOME/look-up\" ]; then \"$WF_BIN\" work submit; else \"$W
     let world = World::new(&coder).await;
     let merge = format!("landing = \"{landing}\"\ntask_reference = \"omitted\"\n");
     history_policy(&world, &merge, "agent");
-    for title in ["Add a greeting", "Drop the farewell"] {
+    for (title, ended) in [
+        ("Add a greeting", &["coder submitted"][..]),
+        ("Drop the farewell", &["coder submitted"; 2]),
+    ] {
         let item = world.wf.add(&["--title", title]);
         start_session(&world, &item);
+        world.sessions_ended(ended).await;
         world
             .wait("the merge", |world| world.item(&item)["state"] == "done")
             .await;
@@ -6507,6 +6529,7 @@ wf work submit --note \"greets and parts\"
     let world = World::new(script).await;
     let item = world.wf.add(&["--title", "Add a greeting"]);
     start_session(&world, &item);
+    world.ended_session().await;
     world
         .wait("the merge", |world| world.item(&item)["state"] == "done")
         .await;
@@ -6976,6 +6999,7 @@ wf work submit
         .wf
         .add(&["--title", "Add hello", "--target", "release"]);
     start_session(&world, &item);
+    world.ended_session().await;
     world
         .wait("the merge", |world| world.item(&item)["state"] == "done")
         .await;
@@ -7001,6 +7025,7 @@ async fn a_missing_target_holds_back_only_its_own_tasks_until_it_is_pushed() {
     assert!(error.contains("no branch release"), "{error}");
     let free = world.wf.add(&["--title", "For main"]);
     world.automate("coder", "work");
+    world.ended_session().await;
     world
         .wait("the work for main", |world| {
             world.item(&free)["state"] == "done"
@@ -7026,6 +7051,7 @@ async fn a_missing_target_holds_back_only_its_own_tasks_until_it_is_pushed() {
     assert_eq!(world.item(&held)["state"], "open");
 
     world.push_target("release", "main");
+    world.sessions_ended(&["coder submitted"; 2]).await;
     world
         .wait("the work for release", |world| {
             world.item(&held)["state"] == "done"
@@ -7062,6 +7088,7 @@ async fn the_item_says_which_merge_check_runs_while_it_runs_and_nothing_once_mer
     add_checks(&world, &check);
     let item = world.wf.add(&["--title", "Add hello"]);
     start_session(&world, &item);
+    world.ended_session().await;
     world
         .wait("the merge to run its check", |world| {
             runs(&check_runs) == 2 && world.item(&item)["merging"]["step"] == "checking"
@@ -7118,6 +7145,7 @@ async fn the_item_says_a_failed_check_runs_again_on_the_target_while_it_does() {
     add_checks(&world, &format!("{flaky}\n{fine}"));
     let item = world.wf.add(&["--title", "Add hello"]);
     start_session(&world, &item);
+    world.ended_session().await;
     world
         .wait("the failed check to run on the target", |world| {
             world.item(&item)["merging"]["step"] == "checking_target"
@@ -7188,6 +7216,7 @@ wf work submit
         assert!(request.contains(part), "{part} in {request}");
     }
     // The same session fixes it, and its second submission passes the checks and ends it.
+    world.ended_session().await;
     world
         .wait("the second submission", |world| {
             world.item(&item)["state"] == "done"
@@ -7238,6 +7267,7 @@ async fn passing_checks_end_the_session_submitted_and_the_merge_reuses_the_pass(
     add_checks(&world, &check);
     let item = world.wf.add(&["--title", "Add hello"]);
     start_session(&world, &item);
+    world.ended_session().await;
     world
         .wait("the merge", |world| world.item(&item)["state"] == "done")
         .await;
@@ -7291,6 +7321,7 @@ async fn a_check_at_the_merge_runs_in_the_sandbox_of_agents() {
     add_checks(&world, &check);
     let item = world.wf.add(&["--title", "Add hello"]);
     start_session(&world, &item);
+    world.ended_session().await;
     world
         .wait("the blocker", |world| {
             !comments_with(world, &item, "blocker", "`unmoved`").is_empty()
@@ -7327,6 +7358,7 @@ async fn passing_checks_end_the_session_with_the_checked_commit_though_the_branc
     add_checks(&world, &check);
     let item = world.wf.add(&["--title", "Add hello"]);
     start_session(&world, &item);
+    world.ended_session().await;
     world
         .wait("the merge", |world| world.item(&item)["state"] == "done")
         .await;
@@ -7372,6 +7404,7 @@ wf work submit
     // The checks have not passed yet: the session is live and the item is not in review.
     assert_eq!(world.item(&item)["state"], "active");
     std::fs::write(&waiting, "").unwrap();
+    world.ended_session().await;
     world
         .wait("the work to merge", |world| {
             world.item(&item)["state"] == "done"
@@ -7581,6 +7614,7 @@ async fn a_check_that_fails_at_submission_on_a_full_disk_runs_again_once_there_i
     assert_no_check_failure(&world, &item);
 
     free_disk(&world, &full);
+    world.ended_session().await;
     world
         .wait("the work to merge", |world| {
             world.item(&item)["state"] == "done"
@@ -7613,6 +7647,7 @@ async fn a_check_that_fails_at_the_merge_on_a_full_disk_runs_again_once_there_is
     add_checks(&world, &check);
     let item = world.wf.add(&["--title", "Add hello"]);
     start_session(&world, &item);
+    world.ended_session().await;
     world
         .wait("the full disk to show in the inbox", |world| {
             inbox_has(world, "The disk is full")
