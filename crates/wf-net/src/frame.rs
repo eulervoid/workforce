@@ -77,7 +77,7 @@ where
     write_frame_within_opt(writer, message, None).await
 }
 
-/// Writes a message that is already encoded.
+/// Writes bytes that are already encoded: a message, or a part of one.
 pub async fn write_encoded_frame<W>(writer: &mut W, bytes: &[u8]) -> Result<(), FrameError>
 where
     W: AsyncWrite + Unpin,
@@ -192,6 +192,11 @@ pub mod blocking {
     }
 
     pub fn read_frame<R: Read, T: DeserializeOwned>(reader: &mut R) -> Result<T, FrameError> {
+        Ok(encoding::decode(&read_encoded_frame(reader)?)?)
+    }
+
+    /// Reads the bytes of a frame without decoding them.
+    pub fn read_encoded_frame<R: Read>(reader: &mut R) -> Result<Vec<u8>, FrameError> {
         let mut prefix = [0u8; 4];
         let first_read = loop {
             match reader.read(&mut prefix[..1]) {
@@ -203,7 +208,7 @@ pub mod blocking {
         reader.read_exact(&mut prefix[1..])?;
         let mut bytes = vec![0u8; body_length(prefix, MAX_FRAME_LEN)?];
         reader.read_exact(&mut bytes)?;
-        Ok(encoding::decode(&bytes)?)
+        Ok(bytes)
     }
 }
 

@@ -94,7 +94,8 @@ a `Workspace`, which asks the daemon or, when none runs, opens the store itself.
 storage task owns each store and takes writes over a channel. Agents and the dashboard need the
 daemon. The CLI fetches the whole folded `State` per command, the dashboard twice a second. The
 daemon answers `Call::Events { from }` with a page of the log from a position, which the dashboard
-polls with. *Planned:* when folding the whole `State` grows too slow, a local fold cache on top of
+polls with. The state grows with the log past what one frame holds, so it is sent in as many frames
+as it needs. *Planned:* when folding the whole `State` grows too slow, a local fold cache on top of
 it, or a subscription.
 
 **The daemon raises its open-file limit as it starts**: the soft `RLIMIT_NOFILE` goes up to the

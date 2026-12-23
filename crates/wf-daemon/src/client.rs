@@ -23,7 +23,7 @@ use crate::founding::Founding;
 use crate::peers::PeerSync;
 use crate::proto::{
     Call, Credential, EndAnswer, HeldPermission, Hello, HelloReply, PROTOCOL_VERSION, ProtoError,
-    Reply, Request, read_message, write_message,
+    Reply, Request, read_message, read_state_parts, write_message,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -132,8 +132,9 @@ impl DaemonClient {
     }
 
     pub fn state(&mut self, workforce: WorkforceId) -> Result<State, ClientError> {
-        let bytes: Vec<u8> = self.call(workforce, Call::State)?;
-        wf_core::encoding::decode(&bytes).map_err(|error| ProtoError::from(error).into())
+        let parts: u32 = self.call(workforce, Call::State)?;
+        let encoded = read_state_parts(&mut self.stream, parts)?;
+        wf_core::encoding::decode(&encoded).map_err(|error| ProtoError::from(error).into())
     }
 
     pub fn event(

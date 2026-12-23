@@ -19,6 +19,7 @@ use crate::failure::Failure;
 use crate::peers::{PeerSync, peers_of, sync_all};
 use crate::proto::{
     Call, Credential, EVENTS_PER_PAGE, Hello, HelloReply, PROTOCOL_VERSION, Reply, Request,
+    state_parts,
 };
 use crate::{Daemon, Loaded};
 
@@ -60,61 +61,84 @@ async fn converse(daemon: &Arc<Daemon>, stream: &mut UnixStream) -> Result<(), F
             Err(FrameError::Closed) => return Ok(()),
             Err(error) => return Err(error),
         };
-        let reply = answer(daemon, caller, request).await;
-        match write_encoded_frame(stream, &reply).await {
-            Err(FrameError::TooLarge(size)) => {
-                // Nothing of the answer was written, so the connection is still in step.
-                let message = format!(
-                    "the answer is {size} bytes, more than fits in one message on the socket"
-                );
-                write_frame(stream, &Reply::<()>::Err(message.into())).await?;
-            }
-            other => other?,
+        match answer(daemon, caller, request).await {
+            Answer::Reply(reply) => write_reply(stream, &reply).await?,
+            Answer::State(encoded) => write_state(stream, &encoded).await?,
         }
     }
 }
 
-/// Encodes what a call is answered with.
-fn reply<T: Serialize>(value: T) -> Result<Vec<u8>, Failure> {
-    wf_core::encoding::encode(&Reply::Ok(value)).map_err(|error| Failure::of(&error))
+/// What a request is answered with.
+enum Answer {
+    /// The encoded [`Reply`].
+    Reply(Vec<u8>),
+    /// The encoded [`State`], which is sent in parts.
+    State(Vec<u8>),
 }
 
-/// The encoded [`Reply`] to a request.
-async fn answer(daemon: &Arc<Daemon>, caller: Caller, request: Request) -> Vec<u8> {
+async fn write_reply(stream: &mut UnixStream, reply: &[u8]) -> Result<(), FrameError> {
+    match write_encoded_frame(stream, reply).await {
+        Err(FrameError::TooLarge(size)) => {
+            // Nothing of the answer was written, so the connection is still in step.
+            let message =
+                format!("the answer is {size} bytes, more than fits in one message on the socket");
+            write_frame(stream, &Reply::<()>::Err(message.into())).await
+        }
+        other => other,
+    }
+}
+
+async fn write_state(stream: &mut UnixStream, encoded: &[u8]) -> Result<(), FrameError> {
+    let parts = state_parts(encoded);
+    write_frame(stream, &Reply::Ok(parts.len() as u32)).await?;
+    for part in parts {
+        write_encoded_frame(stream, part).await?;
+    }
+    Ok(())
+}
+
+/// Encodes what a call is answered with.
+fn reply<T: Serialize>(value: T) -> Result<Answer, Failure> {
+    wf_core::encoding::encode(&Reply::Ok(value))
+        .map(Answer::Reply)
+        .map_err(|error| Failure::of(&error))
+}
+
+async fn answer(daemon: &Arc<Daemon>, caller: Caller, request: Request) -> Answer {
     match request {
         Request::Workforce { workforce, call } => {
             answer_call(daemon, caller, workforce, call).await
         }
         Request::Found(founding) => {
             if let Caller::Session { .. } = caller {
-                return encode_failed(
+                return failed(
                     &"only the principal can found a workforce, not a session"
                         .to_string()
                         .into(),
                 );
             }
             match daemon.found(*founding).await {
-                Ok(id) => reply(id).unwrap_or_else(|failure| encode_failed(&failure)),
-                Err(error) => encode_failed(&Failure::of(&error)),
+                Ok(id) => reply(id).unwrap_or_else(|failure| failed(&failure)),
+                Err(error) => failed(&Failure::of(&error)),
             }
         }
     }
 }
 
-/// The encoded [`Reply`] to `call` in `workforce`.
+/// The answer to `call` in `workforce`.
 async fn answer_call(
     daemon: &Arc<Daemon>,
     caller: Caller,
     workforce: WorkforceId,
     call: Call,
-) -> Vec<u8> {
+) -> Answer {
     if let Err(failure) = permit(caller, workforce, &call) {
-        return encode_failed(&failure);
+        return failed(&failure);
     }
     let opened = match call {
         Call::Join { ref code, .. } => match check_invite(code, workforce) {
             Ok(_) => daemon.follow(workforce).await,
-            Err(failure) => return encode_failed(&failure),
+            Err(failure) => return failed(&failure),
         },
         Call::Follow(_) => daemon.follow(workforce).await,
         Call::State
@@ -145,11 +169,11 @@ async fn answer_call(
     };
     let loaded = match opened {
         Ok(loaded) => loaded,
-        Err(error) => return encode_failed(&Failure::of(&error)),
+        Err(error) => return failed(&Failure::of(&error)),
     };
     match self::call(daemon, caller, workforce, &loaded, call).await {
         Ok(reply) => reply,
-        Err(failure) => encode_failed(&failure),
+        Err(failure) => failed(&failure),
     }
 }
 
@@ -236,8 +260,9 @@ fn actor(state: &State, device: DeviceKey, caller: Caller) -> Result<Actor, Fail
 }
 
 /// A failed [`Reply`], which reads the same whatever the call was answered with.
-fn encode_failed(failure: &Failure) -> Vec<u8> {
-    wf_core::encoding::encode(&Reply::<&()>::Err(failure.clone())).expect("a failure encodes")
+fn failed(failure: &Failure) -> Answer {
+    let reply = Reply::<&()>::Err(failure.clone());
+    Answer::Reply(wf_core::encoding::encode(&reply).expect("a failure encodes"))
 }
 
 /// The events of the log that `keep` accepts, in log order, read a page at a time.
@@ -266,17 +291,17 @@ async fn call(
     workforce: WorkforceId,
     loaded: &Arc<Loaded>,
     call: Call,
-) -> Result<Vec<u8>, Failure> {
+) -> Result<Answer, Failure> {
     let storage = &loaded.storage;
     let closed = |error: crate::StorageClosed| Failure::of(&error);
     match call {
         Call::State => {
-            let bytes = storage
+            let encoded = storage
                 .with(|replica| wf_core::encoding::encode(replica.state()))
                 .await
                 .map_err(closed)?
                 .map_err(|error| Failure::of(&error))?;
-            reply(bytes)
+            Ok(Answer::State(encoded))
         }
         Call::Event(id) => {
             let event = storage
@@ -527,6 +552,24 @@ mod tests {
     use wf_harness::Permission;
 
     use super::*;
+    use crate::proto::{read_message, read_state_parts};
+
+    #[tokio::test]
+    async fn an_encoded_state_of_any_size_arrives_as_it_was_sent() {
+        let frame = wf_net::frame::MAX_FRAME_LEN as usize;
+        for size in [1, frame, frame + 1, 2 * frame + 1] {
+            let encoded: Vec<u8> = (0..=250u8).cycle().take(size).collect();
+            let (mut daemon, client) = UnixStream::pair().unwrap();
+            let mut client = client.into_std().unwrap();
+            client.set_nonblocking(false).unwrap();
+            let reader = tokio::task::spawn_blocking(move || {
+                let parts: Reply<u32> = read_message(&mut client).unwrap();
+                read_state_parts(&mut client, parts.unwrap()).unwrap()
+            });
+            write_state(&mut daemon, &encoded).await.unwrap();
+            assert!(reader.await.unwrap() == encoded, "{size} bytes");
+        }
+    }
 
     fn session_of(workforce: WorkforceId, session: SessionId) -> Caller {
         Caller::Session { workforce, session }
