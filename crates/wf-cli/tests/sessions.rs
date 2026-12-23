@@ -1237,9 +1237,9 @@ wf work release --note \"stopping\"
             .iter()
             .map(|snapshot| snapshot["at"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["comment", "turn_end", "comment"],
+        ["comment", "turn_end", "comment", "comment"],
         "the turn end after the comment and the one that changed nothing record none, a comment \
-         always does: {snapshots:?}"
+         always does, as does the note of the release: {snapshots:?}"
     );
     let comment = logged_events(&world)
         .iter()
@@ -1341,8 +1341,9 @@ wf work release --note \"stopping\"
             .iter()
             .map(|snapshot| snapshot["at"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["block", "block"],
-        "the block that only read and the turn end after the last block record none: \
+        ["block", "block", "comment"],
+        "the block that only read and the turn end after the last block record none, the note of \
+         the release does: \
          {snapshots:?}"
     );
     let workforce_directory = world.bare().parent().unwrap().to_path_buf();
@@ -1414,10 +1415,50 @@ async fn fifty_tool_calls_without_text_end_a_block() {
             .iter()
             .map(|snapshot| snapshot["at"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["block"],
-        "the fiftieth call ends the block, and the turn end after it changed nothing: \
+        ["block", "comment"],
+        "the fiftieth call ends the block, the turn end after it changed nothing, and the note of \
+         the release records one: \
          {snapshots:?}"
     );
+}
+
+/// Runs a session that edits, commits and ends itself with `end` in one run of calls, and returns
+/// its only snapshot, which has the edit.
+async fn snapshot_of_work_ended_with(end: &str) -> (World, String, Value) {
+    let script =
+        format!("sh echo hi > hello.txt && git add hello.txt && git commit -q -m hello\n{end}\n");
+    let world = World::new(&script).await;
+    let item = world.wf.add(&["--title", "Add hello"]);
+    start_session(&world, &item);
+    world.ended_session().await;
+
+    let snapshots = recorded_snapshots(&world);
+    let [snapshot] = snapshots.as_slice() else {
+        panic!("one snapshot, at the end: {snapshots:?}");
+    };
+    assert_eq!(
+        snapshot["changes"]["files"],
+        serde_json::json!([{"path": "hello.txt", "change": "added", "added": 1, "removed": 0}])
+    );
+    (world, item, snapshot.clone())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn work_since_the_last_snapshot_is_in_one_when_a_submission_ends_the_session() {
+    let (_world, _item, snapshot) = snapshot_of_work_ended_with("wf work submit").await;
+    assert_eq!(snapshot["at"], "turn_end");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_note_of_a_submission_or_release_shows_the_work_the_session_ended_with() {
+    for end in ["submit", "release"] {
+        let (world, item, snapshot) =
+            snapshot_of_work_ended_with(&format!("wf work {end} --note \"that is all\"")).await;
+        assert_eq!(snapshot["at"], "comment");
+        let note = snapshot["comment"].as_str().unwrap();
+        let shown = world.wf.run(&["task", "diff", short(&item), "--at", note]);
+        assert!(shown.contains("hello.txt"), "{end}: {shown}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

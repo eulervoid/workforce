@@ -21,9 +21,11 @@ pub(super) enum SnapshotPoint {
     /// When a block of tool calls ended: the agent wrote text again after them, or made
     /// [`wf_harness::BLOCK_CALLS`] of them without text.
     Block,
-    /// After the import of a comment by the session on its item.
+    /// After the import of a comment by the session on its item, the note of its submission or
+    /// release included.
     Comment(CommentId),
-    /// At the end of a turn, which is also where a session parks.
+    /// At the end of a turn, which is also where a session parks, and at a submission or release
+    /// without a note, which ends the session's last turn.
     TurnEnd,
 }
 

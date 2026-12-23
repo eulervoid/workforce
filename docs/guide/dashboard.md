@@ -85,8 +85,8 @@ so, and what was fetched before stays on screen.
 While an agent works on the item on this machine, the diff follows what it has committed, as the
 daemon copies its commits into wf's repository at the end of every turn. The daemon also keeps a
 snapshot of the agent's files, committed or not, at the end of each run of tool calls (when the
-agent writes again after them, and after every 50 calls without a word), after each of its comments
-and at the end of each turn, in `snapshots/` of the workforce's data, without running anything of
+agent writes again after them, and after every 50 calls without a word), after each of its comments,
+at the end of each turn and when it submits or releases the item, in `snapshots/` of the workforce's data, without running anything of
 the agent's repository's own git config. The snapshots stay after the item is merged, as long as its
 transcripts. Under the committed part, the diff shows the uncommitted one: the latest snapshot
 against the head. Only the committed part takes comments on lines: the uncommitted lines are not in
