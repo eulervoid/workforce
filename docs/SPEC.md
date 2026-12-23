@@ -714,13 +714,19 @@ A field of every task: `P0` (drop everything), `P1` (this cycle), `P2` (normal, 
   session lists the mentions written since its previous session started.
 * `@ada/coder/s4k2`: that session is told, while it is live.
 
-**A draft an agent wrote waits** in its principal's `wf inbox` as `draft` until a principal acts on it
+**A draft an agent wrote**, a task or a bundle, **waits** in its principal's `wf inbox` as `draft` until a principal acts on it
 (section 16), or until its principal marks it read (`DraftRead`, `wf inbox read`): seen, not now. A mark
 counts only for the principal who wrote it, on all their devices, and is for good: the draft does not
 come back when an agent edits it or comments on it, though a comment that mentions the principal waits
 as a mention. It stays a draft, so nothing starts it. As with mentions, marking is not acting on the
 item: it does not change when the item was updated and starts no recovery level again, and opening or
 showing the draft marks nothing.
+
+A draft bundle of an agent stands for the draft tasks in it: while it is a draft, those of the same
+principal's agents have no entry of their own, also after the bundle was marked read or commented on,
+as nothing in it starts until it is opened. Once it is opened (or done or cancelled), each task that
+is still a draft waits by itself. In a bundle a principal created, or an agent of another one, a draft
+task waits by itself from the start.
 
 ### Bundles
 
@@ -740,7 +746,8 @@ not nest.
   (`wf bundle open`, `draft`, `done`, `cancel`), with one `BundleMoved`, whatever it holds. A done
   member stays done; an active one keeps its session until that ends, and is then open and held; a
   member in review waits there, as nothing starts its review. `wf bundle add --draft` creates a
-  bundle in `draft`, so a plan can be written into it and released at once.
+  bundle in `draft`, so a plan can be written into it and released at once. An agent creates a
+  bundle only as a draft, which waits on its principal as a draft task does (above).
 * **Membership** is a field of the task, `bundle`: a register set by the `TaskCreated` (`wf task add
   --bundle`, `n` on a bundle in the dashboard, `bundle` in the front matter), so a task added to a draft
   bundle is held from its first event, and by the `TaskEdited` change `Bundle(Option<BundleId>)`, the latest by `(hlc, EventId)` winning, so a task
@@ -2671,9 +2678,9 @@ wf fork [--exclude <device|@member|member key>]... [--new-principal] | fork acce
   and for new tasks `depends_on` and a commented `state = "draft"`), then the body verbatim. Unknown keys are refused. State
   changes only through the verbs.
 * **`wf inbox`** lists what waits on the principal: `blocker`, `principal_review`, `recovery`, `mention` (a comment that
-  mentions the principal, section 8), `draft` (a task an agent's session created as a draft, until a
+  mentions the principal, section 8), `draft` (a task or a bundle an agent's session created as a draft, until a
   principal opens, edits, comments on, moves or links it, or its principal marks it read; showing it is
-  neither),
+  neither; a draft task in a draft bundle of an agent waits as the bundle, section 8),
   `permission`, `machine_fault`, `lost_push`, `unrelated_target`, `rewritten_origin`,
   `at_origin` (a pull request that waits on the principal at the origin, with its `url`; section 10)
   and `cannot_merge` (approved work this device could not merge, with why and when it is tried

@@ -177,7 +177,7 @@ session that is open.
 | `H`, `L` (or `shift ←/→`) | only the list, both, or only the detail, in a wide window |
 | `a` / `d` | allow / deny a permission request. `a` opens a request that is not on screen in full, at the top of its item, and allows it from there; `d` denies at once on its row of the Now tab |
 | `r` / `R` | answer a blocker in the footer / in `$EDITOR` |
-| `M` | on a draft or a mention of the Now tab: mark it read, as `wf inbox read` does: seen, not now. A draft leaves **Waiting on you** for good and stays a draft; the mentions on the item are marked up to the newest listed, and one written later still shows. On a draft with mentions, it marks both. Opening the item marks nothing |
+| `M` | on a draft (a task or a bundle) or a mention of the Now tab: mark it read, as `wf inbox read` does: seen, not now. A draft leaves **Waiting on you** for good and stays a draft; the mentions on the item are marked up to the newest listed, and one written later still shows. On a draft with mentions, it marks both. Opening the item marks nothing |
 | `v` | review: then `a` approves, `r` writes change requests in `$EDITOR`, `D` opens the diff |
 | `D` | open the diff of the item |
 | `w` | the work at a comment: pick one of the item's comments, and see its files as they were then |
@@ -344,7 +344,7 @@ The `WHAT` column says what to do. The kinds:
 | `principal_review` | your step of a review, or a review that reached its round limit | `wf task diff <item>`, then `wf review <item> --approve` or `--request-changes` |
 | `recovery` | sessions that did not finish, and the item's recovery level leaves it to you | comment with what to do differently, or `wf session start <item>` |
 | `mention` | a comment that mentions you | `wf comment <item> "<answer>"`, or anything else you do to the item; `wf inbox read <item>` when there is nothing to do |
-| `draft` | a draft an agent wrote down beside its item | `wf task open <item>` to release it, edit or comment on it, or `wf task cancel <item>`; `wf inbox read <item>` to keep it as a draft for later |
+| `draft` | a draft task an agent wrote down beside its item, or a bundle it drafted | `wf task open <item>` to release it, edit or comment on it, or `wf task cancel <item>`; for a bundle `wf bundle open` or `wf bundle cancel`; `wf inbox read <item>` to keep it as a draft for later |
 | `permission` | an agent waits for an answer | `wf session allow <session>` or `wf session deny <session>` |
 | `cannot_merge` | approved work this machine tried to merge and could not, as git or a signing key refused it | fix what the entry says fails; it is tried again by itself |
 | `machine_fault` | something wrong with this machine keeps work from going on: a full disk, a harness whose login lapsed or that cannot be reached, a machine config that cannot be read, a missing Fence, an origin or forge that cannot be reached | what the entry says, on this machine |
@@ -354,8 +354,11 @@ The `WHAT` column says what to do. The kinds:
 | `at_origin` | in merge mode `origin`, a pull request that waits for you at the origin | review or merge it there |
 
 `wf inbox read <item>...` marks drafts and mentions read, on all your machines: they leave the inbox,
-and a draft stays a draft (`wf task list --state draft`). It fails for an item with neither waiting.
+and a draft stays a draft (`wf task list --state draft`, `wf bundle list`). It fails for an item with neither waiting.
 `wf mentions read <item> --up-to <comment>` marks only the mentions up to a comment.
+
+A bundle an agent drafted is one entry, also for the draft tasks the agent put in it. They wait by
+themselves once the bundle is no longer a draft.
 
 `wf inbox` shows permission requests, and what only the daemon knows (`cannot_merge`, `machine_fault`,
 `unrelated_target`, `rewritten_origin`, `at_origin`), while the daemon runs. These are the entries

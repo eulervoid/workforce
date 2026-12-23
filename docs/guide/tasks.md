@@ -176,6 +176,11 @@ wf bundle done k3f7                                                  # or draft,
 wf bundle archive k3f7                                               # once done or cancelled
 ```
 
+An agent can create a bundle only as a draft. It waits in your `wf inbox` as `draft`, one entry for
+the bundle and the agents' draft tasks in it, until you open, edit, comment on or cancel it, or mark it
+read with `wf inbox read`, which keeps it as a draft. Draft tasks in it wait by themselves once you
+open the bundle, as opening it does not release them.
+
 A task added with `--bundle`, or with `n` on the bundle in the dashboard, is in it from the start, so
 nothing starts a task you add to a draft bundle.
 
