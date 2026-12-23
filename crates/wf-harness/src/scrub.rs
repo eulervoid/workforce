@@ -16,6 +16,7 @@ use crate::transcript::{Direction, TranscriptEntry, TranscriptLine};
 /// transcript. They stay as they are, also when a known value is the same, such as the name of a
 /// model an environment variable sets.
 const PROTOCOL_FIELDS: &[&str] = &[
+    "compactionId",
     "configId",
     "currentValue",
     "id",
@@ -85,20 +86,27 @@ enum TextKind {
     Terminal {
         terminal: Value,
     },
+    CompactionSummary {
+        compaction: Value,
+    },
 }
 
 impl TextKind {
     fn is_prose(&self) -> bool {
         match self {
             TextKind::Prose { .. } => true,
-            TextKind::ToolContent { .. } | TextKind::Terminal { .. } => false,
+            TextKind::ToolContent { .. }
+            | TextKind::Terminal { .. }
+            | TextKind::CompactionSummary { .. } => false,
         }
     }
 
     /// Where `update` has the chunk.
     fn chunk<'a>(&self, update: &'a mut Value) -> &'a mut Value {
         match self {
-            TextKind::Prose { .. } => &mut update["content"]["text"],
+            TextKind::Prose { .. } | TextKind::CompactionSummary { .. } => {
+                &mut update["content"]["text"]
+            }
             TextKind::ToolContent { .. } => &mut update["content"]["content"]["text"],
             TextKind::Terminal { .. } => &mut update["data"],
         }
@@ -107,18 +115,18 @@ impl TextKind {
     /// The bytes of the chunk `written`, which a terminal's are in base64.
     fn decode(&self, written: &str) -> Option<Vec<u8>> {
         match self {
-            TextKind::Prose { .. } | TextKind::ToolContent { .. } => {
-                Some(written.as_bytes().to_vec())
-            }
+            TextKind::Prose { .. }
+            | TextKind::ToolContent { .. }
+            | TextKind::CompactionSummary { .. } => Some(written.as_bytes().to_vec()),
             TextKind::Terminal { .. } => BASE64.decode(written.as_bytes()).ok(),
         }
     }
 
     fn encode(&self, bytes: &[u8]) -> String {
         match self {
-            TextKind::Prose { .. } | TextKind::ToolContent { .. } => {
-                String::from_utf8_lossy(bytes).into_owned()
-            }
+            TextKind::Prose { .. }
+            | TextKind::ToolContent { .. }
+            | TextKind::CompactionSummary { .. } => String::from_utf8_lossy(bytes).into_owned(),
             TextKind::Terminal { .. } => BASE64.encode(bytes),
         }
     }
@@ -301,6 +309,12 @@ fn chunk_of(entry: &TranscriptEntry) -> Option<(TextId, Vec<u8>)> {
             },
             &update["data"],
         ),
+        "compaction_summary_chunk" => (
+            TextKind::CompactionSummary {
+                compaction: update["compactionId"].clone(),
+            },
+            &update["content"]["text"],
+        ),
         _ => return None,
     };
     let chunk = kind.decode(chunk.as_str()?)?;
@@ -408,6 +422,29 @@ mod tests {
             prose(&updates),
             format!("The key is {SECRET}, as\nyou see.")
         );
+    }
+
+    #[test]
+    fn a_key_cut_by_the_chunks_of_a_compaction_summary_is_scrubbed_but_not_the_id() {
+        // An id that is the known value itself.
+        let id = "0123456789abcdef";
+        let summarized = |text: &str| {
+            update(json!({
+                "sessionUpdate": "compaction_summary_chunk",
+                "compactionId": id,
+                "content": {"type": "text", "text": text},
+            }))
+        };
+        let updates = written([
+            summarized("The key is 01234567"),
+            summarized("89abcdef, as\nyou"),
+            summarized(" see."),
+        ]);
+        assert_eq!(
+            prose(&updates),
+            format!("The key is {SECRET}, as\nyou see.")
+        );
+        assert!(updates.iter().all(|update| update["compactionId"] == id));
     }
 
     #[test]
