@@ -16,7 +16,7 @@ use wf_core::testing::*;
 use wf_net::Network;
 use wf_store::{RedbStore, Replica};
 use wf_vcs::GitCli;
-use wf_vcs::testing::{TestRepository, git_in};
+use wf_vcs::testing::{TestRepository, git_in, ignore_machine_config, set_identity};
 
 use super::SessionError;
 use super::target::TargetAt;
@@ -43,6 +43,7 @@ impl Scene {
 
     /// A scene whose daemon looks for what nothing tells it as often as `intervals` say.
     pub(super) async fn looking(intervals: crate::Intervals) -> Self {
+        ignore_machine_config();
         let directory = TempDir::new().unwrap();
         let fixture = Fixture::new(2);
         let workforce = fixture.workforce();
@@ -80,6 +81,7 @@ impl Scene {
             repository: TestRepository::new(),
             clock: 2_000,
         };
+        set_identity(&scene.bare());
         scene.fetch("main", "refs/heads/main");
         scene
     }

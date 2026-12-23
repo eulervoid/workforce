@@ -558,6 +558,7 @@ mod tests {
 
     impl Scene {
         async fn new() -> Self {
+            wf_vcs::testing::ignore_machine_config();
             let directory = TempDir::new().unwrap();
             let fixture = Fixture::new(2);
             let workforce = fixture.workforce();

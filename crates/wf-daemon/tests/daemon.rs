@@ -49,6 +49,7 @@ async fn start() -> Running {
 /// Like [`start`], with `prepare` run on the directory of the workforce before the daemon starts.
 async fn start_with(prepare: impl FnOnce(&Path)) -> Running {
     fail_on_panic();
+    wf_vcs::testing::ignore_machine_config();
     let directory = TempDir::new().unwrap();
     let fixture = Fixture::new(1);
     let store_directory = directory.path().join(fixture.workforce().to_string());
@@ -826,6 +827,7 @@ async fn a_daemon_starts_with_an_empty_store_in_its_data_directory() {
     use tracing::instrument::WithSubscriber;
 
     fail_on_panic();
+    wf_vcs::testing::ignore_machine_config();
     let directory = TempDir::new().unwrap();
     let fixture = Fixture::new(1);
     let store_directory = directory.path().join(fixture.workforce().to_string());
