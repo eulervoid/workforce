@@ -152,6 +152,9 @@ kind = "external"
 `keychain=yes` lets agents read your login keychain, and with it what other programs keep there, such
 as the token of `gh`. A token of their own is safer: see [Harness logins](#harness-logins).
 
+In both, agents have a `TMPDIR` of their own, `/tmp/wf-agents-<uid>` in nono and `/tmp/fence` in Fence.
+Tests connect to the Unix sockets they make there, but not to those of your programs.
+
 On macOS agents reach every port of your localhost in both, so a service that trusts whoever connects
 from your machine trusts them too.
 
@@ -162,7 +165,7 @@ from your machine trusts them too.
   Docker and of your systemd, and have them copy wf's keys. Fence has no way to deny this, so the
   sandbox fails the probe.
 * **nono comes in two variants**, which `isolate` in the script chooses. With `yes`, agents have a
-  localhost and a `/tmp` of their own: tests can listen on any port, and servers on your localhost
+  localhost and a `/tmp` of their own, except for their `TMPDIR`: tests can listen on any port, and servers on your localhost
   are out of reach. It needs user namespaces, which Ubuntu gives only programs with an AppArmor
   profile. With `no`, they share your `/tmp` and your localhost, on which they can listen on ports
   1024 to 65535 they name; a test that asks the system for a free port (port 0) fails. `auto`, the

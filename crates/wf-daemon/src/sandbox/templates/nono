@@ -43,6 +43,14 @@ version=$(nono --version | sed -n 's/^nono \([0-9][0-9.]*\).*/\1/p')
 [ "$(printf '%s\n' "$required" "${version:-0}" | sort -V | head -n 1)" = "$required" ] ||
   fail "nono $required or later is needed, not ${version:-an unknown version}"
 
+# Agents get temporary files of their own, in a short path as those of sockets are limited: they
+# connect to the sockets below it, such as those of the tests they run, but not to those of your
+# programs in your own $TMPDIR and /tmp.
+temporary="/tmp/wf-agents-$(id -u)"
+mkdir -p -m 700 "$temporary"
+[ -O "$temporary" ] && [ ! -L "$temporary" ] || fail "$temporary is not yours"
+export TMPDIR="$temporary"
+
 system=$(uname -s)
 profile="${WF_SANDBOX_ACCESS%.json}.nono.json"
 
@@ -67,10 +75,11 @@ jq --argjson extra "$extra" --arg keychain "$keychain" --arg system "$system" --
         exclude: ["dangerous_commands", "dangerous_commands_linux", "dangerous_commands_macos"]
       },
       filesystem: {
-        allow: ([.directory] + .write + $extra_write),
+        allow: ([.directory, env.TMPDIR] + .write + $extra_write),
         read: (.read + ($extra.read | map(expanded))),
         deny: .deny.read_write,
-        unix_socket: .sockets
+        unix_socket: .sockets,
+        unix_socket_subtree_bind: [.directory, env.TMPDIR]
       },
       network: {
         allow_domain: ([

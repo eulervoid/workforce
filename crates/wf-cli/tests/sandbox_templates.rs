@@ -148,6 +148,20 @@ fn programs_work(templated: &Templated) {
     let ran = templated.passes("cargo run --quiet");
     assert!(ran.contains("built and run"), "{ran}");
     templated.passes("git status --short");
+    serves_on_a_socket(templated);
+}
+
+/// A test can serve on a socket in its temporary directory and connect to it, as those of a daemon
+/// do.
+fn serves_on_a_socket(templated: &Templated) {
+    templated.passes(
+        "python3 -c 'import os, socket, tempfile
+path = os.path.join(tempfile.mkdtemp(), \"socket\")
+listener = socket.socket(socket.AF_UNIX)
+listener.bind(path)
+listener.listen()
+socket.socket(socket.AF_UNIX).connect(path)'",
+    );
 }
 
 /// Whether a test can serve on `port` of localhost and connect to it.

@@ -2425,7 +2425,8 @@ not set up right; it does not prove that the sandbox holds.
 * **Read:** nono, system files, tool chains and what is allowed; Fence, everything but SSH and GPG keys
   and the credentials of clouds, registries and docker.
 * **Network:** model APIs, git hosts, package registries and the domains the principal adds. Tests bind
-  and reach local ports; on macOS a local service that trusts any local caller is reachable from the
+  and reach local ports, and Unix sockets they make in the template's own `TMPDIR`, which is not the
+  principal's, where sockets of other programs are; on macOS a local service that trusts any local caller is reachable from the
   sandbox. On Linux nono gives agents a localhost and a `/tmp` of their own where the machine lets it
   (`isolate` in the script), and otherwise ports 1024 to 65535 of the shared one.
 * **Commands:** Fence denies pushing and merging with git, publishing packages, `sudo`, and `gh`

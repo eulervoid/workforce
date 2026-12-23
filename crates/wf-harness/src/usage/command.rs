@@ -15,6 +15,7 @@ pub const WF_COMMAND_GROUPS: &[&str] = &[
     "mentions",
     "permissions",
     "policy",
+    "sandbox",
     "session",
     "stats",
     "target",

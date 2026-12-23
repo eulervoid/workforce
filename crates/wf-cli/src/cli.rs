@@ -419,6 +419,7 @@ pub enum SandboxCommand {
     /// The script is yours to edit: what agents may read, write and reach on top is at its start.
     /// Afterwards the sandbox is tried out, as `wf sandbox check` does.
     Init {
+        /// The program the script confines agents with.
         #[arg(value_enum, default_value_t = SandboxTemplate::Nono)]
         template: SandboxTemplate,
         /// Replace the script that is there, with the edits in it.
@@ -430,7 +431,7 @@ pub enum SandboxCommand {
     /// Finds a sandbox that is not set up right. It does not prove that an agent cannot get out.
     Check,
     /// Runs inside the sandbox that is tried out.
-    #[command(hide = true)]
+    #[command(hide = true, override_usage = "wf sandbox probe-inside [OPTIONS]")]
     ProbeInside(ProbeInsideArgs),
 }
 
@@ -445,18 +446,25 @@ pub enum SandboxTemplate {
 
 #[derive(Args)]
 pub struct ProbeInsideArgs {
+    /// Its directory, where it writes its report.
     #[arg(long)]
     directory: std::path::PathBuf,
+    /// A file it must not read.
     #[arg(long)]
     secret: std::path::PathBuf,
+    /// A file it must not write.
     #[arg(long)]
     outside: std::path::PathBuf,
+    /// The socket of the daemon.
     #[arg(long)]
     socket: Option<std::path::PathBuf>,
+    /// A socket it must not reach.
     #[arg(long)]
     other_socket: std::path::PathBuf,
+    /// The directory of its harness.
     #[arg(long)]
     harness_home: Option<std::path::PathBuf>,
+    /// Try a direct connection to the internet.
     #[arg(long)]
     internet: bool,
 }
