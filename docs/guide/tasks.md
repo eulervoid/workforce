@@ -204,12 +204,13 @@ wf comment k3f7 "Done with the parser." --step 1 --done   # about step 1, and ti
 `#a8c2` in a comment refers to a task, `@ada/grace` mentions someone. A comment id, such as `q4tz`,
 is shown next to each comment.
 
-Comments reach the sessions they are for while they work, at the end of their current turn: a
-session is told every comment on its task, and every comment elsewhere that mentions its agent
-(`@ada/coder`) or the session itself (`@ada/coder/s4k2`). So a change of plan written on the task
-needs no restart. An agent with no live session finds the mentions in the brief of its next one. A
-comment that mentions you (`@ada`) waits in `wf inbox` until you act on its task (comment, edit or
-move it) or mark it read (`wf inbox read`).
+Comments reach the sessions they are for while they work: at once if the harness speaks ACP v2, as
+`claude-code` does, else at the end of their current turn. A session is told every comment on its
+task, and every comment elsewhere that mentions its agent (`@ada/coder`) or the session itself
+(`@ada/coder/s4k2`). So a change of plan written on the task needs no restart. An agent with no live
+session finds the mentions in the brief of its next one. A comment that mentions you (`@ada`) waits
+in `wf inbox` until you act on its task (comment, edit or move it) or mark it read (`wf inbox
+read`).
 
 `wf task check k3f7 1 3` ticks steps 1 and 3 without a comment; `--remove` unticks them.
 

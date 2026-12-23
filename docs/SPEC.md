@@ -1086,7 +1086,19 @@ the agent ticks the steps it sees, the log keeps no older body to compare with, 
 over another would read as a change from a body the agent never saw. Never what it wrote or edited
 itself, and one thing twice only after a crash (What was told, below).
 
-ACP takes one prompt at a time, so it is told with the next prompt the session gets:
+In ACP v2 a session that works is told **during its turn**, as soon as it is written: v2 takes a
+further prompt while a turn runs (section 12). The prompt says that it came just now, while the
+agent works, that the turn goes on, and what was written. One such prompt is underway at a time;
+what is written before the agent answers it is told in the next one. A session whose agent is done
+but waits on its background work is told the same way. Nothing is told during the turn
+
+* while the checks of a submission run, or once they ended and the turn did not yet: the prompt
+  after them tells it (below). A submission that passed ends with the commit it was made on, so
+  the agent should not start on something new meanwhile;
+* for the rest of a turn in which the agent did not take such a prompt in;
+* in v1, which takes one prompt at a time.
+
+What was not told during a turn is told with the next prompt the session gets:
 
 | Prompt | Tells |
 |---|---|
@@ -1102,29 +1114,34 @@ turn that does the work and submits, the common case, would otherwise never hear
 
 * **`wf work submit` is refused** while something is untold, before any check runs. The refusal
   says what, as a prompt would, and counts as told: the agent read the output of its own command.
-  It changes the work, or submits again as it is.
+  It changes the work, or submits again as it is. While a prompt that tells it is underway, the
+  refusal says only that, so that nothing is told twice: the agent reads the prompt, then submits
+  again.
 * **When the checks pass**, the session's task looks once more before it ends the session. If
   something was written while they ran, the session is prompted with it instead of ending, and
   submits again (which runs no check on the same work again) or changes the work. It ends
   `Submitted` once it submits with nothing untold. The blockers that passed checks write to the
   principal (section 10) are not for the session and count as told without being shown.
 
-A parked session is not woken by a comment, only by its task being ready. `State::untold(session,
-told)` in `wf-core` says what to tell, from the state and what the session was told already (the
-comments, and the version of the body by the event that wrote it); the daemon sends it and adds it
-to what was told.
+A parked session is not woken by a comment, in v2 either, only by its task being ready.
+`State::untold(session, told)` in `wf-core` says what to tell, from the state and what the session
+was told already (the comments, and the version of the body by the event that wrote it); the daemon
+sends it and adds it to what was told.
 
 **What was told** is kept by the device running the session, in the session's resume record beside
 its transcript (section 4), never in the log: only that device prompts the session. What a prompt
 tells is written once the agent accepted the prompt, with its first update in the turn that works on
-it (a message, a thought, a tool call, a plan) or its answer, not when it is sent. An update about
-the session (its commands, mode, title or usage) does not count, as an agent sends those when it
-likes, also before it read the prompt. A crash in between tells it again on the resume rather than never; what a refused submission
-told is written at once. A lost comment is the worse failure, as it is often a change of plan or an answer and
-nothing shows it was lost; one told twice is harmless to an agent. A record from before this,
-without the told comments, counts as told every comment for the session written before its last
-prompt, and the body as told if it was written before then. Across devices nothing new goes on
-the wire: the comment syncs, and the device that runs the session tells it at the end of the session's turn.
+it (a message, a thought, a tool call, a plan) or its answer, not when it is sent. A prompt sent
+during a turn counts once the agent answers it, which in v2 it does when it took the message in; one
+that it refuses, or that a cancel or the end of the session drops, was not told, and the next prompt
+tells it. An update about the session (its commands, mode, title or usage) does not count, as an
+agent sends those when it likes, also before it read the prompt. A crash in between tells it again
+on the resume rather than never; what a refused submission told is written at once. A lost comment
+is the worse failure, as it is often a change of plan or an answer and nothing shows it was lost;
+one told twice is harmless to an agent. A record from before this, without the told comments, counts
+as told every comment for the session written before its last prompt, and the body as told if it was
+written before then. Across devices nothing new goes on the wire: the comment syncs, and the device
+that runs the session tells it as above.
 
 ### Turn end
 
@@ -2006,7 +2023,7 @@ harness and the config that sends it back to v1.
 
 | Harness | ACP command | Speaks, as tried with wf's v2 (2026-12-22) |
 |---|---|---|
-| `claude-code` | `claude-agent-acp` | v2 (0.119.0) |
+| `claude-code` | `claude-agent-acp` | v2 (0.119.2) |
 | `opencode` | `opencode acp` | v1, offers no v2 (2.6.7) |
 | `codex` | `codex-acp` | not tried yet |
 | `gemini-cli` | `gemini --experimental-acp` | not tried yet |
@@ -2019,7 +2036,7 @@ model the harness does not offer fails the session with the list.
 |---|---|
 | `session/new` | start in the session's directory with `WF_SESSION`, `WF_SESSION_TOKEN`, `WF_WORKFORCE` |
 | `session/resume`, `session/load` | resume after a daemon restart, and continue the conversation of the previous work session (section 9); v1 loads a session it cannot resume and does not record the history the load replays; v2 resumes without a replay |
-| `session/prompt` | the brief, "the work you submitted came back", nudges, "what you were waiting for is resolved", "wf restarted" |
+| `session/prompt` | the brief, "the work you submitted came back", nudges, "what you were waiting for is resolved", "wf restarted"; in v2 also what is written for the session during its turn (section 9) |
 | `session/update` | the transcript (kept on the session's device; `wf session watch` and the dashboard, on any device of the workforce) |
 | `session/request_permission` | answered by the agent's `permissions` (below) |
 | `session/cancel` | `wf session stop`, `max_duration`, the item moved on, daemon halt; not when the agent ended its own session, which gets 20 s to finish its turn |
@@ -2034,6 +2051,16 @@ context (`compaction_update`, `compaction_summary_chunk`) and a `notice` are rec
 the transcript; neither begins or ends a turn, nor counts as what the agent said. In v1 a prompt
 counts as accepted with the first update that works on it, and the answer to `session/prompt` ends
 the turn.
+
+In v2 the daemon also sends prompts while a turn runs, one that the agent took up by itself
+included. The agent takes such a prompt in when it can, as `claude-code` does between two tool
+calls, and then sends its `user_message` and the answer, in either order. The prompt belongs to the
+running turn, which is over only when the agent is `idle` and no such prompt is unanswered; one sent
+while the agent is `idle` and only its background work runs begins a turn, followed as one the agent
+takes up by itself. A `session/cancel` answers with an error (`-32800`) those the agent did not take
+in. The daemon never cancels a turn to tell the session something. In v1 no prompt is sent while a
+turn runs: a session is told at its end. The transcript view shows the message where the agent took
+it in.
 
 A v2 agent may go `idle` with terminals, tool calls or subagents still running, which the
 `background` list of each `state_update` names. The daemon takes the turn as over only once that
@@ -2319,13 +2346,13 @@ prose are not found; the guide says so.
   transcript and no count, or a count of an older `counting`: those that ended before counting
   was, or while their daemon was stopped. What is counted, from the ACP lines:
   * **Turns**, each from its prompt to its end: in v1 the response to the prompt; in v2 the `idle`
-    `state_update` of the prompted session, as the response only accepts the prompt unless it is
-    an error. A v2 agent also takes up a turn by itself, as once background work completes: a
-    `running` state of the session the connection prompted last, outside a turn, starts a turn of
-    its own, counted as a prompted one, which the next `idle` of that session ends. A subagent's
-    states, with its own `sessionId`, start and end no turn, and an `idle` outside a turn, as a
-    resumed session sends, counts for nothing; so does a `running` before the first prompt of a
-    connection.
+    `state_update` of the prompted session, as the response only accepts the prompt unless it is an
+    error. A prompt sent during a turn belongs to that turn and starts none. A v2 agent also takes
+    up a turn by itself, as once background work completes: a `running` state of the session the
+    connection prompted last, outside a turn, starts a turn of its own, counted as a prompted one,
+    which the next `idle` of that session ends. A subagent's states, with its own `sessionId`, start
+    and end no turn, and an `idle` outside a turn, as a resumed session sends, counts for nothing;
+    so does a `running` before the first prompt of a connection.
   * **Tokens**, from the end of each turn (the response, or the `idle` update), as the harness
     reports them: Claude's
     `_meta.quota.model_usage`, which lists every model (the `usage` of ACP leaves out side models
