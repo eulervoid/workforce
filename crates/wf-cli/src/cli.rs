@@ -187,7 +187,10 @@ pub enum Command {
         names: Vec<CommandName>,
     },
     /// What waits on you: blockers, reviews, merges, permission requests.
-    Inbox,
+    Inbox {
+        #[command(subcommand)]
+        command: Option<InboxCommand>,
+    },
     /// Try out how this machine decides agents' permission requests.
     #[command(subcommand)]
     Permissions(PermissionsCommand),
@@ -468,6 +471,20 @@ pub struct ForkArgs {
     /// The name of the new workforce. Defaults to the old name and "(fork)".
     #[arg(long)]
     pub name: Option<String>,
+}
+
+#[derive(Subcommand)]
+pub enum InboxCommand {
+    /// Mark drafts, and the mentions on items, read: seen, and nothing to do now.
+    ///
+    /// They leave the inbox on every device of yours. A draft stays a draft and does not come
+    /// back; a mention written later still waits. Opening or showing an item does not mark it
+    /// read. To mark only some of the mentions read, use `wf mentions read --up-to`.
+    Read {
+        /// The items, by the start of their ids.
+        #[arg(required = true, value_name = "ITEM")]
+        items: Vec<String>,
+    },
 }
 
 #[derive(Subcommand)]

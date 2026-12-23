@@ -5,6 +5,7 @@ mod bundle;
 mod check;
 mod comment;
 mod hold;
+mod inbox;
 mod init;
 mod log;
 mod policy;
@@ -48,6 +49,7 @@ use bundle::bundle;
 use check::check;
 use comment::{comment, mentions, mentions_read};
 use hold::{hold, resume};
+use inbox::{inbox, inbox_read};
 use init::init;
 use log::log;
 use policy::policy;
@@ -216,19 +218,10 @@ pub fn run(cli: Cli, data: DataDir, cwd: &Path) -> anyhow::Result<()> {
         Command::Target(TargetCommand::Adopt { commit }) => {
             adopt_target(json, &mut open(json, movable, data, cwd)?, &commit)
         }
-        Command::Inbox => {
-            let workspace = open(json, movable, data, cwd)?;
-            let views = view::inbox_views(
-                workspace.state(),
-                workspace.device_key(),
-                view::DaemonKept {
-                    held: &workspace.held_permissions()?,
-                    machine_faults: &workspace.machine_faults()?,
-                    merges: &workspace.merges()?,
-                },
-            );
-            emit(json, &views, |views| render::inbox(views))
-        }
+        Command::Inbox { command: None } => inbox(json, &open(json, movable, data, cwd)?),
+        Command::Inbox {
+            command: Some(InboxCommand::Read { items }),
+        } => inbox_read(json, &mut open(json, movable, data, cwd)?, &items),
         Command::Agent(command) => agent(json, command, &mut open(json, movable, data, cwd)?),
         Command::Task(command) => task(json, mode, command, &mut open(json, movable, data, cwd)?),
         Command::Bundle(command) => {

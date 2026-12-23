@@ -14,7 +14,7 @@ const FIXTURE: &str = include_str!("golden_bodies.txt");
 
 /// Every tag of `mod tag`. A tag missing here is not covered; the test below fails for one that
 /// has no line.
-const ALL_TAGS: [u16; 32] = [
+const ALL_TAGS: [u16; 33] = [
     tag::GENESIS,
     tag::POLICY_SET,
     tag::AGENT_DEFINED,
@@ -47,6 +47,7 @@ const ALL_TAGS: [u16; 32] = [
     tag::BUNDLE_MOVED,
     tag::HOLD_PLACED,
     tag::HOLD_LIFTED,
+    tag::DRAFT_READ,
 ];
 
 fn fixture_lines() -> Vec<(u16, Vec<u8>)> {
@@ -118,7 +119,7 @@ fn a_new_golden_event_comes_with_a_new_fold_version() {
     );
 }
 
-const GOLDEN_FIXTURE: (u32, &str) = (1, "7mekkzziv2myxpmny72uejvbpkbcjpbzvdazsugxsmjj6pqblyca");
+const GOLDEN_FIXTURE: (u32, &str) = (2, "lr5tclmozfgfrsd7lqnbg3jnlxwlvwubkpq5b3cxi76tal6pu7gq");
 
 fn bodies() -> Vec<EventBody> {
     let principal = PrincipalSigner::from_bytes(&[1; 32]).unwrap();
@@ -428,6 +429,7 @@ fn bodies() -> Vec<EventBody> {
         EventBody::HoldLifted(HoldLifted {
             hold: EventId::of(b"hold"),
         }),
+        EventBody::DraftRead(DraftRead { item: item.into() }),
         EventBody::BundleCreated(BundleCreated {
             title: "Several principals".into(),
             body: "The goal".into(),

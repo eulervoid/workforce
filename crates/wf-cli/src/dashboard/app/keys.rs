@@ -242,11 +242,11 @@ impl App {
             });
             return Acted::Handled;
         }
-        // On the selected mention, whether its item is a task or a bundle.
+        // On the selected draft or mention, whether its item is a task or a bundle.
         if key.code == KeyCode::Char('M') {
             return Acted::from(
-                self.mentions_to_read()
-                    .map(|(item, up_to)| Effect::MarkMentionsRead { item, up_to }),
+                self.selected_unread()
+                    .map(|(item, unread)| Effect::MarkRead { item, unread }),
             );
         }
         if self.marked_items().is_empty()

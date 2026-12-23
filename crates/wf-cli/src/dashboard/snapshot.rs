@@ -1163,6 +1163,26 @@ impl InboxEntry {
         }
     }
 
+    /// The draft of an agent this is, if it is one.
+    pub fn draft(&self) -> Option<TaskId> {
+        match self {
+            InboxEntry::Notice {
+                item,
+                kind: InboxKind::Draft,
+                ..
+            } => Some(item.id),
+            InboxEntry::Permission { .. }
+            | InboxEntry::Blocker { .. }
+            | InboxEntry::Review { .. }
+            | InboxEntry::Notice { .. }
+            | InboxEntry::MachineFault { .. }
+            | InboxEntry::LostPush { .. }
+            | InboxEntry::UnrelatedTarget { .. }
+            | InboxEntry::RewrittenOrigin { .. }
+            | InboxEntry::AtOrigin { .. } => None,
+        }
+    }
+
     /// The review of `item` this is, if it is one: the commit that was submitted.
     pub fn review_of(&self, item: TaskId) -> Option<Option<CommitId>> {
         self.review()

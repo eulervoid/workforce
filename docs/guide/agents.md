@@ -191,7 +191,7 @@ beside its item, such as a flaky test, a wrong doc or a bug on the way, it write
 task (`wf task add --draft`) rather than fixing it on the side; a reviewer does the same with a
 follow-up that should not hold the work back, and lists the drafts in its approval. Drafts start
 nothing: each waits in `wf inbox` as `draft` until you release it (`wf task open`), edit it, comment
-on it or cancel it. It ends with:
+on it, cancel it, or mark it read (`wf inbox read`), which keeps it as a draft. It ends with:
 
 * `wf work submit --note "..."`: the work is done. With checks in the policy the daemon runs them
   first, while the session waits: what fails is the agent's next prompt, and when they pass the work

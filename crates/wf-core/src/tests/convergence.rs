@@ -396,6 +396,10 @@ impl Simulation {
                 self.submit(device, body);
             }
             (16, Some(item)) => {
+                if second % 4 == 0 {
+                    self.submit(device, draft_read(item));
+                    return;
+                }
                 let open: Vec<_> = match self.replicas[device].task(item) {
                     Some(TaskEntry::Live(live)) => live
                         .item()
@@ -788,6 +792,8 @@ fn the_generator_exercises_real_histories() {
     );
     let reads = count(|body| matches!(body, EventBody::MentionsRead(_)));
     assert!(reads > 1, "{reads} marks of mentions read");
+    let drafts_read = count(|body| matches!(body, EventBody::DraftRead(_)));
+    assert!(drafts_read > 1, "{drafts_read} marks of drafts read");
     let renames = count(|body| matches!(body, EventBody::WorkforceRenamed(_)));
     assert!(renames > 1, "{renames} renames");
     assert_eq!(
@@ -829,6 +835,47 @@ fn the_generator_exercises_real_histories() {
         archived,
         graph.ignored().len()
     );
+}
+
+#[test]
+fn a_draft_marked_read_on_two_devices_is_read_once_whatever_order_the_marks_arrive_in() {
+    let fixture = Fixture::new(2);
+    let mut first_device = fixture.state();
+    let mut authored = vec![fixture.genesis.clone()];
+    authored.push(fixture.apply(&mut first_device, 0, 2_000, define_agent("coder")));
+    let created = fixture.apply(&mut first_device, 0, 2_001, create("work"));
+    let task = TaskId::from(created.id());
+    authored.push(created);
+    let started = fixture.apply(&mut first_device, 0, 2_002, start_session("coder", task));
+    let agent = fixture.agent_actor("coder", started.id().into());
+    authored.push(started);
+    let drafted = fixture.author_as(
+        &first_device,
+        0,
+        agent,
+        2_003,
+        create_in("found on the way", TaskState::Draft),
+    );
+    first_device
+        .receive(drafted.clone(), Trust::Untrusted)
+        .unwrap();
+    let draft = TaskId::from(drafted.id());
+    authored.push(drafted);
+    let mut second_device = fixture.state();
+    for event in &authored[1..] {
+        second_device.receive(event.clone(), Trust::Stored).unwrap();
+    }
+    assert_eq!(second_device.inbox(fixture.founder.key()).len(), 1);
+    authored.push(fixture.apply(&mut first_device, 0, 3_000, draft_read(draft)));
+    let once = first_device.inbox(fixture.founder.key());
+    authored.push(fixture.apply(&mut second_device, 1, 3_000, draft_read(draft)));
+
+    let reference = fold(causal_order(&authored));
+    assert!(once.is_empty());
+    assert_eq!(reference.inbox(fixture.founder.key()), once);
+    for seed in 0..16 {
+        assert_eq!(fold(shuffled(&authored, seed)), reference);
+    }
 }
 
 #[test]

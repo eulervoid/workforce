@@ -573,6 +573,13 @@ pub struct MentionsRead {
     pub up_to: CommentId,
 }
 
+/// A principal has read `item`, a draft of an agent of theirs, and leaves it a draft: it leaves their
+/// inbox for good.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DraftRead {
+    pub item: ItemId,
+}
+
 /// Pauses work on what `scope` covers until a `HoldLifted` names this event (SPEC §9, Holds).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HoldPlaced {
@@ -621,6 +628,7 @@ pub enum EventBody {
     BundleMoved(BundleMoved),
     HoldPlaced(HoldPlaced),
     HoldLifted(HoldLifted),
+    DraftRead(DraftRead),
     /// A body from a newer peer: its tag is not known here, or its payload does not decode, as with
     /// a variant this version lacks. Stored and relayed byte for byte, ignored by the fold.
     Unknown {
@@ -664,6 +672,7 @@ mod tag {
     pub const BUNDLE_MOVED: u16 = 30;
     pub const HOLD_PLACED: u16 = 31;
     pub const HOLD_LIFTED: u16 = 32;
+    pub const DRAFT_READ: u16 = 33;
 }
 
 /// The wire form of a body: an explicit tag and a length-prefixed payload, so a peer can
@@ -709,6 +718,7 @@ impl EventBody {
             EventBody::BundleMoved(_) => "BundleMoved",
             EventBody::HoldPlaced(_) => "HoldPlaced",
             EventBody::HoldLifted(_) => "HoldLifted",
+            EventBody::DraftRead(_) => "DraftRead",
             EventBody::Unknown { .. } => "Unknown",
         }
     }
@@ -743,6 +753,7 @@ impl EventBody {
             | EventBody::SessionUsage(_)
             | EventBody::SessionTime(_)
             | EventBody::MentionsRead(_)
+            | EventBody::DraftRead(_)
             | EventBody::BundleCreated(_)
             | EventBody::BundleEdited(_)
             | EventBody::BundleMoved(_)
@@ -781,6 +792,7 @@ impl EventBody {
             | EventBody::SessionUsage(_)
             | EventBody::SessionTime(_)
             | EventBody::MentionsRead(_)
+            | EventBody::DraftRead(_)
             | EventBody::MemberJoined(_)
             | EventBody::BundleCreated(_)
             | EventBody::BundleEdited(_)
@@ -830,6 +842,7 @@ impl EventBody {
             EventBody::BundleMoved(body) => body.serialize(serializer),
             EventBody::HoldPlaced(body) => body.serialize(serializer),
             EventBody::HoldLifted(body) => body.serialize(serializer),
+            EventBody::DraftRead(body) => body.serialize(serializer),
             EventBody::Unknown { tag, payload } => (tag, payload).serialize(serializer),
         }
     }
@@ -868,6 +881,7 @@ impl EventBody {
             EventBody::BundleMoved(body) => (tag::BUNDLE_MOVED, encoding::encode(body)?),
             EventBody::HoldPlaced(body) => (tag::HOLD_PLACED, encoding::encode(body)?),
             EventBody::HoldLifted(body) => (tag::HOLD_LIFTED, encoding::encode(body)?),
+            EventBody::DraftRead(body) => (tag::DRAFT_READ, encoding::encode(body)?),
             EventBody::Unknown { tag, payload } => (*tag, payload.clone()),
         };
         Ok(TaggedBody { tag, payload })
@@ -920,6 +934,7 @@ impl EventBody {
             tag::BUNDLE_MOVED => EventBody::BundleMoved(encoding::decode(payload)?),
             tag::HOLD_PLACED => EventBody::HoldPlaced(encoding::decode(payload)?),
             tag::HOLD_LIFTED => EventBody::HoldLifted(encoding::decode(payload)?),
+            tag::DRAFT_READ => EventBody::DraftRead(encoding::decode(payload)?),
             _ => return Ok(None),
         }))
     }

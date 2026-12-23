@@ -557,7 +557,7 @@ fn hints(app: &App) -> Vec<Hint> {
         }
     }
     let mut acts: Vec<Hint> = Vec::new();
-    if app.mentions_to_read().is_some() {
+    if app.selected_unread().is_some() {
         acts.push(MARK_READ);
     }
     if app.pull_request().is_some() && !answers.contains(&PULL_REQUEST) {

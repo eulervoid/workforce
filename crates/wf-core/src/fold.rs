@@ -567,6 +567,14 @@ impl State {
                     item.mark_mentions_read(principal, at, read.up_to);
                 }
             }
+            EventBody::DraftRead(read) => {
+                // Admission refuses one that no principal wrote.
+                if let Actor::Principal(principal) = content.actor
+                    && let Some(item) = workforce.item_mut(read.item)
+                {
+                    item.draft_read.insert(principal);
+                }
+            }
             EventBody::Commented(comment) => {
                 if let (Some(head), Actor::Agent { session, .. }) = (comment.head, &content.actor)
                     && let Some(session) = workforce.sessions.get_mut(session)

@@ -18,6 +18,7 @@ use wf_core::graph::{HeldBy, Readiness};
 use wf_core::id::{BundleId, TaskId};
 use wf_core::id::{CommentId, HashId};
 use wf_core::identity::Actor;
+use wf_core::inbox::Unread;
 use wf_core::item::{BundleState, Priority};
 use wf_core::shown::ShownState;
 use wf_core::state::{State, Trust};
@@ -667,9 +668,9 @@ fn a_mention_on_a_bundle_shows_in_the_inbox_names_the_bundle_and_opens_it() {
     press(&mut planned.app, KeyCode::Char('g'));
     assert_eq!(
         press(&mut planned.app, KeyCode::Char('M')),
-        Some(Effect::MarkMentionsRead {
+        Some(Effect::MarkRead {
             item: planned.bundle.into(),
-            up_to: comment,
+            unread: Unread::Mentions { up_to: comment },
         })
     );
     press(&mut planned.app, KeyCode::Enter);

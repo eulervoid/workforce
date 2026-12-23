@@ -456,6 +456,7 @@ impl OldEvent {
             ("TargetMoved", _) => carried(from_value(value).map(EventBody::TargetMoved))?,
             ("MergeClaimed", _) => carried(from_value(value).map(EventBody::MergeClaimed))?,
             ("MentionsRead", _) => carried(from_value(value).map(EventBody::MentionsRead))?,
+            ("DraftRead", _) => carried(from_value(value).map(EventBody::DraftRead))?,
             _ => {
                 return Err(ResignError::UnknownKind {
                     id,
@@ -1138,6 +1139,9 @@ fn rename_body(body: &EventBody, rename: &impl Fn(EventId) -> EventId) -> EventB
             item: rename_id(read.item, rename),
             up_to: rename_id(read.up_to, rename),
         }),
+        EventBody::DraftRead(read) => EventBody::DraftRead(crate::event::DraftRead {
+            item: rename_id(read.item, rename),
+        }),
         EventBody::SessionEnded(ended) => {
             let mut ended = ended.clone();
             ended.session = rename_id(ended.session, rename);
@@ -1302,6 +1306,7 @@ impl Rewriter {
             | EventBody::BundleMoved(_)
             | EventBody::CheckRun(_)
             | EventBody::MentionsRead(_)
+            | EventBody::DraftRead(_)
             | EventBody::HoldPlaced(_)
             | EventBody::HoldLifted(_)
             | EventBody::Unknown { .. }) => body,

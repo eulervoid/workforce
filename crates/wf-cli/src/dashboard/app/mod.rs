@@ -11,6 +11,7 @@ use ratatui::text::Line;
 use wf_core::graph::Readiness;
 use wf_core::id::{BundleId, CommentId, HashId, ItemId, SessionId, TaskId};
 use wf_core::identity::AgentId;
+use wf_core::inbox::Unread;
 use wf_core::item::BundleState;
 use wf_core::search::{Query, SearchedText};
 use wf_core::session::{CommitId, GitOid};
@@ -1162,23 +1163,26 @@ impl App {
             .find(|mention| mention.comment == comment)
     }
 
-    /// The mentions the key that marks them read acts on, while the list has the keys and a
-    /// mention is selected on the Now tab: its item, and the newest mention listed on it, which
-    /// they are marked read up to. One written since the snapshot still waits.
-    pub fn mentions_to_read(&self) -> Option<(ItemId, CommentId)> {
+    /// What the key that marks read acts on, while the list has the keys and a draft or a mention
+    /// is selected on the Now tab: its item, and what is listed of it, whichever of the two is
+    /// selected. The mentions are marked up to the newest listed: one written since the snapshot
+    /// still waits.
+    pub fn selected_unread(&self) -> Option<(ItemId, Unread)> {
         if self.tab != Tab::Now || !self.list_has_keys() {
             return None;
         }
-        let NowRow::Mention(comment) = self.now.selection.get()? else {
-            return None;
+        let item = match self.now.selection.get()? {
+            NowRow::Mention(comment) => self.mention(*comment)?.item.id(),
+            NowRow::Waiting(key) => self.waiting(key)?.draft()?.into(),
+            NowRow::Session(_) | NowRow::Merging(_) | NowRow::Flag(_) => return None,
         };
-        let item = self.mention(*comment)?.item.id();
-        let newest = self
-            .snapshot
-            .mentions
-            .iter()
-            .rfind(|mention| mention.item.id() == item)?;
-        Some((item, newest.comment))
+        let draft_waits = (self.snapshot.waiting.iter())
+            .filter_map(InboxEntry::draft)
+            .any(|draft| item == draft);
+        let newest_mention = (self.snapshot.mentions.iter())
+            .rfind(|mention| mention.item.id() == item)
+            .map(|mention| mention.comment);
+        Some((item, Unread::new(draft_waits, newest_mention)?))
     }
 
     fn waiting(&self, key: &InboxKey) -> Option<&InboxEntry> {

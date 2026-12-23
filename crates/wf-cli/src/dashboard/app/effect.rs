@@ -1,6 +1,7 @@
 //! What a key asks of the workforce or the terminal.
 
 use wf_core::id::{BundleId, CommentId, ItemId, SessionId, TaskId};
+use wf_core::inbox::Unread;
 use wf_core::item::{BundleState, Priority, TaskState};
 use wf_core::name::{AgentName, Label, LaneName, RecoveryLevelName, Requirement, ReviewLevelName};
 use wf_core::session::CommitId;
@@ -130,10 +131,11 @@ pub enum Effect {
         item: ItemId,
         text: String,
     },
-    /// Marks the mentions on `item` read up to the comment `up_to`, that one included.
-    MarkMentionsRead {
+    /// Marks read what waits on `item`: the draft, the mentions on it up to the newest listed, or
+    /// both.
+    MarkRead {
         item: ItemId,
-        up_to: CommentId,
+        unread: Unread,
     },
     /// Opens the pull request at `url` in the browser.
     OpenPullRequest {
@@ -202,7 +204,7 @@ impl Effect {
             | Effect::StartSession { .. }
             | Effect::StopSession { .. }
             | Effect::Comment { .. }
-            | Effect::MarkMentionsRead { .. }
+            | Effect::MarkRead { .. }
             | Effect::OpenPullRequest { .. } => None,
         }
     }

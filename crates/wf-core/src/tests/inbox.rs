@@ -1,13 +1,15 @@
 //! The inbox per principal: with the founder `@ada` and the member `@grace`, each sees what waits
 //! on them.
 
-use crate::event::{Event, EventBody};
+use crate::event::{Change, Event, EventBody};
 use crate::id::{CommentId, SessionId, TaskId};
-use crate::identity::PrincipalKey;
-use crate::inbox::{InboxKind, Waiting};
+use crate::identity::{Actor, PrincipalKey};
+use crate::inbox::{InboxKind, Unread, Waiting};
+use crate::item::TaskEntry;
 use crate::session::EndReason;
 use crate::state::{State, Trust};
 use crate::testing::*;
+use crate::validate::{Invalid, PolicyViolation};
 
 struct Scene {
     fixture: Fixture,
@@ -184,6 +186,130 @@ fn a_draft_waits_on_the_principal_of_the_agent_that_created_it() {
 
     assert_eq!(scene.waiting(scene.ada()), [(draft, Waiting::Draft)]);
     assert!(scene.waiting(scene.grace()).is_empty());
+}
+
+#[test]
+fn a_draft_marked_read_leaves_the_inbox_for_good_and_stays_a_draft() {
+    let mut scene = Scene::new();
+    let task = scene.item(create("work"));
+    let session = scene.start(task);
+    let draft: TaskId = scene
+        .by_agent(session, create_in("found on the way", TaskState::Draft))
+        .id()
+        .into();
+    let item = |scene: &Scene| scene.state.item(draft.into()).unwrap().clone();
+    let before = item(&scene);
+
+    scene.by_grace(draft_read(draft));
+    assert_eq!(
+        scene.waiting(scene.ada()),
+        [(draft, Waiting::Draft)],
+        "a mark counts only for the principal who wrote it"
+    );
+
+    scene.by_ada(draft_read(draft));
+    assert!(scene.waiting(scene.ada()).is_empty());
+    let after = item(&scene);
+    assert_eq!(after.updated(), before.updated(), "reading is not a change");
+    assert_eq!(
+        after.principal_touched(),
+        None,
+        "reading is not acting on the task: no recovery level starts again"
+    );
+    let Some(TaskEntry::Live(live)) = scene.state.task(draft) else {
+        panic!("the draft is live")
+    };
+    assert_eq!(live.state(), TaskState::Draft);
+
+    scene.by_agent(session, edit(draft, Change::Title("clearer".into())));
+    scene.by_agent(session, comment(draft, "seen again"));
+    assert!(
+        scene.waiting(scene.ada()).is_empty(),
+        "what an agent does to it does not bring it back"
+    );
+    let mention: CommentId = scene
+        .by_agent(session, comment(draft, "@ada is this still so?"))
+        .id()
+        .into();
+    assert_eq!(
+        scene.waiting(scene.ada()),
+        [(draft, Waiting::Mention { comment: mention })]
+    );
+}
+
+#[test]
+fn what_can_be_marked_read_on_an_item_is_its_draft_and_its_mentions() {
+    let mut scene = Scene::new();
+    let task = scene.item(create("work"));
+    let session = scene.start(task);
+    let draft: TaskId = scene
+        .by_agent(session, create_in("found on the way", TaskState::Draft))
+        .id()
+        .into();
+    let unread = |scene: &Scene, item: TaskId| scene.state.unread(item.into(), scene.ada());
+    assert_eq!(unread(&scene, task), None);
+    assert_eq!(unread(&scene, draft), Some(Unread::Draft));
+
+    let mention = |scene: &mut Scene, item: TaskId| -> CommentId {
+        scene
+            .by_agent(session, comment(item, "@ada look"))
+            .id()
+            .into()
+    };
+    let up_to = mention(&mut scene, task);
+    assert_eq!(unread(&scene, task), Some(Unread::Mentions { up_to }));
+    mention(&mut scene, draft);
+    let up_to = mention(&mut scene, draft);
+    let both = unread(&scene, draft).unwrap();
+    assert_eq!(both, Unread::DraftAndMentions { up_to });
+    for mark in both.marks(draft.into()) {
+        scene.by_ada(mark);
+    }
+    assert_eq!(unread(&scene, draft), None);
+}
+
+#[test]
+fn a_draft_is_marked_read_only_by_a_principal_who_has_seen_it() {
+    let fixture = Fixture::new(2);
+    let mut state = fixture.state();
+    let mut other = fixture.state();
+    fixture.apply(&mut state, 0, 2_000, define_agent("coder"));
+    let task: TaskId = fixture
+        .apply(&mut state, 0, 2_001, create("work"))
+        .id()
+        .into();
+    let session = SessionId::from(
+        fixture
+            .apply(&mut state, 0, 2_002, start_session("coder", task))
+            .id(),
+    );
+
+    let agent = fixture.agent_actor("coder", session);
+    let daemon = Actor::Daemon(fixture.founder.key());
+    for actor in [agent.clone(), daemon] {
+        let written = fixture.author_as(&state, 0, actor, 2_003, draft_read(task));
+        assert_eq!(
+            state.receive(written, Trust::Untrusted).map(|_| ()),
+            Err(Invalid::DraftReadNotByPrincipal)
+        );
+    }
+    assert_eq!(
+        state.check_actor(fixture.devices[0].key(), &agent, &draft_read(task)),
+        Err(PolicyViolation::AgentCannotWrite("DraftRead"))
+    );
+
+    // Device 1 writes without having seen the task.
+    let unseen = fixture.author(&other, 1, 2_004, draft_read(task));
+    assert_eq!(
+        state.receive(unseen, Trust::Untrusted).map(|_| ()),
+        Err(Invalid::ItemOutsideCausalPast(task.into()))
+    );
+    let ghost = TaskId::from(crate::id::EventId::of(b"ghost"));
+    let unknown = fixture.author(&other, 1, 2_004, draft_read(ghost));
+    assert_eq!(
+        other.receive(unknown, Trust::Untrusted).map(|_| ()),
+        Err(Invalid::ItemOutsideCausalPast(ghost.into()))
+    );
 }
 
 #[test]
