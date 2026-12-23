@@ -25,7 +25,6 @@ pub(crate) use vcs::{
 };
 
 use std::path::Path;
-use wf_core::remedy::Remedy;
 
 use anyhow::{Context, bail};
 use serde::Serialize;
@@ -33,6 +32,7 @@ use wf_core::event::Event;
 use wf_core::id::{HashId, ItemId};
 use wf_core::identity::DeviceKey;
 use wf_core::name::Handle;
+use wf_core::remedy::Remedy;
 use wf_core::resign::OtherDevices;
 use wf_core::state::State;
 

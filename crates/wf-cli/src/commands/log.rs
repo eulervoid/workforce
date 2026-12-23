@@ -1,11 +1,11 @@
 //! `wf log`: the events of the workforce, and with `--follow` those that arrive.
 
 use std::time::Duration;
-use wf_core::remedy::Remedy;
 
 use anyhow::bail;
 use wf_core::event::Event;
 use wf_core::id::ItemId;
+use wf_core::remedy::Remedy;
 use wf_core::state::{State, Trust};
 
 use super::{emit_line, emit_paged};

@@ -2,7 +2,6 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
-use wf_core::remedy::Remedy;
 
 use anyhow::{Context, bail};
 use serde::Serialize;
@@ -10,6 +9,7 @@ use wf_core::crdt::SetChange;
 use wf_core::event::{Change, EventBody, ItemRef, TaskCreated, TaskLinked, TaskMoved};
 use wf_core::id::{BundleId, HashId, TaskId};
 use wf_core::item::{Merge, Priority, Task, TaskEntry, TaskState};
+use wf_core::remedy::Remedy;
 use wf_core::search::{Query, SearchScope, SearchedText, search as search_state};
 use wf_core::session::SessionRole;
 use wf_core::state::State;

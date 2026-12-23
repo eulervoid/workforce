@@ -16,7 +16,6 @@ mod transcript_lines;
 use std::collections::HashMap;
 use std::os::unix::process::CommandExt;
 use std::time::{Duration, Instant};
-use wf_core::remedy::Remedy;
 
 use anyhow::anyhow;
 use ratatui::crossterm::event::{
@@ -25,6 +24,7 @@ use ratatui::crossterm::event::{
 use wf_core::event::Event;
 use wf_core::id::{CommentId, ItemId, SessionId, TaskId};
 use wf_core::identity::{AgentId, DeviceKey};
+use wf_core::remedy::Remedy;
 use wf_daemon::proto::HeldPermission;
 
 use self::app::{App, LogEntry, Tab, Unsent, Wheel};

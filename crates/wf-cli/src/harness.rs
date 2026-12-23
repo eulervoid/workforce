@@ -3,11 +3,11 @@
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use wf_core::remedy::Remedy;
 
 use anyhow::{Context, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use wf_core::name::HarnessName;
+use wf_core::remedy::Remedy;
 use wf_harness::KnownHarness;
 
 use crate::commands::emit;

@@ -6,7 +6,6 @@
 use anyhow::{Context, bail};
 
 use std::collections::BTreeSet;
-use wf_core::remedy::Remedy;
 
 use serde::{Deserialize, Serialize};
 use wf_core::crdt::SetChange;
@@ -14,6 +13,7 @@ use wf_core::event::{BundleChange, Change};
 use wf_core::id::HashId;
 use wf_core::item::{Bundle, BundleState, Priority, Task, TaskState};
 use wf_core::name::{Label, LaneName, RecoveryLevelName, Requirement, ReviewLevelName};
+use wf_core::remedy::Remedy;
 
 use crate::report::advised;
 

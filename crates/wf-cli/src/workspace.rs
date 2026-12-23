@@ -2,7 +2,6 @@
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use wf_core::remedy::Remedy;
 
 use anyhow::{Context, anyhow, bail};
 use serde::{Deserialize, Serialize};
@@ -10,6 +9,7 @@ use wf_core::event::{Event, EventBody};
 use wf_core::id::{BundleId, CommentId, EventId, HashId, ItemId, SessionId, TaskId, WorkforceId};
 use wf_core::identity::{Actor, AgentId, DeviceKey, DeviceSigner, PrincipalKey, PrincipalSigner};
 use wf_core::lifecycle::{AfterStop, Finish};
+use wf_core::remedy::Remedy;
 use wf_core::session::CommitId;
 use wf_core::state::State;
 use wf_daemon::caches::CacheUsage;

@@ -3,7 +3,6 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
-use wf_core::remedy::Remedy;
 
 use anyhow::{Context, anyhow, bail};
 use crossterm::clipboard::CopyToClipboard;
@@ -20,6 +19,7 @@ use wf_core::item::{Bundle, BundleState, Priority, Task, TaskEntry, TaskState};
 use wf_core::lifecycle::AfterStop;
 use wf_core::name::{AgentName, Label, LaneName, Requirement};
 use wf_core::policy::Policy;
+use wf_core::remedy::Remedy;
 use wf_core::session::{CommitId, SessionRole, Verdict};
 use wf_core::state::State;
 use wf_core::validate::PolicyViolation;

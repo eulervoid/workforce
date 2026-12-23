@@ -1,7 +1,6 @@
 //! `wf device` and `wf members`.
 
 use std::collections::BTreeMap;
-use wf_core::remedy::Remedy;
 
 use anyhow::{Context, bail};
 use serde::Serialize;
@@ -9,6 +8,7 @@ use wf_core::claims::Presence;
 use wf_core::event::{DeviceProfile, EventBody};
 use wf_core::identity::{DeviceKey, Role};
 use wf_core::name::AgentName;
+use wf_core::remedy::Remedy;
 use wf_core::state::State;
 
 use crate::cli::{DeviceCommand, DeviceEditArgs};

@@ -1,7 +1,6 @@
 use std::io::Write;
 use std::path::Path;
 use std::time::Duration;
-use wf_core::remedy::Remedy;
 
 use crate::report::{Report, advised};
 use crate::transcript::{self, Format, Printer, Verbosity};
@@ -10,6 +9,7 @@ use wf_core::event::EventBody;
 use wf_core::id::{HashId, SessionId, TaskId};
 use wf_core::lifecycle::AfterStop;
 use wf_core::name::ReviewStepName;
+use wf_core::remedy::Remedy;
 use wf_core::review::step_names;
 use wf_core::session::{EndReason, Session};
 use wf_daemon::proto::TranscriptCopy;

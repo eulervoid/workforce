@@ -3,7 +3,6 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use wf_core::remedy::{Remedy, Step};
 
 use anyhow::{Context, anyhow, bail};
 use serde::Serialize;
@@ -12,6 +11,7 @@ use wf_core::id::{EventId, WorkforceId};
 use wf_core::identity::{
     Actor, DeviceKey, MemberSeed, PrincipalKey, PrincipalSigner, Role, Signed,
 };
+use wf_core::remedy::{Remedy, Step};
 use wf_core::state::State;
 use wf_daemon::{PeerOutcome, PeerSync, StorageHandle};
 use wf_net::Node;
