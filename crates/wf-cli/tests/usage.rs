@@ -216,9 +216,10 @@ fn what_the_sessions_of_an_item_used_is_summed_over_its_devices_and_says_what_is
     );
     assert!(
         text.contains(
-            "submitted without commits · 9 turns in 9m, 500k tokens, $4.12 estimated (7 of 9 turns)"
+            "submitted without commits\n         \
+             9 turns in 9m, 500k tokens, $4.12 estimated (7 of 9 turns)"
         ),
-        "the session's own count is on its end: {text}"
+        "the session's own count is under its end: {text}"
     );
 
     let stats = sandbox.json(&["stats"]);
