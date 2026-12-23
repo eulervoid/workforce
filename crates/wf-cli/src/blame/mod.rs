@@ -220,7 +220,7 @@ fn origin(workspace: &Workspace, directory: &Path, commit: CommitId) -> anyhow::
         // A merge that is not of a task.
         return Ok(LineOrigin::OutsideWf);
     }
-    // Of a pull request the origin merged by rebasing it, the log names the last commit alone.
+    // Of work that landed as its own commits, the log names the last one alone.
     let next = git
         .first_parents_after(commit, head)?
         .into_iter()
@@ -230,6 +230,14 @@ fn origin(workspace: &Workspace, directory: &Path, commit: CommitId) -> anyhow::
     };
     if git.is_merge(merge)? {
         return Ok(LineOrigin::OutsideWf);
+    }
+    // The daemon put the commits of the work there itself: all since where the target was.
+    if let Some(onto) = merged.onto {
+        return Ok(if git.is_ancestor(commit, onto)? {
+            LineOrigin::OutsideWf
+        } else {
+            merged.origin(merge)
+        });
     }
     if git.find_commit(&merged.reviewed.to_string())?.is_none() {
         return Ok(LineOrigin::MaybeRebased {
@@ -248,6 +256,8 @@ fn origin(workspace: &Workspace, directory: &Path, commit: CommitId) -> anyhow::
 struct MergedTask {
     task: TaskId,
     reviewed: CommitId,
+    /// Where the target was before, when the daemon merged it.
+    onto: Option<CommitId>,
     at: Hlc,
 }
 
@@ -273,6 +283,7 @@ fn merges(state: &State) -> HashMap<CommitId, MergedTask> {
                     MergedTask {
                         task: task.id(),
                         reviewed: merge.reviewed,
+                        onto: merge.onto,
                         at: merge.merged_at(),
                     },
                 )
