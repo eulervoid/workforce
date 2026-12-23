@@ -7,14 +7,16 @@
 use wf_harness::PermissionRequest;
 
 /// The `wf` commands a session uses to read and report. Commands that change devices, agents,
-/// policy or permissions are not among them, so an agent cannot widen what it may do.
+/// policy or permissions are not among them, so an agent cannot widen what it may do. `blame` runs
+/// git in the checkout, but nothing that the config or the attributes there name
+/// ([`wf_vcs::blame_line`]).
 const SESSION_COMMANDS: &[&str] = &[
-    "comment", "work", "review", "inbox", "status", "log", "mentions",
+    "comment", "work", "review", "inbox", "status", "log", "mentions", "blame",
 ];
 
 /// The `wf task` subcommands that only read or report. `checkout` changes the principal's main
 /// checkout and `diff` hands its arguments to git, so neither is among them.
-const TASK_SUBCOMMANDS: &[&str] = &["show", "list", "check", "path"];
+const TASK_SUBCOMMANDS: &[&str] = &["show", "list", "search", "check", "path"];
 
 /// The `wf bundle` subcommands that only read.
 const BUNDLE_SUBCOMMANDS: &[&str] = &["show", "list"];
@@ -418,6 +420,9 @@ fn list(command: &str) -> Option<Vec<Vec<Vec<String>>>> {
 
 #[cfg(test)]
 mod tests {
+    use wf_core::brief::{ReviewBrief, StepBrief, WorkBrief};
+    use wf_core::history::HistoryConfig;
+
     use super::*;
 
     fn request(command: &str) -> PermissionRequest {
@@ -441,6 +446,9 @@ mod tests {
             "wf task show k3f7; wf work brief | head -20",
             "wf task path k3f7",
             "wf task check k3f7 1 2",
+            "wf task search --archived retry 'back off' | head -20",
+            "wf blame src/main.rs:42",
+            "wf blame 3e8a1c4f --json | jq .data.task",
             "wf bundle show k3f7",
             "wf bundle list --json",
             "wf status | head -5",
@@ -454,6 +462,73 @@ mod tests {
             "wf status | jq -r '.data[] | .id'",
         ] {
             assert!(allows(&request(command)).is_some(), "{command}");
+        }
+    }
+
+    /// The `wf` commands a brief names, with a word for each placeholder.
+    fn commands_of(brief: &str) -> Vec<String> {
+        let placeholder = regex::Regex::new("<[^>]*>").unwrap();
+        brief
+            .split('`')
+            .skip(1)
+            .step_by(2)
+            .filter(|span| span.starts_with("wf "))
+            .map(|span| placeholder.replace_all(span, "word").into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn the_commands_the_briefs_name_are_allowed() {
+        // It runs the checks of the policy, which are programs.
+        const PASSED_ON: &[&str] = &["wf check"];
+        let work = WorkBrief {
+            agent: "coder".into(),
+            instructions: None,
+            item: "k3f9ab".into(),
+            title: "Small".into(),
+            body: String::new(),
+            branch: "wf/k3f9ab".into(),
+            target: "main".into(),
+            history: HistoryConfig::default(),
+            checks: vec!["test".into()],
+            dependencies: vec![],
+            change_requests: vec![],
+            earlier: vec![],
+            mentioned: vec![],
+            diverged: vec![],
+        };
+        let review = ReviewBrief {
+            agent: "reviewer".into(),
+            instructions: None,
+            item: "k3f9ab".into(),
+            title: "Small".into(),
+            body: String::new(),
+            commit: Some("abc123".into()),
+            target: "main".into(),
+            history: HistoryConfig::default(),
+            checks: vec!["test".into()],
+            step: StepBrief::default(),
+            earlier: vec![],
+            mentioned: vec![],
+            diff: String::new(),
+        };
+        for brief in [work.render(), review.render()] {
+            let commands = commands_of(&brief);
+            for looks_up in [
+                "wf blame word:word",
+                "wf blame word",
+                "wf task show word",
+                "wf task search --archived word",
+            ] {
+                assert!(commands.iter().any(|named| named == looks_up), "{brief}");
+            }
+            for command in commands {
+                assert_eq!(
+                    allows(&request(&command)).is_none(),
+                    PASSED_ON.contains(&command.as_str()),
+                    "{command}"
+                );
+            }
         }
     }
 
