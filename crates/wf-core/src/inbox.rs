@@ -105,8 +105,8 @@ impl Unread {
 
 /// The kind of an entry of the inbox: what waits in the state, on an item or as a push of the
 /// principal that lost a fork of the target; or what the daemon keeps: a permission request that
-/// an agent's session holds, what is wrong with its machine, a target branch that shares no
-/// history with the tip the log names, a pull request that waits for the principal at the
+/// an agent's session holds, what is wrong with its machine, a target branch that is missing or
+/// shares no history with the tip the log names, a pull request that waits for the principal at the
 /// origin, or approved work it could not merge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -120,6 +120,8 @@ pub enum InboxKind {
     MachineFault,
     LostPush,
     UnrelatedTarget,
+    /// The target of a task is not in wf's repository, so nothing of the task goes on.
+    MissingTarget,
     RewrittenOrigin,
     /// In merge mode `origin`, a pull request that waits for the principal at the origin.
     AtOrigin,
@@ -141,6 +143,7 @@ impl InboxKind {
             InboxKind::MachineFault => "machine_fault",
             InboxKind::LostPush => "lost_push",
             InboxKind::UnrelatedTarget => "unrelated_target",
+            InboxKind::MissingTarget => "missing_target",
             InboxKind::RewrittenOrigin => "rewritten_origin",
             InboxKind::AtOrigin => "at_origin",
             InboxKind::CannotMerge => "cannot_merge",
@@ -419,9 +422,6 @@ impl State {
 
     /// What an entry of the inbox says to the principal.
     pub fn what_waits(&self, entry: &InboxEntry) -> String {
-        let Some(policy) = self.policy().map(|document| &document.policy) else {
-            return String::new();
-        };
         match &entry.waiting {
             Waiting::Blocker { comment } => format!(
                 "blocker {}: answer with `wf comment {} \"...\" --resolve {}`",
@@ -451,7 +451,9 @@ impl State {
                     Some(stale) => format!(
                         "{review}. Stale since {}: it no longer merges into {}, see the daemon's change request {}",
                         timestamp(stale.since_ms),
-                        policy.merge.target,
+                        self.task_id(entry.item)
+                            .and_then(|task| self.target_of_id(task))
+                            .map_or("its target", |target| target.as_str()),
                         stale.comment.short()
                     ),
                     None => review,

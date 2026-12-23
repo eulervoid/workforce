@@ -47,7 +47,7 @@ impl Brief {
             return None;
         };
         let merge = &state.policy()?.policy.merge;
-        let target = merge.target.to_string();
+        let target = state.target_of(item)?.to_string();
         let checks: Vec<String> = merge
             .checks
             .iter()

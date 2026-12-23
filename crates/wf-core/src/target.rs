@@ -169,6 +169,18 @@ impl State {
         Some(self.workforce.as_ref()?.target_of_task(task))
     }
 
+    /// The branch the work of the task `id` goes into, also when it is archived. `None` when there
+    /// is no such task.
+    pub fn target_of_id(&self, id: TaskId) -> Option<&BranchName> {
+        self.target_of(self.task_including_archived(id)?)
+    }
+
+    /// Whether a task that is not finished has `target` as its target.
+    pub fn is_needed(&self, target: &BranchName) -> bool {
+        self.live_tasks()
+            .any(|task| !task.state().is_terminal() && self.target_of(task) == Some(target))
+    }
+
     /// The branches work still goes into: the policy's target and those of the tasks that are not
     /// finished.
     pub fn targets_in_use(&self) -> BTreeSet<&BranchName> {
