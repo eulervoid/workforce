@@ -201,12 +201,15 @@ The agent ends its session with one of:
 
 * `wf work submit --note "..."`: the work is done. With checks in the policy the daemon runs them
   first, while the session waits: what fails is the agent's next prompt, and when they pass the work
-  goes to review, or is merged right away if the item's review level has no steps.
+  goes to review, or is merged right away if the item's review level has no steps. When the policy
+  squashes, the agent adds `--message "..."`, the message of the one commit; when the policy leaves
+  items or agents out of the history, commits that name one are refused until the agent rewords them
+  (see [What the history shows](policy.md#what-the-history-shows)).
 * `wf work release --note "..."`: it gives up; the item goes back to open, and its recovery level
   says what happens next.
 
-A session also ends when it runs out of nudges or time. Agents commit as themselves (`@ada/grace`)
-and unsigned; see [machine-config.md](machine-config.md#commits-and-signatures).
+A session also ends when it runs out of nudges or time. Agents commit as themselves (`@ada/grace`),
+unless the policy has them commit as you, and unsigned; see [machine-config.md](machine-config.md#commits-and-signatures).
 
 What you write for a live session reaches it while it works, or with its next prompt if its harness
 speaks only ACP v1 or the session is parked: a comment on its item, a mention of it or its agent

@@ -290,6 +290,48 @@ an agent submits, so the agent hears what fails before anyone reviews, and again
 what happens when one fails is in [review-and-merge.md](review-and-merge.md#checks). `wf check` runs
 them on your checkout.
 
+### What the history shows
+
+By default agents commit under their own name (`@ada/coder`), and approved work lands as a merge
+commit that names its item, `Merge #k3f7ab: Parse durations`. For a repository whose history should
+not show that wf was at work, or should have another shape, three keys change that. They are
+independent of each other, and the first value is the default:
+
+| Key | Values | Decides |
+|---|---|---|
+| `[commits] attribution` | `"agent"`, `"principal"` | the name on commits: the agent's, or yours from the git config |
+| `[merge] landing` | `"merge"`, `"commits"`, `"squash"` | what `main` gets: a merge commit, the agent's commits as they are, or one commit |
+| `[merge] task_reference` | `"included"`, `"omitted"` | whether the history names the item |
+
+```toml
+[merge]
+mode = "local"
+target = "main"
+landing = "squash"
+task_reference = "omitted"
+
+[commits]
+attribution = "principal"
+```
+
+* With `"commits"` the history is linear. If `main` moved since the work was submitted, the daemon
+  replays the commits on it and runs the checks on the result.
+* With `"squash"` the agent writes the message of the one commit when it submits (`wf work submit
+  --message "..."`). It is a comment on the item, so you read it when you review. With `"included"`
+  the commit ends in the line `Task: #k3f7ab`.
+* With `"omitted"` a merge commit is `Merge: Parse durations`, and references in the title of the item
+  are left out.
+* With `"principal"` merges cannot be signed with the device key, which names a device of the
+  workforce: `wf policy apply` refuses the combination with `merge_signing = "device"`, and a machine
+  configured so merges nothing until you change it, which `wf inbox` says.
+
+The brief tells agents what to leave out of commit messages, code and comments. A submission is
+refused, with the commits, while a commit message still has it: a reference to an item or a comment
+of the workforce, an agent's name, or the `Co-Authored-By` line a harness adds. `#123` of your issue
+tracker is fine. In mode `"origin"` that holds too, but pull requests do not follow these keys yet:
+branch, title and body name the item, and `auto_merge` makes a merge commit. What landed before you changed the policy stays as it is, and so does work that was
+submitted before.
+
 ## Claims
 
 A session claims what it alone works on: the item, its review step, its blockers or its diagnosis.

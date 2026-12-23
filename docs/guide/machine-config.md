@@ -425,8 +425,9 @@ them the same way; in a session it runs them in the session's sandbox, with the 
 
 ## Commits and signatures
 
-Agents commit as themselves, `@you/coder`, with the email of your git config. They commit unsigned,
-so they never wait for a key you have to unlock or approve.
+Agents commit as themselves, `@you/coder`, with the email of your git config, or under your own name
+if the policy says so ([What the history shows](policy.md#what-the-history-shows)). They commit
+unsigned, so they never wait for a key you have to unlock or approve.
 
 When your git config signs commits (`commit.gpgsign`), the merge commit that brings approved work
 into the target branch is signed as you: the signature says you accepted the work. The merge is made
@@ -448,7 +449,8 @@ git config gpg.ssh.allowedSignersFile .git/allowed_signers
 ```
 
 `git log --show-signature` and `git verify-commit` then name the device that signed, as
-`<handle>@<device name>`.
+`<handle>@<device name>`. As that names the workforce, a policy with `attribution = "principal"` does
+not go with it: `wf policy apply` refuses it, or this machine merges nothing and `wf inbox` says why.
 
 ## Notifications
 
