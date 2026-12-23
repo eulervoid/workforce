@@ -6110,16 +6110,36 @@ fn command_in<'brief>(brief: &'brief str, start: &str) -> &'brief str {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_agent_finds_the_reports_of_the_task_a_line_came_from_with_the_commands_of_its_brief() {
-    // The first session merges a file and says why it is as it is; its task is archived. The
-    // second merges other work and keeps its brief, and the third runs the commands that brief names,
-    // as the test filled them in.
+async fn the_commands_of_the_brief_lead_to_the_reports_behind_work_that_landed_with_a_merge() {
+    the_commands_of_the_brief_lead_to_the_reports("merge", "").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_commands_of_the_brief_lead_to_the_reports_behind_work_that_landed_as_commits() {
+    the_commands_of_the_brief_lead_to_the_reports("commits", "").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_commands_of_the_brief_lead_to_the_reports_behind_work_that_landed_squashed() {
+    the_commands_of_the_brief_lead_to_the_reports("squash", " --message \"write files\"").await;
+}
+
+/// An agent finds why a line is there, and why one that is gone was, with the commands its brief
+/// names, when work lands as `landing` says and is submitted with `message`. The history names no
+/// tasks, so only the log can tell.
+async fn the_commands_of_the_brief_lead_to_the_reports(landing: &str, message: &str) {
+    // The first session merges two files, a commit each, and says why they are as they are; its
+    // task is archived. The second removes one of them and keeps its brief, and the third runs the
+    // commands that brief names, as the test filled them in.
     let coder = "\
-sh if [ ! -f hello.txt ]; then echo hi > hello.txt && git add hello.txt && git commit -q -m hello && \"$WF_BIN\" comment {item} \"hi, as hello is too long\"; elif [ ! -f more.txt ]; then \"$WF_BIN\" work brief > \"$XDG_DATA_HOME/brief\" && echo more > more.txt && git add more.txt && git commit -q -m more; else sh -e \"$XDG_DATA_HOME/look-up\" > \"$XDG_DATA_HOME/found\" 2>&1; fi
-wf work submit --note \"greets in one word\"
-";
-    let world = World::new(coder).await;
-    for title in ["Add a greeting", "Add more"] {
+sh if [ ! -f hello.txt ]; then echo hi > hello.txt && git add hello.txt && git commit -q -m hello && echo bye > bye.txt && git add bye.txt && git commit -q -m bye && \"$WF_BIN\" comment {item} \"hi, as hello is too long\"; elif [ -f bye.txt ]; then \"$WF_BIN\" work brief > \"$XDG_DATA_HOME/brief\" && git rm -q bye.txt && git commit -q -m 'no farewell'; else sh -e \"$XDG_DATA_HOME/look-up\" > \"$XDG_DATA_HOME/found\" 2>&1; fi
+sh if [ -f \"$XDG_DATA_HOME/look-up\" ]; then \"$WF_BIN\" work submit; else \"$WF_BIN\" work submit --note \"greets in one word\"MESSAGE; fi
+"
+    .replace("MESSAGE", message);
+    let world = World::new(&coder).await;
+    let merge = format!("landing = \"{landing}\"\ntask_reference = \"omitted\"\n");
+    history_policy(&world, &merge, "agent");
+    for title in ["Add a greeting", "Drop the farewell"] {
         let item = world.wf.add(&["--title", title]);
         start_session(&world, &item);
         world
@@ -6133,16 +6153,18 @@ wf work submit --note \"greets in one word\"
     let brief = std::fs::read_to_string(data.join("brief")).unwrap();
 
     let blame = command_in(&brief, "wf blame").replace("<file>:<line>", "hello.txt:1");
-    let log = command_in(&brief, "git log <file>").replace("<file>", "hello.txt");
-    let merge = command_in(&brief, "git log --reverse").replace("<commit>", "\"$commit\"");
+    let log = command_in(&brief, "git log -- <file>").replace("<file>", "bye.txt");
+    let blame_commit = command_in(&brief, "wf blame <commit>").replace("<commit>", "\"$commit\"");
     let show = command_in(&brief, "wf task show").replace("<task>", "\"$task\"");
     let search = command_in(&brief, "wf task search").replace("<words>", "too long");
     let script = format!(
         "wf() {{ \"$WF_BIN\" \"$@\"; }}\n\
          {blame}\n\
+         echo COMMIT\n\
+         commit=$({log} | grep '^commit ' | tail -n 1 | cut -d' ' -f2)\n\
+         {blame_commit} | tee \"$XDG_DATA_HOME/commit\"\n\
+         task=$(sed -n 's/^ *task #\\([a-z0-9]*\\) .*/\\1/p' \"$XDG_DATA_HOME/commit\")\n\
          echo SHOW\n\
-         commit=$({log} | head -n 1 | cut -d' ' -f2)\n\
-         task=$({merge} | head -n 1 | sed 's/.*Merge #\\([a-z0-9]*\\):.*/\\1/')\n\
          {show}\n\
          echo SEARCH\n\
          {search}\n"
@@ -6153,7 +6175,7 @@ wf work submit --note \"greets in one word\"
     world.sessions_ended(&["coder submitted"; 3]).await;
 
     let found = std::fs::read_to_string(data.join("found")).unwrap();
-    let (blamed, found) = found.split_once("SHOW\n").expect(&found);
+    let (blamed, found) = found.split_once("COMMIT\n").expect(&found);
     assert!(blamed.contains("Add a greeting"), "{blamed}");
     assert!(blamed.contains("hi, as hello is too long"), "{blamed}");
     assert!(blamed.contains("greets in one word"), "{blamed}");
@@ -6161,6 +6183,10 @@ wf work submit --note \"greets in one word\"
         blamed.contains("open it there: `wf session watch"),
         "{blamed}"
     );
+    let (commit, found) = found.split_once("SHOW\n").expect(found);
+    assert!(commit.contains("Add a greeting"), "{commit}");
+    assert!(commit.contains("hi, as hello is too long"), "{commit}");
+    assert!(commit.contains("greets in one word"), "{commit}");
     let (shown, searched) = found.split_once("SEARCH\n").expect(found);
     assert!(shown.contains("Add a greeting"), "{found}");
     assert!(shown.contains("hi, as hello is too long"), "{found}");
