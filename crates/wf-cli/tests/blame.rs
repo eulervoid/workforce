@@ -54,15 +54,20 @@ fn task_with_work(wf: &Sandbox, title: &str) -> (String, String) {
     (task, branch)
 }
 
-/// Pushes the target to wf's repository and records that it has the work of `task` as `merge`.
+/// Pushes `main` to wf's repository and records that it has the work of `task` as `merge`.
 fn merged(wf: &Sandbox, task: &str, reviewed: CommitId, merge: CommitId) {
-    git_in(&wf.repository, &["push", "--quiet", "wf", "main"]);
+    merged_into(wf, "main", task, reviewed, merge);
+}
+
+/// The same for the target `target`.
+fn merged_into(wf: &Sandbox, target: &str, task: &str, reviewed: CommitId, merge: CommitId) {
+    git_in(&wf.repository, &["push", "--quiet", "wf", target]);
     let task: TaskId = task.parse().unwrap();
     wf.author(EventBody::Merged(Merged {
         task,
         reviewed,
         commit: merge,
-        target: wf_core::testing::main_branch(),
+        target: wf_core::testing::branch(target),
         onto: None,
     }));
 }
@@ -170,13 +175,57 @@ fn a_rebased_line_without_the_reviewed_work_is_told_as_a_maybe() {
     assert_eq!(blame(&wf, "two.txt:1")["origin"]["kind"], "merged");
 }
 
+/// Merges `branch` into the branch the checkout is on.
+fn merge(wf: &Sandbox, branch: &str) -> CommitId {
+    git_in(
+        &wf.repository,
+        &["merge", "--quiet", "--no-ff", "-m", "Merge it", branch],
+    );
+    head(wf, "HEAD")
+}
+
+#[test]
+fn a_line_merged_into_another_target_is_told_with_the_task_that_first_brought_it_in() {
+    let wf = workforce();
+    let (fix, branch) = task_with_work(&wf, "Fix the release");
+    git_in(&wf.repository, &["checkout", "--quiet", "-b", "release"]);
+    let into_release = merge(&wf, &branch);
+    merged_into(&wf, "release", &fix, head(&wf, &branch), into_release);
+    let told_with_the_fix = || {
+        let line = blame(&wf, "one.txt:1");
+        assert_eq!(
+            line["origin"],
+            json!({"kind": "merged", "merge": into_release.to_string()}),
+            "{line}"
+        );
+        assert_eq!(line["task"]["title"], "Fix the release", "{line}");
+    };
+    told_with_the_fix();
+
+    // The principal takes the release into `main` by hand, which no task is behind.
+    git_in(&wf.repository, &["checkout", "--quiet", "main"]);
+    commit(&wf, "own.txt", "own\n");
+    merge(&wf, "release");
+    git_in(&wf.repository, &["push", "--quiet", "wf", "main"]);
+    told_with_the_fix();
+
+    // A task takes `main` into the release, with a commit made on `main` outside wf.
+    let update = wf.add(&["--title", "Update the release"]);
+    git_in(&wf.repository, &["checkout", "--quiet", "release"]);
+    let updated = merge(&wf, "main");
+    merged_into(&wf, "release", &update, head(&wf, "main"), updated);
+    told_with_the_fix();
+    let line = blame(&wf, "own.txt:1");
+    assert_eq!(line["origin"], json!({"kind": "outside_wf"}), "{line}");
+}
+
 #[test]
 fn a_line_no_task_is_behind_says_so() {
     let wf = workforce();
     commit(&wf, "own.txt", "own\n");
     let unpushed = wf.run(&["blame", "own.txt:1"]);
     assert!(
-        unpushed.contains("neither the target nor the branch of a task has the commit"),
+        unpushed.contains("no target and no branch of a task has the commit"),
         "{unpushed}"
     );
     git_in(&wf.repository, &["push", "--quiet", "wf", "main"]);

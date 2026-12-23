@@ -164,7 +164,7 @@ fn origin(origin: &LineOriginView) -> String {
             "made outside wf: no merge of a task brought the commit in".to_owned()
         }
         LineOriginView::NotInTarget => {
-            "neither the target nor the branch of a task has the commit on this device".to_owned()
+            "no target and no branch of a task has the commit on this device".to_owned()
         }
         LineOriginView::MaybeRebased { task, merge } => format!(
             "came in before {}, the merge of #{}, and may be a commit of it rebased; the work that \

@@ -2731,9 +2731,12 @@ wf fork [--exclude <device|@member|member key>]... [--new-principal] | fork acce
   tool calls, and the command that opens it there (`wf session watch <session> --at <snapshot>`). It
   is computed when asked, and nothing of it goes into the log.
   * **The task:** `git blame -w` names the commit, and the merges the log records name the task whose
-    merge brought it into the target. Of a pull request the origin rebased, the log names the last
+    merge brought it into a target. Every branch that work goes or went into is searched, not only
+    the policy's target. Where several have the commit, the earliest merge of a task counts, as
+    later ones only carried it on; but a commit made on a target itself is told by that target, not
+    by a task that took it into another. Of a pull request the origin rebased, the log names the last
     commit alone; the ones before it are matched by author, time and subject with the work that was
-    reviewed. A commit that is not in the target is looked for on the branches of the tasks.
+    reviewed. A commit that is in no target is looked for on the branches of the tasks.
   * **The block:** commits are rebased at submission, so it is found by the text of the line, not by
     commit id: from the newest snapshot of the task's work sessions back, the block from which on
     the line is there. White space does not count, a line moved within its file is not written
