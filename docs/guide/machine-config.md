@@ -144,7 +144,7 @@ kind = "external"
 |---|---|---|
 | Reads | system files, tool chains, and what is allowed | everything but known places of keys, such as `~/.ssh`, and what wf denies |
 | macOS | tried, with Claude Code | tried, with Claude Code |
-| Linux | tried on Ubuntu 24.04 (ARM), without a harness | **does not pass**: it leaves every Unix socket open |
+| Linux | tried on Ubuntu 24.04 (ARM), without a harness: see below before you rely on it | **does not pass**: it leaves every Unix socket open |
 | Claude Code's login on macOS | not found, unless you set `keychain=yes` in the script | found |
 | Commands | none are denied | `git push`, publishing packages, `sudo`, and `gh` commands that change something are |
 | `.env*` and key files (`*.pem`, `*.p12`, `*.pfx`) in the repository | can be written | cannot |
@@ -159,7 +159,8 @@ On macOS agents reach every port of your localhost in both, so a service that tr
 from your machine trusts them too.
 
 **On Linux**, what was tried is Ubuntu 24.04 with kernel 6.8 on ARM, with nono 0.84.0 and Fence
-0.1.70; no agent session, and nothing on x86.
+0.1.70: the checks of the scripts, and wf's own test suite in both variants of nono. No agent session
+was tried, and nothing on x86.
 
 * **Fence is refused.** An agent in it can connect to every socket your account can, such as those of
   Docker and of your systemd, and have them copy wf's keys. Fence has no way to deny this, so the
@@ -180,6 +181,9 @@ from your machine trusts them too.
     userns,
   }
   ```
+* **An agent in nono cannot open a terminal**, as your own are in the same `/dev/pts`: a test that
+  needs one fails, unless you allow `/dev/pts` and `/dev/ptmx` in the script, with which an agent can
+  also read and write your terminals.
 * **An agent in nono can end your processes**, the daemon included, in both variants.
 
 ### A command of your own

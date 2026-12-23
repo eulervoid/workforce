@@ -5,6 +5,12 @@ use std::num::NonZeroU16;
 const ROWS: NonZeroU16 = NonZeroU16::new(40).unwrap();
 const COLUMNS: NonZeroU16 = NonZeroU16::new(200).unwrap();
 
+/// Whether a test that needs a terminal is skipped, as nono gives none on Linux: the principal's own
+/// are in the same `/dev/pts`.
+pub fn skip_without_terminal() -> bool {
+    cfg!(target_os = "linux") && wf_core::testing::skip_in_sandbox("a terminal cannot be opened")
+}
+
 /// A `wf` that runs in a terminal of its own, as the session leader of it, so that it sees what
 /// it would see in a terminal window; killed also when the test fails.
 pub struct AtTerminal {

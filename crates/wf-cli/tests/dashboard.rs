@@ -4,11 +4,14 @@ use std::num::NonZeroU16;
 
 mod common;
 
-use common::terminal::AtTerminal;
+use common::terminal::{AtTerminal, skip_without_terminal};
 use common::{BackgroundDaemon, Sandbox, short};
 
 #[test]
 fn the_dashboard_starts_the_daemon_when_none_runs_and_says_so() {
+    if skip_without_terminal() {
+        return;
+    }
     let sandbox = Sandbox::new();
     sandbox.run(&["init", "--name", "demo"]);
     assert_eq!(sandbox.json(&["daemon", "status"])["running"], false);
@@ -54,6 +57,9 @@ fn open_dashboard(sandbox: &Sandbox, environment: &[(&str, &str)]) -> AtTerminal
 
 #[test]
 fn the_dashboard_stays_open_while_the_daemon_is_away_and_goes_on_once_it_is_back() {
+    if skip_without_terminal() {
+        return;
+    }
     let sandbox = Sandbox::new();
     sandbox.run(&["init", "--name", "demo"]);
     let _daemon = BackgroundDaemon(&sandbox);
@@ -82,6 +88,9 @@ fn the_dashboard_stays_open_while_the_daemon_is_away_and_goes_on_once_it_is_back
 
 #[test]
 fn a_terminated_dashboard_restores_the_terminal() {
+    if skip_without_terminal() {
+        return;
+    }
     use std::os::unix::process::ExitStatusExt;
 
     let sandbox = Sandbox::new();
@@ -104,6 +113,9 @@ fn a_terminated_dashboard_restores_the_terminal() {
 
 #[test]
 fn ctrl_c_in_the_editor_leaves_the_dashboard_open() {
+    if skip_without_terminal() {
+        return;
+    }
     let sandbox = Sandbox::new();
     sandbox.run(&["init", "--name", "demo"]);
     let _daemon = BackgroundDaemon(&sandbox);
@@ -130,6 +142,9 @@ fn ctrl_c_in_the_editor_leaves_the_dashboard_open() {
 
 #[test]
 fn a_text_that_could_not_be_sent_is_kept_until_it_is() {
+    if skip_without_terminal() {
+        return;
+    }
     let sandbox = Sandbox::new();
     sandbox.run(&["init", "--name", "demo"]);
     let _daemon = BackgroundDaemon(&sandbox);
@@ -182,6 +197,9 @@ fn a_text_that_could_not_be_sent_is_kept_until_it_is() {
 
 #[test]
 fn answering_a_blocker_that_was_resolved_meanwhile_says_so_and_keeps_the_answer() {
+    if skip_without_terminal() {
+        return;
+    }
     let sandbox = Sandbox::new();
     // With a commit, so that the blocker alone waits, and not also a target that is missing.
     wf_vcs::testing::init_repository(&sandbox.repository);

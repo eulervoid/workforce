@@ -2916,6 +2916,9 @@ fn signer_that_fails_while_locked(bare: &Path, directory: &Path) -> PathBuf {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_key_in_the_dashboard_tries_a_merge_that_failed_again_at_once() {
+    if common::terminal::skip_without_terminal() {
+        return;
+    }
     let script = "\
 sh echo hi > hello.txt && git add hello.txt && git commit -q -m hello
 wf work submit
