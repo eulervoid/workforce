@@ -2002,8 +2002,11 @@ model the harness does not offer fails the session with the list.
 In v2 the answer to `session/prompt` accepts the prompt, and the turn ends with the session's `idle`
 `state_update`: its stop reason, or, for `error`, the error the turn fails with. `requires_action`
 waits on the principal, as a permission request does, so it is not silence. Updates of a subagent's
-own session are recorded; only the session wf opened ends a turn. In v1 a prompt counts as accepted
-with the first update that works on it, and the answer to `session/prompt` ends the turn.
+own session are recorded; only the session wf opened ends a turn. A compaction of the agent's
+context (`compaction_update`, `compaction_summary_chunk`) and a `notice` are recorded and shown in
+the transcript; neither begins or ends a turn, nor counts as what the agent said. In v1 a prompt
+counts as accepted with the first update that works on it, and the answer to `session/prompt` ends
+the turn.
 
 A v2 agent may go `idle` with terminals, tool calls or subagents still running, which the
 `background` list of each `state_update` names. The daemon takes the turn as over only once that
