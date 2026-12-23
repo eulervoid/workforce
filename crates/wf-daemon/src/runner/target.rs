@@ -10,6 +10,10 @@
 //! as a move from the pushed commit to itself, so that the others learn where it starts and make
 //! it too. A target that is nowhere yet waits for the principal, and its tasks with it.
 //!
+//! A target left, whose tasks are all finished, still goes to the tip of the log, or the merge that
+//! finished the last of them would not reach the other devices. Nothing else is done with it: a
+//! push to it is the principal's own, and is written once a task needs the target again.
+//!
 //! In merge mode `origin` the origin moves the target instead of the principal: a move of its
 //! target that goes on from the tip is written as `TargetMoved`, a rewrite waits for the
 //! principal, and a push to `wf` is put back and waits until the origin has it.
@@ -25,6 +29,7 @@ use wf_core::item::{Merge, TaskState};
 use wf_core::policy::BranchName;
 use wf_core::session::CommitId;
 use wf_core::state::State;
+use wf_core::target::TargetUse;
 use wf_vcs::{GitCli, VcsError};
 
 use super::origin::followed_origin;
@@ -168,8 +173,7 @@ struct Reading {
     /// What the last fetch of the origin found of it, in merge mode `origin` once it was fetched.
     fetched: Option<FetchedTarget>,
     tip: Option<CommitId>,
-    /// Every commit a move of the target left or made, on the chain or not. Not where it began on
-    /// a device: a branch still there, ahead of where another device began it, is a push.
+    /// What [`been_at`] says of the target.
     been_at: BTreeSet<CommitId>,
     principal: Option<PrincipalKey>,
     /// The items whose merge lost a fork that this device sends back, with that merge.
@@ -184,6 +188,16 @@ fn mover(state: &State, own: DeviceKey) -> Option<Mover> {
             fetches: followed_origin(state, own).is_some(),
         },
     })
+}
+
+/// Every commit a move of `target` left or made, on the chain or not. Not where it began on a
+/// device: a branch still there, ahead of where another device began it, is a push.
+fn been_at(state: &State, target: &BranchName) -> BTreeSet<CommitId> {
+    state
+        .target_moves(target)
+        .filter(|step| step.commit != step.onto)
+        .flat_map(|step| [step.commit, step.onto])
+        .collect()
 }
 
 fn read(
@@ -215,11 +229,7 @@ fn read(
         needed: state.is_needed(&target),
         fetched,
         tip: state.target_commit(&target),
-        been_at: state
-            .target_moves(&target)
-            .filter(|step| step.commit != step.onto)
-            .flat_map(|step| [step.commit, step.onto])
-            .collect(),
+        been_at: been_at(state, &target),
         principal: state.principal_of(&own),
         lost_merges,
         mover: mover(state, own)?,
@@ -393,6 +403,7 @@ struct Watched {
 
 #[derive(PartialEq, Eq)]
 struct WatchedTarget {
+    usage: TargetUse,
     beginning: Beginning,
     needed: bool,
     tip: Option<CommitId>,
@@ -403,10 +414,11 @@ impl Watched {
     fn of(state: &State, own: DeviceKey, presence: &Presence, now_ms: u64) -> Self {
         let policy_target = state.policy().map(|policy| &policy.policy.merge.target);
         let targets = state
-            .targets_in_use()
+            .targets()
             .into_iter()
-            .map(|target| {
+            .map(|(target, usage)| {
                 let watched = WatchedTarget {
+                    usage,
                     beginning: if policy_target == Some(target) {
                         Beginning::WithTheWorkforce
                     } else {
@@ -487,7 +499,13 @@ pub(crate) async fn run_targets(daemon: Weak<Daemon>, workforce: WorkforceId, lo
             .await
             .unwrap_or_default();
         let targets: BTreeSet<BranchName> = now.targets.keys().cloned().collect();
-        strong.faults.retain_targets(workforce, &targets);
+        let in_use = now
+            .targets
+            .iter()
+            .filter(|(_, says)| says.usage == TargetUse::InUse)
+            .map(|(target, _)| target.clone())
+            .collect();
+        strong.faults.retain_targets(workforce, &in_use);
         followed_from.retain(|target, _| targets.contains(target));
         let branches = branches_from_files(&loaded, targets).await;
         let all_due = match woke {
@@ -503,16 +521,24 @@ pub(crate) async fn run_targets(daemon: Weak<Daemon>, workforce: WorkforceId, lo
             if !all_due && !moved && watched.targets.get(target) == Some(says) {
                 continue;
             }
-            let settled = match strong.follow_target(workforce, &loaded, target).await {
-                // Only a change of the branch or of the log changes what a pass finds.
-                Ok(TargetAt::Tip { .. } | TargetAt::Unrelated { .. }) => branch.is_some(),
-                Ok(TargetAt::Missing) => true,
-                Ok(TargetAt::Elsewhere) => false,
-                Err(error) => {
-                    tracing::warn!("could not follow {target}: {}", crate::explain(&error));
-                    false
+            // Settled: only a change of the branch or of the log changes what a pass finds.
+            let settled = match says.usage {
+                TargetUse::InUse => {
+                    strong
+                        .follow_target(workforce, &loaded, target)
+                        .await
+                        .map(|at| match at {
+                            TargetAt::Tip { .. } | TargetAt::Unrelated { .. } => branch.is_some(),
+                            TargetAt::Missing => true,
+                            TargetAt::Elsewhere => false,
+                        })
                 }
-            };
+                TargetUse::Left => strong.follow_left_target(workforce, &loaded, target).await,
+            }
+            .unwrap_or_else(|error| {
+                tracing::warn!("could not follow {target}: {}", crate::explain(&error));
+                false
+            });
             if settled {
                 followed_from.insert(target.clone(), branch);
             } else {
@@ -628,6 +654,49 @@ impl Daemon {
             }
         }
         Ok(TargetAt::Elsewhere)
+    }
+
+    /// One pass over `target`, which no work goes into any more: makes the branch at the tip of the
+    /// log, or moves it there from behind or from a move that lost a fork. A push of the principal
+    /// stays as it is. Whether that is done, or waits for the tip to arrive.
+    async fn follow_left_target(
+        &self,
+        workforce: WorkforceId,
+        loaded: &Loaded,
+        target: &BranchName,
+    ) -> Result<bool, SessionError> {
+        let Some(git) = self.open_bare_repository(workforce, loaded).await? else {
+            return Ok(false);
+        };
+        let _seen = loaded.targets.seen.lock().await;
+        let of = target.clone();
+        let (tip, been_at) = self
+            .read(loaded, move |state| {
+                (state.target_commit(&of), been_at(state, &of))
+            })
+            .await?;
+        let Some(tip) = tip else {
+            return Ok(true);
+        };
+        let name = target.clone();
+        let done = blocking(move || {
+            let branch = match git.branch_head(name.as_str()) {
+                Ok(branch) => Some(branch),
+                Err(VcsError::NoBranch(_)) => None,
+                Err(error) => return Err(error),
+            };
+            match branch {
+                Some(branch) if branch == tip => Ok(true),
+                Some(_) | None if !git.has_commit(tip)? => Ok(false),
+                None => git.create_target(name.as_str(), tip),
+                Some(branch) if been_at.contains(&branch) || git.is_ancestor(branch, tip)? => {
+                    git.move_target(name.as_str(), branch, tip)
+                }
+                Some(_) => Ok(true),
+            }
+        })
+        .await??;
+        Ok(done)
     }
 
     /// Remembers what a pass found wrong with the target and the origin, and forgets what it
@@ -962,15 +1031,20 @@ mod tests {
         assert_eq!(scene.state().await.target_moves(&main_branch()).count(), 2);
     }
 
-    /// Waits until the follower finished with the log as it is now, then pushes a commit to the
-    /// target and returns it.
-    async fn push_once_followed(scene: &Scene) -> CommitId {
+    /// Waits until the follower finished with the log as it is now.
+    async fn followed(scene: &Scene) {
         let now = scene.loaded.storage.watch_heads().borrow().clone();
         let mut followed = scene.loaded.targets.followed.subscribe();
         followed
             .wait_for(|followed| *followed == now)
             .await
             .unwrap();
+    }
+
+    /// Waits until the follower finished with the log as it is now, then pushes a commit to the
+    /// target and returns it.
+    async fn push_once_followed(scene: &Scene) -> CommitId {
+        followed(scene).await;
         let pushed = scene.commit("pushed");
         scene.push("pushed");
         pushed
@@ -1734,6 +1808,103 @@ mod tests {
             TargetAt::Tip { at: first }
         );
         assert_eq!(scene.head("release"), Some(first));
+    }
+
+    /// A log in which device 1 wrote the last merge into `release` and finished its only task,
+    /// while `release` of this device is still at `first`, where it began. The follower looks
+    /// often, and has not got the merge, which is on the branch `first` of the repository.
+    async fn last_merge_elsewhere() -> (Scene, CommitId, CommitId) {
+        let mut scene = Scene::looking(crate::Intervals {
+            look_for_pushes: Duration::from_millis(50),
+            ..crate::Intervals::default()
+        })
+        .await;
+        scene.tip_at_main().await;
+        let founder = scene.fixture.founder_actor();
+        let fix: TaskId = scene
+            .write(0, founder, into_release("fix"))
+            .await
+            .id()
+            .into();
+        let first = scene.commit("first");
+        push_release(&scene, "first");
+        scene
+            .wait_for("the push is written", |state| {
+                state.target_commit(&branch("release")) == Some(first)
+            })
+            .await;
+        let worktree = scene.repository.worktree_path("first");
+        scene.repository.write(&worktree, "merge.txt", "x\n");
+        let merge = scene.repository.commit(&worktree, "merge");
+        let daemon = scene.daemon_actor();
+        let last = into_target(merged_onto(fix, merge, merge, first), "release");
+        scene.write(1, daemon.clone(), last).await;
+        scene.write(1, daemon, moved(fix, TaskState::Done)).await;
+        assert_eq!(
+            scene.state().await.targets()[&branch("release")],
+            TargetUse::Left
+        );
+        // No pass from when the task was not done is still under way.
+        followed(&scene).await;
+        (scene, first, merge)
+    }
+
+    /// Waits until `release` of `<wf>/git` is at `commit`.
+    async fn release_reaches(scene: &Scene, commit: CommitId) {
+        scene
+            .wait_for("release goes to the tip", |_| {
+                scene.head("release") == Some(commit)
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn the_merge_that_finishes_the_last_task_of_a_target_reaches_the_other_devices() {
+        let (scene, first, merge) = last_merge_elsewhere().await;
+        assert_eq!(scene.head("release"), Some(first), "it is on its way");
+        scene.fetch("first", "refs/test/merge");
+        release_reaches(&scene, merge).await;
+    }
+
+    /// The device was away for as long as there was work for the target.
+    #[tokio::test]
+    async fn a_target_left_before_this_device_had_it_is_made_here() {
+        let (scene, _, merge) = last_merge_elsewhere().await;
+        git_in(&scene.bare(), &["update-ref", "-d", "refs/heads/release"]);
+        scene.fetch("first", "refs/test/merge");
+        release_reaches(&scene, merge).await;
+    }
+
+    #[tokio::test]
+    async fn a_push_to_a_target_left_stays_and_is_written_once_a_task_needs_it() {
+        let (mut scene, _, merge) = last_merge_elsewhere().await;
+        scene.fetch("first", "refs/test/merge");
+        release_reaches(&scene, merge).await;
+        let pushed = scene.commit_on(merge, "pushed");
+        git_in(
+            &scene.bare(),
+            &["update-ref", "refs/heads/release", &pushed.to_string()],
+        );
+        let settled = scene
+            .daemon
+            .follow_left_target(scene.fixture.workforce(), &scene.loaded, &branch("release"))
+            .await
+            .unwrap();
+        assert!(settled);
+        assert_eq!(scene.head("release"), Some(pushed));
+        assert_eq!(
+            scene.state().await.target_commit(&branch("release")),
+            Some(merge)
+        );
+
+        let founder = scene.fixture.founder_actor();
+        scene.write(0, founder, into_release("another fix")).await;
+        let state = scene
+            .wait_for("the push is written", |state| {
+                state.target_commit(&branch("release")) == Some(pushed)
+            })
+            .await;
+        assert_eq!(state.target_tip(&branch("release")).unwrap().onto, merge);
     }
 
     /// Both devices had the branch before a task needed it, and this one is ahead.
