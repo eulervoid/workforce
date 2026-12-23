@@ -6,11 +6,12 @@ requests for its agents. Each agent says how, with `--permissions` on `wf agent 
 
 | Mode | What happens to a request |
 |---|---|
-| `allow` (the default) | allowed. On a machine without a sandbox it is asked instead |
+| `allow` (the default) | allowed. With `[sandbox] kind = "off"` it is asked instead |
 | `ask` | goes through the deciders of the machine config, then to you |
 | `deny` | refused |
 
-`allow` is safe because agents run in a sandbox (see [machine-config.md](machine-config.md#the-sandbox)).
+`allow` is as safe as the sandbox agents run in (see [machine-config.md](machine-config.md#the-sandbox));
+without one set up, no agent starts.
 With `[sandbox] kind = "off"`, an agent runs with your privileges, so wf treats `allow` as `ask`.
 With `kind = "external"`, the machine is the sandbox (a container or a virtual machine), and `allow`
 stays `allow`.

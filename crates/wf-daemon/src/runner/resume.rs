@@ -212,10 +212,10 @@ impl Daemon {
             let interruption = match self.resume_session(workforce, loaded, session).await {
                 Ok(()) => continue,
                 Err(NotResumed::Session(
-                    error @ (SessionError::MachineConfig(_) | SessionError::NoFence),
+                    error @ (SessionError::MachineConfig(_) | SessionError::NoSandbox(_)),
                 )) => {
-                    if let SessionError::NoFence = error {
-                        self.faults.note_fence(workforce, true);
+                    if let SessionError::NoSandbox(fault) = error {
+                        self.faults.note_sandbox(workforce, Some(fault));
                     }
                     tracing::info!(
                         "session {}: resumes once the machine config is fixed",
@@ -330,7 +330,7 @@ impl Daemon {
             .session(session)
             .ok_or(SessionError::UnknownSession(session))?;
         let (agent, item, role) = (live.agent().name.clone(), live.task(), live.role());
-        let setup = self.setup(&state, workforce, agent, item, &role)?;
+        let setup = self.setup(&state, workforce, agent, item, &role).await?;
         // The session itself asks what is wrong with the machine, before it is prompted.
         match state.turn_outcome(session, 0, setup.definition.autonomy.nudges, None) {
             TurnOutcome::Close => return Err(NotResumed::MovedOn),

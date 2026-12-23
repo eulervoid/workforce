@@ -16,6 +16,7 @@ use wf_core::state::State;
 use wf_core::target::TargetMove;
 
 use crate::machine_config::Notice;
+use crate::sandbox::SandboxFault;
 use crate::{
     AutoMerge, CannotMerge, ConfigAtFault, ConfigFault, ForgeUnusable, HarnessAtFault,
     MachineFaults, MergeProgress, MergeStep, MissingTarget, OriginUnreachable, OutOfSpace,
@@ -338,16 +339,17 @@ pub(crate) fn config_notice(at_fault: &ConfigAtFault) -> (String, FaultNotice) {
                 said: Said::Error(what.clone()),
             },
         ),
-        ConfigFault::NoFence => (
-            "Agents run in Fence, which is not installed".to_string(),
+        ConfigFault::NoSandbox(fault) => (
+            match fault {
+                SandboxFault::NotSetUp => "No sandbox is set up for agents".to_string(),
+                SandboxFault::Command { .. } => "The sandbox of agents does not work".to_string(),
+            },
             FaultNotice {
-                todo: "install Fence on the daemon's PATH, or set `kind = \"off\"` or \
-                       `\"external\"` under `[sandbox]` in the machine config"
-                    .to_string(),
+                todo: fault.remedy().to_string(),
                 retry: Retry::Never,
                 blocked,
                 since_ms: at_fault.since_ms,
-                said: Said::Note("`fence` is not on the daemon's PATH".to_string()),
+                said: Said::Note(fault.to_string()),
             },
         ),
     }

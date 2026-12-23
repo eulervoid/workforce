@@ -1,7 +1,6 @@
 //! Runs the real `wf` binary through the demo script of the M0 plan.
 
 use std::os::unix::fs::PermissionsExt;
-use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -1323,60 +1322,6 @@ fn a_machine_config_that_cannot_be_read_is_refused_before_the_daemon_stops() {
 }
 
 #[test]
-fn an_agent_that_would_run_in_a_missing_fence_is_a_machine_fault_until_the_sandbox_is_off() {
-    // The `PATH` of the sandbox has no `fence`, and without a machine config agents run in it.
-    let sandbox = Sandbox::new();
-    sandbox.run(&["init", "--name", "demo"]);
-    let _guard = BackgroundDaemon(&sandbox);
-    sandbox.json(&["daemon", "start", "--no-network"]);
-    let faults = || -> Vec<String> {
-        sandbox
-            .json(&["inbox"])
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|entry| entry["kind"] == "machine_fault")
-            .map(|entry| entry["title"].as_str().unwrap().to_string())
-            .collect()
-    };
-    let wait_for = |what: &str, done: &dyn Fn(&[String]) -> bool| {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        loop {
-            let found = faults();
-            if done(&found) {
-                return found;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "timed out waiting for {what}: {found:?}"
-            );
-            std::thread::sleep(Duration::from_millis(50));
-        }
-    };
-    assert!(faults().is_empty(), "no agent is to run yet");
-
-    sandbox.run(&[
-        "agent",
-        "add",
-        "coder",
-        "--harness",
-        "claude-code",
-        "--start",
-        "auto",
-    ]);
-    let found = wait_for("the fault", &|found| !found.is_empty());
-    assert_eq!(found, ["Agents run in Fence, which is not installed"]);
-
-    let config = sandbox.root.path().join("config/workforce");
-    std::fs::create_dir_all(&config).unwrap();
-    std::fs::write(config.join("config.toml"), "[sandbox]\nkind = \"off\"\n").unwrap();
-    // A change of the log wakes the dispatcher, which reads the config again.
-    sandbox.run(&["agent", "edit", "coder", "--instructions", "Wake up"]);
-    wait_for("the fault to clear", &|found| found.is_empty());
-    sandbox.json(&["daemon", "stop"]);
-}
-
-#[test]
 fn restarting_replaces_a_running_daemon_and_starts_one_when_none_runs() {
     let sandbox = Sandbox::new();
     sandbox.run(&["init", "--name", "demo"]);
@@ -1401,7 +1346,7 @@ fn restarting_replaces_a_running_daemon_and_starts_one_when_none_runs() {
 
 #[test]
 fn the_network_stays_off_until_another_device_may_join() {
-    if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+    if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
         return;
     }
     let sandbox = Sandbox::new();
@@ -2737,7 +2682,7 @@ fn check_runs_the_policys_checks_on_the_checkout_and_fails_when_one_does() {
     wf.run(&["init", "--name", "demo"]);
     assert!(wf.run(&["check"]).contains("the policy has no checks"));
 
-    // The test machine may not have Fence.
+    // No sandbox is set up on the test machine.
     let config = wf.root.path().join("config").join("workforce");
     std::fs::create_dir_all(&config).unwrap();
     std::fs::write(config.join("config.toml"), "[sandbox]\nkind = \"off\"\n").unwrap();

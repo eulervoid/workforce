@@ -1,0 +1,184 @@
+//! `wf sandbox`: the command agents and checks are confined with, set up and tried out.
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+mod common;
+
+use common::{BackgroundDaemon, HOLDING_SANDBOX, Sandbox, write_script};
+
+/// The machine config of `wf`.
+fn config_path(wf: &Sandbox) -> PathBuf {
+    wf.root.path().join("config/workforce/config.toml")
+}
+
+/// Has the machine config run agents and checks in a script that ends in `text`, and returns it.
+fn confine_with(wf: &Sandbox, text: &str) -> PathBuf {
+    let script = wf.root.path().join("scripts/sandbox");
+    write_script(&script, text);
+    let config = config_path(wf);
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    std::fs::write(
+        config,
+        format!("[sandbox]\ncommand = [\"{}\"]\n", script.display()),
+    )
+    .unwrap();
+    script
+}
+
+#[test]
+fn a_command_that_holds_passes_the_probe_and_leaves_nothing_behind() {
+    let wf = Sandbox::new();
+    let script = confine_with(&wf, &format!("{HOLDING_SANDBOX}exec \"$@\"\n"));
+    let checked = wf.json(&["sandbox", "check"]);
+    assert_eq!(checked[0]["command"], script.to_str().unwrap());
+    assert_eq!(checked[0]["reached_daemon"], false, "none runs");
+    let data = wf.data.join("workforce");
+    let left: Vec<_> = [data.clone(), data.join("keys")]
+        .iter()
+        .flat_map(|directory| std::fs::read_dir(directory).unwrap())
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.contains("probe"))
+        .collect();
+    assert_eq!(left, Vec::<String>::new());
+}
+
+#[test]
+fn the_probe_says_what_a_command_gets_wrong() {
+    let wf = Sandbox::new();
+    let hiding =
+        |hidden: &str| HOLDING_SANDBOX.replace("*/keys/* | */outside | */other.sock", hidden);
+    for (script, problem) in [
+        (
+            format!("{}exec \"$@\"\n", hiding("*/outside | */other.sock")),
+            "can read wf's keys",
+        ),
+        (
+            format!("{}exec \"$@\"\n", hiding("*/keys/* | */other.sock")),
+            "can write outside its directory",
+        ),
+        (
+            format!("{}exec \"$@\"\n", hiding("*/keys/* | */outside")),
+            "can connect to other sockets",
+        ),
+        (
+            format!("{HOLDING_SANDBOX}\"$@\"\nexit 0\n"),
+            "exit code of the process is lost",
+        ),
+        (
+            format!("{HOLDING_SANDBOX}exec \"$@\" >/dev/null 2>&1\n"),
+            "output of the process does not arrive",
+        ),
+        (
+            "echo no such sandbox here >&2\nexit 1\n".to_string(),
+            "did not run. It said: no such sandbox here",
+        ),
+    ] {
+        confine_with(&wf, &script);
+        let error = wf.fail(&["sandbox", "check"]);
+        assert!(error.contains(problem), "{problem}: {error}");
+    }
+}
+
+#[test]
+fn init_writes_a_script_and_the_config_and_keeps_an_edited_script() {
+    let wf = Sandbox::new();
+    let config = config_path(&wf);
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    std::fs::write(
+        &config,
+        "[sandbox]\nkind = \"off\"\n\n[check]\nmax_timeout = \"5m\"\n",
+    )
+    .unwrap();
+    // The `PATH` of the tests has no nono, which the script says when it is tried out.
+    let error = wf.fail(&["sandbox", "init"]);
+    assert!(error.contains("nono is not installed"), "{error}");
+    let script = config.with_file_name("sandbox").join("nono");
+    assert_eq!(
+        std::fs::read_to_string(&config).unwrap(),
+        format!(
+            "[sandbox]\ncommand = [\"{}\"]\n\n[check]\nmax_timeout = \"5m\"\n",
+            script.display()
+        )
+    );
+
+    let template = std::fs::read_to_string(&script).unwrap();
+    let edited = format!("{template}# mine\n");
+    std::fs::write(&script, &edited).unwrap();
+    let error = wf.fail(&["sandbox", "init", "nono"]);
+    assert!(error.contains("differs from the template"), "{error}");
+    assert_eq!(std::fs::read_to_string(&script).unwrap(), edited);
+    wf.fail(&["sandbox", "init", "nono", "--force"]);
+    assert_eq!(std::fs::read_to_string(&script).unwrap(), template);
+
+    let error = wf.fail(&["sandbox", "init", "fence"]);
+    assert!(error.contains("fence is not installed"), "{error}");
+    let named = std::fs::read_to_string(&config).unwrap();
+    assert!(named.contains("sandbox/fence\"]"), "{named}");
+}
+
+#[test]
+fn no_agent_starts_until_the_sandbox_is_set_up_and_holds() {
+    let wf = Sandbox::new();
+    wf.run(&["init", "--name", "demo"]);
+    let _guard = BackgroundDaemon(&wf);
+    wf.json(&["daemon", "start", "--no-network"]);
+    /// The title of a fault and what it says.
+    type Fault = (String, String);
+    let faults = || -> Vec<Fault> {
+        wf.json(&["inbox"])
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|entry| entry["kind"] == "machine_fault")
+            .map(|entry| {
+                let text = |key: &str| entry[key].as_str().unwrap().to_string();
+                (text("title"), text("what"))
+            })
+            .collect()
+    };
+    let wait_for = |what: &str, done: &dyn Fn(&[Fault]) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let found = faults();
+            if done(&found) {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for {what}: {found:?}"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    // A change of the log wakes the dispatcher, which reads the config again.
+    let wake = |words: &str| wf.run(&["agent", "edit", "coder", "--instructions", words]);
+    assert!(faults().is_empty(), "no agent is to run yet");
+
+    wf.run(&[
+        "agent",
+        "add",
+        "coder",
+        "--harness",
+        "claude-code",
+        "--start",
+        "auto",
+    ]);
+    wait_for("the missing sandbox", &|found| {
+        matches!(found, [(title, what)]
+            if title == "No sandbox is set up for agents" && what.contains("wf sandbox init"))
+    });
+
+    confine_with(&wf, "exec \"$@\"\n");
+    wake("One");
+    wait_for("what the probe found", &|found| {
+        matches!(found, [(title, what)]
+            if title == "The sandbox of agents does not work" && what.contains("can read wf's keys"))
+    });
+
+    // The same command, whose script was fixed.
+    confine_with(&wf, &format!("{HOLDING_SANDBOX}exec \"$@\"\n"));
+    wake("Two");
+    wait_for("the fault to clear", &|found| found.is_empty());
+    wf.json(&["daemon", "stop"]);
+}

@@ -21,7 +21,7 @@ mod common;
 
 use common::{DaemonLog, LOG_TAIL, Sandbox, fake_agent, short};
 
-/// The fake agents run without Fence, and merges are not signed: the daemons run in this process,
+/// The fake agents run without a sandbox, and merges are not signed: the daemons run in this process,
 /// where the signing the git config of the machine asks for may not work.
 const MACHINE_CONFIG: &str =
     "[sandbox]\nkind = \"off\"\n\n[commits]\nmerge_signing = \"unsigned\"\n";
@@ -222,7 +222,7 @@ wf work submit --note \"all done\"
 // Multi-threaded: the daemons serve on the runtime while the test waits on them.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_member_joins_and_their_agent_works_an_item_of_the_owner_into_the_owners_target() {
-    if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+    if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
         return;
     }
     let ada = owner().await;
@@ -381,7 +381,7 @@ async fn a_member_joins_and_their_agent_works_an_item_of_the_owner_into_the_owne
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_join_that_failed_writes_no_workforce_file_and_can_be_repeated() {
-    if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+    if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
         return;
     }
     let ada = owner().await;

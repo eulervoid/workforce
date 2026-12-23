@@ -21,6 +21,7 @@ use wf_core::name::{AgentName, HarnessName};
 use wf_core::policy::BranchName;
 use wf_core::session::{CommitId, HarnessFault, MachineFault};
 
+use crate::sandbox::SandboxFault;
 use crate::space::FullDisk;
 
 /// What is wrong with this machine now.
@@ -79,8 +80,8 @@ impl MachineFaults {
 pub enum ConfigFault {
     /// The file cannot be read, or is not a config: what it says, with the path and line.
     Unreadable { what: String },
-    /// Agents run in Fence, which is not on the daemon's `PATH`.
-    NoFence,
+    /// Agents cannot be confined as the config says, or it does not say how.
+    NoSandbox(SandboxFault),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -244,9 +245,9 @@ pub(crate) struct Faults {
     /// The agents each workforce has on a harness that no command is known for. The machine is
     /// at fault for a harness for as long as any workforce has one; locked before `machine`.
     unknown: Mutex<BTreeMap<WorkforceId, BTreeMap<HarnessName, Vec<AgentName>>>>,
-    /// The workforces with agents to run in Fence while it is missing. The machine is at fault for
-    /// as long as there is one; locked before `machine`.
-    without_fence: Mutex<BTreeSet<WorkforceId>>,
+    /// What keeps the agents each workforce has to run from being confined. The machine is at fault
+    /// for as long as any workforce has some; locked before `machine`.
+    without_sandbox: Mutex<BTreeMap<WorkforceId, SandboxFault>>,
     workforces: Mutex<BTreeMap<WorkforceId, WorkforceFaults>>,
     /// Told when the disk is not full any more.
     space_back: Notify,
@@ -725,7 +726,7 @@ impl Faults {
                         since_ms,
                     }) => *since_ms,
                     Some(ConfigAtFault {
-                        fault: ConfigFault::NoFence,
+                        fault: ConfigFault::NoSandbox(_),
                         ..
                     })
                     | None => wf_store::now_ms(),
@@ -747,7 +748,7 @@ impl Faults {
             }
             (
                 Some(ConfigAtFault {
-                    fault: ConfigFault::NoFence,
+                    fault: ConfigFault::NoSandbox(_),
                     ..
                 })
                 | None,
@@ -756,55 +757,46 @@ impl Faults {
         }
     }
 
-    /// Remembers whether agents of `workforce` that are to run here cannot, as the config that was
-    /// read runs them in Fence and Fence is missing. What a config that cannot be read says stays,
-    /// and so does Fence missing for another workforce.
-    pub(crate) fn note_fence(&self, workforce: WorkforceId, missing: bool) {
-        let mut without_fence = self
-            .without_fence
+    /// Remembers what keeps the agents of `workforce` that are to run here from being confined, as
+    /// the config that was read says to. What a config that cannot be read says stays, and so does
+    /// the fault of another workforce.
+    pub(crate) fn note_sandbox(&self, workforce: WorkforceId, fault: Option<SandboxFault>) {
+        let mut without_sandbox = self
+            .without_sandbox
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if missing {
-            without_fence.insert(workforce);
-        } else {
-            without_fence.remove(&workforce);
-        }
-        let missing = !without_fence.is_empty();
+        match fault {
+            Some(fault) => without_sandbox.insert(workforce, fault),
+            None => without_sandbox.remove(&workforce),
+        };
+        let fault = without_sandbox.values().next().cloned();
         let mut faults = self.lock();
-        match (&faults.config, missing) {
-            (None, true) => {
-                tracing::warn!("agents run in Fence, which is not on PATH; no agent starts");
-                faults.config = Some(ConfigAtFault {
-                    fault: ConfigFault::NoFence,
-                    since_ms: wf_store::now_ms(),
-                });
+        let since_ms = match &faults.config {
+            Some(ConfigAtFault {
+                fault: ConfigFault::Unreadable { .. },
+                ..
+            }) => return,
+            Some(ConfigAtFault {
+                fault: ConfigFault::NoSandbox(known),
+                since_ms,
+            }) => {
+                if fault.as_ref() == Some(known) {
+                    return;
+                }
+                // Still wrong, in another way: since the first.
+                Some(*since_ms)
             }
-            (
-                Some(ConfigAtFault {
-                    fault: ConfigFault::NoFence,
-                    ..
-                }),
-                false,
-            ) => {
-                tracing::info!("agents can run in Fence again");
-                faults.config = None;
-            }
-            (
-                Some(ConfigAtFault {
-                    fault: ConfigFault::NoFence,
-                    ..
-                }),
-                true,
-            )
-            | (
-                Some(ConfigAtFault {
-                    fault: ConfigFault::Unreadable { .. },
-                    ..
-                }),
-                _,
-            )
-            | (None, false) => {}
+            None => None,
+        };
+        match &fault {
+            Some(fault) => tracing::warn!("no agent starts: {fault}"),
+            None if since_ms.is_some() => tracing::info!("agents can run in their sandbox again"),
+            None => {}
         }
+        faults.config = fault.map(|fault| ConfigAtFault {
+            fault: ConfigFault::NoSandbox(fault),
+            since_ms: since_ms.unwrap_or_else(wf_store::now_ms),
+        });
     }
 
     /// Whether the machine config keeps agents from starting and sessions from resuming.
@@ -1066,7 +1058,7 @@ mod tests {
     }
 
     #[test]
-    fn the_machine_config_holds_every_agent_until_it_is_read_and_fence_is_there() {
+    fn the_machine_config_holds_every_agent_until_it_is_read_and_its_sandbox_works() {
         let faults = Faults::default();
         let workforce = WorkforceId::from(wf_core::id::EventId::of(b"one"));
         let claude = HarnessName::new("claude-code").unwrap();
@@ -1075,7 +1067,7 @@ mod tests {
         faults.note_config_read(Some("config.toml:3: unknown field `x`".to_string()));
         let first = faults.current().config.unwrap();
         assert!(held(&faults));
-        faults.note_fence(workforce, false);
+        faults.note_sandbox(workforce, None);
         assert!(held(&faults), "a config that cannot be read stays");
         faults.note_config_read(Some("config.toml:4: unknown field `y`".to_string()));
         let second = faults.current().config.unwrap();
@@ -1089,27 +1081,33 @@ mod tests {
 
         faults.note_config_read(None);
         assert!(!held(&faults));
-        faults.note_fence(workforce, true);
-        assert_eq!(faults.current().config.unwrap().fault, ConfigFault::NoFence);
+        faults.note_sandbox(workforce, Some(SandboxFault::NotSetUp));
+        assert_eq!(
+            faults.current().config.unwrap().fault,
+            ConfigFault::NoSandbox(SandboxFault::NotSetUp)
+        );
         faults.note_config_read(None);
-        assert!(held(&faults), "a config that is read keeps Fence missing");
-        faults.note_fence(workforce, false);
+        assert!(
+            held(&faults),
+            "a config that is read keeps the missing sandbox"
+        );
+        faults.note_sandbox(workforce, None);
         assert!(faults.current().is_empty());
     }
 
     #[test]
-    fn a_missing_fence_stays_at_fault_while_another_workforce_still_has_agents_to_run_in_it() {
+    fn a_missing_sandbox_stays_at_fault_while_another_workforce_still_has_agents_to_run_in_it() {
         let faults = Faults::default();
         let (first, second) = (
             WorkforceId::from(wf_core::id::EventId::of(b"one")),
             WorkforceId::from(wf_core::id::EventId::of(b"two")),
         );
-        faults.note_fence(first, true);
+        faults.note_sandbox(first, Some(SandboxFault::NotSetUp));
         let at_fault = faults.current().config;
         assert!(at_fault.is_some());
-        faults.note_fence(second, false);
+        faults.note_sandbox(second, None);
         assert_eq!(faults.current().config, at_fault);
-        faults.note_fence(first, false);
+        faults.note_sandbox(first, None);
         assert!(faults.current().is_empty());
     }
 

@@ -12,6 +12,7 @@ mod log;
 mod policy;
 mod rename;
 mod review;
+mod sandbox;
 mod signed;
 mod task;
 mod vcs;
@@ -181,6 +182,7 @@ pub fn run(cli: Cli, data: DataDir, cwd: &Path) -> anyhow::Result<()> {
         }
         Command::Permissions(command) => crate::permissions::permissions(json, command, cwd),
         Command::Harness(HarnessCommand::Models { harness }) => harness::models(json, &harness),
+        Command::Sandbox(command) => sandbox::sandbox(json, command, &data),
         Command::Status { refold } => {
             let workspace = Workspace::open(data, cwd, refold)?;
             let checkout_targets = follow_targets(json, &workspace, Movable::Checkout);

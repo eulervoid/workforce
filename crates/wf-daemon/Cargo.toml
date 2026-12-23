@@ -39,6 +39,7 @@ rand.workspace = true
 url = { version = "2", features = ["serde"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+tempfile.workspace = true
 shellexpand = { version = "3.1.2", default-features = false, features = ["base-0"] }
 bytesize = { workspace = true, features = ["serde"] }
 walkdir = "3.1.1"
@@ -48,7 +49,5 @@ sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 [dev-dependencies]
 wf-core = { workspace = true, features = ["testing"] }
 wf-vcs = { workspace = true, features = ["testing"] }
-tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
-globset = "0.4.22"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }

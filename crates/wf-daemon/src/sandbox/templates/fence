@@ -1,0 +1,134 @@
+#!/bin/sh
+# The sandbox wf runs agents, judges, the prepare command and checks in, with Fence
+# (https://github.com/fencesandbox/fence). Written by `wf sandbox init fence`; it is yours to edit,
+# and wf tries it out again once you did. `wf sandbox check` does so at once.
+#
+# wf starts this in the agent's directory, with the agent's command as arguments. The JSON file
+# $WF_SANDBOX_ACCESS says what the agent needs: `directory`, `write`, `read`, `deny` and `sockets`.
+# Everything Fence is told is in here, as wf only notices changes to this file.
+#
+# In Fence an agent reads everything but what is denied below. On Linux Fence restricts no Unix
+# sockets, such as that of Docker, and ignores the rules against writing key files.
+set -eu
+
+# What you allow agents on top. An agent can put code where it writes, which you may run later.
+# `write` takes files and directories, `~` is your home, `domains` takes names such as
+# "*.example.com". Agents need a CARGO_HOME, npm_config_cache and so on of their own to download
+# packages: see "Caches of package managers" in the guide of the machine config.
+extra='{
+  "write": [],
+  "domains": []
+}'
+
+# Fence before 0.1.69 does not hold agents to the domains on macOS: a direct connection gets out.
+required=0.1.69
+
+fail() {
+  echo "wf sandbox (Fence): $1" >&2
+  exit 1
+}
+command -v fence >/dev/null ||
+  fail "fence is not installed: https://github.com/fencesandbox/fence"
+command -v jq >/dev/null || fail "jq is not installed: https://jqlang.org"
+version=$(fence --version | sed -n 's/^ *Version: *v\{0,1\}\([0-9][0-9.]*\).*/\1/p')
+[ "$(printf '%s\n' "$required" "${version:-0}" | sort -V | head -n 1)" = "$required" ] ||
+  fail "Fence $required or later is needed, not ${version:-an unknown version}"
+
+settings="${WF_SANDBOX_ACCESS%.json}.fence.json"
+jq --argjson extra "$extra" '
+  # Fence writes every deny after every allow. So key files are denied only below the directory of
+  # the agent and temporary files: anywhere else, cargo could not unpack a crate that ships a
+  # `.pem` as a test fixture into a CARGO_HOME you allow.
+  def key_files: . as $root
+    | (".env", ".env.*", "*.pem", "*.p12", "*.pfx") | "\($root)/**/\(.)";
+  ([".", "/tmp", .directory] + .sockets) as $own
+  | {
+      allowPty: true,
+      network: {
+        # Tests serve on localhost and connect to it.
+        allowLocalBinding: true,
+        allowLocalOutbound: true,
+        allowUnixSockets: .sockets,
+        allowedDomains: ([
+          # LLM API providers
+          "api.openai.com", "*.anthropic.com", "api.githubcopilot.com",
+          "generativelanguage.googleapis.com", "api.mistral.ai", "api.cohere.ai",
+          "api.together.xyz", "openrouter.ai", "api.morphllm.com", "api.minimax.io",
+          "api.minimaxi.com", "*.amazonaws.com",
+          # OpenCode
+          "opencode.ai", "api.opencode.ai",
+          # Amp
+          "ampcode.com", "*.ampcode.com",
+          # Factory CLI (droid)
+          "*.factory.ai", "api.workos.com",
+          # Cursor API
+          "*.cursor.sh",
+          # Charm
+          "data.charm.land", "catwalk.charm.sh",
+          # Copilot
+          "*.githubcopilot.com",
+          # Git hosting
+          "github.com", "api.github.com", "raw.githubusercontent.com", "codeload.github.com",
+          "objects.githubusercontent.com", "release-assets.githubusercontent.com", "gitlab.com",
+          # Package registries
+          "registry.npmjs.org", "*.npmjs.org", "registry.yarnpkg.com", "pypi.org",
+          "files.pythonhosted.org", "crates.io", "static.crates.io", "index.crates.io",
+          "proxy.golang.org", "sum.golang.org", "formulae.brew.sh",
+          # Model registry
+          "models.dev"
+        ] + $extra.domains),
+        deniedDomains: [
+          # Cloud metadata APIs
+          "169.254.169.254", "metadata.google.internal", "instance-data.ec2.internal",
+          # Telemetry
+          "statsig.anthropic.com", "*.sentry.io"
+        ]
+      },
+      filesystem: {
+        # On Linux Fence runs programs of /usr only by itself. `allowExecute` would keep them from
+        # listing directories, with which rustc finds its libraries and Python its modules.
+        allowRead: (["/nix/store"] + .read),
+        allowWrite: ($own + .write + $extra.write),
+        # Fence itself lets agents write the last two.
+        denyWrite: ([($own[], "~/.npm/_logs", "~/.fence/debug") | key_files]
+          + .deny.read_write + .deny.write),
+        denyRead: ([
+          # SSH private keys and config
+          "~/.ssh/id_*", "~/.ssh/config", "~/.ssh/*.pem",
+          # GPG keys
+          "~/.gnupg/**",
+          # Cloud provider credentials
+          "~/.aws/**", "~/.config/gcloud/**", "~/.kube/**",
+          # Docker config, which may hold registry credentials
+          "~/.docker/**",
+          # Package manager tokens
+          "~/.pypirc", "~/.netrc", "~/.git-credentials", "~/.cargo/credentials",
+          "~/.cargo/credentials.toml"
+        ] + .deny.read_write)
+      },
+      command: {
+        useDefaults: true,
+        deny: [
+          # Git commands that change remote or shared state. The agents repository is its own, so
+          # `reset`, `clean`, `checkout --` and `rebase` only change what it can write anyway.
+          "git push", "git merge",
+          # Publishing packages
+          "npm publish", "pnpm publish", "yarn publish", "cargo publish", "twine upload",
+          "gem push",
+          # Privilege escalation
+          "sudo",
+          # GitHub CLI commands that change remote state
+          "gh pr create", "gh pr merge", "gh pr close", "gh pr reopen", "gh pr review",
+          "gh pr comment", "gh release create", "gh release delete", "gh repo create",
+          "gh repo fork", "gh repo delete", "gh issue create", "gh issue close",
+          "gh issue comment", "gh gist create", "gh workflow run", "gh api", "gh auth login",
+          "gh secret set", "gh secret delete", "gh variable set", "gh variable delete"
+        ],
+        # Fence blocks the program of `chroot`, which is that of `cat` too where coreutils is one
+        # program, as in Nix. There it is only refused as the command Fence itself starts.
+        acceptSharedBinaryCannotRuntimeDeny: ["chroot"]
+      }
+    }
+' "$WF_SANDBOX_ACCESS" >"$settings" || fail "could not write the settings $settings"
+
+exec fence --settings "$settings" -- "$@"

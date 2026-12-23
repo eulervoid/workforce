@@ -94,7 +94,7 @@ enum Kept {
 enum MachineWide {
     OutOfSpace,
     ConfigUnreadable,
-    NoFence,
+    NoSandbox,
     Harness {
         harness: HarnessName,
         fault: HarnessFault,
@@ -214,7 +214,7 @@ fn faults_waiting(state: &State, faults: MachineFaults) -> Vec<Waits> {
     waiting.extend(config.map(|at_fault| {
         let what = match &at_fault.fault {
             ConfigFault::Unreadable { .. } => MachineWide::ConfigUnreadable,
-            ConfigFault::NoFence => MachineWide::NoFence,
+            ConfigFault::NoSandbox(_) => MachineWide::NoSandbox,
         };
         Waits::fault(Kept::Machine(what), kept::config_notice(&at_fault))
     }));
@@ -339,7 +339,7 @@ impl Notifier {
                 Announced::Inbox(_)
                 | Announced::Kept(
                     Kept::LostPush { .. }
-                    | Kept::Machine(MachineWide::ConfigUnreadable | MachineWide::NoFence),
+                    | Kept::Machine(MachineWide::ConfigUnreadable | MachineWide::NoSandbox),
                 ) => false,
                 Announced::Kept(
                     Kept::Machine(MachineWide::OutOfSpace | MachineWide::Harness { .. })

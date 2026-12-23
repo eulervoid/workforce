@@ -9,10 +9,12 @@ use wf_core::name::CommandName;
 use wf_core::policy::CheckConfig;
 use wf_daemon::DataDir;
 use wf_daemon::command::{Access, CommandRun, Confinement, Outcome};
-use wf_daemon::machine_config::MachineConfig;
+use wf_daemon::machine_config::{MachineConfig, SandboxConfig};
+use wf_daemon::sandbox::{ProbeOn, Sandbox, SandboxFault, probe};
 
 use super::emit;
 use crate::render;
+use crate::report::advised;
 use crate::theme;
 use crate::workspace::Workspace;
 
@@ -96,11 +98,11 @@ pub(super) fn check(
     let directory = wf_vcs::GitCli::checkout_root(cwd)?;
     // The logs of failed checks stay for reading; the rest goes with the directory.
     let scratch = tempfile::Builder::new().prefix("wf-check-").tempdir()?;
-    let machine = Machine::here(workspace, &directory, scratch.path())?;
-    let confinement = machine.confinement();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
+    let machine = runtime.block_on(Machine::here(workspace, &directory, scratch.path()))?;
+    let confinement = machine.confinement();
 
     let mut views = Vec::new();
     for check in checks {
@@ -171,31 +173,61 @@ enum Machine<'a> {
     /// of agents, as the daemon runs them before a merge.
     Agents {
         directory: &'a Path,
+        /// Where git keeps the objects of the checkout, outside of it in a linked worktree.
+        git_directory: PathBuf,
         socket: PathBuf,
         data_dir: DataDir,
         config_path: PathBuf,
         config: Box<MachineConfig>,
-        /// Where Fence's sandbox profile is written.
-        profile_file: PathBuf,
+        sandbox: Box<Sandbox>,
+        /// Where the access file of the sandbox command is written.
+        access_file: PathBuf,
         /// Where the git config the checks run with is written.
         git_config: PathBuf,
     },
 }
 
 impl<'a> Machine<'a> {
-    fn here(workspace: &Workspace, directory: &'a Path, scratch: &Path) -> anyhow::Result<Self> {
+    async fn here(
+        workspace: &Workspace,
+        directory: &'a Path,
+        scratch: &Path,
+    ) -> anyhow::Result<Self> {
         if workspace.session().is_some() {
             return Ok(Machine::Session { directory });
         }
         let config_path = MachineConfig::path_from_env().context("HOME is not set")?;
         let config = Box::new(MachineConfig::load(&config_path)?);
+        let socket = workspace.data.daemon_socket();
+        let fault = |fault: SandboxFault| advised(fault.to_string(), fault.remedy());
+        let sandbox = match &config.sandbox {
+            None => return Err(fault(SandboxFault::NotSetUp)),
+            Some(SandboxConfig::Off) => Sandbox::Off,
+            Some(SandboxConfig::External) => Sandbox::External,
+            Some(SandboxConfig::Command(command)) => {
+                let on = ProbeOn {
+                    data_dir: &workspace.data,
+                    socket: &socket,
+                    machine_config: Some(&config_path),
+                    environment: &config.environment,
+                    harness: None,
+                    wf: &std::env::current_exe().context("finding the wf binary")?,
+                    internet: false,
+                };
+                Sandbox::Command(probe(command, on).await.map_err(fault)?.command)
+            }
+        };
         Ok(Machine::Agents {
             directory,
-            socket: workspace.data.daemon_socket(),
+            git_directory: wf_vcs::GitCli::open(directory)?
+                .git_directory()
+                .to_path_buf(),
+            socket,
             data_dir: workspace.data.clone(),
             config_path,
             config,
-            profile_file: scratch.join("fence.json"),
+            sandbox: Box::new(sandbox),
+            access_file: scratch.join("sandbox").join("check.json"),
             git_config: scratch.join("check.gitconfig"),
         })
     }
@@ -205,23 +237,27 @@ impl<'a> Machine<'a> {
             Machine::Session { directory } => Confinement::Session { directory },
             Machine::Agents {
                 directory,
+                git_directory,
                 socket,
                 data_dir,
                 config_path,
                 config,
-                profile_file,
+                sandbox,
+                access_file,
                 git_config,
             } => Confinement::for_checks(
                 Access {
                     directory,
+                    git_directory: Some(git_directory),
+                    read: Vec::new(),
                     socket,
                     data_dir,
                     machine_config: Some(config_path),
                     harness: None,
                 },
-                &config.sandbox,
+                sandbox,
                 &config.environment,
-                profile_file,
+                access_file,
                 git_config,
             ),
         }

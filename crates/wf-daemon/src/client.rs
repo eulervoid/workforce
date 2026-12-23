@@ -74,6 +74,10 @@ impl DaemonClient {
             {
                 return Ok(None);
             }
+            // As a sandbox says that keeps processes from sockets it does not know, such as nono.
+            Err(error) if error.kind() == ErrorKind::PermissionDenied && !socket.exists() => {
+                return Ok(None);
+            }
             Err(error) => return Err(ProtoError::from(error).into()),
         };
         match handshake(&mut stream, token)? {

@@ -216,7 +216,7 @@ the work into the target twice: when the agent submits, before anyone reviews, a
 the target. They run one after another, all of them even when one fails, in a worktree of their own.
 They always run in the agents' sandbox, `[sandbox]` of the machine config, so the code of the work
 never runs with your privileges. A check that passed on a tree is not run on it again, unless
-`[sandbox]` changed.
+`[sandbox]` or the script it names changed.
 
 **At submission** `wf work submit`
 answers at once that they run, and the agent ends its turn; a whole test suite takes longer than an

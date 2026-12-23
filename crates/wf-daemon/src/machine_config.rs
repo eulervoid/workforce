@@ -8,9 +8,8 @@ use std::time::Duration;
 
 use bytesize::ByteSize;
 use regex::Regex;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use url::Url;
-use wf_core::autonomy::PermissionMode;
 use wf_core::continuation::ContinueWithin;
 use wf_core::id::{HashId, ItemId};
 use wf_core::inbox::InboxKind;
@@ -46,8 +45,8 @@ pub enum MachineConfigError {
 pub struct MachineConfig {
     #[serde(default)]
     pub permissions: PermissionsConfig,
-    #[serde(default)]
-    pub sandbox: SandboxConfig,
+    /// How agents and checks are confined. Without it no agent starts and no check runs.
+    pub sandbox: Option<SandboxConfig>,
     #[serde(default)]
     pub commits: CommitsConfig,
     #[serde(default)]
@@ -268,9 +267,8 @@ pub struct EnvironmentConfig {
 pub struct AgentConfig {
     #[serde(default)]
     pub environment: EnvironmentConfig,
-    /// More that Fence allows the agent.
-    #[serde(default)]
-    pub sandbox: FenceConfig,
+    /// The command that confines this agent, in place of `[sandbox]`.
+    pub sandbox: Option<SandboxCommandConfig>,
 }
 
 /// How the principal is told that something new waits on them.
@@ -381,37 +379,42 @@ impl AgentSigningConfig {
     }
 }
 
-/// How agents are isolated on this machine.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+/// How agents, judges, the prepare command and checks are confined on this machine.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "SandboxTable")]
 pub enum SandboxConfig {
-    Fence(FenceConfig),
-    /// Agents run with the privileges of the daemon, so an agent that is allowed everything is
+    /// They are started by a command of the principal's.
+    Command(SandboxCommandConfig),
+    /// They run with the privileges of the daemon, so an agent that is allowed everything is
     /// asked instead.
-    Off {},
-    /// Agents run without Fence in a sandbox around the whole machine, such as a container or a
+    Off,
+    /// They run as with `Off`, on a machine that is a sandbox itself, such as a container or a
     /// virtual machine, so an agent that is allowed everything is not asked.
-    External {},
+    External,
 }
 
-/// `[sandbox]` as it is written: one table whose `kind`, `"fence"` unless it says otherwise,
-/// decides which of the other keys it may have. Read as a plain struct rather than as an enum
-/// tagged by `kind`, so that an unknown key is refused by its name and line.
+/// A command wf puts in front of what it confines. wf says what that needs in a file
+/// ([`crate::sandbox::AccessFile`]); the command decides how to enforce it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SandboxCommandConfig {
+    /// The program and its arguments, run without a shell, with what is confined appended. `~`
+    /// and `$NAME` are expanded as the values of `[environment.set]`.
+    pub command: Vec<String>,
+}
+
+/// `[sandbox]` as it is written. Read as a plain struct rather than as an untagged enum, so that
+/// an unknown key is refused by its name and line.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SandboxTable {
-    #[serde(default)]
-    kind: SandboxKind,
-    allow_write: Option<Vec<PathBuf>>,
-    allow_domains: Option<Vec<String>>,
+    command: Option<Vec<String>>,
+    kind: Option<SandboxKind>,
 }
 
-#[derive(Clone, Copy, Default, Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum SandboxKind {
-    #[default]
-    Fence,
     Off,
     External,
 }
@@ -420,66 +423,19 @@ impl TryFrom<SandboxTable> for SandboxConfig {
     type Error = String;
 
     fn try_from(table: SandboxTable) -> Result<Self, String> {
-        let SandboxTable {
-            kind,
-            allow_write,
-            allow_domains,
-        } = table;
-        let (kind, name) = match kind {
-            SandboxKind::Fence => {
-                return Ok(SandboxConfig::Fence(FenceConfig {
-                    allow_write: allow_write.unwrap_or_default(),
-                    allow_domains: allow_domains.unwrap_or_default(),
-                }));
-            }
-            SandboxKind::Off => (SandboxConfig::Off {}, "off"),
-            SandboxKind::External => (SandboxConfig::External {}, "external"),
-        };
-        let added = [
-            ("allow_write", allow_write.is_some()),
-            ("allow_domains", allow_domains.is_some()),
-        ];
-        match added.into_iter().find(|(_, given)| *given) {
-            Some((key, _)) => Err(format!(
-                "`{key}` adds to what Fence allows, but with `kind = \"{name}\"` agents do not run in Fence"
-            )),
-            None => Ok(kind),
+        match (table.command, table.kind) {
+            (Some(command), None) => Ok(SandboxConfig::Command(SandboxCommandConfig { command })),
+            (None, Some(SandboxKind::Off)) => Ok(SandboxConfig::Off),
+            (None, Some(SandboxKind::External)) => Ok(SandboxConfig::External),
+            (Some(_), Some(_)) => Err(
+                "`command` runs agents in a sandbox and `kind` without one: give only one of them"
+                    .to_string(),
+            ),
+            (None, None) => Err(
+                "`[sandbox]` needs a `command`, or `kind = \"off\"` or `\"external\"`".to_string(),
+            ),
         }
     }
-}
-
-impl Default for SandboxConfig {
-    fn default() -> Self {
-        SandboxConfig::Fence(FenceConfig::default())
-    }
-}
-
-impl SandboxConfig {
-    /// What the permission mode of an agent amounts to here: allowing everything is only safe
-    /// inside a sandbox.
-    pub fn permissions(&self, mode: PermissionMode) -> PermissionMode {
-        match (self, mode) {
-            (SandboxConfig::Off {}, PermissionMode::Allow) => PermissionMode::Ask,
-            (SandboxConfig::Off {}, PermissionMode::Ask | PermissionMode::Deny)
-            | (SandboxConfig::Fence(_) | SandboxConfig::External {}, _) => mode,
-        }
-    }
-}
-
-/// Runs agents in [Fence](https://github.com/fencesandbox/fence), which has to be installed. An
-/// agent may write in its repository and where it needs to commit and talk to the daemon, and
-/// reach the model APIs and package registries of Fence's `code` template; everything else is
-/// denied. What this adds is on top of that, except for wf's keys and config and git's config and
-/// hooks, which the sandbox always denies.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FenceConfig {
-    /// More paths the agent may write to, expanded as the values of `[environment.set]`.
-    #[serde(default)]
-    pub allow_write: Vec<PathBuf>,
-    /// More domains the agent may reach, such as `*.example.com`.
-    #[serde(default)]
-    pub allow_domains: Vec<String>,
 }
 
 /// How the permission requests of agents that ask are decided on this machine.
@@ -719,7 +675,7 @@ impl MachineConfig {
         Self::parse_in(text, &|name| std::env::var(name).ok())
     }
 
-    /// Parses `text`, expanding the variables of `[environment.set]` and the paths Fence allows
+    /// Parses `text`, expanding the variables of `[environment.set]` and the sandbox commands
     /// from `variable`.
     fn parse_in(text: &str, variable: &dyn Fn(&str) -> Option<String>) -> Result<Self, ParseError> {
         let mut config: MachineConfig = toml::from_str(text).map_err(ParseError::Toml)?;
@@ -761,24 +717,16 @@ impl MachineConfig {
             agent_config.environment.check().map_err(|problem| {
                 ParseError::Invalid(format!("[agent.{agent}.environment]: {problem}"))
             })?;
-            match &config.sandbox {
-                SandboxConfig::Off {} | SandboxConfig::External {}
-                    if agent_config.sandbox != FenceConfig::default() =>
-                {
-                    return Err(ParseError::Invalid(format!(
-                        "[agent.{agent}.sandbox] adds to what Fence allows, but agents do not run in Fence"
-                    )));
-                }
-                SandboxConfig::Off {} | SandboxConfig::External {} | SandboxConfig::Fence(_) => {}
-            }
         }
         config.environment.expand(variable)?;
-        if let SandboxConfig::Fence(fence) = &mut config.sandbox {
-            fence.expand(variable)?;
+        if let Some(SandboxConfig::Command(sandbox)) = &mut config.sandbox {
+            sandbox.expand("[sandbox]", variable)?;
         }
-        for agent_config in config.agents.values_mut() {
+        for (agent, agent_config) in &mut config.agents {
             agent_config.environment.expand(variable)?;
-            agent_config.sandbox.expand(variable)?;
+            if let Some(sandbox) = &mut agent_config.sandbox {
+                sandbox.expand(&format!("[agent.{agent}.sandbox]"), variable)?;
+            }
         }
         Ok(config)
     }
@@ -830,21 +778,15 @@ impl MachineConfig {
         secrets
     }
 
-    /// The sandbox `agent` runs in: what Fence allows every agent, and what it allows the agent.
-    pub fn sandbox_of(&self, agent: &AgentName) -> SandboxConfig {
-        match (&self.sandbox, self.agents.get(agent)) {
-            (SandboxConfig::Fence(fence), Some(own)) => {
-                let mut fence = fence.clone();
-                fence
-                    .allow_write
-                    .extend(own.sandbox.allow_write.iter().cloned());
-                fence
-                    .allow_domains
-                    .extend(own.sandbox.allow_domains.iter().cloned());
-                SandboxConfig::Fence(fence)
-            }
-            (sandbox, _) => sandbox.clone(),
-        }
+    /// The sandbox `agent` runs in: its own, or that of every agent. None when `[sandbox]` is not
+    /// set up, also for an agent with its own, as the checks of its work could not run.
+    pub fn sandbox_of(&self, agent: &AgentName) -> Option<SandboxConfig> {
+        let every = self.sandbox.as_ref()?;
+        let own = self
+            .agents
+            .get(agent)
+            .and_then(|config| config.sandbox.clone());
+        Some(own.map_or_else(|| every.clone(), SandboxConfig::Command))
     }
 }
 
@@ -894,14 +836,22 @@ impl EnvironmentConfig {
     }
 }
 
-impl FenceConfig {
-    fn expand(&mut self, variable: &dyn Fn(&str) -> Option<String>) -> Result<(), ParseError> {
-        for path in &mut self.allow_write {
-            if let Some(text) = path.to_str() {
-                *path = PathBuf::from(expand(text, variable)?);
-            }
+impl SandboxCommandConfig {
+    /// Expands the words of the command of `table`, and refuses one without a program.
+    fn expand(
+        &mut self,
+        table: &str,
+        variable: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<(), ParseError> {
+        for word in &mut self.command {
+            *word = expand(word, variable)?;
         }
-        Ok(())
+        match self.command.first() {
+            Some(program) if !program.is_empty() => Ok(()),
+            Some(_) | None => Err(ParseError::Invalid(format!(
+                "`command` under `{table}` needs a program"
+            ))),
+        }
     }
 }
 
@@ -977,53 +927,33 @@ mod tests {
     }
 
     #[test]
-    fn agents_run_in_fence_unless_the_sandbox_is_off() {
-        let default = MachineConfig::parse("").ok().unwrap().sandbox;
-        assert_eq!(default, SandboxConfig::Fence(FenceConfig::default()));
+    fn the_sandbox_is_a_command_off_external_or_not_set_up() {
+        let sandbox = |text: &str| MachineConfig::parse(text).ok().unwrap().sandbox;
+        assert_eq!(sandbox(""), None);
         assert_eq!(
-            default.permissions(PermissionMode::Allow),
-            PermissionMode::Allow
+            sandbox("[sandbox]\ncommand = [\"/opt/sandbox\", \"--strict\"]\n"),
+            Some(SandboxConfig::Command(SandboxCommandConfig {
+                command: vec!["/opt/sandbox".to_string(), "--strict".to_string()],
+            }))
         );
-
-        let text = "[sandbox]\nkind = \"fence\"\nallow_domains = [\"example.com\"]\n";
-        let SandboxConfig::Fence(fence) = MachineConfig::parse(text).ok().unwrap().sandbox else {
-            panic!("a fence sandbox");
-        };
-        assert_eq!(fence.allow_domains, ["example.com"]);
-
-        let off = MachineConfig::parse("[sandbox]\nkind = \"off\"\n")
-            .ok()
-            .unwrap()
-            .sandbox;
-        assert_eq!(off, SandboxConfig::Off {});
-        assert_eq!(off.permissions(PermissionMode::Allow), PermissionMode::Ask);
-        assert_eq!(off.permissions(PermissionMode::Deny), PermissionMode::Deny);
-        assert!(MachineConfig::parse("[sandbox]\nkind = \"off\"\nallow_domains = []\n").is_err());
-
-        let external = MachineConfig::parse("[sandbox]\nkind = \"external\"\n")
-            .ok()
-            .unwrap()
-            .sandbox;
-        assert_eq!(external, SandboxConfig::External {});
         assert_eq!(
-            external.permissions(PermissionMode::Allow),
-            PermissionMode::Allow
+            sandbox("[sandbox]\nkind = \"off\"\n"),
+            Some(SandboxConfig::Off)
         );
-        assert!(
-            MachineConfig::parse("[sandbox]\nkind = \"external\"\nallow_write = []\n").is_err()
-        );
-    }
-
-    #[test]
-    fn a_sandbox_without_a_kind_is_fence() {
-        let text = "[sandbox]\nallow_write = [\"/opt/cache\"]\n";
         assert_eq!(
-            MachineConfig::parse(text).ok().unwrap().sandbox,
-            SandboxConfig::Fence(FenceConfig {
-                allow_write: vec!["/opt/cache".into()],
-                allow_domains: vec![],
-            })
+            sandbox("[sandbox]\nkind = \"external\"\n"),
+            Some(SandboxConfig::External)
         );
+        for text in [
+            "[sandbox]\n",
+            "[sandbox]\ncommand = []\n",
+            "[sandbox]\ncommand = [\"\"]\n",
+            "[sandbox]\ncommand = [\"/opt/sandbox\"]\nkind = \"off\"\n",
+            "[sandbox]\nkind = \"fence\"\n",
+            "[agent.coder.sandbox]\ncommand = []\n",
+        ] {
+            assert!(MachineConfig::parse(text).is_err(), "{text}");
+        }
     }
 
     /// The error `text` is refused with, as `wf` and the daemon log print it.
@@ -1044,11 +974,11 @@ mod tests {
     fn a_config_that_cannot_be_read_says_the_key_and_its_line_once() {
         assert_eq!(
             refusal("[sandbox]\nkind = \"off\"\nallow_wrte = []\n"),
-            ":3: unknown field `allow_wrte`, expected one of `kind`, `allow_write`, `allow_domains`"
+            ":3: unknown field `allow_wrte`, expected `command` or `kind`"
         );
         assert_eq!(
-            refusal("[acp]\nprotocol = \"v2\"\n\n[sandbox]\nkind = \"off\"\nallow_write = []\n"),
-            ":4: `allow_write` adds to what Fence allows, but with `kind = \"off\"` agents do not run in Fence"
+            refusal("[acp]\nprotocol = \"v2\"\n\n[sandbox]\n"),
+            ":4: `[sandbox]` needs a `command`, or `kind = \"off\"` or `\"external\"`"
         );
         assert_eq!(
             refusal("[[permissions.decider]]\nkind = \"rules\"\nextra = 1\n"),
@@ -1247,12 +1177,11 @@ mod tests {
             set = { CARGO_TARGET_DIR = "~/.cache/target", NOTE = "$$HOME is ${HOME}" }
 
             [sandbox]
-            kind = "fence"
-            allow_write = ["$CACHE/target"]
+            command = ["~/sandbox", "$CACHE"]
 
             [agent.coder]
             environment = { inherit = ["SSH_AUTH_SOCK"], set = { CARGO_TARGET_DIR = "target" } }
-            sandbox = { allow_domains = ["docs.rs"] }
+            sandbox = { command = ["~/sandbox-of-coder"] }
         "#;
         let variable = |name: &str| match name {
             "HOME" => Some("/home/me".to_string()),
@@ -1273,18 +1202,24 @@ mod tests {
         assert_eq!(own.inherit, ["ANTHROPIC_API_KEY", "SSH_AUTH_SOCK"]);
         assert_eq!(own.set["CARGO_TARGET_DIR"], "target");
 
-        let SandboxConfig::Fence(fence) = config.sandbox_of(&coder) else {
-            panic!("a fence sandbox");
+        let command = |words: &[&str]| {
+            Some(SandboxConfig::Command(SandboxCommandConfig {
+                command: words.iter().map(ToString::to_string).collect(),
+            }))
         };
-        assert_eq!(fence.allow_write, [PathBuf::from("/var/cache/target")]);
-        assert_eq!(fence.allow_domains, ["docs.rs"]);
+        assert_eq!(
+            config.sandbox_of(&coder),
+            command(&["/home/me/sandbox-of-coder"])
+        );
         assert_eq!(
             config.sandbox_of(&reviewer),
-            SandboxConfig::Fence(FenceConfig {
-                allow_write: vec!["/var/cache/target".into()],
-                allow_domains: vec![],
-            })
+            command(&["/home/me/sandbox", "/var/cache"])
         );
+        let without = MachineConfig {
+            sandbox: None,
+            ..config
+        };
+        assert_eq!(without.sandbox_of(&coder), None);
     }
 
     #[test]
@@ -1297,7 +1232,6 @@ mod tests {
             "[environment]\nset = { CACHE = \"$NOT_SET_ANYWHERE/x\" }",
             "[environment]\npass = []",
             "[agent.coder.environment]\ninherit = [\"GIT_AUTHOR_NAME\"]",
-            "[sandbox]\nkind = \"off\"\n[agent.coder.sandbox]\nallow_write = [\"/x\"]",
             "[agent.coder.sandbox]\nkind = \"off\"",
         ] {
             assert!(MachineConfig::parse_in(text, &|_| None).is_err(), "{text}");

@@ -535,7 +535,7 @@ mod tests {
     #[test]
     fn a_draft_is_allowed_and_any_other_new_task_is_passed_on() {
         for command in [
-            "wf task add --draft --title 'Run the network tests outside Fence' --body 'Seen in #k3f7'",
+            "wf task add --draft --title 'Run the network tests outside the sandbox' --body 'Seen in #k3f7'",
             "wf task add -t 'Flaky test' --label flaky --draft --json",
             "wf task add --title='Flaky test' --priority P3 --draft",
             "wf task add --draft --title 'Next part' --bundle k3f7",

@@ -60,6 +60,7 @@ use wf_vcs::{GitCli, GitIdentity, VcsError};
 
 use crate::command::CommandError;
 use crate::machine_config::{MachineConfig, MachineConfigError, SandboxConfig};
+use crate::sandbox::{ProbeOn, Sandbox, SandboxFault};
 use crate::{Daemon, Loaded, StorageClosed};
 
 /// Which commits of a submission have what the policy leaves out of the history, and how the agent
@@ -219,8 +220,8 @@ pub enum SessionError {
         tail: String,
         log: PathBuf,
     },
-    #[error("agents run in Fence on this machine, but `fence` is not on PATH")]
-    NoFence,
+    #[error(transparent)]
+    NoSandbox(#[from] SandboxFault),
     #[error("{path}")]
     Io {
         path: PathBuf,
@@ -278,10 +279,7 @@ impl SessionError {
                 "end your turn; you are told when they are done",
             )),
             Self::Authoring(error) => error.remedy(),
-            Self::NoFence => Some(Remedy::new(
-                "install it, or set `kind = \"off\"` under `[sandbox]` in the machine config to \
-                 run them without a sandbox",
-            )),
+            Self::NoSandbox(fault) => Some(fault.remedy()),
             Self::NotBound
             | Self::UnknownAgent(_)
             | Self::NoPolicy
@@ -365,20 +363,12 @@ impl SessionError {
             | Self::MachineConfig(_)
             | Self::SigningKey(_)
             | Self::Task(_)
-            | Self::Check(
-                CommandError::Empty(_)
-                | CommandError::Vcs(_)
-                | CommandError::NoFence
-                | CommandError::Task(_),
-            )
+            | Self::Check(CommandError::Empty(_) | CommandError::Vcs(_) | CommandError::Task(_))
             | Self::PrepareCommand(
-                CommandError::Empty(_)
-                | CommandError::Vcs(_)
-                | CommandError::NoFence
-                | CommandError::Task(_),
+                CommandError::Empty(_) | CommandError::Vcs(_) | CommandError::Task(_),
             )
             | Self::PrepareFailed { .. }
-            | Self::NoFence => false,
+            | Self::NoSandbox(_) => false,
         }
     }
 }
@@ -545,7 +535,7 @@ struct Run {
     /// How long only background work may run before the agent is asked about it.
     background_limit: Duration,
     permissions: Arc<dyn Permissions>,
-    sandbox: SandboxConfig,
+    sandbox: Sandbox,
     /// What git in the agent's processes signs with and commits as.
     git_environment: Vec<(String, String)>,
     /// What the machine config gives the agent in its environment.
@@ -561,15 +551,15 @@ impl Run {
     /// How the agent is confined, for the log line that says it started.
     fn isolation(&self) -> &'static str {
         match (&self.sandbox, self.autonomy_permissions) {
-            (SandboxConfig::Fence(_), _) => "",
-            (SandboxConfig::Off {}, wf_core::autonomy::PermissionMode::Allow) => {
+            (Sandbox::Command(_), _) => "",
+            (Sandbox::Off, wf_core::autonomy::PermissionMode::Allow) => {
                 " without a sandbox, so what it may do is asked"
             }
             (
-                SandboxConfig::Off {},
+                Sandbox::Off,
                 wf_core::autonomy::PermissionMode::Ask | wf_core::autonomy::PermissionMode::Deny,
             ) => " without a sandbox",
-            (SandboxConfig::External {}, _) => " in the machine's own sandbox",
+            (Sandbox::External, _) => " in the machine's own sandbox",
         }
     }
 }
@@ -658,6 +648,58 @@ impl Daemon {
             self.scrubbers.note_config(config);
         }
         config
+    }
+
+    /// The sandbox `agent` runs `harness` in, as `config` says. A command has passed the probe as
+    /// it is now, or this fails.
+    pub(crate) async fn sandbox_of(
+        &self,
+        config: &MachineConfig,
+        agent: &AgentName,
+        harness: &HarnessName,
+    ) -> Result<Sandbox, SandboxFault> {
+        let harness = wf_harness::KnownHarness::from_name(harness.as_str());
+        let environment = config.environment_of(agent);
+        self.probed(config.sandbox_of(agent), &environment, harness)
+            .await
+    }
+
+    /// The sandbox of checks, as [`Daemon::sandbox_of`] an agent.
+    pub(crate) async fn sandbox_of_checks(
+        &self,
+        config: &MachineConfig,
+    ) -> Result<Sandbox, SandboxFault> {
+        self.probed(config.sandbox.clone(), &config.environment, None)
+            .await
+    }
+
+    async fn probed(
+        &self,
+        sandbox: Option<SandboxConfig>,
+        environment: &crate::machine_config::EnvironmentConfig,
+        harness: Option<wf_harness::KnownHarness>,
+    ) -> Result<Sandbox, SandboxFault> {
+        let command = match sandbox {
+            None => return Err(SandboxFault::NotSetUp),
+            Some(SandboxConfig::Off) => return Ok(Sandbox::Off),
+            Some(SandboxConfig::External) => return Ok(Sandbox::External),
+            Some(SandboxConfig::Command(command)) => command,
+        };
+        let mut environment = environment.clone();
+        crate::command::mark_as_daemon_command(&mut environment, &self.launch.data_dir);
+        let on = ProbeOn {
+            data_dir: &self.launch.data_dir,
+            socket: &self.launch.socket,
+            machine_config: self.launch.machine_config.as_deref(),
+            environment: &environment,
+            harness,
+            wf: &self.launch.data_dir.bin().join("wf"),
+            internet: match self.launch.network {
+                wf_net::Network::Internet | wf_net::Network::InternetWithRelay(_) => true,
+                wf_net::Network::Direct => false,
+            },
+        };
+        self.probes.passed(&command, on).await.map(Sandbox::Command)
     }
 
     /// Writes an event as the device. `actor` says on whose behalf. What an agent or the daemon

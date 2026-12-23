@@ -19,7 +19,8 @@ use wf_vcs::GitCli;
 use super::merge::{Attempt, MergeStep};
 use super::{SessionError, blocking};
 use crate::command::{CommandRun, CommandRunner, Confinement, Outcome};
-use crate::machine_config::{CheckRunConfig, SandboxConfig};
+use crate::machine_config::CheckRunConfig;
+use crate::sandbox::Sandbox;
 use crate::space::{FullDisk, measured_during};
 use crate::{Daemon, Loaded};
 
@@ -31,7 +32,7 @@ pub(super) struct FailedCheck {
     /// The run on the merge result.
     pub run: CommandRun,
     /// The sandbox it ran in.
-    pub sandbox: SandboxConfig,
+    pub sandbox: Sandbox,
     pub blame: Blame,
 }
 
@@ -52,15 +53,11 @@ impl FailedCheck {
                 humantime::format_duration(timeout)
             ),
         };
-        let sandbox = match self.sandbox {
-            SandboxConfig::Fence(_) => "Fence",
-            SandboxConfig::Off {} => "none",
-            SandboxConfig::External {} => "the machine's own",
-        };
         format!(
-            "{what}\n\nCommand: `{}`\nTree: {}\nSandbox: {sandbox}\nLog: {}\n\n```\n{}\n```",
+            "{what}\n\nCommand: `{}`\nTree: {}\nSandbox: {}\nLog: {}\n\n```\n{}\n```",
             self.check.run.join(" "),
             self.tree,
+            self.sandbox,
             self.run.log.display(),
             self.run.tail
         )
@@ -150,7 +147,7 @@ impl PassedChecks {
         Ok(())
     }
 
-    fn contains(&self, tree: GitOid, check: &CheckConfig, sandbox: &SandboxConfig) -> bool {
+    fn contains(&self, tree: GitOid, check: &CheckConfig, sandbox: &Sandbox) -> bool {
         self.path(tree, check, sandbox).exists()
     }
 
@@ -158,7 +155,7 @@ impl PassedChecks {
         &self,
         tree: GitOid,
         check: &CheckConfig,
-        sandbox: &SandboxConfig,
+        sandbox: &Sandbox,
     ) -> Result<(), SessionError> {
         let path = self.path(tree, check, sandbox);
         std::fs::create_dir_all(&self.directory)
@@ -166,7 +163,7 @@ impl PassedChecks {
             .map_err(|source| SessionError::Io { path, source })
     }
 
-    fn path(&self, tree: GitOid, check: &CheckConfig, sandbox: &SandboxConfig) -> PathBuf {
+    fn path(&self, tree: GitOid, check: &CheckConfig, sandbox: &Sandbox) -> PathBuf {
         let mut key = blake3::Hasher::new();
         key.update(tree.as_bytes());
         for argument in &check.run {
@@ -174,10 +171,9 @@ impl PassedChecks {
             key.update(&(argument.len() as u64).to_le_bytes());
             key.update(argument.as_bytes());
         }
-        // Checks always run in `[sandbox]`, but what it allows is all of its config: a pass in
-        // the sandbox before it changed does not say the check passes in the changed one, so the
-        // check runs again.
-        key.update(&serde_json::to_vec(sandbox).expect("a sandbox config serializes"));
+        // Checks always run in `[sandbox]`, but a pass before it changed does not say the check
+        // passes in the changed one, so the check runs again.
+        key.update(&sandbox.key());
         self.directory.join(key.finalize().to_hex().as_str())
     }
 }
@@ -189,7 +185,7 @@ struct Checker<'a> {
     runner: CommandRunner<'a>,
     passed: PassedChecks,
     limits: &'a CheckRunConfig,
-    sandbox: &'a SandboxConfig,
+    sandbox: &'a Sandbox,
 }
 
 /// What came of a check on one tree.
@@ -293,9 +289,9 @@ impl Daemon {
             let repository = repository.to_path_buf();
             blocking(move || GitCli::open(&repository)).await??
         };
-        let sandbox = &config.sandbox;
+        let sandbox = &self.sandbox_of_checks(&config).await?;
         let directory = self.workforce_directory(workforce);
-        let (worktree, profile_file, git_config, logs) = (
+        let (worktree, access_file, git_config, logs) = (
             self.launch.data_dir.check_worktree(&workforce),
             directory.join("sandbox").join("check.json"),
             directory.join("sandbox").join("check.gitconfig"),
@@ -323,6 +319,8 @@ impl Daemon {
                 confinement: Confinement::for_checks(
                     crate::sandbox::Access {
                         directory: &worktree,
+                        git_directory: Some(git.git_directory()),
+                        read: Vec::new(),
                         socket: &self.launch.socket,
                         data_dir: &self.launch.data_dir,
                         machine_config: self.launch.machine_config.as_deref(),
@@ -330,7 +328,7 @@ impl Daemon {
                     },
                     sandbox,
                     &environment,
-                    &profile_file,
+                    &access_file,
                     &git_config,
                 ),
                 logs: &logs,
@@ -548,17 +546,17 @@ mod tests {
         };
         let (tree, other_tree) = (GitOid::from_bytes([1; 20]), GitOid::from_bytes([2; 20]));
         let test = check(&["cargo", "test"]);
-        let fence = SandboxConfig::default();
-        assert!(!passed.contains(tree, &test, &fence));
-        passed.insert(tree, &test, &fence).unwrap();
-        assert!(passed.contains(tree, &test, &fence));
-        assert!(!passed.contains(other_tree, &test, &fence));
-        assert!(!passed.contains(tree, &check(&["cargo", "test", "--release"]), &fence));
+        let external = Sandbox::External;
+        assert!(!passed.contains(tree, &test, &external));
+        passed.insert(tree, &test, &external).unwrap();
+        assert!(passed.contains(tree, &test, &external));
+        assert!(!passed.contains(other_tree, &test, &external));
+        assert!(!passed.contains(tree, &check(&["cargo", "test", "--release"]), &external));
         // The arguments are kept apart, not joined.
-        assert!(!passed.contains(tree, &check(&["cargo test"]), &fence));
-        assert!(!passed.contains(tree, &check(&["cargot", "est"]), &fence));
+        assert!(!passed.contains(tree, &check(&["cargo test"]), &external));
+        assert!(!passed.contains(tree, &check(&["cargot", "est"]), &external));
         // A pass in `[sandbox]` before it changed is not one in the changed sandbox.
-        assert!(!passed.contains(tree, &test, &SandboxConfig::Off {}));
+        assert!(!passed.contains(tree, &test, &Sandbox::Off));
     }
 
     #[test]
@@ -601,17 +599,17 @@ mod tests {
             directory: directory.path().join("checks-passed"),
         };
         passed.prune(SystemTime::now()).unwrap();
-        let (tree, test, fence) = (
+        let (tree, test, external) = (
             GitOid::from_bytes([1; 20]),
             check(&["cargo", "test"]),
-            SandboxConfig::default(),
+            Sandbox::External,
         );
-        passed.insert(tree, &test, &fence).unwrap();
+        passed.insert(tree, &test, &external).unwrap();
         passed.prune(SystemTime::now()).unwrap();
-        assert!(passed.contains(tree, &test, &fence));
+        assert!(passed.contains(tree, &test, &external));
         passed
             .prune(SystemTime::now() + PASSES_KEPT_FOR + Duration::from_secs(1))
             .unwrap();
-        assert!(!passed.contains(tree, &test, &fence));
+        assert!(!passed.contains(tree, &test, &external));
     }
 }

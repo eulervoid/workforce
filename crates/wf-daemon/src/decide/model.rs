@@ -294,6 +294,11 @@ mod tests {
 
     #[tokio::test]
     async fn the_model_is_asked_over_the_system_one_api() {
+        // Such as in nono on Linux, where it cannot isolate.
+        let listens = tokio::net::TcpListener::bind("127.0.0.1:0").await.is_ok();
+        if !listens && wf_core::testing::skip_in_sandbox("no free port can be listened on") {
+            return;
+        }
         let (url, asked) = serve_once(noul(0.97)).await;
         let decider = ModelDecider {
             url: &url,

@@ -91,7 +91,7 @@ pub(super) fn preset(preset: PolicyPreset) -> String {
     let (comments, review) = match preset {
         PolicyPreset::Barebones => (
             "# Barebones: nothing is reviewed. A task's work is merged when its agent submits it.\n\
-             # Agents run without Fence and are allowed what they ask, for a machine that is a\n\
+             # Agents run without a sandbox of wf's and are allowed what they ask, for a machine that is a\n\
              # sandbox itself, such as a container. Set this in the machine config\n\
              # (~/.config/workforce/config.toml) of each machine that runs agents:\n\
              #\n\
@@ -104,7 +104,7 @@ pub(super) fn preset(preset: PolicyPreset) -> String {
         ),
         PolicyPreset::Simple => (
             "# Simple: you review every task before its work is merged.\n\
-             # Agents run in Fence, the machine config's default sandbox.\n",
+             # Agents run in the sandbox of each machine, which `wf sandbox init` sets up.\n",
             "manual",
         ),
         PolicyPreset::Automated => (
@@ -116,7 +116,7 @@ pub(super) fn preset(preset: PolicyPreset) -> String {
              #         --capability review --capability strong-model --start auto\n\
              #\n\
              # `wf task add --review manual` still has you review one item.\n\
-             # Agents run in Fence, the machine config's default sandbox.\n",
+             # Agents run in the sandbox of each machine, which `wf sandbox init` sets up.\n",
             "standard",
         ),
     };

@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! bin/wf                      the `wf` agents run, installed by the daemon
-//! harness/<harness>/          the state of a harness wf starts in Fence, shared by its agents
+//! harness/<harness>/          the state of a harness wf starts in a sandbox, shared by its agents
 //! keys/device.key             the device key
 //! keys/device-ssh             the device key as an SSH key, for signing merges
 //! keys/principal.token        the token that makes a connection act as the principal
@@ -139,7 +139,7 @@ impl DataDir {
         self.root.join("bin")
     }
 
-    /// Where a harness wf starts in Fence keeps its config, state and sessions, instead of the
+    /// Where a harness wf starts in a sandbox keeps its config, state and sessions, instead of the
     /// principal's home, which agents cannot write. One per machine, shared by its agents.
     pub fn harness_home(&self, harness: KnownHarness) -> PathBuf {
         self.root.join("harness").join(harness.name())

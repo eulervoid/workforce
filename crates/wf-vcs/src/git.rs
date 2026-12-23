@@ -393,6 +393,11 @@ impl GitCli {
         })
     }
 
+    /// Where git keeps the objects and the worktrees of the repository.
+    pub fn git_directory(&self) -> &Path {
+        &self.git_directory
+    }
+
     pub fn repository(&self) -> &Path {
         &self.repository
     }

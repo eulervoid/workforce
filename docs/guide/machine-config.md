@@ -7,7 +7,8 @@ permission requests (see [permissions.md](permissions.md)). It is never synced, 
 can never make yours run a program or call a paid API.
 
 The file is `~/.config/workforce/config.toml`, or `$XDG_CONFIG_HOME/workforce/config.toml` when that
-is set. Without a file, every default below applies. Unknown keys are an error, so a typo does not
+is set. Without a file, every default below applies, and no agent starts until
+[a sandbox](#the-sandbox) is set up. Unknown keys are an error, so a typo does not
 pass silently. The daemon reads the file anew each time it needs it, so a change applies to the next
 session or permission request without a restart.
 
@@ -23,9 +24,7 @@ A complete example:
 
 ```toml
 [sandbox]
-kind = "fence"
-allow_write = ["~/.cache/workforce"]
-allow_domains = ["*.example.com"]
+command = ["~/.config/workforce/sandbox/nono"]
 
 [environment]
 inherit = ["ANTHROPIC_API_KEY"]
@@ -33,7 +32,7 @@ set = { CARGO_TARGET_DIR = "~/.cache/workforce/target", CARGO_HOME = "~/.cache/w
 
 [agent.coder]
 environment = { set = { RUST_LOG = "debug" } }
-sandbox = { allow_domains = ["docs.rs"] }
+sandbox = { command = ["~/.config/workforce/sandbox/nono-docs"] }
 
 [scrub]
 exceptions = ['ops@acme\.dev']
@@ -67,59 +66,168 @@ state.review = "bold yellow"
 
 ## The sandbox
 
-The daemon runs every agent in [Fence](https://github.com/fencesandbox/fence), which has to be
-installed, on the daemon's `PATH`. Without it, no agent starts, and `wf inbox` says so as a machine
-fault while an agent is to start on this machine. Inside it, an agent may:
+The daemon runs every agent, its judges, the `[prepare]` command and the [checks](#checks) through a
+command you choose, which confines what it starts. wf has no sandbox of its own: without `[sandbox]`
+no agent starts, and `wf inbox` says so as a machine fault while an agent is to start on this
+machine. `wf sandbox init` sets one up:
 
-* write in its own repository, temporary files, and talk to the daemon (your repository is
-  read-only to it);
-* write the settings, state and sessions of its harness, which wf keeps in
-  `~/.local/share/workforce/harness/<harness>` instead of your `~/.claude`, `~/.codex` and so on;
-* reach model APIs and package registries.
+```sh
+wf sandbox init                  # with nono, https://nono.sh
+wf sandbox init fence            # with Fence, https://github.com/fencesandbox/fence
+wf sandbox check                 # tries the sandbox out again
+```
 
-Everything else is denied, your home included: what an agent writes in `~/.cache`, `~/.npm`,
-`~/.bun`, `~/.cargo` or a harness's directory would run the next time *you* run `npx`, a global
-install, pre-commit, a build or the harness, outside the sandbox. Whatever you add, an agent never
-reads wf's keys or config, and never changes git's config. On macOS agents cannot write `.env*` or key files
-(`*.pem`, `*.p12`, `*.pfx`) in their repository and temporary files; what you allow with
-`allow_write` they can write whole. Because the sandbox holds agents in, an agent with
-`--permissions allow` (the default) is allowed what it asks without anyone being asked.
-
-Anything more an agent needs, a cache or your own login of a harness, is yours to allow, knowing
-that what an agent writes there you may run later:
+It writes a script, `~/.config/workforce/sandbox/nono`, names it in the machine config, and tries it
+out. A script that is there and differs is kept, unless you pass `--force`.
 
 ```toml
 [sandbox]
-kind = "fence"                   # the default
-allow_write = ["/opt/cache"]     # more paths agents may write to
-allow_domains = ["*.example.com"]   # more domains agents may reach
+command = ["~/.config/workforce/sandbox/nono"]
 ```
 
+The scripts need [jq](https://jqlang.org), and nono 0.84.0 or Fence 0.1.69 or later, all on the
+daemon's `PATH`. In either, an agent may:
+
+* write in its own repository and temporary files, and talk to the daemon (your repository is
+  read-only to it, or not readable at all);
+* write the config, state and sessions of its harness, which wf keeps in
+  `~/.local/share/workforce/harness/<harness>` instead of your `~/.claude`, `~/.codex` and so on;
+* reach model APIs, git hosts and package registries.
+
+It writes nowhere else, your home included: what an agent writes in `~/.cache`, `~/.npm`, `~/.bun`,
+`~/.cargo` or a harness's directory would run the next time *you* run `npx`, a global install,
+pre-commit, a build or the harness, outside the sandbox. Because the sandbox holds agents in, an agent
+with `--permissions allow` (the default) is allowed what it asks without anyone being asked.
+
+### What you allow on top
+
+The script is yours. What agents may do on top is at its start:
+
+```sh
+extra='{
+  "read": [],
+  "write": ["~/.cache/workforce"],
+  "domains": ["*.example.com"]
+}'
+```
+
+What an agent writes there you may run later. Further down is everything else the sandbox is told;
+change it as you like. wf tries a script out again once it changed, and no agent starts in one that
+fails. A file the script reads is not noticed, so keep everything in the script.
+
+For one agent, name another script, such as a copy of the first with more domains; it replaces that of
+`[sandbox]` for this agent:
+
+```toml
+[agent.coder]
+sandbox = { command = ["~/.config/workforce/sandbox/nono-docs"] }
+```
+
+### Without a command
+
 `kind = "off"` runs agents with your own privileges. Then an agent set to `allow` is asked instead:
-each permission request goes through the deciders and then to you. `allow_write` and
-`allow_domains` are refused with `kind = "off"`, since there is nothing to add them to; agents then
-use your own harness directories and caches.
+each permission request goes through the deciders and then to you. Agents then use your own harness
+directories and caches.
 
 `kind = "external"` is for a machine that is a sandbox itself, such as a container or a virtual
-machine: agents run without Fence, as with `"off"`, but an agent set to `allow` is allowed what it
-asks without anyone being asked. Whatever the machine can reach, its agents can reach too.
+machine: agents run as with `"off"`, but an agent set to `allow` is allowed what it asks without
+anyone being asked. Whatever the machine can reach, its agents can reach too.
 
-### On Linux
+```toml
+[sandbox]
+kind = "external"
+```
 
-Programs from Nix run in the sandbox, on NixOS and in a Nix shell: agents can read and run what is
-in `/nix/store`, and never write there. Some things differ from macOS, as Fence works differently
-there:
+### nono or Fence
 
-* **Servers on your localhost are out of reach.** The sandbox has a localhost of its own. An agent
-  reaches the servers it starts itself, but not a database or a development server you run outside
-  the sandbox. On macOS it reaches both.
-* **`/tmp` is the sandbox's own**, empty when the session starts and gone when it ends. An agent
-  does not see what is in your `/tmp`, except paths you name in `allow_write`.
-* **Key files can be written.** Fence does not apply the rule against writing `.env*`, `*.pem`,
-  `*.p12` and `*.pfx` in the agent's repository and temporary files.
-* **Unix sockets are not restricted.** An agent can connect to every socket outside `/tmp` that your
-  account can, such as that of Docker or of an SSH agent. If your account may use Docker without
-  `sudo`, an agent can leave the sandbox through it.
+| | nono | Fence |
+|---|---|---|
+| Reads | system files, tool chains, and what is allowed | everything but known places of keys, such as `~/.ssh`, and what wf denies |
+| macOS | tried, with Claude Code | tried, with Claude Code |
+| Linux | tried on Ubuntu 24.04 (ARM), without a harness: see below before you rely on it | **does not pass**: it leaves every Unix socket open |
+| Claude Code's login on macOS | not found, unless you set `keychain=yes` in the script | found |
+| Commands | none are denied | `git push`, publishing packages, `sudo`, and `gh` commands that change something are |
+| `.env*` and key files (`*.pem`, `*.p12`, `*.pfx`) in the repository | can be written | cannot |
+
+`keychain=yes` lets agents read your login keychain, and with it what other programs keep there, such
+as the token of `gh`. A token of their own is safer: see [Harness logins](#harness-logins).
+
+In both, agents have a `TMPDIR` of their own, `/tmp/wf-agents-<uid>` in nono and `/tmp/fence` in Fence.
+Tests connect to the Unix sockets they make there, but not to those of your programs.
+
+On macOS agents reach every port of your localhost in both, so a service that trusts whoever connects
+from your machine trusts them too.
+
+**On Linux**, what was tried is Ubuntu 24.04 with kernel 6.8 on ARM, with nono 0.84.0 and Fence
+0.1.70: the checks of the scripts, and wf's own test suite in both variants of nono. No agent session
+was tried, and nothing on x86.
+
+* **Fence is refused.** An agent in it can connect to every socket your account can, such as those of
+  Docker and of your systemd, and have them copy wf's keys. Fence has no way to deny this, so the
+  sandbox fails the probe.
+* **nono comes in two variants**, which `isolate` in the script chooses. With `yes`, agents have a
+  localhost and a `/tmp` of their own, except for their `TMPDIR`: tests can listen on any port, and
+  servers on your localhost are out of reach. It needs user namespaces, which Ubuntu gives only
+  programs with an AppArmor profile. With `no`, they share your `/tmp` and your localhost, on which
+  they can listen on ports 1024 to 65535 they name; a test that asks the system for a free port
+  (port 0) fails. `auto`, the default, takes `yes` where nono can start that way, and `wf sandbox
+  init` and `check` say so when it cannot. For the profile, save this as `/etc/apparmor.d/nono`,
+  with the path of your nono, and run `sudo apparmor_parser -r /etc/apparmor.d/nono`:
+
+  ```text
+  abi <abi/4.0>,
+  include <tunables/global>
+  profile nono /usr/local/bin/nono flags=(unconfined) {
+    userns,
+  }
+  ```
+* **An agent in nono cannot open a terminal**, as your own are in the same `/dev/pts`: a test that
+  needs one fails, unless you allow `/dev/pts` and `/dev/ptmx` in the script, with which an agent can
+  also read and write your terminals.
+* **An agent in nono can end your processes**, the daemon included, in both variants.
+
+### A command of your own
+
+wf starts the command in the agent's directory, with the agent's command as further arguments. The
+command has to run it with the same standard input and output, environment and paths, exit with its
+exit code, and leave nothing running once its process group is killed. The first word is a path or a
+program on the daemon's `PATH`; `~` and `$NAME` are expanded.
+
+What the agent needs is in the JSON file `WF_SANDBOX_ACCESS` names, with absolute paths:
+
+```json
+{
+  "directory": "/home/ada/.local/share/workforce/…/repos/k3f7",
+  "write": ["/home/ada/.local/share/workforce/harness/claude-code"],
+  "read": ["/home/ada/.local/share/workforce/bin", "/home/ada/.gitconfig"],
+  "deny": {
+    "read_write": ["/home/ada/.local/share/workforce/keys", "/home/ada/.config/workforce"],
+    "write": ["/home/ada/.gitconfig"]
+  },
+  "sockets": ["/home/ada/.local/share/workforce/daemon.sock"]
+}
+```
+
+`directory` and `write` have to be writable, `read` readable, and the sockets reachable. `deny` holds
+whatever else you allow: `read_write` is neither read nor written, `write` not written, and `*` in a
+path stands for any one name. It has wf's keys, the machine config, the script itself wherever it is,
+and git's global config, with which git would run an agent's code the next time you use it. The output
+of a check goes to a log file outside the directory, which is in `read`: on macOS, Python prints
+nothing and Node aborts when they cannot look at the file they write to. The command may write files
+of its own next to the access file.
+
+### What wf tries out
+
+Before the first agent starts in a command, and again once the command, its script or the harness
+changed, the daemon runs a process of its own through it. The process has to write in its directory
+and that of the harness, reach the daemon, look at its output, which has to arrive in a log, and end
+with its own exit code. It must not read a file among wf's keys, write a file next to its directory, or
+connect to another socket than the daemon's. If any of this is wrong, no agent starts, and `wf inbox`
+says what. The process also tries to connect to `1.1.1.1` directly, past any proxy; `wf sandbox check`
+says whether that got out, and it is not held against the command.
+
+**This finds a sandbox that is not set up right. It does not prove that the sandbox is safe**: how well
+it holds is up to the program you chose and to what you allow in it.
 
 ### Harness logins
 
@@ -129,7 +237,7 @@ your login is found there depends on the harness:
 
 | Harness | Your login in the sandbox |
 |---|---|
-| `claude-code` | found on macOS, in the keychain; on Linux, inherit `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or `ANTHROPIC_API_KEY` |
+| `claude-code` | inherit `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or `ANTHROPIC_API_KEY`; on macOS it is also found in the keychain, where the sandbox lets agents read that ([nono or Fence](#nono-or-fence)) |
 | `codex` | inherit `CODEX_API_KEY` or `OPENAI_API_KEY` |
 | `gemini-cli` | inherit `GEMINI_API_KEY` |
 | `opencode` | API keys of providers from the environment work when inherited; OAuth logins (Claude, Copilot, ChatGPT) are not found |
@@ -139,30 +247,30 @@ your login is found there depends on the harness:
 inherit = ["CLAUDE_CODE_OAUTH_TOKEN"]
 ```
 
-To give agents your own login stored in a file instead, point the harness at your directory and
-allow writing it, as a token refresh rewrites the file. Agents then also run with, and can change,
-your settings of that harness, hooks and MCP servers included:
+To give agents your own login stored in a file instead, point the harness at your directory, and allow
+writing it in the sandbox script, as a token refresh rewrites the file. Agents then also run with, and
+can change, your settings of that harness, hooks and MCP servers included:
 
 ```toml
 [environment]
 set = { CODEX_HOME = "~/.codex" }
-
-[sandbox]
-allow_write = ["~/.codex"]
+```
+```sh
+  "write": ["~/.codex"],
 ```
 
 The variables are `CLAUDE_CONFIG_DIR` (`~/.claude`), `CODEX_HOME` (`~/.codex`), `GEMINI_CLI_HOME`
-(`~`, with `~/.gemini` in `allow_write`) and, for OpenCode, `XDG_DATA_HOME` (`~/.local/share`, with
-`~/.local/share/opencode` in `allow_write`). `inherit` works too, with the daemon's value. When a
-harness says at start that it needs a login, the session ends and `wf status` says so; while the
-harness keeps its state in wf's directory, it also names these ways.
+(`~`, with `~/.gemini` in `write`) and, for OpenCode, `XDG_DATA_HOME` (`~/.local/share`, with
+`~/.local/share/opencode` in `write`). `inherit` works too, with the daemon's value. When a harness
+says at start that it needs a login, the session ends and `wf status` says so; while the harness keeps
+its state in wf's directory, it also names these ways.
 
 ## The environment
 
 Agents do not get the daemon's environment. They get:
 
-* what wf sets: its own `WF_*` variables, `PATH`, their git identity and, in
-  Fence, the directory of their harness;
+* what wf sets: its own `WF_*` variables, `PATH`, their git identity and, with
+  a sandbox command, the directory of their harness;
 * what every program expects: `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `LANG`, `LC_ALL`,
   `LC_CTYPE` and the `XDG_*_HOME` directories;
 * what the machine config names.
@@ -193,21 +301,21 @@ set = { CARGO_TARGET_DIR = "~/.cache/workforce/target" }
 not_secret = ["CARGO_TARGET_DIR"]
 ```
 
-Setting a variable allows nothing by itself: a directory an agent is to write to goes in
-`allow_write` as well.
+Setting a variable allows nothing by itself: a directory an agent is to write to goes in `write` of
+the [sandbox script](#what-you-allow-on-top) as well.
 
 ### A shared build cache
 
 Each item gets its own repository, so each would build from scratch. One build directory for every
-repository saves the time and the disk:
+repository saves the time and the disk. Set it, and allow it in the sandbox script; make the directory
+first, as some sandboxes leave out what is not there:
 
 ```toml
 [environment]
 set = { CARGO_TARGET_DIR = "~/.cache/workforce/target" }
-
-[sandbox]
-kind = "fence"
-allow_write = ["~/.cache/workforce/target"]
+```
+```sh
+  "write": ["~/.cache/workforce/target"],
 ```
 
 The same works for other build tools with a cache directory set by a variable.
@@ -221,9 +329,9 @@ directory apart from yours, as what an agent puts there is code your tools would
 ```toml
 [environment]
 set = { CARGO_HOME = "~/.cache/workforce/agents/cargo", npm_config_cache = "~/.cache/workforce/agents/npm", BUN_INSTALL = "~/.cache/workforce/agents/bun", XDG_CACHE_HOME = "~/.cache/workforce/agents/cache" }
-
-[sandbox]
-allow_write = ["~/.cache/workforce/agents"]
+```
+```sh
+  "write": ["~/.cache/workforce/agents"],
 ```
 
 Agents then download the crates and packages once for the machine. Your `~/.cargo/config.toml`
@@ -312,7 +420,8 @@ cancelled, and a daemon that starts removes whatever else is left in its reposit
 `[prepare]` names a command the daemon runs in each repository it makes for a session, the
 repository of an item at its first session and that of each review, before the agent starts. Later
 sessions on the item continue the repository as it is, without running it again. It runs without a
-shell, in the sandbox and environment of the session's agent, and gets `WF_CHECK_DIRECTORY`: the
+shell, in the sandbox and environment of the session's agent (a script next to the machine config is
+out of reach there; keep one elsewhere), and gets `WF_CHECK_DIRECTORY`: the
 workforce's check worktree, where the checks build the merge results, so its build output is close
 to the tip of the target. It is not there before the first check, and it may change while the
 command reads it, as a check can run at the same time.
@@ -413,8 +522,10 @@ same variable, the agent's value wins.
 ```toml
 [agent.coder]
 environment = { inherit = ["SSH_AUTH_SOCK"], set = { RUST_LOG = "debug" } }
-sandbox = { allow_domains = ["docs.rs"], allow_write = ["~/.cache/coder"] }
+sandbox = { command = ["~/.config/workforce/sandbox/nono-docs"] }
 ```
+
+`sandbox` is the exception: the agent runs in that command instead of the one of `[sandbox]`.
 
 ## Checks
 
@@ -425,11 +536,11 @@ tests, are not signed: they read your global git config with signing turned off,
 with your key. A repository that turns signing on in its own config, as tests of signing do, still
 signs.
 
-They run in the sandbox of every agent, `[sandbox]`, without what `[agent.<name>]` adds, at
+They run in the sandbox of every agent, `[sandbox]`, not that of `[agent.<name>]`, at
 submission and at the merge alike: checks run the code of the work they check, and that code never
 runs with your privileges. A test that needs what the sandbox does not allow fails in the checks
-until the sandbox allows it; or it skips itself in Fence, as wf's own network tests do, since on
-macOS Fence denies the socket iroh watches the routes through whatever its config.
+until the sandbox allows it; or it skips itself when `WF_SANDBOX_ACCESS` is set, as wf's own network
+tests do, since nono and Fence deny the socket iroh watches the routes through.
 
 ```toml
 [check]
@@ -437,7 +548,7 @@ max_timeout = "20m"              # the longest a check runs here, whatever the p
 ```
 
 A check that passed at submission runs again at the merge only if the target moved, or `[sandbox]`
-changed meanwhile. A check that fails says the sandbox it ran in. `wf check` outside a session runs
+or the script it names changed meanwhile. A check that fails says the sandbox it ran in. `wf check` outside a session runs
 them the same way; in a session it runs them in the session's sandbox, with the policy's timeouts.
 
 ## Commits and signatures
