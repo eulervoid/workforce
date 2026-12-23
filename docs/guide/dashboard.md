@@ -51,10 +51,45 @@ Piped, plain `wf` prints the help instead; `wf log --follow` prints the event st
 
 | Tab | What it shows |
 |---|---|
-| `1 Now` | **Waiting on you**: permission requests (`?`), blockers (`⧗`), reviews (`◎`), and other entries of `wf inbox` (`•`). **Mentions** (`@`): comments that mention you, which you have neither answered nor marked read; they are information, not something that holds work up. **Working**: live sessions (`◆`) and parked ones (`◇`), each with what it is doing right now and how much of its context it has used. **Merge checks**: approved work on its way into the target branch, while there is any: the check running on the merge and for how long (or a check that failed there, running again on the target alone to tell whose fault it is), or the item it waits behind; `enter` opens the item, which says the same on its `merging:` line. An item leaves the section once merged, or once a failing check sent it back with a change request. **At origin**: in merge mode `origin`, the approved items whose pull request is open at the origin, with what it waits for, as far as GitHub says (a required review, a failing check), and its URL; one that waits for you is also under **Waiting on you** (`⇡`), and `b` opens it in the browser. **Needs attention**: the flags of `wf status`, such as stranded items. The tab label counts what waits on you |
-| `2 Items` | the live tasks, grouped by state (drafts first; `merging` ◕, approved work, apart from `review` ◎, which waits for a verdict), bundle or priority, sorted by priority, creation, merge or state as `wf task list --sort` does, with their steps and priority. The id of a task in a bundle has a colour of its own, and `B` shows which bundle that is, dim and lined up on the rows of those tasks: first by title (cut to 18 columns), then by id. By bundle, the rows need neither: each bundle is a row of its own, most urgent first, with its state, how many of its tasks are finished of all (and a bar), and its priority; its tasks are under it, and those without a bundle come last. Without a filter, a bundle without tasks is listed too. `.` hides the finished tasks, `done` and `cancelled`, and with them the `done` and `cancelled` bundles that have no other task listed; the progress of a bundle still counts every task. A held task says what holds it: `held: bundle draft`, `held: workforce` |
+| `1 Now` | what waits on you and who works on what; its label counts what waits on you |
+| `2 Items` | the live tasks and bundles |
 | `3 Agents` | this week's numbers, and each agent with its load and its live and latest sessions |
 | `4 Log` | the whole event stream, as `wf log --follow` prints it, under the date of each day |
+
+**The Now tab** has these sections, each only while there is something in it:
+
+* **Waiting on you**: permission requests (`?`), blockers (`⧗`), reviews (`◎`), pull requests that wait
+  for you at the origin (`⇡`), and other entries of `wf inbox` (`•`).
+* **Mentions** (`@`): comments that mention you, which you have neither answered nor marked read. They
+  are information, not something that holds work up.
+* **Working**: live sessions (`◆`) and parked ones (`◇`), each with what it is doing right now and how
+  much of its context it has used.
+* **Merge checks**: approved work on its way into the target branch. Each item shows the check that
+  runs on its merge and for how long, or the item it waits behind. A check that failed there runs
+  again on the target alone, to tell whose fault it is. `enter` opens the item, which says the same on
+  its `merging:` line. An item leaves the section once it is merged, or once a failing check sent it
+  back with a change request.
+* **At origin**: in merge mode `origin`, the approved items whose pull request is open, with its URL and
+  what it waits for, as far as GitHub says (a required review, a failing check). `b` opens it in the
+  browser.
+* **Waiting for commits**: commits the log names that have not arrived from another machine yet; what
+  needs them starts once they have.
+* **Needs attention**: the flags of `wf status`, such as stranded items.
+* **Devices**: with several machines, when each was last heard from, and `gone` once its lease ran out.
+
+**The Items tab** groups the live tasks by state, bundle or priority, and sorts them by priority,
+creation, merge or state, as `wf task list --sort` does. Each row has the task's steps and priority.
+
+* **By state**, drafts come first, and approved work (`merging` ◕) is apart from work that waits for a
+  verdict (`review` ◎).
+* **By bundle**, each bundle is a row of its own, most urgent first, with its state, its priority and
+  how many of its tasks are finished; its tasks are under it, and those without a bundle come last. A
+  bundle without tasks is listed too, unless a filter is on.
+* **Otherwise**, the id of a task in a bundle has a colour of its own, and `B` shows which bundle that
+  is: first by title (cut to 18 columns), then by id.
+* `.` hides the finished tasks, `done` and `cancelled`, and the finished bundles that have no other task
+  listed. The progress of a bundle still counts every task.
+* A held task says what holds it: `held: bundle draft`, `held: workforce`.
 
 While a hold on the workforce or this machine stands, a line above the tabs says so, with who
 placed it, for how long it has stood, why, and the `wf resume` that lifts it
@@ -83,7 +118,7 @@ The daemon keeps a copy of it. When the machine cannot be reached, a line under 
 so, and what was fetched before stays on screen.
 
 While an agent works on the item on this machine, the diff follows what it has committed, as the
-daemon copies its commits into wf's repository at the end of every turn. The daemon also keeps a
+daemon copies its commits into wf's repository within seconds. The daemon also keeps a
 snapshot of the agent's files, committed or not, at the end of each run of tool calls (when the
 agent writes again after them, and after every 50 calls without a word), after each of its comments,
 at the end of each turn and when its session ends, also when it is stopped, runs out of time or
@@ -145,6 +180,7 @@ session that is open.
 | `M` | on a draft or a mention of the Now tab: mark it read, as `wf inbox read` does: seen, not now. A draft leaves **Waiting on you** for good and stays a draft; the mentions on the item are marked up to the newest listed, and one written later still shows. On a draft with mentions, it marks both. Opening the item marks nothing |
 | `v` | review: then `a` approves, `r` writes change requests in `$EDITOR`, `D` opens the diff |
 | `D` | open the diff of the item |
+| `w` | the work at a comment: pick one of the item's comments, and see its files as they were then |
 | `b` | in merge mode `origin`: open the item's pull request in the browser, while it is open at the origin |
 | `]` / `[`, `enter` | in the diff: the next, previous file; fold a file to its header, or unfold it |
 | `v`, then `j`/`k` | in the diff: select lines, as in vim's visual line mode, within one hunk; `esc` ends the selection |
@@ -154,7 +190,7 @@ session that is open.
 | `p` | in the diff: show it through git instead, with your pager and diff config, such as delta |
 | `s` | start a session on the item (pick the agent), or release a draft |
 | `x` | stop the session: asks why, which may stay empty; `enter` stops it, `esc` does not. A blocker then holds its item until you answer it with `r` |
-| `m` | move the item to another state (pick it) |
+| `m` / `p` | move the item to another state / set its priority (pick it) |
 | `c` | comment on the item |
 | `e` | edit the item in `$EDITOR` |
 | `E` | the edit menu: state, priority, review, recovery, labels, requirements, bundle, and the text. Dependencies are not in it: `wf task link` changes them |
@@ -166,7 +202,7 @@ session that is open.
 | `B` | on the Items tab: show the bundles of the tasks by title, then by id, then hide them again, as they are at first. A list narrower than 90 columns, as beside a detail, has no room for titles: it shows ids in their place, and `B` shows or hides them. Does nothing while grouped by bundle |
 | `space`, `J` / `K` (or `shift ↑/↓`) | on the Items tab: mark the item under the cursor, or every item passed over; see [Changing several items](#changing-several-items) |
 | `/` | on the Log tab: filter the events |
-| `n` | from a list: write a new task in `$EDITOR`; on a bundle, or on one of its tasks, while grouped by bundle, the draft starts with `bundle = "…"` |
+| `n` | on a session that ended: the session its item went on in. From a list: write a new task in `$EDITOR`; on a bundle, or on one of its tasks, while grouped by bundle, the draft starts with `bundle = "…"` |
 | `ctrl+g` | carry what you are typing in the footer to `$EDITOR` |
 | `q`, `ctrl+c` | quit; asks first when drafts of a review or a text not sent would be lost. A second `ctrl+c` quits |
 
@@ -343,8 +379,9 @@ waiting on you: 2
 next: 2 waiting on you: `wf inbox`
 ```
 
-It also flags what needs someone: stranded items, review steps no agent can take, items in a state
-the policy does not know.
+It also flags what needs someone, such as stranded tasks, unfinished tasks in a finished bundle, review
+steps no agent can take, agents that start on their own but that no machine runs, and policy keys this
+version of wf does not know.
 A `held:` line names each hold that stands ([Pausing work](agents.md#pausing-work)), by whom,
 since when and why, and the command that lifts it. A session that waits on a dependency or a blocker
 counts as parked, not as live.
@@ -461,8 +498,8 @@ wf session stop <session>        # stop it, and hold its item with a blocker; --
 ```
 
 `wf session watch` renders the agent's markdown, shows thoughts dimmed, and shows tool results,
-plans and diffs, and under each run of tool calls the files it changed. Tool output and diffs are
-cut at 20 lines a block; `--full` shows everything. `--raw` prints plain text without markdown or
+plans and diffs, and under each run of tool calls the files it changed. Long tool
+output and diffs are cut to the first and last five lines of a block; `--full` shows everything. `--raw` prints plain text without markdown or
 color, and streams text as it comes instead of a paragraph at a time. `--no-follow` prints what is
 there and stops. `--at <snapshot>`, as `wf blame` prints it, shows one block of tool calls and what
 follows in its turn. `Ctrl-C` stops watching; the session goes on.
