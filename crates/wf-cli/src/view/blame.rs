@@ -52,9 +52,9 @@ pub enum LineOriginView {
     ChangedByMerge {
         merge: String,
     },
-    /// The target has the commit, but no merge of a task brought it in: it was made outside wf.
+    /// A target has the commit, but no merge of a task brought it in: it was made outside wf.
     OutsideWf,
-    /// Neither the target nor the branch of a task has the commit on this device.
+    /// No target and no branch of a task has the commit on this device.
     NotInTarget,
     /// The commit came in right before `merge`, of `task`, and may be one of its commits
     /// rebased, but the work that was reviewed is not on this device to compare it with.

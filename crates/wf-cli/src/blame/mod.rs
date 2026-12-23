@@ -5,22 +5,22 @@
 mod passage;
 mod search;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use anyhow::Context;
 use wf_core::event::{CommentKind, EventBody};
 use wf_core::hlc::Hlc;
 use wf_core::id::{CommentId, HashId, SessionId, TaskId};
 use wf_core::identity::DeviceKey;
 use wf_core::item::Task;
+use wf_core::policy::BranchName;
 use wf_core::session::{CommitId, GitOid, Session, SessionRole};
 use wf_core::state::State;
 use wf_daemon::proto::{ChangesDiff, TranscriptCopy};
 use wf_net::ChangesAnswer;
 use wf_vcs::diff::FileDiff;
-use wf_vcs::{BlamedLine, CommittedLine, GitCli};
+use wf_vcs::{BlamedLine, CommittedLine, GitCli, VcsError};
 
 use crate::cli::FileLine;
 use crate::session::transcript_path;
@@ -53,6 +53,7 @@ enum LineOrigin {
     ChangedByMerge {
         task: TaskId,
         merge: CommitId,
+        at: Hlc,
     },
     OutsideWf,
     NotInTarget,
@@ -185,32 +186,89 @@ pub(crate) fn blame(
 fn origin(workspace: &Workspace, directory: &Path, commit: CommitId) -> anyhow::Result<LineOrigin> {
     let state = workspace.state();
     let git = workspace.repository()?;
-    let target = state
-        .policy()
-        .context("the workforce has no policy, so there is no target")?
-        .policy
-        .merge
-        .target
-        .to_string();
-    let tasks = || state.tasks().map(|task| task.id());
-    let head = git.branch_head(&target)?;
-    let Some(brought_in) = git.brought_in_by(commit, head)? else {
-        let on_branch = match git.task_with_commit(commit, tasks())? {
-            Some(task) => Some(task),
-            None => GitCli::open(directory)?.task_with_commit(commit, tasks())?,
+    let mut arrivals = Vec::new();
+    for target in targets(state) {
+        let head = match git.branch_head(target.as_str()) {
+            Ok(head) => head,
+            // Not on this device, or removed after its last task.
+            Err(VcsError::NoBranch(_)) => continue,
+            Err(error) => return Err(error.into()),
         };
-        return Ok(
-            on_branch.map_or(LineOrigin::NotInTarget, |task| LineOrigin::InProgress {
-                task,
-            }),
-        );
-    };
+        if let Some(brought_in) = git.brought_in_by(commit, head)? {
+            arrivals.push(Arrival { brought_in, head });
+        }
+    }
+    // Where the commit was made on a target itself, a merge that has it in another target only
+    // carried it there, as that of a task that took `main` into `release`.
+    if arrivals.iter().any(|arrival| arrival.brought_in == commit) {
+        arrivals.retain(|arrival| arrival.brought_in == commit);
+    }
     let merges = merges(state);
+    let origins = arrivals
+        .iter()
+        .map(|arrival| origin_in_target(&git, &merges, commit, arrival))
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    // Of the merges of tasks that have it, the first brought it in and later ones carried it on.
+    let origin = origins.into_iter().min_by_key(|origin| match origin {
+        LineOrigin::Merged { at, .. } | LineOrigin::ChangedByMerge { at, .. } => (0, Some(*at)),
+        LineOrigin::MaybeRebased { .. } => (1, None),
+        LineOrigin::Uncommitted
+        | LineOrigin::InProgress { .. }
+        | LineOrigin::OutsideWf
+        | LineOrigin::NotInTarget => (2, None),
+    });
+    if let Some(origin) = origin {
+        return Ok(origin);
+    }
+    let tasks = || state.tasks().map(|task| task.id());
+    let on_branch = match git.task_with_commit(commit, tasks())? {
+        Some(task) => Some(task),
+        None => GitCli::open(directory)?.task_with_commit(commit, tasks())?,
+    };
+    Ok(
+        on_branch.map_or(LineOrigin::NotInTarget, |task| LineOrigin::InProgress {
+            task,
+        }),
+    )
+}
+
+/// Every branch that work goes into or went into.
+fn targets(state: &State) -> BTreeSet<&BranchName> {
+    // A merge found landed already is no move of its target, so the log may name that only there.
+    let merged_into = state
+        .tasks()
+        .filter_map(|task| state.task_including_archived(task.id()))
+        .flat_map(|task| task.merges().map(|merge| &merge.target));
+    state
+        .targets_in_use()
+        .into_iter()
+        .chain(state.targets_in_log())
+        .chain(merged_into)
+        .collect()
+}
+
+/// How a commit got into a target.
+struct Arrival {
+    /// The commit of the target's own line that brought it in, or the commit itself.
+    brought_in: CommitId,
+    /// Where the target is.
+    head: CommitId,
+}
+
+/// What `commit` came into one target with.
+fn origin_in_target(
+    git: &GitCli,
+    merges: &HashMap<CommitId, MergedTask>,
+    commit: CommitId,
+    arrival: &Arrival,
+) -> anyhow::Result<LineOrigin> {
+    let Arrival { brought_in, head } = *arrival;
     if let Some(merged) = merges.get(&brought_in) {
         return Ok(if brought_in == commit && git.is_merge(commit)? {
             LineOrigin::ChangedByMerge {
                 task: merged.task,
                 merge: brought_in,
+                at: merged.at,
             }
         } else {
             merged.origin(brought_in)
