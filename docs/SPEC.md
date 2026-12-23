@@ -2304,9 +2304,15 @@ prose are not found; the guide says so.
     calls, so together they can be more than `total_ms`. A command's key is the program of each
     command in it, with the subcommand for `cargo` and `wf` (`cargo test`, `wf work submit`),
     joined by the operators between them (`cargo fmt && cargo test`), as no line says how long each
-    part of a chain ran. Arguments never go into a key; left out are `cd`, variable assignments,
-    the commands a pipeline sends its output to, the text of a here document, and a key that
-    repeats the one before. The model's time, the rest of the turn, is not stored.
+    part of a chain ran. The shell's grammar names nothing: `for c in a b; do cargo test -p $c;
+    done` is `cargo test`. A program that runs another (`env`, `timeout`, `time`, `nice`, ...)
+    counts as that one, past its own options and assignments, and as itself when it runs none.
+    Arguments never go into a key; left out are variable assignments, the commands a pipeline sends
+    its output to, the text of a here document, comments, what a `$(...)` in an argument runs (one
+    that gives a variable its value counts), and a key that repeats the one before. Builtins that
+    only prepare the shell (`cd`, `export`, `unset`, `set`, ...) are left out too, unless the
+    command runs nothing else, so that its time has a name. The model's time, the rest of the turn,
+    is not stored.
   * A count of an older `counting`, or a session with a `SessionUsage` and no `SessionTime`, is
     counted again at start; only what differs from the log is written.
 * Real isolation of donor agents is OS-level, beyond what ACP routes through the client (M7).

@@ -381,13 +381,16 @@ Where the time in turns went is counted with it: `time in turns 2h10m: model 25m
 (cargo test 1h02m, cargo build 18m, git 6m, ...)`. **Tools** is the time any tool call ran, from
 the moment its input was whole to its end, so calls at the same time count once. **Model** is the
 rest of the turn: no harness says how much of it was thinking and how much writing. The commands
-are what `execute` calls ran, by program, with the subcommand for `cargo` and `wf`: `cd`,
-variables set before a command and what a pipeline sends its output to are left out, and a chain
-keeps its commands, as `cargo fmt && cargo test`, since nothing says how long each part ran. Each
-command and each kind of tool counts the time its calls ran, so those at the same time each count
-it and the parts can add up to more than the tools. `wf stats` shows the model, the tools and the
-top three commands of each agent. Sessions counted before wf counted tool time are counted again
-when the daemon starts; until then they are `time not counted yet`, not time without tools.
+are what `execute` calls ran, by program, with the subcommand for `cargo` and `wf`. Words of the
+shell such as `for` and `do`, variables set before a command and what a pipeline sends its output to
+are left out; so are `cd`, `export` and other builtins that only prepare the shell, unless nothing
+else ran. A program that runs another counts as that one, so `timeout 60 cargo test` is `cargo
+test`. A chain keeps its commands, as `cargo fmt && cargo test`, since nothing says how long each
+part ran. Each command and each kind of tool counts the time its calls ran, so those at the same
+time each count it and the parts can add up to more than the tools. `wf stats` shows the model, the
+tools and the top three commands of each agent. Sessions counted before wf counted tool time, or
+when it named commands in another way, are counted again when the daemon starts; until then the
+former are `time not counted yet`, not time without tools.
 
 `wf task show` also says what the merge checks took, from each run the daemon wrote at submission
 and at the merge: `checks 3 runs in 12m (2 at submission, 1 at the merge): test 10m, clippy 2m ·
