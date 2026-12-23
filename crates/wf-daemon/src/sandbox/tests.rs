@@ -114,15 +114,17 @@ fn the_command_starts_the_agent_in_its_directory_and_is_told_what_it_needs() {
 
     assert_eq!(access["directory"], machine.repository.to_str().unwrap());
     assert_eq!(paths(&access["write"]), Vec::<PathBuf>::new());
-    assert_eq!(
-        paths(&access["read"]),
-        [
-            machine.path("log"),
-            machine.path("data/bin"),
-            machine.path("data/w1/git")
-        ],
-        "only what is there"
-    );
+    let read = paths(&access["read"]);
+    for path in ["log", "data/bin", "data/w1/git"] {
+        assert!(read.contains(&machine.path(path)), "{path}: {read:?}");
+    }
+    assert!(read.iter().all(|path| path.exists()), "{read:?}");
+    for config in wf_vcs::config::global_configs() {
+        let written = config
+            .canonicalize()
+            .map_or(true, |path| read.contains(&path));
+        assert!(written, "{}: {read:?}", config.display());
+    }
     assert_eq!(
         paths(&access["sockets"]),
         [machine.path("data/daemon.sock")]

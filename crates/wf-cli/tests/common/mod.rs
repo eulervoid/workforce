@@ -47,9 +47,17 @@ fn clear_session_identity() {
 
 impl Sandbox {
     pub fn new() -> Self {
+        Self::in_root(TempDir::new().unwrap())
+    }
+
+    /// Outside the temporary files of the system, which every sandbox lets agents write.
+    pub fn outside_temporary_files() -> Self {
+        Self::in_root(TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).unwrap())
+    }
+
+    fn in_root(root: TempDir) -> Self {
         clear_session_identity();
         wf_vcs::testing::ignore_machine_config();
-        let root = TempDir::new().unwrap();
         let repository = root.path().join("repo");
         let data = root.path().join("data");
         let bin = root.path().join("bin");

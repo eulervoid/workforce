@@ -41,7 +41,7 @@ fn unsigned_config(global: &[PathBuf]) -> String {
 }
 
 /// The files git reads as the global config of this process's environment, in its order.
-fn global_configs() -> Vec<PathBuf> {
+pub fn global_configs() -> Vec<PathBuf> {
     if let Some(path) = std::env::var_os(GLOBAL_CONFIG_VARIABLE) {
         return vec![PathBuf::from(path)];
     }

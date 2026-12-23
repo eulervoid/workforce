@@ -255,6 +255,8 @@ impl SandboxCommand {
         let mut read = access.read.clone();
         read.push(access.data_dir.bin());
         read.extend(access.git_directory.map(Path::to_path_buf));
+        // Git does nothing when it cannot read its global config.
+        read.extend(git_config());
 
         // With these an agent signs as the device or the principal, has the daemon act for the
         // principal, or turns its sandbox off.
@@ -303,7 +305,8 @@ fn find_program(name: &str) -> Option<PathBuf> {
         .find(|path| path.is_absolute() && runs(path))
 }
 
-/// Where git keeps the principal's config, by which it can be made to run any program.
+/// Where git reads the principal's config, by which it can be made to run any program: the files,
+/// and the directory with what they go with, such as the global ignore list.
 fn git_config() -> Vec<PathBuf> {
     let variable = |name: &str| {
         std::env::var_os(name)
@@ -316,6 +319,7 @@ fn git_config() -> Vec<PathBuf> {
     home.map(|home| home.join(".gitconfig"))
         .into_iter()
         .chain(config.map(|config| config.join("git")))
+        .chain(wf_vcs::config::global_configs())
         .collect()
 }
 
