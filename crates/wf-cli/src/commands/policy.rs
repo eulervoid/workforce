@@ -72,7 +72,7 @@ fn apply_policy(json: bool, workspace: &mut Workspace, source: String) -> anyhow
 /// Fails when this machine signs merges with its device key, which names wf in the history, and
 /// `policy` has the history name only the principal. Another machine that does says so when it
 /// would merge.
-fn refuse_device_signatures_for_principal(policy: &Policy) -> anyhow::Result<()> {
+pub(super) fn refuse_device_signatures_for_principal(policy: &Policy) -> anyhow::Result<()> {
     let names_only_principal = policy.commits.attribution == AttributionConfig::Principal;
     // One that cannot be read is a fault of the machine, which the inbox lists.
     let signing = MachineConfig::path_from_env()
@@ -123,6 +123,20 @@ pub(super) fn preset(preset: PolicyPreset) -> String {
     let policy =
         DEFAULT_POLICY_TOML.replace("review = \"manual\"\n", &format!("review = \"{review}\"\n"));
     format!("{comments}\n{policy}")
+}
+
+/// The policy `wf init --without-trace` founds a workforce with: the default policy, with nothing
+/// in the history that names wf, a task or an agent.
+pub(super) fn without_trace() -> String {
+    DEFAULT_POLICY_TOML.replace(
+        "[merge]\n",
+        "# What others see of the repository names neither wf nor its tasks and agents.\n\
+         [commits]\n\
+         attribution = \"principal\"\n\n\
+         [merge]\n\
+         landing = \"commits\"\n\
+         task_reference = \"omitted\"\n",
+    )
 }
 
 #[cfg(test)]

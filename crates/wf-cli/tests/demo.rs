@@ -2695,6 +2695,30 @@ fn init_in_a_git_repository_makes_the_bare_repository_the_remote_of_the_checkout
 }
 
 #[test]
+fn init_without_a_trace_founds_a_policy_that_leaves_wf_out_of_the_history() {
+    use wf_core::policy::{AttributionConfig, LandingConfig, Policy, TaskReferenceConfig};
+
+    let wf = Sandbox::new();
+    wf_vcs::testing::init_repository(&wf.repository);
+    let config = wf.root.path().join("config/workforce");
+    std::fs::create_dir_all(&config).unwrap();
+    let config = config.join("config.toml");
+    std::fs::write(&config, "[commits]\nmerge_signing = \"device\"\n").unwrap();
+    let init = ["init", "--name", "demo", "--without-trace"];
+    let refused = wf.fail(&init);
+    assert!(refused.contains("merge_signing"), "{refused}");
+    assert!(!wf.repository.join(".workforce.toml").exists());
+
+    std::fs::remove_file(&config).unwrap();
+    let said = wf.run(&init);
+    assert!(said.contains(".git/info/exclude"), "{said}");
+    let policy = Policy::parse_to_set(&wf.run(&["policy", "show"])).unwrap();
+    assert_eq!(policy.commits.attribution, AttributionConfig::Principal);
+    assert_eq!(policy.merge.landing, LandingConfig::Commits);
+    assert_eq!(policy.merge.task_reference, TaskReferenceConfig::Omitted);
+}
+
+#[test]
 fn init_outside_a_git_repository_still_makes_the_bare_repository() {
     let wf = Sandbox::new();
     let init = wf.json(&["init", "--name", "demo"]);
