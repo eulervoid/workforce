@@ -202,7 +202,9 @@ pub enum InboxEntry {
         item: ItemRefView,
         pull_request: view::PullRequestView,
     },
-    /// A draft, a merge or a recovery step: answered with commands for now.
+    /// A draft of an agent, for the principal to release, drop or mark read.
+    Draft { item: RowItem, what: String },
+    /// A merge or a recovery step: answered with commands for now.
     Notice {
         item: ItemRefView,
         kind: InboxKind,
@@ -236,32 +238,40 @@ pub enum InboxEntry {
 /// A comment that mentions a principal, who has not answered it or marked it read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MentionEntry {
-    pub item: Mentioned,
+    pub item: RowItem,
     pub comment: CommentId,
     pub by: String,
     pub text: String,
 }
 
-/// The item a mention is on: a task, or a bundle.
+/// The item a row is about, where it can be of either kind: a task, or a bundle.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Mentioned {
+pub enum RowItem {
     Task(ItemRefView),
     Bundle(view::BundleRefView),
 }
 
-impl Mentioned {
+impl RowItem {
     pub fn id(&self) -> ItemId {
         match self {
-            Mentioned::Task(task) => task.id.into(),
-            Mentioned::Bundle(bundle) => bundle.id.into(),
+            RowItem::Task(task) => task.id.into(),
+            RowItem::Bundle(bundle) => bundle.id.into(),
+        }
+    }
+
+    /// The task, if it is one.
+    pub fn task(&self) -> Option<&ItemRefView> {
+        match self {
+            RowItem::Task(task) => Some(task),
+            RowItem::Bundle(_) => None,
         }
     }
 
     /// The detail that opens the item.
     pub fn detail(&self) -> Detail {
         match self {
-            Mentioned::Task(task) => Detail::Item(task.id),
-            Mentioned::Bundle(bundle) => Detail::Bundle(bundle.id),
+            RowItem::Task(task) => Detail::Item(task.id),
+            RowItem::Bundle(bundle) => Detail::Bundle(bundle.id),
         }
     }
 }
@@ -278,6 +288,7 @@ pub enum InboxKey {
         item: TaskId,
         kind: InboxKind,
     },
+    Draft(ItemId),
     /// The title tells machine faults apart: the machine has one of each.
     MachineFault(String),
     LostPush(CommitId),
@@ -299,6 +310,7 @@ impl InboxEntry {
                 item: item.id,
                 kind: InboxKind::PrincipalReview,
             },
+            InboxEntry::Draft { item, .. } => InboxKey::Draft(item.id()),
             InboxEntry::Notice { item, kind, .. } => InboxKey::Item {
                 item: item.id,
                 kind: *kind,
@@ -616,6 +628,15 @@ fn item_ref(state: &State, id: impl Into<ItemId>) -> Option<ItemRefView> {
         .map(|task| view::item_ref_view(state, task))
 }
 
+fn row_item(state: &State, id: ItemId) -> Option<RowItem> {
+    match state.bundle_id(id) {
+        Some(bundle) => Some(RowItem::Bundle(view::bundle_ref_view(
+            state.bundle(bundle)?,
+        ))),
+        None => item_ref(state, id).map(RowItem::Task),
+    }
+}
+
 /// `coder` for an agent of the principal of `own`, `@bob/coder` for one of another member, `@ada`
 /// for a principal.
 fn who(state: &State, own: DeviceKey, actor: &Actor) -> String {
@@ -651,7 +672,14 @@ fn waiting(
         })
         .collect();
     for entry in inbox {
-        // An entry of the inbox is about an item of the state.
+        if entry.waiting == InboxWaiting::Draft {
+            waiting.extend(row_item(state, entry.item).map(|item| InboxEntry::Draft {
+                item,
+                what: state.what_waits(entry),
+            }));
+            continue;
+        }
+        // Any other entry that holds work up is about a task of the state.
         let Some(item) = item_ref(state, entry.item) else {
             continue;
         };
@@ -686,13 +714,14 @@ fn waiting(
                 stale,
                 reason,
             },
-            InboxWaiting::Recovery { .. } | InboxWaiting::Draft => InboxEntry::Notice {
+            InboxWaiting::Recovery { .. } => InboxEntry::Notice {
                 kind: entry.waiting.kind(),
                 what: state.what_waits(entry),
                 item,
             },
-            // Information, not something that holds work up: listed by `mentions`.
-            InboxWaiting::Mention { .. } => continue,
+            // A draft is taken in above. A mention is information, not something that holds work
+            // up: listed by `mentions`.
+            InboxWaiting::Draft | InboxWaiting::Mention { .. } => continue,
         });
     }
     waiting.extend(
@@ -784,13 +813,7 @@ fn mentions(
             let InboxWaiting::Mention { comment } = entry.waiting else {
                 return None;
             };
-            let item = match (state.task_id(entry.item), state.bundle_id(entry.item)) {
-                (Some(_), _) => Mentioned::Task(item_ref(state, entry.item)?),
-                (None, Some(bundle)) => {
-                    Mentioned::Bundle(view::bundle_ref_view(state.bundle(bundle)?))
-                }
-                (None, None) => return None,
-            };
+            let item = row_item(state, entry.item)?;
             let (by, text) = event(EventId::from(comment))
                 .map(|event| {
                     // A mention is a comment; anything else has no text to quote.
@@ -1139,6 +1162,7 @@ impl InboxEntry {
             InboxEntry::Blocker { item, comment, .. } => Some((item.id, *comment)),
             InboxEntry::Permission { .. }
             | InboxEntry::Review { .. }
+            | InboxEntry::Draft { .. }
             | InboxEntry::Notice { .. }
             | InboxEntry::MachineFault { .. }
             | InboxEntry::LostPush { .. }
@@ -1154,6 +1178,7 @@ impl InboxEntry {
             InboxEntry::Review { item, commit, .. } => Some((item.id, *commit)),
             InboxEntry::Permission { .. }
             | InboxEntry::Blocker { .. }
+            | InboxEntry::Draft { .. }
             | InboxEntry::Notice { .. }
             | InboxEntry::MachineFault { .. }
             | InboxEntry::LostPush { .. }
@@ -1164,13 +1189,9 @@ impl InboxEntry {
     }
 
     /// The draft of an agent this is, if it is one.
-    pub fn draft(&self) -> Option<TaskId> {
+    pub fn draft(&self) -> Option<ItemId> {
         match self {
-            InboxEntry::Notice {
-                item,
-                kind: InboxKind::Draft,
-                ..
-            } => Some(item.id),
+            InboxEntry::Draft { item, .. } => Some(item.id()),
             InboxEntry::Permission { .. }
             | InboxEntry::Blocker { .. }
             | InboxEntry::Review { .. }
@@ -1203,6 +1224,7 @@ impl InboxEntry {
             }),
             InboxEntry::Blocker { .. }
             | InboxEntry::Review { .. }
+            | InboxEntry::Draft { .. }
             | InboxEntry::Notice { .. }
             | InboxEntry::MachineFault { .. }
             | InboxEntry::LostPush { .. }

@@ -6,7 +6,7 @@ use crate::brief::speaker;
 use crate::event::{CommentKind, DraftRead, EventBody, MentionsRead};
 use crate::id::{CommentId, HashId, ItemId, SessionId, TaskId};
 use crate::identity::{Actor, PrincipalKey};
-use crate::item::{Item, Task, TaskEntry, TaskState};
+use crate::item::{Bundle, BundleState, Item, TaskState};
 use crate::policy::ReviewStep;
 use crate::recovery::Recovery;
 use crate::refs::Token;
@@ -41,7 +41,8 @@ pub enum Waiting {
     Mention { comment: CommentId },
     /// An agent of the principal created the item as a draft, and no principal has acted on it
     /// since: opening, editing, commenting on or cancelling it takes it out of the inbox, and so does
-    /// the principal marking it read, which leaves it a draft.
+    /// the principal marking it read, which leaves it a draft. A draft task in a draft bundle that
+    /// an agent of the principal created does not wait by itself: the bundle stands for it.
     Draft,
 }
 
@@ -167,7 +168,7 @@ impl Waiting {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InboxEntry {
-    /// The task, or for a mention also the bundle, it waits on.
+    /// The task, or for a mention or a draft also the bundle, that waits.
     pub item: ItemId,
     pub waiting: Waiting,
 }
@@ -295,12 +296,12 @@ impl State {
                 ));
             }
         }
-        for item in self.live_tasks() {
-            if draft_waits(item, principal) {
+        for item in self.live_items() {
+            if self.draft_waits(item, principal) {
                 entries.push((
                     item.updated(),
                     InboxEntry {
-                        item: item.id().into(),
+                        item: item.id(),
                         waiting: Waiting::Draft,
                     },
                 ));
@@ -325,22 +326,45 @@ impl State {
         let live = self
             .item(item)
             .filter(|item| item.archived_at().is_none())?;
-        let draft_waits = self
-            .task_id(item)
-            .and_then(|task| self.task_including_archived(task))
-            .is_some_and(|task| draft_waits(task, principal));
+        let draft_waits = self.draft_waits(live, principal);
         let newest_mention = self.waiting_mentions(live, principal).last().copied();
         Unread::new(draft_waits, newest_mention)
     }
+
+    /// Whether `item` is a draft of an agent of `principal` that no principal has acted on and
+    /// `principal` has not marked read, and that no bundle stands for.
+    fn draft_waits(&self, item: &Item, principal: PrincipalKey) -> bool {
+        by_agent_of(item, principal)
+            && item.principal_touched().is_none()
+            && !item.draft_read_by(principal)
+            && self.is_draft_on_its_own(item.id(), principal)
+    }
+
+    /// Whether `item` is a draft, and not a task in a draft bundle of an agent of `principal`.
+    /// Such a bundle was put before the principal with all it holds, and nothing in it starts until
+    /// they open it: its draft tasks wait by themselves once it is no draft any more.
+    fn is_draft_on_its_own(&self, item: ItemId, principal: PrincipalKey) -> bool {
+        let is_draft = |bundle: &Bundle| bundle.state() == BundleState::Draft;
+        match self.task_id(item) {
+            Some(task) => self.task_including_archived(task).is_some_and(|task| {
+                task.state() == TaskState::Draft
+                    && !self.bundle_of(task).is_some_and(|bundle| {
+                        is_draft(bundle)
+                            && bundle.item().archived_at().is_none()
+                            && by_agent_of(bundle.item(), principal)
+                    })
+            }),
+            None => self
+                .bundle_id(item)
+                .and_then(|bundle| self.bundle(bundle))
+                .is_some_and(is_draft),
+        }
+    }
 }
 
-/// Whether `task` is a draft of an agent of `principal` that no principal has acted on and
-/// `principal` has not marked read.
-fn draft_waits(task: &Task, principal: PrincipalKey) -> bool {
-    task.state() == TaskState::Draft
-        && matches!(task.author(), Actor::Agent { agent, .. } if agent.principal == principal)
-        && task.item().principal_touched().is_none()
-        && !task.item().draft_read_by(principal)
+/// Whether an agent of `principal` created `item`.
+fn by_agent_of(item: &Item, principal: PrincipalKey) -> bool {
+    matches!(item.author(), Actor::Agent { agent, .. } if agent.principal == principal)
 }
 
 /// [`State::waiting_mentions`], with the mentions resolved by `resolver`, which is costly to build
@@ -459,18 +483,19 @@ impl State {
             }
             Waiting::Draft => {
                 let by = self
-                    .task_id(entry.item)
-                    .and_then(|task| self.task(task))
-                    .and_then(|item| match item {
-                        TaskEntry::Live(item) => Some(speaker(self, item.author())),
-                        TaskEntry::Archived(_) => None,
-                    })
-                    .unwrap_or_else(|| "an agent".to_string());
+                    .item(entry.item)
+                    .filter(|item| item.archived_at().is_none())
+                    .map_or_else(
+                        || "an agent".to_string(),
+                        |item| speaker(self, item.author()),
+                    );
+                let item = entry.item.short();
+                let (kind, releases) = match self.bundle_id(entry.item) {
+                    Some(_) => ("bundle", "release its tasks"),
+                    None => ("task", "release it"),
+                };
                 format!(
-                    "drafted by {by}: release it with `wf task open {}`, edit it, cancel it with `wf task cancel {}`, or mark it read with `wf inbox read {}`",
-                    entry.item.short(),
-                    entry.item.short(),
-                    entry.item.short()
+                    "drafted by {by}: {releases} with `wf {kind} open {item}`, edit it, cancel it with `wf {kind} cancel {item}`, or mark it read with `wf inbox read {item}`"
                 )
             }
         }

@@ -1,8 +1,8 @@
 //! The inbox per principal: with the founder `@ada` and the member `@grace`, each sees what waits
 //! on them.
 
-use crate::event::{Change, Event, EventBody};
-use crate::id::{CommentId, SessionId, TaskId};
+use crate::event::{BundleChange, Change, Event, EventBody};
+use crate::id::{BundleId, CommentId, HashId, ItemId, SessionId, TaskId};
 use crate::identity::{Actor, PrincipalKey};
 use crate::inbox::{InboxKind, Unread, Waiting};
 use crate::item::TaskEntry;
@@ -75,6 +75,22 @@ impl Scene {
             .into_iter()
             .map(|entry| (self.state.task_id(entry.item).unwrap(), entry.waiting))
             .collect()
+    }
+
+    /// What waits on `principal`, on tasks and bundles.
+    fn waiting_items(&self, principal: PrincipalKey) -> Vec<(ItemId, Waiting)> {
+        self.state
+            .inbox(principal)
+            .into_iter()
+            .map(|entry| (entry.item, entry.waiting))
+            .collect()
+    }
+
+    /// A draft bundle that `@ada`'s agent creates.
+    fn bundle_by_agent(&mut self, session: SessionId) -> BundleId {
+        self.by_agent(session, create_bundle("plan", BundleState::Draft))
+            .id()
+            .into()
     }
 
     fn mentions(&self, principal: PrincipalKey) -> Vec<CommentId> {
@@ -315,7 +331,7 @@ fn a_draft_is_marked_read_only_by_a_principal_who_has_seen_it() {
 #[test]
 fn a_mention_on_a_bundle_waits_until_the_principal_acts_on_the_bundle() {
     let mut scene = Scene::new();
-    let bundle: crate::id::BundleId = scene
+    let bundle: BundleId = scene
         .by_ada(create_bundle("plan", BundleState::Draft))
         .id()
         .into();
@@ -339,4 +355,118 @@ fn a_mention_on_a_bundle_waits_until_the_principal_acts_on_the_bundle() {
         on_bundle(&scene).is_empty(),
         "moving the bundle is acting on it"
     );
+}
+
+#[test]
+fn a_draft_bundle_waits_on_the_principal_of_the_agent_that_created_it_until_they_act_on_it() {
+    let acts: [fn(BundleId) -> EventBody; 4] = [
+        |bundle| bundle_moved(bundle, BundleState::Open),
+        |bundle| bundle_moved(bundle, BundleState::Cancelled),
+        |bundle| edit_bundle(bundle, BundleChange::Title("clearer".into())),
+        |bundle| comment(bundle, "split it further"),
+    ];
+    for act in acts {
+        let mut scene = Scene::new();
+        let task = scene.item(create("work"));
+        let session = scene.start(task);
+        let bundle = scene.bundle_by_agent(session);
+        scene.by_ada(create_bundle("her own plan", BundleState::Draft));
+
+        let drafts = [(ItemId::from(bundle), Waiting::Draft)];
+        assert_eq!(
+            scene.waiting_items(scene.ada()),
+            drafts,
+            "a principal's own draft bundle does not wait"
+        );
+        assert!(scene.waiting_items(scene.grace()).is_empty());
+        let what = scene.state.what_waits(&scene.state.inbox(scene.ada())[0]);
+        for command in ["wf bundle open", "wf bundle cancel", "wf inbox read"] {
+            let command = format!("`{command} {}`", bundle.short());
+            assert!(what.contains(&command), "{command} in {what}");
+        }
+        assert!(what.starts_with("drafted by @"), "{what}");
+
+        scene.by_agent(session, comment(bundle, "one more thought"));
+        assert_eq!(scene.waiting_items(scene.ada()), drafts);
+        scene.by_ada(act(bundle));
+        assert!(scene.waiting_items(scene.ada()).is_empty());
+    }
+}
+
+#[test]
+fn a_draft_bundle_marked_read_leaves_the_inbox_and_stays_a_draft() {
+    let mut scene = Scene::new();
+    let task = scene.item(create("work"));
+    let session = scene.start(task);
+    let bundle = scene.bundle_by_agent(session);
+    let unread = |scene: &Scene| scene.state.unread(bundle.into(), scene.ada());
+    assert_eq!(unread(&scene), Some(Unread::Draft));
+    scene.by_ada(draft_read(bundle));
+    assert_eq!(unread(&scene), None);
+    assert!(scene.waiting_items(scene.ada()).is_empty());
+    assert_eq!(
+        scene.state.bundle(bundle).unwrap().state(),
+        BundleState::Draft
+    );
+}
+
+#[test]
+fn draft_tasks_in_an_agents_draft_bundle_wait_as_the_bundle_until_it_leaves_draft() {
+    for released in [BundleState::Open, BundleState::Cancelled] {
+        let mut scene = Scene::new();
+        let task = scene.item(create("work"));
+        let session = scene.start(task);
+        let bundle = scene.bundle_by_agent(session);
+        let draft: TaskId = scene
+            .by_agent(session, create_in("first part", TaskState::Draft))
+            .id()
+            .into();
+        scene.by_agent(session, put_in_bundle(draft, Some(bundle)));
+
+        assert_eq!(
+            scene.waiting_items(scene.ada()),
+            [(bundle.into(), Waiting::Draft)],
+            "one entry for the bundle and what it holds"
+        );
+        assert_eq!(scene.state.unread(draft.into(), scene.ada()), None);
+        scene.by_ada(draft_read(bundle));
+        assert!(
+            scene.waiting_items(scene.ada()).is_empty(),
+            "reading the bundle does not bring up each of its tasks"
+        );
+        scene.by_ada(bundle_moved(bundle, released));
+        assert_eq!(
+            scene.waiting_items(scene.ada()),
+            [(draft.into(), Waiting::Draft)],
+            "once the bundle is {released}, its drafts wait by themselves"
+        );
+    }
+}
+
+#[test]
+fn a_draft_task_waits_by_itself_when_its_draft_bundle_does_not_wait_on_the_same_principal() {
+    let mut scene = Scene::new();
+    let task = scene.item(create("work"));
+    let session = scene.start(task);
+    let bundles: [BundleId; 2] = [
+        scene
+            .by_ada(create_bundle("her own plan", BundleState::Draft))
+            .id()
+            .into(),
+        scene
+            .by_grace(create_bundle("a member's plan", BundleState::Draft))
+            .id()
+            .into(),
+    ];
+    let draft: TaskId = scene
+        .by_agent(session, create_in("found on the way", TaskState::Draft))
+        .id()
+        .into();
+    for bundle in bundles {
+        scene.by_agent(session, put_in_bundle(draft, Some(bundle)));
+        assert_eq!(
+            scene.waiting_items(scene.ada()),
+            [(draft.into(), Waiting::Draft)]
+        );
+    }
 }
