@@ -132,6 +132,7 @@ session that is open.
 | `enter`, `l`, `→` | open; on an item, its session; on a session, the diff of its item |
 | `esc`, `h`, `←` | go back |
 | `ctrl+o` | back to where you followed a link |
+| `ctrl+h`, `ctrl+l` | scroll the first table on screen that is wider than its view to the left, right; see [Wide tables](#wide-tables) |
 | `H`, `L` (or `shift ←/→`) | only the list, both, or only the detail, in a wide window |
 | `a` / `d` | allow / deny a permission request. `a` opens a request that is not on screen in full, at the top of its item, and allows it from there; `d` denies at once on its row of the Now tab |
 | `r` / `R` | answer a blocker in the footer / in `$EDITOR` |
@@ -185,6 +186,20 @@ open`, `draft`, `done` and `cancel` do), `p` sets its priority, `e` edits its ti
 `$EDITOR`, `E` opens its edit menu, `c` comments on it and `A` archives it once it is done or
 cancelled. An archived bundle still lists above the tasks that are in it, marked `archived`.
 
+### Wide tables
+
+A markdown table wider than the detail or transcript it is in keeps each row on one line and scrolls
+sideways, while the text around it stays where it is. A dim `‹` or `›` beside its rows says that it
+goes on to that side. The sideways wheel (or a trackpad) scrolls the table under the pointer, and
+`ctrl+l` and `ctrl+h` scroll the first such table on screen; scroll down until it is the first to
+reach another one. Links in it can be clicked wherever they show, and a selection copies the part of
+the rows that is on screen. On the Log tab, as in `wf task show`, a table wraps inside its cells
+instead.
+
+Some terminals send `ctrl+h` for backspace; there backspace also scrolls a table to the left while
+no text is being typed. A multiplexer that uses `ctrl+h` and `ctrl+l` to switch panes keeps them for
+itself, and the wheel remains.
+
 ### Changing several items
 
 On the Items tab, `space` marks the item under the cursor, and `J` / `K` (or `shift ↑/↓`) mark the
@@ -219,7 +234,8 @@ header of their file, outdated, with the lines they quote.
 
 ### Mouse
 
-The wheel scrolls what is under the pointer, also while you write in the footer. A click picks a tab
+The wheel scrolls what is under the pointer, also while you write in the footer; sideways it scrolls
+a [table too wide](#wide-tables) for its view. A click picks a tab
 or an entry, and a second click opens it. `#item`, `@you/agent`, sessions and commits are links. A
 link opens in place of the detail it is in, so the breadcrumb at the top of a detail shows only the
 way along `l`: item, session, diff. `esc` goes back along that way and `ctrl+o` back to where the link
