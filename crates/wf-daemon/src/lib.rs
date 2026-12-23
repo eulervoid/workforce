@@ -92,7 +92,7 @@ where
 pub enum DaemonError {
     #[error("a daemon is already listening on {0}")]
     AlreadyRunning(PathBuf),
-    #[error("socket {path}: {source}")]
+    #[error("socket {path}")]
     Socket {
         path: PathBuf,
         #[source]
@@ -113,7 +113,7 @@ pub enum DaemonError {
     /// Why each device the invite names could not let this one join.
     #[error("could not join through any device of the invite: {0}")]
     JoinFailed(String),
-    #[error("{path}: {source}")]
+    #[error("{path}")]
     Io {
         path: PathBuf,
         #[source]

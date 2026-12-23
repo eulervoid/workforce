@@ -46,7 +46,7 @@ const PRINCIPAL_KEY_FILE: &str = "principal.key";
 pub enum DataDirError {
     #[error("HOME is not set")]
     NoHome,
-    #[error("{path}: {source}")]
+    #[error("{path}")]
     Io {
         path: PathBuf,
         #[source]

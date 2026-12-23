@@ -105,17 +105,17 @@ pub struct CommandRun {
 pub enum CommandError {
     #[error("the command `{0}` is empty")]
     Empty(CommandName),
-    #[error("cannot check the tree out: {0}")]
+    #[error("cannot check the tree out")]
     Vcs(#[from] VcsError),
     #[error("commands run in Fence on this machine, but `fence` is not on PATH")]
     NoFence,
-    #[error("{path}: {source}")]
+    #[error("{path}")]
     Io {
         path: PathBuf,
         #[source]
         source: std::io::Error,
     },
-    #[error("a background task did not finish: {0}")]
+    #[error("a background task did not finish")]
     Task(#[source] tokio::task::JoinError),
 }
 
