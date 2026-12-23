@@ -62,6 +62,26 @@ impl std::str::FromStr for FileLine {
     }
 }
 
+/// What `wf blame` is asked about.
+#[derive(Clone, Debug)]
+pub enum Blamed {
+    Line(FileLine),
+    /// What git takes for a commit: a hash, the start of one, a branch.
+    Commit(String),
+}
+
+impl std::str::FromStr for Blamed {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        if text.contains(':') {
+            text.parse().map(Self::Line)
+        } else {
+            Ok(Self::Commit(text.to_owned()))
+        }
+    }
+}
+
 /// How the commands are grouped in `wf --help`, a blank line between groups. Clap lists
 /// subcommands in one flat block.
 const COMMAND_GROUPS: &[&[&str]] = &[
@@ -147,15 +167,18 @@ pub enum Command {
     /// Plan, run and follow tasks as one: bundles.
     #[command(subcommand)]
     Bundle(BundleCommand),
-    /// Tell why a line of code is there: the task, the reports and the conversation behind it.
+    /// Tell why a line of code is there, or which task a commit came from.
     ///
     /// Goes from the line's commit to the task that brought it in, to the reports of the session
     /// that wrote it, and to the passage of the session's transcript where it was written. Says
     /// how far it got when it cannot tell all of it.
+    ///
+    /// For code that is no longer there, give a commit that had or removed it, as `git log --
+    /// <file>` lists them: it tells the task that brought the commit in, and the reports.
     Blame {
-        /// The line, such as `src/main.rs:42`, in the file as it is in the checkout.
-        #[arg(value_name = "FILE:LINE")]
-        at: FileLine,
+        /// A line, such as `src/main.rs:42`, in the file as it is in the checkout; or a commit.
+        #[arg(value_name = "FILE:LINE|COMMIT")]
+        blamed: Blamed,
     },
     /// Comment on an item: a task or a bundle.
     ///

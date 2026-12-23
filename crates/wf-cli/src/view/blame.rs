@@ -1,4 +1,4 @@
-//! Why a line is there, as `wf blame` shows it.
+//! Why a line is there, or where a commit came from, as `wf blame` shows it.
 
 use jiff::Timestamp;
 use serde::Serialize;
@@ -13,8 +13,8 @@ pub struct BlameView {
     pub line: u32,
     pub text: String,
     /// The commit that wrote the line; `None` while no commit has it.
-    pub commit: Option<BlamedCommitView>,
-    pub origin: LineOriginView,
+    pub commit: Option<LineCommitView>,
+    pub origin: OriginView,
     /// The task the line was written for, when the log knows it.
     pub task: Option<BlamedTaskView>,
     /// The work sessions of the task that may have written the line, the oldest first: the one that
@@ -27,41 +27,53 @@ pub struct BlameView {
     pub not_found_in: Vec<NotFoundView>,
 }
 
+/// Where a commit came from.
+#[derive(Serialize)]
+pub struct CommitOriginView {
+    pub commit: BlamedCommitView,
+    pub origin: OriginView,
+    /// The task the commit was made for, when the log knows it.
+    pub task: Option<BlamedTaskView>,
+    /// The work sessions of the task that may have made it, the oldest first.
+    pub sessions: Vec<BlamedSessionView>,
+}
+
+/// The commit that wrote a line.
+#[derive(Serialize)]
+pub struct LineCommitView {
+    #[serde(flatten)]
+    pub commit: BlamedCommitView,
+    /// The path the file had in the commit.
+    pub path: String,
+}
+
 #[derive(Serialize)]
 pub struct BlamedCommitView {
     pub id: String,
     pub summary: String,
     pub author: String,
     pub at: Timestamp,
-    /// The path the file had in the commit.
-    pub path: String,
 }
 
-/// How the line's commit came in, which says how far wf can tell why it is there.
+/// How a commit came in, which says how far wf can tell why it was made.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-pub enum LineOriginView {
+pub enum OriginView {
+    /// No commit has the line yet.
     Uncommitted,
     /// It is on the branch of the task, which is not merged yet.
     InProgress,
     /// It came in with the work of the task, merged as `merge`.
-    Merged {
-        merge: String,
-    },
-    /// The merge of the task itself changed the line, not the work it merged.
-    ChangedByMerge {
-        merge: String,
-    },
+    Merged { merge: String },
+    /// The commit is the merge of the task, so what it changed is not from the work it merged.
+    ChangedByMerge { merge: String },
     /// A target has the commit, but no merge of a task brought it in: it was made outside wf.
     OutsideWf,
     /// No target and no branch of a task has the commit on this device.
     NotInTarget,
     /// The commit came in right before `merge`, of `task`, and may be one of its commits
     /// rebased, but the work that was reviewed is not on this device to compare it with.
-    MaybeRebased {
-        task: TaskId,
-        merge: String,
-    },
+    MaybeRebased { task: TaskId, merge: String },
 }
 
 #[derive(Serialize)]

@@ -1,4 +1,4 @@
-//! `wf blame`: from a line of code to the task it was written for, the reports of the session
+//! `wf blame`: from a line of code, or a commit, to the task it was written for, the reports of the session
 //! that wrote it and the passage of its transcript. All of it is computed when asked, from git,
 //! the log, and the transcripts and snapshots on the device of each session.
 
@@ -15,19 +15,22 @@ use wf_core::id::{CommentId, HashId, SessionId, TaskId};
 use wf_core::identity::DeviceKey;
 use wf_core::item::Task;
 use wf_core::policy::BranchName;
+use wf_core::remedy::Remedy;
 use wf_core::session::{CommitId, GitOid, Session, SessionRole};
 use wf_core::state::State;
 use wf_daemon::proto::{ChangesDiff, TranscriptCopy};
 use wf_net::ChangesAnswer;
 use wf_vcs::diff::FileDiff;
-use wf_vcs::{BlamedLine, CommittedLine, GitCli, VcsError};
+use wf_vcs::{Arrival, BlamedLine, CommitSummary, CommittedLine, GitCli, VcsError};
 
 use crate::cli::FileLine;
+use crate::report::advised;
 use crate::session::transcript_path;
 use crate::transcript::Thinking;
 use crate::view::{
-    BlameView, BlamedCommitView, BlamedSessionView, BlamedTaskView, LineOriginView, NotFoundView,
-    PassageView, ReportKind, ReportView, SaidKind, SaidView, WhyNotFound, timestamp, timestamp_ms,
+    BlameView, BlamedCommitView, BlamedSessionView, BlamedTaskView, CommitOriginView,
+    LineCommitView, NotFoundView, OriginView, PassageView, ReportKind, ReportView, SaidKind,
+    SaidView, WhyNotFound, timestamp, timestamp_ms,
 };
 use crate::workspace::Workspace;
 pub(crate) use passage::ReadTranscript;
@@ -39,9 +42,8 @@ use search::{Next, Outcome, Search};
 const COPY_TIMEOUT: Duration = Duration::from_secs(60);
 const COPY_INTERVAL: Duration = Duration::from_millis(100);
 
-/// What the commit of a line came in with.
-enum LineOrigin {
-    Uncommitted,
+/// What a commit came in with.
+enum Origin {
     InProgress {
         task: TaskId,
     },
@@ -63,31 +65,28 @@ enum LineOrigin {
     },
 }
 
-impl LineOrigin {
+impl Origin {
     fn task(&self) -> Option<TaskId> {
         match self {
             Self::InProgress { task }
             | Self::Merged { task, .. }
             | Self::ChangedByMerge { task, .. } => Some(*task),
-            Self::Uncommitted | Self::OutsideWf | Self::NotInTarget | Self::MaybeRebased { .. } => {
-                None
-            }
+            Self::OutsideWf | Self::NotInTarget | Self::MaybeRebased { .. } => None,
         }
     }
 
-    fn view(&self) -> LineOriginView {
+    fn view(&self) -> OriginView {
         match self {
-            Self::Uncommitted => LineOriginView::Uncommitted,
-            Self::InProgress { .. } => LineOriginView::InProgress,
-            Self::Merged { merge, .. } => LineOriginView::Merged {
+            Self::InProgress { .. } => OriginView::InProgress,
+            Self::Merged { merge, .. } => OriginView::Merged {
                 merge: merge.to_string(),
             },
-            Self::ChangedByMerge { merge, .. } => LineOriginView::ChangedByMerge {
+            Self::ChangedByMerge { merge, .. } => OriginView::ChangedByMerge {
                 merge: merge.to_string(),
             },
-            Self::OutsideWf => LineOriginView::OutsideWf,
-            Self::NotInTarget => LineOriginView::NotInTarget,
-            Self::MaybeRebased { task, merge } => LineOriginView::MaybeRebased {
+            Self::OutsideWf => OriginView::OutsideWf,
+            Self::NotInTarget => OriginView::NotInTarget,
+            Self::MaybeRebased { task, merge } => OriginView::MaybeRebased {
                 task: *task,
                 merge: merge.to_string(),
             },
@@ -109,7 +108,7 @@ pub(crate) fn blame(
                 line: at.line.get(),
                 text,
                 commit: None,
-                origin: LineOrigin::Uncommitted.view(),
+                origin: OriginView::Uncommitted,
                 task: None,
                 sessions: Vec::new(),
                 passage: None,
@@ -119,36 +118,17 @@ pub(crate) fn blame(
         BlamedLine::Committed(line) => line,
     };
     let origin = origin(workspace, directory, line.commit)?;
-    let task = origin
-        .task()
-        .and_then(|task| state.task_including_archived(task));
-    // The sessions that can have written it, the oldest first.
-    let mut sessions: Vec<&Session> = task.map_or_else(Vec::new, |task| {
-        state
-            .sessions_of(task.id())
-            .filter(|session| session.role() == SessionRole::Work)
-            .filter(|session| match origin {
-                LineOrigin::Merged { at, .. } => session.started().hlc < at,
-                LineOrigin::Uncommitted
-                | LineOrigin::InProgress { .. }
-                | LineOrigin::ChangedByMerge { .. }
-                | LineOrigin::OutsideWf
-                | LineOrigin::NotInTarget
-                | LineOrigin::MaybeRebased { .. } => true,
-            })
-            .collect()
-    });
-    sessions.sort_by_key(|session| session.started());
+    let task = task_of(state, &origin);
+    let mut sessions = task.map_or_else(Vec::new, |task| work_sessions(state, task, &origin));
     let searched = match origin {
-        LineOrigin::Merged { task, .. } | LineOrigin::InProgress { task } => {
+        Origin::Merged { task, .. } | Origin::InProgress { task } => {
             Searches::new(workspace, task).search(&line, &sessions)
         }
         // The line is not from a session, or from none the log tells.
-        LineOrigin::Uncommitted
-        | LineOrigin::ChangedByMerge { .. }
-        | LineOrigin::OutsideWf
-        | LineOrigin::NotInTarget
-        | LineOrigin::MaybeRebased { .. } => Searched::default(),
+        Origin::ChangedByMerge { .. }
+        | Origin::OutsideWf
+        | Origin::NotInTarget
+        | Origin::MaybeRebased { .. } => Searched::default(),
     };
     if let Some(passage) = &searched.passage {
         sessions.retain(|session| session.id() == passage.session);
@@ -157,20 +137,19 @@ pub(crate) fn blame(
         file: at.file.display().to_string(),
         line: at.line.get(),
         text: line.text().to_owned(),
-        commit: Some(BlamedCommitView {
-            id: line.commit.to_string(),
-            summary: line.summary.clone(),
-            author: line.author.clone(),
-            at: timestamp_ms(u64::try_from(line.author_time).unwrap_or(0) * 1000),
+        commit: Some(LineCommitView {
+            commit: commit_view(
+                line.commit,
+                CommitSummary {
+                    summary: line.summary.clone(),
+                    author: line.author.clone(),
+                    author_time: line.author_time,
+                },
+            ),
             path: line.path.clone(),
         }),
         origin: origin.view(),
-        task: task.map(|task| BlamedTaskView {
-            id: task.id(),
-            title: task.title().to_owned(),
-            state: task.state().name().to_owned(),
-            archived: task.item().archived_at().is_some(),
-        }),
+        task: task.map(task_view),
         sessions: match task {
             Some(task) => session_views(workspace, task, &sessions)?,
             None => Vec::new(),
@@ -180,10 +159,85 @@ pub(crate) fn blame(
     })
 }
 
+/// What the commit `revision` names came in with: in the checkout around `directory`, or in wf's
+/// repository when the checkout does not have it.
+pub(crate) fn blame_commit(
+    workspace: &Workspace,
+    directory: &Path,
+    revision: &str,
+) -> anyhow::Result<CommitOriginView> {
+    let state = workspace.state();
+    let mut found = None;
+    for git in [GitCli::open(directory)?, workspace.repository()?] {
+        if let Some(commit) = git.find_commit(revision)? {
+            found = Some((commit, git.commit_summary(commit)?));
+            break;
+        }
+    }
+    let Some((commit, summary)) = found else {
+        return Err(advised(
+            format!("`{revision}` names no commit, here or in wf's repository"),
+            Remedy::new("give a commit, or a file and a line, such as `src/main.rs:42`"),
+        ));
+    };
+    let origin = origin(workspace, directory, commit)?;
+    let task = task_of(state, &origin);
+    Ok(CommitOriginView {
+        commit: commit_view(commit, summary),
+        origin: origin.view(),
+        task: task.map(task_view),
+        sessions: match task {
+            Some(task) => session_views(workspace, task, &work_sessions(state, task, &origin))?,
+            None => Vec::new(),
+        },
+    })
+}
+
+fn task_of<'a>(state: &'a State, origin: &Origin) -> Option<&'a Task> {
+    state.task_including_archived(origin.task()?)
+}
+
+/// The sessions of `task` that can have written what came in with `origin`, the oldest first.
+fn work_sessions<'a>(state: &'a State, task: &Task, origin: &Origin) -> Vec<&'a Session> {
+    let mut sessions: Vec<_> = state
+        .sessions_of(task.id())
+        .filter(|session| session.role() == SessionRole::Work)
+        .filter(|session| match origin {
+            Origin::Merged { at, .. } | Origin::ChangedByMerge { at, .. } => {
+                session.started().hlc < *at
+            }
+            Origin::InProgress { .. }
+            | Origin::OutsideWf
+            | Origin::NotInTarget
+            | Origin::MaybeRebased { .. } => true,
+        })
+        .collect();
+    sessions.sort_by_key(|session| session.started());
+    sessions
+}
+
+fn commit_view(id: CommitId, commit: CommitSummary) -> BlamedCommitView {
+    BlamedCommitView {
+        id: id.to_string(),
+        summary: commit.summary,
+        author: commit.author,
+        at: timestamp_ms(u64::try_from(commit.author_time).unwrap_or(0) * 1000),
+    }
+}
+
+fn task_view(task: &Task) -> BlamedTaskView {
+    BlamedTaskView {
+        id: task.id(),
+        title: task.title().to_owned(),
+        state: task.state().name().to_owned(),
+        archived: task.item().archived_at().is_some(),
+    }
+}
+
 /// What `commit` came in with, as the log and wf's repository tell. The branches of tasks are
 /// looked for in the checkout around `directory` too: the agent of a session has commits there
 /// that wf's repository does not have yet.
-fn origin(workspace: &Workspace, directory: &Path, commit: CommitId) -> anyhow::Result<LineOrigin> {
+fn origin(workspace: &Workspace, directory: &Path, commit: CommitId) -> anyhow::Result<Origin> {
     let state = workspace.state();
     let git = workspace.repository()?;
     let mut arrivals = Vec::new();
@@ -194,28 +248,25 @@ fn origin(workspace: &Workspace, directory: &Path, commit: CommitId) -> anyhow::
             Err(VcsError::NoBranch(_)) => continue,
             Err(error) => return Err(error.into()),
         };
-        if let Some(brought_in) = git.brought_in_by(commit, head)? {
-            arrivals.push(Arrival { brought_in, head });
+        if let Some(arrival) = git.arrival(commit, head)? {
+            arrivals.push((target, arrival));
         }
     }
     // Where the commit was made on a target itself, a merge that has it in another target only
     // carried it there, as that of a task that took `main` into `release`.
-    if arrivals.iter().any(|arrival| arrival.brought_in == commit) {
-        arrivals.retain(|arrival| arrival.brought_in == commit);
+    if arrivals.iter().any(|(_, arrival)| arrival.is_on_line()) {
+        arrivals.retain(|(_, arrival)| arrival.is_on_line());
     }
     let merges = merges(state);
     let origins = arrivals
         .iter()
-        .map(|arrival| origin_in_target(&git, &merges, commit, arrival))
+        .map(|(target, arrival)| origin_in_target(&git, &merges, commit, target, arrival))
         .collect::<anyhow::Result<Vec<_>>>()?;
     // Of the merges of tasks that have it, the first brought it in and later ones carried it on.
     let origin = origins.into_iter().min_by_key(|origin| match origin {
-        LineOrigin::Merged { at, .. } | LineOrigin::ChangedByMerge { at, .. } => (0, Some(*at)),
-        LineOrigin::MaybeRebased { .. } => (1, None),
-        LineOrigin::Uncommitted
-        | LineOrigin::InProgress { .. }
-        | LineOrigin::OutsideWf
-        | LineOrigin::NotInTarget => (2, None),
+        Origin::Merged { at, .. } | Origin::ChangedByMerge { at, .. } => (0, Some(*at)),
+        Origin::MaybeRebased { .. } => (1, None),
+        Origin::InProgress { .. } | Origin::OutsideWf | Origin::NotInTarget => (2, None),
     });
     if let Some(origin) = origin {
         return Ok(origin);
@@ -225,11 +276,7 @@ fn origin(workspace: &Workspace, directory: &Path, commit: CommitId) -> anyhow::
         Some(task) => Some(task),
         None => GitCli::open(directory)?.task_with_commit(commit, tasks())?,
     };
-    Ok(
-        on_branch.map_or(LineOrigin::NotInTarget, |task| LineOrigin::InProgress {
-            task,
-        }),
-    )
+    Ok(on_branch.map_or(Origin::NotInTarget, |task| Origin::InProgress { task }))
 }
 
 /// Every branch that work goes into or went into.
@@ -242,104 +289,101 @@ fn targets(state: &State) -> BTreeSet<&BranchName> {
     state.targets().into_keys().chain(merged_into).collect()
 }
 
-/// How a commit got into a target.
-struct Arrival {
-    /// The commit of the target's own line that brought it in, or the commit itself.
-    brought_in: CommitId,
-    /// Where the target is.
-    head: CommitId,
-}
-
-/// What `commit` came into one target with.
+/// What `commit` came into `target` with.
 fn origin_in_target(
     git: &GitCli,
-    merges: &HashMap<CommitId, MergedTask>,
+    merges: &[MergedTask],
     commit: CommitId,
+    target: &BranchName,
     arrival: &Arrival,
-) -> anyhow::Result<LineOrigin> {
-    let Arrival { brought_in, head } = *arrival;
-    if let Some(merged) = merges.get(&brought_in) {
-        return Ok(if brought_in == commit && git.is_merge(commit)? {
-            LineOrigin::ChangedByMerge {
+) -> anyhow::Result<Origin> {
+    let on_line = |merged: &&MergedTask| arrival.line().contains(&merged.commit);
+    // A merge brought in what it has and the target did not have before.
+    let brought_in_by = merges
+        .iter()
+        .filter(|merged| merged.target == target || on_line(merged))
+        .filter(|merged| {
+            let before = merged.onto.or_else(|| arrival.first_parent(merged.commit));
+            arrival.is_in(merged.commit) && before.is_none_or(|before| !arrival.is_in(before))
+        })
+        .min_by_key(|merged| merged.at);
+    if let Some(merged) = brought_in_by {
+        // Work that landed as its commits may end with a merge the agent made.
+        let made_by_merging = merged.commit == commit && merged.reviewed != commit;
+        return Ok(if made_by_merging && git.is_merge(commit)? {
+            Origin::ChangedByMerge {
                 task: merged.task,
-                merge: brought_in,
+                merge: commit,
                 at: merged.at,
             }
         } else {
-            merged.origin(brought_in)
+            merged.origin()
         });
     }
-    if brought_in != commit {
+    if !arrival.is_on_line() {
         // A merge that is not of a task.
-        return Ok(LineOrigin::OutsideWf);
+        return Ok(Origin::OutsideWf);
     }
-    // Of work that landed as its own commits, the log names the last one alone.
-    let next = git
-        .first_parents_after(commit, head)?
-        .into_iter()
-        .find_map(|later| Some((later, merges.get(&later)?)));
-    let Some((merge, merged)) = next else {
-        return Ok(LineOrigin::OutsideWf);
+    // Where the log does not say what a merge went onto, as for a pull request the origin rebased,
+    // it names the last commit alone, and those before it are told by the work that was reviewed.
+    let next = arrival
+        .line()
+        .iter()
+        .find_map(|later| merges.iter().find(|merged| merged.commit == *later));
+    let Some(merged) = next else {
+        return Ok(Origin::OutsideWf);
     };
-    if git.is_merge(merge)? {
-        return Ok(LineOrigin::OutsideWf);
-    }
-    // The daemon put the commits of the work there itself: all since where the target was.
-    if let Some(onto) = merged.onto {
-        return Ok(if git.is_ancestor(commit, onto)? {
-            LineOrigin::OutsideWf
-        } else {
-            merged.origin(merge)
-        });
+    if merged.onto.is_some() || git.is_merge(merged.commit)? {
+        return Ok(Origin::OutsideWf);
     }
     if git.find_commit(&merged.reviewed.to_string())?.is_none() {
-        return Ok(LineOrigin::MaybeRebased {
+        return Ok(Origin::MaybeRebased {
             task: merged.task,
-            merge,
+            merge: merged.commit,
         });
     }
     Ok(if git.is_rebased_from(commit, merged.reviewed)? {
-        merged.origin(merge)
+        merged.origin()
     } else {
-        LineOrigin::OutsideWf
+        Origin::OutsideWf
     })
 }
 
 /// The merge of a task, by what the log records.
-struct MergedTask {
+struct MergedTask<'a> {
     task: TaskId,
     reviewed: CommitId,
+    /// The last commit the target got for it.
+    commit: CommitId,
+    target: &'a BranchName,
     /// Where the target was before, when the daemon merged it.
     onto: Option<CommitId>,
     at: Hlc,
 }
 
-impl MergedTask {
-    fn origin(&self, merge: CommitId) -> LineOrigin {
-        LineOrigin::Merged {
+impl MergedTask<'_> {
+    fn origin(&self) -> Origin {
+        Origin::Merged {
             task: self.task,
-            merge,
+            merge: self.commit,
             at: self.at,
         }
     }
 }
 
-/// The merges the log records, archived tasks' too, by the commit each made in the target.
-fn merges(state: &State) -> HashMap<CommitId, MergedTask> {
+/// The merges the log records, archived tasks' too.
+fn merges(state: &State) -> Vec<MergedTask<'_>> {
     state
         .tasks()
         .filter_map(|task| state.task_including_archived(task.id()))
         .flat_map(|task| {
-            task.merges().map(|merge| {
-                (
-                    merge.commit,
-                    MergedTask {
-                        task: task.id(),
-                        reviewed: merge.reviewed,
-                        onto: merge.onto,
-                        at: merge.merged_at(),
-                    },
-                )
+            task.merges().map(|merge| MergedTask {
+                task: task.id(),
+                reviewed: merge.reviewed,
+                commit: merge.commit,
+                target: &merge.target,
+                onto: merge.onto,
+                at: merge.merged_at(),
             })
         })
         .collect()
