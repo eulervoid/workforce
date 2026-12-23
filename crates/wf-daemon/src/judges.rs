@@ -121,7 +121,7 @@ impl WorkforceJudges {
             Ok(Ok((_, said))) => Ok(answer_in(&said)),
             Ok(Err(error)) => {
                 *judge = None;
-                Err(format!("its session failed: {error}"))
+                Err(format!("its session failed: {}", crate::explain(&error)))
             }
             Err(_) => {
                 *judge = None;
@@ -215,7 +215,10 @@ async fn start_within<W: std::io::Write + Send + 'static>(
 ) -> Result<Conversation, String> {
     match tokio::time::timeout(limit, Conversation::start(launch)).await {
         Ok(Ok(conversation)) => Ok(conversation),
-        Ok(Err(error)) => Err(format!("its session does not start: {error}")),
+        Ok(Err(error)) => Err(format!(
+            "its session does not start: {}",
+            crate::explain(&error)
+        )),
         Err(_) => Err(format!(
             "its session did not start within {}",
             humantime::format_duration(limit)
@@ -277,6 +280,31 @@ mod tests {
         let outcome = start_within(Duration::from_millis(200), launch).await;
         assert!(outcome.is_err_and(|why| why.contains("did not start within")));
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[tokio::test]
+    async fn a_judge_whose_harness_refuses_the_start_says_the_cause() {
+        // It stays until its input closes, so its answer is the only thing that fails the start.
+        let refuse = r#"read -r request
+            id=$(printf '%s' "$request" | sed -E 's/.*"id":("[^"]*"|[0-9]+).*/\1/')
+            printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"no license"}}\n' "$id"
+            while read -r line; do :; done"#;
+        let launch = Launch {
+            agent: wf_harness::AcpAgentConfig::new("sh").arg("-c").arg(refuse),
+            protocol: wf_harness::Protocol::V1,
+            opening: Opening::New,
+            model: None,
+            directory: std::env::temp_dir(),
+            permissions: Arc::new(Permission::Deny),
+            transcript: std::io::sink(),
+            scrubber: Default::default(),
+            silence_limit: Duration::from_secs(60),
+        };
+        let why = start_within(Duration::from_secs(60), launch)
+            .await
+            .err()
+            .expect("the harness refused");
+        assert!(why.contains("no license"), "{why}");
     }
 
     #[test]
