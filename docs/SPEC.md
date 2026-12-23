@@ -2268,8 +2268,8 @@ An agent's `permissions` decide its harness's requests: `deny` refuses, `allow` 
 without a sandbox it is treated as `ask`), and `ask` passes the request through a chain of
 **deciders**, in the machine config's order, until one allows or denies:
 
-* **`rules`** (built in): a command that only runs `wf task show|list|check|path`, `wf bundle
-  show|list`, `wf comment|work|review|inbox|status|log|mentions`, `wf task add --draft` with no flags
+* **`rules`** (built in): a command that only runs `wf task show|list|search|check|path`, `wf bundle
+  show|list`, `wf blame|comment|work|review|inbox|status|log|mentions`, `wf task add --draft` with no flags
   but `--title`, `--body`, `--priority`, `--label`, `--requires`, `--bundle` and `--json` (so `--draft` cannot be
   the value of another flag; `--review` and `--recovery` are passed on, as an agent sets no level), or asks any `wf` command for `--help`, alone or joined by `;` or
   `&&`, optionally piped into `head`, `tail`, `grep`, `rg`, `wc`, `sort`, `uniq`, `cut` or `jq`. A
@@ -2850,6 +2850,11 @@ wf fork [--exclude <device|@member|member key>]... [--new-principal] | fork acce
     maybe a rebased commit, without the reviewed work to compare it with; and per session searched,
     that no snapshot brought the line in, that it has no snapshots, that they left the file out, or
     that its device did not answer or has no transcript. What is known up to there is still shown.
+  * **It runs no program of the checkout,** so an agent may use it without asking (section
+    [Permission requests](#permission-requests)): git runs without the clean filters, `textconv`,
+    fsmonitor and signature program that the config and `.gitattributes` there name, and fetches
+    nothing a partial clone misses. So a file is compared as it is on disk, and in a partial clone
+    a line whose history is not there is an error.
   * **In a session** it works too: transcripts and snapshots of this device are read from disk, and
     the daemon asks for those of another device on behalf of a session as it does for the principal,
     as transcripts are open to every member (section 13).

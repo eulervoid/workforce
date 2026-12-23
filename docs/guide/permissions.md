@@ -69,8 +69,8 @@ it with every request.
 ### `rules`
 
 The built-in rules allow what a session needs to report back: a command that only runs `wf` with
-one of `task show`, `task list`, `task check`, `task path`, `bundle show`, `bundle list`, `comment`, `work`, `review`, `inbox`,
-`status`, `log` and `mentions`, or `wf task add --draft` (a draft waits for you before anything
+one of `task show`, `task list`, `task search`, `task check`, `task path`, `bundle show`,
+`bundle list`, `blame`, `comment`, `work`, `review`, `inbox`, `status`, `log` and `mentions`, or `wf task add --draft` (a draft waits for you before anything
 starts it; `--edit`, `--review` and `--recovery` are passed on), or asks a `wf` command for `--help`, optionally piped into `head`, `tail`, `grep`, `rg`, `wc`, `sort`,
 `uniq`, `cut` or `jq`. Several of these joined by `;` or `&&` are allowed too. Commands that change devices, agents, the policy or permissions are not
 among them, so an agent cannot widen what it may do. Anything the rules do not fully understand is

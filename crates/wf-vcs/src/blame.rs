@@ -1,13 +1,13 @@
 //! From a line of a file to the commit that wrote it, and from a commit to what brought it into a
 //! branch: the git side of `wf blame`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use wf_core::id::TaskId;
 use wf_core::session::{CommitId, GitOid};
 
-use crate::git::spawn;
+use crate::git::{NO_TRANSPORT, spawn};
 use crate::{GitCli, ITEM_BRANCH_PREFIX, VcsError, item_name};
 
 /// Where a line of a file in a checkout comes from.
@@ -44,17 +44,63 @@ impl CommittedLine {
     }
 }
 
+/// The variable [`without_filters`] takes the empty value from.
+const EMPTY: (&str, &str) = ("WF_EMPTY", "");
+
+/// Git options that turn off every filter the config at `directory` names. `git blame` runs the
+/// clean filter of a file on it as it is in the checkout, and has no flag against that.
+fn without_filters(directory: &Path) -> Result<Vec<String>, VcsError> {
+    let listed = spawn(
+        directory,
+        &[],
+        [
+            "config",
+            "--null",
+            "--name-only",
+            "--get-regexp",
+            r"^filter\.",
+        ],
+    )?;
+    // It fails when there is none. Where the config cannot be read, so does the blame.
+    let filters: BTreeSet<&str> = listed
+        .stdout
+        .split('\0')
+        .filter_map(|key| key.rsplit_once('.'))
+        .map(|(filter, _)| filter)
+        .collect();
+    Ok(filters
+        .into_iter()
+        .flat_map(|filter| {
+            // Not `-c`, which ends the key at the first `=`, and the name of a filter may have one.
+            ["clean", "process", "required"].map(|key| format!("{filter}.{key}={}", EMPTY.0))
+        })
+        .flat_map(|config| ["--config-env".to_owned(), config])
+        .collect())
+}
+
 /// Who wrote line `number`, from 1, of `file` as it is in the checkout at `directory`, which a
 /// relative `file` starts from. A commit that only changed white space did not write the line.
+///
+/// Nothing the config or the attributes of the checkout name is run: agents may ask this without
+/// their principal. So the file is compared as it is, without its clean filter or `textconv`.
 pub fn blame_line(directory: &Path, file: &Path, number: u32) -> Result<BlamedLine, VcsError> {
     let range = format!("{number},{number}");
     let file = file.to_string_lossy();
-    let output = spawn(
-        directory,
-        &[],
-        ["blame", "-w", "--porcelain", "-L", &range, "--", &file],
-    )?
-    .ok()?;
+    let mut arguments = without_filters(directory)?;
+    arguments.extend(
+        [
+            "blame",
+            "--no-textconv",
+            "-w",
+            "--porcelain",
+            "-L",
+            &range,
+            "--",
+            &file,
+        ]
+        .map(str::to_owned),
+    );
+    let output = spawn(directory, &[NO_TRANSPORT, EMPTY], arguments)?.ok()?;
     let unexpected = || VcsError::UnexpectedOutput {
         command: "blame --porcelain".into(),
         output: output.clone(),
@@ -98,7 +144,7 @@ pub fn blame_line(directory: &Path, file: &Path, number: u32) -> Result<BlamedLi
     let path = path.ok_or_else(unexpected)?;
     let content = spawn(
         directory,
-        &[],
+        &[NO_TRANSPORT],
         ["cat-file", "blob", &format!("{commit}:{path}")],
     )?
     .ok()?;
@@ -208,7 +254,7 @@ impl GitCli {
         let shown = self
             .run(
                 self.repository(),
-                &[],
+                &[NO_TRANSPORT],
                 [
                     "log",
                     "--max-count=1",
@@ -273,7 +319,7 @@ impl GitCli {
         let listed = self
             .run(
                 self.repository(),
-                &[],
+                &[NO_TRANSPORT],
                 [
                     "for-each-ref",
                     "--format=%(refname:strip=2)",
@@ -342,6 +388,128 @@ mod tests {
         );
         let error = blame_line(&directory, Path::new("renamed.txt"), 9).unwrap_err();
         assert!(error.to_string().contains("only 7 lines"), "{error}");
+    }
+
+    /// A repository with two commits of `file.txt`, and a program that leaves a file when it runs.
+    struct Trapped {
+        test: TestRepository,
+        program: String,
+        ran: std::path::PathBuf,
+    }
+
+    impl Trapped {
+        fn new() -> Self {
+            use std::os::unix::fs::PermissionsExt;
+
+            let test = TestRepository::new();
+            let program = test.root.path().join("program");
+            let ran = test.root.path().join("ran");
+            std::fs::write(&program, format!("#!/bin/sh\ntouch '{}'\n", ran.display())).unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+            Self {
+                program: program.to_str().unwrap().to_owned(),
+                test,
+                ran,
+            }
+        }
+
+        fn configure(&self, directory: &Path, keys: &[&str]) {
+            for key in keys {
+                git_in(directory, &["config", key, &self.program]);
+            }
+        }
+    }
+
+    #[test]
+    fn no_filter_or_textconv_of_the_checkout_runs() {
+        let trapped = Trapped::new();
+        let directory = trapped.test.directory();
+        trapped.configure(
+            &directory,
+            &[
+                "filter.one.clean",
+                "filter.a=b.c.clean",
+                "filter.two.process",
+                "diff.shown.textconv",
+                "core.fsmonitor",
+            ],
+        );
+        git_in(&directory, &["config", "filter.one.required", "true"]);
+        for attributes in ["filter=one", "filter=a=b.c", "filter=two", "diff=shown"] {
+            trapped
+                .test
+                .write(&directory, ".gitattributes", &format!("* {attributes}\n"));
+            trapped
+                .test
+                .write(&directory, "file.txt", "one\ntwo\nthree\nfour\n");
+            let blamed = |number| blame_line(&directory, Path::new("file.txt"), number).unwrap();
+            assert_eq!(committed(blamed(2)).text(), "two", "{attributes}");
+            assert_eq!(
+                blamed(4),
+                BlamedLine::Uncommitted {
+                    text: "four".into()
+                },
+                "{attributes}"
+            );
+            assert!(!trapped.ran.exists(), "{attributes}");
+        }
+    }
+
+    #[test]
+    fn no_program_for_signatures_runs() {
+        let trapped = Trapped::new();
+        let directory = trapped.test.directory();
+        let raw = git_in(&directory, &["cat-file", "commit", "HEAD"]);
+        let (header, message) = raw.split_once("\n\n").unwrap();
+        let signature = "-----BEGIN PGP SIGNATURE-----\n \n abc\n -----END PGP SIGNATURE-----";
+        trapped.test.write(
+            trapped.test.root.path(),
+            "signed",
+            &format!("{header}\ngpgsig {signature}\n\n{message}\n"),
+        );
+        let signed = git_in(
+            &directory,
+            &["hash-object", "-t", "commit", "-w", "../signed"],
+        );
+        git_in(&directory, &["config", "log.showSignature", "true"]);
+        trapped.configure(&directory, &["gpg.program"]);
+
+        let commit = trapped.test.commit_id(&signed, &directory);
+        assert_eq!(
+            trapped.test.git.commit_summary(commit).unwrap().summary,
+            "first"
+        );
+        assert!(!trapped.ran.exists());
+    }
+
+    #[test]
+    fn nothing_is_fetched_with_the_programs_of_a_partial_clone() {
+        let trapped = Trapped::new();
+        let source = trapped.test.directory();
+        git_in(&source, &["config", "uploadpack.allowFilter", "true"]);
+        let partial = trapped.test.root.path().join("partial");
+        let url = format!("file://{}", source.display());
+        git_in(
+            trapped.test.root.path(),
+            &[
+                "clone",
+                "--quiet",
+                "--no-checkout",
+                "--filter=blob:none",
+                &url,
+                "partial",
+            ],
+        );
+        trapped.test.write(&partial, "file.txt", "one\n");
+        git_in(&partial, &["config", "protocol.ext.allow", "always"]);
+        let remote = format!("ext::{}", trapped.program);
+        git_in(&partial, &["config", "remote.origin.url", &remote]);
+
+        blame_line(&partial, Path::new("file.txt"), 1).unwrap_err();
+        let unknown = "1234567890123456789012345678901234567890";
+        let git = GitCli::open(&partial).unwrap();
+        assert_eq!(git.find_commit(unknown).unwrap(), None);
+        assert!(!trapped.ran.exists());
     }
 
     #[test]
