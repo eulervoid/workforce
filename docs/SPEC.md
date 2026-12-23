@@ -219,7 +219,8 @@ they hold against an agent in its sandbox, though not against members. An agent 
   `DeviceBound`, `MemberJoined`, `DeviceProfile`, `ForkAnnounced`, `AgentDefined`, `AgentRemoved` (so
   it cannot raise its own autonomy, or how much its machine runs);
 * hold work back or let it go on (`HoldPlaced`, `HoldLifted`), move a bundle (`BundleMoved`) or create
-  one that is not a draft, or mark mentions read (`MentionsRead`);
+  one that is not a draft, or mark mentions or a draft read (`MentionsRead`,
+  `DraftRead`);
 * start a session (`SessionStarted`), end another session, or write what only the daemon does:
   `Merged`, `TargetMoved`, `MergeClaimed`, `CheckRun`, `SessionUsage` and `SessionTime`;
 * resolve a blocker its own session wrote;
@@ -364,6 +365,7 @@ statement cannot be replayed into another workforce; an invite proof covers `wf/
 | 30 | `BundleMoved` | `bundle`, `to: BundleState` (`Draft`, `Open`, `Done`, `Cancelled`), `because: Option<CommentId>` |
 | 31 | `HoldPlaced` | `scope` (`Workforce`, `Device(DeviceKey)`), `note: Option<String>` (section 9, Holds) |
 | 32 | `HoldLifted` | `hold: EventId`, the `HoldPlaced` it lifts |
+| 33 | `DraftRead` | `item`: a principal read the draft and leaves it one, for good (section 8). Admitted only from a principal, with `item` in the causal past of the event |
 
 * `Signed<T>` = `statement`, `signer: PrincipalKey`, `signature`.
 * `MemberSeed` = `principal`, `handle`, `devices`, `previous: Vec<PrincipalKey>` (keys the member
@@ -474,7 +476,8 @@ blank; genesis is signed by its founder from a founder device, with unique princ
 devices; referenced items, sessions and agents exist; the bundle and the dependencies a
 `TaskCreated` names are in the event's causal past; a `SessionUsage` is of a session of the
 actor's principal; no item links to itself; the comments a `Commented` resolves and the one a
-`MentionsRead` reads up to are in the event's causal past.
+`MentionsRead` reads up to are in the event's causal past, and so is the item of a `DraftRead`, which
+only a principal writes.
 
 * **Clock tolerance:** a peer's event whose `hlc.wall_ms` is more than one hour ahead of the
   receiving device's clock (`State::receive_at` takes `now_ms`; wf-core reads no clock) is
@@ -518,6 +521,8 @@ a verdict records of the round limit. The fold keeps whatever a peer wrote.
   stamp, so a count written again, by a fixed counting or concurrently, replaces the one before.
 * How far the mentions on an item are read is the latest comment, by its stamp, that a principal's
   `MentionsRead` names: a maximum, so marks only move on and converge in any order.
+* Who marked an item read as a draft is a grow-only set of principals, one per `DraftRead`: two marks
+  are the same as one, and they converge in any order.
 
 ### Planned: `seen` and compaction (M6)
 
@@ -697,6 +702,14 @@ A field of every task: `P0` (drop everything), `P1` (this cycle), `P2` (normal, 
   session lists the mentions written since its previous session started.
 * `@ada/coder/s4k2`: that session is told, while it is live.
 
+**A draft an agent wrote waits** in its principal's `wf inbox` as `draft` until a principal acts on it
+(section 16), or until its principal marks it read (`DraftRead`, `wf inbox read`): seen, not now. A mark
+counts only for the principal who wrote it, on all their devices, and is for good: the draft does not
+come back when an agent edits it or comments on it, though a comment that mentions the principal waits
+as a mention. It stays a draft, so nothing starts it. As with mentions, marking is not acting on the
+item: it does not change when the item was updated and starts no recovery level again, and opening or
+showing the draft marks nothing.
+
 ### Bundles
 
 A **bundle** is a piece of work planned, run and followed as one, such as "several principals": a
@@ -733,7 +746,7 @@ not nest.
 ### Items
 
 What a task and a bundle share is the **item**: the title, the body with its references and mentions,
-the comments, the marks of read mentions, and when each principal last acted on it. In `wf-core`,
+the comments, what each principal marked read, and when each principal last acted on it. In `wf-core`,
 `Item` holds that and the kind (`Task` or `Bundle`) holds the rest; code about comments, mentions,
 references, search, archiving and the `$EDITOR` draft takes an item, whatever its kind.
 
@@ -1040,8 +1053,8 @@ does not undo an earlier decision without knowing there was one.
 
 Both work and review briefs say how to write a **draft task**: `wf task add --draft`, one for each
 thing, with a title that says what is wrong and a body that someone without the session's context
-can act on. A draft starts nothing, and it waits in `wf inbox` until the principal reads it and acts
-(section 16), so what a session notices beside its task is neither lost nor started unseen.
+can act on. A draft starts nothing, and it waits in `wf inbox` until the principal acts on it or marks
+it read (section 16), so what a session notices beside its task is neither lost nor started unseen.
 
 ### What a session is told
 
@@ -2495,7 +2508,7 @@ wf comment <item> [<text>] [--block | --request-change] [--resolve <c>... | --re
 wf mentions <@handle | @handle/agent> | mentions read <item> [--up-to <comment>]
 wf review <item> --approve | --request-changes | --escalate [--note]
 wf check [<name>...]
-wf inbox
+wf inbox | inbox read <item>...
 wf agent add | list | show | edit | remove;  wf harness models <harness>
 wf target adopt <commit>
 wf session start [--step <name>] [--watch] | list [--live] | show | stop [--note <text>] | watch | allow | deny
@@ -2540,7 +2553,8 @@ wf fork [--exclude <device|@member|member key>]... [--new-principal] | fork acce
   changes only through the verbs.
 * **`wf inbox`** lists what waits on the principal: `blocker`, `principal_review`, `recovery`, `mention` (a comment that
   mentions the principal, section 8), `draft` (an item an agent's session created as a draft, until a
-  principal opens, edits, comments on, moves or links it; showing it is not acting on it),
+  principal opens, edits, comments on, moves or links it, or its principal marks it read; showing it is
+  neither),
   `permission`, `machine_fault`, `lost_push`, `unrelated_target`, `rewritten_origin`,
   `at_origin` (a pull request that waits on the principal at the origin, with its `url`; section 10)
   and `cannot_merge` (approved work this device could not merge, with why and when it is tried
@@ -2553,6 +2567,9 @@ wf fork [--exclude <device|@member|member key>]... [--new-principal] | fork acce
   flags what needs someone (stranded items, steps no agent can take, an unreadable
   policy) and says what to do next; its count of what waits on the principal leaves mentions out,
   since they hold nothing up.
+* **`wf inbox read <item>...`** marks what waits on each item read: a draft with one `DraftRead`, the
+  mentions up to the newest one waiting with one `MentionsRead`, or both (section 8). It fails, and
+  marks nothing, when neither waits on one of the items.
 * **`wf mentions read <item>`** marks the mentions on the item read up to the newest one waiting, or
   up to `--up-to <comment>`, with one `MentionsRead` (section 8); it fails when no mention waits.
 * **`--json`** gives `{"schema": 14, "data": ...}` for every command with output to read (not the
@@ -2583,7 +2600,7 @@ actions write the same events as the commands. Four tabs, each a list with a det
 An item's detail is `wf task show`, with its `merging:` line while it is in the merge; a session's is its live transcript, of a session on any device:
 another device's comes from the copy the daemon keeps while it is on screen, under a line that says
 when that device cannot be reached. Keys answer what waits in place (allow or deny a request, answer a blocker, approve or request
-changes, mark a mention's item read, start, stop, move, comment, edit), the mouse selects and follows links, and a footer warns
+changes, mark a draft or the mentions on an item read, start, stop, move, comment, edit), the mouse selects and follows links, and a footer warns
 when the daemon sends approved work back after a conflict. Keys are in `docs/guide/dashboard.md`.
 *Planned:* a push subscription instead of polling.
 

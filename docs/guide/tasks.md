@@ -115,6 +115,7 @@ wf task search packed-refs       # by words in titles, bodies and comments; all 
 wf task search nudges --state open --label parser   # narrowed by the list's filters
 wf task show k3f7                # the task, its comments, links, review and history
 wf mentions @ada/grace           # where someone is mentioned
+wf inbox read k3f7 a8c2          # seen, not now: drafts and mentions leave your inbox, drafts stay drafts
 wf mentions read k3f7            # read, nothing to do: its mentions leave your inbox
 wf mentions read k3f7 --up-to q4tz   # only those up to comment q4tz; later ones still wait
 ```
@@ -190,8 +191,8 @@ Comments reach the sessions they are for while they work, at the end of their cu
 session is told every comment on its task, and every comment elsewhere that mentions its agent
 (`@ada/coder`) or the session itself (`@ada/coder/s4k2`). So a change of plan written on the task
 needs no restart. An agent with no live session finds the mentions in the brief of its next one. A
-comment that mentions you (`@ada`) waits in `wf inbox` until you act on its task: comment, edit or
-move it.
+comment that mentions you (`@ada`) waits in `wf inbox` until you act on its task (comment, edit or
+move it) or mark it read (`wf inbox read`).
 
 `wf task check k3f7 1 3` ticks steps 1 and 3 without a comment; `--remove` unticks them.
 
