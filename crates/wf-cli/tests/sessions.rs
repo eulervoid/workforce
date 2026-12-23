@@ -6247,6 +6247,176 @@ turn
     assert_eq!(runs(&check_runs), 4);
 }
 
+/// Fills the disks as the daemon measures them. Checks fail while the file it returns is there.
+fn fill_disk(world: &World) -> PathBuf {
+    let full = world.wf.root.path().join("disk-full");
+    std::fs::write(&full, "").unwrap();
+    world.daemon().measure_disks_as_full(true);
+    full
+}
+
+/// Has space on the disks again, and a dispatcher pass find it.
+fn free_disk(world: &World, full: &Path) {
+    std::fs::remove_file(full).unwrap();
+    world.daemon().measure_disks_as_full(false);
+    world
+        .wf
+        .add(&["--title", "Wakes the dispatcher", "--draft"]);
+}
+
+fn inbox_has(world: &World, title: &str) -> bool {
+    inbox(world).iter().any(|entry| entry["title"] == title)
+}
+
+/// Asserts that nothing on `item` or in the log says that a check failed.
+fn assert_no_check_failure(world: &World, item: &str) {
+    for kind in ["change_request", "blocker"] {
+        let told = comments_with(world, item, kind, "");
+        assert!(told.is_empty(), "{told:?}");
+    }
+    let failed: Vec<_> = logged_check_runs(world)
+        .into_iter()
+        .flat_map(|run| run.checks)
+        .filter(|check| matches!(check.outcome, CheckOutcome::Failed { .. }))
+        .collect();
+    assert!(failed.is_empty(), "{failed:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_check_that_fails_at_submission_on_a_full_disk_runs_again_once_there_is_space() {
+    let world = World::new(ADD_HELLO).await;
+    let full = fill_disk(&world);
+    let (check, check_runs) = counted_check(
+        &world,
+        "roomy",
+        &format!("! test -e \"{}\"", full.display()),
+    );
+    add_checks(&world, &check);
+    let item = world.wf.add(&["--title", "Add hello"]);
+    start_session(&world, &item);
+    world
+        .wait("the full disk to show in the inbox", |world| {
+            inbox_has(world, "The disk is full")
+        })
+        .await;
+    let entries = inbox(&world);
+    let what = entries[0]["what"].as_str().unwrap();
+    assert!(what.contains("the check `roomy` did not pass"), "{what}");
+    world
+        .dispatched(|world| {
+            world.wf.add(&["--title", "Another draft", "--draft"]);
+        })
+        .await;
+    assert_eq!(runs(&check_runs), 1, "it waits while the disk is full");
+    assert_no_check_failure(&world, &item);
+
+    free_disk(&world, &full);
+    world
+        .wait("the work to merge", |world| {
+            world.item(&item)["state"] == "done"
+        })
+        .await;
+    assert_eq!(runs(&check_runs), 2);
+    assert_eq!(world.sessions().len(), 1, "the same session waited");
+    assert_no_check_failure(&world, &item);
+    assert!(inbox(&world).is_empty(), "{:?}", inbox(&world));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_check_that_fails_at_the_merge_on_a_full_disk_runs_again_once_there_is_space() {
+    let world = World::new(ADD_HELLO).await;
+    let full = fill_disk(&world);
+    let repository = world.wf.repository.clone();
+    // The run at the submission passes and moves main, so that the merge is another tree, whose
+    // check fails while the disk is full.
+    let (check, check_runs) = counted_check(
+        &world,
+        "roomy",
+        &format!(
+            "if test -f moved.txt; then ! test -e \"{full}\"; exit; fi; \
+             echo moved > \"{repo}/moved.txt\" && git -C \"{repo}\" add moved.txt && \
+             git -C \"{repo}\" -c commit.gpgsign=false commit -q -m moved && git -C \"{repo}\" push -q",
+            full = full.display(),
+            repo = repository.display()
+        ),
+    );
+    add_checks(&world, &check);
+    let item = world.wf.add(&["--title", "Add hello"]);
+    start_session(&world, &item);
+    world
+        .wait("the full disk to show in the inbox", |world| {
+            inbox_has(world, "The disk is full")
+        })
+        .await;
+    world
+        .wait("the merge to end", |world| {
+            world.item(&item)["merging"].is_null()
+        })
+        .await;
+    assert_eq!(world.item(&item)["state"], "merging", "it stays approved");
+    assert_eq!(
+        runs(&check_runs),
+        2,
+        "at the submission and on the merge, not on main to tell whose fault it is"
+    );
+    assert_no_check_failure(&world, &item);
+
+    free_disk(&world, &full);
+    world
+        .wait("the work to merge", |world| {
+            world.item(&item)["state"] == "done"
+        })
+        .await;
+    assert_eq!(runs(&check_runs), 3);
+    assert_eq!(world.sessions().len(), 1, "no session had to take it up");
+    assert_no_check_failure(&world, &item);
+    assert!(inbox(&world).is_empty(), "{:?}", inbox(&world));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_check_that_fails_on_a_full_disk_each_time_is_told_to_the_session() {
+    // The work itself fills the disk: the run frees it as it ends, so there is space each time.
+    let world = World::new(ADD_HELLO).await;
+    world.daemon().measure_disks_as_full(true);
+    let (check, check_runs) = counted_check(&world, "roomy", "exit 1");
+    add_checks(&world, &check);
+    let item = world.wf.add(&["--title", "Fill the disk"]);
+    let session = start_session(&world, &item);
+    for run in 1..=3 {
+        world
+            .wait(&format!("run {run}"), |_| runs(&check_runs) == run)
+            .await;
+        if run == 3 {
+            break;
+        }
+        world
+            .wait("the full disk to show in the inbox", |world| {
+                inbox_has(world, "The disk is full")
+            })
+            .await;
+        world.daemon().measure_disks_as_full(false);
+        world
+            .wf
+            .add(&["--title", "Wakes the dispatcher", "--draft"]);
+        world
+            .wait("the disk to have space", |world| {
+                !inbox_has(world, "The disk is full")
+            })
+            .await;
+        world.daemon().measure_disks_as_full(true);
+    }
+    world
+        .wait("the session to be told", |world| {
+            world
+                .wf
+                .run(&["session", "watch", short(&session), "--no-follow"])
+                .contains("the checks could not run: the disk was full")
+        })
+        .await;
+    assert_eq!(runs(&check_runs), 3);
+    assert_no_check_failure(&world, &item);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_check_that_fails_on_the_target_too_waits_for_the_principal() {
     let world = World::new(ADD_HELLO).await;

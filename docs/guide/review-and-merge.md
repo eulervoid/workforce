@@ -232,6 +232,9 @@ again.
   is a blocker for you, at submission as well as at the merge, and the item waits, as `merging` with the icon `⧗` once it
   needs no more review. Fix the
   target, or the timeout, and resolve the blocker; the merge is checked again.
+* **The disk was full while it ran:** that says nothing of the work, so nobody is sent back and it
+  does not count as a failed run. `wf inbox` says that the disk is full; the checks run again once
+  there is space, at submission as well as at the merge.
 * **It keeps failing:** after two failed runs, at submission or merge, since you last acted on the
   item, the next failure is a blocker for you instead of going back to the agent.
 

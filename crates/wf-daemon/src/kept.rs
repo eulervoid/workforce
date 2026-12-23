@@ -212,7 +212,7 @@ pub(crate) fn out_of_space_notice(full: &OutOfSpace) -> (String, FaultNotice) {
             retry: Retry::Never,
             blocked: "nothing is started until there is".to_string(),
             since_ms: full.since_ms,
-            said: Said::Error(format!("could not write {}", full.what)),
+            said: Said::Error(full.what.clone()),
         },
     )
 }

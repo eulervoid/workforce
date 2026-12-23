@@ -21,6 +21,10 @@ use super::{SessionError, blocking};
 use crate::proto::EndAnswer;
 use crate::{Daemon, Loaded};
 
+/// How often the checks of a submission run at most while each run fails for a full disk: the work
+/// itself may be what fills it, which its agent is to hear of.
+const RUNS_ON_A_FULL_DISK: usize = 3;
+
 /// Where the checks of a submission are, per session.
 #[derive(Default)]
 pub(crate) struct SubmissionChecks {
@@ -212,7 +216,10 @@ impl Daemon {
         let (session, commit) = (submission.session, submission.commit);
         self.submissions.begin(session, commit, move || {
             crate::spawn(async move {
-                let settled = match daemon.check_submission(&loaded, &submission, &checks).await {
+                let settled = match daemon
+                    .check_submission_with_space(&loaded, &submission, &checks)
+                    .await
+                {
                     Ok(settled) => settled,
                     // Nothing to tell: the session is told it restarted when the daemon resumes it.
                     Err(SessionError::Halted) => None,
@@ -239,6 +246,39 @@ impl Daemon {
             })
         });
         Ok(EndAnswer::Checking { checks: names })
+    }
+
+    /// Checks the submission, again once there is space when the disk was full, up to
+    /// [`RUNS_ON_A_FULL_DISK`] times. The session waits meanwhile, as while its checks run.
+    async fn check_submission_with_space(
+        self: &Arc<Self>,
+        loaded: &Arc<Loaded>,
+        submission: &Submission,
+        checks: &[CheckConfig],
+    ) -> Result<Option<Checks>, SessionError> {
+        let mut runs = 1;
+        loop {
+            let error = match self.check_submission(loaded, submission, checks).await {
+                Ok(settled) => return Ok(settled),
+                Err(error) => error,
+            };
+            let disk_full = matches!(error, SessionError::DiskFullDuringCheck(_))
+                || self.faults.note_space("what a check needs", &error);
+            if !disk_full || runs == RUNS_ON_A_FULL_DISK {
+                return Err(error);
+            }
+            runs += 1;
+            tracing::info!(
+                "the submission of session {} is checked again once there is space: {}",
+                submission.session.short(),
+                crate::explain(&error)
+            );
+            tokio::select! {
+                biased;
+                () = self.until_halted() => return Err(SessionError::Halted),
+                () = self.faults.until_space() => {}
+            }
+        }
     }
 
     /// Runs `checks` on the merge of the submitted work and tells what follows from it: `None` when

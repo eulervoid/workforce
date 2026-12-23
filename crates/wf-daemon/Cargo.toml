@@ -32,6 +32,7 @@ humantime.workspace = true
 humantime-serde.workspace = true
 jiff.workspace = true
 libc = "0.2"
+rustix = { version = "1", default-features = false, features = ["std", "fs"] }
 nix = { version = "0.32", default-features = false, features = ["signal", "process", "poll"] }
 data-encoding.workspace = true
 rand.workspace = true

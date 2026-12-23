@@ -401,6 +401,10 @@ impl Daemon {
                 Ok::<_, SessionError>(())
             }
         };
+        // Its checks would fail for the full disk. The dispatcher queues it again once there is space.
+        if self.faults.blocking_all().is_some() {
+            return Ok(());
+        }
         // What cannot start claims nothing: a claim would say a merge is under way, and hold up
         // the devices that could make it.
         match self.follow_target(workforce, loaded).await? {
@@ -533,6 +537,7 @@ impl Daemon {
                     {
                         Ok(failed) => failed,
                         Err(error) => {
+                            self.faults.note_space("what a check needs", &error);
                             cannot_merge(crate::explain(&error)).await?;
                             return Err(error);
                         }

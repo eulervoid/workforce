@@ -1186,8 +1186,9 @@ conversation too.
 * **No silent stalls.** A harness has 3 minutes to start, else `HarnessUnreachable`; a turn silent for
   20 minutes with no permission request pending ends the session `Failed`; ACP `AuthRequired` is
   `LoginLapsed`; an error with `errorKind: "rate_limit"` is `UsageLimit`; a write that fails for lack
-  of space is `NoSpace`. A machine fault ends the session without using a recovery step, holds the
-  harness's agents for 10 minutes (all agents while the disk is full, probed each round), and shows
+  of space is `NoSpace`, and so is a check that does not pass while the disk is full (section 10). A
+  machine fault ends the session without using a recovery step, holds the harness's agents for 10
+  minutes (all agents and merges while the disk is full, probed each round), and shows
   once in `wf inbox` as `machine_fault` rather than as a comment on every task. A `UsageLimit` holds
   them until the reset its message gives (`resets 7:50pm (Europe/Berlin)`); the 10 minutes are the
   fallback when no reset is given. A session end that cannot be written is retried.
@@ -1470,6 +1471,15 @@ request says why.
   so the task waits in `review` with it open (shown as `merging`, marked `⧗`, once no verdict is
   awaited), and the merge does not run until it is resolved.
   Mixed results send the work back for its own failures and tell the principal of the others.
+* **The disk is full** while a check runs that does not pass, on the merge or on the target: the
+  machine is at fault, not the work. The daemon measures the free space of the disks of its data
+  directory and of the temporary files as the check starts, every second and as it ends, since a check
+  removes what it wrote; a disk is full with less than 512 MiB free, or less than a twentieth of a
+  smaller disk. The output is not searched for the error, which a test may print for its own reasons.
+  The whole run is given up: no change request, no blocker, no `CheckRun`, and it is no failed run. The
+  inbox shows the full disk, and the run is made again once there is space: at submission the session
+  waits for it, and is told after the third such run, as its work may be what fills the disk; at the
+  merge the task stays in `review` and is tried again as any merge this machine cannot make.
 * After two failed runs, at submission or merge, since the principal last acted on the task
   (`failed_check_runs`: one `CheckFailure` comment is one run), failures go to the principal instead of back to the agent; at submission the session then parks on
   the blocker.
@@ -1478,8 +1488,8 @@ request says why.
   duration, its run on the target's tree after a failure, and how long the run waited for the
   check worktree. A check that did not run because it passed on the same tree is `Skipped`, not a
   run of no time. A run in which no check ran, each having passed on the same tree, writes nothing,
-  so a merge tried again on one tree does not grow the log. A run the daemon lost by stopping
-  writes nothing.
+  so a merge tried again on one tree does not grow the log. A run the daemon lost by stopping,
+  or gave up for a full disk, writes nothing.
 * `wf check [<name>...]` runs the checks on the checkout it is run in, as it is, and prints a mark per
   check with the end of each failure's output: in a session in the session's sandbox, otherwise in
   `[sandbox]`. Agents are told not to run the whole suite while they work, since submitting
