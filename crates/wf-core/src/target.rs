@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::claims::Presence;
 use crate::crdt::Stamp;
+use crate::event::{BundleChange, Change, EventBody};
 use crate::id::{BundleId, EventId, TaskId};
 use crate::identity::{DeviceKey, PrincipalKey};
 use crate::item::{Task, TaskState};
@@ -196,6 +197,94 @@ impl State {
                     .filter_map(|task| self.target_of(task)),
             )
             .collect()
+    }
+
+    /// The branches the log names a move of: the targets that work went into, also those that no
+    /// unfinished task has any more.
+    pub fn targets_in_log(&self) -> impl Iterator<Item = &BranchName> {
+        self.workforce
+            .iter()
+            .flat_map(|workforce| workforce.target_chains.keys())
+    }
+
+    /// The branch that `body` gives work to, for whoever writes it to make sure that it is there:
+    /// the target of a new or edited task or bundle that the edit changes, and that of a task it
+    /// opens. `None` when it gives work to none, or leaves it going into the policy's target.
+    pub fn target_given_by(&self, body: &EventBody) -> Option<BranchName> {
+        let workforce = self.workforce.as_ref()?;
+        let policy_target = &workforce.policy.value().policy.merge.target;
+        let target = match body {
+            EventBody::TaskCreated(created) => {
+                workforce.target_of(created.target.as_ref(), created.bundle)
+            }
+            EventBody::TaskEdited(edited) => {
+                let task = self.task_including_archived(edited.task)?;
+                let (mut own, mut bundle) = (task.own_target(), task.bundle());
+                for change in &edited.changes {
+                    if let Change::Target(target) = change {
+                        own = target.as_ref();
+                    } else if let Change::Bundle(changed) = change {
+                        bundle = *changed;
+                    }
+                }
+                let target = workforce.target_of(own, bundle);
+                if target == workforce.target_of_task(task) {
+                    return None;
+                }
+                target
+            }
+            EventBody::TaskMoved(moved) if moved.to == TaskState::Open => {
+                self.target_of_id(moved.task)?
+            }
+            EventBody::BundleCreated(created) => created.target.as_ref()?,
+            EventBody::BundleEdited(edited) => {
+                let changed = edited
+                    .changes
+                    .iter()
+                    .rev()
+                    .find_map(|change| match change {
+                        BundleChange::Target(target) => Some(target.as_ref()),
+                        BundleChange::Title(_)
+                        | BundleChange::Body(_)
+                        | BundleChange::Priority(_) => None,
+                    })??;
+                if self.bundle(edited.bundle)?.target() == Some(changed) {
+                    return None;
+                }
+                changed
+            }
+            EventBody::TaskMoved(_)
+            | EventBody::BundleMoved(_)
+            | EventBody::Genesis(_)
+            | EventBody::PolicySet(_)
+            | EventBody::AgentDefined(_)
+            | EventBody::AgentRemoved(_)
+            | EventBody::InviteCreated(_)
+            | EventBody::DeviceBound(_)
+            | EventBody::DeviceProfile(_)
+            | EventBody::ForkAnnounced(_)
+            | EventBody::TaskLinked(_)
+            | EventBody::ItemArchived(_)
+            | EventBody::ItemUnarchived(_)
+            | EventBody::Commented(_)
+            | EventBody::SessionStarted(_)
+            | EventBody::SessionEnded(_)
+            | EventBody::Reviewed(_)
+            | EventBody::Merged(_)
+            | EventBody::TargetMoved(_)
+            | EventBody::MergeClaimed(_)
+            | EventBody::WorkforceRenamed(_)
+            | EventBody::SessionUsage(_)
+            | EventBody::MentionsRead(_)
+            | EventBody::MemberJoined(_)
+            | EventBody::SessionTime(_)
+            | EventBody::CheckRun(_)
+            | EventBody::HoldPlaced(_)
+            | EventBody::HoldLifted(_)
+            | EventBody::DraftRead(_)
+            | EventBody::Unknown { .. } => return None,
+        };
+        (target != policy_target).then(|| target.clone())
     }
 
     /// Where the branch `target` is, as the log says: the end of its chain. `None` until a move of

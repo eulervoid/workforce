@@ -294,6 +294,62 @@ fn a_task_goes_into_its_own_target_else_its_bundles_else_the_policys() {
 }
 
 /// Writes `body` after the checks its author makes.
+#[test]
+fn an_event_that_gives_work_to_another_target_than_the_policys_names_it() {
+    let fixture = Fixture::new(1);
+    let mut state = fixture.state();
+    let bundle: BundleId = fixture
+        .apply(
+            &mut state,
+            0,
+            2_000,
+            into_target(
+                create_bundle("Release", crate::item::BundleState::Open),
+                "release",
+            ),
+        )
+        .id()
+        .into();
+    let plain: TaskId = fixture
+        .apply(&mut state, 0, 2_001, create("plain"))
+        .id()
+        .into();
+    let own: TaskId = fixture
+        .apply(&mut state, 0, 2_002, into_target(create("own"), "next"))
+        .id()
+        .into();
+    let given = |body: EventBody| state.target_given_by(&body).map(|name| name.to_string());
+    let named = |name: &str| Some(name.to_string());
+    assert_eq!(given(create("x")), None);
+    assert_eq!(given(into_target(create("x"), "main")), None);
+    assert_eq!(given(into_target(create("x"), "next")), named("next"));
+    assert_eq!(
+        given(edit(plain, Change::Bundle(Some(bundle)))),
+        named("release")
+    );
+    assert_eq!(
+        given(edit(plain, Change::Target(Some(branch("next"))))),
+        named("next")
+    );
+    assert_eq!(given(edit(own, Change::Target(None))), None);
+    assert_eq!(
+        given(edit(own, Change::Bundle(Some(bundle)))),
+        None,
+        "its own target stays"
+    );
+    assert_eq!(given(edit(own, Change::Title("y".into()))), None);
+    assert_eq!(given(moved(own, TaskState::Open)), named("next"));
+    assert_eq!(given(moved(own, TaskState::Cancelled)), None);
+    assert_eq!(given(moved(plain, TaskState::Open)), None);
+    assert_eq!(
+        given(EventBody::BundleEdited(crate::event::BundleEdited {
+            bundle,
+            changes: vec![BundleChange::Target(Some(branch("next")))],
+        })),
+        named("next")
+    );
+}
+
 fn checked(
     fixture: &Fixture,
     state: &mut State,
