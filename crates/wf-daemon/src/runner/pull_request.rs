@@ -159,7 +159,12 @@ pub(crate) async fn run_pull_requests(
             return;
         };
         let Ok(now) = strong
-            .read(&loaded, |state| (state.work_at_origin(), state.target()))
+            .read(&loaded, |state| {
+                let tip = state
+                    .policy()
+                    .and_then(|policy| state.target_commit(&policy.policy.merge.target));
+                (state.work_at_origin(), tip)
+            })
             .await
         else {
             return;
@@ -222,8 +227,9 @@ impl Daemon {
             return Ok(());
         };
         let (repository, auto_merge) = (repository.clone(), *auto_merge);
-        let target = policy.merge.target.to_string();
-        let tip = state.target();
+        let target_branch = policy.merge.target.clone();
+        let target = target_branch.to_string();
+        let tip = state.target_commit(&target_branch);
         let principal = self.principal_of_device(&state)?;
         drop(state);
         let OriginWork { item, commit } = work;
@@ -334,6 +340,7 @@ impl Daemon {
                         task: item,
                         reviewed: commit,
                         commit: merged,
+                        target: target_branch,
                         // The origin's target moved there with a move of its own.
                         onto: None,
                     }),
@@ -772,7 +779,7 @@ mod tests {
             .collect();
         assert_eq!(merges, [(reviewed, merged)]);
         assert_eq!(
-            state.target(),
+            state.target_commit(&main_branch()),
             Some(merged),
             "the merge moved nothing itself"
         );

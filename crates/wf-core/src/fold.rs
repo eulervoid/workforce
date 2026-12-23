@@ -11,13 +11,12 @@ use crate::identity::DeviceKey;
 use crate::identity::{Actor, AgentId, Role};
 use crate::item::{Bundle, Comment, Merge, MergeClaim, Resolved, Review, Task, TaskState};
 use crate::refs;
-use crate::session::CommitId;
 use crate::session::{Ended, Session, Verdict};
 use crate::state::{
     AgentDefinition, Announcement, Binding, Feed, FeedHead, ForkState, Invite, Joined, Known,
     Member, Neighbours, Origin, PolicyDoc, State, Workforce,
 };
-use crate::target::{self, MoveCause, TargetMove};
+use crate::target::{Added, MoveCause, TargetMove};
 
 impl State {
     /// Applies an event that [`State::receive`] has admitted.
@@ -123,9 +122,7 @@ impl State {
                 bundles: BTreeMap::new(),
                 sessions: BTreeMap::new(),
                 sessions_by_item: BTreeMap::new(),
-                target_moves: BTreeMap::new(),
-                target_chain: Vec::new(),
-                target_moved_from: BTreeSet::new(),
+                target_chains: BTreeMap::new(),
                 invites: BTreeMap::new(),
                 profiles: BTreeMap::new(),
                 fork: genesis
@@ -447,19 +444,32 @@ impl State {
                         Merge {
                             reviewed: merged.reviewed,
                             commit: merged.commit,
+                            target: merged.target.clone(),
                             lost: false,
                             stamp,
                         },
                     );
                 }
                 if let Some(onto) = merged.onto {
-                    let cause = MoveCause::Merge { task: merged.task };
-                    workforce.move_target(merged.commit, onto, cause, content.author, stamp);
+                    workforce.move_target(TargetMove {
+                        target: merged.target.clone(),
+                        commit: merged.commit,
+                        onto,
+                        cause: MoveCause::Merge { task: merged.task },
+                        device: content.author,
+                        stamp,
+                    });
                 }
             }
             EventBody::TargetMoved(moved) => {
-                let cause = MoveCause::Push;
-                workforce.move_target(moved.commit, moved.onto, cause, content.author, stamp);
+                workforce.move_target(TargetMove {
+                    target: moved.target.clone(),
+                    commit: moved.commit,
+                    onto: moved.onto,
+                    cause: MoveCause::Push,
+                    device: content.author,
+                    stamp,
+                });
             }
             EventBody::CheckRun(run) => {
                 if let Some(item) = workforce.tasks.get_mut(&run.task) {
@@ -642,53 +652,24 @@ impl Workforce {
         }
     }
 
-    /// Records a move of the target, makes its chain again, and marks the merges that lost a
-    /// fork of it. The chain is a function of the set of moves, so the order they come in does
-    /// not matter.
-    ///
-    /// Most moves are onto the tip, from a tip no other move left, to a commit no move left:
-    /// such a move only extends the chain, and loses no other. Only the rest make the chain
-    /// again from every move, which would make a fold of many moves quadratic.
-    fn move_target(
-        &mut self,
-        commit: CommitId,
-        onto: CommitId,
-        cause: MoveCause,
-        device: DeviceKey,
-        stamp: Stamp,
-    ) {
-        let step = TargetMove {
-            commit,
-            onto,
-            cause,
-            device,
-            stamp,
-        };
-        let last = self
-            .target_chain
-            .last()
-            .and_then(|last| self.target_moves.get(last));
-        let extends = last.is_some_and(|last| last.commit == onto && last.stamp < stamp)
-            && commit != onto
-            && !self.target_moved_from.contains(&onto)
-            && !self.target_moved_from.contains(&commit)
-            && !self.target_moves.contains_key(&stamp.id);
-        self.target_moves.insert(stamp.id, step);
-        self.target_moved_from.insert(onto);
-        if extends {
-            self.target_chain.push(stamp.id);
-            return;
-        }
-        self.target_chain = target::chain(&self.target_moves);
-        let lost = target::lost(&self.target_moves, &self.target_chain);
-        for step in self.target_moves.values() {
-            if let MoveCause::Merge { task: item } = step.cause
-                && let Some(merge) = self
-                    .tasks
-                    .get_mut(&item)
-                    .and_then(|task| task.merges.get_mut(&step.stamp.id))
-            {
-                merge.lost = lost.contains(&step.stamp.id);
+    /// Records a move of a target in the chain of its branch, and marks the merges that lost a
+    /// fork of it.
+    fn move_target(&mut self, step: TargetMove) {
+        let chain = self.target_chains.entry(step.target.clone()).or_default();
+        match chain.add(step) {
+            Added::AtTheEnd => {}
+            Added::MadeAgain => {
+                let lost = chain.lost();
+                for step in chain.moves() {
+                    if let MoveCause::Merge { task: item } = step.cause
+                        && let Some(merge) = self
+                            .tasks
+                            .get_mut(&item)
+                            .and_then(|task| task.merges.get_mut(&step.event()))
+                    {
+                        merge.lost = lost.contains(&step.event());
+                    }
+                }
             }
         }
     }
@@ -734,6 +715,9 @@ fn apply_change(item: &mut Task, change: &Change, stamp: Stamp, actor: &Actor) {
         Change::Bundle(bundle) => {
             item.bundle.set(*bundle, stamp);
         }
+        Change::Target(target) => {
+            item.target.set(target.clone(), stamp);
+        }
     }
 }
 
@@ -751,6 +735,9 @@ fn apply_bundle_change(bundle: &mut Bundle, change: &BundleChange, stamp: Stamp,
         }
         BundleChange::Priority(priority) => {
             bundle.priority.set(*priority, stamp);
+        }
+        BundleChange::Target(target) => {
+            bundle.target.set(target.clone(), stamp);
         }
     }
 }

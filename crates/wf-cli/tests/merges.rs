@@ -353,7 +353,7 @@ async fn a_rewrite_adopted_on_one_device_reaches_the_other_with_its_commits() {
         let bare = device.bare();
         device
             .wait_for("the push", |state| {
-                state.target() == Some(pushed) && has_commit(&bare, pushed)
+                state.target_commit(&main_branch()) == Some(pushed) && has_commit(&bare, pushed)
             })
             .await;
         eventually("<wf>/git follows the push", || device.main() == pushed).await;
@@ -395,7 +395,9 @@ async fn a_rewrite_adopted_on_one_device_reaches_the_other_with_its_commits() {
 
     devices[1].sync_now().await;
     devices[1]
-        .wait_for("the move", |state| state.target() == Some(rewritten))
+        .wait_for("the move", |state| {
+            state.target_commit(&main_branch()) == Some(rewritten)
+        })
         .await;
     eventually("<wf>/git of the other device follows the rewrite", || {
         devices[1].main() == rewritten
@@ -446,7 +448,10 @@ async fn two_devices_that_reach_each_other_merge_an_item_once_by_the_earliest_cl
         let bare = device.bare();
         device
             .wait_for("the merge", |state| {
-                merged(state, item) && state.target().is_some_and(|tip| has_commit(&bare, tip))
+                merged(state, item)
+                    && state
+                        .target_commit(&main_branch())
+                        .is_some_and(|tip| has_commit(&bare, tip))
             })
             .await;
     }
@@ -456,7 +461,7 @@ async fn two_devices_that_reach_each_other_merge_an_item_once_by_the_earliest_cl
     let merger = devices[0]
         .state()
         .await
-        .target_tip()
+        .target_tip(&main_branch())
         .expect("the merge moved the target")
         .device;
     let other = devices
@@ -494,13 +499,15 @@ async fn two_devices_that_reach_each_other_merge_an_item_once_by_the_earliest_cl
             )
             .expect("a claim holds the merge")
             .device;
-        let tip = state.target_tip().expect("the merge moved the target");
+        let tip = state
+            .target_tip(&main_branch())
+            .expect("the merge moved the target");
         assert_eq!(tip.cause, MoveCause::Merge { task: item });
         assert_eq!(
             tip.device, holder,
             "the device whose claim is earliest merged"
         );
-        assert_eq!(state.target_moves().count(), 1);
+        assert_eq!(state.target_moves(&main_branch()).count(), 1);
         eventually("<wf>/git follows the merge", || device.main() == tip.commit).await;
         targets.push(tip.commit);
     }
@@ -550,7 +557,7 @@ async fn a_fork_made_while_cut_off_resolves_and_the_lost_merge_runs_again_on_the
             merged(state, first)
         })
         .await;
-    let won = state.target_tip().unwrap();
+    let won = state.target_tip(&main_branch()).unwrap();
     assert_eq!(
         (won.onto, won.cause),
         (main, MoveCause::Merge { task: first })
@@ -562,7 +569,7 @@ async fn a_fork_made_while_cut_off_resolves_and_the_lost_merge_runs_again_on_the
             merged(state, second)
         })
         .await;
-    let lost = state.target_tip().unwrap();
+    let lost = state.target_tip(&main_branch()).unwrap();
     assert_eq!(
         (lost.onto, lost.cause),
         (main, MoveCause::Merge { task: second })
@@ -592,10 +599,10 @@ async fn a_fork_made_while_cut_off_resolves_and_the_lost_merge_runs_again_on_the
     let pushed = CommitId::Git(pushed.parse().unwrap());
     let state = loser
         .wait_for("device 1 writes the push down", |state| {
-            state.target() == Some(pushed)
+            state.target_commit(&main_branch()) == Some(pushed)
         })
         .await;
-    let push = state.target_tip().unwrap();
+    let push = state.target_tip(&main_branch()).unwrap();
     assert_eq!((push.onto, push.cause), (lost, MoveCause::Push));
     let push_event = push.event();
 
@@ -607,7 +614,7 @@ async fn a_fork_made_while_cut_off_resolves_and_the_lost_merge_runs_again_on_the
     let merged_again = |state: &State| {
         merged(state, second)
             && live(state, second).all_merges().count() == 2
-            && state.target_tip().is_some_and(|tip| {
+            && state.target_tip(&main_branch()).is_some_and(|tip| {
                 tip.cause == MoveCause::Merge { task: second } && tip.onto == won
             })
     };
@@ -616,7 +623,7 @@ async fn a_fork_made_while_cut_off_resolves_and_the_lost_merge_runs_again_on_the
         let state = device
             .wait_for("the second task merges again", merged_again)
             .await;
-        let tip = state.target_tip().unwrap();
+        let tip = state.target_tip(&main_branch()).unwrap();
         eventually("<wf>/git follows the tip", || device.main() == tip.commit).await;
         assert!(merged(&state, first));
         assert!(state.move_lost(lost_event), "the later merge lost the fork");

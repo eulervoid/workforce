@@ -508,7 +508,10 @@ impl Simulation {
             (20, _) => {
                 // A move of the target onto what this replica thinks its tip is, or onto an
                 // older one: concurrent moves fork, and a few go round in a circle.
-                let onto = match (second % 3, self.replicas[device].target()) {
+                let onto = match (
+                    second % 3,
+                    self.replicas[device].target_commit(&main_branch()),
+                ) {
                     (0, _) | (_, None) => commit(10 + first % 4),
                     (_, Some(tip)) => tip,
                 };
@@ -670,7 +673,7 @@ proptest! {
         }
 
         // The derived views agree as well.
-        prop_assert_eq!(reference.target(), simulation.replicas[1].target());
+        prop_assert_eq!(reference.target_commit(&main_branch()), simulation.replicas[1].target_commit(&main_branch()));
         let graph = reference.dependency_graph();
         let other = simulation.replicas[1].dependency_graph();
         prop_assert_eq!(graph.ignored(), other.ignored());
@@ -782,12 +785,12 @@ fn the_generator_exercises_real_histories() {
         |body| matches!(body, EventBody::SessionEnded(ended) if matches!(ended.reason, EndReason::Submitted)),
     );
     let lost_moves = state
-        .target_moves()
+        .target_moves(&main_branch())
         .filter(|step| state.move_lost(step.event()))
         .count();
     let claims = count(|body| matches!(body, EventBody::MergeClaimed(_)));
     assert!(
-        state.target().is_some() && lost_moves > 0 && claims > 0,
+        state.target_commit(&main_branch()).is_some() && lost_moves > 0 && claims > 0,
         "{lost_moves} lost moves, {claims} merge claims"
     );
     let reads = count(|body| matches!(body, EventBody::MentionsRead(_)));

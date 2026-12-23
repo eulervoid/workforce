@@ -152,6 +152,7 @@ fn add(
         title: new_bundle.draft.title,
         body: new_bundle.draft.body,
         priority: new_bundle.draft.priority,
+        target: None,
         state: new_bundle.state,
     }))?;
     let id = BundleId::from(event.id());

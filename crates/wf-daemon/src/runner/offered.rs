@@ -67,7 +67,7 @@ impl Daemon {
         let device = self.device();
         let Some((target, principal, offers, chain)) = self
             .read(loaded, move |state| {
-                let target = state.policy()?.policy.merge.target.to_string();
+                let target = &state.policy()?.policy.merge.target;
                 let principal = state.principal_of(&device)?;
                 let offers: Vec<Offer> = state
                     .offered_reviews()
@@ -82,7 +82,8 @@ impl Daemon {
                         after_conflict: state.after_failed_merge(item, MergeFailure::Conflict),
                     })
                     .collect();
-                Some((target, principal, offers, state.chain_commits()))
+                let chain = state.chain_commits(target);
+                Some((target.to_string(), principal, offers, chain))
             })
             .await?
         else {

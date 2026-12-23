@@ -496,6 +496,7 @@ fn the_priority_of_a_bundle_goes_before_the_priority_of_its_members() {
             title: "urgent bundle".into(),
             body: String::new(),
             priority: Some(Priority::P1),
+            target: None,
             state: BundleState::Open,
         }))
         .id()
@@ -505,6 +506,7 @@ fn the_priority_of_a_bundle_goes_before_the_priority_of_its_members() {
             title: "later bundle".into(),
             body: String::new(),
             priority: Some(Priority::P3),
+            target: None,
             state: BundleState::Open,
         }))
         .id()

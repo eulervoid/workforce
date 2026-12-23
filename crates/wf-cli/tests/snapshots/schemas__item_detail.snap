@@ -5,7 +5,7 @@ expression: "Envelope::new(&detail)"
 {
   "schema": 15,
   "data": {
-    "id": "buppo3utabivos3qafecc76x7qnzfuzycx564bwhbckpfyegfueq",
+    "id": "of3pmdzxlrnteyi7c6uci4tkf2xtefm5oz55jw3b4klryock2ytq",
     "title": "Implement feed sync",
     "state": "open",
     "priority": "P1",
@@ -13,7 +13,7 @@ expression: "Envelope::new(&detail)"
     "waiting": null,
     "blocked_by": [
       {
-        "id": "hzscrm4zl3k7tiao5ghfhjyviluxuhy5u5mfodwng2oyxrnibuoq",
+        "id": "htgil5z27brwp6cnxd6pxlyfozdpnz52h2ynbqqx5l2elnw62hwa",
         "title": "Pick a hash for event ids",
         "state": "open",
         "priority": "P2"
@@ -23,7 +23,7 @@ expression: "Envelope::new(&detail)"
     "labels": [],
     "steps": null,
     "bundle": {
-      "id": "sc6fmaiopf5gof23fcvayi6d55ic6opmecxuikxl4eglftharekq",
+      "id": "qohoiizxonuocqwe5mamcz23eswe2xqnbworvygvxrtrsswmo5ma",
       "title": "Sync",
       "state": "open",
       "priority": "P2"
@@ -32,7 +32,7 @@ expression: "Envelope::new(&detail)"
     "body": [
       {
         "kind": "markdown",
-        "text": "blocked on #hzscrm, ask @coder"
+        "text": "blocked on #htgil5, ask @coder"
       }
     ],
     "author": {
@@ -96,7 +96,7 @@ expression: "Envelope::new(&detail)"
     "requires": [],
     "depends_on": [
       {
-        "id": "hzscrm4zl3k7tiao5ghfhjyviluxuhy5u5mfodwng2oyxrnibuoq",
+        "id": "htgil5z27brwp6cnxd6pxlyfozdpnz52h2ynbqqx5l2elnw62hwa",
         "title": "Pick a hash for event ids",
         "state": "open",
         "ignored": false
@@ -105,7 +105,7 @@ expression: "Envelope::new(&detail)"
     "required_by": [],
     "references": [
       {
-        "id": "hzscrm4zl3k7tiao5ghfhjyviluxuhy5u5mfodwng2oyxrnibuoq",
+        "id": "htgil5z27brwp6cnxd6pxlyfozdpnz52h2ynbqqx5l2elnw62hwa",
         "title": "Pick a hash for event ids",
         "state": "open",
         "ignored": false,
@@ -155,7 +155,7 @@ expression: "Envelope::new(&detail)"
           "label": "@ada"
         },
         "kind": "depends_on",
-        "summary": "now depends on #hzscrm",
+        "summary": "now depends on #htgil5",
         "comment": null,
         "text": null,
         "usage": null
@@ -169,8 +169,8 @@ expression: "Envelope::new(&detail)"
         "kind": "comment",
         "summary": "comment",
         "comment": {
-          "id": "vvu7qx5lrwwj5qsrc66am74t7h7kocrlp67gevsqtulsqupgi5la",
-          "short": "vvu7",
+          "id": "7qrkntakop2rcj4ud7v6yekwyrvkjpbgzorpwmmotej7vkgk2wxq",
+          "short": "7qrk",
           "kind": "comment",
           "by": {
             "kind": "principal",
@@ -182,7 +182,7 @@ expression: "Envelope::new(&detail)"
           "resolves": [],
           "resolved_by": null
         },
-        "text": "see #hzscrm, @ada please check",
+        "text": "see #htgil5, @ada please check",
         "usage": null
       },
       {
@@ -192,7 +192,7 @@ expression: "Envelope::new(&detail)"
           "label": "@ada"
         },
         "kind": "edited",
-        "summary": "put it in bundle #sc6fma",
+        "summary": "put it in bundle #qohoii",
         "comment": null,
         "text": null,
         "usage": null

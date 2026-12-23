@@ -60,9 +60,9 @@ expression: "Envelope::new(detail.unwrap())"
     },
     "sessions": [
       {
-        "id": "eanzw2u2yyptioae35dxausym66ik573ovsqnxi3rtnt7u6rytgq",
+        "id": "2oesgmvqq67iueuq7l7oyziriuyggmbxehxsnsulz2nucfh5e4gq",
         "agent": "@ada/coder",
-        "item": "kbupajfaxfziwf263woxx67lfkf65xc3e6usiodkxw3xtlzk53kq",
+        "item": "kgputwqbdnmf54sxsawjv3r2bdwuhltaz63hqo4yvekboiqbbeaa",
         "title": "Implement feed sync",
         "role": "work",
         "status": "live",

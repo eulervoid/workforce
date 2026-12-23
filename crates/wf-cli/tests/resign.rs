@@ -38,9 +38,10 @@ const TASK_TYPE: &str = "[types.task]\nreview = \"manual\"\nrecovery = \"standar
                          depends_on = [\"task\"]\ninitial = \"open\"\n\
                          states = [\"draft\", \"open\", \"active\", \"review\", \"done\", \"cancelled\"]\n";
 
-/// The body of an event as version 5 showed it: agents had lanes in place of roles and tasks one
-/// lane, none of their own here.
+/// The body of an event as version 5 showed it: nothing named a target, agents had lanes in place
+/// of roles and tasks one lane, none of their own here.
 fn with_lanes(kind: &Value, body: &mut Value) {
+    body.as_object_mut().unwrap().remove("target");
     if kind == "AgentDefined" {
         let body = body.as_object_mut().unwrap();
         body.remove("roles").unwrap();

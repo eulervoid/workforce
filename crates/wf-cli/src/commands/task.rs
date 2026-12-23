@@ -172,6 +172,7 @@ pub(crate) fn create_task(
         recovery: draft.recovery,
         bundle,
         depends_on: depends_on.into_iter().collect(),
+        target: None,
         state: new_item.state,
     }))?;
     Ok(Created {

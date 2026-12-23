@@ -29,7 +29,7 @@ fn target_name(state: &State) -> &str {
 /// The entry for a push that lost a fork of the target: another device moved it from the same
 /// commit first, so the pushed commit is not in it.
 pub fn lost_push_notice(state: &State, push: &TargetMove) -> Notice {
-    let target = target_name(state);
+    let target = &push.target;
     Notice {
         kind: InboxKind::LostPush,
         item: None,

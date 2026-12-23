@@ -15,7 +15,8 @@ use wf_core::claims::Presence;
 use wf_core::event::{Commented, EventBody, TargetMoved};
 use wf_core::id::{CommentId, TaskId, WorkforceId};
 use wf_core::identity::{Actor, DeviceKey, PrincipalKey};
-use wf_core::item::TaskState;
+use wf_core::item::{Merge, TaskState};
+use wf_core::policy::BranchName;
 use wf_core::session::CommitId;
 use wf_core::state::State;
 use wf_vcs::{GitCli, VcsError};
@@ -109,13 +110,13 @@ struct Pass {
 
 /// What a pass reads from the log.
 struct Reading {
-    target: String,
+    target: BranchName,
     tip: Option<CommitId>,
     /// Every commit a move of the target left or made, on the chain or not.
     been_at: BTreeSet<CommitId>,
     principal: Option<PrincipalKey>,
-    /// The items whose merge lost a fork that this device sends back, with the commit it made.
-    lost_merges: Vec<(TaskId, CommitId)>,
+    /// The items whose merge lost a fork that this device sends back, with that merge.
+    lost_merges: Vec<(TaskId, Merge)>,
     mover: Mover,
 }
 
@@ -138,14 +139,14 @@ fn read(state: &State, own: DeviceKey, presence: &Presence, now_ms: u64) -> Opti
                 return None;
             };
             let lost = live.all_merges().max_by_key(|merge| merge.merged_at())?;
-            Some((item, lost.commit))
+            Some((item, lost.clone()))
         })
         .collect();
     Some(Reading {
-        target: policy.merge.target.to_string(),
-        tip: state.target(),
+        target: policy.merge.target.clone(),
+        tip: state.target_commit(&policy.merge.target),
         been_at: state
-            .target_moves()
+            .target_moves(&policy.merge.target)
             .flat_map(|step| [step.commit, step.onto])
             .collect(),
         principal: state.principal_of(&own),
@@ -162,7 +163,7 @@ fn decide(
     seen: Option<CommitId>,
     waiting_push: Option<CommitId>,
 ) -> Result<Pass, VcsError> {
-    let branch = match git.branch_head(&reading.target) {
+    let branch = match git.branch_head(reading.target.as_str()) {
         Ok(branch) => branch,
         Err(VcsError::NoBranch(_)) => {
             return Ok(Pass {
@@ -186,7 +187,9 @@ fn decide(
         (_, None, _) | (Mover::Origin { .. }, Some(_), None) => false,
     };
     let origin = match (reading.mover, here) {
-        (Mover::Origin { fetches: true }, Some(here)) => origin_at(git, &reading.target, here)?,
+        (Mover::Origin { fetches: true }, Some(here)) => {
+            origin_at(git, reading.target.as_str(), here)?
+        }
         (Mover::Origin { fetches: true }, None) => OriginAt::Waits,
         (Mover::Origin { fetches: false } | Mover::Principal, _) => OriginAt::NotFollowed,
     };
@@ -273,7 +276,7 @@ fn rewrite_of(git: &GitCli, tip: CommitId, commit: CommitId) -> Result<(), Sessi
 /// was needs no pass, so that not every event runs git.
 #[derive(PartialEq, Eq)]
 struct Watched {
-    target: Option<String>,
+    target: Option<BranchName>,
     tip: Option<CommitId>,
     moves: usize,
     lost_merges: Vec<TaskId>,
@@ -333,14 +336,15 @@ pub(crate) async fn run_target(daemon: Weak<Daemon>, workforce: WorkforceId, loa
         let own = strong.device();
         let (presence, now_ms) = strong.presence_now();
         let now = strong
-            .read(&loaded, move |state| Watched {
-                target: state
-                    .policy()
-                    .map(|policy| policy.policy.merge.target.to_string()),
-                tip: state.target(),
-                moves: state.target_moves().count(),
-                lost_merges: state.lost_merges(own, &presence, now_ms),
-                mover: mover(state, own),
+            .read(&loaded, move |state| {
+                let target = state.policy().map(|policy| &policy.policy.merge.target);
+                Watched {
+                    target: target.cloned(),
+                    tip: target.and_then(|target| state.target_commit(target)),
+                    moves: target.map_or(0, |target| state.target_moves(target).count()),
+                    lost_merges: state.lost_merges(own, &presence, now_ms),
+                    mover: mover(state, own),
+                }
             })
             .await
             .ok();
@@ -377,7 +381,7 @@ pub(crate) async fn run_target(daemon: Weak<Daemon>, workforce: WorkforceId, loa
 async fn branch_from_files(loaded: &Loaded, watched: Option<&Watched>) -> Option<CommitId> {
     let git = loaded.bare.get()?.clone();
     let target = watched?.target.clone()?;
-    tokio::task::spawn_blocking(move || git.branch_head_from_files(&target))
+    tokio::task::spawn_blocking(move || git.branch_head_from_files(target.as_str()))
         .await
         .ok()
         .flatten()
@@ -411,7 +415,8 @@ impl Daemon {
                 }
                 Follow::Moves { from, to } => {
                     let (git, target) = (git.clone(), reading.target.clone());
-                    let moved = blocking(move || git.move_target(&target, from, to)).await??;
+                    let moved =
+                        blocking(move || git.move_target(target.as_str(), from, to)).await??;
                     if moved {
                         *seen = Some(to);
                         return Ok(TargetAt::Tip { at: to });
@@ -421,12 +426,17 @@ impl Daemon {
                 }
                 Follow::PutsBack { push, tip } => {
                     let (git, target) = (git.clone(), reading.target.clone());
-                    let moved = blocking(move || git.move_target(&target, push, tip)).await??;
+                    let moved =
+                        blocking(move || git.move_target(target.as_str(), push, tip)).await??;
                     if !moved {
                         return Ok(TargetAt::Elsewhere);
                     }
-                    self.faults
-                        .note_push_not_on_origin(workforce, &reading.target, push, tip);
+                    self.faults.note_push_not_on_origin(
+                        workforce,
+                        reading.target.as_str(),
+                        push,
+                        tip,
+                    );
                     *seen = Some(tip);
                     return Ok(TargetAt::Tip { at: tip });
                 }
@@ -437,7 +447,11 @@ impl Daemon {
                     self.author(
                         loaded,
                         Actor::Daemon(principal),
-                        EventBody::TargetMoved(TargetMoved { commit, onto }),
+                        EventBody::TargetMoved(TargetMoved {
+                            target: reading.target.clone(),
+                            commit,
+                            onto,
+                        }),
                     )
                     .await?;
                     at = TargetAt::Elsewhere;
@@ -456,11 +470,12 @@ impl Daemon {
             | Follow::Record { .. }
             | Follow::Moves { .. }
             | Follow::PutsBack { .. } => {
-                self.faults.target_followed(workforce, &reading.target);
+                self.faults
+                    .target_followed(workforce, reading.target.as_str());
             }
             Follow::Unrelated { branch, tip } => {
                 self.faults
-                    .note_unrelated_target(workforce, &reading.target, branch, tip);
+                    .note_unrelated_target(workforce, reading.target.as_str(), branch, tip);
             }
         }
         match pass.origin {
@@ -470,7 +485,7 @@ impl Daemon {
             OriginAt::Waits => {}
             OriginAt::Rewritten { origin, tip } => {
                 self.faults
-                    .note_rewritten_origin(workforce, &reading.target, origin, tip);
+                    .note_rewritten_origin(workforce, reading.target.as_str(), origin, tip);
             }
         }
         if pass.push_landed {
@@ -545,7 +560,11 @@ impl Daemon {
         self.author(
             loaded,
             Actor::Daemon(principal),
-            EventBody::TargetMoved(TargetMoved { commit, onto }),
+            EventBody::TargetMoved(TargetMoved {
+                target: reading.target,
+                commit,
+                onto,
+            }),
         )
         .await?;
         drop(seen);
@@ -568,9 +587,9 @@ impl Daemon {
             let text = format!(
                 "The merge {} lost: another device moved {} from the same tip first. The work is \
                  not in {} and waits for its merge again, checks included.",
-                merged.short(),
-                reading.target,
-                reading.target
+                merged.commit.short(),
+                merged.target,
+                merged.target
             );
             let comment = self
                 .author(
@@ -613,14 +632,14 @@ mod tests {
         assert_eq!(scene.follow().await, Some(ahead));
         assert_eq!(scene.main(), ahead);
         let state = scene.state().await;
-        let tip = state.target_tip().unwrap();
+        let tip = state.target_tip(&main_branch()).unwrap();
         assert_eq!(
             (tip.commit, tip.onto, tip.cause),
             (ahead, main, MoveCause::Push)
         );
         scene.follow().await;
         assert_eq!(
-            scene.state().await.target_moves().count(),
+            scene.state().await.target_moves(&main_branch()).count(),
             2,
             "written once"
         );
@@ -638,7 +657,7 @@ mod tests {
         scene.write(1, actor, target_moved(ahead, main)).await;
         scene.fetch_origin().await;
         assert_eq!(scene.follow().await, Some(ahead));
-        assert_eq!(scene.state().await.target_moves().count(), 2);
+        assert_eq!(scene.state().await.target_moves(&main_branch()).count(), 2);
     }
 
     #[tokio::test]
@@ -656,7 +675,10 @@ mod tests {
         scene.move_origin(&origin, "rewritten");
         scene.fetch_origin().await;
         assert_eq!(scene.follow().await, Some(ahead), "the target stays");
-        assert_eq!(scene.state().await.target(), Some(ahead));
+        assert_eq!(
+            scene.state().await.target_commit(&main_branch()),
+            Some(ahead)
+        );
         let found = scene
             .faults()
             .rewritten_origin
@@ -665,7 +687,7 @@ mod tests {
 
         scene.adopt(rewritten).await.unwrap();
         let state = scene.state().await;
-        let tip = state.target_tip().unwrap();
+        let tip = state.target_tip(&main_branch()).unwrap();
         assert_eq!((tip.commit, tip.onto), (rewritten, ahead));
         assert_eq!(scene.main(), rewritten);
         assert_eq!(scene.faults().rewritten_origin, None);
@@ -687,7 +709,11 @@ mod tests {
         let waiting = scene.faults().push_not_on_origin.expect("it waits");
         assert_eq!((waiting.commit, waiting.tip), (pushed, main));
         let state = scene.state().await;
-        assert_eq!(state.target(), Some(main), "not written");
+        assert_eq!(
+            state.target_commit(&main_branch()),
+            Some(main),
+            "not written"
+        );
         assert!(state.lost_pushes(scene.fixture.founder.key()).is_empty());
 
         // The principal pushes it to the origin.
@@ -727,15 +753,15 @@ mod tests {
         scene.push("pushed");
         assert_eq!(scene.follow().await, Some(pushed));
         let state = scene.state().await;
-        assert_eq!(state.target(), Some(pushed));
-        let tip = state.target_tip().unwrap();
+        assert_eq!(state.target_commit(&main_branch()), Some(pushed));
+        let tip = state.target_tip(&main_branch()).unwrap();
         assert_eq!(
             (tip.onto, tip.cause, tip.device),
             (main, MoveCause::Push, scene.fixture.devices[0].key())
         );
         // Written once.
         scene.follow().await;
-        assert_eq!(scene.state().await.target_moves().count(), 2);
+        assert_eq!(scene.state().await.target_moves(&main_branch()).count(), 2);
     }
 
     /// Waits until the follower finished with the log as it is now, then pushes a commit to the
@@ -756,7 +782,7 @@ mod tests {
     async fn written(scene: &Scene, pushed: CommitId) {
         let mut heads = scene.loaded.storage.watch_heads();
         let written = async {
-            while scene.state().await.target() != Some(pushed) {
+            while scene.state().await.target_commit(&main_branch()) != Some(pushed) {
                 heads.changed().await.unwrap();
             }
         };
@@ -778,7 +804,10 @@ mod tests {
         let pushed = push_once_followed(&scene).await;
 
         written(&scene, pushed).await;
-        assert_eq!(scene.state().await.target_tip().unwrap().onto, main);
+        assert_eq!(
+            scene.state().await.target_tip(&main_branch()).unwrap().onto,
+            main
+        );
     }
 
     /// A push `wf` tells of is written at once, long before the follower would look for it.
@@ -795,7 +824,10 @@ mod tests {
 
         scene.loaded.target.pushed.notify_one();
         written(&scene, pushed).await;
-        assert_eq!(scene.state().await.target_tip().unwrap().onto, main);
+        assert_eq!(
+            scene.state().await.target_tip(&main_branch()).unwrap().onto,
+            main
+        );
     }
 
     #[tokio::test]
@@ -820,7 +852,11 @@ mod tests {
         let found = scene.unrelated().expect("the daemon keeps it");
         assert_eq!((found.branch, found.tip), (rewritten, main));
         assert_eq!(scene.main(), rewritten, "the branch is not put back");
-        assert_eq!(scene.state().await.target(), Some(main), "nothing written");
+        assert_eq!(
+            scene.state().await.target_commit(&main_branch()),
+            Some(main),
+            "nothing written"
+        );
 
         assert_eq!(scene.follow().await, None);
         assert_eq!(
@@ -854,13 +890,13 @@ mod tests {
 
         scene.adopt(rewritten).await.unwrap();
         let state = scene.state().await;
-        assert_eq!(state.target(), Some(rewritten));
-        let tip = state.target_tip().unwrap();
+        assert_eq!(state.target_commit(&main_branch()), Some(rewritten));
+        let tip = state.target_tip(&main_branch()).unwrap();
         assert_eq!((tip.onto, tip.cause), (main, MoveCause::Push));
         assert_eq!(scene.unrelated(), None);
         assert_eq!(scene.follow().await, Some(rewritten));
         assert_eq!(
-            scene.state().await.target_moves().count(),
+            scene.state().await.target_moves(&main_branch()).count(),
             2,
             "written once"
         );
@@ -889,7 +925,10 @@ mod tests {
             Err(SessionError::UnknownCommit(commit)) => assert_eq!(commit, missing),
             other => panic!("{other:?}"),
         }
-        assert_eq!(scene.state().await.target(), Some(pushed));
+        assert_eq!(
+            scene.state().await.target_commit(&main_branch()),
+            Some(pushed)
+        );
     }
 
     #[tokio::test]
@@ -902,7 +941,10 @@ mod tests {
             Err(SessionError::TargetElsewhere { branch }) => assert_eq!(branch, rewritten),
             other => panic!("{other:?}"),
         }
-        assert_eq!(scene.state().await.target(), Some(main));
+        assert_eq!(
+            scene.state().await.target_commit(&main_branch()),
+            Some(main)
+        );
     }
 
     /// The case that asked for it: the last commits rewritten, the older history kept, pushed to
@@ -921,8 +963,8 @@ mod tests {
 
         scene.adopt(rewritten).await.unwrap();
         let state = scene.state().await;
-        assert_eq!(state.target(), Some(rewritten));
-        let tip = state.target_tip().unwrap();
+        assert_eq!(state.target_commit(&main_branch()), Some(rewritten));
+        let tip = state.target_tip(&main_branch()).unwrap();
         assert_eq!((tip.onto, tip.cause), (pushed, MoveCause::Push));
         assert!(state.lost_pushes(scene.fixture.founder.key()).is_empty());
         assert_eq!(scene.main(), rewritten);
@@ -935,7 +977,7 @@ mod tests {
                 state.live_state(item) == Some(TaskState::Done)
             })
             .await;
-        let tip = state.target_tip().unwrap();
+        let tip = state.target_tip(&main_branch()).unwrap();
         assert_eq!(
             (tip.onto, tip.cause),
             (rewritten, MoveCause::Merge { task: item }),
@@ -971,8 +1013,8 @@ mod tests {
 
         scene.adopt(rewritten).await.unwrap();
         let state = scene.state().await;
-        assert_eq!(state.target(), Some(rewritten));
-        assert_eq!(state.target_tip().unwrap().onto, pushed);
+        assert_eq!(state.target_commit(&main_branch()), Some(rewritten));
+        assert_eq!(state.target_tip(&main_branch()).unwrap().onto, pushed);
         assert!(lost(&state).is_empty());
         assert_eq!(scene.announced().await, serde_json::json!([]));
         assert_eq!(scene.main(), rewritten);
@@ -997,7 +1039,11 @@ mod tests {
         };
         assert_eq!(live.merges().count(), 0);
         assert_eq!(live.item().comments().len(), 1, "it says why");
-        assert_eq!(state.target(), Some(rewritten), "the old history stays out");
+        assert_eq!(
+            state.target_commit(&main_branch()),
+            Some(rewritten),
+            "the old history stays out"
+        );
         assert_eq!(scene.main(), rewritten);
     }
 
@@ -1015,7 +1061,7 @@ mod tests {
         assert_eq!(scene.follow().await, Some(rewritten));
         assert_eq!(scene.main(), rewritten);
         assert_eq!(scene.unrelated(), None);
-        assert_eq!(scene.state().await.target_moves().count(), 2);
+        assert_eq!(scene.state().await.target_moves(&main_branch()).count(), 2);
     }
 
     #[tokio::test]
@@ -1107,7 +1153,7 @@ mod tests {
             1,
             "the session that did the work hears"
         );
-        assert_eq!(state.target(), Some(main));
+        assert_eq!(state.target_commit(&main_branch()), Some(main));
 
         scene.adopt(rewritten).await.unwrap();
         let state = scene
@@ -1115,7 +1161,7 @@ mod tests {
                 state.live_state(item) == Some(TaskState::Done)
             })
             .await;
-        let tip = state.target_tip().unwrap();
+        let tip = state.target_tip(&main_branch()).unwrap();
         assert_eq!(
             (tip.onto, tip.cause),
             (rewritten, MoveCause::Merge { task: item }),
@@ -1163,7 +1209,7 @@ mod tests {
             "an agent repository has no ref for the target: {}",
             said.text
         );
-        assert_eq!(state.target(), Some(rewritten));
+        assert_eq!(state.target_commit(&main_branch()), Some(rewritten));
         assert_ne!(main, rewritten);
     }
 
@@ -1196,7 +1242,7 @@ mod tests {
         assert_eq!(scene.follow().await, Some(winner));
         assert_eq!(scene.main(), winner);
         let state = scene.state().await;
-        assert_eq!(state.target(), Some(winner));
+        assert_eq!(state.target_commit(&main_branch()), Some(winner));
         let lost: Vec<_> = state
             .lost_moves(scene.fixture.devices[0].key())
             .map(|step| step.cause)
@@ -1270,14 +1316,14 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
         };
         let steps: Vec<_> = state
-            .target_moves()
+            .target_moves(&main_branch())
             .map(|step| (step.onto, step.cause))
             .collect();
         assert!(
             steps.contains(&(main, MoveCause::Push)),
             "the push is written"
         );
-        let tip = state.target_tip().unwrap();
+        let tip = state.target_tip(&main_branch()).unwrap();
         assert_eq!(
             (tip.onto, tip.cause),
             (pushed, MoveCause::Merge { task: item }),

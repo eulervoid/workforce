@@ -248,7 +248,7 @@ Each device writes an append-only, gapless feed; events also name what their aut
 ```rust
 struct Event { content: EventContent, sig: Signature }   // device signature
 struct EventContent {
-    v: u16,                          // 6
+    v: u16,                          // 7
     workforce: Option<WorkforceId>,  // None only in genesis
     author: DeviceKey,
     actor: Actor,
@@ -277,7 +277,7 @@ struct EventContent {
 
 ### What 0.1 promises about the log
 
-Every 0.1.x reads the log of every other 0.1.x: they all write event version 6. So within an event
+Every 0.1.x reads the log of every other 0.1.x: they all write event version 7. So within an event
 version:
 
 * The envelope and the layout of every body stay. An enum in a body only gains variants, at its end,
@@ -327,6 +327,7 @@ received bytes (the decoder does not insist on minimal varints).
 | `Duration` | `(secs: u64, nanos: u32)` |
 | `CommitId` | `Git(oid)`: variant 0, then the 20-byte oid, length-prefixed |
 | names (`Handle`, `AgentName`, `HarnessName`, `Label`, `Requirement`, `ReviewLevelName`, `ReviewStepName`, `RecoveryLevelName`, `CommandName`) | strings validated on decode: `a-z 0-9 - _` (labels and requirements also `:` `.`), starting with a letter or digit, at most 64 characters |
+| `BranchName` | string validated on decode: a branch name git accepts that does not start with `-` |
 
 **Signatures** have four domains: the device signature covers `wf/event/1\0` + `EventContent`; a
 principal signature in an authority body covers `wf/authority/1\0` + `(workforce, statement)`, so a
@@ -346,8 +347,8 @@ statement cannot be replayed into another workforce; an invite proof covers `wf/
 | 6 | `DeviceBound` | `invite: EventId`, `proof` by the invite key |
 | 7 | `DeviceProfile` | `name`, `hardware` (requirements in one string, comma or space separated), `agents: {agent → max_sessions}`, `max_sessions` |
 | 8 | `ForkAnnounced` | `Signed<ForkAnnounced>`: `to: WorkforceId`, `members` |
-| 9 | `TaskCreated` | `title`, `body`, `priority`, `labels`, `requires`, `review`, `recovery`, `bundle: Option<BundleId>`, `depends_on: Vec<TaskId>`, `state` (*was `TaskCreated` with `item_type` and without `recovery`, M2.4; without `bundle` and `depends_on` before event version 5; with a `lane` before event version 6*) |
-| 10 | `TaskEdited` | `task`, `changes`: `Title`, `Body`, `Priority`, `Labels`, `Requires` (set changes), `ReviewLevel`, `StepDone{step, done}`, `RecoveryLevel`, `Bundle(Option<BundleId>)` |
+| 9 | `TaskCreated` | `title`, `body`, `priority`, `labels`, `requires`, `review`, `recovery`, `bundle: Option<BundleId>`, `depends_on: Vec<TaskId>`, `target: Option<BranchName>`, `state` (*was `TaskCreated` with `item_type` and without `recovery`, M2.4; without `bundle` and `depends_on` before event version 5; with a `lane` before event version 6; without `target` before event version 7*) |
+| 10 | `TaskEdited` | `task`, `changes`: `Title`, `Body`, `Priority`, `Labels`, `Requires` (set changes), `ReviewLevel`, `StepDone{step, done}`, `RecoveryLevel`, `Bundle(Option<BundleId>)`, `Target(Option<BranchName>)` |
 | 11 | `TaskMoved` | `task`, `to: TaskState`, `by_session: Option<SessionId>`, `because: Option<CommentId>` |
 | 12 | `TaskLinked` | `task`, `depends_on: SetChange<TaskId>` |
 | 13, 14 | `ItemArchived`, `ItemUnarchived` | `item`: a task or a bundle |
@@ -355,8 +356,8 @@ statement cannot be replayed into another workforce; an invite proof covers `wf/
 | 16 | `SessionStarted` | `agent`, `task`, `role`: `Work`, `Review{commit: Option, step: Option<name>}`, `Supervise`, `Diagnose` |
 | 17 | `SessionEnded` | `session`, `reason` (section 9), `because: Option<CommentId>`, the comment that says why, `head: Option<CommitId>`, where the branch of the work session was when it ended (section 10) |
 | 18 | `Reviewed` | `task`, `commit: Option` (none: submitted without commits), `verdict` (`Approve`, `RequestChanges`, `Escalate`), `because: Option<CommentId>`, `round_limit_reached: Option<u32>`, for a `RequestChanges` at the round limit of its level (section 10) |
-| 19 | `Merged` | `task`, `reviewed`, `commit`, `onto: Option<CommitId>`, the tip of the target it moved from (section 10); none for a merge found landed in the target, which moved nothing |
-| 20 | `TargetMoved` | `commit`, `onto`: the principal pushed the target from `onto` to `commit` (section 10) |
+| 19 | `Merged` | `task`, `reviewed`, `commit`, `target: BranchName`, the branch it went into, `onto: Option<CommitId>`, the tip of that branch it moved from (section 10); none for a merge found landed in the target, which moved nothing (*without `target` before event version 7*) |
+| 20 | `TargetMoved` | `target: BranchName`, `commit`, `onto`: the principal pushed the branch `target` from `onto` to `commit` (section 10) (*without `target` before event version 7*) |
 | 21 | `MergeClaimed` | `task`, `commit`: the device that writes it makes the merge of the approved `commit` (section 10) |
 | 22 | `WorkforceRenamed` | `Signed<WorkforceRenamed>`: `name`, and the `hlc` of the event that carries it, as for `PolicySet`, so an old rename cannot roll the name back. The id, items, members and devices stay |
 | 23 | `SessionUsage` | `session`, `usage`: what the session used, as its daemon counted it from the transcript (section 13): `counting`, the version of the counting; `tokens`, per model (`model: Option`, none when the harness does not say), `input`, `output`, `thought`, `cache_read`, `cache_write`; `cost: {currency → millionths}`; `turns`, `turns_without_tokens`, `turns_without_cost`; `turn_time_ms`, prompt to the turn's end, summed over turns; `tool_calls`, `failed_tool_calls` |
@@ -364,8 +365,8 @@ statement cannot be replayed into another workforce; an invite proof covers `wf/
 | 25 | `MemberJoined` | `invite: EventId`, a `Member` invite; `proof` by the invite key, as for `DeviceBound`; `accepted: Signed<MemberAccepted>`: `invite`, `device`, signed by the new member's principal key, the event's actor. Binds the author device to the new member, whose handle is the invite's (section 14) |
 | 26 | `SessionTime` | `session`, `tool_time`: where the time of the session's turns went, counted with its `SessionUsage` from the same pass over the transcript (section 13): `counting`, the same as the usage's; `total_ms`, the union of its tool calls' intervals within turns; `by_kind: {ToolKind → ms}` (ACP's kinds: `read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode`, `other`); `by_command: {key → ms}` for `execute` calls, each a union as `total_ms` is |
 | 27 | `CheckRun` | `task`, `stage` (`Submission{session}`, `Merge`), `waited_ms`, how long the run waited for the check worktree, and `checks`, per check of the policy in its order its `name` and `outcome`: `Passed{ms}`, `Failed{ms, target_ms: Option}` (its run on the target's own tree, none when it did not run there), `TimedOut{ms}`, or `Skipped`, as it passed on the same tree before. Written by the daemon that ran the checks once the run ended (section 10) |
-| 28 | `BundleCreated` | `title`, `body`, `priority: Option`, `state` (`Draft` or `Open`) (section 8, Bundles) |
-| 29 | `BundleEdited` | `bundle`, `changes`: `Title`, `Body`, `Priority` |
+| 28 | `BundleCreated` | `title`, `body`, `priority: Option`, `target: Option<BranchName>`, `state` (`Draft` or `Open`) (section 8, Bundles) (*without `target` before event version 7*) |
+| 29 | `BundleEdited` | `bundle`, `changes`: `Title`, `Body`, `Priority`, `Target(Option<BranchName>)` |
 | 30 | `BundleMoved` | `bundle`, `to: BundleState` (`Draft`, `Open`, `Done`, `Cancelled`), `because: Option<CommentId>` |
 | 31 | `HoldPlaced` | `scope` (`Workforce`, `Device(DeviceKey)`), `note: Option<String>` (section 9, Holds) |
 | 32 | `HoldLifted` | `hold: EventId`, the `HoldPlaced` it lifts |
@@ -443,14 +444,17 @@ module, deleted once no log of the older version is left. It writes a new workfo
   default. A `TaskCreated` without a bundle and dependencies
   has none, and the events that gave it them right after are carried over as they are. It reads exports of
   versions 2 (with types), 3 (without `background_limit`), 4 (without `bundle` and `depends_on` in
-  `TaskCreated`) and 5 (with lanes).
+  `TaskCreated`), 5 (with lanes) and 6 (without targets).
+* A `Merged` and a `TargetMoved` that name no branch get the `[merge] target` of the policy in force
+  when they were written, which is the branch wf moved then. So a log whose policy changed its target
+  gets a chain for each. Tasks and bundles name no target, and go into the policy's as before.
 * Lanes become the roles of agents: an agent in the `supervision` lane alone gets `supervise`; one in
   other lanes only `work`, `review` and `diagnose`; one in both all four; one in none `review` and
   `diagnose`. Tasks lose their lane, an edit of nothing but a lane is dropped, and the policy loses
   `[lanes]` and the `lane` of `[tasks]`. The import prints the tasks that were in another lane than
   that of `[tasks]` (`laned_tasks` in `--json`), since who may take them changes.
 * Before the new store is kept, the old and the new log fold to the same items under the id map
-  (title, body, state, step ticks, comments, links, review verdicts, merges, the target chain) and
+  (title, body, state, step ticks, comments, links, review verdicts, merges, the chain of each target branch) and
   the same agents; the import refuses otherwise. The only differences it expects are the lanes,
   which it compares neither side of, and what the ends of open sessions change (next point). It
   refuses too a log with an actor of another principal, or a policy that does not read in the
@@ -512,19 +516,21 @@ only a principal writes.
 **Authoring checks** (`check_policy` and `check_actor`, run by the author before signing; peers do
 not repeat them, because a concurrent policy change would make acceptance order-dependent): the guards
 of section 5; a new item starts `open` or as a draft, with a priority; the levels exist; no
-dependency cycle; archive only from `done` or `cancelled`; verdict rules (section 10), including what
+dependency cycle and no dependency between tasks with different targets; the target of a task that
+work has begun on stays (section 8, Target); archive only from `done` or `cancelled`; verdict rules (section 10), including what
 a verdict records of the round limit. The fold keeps whatever a peer wrote.
 
 **Fold:**
 * Concurrent writes order by `(hlc, EventId)`.
-* Last-writer-wins registers: title, body, state, priority, review level, recovery level, each
-  step's tick, archived.
+* Last-writer-wins registers: title, body, state, priority, review level, recovery level, bundle,
+  target, each step's tick, archived.
 * Observed-remove sets, add wins: labels, requires, `depends_on`.
 * `depends_on` cycles from concurrent links are resolved at query time: edges in `(hlc, EventId)`
   order, an edge that would close a cycle is ignored and flagged.
 * Comments keep author, kind, resolutions, step and the tokens parsed from the text; the text stays
   in the log. Resolving is grow-only, so concurrent resolutions converge. `#refs` and `@mentions` are
   resolved at query time, since resolution depends on what is known.
+* Each target branch has a chain of its own, of the moves and merges that name it (section 10).
 * Handles come from genesis seeds; a device bound twice resolves to its earliest `DeviceBound`.
 * The workforce's name is a last-writer-wins register: the latest by stamp, from the genesis or a
   `WorkforceRenamed`, so concurrent renames converge.
@@ -679,11 +685,35 @@ A field of every task: `P0` (drop everything), `P1` (this cycle), `P2` (normal, 
 (when nothing else waits). `task list` orders by priority, then creation, then id (`--sort`, section
 16). *Not decided:* inheriting the highest priority of the items an item blocks.
 
+### Target
+
+The **target** of a task is the branch its work starts from and is merged into: its own if it names
+one, else that of its bundle, else `[merge] target` of the policy. A task and a bundle name one in
+the event that creates them or in an edit; with `Target(None)` they name none again. It is computed,
+never copied: a task that names none follows its bundle and the policy.
+
+* **A dependency stays within a target.** A task whose target is `release` cannot depend on one whose
+  target is `main`: it would start on `release` without the work it waited for. The author refuses
+  it from both sides: when the link is written (also with the task), and when the target of either
+  end changes, by its own target, by joining or leaving a bundle, or by the bundle's target. The
+  state of the two tasks makes no difference. Tasks that depend on each other change their target
+  together, through a bundle.
+* **Work keeps its target.** Once the log names a commit of the work on a task (`head`), or while
+  a work session holds it, its target cannot change, also not through its bundle: the commits are on
+  top of that branch. A change that leaves the target as it is, such as leaving a bundle with the
+  policy's target, is fine.
+* Both are authoring checks (section 6), so two devices that write at once can still leave a
+  dependency between two targets, which the fold keeps. So can a change of `[merge] target`, which
+  moves every task that names no target, directly or by its bundle, and is not refused.
+
+*Not yet:* the daemon starts sessions, runs checks and merges only on the policy's target, whatever
+a task names, and `wf` has no option to name one.
+
 ### Relations
 
 | Relation | Source | Semantics |
 |---|---|---|
-| `depends_on` | `TaskCreated` and `TaskLinked`, many, acyclic, between tasks | readiness |
+| `depends_on` | `TaskCreated` and `TaskLinked`, many, acyclic, between tasks with the same target (above) | readiness |
 | references | `#k3f7a2` or `#k3f7a2/c7f2` in body and comments | backlinks to an item or a comment |
 | mentions | `@ada`, `@ada/coder`, `@ada/coder/s4k2` in body and comments | `wf mentions`; delivered (below); a blocker goes to the first one it names |
 
@@ -732,7 +762,7 @@ task waits by itself from the start.
 
 A **bundle** is a piece of work planned, run and followed as one, such as "several principals": a
 record of its own, not a task. It has a title, a body (the goal, and the plan while it is drafted),
-comments, a priority and a state, and holds tasks. A task is in at most one bundle, and bundles do
+comments, a priority, a state and optionally a target (above) for its tasks, and holds tasks. A task is in at most one bundle, and bundles do
 not nest.
 
 | State | Meaning | Its open members |
@@ -789,7 +819,7 @@ the state depend on the order of archive, unarchive and edits. Reclaiming their 
 
 | Stored (events) | Computed in the fold | Computed per query |
 |---|---|---|
-| title, body, state, priority, labels, requires, review and recovery level, step ticks, `depends_on`, archived, comments | author, created, updated, references, mentions, open blockers and change requests, sessions, flags | readiness, claim holder, session liveness, review status, recovery step, inbox |
+| title, body, state, priority, labels, requires, review and recovery level, bundle, own target, step ticks, `depends_on`, archived, comments | author, created, updated, references, mentions, open blockers and change requests, sessions, the chain of each target branch, flags | target of a task, readiness, claim holder, session liveness, review status, recovery step, inbox |
 
 The fold never reads the clock; whatever depends on "now" is computed per query.
 
@@ -1455,7 +1485,7 @@ approved work, it shows as `merging` (section 8).
 4. Commit it (`Merge #<task>: <title>`) with `git commit-tree`, and advance the target by
    compare-and-swap with `git update-ref`, if the claim still holds. A target that moved meanwhile
    (a push of the principal, say) is tried again on top of the new tip (3 times, then one comment).
-5. Write `Merged{task, reviewed, commit, onto}`, remove the branch and the agent repository, move the
+5. Write `Merged{task, reviewed, commit, target, onto}`, remove the branch and the agent repository, move the
    task to done.
 
 * **The claim.** The earliest `MergeClaimed` by `(hlc, EventId)` for the approved commit holds the
@@ -1563,7 +1593,7 @@ reach each other (below). The origin's target is the truth, and `<wf>/git` mirro
 * **Following.** Each device that meets `[merge] requires` fetches the origin's target every 60 s,
   and at once when the policy names another origin. A target at the origin that goes on from the
   tip of the log (or from the branch while the log names no tip) is written as
-  `TargetMoved{commit, onto}` from the tip, as a push of the principal is in `local` mode, and every
+  `TargetMoved{target, commit, onto}` from the tip, as a push of the principal is in `local` mode, and every
   device follows the chain as in `local` mode; one at the tip or behind it is nothing to write. Two
   devices that see the same move at once write it twice; the second is off the chain but makes the
   same move as one on it, so it is no lost push and nothing goes on from it differently (below).
@@ -1601,8 +1631,8 @@ reach each other (below). The origin's target is the truth, and `<wf>/git` mirro
   arrive. What follows for the task is a pure function of the task and the pull request's state
   (`State::after_pull_request`):
   * **Merged:** once the target, as the log has it, has the origin's merge commit (fetched and
-    written as `TargetMoved`, above), the device writes `Merged{task, reviewed, commit, onto:
-    None}` with that commit, so squash and rebase merges count; `onto` is `None` because the
+    written as `TargetMoved`, above), the device writes `Merged{task, reviewed, commit, target,
+    onto: None}` with that commit, so squash and rebase merges count; `onto` is `None` because the
     origin's own move is the link of the chain. The task moves to `done`, and its branch is
     removed at the origin as the refs pass removes it and the agent repository here.
   * **Conflicting:** the task goes back to open with a comment naming the pull request, as a
@@ -1785,10 +1815,15 @@ devices, nothing new for the principal to run.
 
 ### The target is a chain in the log
 
-Every move of the target names the tip it moved from, so every device agrees where it is.
+Every move of a target names the branch and the tip it moved from, so every device agrees where it is.
+
+* **One chain per branch.** Tasks can have different targets (section 8), so each branch that a move or
+  a merge names has a chain of its own. What follows is decided within one branch: a merge into
+  `release` and one into `main` onto the same commit are no fork, and neither makes the other lost.
+  *Not yet:* the daemon follows, merges into and adopts for the policy's target only.
 
 * **Moves.** A merge writes `Merged{.., onto}`; a push of the principal to `wf` is written by the
-  daemon of the device pushed to as `TargetMoved{commit, onto}`, and in merge mode `origin` a move
+  daemon of the device pushed to as `TargetMoved{target, commit, onto}`, and in merge mode `origin` a move
   of the origin's target by each device that fetches it (above). The daemon looks for pushes every
   5 s, and follows the log whenever what it says of the target changes: a target branch in `<wf>/git` that is neither a commit some move made or left
   nor an ancestor of the tip in the log is a push, from the merge base of the two (from the branch
@@ -1798,8 +1833,8 @@ Every move of the target names the tip it moved from, so every device agrees whe
   made, and at each tip goes on with the earliest later move onto it. Moves that go round in a
   circle (before the log names a tip, a branch the principal deleted and pushed again goes back) are
   followed round it, and the chain cannot loop, as every move on it is later than the one before.
-  The target is the end of the chain, and its tip is fetched like any other commit the log names,
-  from the device that moved it there.
+  The target is the end of the chain. The tip of the policy's target, and of each one that work still
+  goes into, is fetched like any other commit the log names, from the device that moved it there.
 * **Forks.** Two moves onto the same tip of the chain are a fork: the earliest wins, on every device
   alike, and the moves off the chain are lost, with every move made on top of them. A move off the
   chain that makes the same move as one on it, from the same tip to the same commit, is not lost:
@@ -1811,13 +1846,13 @@ Every move of the target names the tip it moved from, so every device agrees whe
 * **A lost merge** no longer counts: the device that made it moves its task back to `review` with a
   comment from `@daemon`, or any device of its principal once it is gone (its lease, as for merge
   claims), and it waits for its merge again, which runs on the new tip, checks included.
-* **A lost push** of the principal waits in their inbox (`lost_push`), the latest of each device,
-  until a later push from it is on the chain: rebase onto the target (`git pull --rebase`) and push
+* **A lost push** of the principal waits in their inbox (`lost_push`), the latest of each device
+  and branch, until a later push from it is on the chain of that branch: rebase onto the target (`git pull --rebase`) and push
   again. A principal who pulled a merge that later lost finds their next push lost the same way.
 * **A rewritten target.** No push rewrites the target, and the daemon never takes a rewrite by
   itself: it cannot tell one from a mistake, nor a rewrite that keeps the older history from a push
   that lost a race. The principal adopts it, `wf target adopt <commit>`, which writes
-  `TargetMoved{commit, onto}` from the tip, nothing new in the log, and the chain goes on from
+  `TargetMoved{target, commit, onto}` from the tip, nothing new in the log, and the chain goes on from
   there. The commit must be in `<wf>/git`, and neither in the history of the tip nor ahead of it
   (that is a push). Other devices follow like any move: they fetch the tip and move their branch to
   it, from any commit a move made or left. An adoption is a move like any other, so a merge of

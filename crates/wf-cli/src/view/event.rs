@@ -173,6 +173,7 @@ pub fn describe(body: &EventBody) -> String {
                     Change::RecoveryLevel(_) => "recovery",
                     Change::StepDone { .. } => "step",
                     Change::Bundle(_) => "bundle",
+                    Change::Target(_) => "target",
                 })
                 .collect();
             format!("{} {}", item_label(&edited.task), fields.join(", "))
@@ -211,6 +212,7 @@ pub fn describe(body: &EventBody) -> String {
                     BundleChange::Title(_) => "title",
                     BundleChange::Body(_) => "body",
                     BundleChange::Priority(_) => "priority",
+                    BundleChange::Target(_) => "target",
                 })
                 .collect();
             format!("{} {}", item_label(&edited.bundle), fields.join(", "))
@@ -249,16 +251,23 @@ pub fn describe(body: &EventBody) -> String {
         }
         EventBody::Merged(merged) => match merged.onto {
             Some(onto) => format!(
-                "{} merged as {} onto {}",
+                "{} merged into {} as {} onto {}",
                 item_label(&merged.task),
+                merged.target,
                 merged.commit,
                 onto.short()
             ),
-            None => format!("{} merged as {}", item_label(&merged.task), merged.commit),
+            None => format!(
+                "{} merged into {} as {}",
+                item_label(&merged.task),
+                merged.target,
+                merged.commit
+            ),
         },
         EventBody::TargetMoved(moved) => {
             format!(
-                "target moved to {} onto {}",
+                "{} moved to {} onto {}",
+                moved.target,
                 moved.commit,
                 moved.onto.short()
             )

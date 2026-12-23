@@ -9,7 +9,7 @@ pub const WF_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The format of the store: its tables, and the version of the events in them. Bumped when either
 /// changes.
-pub const STORE_FORMAT: u32 = 2;
+pub const STORE_FORMAT: u32 = 3;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -147,7 +147,7 @@ mod tests {
     fn a_new_event_version_comes_with_a_new_store_format() {
         assert_eq!(
             (STORE_FORMAT, EVENT_VERSION),
-            (2, 6),
+            (3, 7),
             "`EVENT_VERSION` changed. Bump `STORE_FORMAT`, then update both here"
         );
     }

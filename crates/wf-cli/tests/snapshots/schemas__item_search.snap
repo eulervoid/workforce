@@ -7,7 +7,7 @@ expression: "Envelope::new(&found)"
   "data": [
     {
       "item": {
-        "id": "buppo3utabivos3qafecc76x7qnzfuzycx564bwhbckpfyegfueq",
+        "id": "of3pmdzxlrnteyi7c6uci4tkf2xtefm5oz55jw3b4klryock2ytq",
         "title": "Implement feed sync",
         "state": "open",
         "priority": "P1",
@@ -15,7 +15,7 @@ expression: "Envelope::new(&found)"
         "waiting": null,
         "blocked_by": [
           {
-            "id": "hzscrm4zl3k7tiao5ghfhjyviluxuhy5u5mfodwng2oyxrnibuoq",
+            "id": "htgil5z27brwp6cnxd6pxlyfozdpnz52h2ynbqqx5l2elnw62hwa",
             "title": "Pick a hash for event ids",
             "state": "open",
             "priority": "P2"
@@ -25,7 +25,7 @@ expression: "Envelope::new(&found)"
         "labels": [],
         "steps": null,
         "bundle": {
-          "id": "sc6fmaiopf5gof23fcvayi6d55ic6opmecxuikxl4eglftharekq",
+          "id": "qohoiizxonuocqwe5mamcz23eswe2xqnbworvygvxrtrsswmo5ma",
           "title": "Sync",
           "state": "open",
           "priority": "P2"
@@ -47,12 +47,12 @@ expression: "Envelope::new(&found)"
         },
         {
           "field": "comment",
-          "comment": "vvu7qx5lrwwj5qsrc66am74t7h7kocrlp67gevsqtulsqupgi5la",
+          "comment": "7qrkntakop2rcj4ud7v6yekwyrvkjpbgzorpwmmotej7vkgk2wxq",
           "by": {
             "kind": "principal",
             "label": "@ada"
           },
-          "text": "see #hzscrm, @ada please check",
+          "text": "see #htgil5, @ada please check",
           "highlights": [
             [
               25,

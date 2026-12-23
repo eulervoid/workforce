@@ -22,7 +22,7 @@ expression: "Envelope::new(serde_json::json!({\n    \"merging\": detail.merging,
     ],
     "status_at_origin": [
       {
-        "item": "ex4tqg6qoupg4bxoeie2srpnw234l6gbttx7khmtjk4rqkbvwpoa",
+        "item": "qkliqytet2ycvampos3ks7z66kvbxnfrbdkyshtv3agqwezdko4a",
         "title": "Implement feed sync",
         "url": "https://github.com/owner/repo/pull/12",
         "waits_for": "review",
@@ -33,7 +33,7 @@ expression: "Envelope::new(serde_json::json!({\n    \"merging\": detail.merging,
     "inbox": [
       {
         "kind": "at_origin",
-        "item": "ex4tqg6qoupg4bxoeie2srpnw234l6gbttx7khmtjk4rqkbvwpoa",
+        "item": "qkliqytet2ycvampos3ks7z66kvbxnfrbdkyshtv3agqwezdko4a",
         "session": null,
         "title": "Implement feed sync",
         "what": "a review is required at the origin: https://github.com/owner/repo/pull/12",
