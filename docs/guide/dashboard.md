@@ -349,7 +349,8 @@ The `WHAT` column says what to do. The kinds:
 | `cannot_merge` | approved work this machine tried to merge and could not, as git or a signing key refused it | fix what the entry says fails; it is tried again by itself |
 | `machine_fault` | something wrong with this machine keeps work from going on: a full disk, a harness whose login lapsed or that cannot be reached, a machine config that cannot be read, a missing Fence, an origin or forge that cannot be reached | what the entry says, on this machine |
 | `lost_push` | a push of yours to the target that lost: another device moved the target first, or, in merge mode `origin`, the origin does not have it yet | rebase it onto the target and push again, or `wf target adopt <commit>` if it rewrites the target on purpose |
-| `unrelated_target` | the target branch of wf's repository shares no history with the tip the log names, so nothing merges | `wf target adopt <commit>`, or put the branch back |
+| `unrelated_target` | the target branch of wf's repository shares no history with the tip the log names, so nothing merges into it | `wf target adopt <commit>`, or put the branch back |
+| `missing_target` | tasks have a branch as their target that wf's repository (in merge mode `origin`: the origin) does not have, so no work on them starts or merges; other tasks go on | `git push wf <branch>`, or `git push origin <branch>` in merge mode `origin` |
 | `rewritten_origin` | in merge mode `origin`, the origin's target was rewritten, so it is not followed | `wf target adopt <commit>` |
 | `at_origin` | in merge mode `origin`, a pull request that waits for you at the origin | review or merge it there |
 
@@ -361,7 +362,7 @@ A bundle an agent drafted is one entry, also for the draft tasks the agent put i
 themselves once the bundle is no longer a draft.
 
 `wf inbox` shows permission requests, and what only the daemon knows (`cannot_merge`, `machine_fault`,
-`unrelated_target`, `rewritten_origin`, `at_origin`), while the daemon runs. These are the entries
+`unrelated_target`, `missing_target`, `rewritten_origin`, `at_origin`), while the daemon runs. These are the entries
 the dashboard's Now tab lists, and [notifications](machine-config.md#notifications) tell you of
 each.
 

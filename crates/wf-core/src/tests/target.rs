@@ -576,6 +576,28 @@ fn the_same_move_written_by_two_devices_at_once_loses_nothing() {
     assert_eq!(pushes, [push.id()], "the push, and not the second move");
 }
 
+/// A branch pushed on two devices before either heard of the other begins on both. The earliest
+/// says where, and the other beginning is no push that lost.
+#[test]
+fn a_target_that_two_devices_begin_at_once_loses_nothing() {
+    let (fixture, state, _) = submitted();
+    let begins = |at| into_target(target_moved(at, at), "release");
+    let (mut first, mut second) = (state.clone(), state.clone());
+    let early = write(&fixture, &mut first, 0, 4_000, begins(commit(11)));
+    let late = write(&fixture, &mut second, 1, 4_001, begins(commit(12)));
+    let both = received(&state, &[&late, &early]);
+    assert_eq!(both, received(&state, &[&early, &late]));
+    assert_eq!(both.target_commit(&branch("release")), Some(commit(11)));
+    assert_eq!(both.lost_pushes(fixture.founder.key()), []);
+
+    // What the second device has on top is a push from there.
+    let mut after = both.clone();
+    let push = into_target(target_moved(commit(12), commit(11)), "release");
+    write(&fixture, &mut after, 1, 5_000, push);
+    assert_eq!(after.target_commit(&branch("release")), Some(commit(12)));
+    assert_eq!(after.lost_pushes(fixture.founder.key()), []);
+}
+
 fn sorted(mut ids: [EventId; 2]) -> Vec<EventId> {
     ids.sort();
     ids.to_vec()

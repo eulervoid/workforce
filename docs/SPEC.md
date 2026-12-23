@@ -706,8 +706,8 @@ never copied: a task that names none follows its bundle and the policy.
   dependency between two targets, which the fold keeps. So can a change of `[merge] target`, which
   moves every task that names no target, directly or by its bundle, and is not refused.
 
-*Not yet:* the daemon starts sessions, runs checks and merges only on the policy's target, whatever
-a task names, and `wf` has no option to name one.
+Sessions, checks, merges and pull requests of a task use its target (section 10). *Not yet:* `wf` has
+no option to name one.
 
 ### Relations
 
@@ -1309,8 +1309,8 @@ conversation too.
 * Git only, through the `git` CLI (2.38 or later), run by `wf-vcs` alone, always with
   `core.hooksPath=/dev/null`, `core.fsmonitor=false`, `LC_ALL=C` and no terminal prompt. Commit ids
   are a `vcs` enum with one variant, so jj can be added without a format change.
-* **wf's own repository.** Each device keeps a bare repository, `<wf>/git`, with only the target and
-  the task branches. Agent repositories take their alternates from it; imports, rebases, the check
+* **wf's own repository.** Each device keeps a bare repository, `<wf>/git`, with only the
+  targets (the policy's, and each branch that is the target of a task, below) and the task branches. Agent repositories take their alternates from it; imports, rebases, the check
   worktree and merges work in it; in the principal's checkout wf only keeps the target in step, below,
   and fetches for `wf task checkout`. `wf init`
   makes it: from the checkout it is run in (when that is a git repository) it starts with the target
@@ -1347,10 +1347,18 @@ conversation too.
   only warns, and the commands named push to and rebase onto `origin` (`git push origin main`). Nothing rebases,
   merges or force-pushes the principal's work. No machine config turns it off: it only does what
   `git pull --ff-only` and `git push` would, and what it cannot do it leaves as it was.
+* **A target per task.** Work on a task starts at the tip of the task's target (section 8), its
+  submission is rebased onto it, and its diff, checks, merge and pull request are against it; "the
+  target" of a task means that one below. The **targets in use** are the policy's and those of the
+  tasks that are not finished: the daemon follows each on its own ([the target is a chain in the
+  log](#the-target-is-a-chain-in-the-log)), so one that is missing, rewritten or moving holds up no
+  other. The principal brings a target other than the policy's into `<wf>/git` by a push that names it,
+  `git push wf release`. A target no longer in use keeps its branch, and is followed again once a
+  task needs it. The principal's checkout and its remote `wf` follow the policy's target alone.
 * One branch per task, `wf/<task>`, where `<task>` is the first 12 characters of the task id, and one
   **agent repository** per task, `<wf>/repos/<task>`: a repository of the agent's own, outside the
   principal's. Its `objects/info/alternates` points at `<wf>/git/objects`, it has no
-  remote, and its branch starts at the tip of the target (at `wf/<task>` after a change request) and
+  remote, and its branch starts at the tip of the task's target (at `wf/<task>` after a change request) and
   is checked out. The daemon runs git there only while it creates it, before the agent touches it.
   The agent can write all of it and none of `<wf>/git`, so no rule about which
   parts of a `.git` it may write exists (and any sandbox that cannot express per-ref write rules,
@@ -1470,7 +1478,7 @@ requests.
 
 ### Merge
 
-`[merge] mode = "local"` merges approved work into `[merge] target` in `<wf>/git`. Any device that
+`[merge] mode = "local"` merges approved work into the target of its task in `<wf>/git`. Any device that
 meets the policy's `[merge] requires` (its checks run there) merges: on each, one **merge task** per
 workforce merges one task at a time, outside the dispatch loop; the dispatcher and session ends only
 queue work for it. Work whose review level has no steps waits in `review` too while queued; like
@@ -1544,7 +1552,7 @@ request says why.
   new submission while the checks run is refused; stopping the session stops them. A daemon that
   restarts loses the run, and the resumed session submits again.
 * **At the merge** checks that passed at submission on the same tree do not run again; they run again
-  when the target moved.
+  when the target of the task moved. A merge into another target changes nothing for it.
 * **A check fails:** it runs on the target's own tree too. If it passes there, the work broke it: one
   change request by `@daemon` for the run (per failed check: name, command, tree, the end of the
   output, the log's path). At submission it goes back to the session; at the merge the task goes back
@@ -1580,18 +1588,19 @@ request says why.
 **Merge mode `origin`** (M3). `[merge] mode = "origin"` hands approved work to the origin, a
 GitHub repository the policy names (`repository`, as git reaches it: a URL or the scp-like
 `git@github.com:owner/repo.git`), which decides the merge with its CI and branch protection; wf
-follows. `[merge] target` and `requires` mean the same as in `local`; `requires` names the devices
+follows. The target of a task and `requires` mean the same as in `local`; `requires` names the devices
 that hold credentials for the origin. With several devices the origin is a mirror, not how they
-reach each other (below). The origin's target is the truth, and `<wf>/git` mirrors it.
+reach each other (below). The origin's branches are the truth for the targets, and `<wf>/git` mirrors them.
 
 * **The remote.** `<wf>/git` has the policy's `repository` as its remote `origin`. Git runs there
   as everywhere else (no hooks, no prompt), with the machine's credentials (an ssh agent, a
-  credential helper). `wf-vcs` fetches the origin's target into `refs/remotes/origin/<target>`,
+  credential helper). `wf-vcs` fetches each target in use into `refs/remotes/origin/<target>`,
   forced so that a rewrite is seen as one, and pushes `wf/<task>` with `--force-with-lease`
   against what `<wf>/git` last pushed of it (`refs/remotes/origin/wf/<task>`), since a later
   submission rebases: a branch someone else moved at the origin is not overwritten.
-* **Following.** Each device that meets `[merge] requires` fetches the origin's target every 60 s,
-  and at once when the policy names another origin. A target at the origin that goes on from the
+* **Following.** Each device that meets `[merge] requires` fetches the targets in use from the
+  origin every 60 s, and at once when the policy names another origin or a target comes into use. One
+  the origin does not have is missing (below), and the others are fetched all the same. A target at the origin that goes on from the
   tip of the log (or from the branch while the log names no tip) is written as
   `TargetMoved{target, commit, onto}` from the tip, as a push of the principal is in `local` mode, and every
   device follows the chain as in `local` mode; one at the tip or behind it is nothing to write. Two
@@ -1615,7 +1624,7 @@ reach each other (below). The origin's target is the truth, and `<wf>/git` mirro
 
 * **The merge task.** Approved work is claimed as in `local` mode (`MergeClaimed`, by a device that
   meets `requires`). The device that holds the claim pushes `wf/<task>` at the reviewed commit to
-  the origin and opens a pull request into the target with the `gh` CLI (wf reaches the forge only
+  the origin and opens a pull request into the target of the task with the `gh` CLI (wf reaches the forge only
   through it): titled `#<task>: <title>`, with the task's body and a line naming the reviewed commit
   and who approved it. It comments the pull request's URL on the task as `@daemon`, once, and turns
   on the origin's auto-merge if `[merge] auto_merge` says so: right after it opens the pull request,
@@ -1820,11 +1829,23 @@ Every move of a target names the branch and the tip it moved from, so every devi
 * **One chain per branch.** Tasks can have different targets (section 8), so each branch that a move or
   a merge names has a chain of its own. What follows is decided within one branch: a merge into
   `release` and one into `main` onto the same commit are no fork, and neither makes the other lost.
-  *Not yet:* the daemon follows, merges into and adopts for the policy's target only.
+* **Where a chain begins.** Every device starts with the branch of the policy's target, so its chain
+  begins with the first move and nothing is written before. Another target begins with the push that
+  makes its branch on one device: its daemon writes `TargetMoved` from the pushed commit to itself
+  (`onto` = `commit`), so that every device learns where the target is, fetches the commit and makes
+  the branch. In merge mode `origin` the devices that fetch the origin write it, at the commit the
+  origin has. Two devices that begin a target at once fork like any two moves, except that such a
+  beginning is never a lost push: a branch ahead of where the target began is a push from there.
+* **A missing target.** A target that a task needs and that is neither in `<wf>/git` nor named by
+  a move (in merge mode `origin`: that the origin does not have) holds back only its own tasks: no
+  session starts on them, which is not a failed start, and none of their work merges. The daemon
+  keeps it as a fault of its device, and `wf inbox` (`missing_target`), `wf status` and the dashboard
+  say what to run, `git push wf <target>` or `git push origin <target>`; a notification waits 60 s, as the
+  branch is often pushed right after the task is written. The work goes on once the branch is there.
 
 * **Moves.** A merge writes `Merged{.., onto}`; a push of the principal to `wf` is written by the
   daemon of the device pushed to as `TargetMoved{target, commit, onto}`, and in merge mode `origin` a move
-  of the origin's target by each device that fetches it (above). The daemon looks for pushes every
+  of the origin's target by each device that fetches it (above). The daemon looks for pushes to each target in use every
   5 s, and follows the log whenever what it says of the target changes: a target branch in `<wf>/git` that is neither a commit some move made or left
   nor an ancestor of the tip in the log is a push, from the merge base of the two (from the branch
   it last saw while the log has no tip). A merge found landed in the target moves nothing and has
@@ -1851,7 +1872,8 @@ Every move of a target names the branch and the tip it moved from, so every devi
   again. A principal who pulled a merge that later lost finds their next push lost the same way.
 * **A rewritten target.** No push rewrites the target, and the daemon never takes a rewrite by
   itself: it cannot tell one from a mistake, nor a rewrite that keeps the older history from a push
-  that lost a race. The principal adopts it, `wf target adopt <commit>`, which writes
+  that lost a race. The principal adopts it, `wf target adopt <commit>`
+  (`--target <branch>` for another than the policy's), which writes
   `TargetMoved{target, commit, onto}` from the tip, nothing new in the log, and the chain goes on from
   there. The commit must be in `<wf>/git`, and neither in the history of the tip nor ahead of it
   (that is a push). Other devices follow like any move: they fetch the tip and move their branch to
@@ -1869,7 +1891,7 @@ Every move of a target names the branch and the tip it moved from, so every devi
 
   A rewrite of the **whole history** (`git filter-branch` from the root, or a wrong repository)
   written to the target ref has no merge base with the tip to be a push from, and it never comes to
-  one by itself, so the daemon leaves it where it is: no merge starts and none is claimed, a first
+  one by itself, so the daemon leaves it where it is: no merge into it starts and none is claimed, a first
   attempt says so on the task, the daemon warns once per branch and tip, and the principal is told
   by `wf inbox` (`unrelated_target`), `wf status` and the dashboard. That is kept by the daemon of
   the device, not in the log, as only that device's `<wf>/git` is wrong. The principal adopts the
@@ -2650,7 +2672,7 @@ wf check [<name>...]
 wf blame <file>:<line>
 wf inbox | inbox read <item>...
 wf agent add | list | show | edit | remove;  wf harness models <harness>
-wf target adopt <commit>
+wf target adopt <commit> [--target <branch>]
 wf session start [--step <name>] [--watch] | list [--live] | show | stop [--note <text>] | watch | allow | deny
 wf work brief | submit | release                            # agents, inside a session
 wf permissions test [--command <cmd>]
@@ -2716,7 +2738,8 @@ wf fork [--exclude <device|@member|member key>]... [--new-principal] | fork acce
   mentions the principal, section 8), `draft` (a task or a bundle an agent's session created as a draft, until a
   principal opens, edits, comments on, moves or links it, or its principal marks it read; showing it is
   neither; a draft task in a draft bundle of an agent waits as the bundle, section 8),
-  `permission`, `machine_fault`, `lost_push`, `unrelated_target`, `rewritten_origin`,
+  `permission`, `machine_fault`, `lost_push`, `unrelated_target`,
+  `missing_target` (a branch that tasks have as their target and that is not there; section 10), `rewritten_origin`,
   `at_origin` (a pull request that waits on the principal at the origin, with its `url`; section 10)
   and `cannot_merge` (approved work this device could not merge, with why and when it is tried
   again; section 10),

@@ -217,7 +217,7 @@ git -C ~/.local/share/workforce/<workforce id>/git update-ref refs/heads/main d5
 ```
 
 Name the commit `wf inbox` shows: it must be where `main` is, so that what you looked at is what is
-adopted.
+adopted. For a branch other than the policy's target, add `--target <branch>`, as the inbox does.
 
 Either way, do this while nothing else moves `main`: a merge on another machine that crossed the
 adoption can win, as above, and it then waits as `lost_push`. Work begun on the old history does not
