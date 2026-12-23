@@ -45,6 +45,9 @@ pub struct Theme {
     warning: Style,
     attention: Style,
     live: Style,
+    share: Style,
+    model_time: Style,
+    tool_time: Style,
     code: Style,
     diff_added: Style,
     diff_removed: Style,
@@ -97,6 +100,9 @@ impl Default for Theme {
             warning,
             attention: fg(AnsiColor::Yellow),
             live: fg(AnsiColor::Blue),
+            share: fg(AnsiColor::Green),
+            model_time: fg(AnsiColor::Blue),
+            tool_time: fg(AnsiColor::Cyan),
             code: fg(AnsiColor::Blue),
             diff_added: fg(AnsiColor::Green),
             diff_removed: fg(AnsiColor::Red),
@@ -146,6 +152,9 @@ impl Theme {
             warning: config.warning.unwrap_or(default.warning),
             attention: config.attention.unwrap_or(default.attention),
             live: config.live.unwrap_or(default.live),
+            share: config.share.unwrap_or(default.share),
+            model_time: config.model_time.unwrap_or(default.model_time),
+            tool_time: config.tool_time.unwrap_or(default.tool_time),
             code: config.code.unwrap_or(default.code),
             diff_added: config.diff_added.unwrap_or(default.diff_added),
             diff_removed: config.diff_removed.unwrap_or(default.diff_removed),
@@ -304,6 +313,21 @@ pub fn attention() -> Style {
 /// A live session, and the load of an agent while it has some.
 pub fn live() -> Style {
     get().live
+}
+
+/// The bar that compares an agent with the others.
+pub fn share() -> Style {
+    get().share
+}
+
+/// The part of a bar for the time the model took.
+pub fn model_time() -> Style {
+    get().model_time
+}
+
+/// The part of a bar for the time tools ran.
+pub fn tool_time() -> Style {
+    get().tool_time
 }
 
 /// Inline code: blue by default, as Claude Code shows it, so it looks familiar.

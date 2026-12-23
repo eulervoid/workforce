@@ -513,6 +513,8 @@ priority.p1 = "bold yellow"
 | `warning` | `bold red` | what went wrong and needs you |
 | `attention` | `yellow` | what waits on you |
 | `live` | `blue` | live sessions |
+| `share` | `green` | the bars of `wf stats` that compare the agents |
+| `model_time`, `tool_time` | `blue`, `cyan` | the time the model and the tools took, in the bars of `wf stats` |
 | `code` | `blue` | inline code |
 | `diff_added`, `diff_removed` | `green`, `red` | lines of diffs in transcripts and in the diff of the dashboard |
 | `state.draft`, `state.open`, `state.active`, `state.review`, `state.merging`, `state.done`, `state.cancelled` | `dim`, `green`, `blue`, `yellow`, `cyan`, `magenta`, `brightblack` | items in each state |

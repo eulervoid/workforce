@@ -84,6 +84,12 @@ pub struct ThemeConfig {
     #[serde(default, deserialize_with = "optional_style")]
     pub live: Option<Style>,
     #[serde(default, deserialize_with = "optional_style")]
+    pub share: Option<Style>,
+    #[serde(default, deserialize_with = "optional_style")]
+    pub model_time: Option<Style>,
+    #[serde(default, deserialize_with = "optional_style")]
+    pub tool_time: Option<Style>,
+    #[serde(default, deserialize_with = "optional_style")]
     pub code: Option<Style>,
     #[serde(default, deserialize_with = "optional_style")]
     pub diff_added: Option<Style>,
