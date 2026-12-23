@@ -1157,7 +1157,7 @@ mod tests {
         StatsView {
             items: vec![ItemStatsView {
                 item: ItemRefView {
-                    id: wf_core::id::TaskId::from_bytes([7; 32]).into(),
+                    id: wf_core::id::TaskId::from_bytes([7; 32]),
                     title: "Admission checks the author and the shape of every event".into(),
                     state: wf_core::shown::ShownState::Done,
                     priority: None,
