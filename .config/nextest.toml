@@ -1,0 +1,6 @@
+# Stops a test that never ends and names it, with what it printed. `#[tokio::test]`, for one, waits
+# without limit for a blocking call when the test is over, even when the test failed.
+# The limit is above every limit the tests set themselves (`COMMAND_LIMIT` in
+# `crates/wf-cli/tests/common` is the longest), as those say what was waited for.
+[profile.default]
+slow-timeout = { period = "60s", terminate-after = 5 }
