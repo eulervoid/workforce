@@ -11,9 +11,9 @@ use serde_json::Value;
 use tracing::instrument::WithSubscriber;
 use wf_core::event::{CheckOutcome, CheckStage, EventBody};
 use wf_core::id::WorkforceId;
-use wf_core::lifecycle::AfterStop;
+use wf_core::lifecycle::{AfterStop, PullRequestState};
 use wf_core::name::HarnessName;
-use wf_core::session::{EndReason, Verdict};
+use wf_core::session::{CommitId, EndReason, Verdict};
 use wf_core::testing::{
     count_time, count_usage, create, end_session, into_target, start_session as session_started,
     verdict,
@@ -22,7 +22,7 @@ use wf_core::usage::{ToolTime, Usage};
 use wf_daemon::{Daemon, Intervals, Launch};
 use wf_harness::AcpAgentConfig;
 use wf_net::Network;
-use wf_vcs::testing::{git_in, init_repository};
+use wf_vcs::testing::{FakeForge, git_in, init_repository};
 
 mod common;
 
@@ -80,6 +80,11 @@ impl World {
         git_in(&wf.repository, &["add", ".workforce.toml"]);
         git_in(&wf.repository, &["commit", "--quiet", "-m", "workforce"]);
         git_in(&wf.repository, &["push", "--quiet"]);
+        Self::with_agents(wf, agents)
+    }
+
+    /// The agents of a workforce that `wf` has founded, each with its script.
+    fn with_agents(wf: Sandbox, agents: &[(&str, &str)]) -> WorldSetup {
         let mut scripts = BTreeMap::new();
         for (name, script) in agents {
             let path = wf.root.path().join(format!("script-{name}.txt"));
@@ -473,10 +478,10 @@ impl Drop for World {
     }
 }
 
-/// Has the bare repository's config sign commits, with a stand-in for ssh-keygen that writes a
-/// signature beside the data it gets.
-fn sign_commits(world: &World) {
-    let signer = world.wf.root.path().join("fake-sign");
+/// Has the config of `repository` sign commits, with a stand-in for ssh-keygen in `directory` that
+/// writes a signature beside the data it gets.
+fn sign_commits(directory: &Path, repository: &Path) {
+    let signer = directory.join("fake-sign");
     std::fs::write(
         &signer,
         "#!/bin/sh\nfor last; do :; done\necho 'fake signature' > \"$last.sig\"\n",
@@ -489,7 +494,7 @@ fn sign_commits(world: &World) {
         ("user.signingkey", "key::ssh-ed25519 AAAAfake"),
         ("gpg.ssh.program", signer.to_str().unwrap()),
     ] {
-        git_in(&world.bare(), &["config", key, value]);
+        git_in(repository, &["config", key, value]);
     }
 }
 
@@ -837,7 +842,7 @@ sh while [ ! -f \"$XDG_DATA_HOME/go\" ]; do sleep 0.1; done
 wf work submit
 ";
     let world = World::new(script).await;
-    sign_commits(&world);
+    sign_commits(world.wf.root.path(), &world.bare());
     let item = world.wf.add(&["--title", "Add hello"]);
     start_session(&world, &item);
     world.push_file("other.txt", "other\n", "main moves on");
@@ -1117,6 +1122,246 @@ wf work submit
             "Test|Test|Merge: Add hello"
         ]
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn commits_merged_here_leave_no_trace_of_wf_at_the_origin() {
+    merged_here_without_a_trace("commits").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn squashed_work_merged_here_leaves_no_trace_of_wf_at_the_origin() {
+    merged_here_without_a_trace("squash").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn commits_merged_by_pull_request_leave_no_trace_of_wf_at_the_origin() {
+    merged_by_pull_request_without_a_trace("commits").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn squashed_work_merged_by_pull_request_leaves_no_trace_of_wf_at_the_origin() {
+    merged_by_pull_request_without_a_trace("squash").await;
+}
+
+/// The branch the work without a trace goes into.
+const OWN_BRANCH: &str = "durations";
+
+/// Merge mode `local`: the daemon merges, and the principal pushes all their branches and tags to
+/// the origin.
+async fn merged_here_without_a_trace(landing: &str) {
+    let (setup, origin) = without_trace(landing, MergedBy::Daemon);
+    let world = setup.start_daemon().await;
+    let item = add_to_own_branch(&world);
+    start_session(&world, &item);
+    world
+        .wait("the merge", |world| world.item(&item)["state"] == "done")
+        .await;
+    let repository = &world.wf.repository;
+    git_in(repository, &["switch", "--quiet", OWN_BRANCH]);
+    git_in(repository, &["push", "--quiet", "--all", "origin"]);
+    git_in(repository, &["push", "--quiet", "--tags", "origin"]);
+    assert_eq!(
+        refs_of(&origin),
+        ["refs/heads/durations", "refs/heads/main"]
+    );
+    assert_landed_without_a_trace(&world, &origin, &item, landing);
+}
+
+/// Merge mode `origin`: others see the pull request and its branch before the origin merges it.
+async fn merged_by_pull_request_without_a_trace(landing: &str) {
+    let (mut setup, origin) = without_trace(landing, MergedBy::Origin);
+    setup.intervals.ask_origin = Duration::from_millis(200);
+    let world = setup.start_daemon().await;
+    let forge = Arc::new(FakeForge::default());
+    world.daemon().use_forge(forge.clone());
+    let item = add_to_own_branch(&world);
+    // The daemon fetches the branch once a task goes into it.
+    let own_branch = format!("refs/heads/{OWN_BRANCH}");
+    world
+        .wait("the branch to come from the origin", |world| {
+            refs_of(&world.bare()).contains(&own_branch)
+        })
+        .await;
+    start_session(&world, &item);
+    world
+        .wait("the pull request", |_| !forge.pull_requests().is_empty())
+        .await;
+    let opened = forge.pull_requests().remove(0);
+    assert_eq!(
+        (opened.title.as_str(), opened.body.as_str()),
+        ("Parse durations", "Hours and minutes.")
+    );
+    let mut expected = [
+        format!("refs/heads/{}", opened.branch),
+        own_branch.clone(),
+        "refs/heads/main".to_string(),
+    ];
+    expected.sort();
+    assert_eq!(refs_of(&origin), expected);
+    assert_names_nothing_of_wf(&world, &item, "the branch", &opened.branch);
+    assert_no_trace_in_objects(&world, &origin, &item);
+
+    // The origin merges with a fast-forward, which keeps the commits as they were pushed.
+    git_in(&origin, &["update-ref", &own_branch, &opened.branch]);
+    let merged = git_in(&origin, &["rev-parse", OWN_BRANCH]);
+    forge.set_state(
+        &opened.pull_request,
+        PullRequestState::Merged {
+            commit: CommitId::Git(merged.parse().unwrap()),
+        },
+    );
+    world
+        .wait("the merge", |world| world.item(&item)["state"] == "done")
+        .await;
+    world
+        .wait("the branch to go at the origin", |_| {
+            refs_of(&origin) == ["refs/heads/durations", "refs/heads/main"]
+        })
+        .await;
+    assert_landed_without_a_trace(&world, &origin, &item, landing);
+}
+
+#[derive(Clone, Copy)]
+enum MergedBy {
+    Daemon,
+    Origin,
+}
+
+/// A workforce founded with `wf init --without-trace` on a checkout whose commits are signed and
+/// which has an origin, with an agent that commits all it finds in its repository; and the origin.
+fn without_trace(landing: &str, merged_by: MergedBy) -> (WorldSetup, PathBuf) {
+    let wf = Sandbox::new();
+    init_repository(&wf.repository);
+    sign_commits(wf.root.path(), &wf.repository);
+    let origin = wf.root.path().join("origin.git");
+    let (checkout, at_origin) = (wf.repository.to_str().unwrap(), origin.to_str().unwrap());
+    git_in(
+        wf.root.path(),
+        &["clone", "--quiet", "--bare", checkout, at_origin],
+    );
+    git_in(&wf.repository, &["remote", "add", "origin", at_origin]);
+    git_in(&wf.repository, &["branch", OWN_BRANCH]);
+    git_in(&wf.repository, &["push", "--quiet", "origin", OWN_BRANCH]);
+    std::fs::write(wf.repository.join(".git/info/exclude"), ".workforce.toml\n").unwrap();
+
+    wf.run(&["init", "--name", "quarry", "--without-trace"]);
+    let mode = match merged_by {
+        MergedBy::Daemon => "mode = \"local\"\n".to_string(),
+        MergedBy::Origin => format!("mode = \"origin\"\nrepository = \"{at_origin}\"\n"),
+    };
+    let policy = wf
+        .run(&["policy", "show"])
+        .replace("review = \"manual\"\n", "review = \"none\"\n")
+        .replace(
+            "landing = \"commits\"\n",
+            &format!("landing = \"{landing}\"\n"),
+        )
+        .replace("mode = \"local\"\n", &mode);
+    let path = wf.root.path().join("policy.toml");
+    std::fs::write(&path, policy).unwrap();
+    wf.run(&["policy", "apply", path.to_str().unwrap()]);
+
+    let message = match (landing, merged_by) {
+        ("commits", MergedBy::Daemon) => "",
+        _ => " --message \"$(printf 'Parse durations\\n\\nHours and minutes.')\"",
+    };
+    let script = format!(
+        "\
+sh echo 1h > hours.txt && git add --all && git commit -q -m \"parse hours\"
+sh echo 1m > minutes.txt && git add --all && git commit -q -m \"parse minutes\"
+sh \"$WF_BIN\" work submit --note done{message}
+"
+    );
+    (World::with_agents(wf, &[("coder", &script)]), origin)
+}
+
+fn add_to_own_branch(world: &World) -> String {
+    world
+        .wf
+        .add(&["--title", "Durations", "--target", OWN_BRANCH])
+}
+
+/// Every ref of `repository`, sorted.
+fn refs_of(repository: &Path) -> Vec<String> {
+    git_in(repository, &["for-each-ref", "--format=%(refname)"])
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+/// Asserts that the work is at the origin on its branch, with the author, committer, message and
+/// signature it would have from the principal, and that nothing else is.
+fn assert_landed_without_a_trace(world: &World, origin: &Path, item: &str, landing: &str) {
+    let (messages, signature): (&[&str], _) = match landing {
+        // Agents do not sign, so their commits land unsigned.
+        "commits" => (&["parse hours", "parse minutes"], None),
+        "squash" => (
+            &["Parse durations\n\nHours and minutes."],
+            Some("gpgsig fake signature"),
+        ),
+        other => panic!("no expectation for landing {other}"),
+    };
+    let range = format!("main..{OWN_BRANCH}");
+    let landed = git_in(origin, &["rev-list", "--reverse", &range]);
+    let landed: Vec<&str> = landed.lines().collect();
+    assert_eq!(landed.len(), messages.len(), "{landed:?}");
+    for (commit, message) in landed.into_iter().zip(messages) {
+        let raw = git_in(origin, &["cat-file", "commit", commit]);
+        let (headers, said) = raw.split_once("\n\n").unwrap();
+        assert_eq!(said, *message);
+        for role in ["author", "committer"] {
+            let by = format!("{role} Test <test@example.com> ");
+            assert!(headers.lines().any(|line| line.starts_with(&by)), "{raw}");
+        }
+        let signed = headers.lines().find(|line| line.starts_with("gpgsig"));
+        assert_eq!(signed, signature, "{raw}");
+    }
+    let files = git_in(origin, &["ls-tree", "-r", "--name-only", OWN_BRANCH]);
+    assert_eq!(files, "file.txt\nhours.txt\nminutes.txt");
+    assert_no_trace_in_objects(world, origin, item);
+
+    let checkout = &world.wf.repository;
+    assert!(checkout.join(".workforce.toml").is_file());
+    let status = git_in(
+        checkout,
+        &["status", "--porcelain", "--untracked-files=all"],
+    );
+    assert_eq!(status, "");
+}
+
+/// Asserts that no commit, tree, file or tag in the repository `origin`, whether or not a ref
+/// still reaches it, names anything of wf.
+fn assert_no_trace_in_objects(world: &World, origin: &Path, item: &str) {
+    let objects = git_in(
+        origin,
+        &[
+            "cat-file",
+            "--batch-all-objects",
+            "--batch-check=%(objectname)",
+        ],
+    );
+    assert!(!objects.is_empty());
+    for object in objects.lines() {
+        let text = git_in(origin, &["cat-file", "-p", object]);
+        assert_names_nothing_of_wf(world, item, object, &text);
+    }
+}
+
+fn assert_names_nothing_of_wf(world: &World, item: &str, what: &str, text: &str) {
+    let (_, workforce) = wf_cli::workspace::require_workforce(&world.wf.repository).unwrap();
+    let text = text.to_lowercase();
+    for name in [
+        "wf",
+        "workforce",
+        "quarry",
+        &workforce.to_string(),
+        short(item),
+        "coder",
+        "@ada",
+    ] {
+        assert!(!text.contains(name), "{what} names `{name}`: {text}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -768,6 +768,12 @@ pub struct InitArgs {
     /// A name for this machine, shown by `wf device list`. Defaults to its host name.
     #[arg(long)]
     pub device_name: Option<String>,
+    /// Keep wf, its tasks and its agents out of what others see of the repository.
+    ///
+    /// The policy starts with `attribution = "principal"`, `landing = "commits"` and
+    /// `task_reference = "omitted"`.
+    #[arg(long)]
+    pub without_trace: bool,
 }
 
 #[derive(Subcommand)]

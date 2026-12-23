@@ -175,6 +175,9 @@ pub struct Intervals {
     /// For whether approved work that could not be merged, as when its signer failed, can be now:
     /// the first wait, which doubles after each failure up to [`MERGE_RETRY_MAX`].
     pub retry_merge: std::time::Duration,
+    /// For the targets at the origin and what became of the pull requests there, in merge mode
+    /// `origin`.
+    pub ask_origin: std::time::Duration,
 }
 
 impl Default for Intervals {
@@ -184,6 +187,7 @@ impl Default for Intervals {
             import_commits: std::time::Duration::from_secs(3),
             ask_for_transcripts: std::time::Duration::from_secs(1),
             retry_merge: std::time::Duration::from_secs(10),
+            ask_origin: std::time::Duration::from_secs(60),
         }
     }
 }
@@ -407,7 +411,6 @@ pub struct Daemon {
     #[cfg(test)]
     before_merge_tree: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// For the tests: the forge of the origin, in place of `gh`.
-    #[cfg(test)]
     forge: std::sync::OnceLock<Arc<dyn wf_vcs::Forge>>,
     /// How many principal reviews the daemon found to merge into the target when it first checked
     /// them; the tests wait on it to know a check ran.
@@ -457,7 +460,6 @@ impl Daemon {
             starts_held: tokio::sync::RwLock::new(()),
             #[cfg(test)]
             before_merge_tree: Mutex::new(None),
-            #[cfg(test)]
             forge: std::sync::OnceLock::new(),
             reviews_found_merging: Default::default(),
             followed: Default::default(),
@@ -531,6 +533,12 @@ impl Daemon {
         let by_ms = u64::try_from(by.as_millis()).unwrap_or(u64::MAX);
         self.listener().slept(by_ms);
         self.backdated.send_replace(());
+    }
+
+    /// Has `forge` stand for the forge of the origin, in place of `gh`. For the tests.
+    #[doc(hidden)]
+    pub fn use_forge(&self, forge: Arc<dyn wf_vcs::Forge>) {
+        assert!(self.forge.set(forge).is_ok(), "the forge is set once");
     }
 
     /// Holds every session start, once it took the lock of its item and role and before it reads

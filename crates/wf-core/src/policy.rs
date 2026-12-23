@@ -892,6 +892,10 @@ mod tests {
         let guides = [
             ("policy.md", include_str!("../../../docs/guide/policy.md")),
             ("origin.md", include_str!("../../../docs/guide/origin.md")),
+            (
+                "without-a-trace.md",
+                include_str!("../../../docs/guide/without-a-trace.md"),
+            ),
         ];
         let mut parsed = 0;
         for (name, guide) in guides {

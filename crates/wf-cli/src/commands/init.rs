@@ -13,7 +13,7 @@ use wf_core::session::AgentRoles;
 use wf_daemon::client::DaemonClient;
 use wf_daemon::founding::Founding;
 
-use super::{emit, handle_from_environment};
+use super::{emit, handle_from_environment, policy};
 use crate::cli::*;
 use crate::harness;
 use crate::interactive::{self, Mode};
@@ -53,6 +53,13 @@ pub(super) fn init(
     if workspace::find_workforce(cwd)?.is_some() {
         bail!("this directory already belongs to a workforce ({WORKFORCE_FILE})");
     }
+    let source = if args.without_trace {
+        policy::without_trace()
+    } else {
+        DEFAULT_POLICY_TOML.to_string()
+    };
+    let policy = Policy::parse(&source)?;
+    policy::refuse_device_signatures_for_principal(&policy)?;
     let path = std::env::var_os("PATH").unwrap_or_default();
     let harnesses = harness::detect(&path);
     let (name, setups) = match (args.interactive, mode) {
@@ -90,10 +97,10 @@ pub(super) fn init(
             previous: Vec::new(),
         },
         members: Vec::new(),
-        policy: DEFAULT_POLICY_TOML.to_string(),
+        policy: source,
         forked_from: None,
     };
-    let target = Policy::parse(&genesis.policy)?.merge.target;
+    let target = policy.merge.target;
 
     let mut agents = Vec::new();
     let mut defined = Vec::new();
@@ -177,6 +184,11 @@ pub(super) fn init(
             if let Some(upstream) = &init.upstream {
                 out.push_str(&format!(
                     "merged work comes into this checkout with `git pull` and your commits go out with `git push`: {upstream}\n"
+                ));
+            }
+            if args.without_trace {
+                out.push_str(&format!(
+                    "keep {WORKFORCE_FILE} out of commits: add it to .git/info/exclude or your global gitignore\n"
                 ));
             }
             if !init.agents.is_empty() {
