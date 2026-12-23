@@ -101,7 +101,8 @@ impl ReadTranscript {
                 against: *against,
                 files,
             }),
-            Block::Prompt { .. }
+            Block::Continues { .. }
+            | Block::Prompt { .. }
             | Block::Answer { .. }
             | Block::Prose { .. }
             | Block::Call { .. }
@@ -126,7 +127,8 @@ impl ReadTranscript {
             .filter_map(|block| match block {
                 Block::Call { call, .. } => Some(call_line(call)),
                 Block::Subagent { title, .. } => Some(format!("Subagent  {title}")),
-                Block::Prompt { .. }
+                Block::Continues { .. }
+                | Block::Prompt { .. }
                 | Block::Answer { .. }
                 | Block::Prose { .. }
                 | Block::Log(_)
@@ -198,7 +200,8 @@ fn said(block: &Block) -> Option<Said> {
             kind: *kind,
             text: text.trim().to_owned(),
         }),
-        Block::Prompt { .. }
+        Block::Continues { .. }
+        | Block::Prompt { .. }
         | Block::Answer { .. }
         | Block::Call { .. }
         | Block::Log(_)
