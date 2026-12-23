@@ -704,8 +704,7 @@ impl State {
     }
 
     /// Where the work on an item is, as the log last named it: the latest head any of its work
-    /// sessions named. Meant to be that of the session holding the claim, once claims across
-    /// devices exist.
+    /// sessions named, whether or not that session holds the claim.
     pub fn work_head(&self, item: TaskId) -> Option<crate::session::CommitId> {
         self.latest_head_session(item).and_then(Session::head)
     }

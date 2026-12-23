@@ -84,7 +84,8 @@ impl FromStr for PermissionMode {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Autonomy {
     pub start: StartMode,
-    /// How many turns in a row without a new commit a session gets before it is released.
+    /// How many turns in a row without a new commit are answered with a nudge; the next one
+    /// releases the session.
     pub nudges: u32,
     /// How long a session may wait for an answer before it ends.
     pub park_timeout: Duration,

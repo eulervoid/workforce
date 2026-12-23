@@ -868,7 +868,8 @@ pub struct AutonomyArgs {
     /// that runs agents without a sandbox asks instead of allowing.
     #[arg(long)]
     pub permissions: Option<PermissionMode>,
-    /// Turns in a row without a commit before a session is released.
+    /// How many turns in a row without a commit are answered with a nudge; the next one releases
+    /// the session.
     #[arg(long)]
     pub nudges: Option<u32>,
     /// How long a session may wait for an answer, such as `2h`.
