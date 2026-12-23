@@ -70,7 +70,7 @@ agent has not made any commits; with `--json`, `committed` is then `null`, where
 give an empty one.
 
 While an agent works on the item, the diff shows what it has committed so far: the daemon copies
-the agent's commits into wf's repository at the end of every turn. Under it, headed `uncommitted,
+the agent's commits into wf's repository within seconds. Under it, headed `uncommitted,
 against <head>`, comes what the agent has not committed, as the daemon's latest snapshot of its
 files shows it (taken at each of its comments and turn ends; `uncommitted` with `--json`). Git
 shows it too, with the same options, such as `--stat` or `-- src/`; at a terminal each part goes
@@ -193,12 +193,10 @@ policy's `[merge] requires` and have the approved commit; another takes over onl
 [machines.md](machines.md#the-target-across-devices) for what happens when machines that cannot
 reach each other move `main` at once.
 
-Two things can hold a merge: the checks, below, and this:
-
-* **A conflict.** The daemon comments `Merging into main conflicts in src/parse.rs. The next session
-  merges main into the branch first.`, the item goes back to open, and the dashboard warns of it
-  (see [Warnings](dashboard.md#warnings)). The next session resolves the
-  conflict and submits again, for a new review.
+Two things can hold a merge: a failing [check](#checks) and a conflict. On a conflict, the daemon
+comments which files conflict, the item goes back to open, and the dashboard warns of it (see
+[Warnings](dashboard.md#warnings)). The next session resolves the conflict and submits again, for a
+new review.
 
 What was reviewed is what gets merged: a new submission starts the review over.
 

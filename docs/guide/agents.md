@@ -1,8 +1,8 @@
 # Agents
 
 An agent is a worker you define once: a harness (the program that runs the model), a model, what it
-can do, which items it takes, and how much it may do on its own. It is yours: `@ada/grace` is the agent
-`grace` of the principal `@ada`. A **session** is one run of an agent on one item.
+can do, which kinds of work it takes, and how much it may do on its own. It is yours: `@ada/grace` is
+the agent `grace` of the principal `@ada`. A **session** is one run of an agent on one item.
 
 ## Harnesses
 
@@ -51,8 +51,9 @@ Its autonomy:
 |---|---|---|
 | `--start` | `manual` | `auto` lets the daemon start it on ready items; `manual` runs it only through `wf session start` |
 | `--permissions` | `allow` | `allow`, `ask` or `deny` what its sessions ask permission for; see [permissions.md](permissions.md) |
-| `--nudges` | `3` | how many turns in a row without a commit before its session is released |
+| `--nudges` | `3` | how many turns in a row without a commit are answered with a nudge to go on; the next one releases the session |
 | `--park-timeout` | `2h` | how long a session may wait for an answer to a blocker |
+| `--background-limit` | `30m` | how long a turn may wait only for work the agent left running in the background before the agent is asked about it (ACP v2) |
 | `--max-duration` | none | how long a session may run, such as `1h` |
 
 `wf agent edit` takes the same flags, and `--no-model`, `--no-capabilities` and `--no-max-duration`
@@ -178,7 +179,8 @@ branch `wf/<item>` at the tip of the target. It lives outside your checkout, und
 `~/.local/share/workforce/<workforce id>/repos/`, and reads the objects of wf's own repository
 (`~/.local/share/workforce/<workforce id>/git`, see [review-and-merge.md](review-and-merge.md#the-merge))
 without being able to change it at all; `wf task path <item>` prints it. The daemon copies the agent's
-commits into wf's repository, on the branch `wf/<item>`, at the end of every turn and when it submits.
+commits into wf's repository, on the branch `wf/<item>`, every few seconds while it works and when its
+turn or session ends.
 `wf task checkout <item>` fetches them into your checkout.
 Every session on the item continues the same repository, so the next one picks up where the last one
 stopped. `wf work submit` rebases the work onto the target first; when that stops at a conflict, the
@@ -193,11 +195,18 @@ beside its item, such as a flaky test, a wrong doc or a bug on the way, it write
 task (`wf task add --draft`) rather than fixing it on the side; a reviewer does the same with a
 follow-up that should not hold the work back, and lists the drafts in its approval. Drafts start
 nothing: each waits in `wf inbox` as `draft` until you release it (`wf task open`), edit it, comment
-on it, cancel it, or mark it read (`wf inbox read`), which keeps it as a draft. It ends with:
+on it, cancel it, or mark it read (`wf inbox read`), which keeps it as a draft.
+
+The agent ends its session with one of:
 
 * `wf work submit --note "..."`: the work is done. With checks in the policy the daemon runs them
   first, while the session waits: what fails is the agent's next prompt, and when they pass the work
   goes to review, or is merged right away if the item's review level has no steps.
+* `wf work release --note "..."`: it gives up; the item goes back to open, and its recovery level
+  says what happens next.
+
+A session also ends when it runs out of nudges or time. Agents commit as themselves (`@ada/grace`)
+and unsigned; see [machine-config.md](machine-config.md#commits-and-signatures).
 
 What you write for a live session reaches it while it works, or with its next prompt if its harness
 speaks only ACP v1 or the session is parked: a comment on its item, a mention of it or its agent
@@ -207,11 +216,6 @@ calls. Nothing you write is lost on a session that submits: `wf work submit` is 
 something is untold and prints it, and when the checks pass the session is prompted with what came
 while they ran instead of ending. It then submits again, which runs no check twice on the same work,
 or changes the work.
-* `wf work release --note "..."`: it gives up; the item goes back to open, and its recovery level
-  says what happens next.
-
-A session also ends when it runs out of nudges or time. Agents commit as themselves (`@ada/grace`)
-and unsigned; see [machine-config.md](machine-config.md#commits-and-signatures).
 
 When submitted work comes back, the next session by the same agent on the same machine goes on in the
 conversation that did the work, if the provider still has it in its prompt cache: it is told that the

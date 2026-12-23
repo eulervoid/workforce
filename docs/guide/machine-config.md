@@ -144,7 +144,7 @@ harness keeps its state in wf's directory, it also names these ways.
 
 Agents do not get the daemon's environment. They get:
 
-* what wf sets: `WF_SESSION`, `WF_WORKFORCE`, `WF_DATA_DIR`, `PATH`, their git identity and, in
+* what wf sets: its own `WF_*` variables, `PATH`, their git identity and, in
   Fence, the directory of their harness;
 * what every program expects: `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `LANG`, `LC_ALL`,
   `LC_CTYPE` and the `XDG_*_HOME` directories;
