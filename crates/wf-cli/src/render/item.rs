@@ -14,6 +14,7 @@ use wf_core::graph::Readiness;
 use wf_core::id::HashId;
 use wf_core::inbox::InboxKind;
 use wf_core::item::BundleState;
+use wf_core::policy::BranchName;
 use wf_core::shown::ShownState;
 
 pub(crate) fn state_icon(state: ShownState) -> &'static str {
@@ -166,10 +167,17 @@ fn item_row(item: &ItemSummary) -> [String; 5] {
     [
         item_label(item.id, item.state, item.readiness, item.waiting, suffix),
         priority,
-        item.title.clone(),
+        format!("{}{}", item.title, into_target(item.target.as_ref())),
         steps_label(item.steps),
         blocking,
     ]
+}
+
+/// ` → release` after the title of what goes into another target than the policy's.
+pub(super) fn into_target(target: Option<&BranchName>) -> String {
+    target.map_or_else(String::new, |target| {
+        format!(" {}", paint(theme::text_dimmed(), format!("→ {target}")))
+    })
 }
 
 /// `2/5`, or nothing for an item without steps.
@@ -235,6 +243,7 @@ pub fn search_hits(hits: &[SearchHitView]) -> String {
                 }
             }
         }
+        title.push_str(&into_target(hit.item.target.as_ref()));
         for line in lines {
             title.push_str("\n  ");
             title.push_str(&line);
@@ -381,6 +390,9 @@ fn status_line(detail: &ItemDetail) -> Option<String> {
         theme::text_dimmed(),
         format!("recovery={}", detail.recovery),
     ));
+    if let Some(target) = &summary.target {
+        status.push(paint(theme::text_dimmed(), format!("target={target}")));
+    }
     if !summary.labels.is_empty() {
         status.push(paint(
             theme::text_dimmed(),
@@ -864,6 +876,7 @@ mod tests {
                 labels: Vec::new(),
                 steps: None,
                 bundle: None,
+                target: None,
                 archived: false,
             },
             body: Vec::new(),

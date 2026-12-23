@@ -45,6 +45,7 @@ fn bundle(
         title: title.to_owned(),
         state,
         priority,
+        target: None,
         progress: ProgressView {
             tasks: tasks.iter().copied().collect::<BTreeMap<_, _>>(),
             steps: None,
@@ -369,7 +370,7 @@ impl Planned {
             now_ms: NOW_MS,
             detail_width: 80,
         };
-        let snapshot = Snapshot::take(&sources, &[], &[], None, None, self.app.wanted());
+        let snapshot = Snapshot::take(&sources, &[], &[], None, Vec::new(), self.app.wanted());
         self.app.refresh(snapshot);
     }
 
