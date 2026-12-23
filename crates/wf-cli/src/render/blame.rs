@@ -81,7 +81,11 @@ pub fn blame_for(view: &BlameView, width: Option<usize>, format: Format) -> Stri
             }
             about.push(report.comment.clone());
             let _ = writeln!(out, "  {}", dimmed(about.join(" · ")));
-            let _ = writeln!(out, "{}", markdown_text(&report.text, width, TEXT, format));
+            let _ = writeln!(
+                out,
+                "{}",
+                markdown_text(&report.text, width, TEXT, format).as_str()
+            );
         }
     }
 
@@ -138,7 +142,11 @@ fn said(paragraphs: &[SaidView], width: Option<usize>, format: Format) -> String
         if said.kind == SaidKind::Thought {
             let _ = writeln!(out, "  {}", paint(theme::text_dimmed(), "thinking"));
         }
-        let _ = writeln!(out, "{}\n", markdown_text(&said.text, width, TEXT, format));
+        let _ = writeln!(
+            out,
+            "{}\n",
+            markdown_text(&said.text, width, TEXT, format).as_str()
+        );
     }
     out
 }

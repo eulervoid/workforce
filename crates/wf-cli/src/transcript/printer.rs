@@ -75,7 +75,7 @@ impl Printer {
                 continue;
             }
             out.push_str(self.last.before(block.opens()));
-            out.push_str(&text);
+            out.push_str(text.as_str());
             self.last = block.leaves();
         }
         out
