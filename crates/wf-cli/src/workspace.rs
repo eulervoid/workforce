@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use wf_core::event::{Event, EventBody};
 use wf_core::id::{BundleId, CommentId, EventId, HashId, ItemId, SessionId, TaskId, WorkforceId};
 use wf_core::identity::{Actor, AgentId, DeviceKey, DeviceSigner, PrincipalKey, PrincipalSigner};
+use wf_core::inbox::Unread;
 use wf_core::lifecycle::{AfterStop, Finish};
 use wf_core::remedy::Remedy;
 use wf_core::session::CommitId;
@@ -545,6 +546,16 @@ impl Workspace {
             }
             Source::Daemon { client, .. } => Ok(client.get_mut().author(self.workforce, body)?),
         }
+    }
+
+    /// Marks what is `unread` on `item` read. Returns the events that say so.
+    pub fn mark_read(&mut self, item: ItemId, unread: Unread) -> anyhow::Result<Vec<Event>> {
+        let mut events = Vec::new();
+        for mark in unread.marks(item) {
+            events.push(self.author_without_refresh(mark)?);
+        }
+        self.refresh()?;
+        Ok(events)
     }
 
     pub fn workforce(&self) -> WorkforceId {

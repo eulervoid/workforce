@@ -531,7 +531,8 @@ pub(super) fn waiting_lines(app: &App, entry: &InboxEntry, row: RowLines) -> Vec
             let mut first = vec![themed("• ", theme::attention())];
             first.extend(item_spans(item.id, &item.title));
             let more = Line::from(format!("  {kind}: {what}")).themed(theme::text_dimmed());
-            row.lines(first, None, vec![more])
+            let keys = entry.draft().and_then(|_| row.keys("M"));
+            row.lines(first, keys.map(Line::from), vec![more])
         }
         InboxEntry::AtOrigin { item, pull_request } => {
             let mut first = vec![themed("⇡ ", theme::attention())];

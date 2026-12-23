@@ -4,10 +4,11 @@ use super::support::*;
 use crate::dashboard::app::{App, Effect, LogEntry, NowRow, Prompt, STATUS_LASTS_MS, Scroll, Tab};
 use crate::dashboard::snapshot::{Detail, InView, InboxEntry, MentionEntry, Mentioned, Snapshot};
 use crate::render;
-use crate::view::{Flag, HoldScopeView, HoldView};
+use crate::view::{Flag, HoldScopeView, HoldView, ItemRefView};
 use jiff::tz::TimeZone;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use wf_core::id::{CommentId, HashId, SessionId, TaskId};
+use wf_core::inbox::{InboxKind, Unread};
 use wf_harness::Permission;
 
 #[test]
@@ -116,18 +117,22 @@ fn m_marks_the_mentions_on_the_selected_mentions_item_read_up_to_the_newest_list
     }
     assert_eq!(
         press(&mut app, KeyCode::Char('M')),
-        Some(Effect::MarkMentionsRead {
+        Some(Effect::MarkRead {
             item: spans.into(),
-            up_to: CommentId::from_bytes([32; 32]),
+            unread: Unread::Mentions {
+                up_to: CommentId::from_bytes([32; 32])
+            },
         })
     );
     press(&mut app, KeyCode::Char('j'));
     press(&mut app, KeyCode::Char('j'));
     assert_eq!(
         press(&mut app, KeyCode::Char('M')),
-        Some(Effect::MarkMentionsRead {
+        Some(Effect::MarkRead {
             item: item(1, "Parse config lazily").id.into(),
-            up_to: CommentId::from_bytes([33; 32]),
+            unread: Unread::Mentions {
+                up_to: CommentId::from_bytes([33; 32])
+            },
         })
     );
 
@@ -136,6 +141,57 @@ fn m_marks_the_mentions_on_the_selected_mentions_item_read_up_to_the_newest_list
     assert_eq!(press(&mut app, KeyCode::Enter), None);
     assert_eq!(app.wanted().detail, Some(Detail::Item(spans)));
     assert_eq!(press(&mut app, KeyCode::Char('M')), None);
+}
+
+#[test]
+fn m_marks_the_selected_draft_read_with_the_mentions_on_it() {
+    let notice = |drafted: ItemRefView, kind: InboxKind| InboxEntry::Notice {
+        item: drafted,
+        kind,
+        what: "drafted by @coder".to_owned(),
+    };
+    let (bare, mentioned) = (item(4, "Held draft"), item(2, "Fix error spans"));
+    let mut snapshot = with_mentions();
+    snapshot.waiting = vec![
+        notice(item(5, "Stuck"), InboxKind::Recovery),
+        notice(bare.clone(), InboxKind::Draft),
+        notice(mentioned.clone(), InboxKind::Draft),
+    ];
+    let mut app = App::new(snapshot, TimeZone::UTC);
+    app.resize(60, 26);
+    let offers_it = |app: &mut App| screen(app, 60, 26).contains("mark read");
+    assert_eq!(
+        press(&mut app, KeyCode::Char('M')),
+        None,
+        "sessions that did not finish cannot be marked read"
+    );
+    assert!(!offers_it(&mut app));
+
+    press(&mut app, KeyCode::Char('j'));
+    assert!(offers_it(&mut app));
+    assert_eq!(
+        press(&mut app, KeyCode::Char('M')),
+        Some(Effect::MarkRead {
+            item: bare.id.into(),
+            unread: Unread::Draft,
+        })
+    );
+
+    let both = Some(Effect::MarkRead {
+        item: mentioned.id.into(),
+        unread: Unread::DraftAndMentions {
+            up_to: CommentId::from_bytes([32; 32]),
+        },
+    });
+    press(&mut app, KeyCode::Char('j'));
+    assert_eq!(press(&mut app, KeyCode::Char('M')), both);
+    press(&mut app, KeyCode::Char('j'));
+    assert!(matches!(app.now.selection.get(), Some(NowRow::Mention(_))));
+    assert_eq!(
+        press(&mut app, KeyCode::Char('M')),
+        both,
+        "the same from a mention on the draft"
+    );
 }
 
 #[test]

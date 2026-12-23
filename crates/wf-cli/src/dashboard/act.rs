@@ -11,10 +11,11 @@ use tui_input::Input;
 use wf_core::crdt::{AddWinsSet, SetChange};
 use wf_core::event::{
     BundleChange, BundleEdited, BundleMoved, Change, CommentKind, Commented, EventBody, ItemRef,
-    MentionsRead, TaskEdited, TaskMoved,
+    TaskEdited, TaskMoved,
 };
 use wf_core::id::{BundleId, CommentId, HashId, ItemId, SessionId, TaskId};
 use wf_core::identity::{DeviceKey, PrincipalKey};
+use wf_core::inbox::Unread;
 use wf_core::item::{Bundle, BundleState, Priority, Task, TaskEntry, TaskState};
 use wf_core::lifecycle::AfterStop;
 use wf_core::name::{AgentName, Label, LaneName, Requirement};
@@ -282,9 +283,7 @@ pub fn carry_out(
             Ok(comment_in_editor(workspace, terminal, item, text))
         }
         Effect::Permit { request, answer } => permit(workspace, request, answer).map(Outcome::Did),
-        Effect::MarkMentionsRead { item, up_to } => {
-            mark_mentions_read(workspace, item, up_to).map(Outcome::Did)
-        }
+        Effect::MarkRead { item, unread } => mark_read(workspace, item, unread).map(Outcome::Did),
         Effect::Resolve {
             item,
             blocker,
@@ -1692,13 +1691,9 @@ fn comment(workspace: &mut Workspace, item: ItemId, text: String) -> Outcome {
     Outcome::sent(sent, Unsent::Comment { item }, text)
 }
 
-fn mark_mentions_read(
-    workspace: &mut Workspace,
-    item: ItemId,
-    up_to: CommentId,
-) -> anyhow::Result<String> {
-    workspace.author(EventBody::MentionsRead(MentionsRead { item, up_to }))?;
-    Ok(format!("marked the mentions on #{} read", item.short()))
+fn mark_read(workspace: &mut Workspace, item: ItemId, unread: Unread) -> anyhow::Result<String> {
+    workspace.mark_read(item, unread)?;
+    Ok(crate::text::marked_read(item, unread))
 }
 
 /// Answers `blocker` with `text`. When someone resolved it first, that is what is said, and the

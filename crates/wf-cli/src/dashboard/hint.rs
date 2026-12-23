@@ -189,7 +189,7 @@ pub const HELP: &[Section] = &[
             Hint::keys("r R", "answer a blocker here, in $EDITOR"),
             Hint::keys("ctrl+g", "carry a comment or answer to $EDITOR"),
             Hint::keys("v", "review the work"),
-            Hint::keys("M", "mark the mentions on its item read"),
+            Hint::keys("M", "mark a draft, or mentions, read"),
         ],
     },
     Section {

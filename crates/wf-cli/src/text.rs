@@ -1,5 +1,8 @@
 //! Measuring, cutting and timing text the same way in the CLI, the transcript and the dashboard.
 
+use wf_core::id::{HashId, ItemId};
+use wf_core::inbox::Unread;
+
 /// Columns `text` takes on a terminal.
 pub fn display_width(text: &str) -> usize {
     textwrap::core::display_width(text)
@@ -26,6 +29,18 @@ pub fn cut(text: &str, room: usize) -> String {
         "{}…",
         prefix_within(text, room.saturating_sub(1)).trim_end()
     )
+}
+
+/// What marking `unread` on `item` read did, as the CLI and the dashboard say it.
+pub fn marked_read(item: ItemId, unread: Unread) -> String {
+    let item = item.short();
+    match unread {
+        Unread::Mentions { .. } => format!("marked the mentions on #{item} read"),
+        Unread::Draft => format!("marked the draft #{item} read"),
+        Unread::DraftAndMentions { .. } => {
+            format!("marked the draft #{item} and its mentions read")
+        }
+    }
 }
 
 /// `0.4s`, `14m`, `3h05m`, `2d`.
