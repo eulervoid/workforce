@@ -62,6 +62,9 @@ The machines that meet `requires` fetch `main` from the origin every minute, and
 `wf` anyway is put back, and waits in `wf inbox` as `lost_push`, saying to push it to `origin`, until
 the origin has it.
 
+A task with [another target](tasks.md#a-branch-other-than-main) needs that branch at the origin: push
+it there first, `git push origin release/1.2`.
+
 ## A pull request's life
 
 When work is approved, the machine that claims its merge pushes the branch `wf/<item>` at the
