@@ -32,7 +32,7 @@ impl Daemon {
         };
         let removed = match blocking(move || remove_agent_repository(&directory)).await {
             Ok(removed) => removed.map_err(|error| crate::explain(&error)),
-            Err(error) => Err(error.to_string()),
+            Err(error) => Err(crate::explain(&error)),
         };
         if let Err(error) = removed {
             tracing::warn!(

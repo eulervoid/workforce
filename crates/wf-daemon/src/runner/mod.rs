@@ -116,9 +116,9 @@ pub enum SessionError {
     MachineConfig(#[from] MachineConfigError),
     #[error(transparent)]
     SigningKey(#[from] wf_vcs::signing::SigningKeyError),
-    #[error("cannot run a check: {0}")]
+    #[error("cannot run a check")]
     Check(#[from] CommandError),
-    #[error("cannot run the prepare command of the machine config: {0}")]
+    #[error("cannot run the prepare command of the machine config")]
     PrepareCommand(#[source] CommandError),
     #[error(
         "the prepare command of the machine config {failure}; its log is {}:\n{tail}",
@@ -131,13 +131,13 @@ pub enum SessionError {
     },
     #[error("agents run in Fence on this machine, but `fence` is not on PATH")]
     NoFence,
-    #[error("{path}: {source}")]
+    #[error("{path}")]
     Io {
         path: PathBuf,
         #[source]
         source: std::io::Error,
     },
-    #[error("a background task did not finish: {0}")]
+    #[error("a background task did not finish")]
     Task(#[from] tokio::task::JoinError),
 }
 
@@ -616,6 +616,22 @@ mod tests {
         assert_eq!(
             crate::explain(&SessionError::from(git())),
             git().to_string()
+        );
+    }
+
+    #[test]
+    fn each_cause_of_a_check_that_cannot_run_is_a_message_of_its_own() {
+        let error = SessionError::from(CommandError::Io {
+            path: PathBuf::from("/checks/test.log"),
+            source: std::io::Error::other("denied"),
+        });
+        assert_eq!(
+            wf_core::error_messages(&error),
+            ["cannot run a check", "/checks/test.log", "denied"]
+        );
+        assert_eq!(
+            crate::explain(&error),
+            "cannot run a check: /checks/test.log: denied"
         );
     }
 }

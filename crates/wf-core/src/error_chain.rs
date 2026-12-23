@@ -6,7 +6,8 @@
 use std::error::Error;
 
 /// The message of the error and of each of its causes, outermost first. One that the message
-/// before it already ends with, as `{path}: {source}` does, is left out.
+/// before it already ends with is left out: errors of other crates may repeat their source, and
+/// one that only adds data to its source shows the message of the source as its own.
 pub fn error_messages(error: &(dyn Error + 'static)) -> Vec<String> {
     let mut messages: Vec<String> = Vec::new();
     for message in

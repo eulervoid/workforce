@@ -143,7 +143,7 @@ impl WorkforceJudges {
             .map_err(|error| error.to_string())?;
         let principal = daemon
             .principal_of_device(&state)
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| crate::explain(&error))?;
         let definition = state
             .agent(agent, principal)
             .ok_or_else(|| format!("there is no agent `{agent}`"))?;

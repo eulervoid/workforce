@@ -49,7 +49,7 @@ pub type SourceError = Box<dyn std::error::Error + Send + Sync>;
 pub enum NetError {
     #[error("could not start the network endpoint")]
     Bind(#[source] SourceError),
-    #[error("could not reach {peer}: {source}")]
+    #[error("could not reach {peer}")]
     Connect {
         peer: String,
         #[source]
@@ -60,19 +60,19 @@ pub enum NetError {
     OtherVersion { peer: String, protocol: String },
     #[error("the key of the device is not valid, so it cannot be dialed")]
     InvalidDevice(#[source] KeyError),
-    #[error("sync with {peer} failed: {source}")]
+    #[error("sync with {peer} failed")]
     Sync {
         peer: String,
         #[source]
         source: SyncError,
     },
-    #[error("asking {peer} about a session failed: {source}")]
+    #[error("asking {peer} about a session failed")]
     Query {
         peer: String,
         #[source]
         source: QueryError,
     },
-    #[error("fetching from {peer} failed: {source}")]
+    #[error("fetching from {peer} failed")]
     Git {
         peer: String,
         #[source]
@@ -84,7 +84,7 @@ pub enum NetError {
     NotServed(WorkforceId),
     #[error("{peer} refused the join: {reason}")]
     JoinRefused { peer: String, reason: JoinRefusal },
-    #[error("joining through {peer} failed: {source}")]
+    #[error("joining through {peer} failed")]
     Join {
         peer: String,
         #[source]
@@ -879,6 +879,14 @@ mod tests {
         assert_eq!(
             endpoint_ids(&[invalid, valid]),
             [endpoint_id(valid).unwrap()]
+        );
+    }
+
+    #[test]
+    fn a_peer_that_is_not_reached_is_told_apart_from_why() {
+        assert_eq!(
+            wf_core::error_messages(&connect_error("the laptop", TimedOut)),
+            ["could not reach the laptop", "timed out"]
         );
     }
 

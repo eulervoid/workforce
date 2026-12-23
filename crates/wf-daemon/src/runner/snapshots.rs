@@ -247,7 +247,9 @@ impl Daemon {
                 "session {}: could not take a snapshot of the work: {error}",
                 session.short()
             ),
-            Err(error) => tracing::warn!("session {}: {error}", session.short()),
+            Err(error) => {
+                tracing::warn!("session {}: {}", session.short(), crate::explain(&error))
+            }
         }
     }
 
@@ -271,7 +273,9 @@ impl Daemon {
                 session.short(),
                 crate::explain(&error)
             ),
-            Err(error) => tracing::warn!("session {}: {error}", session.short()),
+            Err(error) => {
+                tracing::warn!("session {}: {}", session.short(), crate::explain(&error))
+            }
         }
     }
 

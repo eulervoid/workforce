@@ -21,9 +21,9 @@ pub enum FetchError {
     Net(#[from] NetError),
     #[error(transparent)]
     Git(#[from] VcsError),
-    #[error("could not set up the bridge: {0}")]
+    #[error("could not set up the bridge")]
     Io(#[from] std::io::Error),
-    #[error("a background task did not finish: {0}")]
+    #[error("a background task did not finish")]
     Task(#[from] tokio::task::JoinError),
 }
 

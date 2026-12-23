@@ -28,7 +28,7 @@ pub enum FoundingError {
     Author(#[from] AuthorError),
     #[error(transparent)]
     Vcs(#[from] wf_vcs::VcsError),
-    #[error("{path}: {source}")]
+    #[error("{path}")]
     Io {
         path: PathBuf,
         #[source]
