@@ -5577,6 +5577,57 @@ wf comment {item} \"which crate?\" --block
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_draft_bundle_of_an_agent_waits_and_is_told_of_with_the_drafts_in_it_after_it() {
+    let script = "\
+wf bundle add --draft --title Offline
+sh \"$WF_BIN\" task add --draft --title Cache --bundle $(\"$WF_BIN\" bundle list --json | grep -o '\"id\": *\"[a-z0-9]*' | head -1 | cut -d'\"' -f4)
+wf work submit
+";
+    let world = World::new(script).await;
+    let told = world.notify_to_file();
+    let item = world.wf.add(&["--title", "Plan the offline mode"]);
+    start_session(&world, &item);
+    let session = world.ended_session().await;
+    assert_eq!(session["status"], "submitted", "{session}");
+
+    let bundles = world.wf(&["bundle", "list"]);
+    let bundle = bundles[0]["id"].as_str().unwrap().to_string();
+    let tasks = world.wf(&["task", "list", "--state", "draft"]);
+    let task = tasks[0]["id"].as_str().unwrap().to_string();
+    assert_eq!(tasks[0]["bundle"]["id"], bundle.as_str(), "{tasks}");
+    let drafts = |world: &World| {
+        inbox(world)
+            .iter()
+            .filter(|entry| entry["kind"] == "draft")
+            .map(|entry| entry["item"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    let is_told_of = |id: &str| {
+        let lines = std::fs::read_to_string(&told).unwrap_or_default();
+        lines
+            .lines()
+            .any(|line| line.starts_with("draft|") && line.contains(short(id)))
+    };
+    assert_eq!(drafts(&world), [bundle.as_str()]);
+    world
+        .wait("the notification of the bundle", |_| is_told_of(&bundle))
+        .await;
+
+    assert!(!is_told_of(&task), "the bundle stands for its draft task");
+
+    let printed = world.wf.run(&["inbox", "read", short(&bundle)]);
+    assert!(printed.contains("marked the draft #"), "{printed}");
+    assert_eq!(drafts(&world), Vec::<String>::new());
+    assert_eq!(world.wf(&["bundle", "list"])[0]["state"], "draft");
+
+    world.wf.run(&["bundle", "open", short(&bundle)]);
+    assert_eq!(drafts(&world), [task.as_str()]);
+    world
+        .wait("the notification of the task", |_| is_told_of(&task))
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_hook_of_the_machine_config_decides_before_the_principal_is_asked() {
     let script = "\
 permission

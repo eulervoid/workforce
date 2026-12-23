@@ -38,7 +38,7 @@ use crate::cli::{TaskGrouping, TaskOrder};
 use crate::dashboard::diff::{Changes, DiffPane, LineComment};
 use crate::dashboard::draw;
 use crate::dashboard::snapshot::{
-    Detail, InView, InboxEntry, InboxKey, ItemListing, Listing, MentionEntry, Mentioned, MovedBack,
+    Detail, InView, InboxEntry, InboxKey, ItemListing, Listing, MentionEntry, MovedBack,
     SessionInfo, Snapshot, Wanted,
 };
 use crate::dashboard::transcript_lines::{self, TranscriptLines};
@@ -1074,6 +1074,7 @@ impl App {
                 | InboxEntry::Review { item, .. }
                 | InboxEntry::Notice { item, .. }
                 | InboxEntry::AtOrigin { item, .. } => Some(Detail::Item(item.id)),
+                InboxEntry::Draft { item, .. } => Some(item.detail()),
                 // The row says all there is to say.
                 InboxEntry::MachineFault { .. }
                 | InboxEntry::LostPush { .. }
@@ -1115,6 +1116,7 @@ impl App {
             InboxEntry::Permission { .. }
             | InboxEntry::Blocker { .. }
             | InboxEntry::Review { .. }
+            | InboxEntry::Draft { .. }
             | InboxEntry::Notice { .. }
             | InboxEntry::AtOrigin { .. } => None,
         }
@@ -1171,7 +1173,7 @@ impl App {
         }
         let item = match self.now.selection.get()? {
             NowRow::Mention(comment) => self.mention(*comment)?.item.id(),
-            NowRow::Waiting(key) => self.waiting(key)?.draft()?.into(),
+            NowRow::Waiting(key) => self.waiting(key)?.draft()?,
             NowRow::Session(_) | NowRow::Merging(_) | NowRow::Flag(_) => return None,
         };
         let draft_waits = (self.snapshot.waiting.iter())
@@ -1358,6 +1360,7 @@ impl App {
                 | InboxEntry::Review { item, .. }
                 | InboxEntry::Notice { item, .. }
                 | InboxEntry::AtOrigin { item, .. } => Some(item),
+                InboxEntry::Draft { item, .. } => item.task(),
                 InboxEntry::MachineFault { .. }
                 | InboxEntry::LostPush { .. }
                 | InboxEntry::UnrelatedTarget { .. }
@@ -1367,10 +1370,7 @@ impl App {
                 snapshot
                     .mentions
                     .iter()
-                    .filter_map(|mention| match &mention.item {
-                        Mentioned::Task(task) => Some(task),
-                        Mentioned::Bundle(_) => None,
-                    }),
+                    .filter_map(|mention| mention.item.task()),
             )
             .map(|item| (item.id, item.title.as_str()));
         let listed = snapshot
@@ -1426,6 +1426,7 @@ impl App {
                 InboxEntry::Permission { session, .. } => Some(*session),
                 InboxEntry::Blocker { .. }
                 | InboxEntry::Review { .. }
+                | InboxEntry::Draft { .. }
                 | InboxEntry::Notice { .. }
                 | InboxEntry::MachineFault { .. }
                 | InboxEntry::LostPush { .. }
@@ -1490,7 +1491,8 @@ impl App {
                     InboxEntry::Permission { item, .. } => {
                         item.as_ref().is_some_and(|item| item.id == id)
                     }
-                    InboxEntry::Notice { .. }
+                    InboxEntry::Draft { .. }
+                    | InboxEntry::Notice { .. }
                     | InboxEntry::MachineFault { .. }
                     | InboxEntry::LostPush { .. }
                     | InboxEntry::UnrelatedTarget { .. }
@@ -1503,6 +1505,7 @@ impl App {
                     InboxEntry::Review { item, .. } => item.id == id,
                     InboxEntry::Permission { .. }
                     | InboxEntry::Blocker { .. }
+                    | InboxEntry::Draft { .. }
                     | InboxEntry::Notice { .. }
                     | InboxEntry::MachineFault { .. }
                     | InboxEntry::LostPush { .. }

@@ -543,7 +543,8 @@ fn hints(app: &App) -> Vec<Hint> {
             InboxEntry::Review { .. } if app.diff_has_keys() => &[REVIEW_IN_DIFF],
             InboxEntry::Review { .. } => &[REVIEW, DIFF],
             InboxEntry::AtOrigin { .. } if app.pull_request().is_some() => &[PULL_REQUEST],
-            InboxEntry::Notice { .. }
+            InboxEntry::Draft { .. }
+            | InboxEntry::Notice { .. }
             | InboxEntry::MachineFault { .. }
             | InboxEntry::LostPush { .. }
             | InboxEntry::UnrelatedTarget { .. }

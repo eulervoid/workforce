@@ -2,7 +2,7 @@
 
 use super::support::*;
 use crate::dashboard::app::{App, Effect, LogEntry, NowRow, Prompt, STATUS_LASTS_MS, Scroll, Tab};
-use crate::dashboard::snapshot::{Detail, InView, InboxEntry, MentionEntry, Mentioned, Snapshot};
+use crate::dashboard::snapshot::{Detail, InView, InboxEntry, MentionEntry, RowItem, Snapshot};
 use crate::render;
 use crate::view::{Flag, HoldScopeView, HoldView, ItemRefView};
 use jiff::tz::TimeZone;
@@ -63,7 +63,7 @@ fn a_session_line_says_what_runs_in_the_background_after_the_turn() {
 /// [`snapshot`] with two mentions on `#spans`, the newer second, and one on `#parse`.
 fn with_mentions() -> Snapshot {
     let mention = |item_seed: u8, title: &str, comment: u8, text: &str| MentionEntry {
-        item: Mentioned::Task(item(item_seed, title)),
+        item: RowItem::Task(item(item_seed, title)),
         comment: CommentId::from_bytes([comment; 32]),
         by: "coder".to_owned(),
         text: text.to_owned(),
@@ -145,17 +145,20 @@ fn m_marks_the_mentions_on_the_selected_mentions_item_read_up_to_the_newest_list
 
 #[test]
 fn m_marks_the_selected_draft_read_with_the_mentions_on_it() {
-    let notice = |drafted: ItemRefView, kind: InboxKind| InboxEntry::Notice {
-        item: drafted,
-        kind,
+    let draft = |drafted: ItemRefView| InboxEntry::Draft {
+        item: RowItem::Task(drafted),
         what: "drafted by @coder".to_owned(),
     };
     let (bare, mentioned) = (item(4, "Held draft"), item(2, "Fix error spans"));
     let mut snapshot = with_mentions();
     snapshot.waiting = vec![
-        notice(item(5, "Stuck"), InboxKind::Recovery),
-        notice(bare.clone(), InboxKind::Draft),
-        notice(mentioned.clone(), InboxKind::Draft),
+        InboxEntry::Notice {
+            item: item(5, "Stuck"),
+            kind: InboxKind::Recovery,
+            what: "a session did not finish".to_owned(),
+        },
+        draft(bare.clone()),
+        draft(mentioned.clone()),
     ];
     let mut app = App::new(snapshot, TimeZone::UTC);
     app.resize(60, 26);
@@ -391,9 +394,8 @@ fn enter_on_what_waits_opens_the_item_with_its_notice_in_view() {
     let held = item(4, "Held draft");
     let what = "drafted by @ada: release it with `wf task open 4`, edit it, or cancel it with `wf task cancel 4`";
     let mut snapshot = snapshot();
-    snapshot.waiting = vec![InboxEntry::Notice {
-        item: held.clone(),
-        kind: wf_core::inbox::InboxKind::Draft,
+    snapshot.waiting = vec![InboxEntry::Draft {
+        item: RowItem::Task(held.clone()),
         what: what.to_owned(),
     }];
     let mut app = App::new(snapshot.clone(), TimeZone::UTC);

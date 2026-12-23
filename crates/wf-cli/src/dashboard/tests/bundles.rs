@@ -15,14 +15,15 @@ use wf_core::event::{
     BundleChange, BundleCreated, BundleEdited, BundleMoved, Change, EventBody, ItemRef,
 };
 use wf_core::graph::{HeldBy, Readiness};
-use wf_core::id::{BundleId, TaskId};
-use wf_core::id::{CommentId, HashId};
+use wf_core::id::{BundleId, CommentId, HashId, SessionId, TaskId};
 use wf_core::identity::Actor;
 use wf_core::inbox::Unread;
 use wf_core::item::{BundleState, Priority};
 use wf_core::shown::ShownState;
 use wf_core::state::{State, Trust};
-use wf_core::testing::{Fixture, comment, create, edit};
+use wf_core::testing::{
+    Fixture, comment, create, create_bundle, define_agent, edit, start_session,
+};
 
 fn bundle_id(seed: u8) -> BundleId {
     BundleId::from_bytes([seed; 32])
@@ -679,6 +680,49 @@ fn a_mention_on_a_bundle_shows_in_the_inbox_names_the_bundle_and_opens_it() {
         planned.app.wanted().detail,
         Some(Detail::Bundle(planned.bundle))
     );
+}
+
+#[test]
+fn a_draft_bundle_of_an_agent_waits_on_the_now_tab_opens_and_is_marked_read() {
+    let mut planned = Planned::new();
+    let founder = planned.fixture.founder.key();
+    let mut apply = |body| planned.fixture.apply(&mut planned.state, 0, 2_000, body);
+    apply(define_agent("coder"));
+    let session = SessionId::from(apply(start_session("coder", planned.task)).id());
+    let agent = planned.fixture.agent_actor("coder", session);
+    let drafted = planned.fixture.author_as(
+        &planned.state,
+        0,
+        agent,
+        2_001,
+        create_bundle("Offline mode", BundleState::Draft),
+    );
+    let bundle = BundleId::from(drafted.id());
+    planned.state.receive(drafted, Trust::Untrusted).unwrap();
+    planned.refresh();
+    press(&mut planned.app, KeyCode::Char('1'));
+    press(&mut planned.app, KeyCode::Char('g'));
+
+    let shown = screen(&mut planned.app, 72, 20);
+    let row = format!("• bundle #{} Offline mode", bundle.short());
+    assert!(shown.contains(&row), "{shown}");
+    assert!(shown.contains("draft: drafted by @"), "{shown}");
+    assert_eq!(
+        press(&mut planned.app, KeyCode::Char('M')),
+        Some(Effect::MarkRead {
+            item: bundle.into(),
+            unread: Unread::Draft,
+        })
+    );
+    press(&mut planned.app, KeyCode::Enter);
+    assert_eq!(planned.app.wanted().detail, Some(Detail::Bundle(bundle)));
+
+    let read = Unread::Draft.marks(bundle.into()).remove(0);
+    planned.fixture.apply(&mut planned.state, 0, 2_002, read);
+    assert!(planned.state.inbox(founder).is_empty());
+    planned.refresh();
+    let shown = screen(&mut planned.app, 72, 20);
+    assert!(!shown.contains(&row), "{shown}");
 }
 
 /// The tasks of [`with_bundles`] by state, with a longer title and with finished tasks: one in

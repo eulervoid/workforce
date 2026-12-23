@@ -18,7 +18,7 @@ use crate::dashboard::app::{
     ShownBundles, Spot, Target, bundle_titles_fit, drafts_label,
 };
 use crate::dashboard::snapshot::{
-    AgentInfo, InboxEntry, MentionEntry, Mentioned, MergingEntry, Place, SessionInfo,
+    AgentInfo, InboxEntry, MentionEntry, MergingEntry, Place, RowItem, SessionInfo,
 };
 use crate::render;
 use crate::text::{self, duration, prefix_within};
@@ -377,7 +377,7 @@ pub(super) fn cut_spans(spans: Vec<Span<'static>>, room: usize) -> Vec<Span<'sta
     kept
 }
 
-pub(super) fn item_spans(id: TaskId, title: &str) -> Vec<Span<'static>> {
+pub(super) fn item_spans(id: impl HashId, title: &str) -> Vec<Span<'static>> {
     vec![
         themed(format!("#{}", id.short()), theme::id()),
         Span::raw(" "),
@@ -401,8 +401,8 @@ pub(super) fn right_start(first: &Line, right: &str) -> usize {
 pub(super) fn mention_lines(mention: &MentionEntry, row: RowLines) -> Vec<Line<'static>> {
     let mut first = vec![themed("@ ", theme::text_dimmed())];
     let id = match &mention.item {
-        Mentioned::Task(task) => task.id.short(),
-        Mentioned::Bundle(bundle) => {
+        RowItem::Task(task) => task.id.short(),
+        RowItem::Bundle(bundle) => {
             first.push(themed("bundle ", theme::text_dimmed()));
             bundle.id.short()
         }
@@ -531,8 +531,19 @@ pub(super) fn waiting_lines(app: &App, entry: &InboxEntry, row: RowLines) -> Vec
             let mut first = vec![themed("• ", theme::attention())];
             first.extend(item_spans(item.id, &item.title));
             let more = Line::from(format!("  {kind}: {what}")).themed(theme::text_dimmed());
-            let keys = entry.draft().and_then(|_| row.keys("M"));
-            row.lines(first, keys.map(Line::from), vec![more])
+            row.lines(first, None, vec![more])
+        }
+        InboxEntry::Draft { item, what } => {
+            let mut first = vec![themed("• ", theme::attention())];
+            match item {
+                RowItem::Task(task) => first.extend(item_spans(task.id, &task.title)),
+                RowItem::Bundle(bundle) => {
+                    first.push(themed("bundle ", theme::text_dimmed()));
+                    first.extend(item_spans(bundle.id, &bundle.title));
+                }
+            }
+            let more = Line::from(format!("  draft: {what}")).themed(theme::text_dimmed());
+            row.lines(first, row.keys("M").map(Line::from), vec![more])
         }
         InboxEntry::AtOrigin { item, pull_request } => {
             let mut first = vec![themed("⇡ ", theme::attention())];
