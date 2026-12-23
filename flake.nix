@@ -65,6 +65,7 @@
             rustToolchain
             rust-analyzer
             cargo-edit
+            cargo-nextest
             cargo-outdated
             just
             git
