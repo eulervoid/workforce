@@ -94,10 +94,6 @@ pub(super) fn draw_choice(
                 })
                 .collect(),
         ),
-        Choice::Lane { items, lanes, .. } => (
-            format!(" lane of {} ", named(items)),
-            lanes.iter().map(ToString::to_string).collect(),
-        ),
         Choice::Review {
             items,
             levels,
@@ -213,11 +209,10 @@ pub(super) fn draw_set(
             };
             let mut line = option_line(row, index == input.index, accent);
             if input.set.is_unmet(value) {
-                let unmet = match input.items[..] {
-                    [_] => "  no agent of its lane has it",
-                    _ => "  no agent of some of their lanes has it",
-                };
-                line.push_span(themed(unmet, theme::warning()));
+                line.push_span(themed(
+                    "  no agent that takes work has it",
+                    theme::warning(),
+                ));
             }
             line
         })

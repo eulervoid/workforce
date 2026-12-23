@@ -333,7 +333,7 @@ impl State {
                     harness: defined.harness.clone(),
                     model: defined.model.clone(),
                     capabilities: defined.capabilities.clone(),
-                    lanes: defined.lanes.clone(),
+                    roles: defined.roles.clone(),
                     autonomy: defined.autonomy.clone(),
                     instructions: defined.instructions.clone(),
                 };
@@ -722,9 +722,6 @@ fn apply_change(item: &mut Task, change: &Change, stamp: Stamp, actor: &Actor) {
         Change::StepDone { .. } => {}
         Change::Priority(priority) => {
             item.priority.set(*priority, stamp);
-        }
-        Change::Lane(lane) => {
-            item.lane.set(lane.clone(), stamp);
         }
         Change::ReviewLevel(review) => {
             item.review.set(review.clone(), stamp);

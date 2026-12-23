@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::autonomy::{Autonomy, StartMode};
 use crate::claims::Presence;
@@ -7,13 +7,13 @@ use crate::graph::Blocked;
 use crate::id::{CommentId, EventId, SessionId, TaskId};
 use crate::identity::DeviceKey;
 use crate::item::TaskState;
-use crate::name::{AgentName, HarnessName, LaneName, Requirement, ReviewStepName};
+use crate::name::{AgentName, HarnessName, Requirement, ReviewStepName};
 use crate::placement::{Placement, RANK_DELAY, Turn, rendezvous};
-use crate::session::{CommitId, EndReason, SessionRole};
+use crate::session::{AgentRole, CommitId, EndReason, SessionRole};
 use crate::state::State;
 use crate::testing::*;
 
-fn auto_agent(name: &str, lanes: &[&str], capabilities: &[&str]) -> EventBody {
+fn auto_agent(name: &str, roles: &[AgentRole], capabilities: &[&str]) -> EventBody {
     EventBody::AgentDefined(AgentDefined {
         name: AgentName::new(name).unwrap(),
         harness: HarnessName::new("opencode").unwrap(),
@@ -23,10 +23,12 @@ fn auto_agent(name: &str, lanes: &[&str], capabilities: &[&str]) -> EventBody {
             .iter()
             .map(|name| Requirement::new(*name).unwrap())
             .collect(),
-        lanes: lanes
+        roles: roles
             .iter()
-            .map(|name| LaneName::new(*name).unwrap())
-            .collect(),
+            .copied()
+            .collect::<BTreeSet<_>>()
+            .try_into()
+            .unwrap(),
         autonomy: Autonomy {
             start: StartMode::Auto,
             ..Autonomy::default()
@@ -68,9 +70,9 @@ impl Scene {
             state,
             clock: 2_000,
         };
-        scene.apply(0, auto_agent("coder", &["default"], &[]));
-        scene.apply(0, auto_agent("reviewer", &[], &["review"]));
-        scene.apply(0, auto_agent("boss", &["supervision"], &[]));
+        scene.apply(0, auto_agent("coder", &[AgentRole::Work], &[]));
+        scene.apply(0, auto_agent("reviewer", &[AgentRole::Review], &["review"]));
+        scene.apply(0, auto_agent("boss", &[AgentRole::Supervise], &[]));
         for device in 0..3 {
             scene.apply(device, profile("linux x86_64", 2));
         }
@@ -113,6 +115,68 @@ impl Scene {
         let session: SessionId = self.apply(device, start_session("coder", item)).id().into();
         self.apply(device, end_session(session, EndReason::Interrupted));
     }
+}
+
+/// One task of each kind of session an agent can be offered: ready work, work waiting for a review,
+/// a task with a blocker that mentions no one, and one whose failed work waits for a diagnosis.
+#[test]
+fn an_agent_is_offered_only_the_sessions_of_its_roles() {
+    let mut scene = Scene::new();
+    scene.apply(0, create("ready"));
+    let reviewed: TaskId = scene
+        .apply(0, create_reviewed("reviewed", "light"))
+        .id()
+        .into();
+    let work: SessionId = scene.apply(0, start_session("coder", reviewed)).id().into();
+    scene.apply(0, moved(reviewed, TaskState::Review));
+    scene.apply(0, submit_session(work, commit(1)));
+    let blocked: TaskId = scene.apply(0, create("blocked")).id().into();
+    scene.apply(0, blocker(blocked, "which crate?"));
+    let failed: TaskId = scene.apply(0, create("failed")).id().into();
+    scene.apply(
+        0,
+        edit(
+            failed,
+            crate::event::Change::RecoveryLevel(Some("diagnose".parse().unwrap())),
+        ),
+    );
+    let attempt: SessionId = scene.apply(0, start_session("coder", failed)).id().into();
+    scene.apply(0, end_session(attempt, EndReason::Failed));
+
+    let mut offered = |roles: &[AgentRole]| -> Vec<AgentRole> {
+        // `reviewer` did none of the work and can do what every step requires.
+        scene.apply(0, auto_agent("reviewer", roles, &["review"]));
+        let reviewer = crate::identity::AgentId {
+            principal: scene.fixture.founder.key(),
+            name: AgentName::new("reviewer").unwrap(),
+        };
+        scene
+            .state
+            .startable(scene.device(0), &reviewer, &BTreeSet::new())
+            .iter()
+            .map(|(_, role)| role.agent_role())
+            .collect()
+    };
+    for role in [
+        AgentRole::Work,
+        AgentRole::Review,
+        AgentRole::Supervise,
+        AgentRole::Diagnose,
+    ] {
+        assert_eq!(offered(&[role]), [role]);
+    }
+    assert_eq!(
+        offered(&[AgentRole::Work, AgentRole::Review]),
+        [AgentRole::Review, AgentRole::Work]
+    );
+}
+
+#[test]
+fn a_blocker_that_mentions_an_agent_goes_to_it_whatever_its_roles() {
+    let mut scene = Scene::new();
+    let task: TaskId = scene.apply(0, create("asked")).id().into();
+    scene.apply(0, blocker(task, "@reviewer is this right?"));
+    assert_eq!(scene.ranked(task, &SessionRole::Supervise).len(), 3);
 }
 
 #[test]
@@ -408,7 +472,12 @@ fn a_device_takes_its_turn_only_once_it_heard_from_every_device_ranked_ahead() {
 fn one_device_is_always_first() {
     let fixture = Fixture::new(1);
     let mut state = fixture.state();
-    fixture.apply(&mut state, 0, 2_000, auto_agent("coder", &["default"], &[]));
+    fixture.apply(
+        &mut state,
+        0,
+        2_000,
+        auto_agent("coder", &[AgentRole::Work], &[]),
+    );
     fixture.apply(&mut state, 0, 2_001, profile("linux", 1));
     let task: TaskId = fixture
         .apply(&mut state, 0, 2_002, create("alone"))

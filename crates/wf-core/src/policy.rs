@@ -1,6 +1,6 @@
-//! The workforce policy: lanes, task defaults, review, recovery and merge. Stored verbatim as TOML in the log.
+//! The workforce policy: task defaults, review, recovery and merge. Stored verbatim as TOML in the log.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::num::NonZeroU32;
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -8,8 +8,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::name::{
-    AgentName, CommandName, LaneName, RecoveryLevelName, Requirement, ReviewLevelName,
-    ReviewStepName,
+    AgentName, CommandName, RecoveryLevelName, Requirement, ReviewLevelName, ReviewStepName,
 };
 
 mod unknown_keys;
@@ -23,16 +22,17 @@ pub enum PolicyError {
     #[error("invalid policy: {0}")]
     Parse(String),
     #[error(
-        "`[types]` is gone: tasks have no types, and `[tasks]` sets their `lane`, `review` and \
-         `recovery`"
+        "`[types]` is gone: tasks have no types, and `[tasks]` sets their `review` and `recovery`"
     )]
     Types,
+    #[error(
+        "lanes are gone, so `{0}` is no key of a policy: which kinds of session an agent takes is \
+         in its roles (`wf agent edit <agent> --role <role>`), and which tasks, in what they \
+         require"
+    )]
+    Lanes(&'static str),
     #[error("{}", unknown_keys::message(.0))]
     UnknownKeys(Vec<UnknownKey>),
-    #[error("built-in lane `{0}` is missing")]
-    BuiltinLaneMissing(LaneName),
-    #[error("`[tasks]` names the unknown lane `{0}`")]
-    UnknownLane(LaneName),
     #[error("review level `{0}` is defined twice")]
     DuplicateReviewLevel(ReviewLevelName),
     #[error("`default` is not a review level: it resets a task to the level of `[tasks]`")]
@@ -73,7 +73,6 @@ pub enum PolicyError {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TaskConfig {
-    pub lane: LaneName,
     pub review: ReviewLevelName,
     pub recovery: RecoveryLevelName,
 }
@@ -82,16 +81,11 @@ impl Default for TaskConfig {
     fn default() -> Self {
         let name = "a built-in name is valid";
         TaskConfig {
-            lane: LaneName::new("default").expect(name),
             review: ReviewLevelName::new("manual").expect(name),
             recovery: RecoveryLevelName::new("standard").expect(name),
         }
     }
 }
-
-/// A lane items and agents can be put in. Nothing is configured per lane yet.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LaneConfig {}
 
 /// How reviewed work gets into the target branch.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -657,8 +651,6 @@ pub struct Policy {
     #[serde(default)]
     pub default_agent: Option<AgentName>,
     #[serde(default)]
-    pub lanes: BTreeMap<LaneName, LaneConfig>,
-    #[serde(default)]
     pub tasks: TaskConfig,
     #[serde(default)]
     pub merge: MergeConfig,
@@ -706,6 +698,11 @@ impl Policy {
             .map_err(|error| PolicyError::Parse(error.to_string()))?;
         if unknown.iter().any(|key| key.path() == "types") {
             return Err(PolicyError::Types);
+        }
+        for key in ["lanes", "tasks.lane"] {
+            if unknown.iter().any(|unknown| unknown.path() == key) {
+                return Err(PolicyError::Lanes(key));
+            }
         }
         policy.validate()?;
         Ok((policy, unknown))
@@ -775,12 +772,6 @@ impl Policy {
         }
         if self.claims.lease < ClaimsConfig::MIN_LEASE {
             return Err(PolicyError::LeaseTooShort(self.claims.lease));
-        }
-        if !self.lanes.contains_key(&LaneName::supervision()) {
-            return Err(PolicyError::BuiltinLaneMissing(LaneName::supervision()));
-        }
-        if !self.lanes.contains_key(&self.tasks.lane) {
-            return Err(PolicyError::UnknownLane(self.tasks.lane.clone()));
         }
         if self.review_level(&self.tasks.review).is_none() {
             return Err(PolicyError::UnknownReviewLevel(self.tasks.review.clone()));
@@ -856,7 +847,7 @@ mod tests {
     #[test]
     fn tasks_take_the_defaults_without_a_tasks_table() {
         let source = DEFAULT_POLICY_TOML.replace(
-            "[tasks]\nlane = \"default\"\nreview = \"manual\"\nrecovery = \"standard\"\n",
+            "[tasks]\nreview = \"manual\"\nrecovery = \"standard\"\n",
             "",
         );
         assert_ne!(source, DEFAULT_POLICY_TOML);
@@ -885,16 +876,6 @@ mod tests {
                 with_custom("[merg]\nmode = \"local\"\n"),
                 "merg",
                 Some("merge"),
-            ),
-            (
-                replace("[lanes.default]\n", "[lanes.default]\nclaims = []\n"),
-                "lanes.default.claims",
-                None,
-            ),
-            (
-                replace("lane = \"default\"", "lane = \"default\"\nlanes = 1"),
-                "tasks.lanes",
-                Some("lane"),
             ),
             (
                 replace("target = \"main\"", "target = \"main\"\ntarget_ = \"x\""),
@@ -965,42 +946,43 @@ mod tests {
         );
         assert!(
             message(&with_custom("[assignment]\nmode = \"dispatch\"\n"))
-                .contains("`assignment`; known there are `default_agent`, `lanes`"),
-        );
-        assert!(
-            message(&DEFAULT_POLICY_TOML.replacen(
-                "[lanes.default]\n",
-                "[lanes.default]\nclaim = []\n",
-                1
-            ))
-            .contains("`lanes.default.claim`, in a table that has no keys yet"),
+                .contains("`assignment`; known there are `default_agent`, `tasks`"),
         );
     }
 
     #[test]
     fn types_are_refused() {
-        let source = with_custom(
-            "[types.task]\nlane = \"default\"\ninitial = \"open\"\nstates = [\"open\"]\n",
-        );
+        let source = with_custom("[types.task]\ninitial = \"open\"\nstates = [\"open\"]\n");
         assert_eq!(Policy::parse(&source), Err(PolicyError::Types));
     }
 
     #[test]
-    fn stored_policies_with_assignment_and_lane_claims_still_parse() {
-        let source = DEFAULT_POLICY_TOML.replace(
-            "[lanes.default]",
-            "[lanes.default]\nclaim = [\"member\"]\ntypes = [\"task\"]",
-        ) + "\n[assignment]\nmode = \"dispatch\"\nlease = \"30m\"\n";
+    fn lanes_are_refused_with_what_replaces_them() {
+        for (source, key) in [
+            (with_custom("[lanes.default]\n"), "`lanes`"),
+            (
+                DEFAULT_POLICY_TOML.replace("[tasks]\n", "[tasks]\nlane = \"default\"\n"),
+                "`tasks.lane`",
+            ),
+        ] {
+            for refused in [Policy::parse(&source), Policy::parse_to_set(&source)] {
+                let message = refused.unwrap_err().to_string();
+                assert!(message.contains(key), "{message}");
+                assert!(message.contains("wf agent edit <agent> --role <role>"));
+            }
+        }
+    }
+
+    #[test]
+    fn stored_policies_with_assignment_still_parse() {
+        let source = with_custom("[assignment]\nmode = \"dispatch\"\nlease = \"30m\"\n");
         assert_eq!(&Policy::parse(&source).unwrap(), Policy::default_policy());
         let unknown: Vec<String> = Policy::unknown_keys(&source)
             .unwrap()
             .iter()
             .map(|key| key.path().to_string())
             .collect();
-        assert_eq!(
-            unknown,
-            ["assignment", "lanes.default.claim", "lanes.default.types"]
-        );
+        assert_eq!(unknown, ["assignment"]);
         assert!(matches!(
             Policy::parse_to_set(&source),
             Err(PolicyError::UnknownKeys(_))
@@ -1010,31 +992,13 @@ mod tests {
     #[test]
     fn rejects_garbage() {
         assert!(matches!(
-            Policy::parse("lanes = 3"),
+            Policy::parse("review = 3"),
             Err(PolicyError::Parse(_))
         ));
     }
 
-    #[test]
-    fn rejects_missing_supervision_lane() {
-        let source = DEFAULT_POLICY_TOML.replace("[lanes.supervision]", "[lanes.oversight]");
-        assert_eq!(
-            Policy::parse(&source),
-            Err(PolicyError::BuiltinLaneMissing(LaneName::supervision()))
-        );
-    }
-
     fn with_custom(custom: &str) -> String {
         format!("{DEFAULT_POLICY_TOML}\n{custom}")
-    }
-
-    #[test]
-    fn rejects_an_unknown_lane() {
-        let source = DEFAULT_POLICY_TOML.replace("lane = \"default\"", "lane = \"ghost\"");
-        assert_eq!(
-            Policy::parse(&source),
-            Err(PolicyError::UnknownLane(LaneName::new("ghost").unwrap()))
-        );
     }
 
     #[test]
@@ -1172,7 +1136,7 @@ mod tests {
     }
 
     #[test]
-    fn default_policy_has_ordered_review_levels_and_a_supervision_lane() {
+    fn default_policy_has_ordered_review_levels() {
         let policy = Policy::default_policy();
         let names: Vec<_> = policy
             .review
@@ -1199,7 +1163,6 @@ mod tests {
             ]
         );
         assert_eq!(policy.merge, MergeConfig::default());
-        assert!(policy.lanes.contains_key(&LaneName::supervision()));
         assert_eq!(policy.tasks.review, ReviewLevelName::new("manual").unwrap());
         assert_eq!(
             policy.review_rank(&ReviewLevelName::new("standard").unwrap()),
@@ -1210,8 +1173,8 @@ mod tests {
     #[test]
     fn the_tasks_table_names_the_default_review_level() {
         let source = DEFAULT_POLICY_TOML.replace(
-            "[tasks]\nlane = \"default\"\nreview = \"manual\"\n",
-            "[tasks]\nlane = \"default\"\nreview = \"standard\"\n",
+            "[tasks]\nreview = \"manual\"\n",
+            "[tasks]\nreview = \"standard\"\n",
         );
         let policy = Policy::parse(&source).unwrap();
         assert_eq!(

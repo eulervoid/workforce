@@ -1,11 +1,14 @@
 //! `wf agent`: the agents of the principal and where they run.
 
+use std::collections::BTreeSet;
+
 use anyhow::{Context, anyhow, bail};
 use wf_core::autonomy::Autonomy;
 use wf_core::event::{AgentDefined, AgentRemoved, EventBody};
 use wf_core::name::AgentName;
 use wf_core::remedy::Remedy;
 use wf_core::resolve::MentionTarget;
+use wf_core::session::{AgentRole, AgentRoles};
 use wf_core::validate::OneOf;
 
 use super::{done, emit};
@@ -80,7 +83,7 @@ pub(super) fn agent(
                 harness: args.harness,
                 model: args.model,
                 capabilities: args.capabilities,
-                lanes: args.lanes,
+                roles: roles(args.roles).unwrap_or_default(),
                 autonomy,
                 instructions: args.instructions.and_then(instructions),
             }))?;
@@ -153,11 +156,7 @@ pub(super) fn agent(
                 } else {
                     current.capabilities
                 },
-                lanes: if args.lanes.is_empty() {
-                    current.lanes
-                } else {
-                    args.lanes
-                },
+                roles: roles(args.roles).unwrap_or(current.roles),
                 autonomy,
                 instructions: match args.instructions {
                     Some(text) => instructions(text),
@@ -170,6 +169,11 @@ pub(super) fn agent(
             done(json, message, &event, None)
         }
     }
+}
+
+/// The roles `--role` gave, or `None` when it was left out.
+fn roles(given: Vec<AgentRole>) -> Option<AgentRoles> {
+    given.into_iter().collect::<BTreeSet<_>>().try_into().ok()
 }
 
 /// `message`, followed by the warning about the harness when there is one.

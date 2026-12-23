@@ -10,15 +10,15 @@ use wf_core::event::{Change, EventBody, ItemRef, TaskEdited};
 use wf_core::id::HashId;
 use wf_core::id::TaskId;
 use wf_core::item::{Priority, Task, TaskEntry, TaskState};
-use wf_core::name::{Label, LaneName, RecoveryLevelName};
+use wf_core::name::{Label, RecoveryLevelName, ReviewLevelName};
 use wf_core::policy::DEFAULT_POLICY_TOML;
+use wf_core::session::AgentRole;
 use wf_core::shown::ShownState;
 use wf_core::state::State;
 use wf_core::testing::{Fixture, create, define_agent_with, edit, moved, start_session};
 
-/// A workforce with a second lane, `docs`; `#dashboard`, labelled `ui`, another item labelled
-/// `cli`, a coder with `rust` in the default lane and an agent with `gpu` in `docs`; and the
-/// dashboard on its Items tab with `#dashboard` selected.
+/// A workforce on the default policy with `#dashboard`, labelled `ui`, another item labelled `cli`, a coder with `rust`
+/// that takes work and a reviewer with `gpu` that only reviews; and the dashboard on its Items tab with `#dashboard` selected.
 struct Workforce {
     fixture: Fixture,
     state: State,
@@ -30,12 +30,11 @@ impl Workforce {
     fn new() -> Self {
         let fixture = Fixture::new(1);
         let mut state = fixture.state();
-        let source = format!("{DEFAULT_POLICY_TOML}\n[lanes.docs]\n");
-        let policy = fixture.policy_set(&state, 0, 1_000, &fixture.founder, &source);
+        let policy = fixture.policy_set(&state, 0, 1_000, &fixture.founder, DEFAULT_POLICY_TOML);
         fixture.apply(&mut state, 0, 1_000, policy);
         let mut apply = |body| fixture.apply(&mut state, 0, 1_000, body);
-        apply(agent_in("coder", "default", "rust"));
-        apply(agent_in("renderer", "docs", "gpu"));
+        apply(agent_as("coder", AgentRole::Work, "rust"));
+        apply(agent_as("reviewer", AgentRole::Review, "gpu"));
         let item: TaskId = apply(create("Dashboard")).id().into();
         apply(edit(item, Change::Labels(SetChange::Add(label("ui")))));
         let other: TaskId = apply(create("Other")).id().into();
@@ -127,8 +126,8 @@ impl Workforce {
 }
 
 /// [`Workforce::new`] with three more items listed after `#dashboard`, which is open: `draft`, a
-/// task in draft; `held`, a task a session of the coder works on; and `docs`, an open task in
-/// the lane `docs` with the recovery level `diagnose`. All four marked.
+/// task in draft; `held`, a task a session of the coder works on; and `docs`, an open task
+/// with the recovery level `diagnose`. All four marked.
 fn marked() -> (Workforce, [TaskId; 4]) {
     let mut workforce = Workforce::new();
     let mut apply = |body| {
@@ -142,7 +141,6 @@ fn marked() -> (Workforce, [TaskId; 4]) {
     apply(start_session("coder", held));
     apply(moved(held, TaskState::Active));
     let docs: TaskId = apply(create("Docs")).id().into();
-    apply(edit(docs, Change::Lane(Some(lane("docs")))));
     apply(edit(
         docs,
         Change::RecoveryLevel(Some(RecoveryLevelName::new("diagnose").unwrap())),
@@ -187,16 +185,12 @@ fn failed(app: &App) -> String {
     }
 }
 
-fn agent_in(name: &str, lane: &str, capability: &str) -> EventBody {
+fn agent_as(name: &str, role: AgentRole, capability: &str) -> EventBody {
     let EventBody::AgentDefined(mut defined) = define_agent_with(name, &[capability]) else {
         unreachable!("`define_agent_with` makes an `AgentDefined`")
     };
-    defined.lanes = vec![LaneName::new(lane).unwrap()];
+    defined.roles = [role].into();
     EventBody::AgentDefined(defined)
-}
-
-fn lane(name: &str) -> LaneName {
-    LaneName::new(name).unwrap()
 }
 
 fn label(name: &str) -> Label {
@@ -204,25 +198,26 @@ fn label(name: &str) -> Label {
 }
 
 #[test]
-fn e_4_and_a_pick_write_the_lane_change() {
+fn e_4_and_a_pick_write_the_review_change() {
     let mut workforce = Workforce::new();
     workforce.press(KeyCode::Char('E'));
     insta::assert_snapshot!("edit_menu", screen(&mut workforce.app, 60, 16));
     assert!(workforce.press(KeyCode::Char('4')).is_empty());
     let screen = screen(&mut workforce.app, 60, 16);
-    assert!(screen.contains("lane of #"), "{screen}");
-    // It starts on the lane the item is in, the policy's for tasks.
-    assert!(screen.contains("▐default▌"), "{screen}");
+    assert!(screen.contains("review of #"), "{screen}");
+    // It starts on the level the item has, the policy's for tasks.
+    assert!(screen.contains("the policy's: manual"), "{screen}");
     workforce.press(KeyCode::Char('j'));
     let written = workforce.press(KeyCode::Enter);
+    let none = ReviewLevelName::new("none").unwrap();
     assert_eq!(
         written,
         [EventBody::TaskEdited(TaskEdited {
             task: workforce.item,
-            changes: vec![Change::Lane(Some(lane("docs")))],
+            changes: vec![Change::ReviewLevel(Some(none.clone()))],
         })]
     );
-    assert_eq!(workforce.live().lane(), Some(&lane("docs")));
+    assert_eq!(workforce.live().review_level(), Some(&none));
     assert!(workforce.app.prompt.is_none());
 }
 
@@ -315,7 +310,7 @@ fn p_writes_the_priority_starting_on_the_current_one() {
 fn review_and_recovery_offer_the_policys_level() {
     let mut workforce = Workforce::new();
     workforce.press(KeyCode::Char('E'));
-    workforce.press(KeyCode::Char('5'));
+    workforce.press(KeyCode::Char('4'));
     let screen = screen(&mut workforce.app, 60, 16);
     assert!(screen.contains("▐the policy's: manual▌"), "{screen}");
     workforce.press(KeyCode::Char('j'));
@@ -324,7 +319,7 @@ fn review_and_recovery_offer_the_policys_level() {
     };
     assert!(matches!(edited.changes[..], [Change::ReviewLevel(Some(_))]));
     workforce.press(KeyCode::Char('E'));
-    workforce.press(KeyCode::Char('5'));
+    workforce.press(KeyCode::Char('4'));
     workforce.press(KeyCode::Char('k'));
     let written = workforce.press(KeyCode::Enter);
     assert_eq!(
@@ -342,7 +337,7 @@ fn review_and_recovery_offer_the_policys_level() {
 fn the_set_input_marks_unmarks_and_creates_labels_and_applies_them_as_one_edit() {
     let mut workforce = Workforce::new();
     workforce.press(KeyCode::Char('E'));
-    workforce.press(KeyCode::Char('7'));
+    workforce.press(KeyCode::Char('6'));
     insta::assert_snapshot!("set_labels", screen(&mut workforce.app, 60, 12));
     let wider = screen(&mut workforce.app, 80, 12);
     assert!(
@@ -400,7 +395,7 @@ fn the_set_input_marks_unmarks_and_creates_labels_and_applies_them_as_one_edit()
 fn the_set_input_creates_a_value_that_is_part_of_another() {
     let mut workforce = Workforce::new();
     workforce.press(KeyCode::Char('E'));
-    workforce.press(KeyCode::Char('7'));
+    workforce.press(KeyCode::Char('6'));
     type_text(&mut workforce.app, "c");
     // `cli`, then `c` to create.
     workforce.press(KeyCode::Down);
@@ -418,7 +413,7 @@ fn the_set_input_creates_a_value_that_is_part_of_another() {
 fn the_set_input_changes_nothing_on_esc() {
     let mut workforce = Workforce::new();
     workforce.press(KeyCode::Char('E'));
-    workforce.press(KeyCode::Char('7'));
+    workforce.press(KeyCode::Char('6'));
     type_text(&mut workforce.app, "cli");
     workforce.press(KeyCode::Enter);
     type_text(&mut workforce.app, "new");
@@ -429,10 +424,10 @@ fn the_set_input_changes_nothing_on_esc() {
 }
 
 #[test]
-fn a_requirement_no_agent_of_the_lane_has_is_marked() {
+fn a_requirement_no_agent_that_takes_work_has_is_marked() {
     let mut workforce = Workforce::new();
     workforce.press(KeyCode::Char('E'));
-    workforce.press(KeyCode::Char('8'));
+    workforce.press(KeyCode::Char('7'));
     let drawn = Drawn::of(&mut workforce.app, 70, 12);
     let line = |value: &str| {
         drawn
@@ -441,13 +436,13 @@ fn a_requirement_no_agent_of_the_lane_has_is_marked() {
             .find(|line| line.contains(value))
             .unwrap_or_else(|| panic!("{value} is not listed"))
     };
-    assert!(line("[ ] gpu").contains("no agent of its lane has it"));
+    assert!(line("[ ] gpu").contains("no agent that takes work has it"));
     assert!(!line("[ ] rust").contains("no agent"));
     // A requirement to create is marked as it is typed.
     type_text(&mut workforce.app, "linux");
     let screen = screen(&mut workforce.app, 70, 12);
     assert!(
-        screen.contains("+ create \"linux\"▌  no agent of its lane has it"),
+        screen.contains("+ create \"linux\"▌  no agent that takes work has it"),
         "{screen}"
     );
     workforce.press(KeyCode::Enter);
@@ -605,11 +600,11 @@ fn the_edit_menu_of_marked_items_has_no_title_and_says_where_they_differ() {
     };
     assert_eq!(value(Field::State), Some("differs"));
     assert_eq!(
-        value(Field::Lane),
+        value(Field::Recovery),
         Some("differs"),
-        "the docs task has a lane of its own"
+        "the docs task has a level of its own"
     );
-    // Without the docs task, under the cursor, the others share the policy's lane for tasks.
+    // Without the docs task, under the cursor, the others share the policy's level for tasks.
     workforce.press(KeyCode::Esc);
     workforce.press(KeyCode::Char(' '));
     workforce.press(KeyCode::Char('E'));
@@ -617,15 +612,17 @@ fn the_edit_menu_of_marked_items_has_no_title_and_says_where_they_differ() {
         panic!("no edit menu");
     };
     assert!(
-        fields.contains(&(Field::Lane, "default (the policy's)".to_owned())),
+        fields.contains(&(Field::Recovery, "standard (the policy's)".to_owned())),
         "{fields:?}"
     );
     workforce.press(KeyCode::Esc);
     workforce.press(KeyCode::Char(' '));
     workforce.press(KeyCode::Char('E'));
-    // 3 is the lane: each item gets it but the docs task, which is in it.
-    workforce.press(KeyCode::Char('3'));
-    workforce.press(KeyCode::Char('j'));
+    // 4 is the recovery: each item gets `diagnose` but the docs task, which has it.
+    workforce.press(KeyCode::Char('4'));
+    for _ in 0..3 {
+        workforce.press(KeyCode::Char('j'));
+    }
     let written = workforce.press(KeyCode::Enter);
     assert_eq!(written.len(), 3);
     for (event, item) in written.iter().zip(items) {
@@ -633,14 +630,16 @@ fn the_edit_menu_of_marked_items_has_no_title_and_says_where_they_differ() {
             *event,
             EventBody::TaskEdited(TaskEdited {
                 task: item,
-                changes: vec![Change::Lane(Some(lane("docs")))],
+                changes: vec![Change::RecoveryLevel(Some(
+                    RecoveryLevelName::new("diagnose").unwrap()
+                ))],
             })
         );
     }
     assert_eq!(
         did(&workforce.app),
         format!(
-            "moved 3 to the lane docs; skipped {} (already in docs)",
+            "set the recovery of 3 to diagnose; skipped {} (already diagnose)",
             name(items[3])
         )
     );
@@ -650,7 +649,7 @@ fn the_edit_menu_of_marked_items_has_no_title_and_says_where_they_differ() {
 fn review_and_recovery_of_marked_items_offer_the_policys_level() {
     let (mut workforce, [.., docs]) = marked();
     workforce.press(KeyCode::Char('E'));
-    workforce.press(KeyCode::Char('4'));
+    workforce.press(KeyCode::Char('3'));
     let screen = screen(&mut workforce.app, 60, 16);
     assert!(screen.contains("review of 4 items"), "{screen}");
     assert!(screen.contains("the policy's: manual"), "{screen}");
@@ -658,7 +657,7 @@ fn review_and_recovery_of_marked_items_offer_the_policys_level() {
     workforce.press(KeyCode::Esc);
     let (mut workforce, _) = marked();
     workforce.press(KeyCode::Char('E'));
-    workforce.press(KeyCode::Char('5'));
+    workforce.press(KeyCode::Char('4'));
     let written = workforce.press(KeyCode::Enter);
     assert_eq!(
         written,
@@ -707,7 +706,7 @@ fn label_changes(event: &EventBody) -> (TaskId, Vec<String>) {
 fn the_labels_of_marked_items_show_on_all_on_some_or_on_none_and_each_gets_only_what_changed() {
     let (mut workforce, [dashboard, draft, held, docs]) = marked();
     workforce.press(KeyCode::Char('E'));
-    workforce.press(KeyCode::Char('6'));
+    workforce.press(KeyCode::Char('5'));
     let shown = screen(&mut workforce.app, 60, 14);
     assert!(shown.contains("labels of 4 items"), "{shown}");
     assert!(
@@ -739,7 +738,7 @@ fn the_labels_of_marked_items_show_on_all_on_some_or_on_none_and_each_gets_only_
 fn a_label_on_some_goes_on_all_then_off_all_then_back_as_each_had_it() {
     let (mut workforce, [dashboard, draft, held, docs]) = marked();
     workforce.press(KeyCode::Char('E'));
-    workforce.press(KeyCode::Char('6'));
+    workforce.press(KeyCode::Char('5'));
     let toggle_ui = |workforce: &mut Workforce| {
         type_text(&mut workforce.app, "ui");
         workforce.press(KeyCode::Enter);
@@ -752,7 +751,7 @@ fn a_label_on_some_goes_on_all_then_off_all_then_back_as_each_had_it() {
     // Off all: only the dashboard had it to lose.
     let (mut workforce, _) = marked();
     workforce.press(KeyCode::Char('E'));
-    workforce.press(KeyCode::Char('6'));
+    workforce.press(KeyCode::Char('5'));
     toggle_ui(&mut workforce);
     toggle_ui(&mut workforce);
     let written = workforce.press(KeyCode::Enter);
@@ -776,7 +775,7 @@ fn a_label_on_some_goes_on_all_then_off_all_then_back_as_each_had_it() {
 fn a_requirement_set_on_marked_items_goes_on_each() {
     let (mut workforce, [dashboard, draft, held, docs]) = marked();
     workforce.press(KeyCode::Char('E'));
-    workforce.press(KeyCode::Char('7'));
+    workforce.press(KeyCode::Char('6'));
     let shown = screen(&mut workforce.app, 70, 14);
     assert!(shown.contains("requires of 4 items"), "{shown}");
     type_text(&mut workforce.app, "rust");

@@ -32,13 +32,52 @@ fn ended_session(sandbox: &Sandbox, agent: &str, item: TaskId) -> SessionId {
 }
 
 /// The policy's `[tasks]` as version 2 wrote it, as the type `task`.
-const TASKS: &str = "[tasks]\nlane = \"default\"\nreview = \"manual\"\nrecovery = \"standard\"\n";
+const TASKS: &str = "[tasks]\nreview = \"manual\"\nrecovery = \"standard\"\n";
 const TASK_TYPE: &str = "[types.task]\nreview = \"manual\"\nrecovery = \"standard\"\n\
                          lane = \"default\"\nfields = [\"priority\", \"labels\", \"requires\"]\n\
                          depends_on = [\"task\"]\ninitial = \"open\"\n\
                          states = [\"draft\", \"open\", \"active\", \"review\", \"done\", \"cancelled\"]\n";
 
-/// What an export by version 2 showed where the current one differs: the version, the names of
+/// The body of an event as version 5 showed it: agents had lanes in place of roles and tasks one
+/// lane, none of their own here.
+fn with_lanes(kind: &Value, body: &mut Value) {
+    if kind == "AgentDefined" {
+        let body = body.as_object_mut().unwrap();
+        body.remove("roles").unwrap();
+        body.insert("lanes".to_string(), serde_json::json!(["default"]));
+    }
+    if kind == "TaskCreated" {
+        body["lane"] = Value::Null;
+    }
+}
+
+/// What an export by version 5 showed where the current one differs: the version, lanes, and
+/// those of the policy. The task titled `Docs` is in the lane `docs`.
+fn as_version_five(export: &str) -> String {
+    let mut text = String::new();
+    for line in export.lines() {
+        let mut event: Value = serde_json::from_str(line).unwrap();
+        event["content"]["v"] = 5.into();
+        let kind = event["kind"].clone();
+        let body = &mut event["content"]["body"];
+        with_lanes(&kind, body);
+        if body["title"] == "Docs" {
+            body["lane"] = "docs".into();
+        }
+        if kind == "Genesis" || kind == "PolicySet" {
+            let policy = body["statement"]["policy"].as_str().unwrap();
+            let laned = policy.replace("[tasks]\n", "[tasks]\nlane = \"default\"\n");
+            assert_ne!(laned, policy);
+            body["statement"]["policy"] =
+                format!("[lanes.default]\n[lanes.docs]\n[lanes.supervision]\n\n{laned}").into();
+        }
+        text.push_str(&serde_json::to_string(&event).unwrap());
+        text.push('\n');
+    }
+    text
+}
+
+/// What an export by version 2 showed where the current one differs: lanes, the version, the names of
 /// the bodies of tasks and the `item` that names a task, the type of an item, its recovery level
 /// and its bundle and dependencies outside its creation, the link of a dependency, and the types of
 /// the policy.
@@ -49,6 +88,7 @@ fn as_version_two(export: &str) -> String {
         event["content"]["v"] = 2.into();
         let kind = event["kind"].clone();
         let body = &mut event["content"]["body"];
+        with_lanes(&kind, body);
         if kind == "TaskCreated" {
             let body = body.as_object_mut().unwrap();
             assert_eq!(body.remove("recovery"), Some(Value::Null));
@@ -381,6 +421,41 @@ fn the_sessions_a_stopped_daemon_left_open_end_interrupted_with_the_commits_of_t
     assert_eq!(
         wf_vcs::testing::git_in(&agent, &["status", "--porcelain"]),
         "?? unfinished.txt"
+    );
+}
+
+#[test]
+fn a_workforce_with_lanes_is_signed_again_and_the_import_names_the_tasks_of_other_lanes() {
+    let sandbox = Sandbox::new();
+    sandbox.run(&["init", "--name", "demo", "--device-name", "laptop"]);
+    sandbox.run(&["agent", "add", "coder", "--harness", "opencode"]);
+    sandbox.add(&["--title", "Code"]);
+    sandbox.add(&["--title", "Docs"]);
+    // Another policy than the genesis had, as the new workforce has the id of the old one otherwise.
+    let policy = format!("{}\n# rewritten\n", sandbox.run(&["policy", "show"]));
+    let file = sandbox.root.path().join("policy.toml");
+    std::fs::write(&file, &policy).unwrap();
+    sandbox.run(&["policy", "apply", file.to_str().unwrap()]);
+    let file = sandbox.root.path().join("export.jsonl");
+    std::fs::write(&file, as_version_five(&sandbox.run(&["export"]))).unwrap();
+
+    let printed = sandbox.run(&["import", "--resign", file.to_str().unwrap()]);
+    assert!(
+        printed.contains("Docs, which is open, was in the lane docs"),
+        "{printed}"
+    );
+    assert!(!printed.contains("Code"), "{printed}");
+    assert_eq!(
+        sandbox.json(&["agent", "list"])[0]["roles"],
+        serde_json::json!(["work", "review", "diagnose"])
+    );
+    assert_eq!(sandbox.run(&["policy", "show"]).trim(), policy.trim());
+    assert_eq!(
+        summaries(&sandbox.json(&["task", "list"]))
+            .iter()
+            .map(|(title, ..)| title.as_str())
+            .collect::<Vec<_>>(),
+        ["Code", "Docs"]
     );
 }
 

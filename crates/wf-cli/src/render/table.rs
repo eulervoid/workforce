@@ -53,7 +53,7 @@ pub fn agents(agents: &[AgentView]) -> String {
         "HARNESS",
         "MODEL",
         "CAPABILITIES",
-        "LANES",
+        "ROLES",
         "START",
         "PERMISSIONS",
     ]);
@@ -67,7 +67,7 @@ pub fn agents(agents: &[AgentView]) -> String {
             },
             agent.model.clone().unwrap_or_else(|| "default".to_string()),
             agent.capabilities.join(", "),
-            agent.lanes.join(", "),
+            agent.roles.join(", "),
             agent.start.clone(),
             agent.permissions.clone(),
         ]);

@@ -3,7 +3,7 @@ source: crates/wf-cli/tests/schemas.rs
 expression: "Envelope::new(view::agent_views(&scenario.state))"
 ---
 {
-  "schema": 14,
+  "schema": 15,
   "data": [
     {
       "id": "@ada/coder",
@@ -11,7 +11,11 @@ expression: "Envelope::new(view::agent_views(&scenario.state))"
       "harness_startable_here": true,
       "model": null,
       "capabilities": [],
-      "lanes": [],
+      "roles": [
+        "work",
+        "review",
+        "diagnose"
+      ],
       "start": "manual",
       "permissions": "allow",
       "nudges": 3,

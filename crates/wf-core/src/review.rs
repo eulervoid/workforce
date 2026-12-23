@@ -13,7 +13,7 @@ use crate::item::{Task, TaskEntry, TaskState};
 use crate::name::{Requirement, ReviewStepName};
 use crate::policy::ReviewStep;
 use crate::remedy::Remedy;
-use crate::session::{CommitId, Outcome, Session, SessionRole, Verdict};
+use crate::session::{AgentRole, CommitId, Outcome, Session, SessionRole, Verdict};
 use crate::state::State;
 
 /// Work the daemon merges into the target, then moves its item to `done`.
@@ -420,13 +420,16 @@ impl State {
             .collect()
     }
 
-    /// Items that wait for a review step by an agent that no hosted agent the dispatcher starts has
-    /// the capabilities for, with the names of those steps; steps without a name are not listed.
+    /// Items that wait for a review step by an agent that no hosted agent the dispatcher starts for
+    /// reviews has the capabilities for, with the names of those steps; steps without a name are not listed.
     pub fn unstaffed_reviews(&self) -> Vec<(TaskId, Vec<ReviewStepName>)> {
         // What each agent that starts by itself offers on each device that hosts it.
         let staff: Vec<BTreeSet<Requirement>> = self
             .agents()
-            .filter(|(_, definition)| definition.autonomy.start == crate::autonomy::StartMode::Auto)
+            .filter(|(_, definition)| {
+                definition.autonomy.start == crate::autonomy::StartMode::Auto
+                    && definition.roles.contains(AgentRole::Review)
+            })
             .flat_map(|(id, definition)| {
                 self.devices()
                     .filter(move |device| {
@@ -462,7 +465,7 @@ impl State {
     }
 
     /// The review steps `agent` could take on `device`, with the item and commit they are for: the
-    /// agent's capabilities and the device's hardware meet what the step requires, and no review
+    /// agent has the `review` role, its capabilities and the device's hardware meet what the step requires, and no review
     /// session holds the step, but for the `expired` ones ([`State::expired`]). Not offered an
     /// item are agents that did its work or gave a verdict on the submitted commit. Steps of the
     /// same name are one step, offered once.
@@ -475,6 +478,9 @@ impl State {
         let Some(definition) = self.agent(&agent.name, agent.principal) else {
             return Vec::new();
         };
+        if !definition.roles.contains(AgentRole::Review) {
+            return Vec::new();
+        }
         let offered = self.offered(device, definition);
         let mut found: Vec<(&Task, Option<CommitId>, Option<ReviewStepName>)> = Vec::new();
         for item in self

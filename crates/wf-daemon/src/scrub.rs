@@ -172,7 +172,6 @@ fn texts(body: &mut EventBody) -> Vec<&mut String> {
             .filter_map(|change| match change {
                 Change::Title(text) | Change::Body(text) => Some(text),
                 Change::Priority(_)
-                | Change::Lane(_)
                 | Change::Labels(_)
                 | Change::Requires(_)
                 | Change::ReviewLevel(_)

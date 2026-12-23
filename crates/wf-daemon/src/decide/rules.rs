@@ -27,7 +27,6 @@ const DRAFT_VALUED_FLAGS: &[&str] = &[
     "-t",
     "--body",
     "--priority",
-    "--lane",
     "--label",
     "--requires",
     "--bundle",

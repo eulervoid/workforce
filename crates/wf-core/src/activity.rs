@@ -258,7 +258,6 @@ impl State {
                             Change::Title(_)
                             | Change::Body(_)
                             | Change::Priority(_)
-                            | Change::Lane(_)
                             | Change::Labels(_)
                             | Change::Requires(_)
                             | Change::ReviewLevel(_)
@@ -283,7 +282,6 @@ impl State {
                             Change::Body(body) => referenced_here(body),
                             Change::Title(_)
                             | Change::Priority(_)
-                            | Change::Lane(_)
                             | Change::Labels(_)
                             | Change::Requires(_)
                             | Change::ReviewLevel(_)
@@ -425,7 +423,6 @@ impl State {
                         Change::Body(body) => mentions(body),
                         Change::Title(_)
                         | Change::Priority(_)
-                        | Change::Lane(_)
                         | Change::Labels(_)
                         | Change::Requires(_)
                         | Change::ReviewLevel(_)

@@ -8,8 +8,8 @@ use wf_core::autonomy::Autonomy;
 use wf_core::event::{AgentDefined, EventBody};
 use wf_core::id::SessionId;
 use wf_core::identity::AgentId;
-use wf_core::name::{AgentName, HarnessName, LaneName};
-use wf_core::session::{CommitId, EndReason, Verdict};
+use wf_core::name::{AgentName, HarnessName};
+use wf_core::session::{AgentRoles, CommitId, EndReason, Verdict};
 use wf_core::testing::*;
 
 const ITEMS: usize = 2_000;
@@ -42,7 +42,7 @@ fn main() {
             model: None,
             instructions: None,
             capabilities: vec![],
-            lanes: vec![LaneName::new("coding").unwrap()],
+            roles: AgentRoles::default(),
             autonomy: Autonomy::default(),
         }),
     );

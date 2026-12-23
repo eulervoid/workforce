@@ -229,7 +229,7 @@ pub struct ListedGroup<'a> {
 
 #[derive(Debug)]
 pub enum Heading<'a> {
-    /// The state, lane or priority the tasks share, or `no bundle`.
+    /// The state or priority the tasks share, or `no bundle`.
     Named(&'a str),
     /// The bundle the tasks are in, a row of its own.
     Bundle(&'a BundleSummary),
@@ -278,10 +278,9 @@ pub fn items_filter(filter: &str) -> (SearchedText, &str) {
 }
 
 /// The groupings `o` goes through, in order.
-const GROUPINGS: [TaskGrouping; 4] = [
+const GROUPINGS: [TaskGrouping; 3] = [
     TaskGrouping::State,
     TaskGrouping::Bundle,
-    TaskGrouping::Lane,
     TaskGrouping::Priority,
 ];
 
@@ -974,7 +973,6 @@ impl App {
             TaskGrouping::State
             | TaskGrouping::Readiness
             | TaskGrouping::Label
-            | TaskGrouping::Lane
             | TaskGrouping::Priority => self
                 .snapshot
                 .items

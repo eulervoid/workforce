@@ -1,6 +1,7 @@
 //! Sessions: one attempt by one agent at one item, on one device. The types here are what the
 //! events carry; [`Session`] is what the fold makes of them.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::str::FromStr;
 
@@ -182,13 +183,114 @@ pub enum SessionRole {
 }
 
 impl SessionRole {
-    pub fn name(&self) -> &'static str {
+    /// The role an agent needs for the dispatcher to start it in this one.
+    pub fn agent_role(&self) -> AgentRole {
         match self {
-            SessionRole::Work => "work",
-            SessionRole::Review { .. } => "review",
-            SessionRole::Supervise => "supervise",
-            SessionRole::Diagnose => "diagnose",
+            SessionRole::Work => AgentRole::Work,
+            SessionRole::Review { .. } => AgentRole::Review,
+            SessionRole::Supervise => AgentRole::Supervise,
+            SessionRole::Diagnose => AgentRole::Diagnose,
         }
+    }
+
+    pub fn name(&self) -> &'static str {
+        self.agent_role().name()
+    }
+}
+
+/// A kind of session the dispatcher starts an agent for: a [`SessionRole`] without what the
+/// session is about. What a member of the workforce is, is an [`crate::identity::Role`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum AgentRole {
+    Work,
+    Review,
+    /// Also lets the agent lower the review level of a task it worked on.
+    Supervise,
+    Diagnose,
+}
+
+impl AgentRole {
+    pub fn name(self) -> &'static str {
+        match self {
+            AgentRole::Work => "work",
+            AgentRole::Review => "review",
+            AgentRole::Supervise => "supervise",
+            AgentRole::Diagnose => "diagnose",
+        }
+    }
+}
+
+impl fmt::Display for AgentRole {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.name())
+    }
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[error("a role is one of work, review, supervise, diagnose")]
+pub struct AgentRoleError;
+
+impl FromStr for AgentRole {
+    type Err = AgentRoleError;
+
+    fn from_str(text: &str) -> Result<Self, AgentRoleError> {
+        match text {
+            "work" => Ok(AgentRole::Work),
+            "review" => Ok(AgentRole::Review),
+            "supervise" => Ok(AgentRole::Supervise),
+            "diagnose" => Ok(AgentRole::Diagnose),
+            _ => Err(AgentRoleError),
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[error("an agent has at least one role")]
+pub struct NoRoles;
+
+/// The roles of an agent: at least one, as the dispatcher never starts an agent without any.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "BTreeSet<AgentRole>", into = "BTreeSet<AgentRole>")]
+pub struct AgentRoles(BTreeSet<AgentRole>);
+
+impl AgentRoles {
+    pub fn contains(&self, role: AgentRole) -> bool {
+        self.0.contains(&role)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = AgentRole> + '_ {
+        self.0.iter().copied()
+    }
+}
+
+/// Every role but supervising, which a workforce has few agents for.
+impl Default for AgentRoles {
+    fn default() -> Self {
+        Self::from([AgentRole::Work, AgentRole::Review, AgentRole::Diagnose])
+    }
+}
+
+impl<const N: usize> From<[AgentRole; N]> for AgentRoles {
+    fn from(roles: [AgentRole; N]) -> Self {
+        const { assert!(N > 0, "an agent has at least one role") };
+        Self(BTreeSet::from(roles))
+    }
+}
+
+impl TryFrom<BTreeSet<AgentRole>> for AgentRoles {
+    type Error = NoRoles;
+
+    fn try_from(roles: BTreeSet<AgentRole>) -> Result<Self, NoRoles> {
+        if roles.is_empty() {
+            return Err(NoRoles);
+        }
+        Ok(Self(roles))
+    }
+}
+
+impl From<AgentRoles> for BTreeSet<AgentRole> {
+    fn from(roles: AgentRoles) -> Self {
+        roles.0
     }
 }
 

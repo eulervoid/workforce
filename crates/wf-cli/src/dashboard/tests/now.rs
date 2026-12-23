@@ -206,7 +206,7 @@ fn a_flag_about_an_item_opens_the_item() {
 #[test]
 fn a_flag_about_no_item_opens_in_full_with_its_command_on_its_own_line() {
     let flag = Flag::UnreadablePolicy {
-        error: "unknown field `review_levels` in the policy of 2026-10-14, expected one of `types`, `lanes`, `recovery`".to_owned(),
+        error: "unknown field `review_levels` in the policy of 2026-10-14, expected one of `tasks`, `merge`, `recovery`".to_owned(),
     };
     let mut flagged = snapshot();
     flagged.flagged = vec![flag.clone()];

@@ -8,7 +8,7 @@ use crate::lifecycle::TurnOutcome;
 use crate::name::AgentName;
 use crate::policy::ReviewStep;
 use crate::review::ReviewStatus;
-use crate::session::{CommitId, EndReason, Verdict};
+use crate::session::{AgentRole, CommitId, EndReason, Verdict};
 use crate::shown::ShownState;
 use crate::state::State;
 use crate::testing::*;
@@ -744,7 +744,7 @@ fn a_review_step_nobody_hosted_can_take_is_noticed() {
         "nobody is hosted"
     );
 
-    let reviewer = AgentDefined {
+    let mut reviewer = AgentDefined {
         name: AgentName::new("reviewer").unwrap(),
         harness: HarnessName::new("opencode").unwrap(),
         model: None,
@@ -753,13 +753,13 @@ fn a_review_step_nobody_hosted_can_take_is_noticed() {
             .into_iter()
             .map(|name| Requirement::new(name).unwrap())
             .collect(),
-        lanes: vec![],
+        roles: [AgentRole::Review].into(),
         autonomy: Autonomy {
             start: StartMode::Auto,
             ..Autonomy::default()
         },
     };
-    scene.apply(EventBody::AgentDefined(reviewer));
+    scene.apply(EventBody::AgentDefined(reviewer.clone()));
     assert_eq!(
         scene.state.unstaffed_reviews(),
         [(item, Vec::new())],
@@ -773,6 +773,14 @@ fn a_review_step_nobody_hosted_can_take_is_noticed() {
         max_sessions: 1,
     }));
     assert!(scene.state.unstaffed_reviews().is_empty());
+
+    reviewer.roles = [AgentRole::Work, AgentRole::Diagnose].into();
+    scene.apply(EventBody::AgentDefined(reviewer));
+    assert_eq!(
+        scene.state.unstaffed_reviews(),
+        [(item, Vec::new())],
+        "hosted and capable, but without the role"
+    );
 }
 
 #[test]

@@ -93,8 +93,8 @@ pub(super) fn preset(preset: PolicyPreset) -> String {
              # The `standard` review level needs an agent with the capabilities `review` and\n\
              # `strong-model`, such as:\n\
              #\n\
-             #     wf agent add reviewer --harness claude-code --capability review \\\n\
-             #         --capability strong-model --start auto\n\
+             #     wf agent add reviewer --harness claude-code --role review \\\n\
+             #         --capability review --capability strong-model --start auto\n\
              #\n\
              # `wf task add --review manual` still has you review one item.\n\
              # Agents run in Fence, the machine config's default sandbox.\n",

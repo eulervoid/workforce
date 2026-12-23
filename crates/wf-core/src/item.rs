@@ -217,7 +217,7 @@ use crate::event::{CheckRun, CommentKind};
 use crate::hlc::Hlc;
 use crate::id::{BundleId, CommentId, EventId, HashId, ItemId, SessionId, TaskId};
 use crate::identity::{Actor, DeviceKey, PrincipalKey};
-use crate::name::{Label, LaneName, RecoveryLevelName, Requirement, ReviewLevelName};
+use crate::name::{Label, RecoveryLevelName, Requirement, ReviewLevelName};
 use crate::policy::Policy;
 use crate::refs::Token;
 use crate::session::{CommitId, Verdict};
@@ -494,7 +494,6 @@ pub struct Task {
     pub(crate) step_marks: BTreeMap<StepId, Lww<bool>>,
     pub(crate) state: Lww<TaskState>,
     pub(crate) priority: Lww<Option<Priority>>,
-    pub(crate) lane: Lww<Option<LaneName>>,
     pub(crate) review: Lww<Option<ReviewLevelName>>,
     pub(crate) recovery: Lww<Option<RecoveryLevelName>>,
     pub(crate) labels: AddWinsSet<Label>,
@@ -581,10 +580,6 @@ impl Task {
         *self.priority.value()
     }
 
-    pub fn lane(&self) -> Option<&LaneName> {
-        self.lane.value().as_ref()
-    }
-
     /// The review level the task needs, if any.
     pub fn review_level(&self) -> Option<&ReviewLevelName> {
         self.review.value().as_ref()
@@ -642,11 +637,6 @@ impl Task {
         self.merge_claims.values()
     }
 
-    /// The lane the task is routed to: its own, else the policy's for tasks.
-    pub fn effective_lane<'a>(&'a self, policy: &'a Policy) -> &'a LaneName {
-        self.lane().unwrap_or(&policy.tasks.lane)
-    }
-
     /// The review level the task needs: its own, else the policy's for tasks.
     pub fn effective_review_level<'a>(&'a self, policy: &'a Policy) -> &'a ReviewLevelName {
         self.review_level().unwrap_or(&policy.tasks.review)
@@ -696,7 +686,6 @@ impl Task {
             step_marks: BTreeMap::new(),
             state: Lww::new(created.state, stamp),
             priority: Lww::new(created.priority, stamp),
-            lane: Lww::new(created.lane.clone(), stamp),
             review: Lww::new(created.review.clone(), stamp),
             recovery: Lww::new(created.recovery.clone(), stamp),
             labels,

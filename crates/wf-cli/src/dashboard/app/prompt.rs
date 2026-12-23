@@ -8,9 +8,7 @@ use tui_input::{Input, InputRequest};
 use wf_core::event::{CommentKind, LineAnchor};
 use wf_core::id::{BundleId, CommentId, ItemId, SessionId, TaskId};
 use wf_core::item::{BundleState, Priority, TaskState};
-use wf_core::name::{
-    AgentName, Label, LaneName, NameError, RecoveryLevelName, Requirement, ReviewLevelName,
-};
+use wf_core::name::{AgentName, Label, NameError, RecoveryLevelName, Requirement, ReviewLevelName};
 
 use super::effect::{Effect, ItemChange, Toggled};
 use super::nav::Scroll;
@@ -35,7 +33,6 @@ pub enum Field {
     Text,
     State,
     Priority,
-    Lane,
     Review,
     Recovery,
     Labels,
@@ -44,11 +41,10 @@ pub enum Field {
 }
 
 impl Field {
-    pub const ALL: [Field; 9] = [
+    pub const ALL: [Field; 8] = [
         Field::Text,
         Field::State,
         Field::Priority,
-        Field::Lane,
         Field::Review,
         Field::Recovery,
         Field::Labels,
@@ -62,7 +58,6 @@ impl Field {
             Field::Text => "title, body",
             Field::State => "move",
             Field::Priority => "priority",
-            Field::Lane => "lane",
             Field::Review => "review",
             Field::Recovery => "recovery",
             Field::Labels => "labels",
@@ -121,12 +116,6 @@ pub enum Choice {
     Priority {
         items: Vec<TaskId>,
         priorities: Vec<Option<Priority>>,
-        index: usize,
-    },
-    /// The lane of items, of the policy's.
-    Lane {
-        items: Vec<TaskId>,
-        lanes: Vec<LaneName>,
         index: usize,
     },
     /// The review level of items; `None` for `default`, the policy's for tasks.
@@ -192,7 +181,6 @@ impl Choice {
             Choice::State { states, .. } => states.len(),
             Choice::Field { fields, .. } => fields.len(),
             Choice::Priority { priorities, .. } => priorities.len(),
-            Choice::Lane { lanes, .. } => lanes.len(),
             Choice::Review { levels, .. } => levels.len(),
             Choice::Recovery { levels, .. } => levels.len(),
             Choice::Bundle { bundles, .. } => bundles.len(),
@@ -209,7 +197,6 @@ impl Choice {
             | Choice::State { index, .. }
             | Choice::Field { index, .. }
             | Choice::Priority { index, .. }
-            | Choice::Lane { index, .. }
             | Choice::Review { index, .. }
             | Choice::Recovery { index, .. }
             | Choice::Bundle { index, .. }
@@ -226,7 +213,6 @@ impl Choice {
             | Choice::State { index, .. }
             | Choice::Field { index, .. }
             | Choice::Priority { index, .. }
-            | Choice::Lane { index, .. }
             | Choice::Review { index, .. }
             | Choice::Recovery { index, .. }
             | Choice::Bundle { index, .. }
@@ -247,7 +233,6 @@ impl Choice {
             | Choice::BundlePriority { .. }
             | Choice::State { .. }
             | Choice::Priority { .. }
-            | Choice::Lane { .. }
             | Choice::Review { .. }
             | Choice::Recovery { .. }
             | Choice::WorkAt { .. } => false,
@@ -269,7 +254,6 @@ impl Choice {
             | Choice::State { .. }
             | Choice::Field { .. }
             | Choice::Priority { .. }
-            | Choice::Lane { .. }
             | Choice::Review { .. }
             | Choice::Recovery { .. }
             | Choice::Bundle { .. }
@@ -309,14 +293,6 @@ impl Choice {
                 priorities,
                 index,
             } => Some(change(items, ItemChange::Priority(*priorities.get(index)?))),
-            Choice::Lane {
-                items,
-                lanes,
-                index,
-            } => Some(change(
-                items,
-                ItemChange::Lane(lanes.into_iter().nth(index)?),
-            )),
             Choice::Review {
                 items,
                 levels,
@@ -376,8 +352,8 @@ impl Choice {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Set {
     Labels,
-    /// The requirements, with what the agents of the item's lane have: an item that requires
-    /// anything else is never started.
+    /// The requirements, with what the agents that take work have: an item that
+    /// requires anything else is never started.
     Requires {
         offered: BTreeSet<Requirement>,
     },
@@ -399,7 +375,7 @@ impl Set {
         }
     }
 
-    /// Whether no agent of the item's lane has the requirement `value`.
+    /// Whether no agent that takes work has the requirement `value`.
     pub fn is_unmet(&self, value: &str) -> bool {
         match self {
             Set::Labels => false,

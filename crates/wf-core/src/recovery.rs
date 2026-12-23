@@ -9,7 +9,7 @@ use crate::identity::{AgentId, DeviceKey};
 use crate::item::{Task, TaskEntry};
 use crate::name::Requirement;
 use crate::policy::RecoveryStep;
-use crate::session::{Outcome, Session, SessionRole};
+use crate::session::{AgentRole, Outcome, Session, SessionRole};
 use crate::state::State;
 
 /// Where an item stands after the sessions of one role that ended without finishing since it
@@ -121,8 +121,8 @@ impl State {
         recovery
     }
 
-    /// The items whose work waits for a diagnosis that `agent` can give on `device`: the agent's
-    /// capabilities and the device's hardware meet what the step requires, and no diagnose
+    /// The items whose work waits for a diagnosis that `agent` can give on `device`: the agent
+    /// has the `diagnose` role, its capabilities and the device's hardware meet what the step requires, and no diagnose
     /// session holds the item but for the `expired` ones ([`State::expired`]). Oldest first.
     pub fn diagnosable(
         &self,
@@ -133,6 +133,9 @@ impl State {
         let Some(definition) = self.agent(&agent.name, agent.principal) else {
             return Vec::new();
         };
+        if !definition.roles.contains(AgentRole::Diagnose) {
+            return Vec::new();
+        }
         let offered = self.offered(device, definition);
         let mut found: Vec<&Task> = self
             .live_tasks()

@@ -7,9 +7,10 @@ use wf_core::autonomy::{Autonomy, PermissionMode, StartMode};
 use wf_core::graph::Readiness;
 use wf_core::item::Priority;
 use wf_core::name::{
-    AgentName, CommandName, HarnessName, Label, LaneName, RecoveryLevelName, Requirement,
-    ReviewLevelName, ReviewStepName,
+    AgentName, CommandName, HarnessName, Label, RecoveryLevelName, Requirement, ReviewLevelName,
+    ReviewStepName,
 };
+use wf_core::session::AgentRole;
 use wf_core::shown::ShownState;
 
 #[derive(Parser)]
@@ -777,10 +778,11 @@ pub struct AgentAddArgs {
     /// `review`; repeat for several.
     #[arg(long = "capability")]
     pub capabilities: Vec<Requirement>,
-    /// The lanes the agent takes items from. Defaults to `default`; `supervision` alone makes an
-    /// agent that only answers questions and holds no items.
-    #[arg(long = "lane", default_value = "default")]
-    pub lanes: Vec<LaneName>,
+    /// A kind of session the dispatcher starts the agent for: `work` on tasks, `review`,
+    /// `supervise` (answer blockers that mention no one) or `diagnose` (say why work failed);
+    /// repeat for several. Defaults to `work`, `review` and `diagnose`.
+    #[arg(long = "role")]
+    pub roles: Vec<AgentRole>,
     /// What the agent is told in every brief, such as how strictly to review.
     #[arg(long)]
     pub instructions: Option<String>,
@@ -852,9 +854,10 @@ pub struct AgentEditArgs {
     /// Remove every capability.
     #[arg(long)]
     pub no_capabilities: bool,
-    /// Replaces the lanes the agent takes items from; repeat for several.
-    #[arg(long = "lane")]
-    pub lanes: Vec<LaneName>,
+    /// Replaces the roles, the kinds of session the dispatcher starts the agent for: `work`,
+    /// `review`, `supervise` or `diagnose`; repeat for several.
+    #[arg(long = "role")]
+    pub roles: Vec<AgentRole>,
     /// What the agent is told in every brief; an empty text removes them.
     #[arg(long)]
     pub instructions: Option<String>,
@@ -992,9 +995,6 @@ pub struct TaskAddArgs {
     /// `P0` (most urgent) to `P3`.
     #[arg(long)]
     pub priority: Option<Priority>,
-    /// The lane whose agents take it. Defaults to the lane of the policy's `[tasks]`.
-    #[arg(long)]
-    pub lane: Option<LaneName>,
     /// A label; repeat for several.
     #[arg(long = "label")]
     pub labels: Vec<Label>,
@@ -1033,9 +1033,6 @@ pub struct TaskFilterArgs {
     /// Only tasks with this label.
     #[arg(long)]
     pub label: Option<Label>,
-    /// Only tasks in this lane, their own or the policy's for tasks.
-    #[arg(long)]
-    pub lane: Option<LaneName>,
     /// Only tasks of this priority.
     #[arg(long)]
     pub priority: Option<Priority>,
@@ -1112,8 +1109,6 @@ pub enum TaskGrouping {
     /// By label, alphabetically; a task with several labels appears under each, and tasks
     /// without one under `unlabeled`.
     Label,
-    /// By lane, alphabetically; tasks without their own are in the policy's.
-    Lane,
     /// By priority, `P0` first; tasks without one under `no_priority`.
     Priority,
     /// By bundle, most urgent first; tasks without one under `no_bundle`.
@@ -1156,9 +1151,6 @@ pub struct TaskEditArgs {
     /// `P0` (most urgent) to `P3`.
     #[arg(long)]
     pub priority: Option<Priority>,
-    /// The lane whose agents take it.
-    #[arg(long)]
-    pub lane: Option<LaneName>,
     /// Add a label; repeat for several.
     #[arg(long = "add-label")]
     pub add_labels: Vec<Label>,
@@ -1310,7 +1302,6 @@ impl TaskEditArgs {
         self.title.is_some()
             || self.body.is_some()
             || self.priority.is_some()
-            || self.lane.is_some()
             || self.review.is_some()
             || self.recovery.is_some()
             || !self.add_labels.is_empty()

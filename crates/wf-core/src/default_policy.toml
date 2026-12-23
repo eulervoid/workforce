@@ -1,11 +1,5 @@
-[lanes.default]
-
-# Holds no items: its agents answer and escalate blockers.
-[lanes.supervision]
-
 # What every task has unless it names its own.
 [tasks]
-lane = "default"
 review = "manual"
 recovery = "standard"
 

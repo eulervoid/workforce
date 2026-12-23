@@ -3,9 +3,9 @@ source: crates/wf-cli/tests/schemas.rs
 expression: "Envelope::new(&detail)"
 ---
 {
-  "schema": 14,
+  "schema": 15,
   "data": {
-    "id": "zflymq7g5pbl3ndt5pydcr5uwzcicvluwqlb6iej6rqsf7u5vjdq",
+    "id": "sc6fmaiopf5gof23fcvayi6d55ic6opmecxuikxl4eglftharekq",
     "title": "Sync",
     "state": "open",
     "priority": "P2",
@@ -26,7 +26,7 @@ expression: "Envelope::new(&detail)"
     "updated": "1970-01-01T00:00:16Z",
     "tasks": [
       {
-        "id": "k2hf4u4roudx733tctbnknbvev3ht5l33wtak5cfamukgtds3puq",
+        "id": "buppo3utabivos3qafecc76x7qnzfuzycx564bwhbckpfyegfueq",
         "title": "Implement feed sync",
         "state": "open",
         "priority": "P1",
@@ -34,7 +34,7 @@ expression: "Envelope::new(&detail)"
         "waiting": null,
         "blocked_by": [
           {
-            "id": "ctxvj3cq4h4hxcmwxgqgs24xnhik2ebkgy3nn7rnixnehldgsjva",
+            "id": "hzscrm4zl3k7tiao5ghfhjyviluxuhy5u5mfodwng2oyxrnibuoq",
             "title": "Pick a hash for event ids",
             "state": "open",
             "priority": "P2"
@@ -42,10 +42,9 @@ expression: "Envelope::new(&detail)"
         ],
         "blocking": [],
         "labels": [],
-        "lane": "default",
         "steps": null,
         "bundle": {
-          "id": "zflymq7g5pbl3ndt5pydcr5uwzcicvluwqlb6iej6rqsf7u5vjdq",
+          "id": "sc6fmaiopf5gof23fcvayi6d55ic6opmecxuikxl4eglftharekq",
           "title": "Sync",
           "state": "open",
           "priority": "P2"
@@ -53,7 +52,7 @@ expression: "Envelope::new(&detail)"
         "archived": false
       },
       {
-        "id": "5vv7uc75wcl6sfa4wy2dawlshlcqbmbgyfw4kqlqs2um7vvz4uiq",
+        "id": "novzxfkke5b3hmthlh7yf4g4bjpo7oyzhdhwv2a5haq7rmiwzavq",
         "title": "Write spec",
         "state": "done",
         "priority": "P2",
@@ -62,10 +61,9 @@ expression: "Envelope::new(&detail)"
         "blocked_by": [],
         "blocking": [],
         "labels": [],
-        "lane": "default",
         "steps": null,
         "bundle": {
-          "id": "zflymq7g5pbl3ndt5pydcr5uwzcicvluwqlb6iej6rqsf7u5vjdq",
+          "id": "sc6fmaiopf5gof23fcvayi6d55ic6opmecxuikxl4eglftharekq",
           "title": "Sync",
           "state": "open",
           "priority": "P2"
@@ -96,8 +94,8 @@ expression: "Envelope::new(&detail)"
         "kind": "comment",
         "summary": "comment",
         "comment": {
-          "id": "hvazugflk6oug25jxmtqoulou2ovy2pyiczy3gcu2yykc3mkzfxa",
-          "short": "hvaz",
+          "id": "n3fmw3rj5smiv6pa4c2tgiu2yrox3joz6lfv3ka3q54pfgta5wga",
+          "short": "n3fm",
           "kind": "comment",
           "by": {
             "kind": "principal",

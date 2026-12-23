@@ -13,7 +13,7 @@ use crate::identity::{AgentId, DeviceKey};
 use crate::item::{Task, TaskState};
 use crate::name::Requirement;
 use crate::review::ReviewStatus;
-use crate::session::SessionRole;
+use crate::session::{AgentRole, SessionRole};
 use crate::state::{AgentDefinition, State};
 
 /// How far the work on an item got, in the order the dispatcher takes items of one priority:
@@ -141,8 +141,8 @@ impl State {
         )
     }
 
-    /// The ready items `agent` may take on `device`: in a lane of the agent, with every
-    /// requirement met by its capabilities or the hardware of the device, and not waiting for the
+    /// The ready items `agent` may take on `device`: none without the `work`
+    /// role, and with it those with every requirement met by its capabilities or the hardware of the device, and not waiting for the
     /// principal after sessions that did not finish. They come in [`State::dispatch_order`]: most
     /// urgent first, and within a priority work sent back by review, then other started work,
     /// then new work, each with the fewest unchecked steps first. An active item whose work only
@@ -156,9 +156,9 @@ impl State {
         let Some(definition) = self.agent(&agent.name, agent.principal) else {
             return Vec::new();
         };
-        let Some(policy) = self.policy().map(|document| &document.policy) else {
+        if !definition.roles.contains(AgentRole::Work) {
             return Vec::new();
-        };
+        }
         let offered = self.offered(device, definition);
 
         let graph = self.dependency_graph();
@@ -169,7 +169,6 @@ impl State {
                 self.live_tasks()
                     .filter(|item| self.ready_to_take_over(&graph, item, expired)),
             )
-            .filter(|item| definition.lanes.contains(item.effective_lane(policy)))
             .filter(|item| item.requires().values().all(|need| offered.contains(need)))
             .filter(|item| {
                 self.recovery(item.id(), &SessionRole::Work)

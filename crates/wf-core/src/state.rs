@@ -12,10 +12,10 @@ use crate::hold::Hold;
 use crate::id::{BundleId, EventId, HashId, ItemId, SessionId, TaskId, WorkforceId};
 use crate::identity::{Actor, AgentId, DeviceKey, InviteKey, PrincipalKey, Role};
 use crate::item::{Bundle, Item, Task, TaskEntry};
-use crate::name::{AgentName, Handle, HarnessName, LaneName, Requirement};
+use crate::name::{AgentName, Handle, HarnessName, Requirement};
 use crate::policy::{DEFAULT_POLICY_TOML, Policy, PolicyError, UnknownKey};
 use crate::remedy::Remedy;
-use crate::session::{CommitId, Session, SessionRole};
+use crate::session::{AgentRoles, CommitId, Session, SessionRole};
 use crate::sync::{FeedVersion, Versions};
 use crate::target::TargetMove;
 use crate::validate::Invalid;
@@ -31,7 +31,7 @@ pub const MAX_PENDING_BINDINGS: usize = 64;
 /// Bumped whenever the same log folds to another state than before: a body or a variant this
 /// version learned to read, a changed rule of admission or of the fold. A state folded under
 /// another version is folded again from the log.
-pub const FOLD_VERSION: u32 = 2;
+pub const FOLD_VERSION: u32 = 3;
 
 /// Whether an event's signatures still need checking. The store only holds verified events.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,7 +86,7 @@ pub struct AgentDefinition {
     pub harness: HarnessName,
     pub model: Option<String>,
     pub capabilities: Vec<Requirement>,
-    pub lanes: Vec<LaneName>,
+    pub roles: AgentRoles,
     pub autonomy: Autonomy,
     pub instructions: Option<String>,
 }

@@ -172,7 +172,7 @@ pub const HELP: &[Section] = &[
             Hint::keys("e", "title and body in $EDITOR"),
             Hint::keys("m p", "move, priority"),
             Hint::keys("A", "archive it, once done or cancelled"),
-            Hint::keys("E", "the edit menu: state, lane, labels, …"),
+            Hint::keys("E", "the edit menu: state, review, labels, …"),
             Hint::keys("", "pick with j/k enter, 1-9 or a click"),
             Hint::keys("labels", "type to search, enter marks or creates"),
             Hint::keys("", "enter with no text applies, esc drops"),

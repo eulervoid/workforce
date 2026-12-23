@@ -128,20 +128,6 @@ name_type!(
     is_slug_char
 );
 name_type!(
-    /// A name from the policy `[lanes.*]` table.
-    LaneName,
-    "lane name",
-    SLUG,
-    is_slug_char
-);
-impl LaneName {
-    /// The lane of agents that supervise: they may lower a review level and answer blockers.
-    pub fn supervision() -> Self {
-        Self("supervision".to_owned())
-    }
-}
-
-name_type!(
     /// The harness an agent runs on, such as `claude-code`.
     HarnessName,
     "harness name",

@@ -3,10 +3,10 @@ source: crates/wf-cli/tests/schemas.rs
 expression: "Envelope::new(view::bundle_list(state, true))"
 ---
 {
-  "schema": 14,
+  "schema": 15,
   "data": [
     {
-      "id": "zflymq7g5pbl3ndt5pydcr5uwzcicvluwqlb6iej6rqsf7u5vjdq",
+      "id": "sc6fmaiopf5gof23fcvayi6d55ic6opmecxuikxl4eglftharekq",
       "title": "Sync",
       "state": "open",
       "priority": "P2",

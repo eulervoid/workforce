@@ -5,13 +5,13 @@ use crate::autonomy::{Autonomy, StartMode};
 use crate::event::{AgentDefined, DeviceProfile, EventBody, TaskCreated};
 use crate::id::TaskId;
 use crate::identity::AgentId;
-use crate::name::{AgentName, HarnessName, LaneName, Requirement};
+use crate::name::{AgentName, HarnessName, Requirement};
 use crate::recovery::Recovery;
-use crate::session::{EndReason, MachineFault, SessionRole, Verdict};
+use crate::session::{AgentRole, EndReason, MachineFault, SessionRole, Verdict};
 use crate::state::State;
 use crate::testing::*;
 
-fn agent(name: &str, lanes: &[&str], capabilities: &[&str], start: StartMode) -> EventBody {
+fn agent(name: &str, roles: &[AgentRole], capabilities: &[&str], start: StartMode) -> EventBody {
     let autonomy = Autonomy {
         start,
         ..Autonomy::default()
@@ -25,10 +25,12 @@ fn agent(name: &str, lanes: &[&str], capabilities: &[&str], start: StartMode) ->
             .iter()
             .map(|name| Requirement::new(*name).unwrap())
             .collect(),
-        lanes: lanes
+        roles: roles
             .iter()
-            .map(|name| LaneName::new(*name).unwrap())
-            .collect(),
+            .copied()
+            .collect::<BTreeSet<_>>()
+            .try_into()
+            .unwrap(),
         autonomy,
     })
 }
@@ -100,9 +102,9 @@ impl Scene {
 }
 
 #[test]
-fn an_agent_is_offered_the_ready_items_of_its_lanes_most_urgent_first() {
+fn an_agent_is_offered_the_ready_items_most_urgent_first() {
     let mut scene = Scene::new();
-    scene.apply(agent("coder", &["default"], &[], StartMode::Auto));
+    scene.apply(agent("coder", &[AgentRole::Work], &[], StartMode::Auto));
     scene.apply(create("first"));
     scene.apply(create("second"));
     let mut urgent = create("urgent");
@@ -110,18 +112,18 @@ fn an_agent_is_offered_the_ready_items_of_its_lanes_most_urgent_first() {
         created.priority = Some(crate::item::Priority::P0);
     }
     scene.apply(urgent);
-    let mut elsewhere = create("in another lane");
-    if let EventBody::TaskCreated(created) = &mut elsewhere {
-        created.lane = Some(crate::name::LaneName::supervision());
-    }
-    scene.apply(elsewhere);
     assert_eq!(scene.offered(), ["urgent", "first", "second"]);
 }
 
 #[test]
 fn requirements_are_met_by_capabilities_or_hardware() {
     let mut scene = Scene::new();
-    scene.apply(agent("coder", &["default"], &["rust"], StartMode::Auto));
+    scene.apply(agent(
+        "coder",
+        &[AgentRole::Work],
+        &["rust"],
+        StartMode::Auto,
+    ));
     scene.apply(profile("macos aarch64, 8 cpus", &[("coder", 1)], 1));
     scene.apply(task_requiring("needs rust", &["rust"]));
     scene.apply(task_requiring("needs a gpu", &["gpu"]));
@@ -144,7 +146,7 @@ fn requirements_are_met_by_capabilities_or_hardware() {
 #[test]
 fn an_item_a_session_holds_is_not_offered() {
     let mut scene = Scene::new();
-    scene.apply(agent("coder", &["default"], &[], StartMode::Auto));
+    scene.apply(agent("coder", &[AgentRole::Work], &[], StartMode::Auto));
     let task = scene.apply(create("work"));
     scene.apply(start_session("coder", task.id().into()));
     assert!(scene.offered().is_empty());
@@ -153,7 +155,7 @@ fn an_item_a_session_holds_is_not_offered() {
 #[test]
 fn sessions_that_do_not_finish_are_retried_as_the_recovery_level_says() {
     let mut scene = Scene::new();
-    scene.apply(agent("coder", &["default"], &[], StartMode::Auto));
+    scene.apply(agent("coder", &[AgentRole::Work], &[], StartMode::Auto));
     let twice: TaskId = scene.apply(create("released twice")).id().into();
     let thrice: TaskId = scene.apply(create("fails three times")).id().into();
     let interrupted: TaskId = scene.apply(create("interrupted")).id().into();
@@ -203,7 +205,7 @@ fn sessions_that_do_not_finish_are_retried_as_the_recovery_level_says() {
 #[test]
 fn sessions_the_machine_ended_are_not_attempts() {
     let mut scene = Scene::new();
-    scene.apply(agent("coder", &["default"], &[], StartMode::Auto));
+    scene.apply(agent("coder", &[AgentRole::Work], &[], StartMode::Auto));
     let task: TaskId = scene.apply(create("stranded")).id().into();
     scene.apply(edit(
         task,
@@ -228,7 +230,7 @@ fn sessions_the_machine_ended_are_not_attempts() {
 #[test]
 fn sessions_that_lost_their_claim_are_not_attempts() {
     let mut scene = Scene::new();
-    scene.apply(agent("coder", &["default"], &[], StartMode::Auto));
+    scene.apply(agent("coder", &[AgentRole::Work], &[], StartMode::Auto));
     let task: TaskId = scene.apply(create("contested")).id().into();
     scene.apply(edit(
         task,
@@ -249,7 +251,7 @@ fn sessions_that_lost_their_claim_are_not_attempts() {
 #[test]
 fn a_slot_is_free_while_neither_the_device_nor_the_agent_is_full() {
     let mut scene = Scene::new();
-    scene.apply(agent("coder", &["default"], &[], StartMode::Auto));
+    scene.apply(agent("coder", &[AgentRole::Work], &[], StartMode::Auto));
     let device = scene.device();
     let coder = scene.coder.clone();
     assert!(
@@ -275,9 +277,9 @@ fn a_slot_is_free_while_neither_the_device_nor_the_agent_is_full() {
 #[test]
 fn only_hosted_auto_agents_are_started_by_the_dispatcher() {
     let mut scene = Scene::new();
-    scene.apply(agent("coder", &["default"], &[], StartMode::Auto));
-    scene.apply(agent("manual", &["default"], &[], StartMode::Manual));
-    scene.apply(agent("elsewhere", &["default"], &[], StartMode::Auto));
+    scene.apply(agent("coder", &[AgentRole::Work], &[], StartMode::Auto));
+    scene.apply(agent("manual", &[AgentRole::Work], &[], StartMode::Manual));
+    scene.apply(agent("elsewhere", &[AgentRole::Work], &[], StartMode::Auto));
     scene.apply(profile("", &[("coder", 1), ("manual", 1)], 2));
     let hosted: Vec<String> = scene
         .state
@@ -291,10 +293,10 @@ fn only_hosted_auto_agents_are_started_by_the_dispatcher() {
 #[test]
 fn a_diagnosis_comes_between_a_failure_and_the_next_attempt() {
     let mut scene = Scene::new();
-    scene.apply(agent("coder", &["default"], &[], StartMode::Auto));
+    scene.apply(agent("coder", &[AgentRole::Work], &[], StartMode::Auto));
     scene.apply(agent(
         "doctor",
-        &["supervision"],
+        &[AgentRole::Diagnose],
         &["review"],
         StartMode::Auto,
     ));
@@ -387,7 +389,7 @@ impl Scene {
 #[test]
 fn work_sent_back_by_review_goes_before_older_untouched_work() {
     let mut scene = Scene::new();
-    scene.apply(agent("coder", &["default"], &[], StartMode::Auto));
+    scene.apply(agent("coder", &[AgentRole::Work], &[], StartMode::Auto));
     scene.apply(create_reviewed("untouched", "standard"));
     let sent_back: TaskId = scene
         .apply(create_reviewed("sent back", "standard"))
@@ -400,7 +402,7 @@ fn work_sent_back_by_review_goes_before_older_untouched_work() {
 #[test]
 fn started_work_goes_before_older_untouched_work_and_after_work_sent_back() {
     let mut scene = Scene::new();
-    scene.apply(agent("coder", &["default"], &[], StartMode::Auto));
+    scene.apply(agent("coder", &[AgentRole::Work], &[], StartMode::Auto));
     scene.apply(create_reviewed("untouched", "standard"));
     let started: TaskId = scene
         .apply(create_reviewed("released", "standard"))
@@ -418,7 +420,7 @@ fn started_work_goes_before_older_untouched_work_and_after_work_sent_back() {
 #[test]
 fn within_a_group_fewer_unchecked_steps_go_first_then_more_checked_ones() {
     let mut scene = Scene::new();
-    scene.apply(agent("coder", &["default"], &[], StartMode::Auto));
+    scene.apply(agent("coder", &[AgentRole::Work], &[], StartMode::Auto));
     scene.apply(create_with_body(
         "three to do",
         "- [ ] a\n- [ ] b\n- [ ] c\n",
@@ -457,7 +459,7 @@ fn within_a_group_fewer_unchecked_steps_go_first_then_more_checked_ones() {
 #[test]
 fn priority_goes_before_how_far_the_work_got() {
     let mut scene = Scene::new();
-    scene.apply(agent("coder", &["default"], &[], StartMode::Auto));
+    scene.apply(agent("coder", &[AgentRole::Work], &[], StartMode::Auto));
     let sent_back: TaskId = scene
         .apply(with_priority(
             create_reviewed("sent back", "standard"),
@@ -473,7 +475,7 @@ fn priority_goes_before_how_far_the_work_got() {
 #[test]
 fn work_sent_back_with_an_open_check_failure_goes_before_older_untouched_work() {
     let mut scene = Scene::new();
-    scene.apply(agent("coder", &["default"], &[], StartMode::Auto));
+    scene.apply(agent("coder", &[AgentRole::Work], &[], StartMode::Auto));
     scene.apply(create_reviewed("untouched", "standard"));
     let sent_back: TaskId = scene
         .apply(create_reviewed("sent back", "standard"))
@@ -488,7 +490,7 @@ fn the_priority_of_a_bundle_goes_before_the_priority_of_its_members() {
     use crate::item::Priority;
 
     let mut scene = Scene::new();
-    scene.apply(agent("coder", &["default"], &[], StartMode::Auto));
+    scene.apply(agent("coder", &[AgentRole::Work], &[], StartMode::Auto));
     let first = scene
         .apply(EventBody::BundleCreated(crate::event::BundleCreated {
             title: "urgent bundle".into(),

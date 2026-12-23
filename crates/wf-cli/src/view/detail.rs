@@ -707,8 +707,6 @@ fn edit_summary(body: &Body, change: &Change) -> (String, Option<String>) {
         Change::Body(_) => "edited the body".to_string(),
         Change::Priority(Some(priority)) => format!("set priority {priority}"),
         Change::Priority(None) => "cleared the priority".to_string(),
-        Change::Lane(Some(lane)) => format!("moved it to lane {lane}"),
-        Change::Lane(None) => "moved it to the policy's lane for tasks".to_string(),
         Change::Labels(change) => format!("labels {}", set_change(change)),
         Change::Requires(change) => format!("requires {}", set_change(change)),
         Change::ReviewLevel(Some(level)) => format!("review → {level}"),
