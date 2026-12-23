@@ -343,16 +343,19 @@ This works for a workforce of one principal. One with several members cannot mov
 version yet: keep the `wf` it runs on, or start a new workforce without the history.
 
 1. The new wf reads only the policy the log ran on last, and refuses one it cannot read. Its
-   `[types]` become `[tasks]`, which takes the lane, review level and recovery level of the type
-   `task`; if the import refuses the policy anyway, rewrite it with the old binary (`wf policy
+   `[types]` become `[tasks]`, which takes the review level and recovery level of the type `task`,
+   and its lanes are taken out; if the import refuses the policy anyway, rewrite it with the old binary (`wf policy
    edit`). Every item becomes a task with its fields and state, and a `supersedes` link is left out.
+   Agents get the roles their lanes stood for: `supervise` for the lane `supervision`, and `work`,
+   `review` and `diagnose` for any other.
 2. Stop the daemon: `wf daemon stop`, on every device you have. Sessions may still be open: the
    import ends them as interrupted, and the tasks they worked on are open again, with their commits
    and uncommitted work. An agent's work on another device is not moved, so let the sessions there
    finish before you stop its daemon and sync (`wf sync`).
 3. With the old binary, export: `wf export > old.jsonl`.
 4. With the new binary, from the checkout: `wf import --resign old.jsonl`. It prints the new
-   workforce id, the sessions it ended, what was left out (policy events, invites, binds, other
+   workforce id, the sessions it ended, the tasks that were in another lane than the policy's for tasks
+   (any agent that works and has what they require may take them now), what was left out (policy events, invites, binds, other
    devices' profiles, a fork's link to its parent), and what of this machine's data was moved: the repository and its
    item branches, each item's agent repository and snapshots of the work, transcripts, session
    records and check logs. A map

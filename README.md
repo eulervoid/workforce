@@ -162,11 +162,11 @@ out the item or session, and prints machine-readable output with `--json`.
 ## Agents, review and policy
 
 ```sh
-wf agent add reviewer --harness codex --capability review    # an agent that can review
+wf agent add reviewer --harness codex --role review --capability review    # an agent that reviews
 wf harness models claude-code                                # the models a harness offers
 wf device edit --max-sessions 3 --agent cecilia=2            # what this machine runs
 wf task add --title "…" --review light                       # reviewed by an agent, not by you
-wf policy edit                   # lanes, task defaults, review and recovery levels, the merge target
+wf policy edit                   # task defaults, review and recovery levels, the merge target
 ```
 
 Tasks are reviewed by you by default (`manual`). The other review levels hand the review to an agent
