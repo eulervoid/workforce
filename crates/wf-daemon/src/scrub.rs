@@ -211,6 +211,7 @@ fn texts(body: &mut EventBody) -> Vec<&mut String> {
         | EventBody::WorkforceRenamed(_)
         | EventBody::SessionUsage(_)
         | EventBody::MentionsRead(_)
+        | EventBody::DraftRead(_)
         | EventBody::MemberJoined(_)
         | EventBody::SessionTime(_)
         | EventBody::CheckRun(_)

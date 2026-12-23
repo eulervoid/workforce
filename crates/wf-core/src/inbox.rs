@@ -3,10 +3,10 @@
 use serde::{Deserialize, Serialize};
 
 use crate::brief::speaker;
-use crate::event::CommentKind;
+use crate::event::{CommentKind, DraftRead, EventBody, MentionsRead};
 use crate::id::{CommentId, HashId, ItemId, SessionId, TaskId};
 use crate::identity::{Actor, PrincipalKey};
-use crate::item::{Item, TaskEntry, TaskState};
+use crate::item::{Item, Task, TaskEntry, TaskState};
 use crate::policy::ReviewStep;
 use crate::recovery::Recovery;
 use crate::refs::Token;
@@ -40,7 +40,8 @@ pub enum Waiting {
     /// takes it out of their inbox. What another principal does takes nothing out.
     Mention { comment: CommentId },
     /// An agent of the principal created the item as a draft, and no principal has acted on it
-    /// since: opening, editing, commenting on or cancelling it takes it out of the inbox.
+    /// since: opening, editing, commenting on or cancelling it takes it out of the inbox, and so does
+    /// the principal marking it read, which leaves it a draft.
     Draft,
 }
 
@@ -61,6 +62,44 @@ pub enum PrincipalReviewReason {
 pub struct Stale {
     pub comment: CommentId,
     pub since_ms: u64,
+}
+
+/// What waits on a principal on one item that they can mark read: seen, and nothing to do now.
+/// Marking it is not acting on the item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unread {
+    /// The mentions up to the comment `up_to`, the newest that waits.
+    Mentions {
+        up_to: CommentId,
+    },
+    Draft,
+    DraftAndMentions {
+        up_to: CommentId,
+    },
+}
+
+impl Unread {
+    /// `None` when nothing waits: neither the draft nor a mention, of which `newest_mention` is
+    /// the last.
+    pub fn new(draft_waits: bool, newest_mention: Option<CommentId>) -> Option<Self> {
+        match (draft_waits, newest_mention) {
+            (true, Some(up_to)) => Some(Unread::DraftAndMentions { up_to }),
+            (true, None) => Some(Unread::Draft),
+            (false, Some(up_to)) => Some(Unread::Mentions { up_to }),
+            (false, None) => None,
+        }
+    }
+
+    /// What marks it read on `item`.
+    pub fn marks(self, item: ItemId) -> Vec<EventBody> {
+        let mentions = |up_to| EventBody::MentionsRead(MentionsRead { item, up_to });
+        let draft = EventBody::DraftRead(DraftRead { item });
+        match self {
+            Unread::Mentions { up_to } => vec![mentions(up_to)],
+            Unread::Draft => vec![draft],
+            Unread::DraftAndMentions { up_to } => vec![draft, mentions(up_to)],
+        }
+    }
 }
 
 /// The kind of an entry of the inbox: what waits in the state, on an item or as a push of the
@@ -257,10 +296,7 @@ impl State {
             }
         }
         for item in self.live_tasks() {
-            let agents_draft = item.state() == TaskState::Draft
-                && matches!(item.author(), Actor::Agent { agent, .. } if agent.principal == principal)
-                && item.item().principal_touched().is_none();
-            if agents_draft {
+            if draft_waits(item, principal) {
                 entries.push((
                     item.updated(),
                     InboxEntry {
@@ -283,6 +319,28 @@ impl State {
     pub fn waiting_mentions(&self, item: &Item, principal: PrincipalKey) -> Vec<CommentId> {
         waiting_mentions(item, principal, &self.resolver())
     }
+
+    /// What waits on `principal` on `item` that they can mark read, if anything does.
+    pub fn unread(&self, item: ItemId, principal: PrincipalKey) -> Option<Unread> {
+        let live = self
+            .item(item)
+            .filter(|item| item.archived_at().is_none())?;
+        let draft_waits = self
+            .task_id(item)
+            .and_then(|task| self.task_including_archived(task))
+            .is_some_and(|task| draft_waits(task, principal));
+        let newest_mention = self.waiting_mentions(live, principal).last().copied();
+        Unread::new(draft_waits, newest_mention)
+    }
+}
+
+/// Whether `task` is a draft of an agent of `principal` that no principal has acted on and
+/// `principal` has not marked read.
+fn draft_waits(task: &Task, principal: PrincipalKey) -> bool {
+    task.state() == TaskState::Draft
+        && matches!(task.author(), Actor::Agent { agent, .. } if agent.principal == principal)
+        && task.item().principal_touched().is_none()
+        && !task.item().draft_read_by(principal)
 }
 
 /// [`State::waiting_mentions`], with the mentions resolved by `resolver`, which is costly to build
@@ -409,7 +467,8 @@ impl State {
                     })
                     .unwrap_or_else(|| "an agent".to_string());
                 format!(
-                    "drafted by {by}: release it with `wf task open {}`, edit it, or cancel it with `wf task cancel {}`",
+                    "drafted by {by}: release it with `wf task open {}`, edit it, cancel it with `wf task cancel {}`, or mark it read with `wf inbox read {}`",
+                    entry.item.short(),
                     entry.item.short(),
                     entry.item.short()
                 )

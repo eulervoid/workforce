@@ -209,7 +209,7 @@ impl<'de> Deserialize<'de> for BundleState {
     }
 }
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::body::{Body, Step, StepId};
 use crate::crdt::{AddWinsSet, Lww, Stamp};
@@ -328,7 +328,7 @@ pub(crate) struct WrittenBody {
 }
 
 /// What every item has, whatever its kind: the title, the body with its references and mentions,
-/// the comments, the marks of read mentions, and when each principal last acted on it. Registers
+/// the comments, what each principal marked read, and when each principal last acted on it. Registers
 /// merge by [`Stamp`]; see `crdt`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Item {
@@ -346,6 +346,8 @@ pub struct Item {
     /// Per principal, the latest comment, by its stamp, up to which they marked the mentions on the
     /// item read. Later of two marks wins, so each only moves on.
     pub(crate) mentions_read: BTreeMap<PrincipalKey, (Hlc, CommentId)>,
+    /// The principals who marked the item read as a draft. It only grows: read is for good.
+    pub(crate) draft_read: BTreeSet<PrincipalKey>,
 }
 
 impl Item {
@@ -369,6 +371,7 @@ impl Item {
             comments: BTreeMap::new(),
             touched,
             mentions_read: BTreeMap::new(),
+            draft_read: BTreeSet::new(),
         }
     }
 
@@ -455,6 +458,11 @@ impl Item {
         self.mentions_read
             .get(&principal)
             .is_some_and(|read| (at, comment) <= *read)
+    }
+
+    /// Whether `principal` marked the item read as a draft.
+    pub fn draft_read_by(&self, principal: PrincipalKey) -> bool {
+        self.draft_read.contains(&principal)
     }
 
     pub(crate) fn touch(&mut self, stamp: Stamp, actor: &Actor) {

@@ -281,6 +281,7 @@ pub fn describe(body: &EventBody) -> String {
             item_label(&read.item),
             read.up_to.short()
         ),
+        EventBody::DraftRead(read) => format!("{} draft read", item_label(&read.item)),
         EventBody::HoldPlaced(placed) => {
             let scope = match placed.scope {
                 HoldScope::Workforce => "workforce".to_string(),
@@ -479,6 +480,7 @@ pub fn event_view(
         | EventBody::SessionUsage(_)
         | EventBody::SessionTime(_)
         | EventBody::MentionsRead(_)
+        | EventBody::DraftRead(_)
         | EventBody::HoldPlaced(_)
         | EventBody::HoldLifted(_)
         | EventBody::Unknown { .. } => None,

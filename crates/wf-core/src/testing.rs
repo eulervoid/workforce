@@ -7,10 +7,10 @@ use crate::body::StepId;
 use crate::crdt::SetChange;
 use crate::event::{
     AgentDefined, BundleChange, BundleCreated, BundleEdited, BundleMoved, Change, CommentKind,
-    Commented, DeviceBound, DeviceProfile, Event, EventBody, EventBuilder, ForkAnnounced,
-    ForkPoint, Genesis, HoldLifted, HoldPlaced, InviteCreated, InviteKind, ItemRef, MemberAccepted,
-    MemberJoined, MentionsRead, PolicySet, SessionEnded, SessionStarted, SessionUsage, TaskCreated,
-    TaskEdited, TaskLinked, TaskMoved, WorkforceRenamed,
+    Commented, DeviceBound, DeviceProfile, DraftRead, Event, EventBody, EventBuilder,
+    ForkAnnounced, ForkPoint, Genesis, HoldLifted, HoldPlaced, InviteCreated, InviteKind, ItemRef,
+    MemberAccepted, MemberJoined, MentionsRead, PolicySet, SessionEnded, SessionStarted,
+    SessionUsage, TaskCreated, TaskEdited, TaskLinked, TaskMoved, WorkforceRenamed,
 };
 use crate::hold::HoldScope;
 use crate::id::{BundleId, CommentId, EventId, ItemId, SessionId, TaskId, WorkforceId};
@@ -487,6 +487,11 @@ pub fn mentions_read(item: impl Into<ItemId>, up_to: CommentId) -> EventBody {
         item: item.into(),
         up_to,
     })
+}
+
+/// The principal has read the draft `item`.
+pub fn draft_read(item: impl Into<ItemId>) -> EventBody {
+    EventBody::DraftRead(DraftRead { item: item.into() })
 }
 
 /// Places a hold on `scope`, without a note.

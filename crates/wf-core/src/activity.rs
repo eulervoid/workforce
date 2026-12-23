@@ -377,6 +377,7 @@ impl State {
                 | EventBody::SessionUsage(_)
                 | EventBody::SessionTime(_)
                 | EventBody::MentionsRead(_)
+                | EventBody::DraftRead(_)
                 | EventBody::HoldPlaced(_)
                 | EventBody::HoldLifted(_)
                 | EventBody::Unknown { .. } => continue,
@@ -473,6 +474,7 @@ impl State {
             | EventBody::SessionTime(_)
             | EventBody::CheckRun(_)
             | EventBody::MentionsRead(_)
+            | EventBody::DraftRead(_)
             | EventBody::HoldPlaced(_)
             | EventBody::HoldLifted(_)
             | EventBody::Unknown { .. } => false,
@@ -503,6 +505,7 @@ impl State {
             EventBody::MergeClaimed(claimed) => Some(claimed.task.into()),
             EventBody::CheckRun(run) => Some(run.task.into()),
             EventBody::MentionsRead(read) => Some(read.item),
+            EventBody::DraftRead(read) => Some(read.item),
             EventBody::Genesis(_)
             | EventBody::TargetMoved(_)
             | EventBody::PolicySet(_)

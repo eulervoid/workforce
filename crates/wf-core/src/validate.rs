@@ -128,6 +128,10 @@ pub enum Invalid {
     BundleOutsideCausalPast(BundleId),
     #[error("{0} is not a task in the causal past of the event")]
     TaskOutsideCausalPast(TaskId),
+    #[error("{0} is not an item in the causal past of the event")]
+    ItemOutsideCausalPast(ItemId),
+    #[error("only a principal marks a draft read")]
+    DraftReadNotByPrincipal,
     #[error("only a principal moves a bundle")]
     BundleMovedNotByPrincipal,
     #[error(
@@ -660,6 +664,7 @@ impl State {
             | EventBody::SessionUsage(_)
             | EventBody::SessionTime(_)
             | EventBody::MentionsRead(_)
+            | EventBody::DraftRead(_)
             | EventBody::HoldPlaced(_)
             | EventBody::HoldLifted(_)
             | EventBody::Unknown { .. } => self.check_author(event)?,
@@ -1085,6 +1090,16 @@ impl State {
                     Err(Invalid::CommentOutsideCausalPast(read.up_to))
                 }
             }
+            EventBody::DraftRead(read) => {
+                if !self.in_causal_past(event, EventId::from(read.item)) {
+                    return Err(Invalid::ItemOutsideCausalPast(read.item));
+                }
+                known_item(&read.item)?;
+                match event.content.actor {
+                    Actor::Principal(_) => Ok(()),
+                    Actor::Agent { .. } | Actor::Daemon(_) => Err(Invalid::DraftReadNotByPrincipal),
+                }
+            }
             EventBody::HoldPlaced(placed) => self.check_hold_scope(event, placed.scope),
             EventBody::HoldLifted(lifted) => {
                 let hold = workforce
@@ -1318,6 +1333,7 @@ impl State {
                 | EventBody::SessionUsage(_)
                 | EventBody::SessionTime(_)
                 | EventBody::MentionsRead(_)
+                | EventBody::DraftRead(_)
                 | EventBody::HoldPlaced(_)
                 | EventBody::HoldLifted(_)
                 | EventBody::Unknown { .. } => Ok(()),
@@ -1365,6 +1381,7 @@ impl State {
             | EventBody::SessionUsage(_)
             | EventBody::SessionTime(_)
             | EventBody::MentionsRead(_)
+            | EventBody::DraftRead(_)
             | EventBody::HoldPlaced(_)
             | EventBody::HoldLifted(_)
             | EventBody::BundleMoved(_) => Err(PolicyViolation::AgentCannotWrite(body.name())),
@@ -1654,6 +1671,7 @@ impl State {
             | EventBody::SessionUsage(_)
             | EventBody::SessionTime(_) => Ok(()),
             EventBody::MentionsRead(read) => because_on(known_item(&read.item)?, Some(read.up_to)),
+            EventBody::DraftRead(read) => known_item(&read.item).map(|_| ()),
             EventBody::SessionEnded(ended) => {
                 let submitted = matches!(ended.reason, crate::session::EndReason::Submitted);
                 let item = workforce

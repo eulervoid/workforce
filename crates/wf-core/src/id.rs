@@ -279,6 +279,12 @@ impl From<BundleId> for EventId {
     }
 }
 
+impl From<ItemId> for EventId {
+    fn from(item: ItemId) -> Self {
+        Self(item.0)
+    }
+}
+
 /// Ids by their base32 text, for resolving a prefix the principal typed like git does: unique match, at
 /// least [`MIN_PREFIX_LEN`] characters.
 pub struct PrefixIndex<T> {
