@@ -82,6 +82,17 @@ impl SubmissionChecks {
         matches!(self.lock().get(&session), Some(Checks::Running { .. }))
     }
 
+    /// Whether what the checks of `session` come to is still to be acted on once its turn is over.
+    /// Until then the session ends with the commit it submitted or is prompted with what failed,
+    /// and what is written for it meanwhile is told there: told during the turn, it would count
+    /// as known to a submission made before it.
+    pub(super) fn is_open(&self, session: SessionId) -> bool {
+        match self.lock().get(&session) {
+            Some(Checks::Running { .. } | Checks::Passed { .. } | Checks::Failed(_)) => true,
+            Some(Checks::Checked { .. }) | None => false,
+        }
+    }
+
     /// The commit whose checks of `session` passed, which the session is to end with.
     pub(super) fn passed(&self, session: SessionId) -> Option<CommitId> {
         match self.lock().get(&session) {

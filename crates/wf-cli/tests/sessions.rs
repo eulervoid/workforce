@@ -2343,6 +2343,7 @@ async fn a_session_left_live_by_an_earlier_daemon_is_interrupted_when_the_next_o
 #[tokio::test(flavor = "multi_thread")]
 async fn a_session_goes_on_in_its_conversation_after_the_daemon_restarts() {
     let script = "\
+hold
 say started
 hang
 sh echo done > a.txt && git add a.txt && git commit -q -m a
@@ -2550,9 +2551,10 @@ wf work submit
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn what_is_written_for_a_working_session_is_told_once_at_the_end_of_its_turn() {
+async fn what_is_written_for_a_working_session_is_told_once_at_the_end_of_its_turn_in_v1() {
     let script = "\
 say started
+tool wait
 sh while [ ! -f \"$XDG_DATA_HOME/go\" ]; do sleep 0.1; done
 turn
 say second
@@ -2561,6 +2563,7 @@ sh echo done > a.txt && git add a.txt && git commit -q -m a
 wf work submit
 ";
     let world = World::new(script).await;
+    world.machine_config("[acp]\nprotocol = \"v1\"\n");
     let item = world.wf.add(&["--title", "Told while working"]);
     let elsewhere = world.wf.add(&["--title", "Elsewhere"]);
     let session = start_session(&world, &item);
@@ -2607,15 +2610,18 @@ wf work submit
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_submission_is_refused_with_what_was_written_during_its_turn_and_then_goes_through() {
+async fn a_submission_is_refused_with_what_was_written_during_its_turn_in_v1_and_then_goes_through()
+{
     let script = "\
 say started
+tool wait
 sh while [ ! -f \"$XDG_DATA_HOME/go\" ]; do sleep 0.1; done
 sh echo done > a.txt && git add a.txt && git commit -q -m a
 wf work submit
 wf work submit
 ";
     let world = World::new(script).await;
+    world.machine_config("[acp]\nprotocol = \"v1\"\n");
     let item = world
         .wf
         .add(&["--title", "Told at submit", "--body", "Use chrono."]);
@@ -2661,6 +2667,211 @@ wf work submit
         1,
         "told once: {transcript}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_working_session_is_told_in_its_turn_what_is_written_for_it() {
+    let script = "\
+say started
+tool wait
+await-prompt
+say second
+tool wait
+await-prompt
+say third
+sh echo done > a.txt && git add a.txt && git commit -q -m a
+wf work submit
+";
+    let world = World::new(script).await;
+    let item = world
+        .wf
+        .add(&["--title", "Told at once", "--body", "Use chrono."]);
+    let session = start_session(&world, &item);
+    world
+        .wait("the turn to run", |world| {
+            world.transcript(&item).contains("started")
+        })
+        .await;
+    world
+        .wf
+        .run(&["comment", short(&item), "Change of plan: mind the docs"]);
+    world
+        .wait("the agent to go on with it", |world| {
+            world.transcript(&item).contains("second")
+        })
+        .await;
+    world
+        .wf
+        .run(&["task", "edit", short(&item), "--body", "Use humantime."]);
+    let ended = world.ended_session().await;
+    assert_eq!(ended["status"], "submitted", "{ended}");
+
+    // The brief and the two; the submission is not refused, as nothing is untold.
+    assert_eq!(sent_to_agent(&world, &session, "session/prompt"), 3);
+    let transcript = world.transcript(&item);
+    let after = |text: &str| {
+        let (_, after) = transcript
+            .split_once(text)
+            .unwrap_or_else(|| panic!("{text}: {transcript}"));
+        after.to_string()
+    };
+    assert!(after("started").contains("This was written for you just now, while you work:"));
+    assert!(after("): Change of plan: mind the docs").contains("second"));
+    assert!(after("Use humantime.").contains("third"));
+    assert!(!after("second").contains("Change of plan"), "{transcript}");
+    assert!(!transcript.contains("not sent to review"), "{transcript}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_submission_is_refused_while_the_agent_holds_what_it_is_told_and_does_not_tell_it_too() {
+    let script = "\
+hold
+say started
+tool wait
+await-prompt
+sh echo done > a.txt && git add a.txt && git commit -q -m a
+wf work submit
+turn
+say read it
+wf work submit
+";
+    let world = World::new(script).await;
+    let item = world.wf.add(&["--title", "Held"]);
+    let session = start_session(&world, &item);
+    world
+        .wait("the turn to run", |world| {
+            world.transcript(&item).contains("started")
+        })
+        .await;
+    world
+        .wf
+        .run(&["comment", short(&item), "Change of plan: mind the docs"]);
+    let ended = world.ended_session().await;
+    assert_eq!(ended["status"], "submitted", "{ended}");
+
+    let transcript = world.transcript(&item);
+    let flat = transcript.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (refused, told) = flat
+        .split_once("): Change of plan: mind the docs")
+        .unwrap_or_else(|| panic!("it is told: {transcript}"));
+    assert!(
+        refused.contains("it is on its way to you as a message"),
+        "{transcript}"
+    );
+    assert!(told.contains("read it"), "{transcript}");
+    assert!(!told.contains("Change of plan"), "told once: {transcript}");
+    // Neither the end of the turn nor the refusal prompted it again.
+    assert_eq!(sent_to_agent(&world, &session, "session/prompt"), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_agent_did_not_take_in_during_its_turn_is_told_after_a_restart() {
+    let script = "\
+hold
+say started
+tool wait
+await-prompt
+tool holds it
+hang
+sh echo done > a.txt && git add a.txt && git commit -q -m a
+wf work submit
+";
+    let mut world = World::new(script).await;
+    let item = world.wf.add(&["--title", "Dropped"]);
+    start_session(&world, &item);
+    world
+        .wait("the turn to run", |world| {
+            world.transcript(&item).contains("started")
+        })
+        .await;
+    world
+        .wf
+        .run(&["comment", short(&item), "Change of plan: mind the docs"]);
+    world
+        .wait("the agent to hold what it is told", |world| {
+            world.transcript(&item).contains("holds it")
+        })
+        .await;
+    assert_eq!(
+        agent_session_record(&world.wf.data)["told"],
+        serde_json::json!([]),
+        "not told before the agent took it in"
+    );
+    world.restart().await;
+    let ended = world.ended_session().await;
+    assert_eq!(ended["status"], "submitted", "{ended}");
+    let transcript = world.transcript(&item);
+    let (before, restarted) = transcript.split_once("wf restarted").unwrap();
+    assert!(!before.contains("Change of plan"), "{transcript}");
+    assert_eq!(
+        restarted.matches("): Change of plan").count(),
+        1,
+        "{transcript}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_that_waits_on_its_background_work_is_told_what_is_written_for_it() {
+    let release = tempfile::tempdir().unwrap();
+    let release = release.path().join("release");
+    let world = World::new(&format!(
+        "background {}\nsay Tests started.\nturn\nsay Changed.\nhang\n",
+        until_released(&release)
+    ))
+    .await;
+    let item = world.wf.add(&["--title", "Told in the background"]);
+    start_session(&world, &item);
+    world
+        .wait("the daemon to wait on the background", |world| {
+            world.log.contains("waiting on 1 in the background")
+        })
+        .await;
+    world
+        .wf
+        .run(&["comment", short(&item), "Change of plan: mind the docs"]);
+    world
+        .wait("the agent to go on with it", |world| {
+            let transcript = world.transcript(&item);
+            transcript.contains("): Change of plan") && transcript.contains("Changed.")
+        })
+        .await;
+    assert!(!release.exists(), "the background work still runs");
+    std::fs::write(&release, "").unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_parked_session_is_not_woken_by_what_is_written_for_it() {
+    let script = "\
+wf comment {item} \"which crate?\" --block
+turn
+sh echo done > a.txt && git add a.txt && git commit -q -m a
+wf work submit
+";
+    let world = World::new(script).await;
+    let item = world.wf.add(&["--title", "Parked"]);
+    let session = start_session(&world, &item);
+    world
+        .wait("the session to park", |world| {
+            world.log.contains(": parked")
+        })
+        .await;
+    world.wf.run(&["comment", short(&item), "Still thinking"]);
+    world.wf.run(&[
+        "comment",
+        short(&item),
+        "Use humantime",
+        "--resolve-blockers",
+    ]);
+    let ended = world.ended_session().await;
+    assert_eq!(ended["status"], "submitted", "{ended}");
+    assert_eq!(sent_to_agent(&world, &session, "session/prompt"), 2);
+    let transcript = world.transcript(&item);
+    let (_, resumed) = transcript
+        .split_once("What you were waiting for is resolved.")
+        .unwrap();
+    for told in ["): Still thinking", "): Use humantime"] {
+        assert_eq!(resumed.matches(told).count(), 1, "{told}: {transcript}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -294,7 +294,8 @@ pub enum EndAnswer {
         checks: Vec<wf_core::name::CommandName>,
     },
     /// A submission is refused while something written for the session was not told to it yet:
-    /// this says what, and counts as told, since the agent reads it.
+    /// this says what, and counts as told, since the agent reads it, or that it is on its way in a
+    /// prompt sent during the turn.
     Untold { told: String },
 }
 

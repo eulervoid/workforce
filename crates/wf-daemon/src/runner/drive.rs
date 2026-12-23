@@ -16,14 +16,14 @@ use wf_core::session::{CommitId, HarnessFault, MachineFault, SessionRole};
 use wf_core::state::State;
 use wf_core::told::Told;
 use wf_harness::{
-    AcpAgentConfig, AgentSessionId, BackgroundKind, BackgroundWork, Conversation, Launch, Opening,
-    Protocol, Settled, TranscriptEntry,
+    AcpAgentConfig, AgentSessionId, BackgroundKind, BackgroundWork, Conversation, FurtherPrompts,
+    Launch, Opening, Protocol, Settled, TranscriptEntry,
 };
 use wf_scrub::Scrubber;
 use wf_vcs::{ImportMode, StoppedRebase};
 
 use super::brief::{
-    Prompt, after_turn, brief, came_back, restarted, resumed, untold_at_submission,
+    Prompt, after_turn, brief, came_back, during_turn, restarted, resumed, untold_at_submission,
 };
 use super::resume::AgentSessionRecord;
 use super::snapshots::SnapshotPoint;
@@ -503,6 +503,8 @@ async fn turns(
     let cancel = conversation.cancel();
     let mut accepted = conversation.accepted();
     let mut blocks = conversation.blocks();
+    let mut telling = Telling::new(conversation.further_prompts());
+    let mut written = loaded.storage.watch_heads();
     let mut last_head = branch_head(run);
     if run.role == SessionRole::Work
         && matches!(run.begin, Begin::New { .. })
@@ -528,6 +530,8 @@ async fn turns(
         // The turn is over once the agent settled: what it left running in the background ended,
         // and so did any turn it took up by itself meanwhile, the last of which counts as the turn.
         let (replied, mut reply_came) = watch::channel(false);
+        telling.refused = false;
+        let mut underway = telling.underway.subscribe();
         let turn = async {
             let mut reply = conversation.reply(prompt.text).await?;
             replied.send_replace(true);
@@ -540,6 +544,10 @@ async fn turns(
                     );
                 }
                 match conversation.settle(&kept, run.background_limit).await? {
+                    // The agent may still take in what it is told, and go on with it.
+                    Settled::Idle if *underway.borrow() => {
+                        let _ = underway.wait_for(|underway| !underway).await;
+                    }
                     Settled::Idle => return Ok(reply),
                     Settled::Turn(stop, said) => reply = (stop, said),
                     // The agent is asked about what only runs; what still runs after its answer
@@ -571,6 +579,16 @@ async fn turns(
                     if let Err(end) = keep_told(daemon, run) {
                         return end;
                     }
+                }
+                Ok(()) = written.changed(), if telling.can_tell() => {
+                    telling.tell(daemon, loaded, run).await;
+                }
+                answer = telling.answered() => {
+                    if let Err(end) = telling.take_answer(daemon, run, answer) {
+                        return end;
+                    }
+                    // What was written since.
+                    telling.tell(daemon, loaded, run).await;
                 }
                 Ok(()) = blocks.changed() => {
                     snapshot_block(daemon, loaded, run, &mut imported).await;
@@ -763,6 +781,107 @@ async fn turns(
             },
         }
     }
+}
+
+/// Tells a session what is written for it while its turn runs, one prompt at a time. In ACP v1 it
+/// tells nothing: the prompt at the end of the turn does.
+struct Telling {
+    /// `None` in v1.
+    prompts: Option<FurtherPrompts>,
+    /// The prompt the agent did not answer yet.
+    sent: Option<tokio::task::JoinHandle<ToldInTurn>>,
+    /// Whether there is such a prompt, for the turn, which is not over before it is answered.
+    underway: watch::Sender<bool>,
+    /// The agent did not take a prompt in during this turn: the rest is told at its end.
+    refused: bool,
+}
+
+impl Telling {
+    fn new(prompts: Option<FurtherPrompts>) -> Self {
+        Telling {
+            prompts,
+            sent: None,
+            underway: watch::Sender::new(false),
+            refused: false,
+        }
+    }
+
+    fn can_tell(&self) -> bool {
+        self.prompts.is_some()
+    }
+
+    /// Sends the session what is untold, if anything is, unless a prompt is underway: what is
+    /// written meanwhile is told once that is answered.
+    async fn tell(&mut self, daemon: &Arc<Daemon>, loaded: &Arc<Loaded>, run: &Run) {
+        let Some(prompts) = &self.prompts else {
+            return;
+        };
+        if self.sent.is_some() || self.refused {
+            return;
+        }
+        let _telling = daemon.telling.lock(run.session).await;
+        if daemon.submissions.is_open(run.session) {
+            return;
+        }
+        let Some(prompt) = during_turn(loaded, run, told_now(daemon, run)).await else {
+            return;
+        };
+        daemon.records.send_underway(run.session, prompt.tells);
+        tracing::info!(
+            "session {}: is told during its turn what was written for it",
+            run.session.short()
+        );
+        // In a task of its own, so that it counts as told at once, also while the task of the
+        // session is busy: the agent may submit right after it read it. The task ends with the
+        // conversation at the latest.
+        let (daemon, session, prompts) = (Arc::clone(daemon), run.session, prompts.clone());
+        self.sent = Some(crate::spawn(async move {
+            match prompts.send(prompt.text).await {
+                Ok(()) => ToldInTurn::Inserted(daemon.records.underway_told(session)),
+                Err(error) => {
+                    tracing::debug!(
+                        "session {}: not told during its turn: {}",
+                        session.short(),
+                        crate::explain(&error)
+                    );
+                    ToldInTurn::NotInserted
+                }
+            }
+        }));
+        self.underway.send_replace(true);
+    }
+
+    /// What came of the prompt that is underway; never when none is.
+    async fn answered(&mut self) -> ToldInTurn {
+        match &mut self.sent {
+            // One whose task panicked was not told as far as is known.
+            Some(sent) => sent.await.unwrap_or(ToldInTurn::NotInserted),
+            None => std::future::pending().await,
+        }
+    }
+
+    /// The prompt is not underway any more: `told` is what came of it.
+    fn take_answer(&mut self, daemon: &Daemon, run: &Run, told: ToldInTurn) -> Result<(), End> {
+        self.sent = None;
+        self.underway.send_replace(false);
+        match told {
+            ToldInTurn::Inserted(kept) => {
+                kept.map_err(|error| not_kept(&daemon.faults, &run.agent_session, &error))
+            }
+            ToldInTurn::NotInserted => {
+                daemon.records.underway_not_told(run.session);
+                self.refused = true;
+                Ok(())
+            }
+        }
+    }
+}
+
+/// What came of a prompt sent during a turn.
+enum ToldInTurn {
+    /// The agent took it in, and whether the record keeps what it told.
+    Inserted(std::io::Result<()>),
+    NotInserted,
 }
 
 /// Drives `turn` until the agent replied to its prompt, or the turn failed before.
@@ -1183,6 +1302,7 @@ async fn park(
 ) -> Option<End> {
     let mut heads = loaded.storage.watch_heads();
     let wake = Instant::now() + run.park_timeout;
+    tracing::debug!("session {}: parked", run.session.short());
     loop {
         let (session, nudges) = (run.session, run.nudges);
         let Ok((outcome, live)) = daemon
