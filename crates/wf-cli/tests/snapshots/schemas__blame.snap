@@ -3,7 +3,7 @@ source: crates/wf-cli/tests/schemas.rs
 expression: "Envelope::new(&view)"
 ---
 {
-  "schema": 14,
+  "schema": 15,
   "data": {
     "file": "src/sync.rs",
     "line": 42,
@@ -20,14 +20,14 @@ expression: "Envelope::new(&view)"
       "merge": "2222222222222222222222222222222222222222"
     },
     "task": {
-      "id": "mw4bxtrsh2jm7tqbj6lpunvpxirjxd2drstgdtqnrxffh7xwnhaa",
+      "id": "irvz3icgyco6evjk5zir2kowsiyzi4idco3lnvj2lusqpmw5qgda",
       "title": "Implement feed sync",
       "state": "done",
       "archived": false
     },
     "sessions": [
       {
-        "id": "a2uh2gcldzmwejki2gvobybinre5pj2fjig7abutbeyf3x5k6e3a",
+        "id": "l5hhapspnepqlll76hxypkaziv4coqapbbpwyjkjzmhb65q3bpyq",
         "label": "@ada/coder/7c2k",
         "reports": [
           {
@@ -41,7 +41,7 @@ expression: "Envelope::new(&view)"
       }
     ],
     "passage": {
-      "session": "a2uh2gcldzmwejki2gvobybinre5pj2fjig7abutbeyf3x5k6e3a",
+      "session": "l5hhapspnepqlll76hxypkaziv4coqapbbpwyjkjzmhb65q3bpyq",
       "snapshot": "3333333333333333333333333333333333333333",
       "at": "1970-01-01T00:00:06Z",
       "likely": false,
@@ -72,7 +72,7 @@ expression: "Envelope::new(&view)"
     },
     "not_found_in": [
       {
-        "session": "ock6qqwqv3puyqef4cps2stnsvwos66b3div2pkocbycnjkfaqgq",
+        "session": "qip7p7p6xhbvu4lq3wiseufycmj46x5p6qhxbn47ukkrc6psdgyq",
         "label": "@ada/coder/9d3m",
         "device": "laptop",
         "why": "no_answer",
