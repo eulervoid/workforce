@@ -35,8 +35,12 @@ pub(super) fn id_label(id: impl HashId) -> String {
 /// The width prose is wrapped to: the terminal's, but not so wide that lines are hard to read.
 /// `None` when output is not a terminal, so lines read by a program are never broken.
 pub(super) fn text_width() -> Option<usize> {
-    terminal_size::terminal_size_of(std::io::stdout())
-        .map(|(width, _)| usize::from(width.0).clamp(40, 100))
+    terminal_width().map(|width| width.clamp(40, 100))
+}
+
+/// All columns of the terminal, for tables and bars. `None` when output is not a terminal.
+pub(super) fn terminal_width() -> Option<usize> {
+    terminal_size::terminal_size_of(std::io::stdout()).map(|(width, _)| usize::from(width.0))
 }
 
 /// `line` wrapped to `width` at spaces, continuing under `indent`; unchanged without a width.

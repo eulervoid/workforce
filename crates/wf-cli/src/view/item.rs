@@ -124,7 +124,7 @@ pub fn item_ref_view(state: &State, view: TaskEntry<'_>) -> ItemRefView {
     }
 }
 
-/// What `wf stats` shows: the workforce as a whole, each agent that had sessions, and each item
+/// What `wf stats`, `wf stats agents` and `wf stats items` show: the workforce as a whole, each agent that had sessions, and each item
 /// that was worked on.
 #[derive(Serialize)]
 pub struct StatsView {
@@ -133,7 +133,7 @@ pub struct StatsView {
     pub items: Vec<ItemStatsView>,
 }
 
-/// One line of `wf stats` for an agent that had sessions, removed ones included.
+/// One line of `wf stats agents`: an agent that had sessions, removed ones included.
 #[derive(Serialize)]
 pub struct AgentStatsView {
     pub agent: String,
@@ -160,7 +160,7 @@ pub fn stats_view(state: &State, now_ms: u64) -> StatsView {
     }
 }
 
-/// One line of `wf stats`: an item that was worked on, and how that went.
+/// One line of `wf stats items`: an item that was worked on, and how that went.
 #[derive(Serialize)]
 pub struct ItemStatsView {
     #[serde(flatten)]
