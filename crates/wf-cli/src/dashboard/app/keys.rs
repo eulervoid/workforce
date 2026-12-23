@@ -49,6 +49,7 @@ fn one_item_key(code: KeyCode) -> Option<&'static str> {
         KeyCode::Char('r') => "r answers a blocker of one item",
         KeyCode::Char('R') => "R answers a blocker of one item in $EDITOR",
         KeyCode::Char('v') => "v reviews one item",
+        KeyCode::Char('t') => "t tries the merge of one item",
         KeyCode::Char('x') => "x stops the session of one item",
         _ => return None,
     })
@@ -351,6 +352,9 @@ impl App {
                 Acted::from(self.pull_request().map(|url| Effect::OpenPullRequest {
                     url: url.to_owned(),
                 }))
+            }
+            KeyCode::Char('t') => {
+                Acted::from(self.failed_merge().map(|item| Effect::RetryMerge { item }))
             }
             KeyCode::Char('x') => {
                 let Some(session) = self.session_subject() else {

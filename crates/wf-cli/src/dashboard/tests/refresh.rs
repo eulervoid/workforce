@@ -253,6 +253,27 @@ fn the_dashboard_waits_on_as_many_things_as_wf_status_and_shows_the_machine_faul
         .map(|entry| (entry.item, entry.title))
         .collect();
     assert_eq!(in_inbox, [(Some(item.into()), "Held".to_string())]);
+    // While it is tried again, the entry says so instead of when it will be.
+    let merging = [wf_daemon::MergeProgress {
+        item,
+        step: wf_daemon::MergeStep::Merging,
+    }];
+    let trying = Snapshot::take(
+        &Sources {
+            merges: &merging,
+            ..sources
+        },
+        &[],
+        &[],
+        None,
+        Vec::new(),
+        Wanted::default(),
+    );
+    assert!(trying.waiting.iter().any(|entry| matches!(
+        entry,
+        InboxEntry::Notice { kind: InboxKind::CannotMerge, what, .. }
+            if what.contains("is being tried again now") && !what.contains("tried again at")
+    )));
     assert!(snapshot.waiting.iter().any(|entry| matches!(
         entry,
         InboxEntry::UnrelatedTarget { branch, .. } if *branch == commit(21)

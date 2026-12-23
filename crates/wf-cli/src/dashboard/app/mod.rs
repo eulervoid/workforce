@@ -11,7 +11,7 @@ use ratatui::text::Line;
 use wf_core::graph::Readiness;
 use wf_core::id::{BundleId, CommentId, HashId, ItemId, SessionId, TaskId};
 use wf_core::identity::AgentId;
-use wf_core::inbox::Unread;
+use wf_core::inbox::{InboxKind, Unread};
 use wf_core::item::BundleState;
 use wf_core::search::{Query, SearchedText};
 use wf_core::session::{CommitId, GitOid};
@@ -1132,6 +1132,24 @@ impl App {
             .iter()
             .filter(|entry| entry.item.id == item)
             .find_map(|entry| Some(entry.at_origin()?.url.as_str()))
+    }
+
+    /// The item the item keys act on, if this device could not merge it and is not trying to now.
+    pub fn failed_merge(&self) -> Option<TaskId> {
+        let item = self.item_subject()?;
+        let failed = self.snapshot.waiting.iter().any(|entry| {
+            matches!(
+                entry,
+                InboxEntry::Notice { item: failed, kind: InboxKind::CannotMerge, .. }
+                    if failed.id == item
+            )
+        });
+        let being_tried = self
+            .snapshot
+            .merging
+            .iter()
+            .any(|entry| entry.item.id == item && entry.at_origin().is_none());
+        (failed && !being_tried).then_some(item)
     }
 
     /// A point in time as the principal reads it: `2026-11-04 14:03 (2h05m ago)`, in their time

@@ -15,7 +15,7 @@ use crate::dashboard::hint::{
     ALLOW, ANSWER, ANSWER_IN_EDITOR, ARCHIVE, BACK, CHANGE, CHANGE_FILTER, CLEAR_FILTER, COMMENT,
     DENY, DIFF, DROP, EDIT, EDIT_MARKED, EXTEND, FILE, FILTER, FOLD, FOLLOW, FULL, GROUP, Hint,
     ITEM, JUMP_BACK, KEYS, MARK, MARK_OVER, MARK_READ, MOVE, MOVE_MARKED, NEW_ITEM, NEXT_SESSION,
-    OPEN, OPEN_DIFF, OPEN_SESSION, PAGER, PRIORITY, PULL_REQUEST, READINESS, REVIEW,
+    OPEN, OPEN_DIFF, OPEN_SESSION, PAGER, PRIORITY, PULL_REQUEST, READINESS, RETRY_MERGE, REVIEW,
     REVIEW_IN_DIFF, SCROLL, SELECT, UNMARK, UNSELECT, WORK_AT,
 };
 use crate::dashboard::snapshot::Detail;
@@ -557,6 +557,9 @@ fn hints(app: &App) -> Vec<Hint> {
                 answers.push(*key);
             }
         }
+    }
+    if app.marked_items().is_empty() && app.failed_merge().is_some() {
+        answers.push(RETRY_MERGE);
     }
     let mut acts: Vec<Hint> = Vec::new();
     if app.selected_unread().is_some() {

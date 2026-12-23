@@ -1,12 +1,15 @@
 //! Dashboard tests: the approved work in the merge, on the Now tab and on its item.
 
 use super::support::*;
-use crate::dashboard::app::{App, NowRow};
-use crate::dashboard::snapshot::{Detail, InView, MergingEntry, Snapshot, Sources, Wanted};
+use crate::dashboard::app::{App, Effect, NowRow};
+use crate::dashboard::snapshot::{
+    Detail, InView, InboxEntry, MergingEntry, Snapshot, Sources, Wanted,
+};
 use crate::view::MergingView;
 use jiff::tz::TimeZone;
 use ratatui::crossterm::event::KeyCode;
 use wf_core::id::{HashId, TaskId};
+use wf_core::inbox::InboxKind;
 use wf_core::item::TaskState;
 use wf_core::name::CommandName;
 use wf_core::testing::*;
@@ -84,6 +87,43 @@ fn enter_on_a_merge_opens_its_item() {
     assert_eq!(app.now.selection.get(), Some(&NowRow::Merging(parse)));
     press(&mut app, KeyCode::Enter);
     assert_eq!(app.wanted().detail, Some(Detail::Item(parse)));
+}
+
+#[test]
+fn t_tries_a_merge_that_failed_and_shows_only_where_it_does_something() {
+    let parse = item(1, "Parse config lazily");
+    let failed = |merging| Snapshot {
+        waiting: vec![InboxEntry::Notice {
+            item: parse.clone(),
+            kind: InboxKind::CannotMerge,
+            what: "the agent is locked".to_owned(),
+        }],
+        merging,
+        ..snapshot()
+    };
+    let mut app = App::new(failed(Vec::new()), TimeZone::UTC);
+    app.resize(120, 40);
+    let retry = Some(Effect::RetryMerge { item: parse.id });
+    assert!(footer(&mut app, 120).contains("t try merge"));
+    assert_eq!(press(&mut app, KeyCode::Char('t')), retry);
+    // On the open item too.
+    press(&mut app, KeyCode::Enter);
+    assert!(footer(&mut app, 120).contains("t try merge"));
+    assert_eq!(press(&mut app, KeyCode::Char('t')), retry);
+
+    // While it is tried, there is nothing to try.
+    app.refresh(failed(vec![MergingEntry {
+        item: parse.clone(),
+        merging: MergingView::Merging,
+    }]));
+    assert!(!footer(&mut app, 120).contains("try merge"));
+    assert_eq!(press(&mut app, KeyCode::Char('t')), None);
+
+    // Nor on an item whose merge did not fail.
+    let mut app = App::new(snapshot(), TimeZone::UTC);
+    app.resize(120, 40);
+    assert!(!footer(&mut app, 120).contains("try merge"));
+    assert_eq!(press(&mut app, KeyCode::Char('t')), None);
 }
 
 #[test]

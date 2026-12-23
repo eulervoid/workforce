@@ -1580,7 +1580,8 @@ approved work, it shows as `merging` (section 8).
   `wf task show`, the dashboard and a notification say what failed and when it is tried again. It
   is kept by the daemon of the device, not in the log, which grows by nothing while it fails. The
   first retry is 10 s after the failure, each after it waits twice as long, up to 10 min, and a new
-  reviewed commit starts over; a failure does not start the retry by itself. A reviewed commit that
+  reviewed commit starts over; a failure does not start the retry by itself. The principal, never a
+  session, can have it tried at once: `t` in the dashboard, on the item. A reviewed commit that
   already landed only moves the task to done.
 * What the daemon says about merging a task (that it cannot be merged and why, that the target
   kept moving, that the target shares no history with the tip) is said once for the task, the

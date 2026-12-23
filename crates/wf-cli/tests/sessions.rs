@@ -26,6 +26,7 @@ use wf_vcs::testing::{FakeForge, git_in, init_repository, set_identity};
 
 mod common;
 
+use common::terminal::AtTerminal;
 use common::{BackgroundDaemon, DaemonLog, LOG_TAIL, Sandbox, comments, fake_agent, output, short};
 
 /// A workforce in a git repository, a daemon, and agents that follow their scripts.
@@ -2862,6 +2863,85 @@ wf work submit
             .all(|entry| entry["kind"] != "cannot_merge"),
         "merged, it waits no more"
     );
+}
+
+/// Makes `bare` sign merges with a fake gpg in `directory`, which fails with what the returned
+/// file says for as long as it is there, as 1Password does while it is locked.
+fn signer_that_fails_while_locked(bare: &Path, directory: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+
+    let locked = directory.join("locked");
+    let program = directory.join("sign");
+    std::fs::write(
+        &program,
+        format!(
+            "#!/bin/sh\n\
+             if [ -e '{0}' ]; then cat '{0}' >&2; exit 1; fi\n\
+             cat >/dev/null\n\
+             printf -- '-----BEGIN PGP SIGNATURE-----\\n\\nfake\\n-----END PGP SIGNATURE-----\\n'\n\
+             printf '\\n[GNUPG:] SIG_CREATED \\n' >&2\n",
+            locked.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    git_in(bare, &["config", "commit.gpgsign", "true"]);
+    git_in(bare, &["config", "gpg.format", "openpgp"]);
+    git_in(
+        bare,
+        &["config", "gpg.program", &program.display().to_string()],
+    );
+    locked
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_in_the_dashboard_tries_a_merge_that_failed_again_at_once() {
+    let script = "\
+sh echo hi > hello.txt && git add hello.txt && git commit -q -m hello
+wf work submit
+";
+    let mut setup = World::without_daemon(&[("coder", script)]);
+    // Longer than the test runs: only the key can have the merge tried again.
+    setup.intervals.retry_merge = Duration::from_secs(60 * 60);
+    let world = setup.start_daemon().await;
+    let locked = signer_that_fails_while_locked(&world.bare(), world.wf.root.path());
+    std::fs::write(&locked, "the first reason").unwrap();
+    let item = world.wf.add(&["--title", "Add hello"]);
+    start_session(&world, &item);
+    world
+        .wait("the merge that fails", |world| {
+            inbox(world)
+                .iter()
+                .any(|entry| entry["kind"] == "cannot_merge")
+        })
+        .await;
+
+    let mut dashboard = AtTerminal::spawn(world.wf.command(&[]));
+    dashboard.wait_for("the first reason");
+    dashboard.wait_for("t try merge");
+    std::fs::write(&locked, "the second reason").unwrap();
+    dashboard.press("t");
+    dashboard.wait_for(&format!("trying to merge #{} now", short(&item)));
+    dashboard.wait_for("the second reason");
+    let entry = inbox(&world)
+        .into_iter()
+        .find(|entry| entry["kind"] == "cannot_merge")
+        .unwrap();
+    let what = entry["what"].as_str().unwrap();
+    assert!(what.contains("the second reason"), "{what}");
+    assert!(what.contains("it is tried again at "), "{what}");
+    assert!(what.contains("Failed 2 times"), "{what}");
+
+    // The key is there again once that try is over.
+    dashboard.wait_for("t try merge");
+    std::fs::remove_file(&locked).unwrap();
+    dashboard.press("t");
+    world
+        .wait("the merge", |world| world.item(&item)["state"] == "done")
+        .await;
+    dashboard.wait_until("no merge to try", |screen| {
+        !screen.contents().contains("t try merge")
+    });
 }
 
 #[tokio::test(flavor = "multi_thread")]
