@@ -87,13 +87,15 @@ impl GitCli {
             .ok()?;
         let fields: Vec<&str> = listed.split('\0').collect();
         fields
-            .chunks_exact(4)
-            .map(|fields| {
+            .as_chunks()
+            .0
+            .iter()
+            .map(|[id, author, committer, message]| {
                 Ok(WrittenCommit {
-                    id: self.oid("log", fields[0])?,
-                    author: fields[1].to_string(),
-                    committer: fields[2].to_string(),
-                    message: fields[3].trim_end().to_string(),
+                    id: self.oid("log", id)?,
+                    author: author.to_string(),
+                    committer: committer.to_string(),
+                    message: message.trim_end().to_string(),
                 })
             })
             .collect()
@@ -119,7 +121,10 @@ impl GitCli {
                 MergeTree::Clean { base, tree, .. } if tree == self.tree_of(base)? => {
                     MergeTree::Landed { commit: base }
                 }
-                made => made,
+                made @ (MergeTree::Clean { .. }
+                | MergeTree::Landed { .. }
+                | MergeTree::Conflict { .. }
+                | MergeTree::Rewritten) => made,
             }),
             Landing::Commits => {
                 match self.merge_tree(target, commit, chain)? {
@@ -365,14 +370,14 @@ mod tests {
             panic!("the work goes cleanly onto the target");
         };
         let signing = CommitSigning::Unsigned;
-        match repo
+        let landed = repo
             .git
             .land("main", base, tree, head, work, landing, &signing)
-            .unwrap()
-        {
-            MergeOutcome::Merged { commit } => commit,
-            other => panic!("not landed: {other:?}"),
-        }
+            .unwrap();
+        let MergeOutcome::Merged { commit } = landed else {
+            panic!("not landed: {landed:?}");
+        };
+        commit
     }
 
     /// `format` of each commit of `main` after `base`, the oldest first.

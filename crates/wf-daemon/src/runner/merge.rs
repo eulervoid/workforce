@@ -726,9 +726,11 @@ impl Daemon {
             }
             None => None,
         };
-        let written = written.and_then(|event| match event.content.body {
-            EventBody::Commented(commented) => Some(commented.text),
-            _ => None,
+        let written = written.and_then(|event| {
+            let EventBody::Commented(commented) = event.content.body else {
+                return None;
+            };
+            Some(commented.text)
         });
         Ok(state.squash_message(live, &item_branch(item), written.as_deref()))
     }
@@ -1246,5 +1248,197 @@ mod cannot_merge_tests {
         assert_eq!(notices(&scene, item).await.len(), 1);
         let notified = std::fs::read_to_string(&notified).unwrap();
         assert_eq!(notified.matches(&told).count(), 1, "{notified}");
+    }
+}
+#[cfg(test)]
+mod landing_tests {
+    use std::collections::BTreeSet;
+
+    use wf_core::id::{HashId, SessionId, TaskId};
+    use wf_core::item::{TaskEntry, TaskState};
+    use wf_core::policy::DEFAULT_POLICY_TOML;
+    use wf_core::session::CommitId;
+    use wf_core::testing::*;
+    use wf_vcs::testing::git_in;
+    use wf_vcs::{CommitSigning, GitCli, Landing, MergeOutcome, MergeTree, SquashAuthor};
+
+    use super::super::testing::Scene;
+    use super::{Attempt, MergeRequest};
+
+    /// Stands for the short id of the task.
+    const SHORT: &str = "task";
+
+    /// Submitted work, a commit each on `one.txt` and `two.txt`, under a policy that lands it as
+    /// `landing` says. The principal has yet to review it, so the daemon merges nothing by itself
+    /// and only the test does.
+    async fn submitted(landing: &str) -> (Scene, TaskId, SessionId, CommitId) {
+        let mut scene = Scene::new().await;
+        scene.tip_at_main().await;
+        let source = DEFAULT_POLICY_TOML.replace(
+            "mode = \"local\"",
+            &format!("mode = \"local\"\nlanding = \"{landing}\""),
+        );
+        let state = scene.state().await;
+        let fixture = &scene.fixture;
+        let set = fixture.policy_set(&state, 0, scene.clock + 1, &fixture.founder, &source);
+        let founder = scene.fixture.founder_actor();
+        scene.write(0, founder, set).await;
+        scene.repository.work("work", "one.txt", "one");
+        let worktree = scene.repository.worktree_path("work");
+        scene.repository.write(&worktree, "two.txt", "two");
+        let reviewed = scene.repository.commit(&worktree, "change two.txt");
+        scene.fetch("work", "refs/test/work");
+        let (item, session) = scene.submitted(reviewed).await;
+        (scene, item, session, reviewed)
+    }
+
+    async fn merge(scene: &Scene, item: TaskId, session: SessionId, reviewed: CommitId) {
+        let request = MergeRequest {
+            item,
+            commit: reviewed,
+            because: None,
+            attempt: Attempt::First { session },
+        };
+        scene
+            .daemon
+            .merge_item(scene.fixture.workforce(), &scene.loaded, request)
+            .await
+            .unwrap();
+    }
+
+    /// The reviewed commit, the one it landed as, and where the target was before, of each merge
+    /// of `item`.
+    async fn merges(scene: &Scene, item: TaskId) -> Vec<(CommitId, CommitId, Option<CommitId>)> {
+        let state = scene.state().await;
+        let Some(TaskEntry::Live(live)) = state.task(item) else {
+            panic!("the item is live");
+        };
+        live.merges()
+            .map(|merge| (merge.reviewed, merge.commit, merge.onto))
+            .collect()
+    }
+
+    fn landed_refs(scene: &Scene) -> String {
+        git_in(&scene.bare(), &["for-each-ref", "refs/wf/landed"])
+    }
+
+    #[tokio::test]
+    async fn commits_are_replayed_onto_a_target_that_moved_after_the_submission() {
+        let (scene, item, session, reviewed) = submitted("commits").await;
+        let pushed = scene.commit("pushed");
+        scene.push("pushed");
+        assert_eq!(scene.follow().await, Some(pushed));
+
+        merge(&scene, item, session, reviewed).await;
+        let landed = scene.main();
+        let subjects = git_in(
+            &scene.bare(),
+            &[
+                "log",
+                "--reverse",
+                "--format=%s",
+                &format!("{pushed}..main"),
+            ],
+        );
+        assert_eq!(subjects, "change one.txt\nchange two.txt");
+        assert_eq!(
+            merges(&scene, item).await,
+            [(reviewed, landed, Some(pushed))]
+        );
+        let state = scene.state().await;
+        assert_eq!(state.live_state(item), Some(TaskState::Done));
+        assert_eq!(state.target_commit(&main_branch()), Some(landed));
+        assert_eq!(landed_refs(&scene), "", "only the log names it now");
+    }
+
+    #[tokio::test]
+    async fn commits_that_conflict_with_a_target_that_moved_send_the_task_back() {
+        for landing in ["commits", "squash"] {
+            let (scene, item, session, reviewed) = submitted(landing).await;
+            let pushed = scene.repository.work("pushed", "one.txt", "other");
+            scene.fetch("pushed", "refs/heads/main");
+            assert_eq!(scene.follow().await, Some(pushed));
+
+            merge(&scene, item, session, reviewed).await;
+            assert_eq!(scene.main(), pushed);
+            assert_eq!(
+                scene.state().await.live_state(item),
+                Some(TaskState::Open),
+                "{landing}"
+            );
+            let said = scene.comments(item).await;
+            assert!(
+                said.iter()
+                    .any(|(_, text)| text.contains("conflicts in one.txt")),
+                "{said:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn work_whose_landing_lost_a_fork_lands_again_on_the_winner() {
+        for (landing, subjects) in [
+            ("commits", "change one.txt\nchange two.txt"),
+            ("squash", &*format!("Merge #{SHORT}: work")),
+        ] {
+            let (scene, item, session, reviewed) = submitted(landing).await;
+            let winner = scene.commit("winner");
+            let before = scene.main();
+            let apart = scene.written_apart(&scene.state().await, target_moved(winner, before));
+
+            merge(&scene, item, session, reviewed).await;
+            let lost = scene.main();
+            assert_eq!(merges(&scene, item).await, [(reviewed, lost, Some(before))]);
+            scene.receive(apart).await;
+            assert_eq!(scene.follow().await, Some(winner));
+            assert_eq!(scene.main(), winner);
+
+            merge(&scene, item, session, reviewed).await;
+            let landed = scene.main();
+            assert_ne!(landed, lost);
+            let range = format!("{winner}..main");
+            let log = git_in(&scene.bare(), &["log", "--reverse", "--format=%s", &range]);
+            assert_eq!(log.replace(&HashId::short(&item), SHORT), subjects);
+            let again = (reviewed, landed, Some(winner));
+            assert!(merges(&scene, item).await.contains(&again), "{landing}");
+        }
+    }
+
+    #[tokio::test]
+    async fn work_that_landed_before_the_log_said_so_does_not_land_twice() {
+        let (scene, item, session, reviewed) = submitted("squash").await;
+        // As a daemon leaves it that stops right after it moved the target.
+        let git = GitCli::open(&scene.bare()).unwrap();
+        let landing = Landing::Squash {
+            message: "Count".into(),
+            author: SquashAuthor::OfTheWork,
+        };
+        let signing = CommitSigning::Unsigned;
+        let worktree = scene.repository.worktree_path("replay");
+        let made = git
+            .landing_tree(
+                "main",
+                reviewed,
+                &BTreeSet::new(),
+                &landing,
+                &signing,
+                &worktree,
+            )
+            .unwrap();
+        let MergeTree::Clean { base, tree, head } = made else {
+            panic!("{made:?}");
+        };
+        let landed = git
+            .land("main", base, tree, head, reviewed, &landing, &signing)
+            .unwrap();
+        let MergeOutcome::Merged { commit: landed } = landed else {
+            panic!("{landed:?}");
+        };
+
+        merge(&scene, item, session, reviewed).await;
+        assert_eq!(scene.main(), landed);
+        assert_eq!(merges(&scene, item).await, [(reviewed, landed, None)]);
+        assert_eq!(scene.state().await.live_state(item), Some(TaskState::Done));
+        assert_eq!(landed_refs(&scene), "");
     }
 }
