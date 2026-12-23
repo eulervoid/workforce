@@ -13,6 +13,7 @@ use wf_core::identity::DeviceKey;
 use wf_core::inbox::{InboxEntry, InboxKind};
 use wf_core::lifecycle::OriginWait;
 use wf_core::name::HarnessName;
+use wf_core::policy::BranchName;
 use wf_core::session::{CommitId, HarnessFault};
 use wf_core::state::State;
 
@@ -32,6 +33,10 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long the origin or its forge cannot be reached before the principal is told of it: both
 /// are tried again every minute, and a short network drop is not worth a notification.
 const NETWORK_DROP: Duration = Duration::from_secs(5 * 60);
+
+/// How long the target of a task is missing before the principal is told of it: until then it may
+/// be on its way from the device or the origin that has it.
+const TARGET_ON_ITS_WAY: Duration = Duration::from_secs(60);
 
 /// How long after a start of the daemon a fault told of before it counts as still there while it
 /// is not found again: the daemon keeps faults in memory only, and finds most of them again only
@@ -55,6 +60,9 @@ enum Kept {
     Machine(MachineWide),
     OriginUnreachable,
     ForgeUnusable,
+    MissingTarget {
+        target: BranchName,
+    },
     UnrelatedTarget {
         branch: CommitId,
         tip: CommitId,
@@ -124,6 +132,9 @@ impl Waits {
             (Announced::Kept(Kept::OriginUnreachable | Kept::ForgeUnusable), Some(since_ms)) => {
                 now_ms >= since_ms.saturating_add(millis(NETWORK_DROP))
             }
+            (Announced::Kept(Kept::MissingTarget { .. }), Some(since_ms)) => {
+                now_ms >= since_ms.saturating_add(millis(TARGET_ON_ITS_WAY))
+            }
             (Announced::Inbox(_) | Announced::Kept(_), _) => true,
         }
     }
@@ -186,11 +197,12 @@ fn faults_waiting(state: &State, faults: MachineFaults) -> Vec<Waits> {
     let MachineFaults {
         out_of_space,
         harnesses,
-        unrelated_target,
+        unrelated_targets,
+        missing_targets,
         origin_unreachable,
-        rewritten_origin,
+        rewritten_origins,
         forge_unusable,
-        push_not_on_origin,
+        pushes_not_on_origin,
         cannot_merge,
         config,
     } = faults;
@@ -222,25 +234,34 @@ fn faults_waiting(state: &State, faults: MachineFaults) -> Vec<Waits> {
         let notice = kept::forge_unusable_notice(&unusable);
         Waits::fault(Kept::ForgeUnusable, notice)
     }));
-    waiting.extend(unrelated_target.map(|unrelated| {
+    waiting.extend(missing_targets.iter().map(|missing| {
+        let what = Kept::MissingTarget {
+            target: missing.target.clone(),
+        };
+        Waits {
+            since_ms: Some(missing.since_ms),
+            ..Waits::kept(what, kept::missing_target_notice(state, missing))
+        }
+    }));
+    waiting.extend(unrelated_targets.iter().map(|unrelated| {
         let what = Kept::UnrelatedTarget {
             branch: unrelated.branch,
             tip: unrelated.tip,
         };
-        Waits::kept(what, kept::unrelated_target_notice(state, &unrelated))
+        Waits::kept(what, kept::unrelated_target_notice(state, unrelated))
     }));
-    waiting.extend(rewritten_origin.map(|rewritten| {
+    waiting.extend(rewritten_origins.iter().map(|rewritten| {
         let what = Kept::RewrittenOrigin {
             origin: rewritten.origin,
             tip: rewritten.tip,
         };
-        Waits::kept(what, kept::rewritten_origin_notice(state, &rewritten))
+        Waits::kept(what, kept::rewritten_origin_notice(state, rewritten))
     }));
-    waiting.extend(push_not_on_origin.map(|push| {
+    waiting.extend(pushes_not_on_origin.iter().map(|push| {
         let what = Kept::PushNotOnOrigin {
             commit: push.commit,
         };
-        Waits::kept(what, kept::push_not_on_origin_notice(state, &push))
+        Waits::kept(what, kept::push_not_on_origin_notice(push))
     }));
     waiting.extend(cannot_merge.iter().map(|failed| {
         let what = Kept::CannotMerge {
@@ -324,6 +345,7 @@ impl Notifier {
                     Kept::Machine(MachineWide::OutOfSpace | MachineWide::Harness { .. })
                     | Kept::OriginUnreachable
                     | Kept::ForgeUnusable
+                    | Kept::MissingTarget { .. }
                     | Kept::UnrelatedTarget { .. }
                     | Kept::RewrittenOrigin { .. }
                     | Kept::PushNotOnOrigin { .. }

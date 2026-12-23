@@ -18,6 +18,7 @@ use wf_vcs::{GitCli, VcsError, item_branch, remove_agent_repository, session_dir
 
 use super::drive::run_session;
 use super::resume::{AgentSessionRecord, record_path};
+use super::target::TargetAt;
 use super::{Begin, Continued, Preparation, Run, SessionError, SetUp, Stop, blocking};
 use crate::decide::{AgentContext, DeciderRequest, Deciding, ItemContext};
 use crate::machine_config::{EnvironmentConfig, MachineConfig, PrepareConfig, SandboxConfig};
@@ -114,7 +115,10 @@ impl Daemon {
             }
             SandboxConfig::Fence(_) | SandboxConfig::Off {} | SandboxConfig::External {} => {}
         }
-        let policy = &state.policy().ok_or(SessionError::NoPolicy)?.policy;
+        let target = state
+            .target_of_id(item)
+            .ok_or(SessionError::UnknownItem(item))?
+            .to_string();
         let item_context = match state.task(item).ok_or(SessionError::UnknownItem(item))? {
             TaskEntry::Live(live) => ItemContext {
                 id: item.to_base32(),
@@ -138,7 +142,7 @@ impl Daemon {
             git_identity,
             agent_signing: machine_config.commits.agent_signing.signing(),
             item_context,
-            target: policy.merge.target.to_string(),
+            target,
             transcripts,
             prepare: machine_config.prepare.clone(),
             protocol,
@@ -202,6 +206,25 @@ impl Daemon {
             SessionRole::Review { commit: None, .. }
             | SessionRole::Supervise
             | SessionRole::Diagnose => {}
+        }
+        let needs_target = match &role {
+            SessionRole::Work
+            | SessionRole::Review {
+                commit: Some(_), ..
+            } => true,
+            SessionRole::Review { commit: None, .. }
+            | SessionRole::Supervise
+            | SessionRole::Diagnose => false,
+        };
+        if needs_target {
+            // Followed first, so that the work starts at the tip also of a target that no task
+            // needed until now.
+            let target = state
+                .target_of_id(item)
+                .ok_or(SessionError::UnknownItem(item))?;
+            if self.follow_target(workforce, loaded, target).await? == TargetAt::Missing {
+                return Err(SessionError::MissingTarget(target.clone()));
+            }
         }
         let repository = self.bare_repository(workforce);
         let git = blocking(move || GitCli::open(&repository)).await??;

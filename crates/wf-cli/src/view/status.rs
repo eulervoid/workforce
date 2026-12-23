@@ -66,8 +66,11 @@ pub struct StatusView {
     pub at_origin: Vec<AtOriginView>,
     /// The approved items this device could not merge, and why.
     pub cannot_merge: Vec<CannotMergeView>,
-    /// That the target of wf's repository shares no history with the tip the log names.
-    pub unrelated_target: Option<String>,
+    /// The targets of wf's repository that share no history with the tip the log names, one line
+    /// each.
+    pub unrelated_targets: Vec<String>,
+    /// The targets of tasks that are not there, one line each.
+    pub missing_targets: Vec<String>,
     /// How the target branch of the principal's checkout differs from wf's, if it does.
     pub checkout_target: Option<CheckoutTarget>,
 }
@@ -971,10 +974,19 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
                 what: wf_daemon::cannot_merge_what(state, failed),
             })
             .collect(),
-        unrelated_target: machine_faults
-            .unrelated_target
-            .as_ref()
-            .map(|unrelated| wf_daemon::unrelated_target_notice(state, unrelated).what),
+        unrelated_targets: machine_faults
+            .unrelated_targets
+            .iter()
+            .map(|unrelated| wf_daemon::unrelated_target_notice(state, unrelated).what)
+            .collect(),
+        missing_targets: machine_faults
+            .missing_targets
+            .iter()
+            .map(|missing| {
+                let notice = wf_daemon::missing_target_notice(state, missing);
+                format!("{}: {}", notice.title, notice.what)
+            })
+            .collect(),
         checkout_target,
     }
 }

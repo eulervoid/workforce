@@ -548,6 +548,7 @@ fn hints(app: &App) -> Vec<Hint> {
             | InboxEntry::MachineFault { .. }
             | InboxEntry::LostPush { .. }
             | InboxEntry::UnrelatedTarget { .. }
+            | InboxEntry::MissingTarget { .. }
             | InboxEntry::RewrittenOrigin { .. }
             | InboxEntry::AtOrigin { .. } => &[],
         };

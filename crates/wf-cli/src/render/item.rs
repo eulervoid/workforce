@@ -591,6 +591,7 @@ pub(super) fn notices(detail: &ItemDetail, width: Option<usize>, format: Format)
                         | InboxKind::MachineFault
                         | InboxKind::LostPush
                         | InboxKind::UnrelatedTarget
+                        | InboxKind::MissingTarget
                         | InboxKind::RewrittenOrigin
                         | InboxKind::CannotMerge => theme::error(),
                         InboxKind::Blocker

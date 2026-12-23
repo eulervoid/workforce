@@ -34,7 +34,7 @@ pub(crate) use records::SessionRecords;
 pub use resume::{copy_session_record, session_continues, session_model};
 pub(crate) use start::sandboxed_in;
 pub(crate) use submit::SubmissionChecks;
-pub(crate) use target::{TargetBranch, run_target};
+pub(crate) use target::{TargetBranches, run_targets};
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -49,6 +49,7 @@ use wf_core::id::{HashId, SessionId, TaskId, WorkforceId};
 use wf_core::identity::Actor;
 use wf_core::lifecycle::Interruption;
 use wf_core::name::{AgentName, CommandName, HarnessName};
+use wf_core::policy::BranchName;
 use wf_core::remedy::Remedy;
 use wf_core::session::{CommitId, SessionRole};
 use wf_core::state::State;
@@ -74,6 +75,10 @@ pub enum SessionError {
     Halted,
     #[error("the target is not where the log says yet")]
     TargetMoving,
+    #[error("there is no branch {0}, the target of the task, yet: `wf inbox` says what to do")]
+    MissingTarget(BranchName),
+    #[error("{0} is the target of no task that is not finished, nor the policy's")]
+    NotATarget(BranchName),
     #[error("{} is not in wf's repository", .0.short())]
     UnknownCommit(CommitId),
     #[error("{} is in the target already: there is nothing to adopt", .0.short())]
@@ -184,6 +189,8 @@ impl SessionError {
             | Self::NoPolicy
             | Self::Halted
             | Self::InTarget(_)
+            | Self::MissingTarget(_)
+            | Self::NotATarget(_)
             | Self::UnknownItem(_)
             | Self::Starting(..)
             | Self::AwaitingCommit(_)
@@ -223,6 +230,8 @@ impl SessionError {
             | Self::NoPolicy
             | Self::Halted
             | Self::TargetMoving
+            | Self::MissingTarget(_)
+            | Self::NotATarget(_)
             | Self::UnknownCommit(_)
             | Self::InTarget(_)
             | Self::AheadOfTarget(_)

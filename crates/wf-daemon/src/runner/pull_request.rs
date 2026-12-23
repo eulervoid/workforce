@@ -19,6 +19,7 @@ use wf_vcs::{Forge, ForgeError, GitCli, OriginPush, PullRequest};
 
 use super::merge::{AutoMerge, Claiming, MergeProgress, MergeStep};
 use super::origin::FETCH_ORIGIN;
+use super::target::TargetAt;
 use super::{SessionError, blocking};
 use crate::{Daemon, Loaded};
 
@@ -160,22 +161,26 @@ pub(crate) async fn run_pull_requests(
         };
         let Ok(now) = strong
             .read(&loaded, |state| {
-                let tip = state
-                    .policy()
-                    .and_then(|policy| state.target_commit(&policy.policy.merge.target));
-                (state.work_at_origin(), tip)
+                state
+                    .work_at_origin()
+                    .into_iter()
+                    .map(|work| {
+                        let target = state.target_of_id(work.item);
+                        let tip = target.and_then(|target| state.target_commit(target));
+                        (work, tip)
+                    })
+                    .collect::<Vec<_>>()
             })
             .await
         else {
             return;
         };
-        // A change of the log asks only when it changes the work or the target.
+        // A change of the log asks only when it changes the work or its target.
         if log_changed && asked_for.as_ref() == Some(&now) {
             continue;
         }
-        let (work, _) = &now;
         let mut forge_failed = None;
-        for work in work {
+        for (work, _) in &now {
             match strong.follow_pull_request(workforce, &loaded, *work).await {
                 Ok(()) => {}
                 Err(SessionError::Forge(error)) => {
@@ -190,7 +195,7 @@ pub(crate) async fn run_pull_requests(
         }
         loaded
             .pull_requests
-            .retain(|item| work.iter().any(|work| work.item == item));
+            .retain(|item| now.iter().any(|(work, _)| work.item == item));
         match forge_failed {
             Some(what) => strong.faults.note_forge_unusable(workforce, what),
             None => strong.faults.forge_usable(workforce),
@@ -227,12 +232,15 @@ impl Daemon {
             return Ok(());
         };
         let (repository, auto_merge) = (repository.clone(), *auto_merge);
-        let target_branch = policy.merge.target.clone();
+        let OriginWork { item, commit } = work;
+        let target_branch = state
+            .target_of_id(item)
+            .ok_or(SessionError::UnknownItem(item))?
+            .clone();
         let target = target_branch.to_string();
         let tip = state.target_commit(&target_branch);
         let principal = self.principal_of_device(&state)?;
         drop(state);
-        let OriginWork { item, commit } = work;
         // Another device that is there holds it: it follows the pull request.
         if !self
             .hold_merge(workforce, loaded, principal, item, commit, Claiming::Claim)
@@ -292,6 +300,15 @@ impl Daemon {
         match after {
             AfterPullRequest::Nothing => {}
             AfterPullRequest::Open => {
+                // The origin has no such branch to open it into: the inbox says so, and the next
+                // pass looks again.
+                if self
+                    .follow_target(workforce, loaded, &target_branch)
+                    .await?
+                    == TargetAt::Missing
+                {
+                    return Ok(());
+                }
                 if push().await? == OriginPush::Rejected {
                     not_pushed().await?;
                     return Ok(());
@@ -511,6 +528,7 @@ mod tests {
     use wf_core::testing::*;
     use wf_vcs::testing::{FakeForge, OpenedPullRequest, git_in};
 
+    use super::super::target::TargetAt;
     use super::super::testing::Scene;
 
     /// A daemon in merge mode `origin`, with a bare copy of the repository as the origin and a
@@ -751,6 +769,63 @@ mod tests {
                 .all(|(kind, _)| *kind != CommentKind::CheckFailure),
             "no check runs at the merge"
         );
+    }
+
+    #[tokio::test]
+    async fn a_pull_request_goes_into_the_target_of_its_task_and_finishes_with_its_merge_there() {
+        let mut origin = AtOrigin::new().await;
+        let release = origin.scene.commit("release");
+        origin
+            .scene
+            .move_at_origin(&origin.origin, "release", "release");
+        let reviewed = origin.scene.commit_on(release, "fix");
+        git_in(
+            &origin.scene.repository.directory(),
+            &[
+                "fetch",
+                "--quiet",
+                &origin.scene.bare().display().to_string(),
+                "refs/test/fix:refs/heads/fix",
+            ],
+        );
+        let created = into_target(create("fix"), "release");
+        let (item, _) = origin.scene.submitted_as(created, reviewed).await;
+        origin.scene.fetch_origin().await;
+        assert_eq!(
+            origin.scene.follow_target("release").await,
+            TargetAt::Tip { at: release },
+            "it begins where the origin has it"
+        );
+        let main = origin.scene.main();
+        origin.approve(item, reviewed).await;
+
+        let opened = origin.opened(1).await;
+        assert_eq!(opened[0].target, "release");
+        assert_eq!(opened[0].branch, branch_of(item));
+
+        // The origin merges by fast forward.
+        origin
+            .scene
+            .move_at_origin(&origin.origin, "fix", "release");
+        origin.scene.fetch_origin().await;
+        assert_eq!(
+            origin.scene.follow_target("release").await,
+            TargetAt::Tip { at: reviewed }
+        );
+        origin.forge.set_state(
+            &opened[0].pull_request,
+            PullRequestState::Merged { commit: reviewed },
+        );
+        origin.ask_forge();
+        let state = origin
+            .scene
+            .wait_for("the item is done", |state| {
+                state.live_state(item) == Some(TaskState::Done)
+            })
+            .await;
+        assert_eq!(state.target_commit(&branch("release")), Some(reviewed));
+        assert_eq!(state.target_commit(&main_branch()), Some(main));
+        assert_eq!(origin.scene.main(), main);
     }
 
     #[tokio::test]

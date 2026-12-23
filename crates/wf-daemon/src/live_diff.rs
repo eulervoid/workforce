@@ -22,8 +22,8 @@ use crate::{Daemon, StorageClosed};
 pub enum LiveDiffError {
     #[error("workforce {0} is not loaded")]
     NotLoaded(WorkforceId),
-    #[error("the workforce has no policy, so there is no target to compare against")]
-    NoPolicy,
+    #[error("there is no item #{}, so there is no target to compare against", .0.short())]
+    UnknownItem(TaskId),
     #[error("session {} is not known here", .0.short())]
     UnknownSession(SessionId),
     #[error(transparent)]
@@ -36,10 +36,9 @@ pub enum LiveDiffError {
     Task(#[source] tokio::task::JoinError),
 }
 
-pub(crate) fn target_of(state: &State) -> Option<String> {
-    state
-        .policy()
-        .map(|config| config.policy.merge.target.to_string())
+/// The target the work of `item` is compared against.
+pub(crate) fn target_of(state: &State, item: TaskId) -> Option<String> {
+    state.target_of_id(item).map(ToString::to_string)
 }
 
 impl Daemon {
@@ -63,10 +62,10 @@ impl Daemon {
                 let session = state
                     .holder(item, &SessionRole::Work)
                     .map(|session| session.id());
-                (target_of(state), session)
+                (target_of(state, item), session)
             })
             .await?;
-        let target = target.ok_or(LiveDiffError::NoPolicy)?;
+        let target = target.ok_or(LiveDiffError::UnknownItem(item))?;
         self.ensure_bare_repository(workforce, &loaded.storage)
             .await;
         let workforce_directory = self.workforce_directory(workforce);
@@ -97,10 +96,10 @@ impl Daemon {
                 let ours = state
                     .session(at.session())
                     .is_some_and(|session| session.device() == here && session.task() == item);
-                (target_of(state), ours)
+                (target_of(state, item), ours)
             })
             .await?;
-        let target = target.ok_or(LiveDiffError::NoPolicy)?;
+        let target = target.ok_or(LiveDiffError::UnknownItem(item))?;
         if !ours {
             return Ok(DiffAnswer::NotHere);
         }

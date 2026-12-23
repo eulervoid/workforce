@@ -560,6 +560,7 @@ pub(super) fn waiting_lines(app: &App, entry: &InboxEntry, row: RowLines) -> Vec
         InboxEntry::MachineFault { title, notice } => fault_lines(title, &notice.what(), row),
         InboxEntry::LostPush { title, what, .. }
         | InboxEntry::UnrelatedTarget { title, what, .. }
+        | InboxEntry::MissingTarget { title, what, .. }
         | InboxEntry::RewrittenOrigin { title, what, .. } => fault_lines(title, what, row),
     }
 }

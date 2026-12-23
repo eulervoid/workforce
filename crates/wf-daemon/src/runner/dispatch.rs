@@ -338,7 +338,7 @@ async fn dispatch_once(
         .filter(|(_, harness)| !daemon.faults.holds(harness, now_ms))
         .map(|(agent, _)| agent)
         .collect();
-    // Items that wait for a commit to arrive; the next pass looks again.
+    // Items that wait for a commit to arrive or for their target; the next pass looks again.
     let mut waiting = BTreeSet::new();
     for agent in agents {
         loop {
@@ -388,6 +388,9 @@ async fn dispatch_once(
                     item.short(),
                     commit.short()
                 );
+                waiting.insert(item);
+            } else if let Err(SessionError::MissingTarget(_)) = &started {
+                // The inbox says so. The pass after the target came starts it.
                 waiting.insert(item);
             } else if let Err(error) = started {
                 daemon.faults.note_space(

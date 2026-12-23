@@ -95,8 +95,8 @@ pub fn status(view: &StatusView) -> String {
             failed.what
         );
     }
-    if let Some(unrelated) = &view.unrelated_target {
-        let _ = writeln!(out, "! {unrelated}");
+    for target in view.unrelated_targets.iter().chain(&view.missing_targets) {
+        let _ = writeln!(out, "! {target}");
     }
     for flag in &view.flagged {
         let _ = writeln!(out, "! {flag}");
@@ -215,7 +215,8 @@ mod tests {
             awaiting_commits: Vec::new(),
             at_origin: Vec::new(),
             cannot_merge: Vec::new(),
-            unrelated_target: None,
+            unrelated_targets: Vec::new(),
+            missing_targets: Vec::new(),
             checkout_target: None,
         }
     }

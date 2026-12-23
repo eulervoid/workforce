@@ -10,6 +10,7 @@ use wf_core::id::{BundleId, CommentId, EventId, HashId, ItemId, SessionId, TaskI
 use wf_core::identity::{Actor, AgentId, DeviceKey, DeviceSigner, PrincipalKey, PrincipalSigner};
 use wf_core::inbox::Unread;
 use wf_core::lifecycle::{AfterStop, Finish};
+use wf_core::policy::BranchName;
 use wf_core::remedy::Remedy;
 use wf_core::session::CommitId;
 use wf_core::state::State;
@@ -712,15 +713,19 @@ impl Workspace {
     }
 
     /// The commit the target branch is at, from the daemon.
-    pub fn target_commit(&mut self) -> anyhow::Result<CommitId> {
+    pub fn target_commit(&mut self, item: TaskId) -> anyhow::Result<CommitId> {
         let workforce = self.workforce;
         let (client, _) = self.daemon("ask for the target")?;
-        Ok(client.target_commit(workforce)?)
+        Ok(client.target_commit(workforce, item)?)
     }
 
-    /// Takes `revision` of wf's repository, a rewrite of the target, as the target; returns the
+    /// Takes `revision` of wf's repository, a rewrite of `target`, as where that is; returns the
     /// commit it names.
-    pub fn adopt_target(&mut self, revision: &str) -> anyhow::Result<CommitId> {
+    pub fn adopt_target(
+        &mut self,
+        target: &BranchName,
+        revision: &str,
+    ) -> anyhow::Result<CommitId> {
         let workforce = self.workforce;
         // Only the daemon writes the move, so without one nothing else is worth looking at.
         self.daemon("adopt a rewrite of the target")?;
@@ -734,7 +739,7 @@ impl Workspace {
             ));
         };
         let (client, state) = self.daemon("adopt a rewrite of the target")?;
-        client.adopt_target(workforce, commit)?;
+        client.adopt_target(workforce, target.clone(), commit)?;
         *state = client.state(workforce)?;
         Ok(commit)
     }

@@ -335,6 +335,8 @@ fn a_text_that_could_not_be_sent_is_kept_until_it_is() {
 #[test]
 fn answering_a_blocker_that_was_resolved_meanwhile_says_so_and_keeps_the_answer() {
     let sandbox = Sandbox::new();
+    // With a commit, so that the blocker alone waits, and not also a target that is missing.
+    wf_vcs::testing::init_repository(&sandbox.repository);
     sandbox.run(&["init", "--name", "demo"]);
     let _daemon = BackgroundDaemon(&sandbox);
     let item = sandbox.add(&["--title", "Parse lazily"]);

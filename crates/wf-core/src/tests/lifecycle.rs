@@ -1212,6 +1212,17 @@ fn a_submission_with_something_untold_says_what_it_is() {
 }
 
 #[test]
+fn the_brief_names_the_target_of_its_task() {
+    use crate::brief::Brief;
+    let mut scene = Scene::new();
+    let texts = Texts(Default::default());
+    let task = scene.item(into_target(create("work"), "release"));
+    let session = scene.start(task);
+    let brief = Brief::of(&scene.state, session, &texts).unwrap().render();
+    assert!(brief.contains("started from `release`"), "{brief}");
+}
+
+#[test]
 fn the_brief_lists_the_mentions_of_the_agent_elsewhere() {
     use crate::brief::Brief;
     let mut scene = Scene::new();

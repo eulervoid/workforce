@@ -10,8 +10,8 @@ use wf_daemon::machine_config::Notice;
 use wf_daemon::proto::HeldPermission;
 use wf_daemon::{
     FaultNotice, MachineFaults, MergeProgress, Said, cannot_merge_notice, lost_push_notice,
-    machine_fault_notices, push_not_on_origin_notice, rewritten_origin_notice,
-    unrelated_target_notice,
+    machine_fault_notices, missing_target_notice, push_not_on_origin_notice,
+    rewritten_origin_notice, unrelated_target_notice,
 };
 
 #[derive(Serialize)]
@@ -93,9 +93,9 @@ pub fn inbox_views(state: &State, own: DeviceKey, kept: DaemonKept) -> Vec<Inbox
     );
     entries.extend(
         machine_faults
-            .push_not_on_origin
+            .pushes_not_on_origin
             .iter()
-            .map(|push| push_not_on_origin_notice(state, push).into()),
+            .map(|push| push_not_on_origin_notice(push).into()),
     );
     entries.extend(held.iter().map(|request| {
         let session = state.session(request.session);
@@ -128,13 +128,19 @@ pub fn inbox_views(state: &State, own: DeviceKey, kept: DaemonKept) -> Vec<Inbox
     );
     entries.extend(
         machine_faults
-            .unrelated_target
+            .missing_targets
+            .iter()
+            .map(|missing| missing_target_notice(state, missing).into()),
+    );
+    entries.extend(
+        machine_faults
+            .unrelated_targets
             .iter()
             .map(|unrelated| unrelated_target_notice(state, unrelated).into()),
     );
     entries.extend(
         machine_faults
-            .rewritten_origin
+            .rewritten_origins
             .iter()
             .map(|rewritten| rewritten_origin_notice(state, rewritten).into()),
     );

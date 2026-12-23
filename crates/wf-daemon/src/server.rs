@@ -157,12 +157,12 @@ async fn answer_call(
         | Call::Presence
         | Call::MachineFaults
         | Call::Merges
-        | Call::AdoptTarget(_)
+        | Call::AdoptTarget { .. }
         | Call::TargetPushed
         | Call::CacheUsage
         | Call::LiveDiff { .. }
         | Call::SnapshotDiff { .. }
-        | Call::TargetCommit
+        | Call::TargetCommit(_)
         | Call::AwaitedCommits
         | Call::FollowTranscript(_)
         | Call::SnapshotChanges { .. } => daemon.workforce(workforce).await,
@@ -223,13 +223,13 @@ fn permit(caller: Caller, workforce: WorkforceId, call: &Call) -> Result<(), Fai
         | Call::Merges
         | Call::CacheUsage
         | Call::Permissions
-        | Call::TargetCommit
+        | Call::TargetCommit(_)
         | Call::AwaitedCommits
         | Call::FollowTranscript(_)
         | Call::SnapshotChanges { .. }
         | Call::EndSession { .. } => Ok(()),
         Call::Fork(_) => principals("found a fork"),
-        Call::AdoptTarget(_) => principals("adopt a rewritten target"),
+        Call::AdoptTarget { .. } => principals("adopt a rewritten target"),
         Call::TargetPushed => principals("push the target"),
         Call::Join { .. } => principals("join a workforce"),
         Call::Follow(_) => principals("follow a workforce"),
@@ -423,15 +423,15 @@ async fn call(
             merges.extend(loaded.pull_requests.progress());
             reply(merges)
         }
-        Call::AdoptTarget(commit) => {
+        Call::AdoptTarget { target, commit } => {
             daemon
-                .adopt_target(workforce, loaded, commit)
+                .adopt_target(workforce, loaded, &target, commit)
                 .await
                 .map_err(|error| Failure::of(&error))?;
             reply(())
         }
         Call::TargetPushed => {
-            loaded.target.pushed.notify_one();
+            loaded.targets.pushed.notify_one();
             reply(())
         }
         Call::CacheUsage => reply(daemon.cache_usage_of(workforce)),
@@ -476,9 +476,9 @@ async fn call(
                 .map_err(|error| Failure::of(&error))?;
             reply(copy)
         }
-        Call::TargetCommit => {
+        Call::TargetCommit(item) => {
             let commit = daemon
-                .target_commit(workforce, loaded)
+                .target_commit(workforce, loaded, item)
                 .await
                 .map_err(|error| Failure::of(&error))?;
             reply(commit)

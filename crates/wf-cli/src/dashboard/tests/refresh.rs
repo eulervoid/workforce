@@ -109,8 +109,8 @@ fn the_dashboard_waits_on_as_many_things_as_wf_status_and_shows_the_machine_faul
     use wf_core::inbox::InboxKind;
     use wf_core::testing::*;
     use wf_daemon::{
-        CannotMerge, ForgeUnusable, HarnessAtFault, MachineFaults, OriginUnreachable, OutOfSpace,
-        PushNotOnOrigin, RewrittenOrigin, UnrelatedTarget,
+        CannotMerge, ForgeUnusable, HarnessAtFault, MachineFaults, MissingTarget,
+        OriginUnreachable, OutOfSpace, PushNotOnOrigin, RewrittenOrigin, UnrelatedTarget,
     };
 
     let fixture = Fixture::new(1);
@@ -146,12 +146,17 @@ fn the_dashboard_waits_on_as_many_things_as_wf_status_and_shows_the_machine_faul
         events.push(event);
     }
     let unrelated_target = UnrelatedTarget {
+        target: main_branch(),
         branch: commit(21),
         tip: commit(11),
         since_ms: 1_000,
     };
     let faults = MachineFaults {
-        unrelated_target: Some(unrelated_target),
+        unrelated_targets: vec![unrelated_target],
+        missing_targets: vec![MissingTarget {
+            target: branch("release"),
+            since_ms: 1_000,
+        }],
         out_of_space: Some(OutOfSpace {
             since_ms: 1_000,
             what: "the event log".to_owned(),
@@ -171,20 +176,22 @@ fn the_dashboard_waits_on_as_many_things_as_wf_status_and_shows_the_machine_faul
             since_ms: 1_000,
             what: "Could not resolve host: github.com".to_owned(),
         }),
-        rewritten_origin: Some(RewrittenOrigin {
+        rewritten_origins: vec![RewrittenOrigin {
+            target: main_branch(),
             origin: commit(31),
             tip: commit(11),
             since_ms: 1_000,
-        }),
+        }],
         forge_unusable: Some(ForgeUnusable {
             since_ms: 1_000,
             what: "`gh` is not logged in to GitHub; run `gh auth login`".to_owned(),
         }),
-        push_not_on_origin: Some(PushNotOnOrigin {
+        pushes_not_on_origin: vec![PushNotOnOrigin {
+            target: main_branch(),
             commit: commit(41),
             tip: commit(11),
             since_ms: 1_000,
-        }),
+        }],
         cannot_merge: vec![CannotMerge {
             item,
             commit: commit(51),
@@ -229,7 +236,12 @@ fn the_dashboard_waits_on_as_many_things_as_wf_status_and_shows_the_machine_faul
         in_inbox,
         "the count is of the entries, none of them a mention"
     );
-    assert_eq!(snapshot.waiting.len(), 11);
+    assert_eq!(snapshot.waiting.len(), 12);
+    assert!(snapshot.waiting.iter().any(|entry| matches!(
+        entry,
+        InboxEntry::MissingTarget { target, what, .. }
+            if *target == branch("release") && what.contains("git push wf release")
+    )));
     assert!(snapshot.waiting.iter().any(|entry| matches!(
         entry,
         InboxEntry::Notice { item: held, kind: InboxKind::CannotMerge, what }

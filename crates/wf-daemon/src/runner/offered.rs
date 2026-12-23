@@ -1,4 +1,4 @@
-//! Offered reviews: work is checked against the target branch before a reviewer spends a review
+//! Offered reviews: work is checked against the target of its item before a reviewer spends a review
 //! on it, because another item may have merged since the work was submitted.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -10,7 +10,7 @@ use wf_core::identity::Actor;
 use wf_core::inbox::Stale;
 use wf_core::item::TaskState;
 use wf_core::lifecycle::MergeFailure;
-use wf_core::policy::ReviewStep;
+use wf_core::policy::{BranchName, ReviewStep};
 use wf_core::session::CommitId;
 use wf_vcs::{GitCli, MergeTree};
 
@@ -45,6 +45,7 @@ struct Offer {
     item: TaskId,
     commit: CommitId,
     step: ReviewStep,
+    target: BranchName,
     /// The open change request of the daemon that says the work stopped merging.
     stale: Option<Stale>,
     /// Where the item goes back to when its work does not merge.
@@ -65,44 +66,51 @@ impl Daemon {
         checked: &mut CheckedReviews,
     ) -> Result<(), SessionError> {
         let device = self.device();
-        let Some((target, principal, offers, chain)) = self
+        let Some((principal, offers, chains)) = self
             .read(loaded, move |state| {
-                let target = &state.policy()?.policy.merge.target;
                 let principal = state.principal_of(&device)?;
                 let offers: Vec<Offer> = state
                     .offered_reviews()
                     .into_iter()
-                    .map(|(item, commit, step)| Offer {
-                        item,
-                        commit,
-                        step,
-                        stale: state
-                            .submission(item)
-                            .and_then(|(_, submitted)| state.stale_since(item, submitted.hlc)),
-                        after_conflict: state.after_failed_merge(item, MergeFailure::Conflict),
+                    .filter_map(|(item, commit, step)| {
+                        Some(Offer {
+                            item,
+                            commit,
+                            step,
+                            target: state.target_of_id(item)?.clone(),
+                            stale: state
+                                .submission(item)
+                                .and_then(|(_, submitted)| state.stale_since(item, submitted.hlc)),
+                            after_conflict: state.after_failed_merge(item, MergeFailure::Conflict),
+                        })
                     })
                     .collect();
-                let chain = state.chain_commits(target);
-                Some((target.to_string(), principal, offers, chain))
+                let chains: BTreeMap<BranchName, BTreeSet<CommitId>> = offers
+                    .iter()
+                    .map(|offer| (offer.target.clone(), state.chain_commits(&offer.target)))
+                    .collect();
+                Some((principal, offers, chains))
             })
             .await?
         else {
             return Ok(());
         };
-        let head = {
-            let (repository, target) = (repository.to_path_buf(), target.clone());
-            blocking(move || GitCli::open(&repository)?.branch_head(&target)).await?
-        };
-        let head = match head {
-            Ok(head) => head,
-            Err(error) => {
-                tracing::warn!(
+        let mut heads = BTreeMap::new();
+        for target in chains.keys() {
+            let (repository, branch) = (repository.to_path_buf(), target.clone());
+            let head =
+                blocking(move || GitCli::open(&repository)?.branch_head(branch.as_str())).await?;
+            match head {
+                Ok(head) => {
+                    heads.insert(target.clone(), head);
+                }
+                // Reviews of work into the other targets are checked all the same.
+                Err(error) => tracing::warn!(
                     "could not check the offered reviews against {target}: {}",
                     crate::explain(&error)
-                );
-                return Ok(());
+                ),
             }
-        };
+        }
         let after_restart = std::mem::take(&mut checked.first_pass);
         let is_offered = |item: TaskId, commit: CommitId| {
             offers
@@ -119,17 +127,25 @@ impl Daemon {
             item,
             commit,
             step,
+            target,
             stale,
             after_conflict,
         } in offers
         {
+            let (Some(&head), Some(chain)) = (heads.get(&target), chains.get(&target)) else {
+                // Offered before the restart all the same, for when the target is there.
+                if after_restart && matches!(step, ReviewStep::Principal) {
+                    checked.seen.insert((item, commit));
+                }
+                continue;
+            };
             let merges = match checked.merges.get(&(item, commit)) {
                 Some((checked_head, merges)) if *checked_head == head => Ok(merges.clone()),
                 _ => {
                     let (repository, target) = (repository.to_path_buf(), target.clone());
                     let chain = chain.clone();
                     let merges = blocking(move || {
-                        GitCli::open(&repository)?.merge_tree(&target, commit, &chain)
+                        GitCli::open(&repository)?.merge_tree(target.as_str(), commit, &chain)
                     })
                     .await?;
                     if let Ok(merges) = &merges {

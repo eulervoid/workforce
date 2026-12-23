@@ -114,13 +114,10 @@ fn rebase_onto_target(workspace: &mut Workspace, session: SessionId) -> anyhow::
         .task();
     let target = workspace
         .state()
-        .policy()
-        .context("the workforce has no policy")?
-        .policy
-        .merge
-        .target
+        .target_of_id(item)
+        .context("the item is not in the log")?
         .clone();
-    let onto = workspace.target_commit()?;
+    let onto = workspace.target_commit(item)?;
     let chain = workspace.state().chain_commits(&target);
     let directory =
         wf_vcs::item_repository(&workspace.data.workforce(&workspace.workforce()), item);

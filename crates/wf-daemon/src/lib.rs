@@ -56,14 +56,14 @@ pub use data_dir::DataDir;
 pub use failure::{Failure, explain, remedy_of};
 pub use faults::{
     CannotMerge, ConfigAtFault, ConfigFault, ForgeUnusable, HarnessAtFault, MERGE_RETRY_MAX,
-    MachineFaults, OriginUnreachable, OutOfSpace, PushNotOnOrigin, RETRY_HARNESS, Retry,
-    RewrittenOrigin, UnrelatedTarget,
+    MachineFaults, MissingTarget, OriginUnreachable, OutOfSpace, PushNotOnOrigin, RETRY_HARNESS,
+    Retry, RewrittenOrigin, UnrelatedTarget,
 };
 pub use git_service::{FetchError, run_git_bridge};
 pub use kept::{
     FaultNotice, PullRequestView, Said, cannot_merge_notice, cannot_merge_what, in_review,
-    lost_push_notice, machine_fault_notices, push_not_on_origin_notice, rewritten_origin_notice,
-    unrelated_target_notice, waiting_at_origin,
+    lost_push_notice, machine_fault_notices, missing_target_notice, push_not_on_origin_notice,
+    rewritten_origin_notice, unrelated_target_notice, waiting_at_origin,
 };
 pub use open_files::raise_open_file_limit;
 pub use panics::{Panics, watch_panics};
@@ -199,7 +199,7 @@ pub(crate) struct Loaded {
     /// holds it, so it never acts on a state older than a write before it. Only the refs pass
     /// removes them.
     pub(crate) item_refs: tokio::sync::Mutex<()>,
-    pub(crate) target: runner::TargetBranch,
+    pub(crate) targets: runner::TargetBranches,
     /// For the tests: the follower of the pull requests asks the forge at once, as its next tick
     /// would.
     #[cfg(test)]
@@ -685,7 +685,7 @@ impl Daemon {
             pull_requests: runner::PullRequests::default(),
             commits: commits::Commits::default(),
             item_refs: tokio::sync::Mutex::new(()),
-            target: runner::TargetBranch::default(),
+            targets: runner::TargetBranches::default(),
             #[cfg(test)]
             ask_forge: tokio::sync::Notify::new(),
             bare: std::sync::OnceLock::new(),
@@ -700,7 +700,7 @@ impl Daemon {
             id,
             Arc::clone(&entry),
         ));
-        crate::spawn(runner::run_target(
+        crate::spawn(runner::run_targets(
             Arc::downgrade(self),
             id,
             Arc::clone(&entry),

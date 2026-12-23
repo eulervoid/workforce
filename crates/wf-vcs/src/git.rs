@@ -505,6 +505,11 @@ impl GitCli {
         self.move_branch(target, Some(from), commit)
     }
 
+    /// Makes the branch `target` at `commit`, unless it is there by now. Returns whether it made it.
+    pub fn create_target(&self, target: &str, commit: CommitId) -> Result<bool, VcsError> {
+        self.move_branch(target, None, commit)
+    }
+
     /// The commit `revision` names in this repository (a hash, a prefix of one, a branch), `None`
     /// when it names none.
     pub fn find_commit(&self, revision: &str) -> Result<Option<CommitId>, VcsError> {

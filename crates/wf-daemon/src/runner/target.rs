@@ -1,14 +1,20 @@
-//! Keeping the target branch of `<wf>/git` where the log says it is (SPEC §10). A push of the
+//! Keeping the target branches of `<wf>/git` where the log says they are (SPEC §10): the policy's
+//! and those of the tasks that are not finished, each on its own. A push of the
 //! principal is written as `TargetMoved` onto the tip the log names; the branch follows the end of
 //! the chain, forward or, after a move of this device lost a fork, back to the winner; and an item
 //! whose merge lost goes back to `review` to be merged again. A branch that shares no history with
 //! the tip is none of these: it waits for the principal, who adopts it or puts it back.
 //!
+//! The chain of the policy's target starts with its first move, as every device begins with the
+//! branch. Another target begins with a push that makes the branch on one device, which is written
+//! as a move from the pushed commit to itself, so that the others learn where it starts and make
+//! it too. A target that is nowhere yet waits for the principal, and its tasks with it.
+//!
 //! In merge mode `origin` the origin moves the target instead of the principal: a move of its
 //! target that goes on from the tip is written as `TargetMoved`, a rewrite waits for the
 //! principal, and a push to `wf` is put back and waits until the origin has it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Weak};
 
 use wf_core::claims::Presence;
@@ -25,22 +31,50 @@ use super::origin::followed_origin;
 use super::{SessionError, blocking};
 use crate::{Daemon, Loaded};
 
-/// Where this daemon last saw the target branch of `<wf>/git`. Held while the branch moves and
-/// while the event that says so is written, so that a merge of this daemon is never taken for a
-/// push, nor a push for a merge.
 #[derive(Default)]
-pub(crate) struct TargetBranch {
-    pub(super) seen: tokio::sync::Mutex<Option<CommitId>>,
-    /// Notified when a fetch of the origin's target went through, which may have moved it.
+pub(crate) struct TargetBranches {
+    /// Where this daemon last saw each target branch of `<wf>/git`. Held while a branch moves and
+    /// while the event that says so is written, so that a merge of this daemon is never taken for
+    /// a push, nor a push for a merge.
+    pub(super) seen: tokio::sync::Mutex<BTreeMap<BranchName, CommitId>>,
+    /// Which targets the origin had when each was last fetched; those not fetched yet are not here.
+    at_origin: std::sync::Mutex<BTreeMap<BranchName, FetchedTarget>>,
+    /// Notified when a fetch of the origin's targets went through, which may have moved them.
     pub(super) origin_fetched: tokio::sync::Notify,
-    /// Notified when the principal's checkout pushed the target, as `wf` says.
+    /// Notified when the principal's checkout pushed a target, as `wf` says.
     pub(crate) pushed: tokio::sync::Notify,
     /// For the tests: the heads of the log the follower last finished with.
     #[cfg(test)]
     followed: tokio::sync::watch::Sender<BTreeSet<wf_core::id::EventId>>,
 }
 
-/// Whether the target branch of `<wf>/git` is where the log says after a pass.
+impl TargetBranches {
+    /// What the last fetch of the origin found of `target`; `None` before one.
+    fn fetched_target(&self, target: &BranchName) -> Option<FetchedTarget> {
+        self.at_origin
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(target)
+            .copied()
+    }
+
+    /// Remembers what a fetch of the origin found of the targets it fetched.
+    pub(super) fn fetched(&self, found: BTreeMap<BranchName, FetchedTarget>) {
+        *self
+            .at_origin
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = found;
+    }
+}
+
+/// What the last fetch of a target of the origin found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FetchedTarget {
+    AtOrigin,
+    NotAtOrigin,
+}
+
+/// Whether a target branch of `<wf>/git` is where the log says after a pass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TargetAt {
     /// At `at`, the end of the chain, or where it was when the log names no tip yet: a merge may
@@ -52,9 +86,12 @@ pub(super) enum TargetAt {
     /// At `branch`, which shares no history with `tip`, the tip the log names. No pass changes
     /// that: a merge waits for the principal.
     Unrelated { branch: CommitId, tip: CommitId },
+    /// Not there, or in merge mode `origin` not at the origin: nothing of its tasks goes on until
+    /// the principal pushes it.
+    Missing,
 }
 
-/// What a pass does with the target branch.
+/// What a pass does with a target branch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Follow {
     /// It is where the log says, at `at`.
@@ -64,7 +101,12 @@ enum Follow {
     /// It shares no history with the tip: rewritten, or not the repository it should be. It stays
     /// where it is until the principal says.
     Unrelated { branch: CommitId, tip: CommitId },
-    /// The principal pushed, or in merge mode `origin` the origin moved: write the move.
+    /// It is nowhere this device can take it from.
+    Missing,
+    /// It is not here, and the tip of the log is: made there.
+    Creates { at: CommitId },
+    /// The principal pushed, or in merge mode `origin` the origin moved: write the move. From a
+    /// commit to itself, the target begins there.
     Record { commit: CommitId, onto: CommitId },
     /// Forward to the tip, or back to it from a move that lost a fork.
     Moves { from: CommitId, to: CommitId },
@@ -73,17 +115,17 @@ enum Follow {
     PutsBack { push: CommitId, tip: CommitId },
 }
 
-/// What moves the target besides the merges of the workforce, as `[merge] mode` says.
+/// What moves the targets besides the merges of the workforce, as `[merge] mode` says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mover {
     /// `local`: the principal, who pushes to `wf`.
     Principal,
-    /// `origin`: the origin, whose target this device fetches if `fetches`. A push to `wf` is
+    /// `origin`: the origin, whose targets this device fetches if `fetches`. A push to `wf` is
     /// not taken.
     Origin { fetches: bool },
 }
 
-/// What a pass finds of the origin's target.
+/// What a pass finds of a target of the origin.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum OriginAt {
     /// Not followed: merge mode `local`, a device that does not fetch it, or nothing fetched yet.
@@ -108,11 +150,26 @@ struct Pass {
     push_landed: bool,
 }
 
+/// Which target a branch is, which says how its chain begins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Beginning {
+    /// The policy's: every device begins with the branch, and the first move starts the chain.
+    WithTheWorkforce,
+    /// Another one: a move onto itself says where it begins.
+    WithItsPush,
+}
+
 /// What a pass reads from the log.
 struct Reading {
     target: BranchName,
+    beginning: Beginning,
+    /// Whether a task that is not finished has this target.
+    needed: bool,
+    /// What the last fetch of the origin found of it, in merge mode `origin` once it was fetched.
+    fetched: Option<FetchedTarget>,
     tip: Option<CommitId>,
-    /// Every commit a move of the target left or made, on the chain or not.
+    /// Every commit a move of the target left or made, on the chain or not. Not where it began on
+    /// a device: a branch still there, ahead of where another device began it, is a push.
     been_at: BTreeSet<CommitId>,
     principal: Option<PrincipalKey>,
     /// The items whose merge lost a fork that this device sends back, with that merge.
@@ -129,7 +186,14 @@ fn mover(state: &State, own: DeviceKey) -> Option<Mover> {
     })
 }
 
-fn read(state: &State, own: DeviceKey, presence: &Presence, now_ms: u64) -> Option<Reading> {
+fn read(
+    state: &State,
+    target: BranchName,
+    fetched: Option<FetchedTarget>,
+    own: DeviceKey,
+    presence: &Presence,
+    now_ms: u64,
+) -> Option<Reading> {
     let policy = &state.policy()?.policy;
     let lost_merges = state
         .lost_merges(own, presence, now_ms)
@@ -143,15 +207,23 @@ fn read(state: &State, own: DeviceKey, presence: &Presence, now_ms: u64) -> Opti
         })
         .collect();
     Some(Reading {
-        target: policy.merge.target.clone(),
-        tip: state.target_commit(&policy.merge.target),
+        beginning: if policy.merge.target == target {
+            Beginning::WithTheWorkforce
+        } else {
+            Beginning::WithItsPush
+        },
+        needed: state.is_needed(&target),
+        fetched,
+        tip: state.target_commit(&target),
         been_at: state
-            .target_moves(&policy.merge.target)
+            .target_moves(&target)
+            .filter(|step| step.commit != step.onto)
             .flat_map(|step| [step.commit, step.onto])
             .collect(),
         principal: state.principal_of(&own),
         lost_merges,
         mover: mover(state, own)?,
+        target,
     })
 }
 
@@ -164,16 +236,30 @@ fn decide(
     waiting_push: Option<CommitId>,
 ) -> Result<Pass, VcsError> {
     let branch = match git.branch_head(reading.target.as_str()) {
-        Ok(branch) => branch,
-        Err(VcsError::NoBranch(_)) => {
-            return Ok(Pass {
-                branch: None,
-                follow: Follow::Waits,
-                origin: OriginAt::Waits,
-                push_landed: false,
-            });
-        }
+        Ok(branch) => Some(branch),
+        Err(VcsError::NoBranch(_)) => None,
         Err(error) => return Err(error),
+    };
+    let without_origin = |follow| Pass {
+        branch,
+        follow,
+        origin: OriginAt::Waits,
+        push_landed: false,
+    };
+    let follows_origin = reading.mover == Mover::Origin { fetches: true };
+    let begins =
+        reading.tip.is_none() && (branch.is_none() || reading.beginning == Beginning::WithItsPush);
+    if follows_origin && reading.fetched == Some(FetchedTarget::NotAtOrigin) {
+        return Ok(without_origin(Follow::Missing));
+    }
+    if begins {
+        return Ok(without_origin(begin(git, reading, branch)?));
+    }
+    let Some(branch) = branch else {
+        return Ok(without_origin(match reading.tip {
+            Some(tip) if git.has_commit(tip)? => Follow::Creates { at: tip },
+            Some(_) | None => Follow::Waits,
+        }));
     };
     // Where the target is, as far as this device can compare: the tip, once it is here, or the
     // branch while the log names none.
@@ -247,6 +333,30 @@ fn decide(
     })
 }
 
+/// How a target that no move of the log names begins: at the push of the principal that made the
+/// `branch`, or in merge mode `origin` where the origin has it.
+fn begin(git: &GitCli, reading: &Reading, branch: Option<CommitId>) -> Result<Follow, VcsError> {
+    let begins_at = match reading.mover {
+        Mover::Principal => branch,
+        Mover::Origin { fetches: true } => {
+            match (git.origin_branch(reading.target.as_str())?, reading.fetched) {
+                (Some(origin), _) => Some(origin),
+                (None, None) => return Ok(Follow::Waits),
+                (None, Some(_)) => None,
+            }
+        }
+        // The devices that fetch the origin say where it has it.
+        Mover::Origin { fetches: false } => None,
+    };
+    Ok(match begins_at {
+        Some(at) => Follow::Record {
+            commit: at,
+            onto: at,
+        },
+        None => Follow::Missing,
+    })
+}
+
 /// Where the origin's target is, as last fetched, against `here`, the target as the log has it.
 fn origin_at(git: &GitCli, target: &str, here: CommitId) -> Result<OriginAt, VcsError> {
     Ok(match git.origin_branch(target)? {
@@ -272,15 +382,49 @@ fn rewrite_of(git: &GitCli, tip: CommitId, commit: CommitId) -> Result<(), Sessi
     Ok(())
 }
 
-/// What the log says of the target that a pass acts on. A change of the log that leaves it as it
+/// What the log says of the targets that a pass acts on. A change of the log that leaves it as it
 /// was needs no pass, so that not every event runs git.
-#[derive(PartialEq, Eq)]
+#[derive(Default, PartialEq, Eq)]
 struct Watched {
-    target: Option<BranchName>,
-    tip: Option<CommitId>,
-    moves: usize,
+    targets: BTreeMap<BranchName, WatchedTarget>,
     lost_merges: Vec<TaskId>,
     mover: Option<Mover>,
+}
+
+#[derive(PartialEq, Eq)]
+struct WatchedTarget {
+    beginning: Beginning,
+    needed: bool,
+    tip: Option<CommitId>,
+    moves: usize,
+}
+
+impl Watched {
+    fn of(state: &State, own: DeviceKey, presence: &Presence, now_ms: u64) -> Self {
+        let policy_target = state.policy().map(|policy| &policy.policy.merge.target);
+        let targets = state
+            .targets_in_use()
+            .into_iter()
+            .map(|target| {
+                let watched = WatchedTarget {
+                    beginning: if policy_target == Some(target) {
+                        Beginning::WithTheWorkforce
+                    } else {
+                        Beginning::WithItsPush
+                    },
+                    needed: state.is_needed(target),
+                    tip: state.target_commit(target),
+                    moves: state.target_moves(target).count(),
+                };
+                (target.clone(), watched)
+            })
+            .collect();
+        Self {
+            targets,
+            lost_merges: state.lost_merges(own, presence, now_ms),
+            mover: mover(state, own),
+        }
+    }
 }
 
 /// What woke the follower.
@@ -292,11 +436,12 @@ enum Woke {
     Pushed,
 }
 
-/// Follows the target of a workforce for as long as the daemon runs and its storage does: when
-/// what the log says of it changes, when commits arrived, when `wf` pushed it, and when the branch
-/// moved, a push that nothing announces. For that it reads the files of the branch every
-/// [`Intervals::look_for_pushes`](crate::Intervals), and runs git only when they say it moved.
-pub(crate) async fn run_target(daemon: Weak<Daemon>, workforce: WorkforceId, loaded: Arc<Loaded>) {
+/// Follows the targets of a workforce for as long as the daemon runs and its storage does: when
+/// what the log says of them changes, when commits arrived, when `wf` pushed one, and when a branch
+/// moved, a push that nothing announces. For that it reads the files of the branches every
+/// [`Intervals::look_for_pushes`](crate::Intervals), and runs git only when they say one moved.
+/// Each target is followed on its own: one that cannot be holds up no other.
+pub(crate) async fn run_targets(daemon: Weak<Daemon>, workforce: WorkforceId, loaded: Arc<Loaded>) {
     let Some((mut halted, intervals)) = daemon
         .upgrade()
         .map(|strong| (strong.halted.subscribe(), strong.launch.intervals))
@@ -305,10 +450,10 @@ pub(crate) async fn run_target(daemon: Weak<Daemon>, workforce: WorkforceId, loa
     };
     let mut heads = loaded.storage.watch_heads();
     let mut arrived = loaded.commits.arrived.subscribe();
-    let mut watched = None;
-    // The branch as its files said before the last pass that left it at the tip; `None` when the
-    // last pass did not, so that the next look runs one.
-    let mut followed_from = None;
+    let mut watched = Watched::default();
+    // Each branch as its files said before the last pass that settled it, `None` for one that is
+    // missing. A branch whose last pass did not is not here, so that the next look runs one.
+    let mut followed_from: BTreeMap<BranchName, Option<CommitId>> = BTreeMap::new();
     // Ticks however often the log changes; the first tick is at once.
     let mut look_for_pushes = tokio::time::interval(intervals.look_for_pushes);
     look_for_pushes.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -324,8 +469,8 @@ pub(crate) async fn run_target(daemon: Weak<Daemon>, workforce: WorkforceId, loa
             () = async { let _ = halted.wait_for(|halted| *halted).await; } => return,
             _ = arrived.changed() => Woke::CommitsArrived,
             _ = look_for_pushes.tick() => Woke::LookForPushes,
-            () = loaded.target.origin_fetched.notified() => Woke::OriginFetched,
-            () = loaded.target.pushed.notified() => Woke::Pushed,
+            () = loaded.targets.origin_fetched.notified() => Woke::OriginFetched,
+            () = loaded.targets.pushed.notified() => Woke::Pushed,
         };
         let Some(strong) = daemon.upgrade() else {
             return;
@@ -337,107 +482,132 @@ pub(crate) async fn run_target(daemon: Weak<Daemon>, workforce: WorkforceId, loa
         let (presence, now_ms) = strong.presence_now();
         let now = strong
             .read(&loaded, move |state| {
-                let target = state.policy().map(|policy| &policy.policy.merge.target);
-                Watched {
-                    target: target.cloned(),
-                    tip: target.and_then(|target| state.target_commit(target)),
-                    moves: target.map_or(0, |target| state.target_moves(target).count()),
-                    lost_merges: state.lost_merges(own, &presence, now_ms),
-                    mover: mover(state, own),
-                }
+                Watched::of(state, own, &presence, now_ms)
             })
             .await
-            .ok();
-        let branch = branch_from_files(&loaded, now.as_ref()).await;
-        let due = match woke {
-            Woke::LogChanged => false,
-            // The tip may be what arrived, the origin may have moved, or the principal pushed.
+            .unwrap_or_default();
+        let targets: BTreeSet<BranchName> = now.targets.keys().cloned().collect();
+        strong.faults.retain_targets(workforce, &targets);
+        followed_from.retain(|target, _| targets.contains(target));
+        let branches = branches_from_files(&loaded, targets).await;
+        let all_due = match woke {
+            Woke::LogChanged | Woke::LookForPushes => false,
+            // A tip may be what arrived, the origin may have moved, or the principal pushed.
             Woke::CommitsArrived | Woke::OriginFetched | Woke::Pushed => true,
-            Woke::LookForPushes => branch.is_none() || branch != followed_from,
-        };
-        if due || now != watched {
-            watched = now;
-            followed_from = match strong.follow_target(workforce, &loaded).await {
+        } || now.lost_merges != watched.lost_merges
+            || now.mover != watched.mover;
+        for (target, says) in &now.targets {
+            let branch = branches.get(target).copied();
+            let moved =
+                matches!(woke, Woke::LookForPushes) && followed_from.get(target) != Some(&branch);
+            if !all_due && !moved && watched.targets.get(target) == Some(says) {
+                continue;
+            }
+            let settled = match strong.follow_target(workforce, &loaded, target).await {
                 // Only a change of the branch or of the log changes what a pass finds.
-                Ok(TargetAt::Tip { .. } | TargetAt::Unrelated { .. }) => branch,
-                Ok(TargetAt::Elsewhere) => None,
+                Ok(TargetAt::Tip { .. } | TargetAt::Unrelated { .. }) => branch.is_some(),
+                Ok(TargetAt::Missing) => true,
+                Ok(TargetAt::Elsewhere) => false,
                 Err(error) => {
-                    tracing::warn!(
-                        "could not follow the target branch: {}",
-                        crate::explain(&error)
-                    );
-                    None
+                    tracing::warn!("could not follow {target}: {}", crate::explain(&error));
+                    false
                 }
             };
+            if settled {
+                followed_from.insert(target.clone(), branch);
+            } else {
+                followed_from.remove(target);
+            }
         }
+        watched = now;
         #[cfg(test)]
-        loaded.target.followed.send_replace(reading);
+        loaded.targets.followed.send_replace(reading);
         drop(strong);
     }
 }
 
-/// Where the target branch is, as its files in `<wf>/git` say without git. `None` when they do not
-/// tell, or the repository has not been opened yet.
-async fn branch_from_files(loaded: &Loaded, watched: Option<&Watched>) -> Option<CommitId> {
-    let git = loaded.bare.get()?.clone();
-    let target = watched?.target.clone()?;
-    tokio::task::spawn_blocking(move || git.branch_head_from_files(target.as_str()))
-        .await
-        .ok()
-        .flatten()
+/// Where the branches `targets` are, as their files in `<wf>/git` say without git. One is left out
+/// when they do not tell, and all are while the repository has not been opened yet.
+async fn branches_from_files(
+    loaded: &Loaded,
+    targets: BTreeSet<BranchName>,
+) -> BTreeMap<BranchName, CommitId> {
+    let Some(git) = loaded.bare.get().cloned() else {
+        return BTreeMap::new();
+    };
+    tokio::task::spawn_blocking(move || {
+        targets
+            .into_iter()
+            .filter_map(|target| {
+                let branch = git.branch_head_from_files(target.as_str())?;
+                Some((target, branch))
+            })
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
 }
 
 impl Daemon {
-    /// One pass: writes a push of the principal as a move of the target, moves the branch to the
-    /// end of the chain, and sends the items whose merge lost a fork back to `review`.
+    /// One pass over `target`: writes a push of the principal as a move of it, moves the branch to
+    /// the end of its chain, and sends the items whose merge lost a fork back to `review`.
     pub(super) async fn follow_target(
         &self,
         workforce: WorkforceId,
         loaded: &Loaded,
+        target: &BranchName,
     ) -> Result<TargetAt, SessionError> {
         let Some(git) = self.open_bare_repository(workforce, loaded).await? else {
             return Ok(TargetAt::Elsewhere);
         };
-        let mut seen = loaded.target.seen.lock().await;
-        // A push written in the first round is settled by the log in the second.
-        let mut at = TargetAt::Elsewhere;
-        for _ in 0..2 {
-            let Some((pass, reading)) = self.look(workforce, loaded, &git, &mut seen).await? else {
+        let mut seen = loaded.targets.seen.lock().await;
+        // A move written in one round is settled by the log in the next, and a target the origin
+        // begins with has its branch made in between.
+        for _ in 0..3 {
+            let Some((pass, reading)) = self
+                .look(workforce, loaded, &git, target, &mut seen)
+                .await?
+            else {
                 return Ok(TargetAt::Elsewhere);
             };
             self.send_back_lost_merges(loaded, &reading).await?;
-            self.note_target_faults(workforce, &reading, &pass);
+            if self.note_target_faults(workforce, &reading, &pass) {
+                // Work that waited for the target starts.
+                loaded.commits.arrived.send_replace(());
+            }
             match pass.follow {
                 Follow::Stays { at } => return Ok(TargetAt::Tip { at }),
                 Follow::Waits => return Ok(TargetAt::Elsewhere),
+                Follow::Missing => return Ok(TargetAt::Missing),
+                Follow::Creates { at } => {
+                    let (git, branch) = (git.clone(), target.clone());
+                    blocking(move || git.create_target(branch.as_str(), at)).await??;
+                    seen.insert(target.clone(), at);
+                }
                 Follow::Unrelated { branch, tip } => {
                     return Ok(TargetAt::Unrelated { branch, tip });
                 }
                 Follow::Moves { from, to } => {
-                    let (git, target) = (git.clone(), reading.target.clone());
+                    let (git, branch) = (git.clone(), target.clone());
                     let moved =
-                        blocking(move || git.move_target(target.as_str(), from, to)).await??;
+                        blocking(move || git.move_target(branch.as_str(), from, to)).await??;
                     if moved {
-                        *seen = Some(to);
+                        seen.insert(target.clone(), to);
                         return Ok(TargetAt::Tip { at: to });
                     }
                     // Something moved it meanwhile, a push say: the next pass sees it.
                     return Ok(TargetAt::Elsewhere);
                 }
                 Follow::PutsBack { push, tip } => {
-                    let (git, target) = (git.clone(), reading.target.clone());
+                    let (git, branch) = (git.clone(), target.clone());
                     let moved =
-                        blocking(move || git.move_target(target.as_str(), push, tip)).await??;
+                        blocking(move || git.move_target(branch.as_str(), push, tip)).await??;
                     if !moved {
                         return Ok(TargetAt::Elsewhere);
                     }
-                    self.faults.note_push_not_on_origin(
-                        workforce,
-                        reading.target.as_str(),
-                        push,
-                        tip,
-                    );
-                    *seen = Some(tip);
+                    self.faults
+                        .note_push_not_on_origin(workforce, target, push, tip);
+                    seen.insert(target.clone(), tip);
                     return Ok(TargetAt::Tip { at: tip });
                 }
                 Follow::Record { commit, onto } => {
@@ -454,43 +624,51 @@ impl Daemon {
                         }),
                     )
                     .await?;
-                    at = TargetAt::Elsewhere;
                 }
             }
         }
-        Ok(at)
+        Ok(TargetAt::Elsewhere)
     }
 
     /// Remembers what a pass found wrong with the target and the origin, and forgets what it
-    /// found right again.
-    fn note_target_faults(&self, workforce: WorkforceId, reading: &Reading, pass: &Pass) {
+    /// found right again. Whether the target was missing and is not any more.
+    fn note_target_faults(&self, workforce: WorkforceId, reading: &Reading, pass: &Pass) -> bool {
+        let target = &reading.target;
+        let missing = pass.follow == Follow::Missing;
+        if missing && reading.needed {
+            self.faults.note_missing_target(workforce, target);
+        }
+        let found_again =
+            (!missing || !reading.needed) && self.faults.target_not_missing(workforce, target);
         match pass.follow {
             Follow::Stays { .. }
             | Follow::Waits
             | Follow::Record { .. }
             | Follow::Moves { .. }
+            | Follow::Missing
+            | Follow::Creates { .. }
             | Follow::PutsBack { .. } => {
-                self.faults
-                    .target_followed(workforce, reading.target.as_str());
+                self.faults.target_followed(workforce, target);
             }
             Follow::Unrelated { branch, tip } => {
                 self.faults
-                    .note_unrelated_target(workforce, reading.target.as_str(), branch, tip);
+                    .note_unrelated_target(workforce, target, branch, tip);
             }
         }
         match pass.origin {
             OriginAt::NotFollowed | OriginAt::Follows | OriginAt::MovedOn { .. } => {
-                self.faults.origin_followed(workforce);
+                self.faults.origin_followed(workforce, target);
             }
             OriginAt::Waits => {}
             OriginAt::Rewritten { origin, tip } => {
                 self.faults
-                    .note_rewritten_origin(workforce, reading.target.as_str(), origin, tip);
+                    .note_rewritten_origin(workforce, target, origin, tip);
             }
         }
         if pass.push_landed {
-            self.faults.push_landed(workforce);
+            self.faults.push_landed(workforce, target);
         }
+        found_again
     }
 
     /// Reads the log and the branch, and works out what a pass does. `None` without a policy.
@@ -499,44 +677,61 @@ impl Daemon {
         workforce: WorkforceId,
         loaded: &Loaded,
         git: &GitCli,
-        seen: &mut Option<CommitId>,
+        target: &BranchName,
+        seen: &mut BTreeMap<BranchName, CommitId>,
     ) -> Result<Option<(Pass, Reading)>, SessionError> {
         let own = self.device();
         let (presence, now_ms) = self.presence_now();
+        let fetched = loaded.targets.fetched_target(target);
+        let of = target.clone();
         let reading = self
-            .read(loaded, move |state| read(state, own, &presence, now_ms))
+            .read(loaded, move |state| {
+                read(state, of, fetched, own, &presence, now_ms)
+            })
             .await?;
         let Some(reading) = reading else {
             return Ok(None);
         };
-        let (pass_git, last) = (git.clone(), *seen);
-        let waiting_push = self
-            .faults
-            .push_not_on_origin(workforce)
-            .map(|push| push.commit);
+        let (pass_git, last) = (git.clone(), seen.get(target).copied());
+        let waiting_push = self.faults.push_not_on_origin(workforce, target);
         let (pass, reading) = blocking(move || {
             Ok::<_, VcsError>((decide(&pass_git, &reading, last, waiting_push)?, reading))
         })
         .await??;
-        *seen = pass.branch.or(*seen);
+        if let Some(branch) = pass.branch {
+            seen.insert(target.clone(), branch);
+        }
         Ok(Some((pass, reading)))
     }
 
-    /// The principal says that `commit`, a rewrite of the target, is right: writes it as a move
-    /// from the tip. Either the target branch shares no history with the tip and is still at
+    /// The principal says that `commit`, a rewrite of `target`, is right: writes it as a move from
+    /// the tip. Either the target branch shares no history with the tip and is still at
     /// `commit`, the one they looked at; or it is at the tip, and `commit` is in `<wf>/git` beside
     /// it, rewritten below the tip, where no pass takes it for a push.
     pub(crate) async fn adopt_target(
         &self,
         workforce: WorkforceId,
         loaded: &Loaded,
+        target: &BranchName,
         commit: CommitId,
     ) -> Result<(), SessionError> {
+        let adopted = target.clone();
+        let in_use = self
+            .read(loaded, move |state| {
+                state.targets_in_use().contains(&adopted)
+            })
+            .await?;
+        if !in_use {
+            return Err(SessionError::NotATarget(target.clone()));
+        }
         let Some(git) = self.open_bare_repository(workforce, loaded).await? else {
             return Err(SessionError::TargetMoving);
         };
-        let mut seen = loaded.target.seen.lock().await;
-        let Some((pass, reading)) = self.look(workforce, loaded, &git, &mut seen).await? else {
+        let mut seen = loaded.targets.seen.lock().await;
+        let Some((pass, reading)) = self
+            .look(workforce, loaded, &git, target, &mut seen)
+            .await?
+        else {
             return Err(SessionError::NoPolicy);
         };
         let onto = match pass.follow {
@@ -549,7 +744,9 @@ impl Daemon {
                 blocking(move || rewrite_of(&git, at, commit)).await??;
                 at
             }
+            Follow::Missing => return Err(SessionError::MissingTarget(target.clone())),
             Follow::Waits
+            | Follow::Creates { .. }
             | Follow::Record { .. }
             | Follow::Moves { .. }
             | Follow::PutsBack { .. } => {
@@ -568,7 +765,7 @@ impl Daemon {
         )
         .await?;
         drop(seen);
-        self.follow_target(workforce, loaded).await?;
+        self.follow_target(workforce, loaded, target).await?;
         Ok(())
     }
 
@@ -681,7 +878,8 @@ mod tests {
         );
         let found = scene
             .faults()
-            .rewritten_origin
+            .rewritten_origins
+            .pop()
             .expect("the principal is told");
         assert_eq!((found.origin, found.tip), (rewritten, ahead));
 
@@ -690,7 +888,7 @@ mod tests {
         let tip = state.target_tip(&main_branch()).unwrap();
         assert_eq!((tip.commit, tip.onto), (rewritten, ahead));
         assert_eq!(scene.main(), rewritten);
-        assert_eq!(scene.faults().rewritten_origin, None);
+        assert_eq!(scene.faults().rewritten_origins, []);
         assert_ne!(main, rewritten);
     }
 
@@ -706,7 +904,7 @@ mod tests {
         scene.push("pushed");
         assert_eq!(scene.follow().await, Some(main));
         assert_eq!(scene.main(), main, "put back");
-        let waiting = scene.faults().push_not_on_origin.expect("it waits");
+        let waiting = scene.faults().pushes_not_on_origin.pop().expect("it waits");
         assert_eq!((waiting.commit, waiting.tip), (pushed, main));
         let state = scene.state().await;
         assert_eq!(
@@ -720,7 +918,7 @@ mod tests {
         scene.move_origin(&origin, "pushed");
         scene.fetch_origin().await;
         assert_eq!(scene.follow().await, Some(pushed));
-        assert_eq!(scene.faults().push_not_on_origin, None);
+        assert_eq!(scene.faults().pushes_not_on_origin, []);
     }
 
     /// The fetch every device that meets `[merge] requires` runs by itself, at once when the
@@ -768,7 +966,7 @@ mod tests {
     /// target and returns it.
     async fn push_once_followed(scene: &Scene) -> CommitId {
         let now = scene.loaded.storage.watch_heads().borrow().clone();
-        let mut followed = scene.loaded.target.followed.subscribe();
+        let mut followed = scene.loaded.targets.followed.subscribe();
         followed
             .wait_for(|followed| *followed == now)
             .await
@@ -822,7 +1020,7 @@ mod tests {
         assert_eq!(scene.follow().await, Some(main));
         let pushed = push_once_followed(&scene).await;
 
-        scene.loaded.target.pushed.notify_one();
+        scene.loaded.targets.pushed.notify_one();
         written(&scene, pushed).await;
         assert_eq!(
             scene.state().await.target_tip(&main_branch()).unwrap().onto,
@@ -837,11 +1035,7 @@ mod tests {
         assert_eq!(scene.follow().await, Some(main));
         let rewritten = scene.rewrite();
 
-        let pass = scene
-            .daemon
-            .follow_target(scene.fixture.workforce(), &scene.loaded)
-            .await
-            .unwrap();
+        let pass = scene.follow_target("main").await;
         assert_eq!(
             pass,
             TargetAt::Unrelated {
@@ -1263,7 +1457,7 @@ mod tests {
         *scene.daemon.before_merge_tree.lock().unwrap() = Some(Box::new(move || {
             // The follower's pass for the last write ends first.
             let heads = loaded.storage.watch_heads().borrow().clone();
-            let mut followed = loaded.target.followed.subscribe();
+            let mut followed = loaded.targets.followed.subscribe();
             tokio::task::block_in_place(|| {
                 tokio::runtime::Handle::current().block_on(async {
                     followed
@@ -1364,13 +1558,13 @@ mod tests {
         // This device merged it, as the merge task does: holding the branch until it is written.
         let merge = scene.commit("merge");
         let loaded = Arc::clone(&scene.loaded);
-        let mut seen = loaded.target.seen.lock().await;
+        let mut seen = loaded.targets.seen.lock().await;
         scene.push("merge");
         let daemon = scene.daemon_actor();
         scene
             .write(0, daemon, merged_onto(item, reviewed, merge, main))
             .await;
-        *seen = Some(merge);
+        seen.insert(main_branch(), merge);
         drop(seen);
         scene.write(0, founder, moved(item, TaskState::Done)).await;
         assert_eq!(scene.follow().await, Some(merge));
@@ -1441,6 +1635,251 @@ mod tests {
         assert_eq!(
             scene.state().await.live_state(item),
             Some(TaskState::Review)
+        );
+    }
+
+    fn into_release(title: &str) -> EventBody {
+        into_target(create(title), "release")
+    }
+
+    fn missing(scene: &Scene) -> Vec<BranchName> {
+        let faults = scene.faults();
+        faults
+            .missing_targets
+            .into_iter()
+            .map(|missing| missing.target)
+            .collect()
+    }
+
+    /// The principal pushes `branch` of the repository to `release`.
+    fn push_release(scene: &Scene, branch: &str) {
+        scene.fetch(branch, "refs/heads/release");
+    }
+
+    #[tokio::test]
+    async fn a_target_begins_with_the_push_that_makes_it_and_later_pushes_go_on_from_there() {
+        let mut scene = Scene::new().await;
+        let main = scene.tip_at_main().await;
+        let founder = scene.fixture.founder_actor();
+        assert_eq!(scene.follow_target("release").await, TargetAt::Missing);
+        assert_eq!(missing(&scene), [], "no task needs it");
+        scene.write(0, founder, into_release("fix")).await;
+        assert_eq!(scene.follow_target("release").await, TargetAt::Missing);
+        assert_eq!(missing(&scene), [branch("release")]);
+
+        let first = scene.commit("first");
+        push_release(&scene, "first");
+        assert_eq!(
+            scene.follow_target("release").await,
+            TargetAt::Tip { at: first }
+        );
+        assert_eq!(missing(&scene), []);
+        let second = scene.commit_on(first, "second");
+        git_in(
+            &scene.bare(),
+            &["update-ref", "refs/heads/release", &second.to_string()],
+        );
+        assert_eq!(
+            scene.follow_target("release").await,
+            TargetAt::Tip { at: second }
+        );
+        let state = scene.state().await;
+        let steps: Vec<_> = state
+            .target_moves(&branch("release"))
+            .map(|step| (step.onto, step.commit))
+            .collect();
+        assert_eq!(steps.len(), 2);
+        assert!(steps.contains(&(first, first)), "it began there");
+        assert!(steps.contains(&(first, second)));
+        assert_eq!(state.target_commit(&main_branch()), Some(main));
+        assert_eq!(scene.main(), main, "the other target stays");
+    }
+
+    /// The follower itself finds the push, also of a target that had no branch when it last looked.
+    #[tokio::test]
+    async fn the_follower_sees_the_push_that_makes_a_target() {
+        let mut scene = Scene::looking(crate::Intervals {
+            look_for_pushes: Duration::from_millis(50),
+            ..crate::Intervals::default()
+        })
+        .await;
+        scene.tip_at_main().await;
+        let founder = scene.fixture.founder_actor();
+        scene.write(0, founder, into_release("fix")).await;
+        let first = scene.commit("first");
+        push_release(&scene, "first");
+        scene
+            .wait_for("the push is written", |state| {
+                state.target_commit(&branch("release")) == Some(first)
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_target_another_device_began_is_made_here_once_its_commit_arrives() {
+        let mut scene = Scene::new().await;
+        scene.tip_at_main().await;
+        let founder = scene.fixture.founder_actor();
+        scene.write(0, founder, into_release("fix")).await;
+        let first = scene.repository.work("first", "first.txt", "x\n");
+        let actor = scene.daemon_actor();
+        let began = into_target(target_moved(first, first), "release");
+        scene.write(1, actor, began).await;
+        assert_eq!(scene.follow_target("release").await, TargetAt::Elsewhere);
+        assert_eq!(missing(&scene), [], "it is on its way");
+
+        scene.fetch("first", "refs/test/first");
+        assert_eq!(
+            scene.follow_target("release").await,
+            TargetAt::Tip { at: first }
+        );
+        assert_eq!(scene.head("release"), Some(first));
+    }
+
+    /// Both devices had the branch before a task needed it, and this one is ahead.
+    #[tokio::test]
+    async fn a_branch_ahead_of_where_another_device_began_the_target_is_a_push() {
+        let mut scene = Scene::new().await;
+        scene.tip_at_main().await;
+        let first = scene.commit("first");
+        let ahead = scene.commit_on(first, "ahead");
+        let apart = scene.written_apart(
+            &scene.state().await,
+            into_target(target_moved(first, first), "release"),
+        );
+        git_in(
+            &scene.bare(),
+            &["update-ref", "refs/heads/release", &ahead.to_string()],
+        );
+        let founder = scene.fixture.founder_actor();
+        scene.write(0, founder, into_release("fix")).await;
+        assert_eq!(
+            scene.follow_target("release").await,
+            TargetAt::Tip { at: ahead }
+        );
+        scene.receive(apart).await;
+        assert_eq!(
+            scene.follow_target("release").await,
+            TargetAt::Tip { at: ahead }
+        );
+        let state = scene.state().await;
+        assert_eq!(state.target_commit(&branch("release")), Some(ahead));
+        assert!(state.lost_pushes(scene.fixture.founder.key()).is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_missing_target_holds_back_only_the_merges_into_it() {
+        let mut scene = Scene::new().await;
+        let main = scene.tip_at_main().await;
+        let fix = scene.commit("fix");
+        let (held, _) = scene.submitted_as(into_release("fix"), fix).await;
+        let work = scene.commit("work");
+        let (merged, _) = scene.submitted(work).await;
+        let state = scene
+            .wait_for("the work into main merges", |state| {
+                state.live_state(merged) == Some(TaskState::Done)
+            })
+            .await;
+        assert_eq!(state.live_state(held), Some(TaskState::Review));
+        assert_eq!(missing(&scene), [branch("release")]);
+        let merged_main = scene.main();
+
+        // Told of the push, as nothing else happens in the log.
+        git_in(
+            &scene.bare(),
+            &["update-ref", "refs/heads/release", &main.to_string()],
+        );
+        scene.loaded.targets.pushed.notify_one();
+        let state = scene
+            .wait_for("the work into release merges", |state| {
+                state.live_state(held) == Some(TaskState::Done)
+            })
+            .await;
+        let tip = state.target_tip(&branch("release")).unwrap();
+        assert_eq!(
+            (tip.onto, tip.cause),
+            (main, MoveCause::Merge { task: held })
+        );
+        assert_eq!(scene.head("release"), Some(tip.commit));
+        assert_eq!(scene.main(), merged_main, "main stays");
+        assert_eq!(state.target_commit(&main_branch()), Some(merged_main));
+        assert_eq!(missing(&scene), []);
+    }
+
+    #[tokio::test]
+    async fn a_rewrite_of_one_target_is_adopted_for_it_alone() {
+        let mut scene = Scene::new().await;
+        let main = scene.tip_at_main().await;
+        let founder = scene.fixture.founder_actor();
+        scene.write(0, founder, into_release("fix")).await;
+        let first = scene.commit("first");
+        push_release(&scene, "first");
+        scene.follow_target("release").await;
+        let rewritten = scene.rewritten();
+        git_in(
+            &scene.bare(),
+            &["update-ref", "refs/heads/release", &rewritten.to_string()],
+        );
+        assert_eq!(
+            scene.follow_target("release").await,
+            TargetAt::Unrelated {
+                branch: rewritten,
+                tip: first
+            }
+        );
+        assert_eq!(scene.follow().await, Some(main), "merges into main go on");
+        assert_eq!(scene.unrelated().unwrap().target, branch("release"));
+
+        let adopt = |target: &str| {
+            let target = branch(target);
+            let (daemon, loaded) = (Arc::clone(&scene.daemon), Arc::clone(&scene.loaded));
+            let workforce = scene.fixture.workforce();
+            async move {
+                daemon
+                    .adopt_target(workforce, &loaded, &target, rewritten)
+                    .await
+            }
+        };
+        assert!(matches!(
+            adopt("no-target").await,
+            Err(SessionError::NotATarget(_))
+        ));
+        adopt("release").await.unwrap();
+        let state = scene.state().await;
+        assert_eq!(state.target_commit(&branch("release")), Some(rewritten));
+        assert_eq!(state.target_commit(&main_branch()), Some(main));
+        assert_eq!(scene.unrelated(), None);
+    }
+
+    #[tokio::test]
+    async fn each_target_of_the_origin_is_fetched_and_one_it_lacks_is_missing() {
+        let mut scene = Scene::new().await;
+        let main = scene.tip_at_main().await;
+        let origin = scene.origin_mode(None).await;
+        let founder = scene.fixture.founder_actor();
+        scene.write(0, founder, into_release("fix")).await;
+        scene.fetch_origin().await;
+        assert_eq!(scene.follow().await, Some(main));
+        assert_eq!(scene.follow_target("release").await, TargetAt::Missing);
+        assert_eq!(missing(&scene), [branch("release")]);
+
+        let first = scene.repository.work("first", "first.txt", "x\n");
+        scene.move_at_origin(&origin, "first", "release");
+        scene.fetch_origin().await;
+        assert_eq!(
+            scene.follow_target("release").await,
+            TargetAt::Tip { at: first }
+        );
+        assert_eq!(scene.head("release"), Some(first));
+        assert_eq!(missing(&scene), []);
+
+        let main_ahead = scene.repository.work("ahead", "ahead.txt", "x\n");
+        scene.move_origin(&origin, "ahead");
+        scene.fetch_origin().await;
+        assert_eq!(scene.follow().await, Some(main_ahead));
+        assert_eq!(
+            scene.follow_target("release").await,
+            TargetAt::Tip { at: first }
         );
     }
 

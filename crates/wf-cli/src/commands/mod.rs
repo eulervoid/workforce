@@ -34,6 +34,7 @@ use wf_core::event::Event;
 use wf_core::id::{HashId, ItemId};
 use wf_core::identity::DeviceKey;
 use wf_core::name::Handle;
+use wf_core::policy::BranchName;
 use wf_core::remedy::Remedy;
 use wf_core::resign::OtherDevices;
 use wf_core::state::State;
@@ -218,8 +219,9 @@ pub fn run(cli: Cli, data: DataDir, cwd: &Path) -> anyhow::Result<()> {
         Command::Review(args) => review(json, mode, &mut open(json, movable, data, cwd)?, args),
         Command::Blame { at } => blame(json, mode, &open(json, movable, data, cwd)?, cwd, &at),
         Command::Check { names } => check(json, &open(json, movable, data, cwd)?, cwd, names),
-        Command::Target(TargetCommand::Adopt { commit }) => {
-            adopt_target(json, &mut open(json, movable, data, cwd)?, &commit)
+        Command::Target(TargetCommand::Adopt { commit, target }) => {
+            let workspace = &mut open(json, movable, data, cwd)?;
+            adopt_target(json, workspace, target, &commit)
         }
         Command::Inbox { command: None } => inbox(json, &open(json, movable, data, cwd)?),
         Command::Inbox {
@@ -291,12 +293,29 @@ pub fn run(cli: Cli, data: DataDir, cwd: &Path) -> anyhow::Result<()> {
 /// Takes a rewrite of the target as the target. The principal names the commit, so that what they
 /// looked at is what is adopted: the branch of wf's repository with no history in common with the
 /// log, or a rewrite with history in common that they pushed to another branch of `wf`.
-fn adopt_target(json: bool, workspace: &mut Workspace, revision: &str) -> anyhow::Result<()> {
-    let commit = workspace.adopt_target(revision)?;
+/// Without a `target`, it is the policy's.
+fn adopt_target(
+    json: bool,
+    workspace: &mut Workspace,
+    target: Option<BranchName>,
+    revision: &str,
+) -> anyhow::Result<()> {
+    let target = match target {
+        Some(target) => target,
+        None => workspace
+            .state()
+            .policy()
+            .context("the workforce has no policy")?
+            .policy
+            .merge
+            .target
+            .clone(),
+    };
+    let commit = workspace.adopt_target(&target, revision)?;
     emit(
         json,
         &Done {
-            message: format!("The target goes on from {}", commit.short()),
+            message: format!("{target} goes on from {}", commit.short()),
             event: None,
             session: None,
             item: None,
