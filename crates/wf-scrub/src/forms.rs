@@ -1,7 +1,6 @@
 //! Forms that gitleaks has no rule for, or one that fits files rather than transcripts.
 
 use std::collections::BTreeSet;
-use std::path::Path;
 use std::sync::LazyLock;
 
 use regex::{Captures, Regex};
@@ -145,37 +144,6 @@ pub(crate) fn emails(text: &str, published: &BTreeSet<String>) -> Vec<Found> {
                 .iter()
                 .any(|user| user.contains(&found.range.start))
         })
-        .collect()
-}
-
-/// Patterns with the user name in the path of `home` as their group: in the path as it is, and
-/// with dashes for its slashes, as harnesses name directories after a path. None for a home that is
-/// named after nobody.
-pub(crate) fn home_patterns(home: &Path) -> Vec<Regex> {
-    let (Some(parent), Some(name)) = (
-        home.parent().and_then(Path::to_str),
-        home.file_name().and_then(|name| name.to_str()),
-    ) else {
-        return Vec::new();
-    };
-    // `/root`, and homes in containers such as `/app`.
-    if parent == "/" {
-        return Vec::new();
-    }
-    let dashed = |text: &str| text.replace(|character: char| !character.is_alphanumeric(), "-");
-    let path = format!(
-        r"{}/({})(?:[^\w.-]|[.-]+(?:\W|$)|$)",
-        regex::escape(parent),
-        regex::escape(name)
-    );
-    let directory = format!(
-        r"{}-({})(?:\W|$)",
-        regex::escape(&dashed(parent)),
-        regex::escape(&dashed(name))
-    );
-    [path, directory]
-        .iter()
-        .map(|text| compiled(text))
         .collect()
 }
 

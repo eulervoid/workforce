@@ -190,30 +190,6 @@ fn an_address_is_scrubbed_unless_git_publishes_it_or_it_is_nobodys() {
 }
 
 #[test]
-fn the_user_name_is_scrubbed_in_the_path_of_the_home_directory_only() {
-    let scrubber = Scrubber::new(ScrubRules {
-        home: Some("/Users/ann".into()),
-        ..ScrubRules::default()
-    });
-    assert_eq!(
-        scrubbed(
-            &scrubber,
-            "/Users/ann/code, /Users/ann. ~/.claude/projects/-Users-ann-code"
-        ),
-        "/Users/[redacted: user name]/code, /Users/[redacted: user name]. \
-         ~/.claude/projects/-Users-[redacted: user name]-code"
-    );
-    for text in ["/Users/anna/code", "/Users/ann-marie", "@ann/coder", "ann"] {
-        assert_eq!(scrubbed(&scrubber, text), text);
-    }
-    let root = Scrubber::new(ScrubRules {
-        home: Some("/root".into()),
-        ..ScrubRules::default()
-    });
-    assert_eq!(scrubbed(&root, "/root/code"), "/root/code");
-}
-
-#[test]
 fn the_config_adds_patterns_and_exceptions() {
     let scrubber = Scrubber::new(ScrubRules {
         patterns: vec![Pattern {
@@ -258,17 +234,16 @@ fn scrubbed_text_stays_as_it_is_when_scrubbed_again() {
             kind: "value of A_TOKEN".to_string(),
             value: "0123456789".to_string(),
         }],
-        home: Some("/home/ann".into()),
         ..ScrubRules::default()
     });
     let text = format!(
         "{} {} postgres://a:0123456789@h/ postgres://a:b-c-d@h/ Authorization: Bearer abcdefgh1 \
-         /home/ann/x bob@lovelace.dev ?token=abcdefgh1",
+         bob@lovelace.dev ?token=abcdefgh1",
         github_token(),
         private_key()
     );
     let once = scrubbed(&scrubber, &text);
-    assert_eq!(once.matches("[redacted: ").count(), 8, "{once}");
+    assert_eq!(once.matches("[redacted: ").count(), 7, "{once}");
     assert_eq!(scrubbed(&scrubber, &once), once);
 }
 
@@ -291,6 +266,7 @@ fn what_agents_write_about_code_is_left_as_it_is() {
         "session k3f9ab: `WF_SESSION_TOKEN` is set, `password: String` is a field",
         "sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=",
         "toolu_01Q8nYkzJ5m7hWcVx2pR4tLb 550e8400-e29b-41d4-a716-446655440000",
+        "/Users/ann/.local/share/workforce/logs/test.log ~/.claude/projects/-Users-ann-code",
         "[redacted: github token] and -----BEGIN PRIVATE KEY----- in prose",
     ] {
         assert_eq!(plain(text), text);

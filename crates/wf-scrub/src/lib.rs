@@ -6,8 +6,7 @@
 //! 1. known values, exactly and in their usual encodings;
 //! 2. the patterns the machine config adds;
 //! 3. known forms of keys and tokens: the rules of gitleaks, private keys, URLs with credentials;
-//! 4. personal data with a form: e-mail addresses, and the user name in the path of the home
-//!    directory.
+//! 4. personal data with a form: e-mail addresses.
 //!
 //! A key without a known form, or a name in prose, is not found.
 
@@ -17,7 +16,6 @@ mod known;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
-use std::path::PathBuf;
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -35,8 +33,6 @@ pub struct ScrubRules {
     /// What is left as it is although it has a known form, is personal data or matches a pattern:
     /// whatever one of these matches from its start to its end.
     pub exceptions: Vec<Regex>,
-    /// The home directory, whose last component is a user name.
-    pub home: Option<PathBuf>,
     /// The e-mail addresses that are public already, in lowercase.
     pub published_emails: BTreeSet<String>,
 }
@@ -98,7 +94,6 @@ pub struct Scrubber {
     known: KnownValues,
     patterns: Vec<Pattern>,
     exceptions: Vec<Regex>,
-    home: Vec<Regex>,
     published_emails: BTreeSet<String>,
 }
 
@@ -114,11 +109,6 @@ impl Scrubber {
             known: KnownValues::new(&rules.known),
             patterns: rules.patterns,
             exceptions: rules.exceptions,
-            home: rules
-                .home
-                .as_deref()
-                .map(forms::home_patterns)
-                .unwrap_or_default(),
             published_emails: rules.published_emails,
         }
     }
@@ -160,11 +150,6 @@ impl Scrubber {
                 .chain(forms::credentials(text))
                 .chain(gitleaks::GITLEAKS.find(text))
                 .chain(forms::emails(text, &self.published_emails))
-                .chain(
-                    self.home
-                        .iter()
-                        .flat_map(|home| forms::matches(home, "user name", text)),
-                )
                 .filter(|found| !self.is_exception(&text[found.range.clone()])),
         );
         merge(found)
