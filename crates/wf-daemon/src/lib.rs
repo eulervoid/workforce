@@ -367,6 +367,9 @@ pub struct Daemon {
     /// Taken while a session ends, so that two ends of one session, such as the agent's submit
     /// and a timeout, do not both act; ends of other sessions do not wait.
     ending: Arc<keyed_locks::KeyedLocks<SessionId>>,
+    /// Taken while it is decided what a session is told during its turn, by a prompt or by a refused
+    /// submission, so that one thing is not told by both.
+    telling: Arc<keyed_locks::KeyedLocks<SessionId>>,
     /// Taken while a snapshot of a session's work is taken, as it writes the session's index.
     snapshotting: Arc<keyed_locks::KeyedLocks<SessionId>>,
     /// Taken while a workforce is opened, because its store can be open only once.
@@ -434,6 +437,7 @@ impl Daemon {
             checking: Default::default(),
             starting: runner::StartLocks::default(),
             ending: Default::default(),
+            telling: Default::default(),
             snapshotting: Default::default(),
             opening: Default::default(),
             repositories: Default::default(),

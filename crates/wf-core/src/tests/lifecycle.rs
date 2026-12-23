@@ -1168,6 +1168,27 @@ fn a_session_is_told_an_edit_of_its_item_body_by_someone_else_once() {
 }
 
 #[test]
+fn a_working_session_is_told_that_it_came_while_it_works() {
+    use crate::brief::during_turn_text;
+    let mut scene = Scene::new();
+    let mut texts = Texts(Default::default());
+    let task = scene.item(create("work"));
+    let session = scene.start(task);
+    let told = scene.state.told_in_brief(session);
+    let nothing = scene.state.untold(session, &told);
+    assert_eq!(
+        during_turn_text(&scene.state, session, &nothing, &texts),
+        None
+    );
+    scene.say(&mut texts, comment(task, "also docs"), "also docs");
+    let untold = scene.state.untold(session, &told);
+    let text = during_turn_text(&scene.state, session, &untold, &texts).unwrap();
+    assert!(text.contains("while you work:\n- @ada (comment "), "{text}");
+    assert!(text.contains("): also docs"), "{text}");
+    assert!(text.contains("Your turn goes on"), "{text}");
+}
+
+#[test]
 fn a_submission_with_something_untold_says_what_it_is() {
     use crate::brief::untold_at_submit;
     use crate::event::Change;

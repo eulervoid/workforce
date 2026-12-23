@@ -280,7 +280,9 @@ fn update_of(entry: &TranscriptEntry) -> Option<&Value> {
 fn is_aside(entry: &TranscriptEntry) -> bool {
     match entry.direction {
         Direction::AgentLog => true,
-        Direction::FromAgent | Direction::ToAgent | Direction::Wf => update_of(entry)
+        // One may come while the agent writes, which goes on with its text (v2).
+        Direction::ToAgent => entry.message["method"] == "session/prompt",
+        Direction::FromAgent | Direction::Wf => update_of(entry)
             .and_then(|update| update["sessionUpdate"].as_str())
             .is_some_and(|kind| ASIDE.contains(&kind)),
     }
@@ -445,6 +447,17 @@ mod tests {
             format!("The key is {SECRET}, as\nyou see.")
         );
         assert!(updates.iter().all(|update| update["compactionId"] == id));
+    }
+
+    #[test]
+    fn a_key_cut_by_chunks_is_scrubbed_also_around_a_further_prompt() {
+        let prompt = TranscriptEntry {
+            direction: Direction::ToAgent,
+            message: json!({"id": 2, "method": "session/prompt", "params": {}}),
+            ..said("")
+        };
+        let updates = written([said("The key is 01234567"), prompt, said("89abcdef.")]);
+        assert_eq!(prose(&updates), format!("The key is {SECRET}."));
     }
 
     #[test]

@@ -207,7 +207,25 @@ impl Daemon {
             }))
             .map_err(|violation| SessionError::Authoring(violation.into()))?;
         // A submission made without knowing what was written for the session meanwhile is
-        // refused, before any check runs, with what that was.
+        // refused, before any check runs, with what that was. Nothing is told in another way until
+        // the submission is decided.
+        let _telling = match &end {
+            SessionEnd::Finish(Finish::Submit { .. }) => Some(self.telling.lock(session).await),
+            SessionEnd::Finish(
+                Finish::Release { .. } | Finish::Reviewed | Finish::Supervised | Finish::Diagnosed,
+            )
+            | SessionEnd::Interruption(_) => None,
+        };
+        // What is on its way is not told here too, nor what came after it, which the agent would
+        // read in the wrong order.
+        if let SessionEnd::Finish(Finish::Submit { .. }) = &end
+            && self.records.is_underway(session)
+        {
+            self.submissions.went_on(session);
+            return Ok(EndAnswer::Untold {
+                told: wf_core::brief::underway_at_submit(),
+            });
+        }
         if let SessionEnd::Finish(Finish::Submit { .. }) = &end
             && let Some(told) = self.records.told(session)
             && let Some(untold) = super::brief::untold_at_submission(loaded, session, told).await

@@ -7,7 +7,8 @@
 //!   completes: the prompted session says it is `running` outside a turn, and its next `idle`
 //!   ends that turn. A subagent's session goes `idle` and `running` too, which neither ends nor
 //!   starts a turn; neither does an `idle` without a turn, as a resumed session sends, so its
-//!   tokens are not counted again.
+//!   tokens are not counted again. A prompt sent while a v2 turn runs belongs to that turn, which
+//!   ends once the session is idle and every such prompt is answered (`TurnEnd`).
 //! - Tokens come with the end of each turn: in v1 in the response, in v2 in the `idle` update,
 //!   in the same fields. Claude puts them in `usage`, which leaves out
 //!   side models such as haiku, and every model in `_meta.quota.model_usage`, which is read
@@ -34,6 +35,7 @@ use wf_core::usage::{Tokens, ToolKind, ToolTime, Usage};
 use crate::Protocol;
 use crate::permission::{Decision, Permission};
 use crate::transcript::{Direction, TranscriptEntry};
+use crate::turn_end::{Answer, TurnEnd};
 
 /// The version of the counting below. Counting the same transcript in another way, such as after
 /// a fix, takes a higher one, so that daemons count the sessions an older one counted again.
@@ -115,6 +117,11 @@ struct OpenTurn {
     /// The session prompted, whose `idle` ends the turn in v2.
     session: Value,
     since: Timestamp,
+    /// The prompts sent while it runs, by the id of their request, and when it went idle while one
+    /// was unanswered (v2).
+    end: TurnEnd<Value, Timestamp>,
+    /// Whether every `idle` of the turn so far reported tokens (v2).
+    tokens_reported: bool,
     cost_reported: bool,
     /// The tool calls made in the turn, by id.
     calls: BTreeMap<String, TurnCall>,
@@ -156,8 +163,16 @@ impl Counter {
                     self.undercounts_tokens = false;
                 }
                 Some("session/prompt") => {
-                    self.close_open_turn();
                     let session = message["params"]["sessionId"].clone();
+                    if self.protocol == Protocol::V2
+                        && let Some(turn) = &mut self.turn
+                        && turn.session == session
+                    {
+                        turn.end.prompted(message["id"].clone());
+                        self.last_at = Some(entry.at);
+                        return;
+                    }
+                    self.close_open_turn();
                     self.prompted = Some(session.clone());
                     self.open_turn(Some(message["id"].clone()), session, entry.at);
                 }
@@ -233,6 +248,14 @@ impl Counter {
                     turn.cost_reported = true;
                 }
             }
+            Some("user_message" | "user_message_chunk") => {
+                if let Some(turn) = &mut self.turn
+                    && turn.session == params["sessionId"]
+                    && let Some(message) = update["messageId"].as_str()
+                {
+                    turn.end.inserted(message);
+                }
+            }
             Some("state_update") if update["state"] == "running" => {
                 let session = &params["sessionId"];
                 let takes_up_turn = self.protocol == Protocol::V2
@@ -252,7 +275,13 @@ impl Counter {
                 };
                 if ends_turn {
                     let reported = !self.undercounts_tokens && self.tokens(update);
-                    self.close_turn(at, reported);
+                    if let Some(turn) = &mut self.turn {
+                        turn.tokens_reported &= reported;
+                        if turn.end.idle(at).is_some() {
+                            let reported = turn.tokens_reported;
+                            self.close_turn(at, reported);
+                        }
+                    }
                 }
             }
             Some(_) | None => {}
@@ -279,6 +308,7 @@ impl Counter {
             .as_ref()
             .is_some_and(|turn| turn.request.as_ref() == Some(&message["id"]));
         if !answers_turn {
+            self.further_answered(message);
             return;
         }
         match self.protocol {
@@ -288,6 +318,22 @@ impl Counter {
             }
             Protocol::V2 if message["error"].is_null() => {}
             Protocol::V2 => self.close_turn(at, false),
+        }
+    }
+
+    /// The answer to a prompt sent while the open turn runs, if `message` is one (v2): the turn
+    /// ended when it went idle, if it did, unless the agent goes on with the prompt.
+    fn further_answered(&mut self, message: &Value) {
+        let Some(turn) = &mut self.turn else {
+            return;
+        };
+        let answer = match message["result"]["messageId"].as_str() {
+            Some(inserted) => Answer::Inserted(inserted),
+            None => Answer::NotInserted,
+        };
+        if let Some(idle_at) = turn.end.answered(&message["id"], answer) {
+            let reported = turn.tokens_reported;
+            self.close_turn(idle_at, reported);
         }
     }
 
@@ -320,6 +366,8 @@ impl Counter {
             request,
             session,
             since,
+            end: TurnEnd::default(),
+            tokens_reported: true,
             cost_reported: false,
             calls: BTreeMap::new(),
         });

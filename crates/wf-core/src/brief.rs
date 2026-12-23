@@ -315,6 +315,38 @@ pub fn with_untold(
     text
 }
 
+/// What `session` is told while its turn runs, as soon as something was written for it that is
+/// `untold`; `None` when nothing of it can be told.
+pub fn during_turn_text(
+    state: &State,
+    session: SessionId,
+    untold: &Untold,
+    sources: &impl Sources,
+) -> Option<String> {
+    let lines = told_lines(state, state.session(session)?.task(), untold, sources);
+    if lines.is_empty() {
+        return None;
+    }
+    let mut text = String::from("This was written for you just now, while you work:");
+    lines.iter().for_each(|line| text.push_str(line));
+    text.push_str(
+        "\n\nYour turn goes on: take it into account from here, also for what you did already, and \
+         then go on with your work.",
+    );
+    Some(text)
+}
+
+/// What a submission says while something written for the session is on its way to it, sent
+/// during its turn and not taken in yet. It does not say what, which the agent is about to read.
+pub fn underway_at_submit() -> String {
+    "Your submission was not sent to review: something was written for you while you worked, and \
+     it is on its way to you as a message in this conversation. Read it first; if it does not come \
+     with your next step, end your turn to get it.\n\nIf the work stays as it is then, submit \
+     again: checks that passed on it do not run again. Otherwise change the work first, then \
+     submit."
+        .to_string()
+}
+
 /// What a submission of `session` says when something written for it is `untold`: that it was not
 /// sent to review, and what was written. The agent reads it, so it counts as told.
 pub fn untold_at_submit(

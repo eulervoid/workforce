@@ -1,6 +1,6 @@
 //! The records of the sessions this daemon runs, with what each was told. The task of a session
 //! tells it with its prompts; a submission refused for what is untold tells it too, as the output
-//! of the agent's own command.
+//! of the agent's own command; and in ACP v2 a prompt sent during a turn tells it at once.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -25,6 +25,9 @@ struct Kept {
     /// What the session was told, with what its last prompt tells before the agent accepted it;
     /// the record keeps it once the agent did.
     told: Told,
+    /// What a prompt sent during the turn tells, while the agent did not answer it: neither told
+    /// nor to be told by anything else.
+    underway: Option<Told>,
 }
 
 impl SessionRecords {
@@ -44,7 +47,15 @@ impl SessionRecords {
         told: Told,
     ) -> std::io::Result<()> {
         record.write(&path)?;
-        self.lock().insert(session, Kept { path, record, told });
+        self.lock().insert(
+            session,
+            Kept {
+                path,
+                record,
+                told,
+                underway: None,
+            },
+        );
         Ok(())
     }
 
@@ -87,6 +98,42 @@ impl SessionRecords {
             return Ok(());
         };
         kept.keep_told()
+    }
+
+    /// Notes that a prompt that `tells` is sent to `session` during its turn: it counts as told
+    /// once [`SessionRecords::underway_told`] says so.
+    pub(super) fn send_underway(&self, session: SessionId, tells: Told) {
+        if let Some(kept) = self.lock().get_mut(&session) {
+            kept.underway = Some(tells);
+        }
+    }
+
+    /// Whether a prompt sent to `session` during its turn is not answered yet.
+    pub(super) fn is_underway(&self, session: SessionId) -> bool {
+        self.lock()
+            .get(&session)
+            .is_some_and(|kept| kept.underway.is_some())
+    }
+
+    /// The agent took in the prompt sent during the turn: what it told is told, and kept.
+    pub(super) fn underway_told(&self, session: SessionId) -> std::io::Result<()> {
+        let mut running = self.lock();
+        let Some(kept) = running.get_mut(&session) else {
+            return Ok(());
+        };
+        let Some(tells) = kept.underway.take() else {
+            return Ok(());
+        };
+        kept.told.extend(tells);
+        kept.keep_told()
+    }
+
+    /// The agent did not take in the prompt sent during the turn: what it would have told is
+    /// still untold.
+    pub(super) fn underway_not_told(&self, session: SessionId) {
+        if let Some(kept) = self.lock().get_mut(&session) {
+            kept.underway = None;
+        }
     }
 
     /// Tells `session` what `tells` at once and keeps it: the agent read it in the output of its

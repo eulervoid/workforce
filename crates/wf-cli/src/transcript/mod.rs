@@ -9,7 +9,7 @@
 //! ACP v1 and v2 lines fold into the same blocks, each read by its shape, so the fold needs no
 //! version: a v2 turn ends with an `idle` state rather than with the answer to its prompt, calls
 //! and messages are upserts by their id, a diff is structured, a permission request has a title
-//! and a subject, and a subagent is a session of its own whose updates come on the connection of
+//! and a subject, a prompt may come while a turn runs and is part of it, and a subagent is a session of its own whose updates come on the connection of
 //! its parent.
 
 mod compaction;
@@ -25,7 +25,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use wf_core::id::SessionId;
 use wf_core::session::{ChangedFile, GitOid, SnapshotChanges};
-use wf_harness::{Decision, Direction, Permission, TranscriptEntry, UsageUpdate};
+use wf_harness::{Answer, Decision, Direction, Permission, TranscriptEntry, TurnEnd, UsageUpdate};
 
 pub use crate::markdown::WideTables;
 pub use compaction::{Compaction, CompactionStatus};
@@ -41,11 +41,13 @@ pub enum Thinking {
 }
 
 /// Who wrote a prompt: the first one of a new conversation is the brief, wf sends the later ones
-/// to keep the session going, and an agent prompts the subagents it starts.
+/// to keep the session going or while a turn runs, and an agent prompts the subagents it starts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Prompter {
     Brief,
     Wf,
+    /// wf, into a turn that ran (v2): it starts no turn of its own.
+    WfDuringTurn,
     Agent,
 }
 
@@ -253,6 +255,14 @@ enum Turn {
     },
 }
 
+/// A prompt wf sent while a turn ran, which the agent did not answer yet (v2).
+struct FurtherPrompt {
+    request: Value,
+    text: String,
+    /// It is among the blocks, as the agent said that it inserted it before it answered.
+    shown: bool,
+}
+
 /// What a session is doing at the end of its transcript so far.
 #[derive(Clone, Debug)]
 pub enum Now<'a> {
@@ -316,6 +326,11 @@ pub struct Transcript {
     prose: Option<Prose>,
     paragraphs: usize,
     turn: Turn,
+    /// The prompts sent into the open turn, by the id of their request, and the `idle` that came
+    /// while one was unanswered, with when it did (v2).
+    turn_end: TurnEnd<Value, (Timestamp, Value)>,
+    /// Those of them the agent did not answer yet: each is shown where the agent inserted it.
+    further: Vec<FurtherPrompt>,
     prompts: usize,
     /// The session goes on in the conversation of another, which had the brief.
     continues: bool,
@@ -359,6 +374,8 @@ impl Transcript {
             prose: None,
             paragraphs: 0,
             turn: Turn::Closed,
+            turn_end: TurnEnd::default(),
+            further: Vec::new(),
             prompts: 0,
             continues: false,
             calls: Vec::new(),
@@ -470,6 +487,11 @@ impl Transcript {
             Direction::ToAgent => {
                 if method == Some("session/prompt") {
                     self.prompt(entry.at, message);
+                } else if method == Some("initialize") {
+                    // A new agent process: a turn the last one left open will not end.
+                    self.turn = Turn::Closed;
+                    self.turn_end = TurnEnd::default();
+                    self.further.clear();
                 }
             }
             Direction::Wf => {
@@ -506,6 +528,8 @@ impl Transcript {
                             reason: StopReason::parse(reason),
                             elapsed,
                         });
+                    } else if self.further_answered(entry.at, message) {
+                        // Shown, or not taken in and told again later.
                     } else if let Some(error) = message["error"]["message"].as_str() {
                         self.error(entry.at, &message["id"], error);
                     }
@@ -833,8 +857,60 @@ impl Transcript {
         self.denied.remove(&id);
     }
 
+    /// The agent inserted `text`, a prompt sent into the open turn.
+    fn further_inserted(&mut self, at: Timestamp, text: String) {
+        self.close_prose();
+        self.blocks.push(Block::Prompt {
+            by: Prompter::WfDuringTurn,
+            at,
+            text,
+        });
+        match std::mem::replace(&mut self.turn, Turn::Closed) {
+            Turn::Answering { since, request } => {
+                self.turn = Turn::Prompted { at: since, request };
+            }
+            turn @ (Turn::Prompted { .. } | Turn::Closed) => self.turn = turn,
+        }
+    }
+
+    /// The answer to a prompt sent into the open turn; whether `message` is one. One the agent
+    /// inserted is shown here, and the agent's part of the turn goes on after it.
+    fn further_answered(&mut self, at: Timestamp, message: &Value) -> bool {
+        let Some(index) = self
+            .further
+            .iter()
+            .position(|further| further.request == message["id"])
+        else {
+            return false;
+        };
+        let FurtherPrompt {
+            request,
+            text,
+            shown,
+        } = self.further.remove(index);
+        let inserted = message["result"]["messageId"].as_str();
+        if inserted.is_some() && !shown {
+            self.further_inserted(at, text);
+        }
+        let answer = inserted.map_or(Answer::NotInserted, Answer::Inserted);
+        if let Some((idle_at, state)) = self.turn_end.answered(&request, answer) {
+            self.idle(idle_at, &state);
+        }
+        true
+    }
+
     fn prompt(&mut self, at: Timestamp, message: &Value) {
         let text = text_of(&message["params"]["prompt"]);
+        if !matches!(self.turn, Turn::Closed) {
+            let request = message["id"].clone();
+            self.turn_end.prompted(request.clone());
+            self.further.push(FurtherPrompt {
+                request,
+                text,
+                shown: false,
+            });
+            return;
+        }
         let by = if self.prompts == 0 && !self.continues {
             Prompter::Brief
         } else {
@@ -914,6 +990,7 @@ impl Transcript {
             return;
         }
         let elapsed = self.close_turn(at);
+        self.turn_end = TurnEnd::default();
         let block = match state["stopReason"].as_str() {
             Some("error") => Block::Error {
                 message: state["error"]["message"]
@@ -973,8 +1050,22 @@ impl Transcript {
             }
             Some("state_update") => {
                 self.listed(update.get("background"));
-                if update["state"] == "idle" {
-                    self.idle(at, update);
+                if update["state"] == "idle"
+                    && let Some((at, state)) = self.turn_end.idle((at, update.clone()))
+                {
+                    self.idle(at, &state);
+                }
+            }
+            Some("user_message" | "user_message_chunk") => {
+                // Prompts are inserted in the order they were sent, so it is the first one left:
+                // the answer that names the message may come only later.
+                if let Some(message) = update["messageId"].as_str()
+                    && self.turn_end.inserted(message)
+                    && let Some(further) = self.further.iter_mut().find(|further| !further.shown)
+                {
+                    further.shown = true;
+                    let text = further.text.clone();
+                    self.further_inserted(at, text);
                 }
             }
             Some("subagent_update") => {
@@ -1607,6 +1698,163 @@ mod tests {
             ]
         );
         assert_eq!(outline(v1.blocks()), outline(v2.blocks()));
+    }
+
+    fn user_message(seconds: i64, id: &str) -> TranscriptEntry {
+        update(
+            seconds,
+            json!({"sessionUpdate": "user_message", "messageId": id, "content": []}),
+        )
+    }
+
+    fn idle(seconds: i64) -> TranscriptEntry {
+        update(
+            seconds,
+            json!({"sessionUpdate": "state_update", "state": "idle", "stopReason": "end_turn"}),
+        )
+    }
+
+    fn says(seconds: i64, id: &str, text: &str) -> TranscriptEntry {
+        update(
+            seconds,
+            json!({"sessionUpdate": "agent_message_chunk", "messageId": id, "content": {"type": "text", "text": text}}),
+        )
+    }
+
+    fn turn_length(transcript: &Transcript) -> Vec<Option<SignedDuration>> {
+        transcript
+            .blocks()
+            .iter()
+            .filter_map(|block| {
+                if let Block::Footer { elapsed, .. } = block {
+                    Some(*elapsed)
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_prompt_during_a_turn_shows_where_the_agent_took_it_in() {
+        let transcript = fold(&[
+            prompt(0, "1", "Do it"),
+            result(0, "1", json!({"messageId": "u1"})),
+            says(1, "m1", "Testing."),
+            update(
+                2,
+                json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "name": "Bash", "title": "cargo test"}),
+            ),
+            prompt(3, "2", "Change of plan"),
+            update(
+                5,
+                json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed"}),
+            ),
+            user_message(5, "u2"),
+            result(5, "2", json!({"messageId": "u2"})),
+            says(6, "m2", "On it."),
+            idle(7),
+            prompt(8, "3", "Continue"),
+        ]);
+        assert_eq!(
+            outline(transcript.blocks()),
+            [
+                "Brief: Do it",
+                "answer",
+                "Message: Testing.",
+                "Bash cargo test: completed []",
+                "WfDuringTurn: Change of plan",
+                "answer",
+                "Message: On it.",
+                "footer EndTurn",
+                "Wf: Continue",
+            ]
+        );
+        assert_eq!(
+            turn_length(&transcript),
+            [Some(SignedDuration::from_secs(7))]
+        );
+    }
+
+    #[test]
+    fn a_turn_whose_prompt_was_held_ends_once_and_one_not_taken_in_is_not_shown() {
+        let held = fold(&[
+            prompt(0, "1", "Do it"),
+            says(1, "m1", "Done."),
+            prompt(2, "2", "Change of plan"),
+            idle(3),
+            user_message(4, "u2"),
+            says(5, "m2", "On it."),
+            idle(6),
+            // The answer may come late.
+            result(6, "2", json!({"messageId": "u2"})),
+        ]);
+        assert_eq!(turn_length(&held), [Some(SignedDuration::from_secs(6))]);
+        assert_eq!(
+            outline(held.blocks()),
+            [
+                "Brief: Do it",
+                "answer",
+                "Message: Done.",
+                "WfDuringTurn: Change of plan",
+                "answer",
+                "Message: On it.",
+                "footer EndTurn",
+            ]
+        );
+        let dropped = fold(&[
+            prompt(0, "1", "Do it"),
+            says(1, "m1", "Working."),
+            prompt(2, "2", "Change of plan"),
+            idle(3),
+            entry(
+                4,
+                Direction::FromAgent,
+                json!({"id": "2", "error": {"code": -32800, "message": "Request cancelled"}}),
+            ),
+        ]);
+        assert_eq!(
+            outline(dropped.blocks()),
+            [
+                "Brief: Do it",
+                "answer",
+                "Message: Working.",
+                "footer EndTurn",
+            ]
+        );
+        assert_eq!(turn_length(&dropped), [Some(SignedDuration::from_secs(3))]);
+    }
+
+    #[test]
+    fn a_turn_a_restart_cut_off_does_not_take_the_next_prompt_in() {
+        let transcript = fold(&[
+            prompt(0, "1", "Do it"),
+            says(1, "m1", "Working."),
+            entry(
+                9,
+                Direction::ToAgent,
+                json!({"id": "i", "method": "initialize"}),
+            ),
+            prompt(10, "2", "wf restarted"),
+            says(11, "m2", "Going on."),
+            idle(12),
+        ]);
+        assert_eq!(
+            outline(transcript.blocks()),
+            [
+                "Brief: Do it",
+                "answer",
+                "Message: Working.",
+                "Wf: wf restarted",
+                "answer",
+                "Message: Going on.",
+                "footer EndTurn",
+            ]
+        );
+        assert_eq!(
+            turn_length(&transcript),
+            [Some(SignedDuration::from_secs(2))]
+        );
     }
 
     #[test]

@@ -5,6 +5,7 @@ mod permission;
 mod run;
 mod scrub;
 mod transcript;
+mod turn_end;
 pub mod usage;
 
 pub use agent_client_protocol::v1::schema::ToolKind;
@@ -14,8 +15,9 @@ pub use permission::{
     Decider, Decision, MissingOption, Permission, PermissionRequest, Permissions,
 };
 pub use run::{
-    AgentSessionId, BLOCK_CALLS, CancelHandle, Conversation, Error, KnownHarness, Launch, Model,
-    Opening, Protocol, Settled, StopReason, UsageLimit, models,
+    AgentSessionId, BLOCK_CALLS, CancelHandle, Conversation, Error, FurtherPrompts, KnownHarness,
+    Launch, Model, NotInserted, Opening, Protocol, Settled, StopReason, UsageLimit, models,
 };
 pub use transcript::{Direction, TranscriptEntry, TranscriptLine, scrubbed_in};
+pub use turn_end::{Answer, TurnEnd};
 pub use usage::UsageUpdate;

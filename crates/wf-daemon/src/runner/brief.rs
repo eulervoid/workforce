@@ -4,7 +4,8 @@
 use std::sync::Arc;
 
 use wf_core::brief::{
-    Brief, Sources, came_back_text, restarted_text, resumed_text, untold_at_submit, with_untold,
+    Brief, Sources, came_back_text, during_turn_text, restarted_text, resumed_text,
+    untold_at_submit, with_untold,
 };
 use wf_core::event::EventBody;
 use wf_core::id::{CommentId, EventId, SessionId, TaskId};
@@ -203,6 +204,33 @@ async fn telling(
         })
         .await
         .ok()
+}
+
+/// The prompt that tells a working session during its turn what was written for it and is not
+/// `told` yet; `None` when nothing is, the session is over or the workforce cannot be read.
+pub(super) async fn during_turn(loaded: &Arc<Loaded>, run: &Run, told: Told) -> Option<Prompt> {
+    let session = run.session;
+    loaded
+        .storage
+        .with(move |replica| {
+            let state = replica.state();
+            if !state.session(session)?.is_live() {
+                return None;
+            }
+            let untold = state.untold(session, &told);
+            let sources = Logged {
+                store: replica.store(),
+                diff: String::new(),
+                apart: Vec::new(),
+            };
+            Some(Prompt {
+                text: during_turn_text(state, session, &untold, &sources)?,
+                tells: untold.told(),
+            })
+        })
+        .await
+        .ok()
+        .flatten()
 }
 
 /// What a submission of the session says when something written for it is not `told` yet, and

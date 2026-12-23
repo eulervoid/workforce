@@ -574,7 +574,7 @@ impl Layout {
     fn prompt(&self, by: Prompter, at: Timestamp, text: &str) -> String {
         let speaker = match by {
             Prompter::Brief => "brief",
-            Prompter::Wf => "wf",
+            Prompter::Wf | Prompter::WfDuringTurn => "wf",
             Prompter::Agent => &self.agent,
         };
         let style = theme::daemon().bold();
