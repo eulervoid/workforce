@@ -87,6 +87,47 @@ impl Default for TaskConfig {
     }
 }
 
+/// Whose commits the history shows: `[commits]`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CommitsConfig {
+    pub attribution: AttributionConfig,
+}
+
+/// The name on the commits of agents and of the daemon: `[commits] attribution`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttributionConfig {
+    /// Agents commit as `@principal/agent`.
+    #[default]
+    Agent,
+    /// Every commit has the name and email of the git config, and no commit message names an
+    /// agent.
+    Principal,
+}
+
+/// What the target gets of approved work: `[merge] landing`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LandingConfig {
+    /// A merge commit, with the agent's commits behind it.
+    #[default]
+    Merge,
+    /// The agent's commits, on the target's own line.
+    Commits,
+    /// One commit, with a message the agent gives as it submits.
+    Squash,
+}
+
+/// Whether the history names the task of a change: `[merge] task_reference`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskReferenceConfig {
+    #[default]
+    Included,
+    Omitted,
+}
+
 /// How reviewed work gets into the target branch.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MergeMode {
@@ -227,6 +268,10 @@ pub struct MergeConfig {
     pub mode: MergeMode,
     /// The branch approved work is merged into.
     pub target: BranchName,
+    /// What the target gets of approved work.
+    pub landing: LandingConfig,
+    /// Whether the history names the task.
+    pub task_reference: TaskReferenceConfig,
     /// What has to pass on the merge result: at submission in both modes, and before the target
     /// moves in `local`. In this order.
     pub checks: Vec<CheckConfig>,
@@ -246,6 +291,8 @@ impl Default for MergeConfig {
         Self {
             mode: MergeMode::default(),
             target: Self::default_target(),
+            landing: LandingConfig::default(),
+            task_reference: TaskReferenceConfig::default(),
             checks: Vec::new(),
             requires: Vec::new(),
         }
@@ -258,13 +305,18 @@ impl Default for MergeConfig {
 mod merge_config {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-    use super::{BranchName, CheckConfig, MergeConfig, MergeMode, RemoteUrl};
+    use super::{
+        BranchName, CheckConfig, LandingConfig, MergeConfig, MergeMode, RemoteUrl,
+        TaskReferenceConfig,
+    };
     use crate::name::Requirement;
 
     #[derive(Serialize, Deserialize)]
     struct Binary {
         mode: MergeMode,
         target: BranchName,
+        landing: LandingConfig,
+        task_reference: TaskReferenceConfig,
         checks: Vec<CheckConfig>,
         requires: Vec<Requirement>,
     }
@@ -287,6 +339,10 @@ mod merge_config {
         auto_merge: Option<bool>,
         #[serde(default = "MergeConfig::default_target")]
         target: BranchName,
+        #[serde(default)]
+        landing: LandingConfig,
+        #[serde(default)]
+        task_reference: TaskReferenceConfig,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         requires: Vec<Requirement>,
         #[serde(rename = "check", default, skip_serializing_if = "Vec::is_empty")]
@@ -298,6 +354,8 @@ mod merge_config {
             let MergeConfig {
                 mode,
                 target,
+                landing,
+                task_reference,
                 checks,
                 requires,
             } = self.clone();
@@ -305,6 +363,8 @@ mod merge_config {
                 return Binary {
                     mode,
                     target,
+                    landing,
+                    task_reference,
                     checks,
                     requires,
                 }
@@ -322,6 +382,8 @@ mod merge_config {
                 repository,
                 auto_merge,
                 target,
+                landing,
+                task_reference,
                 requires,
                 checks,
             }
@@ -337,12 +399,16 @@ mod merge_config {
                 let Binary {
                     mode,
                     target,
+                    landing,
+                    task_reference,
                     checks,
                     requires,
                 } = Binary::deserialize(deserializer)?;
                 return Ok(MergeConfig {
                     mode,
                     target,
+                    landing,
+                    task_reference,
                     checks,
                     requires,
                 });
@@ -352,6 +418,8 @@ mod merge_config {
                 repository,
                 auto_merge,
                 target,
+                landing,
+                task_reference,
                 requires,
                 checks,
             } = Written::deserialize(deserializer)?;
@@ -376,6 +444,8 @@ mod merge_config {
             Ok(MergeConfig {
                 mode,
                 target,
+                landing,
+                task_reference,
                 checks,
                 requires,
             })
@@ -653,6 +723,8 @@ pub struct Policy {
     #[serde(default)]
     pub tasks: TaskConfig,
     #[serde(default)]
+    pub commits: CommitsConfig,
+    #[serde(default)]
     pub merge: MergeConfig,
     #[serde(default)]
     pub claims: ClaimsConfig,
@@ -842,6 +914,59 @@ mod tests {
         let policy = Policy::parse(DEFAULT_POLICY_TOML).unwrap();
         assert_eq!(&policy, Policy::default_policy());
         assert_eq!(policy.tasks, TaskConfig::default());
+    }
+
+    #[test]
+    fn what_the_history_shows_is_as_ever_unless_the_policy_says_otherwise() {
+        let policy = Policy::default_policy();
+        assert_eq!(policy.commits.attribution, AttributionConfig::Agent);
+        assert_eq!(policy.merge.landing, LandingConfig::Merge);
+        assert_eq!(policy.merge.task_reference, TaskReferenceConfig::Included);
+    }
+
+    #[test]
+    fn every_combination_of_what_the_history_shows_is_read_and_carried_between_devices() {
+        for (attribution, attributed) in [
+            ("agent", AttributionConfig::Agent),
+            ("principal", AttributionConfig::Principal),
+        ] {
+            for (landing, landed) in [
+                ("merge", LandingConfig::Merge),
+                ("commits", LandingConfig::Commits),
+                ("squash", LandingConfig::Squash),
+            ] {
+                for (reference, referenced) in [
+                    ("included", TaskReferenceConfig::Included),
+                    ("omitted", TaskReferenceConfig::Omitted),
+                ] {
+                    let source = DEFAULT_POLICY_TOML.replace(
+                        "[merge]\n",
+                        &format!(
+                            "[commits]\nattribution = \"{attribution}\"\n\n[merge]\n\
+                             landing = \"{landing}\"\ntask_reference = \"{reference}\"\n"
+                        ),
+                    );
+                    let policy = Policy::parse_to_set(&source).unwrap();
+                    assert_eq!(policy.commits.attribution, attributed);
+                    assert_eq!(policy.merge.landing, landed);
+                    assert_eq!(policy.merge.task_reference, referenced);
+                    let carried = postcard::to_stdvec(&policy).unwrap();
+                    assert_eq!(postcard::from_bytes::<Policy>(&carried).unwrap(), policy);
+                    let written = toml::to_string(&policy).unwrap();
+                    assert_eq!(Policy::parse_to_set(&written).unwrap(), policy);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_word_that_is_no_way_to_land_work_is_refused() {
+        let source = DEFAULT_POLICY_TOML.replace("[merge]\n", "[merge]\nlanding = \"rebase\"\n");
+        let error = Policy::parse_to_set(&source).unwrap_err().to_string();
+        assert!(
+            error.contains("rebase") && error.contains("squash"),
+            "{error}"
+        );
     }
 
     #[test]
