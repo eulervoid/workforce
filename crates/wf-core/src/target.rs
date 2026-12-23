@@ -44,6 +44,15 @@ impl TargetMove {
     }
 }
 
+/// Whether work goes into a target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TargetUse {
+    /// It is the policy's target, or that of a task that is not finished.
+    InUse,
+    /// Work went into it, and no task that is not finished has it as its target.
+    Left,
+}
+
 /// What moved the target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MoveCause {
@@ -199,12 +208,20 @@ impl State {
             .collect()
     }
 
-    /// The branches the log names a move of: the targets that work went into, also those that no
-    /// unfinished task has any more.
-    pub fn targets_in_log(&self) -> impl Iterator<Item = &BranchName> {
-        self.workforce
+    /// The targets in use, and those left that the log names a move of: the merge that finishes
+    /// the last task of a target leaves it, and has to reach every device all the same.
+    pub fn targets(&self) -> BTreeMap<&BranchName, TargetUse> {
+        let in_log = self
+            .workforce
             .iter()
             .flat_map(|workforce| workforce.target_chains.keys())
+            .map(|target| (target, TargetUse::Left));
+        let in_use = self
+            .targets_in_use()
+            .into_iter()
+            .map(|target| (target, TargetUse::InUse));
+        // The later of two entries of one target counts.
+        in_log.chain(in_use).collect()
     }
 
     /// The branch that `body` gives work to, for whoever writes it to make sure that it is there:
