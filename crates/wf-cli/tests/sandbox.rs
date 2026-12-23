@@ -123,7 +123,9 @@ fn no_agent_starts_until_the_sandbox_is_set_up_and_holds() {
     wf.run(&["init", "--name", "demo"]);
     let _guard = BackgroundDaemon(&wf);
     wf.json(&["daemon", "start", "--no-network"]);
-    let faults = || -> Vec<(String, String)> {
+    /// The title of a fault and what it says.
+    type Fault = (String, String);
+    let faults = || -> Vec<Fault> {
         wf.json(&["inbox"])
             .as_array()
             .unwrap()
@@ -135,7 +137,7 @@ fn no_agent_starts_until_the_sandbox_is_set_up_and_holds() {
             })
             .collect()
     };
-    let wait_for = |what: &str, done: &dyn Fn(&[(String, String)]) -> bool| {
+    let wait_for = |what: &str, done: &dyn Fn(&[Fault]) -> bool| {
         let deadline = Instant::now() + Duration::from_secs(60);
         loop {
             let found = faults();

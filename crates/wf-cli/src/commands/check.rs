@@ -179,7 +179,7 @@ enum Machine<'a> {
         data_dir: DataDir,
         config_path: PathBuf,
         config: Box<MachineConfig>,
-        sandbox: Sandbox,
+        sandbox: Box<Sandbox>,
         /// Where the access file of the sandbox command is written.
         access_file: PathBuf,
         /// Where the git config the checks run with is written.
@@ -226,7 +226,7 @@ impl<'a> Machine<'a> {
             data_dir: workspace.data.clone(),
             config_path,
             config,
-            sandbox,
+            sandbox: Box::new(sandbox),
             access_file: scratch.join("sandbox").join("check.json"),
             git_config: scratch.join("check.gitconfig"),
         })

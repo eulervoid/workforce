@@ -1,7 +1,6 @@
 //! Runs the real `wf` binary through the demo script of the M0 plan.
 
 use std::os::unix::fs::PermissionsExt;
-use std::time::{Duration, Instant};
 
 use serde_json::Value;
 

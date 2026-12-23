@@ -18,8 +18,15 @@ struct Templated {
 }
 
 impl Templated {
-    /// None where `program` cannot run.
+    /// Set up with `wf sandbox init`, which tried it out; none where `program` cannot run.
     fn new(program: &str) -> Option<Self> {
+        let (templated, set_up, said) = Self::init(program)?;
+        assert!(set_up, "{said}");
+        Some(templated)
+    }
+
+    /// As [`Self::new`], with whether it passed the probe and what `wf sandbox init` printed.
+    fn init(program: &str) -> Option<(Self, bool, String)> {
         if wf_core::testing::skip_in_sandbox("a sandbox does not start in another") {
             return None;
         }
@@ -40,9 +47,8 @@ impl Templated {
                 .join(program),
             wf,
         };
-        let set_up = templated.wf(&["sandbox", "init", program]);
-        assert!(set_up.0, "{}", set_up.1);
-        Some(templated)
+        let (set_up, said) = templated.wf(&["sandbox", "init", program]);
+        Some((templated, set_up, said))
     }
 
     /// Runs `wf` with the `PATH` of the machine, on which the script finds its programs, and
@@ -60,10 +66,15 @@ impl Templated {
 
     /// Lets agents write `directory` too, as the principal does at the start of the script.
     fn allow_write(&self, directory: &std::path::Path) {
-        let text = std::fs::read_to_string(&self.script).unwrap();
         let allowed = format!("\"write\": [\"{}\"]", directory.display());
-        assert!(text.contains("\"write\": []"));
-        std::fs::write(&self.script, text.replacen("\"write\": []", &allowed, 1)).unwrap();
+        self.edit("\"write\": []", &allowed);
+    }
+
+    /// Replaces the first `from` in the script.
+    fn edit(&self, from: &str, to: &str) {
+        let text = std::fs::read_to_string(&self.script).unwrap();
+        assert!(text.contains(from), "{from}");
+        std::fs::write(&self.script, text.replacen(from, to, 1)).unwrap();
     }
 
     /// Runs the shell script `text` as a check, and returns whether it passed and its output. The
@@ -137,14 +148,15 @@ fn programs_work(templated: &Templated) {
     let ran = templated.passes("cargo run --quiet");
     assert!(ran.contains("built and run"), "{ran}");
     templated.passes("git status --short");
+}
 
-    // A test that serves on localhost.
-    if Command::new("python3").arg("--version").output().is_ok() {
-        templated.passes(
-            "python3 -c 'import socket; s = socket.create_server((\"127.0.0.1\", 0)); \
-             socket.create_connection(s.getsockname())'",
-        );
-    }
+/// Whether a test can serve on `port` of localhost and connect to it.
+fn serves_on_localhost(templated: &Templated, port: u16) -> bool {
+    let (served, _) = templated.check(&format!(
+        "python3 -c 'import socket; s = socket.create_server((\"127.0.0.1\", {port})); \
+         socket.create_connection(s.getsockname())'"
+    ));
+    served
 }
 
 /// What an agent cannot write anywhere, unless the principal allows it at the start of the script.
@@ -172,23 +184,52 @@ fn in_nono_programs_work_and_the_principals_files_are_not_written() {
     programs_work(&templated);
     the_principals_files_are_not_written(&templated);
 
-    // A script that does not pass on what has to be readable fails the probe.
-    let text = std::fs::read_to_string(&templated.script).unwrap();
-    let read = "read: (.read + ";
-    assert!(text.contains(read));
-    std::fs::write(
-        &templated.script,
-        text.replace(
-            read,
+    assert!(serves_on_localhost(&templated, 0));
+
+    // macOS only lets a process look at its output if it may read the file. A script that does not
+    // pass that on fails the probe.
+    if cfg!(target_os = "macos") {
+        templated.edit(
+            "read: (.read + ",
             "read: ((.read | map(select(endswith(\"/log\") | not))) + ",
-        ),
-    )
-    .unwrap();
-    let (passed, said) = templated.wf(&["sandbox", "check"]);
-    assert!(!passed, "{said}");
-    assert!(said.contains("cannot look at the log"), "{said}");
+        );
+        let (passed, said) = templated.wf(&["sandbox", "check"]);
+        assert!(!passed, "{said}");
+        assert!(said.contains("cannot look at the log"), "{said}");
+    }
 }
 
+/// Where the machine does not let nono give agents a localhost and a `/tmp` of their own.
+#[cfg(target_os = "linux")]
+#[test]
+fn in_nono_without_isolation_agents_listen_on_ports_they_name() {
+    let Some(templated) = Templated::new("nono") else {
+        return;
+    };
+    templated.edit("isolate=auto", "isolate=no");
+    let (passed, said) = templated.wf(&["sandbox", "check"]);
+    assert!(passed, "{said}");
+    programs_work(&templated);
+    the_principals_files_are_not_written(&templated);
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = free.local_addr().unwrap().port();
+    drop(free);
+    assert!(serves_on_localhost(&templated, port));
+}
+
+/// Fence restricts no Unix sockets on Linux, so that an agent could have systemd or Docker run
+/// anything outside.
+#[cfg(target_os = "linux")]
+#[test]
+fn fence_does_not_pass_the_probe_on_linux() {
+    let Some((_, passed, said)) = Templated::init("fence") else {
+        return;
+    };
+    assert!(!passed, "{said}");
+    assert!(said.contains("can connect to other sockets"), "{said}");
+}
+
+#[cfg(target_os = "macos")]
 #[test]
 fn in_fence_programs_work_and_the_principals_files_are_not_written() {
     let Some(templated) = Templated::new("fence") else {
@@ -202,8 +243,6 @@ fn in_fence_programs_work_and_the_principals_files_are_not_written() {
     templated.passes(
         "echo x > file && cat file && ls \"$(dirname \"$(readlink -f \"$(command -v sh)\")\")\"",
     );
-    // On Linux Fence ignores a deny of `<directory>/**/*.pem`, as the script says.
-    if cfg!(target_os = "macos") {
-        templated.fails("echo key > key.pem");
-    }
+    templated.fails("echo key > key.pem");
+    assert!(serves_on_localhost(&templated, 0));
 }

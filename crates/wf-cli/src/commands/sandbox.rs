@@ -144,7 +144,7 @@ fn with_sandbox(text: &str, script: &str) -> anyhow::Result<Edited> {
     let mut document: DocumentMut = text.parse()?;
     let before = document.get("sandbox").map(|sandbox| match sandbox {
         Item::Table(table) => format!("[sandbox]\n{table}"),
-        other => format!("sandbox = {other}"),
+        Item::None | Item::Value(_) | Item::ArrayOfTables(_) => format!("sandbox = {sandbox}"),
     });
     let command: Array = [script].into_iter().collect();
     let is_set = document
