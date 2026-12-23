@@ -1,7 +1,7 @@
 //! The lines of a transcript as the session detail draws them, one entry for each block, with a
 //! cursor on one entry. Blocks are only ever appended to a transcript, so each is laid out once
 //! and its lines kept, rather than the whole transcript laid out again for every frame; an entry
-//! opened or closed lays out again only its own block.
+//! opened or closed lays out again only its own block, and so does a compaction that changed.
 //!
 //! Timed by hand on a real transcript of 170 blocks and 15418 lines at 100 columns, in a release
 //! build: laying it all out took about 12 ms a frame, before ratatui went through all of it;
@@ -20,7 +20,7 @@ use wf_vcs::diff::FileDiff;
 
 use super::app::{PlacedTable, Scroll};
 use crate::rendered::{RenderedText, TableLines};
-use crate::transcript::{Block, Layout, Spacing, Transcript, Verbosity};
+use crate::transcript::{Block, Compaction, Layout, Spacing, Transcript, Verbosity};
 
 /// The columns left of the lines of a transcript: the bar of the cursor, then the chevron of an
 /// entry and a space.
@@ -81,6 +81,8 @@ pub struct TranscriptLines {
     opened_changes: HashMap<usize, Option<Result<Vec<FileDiff>, String>>>,
     /// One for each block laid out, by its place in the transcript.
     entries: Vec<Entry>,
+    /// Each compaction as laid out, by its block: the only blocks that change.
+    compactions: HashMap<usize, Compaction>,
     lines: Vec<Line<'static>>,
     /// How the last block that showed anything left off.
     last: Spacing,
@@ -97,6 +99,7 @@ impl TranscriptLines {
             by_hand: HashMap::new(),
             opened_changes: HashMap::new(),
             entries: Vec::new(),
+            compactions: HashMap::new(),
             lines: Vec::new(),
             last: Spacing::Nothing,
             cursor: EntryCursor::Last,
@@ -104,7 +107,8 @@ impl TranscriptLines {
         }
     }
 
-    /// Lays out the blocks added to `transcript` since the last time; all of them again for a
+    /// Lays out the blocks added to `transcript` since the last time and the compactions that
+    /// changed; all of them again for a
     /// layout other than the last one, each as opened or closed by hand.
     pub fn update(&mut self, layout: Layout, transcript: &Transcript) {
         let blocks = transcript.blocks();
@@ -114,6 +118,14 @@ impl TranscriptLines {
         } else if self.layout != layout {
             self.layout = layout;
             self.forget_lines();
+        }
+        for (index, compaction) in transcript.compactions() {
+            if self.compactions.get(&index) == Some(compaction) {
+                continue;
+            }
+            self.compactions.insert(index, compaction.clone());
+            // One not laid out yet is below, with the other new blocks.
+            self.lay_out_again(index, &blocks[index]);
         }
         for (index, block) in blocks.iter().enumerate().skip(self.entries.len()) {
             let (text, extent) = self.lay_out(index, block);

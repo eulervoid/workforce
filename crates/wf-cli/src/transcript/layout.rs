@@ -10,8 +10,8 @@ use wf_harness::{Decider, Decision, Permission};
 use wf_vcs::diff::{Content, DiffLine, FileDiff};
 
 use super::{
-    Asked, Block, CallContent, FileEdit, Outcome, PlanEntry, PlanStatus, Prompter, StopReason,
-    Subagent, SubagentEnd, Thinking, ToolCall,
+    Asked, Block, CallContent, Compaction, CompactionStatus, FileEdit, Outcome, PlanEntry,
+    PlanStatus, Prompter, Severity, StopReason, Subagent, SubagentEnd, Thinking, ToolCall,
 };
 use crate::markdown::WideTables;
 use crate::rendered::RenderedText;
@@ -91,7 +91,9 @@ impl Block {
             | Block::Answer { .. }
             | Block::Plan(_)
             | Block::Error { .. }
-            | Block::Footer { .. } => Spacing::Other,
+            | Block::Footer { .. }
+            | Block::Compaction(_)
+            | Block::Notice { .. } => Spacing::Other,
         }
     }
 
@@ -108,7 +110,9 @@ impl Block {
             | Block::Error { .. }
             | Block::Footer { .. }
             | Block::Changes { .. }
-            | Block::Subagent { .. } => self.opens(),
+            | Block::Subagent { .. }
+            | Block::Compaction(_)
+            | Block::Notice { .. } => self.opens(),
         }
     }
 
@@ -119,13 +123,15 @@ impl Block {
             | Block::Call { .. }
             | Block::Log(_)
             | Block::Changes { .. }
-            | Block::Subagent { .. } => true,
+            | Block::Subagent { .. }
+            | Block::Compaction(_) => true,
             Block::Continues { .. }
             | Block::Answer { .. }
             | Block::Prose { .. }
             | Block::Plan(_)
             | Block::Error { .. }
-            | Block::Footer { .. } => false,
+            | Block::Footer { .. }
+            | Block::Notice { .. } => false,
         }
     }
 }
@@ -188,6 +194,12 @@ impl Layout {
             Block::Subagent {
                 title, blocks, end, ..
             } => return self.subagent(title, blocks, end),
+            Block::Compaction(compaction) => self.compaction(compaction),
+            Block::Notice {
+                severity,
+                title,
+                description,
+            } => self.notice(severity, title, description.as_deref()),
         };
         text.into()
     }
@@ -624,6 +636,83 @@ impl Layout {
         )
     }
 
+    /// `✓ context compacted`, and under it the summary, abridged as the output of a call is. While
+    /// it runs, the line alone: what came of the summary so far may still be replaced.
+    fn compaction(&self, compaction: &Compaction) -> String {
+        let dimmed = theme::text_dimmed();
+        let (glyph, glyph_style, text, style) = match &compaction.status {
+            CompactionStatus::Running => ("…", dimmed, "compacting the context", dimmed),
+            CompactionStatus::Completed => {
+                ("✓", theme::success(), "context compacted", Style::new())
+            }
+            CompactionStatus::Failed => (
+                "✗",
+                theme::error(),
+                "compacting the context failed",
+                theme::error(),
+            ),
+            CompactionStatus::Cancelled => {
+                ("·", dimmed, "compacting the context was cancelled", dimmed)
+            }
+            CompactionStatus::Unfinished => {
+                ("·", dimmed, "compacting the context: unfinished", dimmed)
+            }
+            CompactionStatus::Other(status) => (
+                "·",
+                dimmed,
+                &*format!("compacting the context: {}", first_line(status)),
+                dimmed,
+            ),
+        };
+        let mut out = format!(
+            "{}{} {}\n",
+            " ".repeat(MARGIN),
+            self.styled(glyph, glyph_style),
+            self.styled(&cut(text, self.width - MARGIN - 2), style)
+        );
+        if compaction.status == CompactionStatus::Running {
+            return out;
+        }
+        if let Some(error) = &compaction.error {
+            out.push_str(&self.under(error, theme::error()));
+        }
+        out.push_str(&self.quoted(&compaction.summary, false));
+        out
+    }
+
+    /// `✗ error  You've hit your limit`, whole, and its description under it. The severity is
+    /// written out, so it does not take a color to tell.
+    fn notice(&self, severity: &Severity, title: &str, description: Option<&str>) -> String {
+        let (glyph, name, style) = match severity {
+            Severity::Info => ("·", "info", theme::text_dimmed()),
+            Severity::Warning => ("!", "warning", theme::warning()),
+            Severity::Error => ("✗", "error", theme::error()),
+            Severity::Other(other) => ("·", first_line(other), theme::text_bold()),
+        };
+        let label = cut(&format!("{glyph} {name}"), self.width / 2);
+        let indent = MARGIN + display_width(&label) + 2;
+        let mut lines = self.fit(title, indent, true).into_iter();
+        let mut out = format!(
+            "{}{}  {}\n",
+            " ".repeat(MARGIN),
+            self.styled(&label, style),
+            lines.next().unwrap_or_default()
+        );
+        for line in lines {
+            out.push_str(&format!("{}{line}\n", " ".repeat(indent)));
+        }
+        out.push_str(&self.under(description.unwrap_or_default(), theme::text_dimmed()));
+        out
+    }
+
+    /// `text`, wrapped, under the line it belongs to.
+    fn under(&self, text: &str, style: Style) -> String {
+        self.fit(text, NESTED, true)
+            .iter()
+            .map(|line| format!("{}{}\n", " ".repeat(NESTED), self.styled(line, style)))
+            .collect()
+    }
+
     /// `finished` and how long the turn took.
     fn footer(&self, reason: &StopReason, elapsed: Option<SignedDuration>) -> String {
         let (text, style) = stop_text(reason);
@@ -929,10 +1018,7 @@ impl Layout {
             Permission::Allow => theme::text_dimmed(),
             Permission::Deny => theme::error(),
         };
-        self.fit(&format!("{verdict}: {reason}"), NESTED, true)
-            .iter()
-            .map(|line| format!("{}{}\n", " ".repeat(NESTED), self.styled(line, style)))
-            .collect()
+        self.under(&format!("{verdict}: {reason}"), style)
     }
 
     fn finished_call(&self, call: &ToolCall, outcome: &Outcome) -> String {
@@ -971,7 +1057,13 @@ impl Layout {
     }
 
     fn output(&self, text: &str, failed: bool) -> String {
-        let text = anstream::adapter::strip_str(unfenced(text)).to_string();
+        self.quoted(unfenced(text), failed)
+    }
+
+    /// Long text under the line it belongs to: its first and last lines, each cut to the width,
+    /// or in full, wrapped.
+    fn quoted(&self, text: &str, failed: bool) -> String {
+        let text = anstream::adapter::strip_str(text).to_string();
         let lines = self.fit(
             text.trim_end(),
             NESTED + GUTTER,
@@ -1089,7 +1181,9 @@ fn count_calls(blocks: &[Block]) -> usize {
             | Block::Plan(_)
             | Block::Error { .. }
             | Block::Footer { .. }
-            | Block::Changes { .. } => 0,
+            | Block::Changes { .. }
+            | Block::Compaction(_)
+            | Block::Notice { .. } => 0,
         })
         .sum()
 }
