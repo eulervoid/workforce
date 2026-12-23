@@ -121,7 +121,7 @@ impl WorkforceJudges {
             Ok(Ok((_, said))) => Ok(answer_in(&said)),
             Ok(Err(error)) => {
                 *judge = None;
-                Err(format!("its session failed: {error}"))
+                Err(format!("its session failed: {}", crate::explain(&error)))
             }
             Err(_) => {
                 *judge = None;
@@ -215,7 +215,10 @@ async fn start_within<W: std::io::Write + Send + 'static>(
 ) -> Result<Conversation, String> {
     match tokio::time::timeout(limit, Conversation::start(launch)).await {
         Ok(Ok(conversation)) => Ok(conversation),
-        Ok(Err(error)) => Err(format!("its session does not start: {error}")),
+        Ok(Err(error)) => Err(format!(
+            "its session does not start: {}",
+            crate::explain(&error)
+        )),
         Err(_) => Err(format!(
             "its session did not start within {}",
             humantime::format_duration(limit)
@@ -277,6 +280,28 @@ mod tests {
         let outcome = start_within(Duration::from_millis(200), launch).await;
         assert!(outcome.is_err_and(|why| why.contains("did not start within")));
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[tokio::test]
+    async fn a_judge_whose_harness_ends_at_the_start_says_the_cause() {
+        let launch = Launch {
+            agent: wf_harness::AcpAgentConfig::new("sh")
+                .arg("-c")
+                .arg("read -r request; exit 3"),
+            protocol: wf_harness::Protocol::V1,
+            opening: Opening::New,
+            model: None,
+            directory: std::env::temp_dir(),
+            permissions: Arc::new(Permission::Deny),
+            transcript: std::io::sink(),
+            scrubber: Default::default(),
+            silence_limit: Duration::from_secs(60),
+        };
+        let why = start_within(Duration::from_secs(60), launch)
+            .await
+            .err()
+            .expect("the harness ended");
+        assert!(why.contains("exit status: 3"), "{why}");
     }
 
     #[test]
