@@ -106,10 +106,7 @@ default_agent = "ada"
 
 ## Tasks
 
-Every item is a task, and every task can have a priority, labels and requirements, uses all the
-states (`draft`, `open`, `active`, `review`, `merging`, `done` and `cancelled`), starts `open` (or `draft` with
-`wf task add --draft`), and depends only on other tasks. `[tasks]` gives every task the levels it
-has unless it names its own:
+`[tasks]` gives every task the levels it has unless it names its own:
 
 * `review`: its review level (`manual`);
 * `recovery`: its recovery level (`standard`).
@@ -256,8 +253,8 @@ GitHub waits for you to do. See [origin.md](origin.md) for setting it up, and
 wf reaches GitHub through the [`gh` CLI](https://cli.github.com), logged in with `gh auth login` on
 the machines that make merges; `wf status` says when one of them has no `gh` or is not logged in.
 
-Commands that run after a merge, such as a release or a deploy, are planned (`[[merge.after]]`, on
-the one machine `[merge] after_device` names); a policy that names them is refused for now.
+Commands that run after a merge, such as a release or a deploy, are planned as `[[merge.after]]`; a
+policy that names them is refused for now.
 
 ### Checks
 
@@ -285,13 +282,12 @@ name = "examples"
 run = ["cargo", "build", "--workspace", "--examples"]
 ```
 
-A check gets the agents' environment and no secrets, and runs in the agents' sandbox at submission and
-in the sandbox the machine config gives checks at the merge, by default the agents' (see
-[machine-config.md](machine-config.md#checks)). Being in the
-policy, it is out of reach of the work it checks: a branch cannot turn its own checks off. `wf check`
-runs them on your checkout. The daemon runs them when an agent submits, in the agents' sandbox, so
-the agent hears what fails before anyone reviews, and again before the merge; what happens when one
-fails is in [review-and-merge.md](review-and-merge.md#checks).
+A check gets the agents' environment and always runs in the agents' sandbox, at submission and at the
+merge alike (see [machine-config.md](machine-config.md#checks)). Being in the policy, it is out of
+reach of the work it checks: a branch cannot turn its own checks off. The daemon runs the checks when
+an agent submits, so the agent hears what fails before anyone reviews, and again before the merge;
+what happens when one fails is in [review-and-merge.md](review-and-merge.md#checks). `wf check` runs
+them on your checkout.
 
 ## Claims
 
