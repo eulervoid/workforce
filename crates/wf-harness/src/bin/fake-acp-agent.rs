@@ -313,13 +313,13 @@ struct Session<'a> {
     postponed: VecDeque<Incoming>,
     /// Whether the prompts that come during the turn are held.
     holds: bool,
-    held: Vec<FurtherPrompt>,
+    held: Vec<UnansweredPrompt>,
     /// How many prompts came during the turn that `await-prompt` did not wait for yet.
     unawaited: usize,
 }
 
-/// A prompt that came while a turn ran (v2).
-struct FurtherPrompt {
+/// A prompt that is not answered yet (v2).
+struct UnansweredPrompt {
     prompt: Value,
     answer: oneshot::Sender<Result<Value, Error>>,
 }
@@ -602,10 +602,10 @@ impl Session<'_> {
                     self.keep_progress();
                     return;
                 }
-                self.messages += 1;
-                let _ = answer.send(Ok(
-                    json!({"messageId": format!("message-{}", self.messages)}),
-                ));
+                self.take_in(UnansweredPrompt {
+                    prompt: params["prompt"].clone(),
+                    answer,
+                });
                 self.state(json!({"state": "running"}));
                 None
             }
@@ -639,7 +639,7 @@ impl Session<'_> {
         }
     }
 
-    fn take_in(&mut self, further: FurtherPrompt) {
+    fn take_in(&mut self, further: UnansweredPrompt) {
         self.messages += 1;
         let message = format!("message-{}", self.messages);
         self.update(
@@ -655,7 +655,7 @@ impl Session<'_> {
             return Some(message);
         }
         let answer = message.answer?;
-        let further = FurtherPrompt {
+        let further = UnansweredPrompt {
             prompt: message.params["prompt"].clone(),
             answer,
         };

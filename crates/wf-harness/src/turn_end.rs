@@ -5,8 +5,9 @@
 /// held the prompt until then, so it is kept until the prompt is answered: it ends the turn unless
 /// the agent inserted the prompt after it, which sets the agent to work again.
 ///
-/// The agent inserts a prompt with its `user_message`. The answer to the prompt, which names that
-/// message, should come with it, but may come late, even after the `idle` of the work on it.
+/// ACP gives the answer to a prompt no fixed order among the updates, so it may come after the
+/// `idle` of the work on it. The `user_message` of the prompt, which the answer names, says when it
+/// was inserted: an agent must send one, and never before the insertion.
 #[derive(Debug)]
 pub struct TurnEnd<Prompt, Idle> {
     unanswered: Vec<Prompt>,
@@ -40,18 +41,21 @@ impl<Prompt: PartialEq, Idle> TurnEnd<Prompt, Idle> {
         self.unanswered.push(prompt);
     }
 
-    /// The agent inserted the user message `message`.
-    pub fn inserted(&mut self, message: &str) {
-        self.messages.push(message.to_owned());
-        self.idle = None;
+    /// The agent inserted the user message `message`; it may say so more than once.
+    /// Returns whether this is the first time.
+    pub fn inserted(&mut self, message: &str) -> bool {
+        let is_new = !self.messages.iter().any(|inserted| inserted == message);
+        if is_new {
+            self.messages.push(message.to_owned());
+            self.idle = None;
+        }
+        is_new
     }
 
     /// The agent answered `prompt`; the `idle` the turn ended with, when it is over now.
     pub fn answered(&mut self, prompt: &Prompt, answer: Answer<'_>) -> Option<Idle> {
         self.unanswered.retain(|unanswered| unanswered != prompt);
-        if let Answer::Inserted(message) = answer
-            && !self.messages.iter().any(|inserted| inserted == message)
-        {
+        if let Answer::Inserted(message) = answer {
             self.inserted(message);
         }
         if self.unanswered.is_empty() {

@@ -885,7 +885,7 @@ struct State {
     background: Background,
 }
 
-/// A turn the agent took up by itself, without a prompt (v2).
+/// A turn that did not begin with [`Conversation::reply`] (v2).
 enum Unprompted {
     Started,
     Ended(Result<(StopReason, String), Error>),
@@ -1237,28 +1237,23 @@ async fn run_v2(
     };
     let mut cancelled_turn = shared.cancel.subscribe();
     loop {
-        // Between turns the agent may take one up by itself.
+        // Between turns the agent may take one up by itself, or be told something while it waits
+        // for its background work.
         let turn = tokio::select! {
             turn = driver.turns.recv() => match turn {
                 Some(turn) => turn,
                 None => break,
             },
-            Some(further) = driver.further.recv() => {
-                let _ = further.reply.send(Err(NotInserted::NoTurn));
-                continue;
-            }
-            Some(event) = events.recv() => {
-                // Only a state starts a turn, and a turn ends with its further prompts answered.
-                let TurnEvent::State(state) = event else {
-                    continue;
-                };
-                if let v2::StateUpdate::Idle(_) = state.update {
-                    shared.take_in(state);
-                    continue;
-                }
-                // Told before the list it comes with, which may be empty.
+            begins = unprompted_turn(&mut driver.further, events, shared) => {
+                // Told before the list its state comes with, which may be empty.
                 let _ = driver.unprompted.send(Unprompted::Started);
-                shared.take_in(state);
+                let begins = match begins {
+                    UnpromptedTurn::TakenUp(state) => {
+                        shared.take_in(state);
+                        TurnBegins::TakenUp
+                    }
+                    UnpromptedTurn::Told(further) => TurnBegins::Told(further),
+                };
                 shared.begin_unprompted(&mut cancelled_turn);
                 let turn = RunningTurn {
                     events,
@@ -1268,7 +1263,7 @@ async fn run_v2(
                 };
                 let stop = shared
                     .wait(
-                        turn.end(None::<std::future::Pending<_>>, send_further),
+                        turn.end::<std::future::Pending<_>>(begins, send_further),
                         &mut cancelled_turn,
                         cancel,
                         driver.silence_limit,
@@ -1305,7 +1300,7 @@ async fn run_v2(
         };
         let stop = shared
             .wait(
-                running.end(Some(request), send_further),
+                running.end(TurnBegins::Prompted(request), send_further),
                 &mut cancelled_turn,
                 cancel,
                 driver.silence_limit,
@@ -1352,6 +1347,58 @@ fn prompt_v2(session_id: &v2::SessionId, prompt: String) -> v2::PromptRequest {
     )
 }
 
+/// A turn that begins between two that wf prompts (v2).
+enum UnpromptedTurn {
+    /// The agent took it up by itself, with this state.
+    TakenUp(State),
+    /// The agent is told something while only its background work runs.
+    Told(FurtherPrompt),
+}
+
+/// Waits for such a turn, taking in the `idle` states that come before it. A further prompt is
+/// refused when nothing runs in the background, as nobody would wait for a turn it began.
+async fn unprompted_turn(
+    further: &mut mpsc::Receiver<FurtherPrompt>,
+    events: &mut mpsc::UnboundedReceiver<TurnEvent>,
+    shared: &Shared,
+) -> UnpromptedTurn {
+    loop {
+        tokio::select! {
+            Some(further) = further.recv() => {
+                if shared.background.borrow().is_running() {
+                    return UnpromptedTurn::Told(further);
+                }
+                let _ = further.reply.send(Err(NotInserted::NoTurn));
+            }
+            Some(event) = events.recv() => match event {
+                TurnEvent::State(state) => match state.update {
+                    v2::StateUpdate::Idle(_) => {
+                        shared.take_in(state);
+                    }
+                    v2::StateUpdate::Running(_)
+                    | v2::StateUpdate::RequiresAction(_)
+                    | v2::StateUpdate::Unknown(_)
+                    | v2::StateUpdate::Other(_)
+                    | _ => return UnpromptedTurn::TakenUp(state),
+                },
+                // Only a state starts a turn, and a turn ends with its further prompts answered.
+                TurnEvent::Inserted(_) | TurnEvent::Answered(_) => {}
+            },
+            else => std::future::pending().await,
+        }
+    }
+}
+
+/// How a v2 turn begins.
+enum TurnBegins<Request> {
+    /// With a prompt, answered by the request.
+    Prompted(Request),
+    /// The agent took it up by itself.
+    TakenUp,
+    /// With a further prompt, sent while the agent was idle.
+    Told(FurtherPrompt),
+}
+
 /// A v2 turn that runs, and what it takes in until it is over.
 struct RunningTurn<'a> {
     events: &'a mut mpsc::UnboundedReceiver<TurnEvent>,
@@ -1363,18 +1410,33 @@ struct RunningTurn<'a> {
 }
 
 impl RunningTurn<'_> {
-    /// The end of the turn, which `request` prompted, or which the agent took up by itself: the
-    /// agent accepted the prompt with its answer, went `idle` after it worked on it, and answered
-    /// every further prompt, each sent by `send_further` with its number. The answer to `request`
-    /// and the states come in no fixed order, so an `idle` counts once the prompt was accepted or
-    /// the agent said it was working; one before is left over from before.
-    async fn end(
+    /// The end of the turn that begins with `begins`: the agent accepted its prompt with its
+    /// answer, went `idle` after it worked on it, and answered every further prompt, each sent by
+    /// `send_further` with its number. The answer to the prompt and the states come in no fixed
+    /// order, so an `idle` counts once the prompt was accepted or the agent said it was working;
+    /// one before is left over from before.
+    async fn end<Request>(
         self,
-        request: Option<
-            impl Future<Output = Result<v2::PromptResponse, agent_client_protocol::Error>>,
-        >,
+        begins: TurnBegins<Request>,
         send_further: impl Fn(usize, FurtherPrompt) -> Result<(), agent_client_protocol::Error>,
-    ) -> Result<StopReason, Error> {
+    ) -> Result<StopReason, Error>
+    where
+        Request: Future<Output = Result<v2::PromptResponse, agent_client_protocol::Error>>,
+    {
+        let mut end = TurnEnd::default();
+        let mut sent = 0;
+        let request = match begins {
+            TurnBegins::Prompted(request) => Some(request),
+            TurnBegins::TakenUp => None,
+            TurnBegins::Told(further) => {
+                sent += 1;
+                end.prompted(sent);
+                // The agent is idle, and stays so if it does not take the prompt in.
+                end.idle(v2::IdleStateUpdate::new());
+                send_further(sent, further)?;
+                None
+            }
+        };
         let mut accepted = request.is_none();
         let mut working = request.is_none();
         let request = async {
@@ -1384,8 +1446,6 @@ impl RunningTurn<'_> {
             }
         };
         tokio::pin!(request);
-        let mut end = TurnEnd::default();
-        let mut sent = 0;
         let mut stop = None;
         loop {
             tokio::select! {
@@ -1407,7 +1467,9 @@ impl RunningTurn<'_> {
                         | v2::StateUpdate::Other(_)
                         | _ => working = true,
                     },
-                    TurnEvent::Inserted(message) => end.inserted(&message.0),
+                    TurnEvent::Inserted(message) => {
+                        end.inserted(&message.0);
+                    }
                     TurnEvent::Answered(AnsweredPrompt { number, result, reply }) => {
                         stop = end.answered(&number, match &result {
                             Ok(message) => Answer::Inserted(&message.0),
@@ -1502,8 +1564,8 @@ pub struct Conversation {
 pub enum Settled {
     /// Nothing runs in the background besides the work that was kept, or the agent does not say.
     Idle,
-    /// The agent took up a turn by itself, as a v2 agent may once its background work is done,
-    /// which ended so, with what it said in it.
+    /// The agent took up a turn by itself, as a v2 agent may once its background work is done, or
+    /// one of the [`FurtherPrompts`] began it, which ended so, with what the agent said in it.
     Turn(StopReason, String),
     /// Only background work ran for the whole limit: what of it runs besides the work that was
     /// kept.
@@ -1803,7 +1865,9 @@ pub struct FurtherPrompts(mpsc::Sender<FurtherPrompt>);
 impl FurtherPrompts {
     /// Sends `prompt` into the turn that runs, prompted or taken up by the agent itself, and
     /// waits until the agent inserted it, which may be at once or later in the turn. The prompt
-    /// belongs to that turn: [`Conversation::reply`] returns only once it is answered.
+    /// belongs to that turn: [`Conversation::reply`] returns only once it is answered. While the
+    /// agent is idle and only its background work runs, it begins a turn, which
+    /// [`Conversation::settle`] waits for as for one the agent took up by itself.
     pub async fn send(&self, prompt: impl Into<String>) -> Result<(), NotInserted> {
         let (reply, answer) = oneshot::channel();
         let further = FurtherPrompt {

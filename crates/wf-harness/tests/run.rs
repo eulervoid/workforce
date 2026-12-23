@@ -1275,6 +1275,33 @@ async fn a_turn_the_agent_takes_up_by_itself_takes_a_further_prompt_in() {
 }
 
 #[tokio::test]
+async fn a_further_prompt_while_only_background_work_runs_begins_a_turn() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut conversation = start_v2(
+        &directory,
+        &format!("background {UNTIL_RELEASED}\nsay Started.\nturn\nsay Changed."),
+        SharedBuffer::default(),
+    )
+    .await;
+    conversation.reply("test").await.unwrap();
+    let prompts = further_prompts(&conversation);
+    let (settled, sent) = tokio::time::timeout(DEADLINE, async {
+        tokio::join!(
+            conversation.settle(&[], NO_LIMIT),
+            prompts.send("a new plan")
+        )
+    })
+    .await
+    .expect("the turn ends");
+    sent.unwrap();
+    assert!(
+        matches!(&settled, Ok(Settled::Turn(_, said)) if said == "Changed."),
+        "{settled:?}"
+    );
+    conversation.close().await.unwrap();
+}
+
+#[tokio::test]
 async fn a_v1_agent_takes_no_further_prompt() {
     let directory = tempfile::tempdir().unwrap();
     let conversation = Conversation::start(launch(
