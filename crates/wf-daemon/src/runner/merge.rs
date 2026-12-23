@@ -414,7 +414,7 @@ impl Daemon {
             .await?
         {
             TargetAt::Tip { .. } => {}
-            TargetAt::Elsewhere => return Ok(()),
+            TargetAt::Elsewhere | TargetAt::Awaited => return Ok(()),
             TargetAt::Missing => {
                 tell(format!(
                     "Waiting to merge: there is no branch {target}. `wf inbox` says what to do."

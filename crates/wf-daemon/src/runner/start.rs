@@ -186,6 +186,30 @@ impl Daemon {
         session_directory(&self.workforce_directory(workforce), item, session, role)
     }
 
+    /// [`Daemon::start_session`] for the principal, who often starts one right after writing the
+    /// task: waits for the first fetch of its target from the origin. The dispatcher does not wait,
+    /// as that would hold up other items; it starts the session once the target came.
+    pub(crate) async fn start_session_by_hand(
+        self: &Arc<Self>,
+        workforce: WorkforceId,
+        loaded: &Arc<Loaded>,
+        agent: AgentName,
+        item: TaskId,
+        role: SessionRole,
+    ) -> Result<SessionId, SessionError> {
+        match self
+            .start_session(workforce, loaded, agent.clone(), item, role.clone())
+            .await
+        {
+            Err(SessionError::AwaitingTarget(target)) => {
+                self.await_first_fetch(loaded, &target).await?;
+                self.start_session(workforce, loaded, agent, item, role)
+                    .await
+            }
+            started => started,
+        }
+    }
+
     /// Starts a session of `agent` on `item`, which moves the item of a work session to `active`,
     /// and a task that sets it up ([`Daemon::set_up`]) and runs the harness. It returns once the
     /// session is in the log, without waiting for the setup.
@@ -247,8 +271,10 @@ impl Daemon {
             let target = state
                 .target_of_id(item)
                 .ok_or(SessionError::UnknownItem(item))?;
-            if self.follow_target(workforce, loaded, target).await? == TargetAt::Missing {
-                return Err(SessionError::MissingTarget(target.clone()));
+            match self.follow_target(workforce, loaded, target).await? {
+                TargetAt::Missing => return Err(SessionError::MissingTarget(target.clone())),
+                TargetAt::Awaited => return Err(SessionError::AwaitingTarget(target.clone())),
+                TargetAt::Tip { .. } | TargetAt::Elsewhere | TargetAt::Unrelated { .. } => {}
             }
         }
         let repository = self.bare_repository(workforce);

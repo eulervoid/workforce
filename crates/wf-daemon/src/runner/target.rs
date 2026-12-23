@@ -20,6 +20,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Weak};
+use std::time::Duration;
 
 use wf_core::claims::Presence;
 use wf_core::event::{Commented, EventBody, TargetMoved};
@@ -36,6 +37,9 @@ use super::origin::followed_origin;
 use super::{SessionError, blocking};
 use crate::{Daemon, Loaded};
 
+/// How long a start by hand waits for the first fetch of its target from the origin.
+const FIRST_FETCH_WAIT: Duration = Duration::from_secs(10);
+
 #[derive(Default)]
 pub(crate) struct TargetBranches {
     /// Where this daemon last saw each target branch of `<wf>/git`. Held while a branch moves and
@@ -43,7 +47,7 @@ pub(crate) struct TargetBranches {
     /// a push, nor a push for a merge.
     pub(super) seen: tokio::sync::Mutex<BTreeMap<BranchName, CommitId>>,
     /// Which targets the origin had when each was last fetched; those not fetched yet are not here.
-    at_origin: std::sync::Mutex<BTreeMap<BranchName, FetchedTarget>>,
+    at_origin: tokio::sync::watch::Sender<BTreeMap<BranchName, FetchedTarget>>,
     /// Notified when a fetch of the origin's targets went through, which may have moved them.
     pub(super) origin_fetched: tokio::sync::Notify,
     /// Notified when the principal's checkout pushed a target, as `wf` says.
@@ -56,19 +60,18 @@ pub(crate) struct TargetBranches {
 impl TargetBranches {
     /// What the last fetch of the origin found of `target`; `None` before one.
     fn fetched_target(&self, target: &BranchName) -> Option<FetchedTarget> {
-        self.at_origin
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .get(target)
-            .copied()
+        self.at_origin.borrow().get(target).copied()
     }
 
     /// Remembers what a fetch of the origin found of the targets it fetched.
     pub(super) fn fetched(&self, found: BTreeMap<BranchName, FetchedTarget>) {
-        *self
-            .at_origin
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = found;
+        self.at_origin.send_replace(found);
+    }
+
+    /// Completes once a fetch of the origin looked for `target`, whether it has it or not.
+    async fn until_fetched(&self, target: &BranchName) {
+        let mut at_origin = self.at_origin.subscribe();
+        let _ = at_origin.wait_for(|found| found.contains_key(target)).await;
     }
 }
 
@@ -88,6 +91,9 @@ pub(super) enum TargetAt {
     /// Elsewhere: the tip is still to arrive, or a push was just written and the log has not
     /// settled on it. A merge waits.
     Elsewhere,
+    /// Not there yet: the first fetch from the origin, or the commit the log has it at, is still to
+    /// come. Nothing of its tasks goes on until then, and the principal has nothing to do.
+    Awaited,
     /// At `branch`, which shares no history with `tip`, the tip the log names. No pass changes
     /// that: a merge waits for the principal.
     Unrelated { branch: CommitId, tip: CommitId },
@@ -530,7 +536,7 @@ pub(crate) async fn run_targets(daemon: Weak<Daemon>, workforce: WorkforceId, lo
                         .map(|at| match at {
                             TargetAt::Tip { .. } | TargetAt::Unrelated { .. } => branch.is_some(),
                             TargetAt::Missing => true,
-                            TargetAt::Elsewhere => false,
+                            TargetAt::Elsewhere | TargetAt::Awaited => false,
                         })
                 }
                 TargetUse::Left => strong.follow_left_target(workforce, &loaded, target).await,
@@ -603,12 +609,19 @@ impl Daemon {
             }
             match pass.follow {
                 Follow::Stays { at } => return Ok(TargetAt::Tip { at }),
-                Follow::Waits => return Ok(TargetAt::Elsewhere),
+                Follow::Waits => {
+                    return Ok(match pass.branch {
+                        Some(_) => TargetAt::Elsewhere,
+                        None => TargetAt::Awaited,
+                    });
+                }
                 Follow::Missing => return Ok(TargetAt::Missing),
                 Follow::Creates { at } => {
                     let (git, branch) = (git.clone(), target.clone());
                     blocking(move || git.create_target(branch.as_str(), at)).await??;
                     seen.insert(target.clone(), at);
+                    // Work that waited for the target starts.
+                    loaded.commits.arrived.send_replace(());
                 }
                 Follow::Unrelated { branch, tip } => {
                     return Ok(TargetAt::Unrelated { branch, tip });
@@ -654,6 +667,27 @@ impl Daemon {
             }
         }
         Ok(TargetAt::Elsewhere)
+    }
+
+    /// Waits for the first fetch of `target` from the origin, for at most [`FIRST_FETCH_WAIT`]; not
+    /// at all when this device does not fetch it.
+    pub(super) async fn await_first_fetch(
+        &self,
+        loaded: &Loaded,
+        target: &BranchName,
+    ) -> Result<(), SessionError> {
+        let own = self.device();
+        let followed = self
+            .read(loaded, move |state| followed_origin(state, own))
+            .await?;
+        if followed.is_some_and(|followed| followed.targets.contains(target)) {
+            tokio::select! {
+                () = loaded.targets.until_fetched(target) => {}
+                () = self.until_halted() => {}
+                () = tokio::time::sleep(FIRST_FETCH_WAIT) => {}
+            }
+        }
+        Ok(())
     }
 
     /// One pass over `target`, which no work goes into any more: makes the branch at the tip of the
@@ -874,8 +908,6 @@ impl Daemon {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use wf_core::target::MoveCause;
     use wf_core::testing::*;
     use wf_vcs::testing::git_in;
@@ -1799,7 +1831,7 @@ mod tests {
         let actor = scene.daemon_actor();
         let began = into_target(target_moved(first, first), "release");
         scene.write(1, actor, began).await;
-        assert_eq!(scene.follow_target("release").await, TargetAt::Elsewhere);
+        assert_eq!(scene.follow_target("release").await, TargetAt::Awaited);
         assert_eq!(missing(&scene), [], "it is on its way");
 
         scene.fetch("first", "refs/test/first");
@@ -2052,6 +2084,63 @@ mod tests {
             scene.follow_target("release").await,
             TargetAt::Tip { at: first }
         );
+    }
+
+    #[tokio::test]
+    async fn no_session_starts_before_the_first_fetch_of_its_target_which_a_start_by_hand_awaits() {
+        let mut scene = Scene::looking(crate::Intervals {
+            ask_origin: Duration::from_millis(200),
+            ..crate::Intervals::default()
+        })
+        .await;
+        scene.machine_config("[sandbox]\nkind = \"off\"\n");
+        scene.tip_at_main().await;
+        // The origin cannot be reached until it is moved to where the policy says it is.
+        let reachable = scene.repository.root.path().join("reachable.git");
+        let origin = scene
+            .origin_mode(Some(&reachable.display().to_string()))
+            .await;
+        let founder = scene.fixture.founder_actor();
+        scene.write(0, founder.clone(), define_agent("coder")).await;
+        let item: TaskId = scene
+            .write(0, founder, into_release("fix"))
+            .await
+            .id()
+            .into();
+
+        let refused = scene
+            .daemon
+            .start_session(
+                scene.fixture.workforce(),
+                &scene.loaded,
+                wf_core::name::AgentName::new("coder").unwrap(),
+                item,
+                wf_core::session::SessionRole::Work,
+            )
+            .await;
+        assert!(
+            matches!(&refused, Err(SessionError::AwaitingTarget(target)) if *target == branch("release")),
+            "{refused:?}"
+        );
+        assert_eq!(scene.state().await.sessions().count(), 0);
+        assert_eq!(missing(&scene), [], "the principal has nothing to do");
+
+        let release = branch("release");
+        let mut fetched = std::pin::pin!(scene.daemon.await_first_fetch(&scene.loaded, &release));
+        tokio::select! {
+            biased;
+            _ = &mut fetched => panic!("nothing is fetched yet"),
+            () = tokio::task::yield_now() => {}
+        }
+        let first = scene.repository.work("first", "first.txt", "x\n");
+        scene.move_at_origin(&origin, "first", "release");
+        std::fs::rename(&origin, &reachable).unwrap();
+        fetched.await.unwrap();
+        scene
+            .wait_for("release begins where the origin has it", |state| {
+                state.target_commit(&release) == Some(first)
+            })
+            .await;
     }
 
     async fn hold(
