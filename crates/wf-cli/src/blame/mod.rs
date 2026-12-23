@@ -128,7 +128,12 @@ pub(crate) fn blame(
             .filter(|session| session.role() == SessionRole::Work)
             .filter(|session| match origin {
                 LineOrigin::Merged { at, .. } => session.started().hlc < at,
-                _ => true,
+                LineOrigin::Uncommitted
+                | LineOrigin::InProgress { .. }
+                | LineOrigin::ChangedByMerge { .. }
+                | LineOrigin::OutsideWf
+                | LineOrigin::NotInTarget
+                | LineOrigin::MaybeRebased { .. } => true,
             })
             .collect()
     });
@@ -286,11 +291,11 @@ fn session_views(
     let events = workspace.item_events(&[task.id().into()])?;
     let texts: HashMap<CommentId, &str> = events
         .iter()
-        .filter_map(|event| match &event.content.body {
-            EventBody::Commented(comment) => {
-                Some((CommentId::from(event.id()), comment.text.as_str()))
-            }
-            _ => None,
+        .filter_map(|event| {
+            let EventBody::Commented(comment) = &event.content.body else {
+                return None;
+            };
+            Some((CommentId::from(event.id()), comment.text.as_str()))
         })
         .collect();
     let body = task.body();
