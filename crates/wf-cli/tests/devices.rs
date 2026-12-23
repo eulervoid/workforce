@@ -2,6 +2,7 @@
 //! log names runs `git fetch` through `wf git-bridge` (the real binary), over `wf/git/1`, to the
 //! other daemon's `git upload-pack` on its bare repository.
 
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,6 +21,11 @@ use wf_vcs::testing::{TestRepository, git_in};
 
 mod common;
 
+use common::on_runtime;
+
+/// The binary that is the bridge `git fetch` runs.
+const WF: &str = env!("CARGO_BIN_EXE_wf");
+
 struct Device {
     directory: TempDir,
     daemon: Arc<Daemon>,
@@ -27,7 +33,8 @@ struct Device {
 }
 
 impl Device {
-    async fn start(fixture: &Fixture, device: usize) -> Self {
+    /// Its fetches run `bridge` in place of `wf git-bridge`, given the same way.
+    async fn start(fixture: &Fixture, device: usize, bridge: &Path) -> Self {
         let directory = TempDir::new().unwrap();
         let store_directory = directory.path().join(fixture.workforce().to_string());
         std::fs::create_dir_all(&store_directory).unwrap();
@@ -46,8 +53,7 @@ impl Device {
                 network: Network::Direct,
                 harnesses: Default::default(),
                 machine_config: None,
-                // The bridge `git fetch` runs.
-                wf_binary: Some(PathBuf::from(env!("CARGO_BIN_EXE_wf"))),
+                wf_binary: Some(bridge.to_path_buf()),
                 intervals: Default::default(),
             },
             fixture.devices[device].clone(),
@@ -125,109 +131,167 @@ async fn eventually(what: &str, mut check: impl FnMut() -> bool) {
     panic!("{what} did not happen");
 }
 
-// Multi-threaded: the daemons serve on the runtime while the test waits on them.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_head_named_on_one_device_is_fetched_by_the_other_over_wf_git() {
-    if wf_core::testing::skip_in_fence("iroh needs the route socket") {
-        return;
-    }
-    let fixture = Fixture::new(2);
-    let workforce = fixture.workforce();
-    let laptop = within("starting the laptop", Device::start(&fixture, 0)).await;
-    let vm = within("starting the vm", Device::start(&fixture, 1)).await;
-    let (laptop_node, vm_node) = (
-        within("the laptop's node", laptop.daemon.node())
-            .await
-            .unwrap(),
-        within("the vm's node", vm.daemon.node()).await.unwrap(),
-    );
-    laptop_node.remember(vm_node.local_addr());
-    vm_node.remember(laptop_node.local_addr());
+#[test]
+fn a_head_named_on_one_device_is_fetched_by_the_other_over_wf_git() {
+    on_runtime(async {
+        if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+            return;
+        }
+        let fixture = Fixture::new(2);
+        let workforce = fixture.workforce();
+        let laptop = within(
+            "starting the laptop",
+            Device::start(&fixture, 0, Path::new(WF)),
+        )
+        .await;
+        let vm = within("starting the vm", Device::start(&fixture, 1, Path::new(WF))).await;
+        let (laptop_node, vm_node) = (
+            within("the laptop's node", laptop.daemon.node())
+                .await
+                .unwrap(),
+            within("the vm's node", vm.daemon.node()).await.unwrap(),
+        );
+        laptop_node.remember(vm_node.local_addr());
+        vm_node.remember(laptop_node.local_addr());
 
-    // The vm's session ends with a head that only the vm's repository has, and no ref reaches.
-    let repository = TestRepository::new();
-    let head = repository.work("wf/work", "a.txt", "a\n");
-    eventually("the vm's bare repository is made", || {
-        vm.bare(workforce).join("HEAD").is_file()
-    })
-    .await;
-    give_unreachable(&vm.bare(workforce), &repository, "wf/work");
-    let mut client = vm.client().await;
-    let item = within(
-        "authoring on the vm",
-        blocking(move || {
-            client.author(workforce, define_agent("coder")).unwrap();
-            let item: wf_core::id::TaskId = client
-                .author(workforce, create("work on the vm"))
-                .unwrap()
-                .id()
-                .into();
-            let session: SessionId = client
-                .author(workforce, start_session("coder", item))
-                .unwrap()
-                .id()
-                .into();
-            client
-                .author(
-                    workforce,
-                    end_session_at(session, EndReason::Released, head),
-                )
-                .unwrap();
-            item
-        }),
-    )
-    .await;
+        // The vm's session ends with a head that only the vm's repository has, and no ref reaches.
+        let repository = TestRepository::new();
+        let head = repository.work("wf/work", "a.txt", "a\n");
+        eventually("the vm's bare repository is made", || {
+            vm.bare(workforce).join("HEAD").is_file()
+        })
+        .await;
+        give_unreachable(&vm.bare(workforce), &repository, "wf/work");
+        let mut client = vm.client().await;
+        let item = within(
+            "authoring on the vm",
+            blocking(move || {
+                client.author(workforce, define_agent("coder")).unwrap();
+                let item: wf_core::id::TaskId = client
+                    .author(workforce, create("work on the vm"))
+                    .unwrap()
+                    .id()
+                    .into();
+                let session: SessionId = client
+                    .author(workforce, start_session("coder", item))
+                    .unwrap()
+                    .id()
+                    .into();
+                client
+                    .author(
+                        workforce,
+                        end_session_at(session, EndReason::Released, head),
+                    )
+                    .unwrap();
+                item
+            }),
+        )
+        .await;
 
-    let laptop_bare = laptop.bare(workforce);
-    eventually(
-        "the head arrives on the laptop as the branch of the item",
-        || {
+        let laptop_bare = laptop.bare(workforce);
+        eventually(
+            "the head arrives on the laptop as the branch of the item",
+            || {
+                GitCli::open(&laptop_bare)
+                    .and_then(|git| git.branch_head(&wf_vcs::item_branch(item)))
+                    .is_ok_and(|branch| branch == head)
+            },
+        )
+        .await;
+        let mut client = laptop.client().await;
+        let awaited = within(
+            "asking the laptop what it awaits",
+            blocking(move || client.awaited_commits(workforce).unwrap()),
+        )
+        .await;
+        assert!(awaited.is_empty(), "{awaited:?}");
+
+        // What the vm has is served by id, whether a ref reaches it or not; what it lacks is
+        // refused with a clear error.
+        let worktree = repository.worktree_path("wf/work");
+        repository.write(&worktree, "b.txt", "b\n");
+        let rewritten = repository.commit(&worktree, "rewritten away");
+        give_unreachable(&vm.bare(workforce), &repository, "wf/work");
+        within(
+            "fetching the rewritten commit",
+            laptop
+                .daemon
+                .fetch_commit_from(workforce, vm.daemon.device(), rewritten),
+        )
+        .await
+        .unwrap();
+        assert!(
             GitCli::open(&laptop_bare)
-                .and_then(|git| git.branch_head(&wf_vcs::item_branch(item)))
-                .is_ok_and(|branch| branch == head)
-        },
-    )
-    .await;
-    let mut client = laptop.client().await;
-    let awaited = within(
-        "asking the laptop what it awaits",
-        blocking(move || client.awaited_commits(workforce).unwrap()),
-    )
-    .await;
-    assert!(awaited.is_empty(), "{awaited:?}");
+                .unwrap()
+                .has_commit(rewritten)
+                .unwrap()
+        );
+        let unknown = CommitId::Git(wf_core::session::GitOid::from_bytes([9; 20]));
+        let refused = within(
+            "fetching the unknown commit",
+            laptop
+                .daemon
+                .fetch_commit_from(workforce, vm.daemon.device(), unknown),
+        )
+        .await
+        .expect_err("the vm does not have it");
+        let message = wf_core::error_chain(&refused);
+        assert!(
+            message.contains(&format!("does not have commit {}", unknown.short())),
+            "{message}"
+        );
+    });
+}
 
-    // What the vm has is served by id, whether a ref reaches it or not; what it lacks is
-    // refused with a clear error.
-    let worktree = repository.worktree_path("wf/work");
-    repository.write(&worktree, "b.txt", "b\n");
-    let rewritten = repository.commit(&worktree, "rewritten away");
-    give_unreachable(&vm.bare(workforce), &repository, "wf/work");
-    within(
-        "fetching the rewritten commit",
-        laptop
-            .daemon
-            .fetch_commit_from(workforce, vm.daemon.device(), rewritten),
-    )
-    .await
-    .unwrap();
-    assert!(
-        GitCli::open(&laptop_bare)
+#[test]
+fn a_daemon_that_halts_stops_a_fetch_whose_bridge_does_not_end() {
+    on_runtime(async {
+        if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+            return;
+        }
+        let fixture = Fixture::new(2);
+        let workforce = fixture.workforce();
+        let scratch = TempDir::new().unwrap();
+        // A bridge that does not notice that the daemon hung up. It says which process it is.
+        let started = scratch.path().join("started");
+        let bridge = scratch.path().join("bridge");
+        let script = format!(
+            "#!/bin/sh\necho $$ > {0}.new && mv {0}.new {0}\nexec sleep 120\n",
+            started.display()
+        );
+        std::fs::write(&bridge, script).unwrap();
+        std::fs::set_permissions(&bridge, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let laptop = within("starting the laptop", Device::start(&fixture, 0, &bridge)).await;
+
+        // The log names a commit the laptop lacks, so it asks the vm.
+        let mut client = laptop.client().await;
+        within(
+            "authoring on the laptop",
+            blocking(move || {
+                client.author(workforce, define_agent("coder")).unwrap();
+                let item = client.author(workforce, create("work")).unwrap().id();
+                let session = client
+                    .author(workforce, start_session("coder", item.into()))
+                    .unwrap()
+                    .id();
+                let missing = CommitId::Git(wf_core::session::GitOid::from_bytes([9; 20]));
+                let ended = end_session_at(session.into(), EndReason::Released, missing);
+                client.author(workforce, ended).unwrap();
+            }),
+        )
+        .await;
+        eventually("the bridge starts", || started.is_file()).await;
+        let process: libc::pid_t = std::fs::read_to_string(&started)
             .unwrap()
-            .has_commit(rewritten)
-            .unwrap()
-    );
-    let unknown = CommitId::Git(wf_core::session::GitOid::from_bytes([9; 20]));
-    let refused = within(
-        "fetching the unknown commit",
-        laptop
-            .daemon
-            .fetch_commit_from(workforce, vm.daemon.device(), unknown),
-    )
-    .await
-    .expect_err("the vm does not have it");
-    let message = wf_core::error_chain(&refused);
-    assert!(
-        message.contains(&format!("does not have commit {}", unknown.short())),
-        "{message}"
-    );
+            .trim()
+            .parse()
+            .unwrap();
+
+        within("halting the laptop", laptop.daemon.halt()).await;
+        eventually("the bridge is stopped", || {
+            // SAFETY: signal 0 only asks whether the process is there.
+            unsafe { libc::kill(process, 0) != 0 }
+        })
+        .await;
+    });
 }

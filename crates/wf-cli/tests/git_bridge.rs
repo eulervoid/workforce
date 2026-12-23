@@ -113,7 +113,7 @@ fn git_fetches_a_commit_through_the_bridge_on_the_socket_it_inherits() {
     // This side of the pair stands in for the daemon: it pipes to `upload-pack` directly, where
     // the daemon goes over iroh.
     let (daemon_end, bridge_end) = UnixStream::pair().unwrap();
-    let mut upload_pack = server.spawn_upload_pack().unwrap();
+    let mut upload_pack = server.spawn_upload_pack(&Default::default()).unwrap();
     let (mut input, mut output) = (
         upload_pack.stdin.take().unwrap(),
         upload_pack.stdout.take().unwrap(),
@@ -136,6 +136,7 @@ fn git_fetches_a_commit_through_the_bridge_on_the_socket_it_inherits() {
     let bridge = Bridge {
         command: vec![wf, "git-bridge".to_string()],
         descriptor: Some(OwnedFd::from(bridge_end)),
+        stoppable: Default::default(),
     };
     into.fetch_commit(bridge, head).unwrap();
     assert!(into.has_commit(head).unwrap());
@@ -164,6 +165,7 @@ fn a_bridge_whose_other_side_ends_at_once_lets_git_fail_instead_of_waiting() {
     let bridge = Bridge {
         command: vec![wf, "git-bridge".to_string()],
         descriptor: Some(OwnedFd::from(bridge_end)),
+        stoppable: Default::default(),
     };
     let unknown = wf_core::session::CommitId::Git(wf_core::session::GitOid::from_bytes([9; 20]));
     assert!(into.fetch_commit(bridge, unknown).is_err());

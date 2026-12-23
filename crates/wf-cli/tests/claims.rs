@@ -29,7 +29,7 @@ use wf_vcs::testing::TestRepository;
 
 mod common;
 
-use common::{DaemonLog, LOG_TAIL, bare_repository_with_main, fake_agent, serving};
+use common::{DaemonLog, LOG_TAIL, bare_repository_with_main, fake_agent, on_runtime, serving};
 
 /// Commits once, with a file left uncommitted, then works until it is stopped.
 const SCRIPT: &str = "\
@@ -133,23 +133,29 @@ impl Device {
         fixture: &Fixture,
         device: usize,
         events: &[Event],
-        repository: &TestRepository,
+        repository: &Arc<TestRepository>,
     ) -> Self {
         let directory = TempDir::new().unwrap();
-        let store_directory = directory.path().join(fixture.workforce().to_string());
-        std::fs::create_dir_all(&store_directory).unwrap();
-        let mut replica = Replica::open(
-            RedbStore::open(store_directory.join(STORE_FILE)).unwrap(),
-            fixture.workforce(),
-        )
-        .unwrap();
-        replica.receive(fixture.genesis.clone()).unwrap();
-        for event in events {
-            replica.receive(event.clone()).unwrap();
-        }
-        drop(replica);
         let data_dir = DataDir::new(directory.path().to_path_buf());
-        bare_repository_with_main(&data_dir, fixture.workforce(), repository);
+        // Off the runtime's threads, as it runs git, so that the caller's limit covers it.
+        blocking({
+            let (data_dir, workforce) = (data_dir.clone(), fixture.workforce());
+            let (genesis, events) = (fixture.genesis.clone(), events.to_vec());
+            let repository = Arc::clone(repository);
+            move || {
+                let store_directory = data_dir.workforce(&workforce);
+                std::fs::create_dir_all(&store_directory).unwrap();
+                let store = RedbStore::open(store_directory.join(STORE_FILE)).unwrap();
+                let mut replica = Replica::open(store, workforce).unwrap();
+                replica.receive(genesis).unwrap();
+                for event in events {
+                    replica.receive(event).unwrap();
+                }
+                drop(replica);
+                bare_repository_with_main(&data_dir, workforce, &repository);
+            }
+        })
+        .await;
         let script = directory.path().join("script");
         std::fs::write(&script, SCRIPT).unwrap();
         let machine_config = directory.path().join("config.toml");
@@ -246,13 +252,12 @@ impl Device {
 
     /// Waits until the state of this device's daemon passes `check`, for up to a minute.
     async fn wait_for(&self, workforce: WorkforceId, what: &str, check: impl Fn(&State) -> bool) {
-        for _ in 0..600 {
-            if check(&self.state(workforce).await) {
-                return;
+        within(what, async {
+            while !check(&self.state(workforce).await) {
+                tokio::time::sleep(Duration::from_millis(100)).await;
             }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        panic!("{what} did not happen within a minute");
+        })
+        .await;
     }
 
     /// Waits until the agent working on `item` here has made its commit.
@@ -261,12 +266,16 @@ impl Device {
             &DataDir::new(self.directory.path().to_path_buf()).workforce(&workforce),
             item,
         );
-        eventually("the agent commits", || {
-            std::process::Command::new("git")
-                .args(["log", "-1", "--format=%s"])
-                .current_dir(&repository)
-                .output()
-                .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).trim() == "work")
+        eventually("the agent commits", async || {
+            let repository = repository.clone();
+            blocking(move || {
+                std::process::Command::new("git")
+                    .args(["log", "-1", "--format=%s"])
+                    .current_dir(repository)
+                    .output()
+                    .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).trim() == "work")
+            })
+            .await
         })
         .await;
     }
@@ -304,15 +313,25 @@ async fn within<T>(what: &str, future: impl std::future::Future<Output = T>) -> 
         .unwrap_or_else(|_| panic!("{what} did not finish within a minute"))
 }
 
-/// Waits until `check` holds, for up to 30 seconds.
-async fn eventually(what: &str, mut check: impl FnMut() -> bool) {
-    for _ in 0..300 {
-        if check() {
-            return;
+/// Waits until `check` holds, for up to 30 seconds. A check that may block does so in [`blocking`],
+/// or the limit does not reach it.
+async fn eventually(what: &str, mut check: impl AsyncFnMut() -> bool) {
+    let holds = async {
+        while !check().await {
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    panic!("{what} did not happen");
+    };
+    tokio::time::timeout(Duration::from_secs(30), holds)
+        .await
+        .unwrap_or_else(|_| panic!("{what} did not happen within 30 seconds"));
+}
+
+async fn test_repository() -> Arc<TestRepository> {
+    within(
+        "making the repository",
+        blocking(|| Arc::new(TestRepository::new())),
+    )
+    .await
 }
 
 /// Lets the nodes of the two devices find each other.
@@ -336,365 +355,379 @@ fn has_commit(bare: &std::path::Path, commit: CommitId) -> bool {
         .unwrap_or(false)
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_machine_that_wakes_takes_over_a_session_only_after_it_listened_for_a_lease() {
-    // One daemon, so it runs in Fence too: the vm's session is in the log, and the vm is never
-    // heard from.
-    let fixture = Fixture::new(2);
-    let workforce = fixture.workforce();
-    let (mut events, item) = workforce_with_a_task(&fixture);
-    let mut state = fixture.state();
-    for event in &events {
-        state.receive(event.clone(), Trust::Untrusted).unwrap();
-    }
-    let started = fixture.apply(&mut state, 1, 3_000, start_session("coder", item));
-    let on_vm = SessionId::from(started.id());
-    let active = fixture.apply(&mut state, 1, 3_001, moved(item, TaskState::Active));
-    events.extend([started, active]);
-    let repository = TestRepository::new();
-    let laptop = within(
-        "starting the laptop",
-        Device::start(&fixture, 0, &events, &repository),
-    )
-    .await;
-    let lease = laptop.state(workforce).await.lease();
-
-    laptop.daemon.slept(lease + Duration::from_secs(60));
-    laptop
-        .start_session(workforce, item)
-        .await
-        .expect_err("the session of the vm holds the item");
-    let state = laptop.state(workforce).await;
-    assert!(state.session(on_vm).unwrap().is_live());
-
-    laptop
-        .daemon
-        .backdate_presence(lease + Duration::from_secs(60));
-    let on_laptop = laptop.start_session(workforce, item).await.unwrap();
-    let state = laptop.state(workforce).await;
-    assert_eq!(reason(&state, on_vm), Some(EndReason::LeaseExpired));
-    assert!(state.session(on_laptop).unwrap().is_live());
-    laptop.daemon.halt().await;
-}
-
-// Multi-threaded: the daemons serve on the runtime while the test waits on them.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_takeover_whose_start_fails_leaves_the_item_open_for_the_next_start() {
-    // One daemon, so it runs in Fence too: the vm's session is in the log, and the vm is never
-    // heard from.
-    let fixture = Fixture::new(2);
-    let workforce = fixture.workforce();
-    let (mut events, item) = workforce_with_a_task(&fixture);
-    let mut state = fixture.state();
-    for event in &events {
-        state.receive(event.clone(), Trust::Untrusted).unwrap();
-    }
-    let started = fixture.apply(&mut state, 1, 3_000, start_session("coder", item));
-    let on_vm = SessionId::from(started.id());
-    let active = fixture.apply(&mut state, 1, 3_001, moved(item, TaskState::Active));
-    events.extend([started, active]);
-    let repository = TestRepository::new();
-    let laptop = within(
-        "starting the laptop",
-        Device::start(&fixture, 0, &events, &repository),
-    )
-    .await;
-    let lease = laptop.state(workforce).await.lease();
-    laptop
-        .daemon
-        .backdate_presence(lease + Duration::from_secs(60));
-
-    laptop
-        .daemon
-        .fail_next_write(|body| matches!(body, EventBody::SessionStarted(_)));
-    laptop
-        .start_session(workforce, item)
-        .await
-        .expect_err("the write of the start fails");
-    let state = laptop.state(workforce).await;
-    assert_eq!(reason(&state, on_vm), Some(EndReason::LeaseExpired));
-    assert_eq!(state.live_state(item), Some(TaskState::Open));
-
-    let on_laptop = laptop.start_session(workforce, item).await.unwrap();
-    let state = laptop.state(workforce).await;
-    assert!(state.session(on_laptop).unwrap().is_live());
-    assert_eq!(state.live_state(item), Some(TaskState::Active));
-    laptop.daemon.halt().await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn two_devices_that_claim_one_item_before_they_sync_end_the_later_session_outclaimed() {
-    if wf_core::testing::skip_in_fence("iroh needs the route socket") {
-        return;
-    }
-    let fixture = Fixture::new(2);
-    let workforce = fixture.workforce();
-    let (events, item) = workforce_with_a_task(&fixture);
-    let repository = TestRepository::new();
-    let laptop = within(
-        "starting the laptop",
-        Device::start(&fixture, 0, &events, &repository),
-    )
-    .await;
-    let vm = within(
-        "starting the vm",
-        Device::start(&fixture, 1, &events, &repository),
-    )
-    .await;
-
-    // Neither can reach the other yet, so each claims the item.
-    let on_laptop = laptop.start_session(workforce, item).await.unwrap();
-    let on_vm = vm.start_session(workforce, item).await.unwrap();
-    laptop.committed(workforce, item).await;
-    vm.committed(workforce, item).await;
-    connect(&laptop, &vm).await;
-    laptop.sync_now(workforce).await;
-
-    let state = laptop.state(workforce).await;
-    let earlier =
-        state.session(on_laptop).unwrap().started() < state.session(on_vm).unwrap().started();
-    let (holder, loser, losing_device) = if earlier {
-        (on_laptop, on_vm, &vm)
-    } else {
-        (on_vm, on_laptop, &laptop)
-    };
-    for device in [&laptop, &vm] {
-        device
-            .wait_for(workforce, "the later session ends Outclaimed", |state| {
-                reason(state, loser) == Some(EndReason::Outclaimed)
-            })
-            .await;
-    }
-    let state = losing_device.state(workforce).await;
-    assert!(state.session(holder).unwrap().is_live());
-    assert!(
-        state.session(loser).unwrap().head().is_some(),
-        "the lost session keeps its commit, named at its end"
-    );
-    assert!(
-        losing_device.has_snapshot(workforce, loser, "turn_end"),
-        "what it did not commit is in a snapshot"
-    );
-    laptop.daemon.halt().await;
-    vm.daemon.halt().await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_silent_device_is_taken_over_after_the_lease_and_stops_its_session_when_it_hears() {
-    if wf_core::testing::skip_in_fence("iroh needs the route socket") {
-        return;
-    }
-    let fixture = Fixture::new(2);
-    let workforce = fixture.workforce();
-    let (events, item) = workforce_with_a_task(&fixture);
-    let repository = TestRepository::new();
-    let laptop = within(
-        "starting the laptop",
-        Device::start(&fixture, 0, &events, &repository),
-    )
-    .await;
-    let vm = within(
-        "starting the vm",
-        Device::start(&fixture, 1, &events, &repository),
-    )
-    .await;
-    connect(&laptop, &vm).await;
-
-    let on_vm = vm.start_session(workforce, item).await.unwrap();
-    vm.committed(workforce, item).await;
-    laptop
-        .wait_for(workforce, "the vm's session arrives", |state| {
-            state.session(on_vm).is_some()
-        })
+#[test]
+fn a_machine_that_wakes_takes_over_a_session_only_after_it_listened_for_a_lease() {
+    on_runtime(async {
+        // One daemon, so it runs in Fence too: the vm's session is in the log, and the vm is never
+        // heard from.
+        let fixture = Fixture::new(2);
+        let workforce = fixture.workforce();
+        let (mut events, item) = workforce_with_a_task(&fixture);
+        let mut state = fixture.state();
+        for event in &events {
+            state.receive(event.clone(), Trust::Untrusted).unwrap();
+        }
+        let started = fixture.apply(&mut state, 1, 3_000, start_session("coder", item));
+        let on_vm = SessionId::from(started.id());
+        let active = fixture.apply(&mut state, 1, 3_001, moved(item, TaskState::Active));
+        events.extend([started, active]);
+        let repository = test_repository().await;
+        let laptop = within(
+            "starting the laptop",
+            Device::start(&fixture, 0, &events, &repository),
+        )
         .await;
-    let refused = laptop
-        .start_session(workforce, item)
-        .await
-        .expect_err("the vm is there, so its claim holds");
-    assert!(
-        refused.contains("already has a live work session"),
-        "{refused}"
-    );
+        let lease = laptop.state(workforce).await.lease();
 
-    // The vm has not been heard from for longer than the lease, as far as the laptop knows. The
-    // vm still syncs, so what it hears ends the silence at once; a start that it beats to it is
-    // tried again.
-    let lease = laptop.state(workforce).await.lease();
-    let mut taken_over = None;
-    for _ in 0..20 {
+        laptop.daemon.slept(lease + Duration::from_secs(60));
+        laptop
+            .start_session(workforce, item)
+            .await
+            .expect_err("the session of the vm holds the item");
+        let state = laptop.state(workforce).await;
+        assert!(state.session(on_vm).unwrap().is_live());
+
         laptop
             .daemon
             .backdate_presence(lease + Duration::from_secs(60));
-        match laptop.start_session(workforce, item).await {
-            Ok(session) => {
-                taken_over = Some(session);
-                break;
-            }
-            Err(error) => assert!(error.contains("already has a live work session"), "{error}"),
+        let on_laptop = laptop.start_session(workforce, item).await.unwrap();
+        let state = laptop.state(workforce).await;
+        assert_eq!(reason(&state, on_vm), Some(EndReason::LeaseExpired));
+        assert!(state.session(on_laptop).unwrap().is_live());
+        within("halting the laptop", laptop.daemon.halt()).await;
+    });
+}
+
+#[test]
+fn a_takeover_whose_start_fails_leaves_the_item_open_for_the_next_start() {
+    on_runtime(async {
+        // One daemon, so it runs in Fence too: the vm's session is in the log, and the vm is never
+        // heard from.
+        let fixture = Fixture::new(2);
+        let workforce = fixture.workforce();
+        let (mut events, item) = workforce_with_a_task(&fixture);
+        let mut state = fixture.state();
+        for event in &events {
+            state.receive(event.clone(), Trust::Untrusted).unwrap();
         }
-    }
-    let on_laptop = taken_over.expect("the laptop takes the vm's session over");
-    let state = laptop.state(workforce).await;
-    assert_eq!(reason(&state, on_vm), Some(EndReason::LeaseExpired));
-    assert!(state.session(on_laptop).unwrap().is_live());
-    let note = state
-        .task(item)
-        .and_then(|entry| match entry {
-            wf_core::item::TaskEntry::Live(live) => Some(live.item().comments().len()),
-            wf_core::item::TaskEntry::Archived(_) => None,
-        })
-        .unwrap();
-    assert!(note > 0, "the takeover says why");
-
-    // The vm hears of it, stops its session and names the commit its agent made, which then
-    // reaches the laptop.
-    laptop
-        .wait_for(
-            workforce,
-            "the vm names the last head of its session",
-            |state| {
-                state
-                    .session(on_vm)
-                    .is_some_and(|folded| folded.head().is_some())
-            },
-        )
-        .await;
-    let head = laptop
-        .state(workforce)
-        .await
-        .session(on_vm)
-        .unwrap()
-        .head()
-        .unwrap();
-    let laptop_bare = laptop.bare(workforce);
-    eventually("the head arrives on the laptop", || {
-        has_commit(&laptop_bare, head)
-    })
-    .await;
-    eventually("the vm takes a snapshot of what was not committed", || {
-        vm.has_snapshot(workforce, on_vm, "comment")
-    })
-    .await;
-    let vm_state = vm.state(workforce).await;
-    assert_eq!(reason(&vm_state, on_vm), Some(EndReason::LeaseExpired));
-    assert!(
-        vm_state.session(on_laptop).unwrap().is_live(),
-        "the vm does not end the session that took over"
-    );
-    laptop.daemon.halt().await;
-    vm.daemon.halt().await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn the_device_ranked_second_waits_until_it_hears_from_the_first_and_takes_over_once_it_is_gone()
- {
-    // One daemon, so it runs in Fence too: the device ranked first is never heard from, so a claim
-    // of it could not have arrived, however long the device ranked second has waited its turn.
-    let fixture = Fixture::new(2);
-    let workforce = fixture.workforce();
-    let (events, item, [first, second]) = workforce_with_an_auto_agent(&fixture);
-    let repository = TestRepository::new();
-    let device = within(
-        "starting the device ranked second",
-        Device::start(&fixture, second, &events, &repository),
-    )
-    .await;
-
-    // Its dispatcher passes the task over until it hears from the first: it has no turn to wait
-    // out, after which it would start.
-    let hears = format!(
-        "coder waits for #{} until this device hears from {}, ranked ahead",
-        item.short(),
-        fixture.devices[first].key().fmt_short()
-    );
-    eventually(
-        "the device ranked second waits to hear from the first",
-        || device.log.contains(&hears),
-    )
-    .await;
-    assert!(
-        work_sessions(&device.state(workforce).await, item).is_empty(),
-        "the device ranked second waits to hear from the first"
-    );
-
-    // The device ranked first has not been heard from for longer than the lease.
-    let lease = device.state(workforce).await.lease();
-    device
-        .daemon
-        .backdate_presence(lease + Duration::from_secs(60));
-    device
-        .wait_for(workforce, "the device ranked second takes over", |state| {
-            !work_sessions(state, item).is_empty()
-        })
-        .await;
-    assert_eq!(
-        work_sessions(&device.state(workforce).await, item)
-            .into_iter()
-            .map(|(_, on)| on)
-            .collect::<Vec<_>>(),
-        [fixture.devices[second].key()]
-    );
-    device.daemon.halt().await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn of_two_devices_that_could_start_an_item_the_first_by_rank_does_and_the_other_does_not() {
-    if wf_core::testing::skip_in_fence("iroh needs the route socket") {
-        return;
-    }
-    let fixture = Fixture::new(2);
-    let workforce = fixture.workforce();
-    let (events, item, [first, second]) = workforce_with_an_auto_agent(&fixture);
-    let repository = TestRepository::new();
-    let devices = [
-        within(
-            "starting device 0",
+        let started = fixture.apply(&mut state, 1, 3_000, start_session("coder", item));
+        let on_vm = SessionId::from(started.id());
+        let active = fixture.apply(&mut state, 1, 3_001, moved(item, TaskState::Active));
+        events.extend([started, active]);
+        let repository = test_repository().await;
+        let laptop = within(
+            "starting the laptop",
             Device::start(&fixture, 0, &events, &repository),
         )
-        .await,
-        within(
-            "starting device 1",
+        .await;
+        let lease = laptop.state(workforce).await.lease();
+        laptop
+            .daemon
+            .backdate_presence(lease + Duration::from_secs(60));
+
+        laptop
+            .daemon
+            .fail_next_write(|body| matches!(body, EventBody::SessionStarted(_)));
+        laptop
+            .start_session(workforce, item)
+            .await
+            .expect_err("the write of the start fails");
+        let state = laptop.state(workforce).await;
+        assert_eq!(reason(&state, on_vm), Some(EndReason::LeaseExpired));
+        assert_eq!(state.live_state(item), Some(TaskState::Open));
+
+        let on_laptop = laptop.start_session(workforce, item).await.unwrap();
+        let state = laptop.state(workforce).await;
+        assert!(state.session(on_laptop).unwrap().is_live());
+        assert_eq!(state.live_state(item), Some(TaskState::Active));
+        within("halting the laptop", laptop.daemon.halt()).await;
+    });
+}
+
+#[test]
+fn two_devices_that_claim_one_item_before_they_sync_end_the_later_session_outclaimed() {
+    on_runtime(async {
+        if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+            return;
+        }
+        let fixture = Fixture::new(2);
+        let workforce = fixture.workforce();
+        let (events, item) = workforce_with_a_task(&fixture);
+        let repository = test_repository().await;
+        let laptop = within(
+            "starting the laptop",
+            Device::start(&fixture, 0, &events, &repository),
+        )
+        .await;
+        let vm = within(
+            "starting the vm",
             Device::start(&fixture, 1, &events, &repository),
         )
-        .await,
-    ];
-    // What the device ranked second passed over before it could hear of a claim.
-    let passed_over = devices[second].log.count("coder has nothing to start");
-    connect(&devices[0], &devices[1]).await;
-
-    devices[first]
-        .wait_for(workforce, "the device ranked first starts", |state| {
-            !work_sessions(state, item).is_empty()
-        })
-        .await;
-    assert!(
-        !devices[first]
-            .log
-            .contains(&format!("coder waits its turn for #{}", item.short())),
-        "the device ranked first does not wait"
-    );
-    let [(session, on)] = work_sessions(&devices[first].state(workforce).await, item)[..] else {
-        panic!("one work session");
-    };
-    assert_eq!(on, fixture.devices[first].key());
-    devices[second]
-        .wait_for(workforce, "the claim reaches the other device", |state| {
-            state.session(session).is_some()
-        })
         .await;
 
-    // The claim leaves the device ranked second nothing to start, so it has no turn left to wait
-    // out, after which it would start.
-    eventually("the device ranked second passes the task over", || {
-        devices[second].log.count("coder has nothing to start") > passed_over
-    })
-    .await;
-    for device in &devices {
-        let state = device.state(workforce).await;
-        assert_eq!(work_sessions(&state, item), [(session, on)]);
-        assert!(state.session(session).unwrap().is_live());
-    }
-    for device in devices {
-        device.daemon.halt().await;
-    }
+        // Neither can reach the other yet, so each claims the item.
+        let on_laptop = laptop.start_session(workforce, item).await.unwrap();
+        let on_vm = vm.start_session(workforce, item).await.unwrap();
+        laptop.committed(workforce, item).await;
+        vm.committed(workforce, item).await;
+        connect(&laptop, &vm).await;
+        laptop.sync_now(workforce).await;
+
+        let state = laptop.state(workforce).await;
+        let earlier =
+            state.session(on_laptop).unwrap().started() < state.session(on_vm).unwrap().started();
+        let (holder, loser, losing_device) = if earlier {
+            (on_laptop, on_vm, &vm)
+        } else {
+            (on_vm, on_laptop, &laptop)
+        };
+        for device in [&laptop, &vm] {
+            device
+                .wait_for(workforce, "the later session ends Outclaimed", |state| {
+                    reason(state, loser) == Some(EndReason::Outclaimed)
+                })
+                .await;
+        }
+        let state = losing_device.state(workforce).await;
+        assert!(state.session(holder).unwrap().is_live());
+        assert!(
+            state.session(loser).unwrap().head().is_some(),
+            "the lost session keeps its commit, named at its end"
+        );
+        assert!(
+            losing_device.has_snapshot(workforce, loser, "turn_end"),
+            "what it did not commit is in a snapshot"
+        );
+        within("halting the laptop", laptop.daemon.halt()).await;
+        within("halting the vm", vm.daemon.halt()).await;
+    });
+}
+
+#[test]
+fn a_silent_device_is_taken_over_after_the_lease_and_stops_its_session_when_it_hears() {
+    on_runtime(async {
+        if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+            return;
+        }
+        let fixture = Fixture::new(2);
+        let workforce = fixture.workforce();
+        let (events, item) = workforce_with_a_task(&fixture);
+        let repository = test_repository().await;
+        let laptop = within(
+            "starting the laptop",
+            Device::start(&fixture, 0, &events, &repository),
+        )
+        .await;
+        let vm = within(
+            "starting the vm",
+            Device::start(&fixture, 1, &events, &repository),
+        )
+        .await;
+        connect(&laptop, &vm).await;
+
+        let on_vm = vm.start_session(workforce, item).await.unwrap();
+        vm.committed(workforce, item).await;
+        laptop
+            .wait_for(workforce, "the vm's session arrives", |state| {
+                state.session(on_vm).is_some()
+            })
+            .await;
+        let refused = laptop
+            .start_session(workforce, item)
+            .await
+            .expect_err("the vm is there, so its claim holds");
+        assert!(
+            refused.contains("already has a live work session"),
+            "{refused}"
+        );
+
+        // The vm has not been heard from for longer than the lease, as far as the laptop knows. The
+        // vm still syncs, so what it hears ends the silence at once; a start that it beats to it is
+        // tried again.
+        let lease = laptop.state(workforce).await.lease();
+        let mut taken_over = None;
+        for _ in 0..20 {
+            laptop
+                .daemon
+                .backdate_presence(lease + Duration::from_secs(60));
+            match laptop.start_session(workforce, item).await {
+                Ok(session) => {
+                    taken_over = Some(session);
+                    break;
+                }
+                Err(error) => assert!(error.contains("already has a live work session"), "{error}"),
+            }
+        }
+        let on_laptop = taken_over.expect("the laptop takes the vm's session over");
+        let state = laptop.state(workforce).await;
+        assert_eq!(reason(&state, on_vm), Some(EndReason::LeaseExpired));
+        assert!(state.session(on_laptop).unwrap().is_live());
+        let note = state
+            .task(item)
+            .and_then(|entry| match entry {
+                wf_core::item::TaskEntry::Live(live) => Some(live.item().comments().len()),
+                wf_core::item::TaskEntry::Archived(_) => None,
+            })
+            .unwrap();
+        assert!(note > 0, "the takeover says why");
+
+        // The vm hears of it, stops its session and names the commit its agent made, which then
+        // reaches the laptop.
+        laptop
+            .wait_for(
+                workforce,
+                "the vm names the last head of its session",
+                |state| {
+                    state
+                        .session(on_vm)
+                        .is_some_and(|folded| folded.head().is_some())
+                },
+            )
+            .await;
+        let head = laptop
+            .state(workforce)
+            .await
+            .session(on_vm)
+            .unwrap()
+            .head()
+            .unwrap();
+        let laptop_bare = laptop.bare(workforce);
+        eventually("the head arrives on the laptop", async || {
+            let laptop_bare = laptop_bare.clone();
+            blocking(move || has_commit(&laptop_bare, head)).await
+        })
+        .await;
+        eventually(
+            "the vm takes a snapshot of what was not committed",
+            async || vm.has_snapshot(workforce, on_vm, "comment"),
+        )
+        .await;
+        let vm_state = vm.state(workforce).await;
+        assert_eq!(reason(&vm_state, on_vm), Some(EndReason::LeaseExpired));
+        assert!(
+            vm_state.session(on_laptop).unwrap().is_live(),
+            "the vm does not end the session that took over"
+        );
+        within("halting the laptop", laptop.daemon.halt()).await;
+        within("halting the vm", vm.daemon.halt()).await;
+    });
+}
+
+#[test]
+fn the_device_ranked_second_waits_until_it_hears_from_the_first_and_takes_over_once_it_is_gone() {
+    on_runtime(async {
+        // One daemon, so it runs in Fence too: the device ranked first is never heard from, so a claim
+        // of it could not have arrived, however long the device ranked second has waited its turn.
+        let fixture = Fixture::new(2);
+        let workforce = fixture.workforce();
+        let (events, item, [first, second]) = workforce_with_an_auto_agent(&fixture);
+        let repository = test_repository().await;
+        let device = within(
+            "starting the device ranked second",
+            Device::start(&fixture, second, &events, &repository),
+        )
+        .await;
+
+        // Its dispatcher passes the task over until it hears from the first: it has no turn to wait
+        // out, after which it would start.
+        let hears = format!(
+            "coder waits for #{} until this device hears from {}, ranked ahead",
+            item.short(),
+            fixture.devices[first].key().fmt_short()
+        );
+        eventually(
+            "the device ranked second waits to hear from the first",
+            async || device.log.contains(&hears),
+        )
+        .await;
+        assert!(
+            work_sessions(&device.state(workforce).await, item).is_empty(),
+            "the device ranked second waits to hear from the first"
+        );
+
+        // The device ranked first has not been heard from for longer than the lease.
+        let lease = device.state(workforce).await.lease();
+        device
+            .daemon
+            .backdate_presence(lease + Duration::from_secs(60));
+        device
+            .wait_for(workforce, "the device ranked second takes over", |state| {
+                !work_sessions(state, item).is_empty()
+            })
+            .await;
+        assert_eq!(
+            work_sessions(&device.state(workforce).await, item)
+                .into_iter()
+                .map(|(_, on)| on)
+                .collect::<Vec<_>>(),
+            [fixture.devices[second].key()]
+        );
+        within("halting a device", device.daemon.halt()).await;
+    });
+}
+
+#[test]
+fn of_two_devices_that_could_start_an_item_the_first_by_rank_does_and_the_other_does_not() {
+    on_runtime(async {
+        if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+            return;
+        }
+        let fixture = Fixture::new(2);
+        let workforce = fixture.workforce();
+        let (events, item, [first, second]) = workforce_with_an_auto_agent(&fixture);
+        let repository = test_repository().await;
+        let devices = [
+            within(
+                "starting device 0",
+                Device::start(&fixture, 0, &events, &repository),
+            )
+            .await,
+            within(
+                "starting device 1",
+                Device::start(&fixture, 1, &events, &repository),
+            )
+            .await,
+        ];
+        // What the device ranked second passed over before it could hear of a claim.
+        let passed_over = devices[second].log.count("coder has nothing to start");
+        connect(&devices[0], &devices[1]).await;
+
+        devices[first]
+            .wait_for(workforce, "the device ranked first starts", |state| {
+                !work_sessions(state, item).is_empty()
+            })
+            .await;
+        assert!(
+            !devices[first]
+                .log
+                .contains(&format!("coder waits its turn for #{}", item.short())),
+            "the device ranked first does not wait"
+        );
+        let [(session, on)] = work_sessions(&devices[first].state(workforce).await, item)[..]
+        else {
+            panic!("one work session");
+        };
+        assert_eq!(on, fixture.devices[first].key());
+        devices[second]
+            .wait_for(workforce, "the claim reaches the other device", |state| {
+                state.session(session).is_some()
+            })
+            .await;
+
+        // The claim leaves the device ranked second nothing to start, so it has no turn left to wait
+        // out, after which it would start.
+        eventually(
+            "the device ranked second passes the task over",
+            async || devices[second].log.count("coder has nothing to start") > passed_over,
+        )
+        .await;
+        for device in &devices {
+            let state = device.state(workforce).await;
+            assert_eq!(work_sessions(&state, item), [(session, on)]);
+            assert!(state.session(session).unwrap().is_live());
+        }
+        for device in devices {
+            within("halting a device", device.daemon.halt()).await;
+        }
+    });
 }
