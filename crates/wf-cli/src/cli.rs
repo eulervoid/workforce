@@ -14,10 +14,14 @@ use wf_core::policy::{BranchName, BranchNameError};
 use wf_core::session::AgentRole;
 use wf_core::shown::ShownState;
 
+/// The most columns a line of help takes: the default width of most terminals. Clap wraps at it,
+/// except for the list of commands in `wf --help`, whose texts have to be short enough.
+const HELP_WIDTH: usize = 80;
+
 #[derive(Parser)]
 #[command(
     name = "wf",
-    max_term_width = 80,
+    max_term_width = HELP_WIDTH,
     // Set by `build.rs`: the version and the commit.
     version = env!("WF_VERSION"),
     about = "Coordination for coding agents and their principals\n\n\
@@ -167,7 +171,7 @@ pub enum Command {
     /// Plan, run and follow tasks as one: bundles.
     #[command(subcommand)]
     Bundle(BundleCommand),
-    /// Tell why a line of code is there, or which task a commit came from.
+    /// Tell why a line of code is there, or which task a commit is from.
     ///
     /// Goes from the line's commit to the task that brought it in, to the reports of the session
     /// that wrote it, and to the passage of the session's transcript where it was written. Says
@@ -184,7 +188,9 @@ pub enum Command {
     ///
     /// Without text, opens the editor when run at a terminal.
     Comment(CommentArgs),
-    /// Show where a principal or agent is mentioned, or mark the mentions on an item read.
+    /// Show where a principal or agent is mentioned, or mark it read.
+    ///
+    /// `wf mentions read` marks the mentions on an item read.
     #[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
     Mentions {
         /// `@ada` or `@ada/coder`
@@ -201,13 +207,13 @@ pub enum Command {
         /// The new name.
         name: String,
     },
-    /// Pause work on the workforce, or with `--device` on one machine, without touching items.
+    /// Pause work on the workforce, or with `--device` on a machine.
     ///
-    /// While a hold stands, no dispatcher starts a session in any role or wakes a parked one where
-    /// it covers. Running sessions go on until they end, approved work still merges, and `wf
-    /// session start` still starts one. `wf resume` lifts it.
+    /// Items are left as they are. While a hold stands, no dispatcher starts a session in any role
+    /// or wakes a parked one where it covers. Running sessions go on until they end, approved work
+    /// still merges, and `wf session start` still starts one. `wf resume` lifts it.
     Hold(HoldArgs),
-    /// Lift every hold on the workforce, or with `--device` on one machine.
+    /// Lift every hold on the workforce, or with `--device` on a machine.
     ///
     /// Work goes on once no hold covers it any more.
     Resume {
@@ -221,15 +227,15 @@ pub enum Command {
     Policy(PolicyCommand),
     /// Print every event of the log, verified.
     Log(LogArgs),
-    /// What the work took and used, on one screen: this week, all sessions and each agent.
+    /// What the work took and used: this week, in total and by agent.
     ///
-    /// How this week went, how attempts ended, and what all sessions used; then a line for each
-    /// agent, the highest cost first: its cost, with a bar against the most expensive agent's, its
-    /// time in turns, with a bar that splits it into model and tools, and its sessions. Without a
-    /// cost, or with costs in several currencies, the time in turns orders the agents and draws
-    /// their first bar. Costs are the harness's estimates. A `*` marks what leaves something out,
-    /// and a footnote says what. `wf stats agents` and `wf stats items` print the full tables;
-    /// `--json` prints both with the figures of the workforce.
+    /// On one screen: how this week went, how attempts ended, and what all sessions used; then a
+    /// line for each agent, the highest cost first: its cost, with a bar against the most expensive
+    /// agent's, its time in turns, with a bar that splits it into model and tools, and its
+    /// sessions. Without a cost, or with costs in several currencies, the time in turns orders the
+    /// agents and draws their first bar. Costs are the harness's estimates. A `*` marks what leaves
+    /// something out, and a footnote says what. `wf stats agents` and `wf stats items` print the
+    /// full tables; `--json` prints both with the figures of the workforce.
     Stats {
         #[command(subcommand)]
         command: Option<StatsCommand>,
@@ -269,7 +275,7 @@ pub enum Command {
     /// Start, stop or run the background process of this machine.
     #[command(subcommand)]
     Daemon(DaemonCommand),
-    /// Invite another machine of yours, or a new member, to the workforce.
+    /// Invite another machine of yours, or a new member.
     #[command(subcommand)]
     Invite(InviteCommand),
     /// Bind this machine to a workforce with an invite code.
@@ -1530,6 +1536,9 @@ mod tests {
 
 #[cfg(test)]
 mod help_tests {
+    use super::HELP_WIDTH;
+    use crate::text::display_width;
+
     /// Every command, argument and flag says what it is for.
     #[test]
     fn everything_has_help() {
@@ -1551,5 +1560,40 @@ mod help_tests {
         let mut missing = Vec::new();
         walk(&super::command(), "wf", &mut missing);
         assert!(missing.is_empty(), "no help for:\n{}", missing.join("\n"));
+    }
+
+    /// `-h` and `--help` of every command fit in the columns help may take.
+    #[test]
+    fn no_line_of_help_is_too_wide() {
+        fn walk(command: &mut clap::Command, path: &str, too_wide: &mut Vec<String>) {
+            // Printing a `StyledStr` leaves out the styling.
+            let helps = [
+                ("-h", command.render_help().to_string()),
+                ("--help", command.render_long_help().to_string()),
+            ];
+            for (flag, help) in helps {
+                for line in help.lines() {
+                    let width = display_width(line);
+                    if width > HELP_WIDTH {
+                        too_wide.push(format!("{path} {flag}, {width} columns: {line}"));
+                    }
+                }
+            }
+            for sub in command.get_subcommands_mut() {
+                let sub_path = format!("{path} {}", sub.get_name());
+                walk(sub, &sub_path, too_wide);
+            }
+        }
+        // A set width keeps clap from asking the terminal or `COLUMNS`; building the command
+        // hands it down to the subcommands.
+        let mut command = super::command().term_width(HELP_WIDTH);
+        command.build();
+        let mut too_wide = Vec::new();
+        walk(&mut command, "wf", &mut too_wide);
+        assert!(
+            too_wide.is_empty(),
+            "wider than {HELP_WIDTH} columns:\n{}",
+            too_wide.join("\n")
+        );
     }
 }
