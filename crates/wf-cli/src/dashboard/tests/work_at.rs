@@ -34,10 +34,11 @@ fn app_with_work() -> App {
         unreachable!("`with_links` has `#spans` in view")
     };
     let text = format!(
-        "{text}\n  07:02  @ada/coder · {} drafted the notes\n",
+        "{}\n  07:02  @ada/coder · {} drafted the notes\n",
+        text.as_str(),
         report().short()
     );
-    snapshot.in_view = Some(InView::Item { id, text, session });
+    snapshot.in_view = Some(item_in_view(id, text, session));
     app.refresh(snapshot);
     app
 }

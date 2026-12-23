@@ -27,7 +27,7 @@ use wf_core::identity::{AgentId, DeviceKey};
 use wf_core::remedy::Remedy;
 use wf_daemon::proto::HeldPermission;
 
-use self::app::{App, LogEntry, Tab, Unsent, Wheel};
+use self::app::{App, LogEntry, Sideways, Tab, Unsent, Wheel};
 use self::diff::{Changes, ItemWork, UncommittedFiles};
 use self::restart::{Executable, Mismatch};
 use self::snapshot::{Detail, InView, Snapshot, Sources, Wanted};
@@ -35,7 +35,7 @@ use self::terminal::{Ending, Terminal};
 use crate::commands::{DeviceDiff, ItemDiff};
 use crate::daemon::StartedDaemon;
 use crate::report::{Report, advised};
-use crate::transcript::Format;
+use crate::transcript::{Format, WideTables};
 use crate::workspace::{self, Movable, Reconnect, Workspace};
 use crate::{commands, render, transcript, view};
 
@@ -215,6 +215,23 @@ fn handle(
         }) => {
             app.wheel(column, Wheel::Down);
             None
+        }
+        TerminalEvent::Mouse(MouseEvent {
+            kind: kind @ (MouseEventKind::ScrollLeft | MouseEventKind::ScrollRight),
+            column,
+            row,
+            ..
+        }) => {
+            let towards = if kind == MouseEventKind::ScrollLeft {
+                Sideways::Left
+            } else {
+                Sideways::Right
+            };
+            return Ok(if app.wheel_sideways(column, row, towards) {
+                Handled::Moved
+            } else {
+                Handled::Ignored
+            });
         }
         TerminalEvent::Mouse(MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
@@ -1050,7 +1067,7 @@ fn wrapped(entries: &[view::EventLineView], width: usize) -> Vec<LogEntry> {
         .map(|line| {
             LogEntry::new(
                 render::event_day(line),
-                render::event_line_for(line, width, Format::Styled),
+                render::event_line_for(line, width, Format::Styled(WideTables::Wrapped)),
             )
         })
         .collect()

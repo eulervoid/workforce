@@ -3,7 +3,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::report::{Report, advised};
-use crate::transcript::{self, Format, Printer, Verbosity};
+use crate::transcript::{self, Format, Printer, Verbosity, WideTables};
 use anyhow::{Context, anyhow, bail};
 use wf_core::event::EventBody;
 use wf_core::id::{HashId, SessionId, TaskId};
@@ -561,7 +561,11 @@ enum Follow {
 }
 
 fn watch_format(raw: bool) -> Format {
-    if raw { Format::Raw } else { Format::Styled }
+    if raw {
+        Format::Raw
+    } else {
+        Format::Styled(WideTables::Wrapped)
+    }
 }
 
 fn watch_verbosity(full: bool) -> Verbosity {

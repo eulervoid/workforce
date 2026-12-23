@@ -1,6 +1,7 @@
 use std::fmt::Write;
 
 use super::text::*;
+use crate::rendered::RenderedText;
 use crate::theme;
 use crate::transcript::Format;
 use crate::view::*;
@@ -11,8 +12,8 @@ pub(super) fn activity(
     entries: &[crate::view::ActivityView],
     width: Option<usize>,
     format: Format,
-) -> String {
-    let mut out = String::new();
+) -> RenderedText {
+    let mut out = RenderedText::default();
     let mut day = None;
     for entry in entries {
         let (date, time) = local_date_and_time(entry.at);
@@ -44,7 +45,8 @@ pub(super) fn activity(
         );
         let _ = writeln!(out, "{line}");
         if let Some(text) = text {
-            let _ = writeln!(out, "{text}");
+            out.push(text);
+            out.push_str("\n");
         }
     }
     out
@@ -62,7 +64,7 @@ pub(super) fn activity_entry(
     lead: &str,
     width: Option<usize>,
     format: Format,
-) -> (String, Option<String>) {
+) -> (String, Option<RenderedText>) {
     let mut parts = vec![paint_actor(&entry.by)];
     match &entry.comment {
         Some(comment) if entry.kind == ActivityKind::Comment => {
@@ -156,7 +158,7 @@ pub fn event_line_for(
     let (entry, text) = activity_entry(&line.activity, &lead, width, format);
     let mut out = format!("{entry}\n");
     if let Some(text) = text {
-        out.push_str(&text);
+        out.push_str(text.as_str());
         out.push('\n');
     }
     out
@@ -182,6 +184,7 @@ pub(super) fn comment_kind_label(kind: CommentKindView) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::markdown::WideTables;
 
     fn checked_step(text: &str) -> crate::view::ActivityView {
         crate::view::ActivityView {
@@ -201,13 +204,18 @@ mod tests {
     #[test]
     fn the_text_of_an_activity_entry_is_wrapped_below_its_line() {
         let entry = checked_step("wrap long activity lines under their indent");
-        let (line, text) = activity_entry(&entry, "  00:27  ", Some(44), Format::Styled);
+        let (line, text) = activity_entry(
+            &entry,
+            "  00:27  ",
+            Some(44),
+            Format::Styled(WideTables::Wrapped),
+        );
         assert_eq!(
             anstream::adapter::strip_str(&line).to_string(),
             "  00:27  @ada/coder/bh2m · checked step 1"
         );
         assert_eq!(
-            anstream::adapter::strip_str(&text.unwrap()).to_string(),
+            anstream::adapter::strip_str(text.unwrap().as_str()).to_string(),
             "           wrap long activity lines under\n           their indent"
         );
         let (line, text) = activity_entry(&entry, "  00:27  ", None, Format::Raw);
@@ -216,7 +224,7 @@ mod tests {
             "  00:27  @ada/coder/bh2m · checked step 1"
         );
         assert_eq!(
-            anstream::adapter::strip_str(&text.unwrap()).to_string(),
+            anstream::adapter::strip_str(text.unwrap().as_str()).to_string(),
             "           wrap long activity lines under their indent"
         );
     }
@@ -225,7 +233,12 @@ mod tests {
     fn a_long_activity_line_continues_under_the_text() {
         let mut entry = checked_step("");
         entry.summary = "renamed it to \"a title too long for one line\"".to_string();
-        let (line, _) = activity_entry(&entry, "  00:27  ", Some(40), Format::Styled);
+        let (line, _) = activity_entry(
+            &entry,
+            "  00:27  ",
+            Some(40),
+            Format::Styled(WideTables::Wrapped),
+        );
         assert_eq!(
             anstream::adapter::strip_str(&line).to_string(),
             "  00:27  @ada/coder/bh2m · renamed it\n           to \"a title too long for\n           one line\""

@@ -8,7 +8,7 @@ use wf_harness::Permission;
 
 use super::clickable::Request;
 use super::effect::{Effect, ItemChange};
-use super::nav::{Navigated, NowRow, Opened, Pane, Scroll};
+use super::nav::{Navigated, NowRow, Opened, Pane, Scroll, Sideways};
 use super::prompt::{BundleField, Field, Filtered, Prompt, Written};
 use super::{App, Extending, GROUPINGS, ItemRow, ORDERS, Split, Status, Tab, bundle_titles_fit};
 use crate::cli::TaskGrouping;
@@ -126,6 +126,8 @@ impl App {
         }
         match key.code {
             KeyCode::Char('o') if is_chord(key) => self.jump_back(),
+            KeyCode::Char('h') if is_chord(key) => self.scroll_first_table(Sideways::Left),
+            KeyCode::Char('l') if is_chord(key) => self.scroll_first_table(Sideways::Right),
             KeyCode::Char('q') => return self.quit(),
             // In a transcript, `n` goes to the next session.
             KeyCode::Char('n') if self.list_has_keys() => {
@@ -172,11 +174,15 @@ impl App {
         None
     }
 
-    /// Whether a chord does something here: `ctrl+o` goes back from a link, and a text being typed
-    /// takes those that edit it, and `ctrl+g`. `ctrl+c` quits wherever it is pressed.
+    /// Whether a chord does something here: `ctrl+o` goes back from a link, `ctrl+h` and `ctrl+l`
+    /// scroll a table sideways, and a text being typed takes those that edit it, and `ctrl+g`.
+    /// `ctrl+c` quits wherever it is pressed.
     fn is_bound_chord(&self, key: KeyEvent) -> bool {
         match &self.prompt {
-            None => key.code == KeyCode::Char('o') && key.modifiers == KeyModifiers::CONTROL,
+            None => {
+                matches!(key.code, KeyCode::Char('o' | 'h' | 'l'))
+                    && key.modifiers == KeyModifiers::CONTROL
+            }
             Some(
                 Prompt::Filter { .. }
                 | Prompt::Answer { .. }
@@ -469,6 +475,7 @@ impl App {
         if let Some(Opened {
             detail: Detail::Session(session),
             scroll,
+            ..
         }) = self.stack().last().cloned()
             && let Some(lines) = self.transcript_lines.get_mut(&session)
             && let Some(scroll) = lines.key(key, scroll, page)

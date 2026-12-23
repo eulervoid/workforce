@@ -69,8 +69,14 @@ fn rendered_markdown_is_laid_out_at_the_width_it_was_rendered_for() {
     screen(&mut app, 60, 10);
     // Bold words fill each line up to the width; their escape codes take no columns.
     let words = "**word** ".repeat(usize::from(app.detail_width()) / 5 * 2);
-    let text = crate::markdown::render(&words, Some(usize::from(app.detail_width())), "  ");
+    let text = crate::markdown::render(
+        &words,
+        Some(usize::from(app.detail_width())),
+        "  ",
+        crate::markdown::WideTables::Unwrapped,
+    );
     let rendered: Vec<String> = text
+        .as_str()
         .lines()
         .map(|line| anstream::adapter::strip_str(line).to_string())
         .collect();
@@ -158,7 +164,7 @@ fn a_list_inside_a_step_lines_up_under_the_step_text() {
             0,
         ),
         Some(usize::from(app.detail_width())),
-        crate::transcript::Format::Styled,
+        crate::transcript::Format::Styled(crate::transcript::WideTables::Unwrapped),
     );
     let mut snapshot = snapshot();
     snapshot.in_view = Some(item_in_view(id, text, None));
@@ -224,7 +230,7 @@ fn a_line_too_wide_for_the_view_continues_under_its_indent() {
             0,
         ),
         Some(usize::from(app.detail_width())),
-        crate::transcript::Format::Styled,
+        crate::transcript::Format::Styled(crate::transcript::WideTables::Unwrapped),
     );
     let mut snapshot = snapshot();
     snapshot.in_view = Some(item_in_view(id, text, None));

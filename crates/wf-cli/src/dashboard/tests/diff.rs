@@ -143,7 +143,9 @@ fn i_in_a_diff_or_session_opened_from_its_item_goes_back_to_the_item() {
     let mut snapshot = with_items();
     snapshot.in_view = Some(item_in_view(
         parse,
-        (1..=40).map(|line| format!("line {line}\n")).collect(),
+        (1..=40)
+            .map(|line| format!("line {line}\n"))
+            .collect::<String>(),
         Some(coder),
     ));
     app.refresh(snapshot);

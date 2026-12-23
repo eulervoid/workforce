@@ -1,6 +1,7 @@
 use std::io::IsTerminal;
 
-use crate::markdown;
+use crate::markdown::{self, WideTables};
+use crate::rendered::RenderedText;
 use crate::theme;
 use crate::transcript::Format;
 use crate::view::ActorView;
@@ -58,7 +59,7 @@ pub(super) fn fill(line: &str, width: Option<usize>, indent: &str) -> String {
 /// reading it.
 pub(super) fn text_format() -> Format {
     if std::io::stdout().is_terminal() {
-        Format::Styled
+        Format::Styled(WideTables::Wrapped)
     } else {
         Format::Raw
     }
@@ -71,12 +72,14 @@ pub(super) fn markdown_text(
     width: Option<usize>,
     indent: &str,
     format: Format,
-) -> String {
+) -> RenderedText {
     match format {
-        Format::Styled => markdown::render(text, width, indent)
-            .trim_end_matches('\n')
-            .to_string(),
-        Format::Raw => indented(text, indent),
+        Format::Styled(wide_tables) => {
+            let mut rendered = markdown::render(text, width, indent, wide_tables);
+            rendered.trim_end();
+            rendered
+        }
+        Format::Raw => indented(text, indent).into(),
     }
 }
 

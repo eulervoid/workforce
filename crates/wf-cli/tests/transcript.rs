@@ -5,7 +5,7 @@
 
 use jiff::tz::TimeZone;
 use wf_cli::transcript::{
-    Block, CallContent, Format, Outcome, Printer, Session, Transcript, Verbosity,
+    Block, CallContent, Format, Outcome, Printer, Session, Transcript, Verbosity, WideTables,
 };
 use wf_harness::TranscriptEntry;
 
@@ -44,7 +44,11 @@ fn visible(text: &str) -> String {
 #[test]
 fn abridged() {
     for width in [80, 120] {
-        let styled = render(width, Format::Styled, Verbosity::Abridged);
+        let styled = render(
+            width,
+            Format::Styled(WideTables::Wrapped),
+            Verbosity::Abridged,
+        );
         insta::assert_snapshot!(format!("abridged_{width}"), visible(&styled));
     }
 }
@@ -52,7 +56,7 @@ fn abridged() {
 #[test]
 fn full() {
     for width in [80, 120] {
-        let styled = render(width, Format::Styled, Verbosity::Full);
+        let styled = render(width, Format::Styled(WideTables::Wrapped), Verbosity::Full);
         insta::assert_snapshot!(format!("full_{width}"), visible(&styled));
     }
 }

@@ -21,7 +21,8 @@ use super::app::{Request, Scroll};
 use super::diff::{LineComment, PostedComment};
 use crate::cli::{TaskGrouping, TaskOrder};
 use crate::commands::sorted_views;
-use crate::transcript::Format;
+use crate::rendered::RenderedText;
+use crate::transcript::{Format, WideTables};
 use crate::view::{BundleSummary, Flag, ItemGroup, ItemRefView};
 use crate::{render, view};
 
@@ -342,16 +343,16 @@ impl std::ops::Deref for SessionInfo {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InView {
     /// The definition of an agent and how it is doing.
-    Agent { id: AgentId, text: String },
+    Agent { id: AgentId, text: RenderedText },
     /// The item as `wf task show` prints it.
     Item {
         id: TaskId,
-        text: String,
+        text: RenderedText,
         /// The session `enter` opens: the live one, else the latest.
         session: Option<SessionId>,
     },
     /// The bundle as `wf bundle show` prints it.
-    Bundle { id: BundleId, text: String },
+    Bundle { id: BundleId, text: RenderedText },
     /// Boxed, as a session is several times larger than what the other variants hold.
     Session {
         info: Box<SessionInfo>,
@@ -373,7 +374,7 @@ pub enum InView {
         title: String,
     },
     /// A flag that is not about an item, in the notice box of an item.
-    Flag { flag: Flag, text: String },
+    Flag { flag: Flag, text: RenderedText },
 }
 
 impl InView {
@@ -855,7 +856,7 @@ impl InView {
                 let text = render::item_detail_for(
                     &detail,
                     Some(usize::from(width).min(100)),
-                    Format::Styled,
+                    Format::Styled(WideTables::Unwrapped),
                 );
                 let session = item_session(state, id).map(Session::id);
                 Some(InView::Item { id, text, session })
@@ -868,7 +869,7 @@ impl InView {
                     text: render::bundle_detail_for(
                         &detail,
                         Some(usize::from(width).min(100)),
-                        Format::Styled,
+                        Format::Styled(WideTables::Unwrapped),
                     ),
                 })
             }
@@ -891,7 +892,7 @@ impl InView {
                     text: render::agent_detail_for(
                         &detail,
                         Some(usize::from(width).min(100)),
-                        Format::Styled,
+                        Format::Styled(WideTables::Unwrapped),
                         now,
                     ),
                     id,
@@ -945,7 +946,7 @@ impl InView {
             }
             // Gone once fixed.
             Detail::Flag(flag) => flagged.contains(&flag).then(|| InView::Flag {
-                text: render::flag_detail_for(&flag, Some(usize::from(width).min(100))),
+                text: render::flag_detail_for(&flag, Some(usize::from(width).min(100))).into(),
                 flag,
             }),
         }

@@ -124,28 +124,28 @@ fn laid_out_at_once(
     use ansi_to_tui::IntoText;
     let mut out = String::new();
     let mut last = Spacing::Nothing;
-    let mut add = |opens: Spacing, leaves: Spacing, text: String| {
+    let mut add = |opens: Spacing, leaves: Spacing, text: &str| {
         if !text.is_empty() {
             out.push_str(last.before(opens));
-            out.push_str(&text);
+            out.push_str(text);
             last = leaves;
         }
     };
     for block in transcript.blocks() {
-        add(block.opens(), block.leaves(), layout.block(block));
+        add(block.opens(), block.leaves(), layout.block(block).as_str());
     }
     if let Some(prose) = transcript.open_prose() {
         add(
             Spacing::Prose,
             Spacing::Prose,
-            layout.prose(prose.kind, &prose.text),
+            layout.prose(prose.kind, &prose.text).as_str(),
         );
     }
     for call in transcript.open_calls() {
         add(
             Spacing::Tool,
             Spacing::Tool,
-            layout.running(call, Some(Timestamp::UNIX_EPOCH)),
+            &layout.running(call, Some(Timestamp::UNIX_EPOCH)),
         );
     }
     out.into_text().unwrap().lines
@@ -154,12 +154,12 @@ fn laid_out_at_once(
 #[test]
 fn the_kept_lines_of_a_transcript_are_those_of_laying_it_out_at_once() {
     use crate::dashboard::transcript_lines::TranscriptLines;
-    use crate::transcript::{Format, Layout, Transcript, Verbosity};
+    use crate::transcript::{Format, Layout, Transcript, Verbosity, WideTables};
     let layout = |width| {
         Layout::new(
             "coder",
             width,
-            Format::Styled,
+            Format::Styled(WideTables::Unwrapped),
             Verbosity::Abridged,
             TimeZone::UTC,
         )
@@ -180,7 +180,11 @@ fn the_kept_lines_of_a_transcript_are_those_of_laying_it_out_at_once() {
     };
     let assert_same = |lines: &TranscriptLines, transcript: &Transcript, width| {
         let mut kept = lines.lines().to_vec();
-        kept.extend(lines.open_lines(transcript, Some(Timestamp::UNIX_EPOCH)));
+        kept.extend(
+            lines
+                .open_lines(transcript, Some(Timestamp::UNIX_EPOCH))
+                .lines,
+        );
         let at_once = laid_out_at_once(&layout(width), transcript);
         assert_eq!(kept.len(), at_once.len());
         assert_eq!(drawn(kept, width), drawn(at_once, width));

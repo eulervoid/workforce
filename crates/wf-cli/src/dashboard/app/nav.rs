@@ -1,10 +1,13 @@
 //! Where the principal is in a tab: what is scrolled, what is selected, which pane has the keys.
 
+use std::collections::BTreeMap;
+
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use wf_core::id::{CommentId, SessionId, TaskId};
 use wf_core::identity::AgentId;
 
 use crate::dashboard::snapshot::{Detail, InboxKey};
+use crate::rendered::TableLines;
 
 /// How many lines a text moves for a notch of the mouse wheel.
 const WHEEL_LINES: usize = 3;
@@ -87,10 +90,63 @@ impl Scroll {
     }
 }
 
+/// Which way a table goes on that is scrolled sideways.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sideways {
+    Left,
+    Right,
+}
+
+/// A table of a detail, told apart from its others as the text below or above it changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TableId {
+    /// The block of the transcript it is in; 0 in the text of another detail.
+    pub block: usize,
+    /// How many tables are above it in its block.
+    pub index: usize,
+}
+
+/// A table, and where it is in the lines of its detail.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlacedTable {
+    pub id: TableId,
+    pub table: TableLines,
+}
+
+impl PlacedTable {
+    /// The `tables` of `block`, whose text starts at the line `start`.
+    pub fn of_block(
+        block: usize,
+        start: usize,
+        tables: &[TableLines],
+    ) -> impl Iterator<Item = PlacedTable> {
+        tables
+            .iter()
+            .enumerate()
+            .map(move |(index, table)| PlacedTable {
+                id: TableId { block, index },
+                table: table.moved_down(start),
+            })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Opened {
     pub detail: Detail,
     pub scroll: Scroll,
+    /// How many columns each of its tables is scrolled to the right, for those that were.
+    pub tables: BTreeMap<TableId, u16>,
+}
+
+impl Opened {
+    /// `detail` where it starts.
+    pub fn new(detail: Detail) -> Self {
+        Self {
+            scroll: detail.start(),
+            detail,
+            tables: BTreeMap::new(),
+        }
+    }
 }
 
 /// A line of the Agents tab that can be selected.

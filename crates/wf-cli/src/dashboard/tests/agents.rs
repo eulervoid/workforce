@@ -53,7 +53,9 @@ fn top_of_detail(app: &mut App, width: u16) -> String {
 fn with_long_item(mut snapshot: Snapshot, id: TaskId) -> Snapshot {
     snapshot.in_view = Some(item_in_view(
         id,
-        (1..=40).map(|line| format!("line {line}\n")).collect(),
+        (1..=40)
+            .map(|line| format!("line {line}\n"))
+            .collect::<String>(),
         None,
     ));
     snapshot

@@ -6,6 +6,7 @@ use crate::dashboard::snapshot::{
     AgentInfo, Counts, Detail, InView, InboxEntry, ItemListing, Links, Listing, MovedBack, Place,
     SessionInfo, Snapshot,
 };
+use crate::rendered::RenderedText;
 use crate::theme;
 use crate::view::{Flag, ItemGroup, ItemRefView, ItemSummary, SessionStatus};
 use jiff::tz::TimeZone;
@@ -115,8 +116,16 @@ pub(super) fn session(seed: u8, agent: &str, item: ItemRefView, minutes: u64) ->
 }
 
 /// The item `id` as `wf task show` prints it, `text`, in view with its latest `session`.
-pub(super) fn item_in_view(id: TaskId, text: String, session: Option<SessionId>) -> InView {
-    InView::Item { id, text, session }
+pub(super) fn item_in_view(
+    id: TaskId,
+    text: impl Into<RenderedText>,
+    session: Option<SessionId>,
+) -> InView {
+    InView::Item {
+        id,
+        text: text.into(),
+        session,
+    }
 }
 
 /// The session `info` in view, while it lives or without a session of its item after it.
@@ -530,7 +539,9 @@ pub(super) fn scrolled_item(width: u16) -> (App, Opened) {
     let mut snapshot = with_items();
     snapshot.in_view = Some(item_in_view(
         parse,
-        (1..=40).map(|line| format!("line {line}\n")).collect(),
+        (1..=40)
+            .map(|line| format!("line {line}\n"))
+            .collect::<String>(),
         None,
     ));
     app.refresh(snapshot);
@@ -541,6 +552,7 @@ pub(super) fn scrolled_item(width: u16) -> (App, Opened) {
     let scrolled = Opened {
         detail: Detail::Item(parse),
         scroll: Scroll::At(2),
+        tables: Default::default(),
     };
     assert_eq!(app.on_screen(), Some(scrolled.clone()));
     (app, scrolled)
@@ -646,7 +658,7 @@ pub(super) fn app_with_agent(width: u16, detail: &crate::view::AgentDetail) -> A
         text: crate::render::agent_detail_for(
             detail,
             Some(usize::from(app.detail_width())),
-            crate::transcript::Format::Styled,
+            crate::transcript::Format::Styled(crate::transcript::WideTables::Unwrapped),
             jiff::Timestamp::from_millisecond(NOW_MS as i64).unwrap(),
         ),
     });

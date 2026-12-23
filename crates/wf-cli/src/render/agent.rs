@@ -2,13 +2,14 @@ use std::fmt::Write;
 
 use super::activity::activity;
 use super::text::*;
+use crate::rendered::RenderedText;
 use crate::theme;
 use crate::transcript::Format;
 use crate::view::*;
 use wf_core::id::HashId;
 
 pub fn agent_detail(detail: &AgentDetail) -> String {
-    agent_detail_for(detail, text_width(), text_format(), jiff::Timestamp::now())
+    agent_detail_for(detail, text_width(), text_format(), jiff::Timestamp::now()).into_string()
 }
 
 /// [`agent_detail`] with prose wrapped to `width`, or not at all, its markdown in `format`, and
@@ -18,10 +19,10 @@ pub fn agent_detail_for(
     width: Option<usize>,
     format: Format,
     now: jiff::Timestamp,
-) -> String {
+) -> RenderedText {
     let agent = &detail.definition;
     let separator = format!(" {} ", paint(theme::text_dimmed(), "·"));
-    let mut out = String::new();
+    let mut out = RenderedText::default();
     let mut line = |text: String, indent: &str| {
         let _ = writeln!(out, "{}", fill(&text, width, indent));
     };
@@ -129,15 +130,12 @@ pub fn agent_detail_for(
     }
 
     if let Some(instructions) = &agent.instructions {
-        let _ = writeln!(
-            out,
-            "\n{}\n{}",
-            paint(theme::text_bold(), "instructions"),
-            markdown_text(instructions, width, "  ", format)
-        );
+        let _ = writeln!(out, "\n{}", paint(theme::text_bold(), "instructions"));
+        out.push(markdown_text(instructions, width, "  ", format));
+        out.push_str("\n");
     }
     if !detail.activity.is_empty() {
-        out.push_str(&activity(&detail.activity, width, format));
+        out.push(activity(&detail.activity, width, format));
     }
     out
 }

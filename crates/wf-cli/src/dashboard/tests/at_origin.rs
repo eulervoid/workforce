@@ -200,6 +200,7 @@ fn the_snapshot_has_what_waits_at_the_origin_and_the_item_says_it_in_its_notices
     let Some(InView::Item { text, .. }) = snapshot.in_view else {
         panic!("the item is in view");
     };
+    let text = text.as_str();
     // The URL goes on under its own indent at this width.
     assert!(
         text.contains("merging: waits at origin · a check failed ·"),

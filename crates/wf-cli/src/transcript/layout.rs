@@ -13,6 +13,8 @@ use super::{
     Asked, Block, CallContent, FileEdit, Outcome, PlanEntry, PlanStatus, Prompter, StopReason,
     Subagent, SubagentEnd, Thinking, ToolCall,
 };
+use crate::markdown::WideTables;
+use crate::rendered::RenderedText;
 use crate::text::{cut, display_width};
 use crate::theme;
 
@@ -42,7 +44,7 @@ pub fn terminal_width() -> usize {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Format {
     /// Color, box characters and rendered markdown.
-    Styled,
+    Styled(WideTables),
     /// The same layout as plain text: markdown as written, no color and no box characters.
     Raw,
 }
@@ -171,12 +173,12 @@ impl Layout {
     }
 
     /// The lines of `block`, each ending in a newline; empty when it shows nothing.
-    pub fn block(&self, block: &Block) -> String {
-        match block {
+    pub fn block(&self, block: &Block) -> RenderedText {
+        let text = match block {
             Block::Continues { session } => self.continues(*session),
             Block::Prompt { by, at, text } => self.prompt(*by, *at, text),
             Block::Answer { at } => self.turn_header(&self.agent, theme::agent().bold(), *at, ""),
-            Block::Prose { kind, text, .. } => self.prose(*kind, text),
+            Block::Prose { kind, text, .. } => return self.prose(*kind, text),
             Block::Call { call, outcome } => self.finished_call(call, outcome),
             Block::Log(text) => self.log(text),
             Block::Plan(entries) => self.plan(entries),
@@ -185,8 +187,9 @@ impl Layout {
             Block::Changes { files, .. } => self.changes(files),
             Block::Subagent {
                 title, blocks, end, ..
-            } => self.subagent(title, blocks, end),
-        }
+            } => return self.subagent(title, blocks, end),
+        };
+        text.into()
     }
 
     /// What shows of a call that is still open: running, or waiting for its permission request to
@@ -248,7 +251,7 @@ impl Layout {
     }
 
     /// `✓ Subagent  Read the tests  2 calls   4.1s`, and in full what it did, under it.
-    fn subagent(&self, title: &str, blocks: &[Block], end: &SubagentEnd) -> String {
+    fn subagent(&self, title: &str, blocks: &[Block], end: &SubagentEnd) -> RenderedText {
         let (glyph, right, style) = match end {
             SubagentEnd::Stopped { reason, elapsed } => {
                 let (text, style) = stop_text(reason);
@@ -291,9 +294,10 @@ impl Layout {
                 ));
             }
         }
+        let mut out = RenderedText::from(out);
         match self.verbosity {
             Verbosity::Abridged => {}
-            Verbosity::Full => out.push_str(&self.nested(blocks)),
+            Verbosity::Full => out.push(self.nested(blocks)),
         }
         out
     }
@@ -338,14 +342,14 @@ impl Layout {
 
     /// The blocks of a subagent, laid out as the agent's own are, under its line. Its headers and
     /// its footer would only repeat the line.
-    fn nested(&self, blocks: &[Block]) -> String {
+    fn nested(&self, blocks: &[Block]) -> RenderedText {
         let shift = NESTED - MARGIN;
         let inner = Self {
             width: self.width.saturating_sub(shift),
             ..self.clone()
         };
         let indent = " ".repeat(shift);
-        let mut out = String::new();
+        let mut out = RenderedText::default();
         let mut last = Spacing::Header;
         for block in blocks {
             if matches!(block, Block::Answer { .. } | Block::Footer { .. }) {
@@ -356,13 +360,13 @@ impl Layout {
                 continue;
             }
             out.push_str(last.before(block.opens()));
-            for line in text.lines() {
-                if !line.is_empty() {
-                    out.push_str(&indent);
-                    out.push_str(line);
+            out.push(text.indented(shift, |line| {
+                if line.is_empty() {
+                    String::new()
+                } else {
+                    format!("{indent}{line}")
                 }
-                out.push('\n');
-            }
+            }));
             last = block.leaves();
         }
         out
@@ -371,8 +375,8 @@ impl Layout {
     fn styled(&self, text: &str, style: Style) -> String {
         match self.format {
             Format::Raw => text.to_owned(),
-            Format::Styled if text.is_empty() => String::new(),
-            Format::Styled => format!("{style}{text}{style:#}"),
+            Format::Styled(_) if text.is_empty() => String::new(),
+            Format::Styled(_) => format!("{style}{text}{style:#}"),
         }
     }
 
@@ -382,7 +386,7 @@ impl Layout {
     fn gutter(&self, gutter: Gutter) -> String {
         match (gutter, self.format) {
             (Gutter::Blank, _) => "  ".to_owned(),
-            (Gutter::Failed, Format::Styled) => self.styled("│", theme::error()) + " ",
+            (Gutter::Failed, Format::Styled(_)) => self.styled("│", theme::error()) + " ",
             (Gutter::Failed, Format::Raw) => "| ".to_owned(),
         }
     }
@@ -487,42 +491,39 @@ impl Layout {
     }
 
     /// A paragraph of the agent's text, rendered as markdown unless raw.
-    pub fn prose(&self, kind: Thinking, text: &str) -> String {
+    pub fn prose(&self, kind: Thinking, text: &str) -> RenderedText {
         if text.trim().is_empty() {
-            return String::new();
+            return RenderedText::default();
         }
         let margin = " ".repeat(MARGIN);
         let room = self.width - MARGIN;
-        let rendered = match self.format {
-            Format::Raw => self.fit(text.trim_end(), MARGIN, true).join("\n"),
-            Format::Styled => crate::markdown::render(text, Some(room), ""),
-        };
-        let rendered = match (kind, self.format) {
-            (Thinking::Thought, Format::Styled) => {
-                let style = theme::text_dimmed().italic();
-                let rendered = rendered.replace("\x1b[0m", &format!("\x1b[0m{style}"));
-                rendered
-                    .trim_end()
-                    .lines()
-                    .map(|line| format!("{style}{line}{style:#}"))
-                    .collect::<Vec<_>>()
-                    .join("\n")
+        let mut rendered = match self.format {
+            Format::Raw => self.fit(text.trim_end(), MARGIN, true).join("\n").into(),
+            Format::Styled(wide_tables) => {
+                crate::markdown::render(text, Some(room), "", wide_tables)
             }
-            (Thinking::Message, _) | (Thinking::Thought, Format::Raw) => rendered,
         };
-        let mut out = String::new();
-        for line in rendered.trim_end().lines() {
-            if !anstream::adapter::strip_str(line)
+        rendered.trim_end();
+        let thought = match (kind, self.format) {
+            (Thinking::Thought, Format::Styled(_)) => Some(theme::text_dimmed().italic()),
+            (Thinking::Message, _) | (Thinking::Thought, Format::Raw) => None,
+        };
+        rendered.indented(MARGIN, |line| {
+            if anstream::adapter::strip_str(line)
                 .to_string()
                 .trim()
                 .is_empty()
             {
-                out.push_str(&margin);
-                out.push_str(line);
+                return String::new();
             }
-            out.push('\n');
-        }
-        out
+            match thought {
+                Some(style) => {
+                    let line = line.replace("\x1b[0m", &format!("\x1b[0m{style}"));
+                    format!("{margin}{style}{line}{style:#}")
+                }
+                None => format!("{margin}{line}"),
+            }
+        })
     }
 
     /// The harness's own lines, only with `--full`.

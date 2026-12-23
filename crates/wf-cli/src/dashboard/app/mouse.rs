@@ -5,13 +5,20 @@ use ratatui::layout::{Position, Rect};
 use wf_harness::Permission;
 
 use super::clickable::{
-    CONFIRM_LASTS_MS, Hovered, LeftButton, Request, Target, TextSelection, UnconfirmedAllow,
+    CONFIRM_LASTS_MS, DrawnTable, Hovered, LeftButton, Request, Target, TextSelection,
+    UnconfirmedAllow,
 };
 use super::effect::Effect;
-use super::nav::{Opened, Pane, Picked, Wheel};
+use super::nav::{Opened, Pane, Picked, Sideways, Wheel};
 use super::prompt::{Filtered, Prompt};
 use super::{App, Split, Tab};
 use crate::dashboard::snapshot::Detail;
+
+/// How many columns a table moves for a notch of the horizontal mouse wheel.
+const WHEEL_COLUMNS: u16 = 4;
+
+/// How many columns a table moves for a key.
+const KEY_COLUMNS: u16 = 12;
 
 impl App {
     /// The mouse wheel turned over `column`. It scrolls what is under the pointer, the list or
@@ -53,20 +60,70 @@ impl App {
             }
             return;
         }
-        // The selection's detail beside the list keeps a scroll only once opened; opening it
-        // leaves the keys with the list.
-        if self.stack().is_empty()
-            && let Some(detail) = self.selected_detail()
-        {
-            self.open(detail);
-            self.keys_to_list();
-        }
+        self.keep_detail_on_screen();
         // Without a detail beside the list, there is nothing to scroll.
         if let Some(pane) = self.diff_on_top_mut() {
             pane.scroll(pane.top.scroll(wheel));
         } else if let Some(opened) = self.stack_mut().last_mut() {
             opened.scroll = wheel.scroll(opened.scroll);
         }
+    }
+
+    /// Opens the selection's detail beside the list, which keeps a scroll only once opened; the
+    /// keys stay with the list.
+    fn keep_detail_on_screen(&mut self) {
+        if self.stack().is_empty()
+            && let Some(detail) = self.selected_detail()
+        {
+            self.open(detail);
+            self.keys_to_list();
+        }
+    }
+
+    /// The horizontal mouse wheel turned over `column`, `row`: it scrolls the table there, if
+    /// that is wider than its view. Returns whether that moved it, which is drawn again only
+    /// then.
+    pub fn wheel_sideways(&mut self, column: u16, row: u16, towards: Sideways) -> bool {
+        if !self.wheel_passes() {
+            return false;
+        }
+        let table = self
+            .clickable
+            .text
+            .as_ref()
+            .and_then(|text| text.table_under(Position::new(column, row)))
+            .cloned();
+        table.is_some_and(|table| self.scroll_table(&table, towards, WHEEL_COLUMNS))
+    }
+
+    /// `ctrl+h` and `ctrl+l`: scroll the first table on screen that is wider than its view.
+    pub(super) fn scroll_first_table(&mut self, towards: Sideways) {
+        let table = self
+            .clickable
+            .text
+            .as_ref()
+            .and_then(|text| text.tables.first())
+            .cloned();
+        if let Some(table) = table {
+            self.scroll_table(&table, towards, KEY_COLUMNS);
+        }
+    }
+
+    /// Scrolls `table` of the detail on screen by `columns`, as far as it goes; returns whether
+    /// it moved.
+    fn scroll_table(&mut self, table: &DrawnTable, towards: Sideways, columns: u16) -> bool {
+        self.keep_detail_on_screen();
+        let Some(opened) = self.stack_mut().last_mut() else {
+            return false;
+        };
+        let scroll = opened.tables.entry(table.id).or_default();
+        // The window may have grown since it was scrolled.
+        let before = (*scroll).min(table.last_scroll);
+        *scroll = match towards {
+            Sideways::Left => before.saturating_sub(columns),
+            Sideways::Right => before.saturating_add(columns).min(table.last_scroll),
+        };
+        *scroll != before
     }
 
     /// A click at `column`, `row`: the left button let go where it was pressed. On a link or a
