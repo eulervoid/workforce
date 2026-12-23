@@ -7,11 +7,19 @@ use std::ops::Range;
 use crate::event::CommentKind;
 use crate::id::{CommentId, HashId, TaskId};
 use crate::item::Task;
-use crate::policy::{AttributionConfig, TaskReferenceConfig};
+use crate::policy::{AttributionConfig, LandingConfig, TaskReferenceConfig};
 use crate::refs::{self, Token};
 use crate::resolve::MentionTarget;
 use crate::session::CommitId;
 use crate::state::State;
+
+/// What the policy says about how work shows in the history.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HistoryConfig {
+    pub attribution: AttributionConfig,
+    pub landing: LandingConfig,
+    pub task_reference: TaskReferenceConfig,
+}
 
 /// A commit of submitted work, as far as the history shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,7 +51,7 @@ impl State {
             .iter()
             .filter_map(|commit| {
                 let in_message = self.left_out_in(&commit.message, branch);
-                let by_agent = self.attribution() == AttributionConfig::Principal
+                let by_agent = self.history_config().attribution == AttributionConfig::Principal
                     && [&commit.author, &commit.committer]
                         .into_iter()
                         .any(|name| self.names_agent(name));
@@ -100,8 +108,8 @@ impl State {
     /// Where `text` has what the policy leaves out, in order and apart from each other.
     fn left_out_spans(&self, text: &str, branch: &str) -> Vec<Range<usize>> {
         let mut spans: Vec<Range<usize>> = Vec::new();
-        let without_agents = self.attribution() == AttributionConfig::Principal;
-        let without_tasks = self.task_reference() == TaskReferenceConfig::Omitted;
+        let without_agents = self.history_config().attribution == AttributionConfig::Principal;
+        let without_tasks = self.history_config().task_reference == TaskReferenceConfig::Omitted;
         if without_agents {
             spans.extend(self.agent_co_authors(text));
         }
@@ -188,15 +196,14 @@ impl State {
         })
     }
 
-    fn attribution(&self) -> AttributionConfig {
+    /// What the policy says about the history; the defaults without a workforce.
+    pub fn history_config(&self) -> HistoryConfig {
         self.policy()
-            .map(|document| document.policy.commits.attribution)
-            .unwrap_or_default()
-    }
-
-    fn task_reference(&self) -> TaskReferenceConfig {
-        self.policy()
-            .map(|document| document.policy.merge.task_reference)
+            .map(|document| HistoryConfig {
+                attribution: document.policy.commits.attribution,
+                landing: document.policy.merge.landing,
+                task_reference: document.policy.merge.task_reference,
+            })
             .unwrap_or_default()
     }
 
@@ -204,7 +211,7 @@ impl State {
     /// <title>`, or `Merge: <title>` when the history does not name tasks.
     pub fn merge_message(&self, task: &Task, branch: &str) -> String {
         let title = self.without_left_out(task.title(), branch);
-        let merge = match self.task_reference() {
+        let merge = match self.history_config().task_reference {
             TaskReferenceConfig::Included => format!("Merge #{}", HashId::short(&task.id())),
             TaskReferenceConfig::Omitted => "Merge".to_string(),
         };
@@ -226,7 +233,7 @@ impl State {
             return self.merge_message(task, branch);
         };
         let message = message.trim();
-        match self.task_reference() {
+        match self.history_config().task_reference {
             TaskReferenceConfig::Omitted => message.to_string(),
             TaskReferenceConfig::Included => {
                 let separator = if ends_with_trailers(message) {

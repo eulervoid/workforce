@@ -4,11 +4,12 @@
 use std::fmt::Write;
 
 use crate::event::CommentKind;
+use crate::history::HistoryConfig;
 use crate::id::{CommentId, HashId, SessionId, TaskId};
 use crate::identity::Actor;
 use crate::item::{Task, TaskEntry};
 use crate::name::ReviewStepName;
-use crate::policy::ReviewStep;
+use crate::policy::{AttributionConfig, LandingConfig, ReviewStep, TaskReferenceConfig};
 use crate::review::ReviewStatus;
 use crate::session::{CommitId, EndReason, SessionRole};
 use crate::state::State;
@@ -68,6 +69,7 @@ impl Brief {
                 body: item.body().render_numbered(),
                 branch: sources.branch(item.id()),
                 target,
+                history: state.history_config(),
                 checks,
                 dependencies: dependencies(state, item, sources),
                 earlier: earlier(state, item, sources, &change_requests),
@@ -84,6 +86,7 @@ impl Brief {
                 commit: commit.map(|commit| commit.to_string()),
                 diff: commit.map_or_else(String::new, |commit| sources.diff(&target, commit)),
                 target,
+                history: state.history_config(),
                 checks,
                 step: review_step(state, item.id(), &step),
                 earlier: earlier(state, item, sources, &[]),
@@ -629,6 +632,8 @@ pub struct WorkBrief {
     pub body: String,
     pub branch: String,
     pub target: String,
+    /// What the policy says about how the work shows in the history.
+    pub history: HistoryConfig,
     /// The names of the checks that run on the merge before the target moves.
     pub checks: Vec<String>,
     pub dependencies: Vec<Dependency>,
@@ -704,7 +709,7 @@ impl WorkBrief {
             "## How to work\n\n\
              - You are in your own clone of the repository, on the branch `{branch}`, started from `{target}`. Work only here.\n\
              - Before you change or remove something whose reason is not clear, look up why it is \
-             as it is; not for every line. {LOOK_UP}\n\
+             as it is; not for every line. {look_up}\n\
              - Commit small and often: only commits carry over to a later session.\n\
              - Tick each step as soon as it is done, not all at the end: `wf task check {item} <number>`\n\
              - Report while you work: `wf comment {item} \"<what you chose, what you rejected, and why>\" --step <number>`\n  \
@@ -717,7 +722,23 @@ impl WorkBrief {
              principal first with a blocker, not in the note of your submission.",
             branch = self.branch,
             target = self.target,
+            look_up = look_up(self.history),
         );
+        let left_out = left_out(self.history);
+        if !left_out.is_empty() {
+            let _ = writeln!(
+                text,
+                "{left_out}- A submission is refused while a commit message has what the history \
+                 leaves out."
+            );
+        }
+        match self.history.landing {
+            LandingConfig::Merge | LandingConfig::Squash => {}
+            LandingConfig::Commits => text.push_str(
+                "- Your commits go into the target as they are, without a merge commit: before you \
+                 submit, make each one a change that stands on its own, with a message that says so.\n",
+            ),
+        }
         if !self.change_requests.is_empty() {
             let _ = writeln!(
                 text,
@@ -739,10 +760,19 @@ impl WorkBrief {
             "\n## How to finish\n\n\
              - Need an answer from someone: `wf comment {item} \"<question>\" --block`, then end \
              your turn. You are prompted again once it is answered.\n\
-             - Finished: `wf work submit --note \"<what the reviewer should know>\"`. Your commits \
+             - Finished: {submit} Your commits \
              are reviewed and merged from there.\n\
              - Stuck: `wf work release --note \"<why>\"`\n\
-             {AGAIN}"
+             {AGAIN}",
+            submit = match self.history.landing {
+                LandingConfig::Merge | LandingConfig::Commits =>
+                    "`wf work submit --note \"<what the reviewer should know>\"`.",
+                LandingConfig::Squash =>
+                    "`wf work submit --note \"<what the reviewer should know>\" --message \
+                     \"<commit message>\"`. The work goes into the target as one commit with that \
+                     message: a subject line, and after an empty line what a reader of the history \
+                     needs to know of the whole change.",
+            }
         );
         text
     }
@@ -792,6 +822,8 @@ pub struct ReviewBrief {
     /// The submitted commit, `None` when the work was submitted without commits.
     pub commit: Option<String>,
     pub target: String,
+    /// What the policy says about how the work shows in the history.
+    pub history: HistoryConfig,
     /// The names of the checks that run on the merge before the target moves.
     pub checks: Vec<String>,
     /// Which step of the review level this is.
@@ -856,7 +888,9 @@ impl ReviewBrief {
             "## How to review\n\n\
              - Read the change or the answer, and run the tests if there are any.\n\
              - Where the work changes or removes something whose reason is not clear, or you would \
-             ask for that, look up why it is as it is; not for every line. {LOOK_UP}\n\
+             ask for that, look up why it is as it is; not for every line. {look_up}\n\
+             {left_out}\
+             {message}\
              {checks}\
              - Do not change anything.\n\
              - Request changes for anything that must change before the merge, also when it is \
@@ -873,6 +907,15 @@ impl ReviewBrief {
              before it submits again.\n  \
              - Your principal has to decide: `wf review --escalate --note \"<what they have to decide>\"`\n\
              {AGAIN}",
+            look_up = look_up(self.history),
+            left_out = left_out(self.history),
+            message = match (self.history.landing, &self.commit) {
+                (LandingConfig::Squash, Some(_)) =>
+                    "- The work goes into the target as one commit, with the latest `commit message` \
+                     above: review it as well.\n",
+                (LandingConfig::Squash, None)
+                | (LandingConfig::Merge | LandingConfig::Commits, _) => "",
+            },
             checks = checks(&self.checks).map_or_else(String::new, |checks| format!(
                 "- The checks of the merge ({checks}) passed in the sandbox before this review, \
                  on the merge of the work into {target}: do not run them again, and do not \
@@ -1080,12 +1123,51 @@ pub fn checks_failed_nudge(item: TaskId, comment: &str, failures: &str) -> Strin
 
 /// How the work and review briefs tell to find the reasons for earlier work, which wf keeps with
 /// its task. The merges of the target into a branch are left out, as they name no task.
-const LOOK_UP: &str = "`wf blame <file>:<line>` tells why a line is there: its commit and task, the \
-     reports of the session that wrote it, and what the agent said as it did. For what is no longer \
-     there, `git log <file>` leads to a commit, and the first line of \
-     `git log --reverse --oneline --merges --ancestry-path --grep='^Merge #' <commit>..` is the \
-     merge that brought it in and names its task (`Merge #k3f7ab: ...`); `wf task show <task>` has \
-     the reports, submit notes and reviews. `wf task search --archived <words>` finds tasks by words.";
+fn look_up(history: HistoryConfig) -> String {
+    let names_task = match (history.task_reference, history.landing) {
+        (TaskReferenceConfig::Included, LandingConfig::Merge) => {
+            "a commit, and the first line of \
+             `git log --reverse --oneline --merges --ancestry-path --grep='^Merge #' <commit>..` is \
+             the merge that brought it in and names its task (`Merge #k3f7ab: ...`)"
+        }
+        (TaskReferenceConfig::Included, LandingConfig::Squash) => {
+            "a commit, whose trailer names its task (`Task: #k3f7ab`)"
+        }
+        (TaskReferenceConfig::Included, LandingConfig::Commits)
+        | (TaskReferenceConfig::Omitted, _) => {
+            "a commit, which does not name its task: search for it by the words of the commit"
+        }
+    };
+    format!(
+        "`wf blame <file>:<line>` tells why a line is there: its commit and task, the reports of \
+         the session that wrote it, and what the agent said as it did. For what is no longer \
+         there, `git log <file>` leads to {names_task}; `wf task show <task>` has the reports, \
+         submit notes and reviews. `wf task search --archived <words>` finds tasks by words."
+    )
+}
+
+/// What the policy leaves out of the history, each as a line of a list; empty when it leaves out
+/// nothing.
+fn left_out(history: HistoryConfig) -> String {
+    let mut lines = String::new();
+    match history.attribution {
+        AttributionConfig::Agent => {}
+        AttributionConfig::Principal => lines.push_str(
+            "- The history names no agents. Leave mentions of agents (`@ada/coder`) and credits to \
+             an agent or its tools, such as a `Co-Authored-By` trailer, out of commit messages, \
+             code and code comments.\n",
+        ),
+    }
+    match history.task_reference {
+        TaskReferenceConfig::Included => {}
+        TaskReferenceConfig::Omitted => lines.push_str(
+            "- The history names no tasks. Leave references to tasks and their comments \
+             (`#k3f7ab`) and names of task branches (`wf/...`) out of commit messages, code and \
+             code comments; say in words what they would refer to.\n",
+        ),
+    }
+    lines
+}
 
 /// How the work and review briefs tell to write down what lies beside the item, so that the
 /// principal reads it before anything starts.
@@ -1242,6 +1324,7 @@ mod tests {
             body: "- [ ] 1. write parser".into(),
             branch: "wf/k3f9ab".into(),
             target: "main".into(),
+            history: HistoryConfig::default(),
             checks: vec![],
             dependencies: vec![Dependency {
                 item: "q7x2cd".into(),
@@ -1292,6 +1375,7 @@ mod tests {
             body: String::new(),
             branch: "wf/k3f9ab".into(),
             target: "main".into(),
+            history: HistoryConfig::default(),
             checks: vec!["fmt".into(), "test".into()],
             dependencies: vec![],
             change_requests: vec![OpenComment {
@@ -1326,6 +1410,7 @@ mod tests {
             body: "- [ ] 1. write parser".into(),
             commit: None,
             target: "main".into(),
+            history: HistoryConfig::default(),
             checks: vec![],
             step: StepBrief::default(),
             earlier: vec![],
@@ -1349,6 +1434,7 @@ mod tests {
             body: String::new(),
             commit: Some("abc123".into()),
             target: "main".into(),
+            history: HistoryConfig::default(),
             checks: vec![],
             step: StepBrief {
                 name: Some("security".into()),
@@ -1397,6 +1483,7 @@ mod tests {
             body: String::new(),
             branch: "wf/k3f9ab".into(),
             target: "main".into(),
+            history: HistoryConfig::default(),
             checks: vec!["fmt".into(), "test".into()],
             dependencies: vec![],
             change_requests: vec![],
@@ -1412,6 +1499,7 @@ mod tests {
             body: String::new(),
             commit: Some("abc123".into()),
             target: "main".into(),
+            history: HistoryConfig::default(),
             checks: vec!["fmt".into(), "test".into()],
             step: StepBrief::default(),
             earlier: vec![],
@@ -1445,6 +1533,61 @@ mod tests {
         }
     }
 
+    fn work_brief(history: HistoryConfig) -> String {
+        WorkBrief {
+            agent: "coder".into(),
+            instructions: None,
+            item: "k3f9ab".into(),
+            title: "Small".into(),
+            body: String::new(),
+            branch: "wf/k3f9ab".into(),
+            target: "main".into(),
+            history,
+            checks: vec![],
+            dependencies: vec![],
+            change_requests: vec![],
+            earlier: vec![],
+            mentioned: vec![],
+            diverged: vec![],
+        }
+        .render()
+    }
+
+    #[test]
+    fn an_agent_is_told_what_the_history_leaves_out_only_when_it_does() {
+        let text = work_brief(HistoryConfig::default());
+        for absent in ["The history names", "--message", "without a merge commit"] {
+            assert!(!text.contains(absent), "{absent}: {text}");
+        }
+        assert!(text.contains("--grep='^Merge #'"), "{text}");
+
+        let text = work_brief(HistoryConfig {
+            attribution: AttributionConfig::Principal,
+            ..HistoryConfig::default()
+        });
+        assert!(text.contains("names no agents") && text.contains("Co-Authored-By"));
+        assert!(!text.contains("names no tasks") && text.contains("is refused while"));
+
+        let text = work_brief(HistoryConfig {
+            task_reference: TaskReferenceConfig::Omitted,
+            ..HistoryConfig::default()
+        });
+        assert!(text.contains("names no tasks") && !text.contains("names no agents"));
+        assert!(!text.contains("^Merge #"), "no merge names a task: {text}");
+    }
+
+    #[test]
+    fn an_agent_is_told_how_its_commits_land() {
+        let landing = |landing| {
+            work_brief(HistoryConfig {
+                landing,
+                ..HistoryConfig::default()
+            })
+        };
+        assert!(landing(LandingConfig::Commits).contains("without a merge commit"));
+        assert!(landing(LandingConfig::Squash).contains("--message \"<commit message>\""));
+    }
+
     #[test]
     fn empty_sections_are_left_out() {
         let brief = WorkBrief {
@@ -1455,6 +1598,7 @@ mod tests {
             body: String::new(),
             branch: "wf/k3f9ab".into(),
             target: "main".into(),
+            history: HistoryConfig::default(),
             checks: vec![],
             dependencies: vec![],
             change_requests: vec![],
