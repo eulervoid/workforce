@@ -1,5 +1,6 @@
 //! What only the daemon knows and that waits on the principal, in words: what is wrong with its
-//! machine, a push the target lost, a target or an origin that went its own way, and approved work
+//! machine, a push the target lost, a target that is missing, a target or an origin that went its own
+//! way, and approved work
 //! it could not merge or whose pull request waits at the origin. `wf inbox`, `wf status`, the
 //! dashboard and the notifications say it alike.
 
@@ -9,21 +10,28 @@ use wf_core::inbox::InboxKind;
 use wf_core::item::{TaskEntry, TaskState};
 use wf_core::lifecycle::OriginWait;
 use wf_core::name::HarnessName;
-use wf_core::session::HarnessFault;
+use wf_core::policy::{BranchName, MergeMode};
+use wf_core::session::{CommitId, HarnessFault};
 use wf_core::state::State;
 use wf_core::target::TargetMove;
 
 use crate::machine_config::Notice;
 use crate::{
     AutoMerge, CannotMerge, ConfigAtFault, ConfigFault, ForgeUnusable, HarnessAtFault,
-    MachineFaults, MergeProgress, MergeStep, OriginUnreachable, OutOfSpace, PushNotOnOrigin, Retry,
-    RewrittenOrigin, UnrelatedTarget,
+    MachineFaults, MergeProgress, MergeStep, MissingTarget, OriginUnreachable, OutOfSpace,
+    PushNotOnOrigin, Retry, RewrittenOrigin, UnrelatedTarget,
 };
 
-fn target_name(state: &State) -> &str {
-    state.policy().map_or("the target", |document| {
-        document.policy.merge.target.as_str()
-    })
+/// `wf target adopt <commit>` for `target`, naming the target unless it is the policy's.
+fn adopt_command(state: &State, target: &BranchName, commit: CommitId) -> String {
+    let is_policy_target = state
+        .policy()
+        .is_some_and(|document| document.policy.merge.target == *target);
+    if is_policy_target {
+        format!("wf target adopt {}", commit.short())
+    } else {
+        format!("wf target adopt {} --target {target}", commit.short())
+    }
 }
 
 /// The entry for a push that lost a fork of the target: another device moved it from the same
@@ -37,18 +45,18 @@ pub fn lost_push_notice(state: &State, push: &TargetMove) -> Notice {
         what: format!(
             "rebase it onto {target}, such as with `git pull --rebase`, and push again: another \
              device moved {target} from {} before the push from {}. If it rewrites {target} on \
-             purpose, `wf target adopt {}`",
+             purpose, `{}`",
             push.onto.short(),
             state.device_name(push.device),
-            push.commit.short()
+            adopt_command(state, target, push.commit)
         ),
     }
 }
 
 /// The entry for a push of the principal to `wf` in merge mode `origin`, where only the origin
 /// moves the target: the daemon put the target back, and the push waits until the origin has it.
-pub fn push_not_on_origin_notice(state: &State, push: &PushNotOnOrigin) -> Notice {
-    let target = target_name(state);
+pub fn push_not_on_origin_notice(push: &PushNotOnOrigin) -> Notice {
+    let target = &push.target;
     let (commit, tip) = (push.commit.short(), push.tip.short());
     Notice {
         kind: InboxKind::LostPush,
@@ -66,33 +74,56 @@ pub fn push_not_on_origin_notice(state: &State, push: &PushNotOnOrigin) -> Notic
 /// The entry for a target of the origin that does not go on from the tip the log names: a force
 /// push, which wf does not follow by itself.
 pub fn rewritten_origin_notice(state: &State, rewritten: &RewrittenOrigin) -> Notice {
-    let target = target_name(state);
+    let target = &rewritten.target;
     let (origin, tip) = (rewritten.origin.short(), rewritten.tip.short());
+    let adopt = adopt_command(state, target, rewritten.origin);
     Notice {
         kind: InboxKind::RewrittenOrigin,
         item: None,
         title: format!("{target} of the origin was rewritten"),
         what: format!(
             "{target} of the origin is at {origin}, which does not go on from {tip}, where wf has \
-             it, and wf does not follow a rewrite by itself. If it was rewritten on purpose, `wf \
-             target adopt {origin}`; if not, push {tip} back to the origin. Since {}",
+             it, and wf does not follow a rewrite by itself. If it was rewritten on purpose, \
+             `{adopt}`; if not, push {tip} back to the origin. Since {}",
             timestamp(rewritten.since_ms)
         ),
     }
 }
 
-/// The entry for a target branch that shares no history with the tip the log names: no merge
-/// starts until the principal says which is right.
+/// The entry for the target of a task that is not there: nothing of its tasks goes on until it is.
+pub fn missing_target_notice(state: &State, missing: &MissingTarget) -> Notice {
+    let target = &missing.target;
+    let mode = state.policy().map(|document| &document.policy.merge.mode);
+    let (place, remote) = match mode {
+        Some(MergeMode::Origin { .. }) => ("at the origin", "origin"),
+        Some(MergeMode::Local) | None => ("in wf's repository", "wf"),
+    };
+    Notice {
+        kind: InboxKind::MissingTarget,
+        item: None,
+        title: format!("There is no branch {target} {place}"),
+        what: format!(
+            "tasks have {target} as their target, and no work on them starts or merges without \
+             it: `git push {remote} {target}` from your checkout, after `git branch {target} \
+             <commit>` if it is not there either. Since {}",
+            timestamp(missing.since_ms)
+        ),
+    }
+}
+
+/// The entry for a target branch that shares no history with the tip the log names: no merge into
+/// it starts until the principal says which is right.
 pub fn unrelated_target_notice(state: &State, unrelated: &UnrelatedTarget) -> Notice {
-    let target = target_name(state);
+    let target = &unrelated.target;
     let (branch, tip) = (unrelated.branch.short(), unrelated.tip.short());
+    let adopt = adopt_command(state, target, unrelated.branch);
     Notice {
         kind: InboxKind::UnrelatedTarget,
         item: None,
         title: format!("{target} has no history in common with the log"),
         what: format!(
-            "no merge starts: {target} of wf's repository is at {branch}, the log says {tip}, and \
-             they share no history. If it was rewritten on purpose, `wf target adopt {branch}`; \
+            "no merge into {target} starts: {target} of wf's repository is at {branch}, the log says {tip}, and \
+             they share no history. If it was rewritten on purpose, `{adopt}`; \
              if not, put it back: `git -C <wf>/git update-ref refs/heads/{target} {tip}`. Since {}",
             timestamp(unrelated.since_ms)
         ),
@@ -113,7 +144,9 @@ pub fn cannot_merge_notice(state: &State, failed: &CannotMerge) -> Notice {
 /// What keeps the approved work of an item from merging on this device, and when it is tried
 /// again.
 pub fn cannot_merge_what(state: &State, failed: &CannotMerge) -> String {
-    let target = target_name(state);
+    let target = state
+        .target_of_id(failed.item)
+        .map_or("its target", BranchName::as_str);
     let times = match failed.failures {
         1 => "once".to_string(),
         failures => format!("{failures} times"),

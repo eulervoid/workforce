@@ -1,4 +1,4 @@
-//! Merging reviewed work into the target branch.
+//! Merging reviewed work into the target branch of its item.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
@@ -382,7 +382,7 @@ impl Daemon {
         }
         self.ensure_bare_repository(workforce, &loaded.storage)
             .await;
-        let target_branch = policy.merge.target.clone();
+        let target_branch = state.target_of(live).ok_or(SessionError::NoPolicy)?.clone();
         let target = target_branch.to_string();
         let comment = |body: String| {
             self.author(
@@ -408,9 +408,19 @@ impl Daemon {
         }
         // What cannot start claims nothing: a claim would say a merge is under way, and hold up
         // the devices that could make it.
-        match self.follow_target(workforce, loaded).await? {
+        match self
+            .follow_target(workforce, loaded, &target_branch)
+            .await?
+        {
             TargetAt::Tip { .. } => {}
             TargetAt::Elsewhere => return Ok(()),
+            TargetAt::Missing => {
+                tell(format!(
+                    "Waiting to merge: there is no branch {target}. `wf inbox` says what to do."
+                ))
+                .await?;
+                return Ok(());
+            }
             TargetAt::Unrelated { branch, tip } => {
                 tell(format!(
                     "Waiting to merge: {target} is at {}, which has no history in common with {}, \
@@ -470,7 +480,10 @@ impl Daemon {
             onto = None;
             moving = None;
             // A merge starts only on the tip the log names, or a fork would be made on purpose.
-            let TargetAt::Tip { at } = self.follow_target(workforce, loaded).await? else {
+            let TargetAt::Tip { at } = self
+                .follow_target(workforce, loaded, &target_branch)
+                .await?
+            else {
                 return Ok(());
             };
             #[cfg(test)]
@@ -556,7 +569,7 @@ impl Daemon {
                         return Ok(());
                     }
                     loaded.merges.step(item, MergeStep::Merging);
-                    moving = Some(loaded.target.seen.lock().await);
+                    moving = Some(loaded.targets.seen.lock().await);
                     let (repository, target, message, signing) = (
                         repository.clone(),
                         target.clone(),
@@ -592,13 +605,13 @@ impl Daemon {
                         task: item,
                         reviewed: commit,
                         commit: merged,
-                        target: target_branch,
+                        target: target_branch.clone(),
                         onto,
                     }),
                 )
                 .await?;
                 if let Some(mut seen) = moving.take() {
-                    *seen = Some(merged);
+                    seen.insert(target_branch, merged);
                 }
                 self.faults.merged(workforce, item);
                 loaded.merges.forget_told(item);

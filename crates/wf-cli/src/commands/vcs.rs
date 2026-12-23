@@ -1,6 +1,6 @@
 //! `wf diff`, `wf checkout` and `wf path`: the work of an item in git.
 
-use anyhow::bail;
+use anyhow::{Context, bail};
 use serde::Serialize;
 use wf_core::id::{CommentId, HashId, SessionId, TaskId};
 use wf_core::identity::DeviceKey;
@@ -73,7 +73,7 @@ pub(crate) fn item_work(
     {
         return Ok(wf_vcs::Work::Merged { merge, commit });
     }
-    let target = target(workspace);
+    let target = target(workspace, id)?;
     let branch_work = git.branch_work(id, &target)?;
     // A merge moves the target before it is recorded. Work that went on since is still unmerged.
     if let Some((Some(submitted), _)) = submission
@@ -277,15 +277,12 @@ pub(crate) fn snapshot_changes(
     }
 }
 
-fn target(workspace: &Workspace) -> String {
-    workspace
-        .state()
-        .policy()
-        .expect("a workforce has a policy")
-        .policy
-        .merge
-        .target
-        .to_string()
+/// The target of `id`, which its work is compared against.
+fn target(workspace: &Workspace, id: TaskId) -> anyhow::Result<String> {
+    let target = workspace.state().target_of_id(id);
+    Ok(target
+        .with_context(|| format!("there is no item #{}", id.short()))?
+        .to_string())
 }
 
 pub(super) fn diff(

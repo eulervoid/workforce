@@ -360,6 +360,10 @@ pub enum TargetCommand {
     Adopt {
         /// The rewrite: a commit or branch of wf's repository, or the commit `wf inbox` names.
         commit: String,
+        /// The target branch it rewrites, if not the policy's: that of a task that is not
+        /// finished.
+        #[arg(long, value_name = "BRANCH", value_parser = |name: &str| wf_core::policy::BranchName::new(name))]
+        target: Option<wf_core::policy::BranchName>,
     },
 }
 

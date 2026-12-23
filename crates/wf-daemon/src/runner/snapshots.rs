@@ -225,7 +225,11 @@ impl Daemon {
         let _taking = self.snapshotting.lock(session).await;
         let workforce_directory = self.workforce_directory(workforce);
         let transcript = self.launch.data_dir.transcript(&workforce, session);
-        let target = self.read(loaded, target_of).await.ok().flatten();
+        let target = self
+            .read(loaded, move |state| target_of(state, item))
+            .await
+            .ok()
+            .flatten();
         let recorded = blocking(move || {
             let snapshot = wf_vcs::take_snapshot(&workforce_directory, item, session)
                 .map_err(|error| crate::explain(&error))?;

@@ -1,5 +1,5 @@
 //! The checks of the policy at submission: the daemon runs them on the merge of the work into the
-//! target, in the sandbox of agents, while the session waits, and the work is reviewed only when
+//! target of its item, in the sandbox of agents, while the session waits, and the work is reviewed only when
 //! they pass.
 
 use std::collections::BTreeMap;
@@ -308,12 +308,12 @@ impl Daemon {
             ..
         } = *submission;
         let (target, chain) = self
-            .read(loaded, |state| {
-                let target = &state.policy()?.policy.merge.target;
+            .read(loaded, move |state| {
+                let target = state.target_of_id(item)?;
                 Some((target.to_string(), state.chain_commits(target)))
             })
             .await?
-            .ok_or(SessionError::NoPolicy)?;
+            .ok_or(SessionError::UnknownItem(item))?;
         let repository = self.bare_repository(workforce);
         let made = {
             let (repository, target) = (repository.clone(), target.clone());

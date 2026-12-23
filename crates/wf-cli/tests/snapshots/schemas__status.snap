@@ -45,7 +45,8 @@ expression: "Envelope::new(view::status(&scenario.state,\n&scenario.state.depend
     "awaiting_commits": [],
     "at_origin": [],
     "cannot_merge": [],
-    "unrelated_target": null,
+    "unrelated_targets": [],
+    "missing_targets": [],
     "checkout_target": "main here is 2 commits behind wf's repository: `git pull`"
   }
 }

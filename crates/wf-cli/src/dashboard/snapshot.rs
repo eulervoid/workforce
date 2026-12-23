@@ -9,6 +9,7 @@ use wf_core::identity::AgentId;
 use wf_core::identity::{Actor, DeviceKey};
 use wf_core::inbox::{InboxKind, PrincipalReviewReason, Stale, Waiting as InboxWaiting};
 use wf_core::item::{TaskEntry, TaskState};
+use wf_core::policy::BranchName;
 use wf_core::resolve::MentionTarget;
 use wf_core::search::{Query, SearchScope, search};
 use wf_core::session::CommentSnapshot;
@@ -227,6 +228,12 @@ pub enum InboxEntry {
         title: String,
         what: String,
     },
+    /// The target of a task is not there, and what to do about it.
+    MissingTarget {
+        target: BranchName,
+        title: String,
+        what: String,
+    },
     /// The target of the origin was rewritten, and what to do about it.
     RewrittenOrigin {
         origin: CommitId,
@@ -293,6 +300,7 @@ pub enum InboxKey {
     MachineFault(String),
     LostPush(CommitId),
     UnrelatedTarget(CommitId),
+    MissingTarget(BranchName),
     RewrittenOrigin(CommitId),
 }
 
@@ -322,6 +330,7 @@ impl InboxEntry {
             InboxEntry::MachineFault { title, .. } => InboxKey::MachineFault(title.clone()),
             InboxEntry::LostPush { commit, .. } => InboxKey::LostPush(*commit),
             InboxEntry::UnrelatedTarget { branch, .. } => InboxKey::UnrelatedTarget(*branch),
+            InboxEntry::MissingTarget { target, .. } => InboxKey::MissingTarget(target.clone()),
             InboxEntry::RewrittenOrigin { origin, .. } => InboxKey::RewrittenOrigin(*origin),
         }
     }
@@ -754,15 +763,23 @@ fn waiting(
             .into_iter()
             .map(|(title, notice)| InboxEntry::MachineFault { title, notice }),
     );
-    waiting.extend(machine_faults.push_not_on_origin.iter().map(|push| {
-        let notice = wf_daemon::push_not_on_origin_notice(state, push);
+    waiting.extend(machine_faults.pushes_not_on_origin.iter().map(|push| {
+        let notice = wf_daemon::push_not_on_origin_notice(push);
         InboxEntry::LostPush {
             commit: push.commit,
             title: notice.title,
             what: notice.what,
         }
     }));
-    waiting.extend(machine_faults.unrelated_target.iter().map(|unrelated| {
+    waiting.extend(machine_faults.missing_targets.iter().map(|missing| {
+        let notice = wf_daemon::missing_target_notice(state, missing);
+        InboxEntry::MissingTarget {
+            target: missing.target.clone(),
+            title: notice.title,
+            what: notice.what,
+        }
+    }));
+    waiting.extend(machine_faults.unrelated_targets.iter().map(|unrelated| {
         let notice = wf_daemon::unrelated_target_notice(state, unrelated);
         InboxEntry::UnrelatedTarget {
             branch: unrelated.branch,
@@ -770,7 +787,7 @@ fn waiting(
             what: notice.what,
         }
     }));
-    waiting.extend(machine_faults.rewritten_origin.iter().map(|rewritten| {
+    waiting.extend(machine_faults.rewritten_origins.iter().map(|rewritten| {
         let notice = wf_daemon::rewritten_origin_notice(state, rewritten);
         InboxEntry::RewrittenOrigin {
             origin: rewritten.origin,
@@ -1167,6 +1184,7 @@ impl InboxEntry {
             | InboxEntry::MachineFault { .. }
             | InboxEntry::LostPush { .. }
             | InboxEntry::UnrelatedTarget { .. }
+            | InboxEntry::MissingTarget { .. }
             | InboxEntry::RewrittenOrigin { .. }
             | InboxEntry::AtOrigin { .. } => None,
         }
@@ -1183,6 +1201,7 @@ impl InboxEntry {
             | InboxEntry::MachineFault { .. }
             | InboxEntry::LostPush { .. }
             | InboxEntry::UnrelatedTarget { .. }
+            | InboxEntry::MissingTarget { .. }
             | InboxEntry::RewrittenOrigin { .. }
             | InboxEntry::AtOrigin { .. } => None,
         }
@@ -1199,6 +1218,7 @@ impl InboxEntry {
             | InboxEntry::MachineFault { .. }
             | InboxEntry::LostPush { .. }
             | InboxEntry::UnrelatedTarget { .. }
+            | InboxEntry::MissingTarget { .. }
             | InboxEntry::RewrittenOrigin { .. }
             | InboxEntry::AtOrigin { .. } => None,
         }
@@ -1229,6 +1249,7 @@ impl InboxEntry {
             | InboxEntry::MachineFault { .. }
             | InboxEntry::LostPush { .. }
             | InboxEntry::UnrelatedTarget { .. }
+            | InboxEntry::MissingTarget { .. }
             | InboxEntry::RewrittenOrigin { .. }
             | InboxEntry::AtOrigin { .. } => None,
         }

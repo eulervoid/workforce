@@ -1,29 +1,31 @@
-//! Fetching the target of the origin in merge mode `origin` (SPEC §10), on the devices that meet
-//! `[merge] requires`. What a fetch brings is written into the log by the follower of the target
+//! Fetching the targets of the origin in merge mode `origin` (SPEC §10), on the devices that meet
+//! `[merge] requires`. What a fetch brings is written into the log by the follower of the targets
 //! (`target.rs`), as a push of the principal is in merge mode `local`. An origin that cannot be
 //! reached is one fault of the machine, not a comment per item.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use wf_core::id::WorkforceId;
 use wf_core::identity::DeviceKey;
-use wf_core::policy::{MergeMode, RemoteUrl};
+use wf_core::policy::{BranchName, MergeMode, RemoteUrl};
 use wf_core::state::State;
 use wf_vcs::VcsError;
 
+use super::target::FetchedTarget;
 use super::{SessionError, blocking};
 use crate::{Daemon, Loaded};
 
-/// How often the target of the origin is fetched. Nothing announces its moves.
+/// How often the targets of the origin are fetched. Nothing announces their moves.
 pub(super) const FETCH_ORIGIN: Duration = Duration::from_secs(60);
 
-/// The origin this device follows, with the name of the target: in merge mode `origin` on a
+/// The origin this device follows, with the targets work goes into: in merge mode `origin` on a
 /// device that meets `[merge] requires`, which are those with the credentials for it.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Followed {
     pub(super) repository: RemoteUrl,
-    pub(super) target: String,
+    pub(super) targets: BTreeSet<BranchName>,
 }
 
 pub(super) fn followed_origin(state: &State, own: DeviceKey) -> Option<Followed> {
@@ -31,15 +33,15 @@ pub(super) fn followed_origin(state: &State, own: DeviceKey) -> Option<Followed>
     match &merge.mode {
         MergeMode::Origin { repository, .. } if state.may_merge(own) => Some(Followed {
             repository: repository.clone(),
-            target: merge.target.to_string(),
+            targets: state.targets_in_use().into_iter().cloned().collect(),
         }),
         MergeMode::Origin { .. } | MergeMode::Local => None,
     }
 }
 
-/// Fetches the target of the origin of a workforce every [`FETCH_ORIGIN`], and at once when the
-/// policy names another origin, for as long as the daemon runs and its storage does; after each
-/// fetch the follower of the target runs.
+/// Fetches the targets of the origin of a workforce every [`FETCH_ORIGIN`], and at once when the
+/// policy names another origin or a task another target, for as long as the daemon runs and its
+/// storage does; after each fetch the follower of the targets runs.
 pub(crate) async fn run_origin(daemon: Weak<Daemon>, workforce: WorkforceId, loaded: Arc<Loaded>) {
     let Some(mut halted) = daemon.upgrade().map(|strong| strong.halted.subscribe()) else {
         return;
@@ -81,14 +83,14 @@ pub(crate) async fn run_origin(daemon: Weak<Daemon>, workforce: WorkforceId, loa
         match strong.fetch_origin(workforce, &loaded, followed).await {
             Ok(()) => {
                 strong.faults.origin_reached(workforce);
-                loaded.target.origin_fetched.notify_one();
+                loaded.targets.origin_fetched.notify_one();
             }
             Err(SessionError::Vcs(VcsError::Origin { command, stderr })) => {
                 let what = format!("`git {command}`: {stderr}");
                 strong.faults.note_origin_unreachable(workforce, what);
             }
             Err(error) => tracing::warn!(
-                "could not fetch the target of the origin: {}",
+                "could not fetch the targets of the origin: {}",
                 crate::explain(&error)
             ),
         }
@@ -96,7 +98,8 @@ pub(crate) async fn run_origin(daemon: Weak<Daemon>, workforce: WorkforceId, loa
 }
 
 impl Daemon {
-    /// Makes the origin the remote `origin` of `<wf>/git` and fetches its target.
+    /// Makes the origin the remote `origin` of `<wf>/git` and fetches its targets. One the origin
+    /// does not have keeps none of the others from being fetched.
     pub(super) async fn fetch_origin(
         &self,
         workforce: WorkforceId,
@@ -106,11 +109,22 @@ impl Daemon {
         let Some(git) = self.open_bare_repository(workforce, loaded).await? else {
             return Ok(());
         };
-        blocking(move || {
+        let found = blocking(move || {
             git.set_origin(followed.repository.as_str())?;
-            git.fetch_origin_branch(&followed.target)
+            followed
+                .targets
+                .into_iter()
+                .map(|target| {
+                    let found = match git.fetch_origin_branch(target.as_str())? {
+                        Some(_) => FetchedTarget::AtOrigin,
+                        None => FetchedTarget::NotAtOrigin,
+                    };
+                    Ok::<_, VcsError>((target, found))
+                })
+                .collect::<Result<BTreeMap<_, _>, _>>()
         })
         .await??;
+        loaded.targets.fetched(found);
         Ok(())
     }
 }

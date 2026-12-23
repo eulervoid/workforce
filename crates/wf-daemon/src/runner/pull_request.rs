@@ -19,6 +19,7 @@ use wf_vcs::{Forge, ForgeError, GitCli, OriginPush, PullRequest};
 
 use super::merge::{AutoMerge, Claiming, MergeProgress, MergeStep};
 use super::origin::FETCH_ORIGIN;
+use super::target::TargetAt;
 use super::{SessionError, blocking};
 use crate::{Daemon, Loaded};
 
@@ -160,22 +161,26 @@ pub(crate) async fn run_pull_requests(
         };
         let Ok(now) = strong
             .read(&loaded, |state| {
-                let tip = state
-                    .policy()
-                    .and_then(|policy| state.target_commit(&policy.policy.merge.target));
-                (state.work_at_origin(), tip)
+                state
+                    .work_at_origin()
+                    .into_iter()
+                    .map(|work| {
+                        let target = state.target_of_id(work.item);
+                        let tip = target.and_then(|target| state.target_commit(target));
+                        (work, tip)
+                    })
+                    .collect::<Vec<_>>()
             })
             .await
         else {
             return;
         };
-        // A change of the log asks only when it changes the work or the target.
+        // A change of the log asks only when it changes the work or its target.
         if log_changed && asked_for.as_ref() == Some(&now) {
             continue;
         }
-        let (work, _) = &now;
         let mut forge_failed = None;
-        for work in work {
+        for (work, _) in &now {
             match strong.follow_pull_request(workforce, &loaded, *work).await {
                 Ok(()) => {}
                 Err(SessionError::Forge(error)) => {
@@ -190,7 +195,7 @@ pub(crate) async fn run_pull_requests(
         }
         loaded
             .pull_requests
-            .retain(|item| work.iter().any(|work| work.item == item));
+            .retain(|item| now.iter().any(|(work, _)| work.item == item));
         match forge_failed {
             Some(what) => strong.faults.note_forge_unusable(workforce, what),
             None => strong.faults.forge_usable(workforce),
@@ -227,12 +232,15 @@ impl Daemon {
             return Ok(());
         };
         let (repository, auto_merge) = (repository.clone(), *auto_merge);
-        let target_branch = policy.merge.target.clone();
+        let OriginWork { item, commit } = work;
+        let target_branch = state
+            .target_of_id(item)
+            .ok_or(SessionError::UnknownItem(item))?
+            .clone();
         let target = target_branch.to_string();
         let tip = state.target_commit(&target_branch);
         let principal = self.principal_of_device(&state)?;
         drop(state);
-        let OriginWork { item, commit } = work;
         // Another device that is there holds it: it follows the pull request.
         if !self
             .hold_merge(workforce, loaded, principal, item, commit, Claiming::Claim)
@@ -292,6 +300,15 @@ impl Daemon {
         match after {
             AfterPullRequest::Nothing => {}
             AfterPullRequest::Open => {
+                // The origin has no such branch to open it into: the inbox says so, and the next
+                // pass looks again.
+                if self
+                    .follow_target(workforce, loaded, &target_branch)
+                    .await?
+                    == TargetAt::Missing
+                {
+                    return Ok(());
+                }
                 if push().await? == OriginPush::Rejected {
                     not_pushed().await?;
                     return Ok(());

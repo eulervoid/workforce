@@ -9,6 +9,7 @@
 //! chain came back to it is no fork, and moves that go round in a circle are followed round it.
 //! A move off the chain that makes the same move as one on it, from the same tip to the same
 //! commit, did not lose: the daemons of two devices that saw the origin move at once both write it.
+//! A branch the principal makes after the founding begins with a move from its commit to itself.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -131,14 +132,16 @@ impl TargetChain {
     }
 
     /// The moves that lost a fork: those off the chain, but for one that makes the same move as a
-    /// move on it.
+    /// move on it, and one from a commit to itself, which only says where the branch began.
     pub(crate) fn lost(&self) -> BTreeSet<EventId> {
         let on_chain: BTreeSet<EventId> = self.chain.iter().copied().collect();
         let made: BTreeSet<(CommitId, CommitId)> =
             self.chain().map(|step| (step.onto, step.commit)).collect();
         self.moves()
             .filter(|step| {
-                !on_chain.contains(&step.stamp.id) && !made.contains(&(step.onto, step.commit))
+                step.commit != step.onto
+                    && !on_chain.contains(&step.stamp.id)
+                    && !made.contains(&(step.onto, step.commit))
             })
             .map(|step| step.stamp.id)
             .collect()
@@ -235,7 +238,7 @@ impl State {
     }
 
     /// Whether the move written by `event` lost a fork of its branch: it is not on the chain, nor
-    /// the same move as one on it.
+    /// the same move as one on it, nor one from a commit to itself.
     pub fn move_lost(&self, event: EventId) -> bool {
         self.target_chains()
             .any(|chain| chain.lost().contains(&event))

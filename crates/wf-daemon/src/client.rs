@@ -12,6 +12,7 @@ use wf_core::identity::{AgentId, DeviceKey, Signed};
 use wf_core::invite::InviteCode;
 use wf_core::lifecycle::{AfterStop, Finish};
 use wf_core::name::{AgentName, ReviewStepName};
+use wf_core::policy::BranchName;
 use wf_core::remedy::Remedy;
 use wf_core::session::CommitId;
 use wf_core::state::State;
@@ -329,12 +330,13 @@ impl DaemonClient {
         self.call(workforce, Call::FollowTranscript(session))
     }
 
-    /// The commit the target branch is at.
+    /// The commit the target of `item` is at.
     pub fn target_commit(
         &mut self,
         workforce: WorkforceId,
+        item: TaskId,
     ) -> Result<wf_core::session::CommitId, ClientError> {
-        self.call(workforce, Call::TargetCommit)
+        self.call(workforce, Call::TargetCommit(item))
     }
 
     /// The commits the log names that this device has not got yet.
@@ -362,16 +364,17 @@ impl DaemonClient {
         self.call(workforce, Call::Merges)
     }
 
-    /// Takes the target branch, at `commit` and unrelated to the tip the log names, as the target.
+    /// Takes `commit`, a rewrite of the branch `target`, as where the target is.
     pub fn adopt_target(
         &mut self,
         workforce: WorkforceId,
+        target: BranchName,
         commit: CommitId,
     ) -> Result<(), ClientError> {
-        self.call(workforce, Call::AdoptTarget(commit))
+        self.call(workforce, Call::AdoptTarget { target, commit })
     }
 
-    /// Tells the daemon that the principal's checkout pushed the target to `<wf>/git`.
+    /// Tells the daemon that the principal's checkout pushed a target to `<wf>/git`.
     pub fn target_pushed(&mut self, workforce: WorkforceId) -> Result<(), ClientError> {
         self.call(workforce, Call::TargetPushed)
     }

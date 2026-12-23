@@ -219,13 +219,18 @@ impl Scene {
         &mut self,
         reviewed: CommitId,
     ) -> (TaskId, wf_core::id::SessionId) {
+        self.submitted_as(create("work"), reviewed).await
+    }
+
+    /// Like [`Scene::submitted`], on the item `created` makes.
+    pub(super) async fn submitted_as(
+        &mut self,
+        created: EventBody,
+        reviewed: CommitId,
+    ) -> (TaskId, wf_core::id::SessionId) {
         let founder = self.fixture.founder_actor();
         self.write(0, founder.clone(), define_agent("coder")).await;
-        let item: TaskId = self
-            .write(0, founder.clone(), create("work"))
-            .await
-            .id()
-            .into();
+        let item: TaskId = self.write(0, founder.clone(), created).await.id().into();
         let session = self
             .write(0, founder.clone(), start_session("coder", item))
             .await
@@ -240,15 +245,17 @@ impl Scene {
 
     pub(super) async fn adopt(&self, commit: CommitId) -> Result<(), SessionError> {
         self.daemon
-            .adopt_target(self.fixture.workforce(), &self.loaded, commit)
+            .adopt_target(
+                self.fixture.workforce(),
+                &self.loaded,
+                &main_branch(),
+                commit,
+            )
             .await
     }
 
     pub(super) fn unrelated(&self) -> Option<crate::UnrelatedTarget> {
-        self.daemon
-            .faults
-            .current_in(self.fixture.workforce())
-            .unrelated_target
+        self.faults().unrelated_targets.pop()
     }
 
     /// Waits for what the dispatcher does to the item to show in the state.
@@ -265,10 +272,16 @@ impl Scene {
     }
 
     pub(super) fn main(&self) -> CommitId {
-        GitCli::open(&self.bare())
-            .unwrap()
-            .branch_head("main")
-            .unwrap()
+        self.head("main").expect("main is there")
+    }
+
+    /// Where `branch` of `<wf>/git` is, if it is there.
+    pub(super) fn head(&self, branch: &str) -> Option<CommitId> {
+        match GitCli::open(&self.bare()).unwrap().branch_head(branch) {
+            Ok(head) => Some(head),
+            Err(wf_vcs::VcsError::NoBranch(_)) => None,
+            Err(error) => panic!("{error}"),
+        }
     }
 
     pub(super) fn daemon_actor(&self) -> Actor {
@@ -307,17 +320,20 @@ impl Scene {
             .unwrap();
     }
 
-    /// Where a pass leaves the branch, if at the tip.
+    /// Where a pass leaves `main`, if at the tip.
     pub(super) async fn follow(&self) -> Option<CommitId> {
-        match self
-            .daemon
-            .follow_target(self.fixture.workforce(), &self.loaded)
+        match self.follow_target("main").await {
+            TargetAt::Tip { at } => Some(at),
+            TargetAt::Elsewhere | TargetAt::Unrelated { .. } | TargetAt::Missing => None,
+        }
+    }
+
+    /// Where a pass over `target` leaves it.
+    pub(super) async fn follow_target(&self, target: &str) -> TargetAt {
+        self.daemon
+            .follow_target(self.fixture.workforce(), &self.loaded, &branch(target))
             .await
             .unwrap()
-        {
-            TargetAt::Tip { at } => Some(at),
-            TargetAt::Elsewhere | TargetAt::Unrelated { .. } => None,
-        }
     }
 
     /// Sets merge mode `origin`, with a bare copy of the repository as the origin, and returns
@@ -360,7 +376,12 @@ impl Scene {
 
     /// Someone moves `main` of the origin to `branch` of the repository, forced.
     pub(super) fn move_origin(&self, origin: &Path, branch: &str) {
-        let refspec = format!("+refs/heads/{branch}:refs/heads/main");
+        self.move_at_origin(origin, branch, "main");
+    }
+
+    /// Someone moves `target` of the origin to `branch` of the repository, forced.
+    pub(super) fn move_at_origin(&self, origin: &Path, branch: &str, target: &str) {
+        let refspec = format!("+refs/heads/{branch}:refs/heads/{target}");
         git_in(
             &self.repository.directory(),
             &["push", "--quiet", &origin.display().to_string(), &refspec],

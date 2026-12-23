@@ -1003,6 +1003,8 @@ impl Drop for RunningDaemon {
 #[test]
 fn the_cli_gives_the_same_output_through_the_daemon_as_through_the_store() {
     let sandbox = Sandbox::new();
+    // With a commit, so that the target is there: the daemon alone knows when one is missing.
+    wf_vcs::testing::init_repository(&sandbox.repository);
     sandbox.run(&["init", "--name", "demo", "--device-name", "laptop"]);
     sandbox.add(&["--title", "Written before the daemon", "--priority", "P1"]);
 
@@ -2326,7 +2328,7 @@ fn a_rewritten_target_is_adopted_by_its_name_or_waits_in_the_inbox_until_the_pri
     assert!(entry.contains(&adopted[..8]), "{entry}");
     let status = wf.run(&["status"]);
     assert!(status.contains("waiting on you: 1"), "{status}");
-    assert!(status.contains("! no merge starts"), "{status}");
+    assert!(status.contains("! no merge into main starts"), "{status}");
 
     let error = wf.fail(&["target", "adopt", &adopted]);
     assert!(

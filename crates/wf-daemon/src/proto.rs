@@ -18,6 +18,7 @@ use wf_core::id::{EventId, ItemId, SessionId, TaskId, WorkforceId};
 use wf_core::identity::{AgentId, DeviceKey, Signed};
 use wf_core::lifecycle::{AfterStop, Finish};
 use wf_core::name::{AgentName, ReviewStepName};
+use wf_core::policy::BranchName;
 use wf_core::remedy::Remedy;
 use wf_core::session::{CommentSnapshot, CommitId, GitOid};
 use wf_harness::Permission;
@@ -28,7 +29,7 @@ use crate::caller::{Caller, Token};
 use crate::failure::Failure;
 use crate::founding::Founding;
 
-pub const PROTOCOL_VERSION: u32 = 58;
+pub const PROTOCOL_VERSION: u32 = 59;
 
 /// A frame holds this many events at most, so a long log does not need one huge frame.
 pub const EVENTS_PER_PAGE: usize = 512;
@@ -196,9 +197,9 @@ pub enum Call {
     /// The work on an item at the snapshot a comment shows, as the device of the snapshot's
     /// session has it, for the principal; answered with a [`SnapshotDiff`].
     SnapshotDiff { item: TaskId, at: CommentSnapshot },
-    /// The commit the target branch is at, for the session to rebase its work onto before it
+    /// The commit the target of the task is at, for the session to rebase its work onto before it
     /// submits; answered with a `CommitId`.
-    TargetCommit,
+    TargetCommit(TaskId),
     /// The commits the log names that this device has not got yet, which what waits for them
     /// (a session, a review, a merge) waits for; answered with a `Vec<AwaitedCommit>`.
     AwaitedCommits,
@@ -215,10 +216,13 @@ pub enum Call {
         against: GitOid,
         snapshot: GitOid,
     },
-    /// Writes the target branch, at this commit and unrelated to the tip the log names, as a move
-    /// from that tip; answered with `()`.
-    AdoptTarget(CommitId),
-    /// The principal's checkout pushed the target to `<wf>/git`: the daemon follows it now, rather
+    /// Writes `commit`, a rewrite of the branch `target`, as a move of it from the tip the log
+    /// names; answered with `()`.
+    AdoptTarget {
+        target: BranchName,
+        commit: CommitId,
+    },
+    /// The principal's checkout pushed a target to `<wf>/git`: the daemon follows it now, rather
     /// than when it next looks for a push nothing announced. Answered with `()`.
     TargetPushed,
 }
@@ -553,12 +557,12 @@ mod tests {
             Call::AnswerPermission { .. } => "AnswerPermission",
             Call::MachineFaults => "MachineFaults",
             Call::Merges => "Merges",
-            Call::AdoptTarget(_) => "AdoptTarget",
+            Call::AdoptTarget { .. } => "AdoptTarget",
             Call::TargetPushed => "TargetPushed",
             Call::CacheUsage => "CacheUsage",
             Call::LiveDiff { .. } => "LiveDiff",
             Call::SnapshotDiff { .. } => "SnapshotDiff",
-            Call::TargetCommit => "TargetCommit",
+            Call::TargetCommit(_) => "TargetCommit",
             Call::AwaitedCommits => "AwaitedCommits",
             Call::FollowTranscript(_) => "FollowTranscript",
             Call::SnapshotChanges { .. } => "SnapshotChanges",
@@ -660,7 +664,7 @@ mod tests {
                     blocker: wf_core::id::CommentId::from_bytes([5; 32]),
                 },
             },
-            Call::TargetCommit,
+            Call::TargetCommit(item),
             Call::AwaitedCommits,
             Call::FollowTranscript(SessionId::from_bytes([3; 32])),
             Call::SnapshotChanges {
@@ -669,9 +673,10 @@ mod tests {
                 against: "0123456789abcdef0123456789abcdef01234567".parse().unwrap(),
                 snapshot: "89abcdef0123456789abcdef0123456789abcdef".parse().unwrap(),
             },
-            Call::AdoptTarget(CommitId::Git(
-                "0123456789abcdef0123456789abcdef01234567".parse().unwrap(),
-            )),
+            Call::AdoptTarget {
+                target: wf_core::testing::main_branch(),
+                commit: CommitId::Git("0123456789abcdef0123456789abcdef01234567".parse().unwrap()),
+            },
             Call::TargetPushed,
         ];
         assert_eq!(
@@ -841,8 +846,8 @@ mod tests {
         ),
         (
             "TargetCommit",
-            35,
-            "nd25r6l3xbhjstrlqjd3nvb3geul4zc6rxls6ybxkaldd7iexyfa",
+            68,
+            "qtnzq6455w2lnb4ppll5kv57ov7jxf5gli6h4gpls4yjofl62rza",
         ),
         (
             "AwaitedCommits",
@@ -861,8 +866,8 @@ mod tests {
         ),
         (
             "AdoptTarget",
-            57,
-            "2zwoygw5pujgndkfydvinay6mwmwdd5yr24kilczt3emjiwac4ga",
+            62,
+            "s7ql6xndhq237uovsnv2tqycuqkszgw2tgffmvy6l7gaefyrn2xa",
         ),
         (
             "TargetPushed",
@@ -876,7 +881,7 @@ mod tests {
         ),
     ];
 
-    const GOLDEN_PROTOCOL_VERSION: u32 = 58;
+    const GOLDEN_PROTOCOL_VERSION: u32 = 59;
     const GOLDEN_REPLIES: [(&str, usize, &str); 12] = [
         (
             "State",
@@ -895,8 +900,8 @@ mod tests {
         ),
         (
             "MachineFaults",
-            10,
-            "ib3s4ffxmzni47yj3za5ucoedenmvqjsuwmojy3d2b3odedxav5a",
+            11,
+            "zlu3p4ks2etcsz4ybn36wob3cj4wvayzxuku2nxxlxe7a3gsu2na",
         ),
         (
             "Merges",

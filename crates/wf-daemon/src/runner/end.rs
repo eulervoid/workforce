@@ -510,14 +510,15 @@ impl Daemon {
         (folded.head() != Some(head)).then_some(head)
     }
 
-    /// The commit the target branch is at in the principal's repository.
+    /// The commit the target of `item` is at in the principal's repository.
     pub(crate) async fn target_commit(
         &self,
         workforce: WorkforceId,
         loaded: &Loaded,
+        item: TaskId,
     ) -> Result<CommitId, SessionError> {
         let state = self.snapshot(loaded).await?;
-        let target = target_of(&state)?;
+        let target = target_of(&state, item)?;
         let repository = self.bare_repository(workforce);
         Ok(blocking(move || GitCli::open(&repository)?.branch_head(&target)).await??)
     }
@@ -535,7 +536,7 @@ impl Daemon {
         mode: ImportMode,
     ) -> Result<Option<CommitId>, SessionError> {
         let repository = self.bare_repository(workforce);
-        let target = target_of(state)?;
+        let target = target_of(state, item)?;
         let agent_repository = item_repository(&self.workforce_directory(workforce), item);
         let branch = item_branch(item);
         let onto = target.clone();
@@ -561,8 +562,10 @@ impl Daemon {
     }
 }
 
-/// The branch that work merges into, as the policy says.
-fn target_of(state: &State) -> Result<String, SessionError> {
-    let config = state.policy().ok_or(SessionError::NoPolicy)?;
-    Ok(config.policy.merge.target.to_string())
+/// The branch that the work of `item` merges into.
+fn target_of(state: &State, item: TaskId) -> Result<String, SessionError> {
+    let target = state
+        .target_of_id(item)
+        .ok_or(SessionError::UnknownItem(item))?;
+    Ok(target.to_string())
 }

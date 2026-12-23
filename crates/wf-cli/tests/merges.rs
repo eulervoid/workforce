@@ -382,8 +382,10 @@ async fn a_rewrite_adopted_on_one_device_reaches_the_other_with_its_commits() {
         blocking(move || {
             for _ in 0..600 {
                 let faults = client.machine_faults(workforce).unwrap();
-                if faults.unrelated_target.is_some() {
-                    client.adopt_target(workforce, rewritten).unwrap();
+                if !faults.unrelated_targets.is_empty() {
+                    client
+                        .adopt_target(workforce, main_branch(), rewritten)
+                        .unwrap();
                     return;
                 }
                 std::thread::sleep(Duration::from_millis(50));

@@ -1079,6 +1079,7 @@ impl App {
                 InboxEntry::MachineFault { .. }
                 | InboxEntry::LostPush { .. }
                 | InboxEntry::UnrelatedTarget { .. }
+                | InboxEntry::MissingTarget { .. }
                 | InboxEntry::RewrittenOrigin { .. } => None,
             },
             NowRow::Mention(comment) => Some(self.mention(*comment)?.item.detail()),
@@ -1112,6 +1113,7 @@ impl App {
             )),
             InboxEntry::LostPush { title, what, .. }
             | InboxEntry::UnrelatedTarget { title, what, .. }
+            | InboxEntry::MissingTarget { title, what, .. }
             | InboxEntry::RewrittenOrigin { title, what, .. } => Some((title, vec![what.clone()])),
             InboxEntry::Permission { .. }
             | InboxEntry::Blocker { .. }
@@ -1364,6 +1366,7 @@ impl App {
                 InboxEntry::MachineFault { .. }
                 | InboxEntry::LostPush { .. }
                 | InboxEntry::UnrelatedTarget { .. }
+                | InboxEntry::MissingTarget { .. }
                 | InboxEntry::RewrittenOrigin { .. } => None,
             })
             .chain(
@@ -1431,6 +1434,7 @@ impl App {
                 | InboxEntry::MachineFault { .. }
                 | InboxEntry::LostPush { .. }
                 | InboxEntry::UnrelatedTarget { .. }
+                | InboxEntry::MissingTarget { .. }
                 | InboxEntry::RewrittenOrigin { .. }
                 | InboxEntry::AtOrigin { .. } => None,
             },
@@ -1496,6 +1500,7 @@ impl App {
                     | InboxEntry::MachineFault { .. }
                     | InboxEntry::LostPush { .. }
                     | InboxEntry::UnrelatedTarget { .. }
+                    | InboxEntry::MissingTarget { .. }
                     | InboxEntry::RewrittenOrigin { .. } => false,
                 })
                 .collect(),
@@ -1510,6 +1515,7 @@ impl App {
                     | InboxEntry::MachineFault { .. }
                     | InboxEntry::LostPush { .. }
                     | InboxEntry::UnrelatedTarget { .. }
+                    | InboxEntry::MissingTarget { .. }
 | InboxEntry::RewrittenOrigin { .. } | InboxEntry::AtOrigin { .. } => false,
                 })
                 .collect(),
