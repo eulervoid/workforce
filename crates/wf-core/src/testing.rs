@@ -1123,14 +1123,16 @@ pub fn golden_forking_state() -> State {
     state
 }
 
-/// Whether a test that needs more than Fence allows (such as the `AF_ROUTE` socket iroh opens) is
-/// skipped here, saying why. Such a test starts with `if skip_in_fence("...") { return; }`.
-pub fn skip_in_fence(reason: &str) -> bool {
-    let in_fence = std::env::var_os("FENCE_SANDBOX").is_some();
-    if in_fence {
-        eprintln!("skipped in Fence: {reason}");
+/// Whether a test that needs more than a sandbox allows (such as the `AF_ROUTE` socket iroh opens,
+/// or a sandbox of its own) is skipped here, saying why: in the sandbox command of a session or a
+/// check, which gets this variable. Such a test starts with
+/// `if skip_in_sandbox("...") { return; }`.
+pub fn skip_in_sandbox(reason: &str) -> bool {
+    let in_sandbox = std::env::var_os("WF_SANDBOX_ACCESS").is_some();
+    if in_sandbox {
+        eprintln!("skipped in the sandbox: {reason}");
     }
-    in_fence
+    in_sandbox
 }
 
 /// The TOML examples of a markdown guide, the fenced blocks marked `toml`, each with the line of

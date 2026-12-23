@@ -20,8 +20,8 @@ use wf_vcs::GitCli;
 use super::SessionError;
 use super::merge::{Attempt, MergeRequest};
 use super::offered::CheckedReviews;
-use crate::machine_config::SandboxConfig;
 use crate::notify::Notifier;
+use crate::sandbox::SandboxFault;
 use crate::{Daemon, Loaded};
 
 /// How often the dispatcher looks for work even when nothing changed.
@@ -117,9 +117,9 @@ pub(crate) async fn run_dispatcher(
 ) {
     dispatch_loop(&daemon, workforce, &loaded).await;
     // Its agents are not looked at any more, so they cannot be what a harness is at fault for,
-    // nor what misses Fence.
+    // nor what misses a sandbox.
     if let Some(strong) = daemon.upgrade() {
-        strong.faults.note_fence(workforce, false);
+        strong.faults.note_sandbox(workforce, None);
         strong
             .faults
             .sync_unknown_harnesses(workforce, BTreeMap::new());
@@ -320,16 +320,15 @@ async fn dispatch_once(
         return None;
     };
     sync_unknown_harnesses(daemon, workforce, unknown_harnesses);
-    // What the machine config keeps from starting and resuming: Fence counts only where an
+    // What the machine config keeps from starting and resuming: the sandbox counts only where an
     // agent is to run. Once it is fine, what it held resumes before anything new starts.
-    let sandbox = daemon.machine_config().map(|config| config.sandbox);
     let to_run = !auto_agents.is_empty() || daemon.holds_sessions(loaded);
-    daemon.faults.note_fence(
-        workforce,
-        to_run
-            && matches!(sandbox, Ok(SandboxConfig::Fence(_)))
-            && !crate::sandbox::fence_installed(),
-    );
+    let fault = if to_run {
+        sandbox_fault(daemon, &auto_agents).await
+    } else {
+        None
+    };
+    daemon.faults.note_sandbox(workforce, fault);
     if !daemon.faults.config_holds() {
         daemon.resume_held_sessions(workforce, loaded).await;
     }
@@ -412,6 +411,21 @@ async fn dispatch_once(
     }
     waits.end_pass();
     next
+}
+
+/// What is wrong with the sandbox of checks or of one of `agents`; none for a config that cannot be
+/// read, which is a fault of its own.
+async fn sandbox_fault(daemon: &Daemon, agents: &[(AgentId, HarnessName)]) -> Option<SandboxFault> {
+    let config = daemon.machine_config().ok()?;
+    if let Err(fault) = daemon.sandbox_of_checks(&config).await {
+        return Some(fault);
+    }
+    for (agent, harness) in agents {
+        if let Err(fault) = daemon.sandbox_of(&config, &agent.name, harness).await {
+            return Some(fault);
+        }
+    }
+    None
 }
 
 /// What `agent` could start on this device, in the order it takes them, leaving out what is in

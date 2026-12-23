@@ -455,7 +455,7 @@ async fn node(fixture: &Fixture, signer: &DeviceSigner) -> Node<SharedReplica<Re
 
 #[tokio::test]
 async fn a_bound_device_is_answered_and_a_stranger_is_refused() {
-    if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+    if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
         return;
     }
     let fixture = Fixture::new(2);
@@ -510,7 +510,7 @@ async fn a_bound_device_is_answered_and_a_stranger_is_refused() {
 
 #[tokio::test]
 async fn a_bound_device_follows_a_transcript_and_a_stranger_is_refused() {
-    if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+    if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
         return;
     }
     let fixture = Fixture::new(2);
@@ -545,7 +545,7 @@ async fn a_bound_device_follows_a_transcript_and_a_stranger_is_refused() {
 
 #[tokio::test]
 async fn a_node_that_serves_no_query_refuses_instead_of_hanging() {
-    if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+    if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
         return;
     }
     let fixture = Fixture::new(2);

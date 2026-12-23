@@ -15,8 +15,8 @@ use wf_harness::AcpAgentConfig;
 use wf_vcs::{GitCli, VcsError};
 
 use crate::DataDir;
-use crate::machine_config::{EnvironmentConfig, SandboxConfig};
-pub use crate::sandbox::Access;
+use crate::machine_config::EnvironmentConfig;
+pub use crate::sandbox::{Access, Sandbox};
 
 /// How many lines of the end of the output a run returns.
 const TAIL_LINES: usize = 40;
@@ -47,10 +47,10 @@ pub enum Confinement<'a> {
         /// The directory it runs in, which [`Access::directory`] names, and what else the sandbox
         /// allows.
         access: Access<'a>,
-        sandbox: &'a SandboxConfig,
+        sandbox: &'a Sandbox,
         environment: Cow<'a, EnvironmentConfig>,
-        /// Where Fence's sandbox profile for the command is written.
-        profile_file: &'a Path,
+        /// Where the access file of the sandbox command is written.
+        access_file: &'a Path,
         /// Where the git config the command runs with is written: see [`wf_vcs::config::write_unsigned_global_config`].
         git_config: &'a Path,
     },
@@ -64,9 +64,9 @@ impl<'a> Confinement<'a> {
     /// but without the cargo target directory of the machine's.
     pub fn for_checks(
         access: Access<'a>,
-        sandbox: &'a SandboxConfig,
+        sandbox: &'a Sandbox,
         environment: &'a EnvironmentConfig,
-        profile_file: &'a Path,
+        access_file: &'a Path,
         git_config: &'a Path,
     ) -> Self {
         let mut environment = environment.clone();
@@ -76,7 +76,7 @@ impl<'a> Confinement<'a> {
             access,
             sandbox,
             environment: Cow::Owned(environment),
-            profile_file,
+            access_file,
             git_config,
         }
     }
@@ -107,8 +107,6 @@ pub enum CommandError {
     Empty(CommandName),
     #[error("cannot check the tree out")]
     Vcs(#[from] VcsError),
-    #[error("commands run in Fence on this machine, but `fence` is not on PATH")]
-    NoFence,
     #[error("{path}")]
     Io {
         path: PathBuf,
@@ -183,13 +181,6 @@ impl Confinement<'_> {
             },
             spared: Vec::new(),
         };
-        // Set on the command, not on the process that starts it: the daemon may carry a mark of
-        // its own, as one started by a check does, which confining it removes.
-        let command = self.confined(
-            AcpAgentConfig::new(program)
-                .args(arguments.iter().cloned())
-                .envs(owner.mark.variables()),
-        )?;
         let io_error = |source| CommandError::Io {
             path: log.to_path_buf(),
             source,
@@ -197,8 +188,17 @@ impl Confinement<'_> {
         if let Some(parent) = log.parent() {
             std::fs::create_dir_all(parent).map_err(io_error)?;
         }
+        // Before the command is confined, which gives it access to files that exist.
         let output = std::fs::File::create(log).map_err(io_error)?;
         let errors = output.try_clone().map_err(io_error)?;
+        // Set on the command, not on the process that starts it: the daemon may carry a mark of
+        // its own, as one started by a check does, which confining it removes.
+        let command = self.confined(
+            AcpAgentConfig::new(program)
+                .args(arguments.iter().cloned())
+                .envs(owner.mark.variables()),
+            log,
+        )?;
         let mut process = tokio::process::Command::new(command.command());
         process
             .args(command.arguments())
@@ -216,7 +216,10 @@ impl Confinement<'_> {
             // The session's variables, its token among them, would let the command act as the
             // session; outside a session the agents' environment leaves them out already.
             for name in crate::environment::daemon_variables() {
-                if name.starts_with(SESSION_VARIABLES_PREFIX) {
+                // That it runs in a sandbox stays true.
+                if name.starts_with(SESSION_VARIABLES_PREFIX)
+                    && name != crate::sandbox::ACCESS_VARIABLE
+                {
                     process.env_remove(name);
                 }
             }
@@ -264,13 +267,17 @@ impl Confinement<'_> {
     }
 
     /// `command` in the sandbox, with the environment it is confined to, and with the git config
-    /// of [`wf_vcs::config::write_unsigned_global_config`].
-    fn confined(&self, command: AcpAgentConfig) -> Result<AcpAgentConfig, CommandError> {
+    /// of [`wf_vcs::config::write_unsigned_global_config`]. Its output goes to `log`.
+    fn confined(
+        &self,
+        command: AcpAgentConfig,
+        log: &Path,
+    ) -> Result<AcpAgentConfig, CommandError> {
         let Confinement::Agents {
             access,
             sandbox,
             environment,
-            profile_file,
+            access_file,
             git_config: git_config_path,
         } = self
         else {
@@ -281,20 +288,16 @@ impl Confinement<'_> {
             source,
         };
         wf_vcs::config::write_unsigned_global_config(git_config_path).map_err(io_error)?;
-        let command = match sandbox {
-            SandboxConfig::Fence(_) if !crate::sandbox::fence_installed() => {
-                return Err(CommandError::NoFence);
-            }
-            SandboxConfig::Fence(config) => {
-                crate::sandbox::wrap(config, access, &command, profile_file).map_err(|source| {
-                    CommandError::Io {
-                        path: profile_file.to_path_buf(),
-                        source,
-                    }
-                })?
-            }
-            SandboxConfig::Off {} | SandboxConfig::External {} => command,
-        };
+        let mut read = access.read.clone();
+        // A program looks at what its output goes to, and git reads its config.
+        read.extend([log.to_path_buf(), git_config_path.to_path_buf()]);
+        let access = Access { read, ..*access };
+        let command = sandbox
+            .wrap(&access, command, access_file)
+            .map_err(|source| CommandError::Io {
+                path: access_file.to_path_buf(),
+                source,
+            })?;
         let mut environment = environment.clone().into_owned();
         environment.set.insert(
             wf_vcs::config::GLOBAL_CONFIG_VARIABLE.to_string(),
@@ -384,7 +387,7 @@ mod tests {
     use crate::processes::testing::{ends, sleeper_pid};
 
     /// A repository with one commit, whose tree has `file.txt`, and a place for the worktree,
-    /// the logs and the sandbox profile.
+    /// the logs and the access file.
     struct Setup {
         repository: TestRepository,
         tree: GitOid,
@@ -412,18 +415,17 @@ mod tests {
             argv: &[&str],
             timeout: Duration,
         ) -> CommandRun {
-            self.run_in(&SandboxConfig::Off {}, environment, argv, timeout)
-                .await
+            self.run_in(&Sandbox::Off, environment, argv, timeout).await
         }
 
         async fn run_in(
             &self,
-            sandbox: &SandboxConfig,
+            sandbox: &Sandbox,
             environment: &EnvironmentConfig,
             argv: &[&str],
             timeout: Duration,
         ) -> CommandRun {
-            let (worktree, logs, profile_file, git_config) = (
+            let (worktree, logs, access_file, git_config) = (
                 self.path("check"),
                 self.path("logs"),
                 self.path("check.json"),
@@ -435,6 +437,8 @@ mod tests {
                 confinement: Confinement::for_checks(
                     Access {
                         directory: &worktree,
+                        git_directory: None,
+                        read: Vec::new(),
                         socket: Path::new("/nonexistent/daemon.sock"),
                         data_dir: &data_dir,
                         machine_config: None,
@@ -442,7 +446,7 @@ mod tests {
                     },
                     sandbox,
                     environment,
-                    &profile_file,
+                    &access_file,
                     &git_config,
                 ),
                 logs: &logs,

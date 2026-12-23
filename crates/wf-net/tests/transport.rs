@@ -40,7 +40,7 @@ async fn node(
 
 #[tokio::test]
 async fn two_endpoints_exchange_their_writes() {
-    if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+    if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
         return;
     }
     let fixture = Fixture::new(3);
@@ -73,7 +73,7 @@ async fn two_endpoints_exchange_their_writes() {
 
 #[tokio::test]
 async fn devices_that_are_not_bound_are_refused() {
-    if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+    if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
         return;
     }
     let fixture = Fixture::new(1);
@@ -96,7 +96,7 @@ async fn devices_that_are_not_bound_are_refused() {
 
 #[tokio::test]
 async fn an_unserved_workforce_is_refused() {
-    if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+    if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
         return;
     }
     let fixture = Fixture::new(2);
@@ -132,7 +132,7 @@ async fn a_device_that_speaks_another_version_is_named_as_such() {
         }
     }
 
-    if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+    if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
         return;
     }
     let fixture = Fixture::new(1);
@@ -177,7 +177,7 @@ async fn a_device_that_speaks_another_version_is_named_as_such() {
 /// every address it names, each dialed alone by a node that has no connection to it yet.
 #[tokio::test]
 async fn a_node_is_reached_at_each_address_it_names_while_another_socket_holds_its_ipv6_port() {
-    if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+    if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
         return;
     }
     let fixture = Fixture::new(2);
@@ -325,7 +325,7 @@ mod joining {
 
     #[tokio::test]
     async fn a_device_joins_and_the_member_learns_of_it() {
-        if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+        if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
             return;
         }
         let fixture = Fixture::new(1);
@@ -349,7 +349,7 @@ mod joining {
 
     #[tokio::test]
     async fn an_invite_works_once() {
-        if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+        if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
             return;
         }
         let fixture = Fixture::new(1);
@@ -374,7 +374,7 @@ mod joining {
 
     #[tokio::test]
     async fn a_join_that_stopped_halfway_can_be_run_again_by_the_same_device() {
-        if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+        if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
             return;
         }
         let fixture = Fixture::new(1);
@@ -426,7 +426,7 @@ mod joining {
 
     #[tokio::test]
     async fn an_expired_invite_is_refused() {
-        if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+        if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
             return;
         }
         let fixture = Fixture::new(1);
@@ -445,7 +445,7 @@ mod joining {
 
     #[tokio::test]
     async fn a_code_with_the_wrong_secret_is_refused() {
-        if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+        if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
             return;
         }
         let fixture = Fixture::new(1);
@@ -480,7 +480,7 @@ mod gossip {
 
     #[tokio::test]
     async fn devices_hear_each_others_heads() {
-        if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+        if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
             return;
         }
         let fixture = Fixture::new(2);
@@ -522,7 +522,7 @@ mod gossip {
 
     #[tokio::test]
     async fn gossip_from_devices_that_are_not_bound_is_refused() {
-        if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+        if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
             return;
         }
         let fixture = Fixture::new(1);
@@ -552,7 +552,7 @@ mod gossip {
 
     #[tokio::test]
     async fn gossip_from_a_member_of_another_workforce_is_refused() {
-        if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+        if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
             return;
         }
         let home = Fixture::new(1);

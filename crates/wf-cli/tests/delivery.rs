@@ -203,7 +203,7 @@ const ENDLESS_TURN: &str = "say started\ntool wait\nhang\n";
 // Multi-threaded: the daemons serve on the runtime while the test waits on them.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_comment_written_on_one_device_reaches_a_session_on_the_other_during_its_turn() {
-    if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+    if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
         return;
     }
     let fixture = Fixture::new(2);

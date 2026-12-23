@@ -33,8 +33,8 @@ use super::{
     blocking,
 };
 use crate::faults::Faults;
-use crate::machine_config::SandboxConfig;
 use crate::proto::EndAnswer;
+use crate::sandbox::Sandbox;
 use crate::{Daemon, Loaded};
 
 /// The task of one session: sets a new one up, runs the harness, and ends the session if nobody
@@ -1114,20 +1114,20 @@ fn harness_fault(daemon: &Daemon, run: &Run, fault: HarnessFault, what: String) 
     End::Interrupt(Interruption::MachineFault(fault.into()))
 }
 
-/// The harness of the session says it needs a login, as `error` tells. In Fence, where a harness
+/// The harness of the session says it needs a login, as `error` tells. In a sandbox, where a harness
 /// keeps its state in a directory of wf's unless the machine config moves it, the principal is
 /// told how to give it one.
 fn login_lapsed(daemon: &Daemon, run: &Run, error: &wf_harness::Error) -> End {
     let mut what = crate::explain(error);
     let harness = wf_harness::KnownHarness::from_name(run.harness.as_str());
     match (&run.sandbox, harness) {
-        (SandboxConfig::Fence(_), Some(harness)) => {
+        (Sandbox::Command(_), Some(harness)) => {
             let home = daemon.launch.data_dir.harness_home(harness);
             if let Some(help) = crate::sandbox::login_help(harness, &home, &run.environment) {
                 what = format!("{what}; {help}");
             }
         }
-        (SandboxConfig::Fence(_) | SandboxConfig::Off {} | SandboxConfig::External {}, _) => {}
+        (Sandbox::Command(_) | Sandbox::Off | Sandbox::External, _) => {}
     }
     harness_fault(daemon, run, HarnessFault::LoginLapsed, what)
 }

@@ -51,24 +51,25 @@ impl Daemon {
         let (session, directory) = (run.session, run.directory.as_path());
         let workforce_directory = self.workforce_directory(run.workforce);
         let mut environment = run.environment.clone();
+        let check_worktree = self.launch.data_dir.check_worktree(&run.workforce);
         environment.set.insert(
             CHECK_DIRECTORY.to_string(),
-            self.launch
-                .data_dir
-                .check_worktree(&run.workforce)
-                .to_string_lossy()
-                .into_owned(),
+            check_worktree.to_string_lossy().into_owned(),
         );
         crate::command::mark_as_daemon_command(&mut environment, &self.launch.data_dir);
         let sandbox_directory = workforce_directory.join("sandbox");
-        let (profile_file, git_config) = (
-            sandbox_directory.join(format!("prepare-{session}.json")),
-            sandbox_directory.join(format!("prepare-{session}.gitconfig")),
+        // Its own, as a sandbox command may write beside the access file, and removed after it.
+        let sandbox_directory = sandbox_directory.join(format!("prepare-{session}"));
+        let (access_file, git_config) = (
+            sandbox_directory.join("prepare.json"),
+            sandbox_directory.join("prepare.gitconfig"),
         );
         let log = self.launch.data_dir.prepare_log(&run.workforce, session);
         let confinement = Confinement::Agents {
             access: Access {
                 directory,
+                git_directory: Some(&self.bare_repository(run.workforce)),
+                read: vec![check_worktree],
                 socket: &self.launch.socket,
                 data_dir: &self.launch.data_dir,
                 machine_config: self.launch.machine_config.as_deref(),
@@ -76,17 +77,15 @@ impl Daemon {
             },
             sandbox: &run.sandbox,
             environment: Cow::Owned(environment),
-            profile_file: &profile_file,
+            access_file: &access_file,
             git_config: &git_config,
         };
         let name = CommandName::new("prepare").expect("`prepare` is a command name");
         let run = confinement
             .run(&name, &prepare.run, prepare.timeout, &log)
             .await;
-        for file in [&profile_file, &git_config] {
-            // Not there when the command did not get as far as writing it.
-            let _ = std::fs::remove_file(file);
-        }
+        // Not there when the command did not get as far as making it.
+        let _ = std::fs::remove_dir_all(&sandbox_directory);
         let run = run.map_err(SessionError::PrepareCommand)?;
         let failure = match run.outcome {
             Outcome::Passed => {

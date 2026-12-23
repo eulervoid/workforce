@@ -27,7 +27,10 @@ use wf_vcs::testing::{FakeForge, git_in, init_repository, set_identity};
 mod common;
 
 use common::terminal::AtTerminal;
-use common::{BackgroundDaemon, DaemonLog, LOG_TAIL, Sandbox, comments, fake_agent, output, short};
+use common::{
+    BackgroundDaemon, DaemonLog, HOLDING_SANDBOX, LOG_TAIL, Sandbox, comments, fake_agent, output,
+    short, write_script,
+};
 
 /// A workforce in a git repository, a daemon, and agents that follow their scripts.
 struct World {
@@ -43,7 +46,7 @@ struct World {
     log: DaemonLog,
 }
 
-/// The fake agents run without Fence, so what they are allowed to do is asked.
+/// The fake agents run without a sandbox, so what they are allowed to do is asked.
 const SANDBOX_OFF: &str = "[sandbox]\nkind = \"off\"\n\n";
 
 impl World {
@@ -245,6 +248,23 @@ impl World {
             format!("{SANDBOX_OFF}{text}"),
         )
         .unwrap();
+    }
+
+    /// Runs agents and checks in a sandbox script that first runs `before` and then holds, and
+    /// returns the script.
+    fn sandbox_command(&self, before: &str) -> PathBuf {
+        let script = self.wf.root.path().join("scripts/sandbox");
+        write_script(&script, &format!("{before}{HOLDING_SANDBOX}exec \"$@\"\n"));
+        // The daemon of these tests installs no `wf`, which runs as the probe.
+        let bin = self.wf.data.join("workforce/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let _ = std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_wf"), bin.join("wf"));
+        std::fs::write(
+            self.wf.root.path().join("config.toml"),
+            format!("[sandbox]\ncommand = [\"{}\"]\n", script.display()),
+        )
+        .unwrap();
+        script
     }
 
     /// Sets a notify command that appends `kind|item|what` to a file, and returns the file.
@@ -1497,7 +1517,7 @@ wf work release --note \"I cannot do this\"
 async fn wf_in_a_session_reaches_its_daemon_wherever_the_socket_and_data_directory_are() {
     // The daemon's socket is in a runtime directory of its own, outside the data directory, as
     // with `XDG_RUNTIME_DIR` on Linux, and the session has no `XDG_RUNTIME_DIR`. The harness is
-    // given an `XDG_DATA_HOME` of its own, as OpenCode is in Fence.
+    // given an `XDG_DATA_HOME` of its own, as OpenCode is in a sandbox.
     let script = "\
 sh env XDG_DATA_HOME=\"$PWD/elsewhere\" \"$WF_BIN\" work release --note moved
 ";
@@ -7390,8 +7410,7 @@ async fn passing_checks_end_the_session_submitted_and_the_merge_reuses_the_pass(
 #[tokio::test(flavor = "multi_thread")]
 async fn a_check_at_the_merge_runs_in_the_sandbox_of_agents() {
     let world = World::new(ADD_HELLO).await;
-    // Not Fence, which the fake agents cannot run in, but not the `off` of other tests either, so
-    // that the sandbox told is the one of `[sandbox]`.
+    // Not the `off` of other tests, so that the sandbox told is the one of `[sandbox]`.
     std::fs::write(
         world.wf.root.path().join("config.toml"),
         "[sandbox]\nkind = \"external\"\n",
@@ -7426,6 +7445,135 @@ async fn a_check_at_the_merge_runs_in_the_sandbox_of_agents() {
         3,
         "at the submission, then on the merge with the moved target and on main itself"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn agents_and_checks_run_through_the_sandbox_command_and_an_agent_through_its_own() {
+    let world = World::agents(&[("coder", ADD_HELLO), ("other", "say hi\n")]).await;
+    let seen = world.wf.root.path().join("seen.txt");
+    // What it runs for: the last word of what is confined, and the directory it is told.
+    let record = format!(
+        "for last; do :; done\necho \"$1 $last $(grep '\"directory\"' \"$WF_SANDBOX_ACCESS\")\" >> \"{}\"\n",
+        seen.display()
+    );
+    let script = world.sandbox_command(&record);
+    let own = script.with_file_name("own");
+    write_script(
+        &own,
+        &format!(
+            "echo own >> \"{}\"\n{HOLDING_SANDBOX}exec \"$@\"\n",
+            seen.display()
+        ),
+    );
+    let config = world.wf.root.path().join("config.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        format!(
+            "{text}\n[agent.other.sandbox]\ncommand = [\"{}\"]\n",
+            own.display()
+        ),
+    )
+    .unwrap();
+    add_checks(
+        &world,
+        "[[merge.check]]\nname = \"hello\"\nrun = [\"sh\", \"-c\", \"test -f hello.txt\"]\n",
+    );
+
+    let item = world.wf.add(&["--title", "Add hello"]);
+    start_session(&world, &item);
+    world.ended_session().await;
+    world
+        .wait("the merge", |world| world.item(&item)["state"] == "done")
+        .await;
+    let seen_by_every = std::fs::read_to_string(&seen).unwrap();
+    let agent = seen_by_every
+        .lines()
+        .find(|line| line.contains("fake-acp-agent"))
+        .unwrap_or_else(|| panic!("the agent: {seen_by_every}"));
+    assert!(agent.contains("/repos/"), "{agent}");
+    let check = seen_by_every
+        .lines()
+        .find(|line| line.contains("test -f hello.txt"))
+        .unwrap_or_else(|| panic!("the check: {seen_by_every}"));
+    assert!(check.contains("/check\""), "{check}");
+    assert!(!seen_by_every.contains("own"), "{seen_by_every}");
+
+    std::fs::write(&seen, "").unwrap();
+    let item = world.wf.add(&["--title", "Say hi"]);
+    world.wf(&["session", "start", short(&item), "--agent", "other"]);
+    world
+        .wait("the other agent", |world| {
+            world.transcript(&item).contains("hi")
+        })
+        .await;
+    let seen_by_own = std::fs::read_to_string(&seen).unwrap();
+    assert!(
+        seen_by_own.lines().all(|line| line == "own"),
+        "{seen_by_own}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_does_not_start_without_a_sandbox_that_holds() {
+    let world = World::new("sh touch ran\n").await;
+    let item = world.wf.add(&["--title", "Not confined"]);
+    let config = world.wf.root.path().join("config.toml");
+    let start = || {
+        world
+            .wf
+            .fail(&["session", "start", short(&item), "--agent", "coder"])
+    };
+
+    std::fs::write(&config, "").unwrap();
+    let error = start();
+    assert!(error.contains("wf sandbox init"), "{error}");
+
+    let script = world.sandbox_command("");
+    write_script(&script, "exec \"$@\"\n");
+    let error = start();
+    assert!(error.contains("can read wf's keys"), "{error}");
+    assert!(world.sessions().is_empty(), "no session was written");
+
+    world.sandbox_command("");
+    start_session(&world, &item);
+    world.ended_session().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_check_that_passed_runs_again_once_the_sandbox_script_was_edited() {
+    let world = World::new(ADD_HELLO).await;
+    let policy = world.wf.run(&["policy", "show"]);
+    let path = world.wf.root.path().join("reviewed-policy.toml");
+    std::fs::write(
+        &path,
+        policy.replace("review = \"none\"\n", "review = \"manual\"\n"),
+    )
+    .unwrap();
+    world.wf.run(&["policy", "apply", path.to_str().unwrap()]);
+    world.sandbox_command("");
+    let (check, check_runs) = counted_check(&world, "counted", "true");
+    add_checks(&world, &check);
+    let submitted = |title: &'static str| {
+        let world = &world;
+        async move {
+            let item = world.wf.add(&["--title", title]);
+            start_session(world, &item);
+            world
+                .wait("the review", |world| world.item(&item)["state"] == "review")
+                .await;
+            item
+        }
+    };
+
+    let item = submitted("Unchanged").await;
+    assert_eq!(runs(&check_runs), 1);
+    world.sandbox_command("# edited\n");
+    world.wf.run(&["review", short(&item), "--approve"]);
+    world
+        .wait("the merge", |world| world.item(&item)["state"] == "done")
+        .await;
+    assert_eq!(runs(&check_runs), 2, "the target did not move");
 }
 
 #[tokio::test(flavor = "multi_thread")]

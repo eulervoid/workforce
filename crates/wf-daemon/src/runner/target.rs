@@ -2093,7 +2093,6 @@ mod tests {
             ..crate::Intervals::default()
         })
         .await;
-        scene.machine_config("[sandbox]\nkind = \"off\"\n");
         scene.tip_at_main().await;
         // The origin cannot be reached until it is moved to where the policy says it is.
         let reachable = scene.repository.root.path().join("reachable.git");

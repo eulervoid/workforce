@@ -23,7 +23,8 @@ use super::target::TargetAt;
 use crate::{Daemon, DataDir, Launch, Loaded};
 
 /// Merged unsigned, whatever the git config of the one running the tests says.
-const MACHINE_CONFIG: &str = "[commits]\nmerge_signing = \"unsigned\"\n";
+const MACHINE_CONFIG: &str =
+    "[sandbox]\nkind = \"off\"\n\n[commits]\nmerge_signing = \"unsigned\"\n";
 
 /// A daemon on device 0 of a workforce with two devices, whose `<wf>/git` has the `main` of
 /// `repository`.
@@ -96,7 +97,9 @@ impl Scene {
     /// `more` in the machine config.
     pub(super) fn signs_merges_as_configured(&self, more: &str) {
         let path = self.directory.path().join("config.toml");
-        let config = format!("[commits]\nmerge_signing = \"as_configured\"\n{more}");
+        let config = format!(
+            "[sandbox]\nkind = \"off\"\n\n[commits]\nmerge_signing = \"as_configured\"\n{more}"
+        );
         std::fs::write(path, config).unwrap();
     }
 

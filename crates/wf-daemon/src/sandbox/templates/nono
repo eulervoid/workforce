@@ -1,0 +1,95 @@
+#!/bin/sh
+# The sandbox wf runs agents, judges, the prepare command and checks in, with nono
+# (https://nono.sh). Written by `wf sandbox init nono`; it is yours to edit, and wf tries it out
+# again once you did. `wf sandbox check` does so at once.
+#
+# wf starts this in the agent's directory, with the agent's command as arguments. The JSON file
+# $WF_SANDBOX_ACCESS says what the agent needs: `directory`, `write`, `read`, `deny` and `sockets`.
+# Everything nono is told is in here, as wf only notices changes to this file.
+set -eu
+
+# What you allow agents on top. An agent can put code where it writes, which you may run later.
+# `read` and `write` take directories, `~` is your home, `domains` takes names such as
+# "*.example.com". Agents need a CARGO_HOME, npm_config_cache and so on of their own to download
+# packages: see "Caches of package managers" in the guide of the machine config.
+extra='{
+  "read": [],
+  "write": [],
+  "domains": []
+}'
+
+# `yes` lets agents read your macOS login keychain, where Claude Code finds your login. They can
+# then read what other programs keep there too, such as the token of `gh`. Without it, give agents
+# a token from `claude setup-token` as CLAUDE_CODE_OAUTH_TOKEN with `[environment] inherit`.
+keychain=no
+
+# The version this was tested with. Older ones have known holes.
+required=0.84.0
+
+fail() {
+  echo "wf sandbox (nono): $1" >&2
+  exit 1
+}
+command -v nono >/dev/null || fail "nono is not installed: https://nono.sh"
+command -v jq >/dev/null || fail "jq is not installed: https://jqlang.org"
+version=$(nono --version | sed -n 's/^nono \([0-9][0-9.]*\).*/\1/p')
+[ "$(printf '%s\n' "$required" "${version:-0}" | sort -V | head -n 1)" = "$required" ] ||
+  fail "nono $required or later is needed, not ${version:-an unknown version}"
+
+profile="${WF_SANDBOX_ACCESS%.json}.nono.json"
+jq --argjson extra "$extra" --arg keychain "$keychain" --arg system "$(uname -s)" '
+  def expanded: if . == "~" or startswith("~/") then env.HOME + .[1:] else . end;
+  def covers($path): . as $root | $path == $root or ($path | startswith($root + "/"));
+  ($extra.write | map(expanded)) as $extra_write
+  # nono denies reading and writing together, so what agents may read but never write has to stay
+  # out of what they may write.
+  | [.deny.write[] as $denied | (.directory, .write[], $extra_write[])
+      | select(covers($denied)) | "\(.) must not be writable: \($denied) is in it"] as $problems
+  | if $problems != [] then error($problems[0]) else . end
+  | {
+      meta: {name: "wf"},
+      extends: "default",
+      groups: {
+        include: ["bun_runtime", "git_config", "go_runtime", "nix_runtime", "node_runtime",
+          "python_runtime", "rust_runtime"],
+        # They only refuse to start a command such as `npm` or `cp` directly, as a check may.
+        exclude: ["dangerous_commands", "dangerous_commands_linux", "dangerous_commands_macos"]
+      },
+      filesystem: {
+        allow: ([.directory] + .write + $extra_write),
+        read: (.read + ($extra.read | map(expanded))),
+        deny: .deny.read_write,
+        unix_socket: .sockets
+      },
+      network: {
+        allow_domain: ([
+          # Model APIs
+          "*.anthropic.com", "api.openai.com", "chatgpt.com", "generativelanguage.googleapis.com",
+          "api.mistral.ai", "openrouter.ai", "opencode.ai", "api.opencode.ai", "models.dev",
+          "api.githubcopilot.com", "*.githubcopilot.com",
+          # Git hosts
+          "github.com", "api.github.com", "raw.githubusercontent.com", "codeload.github.com",
+          "objects.githubusercontent.com", "release-assets.githubusercontent.com", "gitlab.com",
+          # Package registries
+          "registry.npmjs.org", "*.npmjs.org", "registry.yarnpkg.com", "pypi.org",
+          "files.pythonhosted.org", "crates.io", "static.crates.io", "index.crates.io",
+          "proxy.golang.org", "sum.golang.org", "formulae.brew.sh"
+        ] + $extra.domains),
+        deny_domain: ["statsig.anthropic.com", "*.sentry.io"]
+      }
+    }
+  | if $system == "Darwin" then
+      # Every port of localhost, which tests serve on and connect to.
+      .network.open_port = [0]
+    else
+      # Without it, agents could connect to every socket of yours, such as that of Docker.
+      .linux.af_unix_mediation = "pathname"
+    end
+  | if $system == "Darwin" and $keychain == "yes" then
+      "~/Library/Keychains/login.keychain-db" as $login
+      | .filesystem.read_file = [$login]
+      | .filesystem.bypass_protection = [$login]
+    else . end
+' "$WF_SANDBOX_ACCESS" >"$profile" || fail "could not write the profile $profile"
+
+exec nono run --silent --no-diagnostics --no-audit --profile "$profile" -- "$@"

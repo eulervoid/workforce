@@ -396,7 +396,7 @@ async fn start_peer_with(
 
 #[tokio::test]
 async fn daemons_of_two_devices_converge_on_their_own() {
-    if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+    if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
         return;
     }
     let fixture = Fixture::new(2);
@@ -501,7 +501,7 @@ async fn a_fork_that_cannot_be_founded_leaves_no_store_behind() {
 
 #[tokio::test]
 async fn a_daemon_follows_a_fork_with_the_history_it_already_has() {
-    if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+    if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
         return;
     }
     let fixture = Fixture::new(1);
@@ -601,7 +601,7 @@ async fn start_empty(
 
 #[tokio::test]
 async fn a_running_daemon_joins_a_workforce_with_its_own_key() {
-    if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+    if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
         return;
     }
     use wf_core::event::{DeviceProfile, EventBody, InviteCreated, InviteKind};
@@ -685,7 +685,7 @@ fn acceptance(
 
 #[tokio::test]
 async fn a_running_daemon_joins_as_the_new_member_a_member_invite_names() {
-    if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+    if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
         return;
     }
     use wf_core::event::DeviceProfile;
@@ -1198,7 +1198,7 @@ async fn a_device_reads_the_work_of_a_session_on_another_and_the_work_at_its_com
     use wf_daemon::proto::LiveDiff;
     use wf_net::DiffAnswer;
 
-    if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+    if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
         return;
     }
     let fixture = Fixture::new(2);
@@ -1358,7 +1358,7 @@ async fn a_device_follows_the_transcript_of_a_session_on_another() {
     use wf_core::session::EndReason;
     use wf_daemon::proto::TranscriptCopy;
 
-    if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+    if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
         return;
     }
     let fixture = Fixture::new(2);
@@ -1461,7 +1461,7 @@ async fn a_device_follows_the_transcript_of_a_session_on_another() {
 async fn the_transcript_of_a_device_that_cannot_be_reached_says_so() {
     use wf_daemon::proto::TranscriptCopy;
 
-    if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+    if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
         return;
     }
     let fixture = Fixture::new(2);

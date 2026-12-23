@@ -433,3 +433,23 @@ impl Drop for BackgroundDaemon<'_> {
         let _ = self.0.command(&["daemon", "stop"]).output();
     }
 }
+
+/// A stand-in for a sandbox: what agents must not reach is not there for what it runs. Only for
+/// the probe, whose arguments name it, and which does not try the internet through it. `$1` stays
+/// free for what a test adds.
+pub const HOLDING_SANDBOX: &str = r#"for word do
+  shift
+  case "$word" in
+    */keys/* | */outside) word=/nonexistent/denied ;;
+    --internet) continue ;;
+  esac
+  set -- "$@" "$word"
+done
+"#;
+
+/// Writes the shell script `text` at `path`, for `[sandbox] command`.
+pub fn write_script(path: &std::path::Path, text: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, format!("#!/bin/sh\n{text}")).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}

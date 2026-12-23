@@ -135,7 +135,7 @@ async fn eventually(what: &str, mut check: impl FnMut() -> bool) {
 #[test]
 fn a_head_named_on_one_device_is_fetched_by_the_other_over_wf_git() {
     on_runtime(async {
-        if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+        if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
             return;
         }
         let fixture = Fixture::new(2);
@@ -247,7 +247,7 @@ fn a_head_named_on_one_device_is_fetched_by_the_other_over_wf_git() {
 #[test]
 fn a_daemon_that_halts_stops_a_fetch_whose_bridge_does_not_end() {
     on_runtime(async {
-        if wf_core::testing::skip_in_fence("iroh needs the route socket") {
+        if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
             return;
         }
         let fixture = Fixture::new(2);

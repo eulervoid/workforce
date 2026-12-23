@@ -29,7 +29,7 @@ mod processes;
 pub mod proto;
 mod query;
 mod runner;
-mod sandbox;
+pub mod sandbox;
 mod scrub;
 mod server;
 mod space;
@@ -383,6 +383,7 @@ pub struct Daemon {
     callers: caller::Callers,
     scrubbers: scrub::Scrubbers,
     judges: judges::Judges,
+    probes: sandbox::Probes,
     loaded: Mutex<BTreeMap<WorkforceId, Arc<Loaded>>>,
     /// Stores that failed to open, so each is reported once.
     failed: Mutex<std::collections::BTreeSet<WorkforceId>>,
@@ -446,6 +447,7 @@ impl Daemon {
             callers: caller::Callers::default(),
             scrubbers: scrub::Scrubbers::default(),
             judges: judges::Judges::default(),
+            probes: sandbox::Probes::default(),
             loaded: Mutex::new(BTreeMap::new()),
             failed: Mutex::new(Default::default()),
             caches_measured: Mutex::new(BTreeMap::new()),

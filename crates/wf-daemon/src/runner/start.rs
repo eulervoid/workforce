@@ -22,17 +22,18 @@ use super::resume::{AgentSessionRecord, record_path};
 use super::target::TargetAt;
 use super::{Begin, Continued, Preparation, Run, SessionError, SetUp, Stop, blocking};
 use crate::decide::{AgentContext, DeciderRequest, Deciding, ItemContext};
-use crate::machine_config::{EnvironmentConfig, MachineConfig, PrepareConfig, SandboxConfig};
+use crate::machine_config::{EnvironmentConfig, MachineConfig, PrepareConfig};
+use crate::sandbox::Sandbox;
 use crate::{Daemon, Loaded};
 
-/// The agent as the machine config says to run it: in a sandbox, or as it is. A config that is
-/// broken stops the session, so that an agent never runs unconfined by mistake.
+/// The agent as the session's sandbox runs it. What goes wrong stops the session, so that an agent
+/// never runs unconfined by mistake.
 pub(super) fn sandboxed(
     daemon: &Daemon,
     run: &Run,
     agent: AcpAgentConfig,
 ) -> Result<AcpAgentConfig, String> {
-    let profile_file = daemon
+    let access_file = daemon
         .workforce_directory(run.workforce)
         .join("sandbox")
         .join(format!("{}.json", run.session));
@@ -41,36 +42,35 @@ pub(super) fn sandboxed(
         &run.sandbox,
         &run.harness,
         &run.directory,
-        &profile_file,
+        Some(&daemon.bare_repository(run.workforce)),
+        &access_file,
         agent,
     )
 }
 
-/// `agent`, which runs `harness`, in `sandbox`, working in `directory`; Fence's sandbox profile is
-/// written to `profile_file`.
+/// `agent`, which runs `harness`, in `sandbox`, working in `directory`, where git reads objects
+/// from `git_directory`; what the sandbox command is told is written to `access_file`.
 pub(crate) fn sandboxed_in(
     daemon: &Daemon,
-    sandbox: &SandboxConfig,
+    sandbox: &Sandbox,
     harness: &HarnessName,
-    directory: &std::path::Path,
-    profile_file: &std::path::Path,
+    directory: &Path,
+    git_directory: Option<&Path>,
+    access_file: &Path,
     agent: AcpAgentConfig,
 ) -> Result<AcpAgentConfig, String> {
-    let config = match sandbox {
-        SandboxConfig::Fence(_) if !crate::sandbox::fence_installed() => {
-            return Err("Fence is not installed".to_string());
-        }
-        SandboxConfig::Fence(config) => config,
-        SandboxConfig::Off {} | SandboxConfig::External {} => return Ok(agent),
-    };
     let access = crate::sandbox::Access {
         directory,
+        git_directory,
+        read: Vec::new(),
         socket: &daemon.launch.socket,
         data_dir: &daemon.launch.data_dir,
         machine_config: daemon.launch.machine_config.as_deref(),
         harness: wf_harness::KnownHarness::from_name(harness.as_str()),
     };
-    crate::sandbox::wrap(config, &access, &agent, profile_file).map_err(|error| error.to_string())
+    sandbox
+        .wrap(&access, agent, access_file)
+        .map_err(|error| error.to_string())
 }
 
 /// The environment that says whom the commits of an agent of `principal` name: `@principal/agent`,
@@ -108,7 +108,7 @@ fn git_identity(
 impl Daemon {
     /// What it takes to run `agent` on `item` in `role`, as the state and the machine config say:
     /// checked before a session is written, so that a session that cannot run is not started.
-    pub(super) fn setup(
+    pub(super) async fn setup(
         &self,
         state: &State,
         workforce: WorkforceId,
@@ -132,14 +132,10 @@ impl Daemon {
             .harness_command(&definition.harness)
             .ok_or_else(|| SessionError::UnknownHarness(definition.harness.clone()))?;
         let machine_config = self.machine_config()?;
-        let sandbox = machine_config.sandbox_of(&agent);
+        let sandbox = self
+            .sandbox_of(&machine_config, &agent, &definition.harness)
+            .await?;
         let environment = machine_config.environment_of(&agent);
-        match &sandbox {
-            SandboxConfig::Fence(_) if !crate::sandbox::fence_installed() => {
-                return Err(SessionError::NoFence);
-            }
-            SandboxConfig::Fence(_) | SandboxConfig::Off {} | SandboxConfig::External {} => {}
-        }
         let target = state
             .target_of_id(item)
             .ok_or(SessionError::UnknownItem(item))?
@@ -235,7 +231,7 @@ impl Daemon {
             state.ensure_unblocked(item)?;
         }
         state.ensure_not_stopped(item, &role)?;
-        let setup = self.setup(&state, workforce, agent, item, &role)?;
+        let setup = self.setup(&state, workforce, agent, item, &role).await?;
         let (presence, now_ms) = self.presence_now();
         let takeover = state.claimable(item, &role, self.device(), &presence, now_ms)?;
         self.ensure_bare_repository(workforce, &loaded.storage)
@@ -639,7 +635,7 @@ pub(super) struct Setup {
     pub(super) role: SessionRole,
     pub(super) definition: AgentDefinition,
     pub(super) harness: AcpAgentConfig,
-    pub(super) sandbox: SandboxConfig,
+    pub(super) sandbox: Sandbox,
     pub(super) environment: EnvironmentConfig,
     /// The environment that says whom the agent's commits name.
     pub(super) git_identity: Vec<(String, String)>,

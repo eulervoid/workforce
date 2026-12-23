@@ -161,15 +161,20 @@ impl WorkforceJudges {
         }
         // Judges read text the requesting agent controls, so they run in the sandbox of their agent,
         // working in their own directory.
-        let profile_file = workforce
+        let access_file = workforce
             .join("sandbox")
             .join(format!("judge-{agent}.json"));
+        let sandbox = daemon
+            .sandbox_of(&machine_config, agent, &definition.harness)
+            .await
+            .map_err(|fault| fault.to_string())?;
         let command = crate::runner::sandboxed_in(
             daemon,
-            &machine_config.sandbox_of(agent),
+            &sandbox,
             &definition.harness,
             &directory,
-            &profile_file,
+            None,
+            &access_file,
             command,
         )
         .map_err(|problem| format!("the sandbox could not be set up: {problem}"))?;

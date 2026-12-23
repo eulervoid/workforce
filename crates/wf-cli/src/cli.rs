@@ -99,6 +99,7 @@ const COMMAND_GROUPS: &[&[&str]] = &[
     &[
         "agent",
         "harness",
+        "sandbox",
         "session",
         "work",
         "permissions",
@@ -267,6 +268,9 @@ pub enum Command {
     /// The agent harnesses this machine can start.
     #[command(subcommand)]
     Harness(HarnessCommand),
+    /// What agents and checks on this machine are confined with.
+    #[command(subcommand)]
+    Sandbox(SandboxCommand),
     /// The target branch in wf's repository.
     #[command(subcommand)]
     Target(TargetCommand),
@@ -406,6 +410,66 @@ pub enum HarnessCommand {
         /// `claude-code`, `opencode`, `codex` or `gemini-cli`.
         harness: HarnessName,
     },
+}
+
+#[derive(Subcommand)]
+pub enum SandboxCommand {
+    /// Set up the sandbox of this machine: a script, and `[sandbox]` in the machine config.
+    ///
+    /// The script is yours to edit: what agents may read, write and reach on top is at its start.
+    /// Afterwards the sandbox is tried out, as `wf sandbox check` does.
+    Init {
+        #[arg(value_enum, default_value_t = SandboxTemplate::Nono)]
+        template: SandboxTemplate,
+        /// Replace the script that is there, with the edits in it.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Try the sandbox out, as the daemon does before it starts agents in it.
+    ///
+    /// Finds a sandbox that is not set up right. It does not prove that an agent cannot get out.
+    Check,
+    /// Runs inside the sandbox that is tried out.
+    #[command(hide = true)]
+    ProbeInside(ProbeInsideArgs),
+}
+
+/// The scripts `wf sandbox init` writes.
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum SandboxTemplate {
+    /// With nono: https://nono.sh
+    Nono,
+    /// With Fence: https://github.com/fencesandbox/fence
+    Fence,
+}
+
+#[derive(Args)]
+pub struct ProbeInsideArgs {
+    #[arg(long)]
+    directory: std::path::PathBuf,
+    #[arg(long)]
+    secret: std::path::PathBuf,
+    #[arg(long)]
+    outside: std::path::PathBuf,
+    #[arg(long)]
+    socket: Option<std::path::PathBuf>,
+    #[arg(long)]
+    harness_home: Option<std::path::PathBuf>,
+    #[arg(long)]
+    internet: bool,
+}
+
+impl From<ProbeInsideArgs> for wf_daemon::sandbox::InsideProbe {
+    fn from(args: ProbeInsideArgs) -> Self {
+        Self {
+            directory: args.directory,
+            harness_home: args.harness_home,
+            socket: args.socket,
+            secret: args.secret,
+            outside: args.outside,
+            internet: args.internet,
+        }
+    }
 }
 
 #[derive(Args)]

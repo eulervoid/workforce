@@ -1605,19 +1605,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "globset"
-version = "0.4.22"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "71217a07f20b48b4938c14203b77b610f8a7fa6762c3f75394a10c5f31e5aee0"
-dependencies = [
- "aho-corasick",
- "bstr",
- "log",
- "regex-automata",
- "regex-syntax",
-]
-
-[[package]]
 name = "gloo-timers"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5947,6 +5934,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "toml",
+ "toml_edit",
  "tracing",
  "tracing-subscriber",
  "tui-input",
@@ -5991,7 +5979,6 @@ dependencies = [
  "bytesize",
  "close_fds",
  "data-encoding",
- "globset",
  "humantime",
  "humantime-serde",
  "jiff 1.1.1",
