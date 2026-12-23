@@ -5126,6 +5126,72 @@ wf work submit
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_principal_marks_a_draft_read_and_it_stays_a_draft() {
+    let script = "\
+wf task add --draft --title \"A flaky test\" --body \"Seen once.\"
+wf task add --draft --title \"A wrong doc\" --body \"It names the old flag.\"
+wf comment {item} \"@ada wrote two drafts\"
+wf comment {item} \"which crate?\" --block
+";
+    let world = World::new(script).await;
+    let item = world.wf.add(&["--title", "Parse durations"]);
+    start_session(&world, &item);
+    let waiting = |world: &World, kind: &str| {
+        inbox(world)
+            .iter()
+            .filter(|entry| entry["kind"] == kind)
+            .map(|entry| entry["item"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    world
+        .wait("the drafts, the mention and the blocker", |world| {
+            waiting(world, "draft").len() == 2
+                && waiting(world, "mention").len() == 1
+                && waiting(world, "blocker").len() == 1
+        })
+        .await;
+    let drafts = waiting(&world, "draft");
+    let (first, second) = (short(&drafts[0]), short(&drafts[1]));
+    let nothing_waits = world.wf.add(&["--title", "Nothing waits here"]);
+    assert_eq!(world.wf.json(&["status"])["waiting_on_you"], 3);
+    world.wf.run(&["task", "show", first]);
+    assert_eq!(
+        waiting(&world, "draft").len(),
+        2,
+        "showing a draft does not mark it read"
+    );
+
+    let error = world
+        .wf
+        .fail(&["inbox", "read", first, short(&nothing_waits)]);
+    assert!(error.contains("no draft and no mention waits"), "{error}");
+    assert_eq!(
+        waiting(&world, "draft").len(),
+        2,
+        "nothing is marked when one of the items has nothing to mark"
+    );
+
+    let marked = world
+        .wf
+        .json(&["inbox", "read", first, first, short(&item)]);
+    assert_eq!(marked["items"].as_array().unwrap().len(), 2, "{marked}");
+    assert_eq!(marked["events"].as_array().unwrap().len(), 2, "{marked}");
+    assert_eq!(waiting(&world, "draft"), [drafts[1].clone()]);
+    assert_eq!(waiting(&world, "mention"), Vec::<String>::new());
+    assert_eq!(world.wf.json(&["status"])["waiting_on_you"], 2);
+    let error = world.wf.fail(&["inbox", "read", first]);
+    assert!(error.contains("no draft and no mention waits"), "{error}");
+
+    let printed = world.wf.run(&["inbox", "read", second]);
+    assert!(printed.contains("marked the draft #"), "{printed}");
+    assert_eq!(waiting(&world, "draft"), Vec::<String>::new());
+    let held = world.wf(&["task", "list", "--state", "draft"]);
+    assert_eq!(held.as_array().unwrap().len(), 2, "still drafts: {held}");
+    let log = world.wf.run(&["log", "--item", first]);
+    assert!(log.contains("draft read"), "{log}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_hook_of_the_machine_config_decides_before_the_principal_is_asked() {
     let script = "\
 permission

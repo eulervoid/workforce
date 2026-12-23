@@ -10,6 +10,7 @@ pub const WF_COMMAND_GROUPS: &[&str] = &[
     "device",
     "fork",
     "harness",
+    "inbox",
     "invite",
     "mentions",
     "permissions",
