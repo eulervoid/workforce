@@ -398,12 +398,18 @@ fn an_agent_finish_is_written_by_the_agent_and_an_interruption_by_the_daemon() {
 
     let submitted = closing(SessionEnd::Finish(Finish::Submit {
         note: Some("done".to_string()),
+        message: Some("Parse durations".to_string()),
     }));
     assert_eq!(
         submitted,
         Closing {
             reason: EndReason::Submitted,
             actor: by_agent.clone(),
+            message: Some(ClosingNote {
+                by: by_agent.clone(),
+                kind: CommentKind::CommitMessage,
+                text: "Parse durations".to_string(),
+            }),
             note: Some(ClosingNote {
                 by: by_agent.clone(),
                 kind: CommentKind::Plain,
@@ -523,6 +529,7 @@ fn a_fault_of_the_machine_ends_the_session_with_it_and_without_a_comment() {
             Closing {
                 reason: EndReason::MachineFault(fault),
                 actor: by_daemon.clone(),
+                message: None,
                 note: None,
                 head: None,
             },

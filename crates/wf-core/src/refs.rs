@@ -141,6 +141,34 @@ pub(crate) fn rewrite_item_refs(text: &str, rewrite: impl Fn(&Token) -> Option<S
     rewritten
 }
 
+/// The references and mentions in a text that is no Markdown, such as a commit message, and where
+/// they are: in code too, and after any punctuation but that of paths and addresses.
+pub(crate) fn find(text: &str) -> Vec<(std::ops::Range<usize>, Token)> {
+    let mut found = Vec::new();
+    let mut read = 0;
+    let mut previous: Option<char> = None;
+    for (start, character) in text.char_indices() {
+        let at_boundary = previous.is_none_or(|previous| {
+            !previous.is_alphanumeric() && !matches!(previous, '/' | '.' | '-' | '_' | '&')
+        });
+        previous = Some(character);
+        if !at_boundary || start < read {
+            continue;
+        }
+        let rest = &text[start + character.len_utf8()..];
+        let (token, consumed) = match character {
+            '#' => parse_item_ref(rest),
+            '@' => parse_mention(rest),
+            _ => continue,
+        };
+        read = start + 1 + consumed;
+        if let Some(token) = token {
+            found.push((start..read, token));
+        }
+    }
+    found
+}
+
 fn run_length(text: &str, allowed: impl Fn(char) -> bool) -> usize {
     text.char_indices()
         .find(|(_, character)| !allowed(*character))

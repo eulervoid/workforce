@@ -1725,7 +1725,7 @@ impl State {
                     let target = item
                         .comments()
                         .get(resolved)
-                        .filter(|target| target.kind != CommentKind::Plain)
+                        .filter(|target| target.kind.is_resolvable())
                         .ok_or(PolicyViolation::NotResolvable(*resolved))?;
                     if target.resolved().is_some() {
                         return Err(PolicyViolation::AlreadyResolved(*resolved));

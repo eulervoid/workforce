@@ -251,7 +251,7 @@ impl Comment {
 
     /// Whether this is a blocker or change request that nothing has resolved yet.
     pub fn is_open(&self) -> bool {
-        self.kind != CommentKind::Plain && self.resolved.is_none()
+        self.kind.is_resolvable() && self.resolved.is_none()
     }
 
     /// The session that wrote it, when an agent did: a report on the work of that session.
@@ -279,8 +279,12 @@ pub struct Review {
 pub struct Merge {
     /// What was reviewed.
     pub reviewed: CommitId,
-    /// The merge commit on the target branch.
+    /// The last commit the target branch got for it: the merge commit, the squashed one, or the
+    /// last of the agent's.
     pub commit: CommitId,
+    /// The tip of the target it went onto, so that `onto..commit` is all the target got for it.
+    /// `None` when the merge did not move the target, as one the origin made.
+    pub onto: Option<CommitId>,
     /// The branch it went into.
     pub target: BranchName,
     /// Whether it moved the target on a fork that lost ([`crate::target`]): the work is not in the

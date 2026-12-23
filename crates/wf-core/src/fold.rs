@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::crdt::{Lww, Stamp};
-use crate::event::{BundleChange, Change, CommentKind, Event, EventBody, InviteKind, TaskLinked};
+use crate::event::{BundleChange, Change, Event, EventBody, InviteKind, TaskLinked};
 use crate::hold::Hold;
 use crate::id::{BundleId, CommentId, EventId, HashId, ItemId, SessionId, TaskId};
 use crate::identity::DeviceKey;
@@ -444,6 +444,7 @@ impl State {
                         Merge {
                             reviewed: merged.reviewed,
                             commit: merged.commit,
+                            onto: merged.onto,
                             target: merged.target.clone(),
                             lost: false,
                             stamp,
@@ -609,7 +610,7 @@ impl State {
                         let Some(target) = item.comments.get_mut(resolved) else {
                             continue;
                         };
-                        if target.kind == CommentKind::Plain {
+                        if !target.kind.is_resolvable() {
                             continue;
                         }
                         if target.resolved.is_none_or(|earlier| stamp < earlier.stamp) {

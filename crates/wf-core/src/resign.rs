@@ -883,6 +883,7 @@ fn interrupt(
     let Closing {
         reason,
         actor,
+        message: _,
         note: _,
         head,
     } = state
