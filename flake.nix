@@ -2,7 +2,7 @@
   description = "workforce (wf): coordinates coding agents working on a git repository across machines";
 
   inputs = {
-    # The small channel, as the sandbox scripts need nono 0.84.0 and Fence 0.1.69, which it has first.
+    # The small channel, as the sandbox script needs nono 0.84.0, which it has first.
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable-small";
     rust-overlay = {
       url = "github:oxalica/rust-overlay";
@@ -71,7 +71,6 @@
             just
             git
             nono
-            fence
             nixpkgs-fmt
             jq
           ];

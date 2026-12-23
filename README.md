@@ -36,7 +36,7 @@ cargo install --locked --path crates/wf-cli   # installs `wf` into ~/.cargo/bin
 ```
 
 With Nix, `nix profile add .` installs `wf` with git, nono and jq, and `nix develop` gives a
-shell with the toolchain, `just`, git, nono and Fence. The flake covers Linux and Macs with Apple silicon.
+shell with the toolchain, `just`, git and nono. The flake covers Linux and Macs with Apple silicon.
 
 ### Upgrading
 

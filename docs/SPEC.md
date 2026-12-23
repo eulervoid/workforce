@@ -2377,7 +2377,7 @@ of fault, while an agent is to start on the machine or a session waits to resume
 
 wf confines nothing itself. The daemon runs every harness, judge, `[prepare]` command and check through
 the **sandbox command** the principal names in the machine config, usually a script that `wf sandbox
-init` wrote for nono (the default) or Fence. How an agent is confined is thus the principal's to
+init` wrote for nono. How an agent is confined is thus the principal's to
 read and change, and wf says only what a session needs and what must stay out of its reach. Without a
 command, or with one that fails the probe, no session starts, and the inbox says so (above); there is
 no silent fallback. `kind = "off"` runs agents with the principal's privileges, and then `allow` is
@@ -2413,25 +2413,21 @@ direct connection past any proxy is tried and only reported. A command that fail
 probe, so no code path starts a process in one that did not pass. The probe finds a command that is
 not set up right; it does not prove that the sandbox holds.
 
-**What a template lets agents do** (`wf sandbox init`, `crates/wf-daemon/src/sandbox/templates`):
+**What the template lets agents do** (`wf sandbox init`, `crates/wf-daemon/src/sandbox/templates/nono`):
 
 * **Write:** what the access file says, temporary files, and what the principal adds at the top of the
   script. Nothing else: not the principal's home, whose caches and harness directories hold code the
   principal runs later, outside the sandbox (`npx` runs packages from `~/.npm/_npx`, `~/.bun/bin` is on
   the principal's `PATH`, `~/.cache` holds e.g. pre-commit's hook repositories, a harness runs the hooks
   and MCP servers of its settings), and no other part of `<data>`. The principal's repository is not
-  writable. In Fence on macOS, `.env*` and key files (`*.pem`, `*.p12`, `*.pfx`) below the session's
-  directory and temporary files are not writable either.
-* **Read:** nono, system files, tool chains and what is allowed; Fence, everything but SSH and GPG keys
-  and the credentials of clouds, registries and docker.
+  writable.
+* **Read:** system files, tool chains and what is allowed.
 * **Network:** model APIs, git hosts, package registries and the domains the principal adds. Tests bind
   and reach local ports, and Unix sockets they make in the template's own `TMPDIR`, which is not the
   principal's, where sockets of other programs are; on macOS a local service that trusts any local caller is reachable from the
   sandbox. On Linux nono gives agents a localhost and a `/tmp` of their own where the machine lets it
   (`isolate` in the script), and otherwise ports 1024 to 65535 of the shared one.
-* **Commands:** Fence denies pushing and merging with git, publishing packages, `sudo`, and `gh`
-  commands that change anything; `chroot` only where it has a binary of its own, as where coreutils is
-  one binary `cat` would go with it. nono denies none: what holds is that no credentials are readable.
+* **Commands:** none are denied: what holds is that no credentials are readable.
 
 **Harnesses.** The harness wf starts in a sandbox command keeps its config, state and sessions in
 `<data>/harness/<harness>`, shared by the agents of the machine, through its own variable:
@@ -2460,10 +2456,8 @@ their caches in the principal's home; the principal gives agents caches of their
 sandbox: their own directory of a harness, given to agents for their login, holds its settings with
 hooks and MCP servers; a cache the principal's own tools read holds what an agent put there. Which of
 these agents need is the principal's call, not a default. The macOS login keychain, which Claude Code
-keeps its login in, holds the secrets of other programs too, so nono's template does not let agents
-read it by default; Fence does. On Linux, Fence restricts no Unix sockets, so that an agent reaches
-Docker or the user's systemd, which leads out of the sandbox and to wf's keys: it fails the probe
-there. In nono on Linux an agent can signal the principal's processes, the daemon included.
+keeps its login in, holds the secrets of other programs too, so the template does not let agents
+read it by default. In nono on Linux an agent can signal the principal's processes, the daemon included.
 
 **What can outlive a session** (section 9): its processes are found by the mark in their
 environment, and on macOS an orphan of an Apple program by its directory, so

@@ -4,7 +4,7 @@
 //! up to the command `[sandbox]` in the machine config names. wf puts it in front of the process,
 //! starts it in the process's directory, and names an [`AccessFile`] in [`ACCESS_VARIABLE`]. A
 //! command is only used once a probe ran through it ([`Probes`]), so a [`SandboxCommand`] is one that
-//! passed. `wf sandbox init` writes one for nono or Fence ([`Template`]).
+//! passed. `wf sandbox init` writes one for nono ([`TEMPLATE`]).
 
 mod probe;
 mod template;
@@ -20,7 +20,7 @@ use crate::data_dir::DataDir;
 use crate::machine_config::{EnvironmentConfig, SandboxCommandConfig};
 pub(crate) use probe::Probes;
 pub use probe::{Attempt, InsideProbe, ProbeOn, Probed, probe};
-pub use template::Template;
+pub use template::{TEMPLATE, template_path};
 
 /// The variable that names the access file to the sandbox command. What the command confines may
 /// see it too, by which it can tell that it is in a sandbox.

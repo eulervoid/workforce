@@ -1,6 +1,6 @@
 #!/bin/sh
 # The sandbox wf runs agents, judges, the prepare command and checks in, with nono
-# (https://nono.sh). Written by `wf sandbox init nono`; it is yours to edit, and wf tries it out
+# (https://nono.sh). Written by `wf sandbox init`; it is yours to edit, and wf tries it out
 # again once you did. `wf sandbox check` does so at once.
 #
 # wf starts this in the agent's directory, with the agent's command as arguments. The JSON file

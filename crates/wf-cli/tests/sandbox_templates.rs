@@ -1,6 +1,5 @@
-//! The scripts `wf sandbox init` writes, with nono and Fence themselves: what runs in them works,
-//! and what must not does not. Skipped where they are not installed, and in a sandbox, as none
-//! starts in another.
+//! The script `wf sandbox init` writes, with nono itself: what runs in it works, and what must not
+//! does not. Skipped where nono is not installed, and in a sandbox, as none starts in another.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -11,26 +10,19 @@ mod common;
 
 use common::{Sandbox, output};
 
-/// A workforce whose checks run in the sandbox of a template.
+/// A workforce whose checks run in the sandbox of the template.
 struct Templated {
     wf: Sandbox,
     script: PathBuf,
 }
 
 impl Templated {
-    /// Set up with `wf sandbox init`, which tried it out; none where `program` cannot run.
-    fn new(program: &str) -> Option<Self> {
-        let (templated, set_up, said) = Self::init(program)?;
-        assert!(set_up, "{said}");
-        Some(templated)
-    }
-
-    /// As [`Self::new`], with whether it passed the probe and what `wf sandbox init` printed.
-    fn init(program: &str) -> Option<(Self, bool, String)> {
+    /// Set up with `wf sandbox init`, which tried it out; none where nono cannot run.
+    fn new() -> Option<Self> {
         if wf_core::testing::skip_in_sandbox("a sandbox does not start in another") {
             return None;
         }
-        for needed in [program, "jq"] {
+        for needed in ["nono", "jq"] {
             if Command::new(needed).arg("--version").output().is_err() {
                 eprintln!("skipped: {needed} is not installed");
                 return None;
@@ -40,15 +32,12 @@ impl Templated {
         wf_vcs::testing::init_repository(&wf.repository);
         wf.run(&["init", "--name", "demo"]);
         let templated = Self {
-            script: wf
-                .root
-                .path()
-                .join("config/workforce/sandbox")
-                .join(program),
+            script: wf.root.path().join("config/workforce/sandbox/nono"),
             wf,
         };
-        let (set_up, said) = templated.wf(&["sandbox", "init", program]);
-        Some((templated, set_up, said))
+        let (set_up, said) = templated.wf(&["sandbox", "init"]);
+        assert!(set_up, "{said}");
+        Some(templated)
     }
 
     /// Runs `wf` with the `PATH` of the machine, on which the script finds its programs, and
@@ -117,7 +106,7 @@ impl Templated {
     }
 }
 
-/// What works in every template.
+/// What works in every variant of the template.
 fn programs_work(templated: &Templated) {
     // Python and Node look at what their output goes to, and print nothing or abort if they
     // cannot.
@@ -192,7 +181,7 @@ fn the_principals_files_are_not_written(templated: &Templated) {
 
 #[test]
 fn in_nono_programs_work_and_the_principals_files_are_not_written() {
-    let Some(templated) = Templated::new("nono") else {
+    let Some(templated) = Templated::new() else {
         return;
     };
     programs_work(&templated);
@@ -217,7 +206,7 @@ fn in_nono_programs_work_and_the_principals_files_are_not_written() {
 #[cfg(target_os = "linux")]
 #[test]
 fn in_nono_without_isolation_agents_listen_on_ports_they_name() {
-    let Some(templated) = Templated::new("nono") else {
+    let Some(templated) = Templated::new() else {
         return;
     };
     templated.edit("isolate=auto", "isolate=no");
@@ -229,34 +218,4 @@ fn in_nono_without_isolation_agents_listen_on_ports_they_name() {
     let port = free.local_addr().unwrap().port();
     drop(free);
     assert!(serves_on_localhost(&templated, port));
-}
-
-/// Fence restricts no Unix sockets on Linux, so that an agent could have systemd or Docker run
-/// anything outside.
-#[cfg(target_os = "linux")]
-#[test]
-fn fence_does_not_pass_the_probe_on_linux() {
-    let Some((_, passed, said)) = Templated::init("fence") else {
-        return;
-    };
-    assert!(!passed, "{said}");
-    assert!(said.contains("can connect to other sockets"), "{said}");
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn in_fence_programs_work_and_the_principals_files_are_not_written() {
-    let Some(templated) = Templated::new("fence") else {
-        return;
-    };
-    programs_work(&templated);
-    the_principals_files_are_not_written(&templated);
-
-    // `cat` where it may share its program with the denied `chroot`, and a list of the directory
-    // the shell is in, which may be in the Nix store.
-    templated.passes(
-        "echo x > file && cat file && ls \"$(dirname \"$(readlink -f \"$(command -v sh)\")\")\"",
-    );
-    templated.fails("echo key > key.pem");
-    assert!(serves_on_localhost(&templated, 0));
 }

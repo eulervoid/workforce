@@ -10,23 +10,17 @@ use toml_edit::{Array, DocumentMut, Item, Table, value};
 use wf_core::remedy::Remedy;
 use wf_daemon::DataDir;
 use wf_daemon::machine_config::{MachineConfig, SandboxConfig};
-use wf_daemon::sandbox::{Attempt, ProbeOn, SandboxFault, Template, probe};
+use wf_daemon::sandbox::{Attempt, ProbeOn, SandboxFault, TEMPLATE, probe, template_path};
 use wf_harness::KnownHarness;
 
 use super::emit;
-use crate::cli::{SandboxCommand, SandboxTemplate};
+use crate::cli::SandboxCommand;
 use crate::report::advised;
 
 pub(super) fn sandbox(json: bool, command: SandboxCommand, data: &DataDir) -> anyhow::Result<()> {
     let config_path = MachineConfig::path_from_env().context("HOME is not set")?;
     match command {
-        SandboxCommand::Init { template, force } => {
-            let template = match template {
-                SandboxTemplate::Nono => Template::Nono,
-                SandboxTemplate::Fence => Template::Fence,
-            };
-            init(json, template, force, &config_path, data)
-        }
+        SandboxCommand::Init { force } => init(json, force, &config_path, data),
         SandboxCommand::Check => check(json, &config_path, data),
         SandboxCommand::ProbeInside(_) => unreachable!("`main` runs it before anything else"),
     }
@@ -40,14 +34,8 @@ struct InitView {
     replaced: Option<String>,
 }
 
-fn init(
-    json: bool,
-    template: Template,
-    force: bool,
-    config_path: &Path,
-    data: &DataDir,
-) -> anyhow::Result<()> {
-    let script = template.path(config_path);
+fn init(json: bool, force: bool, config_path: &Path, data: &DataDir) -> anyhow::Result<()> {
+    let script = template_path(config_path);
     // Read first, so that nothing is written when the config cannot be edited.
     let text = match std::fs::read_to_string(config_path) {
         Ok(text) => text,
@@ -56,7 +44,7 @@ fn init(
     };
     let edited = with_sandbox(&text, &below_home(&script))
         .with_context(|| config_path.display().to_string())?;
-    write_script(&script, template.script(), force)?;
+    write_script(&script, TEMPLATE, force)?;
     if edited.text != text {
         // In place, not through a rename, as the config may be a symlink.
         std::fs::write(config_path, &edited.text)

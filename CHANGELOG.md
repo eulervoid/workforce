@@ -13,7 +13,7 @@ The first release, 0.1. wf runs on macOS and Linux.
 - **Tasks and bundles** in a signed event log, with steps, dependencies, comments, blockers and
   change requests: [tasks.md](docs/guide/tasks.md).
 - **Agents** on Claude Code, opencode, Codex and Gemini CLI, each session in its own clone of the
-  repository and in a sandbox of your choice, with scripts for nono and Fence:
+  repository and in a sandbox of your choice, with a script for nono:
   [agents.md](docs/guide/agents.md), [machine-config.md](docs/guide/machine-config.md#the-sandbox).
 - **Review and merge**: review levels with agent and principal steps, checks at submission and at the
   merge, recovery levels, and merging in wf or through GitHub pull requests:

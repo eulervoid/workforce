@@ -949,7 +949,7 @@ mod tests {
             "[sandbox]\ncommand = []\n",
             "[sandbox]\ncommand = [\"\"]\n",
             "[sandbox]\ncommand = [\"/opt/sandbox\"]\nkind = \"off\"\n",
-            "[sandbox]\nkind = \"fence\"\n",
+            "[sandbox]\nkind = \"docker\"\n",
             "[agent.coder.sandbox]\ncommand = []\n",
         ] {
             assert!(MachineConfig::parse(text).is_err(), "{text}");

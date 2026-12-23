@@ -73,7 +73,6 @@ machine. `wf sandbox init` sets one up:
 
 ```sh
 wf sandbox init                  # with nono, https://nono.sh
-wf sandbox init fence            # with Fence, https://github.com/fencesandbox/fence
 wf sandbox check                 # tries the sandbox out again
 ```
 
@@ -85,8 +84,8 @@ out. A script that is there and differs is kept, unless you pass `--force`.
 command = ["~/.config/workforce/sandbox/nono"]
 ```
 
-The scripts need [jq](https://jqlang.org), and nono 0.84.0 or Fence 0.1.69 or later, all on the
-daemon's `PATH`. In either, an agent may:
+The script needs nono 0.84.0 or later and [jq](https://jqlang.org), both on the daemon's `PATH`. In
+it, an agent may:
 
 * write in its own repository and temporary files, and talk to the daemon (your repository is
   read-only to it, or not readable at all);
@@ -138,33 +137,24 @@ anyone being asked. Whatever the machine can reach, its agents can reach too.
 kind = "external"
 ```
 
-### nono or Fence
+### What to know about nono
 
-| | nono | Fence |
-|---|---|---|
-| Reads | system files, tool chains, and what is allowed | everything but known places of keys, such as `~/.ssh`, and what wf denies |
-| macOS | tried, with Claude Code | tried, with Claude Code |
-| Linux | tried on Ubuntu 24.04 (ARM), without a harness: see below before you rely on it | **does not pass**: it leaves every Unix socket open |
-| Claude Code's login on macOS | not found, unless you set `keychain=yes` in the script | found |
-| Commands | none are denied | `git push`, publishing packages, `sudo`, and `gh` commands that change something are |
-| `.env*` and key files (`*.pem`, `*.p12`, `*.pfx`) in the repository | can be written | cannot |
+Agents read system files, tool chains and what is allowed, and nothing else in your home. No commands
+are denied: what keeps an agent from pushing or publishing is that it reads no credentials.
 
-`keychain=yes` lets agents read your login keychain, and with it what other programs keep there, such
-as the token of `gh`. A token of their own is safer: see [Harness logins](#harness-logins).
+On macOS Claude Code's login is not found, unless you set `keychain=yes` in the script. It lets agents
+read your login keychain, and with it what other programs keep there, such as the token of `gh`. A
+token of their own is safer: see [Harness logins](#harness-logins).
 
-In both, agents have a `TMPDIR` of their own, `/tmp/wf-agents-<uid>` in nono and `/tmp/fence` in Fence.
-Tests connect to the Unix sockets they make there, but not to those of your programs.
+Agents have a `TMPDIR` of their own, `/tmp/wf-agents-<uid>`. Tests connect to the Unix sockets they
+make there, but not to those of your programs.
 
-On macOS agents reach every port of your localhost in both, so a service that trusts whoever connects
-from your machine trusts them too.
+On macOS agents reach every port of your localhost, so a service that trusts whoever connects from
+your machine trusts them too.
 
-**On Linux**, what was tried is Ubuntu 24.04 with kernel 6.8 on ARM, with nono 0.84.0 and Fence
-0.1.70: the checks of the scripts, and wf's own test suite in both variants of nono. No agent session
-was tried, and nothing on x86.
+**On Linux**, what was tried is Ubuntu 24.04 with kernel 6.8 on ARM, with nono 0.84.0: the checks of
+the script, and wf's own test suite in both variants. No agent session was tried, and nothing on x86.
 
-* **Fence is refused.** An agent in it can connect to every socket your account can, such as those of
-  Docker and of your systemd, and have them copy wf's keys. Fence has no way to deny this, so the
-  sandbox fails the probe.
 * **nono comes in two variants**, which `isolate` in the script chooses. With `yes`, agents have a
   localhost and a `/tmp` of their own, except for their `TMPDIR`: tests can listen on any port, and
   servers on your localhost are out of reach. It needs user namespaces, which Ubuntu gives only
@@ -187,6 +177,11 @@ was tried, and nothing on x86.
 * **An agent in nono can end your processes**, the daemon included, in both variants.
 
 ### A command of your own
+
+You can use another program instead, such as [Fence](https://github.com/fencesandbox/fence) or
+[srt](https://github.com/anthropics/sandbox-runtime), with a script you write. Two things to know about
+Fence: before 0.1.69 it lets direct connections out on macOS when agents may use localhost, and on Linux
+it leaves every Unix socket open, through which an agent gets out, so it fails the probe there.
 
 wf starts the command in the agent's directory, with the agent's command as further arguments. The
 command has to run it with the same standard input and output, environment and paths, exit with its
@@ -237,7 +232,7 @@ your login is found there depends on the harness:
 
 | Harness | Your login in the sandbox |
 |---|---|
-| `claude-code` | inherit `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or `ANTHROPIC_API_KEY`; on macOS it is also found in the keychain, where the sandbox lets agents read that ([nono or Fence](#nono-or-fence)) |
+| `claude-code` | inherit `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or `ANTHROPIC_API_KEY`; on macOS it is also found in the keychain, where the sandbox lets agents read that ([`keychain=yes`](#what-to-know-about-nono)) |
 | `codex` | inherit `CODEX_API_KEY` or `OPENAI_API_KEY` |
 | `gemini-cli` | inherit `GEMINI_API_KEY` |
 | `opencode` | API keys of providers from the environment work when inherited; OAuth logins (Claude, Copilot, ChatGPT) are not found |
@@ -540,7 +535,7 @@ They run in the sandbox of every agent, `[sandbox]`, not that of `[agent.<name>]
 submission and at the merge alike: checks run the code of the work they check, and that code never
 runs with your privileges. A test that needs what the sandbox does not allow fails in the checks
 until the sandbox allows it; or it skips itself when `WF_SANDBOX_ACCESS` is set, as wf's own network
-tests do, since nono and Fence deny the socket iroh watches the routes through.
+tests do, since nono denies the socket iroh watches the routes through.
 
 ```toml
 [check]

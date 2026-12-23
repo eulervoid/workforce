@@ -416,12 +416,10 @@ pub enum HarnessCommand {
 pub enum SandboxCommand {
     /// Set up the sandbox of this machine: a script, and `[sandbox]` in the machine config.
     ///
-    /// The script is yours to edit: what agents may read, write and reach on top is at its start.
-    /// Afterwards the sandbox is tried out, as `wf sandbox check` does.
+    /// The script confines agents with nono (https://nono.sh). It is yours to edit: what agents
+    /// may read, write and reach on top is at its start. Afterwards the sandbox is tried out, as
+    /// `wf sandbox check` does.
     Init {
-        /// The program the script confines agents with.
-        #[arg(value_enum, default_value_t = SandboxTemplate::Nono)]
-        template: SandboxTemplate,
         /// Replace the script that is there, with the edits in it.
         #[arg(long)]
         force: bool,
@@ -433,15 +431,6 @@ pub enum SandboxCommand {
     /// Runs inside the sandbox that is tried out.
     #[command(hide = true, override_usage = "wf sandbox probe-inside [OPTIONS]")]
     ProbeInside(ProbeInsideArgs),
-}
-
-/// The scripts `wf sandbox init` writes.
-#[derive(Clone, Copy, Debug, ValueEnum)]
-pub enum SandboxTemplate {
-    /// With nono: https://nono.sh
-    Nono,
-    /// With Fence: https://github.com/fencesandbox/fence
-    Fence,
 }
 
 #[derive(Args)]

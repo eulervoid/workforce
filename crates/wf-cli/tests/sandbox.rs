@@ -105,16 +105,11 @@ fn init_writes_a_script_and_the_config_and_keeps_an_edited_script() {
     let template = std::fs::read_to_string(&script).unwrap();
     let edited = format!("{template}# mine\n");
     std::fs::write(&script, &edited).unwrap();
-    let error = wf.fail(&["sandbox", "init", "nono"]);
+    let error = wf.fail(&["sandbox", "init"]);
     assert!(error.contains("differs from the template"), "{error}");
     assert_eq!(std::fs::read_to_string(&script).unwrap(), edited);
-    wf.fail(&["sandbox", "init", "nono", "--force"]);
+    wf.fail(&["sandbox", "init", "--force"]);
     assert_eq!(std::fs::read_to_string(&script).unwrap(), template);
-
-    let error = wf.fail(&["sandbox", "init", "fence"]);
-    assert!(error.contains("fence is not installed"), "{error}");
-    let named = std::fs::read_to_string(&config).unwrap();
-    assert!(named.contains("sandbox/fence\"]"), "{named}");
 }
 
 #[test]
