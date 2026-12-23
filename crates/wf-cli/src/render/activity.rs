@@ -58,7 +58,8 @@ pub(super) const ACTIVITY_TEXT_INDENT: &str = "           ";
 
 /// One entry of an item's activity: `lead` (its time), who did what, and the text that goes with
 /// it, if it has any, its markdown in `format`. Both are wrapped to `width` under
-/// [`ACTIVITY_TEXT_INDENT`].
+/// [`ACTIVITY_TEXT_INDENT`]. What a session used is on a line of its own between them, under the
+/// actor, wherever `lead` puts that.
 pub(super) fn activity_entry(
     entry: &crate::view::ActivityView,
     lead: &str,
@@ -108,17 +109,17 @@ pub(super) fn activity_entry(
         }
         Some(_) | None => parts.push(paint(theme::text_bold(), &entry.summary)),
     }
-    if let Some(usage) = &entry.usage {
-        parts.push(paint(
-            theme::text_dimmed(),
-            crate::view::describe_usage(usage),
-        ));
-    }
     let line = format!(
         "{lead}{}",
         parts.join(&format!(" {} ", paint(theme::text_dimmed(), "·")))
     );
-    let line = fill(&line, width, ACTIVITY_TEXT_INDENT);
+    let mut line = fill(&line, width, ACTIVITY_TEXT_INDENT);
+    if let Some(usage) = &entry.usage {
+        let under_actor = " ".repeat(crate::text::display_width(lead));
+        let used = paint(theme::text_dimmed(), crate::view::describe_usage(usage));
+        line.push('\n');
+        line.push_str(&fill(&format!("{under_actor}{used}"), width, &under_actor));
+    }
     let text = entry
         .text
         .as_deref()
@@ -247,5 +248,54 @@ mod tests {
             anstream::adapter::strip_str(&line).to_string(),
             "  00:27  @ada/coder/bh2m · renamed it\n           to \"a title too long for\n           one line\""
         );
+    }
+
+    #[test]
+    fn what_a_session_used_is_on_its_own_line_under_the_actor() {
+        let mut ended = checked_step("All steps are done.");
+        ended.kind = ActivityKind::SessionEnded;
+        ended.summary = "timed out".to_string();
+        ended.usage = Some(wf_core::usage::Usage {
+            turns: 1,
+            turns_without_tokens: 1,
+            turns_without_cost: 1,
+            turn_time_ms: 60_000,
+            tool_calls: 6,
+            ..Default::default()
+        });
+        let shown = |width| {
+            let (line, text) = activity_entry(&ended, "  00:27  ", width, Format::Raw);
+            anstream::adapter::strip_str(&format!("{line}\n{}", text.unwrap().as_str())).to_string()
+        };
+        assert_eq!(
+            shown(None),
+            "  00:27  @ada/coder/bh2m · timed out\n         \
+             1 turn in 1m, tokens not reported, cost not reported, 6 tool calls\n           \
+             All steps are done."
+        );
+        assert_eq!(
+            shown(Some(50)),
+            "  00:27  @ada/coder/bh2m · timed out\n         \
+             1 turn in 1m, tokens not reported, cost\n         \
+             not reported, 6 tool calls\n           \
+             All steps are done."
+        );
+
+        let item: wf_core::id::ItemId = format!("{:a<52}", "k3f7ab").parse().unwrap();
+        let event = crate::view::EventLineView {
+            event: String::new(),
+            item: Some(item),
+            title: None,
+            activity: ended,
+        };
+        let shown = event_line_for(&event, None, Format::Raw);
+        let shown = anstream::adapter::strip_str(&shown).to_string();
+        let lines: Vec<&str> = shown.lines().collect();
+        assert_eq!(
+            lines[1].find("1 turn in 1m"),
+            lines[0].find("@ada/coder/bh2m"),
+            "{shown}"
+        );
+        assert_eq!(lines[2], "           All steps are done.");
     }
 }

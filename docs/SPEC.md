@@ -2161,7 +2161,7 @@ requests and the time from its first work session to done, and what its sessions
 What is not known is said, not estimated: tokens and cost name the turns the harness did not
 report them for (`$4.12 estimated, 2 turns unreported`), and a session without a count yet (live,
 or not counted by its device) is left out of the sums and counted as `1 session not counted yet`.
-A session's own count is shown on the line of its end.
+A session's own count is shown on a line of its own below that of its end.
 
 `wf stats` gives the same for all sessions and for each agent as a summary of one screen, with bars
 that compare the agents by cost and split their time in turns into model and tools. `wf stats
