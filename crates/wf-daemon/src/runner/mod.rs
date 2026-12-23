@@ -136,6 +136,8 @@ pub enum SessionError {
     TargetElsewhere { branch: CommitId },
     #[error("there is no item #{}", .0.short())]
     UnknownItem(TaskId),
+    #[error("#{} is not work this device could not merge; it may have merged by now", .0.short())]
+    NoFailedMerge(TaskId),
     #[error("#{} is archived", .0.short())]
     Archived(TaskId),
     #[error(transparent)]
@@ -290,6 +292,7 @@ impl SessionError {
             | Self::AwaitingTarget(_)
             | Self::NotATarget(_)
             | Self::UnknownItem(_)
+            | Self::NoFailedMerge(_)
             | Self::Starting(..)
             | Self::AwaitingCommit(_)
             | Self::UnknownSession(_)
@@ -339,6 +342,7 @@ impl SessionError {
             | Self::UnknownAgent(_)
             | Self::UnknownHarness(_)
             | Self::UnknownItem(_)
+            | Self::NoFailedMerge(_)
             | Self::Archived(_)
             | Self::Claimed(_)
             | Self::Blocked(_)

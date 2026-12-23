@@ -159,6 +159,7 @@ async fn answer_call(
         | Call::Merges
         | Call::AdoptTarget { .. }
         | Call::TargetPushed
+        | Call::RetryMerge(_)
         | Call::CacheUsage
         | Call::LiveDiff { .. }
         | Call::SnapshotDiff { .. }
@@ -231,6 +232,7 @@ fn permit(caller: Caller, workforce: WorkforceId, call: &Call) -> Result<(), Fai
         Call::Fork(_) => principals("found a fork"),
         Call::AdoptTarget { .. } => principals("adopt a rewritten target"),
         Call::TargetPushed => principals("push the target"),
+        Call::RetryMerge(_) => principals("have a merge tried again"),
         Call::Join { .. } => principals("join a workforce"),
         Call::Follow(_) => principals("follow a workforce"),
         Call::StartSession { .. } => principals("start sessions"),
@@ -434,6 +436,12 @@ async fn call(
             loaded.targets.pushed.notify_one();
             reply(())
         }
+        Call::RetryMerge(item) => {
+            daemon
+                .retry_merge_now(workforce, loaded, item)
+                .map_err(|error| Failure::of(&error))?;
+            reply(())
+        }
         Call::CacheUsage => reply(daemon.cache_usage_of(workforce)),
         Call::AwaitedCommits => reply(loaded.commits.awaited()),
         Call::LiveDiff { item, since } => {
@@ -591,6 +599,7 @@ mod tests {
                 after: AfterStop::Hold,
             },
             Call::Follow(Vec::new()),
+            Call::RetryMerge(wf_core::id::TaskId::from(EventId::of(b"item"))),
             Call::StartSession {
                 agent: wf_core::name::AgentName::new("coder").unwrap(),
                 item: wf_core::id::TaskId::from(EventId::of(b"item")),

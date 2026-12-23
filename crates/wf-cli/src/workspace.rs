@@ -921,6 +921,17 @@ impl Workspace {
         }
     }
 
+    /// Has the daemon try the merge of `item`, which it could not make, now instead of when its
+    /// wait is over.
+    pub fn retry_merge(&self, item: TaskId) -> anyhow::Result<()> {
+        match &self.source {
+            Source::Local(..) => Err(anyhow!("no daemon runs, which merges")),
+            Source::Daemon { client, .. } => {
+                Ok(client.borrow_mut().retry_merge(self.workforce, item)?)
+            }
+        }
+    }
+
     /// The commits the log names that the daemon has not got yet; none without a daemon.
     pub fn awaited_commits(&self) -> anyhow::Result<Vec<wf_core::commits::AwaitedCommit>> {
         match &self.source {

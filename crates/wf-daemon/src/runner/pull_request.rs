@@ -146,8 +146,9 @@ impl PullRequests {
 }
 
 /// Follows the pull requests of a workforce in merge mode `origin` for as long as the daemon runs
-/// and its storage does: every [`Intervals::ask_origin`](crate::Intervals) while there is work at the origin, and when the
-/// work or the target changes in the log, as when the origin's target moved.
+/// and its storage does: every [`Intervals::ask_origin`](crate::Intervals) while there is work at the origin, when the
+/// work or the target changes in the log, as when the origin's target moved, and when the principal
+/// asks to try a merge again.
 pub(crate) async fn run_pull_requests(
     daemon: Weak<Daemon>,
     workforce: WorkforceId,
@@ -166,10 +167,6 @@ pub(crate) async fn run_pull_requests(
     ask.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut asked_for = None;
     loop {
-        #[cfg(test)]
-        let ask_now = loaded.ask_forge.notified();
-        #[cfg(not(test))]
-        let ask_now = std::future::pending::<()>();
         let log_changed = tokio::select! {
             changed = heads.changed() => {
                 if changed.is_err() {
@@ -180,7 +177,7 @@ pub(crate) async fn run_pull_requests(
             }
             () = async { let _ = halted.wait_for(|halted| *halted).await; } => return,
             _ = ask.tick() => false,
-            () = ask_now => false,
+            () = loaded.ask_forge.notified() => false,
         };
         let Some(strong) = daemon.upgrade() else {
             return;

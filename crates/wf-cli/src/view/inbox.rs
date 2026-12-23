@@ -119,7 +119,7 @@ pub fn inbox_views(state: &State, own: DeviceKey, kept: DaemonKept) -> Vec<Inbox
         machine_faults
             .cannot_merge
             .iter()
-            .map(|failed| cannot_merge_notice(state, failed).into()),
+            .map(|failed| cannot_merge_notice(state, failed, merges).into()),
     );
     entries.extend(
         machine_fault_notices(machine_faults)

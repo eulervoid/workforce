@@ -131,19 +131,23 @@ pub fn unrelated_target_notice(state: &State, unrelated: &UnrelatedTarget) -> No
 }
 
 /// The entry for approved work this device could not merge: it waits on the principal until it
-/// merges.
-pub fn cannot_merge_notice(state: &State, failed: &CannotMerge) -> Notice {
+/// merges. `merges` is what is in the merge now.
+pub fn cannot_merge_notice(
+    state: &State,
+    failed: &CannotMerge,
+    merges: &[MergeProgress],
+) -> Notice {
     Notice {
         kind: InboxKind::CannotMerge,
         item: Some(failed.item.into()),
         title: state.inbox_title(failed.item.into()),
-        what: cannot_merge_what(state, failed),
+        what: cannot_merge_what(state, failed, merges),
     }
 }
 
 /// What keeps the approved work of an item from merging on this device, and when it is tried
-/// again.
-pub fn cannot_merge_what(state: &State, failed: &CannotMerge) -> String {
+/// again, or that it is being tried, as `merges` says.
+pub fn cannot_merge_what(state: &State, failed: &CannotMerge, merges: &[MergeProgress]) -> String {
     let target = state
         .target_of_id(failed.item)
         .map_or("its target", BranchName::as_str);
@@ -151,11 +155,20 @@ pub fn cannot_merge_what(state: &State, failed: &CannotMerge) -> String {
         1 => "once".to_string(),
         failures => format!("{failures} times"),
     };
+    let retry = if merges
+        .iter()
+        .any(|merge| merge.item == failed.item && merge.step.is_in_merge_task())
+    {
+        "the merge is being tried again now".to_string()
+    } else {
+        format!(
+            "fix what fails, and it merges when it is tried again at {}",
+            timestamp(failed.retry_ms)
+        )
+    };
     format!(
-        "{} cannot be merged into {target} on this device; fix what fails, and it merges when it \
-         is tried again at {}. Failed {times} since {}: {}",
+        "{} cannot be merged into {target} on this device; {retry}. Failed {times} since {}: {}",
         failed.commit.short(),
-        timestamp(failed.retry_ms),
         timestamp(failed.since_ms),
         failed.why.trim()
     )

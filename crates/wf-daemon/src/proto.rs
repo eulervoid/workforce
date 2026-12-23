@@ -29,7 +29,7 @@ use crate::caller::{Caller, Token};
 use crate::failure::Failure;
 use crate::founding::Founding;
 
-pub const PROTOCOL_VERSION: u32 = 60;
+pub const PROTOCOL_VERSION: u32 = 61;
 
 /// A frame holds this many events at most, so a long log does not need one huge frame.
 pub const EVENTS_PER_PAGE: usize = 512;
@@ -225,6 +225,10 @@ pub enum Call {
     /// The principal's checkout pushed a target to `<wf>/git`: the daemon follows it now, rather
     /// than when it next looks for a push nothing announced. Answered with `()`.
     TargetPushed,
+    /// Tries to merge the approved work of the item, which this device could not merge
+    /// ([`CannotMerge`](crate::CannotMerge)), now instead of at its retry time. Answered with `()`
+    /// before the merge is made: `Merges` tells how far it is, `MachineFaults` if it fails again.
+    RetryMerge(TaskId),
 }
 
 /// What a [`Call::LiveDiff`] came to.
@@ -559,6 +563,7 @@ mod tests {
             Call::Merges => "Merges",
             Call::AdoptTarget { .. } => "AdoptTarget",
             Call::TargetPushed => "TargetPushed",
+            Call::RetryMerge(_) => "RetryMerge",
             Call::CacheUsage => "CacheUsage",
             Call::LiveDiff { .. } => "LiveDiff",
             Call::SnapshotDiff { .. } => "SnapshotDiff",
@@ -570,7 +575,7 @@ mod tests {
     }
 
     /// The number of arms of [`golden_name`].
-    const CALL_VARIANTS: usize = 27;
+    const CALL_VARIANTS: usize = 28;
 
     /// A [`Request`] is decoded by the daemon the way a reply is by the CLI, so a `Call` that
     /// gained, lost or reordered a variant or a field shifts the bytes of every call after it.
@@ -679,6 +684,7 @@ mod tests {
                 commit: CommitId::Git("0123456789abcdef0123456789abcdef01234567".parse().unwrap()),
             },
             Call::TargetPushed,
+            Call::RetryMerge(item),
         ];
         assert_eq!(
             calls.len(),
@@ -739,7 +745,7 @@ mod tests {
         );
     }
 
-    const GOLDEN_REQUESTS: [(&str, usize, &str); 28] = [
+    const GOLDEN_REQUESTS: [(&str, usize, &str); 29] = [
         (
             "State",
             35,
@@ -876,13 +882,18 @@ mod tests {
             "fc6x6ndvgscswmgv5eiyjjtpz2fde6hn2gttmxmqpbe2rl3fruzq",
         ),
         (
+            "RetryMerge",
+            68,
+            "4lxuomhu72l35dvdapssub76qvf4eo6f2vcjvnwzwvjhbt3rugzq",
+        ),
+        (
             "Found",
             1058,
             "h25kfyqfpfgr5xgwx2qqoakidxghq7475nxpb2nzn2mypczbnqdq",
         ),
     ];
 
-    const GOLDEN_PROTOCOL_VERSION: u32 = 60;
+    const GOLDEN_PROTOCOL_VERSION: u32 = 61;
     const GOLDEN_REPLIES: [(&str, usize, &str); 12] = [
         (
             "State",

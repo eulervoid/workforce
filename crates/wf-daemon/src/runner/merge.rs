@@ -98,6 +98,21 @@ pub enum MergeStep {
     },
 }
 
+impl MergeStep {
+    /// Whether the merge task of this machine makes the merge or has it queued, rather than the
+    /// origin.
+    pub(crate) fn is_in_merge_task(&self) -> bool {
+        match self {
+            MergeStep::Queued { .. }
+            | MergeStep::Merging
+            | MergeStep::AwaitingChecks { .. }
+            | MergeStep::Checking { .. }
+            | MergeStep::CheckingTarget { .. } => true,
+            MergeStep::AtOrigin { .. } => false,
+        }
+    }
+}
+
 /// Whether the origin merges an open pull request by itself once nothing holds it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AutoMerge {
@@ -190,6 +205,19 @@ impl MergeQueue {
         }
         drop(queued);
         self.added.notify_one();
+    }
+
+    /// Queues a retry the principal asked for, unless a merge of the item is being made: that one
+    /// is the try they asked for.
+    fn push_unless_current(&self, request: MergeRequest) {
+        let is_current = self
+            .lock()
+            .current
+            .as_ref()
+            .is_some_and(|(item, _)| *item == request.item);
+        if !is_current {
+            self.push(request);
+        }
     }
 
     /// The next merge to make, once there is one, which is the current one from then on.
@@ -320,6 +348,31 @@ pub(crate) async fn run_merger(daemon: Weak<Daemon>, workforce: WorkforceId, loa
 }
 
 impl Daemon {
+    /// Tries to merge the approved work of `item`, which this device could not merge, now instead
+    /// of when its wait is over. A merge of it that is queued or being made already is not joined
+    /// by a second one.
+    pub(crate) fn retry_merge_now(
+        &self,
+        workforce: WorkforceId,
+        loaded: &Loaded,
+        item: TaskId,
+    ) -> Result<(), SessionError> {
+        let commit = self
+            .faults
+            .retry_merge_now(workforce, item)
+            .ok_or(SessionError::NoFailedMerge(item))?;
+        loaded.merges.push_unless_current(MergeRequest {
+            item,
+            commit,
+            because: None,
+            attempt: Attempt::Retry,
+        });
+        // In merge mode `origin` the merge task leaves the work to the follower of the pull
+        // requests; without work at the origin, that has nothing to ask.
+        loaded.ask_forge.notify_one();
+        Ok(())
+    }
+
     /// Merges reviewed work into the target branch and finishes the item. What cannot be merged
     /// now leaves the item where the principal or a later session will see it.
     pub(super) async fn merge_item(
@@ -1099,6 +1152,19 @@ mod tests {
         drop(queue.reserve(request(1, Attempt::First { session })));
         queue.push(request(1, Attempt::Retry));
         assert_eq!(queue.progress().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_retry_asked_for_while_the_merge_is_queued_or_made_adds_no_second_one() {
+        let queue = MergeQueue::default();
+        queue.push_unless_current(request(1, Attempt::Retry));
+        queue.push_unless_current(request(1, Attempt::Retry));
+        assert_eq!(queue.progress().len(), 1, "queued once");
+        queue.next().await;
+        queue.push_unless_current(request(1, Attempt::Retry));
+        assert_eq!(queue.progress().len(), 1, "only the merge being made");
+        queue.push_unless_current(request(2, Attempt::Retry));
+        assert_eq!(queue.progress().len(), 2, "another item waits behind it");
     }
 }
 

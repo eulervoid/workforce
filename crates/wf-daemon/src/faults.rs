@@ -145,7 +145,8 @@ pub struct CannotMerge {
     pub since_ms: u64,
     /// How often it failed since.
     pub failures: u32,
-    /// When it is tried again, in milliseconds since the Unix epoch.
+    /// When it is tried again, in milliseconds since the Unix epoch, unless the principal asks for
+    /// it earlier.
     pub retry_ms: u64,
 }
 
@@ -646,6 +647,18 @@ impl Faults {
             .min(MERGE_RETRY_MAX);
         failed.retry_ms =
             now_ms.saturating_add(u64::try_from(wait.as_millis()).unwrap_or(u64::MAX));
+    }
+
+    /// Makes the approved work of `item` in `workforce`, which could not be merged, due to be tried
+    /// again now, and says which commit that is; `None` if it did not fail.
+    pub(crate) fn retry_merge_now(&self, workforce: WorkforceId, item: TaskId) -> Option<CommitId> {
+        let mut workforces = self.workforces();
+        let failed = workforces
+            .get_mut(&workforce)?
+            .cannot_merge
+            .get_mut(&item)?;
+        failed.retry_ms = wf_store::now_ms();
+        Some(failed.commit)
     }
 
     /// When the approved work of `item` at `commit` in `workforce`, which could not be merged, is
