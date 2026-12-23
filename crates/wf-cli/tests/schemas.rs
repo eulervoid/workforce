@@ -4,8 +4,8 @@
 use std::collections::HashMap;
 
 use wf_cli::view::{
-    self, BlameView, BlamedCommitView, BlamedSessionView, BlamedTaskView, Envelope, LineOriginView,
-    NotFoundView, PassageView, ReportKind, ReportView, SaidKind, SaidView, WhyNotFound,
+    self, BlameView, BlamedCommitView, BlamedSessionView, BlamedTaskView, Envelope, LineCommitView,
+    NotFoundView, OriginView, PassageView, ReportKind, ReportView, SaidKind, SaidView, WhyNotFound,
 };
 use wf_core::event::{Change, Event, EventBody, Reviewed, SessionEnded};
 use wf_core::id::{BundleId, EventId, HashId, SessionId, TaskId};
@@ -414,14 +414,16 @@ fn blame() {
         file: "src/sync.rs".into(),
         line: 42,
         text: "    retry(peer);".into(),
-        commit: Some(BlamedCommitView {
-            id: "1".repeat(40),
-            summary: "Retry a peer".into(),
-            author: "@ada/coder".into(),
-            at,
+        commit: Some(LineCommitView {
+            commit: BlamedCommitView {
+                id: "1".repeat(40),
+                summary: "Retry a peer".into(),
+                author: "@ada/coder".into(),
+                at,
+            },
             path: "src/feed.rs".into(),
         }),
-        origin: LineOriginView::Merged {
+        origin: OriginView::Merged {
             merge: "2".repeat(40),
         },
         task: Some(BlamedTaskView {

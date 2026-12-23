@@ -227,7 +227,9 @@ pub fn run(cli: Cli, data: DataDir, cwd: &Path) -> anyhow::Result<()> {
         }
         Command::Work(command) => work(json, command, &mut open(json, movable, data, cwd)?),
         Command::Review(args) => review(json, mode, &mut open(json, movable, data, cwd)?, args),
-        Command::Blame { at } => blame(json, mode, &open(json, movable, data, cwd)?, cwd, &at),
+        Command::Blame { blamed } => {
+            blame(json, mode, &open(json, movable, data, cwd)?, cwd, &blamed)
+        }
         Command::Check { names } => check(json, &open(json, movable, data, cwd)?, cwd, names),
         Command::Target(TargetCommand::Adopt { commit, target }) => {
             let workspace = &mut open(json, movable, data, cwd)?;

@@ -1,7 +1,7 @@
-//! From a line of a file to the commit that wrote it, and from that commit to what brought it
-//! into a branch: the git side of `wf blame`.
+//! From a line of a file to the commit that wrote it, and from a commit to what brought it into a
+//! branch: the git side of `wf blame`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use wf_core::id::TaskId;
@@ -118,46 +118,124 @@ pub fn blame_line(directory: &Path, file: &Path, number: u32) -> Result<BlamedLi
     }))
 }
 
+/// What the message of a commit starts with, and who wrote it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommitSummary {
+    /// The first line of its message.
+    pub summary: String,
+    pub author: String,
+    /// When it was written, in seconds since the Unix epoch.
+    pub author_time: i64,
+}
+
+/// How a commit got into a branch: itself and every commit of the branch that has it in its
+/// history.
+#[derive(Clone, Debug)]
+pub struct Arrival {
+    commit: CommitId,
+    /// The commits that have it, each with its first parent.
+    first_parents: HashMap<CommitId, CommitId>,
+    line: Vec<CommitId>,
+}
+
+impl Arrival {
+    /// Whether `later`, a commit of the branch, is the commit or has it.
+    pub fn is_in(&self, later: CommitId) -> bool {
+        later == self.commit || self.first_parents.contains_key(&later)
+    }
+
+    /// The first parent of `later`, a commit that has it; `None` for the commit itself.
+    pub fn first_parent(&self, later: CommitId) -> Option<CommitId> {
+        self.first_parents.get(&later).copied()
+    }
+
+    /// The commits of the branch's own line, its first parents, that have it, the oldest first.
+    /// The first of them is the one that brought it in: a merge, or the commit itself.
+    pub fn line(&self) -> &[CommitId] {
+        &self.line
+    }
+
+    /// Whether the commit is on the branch's own line, so that no merge brought it in.
+    pub fn is_on_line(&self) -> bool {
+        self.line.first() == Some(&self.commit)
+    }
+}
+
 impl GitCli {
-    /// The commit of `head`'s own line, its first parents, that brought `commit` in: a merge, or
-    /// `commit` itself when it is on that line. `None` when `head` does not have it.
-    pub fn brought_in_by(
-        &self,
-        commit: CommitId,
-        head: CommitId,
-    ) -> Result<Option<CommitId>, VcsError> {
+    /// How `commit` got into the branch at `head`; `None` when that does not have it.
+    pub fn arrival(&self, commit: CommitId, head: CommitId) -> Result<Option<Arrival>, VcsError> {
         if self.find_commit(&commit.to_string())?.is_none() || !self.is_ancestor(commit, head)? {
             return Ok(None);
         }
-        let own = self.rev_list(&["--first-parent", &head.to_string()])?;
-        if own.contains(&commit) {
-            return Ok(Some(commit));
+        let listed = self
+            .run(
+                self.repository(),
+                &[],
+                [
+                    "log",
+                    "--format=%H %P",
+                    "--ancestry-path",
+                    &format!("{commit}..{head}"),
+                ],
+            )?
+            .ok()?;
+        let mut first_parents = HashMap::new();
+        for line in listed.lines() {
+            let mut ids = line.split(' ').map(|id| self.oid("log", id));
+            // Each has a parent, as it has `commit` in its history.
+            if let (Some(later), Some(parent)) = (ids.next(), ids.next()) {
+                first_parents.insert(later?, parent?);
+            }
         }
-        let after = format!("{commit}..{head}");
-        let descendants: HashSet<CommitId> = self
-            .rev_list(&["--ancestry-path", &after])?
-            .into_iter()
-            .collect();
-        Ok(own
-            .into_iter()
-            .rev()
-            .find(|commit| descendants.contains(commit)))
+        let mut line = Vec::new();
+        let mut at = head;
+        while let Some(parent) = first_parents.get(&at) {
+            line.push(at);
+            at = *parent;
+        }
+        if at == commit {
+            line.push(at);
+        }
+        line.reverse();
+        Ok(Some(Arrival {
+            commit,
+            first_parents,
+            line,
+        }))
     }
 
-    /// The commits of `head`'s own line, its first parents, after `commit`, the oldest first.
-    pub fn first_parents_after(
-        &self,
-        commit: CommitId,
-        head: CommitId,
-    ) -> Result<Vec<CommitId>, VcsError> {
-        self.rev_list(&["--first-parent", "--reverse", &format!("{commit}..{head}")])
+    pub fn commit_summary(&self, commit: CommitId) -> Result<CommitSummary, VcsError> {
+        let shown = self
+            .run(
+                self.repository(),
+                &[],
+                [
+                    "log",
+                    "--max-count=1",
+                    "--format=%an%x00%at%x00%s",
+                    &commit.to_string(),
+                ],
+            )?
+            .ok()?;
+        let mut fields = shown.trim_end_matches('\n').splitn(3, '\0');
+        let (Some(author), Some(Ok(author_time)), Some(summary)) =
+            (fields.next(), fields.next().map(str::parse), fields.next())
+        else {
+            return Err(VcsError::UnexpectedOutput {
+                command: "log".into(),
+                output: shown.clone(),
+            });
+        };
+        Ok(CommitSummary {
+            summary: summary.to_owned(),
+            author: author.to_owned(),
+            author_time,
+        })
     }
 
     /// Whether `commit` has more than one parent.
     pub fn is_merge(&self, commit: CommitId) -> Result<bool, VcsError> {
-        let parents = self.rev_list(&["--max-count=1", "--min-parents=2", &commit.to_string()])?;
-        // Without a limit to one commit, rev-list would go on to the merges before it.
-        Ok(parents.first() == Some(&commit))
+        Ok(self.find_commit(&format!("{commit}^2"))?.is_some())
     }
 
     /// Whether `commit` is one of the commits of `work` rebased: a rebase, as an origin merges
@@ -212,20 +290,6 @@ impl GitCli {
         Ok(tasks
             .into_iter()
             .find(|task| named.contains(item_name(*task).as_str())))
-    }
-
-    fn rev_list(&self, args: &[&str]) -> Result<Vec<CommitId>, VcsError> {
-        let listed = self
-            .run(
-                self.repository(),
-                &[],
-                std::iter::once("rev-list").chain(args.iter().copied()),
-            )?
-            .ok()?;
-        listed
-            .lines()
-            .map(|line| self.oid("rev-list", line))
-            .collect()
     }
 }
 
@@ -286,8 +350,8 @@ mod tests {
         let directory = test.directory();
         let before = test.main();
         let first = test.work("wf/one", "one.txt", "one\n");
-        work_on(&test, "wf/one", "more.txt");
-        assert_eq!(test.git.brought_in_by(first, test.main()).unwrap(), None);
+        let second = work_on(&test, "wf/one", "more.txt");
+        assert!(test.git.arrival(first, test.main()).unwrap().is_none());
         for next in ["next.txt", "last.txt"] {
             git_in(
                 &directory,
@@ -297,15 +361,37 @@ mod tests {
         }
         let head = test.main();
         let merge = test.commit_id("HEAD^", &directory);
-        assert_eq!(test.git.brought_in_by(first, head).unwrap(), Some(merge));
-        assert_eq!(test.git.brought_in_by(merge, head).unwrap(), Some(merge));
-        assert_eq!(test.git.brought_in_by(before, head).unwrap(), Some(before));
+        let arrival = |commit| test.git.arrival(commit, head).unwrap().unwrap();
+
+        let of_first = arrival(first);
+        assert_eq!(of_first.line(), [merge, head]);
+        assert!(!of_first.is_on_line());
+        assert!(of_first.is_in(first) && of_first.is_in(second) && of_first.is_in(merge));
+        assert!(!of_first.is_in(before));
+        assert_eq!(of_first.first_parent(merge), Some(before));
+
+        assert_eq!(arrival(before).line(), [before, merge, head]);
+        assert_eq!(arrival(head).line(), [head]);
+        assert!(arrival(before).is_on_line() && arrival(head).is_on_line());
         assert!(test.git.is_merge(merge).unwrap());
         assert!(!test.git.is_merge(first).unwrap());
-        assert_eq!(
-            test.git.first_parents_after(before, head).unwrap(),
-            [merge, head]
+    }
+
+    #[test]
+    fn a_commit_is_told_with_its_author_and_the_first_line_of_its_message() {
+        let test = TestRepository::new();
+        let commit = test.work("wf/one", "one.txt", "one\n");
+        git_in(
+            &test.worktree_path("wf/one"),
+            &[
+                "commit", "--quiet", "--amend", "-m", "Count", "-m", "To one.",
+            ],
         );
+        let amended = test.commit_id("HEAD", &test.worktree_path("wf/one"));
+        assert_ne!(amended, commit);
+        let summary = test.git.commit_summary(amended).unwrap();
+        assert_eq!(summary.summary, "Count");
+        assert!(!summary.author.is_empty() && summary.author_time > 0);
     }
 
     #[test]

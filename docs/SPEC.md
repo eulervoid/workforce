@@ -1123,10 +1123,11 @@ mention the agent and were written since its previous session started (the agent
 Both work and review briefs say how to look up **why code is as it is**, before changing or removing
 something whose reason is not clear and not for every line: `wf blame <file>:<line>` tells the task
 behind a line, the reports of the session that wrote it and what the agent said as it did (section
-16). For what is no longer there, `git log` leads to a commit, the merge that brought it in names
-its task (`Merge #k3f7ab: ...`, unless the policy leaves tasks out of the history), and `wf task show` has the task's reports, submit notes and
-reviews; `wf task search --archived` finds tasks by words. So a session does not undo an earlier
-decision without knowing there was one.
+16). For what is no longer there, `git log -- <file>` leads to a commit, `wf blame <commit>` tells
+the task it came from with the reports, and `wf task show` has the task's submit notes and reviews
+too; `wf task search --archived` finds tasks by words. None of it depends on how work lands or on
+whether the history names tasks (section 10). So a session does not undo an earlier decision
+without knowing there was one.
 
 A work brief says what the policy leaves out of the history (section 10): which names and
 references do not go into commit messages, code and comments in it, and how the work lands, with
@@ -2753,7 +2754,7 @@ wf comment <item> [<text>] [--block | --request-change] [--resolve <c>... | --re
 wf mentions <@handle | @handle/agent> | mentions read <item> [--up-to <comment>]
 wf review <item> --approve | --request-changes | --escalate [--note]
 wf check [<name>...]
-wf blame <file>:<line>
+wf blame <file>:<line> | <commit>
 wf inbox | inbox read <item>...
 wf agent add | list | show | edit | remove;  wf harness models <harness>
 wf target adopt <commit> [--target <branch>]
@@ -2790,18 +2791,26 @@ wf fork [--exclude <device|@member|member key>]... [--new-principal] | fork acce
   passage of the transcript where it was written, which is what the agent said around that block of
   tool calls, and the command that opens it there (`wf session watch <session> --at <snapshot>`). It
   is computed when asked, and nothing of it goes into the log.
-  * **The task:** `git blame -w` names the commit, and the merges the log records name the task whose
-    merge brought it into a target. Every branch that work goes or went into is searched, not only
-    the policy's target. Where several have the commit, the earliest merge of a task counts, as
-    later ones only carried it on; but a commit made on a target itself is told by that target, not
-    by a task that took it into another. Of a pull request the origin rebased, the log names the last
-    commit alone; the ones before it are matched by author, time and subject with the work that was
-    reviewed. A commit that is in no target is looked for on the branches of the tasks.
+  * **The task:** `git blame -w` names the commit, and the merges the log records name the task
+    whose merge brought it into a target: the one that has the commit in `commit`, and not in
+    `onto`, where the target was before. So it is found whether the work landed as a merge commit,
+    as its commits or squashed, and no message has to name the task. Every branch that work goes or
+    went into is searched, not only the policy's target. Where several have the commit, the earliest
+    merge of a task counts, as later ones only carried it on; but a commit made on a target itself
+    is told by that target, not by a task that took it into another. Where the log has no `onto`, a
+    merge commit went onto its first parent; of a pull request the origin rebased, the log names the
+    last commit alone, and the ones before it are matched by author, time and subject with the work
+    that was reviewed. A commit that is in no target is looked for on the branches of the tasks.
   * **The block:** commits are rebased at submission, so it is found by the text of the line, not by
     commit id: from the newest snapshot of the task's work sessions back, the block from which on
     the line is there. White space does not count, a line moved within its file is not written
     again, and renames of the file are followed. Where the file has the text more than once, the
     lines around it choose the block, and the answer says it is likely.
+  * **Of a commit:** `wf blame <commit>` tells the same of a commit, for code that is no longer
+    there: the task it came from, and the reports of the task's work sessions that began before it
+    was merged. It takes what git takes for a commit, in the checkout first and then in wf's
+    repository. There is no line to look for, so it shows no passage. `--json` has `commit`,
+    `origin`, `task` and `sessions`, as for a line.
   * **Where it ends, it says why:** not committed yet; made outside wf; changed by the merge itself;
     maybe a rebased commit, without the reviewed work to compare it with; and per session searched,
     that no snapshot brought the line in, that it has no snapshots, that they left the file out, or

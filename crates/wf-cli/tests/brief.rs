@@ -118,6 +118,7 @@ fn words(command: &str) -> Vec<String> {
             "<number>" => "1".to_string(),
             "<id>" => "c4d2e1".to_string(),
             "<name>" => "clippy".to_string(),
+            "<commit>" => "3e8a1c4f".to_string(),
             "<file>:<line>" => "src/main.rs:42".to_string(),
             _ => word,
         })

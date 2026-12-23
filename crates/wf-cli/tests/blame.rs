@@ -3,7 +3,7 @@
 //! another device in `members.rs`.
 
 use serde_json::{Value, json};
-use wf_core::event::{EventBody, Merged};
+use wf_core::event::{EventBody, Merged, TargetMoved};
 use wf_core::id::TaskId;
 use wf_core::session::CommitId;
 use wf_vcs::testing::{git_in, init_repository};
@@ -61,6 +61,18 @@ fn merged(wf: &Sandbox, task: &str, reviewed: CommitId, merge: CommitId) {
 
 /// The same for the target `target`.
 fn merged_into(wf: &Sandbox, target: &str, task: &str, reviewed: CommitId, merge: CommitId) {
+    landed(wf, target, task, reviewed, merge, None);
+}
+
+/// The same when the log says that the target was at `onto` before.
+fn landed(
+    wf: &Sandbox,
+    target: &str,
+    task: &str,
+    reviewed: CommitId,
+    merge: CommitId,
+    onto: Option<CommitId>,
+) {
     git_in(&wf.repository, &["push", "--quiet", "wf", target]);
     let task: TaskId = task.parse().unwrap();
     wf.author(EventBody::Merged(Merged {
@@ -68,7 +80,7 @@ fn merged_into(wf: &Sandbox, target: &str, task: &str, reviewed: CommitId, merge
         reviewed,
         commit: merge,
         target: wf_core::testing::branch(target),
-        onto: None,
+        onto,
     }));
 }
 
@@ -217,6 +229,82 @@ fn a_line_merged_into_another_target_is_told_with_the_task_that_first_brought_it
     told_with_the_fix();
     let line = blame(&wf, "own.txt:1");
     assert_eq!(line["origin"], json!({"kind": "outside_wf"}), "{line}");
+}
+
+#[test]
+fn work_that_landed_as_commits_with_a_merge_of_the_target_is_told_apart_from_what_it_merged() {
+    let wf = workforce();
+    let (counted, branch) = task_with_work(&wf, "Count to two");
+    let before = head(&wf, "main");
+    git_in(&wf.repository, &["merge", "--quiet", "--ff-only", &branch]);
+    let last = head(&wf, "HEAD");
+    landed(&wf, "main", &counted, last, last, Some(before));
+    // Another agent began before that, and takes the target into its branch before it lands.
+    let greeted = wf.add(&["--title", "Greet"]);
+    git_in(
+        &wf.repository,
+        &["checkout", "--quiet", "-b", "greet", &before.to_string()],
+    );
+    commit(&wf, "hello.txt", "hello\n");
+    git_in(&wf.repository, &["checkout", "--quiet", "main"]);
+    commit(&wf, "own.txt", "own\n");
+    let onto = head(&wf, "main");
+    wf.author(EventBody::TargetMoved(TargetMoved {
+        target: wf_core::testing::branch("main"),
+        commit: onto,
+        onto: last,
+    }));
+    git_in(&wf.repository, &["checkout", "--quiet", "greet"]);
+    let update = merge(&wf, "main");
+    git_in(&wf.repository, &["checkout", "--quiet", "main"]);
+    git_in(&wf.repository, &["merge", "--quiet", "--ff-only", "greet"]);
+    landed(&wf, "main", &greeted, update, update, Some(onto));
+
+    for (line, title) in [
+        ("one.txt:1", "Count to two"),
+        ("two.txt:1", "Count to two"),
+        ("hello.txt:1", "Greet"),
+    ] {
+        let told = blame(&wf, line);
+        assert_eq!(told["origin"]["kind"], "merged", "{told}");
+        assert_eq!(told["task"]["title"], title, "{told}");
+    }
+    let own = blame(&wf, "own.txt:1");
+    assert_eq!(own["origin"], json!({"kind": "outside_wf"}), "{own}");
+}
+
+#[test]
+fn a_commit_is_told_with_its_task_also_when_its_lines_are_gone() {
+    let wf = workforce();
+    let (task, branch) = task_with_work(&wf, "Count to two");
+    let work = head(&wf, &format!("{branch}^"));
+    let told = blame(&wf, &work.to_string());
+    assert_eq!(told["origin"], json!({"kind": "in_progress"}), "{told}");
+    assert_eq!(told["task"]["id"], *task, "{told}");
+
+    let onto = head(&wf, "main");
+    let merge = merge(&wf, &branch);
+    landed(&wf, "main", &task, head(&wf, &branch), merge, Some(onto));
+    git_in(&wf.repository, &["rm", "--quiet", "one.txt"]);
+    git_in(&wf.repository, &["commit", "--quiet", "-m", "Drop it"]);
+    git_in(&wf.repository, &["push", "--quiet", "wf", "main"]);
+
+    let told = blame(&wf, &work.to_string()[..10]);
+    assert_eq!(told["commit"]["id"], work.to_string(), "{told}");
+    assert_eq!(told["commit"]["summary"], "change one.txt", "{told}");
+    assert_eq!(
+        told["origin"],
+        json!({"kind": "merged", "merge": merge.to_string()}),
+        "{told}"
+    );
+    assert_eq!(told["task"]["title"], "Count to two", "{told}");
+
+    let shown = wf.run(&["blame", &merge.to_string()]);
+    assert!(shown.contains("Count to two"), "{shown}");
+    assert!(shown.contains("the merge of the task itself"), "{shown}");
+    let dropped = blame(&wf, "main");
+    assert_eq!(dropped["origin"]["kind"], "outside_wf", "{dropped}");
+    assert_eq!(dropped["task"], Value::Null, "{dropped}");
 }
 
 #[test]
