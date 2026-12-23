@@ -2320,7 +2320,8 @@ prose are not found; the guide says so.
     turn after which no cost came counts in `turns_without_cost`, so stats can say for how many
     turns the cost is known.
   * **Turn time**, from each prompt to its end: the time the agent worked, apart from the
-    session's wall clock. A turn left without an end ends at the last line of its connection.
+    session's wall clock. A turn left without an end ends at the last line of its
+    connection that is no snapshot, as the next daemon may take one long after (section 10).
   * **Tool calls**, and those that ended `failed` or were denied.
   * **Tool time**, written as a `SessionTime` from the same pass and with the same `counting`: each
     tool call, a subagent's too, runs from the first line of its id that brings its whole input

@@ -37,7 +37,7 @@ use crate::transcript::{Direction, TranscriptEntry};
 
 /// The version of the counting below. Counting the same transcript in another way, such as after
 /// a fix, takes a higher one, so that daemons count the sessions an older one counted again.
-pub const COUNTING: u32 = 5;
+pub const COUNTING: u32 = 6;
 
 mod command;
 pub use command::WF_COMMAND_GROUPS;
@@ -101,7 +101,7 @@ struct Counter {
     /// Whether the agent of the connection reports fewer tokens than it used, so that its tokens
     /// count as not reported.
     undercounts_tokens: bool,
-    /// When the latest entry came, so that a turn the connection left open ends there.
+    /// When the latest entry other than a snapshot came, so that a turn the connection left open ends there.
     last_at: Option<Timestamp>,
     calls: BTreeSet<String>,
     failed_calls: BTreeSet<String>,
@@ -178,7 +178,12 @@ impl Counter {
             }
             Direction::AgentLog => {}
         }
-        self.last_at = Some(entry.at);
+        // A snapshot says nothing of when the agent worked: the one of a session that an earlier
+        // daemon left is taken by the next, maybe hours after.
+        let is_snapshot = entry.direction == Direction::Wf && message["snapshot"].is_string();
+        if !is_snapshot {
+            self.last_at = Some(entry.at);
+        }
     }
 
     /// A `session/update` notification with `params`.
