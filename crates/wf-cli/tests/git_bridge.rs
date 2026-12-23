@@ -9,10 +9,16 @@ use std::process::{Child, Stdio};
 use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use wf_core::session::{CommitId, GitOid};
+use wf_vcs::testing::{TestRepository, git_in};
+use wf_vcs::{Bridge, GitCli, StopOnDrop, VcsError};
 
 mod common;
 
 use common::Sandbox;
+
+/// How long a bridge, and what runs it or answers it, may take before the test fails.
+const LIMIT: Duration = Duration::from_secs(10);
 
 #[test]
 fn the_bridge_pipes_both_ways_and_passes_on_the_ends() {
@@ -43,7 +49,7 @@ fn the_bridge_pipes_both_ways_and_passes_on_the_ends() {
     input.write_all(b"want a commit").unwrap();
     drop(input);
     // A bridge that does not pass on the ends is killed, which ends the daemon's side too.
-    let output = common::output_of(bridge, "wf git-bridge", Duration::from_secs(10));
+    let output = common::output_of(bridge, "wf git-bridge", LIMIT);
     assert!(output.status.success());
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "WANT A COMMIT");
     assert_eq!(daemon.join().unwrap(), "want a commit");
@@ -59,7 +65,7 @@ fn a_bridge_exits_when_the_daemon_shuts_down_its_side_while_git_still_has_its_in
     let _input = bridge.stdin.take().unwrap();
     daemon_end.write_all(b"no such workforce").unwrap();
     daemon_end.shutdown(Shutdown::Write).unwrap();
-    let output = common::output_of(bridge, "wf git-bridge", Duration::from_secs(10));
+    let output = common::output_of(bridge, "wf git-bridge", LIMIT);
     assert!(output.status.success());
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
@@ -83,11 +89,8 @@ fn a_bridge_started_without_the_daemons_socket_refuses() {
     assert!(stderr.contains("not the daemon's bridge"), "{stderr}");
 }
 
-#[test]
-fn git_fetches_a_commit_through_the_bridge_on_the_socket_it_inherits() {
-    use wf_vcs::testing::{TestRepository, git_in};
-    use wf_vcs::{Bridge, GitCli};
-
+#[tokio::test]
+async fn git_fetches_a_commit_through_the_bridge_on_the_socket_it_inherits() {
     let sandbox = Sandbox::new();
     let repository = TestRepository::new();
     let head = repository.work("wf/work", "a.txt", "a\n");
@@ -111,44 +114,49 @@ fn git_fetches_a_commit_through_the_bridge_on_the_socket_it_inherits() {
     let into = GitCli::open(&into_path).unwrap();
 
     // This side of the pair stands in for the daemon: it pipes to `upload-pack` directly, where
-    // the daemon goes over iroh.
+    // the daemon goes over iroh. Through tokio, as the daemon does, and not `std::io::copy`: on
+    // Linux that splices, which can keep `upload-pack` from reading its input for as long as the
+    // socket has nothing more to say.
     let (daemon_end, bridge_end) = UnixStream::pair().unwrap();
-    let mut upload_pack = server.spawn_upload_pack(&Default::default()).unwrap();
-    let (mut input, mut output) = (
-        upload_pack.stdin.take().unwrap(),
-        upload_pack.stdout.take().unwrap(),
-    );
-    let mut reader = daemon_end.try_clone().unwrap();
-    let mut writer = daemon_end;
-    let requests = std::thread::spawn(move || {
-        let _ = std::io::copy(&mut reader, &mut input);
+    daemon_end.set_nonblocking(true).unwrap();
+    let (mut requests, mut answers) = tokio::net::UnixStream::from_std(daemon_end)
+        .unwrap()
+        .into_split();
+    let (_stop, stoppable) = StopOnDrop::new();
+    let mut upload_pack = server.spawn_upload_pack(&stoppable).unwrap();
+    let mut input =
+        tokio::process::ChildStdin::from_std(upload_pack.stdin.take().unwrap()).unwrap();
+    let mut output =
+        tokio::process::ChildStdout::from_std(upload_pack.stdout.take().unwrap()).unwrap();
+    let requests = tokio::spawn(async move {
+        let _ = tokio::io::copy(&mut requests, &mut input).await;
     });
-    let answers = std::thread::spawn(move || {
-        let _ = std::io::copy(&mut output, &mut writer);
-        let _ = writer.shutdown(std::net::Shutdown::Write);
-        upload_pack.wait().unwrap()
+    let answers = tokio::spawn(async move {
+        let _ = tokio::io::copy(&mut output, &mut answers).await;
+        let _ = answers.shutdown().await;
     });
-    let wf = sandbox
-        .command(&[])
-        .get_program()
-        .to_string_lossy()
-        .into_owned();
-    let bridge = Bridge {
-        command: vec![wf, "git-bridge".to_string()],
-        descriptor: Some(OwnedFd::from(bridge_end)),
-        stoppable: Default::default(),
-    };
-    into.fetch_commit(bridge, head).unwrap();
+    let served = tokio::task::spawn_blocking(move || {
+        let status = upload_pack.wait();
+        stoppable.ended();
+        status.unwrap()
+    });
+
+    fetch_through_bridge(&sandbox, &into, bridge_end, head)
+        .await
+        .unwrap();
     assert!(into.has_commit(head).unwrap());
-    requests.join().unwrap();
-    assert!(answers.join().unwrap().success());
+    within("passing on the requests of git", requests)
+        .await
+        .unwrap();
+    within("passing on the answers of `git upload-pack`", answers)
+        .await
+        .unwrap();
+    let status = within("`git upload-pack`", served).await.unwrap();
+    assert!(status.success());
 }
 
-#[test]
-fn a_bridge_whose_other_side_ends_at_once_lets_git_fail_instead_of_waiting() {
-    use wf_vcs::testing::git_in;
-    use wf_vcs::{Bridge, GitCli};
-
+#[tokio::test]
+async fn a_bridge_whose_other_side_ends_at_once_lets_git_fail_instead_of_waiting() {
     let sandbox = Sandbox::new();
     let into_path = sandbox.root.path().join("into.git");
     std::fs::create_dir(&into_path).unwrap();
@@ -157,18 +165,9 @@ fn a_bridge_whose_other_side_ends_at_once_lets_git_fail_instead_of_waiting() {
     // The daemon's side hangs up before saying anything, as a device that refuses does.
     let (daemon_end, bridge_end) = UnixStream::pair().unwrap();
     drop(daemon_end);
-    let wf = sandbox
-        .command(&[])
-        .get_program()
-        .to_string_lossy()
-        .into_owned();
-    let bridge = Bridge {
-        command: vec![wf, "git-bridge".to_string()],
-        descriptor: Some(OwnedFd::from(bridge_end)),
-        stoppable: Default::default(),
-    };
-    let unknown = wf_core::session::CommitId::Git(wf_core::session::GitOid::from_bytes([9; 20]));
-    assert!(into.fetch_commit(bridge, unknown).is_err());
+    let unknown = CommitId::Git(GitOid::from_bytes([9; 20]));
+    let fetched = fetch_through_bridge(&sandbox, &into, bridge_end, unknown).await;
+    assert!(fetched.is_err());
 }
 
 #[test]
@@ -179,7 +178,7 @@ fn a_bridge_exits_when_the_daemon_hangs_up_while_git_still_has_its_input_open() 
     // Git's side stays open, as when git waits for an answer; the daemon, or its process, goes.
     let _input = bridge.stdin.take().unwrap();
     drop(daemon_end);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + LIMIT;
     let status = loop {
         if let Some(status) = bridge.try_wait().unwrap() {
             break status;
@@ -191,6 +190,39 @@ fn a_bridge_exits_when_the_daemon_hangs_up_while_git_still_has_its_input_open() 
         std::thread::sleep(std::time::Duration::from_millis(20));
     };
     assert!(status.success());
+}
+
+/// Fetches `commit` into `into` with a `git fetch` that runs `wf git-bridge` on `bridge_end`. One
+/// that takes longer than [`LIMIT`] is stopped, with its bridge, and fails the test.
+async fn fetch_through_bridge(
+    sandbox: &Sandbox,
+    into: &GitCli,
+    bridge_end: UnixStream,
+    commit: CommitId,
+) -> Result<(), VcsError> {
+    let wf = sandbox
+        .command(&[])
+        .get_program()
+        .to_string_lossy()
+        .into_owned();
+    let (_stop, stoppable) = StopOnDrop::new();
+    let bridge = Bridge {
+        command: vec![wf, "git-bridge".to_string()],
+        descriptor: Some(OwnedFd::from(bridge_end)),
+        stoppable,
+    };
+    let into = into.clone();
+    let fetch = tokio::task::spawn_blocking(move || into.fetch_commit(bridge, commit));
+    within("`git fetch` through `wf git-bridge`", fetch)
+        .await
+        .unwrap()
+}
+
+/// Awaits `future` for up to [`LIMIT`], so that a hang fails the test with `what` it waited for.
+async fn within<T>(what: &str, future: impl Future<Output = T>) -> T {
+    tokio::time::timeout(LIMIT, future)
+        .await
+        .unwrap_or_else(|_| panic!("{what} did not finish within {}s", LIMIT.as_secs()))
 }
 
 /// Starts `wf git-bridge` as git does, with `bridge_end` as its descriptor 3 and its input piped.
