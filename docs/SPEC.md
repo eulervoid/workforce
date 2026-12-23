@@ -1131,8 +1131,9 @@ without knowing there was one.
 
 A work brief says what the policy leaves out of the history (section 10): which names and
 references do not go into commit messages, code and comments in it, and how the work lands, with
-`--message` in the command that submits when it is squashed. A review brief says the same of what it
-reviews, and that the message of the squashed commit is among the comments.
+`--message` in the command that submits when it is squashed, or goes to the origin as a pull request
+that does not name its task. A review brief says the same of what it reviews, and that the message is
+among the comments.
 
 Both work and review briefs say how to write a **draft task**: `wf task add --draft`, one for each
 thing, with a title that says what is wrong and a body that someone without the session's context
@@ -1547,8 +1548,9 @@ approved work, it shows as `merging` (section 8).
   * `"squash"`: one commit on the target's tip with the message the agent gave with `wf work submit
     --message`, which is in the log as a comment of the kind `CommitMessage` right before the
     submission's note, so the reviewer reads it and any device can merge. A submission without the
-    message is refused, and one that brings it under another `landing`. Work submitted before the
-    policy squashed has none, and lands with the message of its merge. The author is that of the last
+    message is refused, and one that brings it when nothing would use it. Work submitted before the
+    policy squashed has none, and lands with the message of its merge. In merge mode `origin` it is
+    also needed with `task_reference = "omitted"` (*What the pull request names*, below). The author is that of the last
     commit of the work.
 * **Landed, and not in the log yet.** A squashed or replayed commit does not have the reviewed one in
   its history. So the ref `refs/wf/landed/<reviewed commit>` is set to it in one transaction with
@@ -1692,19 +1694,40 @@ reach each other (below). The origin's branches are the truth for the targets, a
   origin's next move.
 
 * **The merge task.** Approved work is claimed as in `local` mode (`MergeClaimed`, by a device that
-  meets `requires`). The device that holds the claim pushes `wf/<task>` at the reviewed commit to
-  the origin and opens a pull request into the target of the task with the `gh` CLI (wf reaches the forge only
-  through it): titled `#<task>: <title>`, with the task's body and a line naming the reviewed commit
-  and who approved it. It comments the pull request's URL on the task as `@daemon`, once, and turns
+  meets `requires`). The device that holds the claim pushes the work to a branch of the task at the
+  origin and opens a pull request into the target of the task with the `gh` CLI (wf reaches the forge only
+  through it). It comments the pull request's URL on the task as `@daemon`, once, and turns
   on the origin's auto-merge if `[merge] auto_merge` says so: right after it opens the pull request,
   and on each pass after that while the forge says it is off (`gh pr view`'s `autoMergeRequest`),
   as when turning it on failed. A forge that cannot be asked is the fault of the machine below; one
   that refuses it (a repository that does not allow auto-merge, say) leaves the pull request
   waiting on the principal, with what the forge said, until it merges or auto-merge goes on.
-* **Not yet as the policy says of the history.** A submission is held to `task_reference`,
-  `attribution` and `landing` as in `local` mode, but the pull request does not follow them: its
-  branch and title name the task, its body who approved it, and auto-merge makes a merge commit.
-  *Planned:* it follows them.
+* **What the pull request names.** It follows the policy as the history does (*What the history
+  names*, above), and so does a submission:
+  * `task_reference = "included"`: the branch is `wf/<task>`, the title `#<task>: <title>`, and the
+    body that of the task with a line naming the reviewed commit and who approved it. With
+    `attribution = "principal"`, title and body have no mention of an agent, and the line names only
+    the principals who approved.
+  * `"omitted"`: the title and the body are what the agent wrote for it with `wf work submit
+    --message`, the first line and the rest, as the body of a task is written for agents. There is
+    no approval line. A submission without the message is refused, whatever `landing` says; it is in
+    the log as the `CommitMessage` of a squashed commit is, which it also is when the policy
+    squashes. Work submitted before the policy left tasks out has none: its pull request has the
+    title of the task without references, and no body.
+  * With `"omitted"` the branch is `<words>-<6 hex digits>`: the words of the title in `TaskCreated`,
+    in ASCII, without references, mentions and the word `wf`, up to 50 characters, and a hash of the
+    task's id, which keeps tasks with the same title apart. It is made only of what never changes, so
+    that every device works out the same name, also after the title was edited.
+  * A pull request that is open when `task_reference` changes goes on under its branch: a device looks
+    for one by the name of the policy first, then by the other. The title and body of an open pull
+    request are never rewritten.
+* **What the branch has.** The reviewed commit with `landing = "merge"` and `"commits"`. With
+  `"squash"` one commit with all its changes, on the commit of the target the work began at, with the
+  message, author and signature that it would have in `local` mode; merging it onto the target, and
+  the conflicts, are the origin's. The branch has the work when its commit has those files, that
+  parent and that message, whoever made it, so a device that takes over pushes nothing. Auto-merge
+  asks the forge for a merge commit, a rebase or a squash, as `landing` says. A pull request someone
+  merges by hand lands as they choose.
 * `wf status` on a device that may make merges flags it when `gh` is missing there or has no
   account (`gh auth token` fails); it does not ask GitHub.
 * No checks run at the merge: the origin's decide. `[[merge.check]]` still runs at submission.

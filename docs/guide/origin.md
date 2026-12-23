@@ -67,9 +67,10 @@ it there first, `git push origin release/1.2`.
 
 ## A pull request's life
 
-When work is approved, the machine that claims its merge pushes the branch `wf/<item>` at the
-reviewed commit and opens a pull request into `main`, titled `#<item>: <title>`, with the item's body
-and who approved it. It comments the pull request's URL on the item. No `[[merge.check]]` runs then:
+When work is approved, the machine that claims its merge pushes it to a branch of its own and opens a
+pull request into `main`. By default the branch is `wf/<item>` at the reviewed commit, and the pull
+request is titled `#<item>: <title>`, with the item's body and who approved it; the policy can
+[have it otherwise](#what-a-pull-request-shows). It comments the pull request's URL on the item. No `[[merge.check]]` runs then:
 the origin's CI decides (they still run when the agent submits).
 
 While the pull request is open, the item shows as `merging`, not as `review`, and **waits at origin**.
@@ -90,6 +91,24 @@ is ready while `auto_merge` merges it.
 
 Review comments made on GitHub do not come back into wf; to have the agent change the work, say so
 on the item in wf.
+
+## What a pull request shows
+
+The keys for [what the history shows](policy.md#what-the-history-shows) hold for pull requests too:
+
+* With `[merge] task_reference = "omitted"` nothing in it names the item. The branch has the words of
+  the title the item was created with and a few characters that keep it unique, such as
+  `parse-durations-3fa94c`. The agent writes the title and text when it submits (`wf work submit
+  --message "..."`, the first line is the title), and a submission without them is refused. They are a
+  comment on the item, so you read them when you review.
+* With `[commits] attribution = "principal"` no agent is named in the title, the body or the line that
+  says who approved.
+* With `[merge] landing = "squash"` the branch has one commit, with the message the agent wrote.
+* `auto_merge` has GitHub make a merge commit, a rebase or a squash, as `landing` says. The
+  repository must allow that method, or `wf inbox` says that GitHub refused. When you merge by hand,
+  choose the method yourself.
+
+A pull request that is open when you change the policy keeps its branch, title and body.
 
 ## When it merges
 
@@ -119,7 +138,7 @@ wf never takes a rewrite by itself.
   followed. `wf inbox` shows it as `rewritten_origin` with both commits: if the rewrite was on
   purpose, `wf target adopt <commit>`; if not, push wf's commit back to the origin. See
   [Rewriting the target](machines.md#rewriting-the-target).
-- **Of an item's branch** `wf/<item>`: wf pushes the branch only with a lease on where it last
+- **Of an item's branch**: wf pushes the branch only with a lease on where it last
   pushed or fetched it, so someone else's push there is never overwritten. The next push of the
   item (after a rebase, or by a machine that takes over the merge) is refused instead, and waits for
   you as a blocker on the item: put the branch back at the origin, or cancel the item, then resolve

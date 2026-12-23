@@ -683,10 +683,11 @@ impl Faults {
         }
     }
 
-    /// Forgets that the work of `item` in `workforce` could not be merged: it merged.
+    /// Forgets that the work of `item` in `workforce` could not be merged: it merged, or goes on
+    /// at the origin.
     pub(crate) fn merged(&self, workforce: WorkforceId, item: TaskId) {
         if self.of_workforce(workforce, |faults| faults.cannot_merge.remove(&item)) {
-            tracing::info!("#{} merged after all", item.short());
+            tracing::info!("#{} goes on after all", item.short());
         }
     }
 

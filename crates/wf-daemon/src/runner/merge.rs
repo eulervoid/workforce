@@ -678,7 +678,7 @@ impl Daemon {
 
 impl Daemon {
     /// How the work of `item` goes onto its target, and with which message, as the policy says.
-    async fn landing(
+    pub(super) async fn landing(
         &self,
         loaded: &Loaded,
         state: &State,
@@ -704,9 +704,33 @@ impl Daemon {
         })
     }
 
+    /// The message the agent gave with the latest submission of `item`, as it wrote it.
+    pub(super) async fn submitted_message(
+        &self,
+        loaded: &Loaded,
+        state: &State,
+        item: TaskId,
+    ) -> Result<Option<String>, SessionError> {
+        let Some(comment) = state.commit_message_comment(item) else {
+            return Ok(None);
+        };
+        let written = loaded
+            .storage
+            .with(move |replica| {
+                wf_store::EventStore::event(replica.store(), &EventId::from(comment))
+            })
+            .await??;
+        Ok(written.and_then(|event| {
+            let EventBody::Commented(commented) = event.content.body else {
+                return None;
+            };
+            Some(commented.text)
+        }))
+    }
+
     /// The message of the one commit `item` is squashed into: what its agent wrote for it, with
     /// what the policy adds and leaves out.
-    pub(super) async fn squash_message(
+    async fn squash_message(
         &self,
         loaded: &Loaded,
         state: &State,
@@ -715,23 +739,7 @@ impl Daemon {
         let Some(TaskEntry::Live(live)) = state.task(item) else {
             return Err(SessionError::UnknownItem(item));
         };
-        let written = match state.commit_message_comment(item) {
-            Some(comment) => {
-                loaded
-                    .storage
-                    .with(move |replica| {
-                        wf_store::EventStore::event(replica.store(), &EventId::from(comment))
-                    })
-                    .await??
-            }
-            None => None,
-        };
-        let written = written.and_then(|event| {
-            let EventBody::Commented(commented) = event.content.body else {
-                return None;
-            };
-            Some(commented.text)
-        });
+        let written = self.submitted_message(loaded, state, item).await?;
         Ok(state.squash_message(live, &item_branch(item), written.as_deref()))
     }
 }
@@ -801,7 +809,7 @@ impl Daemon {
 
     /// The device whose claim holds the merge of `commit` of `item` now, and whether this device
     /// may merge at all.
-    async fn merge_holder(
+    pub(super) async fn merge_holder(
         &self,
         loaded: &Loaded,
         item: TaskId,
@@ -860,7 +868,7 @@ impl Daemon {
     }
 
     /// How the merge commit is signed, as the machine config says now.
-    fn merge_signing(&self) -> Result<CommitSigning, SessionError> {
+    pub(super) fn merge_signing(&self) -> Result<CommitSigning, SessionError> {
         Ok(match self.machine_config()?.commits.merge_signing {
             MergeSigningConfig::AsConfigured => CommitSigning::AsConfigured,
             MergeSigningConfig::Unsigned => CommitSigning::Unsigned,

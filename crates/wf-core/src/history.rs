@@ -1,16 +1,18 @@
 //! What the policy leaves out of the history: with `[commits] attribution = "principal"` the
 //! agents, with `[merge] task_reference = "omitted"` the tasks. Commit messages that name them are
-//! refused at submission, and what the daemon writes as it lands work leaves them out.
+//! refused at submission, and what the daemon writes as it lands work, or opens a pull request for
+//! it, leaves them out.
 
 use std::ops::Range;
 
 use crate::event::CommentKind;
 use crate::id::{CommentId, HashId, TaskId};
+use crate::identity::Actor;
 use crate::item::Task;
-use crate::policy::{AttributionConfig, LandingConfig, TaskReferenceConfig};
+use crate::policy::{AttributionConfig, LandingConfig, MergeMode, TaskReferenceConfig};
 use crate::refs::{self, Token};
 use crate::resolve::MentionTarget;
-use crate::session::CommitId;
+use crate::session::{CommitId, Verdict};
 use crate::state::State;
 
 /// What the policy says about how work shows in the history.
@@ -19,6 +21,93 @@ pub struct HistoryConfig {
     pub attribution: AttributionConfig,
     pub landing: LandingConfig,
     pub task_reference: TaskReferenceConfig,
+    pub lands_through: LandsThrough,
+}
+
+/// What puts approved work onto its target, by the merge mode.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LandsThrough {
+    /// The daemon, in merge mode `local`.
+    #[default]
+    Daemon,
+    /// A pull request at the origin, in merge mode `origin`.
+    PullRequest,
+}
+
+/// What the message is for that an agent gives as it submits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SubmitMessage {
+    /// Nothing would use one.
+    Unused,
+    /// The one commit the work is squashed into.
+    SquashedCommit,
+    /// The pull request, which has neither the title nor the body of a task it does not name.
+    PullRequest,
+}
+
+impl HistoryConfig {
+    /// What the message is for that an agent gives as it submits. That of a squashed commit is
+    /// also the text of a pull request that does not name its task.
+    pub fn submit_message(self) -> SubmitMessage {
+        match (self.landing, self.lands_through, self.task_reference) {
+            (LandingConfig::Squash, _, _) => SubmitMessage::SquashedCommit,
+            (
+                LandingConfig::Merge | LandingConfig::Commits,
+                LandsThrough::PullRequest,
+                TaskReferenceConfig::Omitted,
+            ) => SubmitMessage::PullRequest,
+            (LandingConfig::Merge | LandingConfig::Commits, LandsThrough::Daemon, _)
+            | (
+                LandingConfig::Merge | LandingConfig::Commits,
+                LandsThrough::PullRequest,
+                TaskReferenceConfig::Included,
+            ) => SubmitMessage::Unused,
+        }
+    }
+}
+
+/// What a pull request says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullRequestText {
+    pub title: String,
+    pub body: String,
+}
+
+/// How much of the title goes into [`unnamed_branch`].
+const MAX_SLUG_LEN: usize = 50;
+
+/// The branch at the origin for the work of `task` when the history does not name tasks: the
+/// words of the title the task was created with, and a few characters that keep it apart from
+/// the branch of another task with that title. Made only of what never changes, so that every
+/// device finds the pull request by it, whatever it knows and whenever it asks.
+pub fn unnamed_branch(task: TaskId, created_title: &str) -> String {
+    let mut words = String::with_capacity(created_title.len());
+    let mut copied = 0;
+    for (span, _) in refs::find(created_title) {
+        words.push_str(&created_title[copied.min(span.start)..span.start]);
+        words.push(' ');
+        copied = span.end;
+    }
+    words.push_str(&created_title[copied..]);
+    let mut name = String::new();
+    for word in slug::slugify(words).split('-') {
+        if word.is_empty() || word == "wf" {
+            continue;
+        }
+        if name.len() + word.len() > MAX_SLUG_LEN {
+            break;
+        }
+        name.push_str(word);
+        name.push('-');
+    }
+    if name.is_empty() {
+        name.push_str("change-");
+    }
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"wf/unnamed-branch/1");
+    hasher.update(task.as_bytes());
+    name.push_str(&hasher.finalize().to_hex()[..6]);
+    name
 }
 
 /// A commit of submitted work, as far as the history shows it.
@@ -196,6 +285,10 @@ impl State {
                 attribution: document.policy.commits.attribution,
                 landing: document.policy.merge.landing,
                 task_reference: document.policy.merge.task_reference,
+                lands_through: match document.policy.merge.mode {
+                    MergeMode::Local => LandsThrough::Daemon,
+                    MergeMode::Origin { .. } => LandsThrough::PullRequest,
+                },
             })
             .unwrap_or_default()
     }
@@ -239,7 +332,81 @@ impl State {
         }
     }
 
-    /// The comment with the message for the squashed commit of the latest submission of `task`.
+    /// What the pull request of `task`, reviewed at `reviewed`, says; `branch` is the branch of
+    /// the task. One that names the task has its title and body, and who approved it. One that
+    /// does not has what the agent `written` for it, the first line as its title: the body of a
+    /// task is written for agents. Work submitted before the policy left tasks out has no such
+    /// text, and only the title of the task.
+    pub fn pull_request_text(
+        &self,
+        task: &Task,
+        reviewed: CommitId,
+        branch: &str,
+        written: Option<&str>,
+    ) -> PullRequestText {
+        let title = self.without_left_out(task.title(), branch);
+        match self.history_config().task_reference {
+            TaskReferenceConfig::Included => {
+                let approval = self.approval_line(task, reviewed);
+                let body = self.without_left_out(&task.body().render(), branch);
+                PullRequestText {
+                    title: format!("#{}: {title}", HashId::short(&task.id())),
+                    body: match body.trim() {
+                        "" => approval,
+                        text => format!("{text}\n\n{approval}"),
+                    },
+                }
+            }
+            TaskReferenceConfig::Omitted => {
+                let written = written
+                    .map(|written| self.without_left_out(written, branch))
+                    .unwrap_or_default();
+                let (subject, body) = written.trim().split_once('\n').unwrap_or((&written, ""));
+                let title = [subject.trim(), title.trim(), "Change"]
+                    .into_iter()
+                    .find(|title| !title.is_empty())
+                    .unwrap_or_default();
+                PullRequestText {
+                    title: title.to_string(),
+                    body: body.trim().to_string(),
+                }
+            }
+        }
+    }
+
+    /// Names the `reviewed` commit of `task` and who approved it, without the agents when the
+    /// history names none.
+    fn approval_line(&self, task: &Task, reviewed: CommitId) -> String {
+        let approvals: Vec<&Actor> = task
+            .verdicts()
+            .values()
+            .filter(|review| review.commit == Some(reviewed) && review.verdict == Verdict::Approve)
+            .map(|review| &review.by)
+            .collect();
+        if approvals.is_empty() {
+            return format!("Reviewed commit {reviewed} needed no review in wf.");
+        }
+        let without_agents = self.history_config().attribution == AttributionConfig::Principal;
+        let named: Vec<String> = approvals
+            .into_iter()
+            .filter(|by| match by {
+                Actor::Agent { .. } => !without_agents,
+                Actor::Principal(_) | Actor::Daemon(_) => true,
+            })
+            .map(|by| self.actor_label(by))
+            .collect();
+        if named.is_empty() {
+            format!("Reviewed commit {reviewed}, approved in wf.")
+        } else {
+            format!(
+                "Reviewed commit {reviewed}, approved in wf by {}.",
+                named.join(", ")
+            )
+        }
+    }
+
+    /// The comment with the message of the latest submission of `task`, for what
+    /// [`HistoryConfig::submit_message`] says.
     pub fn commit_message_comment(&self, task: TaskId) -> Option<CommentId> {
         let (session, _) = self.submitting_session(task)?;
         self.task_including_archived(task)?

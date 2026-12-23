@@ -241,7 +241,7 @@ adopt` it (see [Rewriting the target](machines.md#rewriting-the-target)). An ori
 reached, for the network or the credentials on a machine, is one entry in `wf inbox` until a fetch
 goes through.
 
-Approved work goes to the origin as a pull request of `wf/<item>`, opened by the machine that
+Approved work goes to the origin as a pull request, opened by the machine that
 claims the merge, which comments its URL on the item; no `[[merge.check]]` runs then, since the
 origin's CI decides (they still run when work is submitted). Once GitHub merges it, however it was
 merged, the item is done. A pull request that conflicts sends the item back to open, and the
@@ -328,9 +328,9 @@ attribution = "principal"
 The brief tells agents what to leave out of commit messages, code and comments. A submission is
 refused, with the commits, while a commit message still has it: a reference to an item or a comment
 of the workforce, an agent's name, or the `Co-Authored-By` line a harness adds. `#123` of your issue
-tracker is fine. In mode `"origin"` that holds too, but pull requests do not follow these keys yet:
-branch, title and body name the item, and `auto_merge` makes a merge commit. What landed before you changed the policy stays as it is, and so does work that was
-submitted before.
+tracker is fine. In mode `"origin"` that holds too, and pull requests follow the three keys: see
+[What a pull request shows](origin.md#what-a-pull-request-shows). What landed before you changed the
+policy stays as it is, and so does work that was submitted before.
 
 ## Claims
 

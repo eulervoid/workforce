@@ -261,8 +261,9 @@ pub struct AtOrigin {
     /// The latest pull request of the item's branch, whatever became of it; `None` when the
     /// branch never had one.
     pub pull_request: Option<PullRequestState>,
-    /// Where the item's branch is at the origin, as this device last pushed or fetched it.
-    pub branch: Option<CommitId>,
+    /// Whether the item's branch at the origin, as this device last pushed or fetched it, has the
+    /// reviewed work: the commit itself, or the one it is squashed into.
+    pub branch_has_work: bool,
     /// Whether the target, as the log has it, has the commit of the merged pull request.
     pub merge_in_target: bool,
 }
@@ -566,7 +567,7 @@ impl State {
             (Some(PullRequestState::Merged { .. }), _) | (_, false) => AfterPullRequest::Nothing,
             (None, true) => AfterPullRequest::Open,
             (Some(PullRequestState::Closed), true) => AfterPullRequest::Closed,
-            (Some(PullRequestState::Open { .. }), true) if found.branch != Some(work.commit) => {
+            (Some(PullRequestState::Open { .. }), true) if !found.branch_has_work => {
                 AfterPullRequest::Push
             }
             (

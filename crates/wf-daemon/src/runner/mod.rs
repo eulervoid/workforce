@@ -173,8 +173,16 @@ pub enum SessionError {
         "the policy lands work as one commit (`[merge] landing = \"squash\"`), which needs a message"
     )]
     NoCommitMessage,
-    #[error("the policy does not squash work into one commit, so nothing would use the message")]
-    UnusedCommitMessage,
+    #[error(
+        "the policy has pull requests that do not name their task (`[merge] task_reference = \
+         \"omitted\"`), so the agent writes what the pull request says"
+    )]
+    NoPullRequestMessage,
+    #[error(
+        "nothing would use the message: the policy neither squashes work into one commit nor \
+         leaves tasks out of pull requests, or the work has no commits"
+    )]
+    UnusedMessage,
     #[error(
         "`[commits] merge_signing = \"device\"` of the machine config signs with the key of this \
          device, and the policy has the principal alone in the history (`[commits] attribution = \
@@ -253,7 +261,12 @@ impl SessionError {
                 "wf work submit --note \"<what the reviewer should know>\" \
                  --message \"<commit message>\"",
             )),
-            Self::UnusedCommitMessage => Some(Remedy::new("submit without --message")),
+            Self::NoPullRequestMessage => Some(Remedy::run(
+                "give its title, an empty line and its text",
+                "wf work submit --note \"<what the reviewer should know>\" \
+                 --message \"<pull request>\"",
+            )),
+            Self::UnusedMessage => Some(Remedy::new("submit without --message")),
             Self::DeviceSignsForPrincipal => Some(Remedy::new(
                 "set `merge_signing` to \"as_configured\" or \"unsigned\" in the machine config",
             )),
@@ -336,7 +349,8 @@ impl SessionError {
             | Self::LeftOutOfHistory { .. }
             | Self::LeftOutOfMessage { .. }
             | Self::NoCommitMessage
-            | Self::UnusedCommitMessage
+            | Self::NoPullRequestMessage
+            | Self::UnusedMessage
             | Self::DeviceSignsForPrincipal
             | Self::ChecksRunning
             | Self::DiskFullDuringCheck(_)

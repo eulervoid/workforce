@@ -6,6 +6,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use wf_core::lifecycle::{Mergeable, OriginWait, PullRequestState};
+use wf_core::policy::LandingConfig;
 use wf_core::session::{CommitId, GitOid};
 
 use crate::{Forge, ForgeError, GitCli, PullRequest};
@@ -315,11 +316,19 @@ impl Forge for FakeForge {
         }))
     }
 
-    fn enable_auto_merge(&self, pull_request: &PullRequest) -> Result<(), ForgeError> {
+    fn enable_auto_merge(
+        &self,
+        pull_request: &PullRequest,
+        landing: LandingConfig,
+    ) -> Result<(), ForgeError> {
         self.reach()?;
         if let Some(why) = self.refuses_auto_merge.lock().unwrap().clone() {
             return Err(ForgeError::Gh {
-                command: format!("pr merge {} --auto --merge", pull_request.number),
+                command: format!(
+                    "pr merge {} --auto {}",
+                    pull_request.number,
+                    crate::forge::merge_method(landing)
+                ),
                 stderr: why,
             });
         }

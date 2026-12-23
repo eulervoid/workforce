@@ -202,7 +202,8 @@ The agent ends its session with one of:
 * `wf work submit --note "..."`: the work is done. With checks in the policy the daemon runs them
   first, while the session waits: what fails is the agent's next prompt, and when they pass the work
   goes to review, or is merged right away if the item's review level has no steps. When the policy
-  squashes, the agent adds `--message "..."`, the message of the one commit; when the policy leaves
+  squashes, the agent adds `--message "..."`, the message of the one commit, and so it does for the
+  text of a [pull request that does not name its item](origin.md#what-a-pull-request-shows); when the policy leaves
   items or agents out of the history, commits that name one are refused until the agent rewords them
   (see [What the history shows](policy.md#what-the-history-shows)).
 * `wf work release --note "..."`: it gives up; the item goes back to open, and its recovery level

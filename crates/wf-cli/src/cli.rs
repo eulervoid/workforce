@@ -431,8 +431,9 @@ pub enum WorkCommand {
         #[arg(long)]
         note: Option<String>,
         /// The message of the one commit the work lands as, for a policy with
-        /// `landing = "squash"`: a subject, an empty line and why. The history keeps it, so it
-        /// says what the change does, not how the work went.
+        /// `landing = "squash"`: a subject, an empty line and why. With `mode = "origin"` and
+        /// `task_reference = "omitted"` it is also the title and text of the pull request. The
+        /// history keeps it, so it says what the change does, not how the work went.
         #[arg(long)]
         message: Option<String>,
     },
