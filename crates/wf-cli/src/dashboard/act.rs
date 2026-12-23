@@ -302,6 +302,13 @@ pub fn carry_out(
             Ok(resolve_in_editor(workspace, terminal, item, blocker, text))
         }
         Effect::PageDiff { item } => page_diff(workspace, terminal, item).map(Outcome::Did),
+        Effect::RetryMerge { item } => {
+            workspace.retry_merge(item)?;
+            Ok(Outcome::Did(format!(
+                "trying to merge #{} now",
+                item.short()
+            )))
+        }
         Effect::OpenPullRequest { url } => open_in_browser(&url).map(Outcome::Did),
     }
 }

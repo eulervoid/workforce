@@ -268,7 +268,7 @@ fn faults_waiting(state: &State, faults: MachineFaults) -> Vec<Waits> {
             item: failed.item,
             commit: failed.commit,
         };
-        Waits::kept(what, kept::cannot_merge_notice(state, failed))
+        Waits::kept(what, kept::cannot_merge_notice(state, failed, &[]))
     }));
     waiting
 }

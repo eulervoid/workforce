@@ -1059,7 +1059,7 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
             .map(|failed| CannotMergeView {
                 item: failed.item,
                 title: state.inbox_title(failed.item.into()),
-                what: wf_daemon::cannot_merge_what(state, failed),
+                what: wf_daemon::cannot_merge_what(state, failed, merges),
             })
             .collect(),
         unrelated_targets: machine_faults

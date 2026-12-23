@@ -182,6 +182,7 @@ session that is open.
 | `D` | open the diff of the item |
 | `w` | the work at a comment: pick one of the item's comments, and see its files as they were then |
 | `b` | in merge mode `origin`: open the item's pull request in the browser, while it is open at the origin |
+| `t` | on an item whose approved work this machine could not merge: try the merge now, as after you unlocked the signing key, instead of when the entry says it is tried again. The key shows in the footer only on such an item, and not while its merge is being tried |
 | `]` / `[`, `enter` | in the diff: the next, previous file; fold a file to its header, or unfold it |
 | `v`, then `j`/`k` | in the diff: select lines, as in vim's visual line mode, within one hunk; `esc` ends the selection |
 | `c` / `r` | in the diff: comment on the selected lines, or the line of the cursor, or request a change to them |
@@ -347,7 +348,7 @@ The `WHAT` column says what to do. The kinds:
 | `mention` | a comment that mentions you | `wf comment <item> "<answer>"`, or anything else you do to the item; `wf inbox read <item>` when there is nothing to do |
 | `draft` | a draft task an agent wrote down beside its item, or a bundle it drafted | `wf task open <item>` to release it, edit or comment on it, or `wf task cancel <item>`; for a bundle `wf bundle open` or `wf bundle cancel`; `wf inbox read <item>` to keep it as a draft for later |
 | `permission` | an agent waits for an answer | `wf session allow <session>` or `wf session deny <session>` |
-| `cannot_merge` | approved work this machine tried to merge and could not, as git or a signing key refused it | fix what the entry says fails; it is tried again by itself |
+| `cannot_merge` | approved work this machine tried to merge and could not, as git or a signing key refused it | fix what the entry says fails; it is tried again by itself, or at once with `t` in the dashboard |
 | `machine_fault` | something wrong with this machine keeps work from going on: a full disk, a harness whose login lapsed or that cannot be reached, a machine config that cannot be read, a missing Fence, an origin or forge that cannot be reached | what the entry says, on this machine |
 | `lost_push` | a push of yours to the target that lost: another device moved the target first, or, in merge mode `origin`, the origin does not have it yet | rebase it onto the target and push again, or `wf target adopt <commit>` if it rewrites the target on purpose |
 | `unrelated_target` | the target branch of wf's repository shares no history with the tip the log names, so nothing merges into it | `wf target adopt <commit>`, or put the branch back |

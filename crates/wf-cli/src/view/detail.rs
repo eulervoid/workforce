@@ -763,8 +763,13 @@ impl ItemDetail {
 
 impl ItemDetail {
     /// Sets what keeps the approved work of the item from merging on this device, if anything,
-    /// from what the daemon says is wrong with the machine.
-    pub fn set_cannot_merge(&mut self, state: &State, faults: &wf_daemon::MachineFaults) {
+    /// from what the daemon says is wrong with the machine and is in the merge.
+    pub fn set_cannot_merge(
+        &mut self,
+        state: &State,
+        faults: &wf_daemon::MachineFaults,
+        merges: &[wf_daemon::MergeProgress],
+    ) {
         self.summary.set_cannot_merge(faults);
         let id = self.summary.id;
         self.waiting.extend(
@@ -775,7 +780,7 @@ impl ItemDetail {
                 .map(|failed| WaitingView {
                     kind: InboxKind::CannotMerge,
                     heading: "cannot merge".to_string(),
-                    what: wf_daemon::cannot_merge_what(state, failed),
+                    what: wf_daemon::cannot_merge_what(state, failed, merges),
                     points_to: Vec::new(),
                 }),
         );

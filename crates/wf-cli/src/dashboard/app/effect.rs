@@ -137,6 +137,10 @@ pub enum Effect {
         item: ItemId,
         unread: Unread,
     },
+    /// Has the daemon try the merge of an item that failed again now, before its wait is over.
+    RetryMerge {
+        item: TaskId,
+    },
     /// Opens the pull request at `url` in the browser.
     OpenPullRequest {
         url: String,
@@ -205,6 +209,7 @@ impl Effect {
             | Effect::StopSession { .. }
             | Effect::Comment { .. }
             | Effect::MarkRead { .. }
+            | Effect::RetryMerge { .. }
             | Effect::OpenPullRequest { .. } => None,
         }
     }

@@ -755,7 +755,7 @@ fn waiting(
         Some(InboxEntry::Notice {
             item: item_ref(state, failed.item)?,
             kind: InboxKind::CannotMerge,
-            what: wf_daemon::cannot_merge_what(state, failed),
+            what: wf_daemon::cannot_merge_what(state, failed, merges),
         })
     }));
     waiting.extend(
@@ -891,7 +891,7 @@ impl InView {
                 let item = state.task_including_archived(id)?;
                 let mut detail = view::item_detail(state, own, graph, inbox, item, events, now_ms);
                 detail.set_merging(view::merging(state, merges, id, now_ms));
-                detail.set_cannot_merge(state, machine_faults);
+                detail.set_cannot_merge(state, machine_faults, merges);
                 let text = render::item_detail_for(
                     &detail,
                     Some(usize::from(width).min(100)),

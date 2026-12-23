@@ -539,13 +539,9 @@ fn show(json: bool, mode: Mode, workspace: &Workspace, id: TaskId) -> anyhow::Re
         &events,
         wf_store::now_ms(),
     );
-    detail.set_merging(view::merging(
-        state,
-        &workspace.merges()?,
-        id,
-        wf_store::now_ms(),
-    ));
-    detail.set_cannot_merge(state, &workspace.machine_faults()?);
+    let merges = workspace.merges()?;
+    detail.set_merging(view::merging(state, &merges, id, wf_store::now_ms()));
+    detail.set_cannot_merge(state, &workspace.machine_faults()?, &merges);
     emit_paged(json, mode, &detail, render::item_detail)
 }
 

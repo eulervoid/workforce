@@ -379,6 +379,11 @@ impl DaemonClient {
         self.call(workforce, Call::TargetPushed)
     }
 
+    /// Has the daemon try the merge of `item`, which it could not make, now.
+    pub fn retry_merge(&mut self, workforce: WorkforceId, item: TaskId) -> Result<(), ClientError> {
+        self.call(workforce, Call::RetryMerge(item))
+    }
+
     /// Answers the oldest request of a session, if it is the one held since `since_ms`, and says
     /// which it was.
     pub fn answer_permission(

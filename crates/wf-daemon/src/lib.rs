@@ -204,9 +204,7 @@ pub(crate) struct Loaded {
     /// removes them.
     pub(crate) item_refs: tokio::sync::Mutex<()>,
     pub(crate) targets: runner::TargetBranches,
-    /// For the tests: the follower of the pull requests asks the forge at once, as its next tick
-    /// would.
-    #[cfg(test)]
+    /// The follower of the pull requests asks the forge at once, as its next tick would.
     pub(crate) ask_forge: tokio::sync::Notify,
     /// `<wf>/git`, kept once it is opened: opening it runs git.
     pub(crate) bare: std::sync::OnceLock<wf_vcs::GitCli>,
@@ -694,7 +692,6 @@ impl Daemon {
             commits: commits::Commits::default(),
             item_refs: tokio::sync::Mutex::new(()),
             targets: runner::TargetBranches::default(),
-            #[cfg(test)]
             ask_forge: tokio::sync::Notify::new(),
             bare: std::sync::OnceLock::new(),
             unresumed: Default::default(),

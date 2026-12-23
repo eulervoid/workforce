@@ -66,6 +66,8 @@ pub const DIFF: Hint = Hint::key("D", KeyCode::Char('D'), "diff");
 pub const MARK_READ: Hint = Hint::key("M", KeyCode::Char('M'), "mark read");
 pub const PULL_REQUEST: Hint = Hint::key("b", KeyCode::Char('b'), "pull request");
 
+pub const RETRY_MERGE: Hint = Hint::key("t", KeyCode::Char('t'), "try merge");
+
 pub const BACK: Hint = Hint::key("esc", KeyCode::Esc, "back");
 pub const JUMP_BACK: Hint = Hint::keys("ctrl+o", "back from link");
 pub const UNSELECT: Hint = Hint::key("esc", KeyCode::Esc, "unselect");
@@ -179,6 +181,7 @@ pub const HELP: &[Section] = &[
             Hint::keys("D", "the diff"),
             Hint::keys("w", "the work at a comment"),
             Hint::keys("b", "its pull request, in the browser"),
+            Hint::keys("t", "try its merge now, after one failed"),
         ],
     },
     Section {
