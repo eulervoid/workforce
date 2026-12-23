@@ -4,7 +4,7 @@
 use std::fmt::Write;
 
 use crate::event::CommentKind;
-use crate::history::HistoryConfig;
+use crate::history::{HistoryConfig, SubmitMessage};
 use crate::id::{CommentId, HashId, SessionId, TaskId};
 use crate::identity::Actor;
 use crate::item::{Task, TaskEntry};
@@ -763,10 +763,15 @@ impl WorkBrief {
              are reviewed and merged from there.\n\
              - Stuck: `wf work release --note \"<why>\"`\n\
              {AGAIN}",
-            submit = match self.history.landing {
-                LandingConfig::Merge | LandingConfig::Commits =>
+            submit = match self.history.submit_message() {
+                SubmitMessage::Unused =>
                     "`wf work submit --note \"<what the reviewer should know>\"`.",
-                LandingConfig::Squash =>
+                SubmitMessage::PullRequest =>
+                    "`wf work submit --note \"<what the reviewer should know>\" --message \
+                     \"<pull request>\"`. The work goes to the origin as a pull request with that \
+                     text: its title in the first line, and after an empty line, in markdown, what \
+                     someone who knows nothing of this task needs to know of the whole change.",
+                SubmitMessage::SquashedCommit =>
                     "`wf work submit --note \"<what the reviewer should know>\" --message \
                      \"<commit message>\"`. The work goes into the target as one commit with that \
                      message: a subject line, and after an empty line what a reader of the history \
@@ -907,12 +912,15 @@ impl ReviewBrief {
              - Your principal has to decide: `wf review --escalate --note \"<what they have to decide>\"`\n\
              {AGAIN}",
             left_out = left_out(self.history),
-            message = match (self.history.landing, &self.commit) {
-                (LandingConfig::Squash, Some(_)) =>
+            message = match (self.history.submit_message(), &self.commit) {
+                (SubmitMessage::PullRequest, Some(_)) =>
+                    "- The work goes to the origin as a pull request, with the latest `commit \
+                     message` above as its title and text: review it as well.\n",
+                (SubmitMessage::SquashedCommit, Some(_)) =>
                     "- The work goes into the target as one commit, with the latest `commit message` \
                      above: review it as well.\n",
-                (LandingConfig::Squash, None)
-                | (LandingConfig::Merge | LandingConfig::Commits, _) => "",
+                (SubmitMessage::PullRequest | SubmitMessage::SquashedCommit, None)
+                | (SubmitMessage::Unused, _) => "",
             },
             checks = checks(&self.checks).map_or_else(String::new, |checks| format!(
                 "- The checks of the merge ({checks}) passed in the sandbox before this review, \
@@ -1228,6 +1236,7 @@ fn open_comments(text: &mut String, open: &[OpenComment]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::history::LandsThrough;
 
     fn earlier() -> Vec<Earlier> {
         vec![Earlier {
@@ -1567,6 +1576,21 @@ mod tests {
         };
         assert!(landing(LandingConfig::Commits).contains("without a merge commit"));
         assert!(landing(LandingConfig::Squash).contains("--message \"<commit message>\""));
+    }
+
+    #[test]
+    fn an_agent_is_told_to_write_the_pull_request_when_it_does_not_name_the_task() {
+        let through_pull_request = |task_reference| {
+            work_brief(HistoryConfig {
+                task_reference,
+                lands_through: LandsThrough::PullRequest,
+                ..HistoryConfig::default()
+            })
+        };
+        let text = through_pull_request(TaskReferenceConfig::Omitted);
+        assert!(text.contains("--message \"<pull request>\""), "{text}");
+        let text = through_pull_request(TaskReferenceConfig::Included);
+        assert!(!text.contains("--message"), "{text}");
     }
 
     #[test]

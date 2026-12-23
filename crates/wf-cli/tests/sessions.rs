@@ -1032,6 +1032,53 @@ sh \"$WF_BIN\" work submit --note done --message \"$(printf 'Count to two\\n\\nO
     assert!(diff.contains("+one") && diff.contains("+two"), "{diff}");
 }
 
+/// Its work waits for its review, so nothing is opened at the origin.
+#[tokio::test(flavor = "multi_thread")]
+async fn work_for_a_pull_request_that_does_not_name_its_task_needs_what_it_says() {
+    let script = "\
+sh echo one > one.txt && git add one.txt && git commit -q -m \"count\"
+sh \"$WF_BIN\" work submit --note done > \"$XDG_DATA_HOME/refused\" 2>&1
+sh \"$WF_BIN\" work submit --note done --message \"Count to one\"
+";
+    let world = World::new(script).await;
+    let origin = world.wf.root.path().join("origin.git");
+    git_in(
+        world.wf.root.path(),
+        &[
+            "clone",
+            "--quiet",
+            "--bare",
+            world.wf.repository.to_str().unwrap(),
+            origin.to_str().unwrap(),
+        ],
+    );
+    let source = world.wf.run(&["policy", "show"]).replace(
+        "mode = \"local\"\n",
+        &format!(
+            "mode = \"origin\"\nrepository = \"{}\"\ntask_reference = \"omitted\"\n",
+            origin.display()
+        ),
+    );
+    let policy = world.wf.root.path().join("origin-policy.toml");
+    std::fs::write(&policy, source).unwrap();
+    world.wf.run(&["policy", "apply", policy.to_str().unwrap()]);
+    let item = world.wf.add(&["--title", "Counting", "--review", "manual"]);
+    start_session(&world, &item);
+    assert_eq!(world.ended_session().await["status"], "submitted");
+    let refused = std::fs::read_to_string(world.wf.data.join("refused")).unwrap();
+    assert!(
+        refused.contains("--message") && refused.contains("pull request"),
+        "{refused}"
+    );
+    let item = world.item(&item);
+    assert!(
+        comments(&item).as_array().unwrap().iter().any(|comment| {
+            comment["kind"] == "commit_message" && comment["text"] == "Count to one"
+        }),
+        "{item}"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_history_that_names_neither_wf_nor_its_tasks_refuses_commits_that_do() {
     let script = "\
