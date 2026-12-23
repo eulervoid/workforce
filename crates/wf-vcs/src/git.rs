@@ -88,8 +88,14 @@ pub struct GitCli {
     pub(crate) git_directory: PathBuf,
 }
 
-/// `git`, kept from running code that an agent could have put in the repository's config: hooks
-/// and an fsmonitor run outside the agent's sandbox, with the privileges of whoever runs git.
+/// Keeps git from reaching a remote, over the config of the repository. In a partial clone git
+/// fetches an object it misses on its own, and the config names the programs it does that with
+/// (`core.sshCommand`, an `ext::` URL).
+pub(crate) const NO_TRANSPORT: (&str, &str) = ("GIT_ALLOW_PROTOCOL", "");
+
+/// `git`, kept from running code that an agent could have put in the repository's config: hooks,
+/// an fsmonitor and the program that verifies the signatures `git log` shows run outside the
+/// agent's sandbox, with the privileges of whoever runs git.
 ///
 /// Nor does git run maintenance behind the caller's back (`gc --auto` after a porcelain command):
 /// the daemon never packs or prunes the principal's repository itself.
@@ -100,6 +106,8 @@ pub(crate) fn git() -> Command {
         "core.hooksPath=/dev/null",
         "-c",
         "core.fsmonitor=false",
+        "-c",
+        "log.showSignature=false",
         "-c",
         "gc.auto=0",
         "-c",
@@ -299,12 +307,13 @@ where
     })
 }
 
-/// The arguments of a command as one line, without the `-c` config that only sets how it runs.
+/// The arguments of a command as one line, without the config before it (`-c`, `--config-env`)
+/// that only sets how it runs.
 fn describe<S: AsRef<OsStr>>(args: &[S]) -> String {
     let mut words = args.iter().map(|arg| arg.as_ref().to_string_lossy());
     let mut described = Vec::new();
     while let Some(word) = words.next() {
-        if word == "-c" && described.is_empty() {
+        if matches!(word.as_ref(), "-c" | "--config-env") && described.is_empty() {
             words.next();
         } else {
             described.push(word);
@@ -501,7 +510,7 @@ impl GitCli {
         let revision = format!("{revision}^{{commit}}");
         let found = self.run(
             &self.repository,
-            &[],
+            &[NO_TRANSPORT],
             [
                 "rev-parse",
                 "--verify",

@@ -75,8 +75,6 @@ impl GitCli {
                 self.repository(),
                 &[],
                 [
-                    "-c",
-                    "log.showSignature=false",
                     "log",
                     "-z",
                     "--reverse",
@@ -308,8 +306,6 @@ impl GitCli {
                 self.repository(),
                 &[],
                 [
-                    "-c",
-                    "log.showSignature=false",
                     "log",
                     "--max-count=1",
                     "--format=%T%x00%P%x00%B",
@@ -389,8 +385,6 @@ impl GitCli {
                 self.repository(),
                 &[],
                 [
-                    "-c",
-                    "log.showSignature=false",
                     "log",
                     "--max-count=1",
                     "--format=%an%x00%ae",
