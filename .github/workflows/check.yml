@@ -22,11 +22,11 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
-      # The tests that start Fence need user namespaces, which Ubuntu keeps from most programs.
+      # nono isolates agents with user namespaces, in the tests that start it, which Ubuntu keeps from most programs.
       - name: Allow user namespaces
         if: runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      # The flake has the toolchain, cargo-nextest, just, git and Fence.
+      # The flake has the toolchain, cargo-nextest, just, git, nono and Fence.
       - uses: cachix/install-nix-action@v32
       - uses: Swatinem/rust-cache@v2
         with:

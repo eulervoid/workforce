@@ -6131,8 +6131,8 @@ wf work submit
 #[tokio::test(flavor = "multi_thread")]
 async fn a_session_writes_what_it_noticed_beside_its_item_as_a_draft_task() {
     let script = "\
-permission wf task add --draft --title \"The network tests need a run outside Fence\" --body \"Seen in #{item}\"
-wf task add --draft --title \"The network tests need a run outside Fence\" --body \"Seen in #{item}\"
+permission wf task add --draft --title \"The network tests need a run outside the sandbox\" --body \"Seen in #{item}\"
+wf task add --draft --title \"The network tests need a run outside the sandbox\" --body \"Seen in #{item}\"
 wf work submit
 ";
     let world = World::new(script).await;
@@ -6150,7 +6150,7 @@ wf work submit
     assert_eq!(drafts.len(), 1, "{drafts:?}");
     let draft = world.item(drafts[0]["id"].as_str().unwrap());
     assert_eq!(
-        draft["title"], "The network tests need a run outside Fence",
+        draft["title"], "The network tests need a run outside the sandbox",
         "{draft}"
     );
     assert_eq!(draft["author"]["kind"], "agent", "{draft}");

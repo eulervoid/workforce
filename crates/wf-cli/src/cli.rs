@@ -1530,11 +1530,11 @@ pub enum PolicyCommand {
 /// its comments what to set in the machine config.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum PolicyPreset {
-    /// Nothing is reviewed, and agents run without Fence, on a machine that is a sandbox itself.
+    /// Nothing is reviewed, and agents run without a sandbox command, on a machine that is a sandbox itself.
     Barebones,
-    /// You review every task, and agents run in Fence: the policy `wf init` starts with.
+    /// You review every task, and agents run in a sandbox: the policy `wf init` starts with.
     Simple,
-    /// An agent reviews every task, and agents run in Fence.
+    /// An agent reviews every task, and agents run in a sandbox.
     Automated,
 }
 

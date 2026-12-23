@@ -21,7 +21,7 @@ mod common;
 
 use common::{DaemonLog, LOG_TAIL, Sandbox, fake_agent, short};
 
-/// The fake agents run without Fence, and merges are not signed: the daemons run in this process,
+/// The fake agents run without a sandbox, and merges are not signed: the daemons run in this process,
 /// where the signing the git config of the machine asks for may not work.
 const MACHINE_CONFIG: &str =
     "[sandbox]\nkind = \"off\"\n\n[commits]\nmerge_signing = \"unsigned\"\n";

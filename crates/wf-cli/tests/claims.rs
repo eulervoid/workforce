@@ -358,7 +358,7 @@ fn has_commit(bare: &std::path::Path, commit: CommitId) -> bool {
 #[test]
 fn a_machine_that_wakes_takes_over_a_session_only_after_it_listened_for_a_lease() {
     on_runtime(async {
-        // One daemon, so it runs in Fence too: the vm's session is in the log, and the vm is never
+        // One daemon, so it runs in a sandbox too: the vm's session is in the log, and the vm is never
         // heard from.
         let fixture = Fixture::new(2);
         let workforce = fixture.workforce();
@@ -401,7 +401,7 @@ fn a_machine_that_wakes_takes_over_a_session_only_after_it_listened_for_a_lease(
 #[test]
 fn a_takeover_whose_start_fails_leaves_the_item_open_for_the_next_start() {
     on_runtime(async {
-        // One daemon, so it runs in Fence too: the vm's session is in the log, and the vm is never
+        // One daemon, so it runs in a sandbox too: the vm's session is in the log, and the vm is never
         // heard from.
         let fixture = Fixture::new(2);
         let workforce = fixture.workforce();
@@ -616,7 +616,7 @@ fn a_silent_device_is_taken_over_after_the_lease_and_stops_its_session_when_it_h
 #[test]
 fn the_device_ranked_second_waits_until_it_hears_from_the_first_and_takes_over_once_it_is_gone() {
     on_runtime(async {
-        // One daemon, so it runs in Fence too: the device ranked first is never heard from, so a claim
+        // One daemon, so it runs in a sandbox too: the device ranked first is never heard from, so a claim
         // of it could not have arrived, however long the device ranked second has waited its turn.
         let fixture = Fixture::new(2);
         let workforce = fixture.workforce();

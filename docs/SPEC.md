@@ -113,7 +113,7 @@ harnesses inherit it rather than the 256 a macOS terminal gives; it logs a warni
 | `<data>/keys/principal.token` | the principal token (section 5) |
 | `<data>/keys/device-ssh` | the device key as an OpenSSH key, for signing merges |
 | `<data>/bin/wf` | the daemon's copy of its own binary, first on the agents' `PATH` |
-| `<data>/harness/<harness>/` | the config, state and sessions of a harness agents run in Fence (section 13) |
+| `<data>/harness/<harness>/` | the config, state and sessions of a harness agents run in a sandbox command (section 13) |
 | `<data>/daemon.pid`, `<data>/daemon.log` | the daemon (`WF_LOG` sets the `tracing` filter) |
 | `$XDG_RUNTIME_DIR/workforce/daemon.sock` | the socket (else `<data>/daemon.sock`), 0600 in a 0700 directory |
 | `<wf>/principal.key` | the principal key for this workforce |
@@ -126,7 +126,7 @@ harnesses inherit it rather than the 256 a macOS terminal gives; it logs a warni
 | `<wf>/check/`, `check-logs/`, `checks-passed/` | the check worktree, logs, passes |
 | `<wf>/replay/` | the worktree in which commits are replayed on a target that moved, there only meanwhile (section 10) |
 | `<wf>/prepare-logs/` | the output of the machine config's `[prepare]` command, per session |
-| `<wf>/sandbox/`, `judges/`, `announced.json` | sandbox profiles, agent deciders, notified inbox entries |
+| `<wf>/sandbox/`, `judges/`, `announced.json` | what the sandbox command is told per run, and what it writes beside it, agent deciders, notified inbox entries |
 | `$XDG_CONFIG_HOME/workforce/config.toml` | the machine config (section 13) |
 | `.workforce.toml` in the repository | only the workforce id, committed so clones find it, or ignored where the repository should not name wf |
 
@@ -1594,10 +1594,10 @@ caches warm), one after another in the policy's order, all of them even after a 
 a shell, for its timeout at most (capped by the machine config's `[check] max_timeout`). They get the
 agents' environment without `CARGO_TARGET_DIR` (a shared target could give a false pass), the global
 git config with signing off, and `[sandbox]` of the machine config (section 13), every agent's sandbox
-without what `[agent.<name>]` adds, at submission and at the merge alike: no check runs outside the
+not that of `[agent.<name>]`, at submission and at the merge alike: no check runs outside the
 sandbox. Each run's output stays in `check-logs/<name>/`. A pass is kept per tree, command and sandbox
-on this machine, so a check does not run twice on the same tree, and runs again once `[sandbox]`
-changed. Runs of one workforce take turns in the check
+on this machine, the contents of the sandbox script included, so a check does not run twice on the
+same tree, and runs again once `[sandbox]` or its script changed. Runs of one workforce take turns in the check
 worktree: a waiting merge goes before a waiting submission, since its work is approved and every merge
 moves the target under the merges behind it; merges keep the merge queue's order, submissions the
 order they came in.
@@ -2314,7 +2314,7 @@ verdict with a note and change requests, or `retry | principal | cancel` with a 
 answer and writes the events, attributed to `@daemon` with the command's name; a command needs no key,
 session or socket. `wf hook schema` prints JSON Schema generated from the Rust types (`schemars`), from
 which bindings (a TypeScript library first) are generated; `wf hook test` runs a command on a request.
-Open: whether review commands run in Fence; progress output for long gates; whether a scheduler hook
+Open: whether review commands run in the sandbox; progress output for long gates; whether a scheduler hook
 for dispatch and turn-end decisions uses the same protocol.
 
 ### Notifications
@@ -2353,16 +2353,16 @@ the error (`<path>:<line>: <what>`, naming the key) and since when, until a read
 agent starts meanwhile, and a session an earlier daemon left live stays live, unresumed, and
 resumes once it is fixed, instead of ending `Interrupted`. It is notified with the command that was
 last read (section 12). `wf daemon start` and `restart` refuse it before anything is stopped; a daemon started
-otherwise (`wf daemon run`, or by a command that needs one) runs and shows the fault. Agents set to
-run in Fence where `fence` is not on the daemon's `PATH` are the same fault, while an agent is to
-start on the machine or a session waits to resume.
+otherwise (`wf daemon run`, or by a command that needs one) runs and shows the fault. A machine
+without `[sandbox]`, or whose sandbox command is missing or fails the probe (below), is the same kind
+of fault, while an agent is to start on the machine or a session waits to resume.
 
 | Section | Sets |
 |---|---|
-| `[sandbox]` | `kind = "fence"` (the default, also when `[sandbox]` has no `kind`) with `allow_write` and `allow_domains`, `"off"`, or `"external"` |
+| `[sandbox]` | `command`, the words of the command agents run through (with `~`, `$NAME` expanded), or `kind = "off"` or `"external"`. No default: without it no agent starts |
 | `[environment]` | `inherit` from the daemon's environment, `set` values (with `~`, `$NAME` expanded), and `not_secret`, which of these are not scrubbed |
 | `[scrub]` | `[[scrub.pattern]]` (`kind`, `regex`) and `exceptions`, on top of what is scrubbed anyway |
-| `[agent.<name>]` | more `environment` and `sandbox` for one agent |
+| `[agent.<name>]` | more `environment` for one agent, and `sandbox`, the `command` it runs through instead |
 | `[commits]` | `agent_signing`, `merge_signing` (section 10) |
 | `[check]` | `max_timeout` |
 | `[storage]` | `budget` and the rebuildable `caches` paths inside agent repositories (section 9) |
@@ -2375,77 +2375,101 @@ start on the machine or a session waits to resume.
 
 ### The agent sandbox
 
-The daemon runs every harness in **Fence**, with a profile it writes per session from Fence's `code`
-template. Without Fence installed, no session starts, and the inbox says so (above); there is no
-silent fallback. `kind = "off"` runs
-agents with the principal's privileges, and then `allow` is treated as `ask`. `kind = "external"`
-runs them without Fence too, on a machine that is a sandbox itself (a container, a virtual machine),
-and keeps `allow`.
+wf confines nothing itself. The daemon runs every harness, judge, `[prepare]` command and check through
+the **sandbox command** the principal names in the machine config, usually a script that `wf sandbox
+init` wrote for nono (the default) or Fence. How an agent is confined is thus the principal's to
+read and change, and wf says only what a session needs and what must stay out of its reach. Without a
+command, or with one that fails the probe, no session starts, and the inbox says so (above); there is
+no silent fallback. `kind = "off"` runs agents with the principal's privileges, and then `allow` is
+treated as `ask`. `kind = "external"` does so on a machine that is a sandbox itself (a container, a
+virtual machine), and keeps `allow`.
 
-* **Write:** the session's directory (its own repository, whole: `.git` included), temporary files,
-  the daemon's socket, the directory of the session's harness in wf's data directory
-  (`<data>/harness/<harness>`), and `allow_write`. Nothing else: not the principal's home, whose
-  caches and harness directories hold code the principal runs later, outside the sandbox (`npx` runs
-  packages from `~/.npm/_npx`, `~/.bun/bin` is on the principal's `PATH`, `~/.cache` holds e.g.
-  pre-commit's hook repositories, a harness runs the hooks and MCP servers of its settings), and no
-  other part of `<data>` (`bin/wf`, `keys`, `daemon.*`, the other harnesses' directories, the
-  repositories of other items). The principal's repository is read-only. Not `.env*` or key files
-  (`*.pem`, `*.p12`, `*.pfx`) below the session's directory and temporary files, nor below the
-  directories Fence allows writing to itself (`~/.npm/_logs`, `~/.fence/debug`). What `allow_write`
-  names and the harness's directory are writable whole: Fence writes every deny after every allow
-  and the last rule wins, so a deny there would keep cargo from unpacking a crate that ships `.pem`
-  test fixtures into a `CARGO_HOME` the principal allows.
-* **Harnesses:** the harness wf starts keeps its config, state and sessions in
-  `<data>/harness/<harness>`, shared by the agents of the machine, through its own variable:
-  `CLAUDE_CONFIG_DIR` (Claude Code), `CODEX_HOME` (Codex), `GEMINI_CLI_HOME` (Gemini CLI), and
-  `XDG_DATA_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` below it (OpenCode). The principal's
-  settings, instructions, skills and MCP servers of the harness do not apply to agents; what one
-  agent writes into the shared settings (a hook, an MCP server) runs in the sessions of the others,
-  in the sandbox. The daemon sets `WF_DATA_DIR` in sessions, so that `wf` finds the data directory
-  whatever `XDG_DATA_HOME` the harness has. On macOS Claude Code also gets
-  `CLAUDE_SECURESTORAGE_CONFIG_DIR` empty, with which it keeps using the keychain item of the
-  principal's login; the variable is not documented by Claude Code. Every other login is not found
-  from wf's directory (Claude Code on Linux, Codex, Gemini CLI, OpenCode's OAuth providers): the
-  principal inherits an API key or token (`CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_API_KEY`,
-  `GEMINI_API_KEY`, a provider's key), or sets the harness's variable to their own directory and
-  adds it to `allow_write`. A harness that reports at start that it needs a login ends the session
-  with an error that names both, unless the machine config already moves the harness's directory.
-* **Caches:** wf sets none. The tools an agent runs (cargo, npm, bun, uv, pre-commit) cannot write
-  their caches in the principal's home; the principal gives agents caches of their own through
-  `[environment] set` and `allow_write`, apart from the principal's own caches.
-* **Network:** model APIs, git hosts and package registries, plus `allow_domains`; cloud metadata and
-  telemetry are denied. Local binding and outbound connections to local ports stay allowed, as
-  tests bind and reach local ports; on macOS a local service that trusts any local caller is
-  reachable from the sandbox. On Linux the sandbox has a loopback of its own, so only what runs
-  inside it is reachable.
-* **Nix:** `/nix/store` is readable and what is in it runs, but it is never writable; on Linux Fence
-  runs nothing there by itself.
-* **Commands denied:** pushing and merging with git (`reset`, `clean`, `checkout --` and `rebase` only change the agent's own repository), publishing packages, `sudo`,
-  and `gh` commands that change anything. Fence's own defaults stay, but `chroot` is blocked only
-  where it has a binary of its own: where coreutils is one binary, `cat` and the rest would go with it.
-* **Always denied, whatever the config adds:**
-  * reading or writing the device key, principal keys, the principal token and the machine config,
-    with which an agent could sign as the device or the principal, have the daemon act for the
-    principal, or turn its sandbox off;
-  * writing git's own config (`~/.config/git`), with which git would run the agent's code outside
-    the sandbox, also when `allow_write` names a directory above it;
-  * reading SSH and GPG keys and the credentials of clouds, registries and docker.
+**The handover.** The command is started in the session's directory with the argv of the process
+appended. It passes on stdio, the environment and the exit code, keeps absolute paths as they are, and
+leaves nothing running once its process group is killed. `WF_SANDBOX_ACCESS` names a JSON file with
+absolute paths, written anew for each run:
+
+| Field | What |
+|---|---|
+| `directory` | the session's directory (its own repository, whole: `.git` included), writable |
+| `write` | writable too: the directory of the session's harness in wf's data directory |
+| `read` | readable: `<data>/bin`, the git objects the repository borrows, git's global config, and the log the output of a check goes to |
+| `deny.read_write` | neither read nor written, whatever the principal allows: the device key, principal keys, the principal token and the directory of the machine config, with which an agent could sign as the device or the principal, have the daemon act for the principal, or turn its sandbox off |
+| `deny.write` | not written: the sandbox script wherever it is, and git's global config, with which git would run the agent's code outside the sandbox |
+| `sockets` | the daemon's socket |
+
+In a denied path `*` stands for any one name, as for the principal keys of all workforces. Paths that
+are links are denied both as written and where they lead. The command may write files of its own
+beside the access file. A process that has the variable is in a sandbox, by which tests that need
+more skip themselves.
+
+**The probe.** Before anything runs in a command, and again when its words, the contents of the files
+among them or the harness changed, the daemon runs `wf sandbox probe-inside` through it. It has to
+write its directory and its harness's, connect to the daemon, `fstat` its output (without which Python
+prints nothing and Node aborts), have the output arrive in a log and its exit code come back; it must
+not read a file in `<data>/keys`, write next to its directory, or connect to another Unix socket. A
+direct connection past any proxy is tried and only reported. A command that failed is tried again after
+20 s, as what it needs may be installed meanwhile. The type of a sandbox command is only made by the
+probe, so no code path starts a process in one that did not pass. The probe finds a command that is
+not set up right; it does not prove that the sandbox holds.
+
+**What a template lets agents do** (`wf sandbox init`, `crates/wf-daemon/src/sandbox/templates`):
+
+* **Write:** what the access file says, temporary files, and what the principal adds at the top of the
+  script. Nothing else: not the principal's home, whose caches and harness directories hold code the
+  principal runs later, outside the sandbox (`npx` runs packages from `~/.npm/_npx`, `~/.bun/bin` is on
+  the principal's `PATH`, `~/.cache` holds e.g. pre-commit's hook repositories, a harness runs the hooks
+  and MCP servers of its settings), and no other part of `<data>`. The principal's repository is not
+  writable. In Fence on macOS, `.env*` and key files (`*.pem`, `*.p12`, `*.pfx`) below the session's
+  directory and temporary files are not writable either.
+* **Read:** nono, system files, tool chains and what is allowed; Fence, everything but SSH and GPG keys
+  and the credentials of clouds, registries and docker.
+* **Network:** model APIs, git hosts, package registries and the domains the principal adds. Tests bind
+  and reach local ports; on macOS a local service that trusts any local caller is reachable from the
+  sandbox. On Linux nono gives agents a localhost and a `/tmp` of their own where the machine lets it
+  (`isolate` in the script), and otherwise ports 1024 to 65535 of the shared one.
+* **Commands:** Fence denies pushing and merging with git, publishing packages, `sudo`, and `gh`
+  commands that change anything; `chroot` only where it has a binary of its own, as where coreutils is
+  one binary `cat` would go with it. nono denies none: what holds is that no credentials are readable.
+
+**Harnesses.** The harness wf starts in a sandbox command keeps its config, state and sessions in
+`<data>/harness/<harness>`, shared by the agents of the machine, through its own variable:
+`CLAUDE_CONFIG_DIR` (Claude Code), `CODEX_HOME` (Codex), `GEMINI_CLI_HOME` (Gemini CLI), and
+`XDG_DATA_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` below it (OpenCode). The principal's
+settings, instructions, skills and MCP servers of the harness do not apply to agents; what one agent
+writes into the shared settings (a hook, an MCP server) runs in the sessions of the others, in the
+sandbox. The daemon sets `WF_DATA_DIR` in sessions, so that `wf` finds the data directory whatever
+`XDG_DATA_HOME` the harness has. On macOS Claude Code also gets `CLAUDE_SECURESTORAGE_CONFIG_DIR`
+empty, with which it keeps using the keychain item of the principal's login, if the sandbox lets it
+read the keychain; the variable is not documented by Claude Code. Every other login is not found
+from wf's directory (Claude Code on Linux, Codex, Gemini CLI, OpenCode's OAuth providers): the
+principal inherits an API key or token (`CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_API_KEY`,
+`GEMINI_API_KEY`, a provider's key), or sets the harness's variable to their own directory and has
+the sandbox let agents write it. A harness that reports at start that it needs a login ends the
+session with an error that names both, unless the machine config already moves the harness's
+directory.
+
+**Caches.** wf sets none. The tools an agent runs (cargo, npm, bun, uv, pre-commit) cannot write
+their caches in the principal's home; the principal gives agents caches of their own through
+`[environment] set` and the sandbox script, apart from the principal's own caches.
 
 `wf` in a session reads no key: the daemon signs what it writes.
 
-**Remaining gaps:** what the principal adds to `allow_write` can hold code they run later, outside
-the sandbox: their own directory of a harness, given to agents for their login, holds its settings
-with hooks and MCP servers; a cache the principal's own tools read holds what an agent put there.
-Which of these agents need is the principal's call, not a default. On Linux, Fence ignores the deny
-of key files below a directory, and does not restrict Unix sockets: an agent reaches those outside
-`/tmp` that the principal's account can, such as Docker's, which leads out of the sandbox.
+**Remaining gaps:** what the principal lets agents write can hold code they run later, outside the
+sandbox: their own directory of a harness, given to agents for their login, holds its settings with
+hooks and MCP servers; a cache the principal's own tools read holds what an agent put there. Which of
+these agents need is the principal's call, not a default. The macOS login keychain, which Claude Code
+keeps its login in, holds the secrets of other programs too, so nono's template does not let agents
+read it by default; Fence does. On Linux, Fence restricts no Unix sockets, so that an agent reaches
+Docker or the user's systemd, which leads out of the sandbox and to wf's keys: it fails the probe
+there. In nono on Linux an agent can signal the principal's processes, the daemon included.
 
 **What can outlive a session** (section 9): its processes are found by the mark in their
 environment, and on macOS an orphan of an Apple program by its directory, so
 
 * on Linux, a process that cleared its environment (`env -i`) escapes, and so does one started
   through something outside the session, such as `systemd-run --user` (on Linux a cgroup per
-  session would be a mark nothing escapes; Fence's bubblewrap could carry it);
+  session would be a mark nothing escapes);
 * on macOS, an orphaned Apple program whose working directory is outside the session's directory
   escapes, such as one in a worktree the agent added elsewhere (4 of the 16 `yes` of 2026-10-21
   ran in `/private/tmp/wf-main-compare`) or in `mkdir /tmp/x && cd /tmp/x && yes &`, as does one
@@ -2465,13 +2489,13 @@ the daemon never packs or prunes it itself; the principal's own git does as it a
 
 An agent's environment is only: what wf sets (`WF_SESSION`, `WF_SESSION_TOKEN`, `WF_WORKFORCE`,
 `WF_DATA_DIR`, `WF_DAEMON_SOCKET`, `PATH` with `<data>/bin` first, `GIT_AUTHOR_NAME`, `GIT_COMMITTER_NAME`, signing
-through `GIT_CONFIG_*`, and in Fence the variables that give the harness its directory); what every program expects (`HOME`, `USER`, `LOGNAME`,
+through `GIT_CONFIG_*`, and with a sandbox command the variables that give the harness its directory); what every program expects (`HOME`, `USER`, `LOGNAME`,
 `SHELL`, `TMPDIR`, `LANG`, `LC_ALL`, `LC_CTYPE`, `XDG_*_HOME`); and what the machine config inherits or sets, for
 all agents or one (the agent's value wins). wf's own variables cannot be set or inherited there; the
 variables of the harness's directory can, and replace wf's, whether set or inherited (an inherited
 one the daemon does not have is then unset, and the harness uses its default), which is how the
 principal hands an agent their own login. A variable allows nothing in the sandbox by itself: a
-directory to write to also goes in `allow_write`.
+directory to write to also goes in the sandbox script.
 
 `wf` in a session finds the data directory through `WF_DATA_DIR` and the daemon that started it
 through `WF_DAEMON_SOCKET`, wherever its socket is (`$XDG_RUNTIME_DIR/workforce/daemon.sock` when

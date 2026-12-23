@@ -85,8 +85,8 @@ in each machine's config, not in the policy:
 | Preset | Tasks reviewed by | Sandbox | Also needs |
 |---|---|---|---|
 | `barebones` | no one (`none`) | the machine's own: `[sandbox] kind = "external"` | |
-| `simple` | you (`manual`); the default policy | Fence, the default | |
-| `automated` | an agent (`standard`) | Fence, the default | an agent with `review` and `strong-model` |
+| `simple` | you (`manual`); the default policy | a command, as `wf sandbox init` sets up | |
+| `automated` | an agent (`standard`) | a command, as `wf sandbox init` sets up | an agent with `review` and `strong-model` |
 
 ```sh
 wf policy preset automated > policy.toml
