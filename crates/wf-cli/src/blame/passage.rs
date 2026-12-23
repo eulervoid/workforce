@@ -9,7 +9,7 @@ use anyhow::bail;
 use jiff::Timestamp;
 use wf_core::session::{ChangedFile, GitOid};
 
-use crate::transcript::{Block, Reader, Thinking, Transcript, call_line};
+use crate::transcript::{Block, Prompter, Reader, Thinking, Transcript, call_line};
 
 /// A transcript read to its end, with where its snapshots are.
 pub(crate) struct ReadTranscript {
@@ -192,7 +192,9 @@ impl ReadTranscript {
         let blocks = self.transcript.blocks();
         let end = blocks[block..]
             .iter()
-            .position(|block| matches!(block, Block::Prompt { .. }))
+            .position(
+                |block| matches!(block, Block::Prompt { by, .. } if *by != Prompter::WfDuringTurn),
+            )
             .map_or(blocks.len(), |prompt| block + prompt);
         self.start(block)..end
     }
@@ -326,5 +328,36 @@ mod tests {
         assert!(matches!(&opened[0], Block::Prose { text, .. } if text == "Hm."));
         assert!(matches!(opened.last(), Some(Block::Footer { .. })));
         assert!(transcript.blocks_from("4").is_err());
+    }
+
+    #[test]
+    fn a_prompt_during_a_turn_does_not_end_the_rest_of_it() {
+        let further = json!({
+            "id": 2, "method": "session/prompt",
+            "params": {"sessionId": "one", "prompt": [{"type": "text", "text": "a new plan"}]},
+        });
+        let transcript = read(&[
+            prompt("the brief"),
+            say("agent_message_chunk", "First."),
+            call("1", "Write a.rs"),
+            snapshot('1', '0'),
+            ("to_agent", further),
+            (
+                "from_agent",
+                json!({"id": 2, "result": {"messageId": "u2"}}),
+            ),
+            say("agent_message_chunk", "Changed."),
+            update(
+                json!({"sessionUpdate": "state_update", "state": "idle", "stopReason": "end_turn"}),
+            ),
+            prompt("go on"),
+        ]);
+        let opened = transcript.blocks_from("11").unwrap();
+        assert!(matches!(opened.last(), Some(Block::Footer { .. })));
+        assert!(
+            opened
+                .iter()
+                .any(|block| matches!(block, Block::Prose { text, .. } if text == "Changed."))
+        );
     }
 }
