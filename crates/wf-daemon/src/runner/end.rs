@@ -273,10 +273,16 @@ impl Daemon {
                 self.snapshot_work(workforce, loaded, item, session, point)
                     .await;
             }
+            // Not once the harness has closed, though a stop lets it run until then: the end lets
+            // the next session into the same repository, whose changes are not this one's. The
+            // note is the daemon's or the principal's, so it shows no work.
+            (SessionRole::Work, SessionEnd::Interruption(_)) => {
+                self.snapshot_interrupted(workforce, loaded, item, session, SnapshotPoint::TurnEnd)
+                    .await;
+            }
             (
                 SessionRole::Work,
-                SessionEnd::Finish(Finish::Reviewed | Finish::Supervised | Finish::Diagnosed)
-                | SessionEnd::Interruption(_),
+                SessionEnd::Finish(Finish::Reviewed | Finish::Supervised | Finish::Diagnosed),
             )
             | (SessionRole::Review { .. } | SessionRole::Supervise | SessionRole::Diagnose, _) => {}
         }

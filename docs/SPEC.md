@@ -1645,7 +1645,13 @@ was when it was written.
     submission or release is one, and its snapshot is taken before the end is written;
   * the **end of a turn**, which is also where a session parks on a blocker. A submission or release
     without a note counts as the end of the last turn: its snapshot, too, is taken before the end is
-    written.
+    written. So does any interruption (a stop, no time left, a failure of the harness or the machine,
+    a lost claim, or a session an earlier daemon left that cannot be resumed) once the agent was
+    prompted. On a stop the harness still runs then, and what it changes until it closes is in no
+    snapshot of the session: once the end is written, the next session may work in the same
+    repository. A session that another device took over takes its last snapshot when its own device
+    hears of it, before the harness is stopped, at the comment that names its last head if it
+    writes one.
 * **How:** in the task's snapshot repository, `<wf>/snapshots/<task>`, a bare repository of the
   daemon's own whose alternates point at `<wf>/git/objects`, git runs with `--work-tree=<agent
   repository>` and an index of the session's own (`<wf>/snapshots/<task>/<session>.index`, kept
@@ -2334,7 +2340,8 @@ prose are not found; the guide says so.
     turn after which no cost came counts in `turns_without_cost`, so stats can say for how many
     turns the cost is known.
   * **Turn time**, from each prompt to its end: the time the agent worked, apart from the
-    session's wall clock. A turn left without an end ends at the last line of its connection.
+    session's wall clock. A turn left without an end ends at the last line of its
+    connection that is no snapshot, as the next daemon may take one long after (section 10).
   * **Tool calls**, and those that ended `failed` or were denied.
   * **Tool time**, written as a `SessionTime` from the same pass and with the same `counting`: each
     tool call, a subagent's too, runs from the first line of its id that brings its whole input

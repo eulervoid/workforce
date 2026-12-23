@@ -220,6 +220,28 @@ fn an_error_ends_its_turn_without_tokens_and_a_denied_call_failed() {
 }
 
 #[test]
+fn a_turn_left_open_does_not_last_until_the_snapshot_the_next_daemon_took() {
+    let mut lines = initialize(0, "claude").to_vec();
+    lines.push(prompt(1_000, "1"));
+    lines.push(update(
+        1_100,
+        json!({"sessionUpdate": "tool_call", "toolCallId": "a", "status": "pending"}),
+    ));
+    lines.push(update(
+        1_500,
+        json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "hm"}}),
+    ));
+    lines.push(entry(
+        9_000_000,
+        Direction::Wf,
+        json!({"snapshot": "0".repeat(40), "at": "turn_end", "left_out": []}),
+    ));
+    let counted = count(&lines);
+    assert_eq!(counted.usage.turn_time_ms, 500);
+    assert_eq!(counted.tool_time.total_ms, 400);
+}
+
+#[test]
 fn a_usage_update_reads_the_context_and_the_cost() {
     let update = json!({"sessionUpdate": "usage_update", "used": 68620, "size": 1000000, "cost": {"amount": 0.0014, "currency": "USD"}});
     assert_eq!(

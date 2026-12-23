@@ -1517,6 +1517,85 @@ async fn the_note_of_a_submission_or_release_shows_the_work_the_session_ended_wi
     }
 }
 
+/// Edits without committing.
+const EDITS: &str = "sh echo hi > hello.txt\n";
+
+/// Starts a session whose script begins with [`EDITS`] and waits until its edit is made.
+async fn start_editing(world: &World) -> String {
+    let item = world.wf.add(&["--title", "Interrupted"]);
+    let session = start_session(world, &item);
+    world
+        .wait("the edit", |world| {
+            let path = world
+                .wf
+                .command(&["task", "path", short(&item)])
+                .output()
+                .unwrap();
+            let repository = PathBuf::from(String::from_utf8(path.stdout).unwrap().trim());
+            std::fs::read_to_string(repository.join("hello.txt")).is_ok_and(|text| text == "hi\n")
+        })
+        .await;
+    session
+}
+
+/// Asserts that the only snapshot of `world` is one at the end of a turn that has the edit.
+fn assert_the_edit_is_in_a_snapshot(world: &World) {
+    let snapshots = recorded_snapshots(world);
+    let [snapshot] = snapshots.as_slice() else {
+        panic!("one snapshot, at the end: {snapshots:?}");
+    };
+    assert_eq!(snapshot["at"], "turn_end");
+    assert_eq!(
+        snapshot["changes"]["files"],
+        serde_json::json!([{"path": "hello.txt", "change": "added", "added": 1, "removed": 0}])
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn work_since_the_last_snapshot_is_in_one_when_the_principal_stops_the_session() {
+    let world = World::new(&format!("{EDITS}hang\n")).await;
+    let session = start_editing(&world).await;
+    world.wf.run(&["session", "stop", short(&session)]);
+    assert_eq!(world.ended_session().await["status"], "cancelled");
+    assert_the_edit_is_in_a_snapshot(&world);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn work_since_the_last_snapshot_is_in_one_when_the_harness_fails() {
+    let world = World::new(&format!("{EDITS}crash\n")).await;
+    let item = world.wf.add(&["--title", "Interrupted"]);
+    start_session(&world, &item);
+    assert_eq!(world.ended_session().await["status"], "failed");
+    assert_the_edit_is_in_a_snapshot(&world);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn work_a_stopped_daemon_left_is_in_a_snapshot_when_the_next_one_cannot_resume_its_session() {
+    let script = format!("{EDITS}hang\n");
+    let mut setup = World::without_daemon(&[("coder", script.as_str())]);
+    setup.reopens = "";
+    let mut world = setup.start_daemon().await;
+    // In v2 the fake agent always offers to resume.
+    world.machine_config("[acp]\nprotocol = \"v1\"\n");
+    start_editing(&world).await;
+    world.halt().await;
+    assert_eq!(recorded_snapshots(&world), Vec::<Value>::new());
+    world.start_again().await;
+    assert_eq!(world.ended_session().await["status"], "interrupted");
+    assert_the_edit_is_in_a_snapshot(&world);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_whose_agent_was_never_prompted_has_no_snapshot() {
+    let world = World::new("unstartable\n").await;
+    let item = world
+        .wf
+        .add(&["--title", "Unreachable", "--recovery", "none"]);
+    start_session(&world, &item);
+    assert_eq!(world.ended_session().await["status"], "harness_unreachable");
+    assert_eq!(recorded_snapshots(&world), Vec::<Value>::new());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_snapshots_of_an_item_stay_after_its_agent_repository_is_removed_on_the_merge() {
     let script = "\
