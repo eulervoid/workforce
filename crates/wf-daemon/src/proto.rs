@@ -105,8 +105,9 @@ pub enum Request {
 ///
 /// A connection that acts for a session makes calls in the session's workforce only: the reads
 /// (`State`, `Event`, `Events`, `ItemEvents`, `AgentEvents`, `Presence`, `Permissions`,
-/// `MachineFaults`, `Merges`, `CacheUsage`, `FollowTranscript`, `SnapshotChanges`), `Author`, `SyncNow` and `EndSession`. `EndSession` is for
-/// sessions only; the other calls are for the principal only.
+/// `MachineFaults`, `Merges`, `CacheUsage`, `FollowTranscript`, `SnapshotChanges`), `Author`,
+/// `SyncNow` and `EndSession`. `EndSession` is for sessions only; the other calls are for the
+/// principal only.
 #[derive(Serialize, Deserialize)]
 pub enum Call {
     /// The [`wf_core::state::State`]: to read, not to take in events, because its
@@ -201,13 +202,13 @@ pub enum Call {
     /// The commits the log names that this device has not got yet, which what waits for them
     /// (a session, a review, a merge) waits for; answered with a `Vec<AwaitedCommit>`.
     AwaitedCommits,
-    /// Follows the transcript of a session of another device for a while: the daemon keeps a copy of it at [`DataDir::transcript_copy`](crate::DataDir::transcript_copy)
-    /// up to date while this is called again within some seconds. Answered with a
-    /// [`TranscriptCopy`].
+    /// Follows the transcript of a session of another device for a while: the daemon keeps a copy
+    /// of it at [`DataDir::transcript_copy`](crate::DataDir::transcript_copy) up to date while this
+    /// is called again within some seconds. Answered with a [`TranscriptCopy`].
     FollowTranscript(SessionId),
     /// What the snapshot `snapshot` of `session` changed against `against`, the snapshot before it
-    /// or the commit the session started on, as the device of the session has it;
-    /// answered with a [`ChangesDiff`].
+    /// or the commit the session started on, as the device of the session has it; answered
+    /// with a [`ChangesDiff`].
     SnapshotChanges {
         item: TaskId,
         session: SessionId,

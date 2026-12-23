@@ -209,3 +209,113 @@ fn said(block: &Block) -> Option<Said> {
         | Block::Subagent { .. } => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    use serde_json::{Value, json};
+    use wf_core::session::FileChange;
+
+    use super::*;
+
+    fn update(update: Value) -> (&'static str, Value) {
+        let params = json!({"sessionId": "one", "update": update});
+        (
+            "from_agent",
+            json!({"method": "session/update", "params": params}),
+        )
+    }
+
+    fn say(kind: &str, text: &str) -> (&'static str, Value) {
+        update(json!({"sessionUpdate": kind, "content": {"type": "text", "text": text}}))
+    }
+
+    fn call(id: &str, title: &str) -> (&'static str, Value) {
+        update(json!({
+            "sessionUpdate": "tool_call", "toolCallId": id, "title": title, "kind": "edit",
+            "status": "completed",
+        }))
+    }
+
+    fn snapshot(tree: char, against: char) -> (&'static str, Value) {
+        let id = |digit: char| digit.to_string().repeat(40);
+        let files = json!([{"path": "a.rs", "change": "modified", "added": 1, "removed": 0}]);
+        (
+            "wf",
+            json!({
+                "snapshot": id(tree), "at": "block", "left_out": ["big.bin"],
+                "changes": {"against": id(against), "files": files},
+            }),
+        )
+    }
+
+    fn prompt(text: &str) -> (&'static str, Value) {
+        let params = json!({"sessionId": "one", "prompt": [{"type": "text", "text": text}]});
+        (
+            "to_agent",
+            json!({"id": 1, "method": "session/prompt", "params": params}),
+        )
+    }
+
+    fn read(entries: &[(&str, Value)]) -> ReadTranscript {
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        for (direction, message) in entries {
+            let at = "2026-11-03T12:00:00Z";
+            let entry = json!({"at": at, "direction": direction, "message": message});
+            writeln!(file, "{entry}").unwrap();
+        }
+        ReadTranscript::open(file.path()).unwrap()
+    }
+
+    fn texts(said: &[Said]) -> Vec<&str> {
+        said.iter().map(|said| said.text.as_str()).collect()
+    }
+
+    #[test]
+    fn a_passage_is_a_block_of_calls_with_what_the_agent_said_around_it() {
+        let transcript = read(&[
+            prompt("the brief"),
+            say("agent_message_chunk", "First."),
+            call("1", "Write a.rs"),
+            snapshot('1', '0'),
+            say("agent_thought_chunk", "Hm."),
+            say("agent_message_chunk", "Second."),
+            call("2", "Edit a.rs"),
+            snapshot('2', '1'),
+            call("3", "Edit it more"),
+            snapshot('3', '2'),
+            say("agent_message_chunk", "Done."),
+            (
+                "from_agent",
+                json!({"id": 1, "result": {"stopReason": "end_turn"}}),
+            ),
+            prompt("go on"),
+            say("agent_message_chunk", "Later."),
+        ]);
+        let passages: Vec<Passage> = transcript
+            .changes()
+            .map(|changed| transcript.passage(changed))
+            .collect();
+        let [first, second, third] = &passages[..] else {
+            panic!("three blocks changed files");
+        };
+        assert_eq!(texts(&first.before), ["First."]);
+        assert_eq!(first.calls.len(), 1);
+        assert!(first.calls[0].contains("Write a.rs"), "{:?}", first.calls);
+        assert_eq!(first.files[0].change, FileChange::Modified);
+        assert_eq!(texts(&first.after), ["Hm.", "Second."]);
+        assert_eq!(texts(&second.before), ["Hm.", "Second."]);
+        assert!(second.after.is_empty(), "calls follow right away");
+        // Without text of its own, it shows what the agent said last, and only its own call.
+        assert_eq!(texts(&third.before), ["Hm.", "Second."]);
+        assert_eq!(third.calls.len(), 1);
+        assert_eq!(texts(&third.after), ["Done."]);
+
+        assert!(transcript.left_out("big.bin") && !transcript.left_out("a.rs"));
+        let opened = transcript.blocks_from("22").unwrap();
+        assert!(matches!(&opened[0], Block::Prose { text, .. } if text == "Hm."));
+        assert!(matches!(opened.last(), Some(Block::Footer { .. })));
+        assert!(transcript.blocks_from("4").is_err());
+    }
+}
