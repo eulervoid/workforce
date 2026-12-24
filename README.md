@@ -71,7 +71,7 @@ you are @ada
 merged work comes into this checkout with `git pull` and your commits go out with `git push`: wf/main
 ...
 defined agent cecilia; this device runs it, `wf device edit --agent` changes that
-the daemon runs (pid 48213); it logs to /Users/ada/.local/share/workforce/daemon.log
+the daemon runs (pid 48213); it logs to /Users/ada/.local/share/workforce/daemon.log, shown by `wf daemon log`
 ```
 
 You are `@ada`, the **principal**: the person the agents work for. `wf init` writes

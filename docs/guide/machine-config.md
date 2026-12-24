@@ -77,7 +77,7 @@ wf sandbox check                 # tries the sandbox out again
 ```
 
 It writes a script, `~/.config/workforce/sandbox/nono`, names it in the machine config, and tries it
-out. A script that is there and differs is kept, unless you pass `--force`.
+out. If a script is there and differs, it changes nothing and says so, unless you pass `--force`.
 
 ```toml
 [sandbox]
@@ -87,8 +87,8 @@ command = ["~/.config/workforce/sandbox/nono"]
 The script needs nono 0.84.0 or later and [jq](https://jqlang.org), both on the daemon's `PATH`. In
 it, an agent may:
 
-* write in its own repository and temporary files, and talk to the daemon (your repository is
-  read-only to it, or not readable at all);
+* write in its own repository and temporary files, and talk to the daemon (your own checkout is
+  not readable to it, unless you allow it);
 * write the config, state and sessions of its harness, which wf keeps in
   `~/.local/share/workforce/harness/<harness>` instead of your `~/.claude`, `~/.codex` and so on;
 * reach model APIs, git hosts and package registries.
@@ -287,7 +287,7 @@ set = { CARGO_TARGET_DIR = "~/.cache/workforce/target" }
 Values under `set` are expanded when the config is read: `~`, `$NAME` and `${NAME}` come from the
 daemon's environment, and `$$` is a literal `$`. A variable that is not set is an error. A relative
 path is relative to the agent's directory, its repository. wf's own variables (`PATH`, `WF_*`,
-`GIT_AUTHOR_NAME`, `GIT_COMMITTER_NAME`, `GIT_CONFIG_*`) cannot be set or inherited here; the
+`GIT_AUTHOR_NAME`, `GIT_COMMITTER_NAME`, `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_*`, `GIT_CONFIG_VALUE_*`) cannot be set or inherited here; the
 variables of a harness's directory can, and replace wf's: with your value under `set`, or under
 `inherit` with the daemon's, or none when the daemon has none, so the harness uses its default.
 
@@ -404,7 +404,8 @@ A shared build cache mixes the builds of different branches; one in each reposit
 `target`, without `CARGO_TARGET_DIR`) does not, but each takes its own space, also while its item
 waits in review. With a budget, the daemon keeps the caches in the repositories under it: when a session
 ends and when the daemon starts, it deletes the caches of the least recently built repository that no
-session runs in, whole, until the rest fits. A cold build the next time is the only cost. Without
+session runs in, whole, until the rest fits. It measures them at most every 5 minutes, unless the disk
+is full, and the budget is that of each workforce, not of the machine. A cold build the next time is the only cost. Without
 `[storage]`, nothing is deleted. `wf status` shows what the caches take.
 
 ```toml
@@ -588,7 +589,8 @@ blocker, a review that is yours, sessions that did not finish, a comment that me
 an agent wrote, a permission request, approved work this machine could not merge, something wrong
 with the machine (such as a full disk, a lapsed login, or this file itself), a push the target lost,
 a target or origin that went its own way, a pull request that waits for you at the origin. An origin,
-or `gh`, that cannot be reached is notified only once that has lasted 5 minutes.
+or `gh`, that cannot be reached is notified only once that has lasted 5 minutes, and a target branch
+that wf's repository lacks after a minute.
 
 ```toml
 [notify]

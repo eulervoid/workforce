@@ -161,8 +161,8 @@ follow each other on their own, where one fast-forwards the other:
   a hint in `wf status` and the dashboard's header, until you commit or stash them, or run
   `git switch main && git pull`. With another branch checked out, `main` moves alone.
 * **Ahead**, your `main` has commits wf's lacks: the commands that lead to agents starting from it,
-  `wf task add`, `wf task open`, `wf session start`, and the dashboard when it starts or opens an
-  item, push it to `wf` first, as `git push wf main` would: `main: pushed 2 commits to wf`. Other
+  `wf task add`, `wf task open`, `wf bundle open`, `wf task edit` and `wf bundle edit` with `--target`,
+  `wf session start`, and the dashboard when it starts or opens an item, push it to `wf` first, as `git push wf main` would: `main: pushed 2 commits to wf`. Other
   commands warn on stderr until then, `wf status` says it first in `next:`, and the dashboard's header
   has it.
 * **Diverged**, each has commits the other lacks: nothing moves, and every command warns, as your
@@ -241,7 +241,8 @@ again.
   target, or the timeout, and resolve the blocker; the merge is checked again.
 * **The disk was full while it ran:** that says nothing of the work, so nobody is sent back and it
   does not count as a failed run. `wf inbox` says that the disk is full; the checks run again once
-  there is space, at submission as well as at the merge.
+  there is space, at submission as well as at the merge. At submission the agent is told after the third
+  such run, as its own work may be what fills the disk, and submits again.
 * **It keeps failing:** after two failed runs, at submission or merge, since you last acted on the
   item, the next failure is a blocker for you instead of going back to the agent.
 

@@ -247,7 +247,7 @@ connection may start relayed and become direct a moment later, so a single `wf s
 daemon can say `relayed` for a machine that can be reached directly.
 
 Devices find each other through iroh, with the public relays and address lookup of n0. `--relay
-<url>` on `wf daemon start`, `wf sync`, `wf join` and `wf fork accept` uses your own relay instead.
+<url>` on `wf daemon start`, `restart` and `run`, `wf sync`, `wf join` and `wf fork accept` uses your own relay instead.
 
 ## Seeing the work of another machine
 
@@ -291,8 +291,8 @@ The daemon raises its soft open-file limit to the hard limit (at most 65536) as 
 sessions and checks inherit it, so a daemon started from a macOS terminal does not keep its 256.
 
 While the daemon runs it owns the store: `wf` commands ask it instead of opening the store
-themselves. Without a daemon, commands open the store directly; agents and the dashboard need the
-daemon.
+themselves. Without a daemon, commands open the store directly; agents, the dashboard, `wf log --follow`
+and watching a session of another machine need the daemon.
 
 Agents call the copy of `wf` the daemon made when it started, so rebuilding `wf` does not change what
 running agents call; restart the daemon to give them the new one. Stopping the daemon does not end
@@ -323,6 +323,7 @@ history carry over; the lost device does not.
 ```sh
 wf fork --exclude vm             # a device by name or the start of its key, a member as @handle or by the start of their key
 wf fork --exclude laptop --new-principal   # when the lost machine held your principal key
+wf fork --exclude vm --name acme           # its name; without it, the old one and "(fork)"
 wf fork list                     # what this workforce was forked from, and the forks announced in it
 wf fork accept <id>              # on each remaining device: follow the fork
 ```
@@ -336,7 +337,8 @@ wf import backup.jsonl           # adds them to the store of their workforce, or
 
 Each line has `content`, the event readable with `jq`, and `event`, its signed encoding. The daemon
 must not run during an import. For a `store.redb` that no longer opens, move it away and import a
-backup. The keys are not part of an export: back them up yourself.
+backup. The keys are not part of an export: back them up yourself. The export of a fork cannot be
+imported yet.
 
 ## Moving to a new event version
 

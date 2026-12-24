@@ -46,7 +46,8 @@ can run in parallel, need a different review level or different capabilities.
 `--remove-requires`, `--review default`, `--no-target` and so on).
 
 Tasks, like every item, are named by the start of their id, as `#k3f7ab` (`k3f7` is enough while it
-is unique). Every command that takes one offers a picker at a terminal when you leave it out.
+is unique). Most commands that take one offer a picker at a terminal when you leave it out; `wf task
+check`, `wf inbox read` and `wf mentions read` need it.
 
 ### A branch other than `main`
 
@@ -205,8 +206,11 @@ wf task edit a8c2 --no-bundle                                        # and out a
 wf bundle open k3f7 --note "the plan is written"                     # release its tasks at once
 wf bundle list                                                       # the bundles and their progress
 wf bundle show k3f7                                                  # its tasks, comments and history
+wf bundle edit k3f7 --priority P0                                    # or in the editor, without flags
 wf bundle done k3f7                                                  # or draft, cancel
 wf bundle archive k3f7                                               # once done or cancelled
+wf bundle list --archived                                            # those too
+wf bundle unarchive k3f7                                             # bring it back
 ```
 
 An agent can create a bundle only as a draft. It waits in your `wf inbox` as `draft`, one entry for

@@ -148,7 +148,7 @@ Naming, idiom and readability against AGENTS.md.
     { name = "security", requires = ["review", "strong-model"], instructions = """
 Injection, sandbox escapes, secrets in logs, unchecked input from peers.
 """ },
-    { requires = ["review", "strong-model"] },
+    { name = "general", requires = ["review", "strong-model"] },
   ],
   "principal",
 ]
@@ -161,7 +161,7 @@ reviewer requesting changes sends the work back; your approval satisfies the who
 
 The daemon starts one session for each step of the entry, so this level needs three agents that can
 review; the others finish their reviews after one asked for changes, and their approvals count for
-nothing. `wf task show` says `awaiting security, style; general approved`, and `wf status` names the
+nothing. `wf task show` says, say, `awaiting style, security; general approved`, and `wf status` names the
 steps no agent can take. See [steps at once](review-and-merge.md#steps-at-once).
 
 ### Limiting the rounds

@@ -6,7 +6,7 @@ Plain `wf` at a terminal opens the dashboard. It is meant to stay open, for exam
 your editor: it shows what waits on you, who works on what, and lets you answer right there. It
 follows the daemon and refreshes twice a second. When no daemon runs, it starts one as `wf daemon
 start` does and says so in its status line, "started the daemon (pid 48213); it logs to
-…/daemon.log". That daemon runs on after you close the dashboard, until `wf daemon stop`.
+…/daemon.log; `wf daemon stop` stops it". That daemon runs on after you close the dashboard, until `wf daemon stop`.
 
 ```sh
 wf                   # the dashboard
@@ -23,7 +23,7 @@ Piped, plain `wf` prints the help instead; `wf log --follow` prints the event st
 ▸? coder on #k3j1 wants: rm -rf target        a / d
  ⧗ #x7k2 blocker from coder
    "Should the span live on ParseError or Loc…"
- ◎ #ab4c review 3e8a1c  +84 −12
+ ◎ #ab4c review 3e8a1c  Archive by category
 
  MENTIONS
  @ #k3j1 from coder
@@ -51,7 +51,7 @@ Piped, plain `wf` prints the help instead; `wf log --follow` prints the event st
 
 | Tab | What it shows |
 |---|---|
-| `1 Now` | what waits on you and who works on what; its label counts what waits on you |
+| `1 Now` | what waits on you and who works on what; the line under the tabs counts what waits (`3 waiting`) |
 | `2 Items` | the live tasks and bundles |
 | `3 Agents` | this week's numbers, and each agent with its load and its live and latest sessions |
 | `4 Log` | the whole event stream, as `wf log --follow` prints it, under the date of each day |
@@ -59,11 +59,12 @@ Piped, plain `wf` prints the help instead; `wf log --follow` prints the event st
 **The Now tab** has these sections, each only while there is something in it:
 
 * **Waiting on you**: permission requests (`?`), blockers (`⧗`), reviews (`◎`), pull requests that wait
-  for you at the origin (`⇡`), and other entries of `wf inbox` (`•`).
+  for you at the origin (`⇡`), drafts and other notices about an item (`•`), and what is wrong with the
+  machine or a target (`!`).
 * **Mentions** (`@`): comments that mention you, which you have neither answered nor marked read. They
   are information, not something that holds work up.
 * **Working**: live sessions (`◆`) and parked ones (`◇`), each with what it is doing right now and how
-  much of its context it has used.
+  much of its context it has used. One on another machine shows which machine that is.
 * **Merge checks**: approved work on its way into the target branch. Each item shows the check that
   runs on its merge and for how long, or the item it waits behind. A check that failed there runs
   again on the target alone, to tell whose fault it is. `enter` opens the item, which says the same on
@@ -170,7 +171,7 @@ session that is open.
 | `1`–`4`, `tab`, `shift-tab` | switch tabs |
 | `j`/`k`, `↓`/`↑`, `g`/`G` | move, top, end (and follow a log or transcript) |
 | `pgup`/`pgdn`, `space` | a page up, down |
-| `enter`, `l`, `→` | open; on an item, its session; on a session, the diff of its item |
+| `enter`, `l`, `→` | open; on an item, its session, or its diff without one. On a session, `l` and `→` open the diff of its item, and `enter` opens or closes the entry under the cursor |
 | `esc`, `h`, `←` | go back |
 | `ctrl+o` | back to where you followed a link |
 | `ctrl+h`, `ctrl+l` | scroll the first table on screen that is wider than its view to the left, right; see [Wide tables](#wide-tables) |
@@ -194,7 +195,7 @@ session that is open.
 | `m` / `p` | move the item to another state / set its priority (pick it) |
 | `c` | comment on the item |
 | `e` | edit the item in `$EDITOR` |
-| `E` | the edit menu: state, priority, review, recovery, labels, requirements, bundle, and the text. Dependencies are not in it: `wf task link` changes them |
+| `E` | the edit menu: state, priority, review, recovery, labels, requirements, bundle, and the text. Pick with `j`/`k` and `enter`, or `1`–`9`. For labels and requirements, type to search; `enter` marks or creates what you typed, and with nothing typed applies; `esc` drops the changes. Dependencies are not in it: `wf task link` changes them |
 | `A` | archive the item, once it is done or cancelled; the footer says that `wf task unarchive` brings it back |
 | `i` | on a session or a diff: open its item |
 | `f` | on a session: the full transcript, without the abridged tool output |
@@ -204,7 +205,7 @@ session that is open.
 | `space`, `J` / `K` (or `shift ↑/↓`) | on the Items tab: mark the item under the cursor, or every item passed over; see [Changing several items](#changing-several-items) |
 | `/` | on the Log tab: filter the events |
 | `n` | on a session that ended: the session its item went on in. From a list: write a new task in `$EDITOR`; on a bundle, or on one of its tasks, while grouped by bundle, the draft starts with `bundle = "…"` |
-| `ctrl+g` | carry what you are typing in the footer to `$EDITOR` |
+| `ctrl+g` | carry the comment or answer you are typing to `$EDITOR` |
 | `q`, `ctrl+c` | quit; asks first when drafts of a review or a text not sent would be lost. A second `ctrl+c` quits |
 
 Answering a blocker posts a comment that resolves it. Requesting changes in a review writes one change
@@ -402,7 +403,7 @@ command that fixes it: `git push wf main` when yours has commits agents cannot s
 
 `wf log` prints every event of the log, verified. `wf log --follow` prints the whole log, then each
 event as it arrives, one line per thing it did under the date of its day, until you interrupt it.
-`--item <item>` keeps only the events of one item. With `--json`, `--follow` prints one JSON object per line.
+`--follow` needs the daemon. `--item <item>` keeps only the events of one item. With `--json`, `--follow` prints one JSON object per line.
 
 With `--json`, each event names its item and the item's title. A review carries its `outcome`: the
 commit it judged, the verdict and the comment that says why. A session's end carries the reason it
