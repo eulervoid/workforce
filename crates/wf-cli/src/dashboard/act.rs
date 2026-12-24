@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::num::NonZeroU32;
 
 use anyhow::{Context, anyhow, bail};
 use crossterm::clipboard::CopyToClipboard;
@@ -11,8 +12,8 @@ use tui_input::Input;
 use wf_core::autonomy::{PermissionMode, StartMode};
 use wf_core::crdt::{AddWinsSet, SetChange};
 use wf_core::event::{
-    BundleChange, BundleEdited, BundleMoved, Change, CommentKind, Commented, EventBody, ItemRef,
-    TaskEdited, TaskMoved,
+    BundleChange, BundleEdited, BundleMoved, Change, CommentKind, Commented, DeviceProfile,
+    EventBody, ItemRef, TaskEdited, TaskMoved,
 };
 use wf_core::id::{BundleId, CommentId, HashId, ItemId, SessionId, TaskId};
 use wf_core::identity::{AgentId, DeviceKey, PrincipalKey};
@@ -39,6 +40,7 @@ use crate::commands::{
     edit_in_editor, edit_until_valid, free_name, item_work, new_agent_parser, preset_priority,
     resolving, save_agent_edits, write_verdict,
 };
+use crate::devices::set_sessions_here;
 use crate::draft::{BundleDraft, Draft, NewItemDraft};
 use crate::report::{Report, advised};
 use crate::view::{BundleRefView, TargetFollowed, bundle_ref_view};
@@ -180,11 +182,19 @@ pub fn carry_out(
         }
         Effect::ChooseAgentField { agent } => Ok(Outcome::Ask(Prompt::Choose(agent_fields(
             workspace.state(),
+            workspace.device_key(),
             workspace.principal(),
             &agent,
         )?))),
         Effect::EditAgentField { agent, field } => {
-            match agent_asked(workspace.state(), workspace.principal(), &agent, field)? {
+            let device = workspace.device_key();
+            match agent_asked(
+                workspace.state(),
+                device,
+                workspace.principal(),
+                &agent,
+                field,
+            )? {
                 Some(prompt) => Ok(Outcome::Ask(prompt)),
                 None => edit_agent(workspace, terminal, agent, None, kept),
             }
@@ -198,6 +208,26 @@ pub fn carry_out(
             Ok(Outcome::Did(match changed {
                 Some(defined) => defined.said?,
                 None => "nothing changed".to_owned(),
+            }))
+        }
+        Effect::SetSessionsHere { agent, sessions } => {
+            own_agent(workspace.state(), workspace.principal(), &agent)?;
+            let written = set_sessions_here(workspace, &agent.name, sessions)?;
+            Ok(Outcome::Did(match (written, sessions) {
+                (None, _) => "nothing changed".to_owned(),
+                (Some(_), None) => format!("this device no longer runs {}", agent.name),
+                (Some(profile), Some(sessions)) => {
+                    let limit = profile.max_sessions;
+                    let limited = if limit < sessions.get() {
+                        format!(", but {limit} in all; `wf device edit --max-sessions` raises that")
+                    } else {
+                        String::new()
+                    };
+                    format!(
+                        "this device runs up to {sessions} of {} at once{limited}",
+                        agent.name
+                    )
+                }
             }))
         }
         Effect::Edit { items, field } => edit(workspace, terminal, &items, field, kept),
@@ -1484,6 +1514,7 @@ pub(super) fn agent_draft(
 /// The edit menu of `agent`: each field with what it is now.
 pub(super) fn agent_fields(
     state: &State,
+    device: DeviceKey,
     own: PrincipalKey,
     agent: &AgentId,
 ) -> anyhow::Result<Choice> {
@@ -1509,6 +1540,13 @@ pub(super) fn agent_fields(
         AgentField::Capabilities => {
             listed((definition.capabilities.iter().map(ToString::to_string)).collect())
         }
+        AgentField::SessionsHere => {
+            let profile = state.device_profile(device);
+            match profile.and_then(|profile| Some((sessions_of(profile, &agent.name)?, profile))) {
+                Some((sessions, profile)) => sessions_here(sessions, profile),
+                None => "none".to_owned(),
+            }
+        }
         AgentField::Instructions => match &definition.instructions {
             Some(text) => crate::text::cut(text.lines().next().unwrap_or_default(), 40),
             None => "none".to_owned(),
@@ -1525,6 +1563,7 @@ pub(super) fn agent_fields(
 /// instructions, which are written in `$EDITOR`.
 pub(super) fn agent_asked(
     state: &State,
+    device: DeviceKey,
     own: PrincipalKey,
     agent: &AgentId,
     field: AgentField,
@@ -1583,8 +1622,66 @@ pub(super) fn agent_asked(
                 })
                 .collect(),
         )),
+        AgentField::SessionsHere => {
+            Prompt::Choose(sessions_choice(state.device_profile(device), agent))
+        }
         AgentField::Instructions => return Ok(None),
     }))
+}
+
+/// How many sessions the device of `profile` runs of `agent` at once; `None` when it does not run
+/// it.
+fn sessions_of(profile: &DeviceProfile, agent: &AgentName) -> Option<NonZeroU32> {
+    profile.agents.get(agent).copied().and_then(NonZeroU32::new)
+}
+
+/// `up to 4`, and the limit of the device of `profile` when that is lower.
+fn sessions_here(sessions: NonZeroU32, profile: &DeviceProfile) -> String {
+    let limit = profile.max_sessions;
+    if limit < sessions.get() {
+        format!("up to {sessions} (this device: {limit} in all)")
+    } else {
+        format!("up to {sessions}")
+    }
+}
+
+/// At least this many sessions are offered, as the limit of the device can be raised later.
+const SESSIONS_OFFERED: u32 = 8;
+
+/// No list of sessions is longer than this, whatever the limit of the device is.
+const MOST_SESSIONS_OFFERED: u32 = 64;
+
+/// How many sessions of `agent` the device of `profile` can run, starting on how many it does. A
+/// device without a profile runs one session at once, as `wf device edit` starts it.
+fn sessions_choice(profile: Option<&DeviceProfile>, agent: &AgentId) -> Choice {
+    let current = profile.and_then(|profile| sessions_of(profile, &agent.name));
+    let limit = profile.map_or(1, |profile| profile.max_sessions);
+    let offered = limit.clamp(SESSIONS_OFFERED, MOST_SESSIONS_OFFERED);
+    let more = current.filter(|current| current.get() > offered);
+    let options: Vec<(Option<NonZeroU32>, String)> = [(None, "none".to_owned())]
+        .into_iter()
+        .chain(
+            (1..=offered)
+                .filter_map(NonZeroU32::new)
+                .chain(more)
+                .map(|sessions| {
+                    let label = if sessions.get() > limit {
+                        format!("{sessions}  (this device: {limit} in all)")
+                    } else {
+                        sessions.to_string()
+                    };
+                    (Some(sessions), label)
+                }),
+        )
+        .collect();
+    let index = options
+        .iter()
+        .position(|(sessions, _)| *sessions == current);
+    Choice::SessionsHere {
+        agent: agent.clone(),
+        options,
+        index: index.unwrap_or_default(),
+    }
 }
 
 /// The agent `name`, which is `agent` now, with `edit` made to it, and what to say of that.

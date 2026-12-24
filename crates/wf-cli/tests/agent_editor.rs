@@ -7,6 +7,11 @@ mod common;
 use common::terminal::{AtTerminal, skip_without_terminal};
 use common::{BackgroundDaemon, Sandbox};
 
+/// The keys that pick a field in the edit menu of an agent.
+const MENU_START: &str = "2";
+const MENU_PERMISSIONS: &str = "3";
+const MENU_SESSIONS_HERE: &str = "6";
+
 /// A workforce with the agent `coder`, whose daemon runs, so that others can write while an editor
 /// is open.
 fn with_coder(sandbox: &Sandbox) -> BackgroundDaemon<'_> {
@@ -152,6 +157,88 @@ fn the_dashboard_edits_and_adds_agents_and_keeps_a_text_that_was_not_saved() {
     dashboard.press("s/^name = .*/name = \"grace\"/; s/harness = \"\"/harness = \"opencode\"/\n");
     dashboard.wait_for("defined agent grace");
     assert_eq!(agent(&sandbox, "grace")["harness"], "opencode");
+    dashboard.press("q");
+    assert!(dashboard.wait().success());
+}
+
+/// How many sessions of each agent this device runs, as its profile says.
+fn hosted(sandbox: &Sandbox) -> Value {
+    sandbox.json(&["device", "list"])[0]["agents"].clone()
+}
+
+#[test]
+fn the_edit_menu_of_the_dashboard_changes_one_thing_with_one_event() {
+    if skip_without_terminal() {
+        return;
+    }
+    let sandbox = Sandbox::new();
+    let _daemon = with_coder(&sandbox);
+    sandbox.run(&["agent", "edit", "coder", "--model", "deep"]);
+    sandbox.run(&["device", "edit", "--agent", "other=2"]);
+    let mut dashboard = at_terminal(&sandbox, &[]);
+    dashboard.wait_for("j/k move");
+    dashboard.press("3E");
+    dashboard.wait_for("edit coder");
+    // Edited elsewhere while the menu is open: that stays.
+    sandbox.run(&["agent", "edit", "coder", "--nudges", "5"]);
+    let before = events(&sandbox);
+    dashboard.press(MENU_PERMISSIONS);
+    dashboard.wait_for("permissions of coder");
+    dashboard.press("j\r");
+    dashboard.wait_for("set the permissions of coder to ask");
+    assert_eq!(events(&sandbox), before + 1);
+    let coder = agent(&sandbox, "coder");
+    assert_eq!(coder["permissions"], "ask");
+    assert_eq!(coder["nudges"], 5);
+    assert_eq!(coder["model"], "deep");
+
+    // The value it has already writes nothing.
+    dashboard.press("E");
+    dashboard.wait_for("edit coder");
+    dashboard.press(MENU_PERMISSIONS);
+    dashboard.wait_for("permissions of coder");
+    dashboard.press("\r");
+    dashboard.wait_for("nothing changed");
+    assert_eq!(events(&sandbox), before + 1);
+
+    dashboard.press("E");
+    dashboard.wait_for("edit coder");
+    dashboard.press(MENU_START);
+    dashboard.wait_for("start of coder");
+    dashboard.press("j\r");
+    dashboard.wait_for("set the start of coder to auto; this device runs it");
+    assert_eq!(
+        hosted(&sandbox),
+        serde_json::json!({"coder": 1, "other": 2})
+    );
+
+    dashboard.press("E");
+    dashboard.wait_for("edit coder");
+    dashboard.press(MENU_SESSIONS_HERE);
+    dashboard.wait_for("sessions of coder on this device");
+    dashboard.press("jj\r");
+    dashboard.wait_for("this device runs up to 3 of coder at once, but 1 in all");
+    assert_eq!(
+        hosted(&sandbox),
+        serde_json::json!({"coder": 3, "other": 2})
+    );
+
+    dashboard.press("E");
+    dashboard.wait_for("up to 3");
+    dashboard.press(MENU_SESSIONS_HERE);
+    dashboard.wait_for("sessions of coder on this device");
+    dashboard.press("kkk\r");
+    dashboard.wait_for("this device no longer runs coder");
+    assert_eq!(hosted(&sandbox), serde_json::json!({"other": 2}));
+
+    // A change of another field does not have this device run it again.
+    dashboard.press("E");
+    dashboard.wait_for("edit coder");
+    dashboard.press(MENU_PERMISSIONS);
+    dashboard.wait_for("permissions of coder");
+    dashboard.press("k\r");
+    dashboard.wait_for("set the permissions of coder to allow");
+    assert_eq!(hosted(&sandbox), serde_json::json!({"other": 2}));
     dashboard.press("q");
     assert!(dashboard.wait().success());
 }

@@ -125,6 +125,10 @@ pub(super) fn draw_choice(
             format!(" {} of {} ", field.name(), agent.name),
             edits.iter().map(|(_, value)| value.clone()).collect(),
         ),
+        Choice::SessionsHere { agent, options, .. } => (
+            format!(" sessions of {} on this device ", agent.name),
+            options.iter().map(|(_, option)| option.clone()).collect(),
+        ),
         Choice::WorkAt { item, comments, .. } => (
             format!(" the work of #{} at ", short(item)),
             comments.iter().map(|(_, label)| label.clone()).collect(),

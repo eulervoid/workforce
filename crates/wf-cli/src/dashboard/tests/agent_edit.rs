@@ -4,13 +4,13 @@ use super::support::*;
 use crate::dashboard::act;
 use crate::dashboard::app::{AgentField, App, Choice, Effect, Prompt, Status};
 use ratatui::crossterm::event::KeyCode;
-use wf_core::event::EventBody;
-use wf_core::name::Requirement;
+use wf_core::event::{DeviceProfile, EventBody};
+use wf_core::name::{AgentName, Requirement};
 use wf_core::state::{AgentDefinition, State};
 use wf_core::testing::{Fixture, create, define_agent_with, edit};
 
 /// A workforce with the agent `coder`, which has `rust`, and the agent `reviewer`, which has `gpu`;
-/// a task requires `db`. The dashboard is on the Agents tab with `coder` selected.
+/// a task requires `db`. This device runs 4 sessions of `coder`, and 2 in all. The dashboard is on the Agents tab with `coder` selected.
 struct Workforce {
     fixture: Fixture,
     state: State,
@@ -34,6 +34,14 @@ impl Workforce {
             task,
             wf_core::event::Change::Requires(wf_core::crdt::SetChange::Add(db)),
         ));
+        apply(EventBody::DeviceProfile(DeviceProfile {
+            name: "namioka".to_owned(),
+            hardware: String::new(),
+            agents: [("coder", 4), ("reviewer", 1)]
+                .map(|(agent, sessions)| (AgentName::new(agent).unwrap(), sessions))
+                .into(),
+            max_sessions: 2,
+        }));
         let mut app = app();
         press(&mut app, KeyCode::Char('3'));
         app.refresh(with_agents());
@@ -48,14 +56,15 @@ impl Workforce {
     /// returned instead.
     fn press(&mut self, code: KeyCode) -> Option<Effect> {
         let own = self.fixture.founder.key();
+        let device = self.fixture.devices[0].key();
         match press(&mut self.app, code)? {
             Effect::ChooseAgentField { agent } => {
-                let menu = act::agent_fields(&self.state, own, &agent).unwrap();
+                let menu = act::agent_fields(&self.state, device, own, &agent).unwrap();
                 self.app.ask(Prompt::Choose(menu));
                 None
             }
             Effect::EditAgentField { agent, field } => {
-                let asked = act::agent_asked(&self.state, own, &agent, field).unwrap();
+                let asked = act::agent_asked(&self.state, device, own, &agent, field).unwrap();
                 self.app.ask(asked.expect("a field asked for in place"));
                 None
             }
@@ -212,6 +221,26 @@ fn capabilities_are_marked_among_those_known_or_typed_in() {
 }
 
 #[test]
+fn sessions_here_starts_on_how_many_the_device_runs_and_offers_none() {
+    let mut workforce = Workforce::new();
+    workforce.open(AgentField::SessionsHere);
+    insta::assert_snapshot!("agent_sessions_here", screen(&mut workforce.app, 70, 18));
+    workforce.press(KeyCode::Char('k'));
+    let sessions = |sessions| {
+        Some(Effect::SetSessionsHere {
+            agent: coder_agent(),
+            sessions: std::num::NonZeroU32::new(sessions),
+        })
+    };
+    assert_eq!(workforce.press(KeyCode::Enter), sessions(3));
+    workforce.open(AgentField::SessionsHere);
+    for _ in 0..4 {
+        workforce.press(KeyCode::Char('k'));
+    }
+    assert_eq!(workforce.press(KeyCode::Enter), sessions(0));
+}
+
+#[test]
 fn the_instructions_open_the_draft() {
     let mut workforce = Workforce::new();
     workforce.press(KeyCode::Char('E'));
@@ -231,7 +260,13 @@ fn the_instructions_open_the_draft() {
 fn only_the_principal_of_an_agent_gets_its_menu() {
     let workforce = Workforce::new();
     let other = wf_core::identity::PrincipalSigner::from_bytes(&[30; 32]).unwrap();
-    let error = act::agent_fields(&workforce.state, other.key(), &coder_agent()).unwrap_err();
+    let error = act::agent_fields(
+        &workforce.state,
+        workforce.fixture.devices[0].key(),
+        other.key(),
+        &coder_agent(),
+    )
+    .unwrap_err();
     assert_eq!(
         error.to_string(),
         "only @ada can edit @ada/coder, as its principal"

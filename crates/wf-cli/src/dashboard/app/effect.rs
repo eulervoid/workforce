@@ -1,5 +1,7 @@
 //! What a key asks of the workforce or the terminal.
 
+use std::num::NonZeroU32;
+
 use wf_core::autonomy::{PermissionMode, StartMode};
 use wf_core::id::{BundleId, CommentId, ItemId, SessionId, TaskId};
 use wf_core::identity::AgentId;
@@ -144,6 +146,11 @@ pub enum Effect {
         agent: AgentId,
         edit: AgentEdit,
     },
+    /// Sets how many sessions of an agent this device runs at once; `None` to run it no more.
+    SetSessionsHere {
+        agent: AgentId,
+        sessions: Option<NonZeroU32>,
+    },
     StartSession {
         item: TaskId,
         agent: AgentName,
@@ -241,6 +248,7 @@ impl Effect {
             | Effect::ChooseAgentField { .. }
             | Effect::EditAgentField { .. }
             | Effect::ChangeAgent { .. }
+            | Effect::SetSessionsHere { .. }
             | Effect::StartSession { .. }
             | Effect::StopSession { .. }
             | Effect::Comment { .. }

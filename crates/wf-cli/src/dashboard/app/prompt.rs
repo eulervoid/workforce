@@ -2,6 +2,7 @@
 
 use ratatui::crossterm::event::{Event as TerminalEvent, KeyCode, KeyEvent, KeyModifiers};
 use std::collections::{BTreeSet, HashMap};
+use std::num::NonZeroU32;
 use tui_input::backend::crossterm::EventHandler;
 use tui_input::{Input, InputRequest};
 
@@ -100,17 +101,20 @@ pub enum AgentField {
     Permissions,
     Roles,
     Capabilities,
+    /// How many of its sessions this device runs at once, which the device says, not the agent.
+    SessionsHere,
     /// Written in `$EDITOR`, in the draft with every field.
     Instructions,
 }
 
 impl AgentField {
-    pub const ALL: [AgentField; 6] = [
+    pub const ALL: [AgentField; 7] = [
         AgentField::Harness,
         AgentField::Start,
         AgentField::Permissions,
         AgentField::Roles,
         AgentField::Capabilities,
+        AgentField::SessionsHere,
         AgentField::Instructions,
     ];
 
@@ -122,6 +126,7 @@ impl AgentField {
             AgentField::Permissions => "permissions",
             AgentField::Roles => "roles",
             AgentField::Capabilities => "capabilities",
+            AgentField::SessionsHere => "sessions here",
             AgentField::Instructions => "instructions",
         }
     }
@@ -206,6 +211,13 @@ pub enum Choice {
         edits: Vec<(AgentEdit, String)>,
         index: usize,
     },
+    /// How many sessions of an agent this device runs at once, `None` for none, each with how it
+    /// reads.
+    SessionsHere {
+        agent: AgentId,
+        options: Vec<(Option<NonZeroU32>, String)>,
+        index: usize,
+    },
     /// The comment of an item whose work to look at, of those that show work, the newest first,
     /// each with what it reads as in the list.
     WorkAt {
@@ -241,6 +253,7 @@ impl Choice {
             Choice::BundlePriority { priorities, .. } => priorities.len(),
             Choice::AgentField { fields, .. } => fields.len(),
             Choice::AgentEdit { edits, .. } => edits.len(),
+            Choice::SessionsHere { options, .. } => options.len(),
             Choice::WorkAt { comments, .. } => comments.len(),
         }
     }
@@ -259,6 +272,7 @@ impl Choice {
             | Choice::BundlePriority { index, .. }
             | Choice::AgentField { index, .. }
             | Choice::AgentEdit { index, .. }
+            | Choice::SessionsHere { index, .. }
             | Choice::WorkAt { index, .. } => *index,
         }
     }
@@ -277,6 +291,7 @@ impl Choice {
             | Choice::BundlePriority { index, .. }
             | Choice::AgentField { index, .. }
             | Choice::AgentEdit { index, .. }
+            | Choice::SessionsHere { index, .. }
             | Choice::WorkAt { index, .. } => index,
         }
     }
@@ -294,6 +309,7 @@ impl Choice {
             | Choice::Review { .. }
             | Choice::Recovery { .. }
             | Choice::AgentEdit { .. }
+            | Choice::SessionsHere { .. }
             | Choice::WorkAt { .. } => false,
         }
     }
@@ -319,7 +335,8 @@ impl Choice {
                 | AgentField::Start
                 | AgentField::Permissions
                 | AgentField::Roles
-                | AgentField::Capabilities) => {
+                | AgentField::Capabilities
+                | AgentField::SessionsHere) => {
                     Picked::Effect(Effect::EditAgentField { agent, field })
                 }
             }),
@@ -333,7 +350,8 @@ impl Choice {
             | Choice::BundleField { .. }
             | Choice::BundleState { .. }
             | Choice::BundlePriority { .. }
-            | Choice::AgentEdit { .. } => self.asked().map(Picked::Effect),
+            | Choice::AgentEdit { .. }
+            | Choice::SessionsHere { .. } => self.asked().map(Picked::Effect),
         }
     }
 
@@ -425,6 +443,14 @@ impl Choice {
             } => Some(Effect::ChangeAgent {
                 agent,
                 edit: edits.into_iter().nth(index)?.0,
+            }),
+            Choice::SessionsHere {
+                agent,
+                options,
+                index,
+            } => Some(Effect::SetSessionsHere {
+                agent,
+                sessions: options.get(index)?.0,
             }),
             Choice::WorkAt { .. } | Choice::AgentField { .. } => None,
         }

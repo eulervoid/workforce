@@ -1,6 +1,7 @@
 //! `wf device` and `wf members`.
 
 use std::collections::BTreeMap;
+use std::num::NonZeroU32;
 
 use anyhow::{Context, bail};
 use serde::Serialize;
@@ -194,7 +195,30 @@ pub fn host_here(workspace: &mut Workspace, agent: &AgentName) -> anyhow::Result
     Ok(true)
 }
 
-fn edit(json: bool, workspace: &mut Workspace, args: DeviceEditArgs) -> anyhow::Result<()> {
+/// Sets how many sessions of `agent` this device runs at once, as `wf device edit --agent` does,
+/// and leaves its other agents as they are now; with `None` it stops running the agent. Returns the
+/// profile written, or `None` when it said so already.
+pub fn set_sessions_here(
+    workspace: &mut Workspace,
+    agent: &AgentName,
+    sessions: Option<NonZeroU32>,
+) -> anyhow::Result<Option<DeviceProfile>> {
+    workspace.refresh()?;
+    let mut profile = own_profile(workspace)?;
+    let had = profile.agents.get(agent).copied().and_then(NonZeroU32::new);
+    if had == sessions {
+        return Ok(None);
+    }
+    match sessions {
+        Some(sessions) => profile.agents.insert(agent.clone(), sessions.get()),
+        None => profile.agents.remove(agent),
+    };
+    workspace.author_without_refresh(EventBody::DeviceProfile(profile.clone()))?;
+    Ok(Some(profile))
+}
+
+/// What this device says about itself, or what an edit starts from when it says nothing yet.
+fn own_profile(workspace: &Workspace) -> anyhow::Result<DeviceProfile> {
     let own = workspace.device_key();
     let current = workspace
         .state()
@@ -203,12 +227,16 @@ fn edit(json: bool, workspace: &mut Workspace, args: DeviceEditArgs) -> anyhow::
         .context("this device is not bound")?
         .profile
         .cloned();
-    let mut profile = current.unwrap_or_else(|| DeviceProfile {
+    Ok(current.unwrap_or_else(|| DeviceProfile {
         name: own.fmt_short(),
         hardware: String::new(),
         agents: BTreeMap::new(),
         max_sessions: 1,
-    });
+    }))
+}
+
+fn edit(json: bool, workspace: &mut Workspace, args: DeviceEditArgs) -> anyhow::Result<()> {
+    let mut profile = own_profile(workspace)?;
     let unchanged = args.name.is_none()
         && args.hardware.is_none()
         && args.max_sessions.is_none()
