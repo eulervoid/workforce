@@ -146,12 +146,22 @@ pub fn cannot_merge_notice(
     }
 }
 
-/// What keeps the approved work of an item from merging on this device, and when it is tried
-/// again, or that it is being tried, as `merges` says.
+/// What keeps the approved work of an item from merging on this device, on a line that stands by
+/// itself: that it cannot be merged, and [`cannot_merge_to_do`].
 pub fn cannot_merge_what(state: &State, failed: &CannotMerge, merges: &[MergeProgress]) -> String {
     let target = state
         .target_of_id(failed.item)
         .map_or("its target", BranchName::as_str);
+    format!(
+        "{} cannot be merged into {target} on this device; {}",
+        failed.commit.short(),
+        cannot_merge_to_do(failed, merges)
+    )
+}
+
+/// When approved work that cannot be merged is tried again, or that it is being tried, as `merges`
+/// says, and what failed.
+pub fn cannot_merge_to_do(failed: &CannotMerge, merges: &[MergeProgress]) -> String {
     let times = match failed.failures {
         1 => "once".to_string(),
         failures => format!("{failures} times"),
@@ -168,8 +178,7 @@ pub fn cannot_merge_what(state: &State, failed: &CannotMerge, merges: &[MergePro
         )
     };
     format!(
-        "{} cannot be merged into {target} on this device; {retry}. Failed {times} since {}: {}",
-        failed.commit.short(),
+        "{retry}. Failed {times} since {}: {}",
         timestamp(failed.since_ms),
         failed.why.trim()
     )
@@ -426,19 +435,36 @@ impl PullRequestView {
     /// https://github.com/owner/repo/pull/12`.
     pub fn what_waits(&self) -> String {
         let waits_for = self.waits_for_label().unwrap_or("it waits");
+        let to_do = self.what_to_do();
+        match &self.auto_merge_refused {
+            Some(_) => format!(
+                "{waits_for} at the origin, which refused to turn on auto-merge, so it does not \
+                 merge by itself: {to_do}"
+            ),
+            None => format!("{waits_for} at the origin: {to_do}"),
+        }
+    }
+
+    /// Where the principal goes on with it, without what it waits for: for below
+    /// [`Self::heading`].
+    pub fn what_to_do(&self) -> String {
         match &self.auto_merge_refused {
             Some(why) => format!(
-                "{waits_for} at the origin, which refused to turn on auto-merge, so it does not \
-                 merge by itself: merge it there, or allow auto-merge for the repository, which wf \
-                 turns on once it can: {}. The origin said: {why}",
+                "merge it there, or allow auto-merge for the repository, which wf turns on once it \
+                 can: {}. The origin said: {why}",
                 self.url
             ),
-            None => format!("{waits_for} at the origin: {}", self.url),
+            None => self.url.clone(),
         }
     }
 
     /// `waits at origin · a review is required · https://github.com/owner/repo/pull/12`.
     pub fn label(&self) -> String {
+        format!("{} · {}", self.heading(), self.url)
+    }
+
+    /// `waits at origin · a review is required`.
+    pub fn heading(&self) -> String {
         let refused = self
             .auto_merge_refused
             .as_ref()
@@ -446,7 +472,6 @@ impl PullRequestView {
         let parts: Vec<&str> = std::iter::once("waits at origin")
             .chain(self.waits_for_label())
             .chain(refused)
-            .chain(std::iter::once(self.url.as_str()))
             .collect();
         parts.join(" · ")
     }

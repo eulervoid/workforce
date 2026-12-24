@@ -11,6 +11,8 @@ use pulldown_cmark::{Alignment, Event, LinkType, Options, Parser, Tag, TagEnd};
 use crate::rendered::RenderedText;
 use crate::text::display_width;
 use crate::theme;
+use crate::view::WrittenMentionView;
+use wf_core::refs::mentions_in_prose;
 
 /// What becomes of a table wider than the width its text is rendered for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,7 +32,18 @@ pub fn render(
     indent: &str,
     wide_tables: WideTables,
 ) -> RenderedText {
-    write(text, width, indent, wide_tables, None)
+    write(text, width, indent, wide_tables, None, &[])
+}
+
+/// [`render`] of `text`, with each of its `mentions` in the color of whom it names.
+pub fn render_with_mentions(
+    text: &str,
+    width: Option<usize>,
+    indent: &str,
+    wide_tables: WideTables,
+    mentions: &[WrittenMentionView],
+) -> RenderedText {
+    write(text, width, indent, wide_tables, None, mentions)
 }
 
 /// [`render`] of `text` as the list item it was written as, with `marker` for its bullet: the
@@ -49,6 +62,7 @@ pub fn render_after(
         indent,
         wide_tables,
         Some(marker.to_owned()),
+        &[],
     )
 }
 
@@ -58,12 +72,15 @@ fn write(
     indent: &str,
     wide_tables: WideTables,
     first_marker: Option<String>,
+    mentions: &[WrittenMentionView],
 ) -> RenderedText {
     let mut writer = MarkdownWriter {
         width,
         base: indent.to_owned(),
         wide_tables,
         out: RenderedText::default(),
+        mentions,
+        prose: String::new(),
         line: String::new(),
         lists: Vec::new(),
         quotes: 0,
@@ -150,12 +167,16 @@ fn columns(width: usize) -> u16 {
     u16::try_from(width).unwrap_or(u16::MAX)
 }
 
-struct MarkdownWriter {
+struct MarkdownWriter<'a> {
     width: Option<usize>,
     /// What every line starts with.
     base: String,
     wide_tables: WideTables,
     out: RenderedText,
+    /// The mentions to color, wherever the text has them outside code.
+    mentions: &'a [WrittenMentionView],
+    /// Text since the last markup, not in `line` yet: the parser may split a mention, as at `_`.
+    prose: String,
     /// The inline text of the block being written.
     line: String,
     lists: Vec<List>,
@@ -180,7 +201,7 @@ struct List {
     hang: usize,
 }
 
-impl MarkdownWriter {
+impl MarkdownWriter<'_> {
     /// What a line of the innermost list item starts with, before its marker.
     fn indent(&self) -> String {
         let outer = self.lists.split_last().map_or(&[][..], |(_, outer)| outer);
@@ -208,6 +229,28 @@ impl MarkdownWriter {
             " ".repeat(display_width(&first) - display_width(&indent))
         );
         (first, rest)
+    }
+
+    /// Moves the text since the last markup to the line, its mentions colored.
+    fn write_prose(&mut self) {
+        let prose = std::mem::take(&mut self.prose);
+        if self.mentions.is_empty() {
+            self.line.push_str(&prose);
+            return;
+        }
+        let mut written = 0;
+        for (range, mention) in mentions_in_prose(&prose) {
+            let mention = mention.to_string();
+            let Some(known) = self.mentions.iter().find(|known| known.written == mention) else {
+                continue;
+            };
+            let style = theme::actor(known.kind);
+            self.line.push_str(&prose[written..range.start]);
+            self.line.push_str(&format!("{style}{mention}{style:#}"));
+            self.restyle();
+            written = range.end;
+        }
+        self.line.push_str(&prose[written..]);
     }
 
     fn flush(&mut self) {
@@ -283,6 +326,9 @@ impl MarkdownWriter {
         reason = "pulldown-cmark's `Event` and `LinkType` have variants this function does not draw"
     )]
     fn event(&mut self, event: Event<'_>) {
+        if !matches!(event, Event::Text(_)) {
+            self.write_prose();
+        }
         match event {
             Event::Start(Tag::Strong) => self.style_on(theme::text_bold()),
             Event::Start(Tag::Emphasis) => self.style_on(Style::new().italic()),
@@ -391,7 +437,7 @@ impl MarkdownWriter {
                         .push_str(&format!("{indent}    {dimmed}{line}{dimmed:#}\n"));
                 }
             }
-            Event::Text(text) => self.line.push_str(&text),
+            Event::Text(text) => self.prose.push_str(&text),
             Event::Code(text) => {
                 let code = theme::code();
                 self.line.push_str(&format!("{code}{text}{code:#}"));

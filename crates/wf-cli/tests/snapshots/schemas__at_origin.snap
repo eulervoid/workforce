@@ -3,7 +3,7 @@ source: crates/wf-cli/tests/schemas.rs
 expression: "Envelope::new(serde_json::json!({\n    \"merging\": detail.merging, \"waiting\": detail.waiting, \"status_at_origin\":\n    status.at_origin, \"inbox\": inbox,\n}))"
 ---
 {
-  "schema": 15,
+  "schema": 16,
   "data": {
     "merging": {
       "step": "at_origin",
@@ -15,9 +15,12 @@ expression: "Envelope::new(serde_json::json!({\n    \"merging\": detail.merging,
     "waiting": [
       {
         "kind": "at_origin",
-        "heading": "waits at origin",
-        "what": "a review is required at the origin: https://github.com/owner/repo/pull/12",
-        "points_to": []
+        "heading": "waits at origin · a review is required",
+        "from": null,
+        "waits_on": null,
+        "last_session": null,
+        "to_do": "https://github.com/owner/repo/pull/12",
+        "written": []
       }
     ],
     "status_at_origin": [

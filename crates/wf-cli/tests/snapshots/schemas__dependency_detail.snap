@@ -3,7 +3,7 @@ source: crates/wf-cli/tests/schemas.rs
 expression: "Envelope::new(&detail)"
 ---
 {
-  "schema": 15,
+  "schema": 16,
   "data": {
     "id": "htgil5z27brwp6cnxd6pxlyfozdpnz52h2ynbqqx5l2elnw62hwa",
     "title": "Pick a hash for event ids",

@@ -411,6 +411,22 @@ pub fn timestamp(at_ms: u64) -> String {
         .map_or_else(|_| at_ms.to_string(), |at| at.to_string())
 }
 
+/// What the principal does once sessions of `role` on `item` did not finish.
+fn recovery_to_do(item: ItemId, role: &SessionRole) -> String {
+    match role {
+        SessionRole::Work | SessionRole::Diagnose => format!(
+            "comment with what to do differently, or `wf session start {}`",
+            item.short()
+        ),
+        SessionRole::Review { .. } => {
+            "review it yourself, or comment to have it tried again".to_string()
+        }
+        SessionRole::Supervise => {
+            "answer the blocker, or comment to have it tried again".to_string()
+        }
+    }
+}
+
 impl State {
     /// The title the inbox shows for an item.
     pub fn inbox_title(&self, item: ItemId) -> String {
@@ -420,45 +436,28 @@ impl State {
         }
     }
 
-    /// What an entry of the inbox says to the principal.
+    /// What an entry of the inbox says to the principal, on a line that stands by itself: what
+    /// waits, and [`Self::what_to_do`] about it.
     pub fn what_waits(&self, entry: &InboxEntry) -> String {
+        let to_do = self.what_to_do(entry);
         match &entry.waiting {
-            Waiting::Blocker { comment } => format!(
-                "blocker {}: answer with `wf comment {} \"...\" --resolve {}`",
-                comment.short(),
-                entry.item.short(),
-                comment.short()
-            ),
+            Waiting::Blocker { comment } => format!("blocker {}: {to_do}", comment.short()),
             Waiting::PrincipalReview {
                 commit,
-                stale,
+                stale: _,
                 reason,
-            } => {
-                let review = match (reason, commit) {
-                    (PrincipalReviewReason::Step, Some(commit)) => format!(
-                        "review of {}: `wf task diff`, then `wf review`",
-                        commit.short()
-                    ),
-                    (PrincipalReviewReason::Step, None) => {
-                        "review of work without commits: read it, then `wf review`".to_string()
-                    }
-                    (PrincipalReviewReason::RoundLimit { rounds }, _) => format!(
-                        "changes requested again after {}, the round limit: approve with `wf review --approve`, send it back with `wf review --request-changes`, or edit or cancel it",
-                        round_count(*rounds)
-                    ),
-                };
-                match stale {
-                    Some(stale) => format!(
-                        "{review}. Stale since {}: it no longer merges into {}, see the daemon's change request {}",
-                        timestamp(stale.since_ms),
-                        self.task_id(entry.item)
-                            .and_then(|task| self.target_of_id(task))
-                            .map_or("its target", |target| target.as_str()),
-                        stale.comment.short()
-                    ),
-                    None => review,
+            } => match (reason, commit) {
+                (PrincipalReviewReason::Step, Some(commit)) => {
+                    format!("review of {}: {to_do}", commit.short())
                 }
-            }
+                (PrincipalReviewReason::Step, None) => {
+                    format!("review of work without commits: {to_do}")
+                }
+                (PrincipalReviewReason::RoundLimit { rounds }, _) => format!(
+                    "changes requested again after {}, the round limit: {to_do}",
+                    round_count(*rounds)
+                ),
+            },
             Waiting::Recovery {
                 role,
                 failures,
@@ -476,12 +475,7 @@ impl State {
                         || "someone".to_string(),
                         |written| speaker(self, &written.by),
                     );
-                format!(
-                    "{by} mentions you in {}: answer with `wf comment {} \"...\"`, or mark it read with `wf mentions read {}`",
-                    comment.short(),
-                    entry.item.short(),
-                    entry.item.short()
-                )
+                format!("{by} mentions you in {}: {to_do}", comment.short())
             }
             Waiting::Draft => {
                 let by = self
@@ -491,13 +485,55 @@ impl State {
                         || "an agent".to_string(),
                         |item| speaker(self, item.author()),
                     );
-                let item = entry.item.short();
+                format!("drafted by {by}: {to_do}")
+            }
+        }
+    }
+
+    /// What the principal does about an entry of the inbox, without what waits: for below a
+    /// heading that says it.
+    pub fn what_to_do(&self, entry: &InboxEntry) -> String {
+        let item = entry.item.short();
+        match &entry.waiting {
+            Waiting::Blocker { comment } => format!(
+                "answer with `wf comment {item} \"...\" --resolve {}`",
+                comment.short()
+            ),
+            Waiting::PrincipalReview {
+                commit,
+                stale,
+                reason,
+            } => {
+                let review = match (reason, commit) {
+                    (PrincipalReviewReason::Step, Some(_)) => "`wf task diff`, then `wf review`",
+                    (PrincipalReviewReason::Step, None) => "read it, then `wf review`",
+                    (PrincipalReviewReason::RoundLimit { .. }, _) => {
+                        "approve with `wf review --approve`, send it back with `wf review --request-changes`, or edit or cancel it"
+                    }
+                };
+                match stale {
+                    Some(stale) => format!(
+                        "{review}. Stale since {}: it no longer merges into {}, see the daemon's change request {}",
+                        timestamp(stale.since_ms),
+                        self.task_id(entry.item)
+                            .and_then(|task| self.target_of_id(task))
+                            .map_or("its target", |target| target.as_str()),
+                        stale.comment.short()
+                    ),
+                    None => review.to_string(),
+                }
+            }
+            Waiting::Recovery { role, .. } => recovery_to_do(entry.item, role),
+            Waiting::Mention { .. } => format!(
+                "answer with `wf comment {item} \"...\"`, or mark it read with `wf mentions read {item}`"
+            ),
+            Waiting::Draft => {
                 let (kind, releases) = match self.bundle_id(entry.item) {
                     Some(_) => ("bundle", "release its tasks"),
                     None => ("task", "release it"),
                 };
                 format!(
-                    "drafted by {by}: {releases} with `wf {kind} open {item}`, edit it, cancel it with `wf {kind} cancel {item}`, or mark it read with `wf inbox read {item}`"
+                    "{releases} with `wf {kind} open {item}`, edit it, cancel it with `wf {kind} cancel {item}`, or mark it read with `wf inbox read {item}`"
                 )
             }
         }
@@ -529,18 +565,7 @@ impl State {
                 Some(format!("@{} {reason}", session.agent().name))
             })
             .unwrap_or_else(|| "the last one ended".to_string());
-        let next = match role {
-            SessionRole::Work | SessionRole::Diagnose => format!(
-                "comment with what to do differently, or `wf session start {}`",
-                item.short()
-            ),
-            SessionRole::Review { .. } => {
-                "review it yourself, or comment to have it tried again".into()
-            }
-            SessionRole::Supervise => {
-                "answer the blocker, or comment to have it tried again".into()
-            }
-        };
+        let next = recovery_to_do(item.into(), role);
         format!("{sessions} did not finish (last: {ended}); {next}")
     }
 }

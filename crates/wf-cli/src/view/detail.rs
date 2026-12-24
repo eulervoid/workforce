@@ -14,7 +14,9 @@ use wf_core::identity::{Actor, DeviceKey};
 use wf_core::inbox::{InboxEntry, InboxKind, PrincipalReviewReason, Waiting, round_count};
 use wf_core::item::{BundleState, Item, Task, TaskEntry, TaskState, WrittenIn};
 use wf_core::lifecycle::Rounds;
-use wf_core::policy::ReviewStep;
+use wf_core::policy::{BranchName, ReviewStep};
+use wf_core::refs::{self, Token};
+use wf_core::resolve::MentionTarget;
 use wf_core::review::{ReviewStatus, step_names};
 use wf_core::session::{CommitId, EndReason, SessionRole, Verdict};
 use wf_core::shown::ShownState;
@@ -26,7 +28,7 @@ use wf_core::usage::Usage;
 use super::item::{ItemSummary, summary};
 use super::session::session_label;
 use super::status::unstaffed_steps;
-use super::{ActorView, actor_view, agent_name, mention_view, set_change, timestamp};
+use super::{ActorKind, ActorView, actor_view, mention_view, set_change, timestamp};
 
 #[derive(Serialize)]
 pub struct LinkView {
@@ -304,19 +306,52 @@ pub struct ReviewRoundsView {
     pub max_rounds: u32,
 }
 
-/// Something about the item that waits on the principal, with what it points to, so nothing has
-/// to be looked up.
+/// Something about the item that waits on the principal, with what was written about it, so
+/// nothing has to be looked up. The kind is said once, in the heading.
 #[derive(Serialize)]
 pub struct WaitingView {
     pub kind: InboxKind,
-    /// A few words that head it: `merge waits`, `blocker`, `2 sessions failed`.
+    /// A few words that head it: `blocker fn6y`, `review of 3f9a2c1`, `2 sessions failed`.
     pub heading: String,
-    /// What `wf inbox` says about it.
-    pub what: String,
-    /// What it points to, each a paragraph of markdown: the daemon's comment that names the
-    /// changed files of a held merge, how the last failed session ended, who a blocker is from
-    /// and what it says.
-    pub points_to: Vec<String>,
+    /// Who wrote the blocker or the mention, or drafted the item.
+    pub from: Option<ActorView>,
+    /// Whom a blocker waits on.
+    pub waits_on: Option<ActorView>,
+    /// Of sessions that failed, the last.
+    pub last_session: Option<LastSessionView>,
+    /// What the principal does about it, in markdown.
+    pub to_do: String,
+    /// What was written about it: the text of the blocker or the mention, the last comment of the
+    /// session that failed, or the change requests the principal decides over.
+    pub written: Vec<WrittenView>,
+}
+
+/// The last of the sessions that failed on an item.
+#[derive(Serialize)]
+pub struct LastSessionView {
+    pub session: ActorView,
+    /// How it ended: `released`, `timed out`.
+    pub ended: String,
+}
+
+/// A comment that a notice shows in full.
+#[derive(Serialize)]
+pub struct WrittenView {
+    pub comment: String,
+    pub kind: CommentKindView,
+    pub by: ActorView,
+    /// Its markdown.
+    pub text: String,
+    /// Whom the text mentions.
+    pub mentions: Vec<WrittenMentionView>,
+}
+
+/// A mention in a text that names someone the workforce knows.
+#[derive(Serialize)]
+pub struct WrittenMentionView {
+    /// As the text has it: `@coder`, `@ada/coder`.
+    pub written: String,
+    pub kind: ActorKind,
 }
 
 #[derive(Serialize)]
@@ -777,11 +812,19 @@ impl ItemDetail {
                 .cannot_merge
                 .iter()
                 .filter(|failed| failed.item == id)
-                .map(|failed| WaitingView {
-                    kind: InboxKind::CannotMerge,
-                    heading: "cannot merge".to_string(),
-                    what: wf_daemon::cannot_merge_what(state, failed, merges),
-                    points_to: Vec::new(),
+                .map(|failed| {
+                    let target = state
+                        .target_of_id(id)
+                        .map_or("its target", BranchName::as_str);
+                    WaitingView {
+                        kind: InboxKind::CannotMerge,
+                        heading: format!("cannot merge {} into {target}", failed.commit.short()),
+                        from: None,
+                        waits_on: None,
+                        last_session: None,
+                        to_do: wf_daemon::cannot_merge_to_do(failed, merges),
+                        written: Vec::new(),
+                    }
                 }),
         );
     }
@@ -791,85 +834,146 @@ impl ItemDetail {
 fn at_origin_waiting(pull_request: &super::PullRequestView) -> WaitingView {
     WaitingView {
         kind: InboxKind::AtOrigin,
-        heading: "waits at origin".to_string(),
-        what: pull_request.what_waits(),
-        points_to: Vec::new(),
+        heading: pull_request.heading(),
+        from: None,
+        waits_on: None,
+        last_session: None,
+        to_do: pull_request.what_to_do(),
+        written: Vec::new(),
     }
 }
 
-/// What about `item` waits on the principal, each with what it points to, taken from the
-/// `inbox` of the state, the item's activity `entries` and its sessions.
+/// The mentions in `text` that name someone, each as it is written there.
+fn written_mentions(state: &State, text: &str) -> Vec<WrittenMentionView> {
+    refs::parse(text)
+        .into_iter()
+        .filter_map(|token| match token {
+            Token::Mention(mention) => Some(WrittenMentionView {
+                kind: mention_view(state, &state.mention(&mention)?).kind,
+                written: mention.to_string(),
+            }),
+            Token::ItemRef(_) | Token::CommentRef { .. } => None,
+        })
+        .collect()
+}
+
+/// What about `item` waits on the principal, each with what was written about it, taken from the
+/// `inbox` of the state and the item's activity `entries`.
 fn waiting_views(
     state: &State,
-    own: DeviceKey,
     inbox: &[InboxEntry],
     item: &Task,
     entries: &[Entry],
 ) -> Vec<WaitingView> {
-    let comments = || {
-        entries.iter().filter_map(|entry| {
-            let Activity::Commented { comment, text, .. } = &entry.activity else {
+    let comments = item.item().comments();
+    let written: Vec<(&Entry, CommentId, CommentKind, &str)> = entries
+        .iter()
+        .filter_map(|entry| {
+            let Activity::Commented {
+                comment,
+                kind,
+                text,
+                ..
+            } = &entry.activity
+            else {
                 return None;
             };
-            Some((entry, *comment, text.as_str()))
+            Some((entry, *comment, *kind, text.trim_end()))
         })
+        .collect();
+    let view =
+        |&(entry, comment, kind, text): &(&Entry, CommentId, CommentKind, &str)| WrittenView {
+            comment: comment.short(),
+            kind: kind.into(),
+            by: actor_view(state, &entry.by),
+            text: text.to_owned(),
+            mentions: written_mentions(state, text),
+        };
+    let by = |comment| {
+        comments
+            .get(&comment)
+            .map(|found| actor_view(state, &found.by))
+    };
+    let text_of = |comment| -> Vec<WrittenView> {
+        written
+            .iter()
+            .filter(|(_, id, _, _)| *id == comment)
+            .map(view)
+            .collect()
     };
     inbox
         .iter()
         .filter(|entry| entry.item == item.id())
         .map(|entry| {
-            let (heading, points_to) = match entry.waiting {
-                Waiting::Blocker { comment } => {
-                    let from = comments().find(|(_, id, _)| *id == comment);
-                    let waits_on = state
+            let waiting = WaitingView {
+                kind: entry.waiting.kind(),
+                heading: String::new(),
+                from: None,
+                waits_on: None,
+                last_session: None,
+                to_do: state.what_to_do(entry),
+                written: Vec::new(),
+            };
+            match entry.waiting {
+                Waiting::Blocker { comment } => WaitingView {
+                    heading: format!("blocker {}", comment.short()),
+                    from: by(comment),
+                    waits_on: state
                         .open_blockers_of(item)
                         .into_iter()
                         .find(|blocker| blocker.comment == comment)
-                        .map(|blocker| match blocker.waits_on {
-                            WaitsOn::Principal(key) => state.actor_label(&Actor::Principal(key)),
-                            WaitsOn::Agent(agent) => agent_name(state, &agent, own),
-                            WaitsOn::Supervisor => "a supervisor".to_string(),
-                        });
-                    let mut points_to = Vec::new();
-                    if let Some((entry, _, text)) = from {
-                        let by = state.actor_label(&entry.by);
-                        points_to.push(match waits_on {
-                            Some(waits_on) => format!("from {by}, waits on {waits_on}:"),
-                            None => format!("from {by}:"),
-                        });
-                        points_to.push(text.trim_end().to_owned());
-                    }
-                    ("blocker".to_string(), points_to)
-                }
-                Waiting::Draft => ("draft".to_string(), Vec::new()),
-                Waiting::Mention { comment } => {
-                    let mut points_to = Vec::new();
-                    if let Some((entry, _, text)) = comments().find(|(_, id, _)| *id == comment) {
-                        points_to.push(format!("from {}:", state.actor_label(&entry.by)));
-                        points_to.push(text.trim_end().to_owned());
-                    }
-                    ("mention".to_string(), points_to)
-                }
+                        .and_then(|blocker| match blocker.waits_on {
+                            WaitsOn::Principal(key) => {
+                                Some(actor_view(state, &Actor::Principal(key)))
+                            }
+                            WaitsOn::Agent(agent) => {
+                                Some(mention_view(state, &MentionTarget::Agent(agent)))
+                            }
+                            // Not in the inbox of a principal, and no one to name.
+                            WaitsOn::Supervisor => None,
+                        }),
+                    written: text_of(comment),
+                    ..waiting
+                },
+                Waiting::Draft => WaitingView {
+                    heading: "draft".to_string(),
+                    from: Some(actor_view(state, item.author())),
+                    ..waiting
+                },
+                Waiting::Mention { comment } => WaitingView {
+                    heading: format!("mention {}", comment.short()),
+                    from: by(comment),
+                    written: text_of(comment),
+                    ..waiting
+                },
                 Waiting::PrincipalReview {
                     reason: PrincipalReviewReason::Step,
+                    commit,
                     ..
-                } => ("review".to_string(), Vec::new()),
+                } => WaitingView {
+                    heading: match commit {
+                        Some(commit) => format!("review of {}", commit.short()),
+                        None => "review of work without commits".to_string(),
+                    },
+                    ..waiting
+                },
                 Waiting::PrincipalReview {
                     reason: PrincipalReviewReason::RoundLimit { rounds },
                     ..
-                } => {
+                } => WaitingView {
+                    heading: format!("round limit reached after {}", round_count(rounds)),
                     // The change requests the principal decides over.
-                    let mut points_to = Vec::new();
-                    for (entry, _, text) in comments().filter(|(_, id, _)| {
-                        item.item().comments().get(id).is_some_and(|comment| {
-                            comment.kind.is_change_request() && comment.is_open()
+                    written: written
+                        .iter()
+                        .filter(|(_, id, _, _)| {
+                            comments.get(id).is_some_and(|comment| {
+                                comment.kind.is_change_request() && comment.is_open()
+                            })
                         })
-                    }) {
-                        points_to.push(format!("from {}:", state.actor_label(&entry.by)));
-                        points_to.push(text.trim_end().to_owned());
-                    }
-                    (format!("round limit: {}", round_count(rounds)), points_to)
-                }
+                        .map(view)
+                        .collect(),
+                    ..waiting
+                },
                 Waiting::Recovery {
                     ref role,
                     failures,
@@ -881,34 +985,29 @@ fn waiting_views(
                         SessionRole::Supervise => "supervise session",
                         SessionRole::Diagnose => "diagnose session",
                     };
-                    let heading = match failures {
-                        1 => format!("a {sessions} failed"),
-                        failures => format!("{failures} {sessions}s failed"),
-                    };
-                    let mut points_to = Vec::new();
-                    if let Some(session) = state.session(last) {
-                        let ended = session
-                            .ended()
-                            .map_or_else(|| "ended".to_string(), |ended| ended.reason.label());
-                        points_to.push(format!(
-                            "the last, {}: {ended}",
-                            session_label(state, own, session)
-                        ));
-                        if let Some((_, _, text)) = comments().rev().find(|(entry, _, _)| {
-                            matches!(entry.by, Actor::Agent { session, .. } if session == last)
-                        })
-                        {
-                            points_to.push(format!("its last comment:\n\n{}", text.trim_end()));
-                        }
+                    WaitingView {
+                        heading: match failures {
+                            1 => format!("a {sessions} failed"),
+                            failures => format!("{failures} {sessions}s failed"),
+                        },
+                        last_session: state.session(last).map(|session| LastSessionView {
+                            session: mention_view(state, &MentionTarget::Session(last)),
+                            ended: session
+                                .ended()
+                                .map_or_else(|| "ended".to_string(), |ended| ended.reason.label()),
+                        }),
+                        written: written
+                            .iter()
+                            .rev()
+                            .find(|(entry, ..)| {
+                                matches!(entry.by, Actor::Agent { session, .. } if session == last)
+                            })
+                            .map(view)
+                            .into_iter()
+                            .collect(),
+                        ..waiting
                     }
-                    (heading, points_to)
                 }
-            };
-            WaitingView {
-                kind: entry.waiting.kind(),
-                heading,
-                what: state.what_waits(entry),
-                points_to,
             }
         })
         .collect()
@@ -995,7 +1094,7 @@ pub fn item_detail(
             }),
         merging: None,
         recovery: item.effective_recovery_level(policy).to_string(),
-        waiting: waiting_views(state, own, inbox, item, &entries),
+        waiting: waiting_views(state, inbox, item, &entries),
         requires: item.requires().values().map(ToString::to_string).collect(),
         depends_on,
         required_by,

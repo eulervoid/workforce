@@ -206,8 +206,7 @@ fn the_snapshot_has_what_waits_at_the_origin_and_the_item_says_it_in_its_notices
         text.contains("merging: waits at origin · a check failed ·"),
         "{text}"
     );
-    assert!(
-        text.contains(&format!("a check failed at the origin: {}", url(12))),
-        "{text}"
-    );
+    let plain = anstream::adapter::strip_str(text).to_string();
+    let notice = format!("  ┃ waits at origin · a check failed\n  ┃ {}\n", url(12));
+    assert!(plain.contains(&notice), "{plain}");
 }

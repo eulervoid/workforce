@@ -2956,7 +2956,7 @@ wf fork [--exclude <device|@member|member key>]... [--new-principal] [--name <na
   marks nothing, when neither waits on one of the items.
 * **`wf mentions read <item>`** marks the mentions on the item read up to the newest one waiting, or
   up to `--up-to <comment>`, with one `MentionsRead` (section 8); it fails when no mention waits.
-* **`--json`** gives `{"schema": 15, "data": ...}` for every command with output to read (not the
+* **`--json`** gives `{"schema": 16, "data": ...}` for every command with output to read (not the
   dashboard or `session watch`; `log --follow` prints one object per line). The number is bumped on
   incompatible changes, and the shapes are snapshot-tested.
 * **Plain output**: lists are borderless tables built by one function in `wf-cli`; times are local;
