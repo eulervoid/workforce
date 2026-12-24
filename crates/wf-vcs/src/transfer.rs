@@ -261,8 +261,10 @@ mod tests {
                 command: vec![
                     "sh".into(),
                     "-c".into(),
+                    // What runs in the background reads nothing from the standard input in dash,
+                    // even with `<&0`, so it reads a copy.
                     format!(
-                        "cat <&0 > {} & cat < {}; wait",
+                        "exec 3<&0; cat <&3 > {} & cat < {}; wait",
                         path("requests"),
                         path("answers")
                     ),
