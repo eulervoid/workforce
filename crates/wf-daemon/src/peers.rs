@@ -13,7 +13,7 @@ use wf_core::claims::Listener;
 use wf_core::id::WorkforceId;
 use wf_core::identity::DeviceKey;
 use wf_core::state::State;
-use wf_net::{HeadsTopic, Heard, NetError, Node, SyncLog, SyncReport, heads_digest};
+use wf_net::{Exchange, HeadsTopic, Heard, NetError, Node, Route, SyncLog, heads_digest};
 
 use crate::StorageHandle;
 
@@ -38,6 +38,8 @@ pub enum PeerOutcome {
         sent: usize,
         received: usize,
         rejected: usize,
+        /// How the device was reached, if the connection had settled on a route.
+        route: Option<Route>,
     },
     /// Nothing was synced, for this reason: the device could not be reached, refused, or runs
     /// another version of wf.
@@ -45,12 +47,13 @@ pub enum PeerOutcome {
 }
 
 impl PeerSync {
-    fn from_result(device: DeviceKey, label: String, result: Result<SyncReport, NetError>) -> Self {
+    fn from_result(device: DeviceKey, label: String, result: Result<Exchange, NetError>) -> Self {
         let outcome = match result {
-            Ok(report) => PeerOutcome::Synced {
+            Ok(Exchange { report, route }) => PeerOutcome::Synced {
                 sent: report.sent,
                 received: report.applied,
                 rejected: report.rejected,
+                route,
             },
             Err(error) => PeerOutcome::NoAnswer(crate::explain(&error)),
         };

@@ -2725,7 +2725,8 @@ mDNS for LAN-only use.
   the node serves; sync checks again once the workforce is named. Join is open, and checks the invite.
 * **The network is off until it is needed.** A daemon starts no endpoint and no gossip for a
   workforce with one device and no open invite; `wf invite` turns it on.
-* `wf sync` syncs once without a daemon (`--serve` keeps listening). `--relay <url>` replaces n0's
+* `wf sync` syncs once without a daemon (`--serve` keeps listening), and says for each device whether
+  the connection was direct or relayed when the sync ended (`route` in `--json`). `--relay <url>` replaces n0's
   public relays; address lookup is n0's.
 * *Not tested yet:* real NATs and relay fallback.
 

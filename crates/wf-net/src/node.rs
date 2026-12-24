@@ -12,7 +12,8 @@ use iroh::endpoint::{
     TransportErrorCode, presets,
 };
 use iroh::protocol::{AcceptError, ProtocolHandler, Router};
-use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, SecretKey};
+use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, SecretKey, TransportAddr};
+use serde::{Deserialize, Serialize};
 use wf_core::id::{SessionId, TaskId, WorkforceId};
 use wf_core::identity::{DeviceKey, DeviceSigner, KeyError};
 use wf_core::invite::{InviteCode, JoinRefusal};
@@ -105,6 +106,45 @@ pub enum Network {
     InternetWithRelay(RelayUrl),
     /// Direct connections to the addresses given only: no relay, no address lookup.
     Direct,
+}
+
+/// How the traffic of a connection travels. A connection may start relayed and become direct once
+/// hole punching has worked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Route {
+    /// Straight to an address of the peer.
+    Direct,
+    /// Through a relay server, encrypted end to end.
+    Relayed,
+}
+
+impl Route {
+    /// The route `connection` sends on right now, if it has settled on one.
+    fn of(connection: &Connection) -> Option<Self> {
+        connection
+            .paths()
+            .iter()
+            .find(|path| path.is_selected())
+            .and_then(|path| Self::to(path.remote_addr()))
+    }
+
+    fn to(address: &TransportAddr) -> Option<Self> {
+        match address {
+            TransportAddr::Ip(_) => Some(Self::Direct),
+            TransportAddr::Relay(_) => Some(Self::Relayed),
+            // No endpoint here has a custom transport; the wildcard is for kinds iroh may add.
+            TransportAddr::Custom(_) | _ => None,
+        }
+    }
+}
+
+/// One sync with a peer: what it changed here, and how it travelled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Exchange {
+    pub report: SyncReport,
+    /// The route when the sync ended.
+    pub route: Option<Route>,
 }
 
 /// Waits for the peer to close the connection, which tells us it has read what we sent. A peer
@@ -782,7 +822,7 @@ impl<L: SyncLog + Clone + 'static> Node<L> {
         &self,
         workforce: WorkforceId,
         peer: impl Into<EndpointAddr>,
-    ) -> Result<SyncReport, NetError> {
+    ) -> Result<Exchange, NetError> {
         let log = self
             .registry
             .get(&workforce)
@@ -796,9 +836,10 @@ impl<L: SyncLog + Clone + 'static> Node<L> {
                 peer: name.clone(),
                 source,
             })?;
+        let route = Route::of(&connection);
         let _ = send.finish();
         connection.close(DONE.into(), b"done");
-        Ok(report)
+        Ok(Exchange { report, route })
     }
 
     /// Redeems an invite with the member at `peer`. The log of the workforce arrives in `log`,
@@ -880,6 +921,14 @@ mod tests {
             endpoint_ids(&[invalid, valid]),
             [endpoint_id(valid).unwrap()]
         );
+    }
+
+    #[test]
+    fn an_ip_address_is_a_direct_route_and_a_relay_url_a_relayed_one() {
+        let address = TransportAddr::Ip(([192, 0, 2, 1], 4433).into());
+        let relay = TransportAddr::Relay("https://relay.example.org".parse().unwrap());
+        assert_eq!(Route::to(&address), Some(Route::Direct));
+        assert_eq!(Route::to(&relay), Some(Route::Relayed));
     }
 
     #[test]

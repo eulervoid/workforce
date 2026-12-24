@@ -29,7 +29,7 @@ use crate::caller::{Caller, Token};
 use crate::failure::Failure;
 use crate::founding::Founding;
 
-pub const PROTOCOL_VERSION: u32 = 61;
+pub const PROTOCOL_VERSION: u32 = 62;
 
 /// A frame holds this many events at most, so a long log does not need one huge frame.
 pub const EVENTS_PER_PAGE: usize = 512;
@@ -378,6 +378,7 @@ mod tests {
                     sent: 1,
                     received: 2,
                     rejected: 3,
+                    route: Some(wf_net::Route::Relayed),
                 },
             },
             PeerSync {
@@ -893,7 +894,7 @@ mod tests {
         ),
     ];
 
-    const GOLDEN_PROTOCOL_VERSION: u32 = 61;
+    const GOLDEN_PROTOCOL_VERSION: u32 = 62;
     const GOLDEN_REPLIES: [(&str, usize, &str); 12] = [
         (
             "State",
@@ -907,8 +908,8 @@ mod tests {
         ),
         (
             "SyncNow",
-            97,
-            "abj77avwgitaa6azyfeh3vz77lq5uvwz37oqwukwng4qpagtqz7a",
+            99,
+            "5eegy7w4py3hkv27bcfyq2dg45quuxy7dzfjwaw5uhf33nb45y6a",
         ),
         (
             "MachineFaults",

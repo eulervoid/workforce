@@ -17,7 +17,7 @@ pub use git::{
 pub use gossip::{GOSSIP_ALPN, HeadsTopic, Heard, heads_digest, topic_id};
 pub use join::JOIN_ALPN;
 pub use log::{LogError, SyncLog};
-pub use node::{NetError, Network, Node, SourceError, device_key, endpoint_id};
+pub use node::{Exchange, NetError, Network, Node, Route, SourceError, device_key, endpoint_id};
 pub use query::{
     ChangesAnswer, ChangesRequest, DiffAnswer, DiffRequest, QUERY_ALPN, Query, QueryError,
     QueryRequest, QuerySource, SnapshotRequest, TRANSCRIPT_PART_LEN, TranscriptAnswer,

@@ -237,9 +237,14 @@ wf sync --serve                  # and keep listening for the others until inter
 
 ```
 $ wf sync
-laptop: sent 3, received 12 events
+laptop (direct): sent 3, received 12 events
 1286 events known
 ```
+
+`direct` means the machines reached each other without a relay, `relayed` that the traffic went
+through one, encrypted end to end but often slower. It is the route when the sync ended: a new
+connection may start relayed and become direct a moment later, so a single `wf sync` without the
+daemon can say `relayed` for a machine that can be reached directly.
 
 Devices find each other through iroh, with the public relays and address lookup of n0. `--relay
 <url>` on `wf daemon start`, `wf sync`, `wf join` and `wf fork accept` uses your own relay instead.

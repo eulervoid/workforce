@@ -6,7 +6,7 @@ use common::SharedReplica;
 
 use wf_core::identity::DeviceSigner;
 use wf_core::testing::*;
-use wf_net::{Network, Node};
+use wf_net::{Network, Node, Route};
 use wf_store::{RedbStore, Replica};
 
 fn replica(fixture: &Fixture) -> SharedReplica<RedbStore> {
@@ -51,11 +51,12 @@ async fn two_endpoints_exchange_their_writes() {
     let vm = node(&fixture, &fixture.devices[1], &second).await;
     let desktop = node(&fixture, &fixture.devices[2], &third).await;
 
-    let report = laptop
+    let exchange = laptop
         .sync_with(fixture.workforce(), vm.local_addr())
         .await
         .unwrap();
-    assert_eq!((report.applied, report.sent), (1, 1));
+    assert_eq!((exchange.report.applied, exchange.report.sent), (1, 1));
+    assert_eq!(exchange.route, Some(Route::Direct));
     desktop
         .sync_with(fixture.workforce(), laptop.local_addr())
         .await

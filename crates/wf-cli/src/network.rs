@@ -15,7 +15,7 @@ use wf_core::name::{AgentName, Handle, Requirement};
 use wf_core::remedy::{Advised, Remedy};
 use wf_core::state::State;
 use wf_daemon::{PeerOutcome, PeerSync, StorageHandle, peers_of, sync_all};
-use wf_net::{NetError, Network, Node};
+use wf_net::{NetError, Network, Node, Route};
 use wf_store::Replica;
 
 use crate::cli::{InviteDeviceArgs, InviteMemberArgs, JoinArgs, SyncArgs};
@@ -46,6 +46,9 @@ pub struct PeerView {
     pub sent: usize,
     pub received: usize,
     pub rejected: usize,
+    /// How the device was reached: absent when it was not, or when the connection had not settled
+    /// on a route.
+    pub route: Option<Route>,
     pub error: Option<String>,
 }
 
@@ -56,12 +59,14 @@ impl From<&PeerSync> for PeerView {
                 sent,
                 received,
                 rejected,
+                route,
             } => Self {
                 device: peer.label.clone(),
                 reached: true,
                 sent: *sent,
                 received: *received,
                 rejected: *rejected,
+                route: *route,
                 error: None,
             },
             PeerOutcome::NoAnswer(error) => Self {
@@ -70,6 +75,7 @@ impl From<&PeerSync> for PeerView {
                 sent: 0,
                 received: 0,
                 rejected: 0,
+                route: None,
                 error: Some(error.clone()),
             },
         }
@@ -92,8 +98,13 @@ fn render(view: &SyncView) -> String {
     for peer in &view.peers {
         match &peer.error {
             None => out.push_str(&format!(
-                "{}: sent {}, received {} events{}\n",
+                "{}{}: sent {}, received {} events{}\n",
                 peer.device,
+                match peer.route {
+                    Some(Route::Direct) => " (direct)",
+                    Some(Route::Relayed) => " (relayed)",
+                    None => "",
+                },
                 peer.sent,
                 peer.received,
                 if peer.rejected > 0 {
@@ -644,5 +655,51 @@ pub(crate) fn host_name() -> String {
         "this-machine".to_owned()
     } else {
         name
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn synced(label: &str, route: Option<Route>) -> PeerSync {
+        PeerSync {
+            device: wf_core::identity::DeviceSigner::from_bytes(&[1; 32])
+                .unwrap()
+                .key(),
+            label: label.to_string(),
+            outcome: PeerOutcome::Synced {
+                sent: 3,
+                received: 12,
+                rejected: 0,
+                route,
+            },
+        }
+    }
+
+    #[test]
+    fn a_sync_says_whether_each_device_was_reached_directly_or_through_a_relay() {
+        let peers = [
+            synced("desktop", Some(Route::Direct)),
+            synced("vm", Some(Route::Relayed)),
+            synced("server", None),
+        ];
+        let view = SyncView {
+            device: "laptop".to_string(),
+            peers: peers.iter().map(PeerView::from).collect(),
+            events: 20,
+            serving: false,
+        };
+        assert_eq!(
+            render(&view),
+            "desktop (direct): sent 3, received 12 events\n\
+             vm (relayed): sent 3, received 12 events\n\
+             server: sent 3, received 12 events\n\
+             20 events known\n"
+        );
+        let json = serde_json::to_value(&view).unwrap();
+        assert_eq!(json["peers"][0]["route"], "direct");
+        assert_eq!(json["peers"][1]["route"], "relayed");
+        assert_eq!(json["peers"][2]["route"], serde_json::Value::Null);
     }
 }
