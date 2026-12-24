@@ -4,3 +4,6 @@
 # `crates/wf-cli/tests/common` is the longest), as those say what was waited for.
 [profile.default]
 slow-timeout = { period = "60s", terminate-after = 5 }
+# What a failed test printed comes again after the summary: a failed check quotes only the end of the
+# output, and a session cannot read the log with the rest.
+failure-output = "immediate-final"
