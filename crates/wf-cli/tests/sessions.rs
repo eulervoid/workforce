@@ -4680,8 +4680,11 @@ async fn a_diagnosis_comes_before_the_retry_and_the_principal_decides_after() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_supervisor_escalates_a_blocker_to_the_principal() {
+    // The turn ends only once the escalation came: one that comes just as the turn ends would start
+    // another, which submits before the principal answered.
     let coder = "\
 wf comment {item} \"is this still wanted?\" --block
+await-prompt
 turn
 sh echo done > a.txt && git add a.txt && git commit -q -m a
 wf work submit
