@@ -320,7 +320,7 @@ impl App {
                     .map(|item| Effect::ChooseWorkAt { item }),
             ),
             KeyCode::Char('e') => Acted::from(match self.agent_subject() {
-                Some(agent) => Some(self.edit_agent(agent)),
+                Some(agent) => Some(Effect::EditAgent { agent }),
                 None => self.item_subject().map(|item| Effect::Edit {
                     items: vec![item],
                     field: Field::Text,

@@ -29,7 +29,7 @@ use wf_core::validate::PolicyViolation;
 use wf_harness::{KnownHarness, Permission};
 
 use super::app::{
-    AgentEdit, AgentField, BundleField, Choice, Effect, Field, HeldBy, ItemChange, Member,
+    AgentEdit, AgentField, BundleField, Choice, Effect, Field, HeldBy, ItemChange, Kept, Member,
     ModelInput, OWN_CHOICE, Prompt, Request, Set, SetInput, Starter, Toggled, Unsent, Written,
 };
 use super::diff::LineComment;
@@ -70,7 +70,7 @@ pub enum Outcome {
     /// what is left to send.
     NotSent {
         unsent: Unsent,
-        text: String,
+        kept: Kept,
         error: anyhow::Error,
     },
     /// Something to pick or answer before it can be done.
@@ -95,13 +95,13 @@ pub enum Outcome {
 }
 
 impl Outcome {
-    /// What sending `text`, written for `unsent`, came to.
-    fn sent(sent: anyhow::Result<String>, unsent: Unsent, text: String) -> Self {
+    /// What sending `kept`, written for `unsent`, came to.
+    fn sent(sent: anyhow::Result<String>, unsent: Unsent, kept: impl Into<Kept>) -> Self {
         match sent {
             Ok(what) => Outcome::Did(what),
             Err(error) => Outcome::NotSent {
                 unsent,
-                text,
+                kept: kept.into(),
                 error,
             },
         }
@@ -112,7 +112,7 @@ impl Outcome {
 /// ([`Effect::written_in_editor`]), which `$EDITOR` starts from.
 pub fn carry_out(
     effect: Effect,
-    kept: Option<String>,
+    kept: Option<Kept>,
     workspace: &mut Workspace,
     terminal: &mut Terminal,
 ) -> anyhow::Result<Outcome> {
@@ -177,9 +177,7 @@ pub fn carry_out(
             )))
         }
         Effect::AddAgent => add_agent(workspace, terminal, kept),
-        Effect::EditAgent { agent, kept_from } => {
-            edit_agent(workspace, terminal, agent, kept_from, kept)
-        }
+        Effect::EditAgent { agent } => edit_agent(workspace, terminal, agent, kept),
         Effect::ChooseAgentField { agent } => Ok(Outcome::Ask(Prompt::Choose(agent_fields(
             workspace.state(),
             workspace.device_key(),
@@ -196,7 +194,7 @@ pub fn carry_out(
                 field,
             )? {
                 Some(prompt) => Ok(Outcome::Ask(prompt)),
-                None => edit_agent(workspace, terminal, agent, None, kept),
+                None => edit_agent(workspace, terminal, agent, kept),
             }
         }
         Effect::ChangeAgent { agent, edit } => {
@@ -274,7 +272,7 @@ pub fn carry_out(
                 .map(|line| format!("    {line}\n"))
                 .collect();
             if comment.text.is_empty() {
-                comment.text = kept.unwrap_or_default();
+                comment.text = kept.map(|kept| kept.text).unwrap_or_default();
             }
             let below = format!(
                 "Your {} on {} of #{}:\n\n{quote}",
@@ -294,7 +292,7 @@ pub fn carry_out(
                 (Err(error), _) => {
                     return Ok(Outcome::NotSent {
                         unsent,
-                        text: comment.text,
+                        kept: comment.text.into(),
                         error,
                     });
                 }
@@ -335,7 +333,7 @@ pub fn carry_out(
         Effect::Comment { item, text } => Ok(comment(workspace, item, text)),
         Effect::CommentInEditor { item, text } => {
             let text = if text.is_empty() {
-                kept.unwrap_or_default()
+                kept.map(|kept| kept.text).unwrap_or_default()
             } else {
                 text
             };
@@ -354,7 +352,7 @@ pub fn carry_out(
             text,
         } => {
             let text = if text.is_empty() {
-                kept.unwrap_or_default()
+                kept.map(|kept| kept.text).unwrap_or_default()
             } else {
                 text
             };
@@ -670,7 +668,7 @@ fn edit(
     terminal: &mut Terminal,
     items: &[TaskId],
     field: Field,
-    kept: Option<String>,
+    kept: Option<Kept>,
 ) -> anyhow::Result<Outcome> {
     match asked(workspace.state(), items, field)? {
         Some(prompt) => Ok(Outcome::Ask(prompt)),
@@ -857,20 +855,22 @@ pub(super) fn bundle_priority_event(
     }))
 }
 
-/// Asks for the new value of `field` of `bundle`, or edits its title and body in `$EDITOR`.
+/// Asks for the new value of `field` of `bundle`, or edits its title and body in `$EDITOR`: what
+/// differs from the draft as it was opened, as [`edit_item`] does.
 fn edit_bundle(
     workspace: &mut Workspace,
     terminal: &mut Terminal,
     bundle: BundleId,
     field: BundleField,
-    kept: Option<String>,
+    kept: Option<Kept>,
 ) -> anyhow::Result<Outcome> {
     if let Some(prompt) = bundle_asked(workspace.state(), bundle, field)? {
         return Ok(Outcome::Ask(prompt));
     }
-    let markdown =
-        BundleDraft::of(live_bundle(workspace.state(), bundle).map_err(|why| anyhow!(why))?)
-            .to_markdown()?;
+    let current =
+        BundleDraft::of(live_bundle(workspace.state(), bundle).map_err(|why| anyhow!(why))?);
+    let markdown = opened_draft(kept.as_ref(), current.to_markdown()?);
+    let opened = BundleDraft::from_markdown(&markdown)?;
     let unsent = Unsent::BundleText { bundle };
     Ok(write_draft(
         terminal,
@@ -880,7 +880,7 @@ fn edit_bundle(
         BundleDraft::from_markdown,
         |draft| {
             let live = live_bundle(workspace.state(), bundle).map_err(|why| anyhow!(why))?;
-            let changes = draft.changes(live);
+            let changes = draft.changes(&opened, live);
             if changes.is_empty() {
                 return Ok("nothing changed".to_owned());
             }
@@ -1359,7 +1359,7 @@ fn add_task(
     workspace: &mut Workspace,
     terminal: &mut Terminal,
     bundle: Option<BundleId>,
-    kept: Option<String>,
+    kept: Option<Kept>,
 ) -> anyhow::Result<Outcome> {
     let mut new_item = new_task(bundle);
     preset_priority(&mut new_item);
@@ -1397,14 +1397,17 @@ pub(super) fn new_task(bundle: Option<BundleId>) -> NewItemDraft {
     }
 }
 
-/// Edits `item` in `$EDITOR`, as `wf task edit` does.
+/// Edits `item` in `$EDITOR`, as `wf task edit` does. What it edits is what differs from the draft
+/// as it was opened, also for a text kept since, so what was changed elsewhere meanwhile stays.
 fn edit_item(
     workspace: &mut Workspace,
     terminal: &mut Terminal,
     item: TaskId,
-    kept: Option<String>,
+    kept: Option<Kept>,
 ) -> anyhow::Result<Outcome> {
-    let markdown = Draft::of(live(workspace.state(), item)?).to_markdown()?;
+    let current = Draft::of(live(workspace.state(), item)?);
+    let markdown = opened_draft(kept.as_ref(), current.to_markdown()?);
+    let opened = Draft::from_markdown(&markdown)?;
     let unsent = Unsent::TaskText { item };
     Ok(write_draft(
         terminal,
@@ -1413,7 +1416,8 @@ fn edit_item(
         unsent,
         Draft::from_markdown,
         |draft| {
-            let changes = draft_changes(workspace, live(workspace.state(), item)?, &draft)?;
+            let live = live(workspace.state(), item)?;
+            let changes = draft_changes(workspace, live, &opened, &draft)?;
             if changes.is_empty() {
                 return Ok("nothing changed".to_owned());
             }
@@ -1433,7 +1437,7 @@ fn edit_item(
 fn add_agent(
     workspace: &mut Workspace,
     terminal: &mut Terminal,
-    kept: Option<String>,
+    kept: Option<Kept>,
 ) -> anyhow::Result<Outcome> {
     let new = NewAgentDraft {
         name: free_name(workspace.state()),
@@ -1459,24 +1463,19 @@ fn add_agent(
     settled.map(|()| outcome)
 }
 
-/// Edits `agent` in `$EDITOR`, as `wf agent edit` does without flags. `kept` was written in the
-/// draft `kept_from`, and what it edits is what differs from that.
+/// Edits `agent` in `$EDITOR`, as `wf agent edit` does without flags: what differs from the
+/// draft as it was opened, as [`edit_item`] does.
 fn edit_agent(
     workspace: &mut Workspace,
     terminal: &mut Terminal,
     agent: AgentId,
-    kept_from: Option<String>,
-    kept: Option<String>,
+    kept: Option<Kept>,
 ) -> anyhow::Result<Outcome> {
     let current = agent_draft(workspace.state(), workspace.principal(), &agent)?;
-    let markdown = match kept_from {
-        Some(opened) => opened,
-        None => current.to_markdown()?,
-    };
+    let markdown = opened_draft(kept.as_ref(), current.to_markdown()?);
     let opened = AgentDraft::from_markdown(&markdown)?;
     let unsent = Unsent::AgentText {
         agent: agent.clone(),
-        opened: markdown.clone(),
     };
     let mut settled = Ok(());
     let outcome = write_draft(
@@ -1763,18 +1762,24 @@ fn own_agent<'a>(
     (state.agent(&agent.name, own)).with_context(|| format!("the agent {} was removed", agent.name))
 }
 
+/// The draft as it was opened that is being written in: the one `kept` was written in, or else
+/// `current`.
+fn opened_draft(kept: Option<&Kept>, current: String) -> String {
+    kept.and_then(|kept| kept.opened.clone()).unwrap_or(current)
+}
+
 /// Has a draft written in `$EDITOR` until `parse` accepts it, from the text `kept` for `unsent`,
 /// or else from `markdown`, then sends it with `send`, which says what that did. What was written
 /// is there still when either fails.
 fn write_draft<T>(
     terminal: &mut Terminal,
     markdown: &str,
-    kept: Option<String>,
+    kept: Option<Kept>,
     unsent: Unsent,
     parse: impl Fn(&str) -> anyhow::Result<T>,
     send: impl FnOnce(T) -> anyhow::Result<String>,
 ) -> Outcome {
-    let start = kept.unwrap_or_else(|| markdown.to_owned());
+    let start = kept.map_or_else(|| markdown.to_owned(), |kept| kept.text);
     let latest = RefCell::new(start.clone());
     let draft = terminal.suspended(|| {
         edit_until_valid(&start, ".md", |text| {
@@ -1787,7 +1792,11 @@ fn write_draft<T>(
         // Nothing was written.
         text.clear();
     }
-    Outcome::sent(draft.and_then(send), unsent, text)
+    let kept = Kept {
+        text,
+        opened: Some(markdown.to_owned()),
+    };
+    Outcome::sent(draft.and_then(send), unsent, kept)
 }
 
 /// Has a text written in `$EDITOR`, starting from `start`, with `below` under it to read.
@@ -1830,7 +1839,7 @@ fn comment_in_editor(
         Ok(written) => comment(workspace, item, written),
         Err(error) => Outcome::NotSent {
             unsent: Unsent::Comment { item },
-            text,
+            kept: text.into(),
             error,
         },
     }
@@ -1857,7 +1866,7 @@ fn resolve_in_editor(
         Ok(written) => resolve(workspace, item, blocker, written),
         Err(error) => Outcome::NotSent {
             unsent: Unsent::Answer { item, blocker },
-            text,
+            kept: text.into(),
             error,
         },
     }
@@ -1884,7 +1893,7 @@ fn request_changes(
     item: TaskId,
     reviewed: Option<CommitId>,
     comments: &[LineComment],
-    kept: Option<String>,
+    kept: Option<Kept>,
 ) -> anyhow::Result<Outcome> {
     let commit = submitted(workspace.state(), item, reviewed)?;
     let on_lines = comments
@@ -1893,7 +1902,7 @@ fn request_changes(
         .count();
     let mut changes = Vec::new();
     if on_lines == 0 {
-        let start = kept.unwrap_or_default();
+        let start = kept.map(|kept| kept.text).unwrap_or_default();
         let below = format!(
             "The changes the work of #{} needs, one per line.\n",
             item.short()
@@ -1903,7 +1912,7 @@ fn request_changes(
             Err(error) => {
                 return Ok(Outcome::NotSent {
                     unsent: Unsent::Changes { item },
-                    text: start,
+                    kept: start.into(),
                     error,
                 });
             }
@@ -2106,12 +2115,12 @@ fn resolve(workspace: &mut Workspace, item: TaskId, blocker: CommentId, text: St
     match resolved {
         Some(resolved) => Outcome::NotSent {
             unsent: Unsent::Comment { item: item.into() },
-            text,
+            kept: text.into(),
             error: anyhow!(resolved),
         },
         None => Outcome::NotSent {
             unsent: Unsent::Answer { item, blocker },
-            text,
+            kept: text.into(),
             error,
         },
     }

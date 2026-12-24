@@ -238,8 +238,6 @@ pub(super) enum Picked {
     Effect(Effect),
     /// Opens a detail.
     Open(Detail),
-    /// Edits the agent in `$EDITOR`, from the text kept for it if there is one.
-    AgentDraft(AgentId),
 }
 
 impl Choice {
@@ -334,7 +332,7 @@ impl Choice {
                 fields,
                 index,
             } => Some(match fields.get(index)?.0 {
-                AgentField::Instructions => Picked::AgentDraft(agent),
+                AgentField::Instructions => Picked::Effect(Effect::EditAgent { agent }),
                 field @ (AgentField::Model
                 | AgentField::Harness
                 | AgentField::Start
@@ -808,16 +806,30 @@ pub enum Unsent {
     },
     /// A new agent, as `n` writes it on the Agents tab.
     NewAgent,
-    /// The fields and instructions of an agent. What was edited is what differs from `opened`, the
-    /// draft as it was opened, also when the text is saved later.
+    /// The fields and instructions of an agent.
     AgentText {
         agent: AgentId,
-        opened: String,
     },
     /// Why a session is stopped.
     StopNote {
         session: SessionId,
     },
+}
+
+/// A text that was not sent, as it was left.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Kept {
+    pub text: String,
+    /// The draft as it was opened, for a text written in one: what was edited is what differs from
+    /// it, also when the text is saved later, so that what was changed elsewhere meanwhile stays.
+    pub opened: Option<String>,
+}
+
+impl From<String> for Kept {
+    /// A text that was not written in a draft.
+    fn from(text: String) -> Self {
+        Self { text, opened: None }
+    }
 }
 
 impl Unsent {
@@ -847,16 +859,16 @@ enum Typed {
 }
 
 /// Keeps what was typed in `input` for `written`, unless that is nothing.
-fn keep_typed(input: &Input, unsent: &mut HashMap<Unsent, String>, written: Unsent) {
+fn keep_typed(input: &Input, unsent: &mut HashMap<Unsent, Kept>, written: Unsent) {
     if !input.value().trim().is_empty() {
-        unsent.insert(written, input.value().to_owned());
+        unsent.insert(written, input.value().to_owned().into());
     }
 }
 
 /// Puts the text kept for `written` into `input`, if one is kept.
-fn bring_back(input: &mut Input, unsent: &HashMap<Unsent, String>, written: &Unsent) {
+fn bring_back(input: &mut Input, unsent: &HashMap<Unsent, Kept>, written: &Unsent) {
     if let Some(kept) = unsent.get(written) {
-        *input = Input::new(kept.clone());
+        *input = Input::new(kept.text.clone());
     }
 }
 
@@ -871,7 +883,7 @@ fn bring_back(input: &mut Input, unsent: &HashMap<Unsent, String>, written: &Uns
 )]
 fn type_into(
     input: &mut Input,
-    unsent: &mut HashMap<Unsent, String>,
+    unsent: &mut HashMap<Unsent, Kept>,
     written: Option<Unsent>,
     key: KeyEvent,
 ) -> Typed {
@@ -913,10 +925,10 @@ fn type_into(
 }
 
 impl App {
-    /// `text`, written for `unsent`, could not be sent for `error`: it is kept, and the footer
+    /// `written`, written for `unsent`, could not be sent for `error`: it is kept, and the footer
     /// says so at `now_ms`, with the keys that bring it back.
-    pub fn not_sent(&mut self, unsent: Unsent, text: String, error: &anyhow::Error, now_ms: u64) {
-        if text.trim().is_empty() {
+    pub fn not_sent(&mut self, unsent: Unsent, written: Kept, error: &anyhow::Error, now_ms: u64) {
+        if written.text.trim().is_empty() {
             self.action_failed(error, now_ms);
             return;
         }
@@ -930,8 +942,8 @@ impl App {
         });
         self.unsent
             .entry(unsent)
-            .and_modify(|kept| *kept = format!("{kept}\n\n{text}"))
-            .or_insert(text);
+            .and_modify(|kept| kept.text = format!("{}\n\n{}", kept.text, written.text))
+            .or_insert(written);
     }
 
     /// Pasted text: it goes into the prompt that is open, where a line break is a space as the
@@ -985,7 +997,6 @@ impl App {
                 self.open(detail);
                 None
             }
-            Picked::AgentDraft(agent) => Some(self.edit_agent(agent)),
         }
     }
 

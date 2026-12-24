@@ -356,8 +356,7 @@ fn the_instructions_open_the_draft() {
     assert_eq!(
         workforce.press(KeyCode::Enter),
         Some(Effect::EditAgent {
-            agent: coder_agent(),
-            kept_from: None
+            agent: coder_agent()
         })
     );
 }

@@ -95,7 +95,7 @@ fn a_comment_that_could_not_be_sent_comes_back_with_up() {
     assert!(press(&mut app, KeyCode::Enter).is_some());
     app.not_sent(
         unsent(),
-        "A whole thought".to_owned(),
+        "A whole thought".to_owned().into(),
         &anyhow::anyhow!("no answer"),
         NOW_MS,
     );
@@ -111,7 +111,7 @@ fn a_comment_that_could_not_be_sent_comes_back_with_up() {
     press(&mut app, KeyCode::Esc);
     app.not_sent(
         unsent(),
-        "Another".to_owned(),
+        "Another".to_owned().into(),
         &anyhow::anyhow!("no answer"),
         NOW_MS,
     );
@@ -149,7 +149,7 @@ fn why_a_session_is_stopped_is_kept_until_it_stopped() {
     // Stopping it failed.
     app.not_sent(
         Unsent::StopNote { session },
-        "wrong branch".to_owned(),
+        "wrong branch".to_owned().into(),
         &anyhow::anyhow!("no answer"),
         NOW_MS,
     );

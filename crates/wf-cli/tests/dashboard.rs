@@ -140,15 +140,8 @@ fn ctrl_c_in_the_editor_leaves_the_dashboard_open() {
     assert!(dashboard.wait().success());
 }
 
-#[test]
-fn a_text_that_could_not_be_sent_is_kept_until_it_is() {
-    if skip_without_terminal() {
-        return;
-    }
-    let sandbox = Sandbox::new();
-    sandbox.run(&["init", "--name", "demo"]);
-    let _daemon = BackgroundDaemon(&sandbox);
-    // An editor that shows the file, and with a line typed makes that the title.
+/// An editor that shows the file, and with a line typed makes that the title, at priority P2.
+fn title_editor(sandbox: &Sandbox) -> String {
     let editor = sandbox.root.path().join("editor");
     std::fs::write(
         &editor,
@@ -158,7 +151,53 @@ fn a_text_that_could_not_be_sent_is_kept_until_it_is() {
          [ -z \"$line\" ] || printf '+++\\ntitle = \"%s\"\\npriority = \"P2\"\\n+++\\n' \"$line\" > \"$1\"\n",
     )
     .unwrap();
-    let editor = format!("/bin/sh '{}'", editor.display());
+    format!("/bin/sh '{}'", editor.display())
+}
+
+#[test]
+fn a_kept_edit_leaves_what_was_changed_elsewhere_meanwhile() {
+    if skip_without_terminal() {
+        return;
+    }
+    let sandbox = Sandbox::new();
+    sandbox.run(&["init", "--name", "demo"]);
+    let _daemon = BackgroundDaemon(&sandbox);
+    let editor = title_editor(&sandbox);
+    let item = sandbox.add(&["--title", "Parse lazily", "--priority", "P2"]);
+    let mut dashboard = open_dashboard(&sandbox, &[("VISUAL", &editor)]);
+
+    dashboard.press("2");
+    dashboard.wait_for("Parse lazily");
+    dashboard.press("e");
+    dashboard.wait_for("editing");
+    sandbox.json(&["daemon", "stop"]);
+    dashboard.press("Parse eagerly\n");
+    dashboard.wait_for("your text is kept: e");
+    sandbox.json(&["daemon", "start", "--no-network"]);
+    dashboard.wait_until("the daemon to be back", |screen| {
+        !screen.contents().contains("error: ")
+    });
+    sandbox.run(&["task", "edit", &item, "--priority", "P0"]);
+    // The kept text is saved onto an item the dashboard knows to have changed.
+    dashboard.wait_for("P0");
+    dashboard.press("e");
+    dashboard.wait_for("title = \"Parse eagerly\"");
+    dashboard.press("\n");
+    dashboard.wait_for("edited #");
+    let shown = sandbox.json(&["task", "show", &item]);
+    assert_eq!(shown["title"], "Parse eagerly", "{shown}");
+    assert_eq!(shown["priority"], "P0", "{shown}");
+}
+
+#[test]
+fn a_text_that_could_not_be_sent_is_kept_until_it_is() {
+    if skip_without_terminal() {
+        return;
+    }
+    let sandbox = Sandbox::new();
+    sandbox.run(&["init", "--name", "demo"]);
+    let _daemon = BackgroundDaemon(&sandbox);
+    let editor = title_editor(&sandbox);
     let item = sandbox.add(&["--title", "Parse lazily"]);
     let mut dashboard = open_dashboard(&sandbox, &[("VISUAL", &editor)]);
 

@@ -421,7 +421,7 @@ pub struct App {
     pub prompt: Option<Prompt>,
     /// The texts left with esc or that could not be sent, by what they were written for, which
     /// writing for the same brings back. Sending a text drops it.
-    pub unsent: HashMap<Unsent, String>,
+    pub unsent: HashMap<Unsent, Kept>,
     /// How much of a transcript is shown: everything, as `wf session watch --full` shows it, or
     /// cut short.
     pub verbosity: Verbosity,
@@ -1583,17 +1583,6 @@ impl App {
             | Detail::WorkAt { .. }
             | Detail::Flag(_) => None,
         }
-    }
-
-    /// Edits `agent`, from the text kept for it if there is one.
-    pub(super) fn edit_agent(&self, agent: AgentId) -> Effect {
-        let kept_from = self.unsent.keys().find_map(|unsent| {
-            let Unsent::AgentText { agent: of, opened } = unsent else {
-                return None;
-            };
-            (*of == agent).then(|| opened.clone())
-        });
-        Effect::EditAgent { agent, kept_from }
     }
 
     /// The bundle `n` writes a new task in: the one selected on the Items tab, or that of the

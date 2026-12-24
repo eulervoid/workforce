@@ -2,7 +2,7 @@
 
 use super::support::*;
 use crate::dashboard::act;
-use crate::dashboard::app::{AgentRow, App, Effect, NowRow, Unsent, Wheel};
+use crate::dashboard::app::{AgentRow, App, Effect, Kept, NowRow, Unsent, Wheel};
 use crate::dashboard::snapshot::{Detail, Listing, Snapshot};
 use ratatui::crossterm::event::KeyCode;
 use wf_core::id::{SessionId, TaskId};
@@ -46,7 +46,6 @@ fn e_edits_the_agent_on_its_row_and_in_its_detail_and_n_writes_a_new_one() {
     let edit = || {
         Some(Effect::EditAgent {
             agent: coder_agent(),
-            kept_from: None,
         })
     };
     let mut app = app();
@@ -71,16 +70,21 @@ fn a_kept_edit_of_an_agent_comes_back_with_the_draft_it_was_written_in() {
     let mut app = app_with_agent(80, &coder_detail(true));
     let unsent = Unsent::AgentText {
         agent: coder_agent(),
-        opened: "as opened".to_owned(),
+    };
+    let kept = Kept {
+        text: "as written".to_owned(),
+        opened: Some("as opened".to_owned()),
     };
     app.not_sent(
         unsent.clone(),
-        "as written".to_owned(),
+        kept.clone(),
         &anyhow::anyhow!("the daemon went away"),
         NOW_MS,
     );
     let effect = press(&mut app, KeyCode::Char('e')).unwrap();
-    assert_eq!(effect.written_in_editor(), Some(unsent));
+    let written = effect.written_in_editor().unwrap();
+    assert_eq!(written, unsent);
+    assert_eq!(app.unsent.get(&written), Some(&kept));
 }
 
 #[test]

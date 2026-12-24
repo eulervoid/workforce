@@ -215,8 +215,9 @@ While you write a comment, an answer, a comment on lines or why you stop a sessi
 scrolls the detail above, so you can read again what you are answering; clicks do nothing until the
 footer closes. `esc` keeps what you typed: the next time you write the same (on the same item,
 blocker or lines), `↑` in the empty footer brings it back, as a shell brings back the last command.
-A text that could not be sent is kept the same way, also one written in `$EDITOR`. Sending it drops
-it, and none is kept once the dashboard quits, which asks first. A review with drafts shows
+A text that could not be sent is kept the same way, also one written in `$EDITOR`. When it is an edit
+of a task or a bundle, saving it later applies only what you edited, so what was changed elsewhere
+meanwhile, such as the priority, stays. Sending it drops it, and none is kept once the dashboard quits, which asks first. A review with drafts shows
 `✎ 2 drafts` in the lists. `esc` while editing a draft of the review with `e` leaves the draft as it was
 and keeps nothing else.
 
