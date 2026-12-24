@@ -6,7 +6,7 @@ use crate::id::{BundleId, CommentId, HashId, ItemId, SessionId, TaskId};
 use crate::identity::{Actor, PrincipalKey};
 use crate::inbox::{InboxKind, Unread, Waiting};
 use crate::item::TaskEntry;
-use crate::session::EndReason;
+use crate::session::{EndReason, SessionRole};
 use crate::state::{State, Trust};
 use crate::testing::*;
 use crate::validate::{Invalid, PolicyViolation};
@@ -469,4 +469,47 @@ fn a_draft_task_waits_by_itself_when_its_draft_bundle_does_not_wait_on_the_same_
             [(draft.into(), Waiting::Draft)]
         );
     }
+}
+
+#[test]
+fn a_line_of_the_inbox_says_by_itself_what_waits_and_what_to_do() {
+    let mut scene = Scene::new();
+    let task = scene.item(create("work"));
+    let session = scene.start(task);
+    let asked = scene.by_agent(session, blocker(task, "Which one?"));
+    let item = task.short();
+    let line = |scene: &Scene, waiting: Waiting| {
+        scene.state.what_waits(&crate::inbox::InboxEntry {
+            item: task.into(),
+            waiting,
+        })
+    };
+    let asked = CommentId::from(asked.id());
+    assert_eq!(
+        line(&scene, Waiting::Blocker { comment: asked }),
+        format!(
+            "blocker {0}: answer with `wf comment {item} \"...\" --resolve {0}`",
+            asked.short()
+        )
+    );
+    let review = |commit| Waiting::PrincipalReview {
+        commit,
+        stale: None,
+        reason: crate::inbox::PrincipalReviewReason::Step,
+    };
+    assert_eq!(
+        line(&scene, review(None)),
+        "review of work without commits: read it, then `wf review`"
+    );
+    let failed = Waiting::Recovery {
+        role: SessionRole::Work,
+        failures: 2,
+        last: session,
+    };
+    assert_eq!(
+        line(&scene, failed),
+        format!(
+            "2 sessions did not finish (last: the last one ended); comment with what to do differently, or `wf session start {item}`"
+        )
+    );
 }

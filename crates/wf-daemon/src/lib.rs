@@ -61,9 +61,9 @@ pub use faults::{
 };
 pub use git_service::{FetchError, run_git_bridge};
 pub use kept::{
-    FaultNotice, PullRequestView, Said, cannot_merge_notice, cannot_merge_what, in_review,
-    lost_push_notice, machine_fault_notices, missing_target_notice, push_not_on_origin_notice,
-    rewritten_origin_notice, unrelated_target_notice, waiting_at_origin,
+    FaultNotice, PullRequestView, Said, cannot_merge_notice, cannot_merge_to_do, cannot_merge_what,
+    in_review, lost_push_notice, machine_fault_notices, missing_target_notice,
+    push_not_on_origin_notice, rewritten_origin_notice, unrelated_target_notice, waiting_at_origin,
 };
 pub use open_files::raise_open_file_limit;
 pub use panics::{Panics, watch_panics};
