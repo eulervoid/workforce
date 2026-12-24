@@ -290,20 +290,14 @@ pub(crate) fn save_agent_edits(
     name: &AgentName,
     edits: AgentEdits,
 ) -> anyhow::Result<Option<Defined>> {
-    workspace.refresh()?;
-    let current = agent_of(workspace.state(), workspace.principal(), name)?;
-    let edited = edits.applied_to(current.clone());
-    if edited == *current {
-        return Ok(None);
-    }
-    let agent = defined_as(name.clone(), edited);
-    define(workspace, agent, format!("updated agent {name}")).map(Some)
+    change_agent(workspace, name, |current| {
+        let edited = edits.applied_to(current.clone());
+        Ok((edited, format!("updated agent {name}")))
+    })
 }
 
 /// Makes the one change `edit` to the agent `name` of the principal as it is now, and says what
-/// `edit` says it did. `None` when it changes nothing. Unlike [`save_agent_edits`], this device
-/// starts to run the agent only when the change is that it starts automatically: the principal may
-/// have taken it off this device.
+/// `edit` says it did. `None` when it changes nothing.
 pub(crate) fn change_agent(
     workspace: &mut Workspace,
     name: &AgentName,
@@ -315,16 +309,8 @@ pub(crate) fn change_agent(
     if edited == *current {
         return Ok(None);
     }
-    let start_changed = edited.autonomy.start != current.autonomy.start;
     let agent = defined_as(name.clone(), edited);
-    if start_changed {
-        return define(workspace, agent, what).map(Some);
-    }
-    let event = workspace.author_without_refresh(EventBody::AgentDefined(agent))?;
-    Ok(Some(Defined {
-        event,
-        said: Ok(what),
-    }))
+    define(workspace, agent, what).map(Some)
 }
 
 /// The event that defines the agent `name` as `definition`.
@@ -349,11 +335,20 @@ fn defined_as(name: AgentName, definition: AgentDefinition) -> AgentDefined {
 }
 
 /// Writes the definition of `agent`, which `what` says, and has this device run it if it starts
-/// automatically.
+/// automatically and did not before. Any other edit leaves alone which devices run it: the
+/// principal may have taken it off this one.
 fn define(workspace: &mut Workspace, agent: AgentDefined, what: String) -> anyhow::Result<Defined> {
     let (name, start) = (agent.name.clone(), agent.autonomy.start);
+    let start_before = workspace
+        .state()
+        .agent(&name, workspace.principal())
+        .map(|current| current.autonomy.start);
     let event = workspace.author_without_refresh(EventBody::AgentDefined(agent))?;
-    let said = hosting_note(workspace, &name, start, &what).with_context(|| format!("{what}, but"));
+    let said = if start_before == Some(start) {
+        Ok(what)
+    } else {
+        hosting_note(workspace, &name, start, &what).with_context(|| format!("{what}, but"))
+    };
     Ok(Defined { event, said })
 }
 

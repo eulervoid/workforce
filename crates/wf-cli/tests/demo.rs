@@ -1952,6 +1952,29 @@ fn an_agent_that_starts_automatically_is_hosted_here_and_status_flags_one_that_i
 }
 
 #[test]
+fn an_edit_has_this_device_run_an_agent_only_when_it_makes_it_start_automatically() {
+    let wf = Sandbox::new();
+    wf.json(&["init", "--name", "demo"]);
+    let add = ["agent", "add", "worker", "--harness", "claude-code"];
+    wf.run(&[&add[..], &["--start", "auto"]].concat());
+    wf.run(&["agent", "add", "helper", "--harness", "claude-code"]);
+    wf.run(&["device", "edit", "--agent", "helper=1"]);
+    let hosted = || wf.json(&["device", "list"])[0]["agents"].clone();
+    let only_helper = serde_json::json!({ "helper": 1 });
+
+    // Taken off this device, it stays off whatever else is edited.
+    let edited = wf.run(&["agent", "edit", "worker", "--model", "deep"]);
+    assert!(!edited.contains("runs it"), "{edited}");
+    assert_eq!(hosted(), only_helper);
+    wf.run(&["agent", "edit", "worker", "--start", "manual"]);
+    assert_eq!(hosted(), only_helper);
+
+    let started = wf.run(&["agent", "edit", "worker", "--start", "auto"]);
+    assert!(started.contains("this device runs it"), "{started}");
+    assert_eq!(hosted(), serde_json::json!({ "helper": 1, "worker": 1 }));
+}
+
+#[test]
 fn archive_by_state_takes_every_finished_item() {
     let wf = Sandbox::new();
     wf.run(&["init", "--name", "demo"]);
