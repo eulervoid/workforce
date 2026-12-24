@@ -295,15 +295,6 @@ impl World {
             .run(&["agent", "edit", agent, "--start", "auto", "--role", role]);
     }
 
-    /// `wf session list` with a bound of its own, so a stalled `wf` fails the wait that polls it.
-    fn sessions_within(&self, limit: Duration) -> Vec<Value> {
-        let mut command = self.wf.command(&["session", "list", "--json"]);
-        let output = common::output_within(&mut command, limit);
-        assert!(output.status.success(), "wf session list failed");
-        let value: Value = serde_json::from_slice(&output.stdout).unwrap();
-        value["data"].as_array().unwrap().clone()
-    }
-
     /// Waits until the bare repository has no item branches: the refs pass removes those of
     /// finished items after the event that finishes them.
     async fn no_item_branches(&self) {
@@ -332,18 +323,27 @@ impl World {
     }
 
     /// Waits until `condition` holds. The 20s are for a daemon that starts a session while the rest
-    /// of the suite loads the machine (about 1s alone); the polls and the report count against them.
+    /// of the suite loads the machine (about 1s alone); the polls count against them.
     /// They are for one step: a session and the merge after it, with its checks, get a wait each.
     async fn wait(&self, what: &str, condition: impl Fn(&World) -> bool) {
-        let deadline = Instant::now() + WAIT_LIMIT;
-        while Instant::now() < deadline {
-            if condition(self) {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
+        let waited = poll_until(what, WAIT_LIMITS, || condition(self).then_some(())).await;
+        if let Err(timed_out) = waited {
+            panic!(
+                "{timed_out}\n{}\nthe end of the daemon log:\n{}",
+                self.sessions_report(),
+                self.log.tail(LOG_TAIL)
+            );
         }
-        let sessions = self.sessions_within(POLL_LIMIT);
-        let mut transcripts = String::new();
+    }
+
+    /// The sessions and their transcripts, for a wait that timed out. A command that does not
+    /// finish is named in place of what it would have told, so it does not hide what timed out.
+    fn sessions_report(&self) -> String {
+        let sessions = match common::poll(POLL_LIMIT, || self.sessions()) {
+            Ok(sessions) => sessions,
+            Err(unfinished) => return unfinished.to_string(),
+        };
+        let mut report = format!("{sessions:#?}");
         for session in &sessions {
             let mut command = self.wf.command(&[
                 "session",
@@ -351,14 +351,13 @@ impl World {
                 short(session["id"].as_str().unwrap()),
                 "--no-follow",
             ]);
-            let output = common::output_within(&mut command, POLL_LIMIT);
-            transcripts.push_str(&String::from_utf8_lossy(&output.stdout));
+            report.push('\n');
+            match common::finish_within(&mut command, POLL_LIMIT) {
+                Ok(output) => report.push_str(&String::from_utf8_lossy(&output.stdout)),
+                Err(unfinished) => report.push_str(&unfinished.to_string()),
+            }
         }
-        panic!(
-            "timed out after {WAIT_LIMIT:?} waiting for {what}: {sessions:#?} {transcripts}\n\
-             the end of the daemon log:\n{}",
-            self.log.tail(LOG_TAIL)
-        );
+        report
     }
 
     /// Waits until the sessions so far, oldest first, ended as `ended` says, each as [`statuses`]
@@ -376,30 +375,70 @@ impl World {
     /// comes after, and so does what the session's task does as it stops the harness: the agent's
     /// last words, its token and its requests going; a test waits for those itself.
     async fn ended_session(&self) -> Value {
-        let deadline = Instant::now() + WAIT_LIMIT;
         let mut sessions = Vec::new();
-        while Instant::now() < deadline {
-            sessions = self.sessions_within(POLL_LIMIT);
-            if let Some(session) = sessions.first()
-                && session["status"] != "live"
-                && session["status"] != "parked"
-            {
-                return session.clone();
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        panic!(
-            "the session did not end within {WAIT_LIMIT:?}: {sessions:?}\n\
-             the end of the daemon log:\n{}",
-            self.log.tail(LOG_TAIL)
-        );
+        let ended = poll_until("the session to end", WAIT_LIMITS, || {
+            sessions = self.sessions();
+            sessions
+                .first()
+                .filter(|session| session["status"] != "live" && session["status"] != "parked")
+                .cloned()
+        })
+        .await;
+        ended.unwrap_or_else(|timed_out| {
+            panic!(
+                "{timed_out}\nthe sessions at the last poll that finished: {sessions:?}\n\
+                 the end of the daemon log:\n{}",
+                self.log.tail(LOG_TAIL)
+            )
+        })
     }
+}
+
+/// Polls until `poll` returns something, for up to `limits.wait`. A poll with a command that takes
+/// longer than `limits.poll` counts against the wait and is tried again, so a machine that stalls
+/// for a moment fails no wait that has time left. The error says what was waited for and which
+/// polls did not finish.
+async fn poll_until<T>(
+    what: &str,
+    limits: WaitLimits,
+    mut poll: impl FnMut() -> Option<T>,
+) -> Result<T, String> {
+    let deadline = Instant::now() + limits.wait;
+    let mut unfinished = Vec::new();
+    while Instant::now() < deadline {
+        match common::poll(limits.poll, &mut poll) {
+            Ok(Some(reached)) => return Ok(reached),
+            Ok(None) => {}
+            Err(command) => unfinished.push(command),
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let mut message = format!("timed out after {:?} waiting for {what}", limits.wait);
+    if !unfinished.is_empty() {
+        message.push_str("; these polls did not finish:");
+        for command in &unfinished {
+            message.push_str(&format!("\n  {command}"));
+        }
+    }
+    Err(message)
+}
+
+#[derive(Clone, Copy)]
+struct WaitLimits {
+    /// How long the whole wait may take. A poll that starts within it may end after it.
+    wait: Duration,
+    /// How long one command inside a poll may take.
+    poll: Duration,
 }
 
 /// How long a wait for the daemon may take.
 const WAIT_LIMIT: Duration = Duration::from_secs(20);
 /// How long one `wf` run inside a wait may take.
 const POLL_LIMIT: Duration = Duration::from_secs(10);
+const WAIT_LIMITS: WaitLimits = WaitLimits {
+    wait: WAIT_LIMIT,
+    poll: POLL_LIMIT,
+};
 
 struct WorldSetup {
     wf: Sandbox,
@@ -2106,11 +2145,7 @@ async fn start_editing(world: &World) -> String {
     let session = start_session(world, &item);
     world
         .wait("the edit", |world| {
-            let path = world
-                .wf
-                .command(&["task", "path", short(&item)])
-                .output()
-                .unwrap();
+            let path = output(&mut world.wf.command(&["task", "path", short(&item)]));
             let repository = PathBuf::from(String::from_utf8(path.stdout).unwrap().trim());
             std::fs::read_to_string(repository.join("hello.txt")).is_ok_and(|text| text == "hi\n")
         })
@@ -2350,7 +2385,7 @@ async fn a_start_returns_while_the_repository_is_prepared_and_a_stop_ends_the_pr
     world
         .wait("the repository to be made", |world| {
             let mut path = world.wf.command(&["task", "path", short(&item)]);
-            path.output().unwrap().status.success()
+            output(&mut path).status.success()
         })
         .await;
     let repository = PathBuf::from(world.wf.run(&["task", "path", short(&item)]).trim());
@@ -6877,6 +6912,65 @@ fn a_command_that_runs_past_its_limit_fails_with_what_it_ran() {
     let message = failure.downcast_ref::<String>().unwrap();
     assert!(message.contains("sleep 5 & exit 0"), "{message}");
     assert!(message.contains("did not finish"), "{message}");
+}
+
+/// A machine that stalls for a moment, here as a command that sleeps, fails no wait that has time
+/// left.
+#[tokio::test]
+async fn a_poll_that_does_not_finish_is_tried_again() {
+    let mut polls = 0;
+    let limits = WaitLimits {
+        wait: WAIT_LIMIT,
+        poll: Duration::from_millis(200),
+    };
+    let reached = poll_until("the second poll", limits, || {
+        polls += 1;
+        if polls == 1 {
+            output(Command::new("sleep").arg("60"));
+        }
+        Some(polls)
+    })
+    .await;
+    assert_eq!(reached, Ok(2));
+}
+
+#[tokio::test]
+async fn a_wait_whose_polls_do_not_finish_says_so_and_what_it_waited_for() {
+    let limits = WaitLimits {
+        wait: Duration::from_millis(500),
+        poll: Duration::from_millis(200),
+    };
+    let message = poll_until("the merge", limits, || {
+        output(Command::new("sleep").arg("60"));
+        Some(())
+    })
+    .await
+    .unwrap_err();
+    assert!(message.contains("waiting for the merge"), "{message}");
+    assert!(message.contains("polls did not finish"), "{message}");
+    assert!(message.contains(r#""sleep" "60""#), "{message}");
+}
+
+#[tokio::test]
+async fn a_command_that_runs_past_its_limit_is_stopped_with_what_it_started() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("started.pid");
+    // A command stopped before it started anything shows nothing, so it is run until it did.
+    let started: i32 = poll_until("the command to start another", WAIT_LIMITS, || {
+        let mut command = Command::new("sh");
+        command
+            .args(["-c", "sleep 60 & echo $! > \"$0\"; wait"])
+            .arg(&file);
+        common::finish_within(&mut command, Duration::from_millis(500)).unwrap_err();
+        std::fs::read_to_string(&file).ok()?.trim().parse().ok()
+    })
+    .await
+    .unwrap();
+    poll_until("what it started to end", WAIT_LIMITS, || {
+        (!is_running(started)).then_some(())
+    })
+    .await
+    .unwrap();
 }
 
 #[test]
