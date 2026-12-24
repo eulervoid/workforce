@@ -53,7 +53,7 @@ pub(crate) fn show_diff_in(
     pager: Pager,
 ) -> Result<(), VcsError> {
     // The principal's environment stays as it is, so the pager, colors and locale are theirs.
-    let mut command = git();
+    let mut command = git(directory)?;
     match pager {
         Pager::AsConfigured => {}
         Pager::StaysOpen => {
@@ -64,7 +64,6 @@ pub(crate) fn show_diff_in(
     let status = command
         .arg("diff")
         .args(arguments)
-        .current_dir(directory)
         .status()
         .map_err(VcsError::Spawn)?;
     // `ctrl+c` in the pager ends git too, once the pager is left.
@@ -93,26 +92,126 @@ pub struct GitCli {
 /// (`core.sshCommand`, an `ext::` URL).
 pub(crate) const NO_TRANSPORT: (&str, &str) = ("GIT_ALLOW_PROTOCOL", "");
 
-/// `git`, kept from running code that an agent could have put in the repository's config: hooks,
-/// an fsmonitor and the program that verifies the signatures `git log` shows run outside the
-/// agent's sandbox, with the privileges of whoever runs git.
+/// The events git runs hooks for: the sections of `git help hooks`, as of git 2.56. A newer git may
+/// know more, which belong here too.
+pub(crate) const HOOK_EVENTS: [&str; 28] = [
+    "applypatch-msg",
+    "pre-applypatch",
+    "post-applypatch",
+    "pre-commit",
+    "pre-merge-commit",
+    "prepare-commit-msg",
+    "commit-msg",
+    "post-commit",
+    "pre-rebase",
+    "post-checkout",
+    "post-merge",
+    "pre-push",
+    "pre-receive",
+    "update",
+    "proc-receive",
+    "post-receive",
+    "post-update",
+    "reference-transaction",
+    "push-to-checkout",
+    "pre-auto-gc",
+    "post-rewrite",
+    "sendemail-validate",
+    "fsmonitor-watchman",
+    "p4-changelist",
+    "p4-prepare-changelist",
+    "p4-post-changelist",
+    "p4-pre-submit",
+    "post-index-change",
+];
+
+/// The one git that runs hooks from the config but does not know `hook.<event>.enabled`.
+const HOOKS_TURNED_OFF_BY_NAME: (u32, u32) = (2, 54);
+
+/// An environment variable that is always `false`, for `--config-env`, which takes a key with a
+/// `=` in it, as `-c` does not.
+const FALSE: (&str, &str) = ("WF_FALSE", "false");
+
+/// `git` in `directory`, kept from running code that an agent could have put in the repository's
+/// config: hooks, an fsmonitor and the program that verifies the signatures `git log` shows run
+/// outside the agent's sandbox, with the privileges of whoever runs git. The principal's own hooks
+/// do not run either, as one that fails would stop wf from moving a branch.
+///
+/// Hooks are turned off in each way git finds them:
+/// * those in a directory, by a `core.hooksPath` without any;
+/// * those in the config (`hook.<name>.event`, from git 2.54 on), by `hook.<event>.enabled=false`
+///   for each of [`HOOK_EVENTS`]. Git 2.54 lacks that switch, so there each hook the config names
+///   is turned off by `hook.<name>.enabled=false`. An older git ignores these settings.
+///
+/// Git does not hand these settings to the other side of a push to a local path: see
+/// [`receive_pack`].
 ///
 /// Nor does git run maintenance behind the caller's back (`gc --auto` after a porcelain command):
 /// the daemon never packs or prunes the principal's repository itself.
-pub(crate) fn git() -> Command {
-    let mut command = Command::new("git");
-    command.args([
-        "-c",
+pub(crate) fn git(directory: &Path) -> Result<Command, VcsError> {
+    let mut command = plain_git();
+    command
+        .args(config_arguments(directory)?)
+        .env(FALSE.0, FALSE.1)
+        .current_dir(directory);
+    Ok(command)
+}
+
+/// The `--receive-pack` of a push to the repository at `directory` on this machine, which has the
+/// receiving side run with the settings of [`git`] as well. Not for the origin, whose hooks are its
+/// own.
+pub(crate) fn receive_pack(directory: &Path) -> Result<String, VcsError> {
+    let mut words = vec!["git".to_string()];
+    words.extend(config_arguments(directory)?);
+    words.push("receive-pack".into());
+    Ok(format!("{RECEIVE_PACK}{}", shell_words::join(words)))
+}
+
+const RECEIVE_PACK: &str = "--receive-pack=";
+
+/// The settings of [`git`] for the repository at `directory`, as arguments.
+fn config_arguments(directory: &Path) -> Result<Vec<String>, VcsError> {
+    let mut arguments: Vec<String> = [
         "core.hooksPath=/dev/null",
-        "-c",
         "core.fsmonitor=false",
-        "-c",
         "log.showSignature=false",
-        "-c",
         "gc.auto=0",
-        "-c",
         "maintenance.auto=false",
-    ]);
+    ]
+    .into_iter()
+    .map(String::from)
+    .chain(HOOK_EVENTS.map(|event| format!("hook.{event}.enabled=false")))
+    .flat_map(|setting| ["-c".to_string(), setting])
+    .collect();
+    if git_version()? == HOOKS_TURNED_OFF_BY_NAME {
+        for name in configured_hooks(directory)? {
+            arguments.push(format!("--config-env=hook.{name}.enabled={}", FALSE.0));
+        }
+    }
+    Ok(arguments)
+}
+
+/// The names of the hooks in the config that git reads in `directory`.
+fn configured_hooks(directory: &Path) -> Result<BTreeSet<String>, VcsError> {
+    let listed = plain_git()
+        .args(["config", "--null", "--name-only", "--get-regexp"])
+        .arg(r"^hook\..*\.event$")
+        .current_dir(directory)
+        .output()
+        .map_err(VcsError::Spawn)?;
+    // It fails when there is none, and on a config git cannot read, over which the command that is
+    // to run fails itself.
+    Ok(String::from_utf8_lossy(&listed.stdout)
+        .split('\0')
+        .filter_map(|key| key.strip_prefix("hook.")?.strip_suffix(".event"))
+        .map(String::from)
+        .collect())
+}
+
+/// `git` on the repository of the directory it runs in, with nothing turned off: only for what
+/// runs no hook.
+fn plain_git() -> Command {
+    let mut command = Command::new("git");
     // A repository the caller's environment points at would win over the one asked for.
     command
         .env_remove("GIT_DIR")
@@ -187,26 +286,29 @@ where
     S: AsRef<OsStr>,
 {
     let args: Vec<S> = args.into_iter().collect();
-    let child = piped(directory, environment, &args)
+    let child = piped(directory, environment, &args)?
         .spawn()
         .map_err(VcsError::Spawn)?;
     finished(child, &args)
 }
 
 /// `git` with `args`, its output piped, as [`spawn`] runs it.
-fn piped<S: AsRef<OsStr>>(directory: &Path, environment: &[(&str, &str)], args: &[S]) -> Command {
+fn piped<S: AsRef<OsStr>>(
+    directory: &Path,
+    environment: &[(&str, &str)],
+    args: &[S],
+) -> Result<Command, VcsError> {
     use std::process::Stdio;
-    let mut command = git();
+    let mut command = git(directory)?;
     command
         .args(args)
         .envs(environment.iter().copied())
-        .current_dir(directory)
         .env("LC_ALL", "C")
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    command
+    Ok(command)
 }
 
 /// Waits for `child`, which runs git with `args`, and reads what it said.
@@ -253,7 +355,7 @@ pub(crate) fn spawn_with_bridge<S: AsRef<OsStr>>(
     bridge: Bridge,
 ) -> Result<Finished, VcsError> {
     use std::os::fd::AsRawFd;
-    let mut command = piped(directory, &[], args);
+    let mut command = piped(directory, &[], args)?;
     if let Some(descriptor) = &bridge.descriptor {
         // It runs after the closing of every descriptor above 2 on exec, so the one it makes is
         // the only one git inherits.
@@ -283,10 +385,9 @@ where
     use std::io::Write;
     use std::process::Stdio;
     let args: Vec<S> = args.into_iter().collect();
-    let mut child = git()
+    let mut child = git(directory)?
         .args(&args)
         .envs(environment.iter().copied())
-        .current_dir(directory)
         .env("LC_ALL", "C")
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::piped())
@@ -307,29 +408,33 @@ where
     })
 }
 
-/// The arguments of a command as one line, without the config before it (`-c`, `--config-env`)
-/// that only sets how it runs.
+/// The arguments of a command as one line, without what only sets how it runs: the config before it
+/// (`-c`, `--config-env`) and [`receive_pack`].
 fn describe<S: AsRef<OsStr>>(args: &[S]) -> String {
     let mut words = args.iter().map(|arg| arg.as_ref().to_string_lossy());
     let mut described = Vec::new();
     while let Some(word) = words.next() {
         if matches!(word.as_ref(), "-c" | "--config-env") && described.is_empty() {
             words.next();
-        } else {
+        } else if !word.starts_with(RECEIVE_PACK) {
             described.push(word);
         }
     }
     described.join(" ")
 }
 
-/// Checks the git version, once per process.
-fn check_version(directory: &Path) -> Result<(), VcsError> {
-    static CHECKED: OnceLock<()> = OnceLock::new();
-    if CHECKED.get().is_some() {
-        return Ok(());
+/// The version of git, asked for once per process; an error if it is older than wf needs.
+fn git_version() -> Result<(u32, u32), VcsError> {
+    static VERSION: OnceLock<(u32, u32)> = OnceLock::new();
+    if let Some(version) = VERSION.get() {
+        return Ok(*version);
     }
-    let version = spawn(directory, &[], ["--version"])?.ok()?;
-    let text = version.trim();
+    let output = plain_git()
+        .arg("--version")
+        .output()
+        .map_err(VcsError::Spawn)?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let text = text.trim();
     let found = text
         .strip_prefix("git version ")
         .and_then(|rest| rest.split_whitespace().next())
@@ -341,13 +446,13 @@ fn check_version(directory: &Path) -> Result<(), VcsError> {
             output: text.into(),
         });
     };
-    if (major, minor) < MINIMUM_VERSION {
+    let version = (major, minor);
+    if version < MINIMUM_VERSION {
         return Err(VcsError::TooOld {
             found: found.into(),
         });
     }
-    let _ = CHECKED.set(());
-    Ok(())
+    Ok(*VERSION.get_or_init(|| version))
 }
 
 /// What `command` printed as a `T`.
@@ -362,9 +467,8 @@ fn parse_output<T: FromStr>(command: &str, output: &str) -> Result<T, VcsError> 
 }
 
 impl GitCli {
-    /// Opens the repository that contains `directory`, after checking the git version once.
+    /// Opens the repository that contains `directory`.
     pub fn open(directory: &Path) -> Result<Self, VcsError> {
-        check_version(directory)?;
         // Whichever worktree `directory` is in, the first one listed is the main checkout, which
         // stays, wherever its git directory is.
         let listing = spawn(directory, &[], ["worktree", "list", "--porcelain", "-z"])?;
@@ -1430,6 +1534,35 @@ mod tests {
             .unwrap();
         assert!(repo.git.is_clean(&path).unwrap());
         assert!(!ran.exists(), "git ran {:?}", std::fs::read_dir(&ran).ok());
+    }
+
+    #[test]
+    fn hooks_in_the_config_that_fail_stop_neither_an_import_nor_a_merge() {
+        let repo = TestRepo::new();
+        let item = TaskId::from_bytes([7; 32]);
+        let branch = item_branch(item);
+        let before = repo.main();
+        if !crate::testing::configure_failing_hooks(&repo.directory()) {
+            return;
+        }
+
+        let path = repo.root.path().join("agent");
+        repo.git
+            .create_agent_repository(&path, &branch, before)
+            .unwrap();
+        crate::testing::set_identity(&path);
+        let commit = commit_in(&path, "a.txt", "a\n");
+        let imported = repo
+            .git
+            .import_commits(&path, item, "main", ImportMode::Submission)
+            .unwrap();
+        assert!(matches!(imported, Import::Imported { .. }));
+        let merged = repo
+            .git
+            .merge("main", commit, "Merge a", &CommitSigning::AsConfigured)
+            .unwrap();
+        assert!(matches!(merged, MergeOutcome::Merged { .. }));
+        assert_ne!(repo.main(), before);
     }
 
     #[test]

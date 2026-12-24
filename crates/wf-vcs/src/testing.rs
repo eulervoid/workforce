@@ -63,6 +63,35 @@ pub fn git_in(directory: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_string()
 }
 
+/// Sets hooks that fail in the config of `repository`, for every event, so that a git that runs
+/// them can no longer move a reference there. Returns `false`, and says so, when the git here does
+/// not know hooks in the config: the test that needs them is then to be skipped.
+#[cfg(test)]
+pub(crate) fn configure_failing_hooks(repository: &Path) -> bool {
+    // A name may hold a `=`, which `git -c` cannot express.
+    for name in ["failing", "also=failing"] {
+        for event in crate::git::HOOK_EVENTS {
+            let key = format!("hook.{name}.event");
+            git_in(repository, &["config", "--add", &key, event]);
+        }
+        let key = format!("hook.{name}.command");
+        git_in(repository, &["config", &key, "false"]);
+    }
+    let moved = Command::new("git")
+        .args(["update-ref", "refs/test/hooked", "HEAD"])
+        .current_dir(repository)
+        .env_remove("GIT_DIR")
+        .output()
+        .unwrap();
+    if moved.status.success() {
+        eprintln!("skipped: this git does not know hooks in the config");
+        return false;
+    }
+    let refusal = String::from_utf8_lossy(&moved.stderr);
+    assert!(refusal.contains("reference-transaction"), "{refusal}");
+    true
+}
+
 /// Makes `directory` a repository on `main` with one commit that has `file.txt` of three lines.
 pub fn init_repository(directory: &Path) {
     git_in(directory, &["init", "--quiet", "--initial-branch=main"]);

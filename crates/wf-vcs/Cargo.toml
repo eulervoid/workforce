@@ -17,6 +17,7 @@ close_fds.workspace = true
 libc = "0.2"
 serde.workspace = true
 serde_json.workspace = true
+shell-words = "1.1"
 ssh-key.workspace = true
 thiserror.workspace = true
 tempfile.workspace = true

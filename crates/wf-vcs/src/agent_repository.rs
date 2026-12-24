@@ -318,26 +318,24 @@ impl GitCli {
     /// objects (a `.git` entry in a tree, say) and objects that do not connect.
     fn pack(&self, environment: &[(&str, &str)], listing: &str) -> Result<(), VcsError> {
         use std::io::Write;
-        let mut packer = git();
+        let mut packer = git(&self.repository)?;
         packer
             .args(UNTRUSTED_OBJECTS)
             .args(["pack-objects", "--quiet", "--stdout"])
             .envs(environment.iter().copied())
             .env("LC_ALL", "C")
-            .current_dir(&self.repository)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let mut packer = packer.spawn().map_err(VcsError::Spawn)?;
         let mut input = packer.stdin.take().expect("stdin is piped");
         let pack = packer.stdout.take().expect("stdout is piped");
-        let mut indexer = git();
+        let mut indexer = git(&self.repository)?;
         // Without the agent's objects: what the pack lacks must be in the principal's.
         indexer
             .args(["index-pack", "--stdin", "--strict", "--fix-thin"])
             .env(NO_LAZY_FETCH.0, NO_LAZY_FETCH.1)
             .env("LC_ALL", "C")
-            .current_dir(&self.repository)
             .stdin(Stdio::from(pack))
             .stdout(Stdio::null())
             .stderr(Stdio::piped());

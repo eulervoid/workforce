@@ -14,7 +14,7 @@ use wf_core::session::CommitId;
 
 use crate::agent_repository::read_branch_head;
 use crate::bare_repository::target_refspec;
-use crate::git::spawn;
+use crate::git::{receive_pack, spawn};
 use crate::{REMOTE, VcsError};
 
 /// How the checkout's target branch stands against the target in wf's repository.
@@ -130,7 +130,8 @@ pub fn push_target(checkout: &Path, bare: &Path, target: &str) -> Result<(), Vcs
     let reference = format!("refs/heads/{target}");
     let refspec = format!("{reference}:{reference}");
     let bare_text = bare.to_string_lossy();
-    let args = ["push", "--quiet", &bare_text, &refspec];
+    let receive_pack = receive_pack(bare)?;
+    let args = ["push", "--quiet", &receive_pack, &bare_text, &refspec];
     spawn(checkout, &[], args)?.ok()?;
     fetch_tracking_branch(checkout, bare, target)
 }
@@ -240,7 +241,7 @@ fn parse_count(command: &str, text: &str) -> Result<usize, VcsError> {
 mod tests {
     use super::*;
     use crate::GitCli;
-    use crate::testing::{TestRepository, git_in};
+    use crate::testing::{TestRepository, configure_failing_hooks, git_in};
 
     /// A checkout on `main` and wf's bare repository made from it, so both start the same.
     fn checkout_and_bare() -> (TestRepository, std::path::PathBuf) {
@@ -413,6 +414,32 @@ mod tests {
         let checkout = repo.directory();
         assert_eq!(tip(&bare, "main"), tip(&checkout, "main"));
         assert_eq!(tip(&checkout, "wf/main"), tip(&checkout, "main"));
+    }
+
+    #[test]
+    fn hooks_in_the_config_that_fail_on_either_side_stop_neither_way() {
+        let (repo, bare) = checkout_and_bare();
+        let checkout = repo.directory();
+        commit_in_checkout(&repo, "a.txt");
+        let ahead = tip(&checkout, "main");
+        if !configure_failing_hooks(&checkout) || !configure_failing_hooks(&bare) {
+            return;
+        }
+        push(&repo, &bare).unwrap();
+        assert_eq!(tip(&bare, "main"), ahead);
+
+        // Back by one, where the checkout is behind and is brought up again.
+        for directory in [&checkout, &bare] {
+            git_in(directory, &["config", "--remove-section", "hook.failing"]);
+            git_in(
+                directory,
+                &["config", "--remove-section", "hook.also=failing"],
+            );
+        }
+        git_in(&checkout, &["reset", "--quiet", "--hard", "HEAD^"]);
+        assert!(configure_failing_hooks(&checkout));
+        fast_forward(&repo, &bare).unwrap();
+        assert_eq!(tip(&checkout, "main"), ahead);
     }
 
     #[test]
