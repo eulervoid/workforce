@@ -19,7 +19,8 @@ mod vcs;
 mod work;
 
 pub(crate) use agent::{
-    Defined, NOTHING_CREATED, create_agent, free_name, new_agent_parser, save_agent_edits,
+    Defined, NOTHING_CREATED, change_agent, create_agent, free_name, new_agent_parser,
+    save_agent_edits,
 };
 pub(crate) use review::{resolving, review, write_verdict};
 pub(crate) use task::{

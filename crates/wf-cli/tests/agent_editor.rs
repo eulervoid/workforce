@@ -1,11 +1,20 @@
 //! Agents are added and edited as drafts in `$EDITOR`, from the commands and the dashboard.
 
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
 use serde_json::Value;
 
 mod common;
 
 use common::terminal::{AtTerminal, skip_without_terminal};
-use common::{BackgroundDaemon, Sandbox};
+use common::{BackgroundDaemon, Sandbox, fake_agent};
+
+/// The keys that pick a field in the edit menu of an agent.
+const MENU_MODEL: &str = "1";
+const MENU_START: &str = "3";
+const MENU_PERMISSIONS: &str = "4";
+const MENU_SESSIONS_HERE: &str = "7";
 
 /// A workforce with the agent `coder`, whose daemon runs, so that others can write while an editor
 /// is open.
@@ -154,4 +163,190 @@ fn the_dashboard_edits_and_adds_agents_and_keeps_a_text_that_was_not_saved() {
     assert_eq!(agent(&sandbox, "grace")["harness"], "opencode");
     dashboard.press("q");
     assert!(dashboard.wait().success());
+}
+
+/// How many sessions of each agent this device runs, as its profile says.
+fn hosted(sandbox: &Sandbox) -> Value {
+    sandbox.json(&["device", "list"])[0]["agents"].clone()
+}
+
+#[test]
+fn the_edit_menu_of_the_dashboard_changes_one_thing_with_one_event() {
+    if skip_without_terminal() {
+        return;
+    }
+    let sandbox = Sandbox::new();
+    let _daemon = with_coder(&sandbox);
+    sandbox.run(&["agent", "edit", "coder", "--model", "deep"]);
+    sandbox.run(&["device", "edit", "--agent", "other=2"]);
+    let mut dashboard = at_terminal(&sandbox, &[]);
+    dashboard.wait_for("j/k move");
+    dashboard.press("3E");
+    dashboard.wait_for("edit coder");
+    // Edited elsewhere while the menu is open: that stays.
+    sandbox.run(&["agent", "edit", "coder", "--nudges", "5"]);
+    let before = events(&sandbox);
+    dashboard.press(MENU_PERMISSIONS);
+    dashboard.wait_for("permissions of coder");
+    dashboard.press("j\r");
+    dashboard.wait_for("set the permissions of coder to ask");
+    assert_eq!(events(&sandbox), before + 1);
+    let coder = agent(&sandbox, "coder");
+    assert_eq!(coder["permissions"], "ask");
+    assert_eq!(coder["nudges"], 5);
+    assert_eq!(coder["model"], "deep");
+
+    // The value it has already writes nothing.
+    dashboard.press("E");
+    dashboard.wait_for("edit coder");
+    dashboard.press(MENU_PERMISSIONS);
+    dashboard.wait_for("permissions of coder");
+    dashboard.press("\r");
+    dashboard.wait_for("nothing changed");
+    assert_eq!(events(&sandbox), before + 1);
+
+    dashboard.press("E");
+    dashboard.wait_for("edit coder");
+    dashboard.press(MENU_START);
+    dashboard.wait_for("start of coder");
+    dashboard.press("j\r");
+    dashboard.wait_for("set the start of coder to auto; this device runs it");
+    assert_eq!(
+        hosted(&sandbox),
+        serde_json::json!({"coder": 1, "other": 2})
+    );
+
+    dashboard.press("E");
+    dashboard.wait_for("edit coder");
+    dashboard.press(MENU_SESSIONS_HERE);
+    dashboard.wait_for("sessions of coder on this device");
+    dashboard.press("jj\r");
+    dashboard.wait_for("this device runs up to 3 of coder at once, but 1 in all");
+    assert_eq!(
+        hosted(&sandbox),
+        serde_json::json!({"coder": 3, "other": 2})
+    );
+
+    dashboard.press("E");
+    dashboard.wait_for("up to 3");
+    dashboard.press(MENU_SESSIONS_HERE);
+    dashboard.wait_for("sessions of coder on this device");
+    dashboard.press("kkk\r");
+    dashboard.wait_for("this device no longer runs coder");
+    assert_eq!(hosted(&sandbox), serde_json::json!({"other": 2}));
+
+    // A change of another field does not have this device run it again.
+    dashboard.press("E");
+    dashboard.wait_for("edit coder");
+    dashboard.press(MENU_PERMISSIONS);
+    dashboard.wait_for("permissions of coder");
+    dashboard.press("k\r");
+    dashboard.wait_for("set the permissions of coder to allow");
+    assert_eq!(hosted(&sandbox), serde_json::json!({"other": 2}));
+    dashboard.press("q");
+    assert!(dashboard.wait().success());
+}
+
+/// Has `claude-code` write its process id, wait until the returned file is there, and then be the
+/// fake agent, which offers the models `fast` and `deep`.
+fn slow_harness(sandbox: &Sandbox) -> (PathBuf, PathBuf) {
+    let pid = sandbox.root.path().join("harness-pid");
+    let go = sandbox.root.path().join("harness-go");
+    let script = format!(
+        "#!/bin/sh\n\
+         echo $$ > '{pid}.new'\n\
+         /bin/mv '{pid}.new' '{pid}'\n\
+         tries=0\n\
+         until [ -e '{go}' ] || [ $tries = 1200 ]; do /bin/sleep 0.05; tries=$((tries + 1)); done\n\
+         exec '{agent}'\n",
+        pid = pid.display(),
+        go = go.display(),
+        agent = fake_agent().display()
+    );
+    std::fs::write(sandbox.bin.join("claude-agent-acp"), script).unwrap();
+    (pid, go)
+}
+
+/// Waits until `reached` holds, failing the test if that takes over half a minute.
+fn wait_until(what: &str, reached: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !reached() {
+        assert!(Instant::now() < deadline, "{what} never came");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Opens the dashboard with the prompt for the model of `coder`, whose harness is being asked.
+fn asking_for_models(sandbox: &Sandbox) -> AtTerminal {
+    let mut dashboard = at_terminal(sandbox, &[]);
+    dashboard.wait_for("j/k move");
+    dashboard.press("3E");
+    dashboard.wait_for("edit coder");
+    dashboard.press(MENU_MODEL);
+    dashboard.wait_for("asking claude-code for its models");
+    dashboard
+}
+
+#[test]
+fn a_model_is_typed_while_the_harness_is_asked_and_picked_once_it_answers() {
+    if skip_without_terminal() {
+        return;
+    }
+    let sandbox = Sandbox::new();
+    let _daemon = with_coder(&sandbox);
+    let (_, go) = slow_harness(&sandbox);
+    let mut dashboard = asking_for_models(&sandbox);
+    dashboard.press("mine\r");
+    dashboard.wait_for("set the model of coder to mine");
+    assert_eq!(agent(&sandbox, "coder")["model"], "mine");
+
+    dashboard.press("E");
+    dashboard.wait_for("edit coder");
+    dashboard.press(MENU_MODEL);
+    dashboard.wait_for("asking claude-code for its models");
+    std::fs::write(go, "").unwrap();
+    dashboard.wait_for("the harness's own choice, now");
+    dashboard.press("dee");
+    dashboard.wait_for("the name as typed: \"dee\"");
+    dashboard.press("\r");
+    dashboard.wait_for("set the model of coder to deep");
+    assert_eq!(agent(&sandbox, "coder")["model"], "deep");
+    dashboard.press("q");
+    assert!(dashboard.wait().success());
+}
+
+#[test]
+fn a_harness_asked_for_its_models_ends_with_the_dashboard() {
+    if skip_without_terminal() {
+        return;
+    }
+    let sandbox = Sandbox::new();
+    let _daemon = with_coder(&sandbox);
+    let (pid_file, _) = slow_harness(&sandbox);
+    for ending in [None, Some(libc::SIGTERM), Some(libc::SIGHUP)] {
+        let mut dashboard = asking_for_models(&sandbox);
+        wait_until("the harness", || pid_file.exists());
+        let harness: i32 = (std::fs::read_to_string(&pid_file).unwrap().trim())
+            .parse()
+            .unwrap();
+        std::fs::remove_file(&pid_file).unwrap();
+        // SAFETY: signal 0 only asks whether the process is there.
+        let runs = || unsafe { libc::kill(harness, 0) } == 0;
+        assert!(runs());
+        match ending {
+            None => dashboard.press("\x1b"),
+            Some(signal) => {
+                let dashboard = i32::try_from(dashboard.child.id()).unwrap();
+                // SAFETY: kill touches no memory; the child was not waited for, so its id is
+                // still its own.
+                assert_eq!(unsafe { libc::kill(dashboard, signal) }, 0);
+            }
+        }
+        if ending.is_none() {
+            dashboard.wait_for("j/k move");
+            dashboard.press("q");
+        }
+        dashboard.wait();
+        wait_until("the end of the harness", || !runs());
+    }
 }

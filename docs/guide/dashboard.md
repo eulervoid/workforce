@@ -195,7 +195,7 @@ session that is open.
 | `m` / `p` | move the item to another state / set its priority (pick it) |
 | `c` | comment on the item |
 | `e` | edit the item in `$EDITOR`; on an agent of yours, on its row of the Agents tab or in its detail: [edit the agent](#agents-in-the-editor) |
-| `E` | the edit menu: state, priority, review, recovery, labels, requirements, bundle, and the text. Pick with `j`/`k` and `enter`, or `1`–`9`. For labels and requirements, type to search; `enter` marks or creates what you typed, and with nothing typed applies; `esc` drops the changes. Dependencies are not in it: `wf task link` changes them |
+| `E` | on an agent of yours: [its edit menu](#the-edit-menu-of-an-agent). Elsewhere the edit menu of the item: state, priority, review, recovery, labels, requirements, bundle, and the text. Pick with `j`/`k` and `enter`, or `1`–`9`. For labels and requirements, type to search; `enter` marks or creates what you typed, and with nothing typed applies; `esc` drops the changes. Dependencies are not in it: `wf task link` changes them |
 | `A` | archive the item, once it is done or cancelled; the footer says that `wf task unarchive` brings it back |
 | `i` | on a session or a diff: open its item |
 | `f` | on a session: the full transcript, without the abridged tool output |
@@ -238,6 +238,45 @@ harness and save. Left as it was, it creates nothing. `e` opens the agent you se
 [agents.md](agents.md#in-the-editor). Only the principal of an agent can edit it: on one of another
 member, `e` says so. What you edited is applied to the agent as it is when you save, also when a text
 that could not be saved comes back with `e` later.
+
+### The edit menu of an agent
+
+`E` on an agent of yours, on its row of the Agents tab or in its detail, opens a menu to change one
+thing quickly:
+
+```
+┌ edit irene ─────────────────────────────┐
+│ 1  model          opus                  │
+│ 2  harness        claude-code           │
+│ 3  start          auto                  │
+│ 4  permissions    allow                 │
+│ 5  roles          work review diagnose  │
+│ 6  capabilities   none                  │
+│ 7  sessions here  up to 4               │
+│ 8  instructions   none                  │
+└─────────────────────────────────────────┘
+```
+
+Pick a field with `j`/`k` and `enter`, or its number.
+
+* **Model:** type to search the models the harness offers and pick one with `↑`/`↓` and `enter`, or
+  pick the name as you typed it. The first option leaves it to the harness. wf starts the harness to
+  ask for its models, which can take up to 30 seconds: you can type a name meanwhile, and when it
+  fails the prompt says why. The answer is kept until you quit.
+* **Harness, start, permissions:** pick one. A new harness sets the model back to the harness's own
+  choice, as the name of a model rarely fits another harness. Start `auto` also has this machine run
+  the agent, unless it does already.
+* **Roles, capabilities:** as the labels of a task: `enter` marks what you typed, and with nothing
+  typed applies the marks. An agent has at least one role. Of the capabilities, those other
+  agents have and those tasks require are offered, and you can type a new one.
+* **Sessions here:** how many sessions of the agent this machine runs at once, as
+  `wf device edit --agent` sets it, but its other agents stay as they are. `none` stops running the
+  agent here. When the machine runs fewer sessions in all (`--max-sessions`), the menu shows that too.
+* **Instructions:** opens the draft, as `e` does. The draft also has the fields that are not in the
+  menu.
+
+A change applies to the agent as it is at that moment and leaves its other fields alone. Only the
+principal of an agent can edit it: on one of another member, `E` says so.
 
 ### Wide tables
 

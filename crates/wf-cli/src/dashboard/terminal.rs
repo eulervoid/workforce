@@ -14,7 +14,7 @@ use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{EnterAlternateScreen, enable_raw_mode};
 use ratatui::layout::Size;
 use ratatui::{DefaultTerminal, Frame};
-use signal_hook::consts::{SIGINT, SIGTERM};
+use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 
 /// A signal that ends the dashboard, once the terminal is restored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,6 +22,8 @@ pub(super) enum Ending {
     /// `ctrl+c` is a key while the dashboard shows: this one was sent by another process.
     Interrupted,
     Terminated,
+    /// The terminal is gone. Caught so that what the dashboard started ends with it.
+    HungUp,
 }
 
 impl Ending {
@@ -31,6 +33,7 @@ impl Ending {
         signal_hook::low_level::emulate_default_handler(match self {
             Ending::Interrupted => SIGINT,
             Ending::Terminated => SIGTERM,
+            Ending::HungUp => SIGHUP,
         })
     }
 }
@@ -40,6 +43,7 @@ pub(super) struct Terminal {
     /// Set by the signals, which only the loop acts on.
     interrupted: Arc<AtomicBool>,
     terminated: Arc<AtomicBool>,
+    hung_up: Arc<AtomicBool>,
     /// Why the terminal could not be taken over again.
     lost: Option<std::io::Error>,
 }
@@ -50,8 +54,10 @@ impl Terminal {
     pub(super) fn take_over() -> std::io::Result<Self> {
         let interrupted = Arc::new(AtomicBool::new(false));
         let terminated = Arc::new(AtomicBool::new(false));
+        let hung_up = Arc::new(AtomicBool::new(false));
         signal_hook::flag::register(SIGINT, Arc::clone(&interrupted))?;
         signal_hook::flag::register(SIGTERM, Arc::clone(&terminated))?;
+        signal_hook::flag::register(SIGHUP, Arc::clone(&hung_up))?;
         let screen = ratatui::init();
         // A panic restores the terminal through ratatui's hook, which leaves the mouse and the
         // focus reported.
@@ -65,6 +71,7 @@ impl Terminal {
             screen,
             interrupted,
             terminated,
+            hung_up,
             lost: None,
         })
     }
@@ -78,6 +85,8 @@ impl Terminal {
     pub(super) fn ending(&self) -> Option<Ending> {
         if self.terminated.load(Ordering::Relaxed) {
             Some(Ending::Terminated)
+        } else if self.hung_up.load(Ordering::Relaxed) {
+            Some(Ending::HungUp)
         } else if self.interrupted.load(Ordering::Relaxed) {
             Some(Ending::Interrupted)
         } else {

@@ -296,6 +296,39 @@ pub(crate) fn save_agent_edits(
     if edited == *current {
         return Ok(None);
     }
+    let agent = defined_as(name.clone(), edited);
+    define(workspace, agent, format!("updated agent {name}")).map(Some)
+}
+
+/// Makes the one change `edit` to the agent `name` of the principal as it is now, and says what
+/// `edit` says it did. `None` when it changes nothing. Unlike [`save_agent_edits`], this device
+/// starts to run the agent only when the change is that it starts automatically: the principal may
+/// have taken it off this device.
+pub(crate) fn change_agent(
+    workspace: &mut Workspace,
+    name: &AgentName,
+    edit: impl FnOnce(&AgentDefinition) -> anyhow::Result<(AgentDefinition, String)>,
+) -> anyhow::Result<Option<Defined>> {
+    workspace.refresh()?;
+    let current = agent_of(workspace.state(), workspace.principal(), name)?;
+    let (edited, what) = edit(current)?;
+    if edited == *current {
+        return Ok(None);
+    }
+    let start_changed = edited.autonomy.start != current.autonomy.start;
+    let agent = defined_as(name.clone(), edited);
+    if start_changed {
+        return define(workspace, agent, what).map(Some);
+    }
+    let event = workspace.author_without_refresh(EventBody::AgentDefined(agent))?;
+    Ok(Some(Defined {
+        event,
+        said: Ok(what),
+    }))
+}
+
+/// The event that defines the agent `name` as `definition`.
+fn defined_as(name: AgentName, definition: AgentDefinition) -> AgentDefined {
     let AgentDefinition {
         harness,
         model,
@@ -303,17 +336,16 @@ pub(crate) fn save_agent_edits(
         roles,
         autonomy,
         instructions,
-    } = edited;
-    let agent = AgentDefined {
-        name: name.clone(),
+    } = definition;
+    AgentDefined {
+        name,
         harness,
         model,
         capabilities,
         roles,
         autonomy,
         instructions,
-    };
-    define(workspace, agent, format!("updated agent {name}")).map(Some)
+    }
 }
 
 /// Writes the definition of `agent`, which `what` says, and has this device run it if it starts

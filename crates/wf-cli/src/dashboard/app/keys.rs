@@ -192,7 +192,8 @@ impl App {
                 | Prompt::Answer { .. }
                 | Prompt::Comment { .. }
                 | Prompt::LineComment { .. }
-                | Prompt::Set(_),
+                | Prompt::Set(_)
+                | Prompt::Model(_),
             ) => !matches!(
                 key.code,
                 KeyCode::Enter | KeyCode::Esc | KeyCode::Up | KeyCode::Down
@@ -336,10 +337,10 @@ impl App {
                         .map(|items| Effect::Edit { items, field }),
                 )
             }
-            KeyCode::Char('E') => Acted::from(
-                self.items_subject()
-                    .map(|items| Effect::ChooseField { items }),
-            ),
+            KeyCode::Char('E') => Acted::from(match self.agent_subject() {
+                Some(agent) => Some(Effect::ChooseAgentField { agent }),
+                None => (self.items_subject()).map(|items| Effect::ChooseField { items }),
+            }),
             KeyCode::Char('A') => Acted::from(self.items_subject().map(|items| Effect::Change {
                 items,
                 change: ItemChange::Archive,

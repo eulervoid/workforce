@@ -13,21 +13,22 @@ use wf_core::shown::ShownState;
 use super::chrome::SEPARATOR;
 use super::{KeysAt, Themed, accent, clear, draw_position, highlight, themed};
 use crate::dashboard::app::{
-    App, Choice, Found, HeldBy, Prompt, Scroll, SetInput, Starter, Tab, Written, items_filter,
+    App, Choice, DrawnOptions, Found, HeldBy, ModelInput, ModelRow, Models, OWN_CHOICE, Prompt,
+    Scroll, Set, SetInput, Starter, Tab, Written, items_filter,
 };
 use crate::dashboard::hint::HELP;
 use crate::render;
 use crate::theme;
 
 /// A list to pick from, at the bottom of the body, with the option picked in `accent`. Returns
-/// where its options are, the first on the top row.
+/// where its options are.
 pub(super) fn draw_choice(
     frame: &mut Frame,
     choice: &Choice,
     accent: Color,
     body: Rect,
     base: Style,
-) -> Rect {
+) -> DrawnOptions {
     let short = |item: &TaskId| item.short();
     let (title, options): (String, Vec<String>) = match choice {
         Choice::Start { item, starters, .. } => (
@@ -112,7 +113,23 @@ pub(super) fn draw_choice(
             format!(" recovery of {} ", named(items)),
             levels_or_default(levels, default),
         ),
-
+        Choice::AgentField { agent, fields, .. } => (
+            format!(" edit {} ", agent.name),
+            menu(fields.iter().map(|(field, value)| (field.name(), value))),
+        ),
+        Choice::AgentEdit {
+            agent,
+            field,
+            edits,
+            ..
+        } => (
+            format!(" {} of {} ", field.name(), agent.name),
+            edits.iter().map(|(_, value)| value.clone()).collect(),
+        ),
+        Choice::SessionsHere { agent, options, .. } => (
+            format!(" sessions of {} on this device ", agent.name),
+            options.iter().map(|(_, option)| option.clone()).collect(),
+        ),
         Choice::WorkAt { item, comments, .. } => (
             format!(" the work of #{} at ", short(item)),
             comments.iter().map(|(_, label)| label.clone()).collect(),
@@ -123,7 +140,7 @@ pub(super) fn draw_choice(
         .enumerate()
         .map(|(index, option)| option_line(option, index == choice.index(), accent))
         .collect();
-    draw_popup(frame, title, lines, body, base)
+    draw_popup(frame, title, lines, choice.index(), Vec::new(), body, base)
 }
 
 /// The options of an edit menu, numbered, each field with what it is now.
@@ -181,15 +198,14 @@ fn option_line(option: impl Into<Span<'static>>, selected: bool, accent: Color) 
 }
 
 /// The input for a set: the values found, marked `[x]` when the item is to have them, and the
-/// searched text as the one to create when no value is it. Returns where its rows are, the first
-/// on the top row.
+/// searched text as the one to create when no value is it. Returns where its rows are.
 pub(super) fn draw_set(
     frame: &mut Frame,
     input: &SetInput,
     accent: Color,
     body: Rect,
     base: Style,
-) -> Rect {
+) -> DrawnOptions {
     let mut lines: Vec<Line> = input
         .found()
         .into_iter()
@@ -218,23 +234,97 @@ pub(super) fn draw_set(
         })
         .collect();
     if lines.is_empty() {
-        lines.push(Line::from(" none yet: type one").themed(theme::text_dimmed()));
+        let none = match &input.set {
+            Set::Labels { .. } | Set::Requires { .. } | Set::Capabilities { .. } => {
+                " none yet: type one"
+            }
+            Set::Roles { .. } => " there is no such role",
+        };
+        lines.push(Line::from(none).themed(theme::text_dimmed()));
     }
-    let title = format!(" {} of {} ", input.set.name(), named(&input.items));
-    draw_popup(frame, title, lines, body, base)
+    let of = match &input.set {
+        Set::Labels { items } | Set::Requires { items, .. } => named(items),
+        Set::Roles { agent } | Set::Capabilities { agent } => agent.name.to_string(),
+    };
+    let title = format!(" {} of {of} ", input.set.name());
+    draw_popup(frame, title, lines, input.index, Vec::new(), body, base)
 }
 
-/// Draws `lines` in a box at the bottom of the body, under `title`. Returns where the lines are.
+/// The input for the model of an agent: the models found among those its harness offers, and under
+/// them what became of asking for them when there are none. Returns where its rows are.
+pub(super) fn draw_models(
+    frame: &mut Frame,
+    input: &ModelInput,
+    models: Option<&Models>,
+    accent: Color,
+    body: Rect,
+    base: Style,
+) -> DrawnOptions {
+    let rows = input.found(models);
+    let width = rows
+        .iter()
+        .map(|row| match row {
+            ModelRow::Offered(model) => textwrap::core::display_width(&model.value),
+            ModelRow::OwnChoice { .. } | ModelRow::Current(_) | ModelRow::Typed(_) => 0,
+        })
+        .max()
+        .unwrap_or_default();
+    let lines = rows
+        .iter()
+        .enumerate()
+        .map(|(index, row)| {
+            let text = match row {
+                ModelRow::OwnChoice { now: Some(now) } => format!("{OWN_CHOICE}, now {now}"),
+                ModelRow::OwnChoice { now: None } => OWN_CHOICE.to_owned(),
+                ModelRow::Current(model) => (*model).to_owned(),
+                ModelRow::Offered(model) => format!("{:<width$}  {}", model.value, model.name),
+                ModelRow::Typed(text) => format!("the name as typed: \"{text}\""),
+            };
+            option_line(text, index == input.index, accent)
+        })
+        .collect();
+    let harness = &input.harness;
+    let (note, role) = match models {
+        Some(Models::Asked) | None => (
+            format!("asking {harness} for its models; a name can be typed meanwhile"),
+            theme::text_dimmed(),
+        ),
+        Some(Models::Failed(why)) => (
+            format!("type a name, as {harness} did not tell its models: {why}"),
+            theme::warning(),
+        ),
+        Some(Models::Offered(offered)) if offered.is_empty() => (
+            format!("type a name, as {harness} offers no models to choose from"),
+            theme::text_dimmed(),
+        ),
+        Some(Models::Offered(_)) => (String::new(), theme::text_dimmed()),
+    };
+    let room = usize::from(body.width.saturating_sub(8)).clamp(1, 80);
+    let notes = textwrap::wrap(&note, room)
+        .into_iter()
+        .filter(|line| !line.is_empty())
+        .take(4)
+        .map(|line| Line::from(format!(" {line}")).themed(role))
+        .collect();
+    let title = format!(" model of {} ", input.agent.name);
+    draw_popup(frame, title, lines, input.index, notes, body, base)
+}
+
+/// Draws the options `lines` in a box at the bottom of the body, under `title`, and `notes` under
+/// them. Of more options than fit, those up to the `selected` one show. Returns where they are.
 fn draw_popup(
     frame: &mut Frame,
     title: String,
-    lines: Vec<Line<'static>>,
+    mut lines: Vec<Line<'static>>,
+    selected: usize,
+    notes: Vec<Line<'static>>,
     body: Rect,
     base: Style,
-) -> Rect {
-    let height = (lines.len() as u16 + 2).min(body.height);
+) -> DrawnOptions {
+    let height = ((lines.len() + notes.len()) as u16 + 2).min(body.height);
     let width = lines
         .iter()
+        .chain(&notes)
         .map(Line::width)
         .chain([title.chars().count()])
         .max()
@@ -251,8 +341,20 @@ fn draw_popup(
         .border_style(Style::from(theme::divider()))
         .title(title);
     let inner = block.inner(area);
-    frame.render_widget(Paragraph::new(lines).block(block), area);
-    inner
+    // The notes keep their room, unless that leaves none for an option.
+    let rows = usize::from(inner.height).saturating_sub(notes.len()).max(1);
+    let first = (selected + 1).saturating_sub(rows);
+    let mut shown: Vec<Line> = lines.drain(first.min(lines.len())..).take(rows).collect();
+    let options = Rect {
+        height: inner.height.min(shown.len() as u16),
+        ..inner
+    };
+    shown.extend(notes);
+    frame.render_widget(Paragraph::new(shown).block(block), area);
+    DrawnOptions {
+        area: options,
+        first,
+    }
 }
 
 /// Draws the keys at `scroll`, under their title in `accent`: in sections by where they work,
@@ -382,11 +484,11 @@ fn column_width(lines: &[Line]) -> u16 {
 pub(super) fn draw_prompt(frame: &mut Frame, app: &App, prompt: &Prompt, area: Rect) {
     // The label of what is asked has the accent; a question answered with keys has it on the
     // whole line.
-    // The set input has the keys in its list, which the label goes with.
+    // The set and model inputs have the keys in their list, which the label goes with.
     let accent = accent(
         app,
         match prompt {
-            Prompt::Set(_) => KeysAt::Choice,
+            Prompt::Set(_) | Prompt::Model(_) => KeysAt::Choice,
             Prompt::Filter { .. }
             | Prompt::Answer { .. }
             | Prompt::Verdict { .. }
@@ -468,6 +570,11 @@ pub(super) fn draw_prompt(frame: &mut Frame, app: &App, prompt: &Prompt, area: R
             format!("{}:", input.set.name()),
             &input.search,
             &["enter mark, if empty apply", "esc cancel", "↑/↓ move"],
+        ),
+        Prompt::Model(input) => (
+            "model:".to_owned(),
+            &input.search,
+            &["enter pick", "esc cancel", "↑/↓ move"],
         ),
         Prompt::Choose(_) | Prompt::Keys { .. } => return,
         Prompt::Answer { blocker, input, .. } => (

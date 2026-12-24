@@ -57,6 +57,14 @@ pub enum Hovered {
     Tab(Tab),
 }
 
+/// The options of a list to pick from as they are drawn, one on each row of `area`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DrawnOptions {
+    pub area: Rect,
+    /// The option on the top row, of a list too long to show whole.
+    pub first: usize,
+}
+
 /// Where drawing put what a click can land on.
 #[derive(Clone, Debug, Default)]
 pub struct Clickable {
@@ -69,9 +77,8 @@ pub struct Clickable {
     pub strip: Option<Rect>,
     /// The links in the text, and the buttons.
     pub spots: Vec<Spot>,
-    /// The options of the choice or the values of the set input on screen, the first on the top
-    /// row.
-    pub choice: Option<Rect>,
+    /// The options of the choice, or the rows of the set or model input, on screen.
+    pub options: Option<DrawnOptions>,
     /// The text of the detail on screen, which a drag selects.
     pub text: Option<DrawnText>,
 }

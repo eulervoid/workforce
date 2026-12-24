@@ -1,15 +1,18 @@
 //! What a key asks of the workforce or the terminal.
 
+use std::num::NonZeroU32;
+
+use wf_core::autonomy::{PermissionMode, StartMode};
 use wf_core::id::{BundleId, CommentId, ItemId, SessionId, TaskId};
 use wf_core::identity::AgentId;
 use wf_core::inbox::Unread;
 use wf_core::item::{BundleState, Priority, TaskState};
 use wf_core::name::{AgentName, Label, RecoveryLevelName, Requirement, ReviewLevelName};
-use wf_core::session::CommitId;
-use wf_harness::Permission;
+use wf_core::session::{AgentRole, CommitId};
+use wf_harness::{KnownHarness, Permission};
 
 use super::clickable::Request;
-use super::prompt::{BundleField, Field, Unsent, Written};
+use super::prompt::{AgentField, BundleField, Field, Unsent, Written};
 use crate::dashboard::diff::LineComment;
 
 /// What a key asks of the workforce or the terminal.
@@ -128,6 +131,26 @@ pub enum Effect {
         /// kept ([`Unsent::AgentText`]).
         kept_from: Option<String>,
     },
+    /// Asks which field of an agent to edit: its edit menu.
+    ChooseAgentField {
+        agent: AgentId,
+    },
+    /// Edits a field of an agent by asking for its new value; its instructions in the draft of
+    /// [`Effect::EditAgent`].
+    EditAgentField {
+        agent: AgentId,
+        field: AgentField,
+    },
+    /// Makes one change to an agent, as it is by then.
+    ChangeAgent {
+        agent: AgentId,
+        edit: AgentEdit,
+    },
+    /// Sets how many sessions of an agent this device runs at once; `None` to run it no more.
+    SetSessionsHere {
+        agent: AgentId,
+        sessions: Option<NonZeroU32>,
+    },
     StartSession {
         item: TaskId,
         agent: AgentName,
@@ -222,6 +245,10 @@ impl Effect {
             | Effect::MoveBundle { .. }
             | Effect::SetBundlePriority { .. }
             | Effect::ArchiveBundle { .. }
+            | Effect::ChooseAgentField { .. }
+            | Effect::EditAgentField { .. }
+            | Effect::ChangeAgent { .. }
+            | Effect::SetSessionsHere { .. }
             | Effect::StartSession { .. }
             | Effect::StopSession { .. }
             | Effect::Comment { .. }
@@ -253,7 +280,22 @@ pub enum ItemChange {
     Archive,
 }
 
-/// A value of a set the principal puts on every item changed, or takes off every one.
+/// A change the principal makes to one field of an agent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AgentEdit {
+    /// Also leaves the model to the new harness, as the name of a model rarely fits another.
+    Harness(KnownHarness),
+    /// `None` for the harness's own choice.
+    Model(Option<String>),
+    Start(StartMode),
+    Permissions(PermissionMode),
+    /// The agent keeps the roles not named as it has them.
+    Roles(Vec<Toggled<AgentRole>>),
+    /// As [`AgentEdit::Roles`], for the capabilities.
+    Capabilities(Vec<Toggled<Requirement>>),
+}
+
+/// A value of a set the principal puts on every item or agent changed, or takes off every one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Toggled<T> {
     On(T),
