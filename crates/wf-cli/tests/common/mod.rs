@@ -4,6 +4,7 @@
 
 pub mod terminal;
 
+use std::cell::Cell;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -178,38 +179,93 @@ pub fn inherit_only_stdio(command: &mut Command) {
 /// How long a command a test runs may take before the test fails instead of waiting on.
 const COMMAND_LIMIT: Duration = Duration::from_secs(120);
 
+thread_local! {
+    /// How long each command may take in the [`poll`] this thread is in, if it is in one.
+    static POLL_LIMIT: Cell<Option<Duration>> = const { Cell::new(None) };
+}
+
+/// A command that was stopped because it took longer than it may.
+#[derive(Debug)]
+pub struct Unfinished {
+    ran: String,
+    limit: Duration,
+}
+
+impl std::fmt::Display for Unfinished {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "{} did not finish within {:?}",
+            self.ran, self.limit
+        )
+    }
+}
+
+/// Runs `poll`, in which each command run with [`output`], as [`Sandbox::run`] does, may take
+/// `limit`. The first that takes longer ends the poll and is returned, for the wait that polls to
+/// try again; any other failure in `poll` fails the test as it does elsewhere.
+pub fn poll<T>(limit: Duration, poll: impl FnOnce() -> T) -> Result<T, Unfinished> {
+    let outside = POLL_LIMIT.replace(Some(limit));
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(poll));
+    POLL_LIMIT.set(outside);
+    outcome.map_err(|failure| match failure.downcast::<Unfinished>() {
+        Ok(unfinished) => *unfinished,
+        Err(failure) => std::panic::resume_unwind(failure),
+    })
+}
+
 /// Runs `command` to the end and reads its output, as `Command::output` does, but fails the test
-/// with what it ran once that takes longer than `COMMAND_LIMIT`. Output does not end while another
-/// process holds a descriptor of it, even after the command exited.
+/// with what it ran once that takes longer than `COMMAND_LIMIT`; in a [`poll`], it ends the poll
+/// once it takes longer than the poll allows. Output does not end while another process holds a
+/// descriptor of it, even after the command exited.
 pub fn output(command: &mut Command) -> Output {
-    output_within(command, COMMAND_LIMIT)
+    match POLL_LIMIT.get() {
+        None => output_within(command, COMMAND_LIMIT),
+        // Unwinds to `poll` without the message of a panic, as the test has not failed.
+        Some(limit) => finish_within(command, limit)
+            .unwrap_or_else(|unfinished| std::panic::resume_unwind(Box::new(unfinished))),
+    }
 }
 
 /// [`output`], with the time it may take.
 pub fn output_within(command: &mut Command, limit: Duration) -> Output {
+    finish_within(command, limit).unwrap_or_else(|unfinished| panic!("{unfinished}"))
+}
+
+/// [`output_within`], for a caller that goes on when the command takes longer than `limit`. The
+/// command and what it started are killed then.
+pub fn finish_within(command: &mut Command, limit: Duration) -> Result<Output, Unfinished> {
     let ran = format!("{command:?}");
     let child = command
+        .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap_or_else(|error| panic!("{ran} does not start: {error}"));
-    output_of(child, &ran, limit)
+    finish(child, &ran, limit)
 }
 
-/// Waits for `child`, which runs `ran`, to end and reads its output, as
-/// `Child::wait_with_output` does; one that takes longer than `limit` is killed and fails the test.
+/// Waits for `child`, which runs `ran` and leads a process group of its own, to end and reads its
+/// output, as `Child::wait_with_output` does; one that takes longer than `limit` is killed with
+/// its group and fails the test.
 pub fn output_of(child: std::process::Child, ran: &str, limit: Duration) -> Output {
-    let process = child.id();
+    finish(child, ran, limit).unwrap_or_else(|unfinished| panic!("{unfinished}"))
+}
+
+fn finish(child: std::process::Child, ran: &str, limit: Duration) -> Result<Output, Unfinished> {
+    let group = child.id() as libc::pid_t;
     let (finished, outcome) = mpsc::channel();
     std::thread::spawn(move || finished.send(child.wait_with_output()));
     match outcome.recv_timeout(limit) {
-        Ok(output) => output.unwrap_or_else(|error| panic!("{ran} failed: {error}")),
+        Ok(output) => Ok(output.unwrap_or_else(|error| panic!("{ran} failed: {error}"))),
         Err(_) => {
-            let _ = Command::new("/bin/kill")
-                .args(["-KILL", &process.to_string()])
-                .status();
-            panic!("{ran} did not finish within {}s", limit.as_secs());
+            // SAFETY: only sends a signal, to the group of a child that was not waited for yet.
+            unsafe { libc::killpg(group, libc::SIGKILL) };
+            Err(Unfinished {
+                ran: ran.to_string(),
+                limit,
+            })
         }
     }
 }
