@@ -1,12 +1,12 @@
 //! What the mouse does: the wheel, clicks, moves and drags.
 
 use ratatui::crossterm::event::KeyEvent;
-use ratatui::layout::{Position, Rect};
+use ratatui::layout::Position;
 use wf_harness::Permission;
 
 use super::clickable::{
-    CONFIRM_LASTS_MS, DrawnTable, Hovered, LeftButton, Request, Target, TextSelection,
-    UnconfirmedAllow,
+    CONFIRM_LASTS_MS, DrawnOptions, DrawnTable, Hovered, LeftButton, Request, Target,
+    TextSelection, UnconfirmedAllow,
 };
 use super::effect::Effect;
 use super::nav::{Opened, Pane, Picked, Sideways, Wheel};
@@ -133,8 +133,11 @@ impl App {
     /// both back.
     pub fn click(&mut self, column: u16, row: u16) -> Option<Effect> {
         self.items.extending = None;
-        if let Some(options) = self.clickable.choice
-            && matches!(self.prompt, Some(Prompt::Choose(_) | Prompt::Set(_)))
+        if let Some(options) = self.clickable.options
+            && matches!(
+                self.prompt,
+                Some(Prompt::Choose(_) | Prompt::Set(_) | Prompt::Model(_))
+            )
         {
             return self.click_option(options, Position::new(column, row));
         }
@@ -215,14 +218,14 @@ impl App {
         None
     }
 
-    /// A click on the choice or the set input drawn with its options in `options`: an option of
-    /// a choice is picked, as enter picks it; a value of the set input is marked or unmarked, as
+    /// A click on the choice, the set or the model input drawn with its options in `options`: an
+    /// option of a choice or a model is picked, as enter picks it; a value of the set input is marked or unmarked, as
     /// space does. A click beside them does nothing.
-    fn click_option(&mut self, options: Rect, position: Position) -> Option<Effect> {
-        if !options.contains(position) {
+    fn click_option(&mut self, options: DrawnOptions, position: Position) -> Option<Effect> {
+        if !options.area.contains(position) {
             return None;
         }
-        let line = usize::from(position.y - options.y);
+        let line = options.first + usize::from(position.y - options.area.y);
         match self.prompt.take() {
             Some(Prompt::Choose(mut choice)) if line < choice.len() => {
                 *choice.index_mut() = line;
@@ -231,6 +234,14 @@ impl App {
             Some(Prompt::Set(mut input)) => {
                 self.pick_found(&mut input, line);
                 self.prompt = Some(Prompt::Set(input));
+                None
+            }
+            Some(Prompt::Model(input)) => {
+                let models = self.models.get(&input.harness);
+                if line < input.found(models).len() {
+                    return input.picked(models, line);
+                }
+                self.prompt = Some(Prompt::Model(input));
                 None
             }
             prompt => {
@@ -526,6 +537,7 @@ impl App {
                 | Prompt::Verdict { .. }
                 | Prompt::Choose(_)
                 | Prompt::Set(_)
+                | Prompt::Model(_)
                 | Prompt::Quit
                 | Prompt::Keys { .. },
             ) => self.mouse_passes(),
@@ -552,6 +564,7 @@ impl App {
                 | Prompt::LineComment { .. }
                 | Prompt::Choose(_)
                 | Prompt::Set(_)
+                | Prompt::Model(_)
                 | Prompt::Stop { .. }
                 | Prompt::Quit
                 | Prompt::Keys { .. },

@@ -192,7 +192,8 @@ impl App {
                 | Prompt::Answer { .. }
                 | Prompt::Comment { .. }
                 | Prompt::LineComment { .. }
-                | Prompt::Set(_),
+                | Prompt::Set(_)
+                | Prompt::Model(_),
             ) => !matches!(
                 key.code,
                 KeyCode::Enter | KeyCode::Esc | KeyCode::Up | KeyCode::Down

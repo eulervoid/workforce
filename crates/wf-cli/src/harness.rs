@@ -80,7 +80,7 @@ pub fn detect(path_variable: &std::ffi::OsStr) -> Vec<&'static str> {
 const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A model a harness offers, as `wf harness models` lists it.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelView {
     /// What `--model` takes.
     pub value: String,
@@ -98,34 +98,34 @@ fn without_provider<'a>(value: &str, name: &'a str) -> &'a str {
         .unwrap_or(name)
 }
 
-/// `wf harness models`: starts the harness, opens a session in an empty directory to read the
-/// models it offers, and stops it.
-pub fn models(json: bool, harness: &HarnessName) -> anyhow::Result<()> {
+/// Starts `harness`, opens a session in an empty directory to read the models it offers, and stops
+/// it. It is killed when the future is dropped.
+pub async fn offered_models(harness: &HarnessName) -> anyhow::Result<Vec<ModelView>> {
     let agent = KnownHarness::from_name(harness.as_str())
         .ok_or_else(|| anyhow!("wf does not know how to start the harness {harness}"))?
         .command();
     let directory = tempfile::tempdir()?;
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
-    let models = runtime
-        .block_on(async {
-            tokio::time::timeout(
-                PROBE_TIMEOUT,
-                wf_harness::models(agent, directory.path().to_path_buf()),
-            )
-            .await
-        })
+    let asked = wf_harness::models(agent, directory.path().to_path_buf());
+    let models = tokio::time::timeout(PROBE_TIMEOUT, asked)
+        .await
         .map_err(|_| anyhow!("{harness} did not offer its models within {PROBE_TIMEOUT:?}"))?
         .with_context(|| format!("asking {harness} for its models"))?;
-    let views: Vec<ModelView> = models
+    Ok(models
         .into_iter()
         .map(|model| ModelView {
             name: without_provider(&model.value, &model.name).to_string(),
             value: model.value,
             is_default: model.is_default,
         })
-        .collect();
+        .collect())
+}
+
+/// `wf harness models`: prints the models `harness` offers.
+pub fn models(json: bool, harness: &HarnessName) -> anyhow::Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let views = runtime.block_on(offered_models(harness))?;
     emit(json, &views, |models| {
         if models.is_empty() {
             return format!("{harness} offers no models to choose from\n");

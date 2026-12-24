@@ -13,6 +13,7 @@ use wf_core::id::{BundleId, CommentId, HashId, ItemId, SessionId, TaskId};
 use wf_core::identity::AgentId;
 use wf_core::inbox::{InboxKind, Unread};
 use wf_core::item::BundleState;
+use wf_core::name::HarnessName;
 use wf_core::search::{Query, SearchedText};
 use wf_core::session::{CommitId, GitOid};
 use wf_core::shown::ShownState;
@@ -25,12 +26,14 @@ use crate::report::Report;
 mod clickable;
 mod effect;
 mod keys;
+mod models;
 mod mouse;
 mod nav;
 mod prompt;
 
 pub use self::clickable::*;
 pub use self::effect::*;
+pub use self::models::*;
 pub use self::nav::*;
 pub use self::prompt::*;
 
@@ -422,6 +425,8 @@ pub struct App {
     /// How much of a transcript is shown: everything, as `wf session watch --full` shows it, or
     /// cut short.
     pub verbosity: Verbosity,
+    /// What the harnesses said of the models they offer, kept while the dashboard runs.
+    pub models: HashMap<HarnessName, Models>,
     /// For every tab with a list, alike.
     pub split: Split,
     pub width: u16,
@@ -485,6 +490,7 @@ impl App {
             prompt: None,
             unsent: HashMap::new(),
             verbosity: Verbosity::Abridged,
+            models: HashMap::new(),
             split: Split::Both,
             width: 80,
             height: 24,
@@ -672,7 +678,10 @@ impl App {
 
     /// Asks the principal what `prompt` asks.
     pub fn ask(&mut self, prompt: Prompt) {
-        self.prompt = Some(prompt);
+        match prompt {
+            Prompt::Model(input) => self.ask_model(input),
+            prompt => self.prompt = Some(prompt),
+        }
     }
 
     pub fn resize(&mut self, width: u16, height: u16) {

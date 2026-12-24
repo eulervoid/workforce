@@ -8,6 +8,7 @@ mod draw;
 mod draw_diff;
 mod hint;
 mod links;
+mod models;
 mod restart;
 mod snapshot;
 mod terminal;
@@ -27,8 +28,9 @@ use wf_core::identity::{AgentId, DeviceKey};
 use wf_core::remedy::Remedy;
 use wf_daemon::proto::HeldPermission;
 
-use self::app::{App, LogEntry, Sideways, Tab, Unsent, Wheel};
+use self::app::{App, LogEntry, Models, Sideways, Tab, Unsent, Wheel};
 use self::diff::{Changes, ItemWork, UncommittedFiles};
+use self::models::AskedHarnesses;
 use self::restart::{Executable, Mismatch};
 use self::snapshot::{Detail, InView, Snapshot, Sources, Wanted};
 use self::terminal::{Ending, Terminal};
@@ -123,6 +125,9 @@ fn event_loop(
         // Signals are looked at here, at the latest after the wait for the next refresh.
         if let Some(ending) = terminal.ending() {
             return Ok(Exit::Signalled(ending));
+        }
+        if feed.read_models(&mut app) {
+            draw = true;
         }
         if draw {
             feed.wrap_log(&mut app);
@@ -373,6 +378,8 @@ struct Feed {
     standing: Option<Standing>,
     /// When each diff was last asked of the device of its session.
     asked_devices: Asks,
+    /// The harnesses asked for their models, which end with the dashboard.
+    asked_harnesses: AskedHarnesses,
     /// When the agent repository of each diff on screen was last read.
     /// The executable as it was when the dashboard started.
     executable: Executable,
@@ -558,6 +565,7 @@ impl Feed {
             taken: None,
             standing: None,
             asked_devices: Asks::new(ASK_DEVICE_EVERY),
+            asked_harnesses: AskedHarnesses::new(),
             executable,
             away_since: None,
         })
@@ -723,6 +731,25 @@ impl Feed {
                 Err(error) => app.transcript_failed(&error),
             }
         }
+    }
+
+    /// Hands the app what the harnesses asked for their models answered, and asks the one whose
+    /// models are wanted now, without waiting for it. Whether that changed what is on screen.
+    fn read_models(&mut self, app: &mut App) -> bool {
+        let mut told = false;
+        for (harness, models) in self.asked_harnesses.answers() {
+            app.models_told(harness, models);
+            told = true;
+        }
+        if let Some(harness) = app.harness_to_ask() {
+            let models = match self.asked_harnesses.ask(harness.clone()) {
+                Ok(()) => Models::Asked,
+                Err(error) => Models::Failed(error.to_string()),
+            };
+            app.models_told(harness, models);
+            told = true;
+        }
+        told
     }
 
     /// Hands the transcript on screen the diffs of the changed files opened in it, asked of the

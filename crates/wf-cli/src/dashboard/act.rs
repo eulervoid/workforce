@@ -29,8 +29,8 @@ use wf_core::validate::PolicyViolation;
 use wf_harness::{KnownHarness, Permission};
 
 use super::app::{
-    AgentEdit, AgentField, BundleField, Choice, Effect, Field, HeldBy, ItemChange, Member, Prompt,
-    Request, Set, SetInput, Starter, Toggled, Unsent, Written,
+    AgentEdit, AgentField, BundleField, Choice, Effect, Field, HeldBy, ItemChange, Member,
+    ModelInput, OWN_CHOICE, Prompt, Request, Set, SetInput, Starter, Toggled, Unsent, Written,
 };
 use super::diff::LineComment;
 use super::terminal::Terminal;
@@ -1527,6 +1527,7 @@ pub(super) fn agent_fields(
         }
     };
     let value = |field: AgentField| match field {
+        AgentField::Model => (definition.model.clone()).unwrap_or_else(|| OWN_CHOICE.to_owned()),
         AgentField::Harness => definition.harness.to_string(),
         AgentField::Start => definition.autonomy.start.to_string(),
         AgentField::Permissions => definition.autonomy.permissions.to_string(),
@@ -1580,6 +1581,11 @@ pub(super) fn agent_asked(
     };
     let had = |has: bool| if has { HeldBy::All } else { HeldBy::None };
     Ok(Some(match field {
+        AgentField::Model => Prompt::Model(ModelInput::new(
+            agent.clone(),
+            definition.harness.clone(),
+            definition.model.clone(),
+        )),
         AgentField::Harness => choice(
             KnownHarness::ALL
                 .map(|harness| (AgentEdit::Harness(harness), harness.name().to_owned()))
@@ -1697,12 +1703,15 @@ pub(super) fn agent_edited(
             if agent.harness.as_str() != harness.name() {
                 edited.harness = HarnessName::new(harness.name())?;
                 if let Some(model) = edited.model.take() {
-                    what.push_str(&format!(
-                        ", and its model from {model} to the harness's own choice"
-                    ));
+                    what.push_str(&format!(", and its model from {model} to {OWN_CHOICE}"));
                 }
             }
             what
+        }
+        AgentEdit::Model(model) => {
+            edited.model = model.clone();
+            let model = model.as_deref().unwrap_or(OWN_CHOICE);
+            format!("set the model of {name} to {model}")
         }
         AgentEdit::Start(start) => {
             edited.autonomy.start = *start;

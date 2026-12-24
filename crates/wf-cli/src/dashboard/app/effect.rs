@@ -285,6 +285,8 @@ pub enum ItemChange {
 pub enum AgentEdit {
     /// Also leaves the model to the new harness, as the name of a model rarely fits another.
     Harness(KnownHarness),
+    /// `None` for the harness's own choice.
+    Model(Option<String>),
     Start(StartMode),
     Permissions(PermissionMode),
     /// The agent keeps the roles not named as it has them.

@@ -2,10 +2,11 @@
 
 use super::support::*;
 use crate::dashboard::act;
-use crate::dashboard::app::{AgentField, App, Choice, Effect, Prompt, Status};
+use crate::dashboard::app::{AgentEdit, AgentField, App, Choice, Effect, Models, Prompt, Status};
+use crate::harness::ModelView;
 use ratatui::crossterm::event::KeyCode;
 use wf_core::event::{DeviceProfile, EventBody};
-use wf_core::name::{AgentName, Requirement};
+use wf_core::name::{AgentName, HarnessName, Requirement};
 use wf_core::state::{AgentDefinition, State};
 use wf_core::testing::{Fixture, create, define_agent_with, edit};
 
@@ -164,6 +165,107 @@ fn start_and_permissions_change_only_themselves() {
     let mut expected = workforce.coder().clone();
     expected.autonomy.permissions = wf_core::autonomy::PermissionMode::Ask;
     assert_eq!(workforce.changed(picked).0, expected);
+}
+
+fn opencode() -> HarnessName {
+    HarnessName::new("opencode").unwrap()
+}
+
+fn offered(models: &[(&str, &str)]) -> Models {
+    let models = models.iter().enumerate();
+    let view = |(index, (value, name)): (usize, &(&str, &str))| ModelView {
+        value: (*value).to_owned(),
+        name: (*name).to_owned(),
+        is_default: index == 0,
+    };
+    Models::Offered(models.map(view).collect())
+}
+
+fn set_model(model: Option<&str>) -> Option<Effect> {
+    Some(Effect::ChangeAgent {
+        agent: coder_agent(),
+        edit: AgentEdit::Model(model.map(str::to_owned)),
+    })
+}
+
+#[test]
+fn a_model_is_searched_among_those_the_harness_offers() {
+    let mut workforce = Workforce::new();
+    assert_eq!(workforce.app.harness_to_ask(), None);
+    workforce.open(AgentField::Model);
+    assert_eq!(workforce.app.harness_to_ask(), Some(opencode()));
+    workforce.app.models_told(opencode(), Models::Asked);
+    assert_eq!(workforce.app.harness_to_ask(), None);
+    insta::assert_snapshot!("agent_model_asked", screen(&mut workforce.app, 70, 14));
+    let models = offered(&[
+        ("fast", "Haiku"),
+        ("deep", "Opus"),
+        ("deep-long", "Opus long"),
+    ]);
+    workforce.app.models_told(opencode(), models);
+    // It is still on the model the agent has.
+    insta::assert_snapshot!("agent_model_offered", screen(&mut workforce.app, 70, 14));
+    assert_eq!(workforce.press(KeyCode::Enter), set_model(Some("deep")));
+
+    // What was offered is kept, and found by the name too.
+    workforce.open(AgentField::Model);
+    assert_eq!(workforce.app.harness_to_ask(), None);
+    workforce.type_in("LONG opus");
+    assert_eq!(
+        workforce.press(KeyCode::Enter),
+        set_model(Some("deep-long"))
+    );
+    // A click picks as enter does.
+    workforce.open(AgentField::Model);
+    let (column, row) = find(&mut workforce.app, 70, 14, "own choice");
+    assert_eq!(workforce.app.click(column, row), set_model(None));
+    let (edited, what) = workforce.changed(set_model(None));
+    assert_eq!(edited.model, None);
+    assert_eq!(what, "set the model of coder to the harness's own choice");
+}
+
+#[test]
+fn a_name_typed_while_the_harness_is_asked_stays_selected_when_it_answers() {
+    let mut workforce = Workforce::new();
+    workforce.open(AgentField::Model);
+    workforce.app.models_told(opencode(), Models::Asked);
+    workforce.type_in("dee");
+    workforce
+        .app
+        .models_told(opencode(), offered(&[("fast", "Haiku"), ("deep", "Opus")]));
+    assert_eq!(workforce.press(KeyCode::Enter), set_model(Some("dee")));
+}
+
+#[test]
+fn a_harness_that_does_not_tell_its_models_is_asked_again_next_time() {
+    let mut workforce = Workforce::new();
+    workforce.open(AgentField::Model);
+    let why = "asking opencode for its models: not installed".to_owned();
+    workforce.app.models_told(opencode(), Models::Failed(why));
+    insta::assert_snapshot!("agent_model_failed", screen(&mut workforce.app, 70, 14));
+    workforce.type_in("mine");
+    assert_eq!(workforce.press(KeyCode::Enter), set_model(Some("mine")));
+    workforce.open(AgentField::Model);
+    assert_eq!(workforce.app.harness_to_ask(), Some(opencode()));
+}
+
+#[test]
+fn a_list_of_models_longer_than_the_window_scrolls_to_the_selected_one() {
+    let mut workforce = Workforce::new();
+    workforce.open(AgentField::Model);
+    let names: Vec<String> = (10..40).map(|number| format!("model-{number}")).collect();
+    let models: Vec<(&str, &str)> = names.iter().map(|name| (name.as_str(), "M")).collect();
+    workforce.app.models_told(opencode(), offered(&models));
+    for _ in 0..40 {
+        workforce.press(KeyCode::Down);
+    }
+    let shown = screen(&mut workforce.app, 70, 14);
+    assert!(shown.contains("model-39"), "{shown}");
+    let (column, row) = find(&mut workforce.app, 70, 14, "model-37");
+    assert_eq!(
+        workforce.app.click(column, row),
+        set_model(Some("model-37"))
+    );
 }
 
 #[test]

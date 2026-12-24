@@ -22,7 +22,7 @@ use self::detail::{draw_detail, draw_log, draw_notice};
 use self::lists::{
     ListLines, agents_lines, draw_indicator, draw_list, items_lines, now_lines, row,
 };
-use self::popups::{draw_choice, draw_keys, draw_prompt, draw_set};
+use self::popups::{draw_choice, draw_keys, draw_models, draw_prompt, draw_set};
 use crate::dashboard::app::{App, Clickable, Drawn, DrawnDetail, Hovered, Prompt, STRIP, Tab};
 use crate::dashboard::links;
 use crate::theme;
@@ -103,7 +103,7 @@ impl KeysAt {
                 | Prompt::Quit
                 | Prompt::Stop { .. },
             ) => KeysAt::Footer,
-            Some(Prompt::Choose(_) | Prompt::Set(_)) => KeysAt::Choice,
+            Some(Prompt::Choose(_) | Prompt::Set(_) | Prompt::Model(_)) => KeysAt::Choice,
             Some(Prompt::Keys { .. }) => KeysAt::Keys,
             None => match (app.tab, app.list_has_keys()) {
                 (Tab::Now | Tab::Items | Tab::Agents | Tab::Log, true) => KeysAt::List,
@@ -244,7 +244,7 @@ pub(super) fn draw_all(frame: &mut Frame, app: &App) -> Drawn {
     match &app.prompt {
         Some(Prompt::Choose(choice)) => {
             let options = draw_choice(frame, choice, accent(app, KeysAt::Choice), body, app.base);
-            shown.clickable.choice = Some(options);
+            shown.clickable.options = Some(options);
             let hint = if choice.is_numbered() {
                 " j/k move · enter or number pick · esc cancel"
             } else {
@@ -257,7 +257,14 @@ pub(super) fn draw_all(frame: &mut Frame, app: &App) -> Drawn {
         }
         Some(prompt @ Prompt::Set(input)) => {
             let values = draw_set(frame, input, accent(app, KeysAt::Choice), body, app.base);
-            shown.clickable.choice = Some(values);
+            shown.clickable.options = Some(values);
+            draw_prompt(frame, app, prompt, keys);
+        }
+        Some(prompt @ Prompt::Model(input)) => {
+            let models = app.models.get(&input.harness);
+            let accent = accent(app, KeysAt::Choice);
+            let rows = draw_models(frame, input, models, accent, body, app.base);
+            shown.clickable.options = Some(rows);
             draw_prompt(frame, app, prompt, keys);
         }
         Some(Prompt::Keys { scroll }) => {

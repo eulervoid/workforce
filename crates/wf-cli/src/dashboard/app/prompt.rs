@@ -14,6 +14,7 @@ use wf_core::name::{AgentName, Label, RecoveryLevelName, Requirement, ReviewLeve
 use wf_core::session::{AgentRole, NoRoles};
 
 use super::effect::{AgentEdit, Effect, ItemChange, Toggled};
+use super::models::ModelInput;
 use super::nav::Scroll;
 use super::{App, Status};
 use crate::dashboard::diff::LineComment;
@@ -96,6 +97,7 @@ impl BundleField {
 /// What of an agent the principal edits, in the order of its edit menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AgentField {
+    Model,
     Harness,
     Start,
     Permissions,
@@ -108,7 +110,8 @@ pub enum AgentField {
 }
 
 impl AgentField {
-    pub const ALL: [AgentField; 7] = [
+    pub const ALL: [AgentField; 8] = [
+        AgentField::Model,
         AgentField::Harness,
         AgentField::Start,
         AgentField::Permissions,
@@ -121,6 +124,7 @@ impl AgentField {
     /// The field as the edit menu names it.
     pub fn name(self) -> &'static str {
         match self {
+            AgentField::Model => "model",
             AgentField::Harness => "harness",
             AgentField::Start => "start",
             AgentField::Permissions => "permissions",
@@ -331,7 +335,8 @@ impl Choice {
                 index,
             } => Some(match fields.get(index)?.0 {
                 AgentField::Instructions => Picked::AgentDraft(agent),
-                field @ (AgentField::Harness
+                field @ (AgentField::Model
+                | AgentField::Harness
                 | AgentField::Start
                 | AgentField::Permissions
                 | AgentField::Roles
@@ -715,6 +720,8 @@ pub enum Prompt {
     Choose(Choice),
     /// Which values a set of an item has.
     Set(SetInput),
+    /// Which model an agent runs.
+    Model(ModelInput),
     /// Why to stop a session, which costs the agent what it has not written down: enter stops
     /// it, with nothing typed too.
     Stop {
@@ -743,6 +750,7 @@ impl Prompt {
             | Prompt::Verdict { .. }
             | Prompt::Choose(_)
             | Prompt::Set(_)
+            | Prompt::Model(_)
             | Prompt::Quit
             | Prompt::Keys { .. } => None,
         }
@@ -936,7 +944,8 @@ impl App {
             | Prompt::Comment { input, .. }
             | Prompt::LineComment { input, .. }
             | Prompt::Stop { input, .. }
-            | Prompt::Set(SetInput { search: input, .. }),
+            | Prompt::Set(SetInput { search: input, .. })
+            | Prompt::Model(ModelInput { search: input, .. }),
         ) = &mut self.prompt
         else {
             return false;
@@ -949,8 +958,10 @@ impl App {
             };
             input.handle(InputRequest::InsertChar(character));
         }
-        if let Some(Prompt::Set(input)) = &mut self.prompt {
-            input.index = 0;
+        if let Some(Prompt::Set(SetInput { index, .. }) | Prompt::Model(ModelInput { index, .. })) =
+            &mut self.prompt
+        {
+            *index = 0;
         }
         if let Some(Prompt::Filter { list, input }) = &self.prompt {
             let text = input.value().to_owned();
@@ -1185,6 +1196,7 @@ impl App {
                 (Some(Prompt::Choose(choice)), None)
             }
             Prompt::Set(input) => self.set_key(input, key),
+            Prompt::Model(input) => self.model_key(input, key),
             Prompt::Stop { session, mut input } => match key.code {
                 KeyCode::Enter => {
                     self.unsent.remove(&Unsent::StopNote { session });
@@ -1244,6 +1256,36 @@ impl App {
             }
         }
         (Some(Prompt::Set(input)), None)
+    }
+
+    /// A key of the model input. Letters go into the search, so the arrows move.
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "crossterm's `KeyCode` has keys no binding uses"
+    )]
+    fn model_key(
+        &mut self,
+        mut input: ModelInput,
+        key: KeyEvent,
+    ) -> (Option<Prompt>, Option<Effect>) {
+        let models = self.models.get(&input.harness);
+        match key.code {
+            KeyCode::Esc => return (None, None),
+            KeyCode::Down => {
+                let last = input.found(models).len().saturating_sub(1);
+                input.index = (input.index + 1).min(last);
+            }
+            KeyCode::Up => input.index = input.index.saturating_sub(1),
+            KeyCode::Enter => {
+                let index = input.index;
+                return (None, input.picked(models, index));
+            }
+            _ => {
+                input.search.handle_event(&TerminalEvent::Key(key));
+                input.index = 0;
+            }
+        }
+        (Some(Prompt::Model(input)), None)
     }
 
     /// Picks the row `index` the set input finds; a value that cannot be created says why.
