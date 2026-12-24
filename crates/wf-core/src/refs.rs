@@ -91,6 +91,31 @@ fn is_base32(character: char) -> bool {
 }
 
 fn scan(text: &str, tokens: &mut Vec<Token>) {
+    for (_, token) in find_in_prose(text) {
+        if !tokens.contains(&token) {
+            tokens.push(token);
+        }
+    }
+}
+
+/// The mentions in `prose`, a run of Markdown text without markup or code, and where they are,
+/// as [`parse`] finds them.
+pub fn mentions_in_prose(prose: &str) -> Vec<(std::ops::Range<usize>, Mention)> {
+    find_in_prose(prose)
+        .into_iter()
+        .filter_map(|(start, token)| match token {
+            Token::Mention(mention) => {
+                let end = start + mention.to_string().len();
+                Some((start..end, mention))
+            }
+            Token::ItemRef(_) | Token::CommentRef { .. } => None,
+        })
+        .collect()
+}
+
+/// Each token in `text`, and where it starts.
+fn find_in_prose(text: &str) -> Vec<(usize, Token)> {
+    let mut found = Vec::new();
     let characters: Vec<(usize, char)> = text.char_indices().collect();
     let mut index = 0;
     while index < characters.len() {
@@ -102,16 +127,15 @@ fn scan(text: &str, tokens: &mut Vec<Token>) {
                 '#' => parse_item_ref(rest),
                 _ => parse_mention(rest),
             };
-            if let Some(token) = token
-                && !tokens.contains(&token)
-            {
-                tokens.push(token);
+            if let Some(token) = token {
+                found.push((start, token));
             }
             index += 1 + rest[..consumed].chars().count();
         } else {
             index += 1;
         }
     }
+    found
 }
 
 /// `text` with each `#item` or `#item/comment` reference that `rewrite` gives a new form for
@@ -311,6 +335,22 @@ mod tests {
                 agent: "coder".into(),
                 session: "s4k2".into()
             })])
+        );
+    }
+
+    #[test]
+    fn mentions_in_prose_say_where_they_are() {
+        let prose = "é @ada: ask @ada/coder- or me@example.com";
+        let found: Vec<(&str, String)> = mentions_in_prose(prose)
+            .into_iter()
+            .map(|(range, mention)| (&prose[range], mention.to_string()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("@ada", "@ada".to_string()),
+                ("@ada/coder", "@ada/coder".to_string())
+            ]
         );
     }
 
