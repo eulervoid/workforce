@@ -8,6 +8,7 @@ use anyhow::{Context, anyhow, bail};
 use crossterm::clipboard::CopyToClipboard;
 use ratatui::crossterm::execute;
 use tui_input::Input;
+use wf_core::autonomy::{PermissionMode, StartMode};
 use wf_core::crdt::{AddWinsSet, SetChange};
 use wf_core::event::{
     BundleChange, BundleEdited, BundleMoved, Change, CommentKind, Commented, EventBody, ItemRef,
@@ -18,25 +19,25 @@ use wf_core::identity::{AgentId, DeviceKey, PrincipalKey};
 use wf_core::inbox::Unread;
 use wf_core::item::{Bundle, BundleState, Priority, Task, TaskEntry, TaskState};
 use wf_core::lifecycle::AfterStop;
-use wf_core::name::{AgentName, Label, Requirement};
+use wf_core::name::{AgentName, HarnessName, Label, Requirement};
 use wf_core::policy::Policy;
 use wf_core::remedy::Remedy;
-use wf_core::session::{AgentRole, CommitId, SessionRole, Verdict};
-use wf_core::state::State;
+use wf_core::session::{AgentRole, AgentRoles, CommitId, SessionRole, Verdict};
+use wf_core::state::{AgentDefinition, State};
 use wf_core::validate::PolicyViolation;
-use wf_harness::Permission;
+use wf_harness::{KnownHarness, Permission};
 
 use super::app::{
-    BundleField, Choice, Effect, Field, HeldBy, ItemChange, Member, Prompt, Request, Set, SetInput,
-    Starter, Toggled, Unsent, Written,
+    AgentEdit, AgentField, BundleField, Choice, Effect, Field, HeldBy, ItemChange, Member, Prompt,
+    Request, Set, SetInput, Starter, Toggled, Unsent, Written,
 };
 use super::diff::LineComment;
 use super::terminal::Terminal;
 use crate::agent_draft::{AgentDraft, NewAgentDraft};
 use crate::commands::{
-    Defined, NOTHING_CREATED, create_agent, create_task, draft_changes, edit_in_editor,
-    edit_until_valid, free_name, item_work, new_agent_parser, preset_priority, resolving,
-    save_agent_edits, write_verdict,
+    Defined, NOTHING_CREATED, change_agent, create_agent, create_task, draft_changes,
+    edit_in_editor, edit_until_valid, free_name, item_work, new_agent_parser, preset_priority,
+    resolving, save_agent_edits, write_verdict,
 };
 use crate::draft::{BundleDraft, Draft, NewItemDraft};
 use crate::report::{Report, advised};
@@ -176,6 +177,28 @@ pub fn carry_out(
         Effect::AddAgent => add_agent(workspace, terminal, kept),
         Effect::EditAgent { agent, kept_from } => {
             edit_agent(workspace, terminal, agent, kept_from, kept)
+        }
+        Effect::ChooseAgentField { agent } => Ok(Outcome::Ask(Prompt::Choose(agent_fields(
+            workspace.state(),
+            workspace.principal(),
+            &agent,
+        )?))),
+        Effect::EditAgentField { agent, field } => {
+            match agent_asked(workspace.state(), workspace.principal(), &agent, field)? {
+                Some(prompt) => Ok(Outcome::Ask(prompt)),
+                None => edit_agent(workspace, terminal, agent, None, kept),
+            }
+        }
+        Effect::ChangeAgent { agent, edit } => {
+            // Refused as in the menu, which it may have been opened from before.
+            own_agent(workspace.state(), workspace.principal(), &agent)?;
+            let changed = change_agent(workspace, &agent.name, |current| {
+                agent_edited(&agent.name, current, &edit)
+            })?;
+            Ok(Outcome::Did(match changed {
+                Some(defined) => defined.said?,
+                None => "nothing changed".to_owned(),
+            }))
         }
         Effect::Edit { items, field } => edit(workspace, terminal, &items, field, kept),
         Effect::Change { items, change } => {
@@ -960,7 +983,8 @@ fn labels(state: &State, items: &[TaskId]) -> anyhow::Result<SetInput> {
             )
         })
         .collect();
-    Ok(set_input(items, Set::Labels, members))
+    let items = items.to_vec();
+    Ok(set_input(Set::Labels { items }, members))
 }
 
 /// What the agents that take work offer, on the devices of their principal.
@@ -979,17 +1003,21 @@ fn offered_for_work(state: &State) -> BTreeSet<Requirement> {
         .collect()
 }
 
+/// The capabilities of the agents and the requirements of the live items.
+fn known_requirements(state: &State) -> BTreeSet<&Requirement> {
+    state
+        .agents()
+        .flat_map(|(_, agent)| agent.capabilities.iter())
+        .chain(state.live_tasks().flat_map(|item| item.requires().values()))
+        .collect()
+}
+
 /// The capabilities of the agents and the requirements of the live items, each marked by which
 /// of `items` require it; with what the agents that take work offer.
 fn requirements(state: &State, items: &[TaskId]) -> anyhow::Result<SetInput> {
     let having = live_of(state, items)?;
     let offered = offered_for_work(state);
-    let known: BTreeSet<&Requirement> = state
-        .agents()
-        .flat_map(|(_, agent)| agent.capabilities.iter())
-        .chain(state.live_tasks().flat_map(|item| item.requires().values()))
-        .collect();
-    let members = known
+    let members = known_requirements(state)
         .into_iter()
         .map(|requirement| {
             Member::new(
@@ -998,12 +1026,12 @@ fn requirements(state: &State, items: &[TaskId]) -> anyhow::Result<SetInput> {
             )
         })
         .collect();
-    Ok(set_input(items, Set::Requires { offered }, members))
+    let items = items.to_vec();
+    Ok(set_input(Set::Requires { items, offered }, members))
 }
 
-fn set_input(items: &[TaskId], set: Set, members: Vec<Member>) -> SetInput {
+fn set_input(set: Set, members: Vec<Member>) -> SetInput {
     SetInput {
-        items: items.to_vec(),
         set,
         members,
         search: Input::default(),
@@ -1450,6 +1478,175 @@ pub(super) fn agent_draft(
     own: PrincipalKey,
     agent: &AgentId,
 ) -> anyhow::Result<AgentDraft> {
+    own_agent(state, own, agent).map(AgentDraft::of)
+}
+
+/// The edit menu of `agent`: each field with what it is now.
+pub(super) fn agent_fields(
+    state: &State,
+    own: PrincipalKey,
+    agent: &AgentId,
+) -> anyhow::Result<Choice> {
+    let definition = own_agent(state, own, agent)?;
+    let listed = |values: Vec<String>| {
+        if values.is_empty() {
+            "none".to_owned()
+        } else {
+            values.join(" ")
+        }
+    };
+    let value = |field: AgentField| match field {
+        AgentField::Harness => definition.harness.to_string(),
+        AgentField::Start => definition.autonomy.start.to_string(),
+        AgentField::Permissions => definition.autonomy.permissions.to_string(),
+        AgentField::Roles => listed(
+            definition
+                .roles
+                .iter()
+                .map(|role| role.to_string())
+                .collect(),
+        ),
+        AgentField::Capabilities => {
+            listed((definition.capabilities.iter().map(ToString::to_string)).collect())
+        }
+        AgentField::Instructions => match &definition.instructions {
+            Some(text) => crate::text::cut(text.lines().next().unwrap_or_default(), 40),
+            None => "none".to_owned(),
+        },
+    };
+    Ok(Choice::AgentField {
+        agent: agent.clone(),
+        fields: AgentField::ALL.map(|field| (field, value(field))).into(),
+        index: 0,
+    })
+}
+
+/// What asks for the new value of `field` of `agent`, starting on the one it has. `None` for the
+/// instructions, which are written in `$EDITOR`.
+pub(super) fn agent_asked(
+    state: &State,
+    own: PrincipalKey,
+    agent: &AgentId,
+    field: AgentField,
+) -> anyhow::Result<Option<Prompt>> {
+    let definition = own_agent(state, own, agent)?;
+    let choice = |edits: Vec<(AgentEdit, String)>, current: String| {
+        let index = edits.iter().position(|(_, value)| *value == current);
+        Prompt::Choose(Choice::AgentEdit {
+            agent: agent.clone(),
+            field,
+            edits,
+            index: index.unwrap_or_default(),
+        })
+    };
+    let had = |has: bool| if has { HeldBy::All } else { HeldBy::None };
+    Ok(Some(match field {
+        AgentField::Harness => choice(
+            KnownHarness::ALL
+                .map(|harness| (AgentEdit::Harness(harness), harness.name().to_owned()))
+                .into(),
+            definition.harness.to_string(),
+        ),
+        AgentField::Start => choice(
+            [StartMode::Manual, StartMode::Auto]
+                .map(|start| (AgentEdit::Start(start), start.to_string()))
+                .into(),
+            definition.autonomy.start.to_string(),
+        ),
+        AgentField::Permissions => choice(
+            [
+                PermissionMode::Allow,
+                PermissionMode::Ask,
+                PermissionMode::Deny,
+            ]
+            .map(|mode| (AgentEdit::Permissions(mode), mode.to_string()))
+            .into(),
+            definition.autonomy.permissions.to_string(),
+        ),
+        AgentField::Roles => Prompt::Set(set_input(
+            Set::Roles {
+                agent: agent.clone(),
+            },
+            AgentRole::ALL
+                .map(|role| Member::new(role.to_string(), had(definition.roles.contains(role))))
+                .into(),
+        )),
+        AgentField::Capabilities => Prompt::Set(set_input(
+            Set::Capabilities {
+                agent: agent.clone(),
+            },
+            known_requirements(state)
+                .into_iter()
+                .map(|known| {
+                    let has = definition.capabilities.contains(known);
+                    Member::new(known.to_string(), had(has))
+                })
+                .collect(),
+        )),
+        AgentField::Instructions => return Ok(None),
+    }))
+}
+
+/// The agent `name`, which is `agent` now, with `edit` made to it, and what to say of that.
+pub(super) fn agent_edited(
+    name: &AgentName,
+    agent: &AgentDefinition,
+    edit: &AgentEdit,
+) -> anyhow::Result<(AgentDefinition, String)> {
+    let mut edited = agent.clone();
+    let what = match edit {
+        AgentEdit::Harness(harness) => {
+            let mut what = format!("set the harness of {name} to {}", harness.name());
+            if agent.harness.as_str() != harness.name() {
+                edited.harness = HarnessName::new(harness.name())?;
+                if let Some(model) = edited.model.take() {
+                    what.push_str(&format!(
+                        ", and its model from {model} to the harness's own choice"
+                    ));
+                }
+            }
+            what
+        }
+        AgentEdit::Start(start) => {
+            edited.autonomy.start = *start;
+            format!("set the start of {name} to {start}")
+        }
+        AgentEdit::Permissions(permissions) => {
+            edited.autonomy.permissions = *permissions;
+            format!("set the permissions of {name} to {permissions}")
+        }
+        AgentEdit::Roles(toggled) => {
+            let mut roles = BTreeSet::from(edited.roles);
+            for role in toggled {
+                match role {
+                    Toggled::On(role) => roles.insert(*role),
+                    Toggled::Off(role) => roles.remove(role),
+                };
+            }
+            edited.roles = AgentRoles::try_from(roles)?;
+            format!("changed the roles of {name}")
+        }
+        AgentEdit::Capabilities(toggled) => {
+            let capabilities = &mut edited.capabilities;
+            for capability in toggled {
+                match capability {
+                    Toggled::On(on) if capabilities.contains(on) => {}
+                    Toggled::On(on) => capabilities.push(on.clone()),
+                    Toggled::Off(off) => capabilities.retain(|capability| capability != off),
+                }
+            }
+            format!("changed the capabilities of {name}")
+        }
+    };
+    Ok((edited, what))
+}
+
+/// What `agent` is now, which only its principal edits.
+fn own_agent<'a>(
+    state: &'a State,
+    own: PrincipalKey,
+    agent: &AgentId,
+) -> anyhow::Result<&'a AgentDefinition> {
     if agent.principal != own {
         let principal = state.principal_label(&agent.principal);
         bail!(
@@ -1457,9 +1654,7 @@ pub(super) fn agent_draft(
             agent.name
         );
     }
-    let definition = (state.agent(&agent.name, own))
-        .with_context(|| format!("the agent {} was removed", agent.name))?;
-    Ok(AgentDraft::of(definition))
+    (state.agent(&agent.name, own)).with_context(|| format!("the agent {} was removed", agent.name))
 }
 
 /// Has a draft written in `$EDITOR` until `parse` accepts it, from the text `kept` for `unsent`,

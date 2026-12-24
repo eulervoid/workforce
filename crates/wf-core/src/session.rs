@@ -210,6 +210,14 @@ pub enum AgentRole {
 }
 
 impl AgentRole {
+    /// Every role, in the order they are offered.
+    pub const ALL: [AgentRole; 4] = [
+        AgentRole::Work,
+        AgentRole::Review,
+        AgentRole::Supervise,
+        AgentRole::Diagnose,
+    ];
+
     pub fn name(self) -> &'static str {
         match self {
             AgentRole::Work => "work",

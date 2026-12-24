@@ -13,7 +13,7 @@ use wf_core::shown::ShownState;
 use super::chrome::SEPARATOR;
 use super::{KeysAt, Themed, accent, clear, draw_position, highlight, themed};
 use crate::dashboard::app::{
-    App, Choice, Found, HeldBy, Prompt, Scroll, SetInput, Starter, Tab, Written, items_filter,
+    App, Choice, Found, HeldBy, Prompt, Scroll, Set, SetInput, Starter, Tab, Written, items_filter,
 };
 use crate::dashboard::hint::HELP;
 use crate::render;
@@ -112,7 +112,19 @@ pub(super) fn draw_choice(
             format!(" recovery of {} ", named(items)),
             levels_or_default(levels, default),
         ),
-
+        Choice::AgentField { agent, fields, .. } => (
+            format!(" edit {} ", agent.name),
+            menu(fields.iter().map(|(field, value)| (field.name(), value))),
+        ),
+        Choice::AgentEdit {
+            agent,
+            field,
+            edits,
+            ..
+        } => (
+            format!(" {} of {} ", field.name(), agent.name),
+            edits.iter().map(|(_, value)| value.clone()).collect(),
+        ),
         Choice::WorkAt { item, comments, .. } => (
             format!(" the work of #{} at ", short(item)),
             comments.iter().map(|(_, label)| label.clone()).collect(),
@@ -218,9 +230,19 @@ pub(super) fn draw_set(
         })
         .collect();
     if lines.is_empty() {
-        lines.push(Line::from(" none yet: type one").themed(theme::text_dimmed()));
+        let none = match &input.set {
+            Set::Labels { .. } | Set::Requires { .. } | Set::Capabilities { .. } => {
+                " none yet: type one"
+            }
+            Set::Roles { .. } => " there is no such role",
+        };
+        lines.push(Line::from(none).themed(theme::text_dimmed()));
     }
-    let title = format!(" {} of {} ", input.set.name(), named(&input.items));
+    let of = match &input.set {
+        Set::Labels { items } | Set::Requires { items, .. } => named(items),
+        Set::Roles { agent } | Set::Capabilities { agent } => agent.name.to_string(),
+    };
+    let title = format!(" {} of {of} ", input.set.name());
     draw_popup(frame, title, lines, body, base)
 }
 

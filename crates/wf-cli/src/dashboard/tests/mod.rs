@@ -2,6 +2,7 @@
 
 mod accent;
 mod agent_detail;
+mod agent_edit;
 mod agents;
 mod at_origin;
 mod bundles;

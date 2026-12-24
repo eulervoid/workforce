@@ -9,9 +9,10 @@ use wf_core::event::{CommentKind, LineAnchor};
 use wf_core::id::{BundleId, CommentId, ItemId, SessionId, TaskId};
 use wf_core::identity::AgentId;
 use wf_core::item::{BundleState, Priority, TaskState};
-use wf_core::name::{AgentName, Label, NameError, RecoveryLevelName, Requirement, ReviewLevelName};
+use wf_core::name::{AgentName, Label, RecoveryLevelName, Requirement, ReviewLevelName};
+use wf_core::session::{AgentRole, NoRoles};
 
-use super::effect::{Effect, ItemChange, Toggled};
+use super::effect::{AgentEdit, Effect, ItemChange, Toggled};
 use super::nav::Scroll;
 use super::{App, Status};
 use crate::dashboard::diff::LineComment;
@@ -91,6 +92,41 @@ impl BundleField {
     }
 }
 
+/// What of an agent the principal edits, in the order of its edit menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentField {
+    Harness,
+    Start,
+    Permissions,
+    Roles,
+    Capabilities,
+    /// Written in `$EDITOR`, in the draft with every field.
+    Instructions,
+}
+
+impl AgentField {
+    pub const ALL: [AgentField; 6] = [
+        AgentField::Harness,
+        AgentField::Start,
+        AgentField::Permissions,
+        AgentField::Roles,
+        AgentField::Capabilities,
+        AgentField::Instructions,
+    ];
+
+    /// The field as the edit menu names it.
+    pub fn name(self) -> &'static str {
+        match self {
+            AgentField::Harness => "harness",
+            AgentField::Start => "start",
+            AgentField::Permissions => "permissions",
+            AgentField::Roles => "roles",
+            AgentField::Capabilities => "capabilities",
+            AgentField::Instructions => "instructions",
+        }
+    }
+}
+
 /// One of a list of things to pick. A choice that changes items is for one, or for those marked;
 /// for several, its options are those any of them can take.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -157,6 +193,19 @@ pub enum Choice {
         priorities: Vec<Option<Priority>>,
         index: usize,
     },
+    /// The edit menu of an agent: which field to edit, each with what it is now.
+    AgentField {
+        agent: AgentId,
+        fields: Vec<(AgentField, String)>,
+        index: usize,
+    },
+    /// The new value of `field` of an agent: the changes that give it, each with the value.
+    AgentEdit {
+        agent: AgentId,
+        field: AgentField,
+        edits: Vec<(AgentEdit, String)>,
+        index: usize,
+    },
     /// The comment of an item whose work to look at, of those that show work, the newest first,
     /// each with what it reads as in the list.
     WorkAt {
@@ -173,6 +222,8 @@ pub(super) enum Picked {
     Effect(Effect),
     /// Opens a detail.
     Open(Detail),
+    /// Edits the agent in `$EDITOR`, from the text kept for it if there is one.
+    AgentDraft(AgentId),
 }
 
 impl Choice {
@@ -188,6 +239,8 @@ impl Choice {
             Choice::BundleField { fields, .. } => fields.len(),
             Choice::BundleState { states, .. } => states.len(),
             Choice::BundlePriority { priorities, .. } => priorities.len(),
+            Choice::AgentField { fields, .. } => fields.len(),
+            Choice::AgentEdit { edits, .. } => edits.len(),
             Choice::WorkAt { comments, .. } => comments.len(),
         }
     }
@@ -204,6 +257,8 @@ impl Choice {
             | Choice::BundleField { index, .. }
             | Choice::BundleState { index, .. }
             | Choice::BundlePriority { index, .. }
+            | Choice::AgentField { index, .. }
+            | Choice::AgentEdit { index, .. }
             | Choice::WorkAt { index, .. } => *index,
         }
     }
@@ -220,6 +275,8 @@ impl Choice {
             | Choice::BundleField { index, .. }
             | Choice::BundleState { index, .. }
             | Choice::BundlePriority { index, .. }
+            | Choice::AgentField { index, .. }
+            | Choice::AgentEdit { index, .. }
             | Choice::WorkAt { index, .. } => index,
         }
     }
@@ -227,7 +284,7 @@ impl Choice {
     /// Whether its options are numbered, to be picked with their number.
     pub fn is_numbered(&self) -> bool {
         match self {
-            Choice::Field { .. } | Choice::BundleField { .. } => true,
+            Choice::Field { .. } | Choice::BundleField { .. } | Choice::AgentField { .. } => true,
             Choice::Start { .. }
             | Choice::Bundle { .. }
             | Choice::BundleState { .. }
@@ -236,6 +293,7 @@ impl Choice {
             | Choice::Priority { .. }
             | Choice::Review { .. }
             | Choice::Recovery { .. }
+            | Choice::AgentEdit { .. }
             | Choice::WorkAt { .. } => false,
         }
     }
@@ -251,6 +309,20 @@ impl Choice {
                 item,
                 comment: comments.get(index)?.0,
             })),
+            Choice::AgentField {
+                agent,
+                fields,
+                index,
+            } => Some(match fields.get(index)?.0 {
+                AgentField::Instructions => Picked::AgentDraft(agent),
+                field @ (AgentField::Harness
+                | AgentField::Start
+                | AgentField::Permissions
+                | AgentField::Roles
+                | AgentField::Capabilities) => {
+                    Picked::Effect(Effect::EditAgentField { agent, field })
+                }
+            }),
             Choice::Start { .. }
             | Choice::State { .. }
             | Choice::Field { .. }
@@ -260,7 +332,8 @@ impl Choice {
             | Choice::Bundle { .. }
             | Choice::BundleField { .. }
             | Choice::BundleState { .. }
-            | Choice::BundlePriority { .. } => self.asked().map(Picked::Effect),
+            | Choice::BundlePriority { .. }
+            | Choice::AgentEdit { .. } => self.asked().map(Picked::Effect),
         }
     }
 
@@ -344,56 +417,90 @@ impl Choice {
                 bundle,
                 priority: *priorities.get(index)?,
             }),
-            Choice::WorkAt { .. } => None,
+            Choice::AgentEdit {
+                agent,
+                edits,
+                index,
+                ..
+            } => Some(Effect::ChangeAgent {
+                agent,
+                edit: edits.into_iter().nth(index)?.0,
+            }),
+            Choice::WorkAt { .. } | Choice::AgentField { .. } => None,
         }
     }
 }
 
-/// Which set of an item the set input changes.
+/// Which set the set input changes, and of what.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Set {
-    Labels,
+    Labels {
+        items: Vec<TaskId>,
+    },
     /// The requirements, with what the agents that take work have: an item that
     /// requires anything else is never started.
     Requires {
+        items: Vec<TaskId>,
         offered: BTreeSet<Requirement>,
+    },
+    /// The roles of an agent, which has at least one.
+    Roles {
+        agent: AgentId,
+    },
+    Capabilities {
+        agent: AgentId,
     },
 }
 
 impl Set {
     pub fn name(&self) -> &'static str {
         match self {
-            Set::Labels => "labels",
+            Set::Labels { .. } => "labels",
             Set::Requires { .. } => "requires",
+            Set::Roles { .. } => AgentField::Roles.name(),
+            Set::Capabilities { .. } => AgentField::Capabilities.name(),
+        }
+    }
+
+    /// Whether the set can hold values that are not listed: the roles are all there are.
+    fn takes_new(&self) -> bool {
+        match self {
+            Set::Labels { .. } | Set::Requires { .. } | Set::Capabilities { .. } => true,
+            Set::Roles { .. } => false,
         }
     }
 
     /// Whether `value` is one the set can hold: why not, if it is not.
-    fn check(&self, value: &str) -> Result<(), NameError> {
+    fn check(&self, value: &str) -> Result<(), String> {
         match self {
-            Set::Labels => Label::new(value).map(drop),
-            Set::Requires { .. } => Requirement::new(value).map(drop),
+            Set::Labels { .. } => Label::new(value).map(drop).map_err(|why| why.to_string()),
+            Set::Requires { .. } | Set::Capabilities { .. } => {
+                (Requirement::new(value).map(drop)).map_err(|why| why.to_string())
+            }
+            Set::Roles { .. } => {
+                (value.parse::<AgentRole>().map(drop)).map_err(|why| why.to_string())
+            }
         }
     }
 
     /// Whether no agent that takes work has the requirement `value`.
     pub fn is_unmet(&self, value: &str) -> bool {
         match self {
-            Set::Labels => false,
-            Set::Requires { offered } => !offered.iter().any(|offer| offer.as_str() == value),
+            Set::Labels { .. } | Set::Roles { .. } | Set::Capabilities { .. } => false,
+            Set::Requires { offered, .. } => !offered.iter().any(|offer| offer.as_str() == value),
         }
     }
 
-    /// The change that puts on every item, or takes off every item, the values of `members`
-    /// the principal changed; `None` when they changed none.
-    fn change(&self, members: &[Member]) -> Option<ItemChange> {
+    /// What puts on every item or the agent, or takes off, the values of `members` the principal
+    /// changed; `None` when they changed none.
+    fn change(self, members: &[Member]) -> Option<Effect> {
         /// The values whose holders changed, as `parse` reads them: every value was checked
-        /// when it was listed or typed.
+        /// when it was listed or typed. `None` when there are none.
         fn toggled<T, E>(
             members: &[Member],
             parse: impl Fn(&str) -> Result<T, E>,
-        ) -> Vec<Toggled<T>> {
-            members
+        ) -> Option<Vec<Toggled<T>>> {
+            let toggled: Vec<Toggled<T>> = members
                 .iter()
                 .filter(|member| member.wanted != member.had)
                 .filter_map(|member| {
@@ -405,22 +512,31 @@ impl Set {
                         HeldBy::Some => None,
                     }
                 })
-                .collect()
+                .collect();
+            (!toggled.is_empty()).then_some(toggled)
         }
-        match self {
-            Set::Labels => {
-                let toggled = toggled(members, |value| Label::new(value));
-                (!toggled.is_empty()).then_some(ItemChange::Labels(toggled))
-            }
-            Set::Requires { .. } => {
-                let toggled = toggled(members, |value| Requirement::new(value));
-                (!toggled.is_empty()).then_some(ItemChange::Requires(toggled))
-            }
-        }
+        Some(match self {
+            Set::Labels { items } => Effect::Change {
+                items,
+                change: ItemChange::Labels(toggled(members, |value| Label::new(value))?),
+            },
+            Set::Requires { items, .. } => Effect::Change {
+                items,
+                change: ItemChange::Requires(toggled(members, |value| Requirement::new(value))?),
+            },
+            Set::Roles { agent } => Effect::ChangeAgent {
+                agent,
+                edit: AgentEdit::Roles(toggled(members, str::parse)?),
+            },
+            Set::Capabilities { agent } => Effect::ChangeAgent {
+                agent,
+                edit: AgentEdit::Capabilities(toggled(members, |value| Requirement::new(value))?),
+            },
+        })
     }
 }
 
-/// How many of the items of the set input hold a value.
+/// How many of the items of the set input hold a value; an agent is one that all or none hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HeldBy {
     All,
@@ -469,11 +585,10 @@ pub enum Found<'a> {
     New(&'a str),
 }
 
-/// The input for a set of items, as one search field: the values known, marked by whether all,
-/// some or none of the items are to have them.
+/// The input for a set of items or of an agent, as one search field: the values known, marked by
+/// whether all, some or none are to have them.
 #[derive(Clone, Debug)]
 pub struct SetInput {
-    pub items: Vec<TaskId>,
     pub set: Set,
     pub members: Vec<Member>,
     /// What the values found contain; with no text, enter applies the marks.
@@ -484,7 +599,7 @@ pub struct SetInput {
 
 impl SetInput {
     /// The rows the search finds: the values that contain it, and the text itself when no value
-    /// is it, so that a value can be created that is part of another.
+    /// is it, so that a value can be created that is part of another, if the set takes new ones.
     pub fn found(&self) -> Vec<Found<'_>> {
         let search = self.search.value().trim();
         let mut found: Vec<Found> = self
@@ -494,7 +609,10 @@ impl SetInput {
             .filter(|(_, member)| member.value.contains(search))
             .map(|(index, _)| Found::Member(index))
             .collect();
-        if !search.is_empty() && !self.members.iter().any(|member| member.value == search) {
+        if self.set.takes_new()
+            && !search.is_empty()
+            && !self.members.iter().any(|member| member.value == search)
+        {
             found.push(Found::New(search));
         }
         found
@@ -503,7 +621,7 @@ impl SetInput {
     /// Toggles the value of the row `index` found ([`Member::toggle`]), or creates it on all the
     /// items, and clears the search for the next, with the selection on that value. Why the value cannot be created, if
     /// it cannot.
-    fn pick(&mut self, index: usize) -> Result<(), NameError> {
+    fn pick(&mut self, index: usize) -> Result<(), String> {
         let picked = match self.found().get(index).copied() {
             None => return Ok(()),
             Some(Found::Member(member)) => member,
@@ -521,13 +639,19 @@ impl SetInput {
         Ok(())
     }
 
-    /// What the marks change, for each item; `None` when they change nothing.
+    /// Why the marks cannot be applied, if they cannot: an agent has at least one role.
+    fn refused(&self) -> Option<String> {
+        match self.set {
+            Set::Roles { .. } => (self.members.iter())
+                .all(|member| member.wanted == HeldBy::None)
+                .then(|| NoRoles.to_string()),
+            Set::Labels { .. } | Set::Requires { .. } | Set::Capabilities { .. } => None,
+        }
+    }
+
+    /// What the marks change; `None` when they change nothing.
     fn applied(self) -> Option<Effect> {
-        let change = self.set.change(&self.members)?;
-        Some(Effect::Change {
-            items: self.items,
-            change,
-        })
+        self.set.change(&self.members)
     }
 }
 
@@ -824,6 +948,7 @@ impl App {
                 self.open(detail);
                 None
             }
+            Picked::AgentDraft(agent) => Some(self.edit_agent(agent)),
         }
     }
 
@@ -1079,9 +1204,10 @@ impl App {
                 input.index = (input.index + 1).min(input.found().len().saturating_sub(1));
             }
             KeyCode::Up => input.index = input.index.saturating_sub(1),
-            KeyCode::Enter if input.search.value().trim().is_empty() => {
-                return (None, input.applied());
-            }
+            KeyCode::Enter if input.search.value().trim().is_empty() => match input.refused() {
+                Some(why) => self.refuse(why),
+                None => return (None, input.applied()),
+            },
             KeyCode::Enter => {
                 let index = input.index;
                 self.pick_found(&mut input, index);
@@ -1097,10 +1223,15 @@ impl App {
     /// Picks the row `index` the set input finds; a value that cannot be created says why.
     pub(super) fn pick_found(&mut self, input: &mut SetInput, index: usize) {
         if let Err(error) = input.pick(index) {
-            self.status = Some(Status::ActionFailed {
-                error: error.to_string(),
-                at_ms: self.snapshot.now_ms,
-            });
+            self.refuse(error);
         }
+    }
+
+    /// Says why what was asked for cannot be.
+    fn refuse(&mut self, why: String) {
+        self.status = Some(Status::ActionFailed {
+            error: why,
+            at_ms: self.snapshot.now_ms,
+        });
     }
 }

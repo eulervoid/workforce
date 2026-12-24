@@ -1565,7 +1565,7 @@ impl App {
         }
     }
 
-    /// The agent `e` edits: of the open or selected detail.
+    /// The agent `e` and `E` edit: of the open or selected detail.
     pub fn agent_subject(&self) -> Option<AgentId> {
         match self.detail_for_keys()? {
             Detail::Agent(agent) => Some(agent),
