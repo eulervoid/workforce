@@ -919,14 +919,34 @@ impl State {
         })
     }
 
-    /// Whether `session` is a live work session whose item has an open blocker, so that it must
-    /// stop until the blocker is resolved. Sessions in other roles act on an item all the same.
+    /// Whether `session` is a live work session whose item has an open blocker, so that it
+    /// parks after its turn until the blocker is resolved. Sessions in other roles act on an item all the same.
     pub fn waits_on_blocker(&self, session: SessionId) -> bool {
         self.live_work_of(session)
             .is_some_and(|item| match self.task(item) {
                 Some(TaskEntry::Live(live)) => live.item().has_open_blocker(),
                 Some(TaskEntry::Archived(_)) | None => false,
             })
+    }
+
+    /// The open blockers for which a submission of `session` is refused, oldest first: those the
+    /// daemon did not write. It writes one when a check fails for another reason than the work,
+    /// which the merge waits for and the review does not, or when the checks failed too often, and
+    /// then the submission is checked again anyway.
+    pub fn blockers_of_submission(&self, session: SessionId) -> Vec<CommentId> {
+        let Some(TaskEntry::Live(live)) =
+            self.live_work_of(session).and_then(|item| self.task(item))
+        else {
+            return Vec::new();
+        };
+        live.item()
+            .open_comments()
+            .into_iter()
+            .filter(|(_, comment)| {
+                comment.kind == CommentKind::Blocker && !matches!(comment.by, Actor::Daemon(_))
+            })
+            .map(|(id, _)| id)
+            .collect()
     }
 
     /// The item `session` works on, when it is a live work session.

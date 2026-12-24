@@ -398,7 +398,7 @@ impl LineAnchor {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CommentKind {
     Plain,
-    /// The work cannot start or continue until someone else resolves it.
+    /// The work cannot start or continue until it is resolved.
     Blocker,
     /// The work has to do this before it is submitted.
     ChangeRequest,

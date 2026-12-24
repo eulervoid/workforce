@@ -3764,6 +3764,110 @@ wf work submit
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_agent_resolves_its_own_blocker_and_submits_in_the_same_turn() {
+    let script = "\
+sh echo done > a.txt && git add a.txt && git commit -q -m a
+wf comment {item} \"which crate?\" --block
+wf work submit
+wf comment {item} \"humantime, it is in use already\" --resolve-blockers
+wf work submit
+";
+    let world = World::new(script).await;
+    let item = world.wf.add(&["--title", "Parse durations"]);
+    start_session(&world, &item);
+    let session = world.ended_session().await;
+    assert_eq!(session["status"], "submitted", "{session}");
+    let transcript = unwrapped(&world.transcript(&item));
+    assert!(transcript.contains("has open blockers"), "{transcript}");
+    assert!(transcript.contains("resolve each yourself"), "{transcript}");
+}
+
+/// A transcript without the line breaks that fit it to the terminal.
+fn unwrapped(transcript: &str) -> String {
+    transcript.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Waits for the session on `item` to park, answers its blocker and waits for the work to be done.
+async fn answer_once_parked(world: &World, item: &str) {
+    world
+        .wait("the session to park", |world| {
+            world.sessions()[0]["status"] == "parked"
+        })
+        .await;
+    assert_eq!(world.item(item)["state"], "active", "not in review");
+    world.wf.run(&[
+        "comment",
+        short(item),
+        "Use humantime",
+        "--resolve-blockers",
+    ]);
+    let session = world.ended_session().await;
+    assert_eq!(session["status"], "submitted", "{session}");
+    world
+        .wait("the merge", |world| world.item(item)["state"] == "done")
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_submission_is_refused_while_the_question_of_its_agent_is_open() {
+    let script = "\
+sh echo done > a.txt && git add a.txt && git commit -q -m a
+wf comment {item} \"which crate?\" --block
+wf work submit
+turn
+wf work submit
+";
+    let world = World::new(script).await;
+    let (check, check_runs) = counted_check(&world, "counted", "true");
+    add_checks(&world, &check);
+    let item = world.wf.add(&["--title", "Parse durations"]);
+    start_session(&world, &item);
+    world
+        .wait("the refusal", |world| {
+            unwrapped(&world.transcript(&item)).contains("has open blockers")
+        })
+        .await;
+    assert_eq!(runs(&check_runs), 0, "refused before any check runs");
+    answer_once_parked(&world, &item).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_asked_while_the_checks_run_keeps_the_work_from_review() {
+    let script = "\
+sh echo done > a.txt && git add a.txt && git commit -q -m a
+wf work submit
+wf comment {item} \"which crate?\" --block
+turn
+say waiting
+turn
+wf work submit
+";
+    let world = World::new(script).await;
+    let go = world.wf.root.path().join("go");
+    let (check, check_runs) = counted_check(
+        &world,
+        "waits",
+        &format!("while [ ! -f \"{}\" ]; do sleep 0.1; done", go.display()),
+    );
+    add_checks(&world, &check);
+    let item = world.wf.add(&["--title", "Ask late"]);
+    start_session(&world, &item);
+    world
+        .wait("the question", |world| {
+            !comments_with(world, &item, "blocker", "which crate?").is_empty()
+        })
+        .await;
+    std::fs::write(&go, "").unwrap();
+    world
+        .wait("the session to be told", |world| {
+            unwrapped(&world.transcript(&item)).contains("was not sent to review")
+        })
+        .await;
+    answer_once_parked(&world, &item).await;
+    assert_eq!(runs(&check_runs), 1, "the same work is not checked twice");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_principal_marks_mentions_read_and_a_later_one_still_waits() {
     let script = "\
 wf comment {item} \"@ada the API changed\"
@@ -8103,6 +8207,43 @@ async fn a_check_that_fails_on_the_target_too_waits_for_the_principal() {
     assert_eq!(waiting[0]["kind"], "blocker", "{waiting:?}");
     assert_eq!(runs(&check_runs), 2, "on the merge, then on main itself");
     assert!(!world.wf.repository.join("hello.txt").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_blocker_of_the_checks_does_not_hold_back_a_submission_told_something_meanwhile() {
+    let script = "\
+sh echo hi > hello.txt && git add hello.txt && git commit -q -m hello
+wf work submit
+turn
+wf work submit
+";
+    let world = World::new(script).await;
+    world.push_file("broken.txt", "x\n", "main breaks");
+    let go = world.wf.root.path().join("go");
+    let (check, check_runs) = counted_check(
+        &world,
+        "unbroken",
+        &format!(
+            "while [ ! -f \"{}\" ]; do sleep 0.1; done; ! test -f broken.txt",
+            go.display()
+        ),
+    );
+    add_checks(&world, &check);
+    let item = world.wf.add(&["--title", "Add hello"]);
+    start_session(&world, &item);
+    world
+        .wait("the checks to run", |_| runs(&check_runs) == 1)
+        .await;
+    world.wf.run(&["comment", short(&item), "A hint"]);
+    std::fs::write(&go, "").unwrap();
+    let session = world.ended_session().await;
+    assert_eq!(session["status"], "submitted", "{session}");
+    assert_eq!(
+        comments_with(&world, &item, "blocker", "`unbroken`").len(),
+        1
+    );
+    let transcript = unwrapped(&world.transcript(&item));
+    assert!(!transcript.contains("has an open blocker"), "{transcript}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

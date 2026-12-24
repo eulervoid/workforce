@@ -46,7 +46,7 @@ use wf_core::claims::ItemClaimed;
 use wf_core::event::{Event, EventBody};
 use wf_core::graph::Blocked;
 use wf_core::history::RefusedCommit;
-use wf_core::id::{HashId, SessionId, TaskId, WorkforceId};
+use wf_core::id::{CommentId, HashId, SessionId, TaskId, WorkforceId};
 use wf_core::identity::Actor;
 use wf_core::lifecycle::Interruption;
 use wf_core::name::{AgentName, CommandName, HarnessName};
@@ -196,6 +196,15 @@ pub enum SessionError {
     DeviceSignsForPrincipal,
     #[error("the checks of the submission are running")]
     ChecksRunning,
+    #[error(
+        "#{} has open blockers: {}",
+        .item.short(),
+        .blockers.iter().map(|blocker| blocker.short()).collect::<Vec<_>>().join(", ")
+    )]
+    OpenBlockers {
+        item: TaskId,
+        blockers: Vec<CommentId>,
+    },
     #[error(transparent)]
     Authoring(#[from] AuthorError),
     #[error(transparent)]
@@ -278,6 +287,18 @@ impl SessionError {
             Self::ChecksRunning => Some(Remedy::new(
                 "end your turn; you are told when they are done",
             )),
+            Self::OpenBlockers { item, blockers } => Some(Remedy::run(
+                "end your turn to wait for the answer, or resolve each yourself, then submit again",
+                format!(
+                    "wf comment {} \"<why>\" {}",
+                    item.short(),
+                    blockers
+                        .iter()
+                        .map(|blocker| format!("--resolve {}", blocker.short()))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                ),
+            )),
             Self::Authoring(error) => error.remedy(),
             Self::NoSandbox(fault) => Some(fault.remedy()),
             Self::NotBound
@@ -359,6 +380,7 @@ impl SessionError {
             | Self::UnusedMessage
             | Self::DeviceSignsForPrincipal
             | Self::ChecksRunning
+            | Self::OpenBlockers { .. }
             | Self::DiskFullDuringCheck(_)
             | Self::MachineConfig(_)
             | Self::SigningKey(_)

@@ -110,7 +110,7 @@ fn a_comment_resolves_only_open_blockers_and_change_requests_of_its_item() {
 }
 
 #[test]
-fn a_session_cannot_resolve_its_own_blocker() {
+fn a_session_may_resolve_any_blocker_its_own_too() {
     let (fixture, mut state, task) = with_task();
     fixture.apply(&mut state, 0, 2_001, define_agent("coder"));
     let session: SessionId = fixture
@@ -125,7 +125,7 @@ fn a_session_cannot_resolve_its_own_blocker() {
     let check = |body: &EventBody| state.check_actor(fixture.devices[0].key(), &actor, body);
     assert_eq!(
         check(&resolving(task, "never mind", &[comment_id(&asked)])),
-        Err(PolicyViolation::SessionResolvesItsOwnBlocker)
+        Ok(())
     );
     assert_eq!(check(&resolving(task, "added", &[theirs])), Ok(()));
     assert_eq!(

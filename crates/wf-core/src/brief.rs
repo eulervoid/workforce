@@ -318,10 +318,32 @@ pub fn with_untold(
     text
 }
 
-/// What a work session is told to do while its item has an open blocker.
-const STOP_FOR_BLOCKER: &str = "Your item has an open blocker, so stop here: do not go on with \
-     the work and do not submit it. End your turn now; you are prompted again once no blocker is \
-     open.";
+/// What a work session is told to do while its item has an open blocker: to wait for the answer, or
+/// to resolve it itself. `None` when it has none.
+fn while_blocked(state: &State, session: SessionId) -> Option<String> {
+    if !state.waits_on_blocker(session) {
+        return None;
+    }
+    let mut text = String::from(
+        "Your item has an open blocker. If the work has to wait for its answer, end your turn \
+         now; you are prompted again once no blocker is open.",
+    );
+    let blockers = state.blockers_of_submission(session);
+    if let (false, Some(folded)) = (blockers.is_empty(), state.session(session)) {
+        let resolve: Vec<String> = blockers
+            .iter()
+            .map(|blocker| format!("--resolve {}", blocker.short()))
+            .collect();
+        let _ = write!(
+            text,
+            " If it does not, or you have the answer, resolve it yourself and say why, which you \
+             have to before you submit: `wf comment {} \"<why>\" {}`.",
+            HashId::short(&folded.task()),
+            resolve.join(" ")
+        );
+    }
+    Some(text)
+}
 
 /// What `session` is told while its turn runs, as soon as something was written for it that is
 /// `untold`; `None` when nothing of it can be told.
@@ -338,12 +360,10 @@ pub fn during_turn_text(
     let mut text = String::from("This was written for you just now, while you work:");
     lines.iter().for_each(|line| text.push_str(line));
     text.push_str("\n\n");
-    text.push_str(if state.waits_on_blocker(session) {
-        STOP_FOR_BLOCKER
-    } else {
+    text.push_str(while_blocked(state, session).as_deref().unwrap_or(
         "Your turn goes on: take it into account from here, also for what you did already, and \
-         then go on with your work."
-    });
+         then go on with your work.",
+    ));
     Some(text)
 }
 
@@ -376,12 +396,13 @@ pub fn untold_at_submit(
             .for_each(|line| text.push_str(line));
     }
     text.push_str("\n\n");
-    text.push_str(if state.waits_on_blocker(session) {
-        STOP_FOR_BLOCKER
-    } else {
+    // A blocker of the daemon alone does not hold the submission back.
+    let blocked =
+        while_blocked(state, session).filter(|_| !state.blockers_of_submission(session).is_empty());
+    text.push_str(blocked.as_deref().unwrap_or(
         "If the work stays as it is, submit again: checks that passed on it do not run again. \
-         Otherwise change the work first, then submit."
-    });
+         Otherwise change the work first, then submit.",
+    ));
     text
 }
 
