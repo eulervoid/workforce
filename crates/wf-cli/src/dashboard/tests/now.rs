@@ -527,6 +527,43 @@ fn the_log_tab_follows_the_stream_and_filters_it() {
 }
 
 #[test]
+fn the_log_tab_stays_the_same_however_often_it_is_drawn() {
+    let mut app = app();
+    press(&mut app, KeyCode::Char('4'));
+    let drawn_once = screen(&mut app, 60, 12);
+    for _ in 0..20 {
+        assert_eq!(screen(&mut app, 60, 12), drawn_once);
+    }
+    // What comes in later follows the last event without a gap.
+    app.logged([log_entry("07:05  @ada · the next\n")]);
+    let shown = screen(&mut app, 60, 12);
+    let rows: Vec<&str> = shown.lines().collect();
+    let last = rows
+        .iter()
+        .position(|row| row.contains("in_review"))
+        .unwrap();
+    assert!(rows[last + 1].contains("07:05"), "{shown}");
+}
+
+#[test]
+fn a_filter_no_event_matches_says_so_until_one_does() {
+    let mut app = app();
+    press(&mut app, KeyCode::Char('4'));
+    press(&mut app, KeyCode::Char('/'));
+    for character in "zebra".chars() {
+        press(&mut app, KeyCode::Char(character));
+    }
+    for _ in 0..3 {
+        let shown = screen(&mut app, 60, 12);
+        assert!(shown.contains("no events match the filter"), "{shown}");
+    }
+    app.logged([log_entry("07:05  @ada · a zebra\n")]);
+    let shown = screen(&mut app, 60, 12);
+    assert!(shown.contains("a zebra"), "{shown}");
+    assert!(!shown.contains("no events match"), "{shown}");
+}
+
+#[test]
 fn the_log_tab_scrolls_to_the_first_event_and_dates_each_day() {
     let mut app = app();
     press(&mut app, KeyCode::Char('4'));

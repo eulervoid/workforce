@@ -62,8 +62,12 @@ pub(super) fn clear(frame: &mut Frame, area: Rect, base: Style) {
 }
 
 /// Text with escape codes, such as a rendered transcript, as ratatui text. A reset in it goes
-/// back to the base rather than to the terminal's colours.
+/// back to the base rather than to the terminal's colours. An empty text has no lines, where
+/// `ansi-to-tui` makes one of it.
 pub(super) fn ansi_text(text: &str) -> Text<'static> {
+    if text.is_empty() {
+        return Text::default();
+    }
     let mut text = text.into_text().unwrap_or_default();
     for span in text.lines.iter_mut().flat_map(|line| line.spans.iter_mut()) {
         if span.style.fg == Some(Color::Reset) {
