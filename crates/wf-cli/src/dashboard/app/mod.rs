@@ -1565,6 +1565,30 @@ impl App {
         }
     }
 
+    /// The agent `e` edits: of the open or selected detail.
+    pub fn agent_subject(&self) -> Option<AgentId> {
+        match self.detail_for_keys()? {
+            Detail::Agent(agent) => Some(agent),
+            Detail::Item(_)
+            | Detail::Bundle(_)
+            | Detail::Session(_)
+            | Detail::Diff(_)
+            | Detail::WorkAt { .. }
+            | Detail::Flag(_) => None,
+        }
+    }
+
+    /// Edits `agent`, from the text kept for it if there is one.
+    pub(super) fn edit_agent(&self, agent: AgentId) -> Effect {
+        let kept_from = self.unsent.keys().find_map(|unsent| {
+            let Unsent::AgentText { agent: of, opened } = unsent else {
+                return None;
+            };
+            (*of == agent).then(|| opened.clone())
+        });
+        Effect::EditAgent { agent, kept_from }
+    }
+
     /// The bundle `n` writes a new task in: the one selected on the Items tab, or that of the
     /// task selected under it, while the tab groups by bundle.
     pub fn bundle_of_selection(&self) -> Option<BundleId> {

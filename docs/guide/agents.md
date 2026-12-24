@@ -74,6 +74,36 @@ wf agent edit grace --model opus --start auto
 wf agent remove grace            # its sessions stay in the log; `wf agent add` brings it back
 ```
 
+### In the editor
+
+At a terminal, `wf agent add` without `--harness` and `wf agent edit <name>` without flags open the agent
+in `$VISUAL` or `$EDITOR`, as `n` and `e` do on the Agents tab of the
+[dashboard](dashboard.md#agents-in-the-editor):
+
+```
++++
+harness = "claude-code"
+model = "opus"
+capabilities = ["rust"]
+roles = ["work", "review", "diagnose"]
+start = "manual"
+permissions = "allow"
+nudges = 3
+park_timeout = "2h"
+background_limit = "30m"
+# max_duration = "1h"  # how long a session may run
++++
+
+Prefer small commits.
+```
+
+The text below is its instructions. Without `model` the harness chooses, and without `max_duration` a
+session runs for as long as it takes. The draft of a new agent also has its `name`, and starts from the
+flags you gave. Saving an edit changes only the fields you changed, so what was changed elsewhere
+meanwhile stays, and a draft saved as it was writes nothing. A draft that is not valid opens again with
+the reason. A new harness has to be one this machine knows; an agent that has another one can still be
+edited in its other fields.
+
 ## A small team
 
 A coder that works on tasks, a reviewer for the `light` and `standard` review levels, and a supervisor

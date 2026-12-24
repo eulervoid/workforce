@@ -1,3 +1,4 @@
+pub mod agent_draft;
 pub mod agent_names;
 mod blame;
 pub mod cli;

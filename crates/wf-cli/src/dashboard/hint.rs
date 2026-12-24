@@ -99,7 +99,7 @@ pub const MARK: Hint = Hint::key("space", KeyCode::Char(' '), "mark");
 pub const MARK_OVER: Hint = Hint::keys("J/K", "mark over");
 pub const MOVE_MARKED: Hint = Hint::key("m", KeyCode::Char('m'), "move");
 pub const PRIORITY: Hint = Hint::key("p", KeyCode::Char('p'), "priority");
-pub const NEW_ITEM: Hint = Hint::key("n", KeyCode::Char('n'), "new");
+pub const NEW: Hint = Hint::key("n", KeyCode::Char('n'), "new");
 pub const EDIT_MARKED: Hint = Hint::key("E", KeyCode::Char('E'), "edit");
 pub const ARCHIVE: Hint = Hint::key("A", KeyCode::Char('A'), "archive");
 pub const UNMARK: Hint = Hint::key("esc", KeyCode::Esc, "unmark");
@@ -132,7 +132,7 @@ pub const HELP: &[Section] = &[
             Hint::keys("", "mod is option in Terminal.app, iTerm2,"),
             Hint::keys("", "shift elsewhere"),
             Hint::keys("ctrl+o", "back to where a link was followed"),
-            Hint::keys("n", "a new task in $EDITOR, from a list;"),
+            Hint::keys("n", "a new task in $EDITOR, not on Agents;"),
             Hint::keys("", "on a bundle or its task, in the bundle"),
             Hint::keys("/", "on the Log tab: filter the events"),
             Hint::keys("q ctrl+c", "quit, asks if a text would be lost"),
@@ -196,6 +196,13 @@ pub const HELP: &[Section] = &[
             Hint::keys("ctrl+g", "carry a comment or answer to $EDITOR"),
             Hint::keys("v", "review the work"),
             Hint::keys("M", "mark a draft, or mentions, read"),
+        ],
+    },
+    Section {
+        title: "agents",
+        hints: &[
+            Hint::keys("n", "a new agent in $EDITOR, from the list"),
+            Hint::keys("e", "edit the agent, selected or open"),
         ],
     },
     Section {

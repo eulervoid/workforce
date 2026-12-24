@@ -194,7 +194,7 @@ session that is open.
 | `x` | stop the session: asks why, which may stay empty; `enter` stops it, `esc` does not. A blocker then holds its item until you answer it with `r` |
 | `m` / `p` | move the item to another state / set its priority (pick it) |
 | `c` | comment on the item |
-| `e` | edit the item in `$EDITOR` |
+| `e` | edit the item in `$EDITOR`; on an agent of yours, on its row of the Agents tab or in its detail: [edit the agent](#agents-in-the-editor) |
 | `E` | the edit menu: state, priority, review, recovery, labels, requirements, bundle, and the text. Pick with `j`/`k` and `enter`, or `1`–`9`. For labels and requirements, type to search; `enter` marks or creates what you typed, and with nothing typed applies; `esc` drops the changes. Dependencies are not in it: `wf task link` changes them |
 | `A` | archive the item, once it is done or cancelled; the footer says that `wf task unarchive` brings it back |
 | `i` | on a session or a diff: open its item |
@@ -204,7 +204,7 @@ session that is open.
 | `B` | on the Items tab: show the bundles of the tasks by title, then by id, then hide them again, as they are at first. A list narrower than 90 columns, as beside a detail, has no room for titles: it shows ids in their place, and `B` shows or hides them. Does nothing while grouped by bundle |
 | `space`, `J` / `K` (or `shift ↑/↓`) | on the Items tab: mark the item under the cursor, or every item passed over; see [Changing several items](#changing-several-items) |
 | `/` | on the Log tab: filter the events |
-| `n` | on a session that ended: the session its item went on in. From a list: write a new task in `$EDITOR`; on a bundle, or on one of its tasks, while grouped by bundle, the draft starts with `bundle = "…"` |
+| `n` | on a session that ended: the session its item went on in. On the Agents tab: write [a new agent](#agents-in-the-editor) in `$EDITOR`. From another list: write a new task there; on a bundle, or on one of its tasks, while grouped by bundle, the draft starts with `bundle = "…"` |
 | `ctrl+g` | carry the comment or answer you are typing to `$EDITOR` |
 | `q`, `ctrl+c` | quit; asks first when drafts of a review or a text not sent would be lost. A second `ctrl+c` quits |
 
@@ -229,6 +229,15 @@ comments), and the keys act on the bundle: `m` moves it (open, draft, done, canc
 open`, `draft`, `done` and `cancel` do), `p` sets its priority, `e` edits its title and body in
 `$EDITOR`, `E` opens its edit menu, `c` comments on it and `A` archives it once it is done or
 cancelled. An archived bundle still lists above the tasks that are in it, marked `archived`.
+
+### Agents in the editor
+
+On the Agents tab, `n` opens the draft of a new agent in `$EDITOR`, with a free name filled in: name its
+harness and save. Left as it was, it creates nothing. `e` opens the agent you selected or opened, as
+`wf agent edit` does without flags; what the draft says is in
+[agents.md](agents.md#in-the-editor). Only the principal of an agent can edit it: on one of another
+member, `e` says so. What you edited is applied to the agent as it is when you save, also when a text
+that could not be saved comes back with `e` later.
 
 ### Wide tables
 

@@ -1,5 +1,6 @@
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::path::PathBuf;
+use std::time::Duration;
 
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{ArgGroup, Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
@@ -848,7 +849,10 @@ pub struct InitArgs {
 
 #[derive(Subcommand)]
 pub enum AgentCommand {
-    /// Define an agent: a harness, a model, and what it may work on.
+    /// Define an agent; without `--harness`, in `$VISUAL` or `$EDITOR`.
+    ///
+    /// Without `--harness`, write its harness, model, what it may work on and its instructions in
+    /// `$VISUAL` or `$EDITOR` at a terminal, starting from the flags given.
     Add(AgentAddArgs),
     /// List your agents and those of the other members.
     List,
@@ -859,9 +863,10 @@ pub enum AgentCommand {
         /// The agent: its name for one of yours, `@ada/grace` for one of another member.
         agent: String,
     },
-    /// Change an agent of yours.
+    /// Change an agent of yours; without flags, in `$VISUAL` or `$EDITOR`.
     ///
-    /// Fields that are given replace the current value.
+    /// Fields that are given replace the current value. Without flags, edit it in `$VISUAL` or
+    /// `$EDITOR` at a terminal.
     Edit(AgentEditArgs),
     /// Remove an agent of yours.
     ///
@@ -878,7 +883,7 @@ fn branch_name(name: &str) -> Result<BranchName, BranchNameError> {
 }
 
 /// A model as the harness is given it. An empty name is refused: every session with it fails.
-fn model_parser(text: &str) -> Result<String, String> {
+pub(crate) fn model_parser(text: &str) -> Result<String, String> {
     match text.trim() {
         "" => Err("a model needs a name; without one the harness chooses".to_string()),
         model => Ok(model.to_string()),
@@ -888,10 +893,16 @@ fn model_parser(text: &str) -> Result<String, String> {
 /// How long a session may run. Zero is refused: every session would time out as it starts.
 fn max_duration_parser(text: &str) -> Result<humantime::Duration, String> {
     let duration: humantime::Duration = text.parse().map_err(|error| format!("{error}"))?;
-    if duration.is_zero() {
+    time_to_run(duration.into())?;
+    Ok(duration)
+}
+
+/// `limit`, unless it is zero.
+pub(crate) fn time_to_run(limit: Duration) -> Result<Duration, String> {
+    if limit.is_zero() {
         return Err("a session needs some time to run, such as `1h`".to_string());
     }
-    Ok(duration)
+    Ok(limit)
 }
 
 #[derive(Args)]
@@ -901,10 +912,10 @@ pub struct AgentAddArgs {
     pub name: Option<AgentName>,
     /// The program that runs the agent: `claude-code`, `opencode`, `codex` or `gemini-cli`.
     #[arg(long)]
-    pub harness: HarnessName,
+    pub harness: Option<HarnessName>,
     /// Define the harness although this machine cannot start it, because another member's
     /// machine can.
-    #[arg(long)]
+    #[arg(long, requires = "harness")]
     pub harness_unknown_here: bool,
     /// The model the harness runs, as `wf harness models` lists them. Defaults to the
     /// harness's own choice.
@@ -977,7 +988,7 @@ pub struct AgentEditArgs {
     pub harness: Option<HarnessName>,
     /// Define the harness although this machine cannot start it, because another member's
     /// machine can.
-    #[arg(long)]
+    #[arg(long, requires = "harness")]
     pub harness_unknown_here: bool,
     /// The model the harness runs, as `wf harness models` lists them.
     #[arg(long, value_parser = model_parser, conflicts_with = "no_model")]
@@ -1003,6 +1014,47 @@ pub struct AgentEditArgs {
     /// Let a session run for as long as it takes.
     #[arg(long, conflicts_with = "max_duration", help_heading = "Autonomy")]
     pub no_max_duration: bool,
+}
+
+impl AgentEditArgs {
+    /// Whether no flag says what to change.
+    pub fn changes_nothing(&self) -> bool {
+        let Self {
+            name: _,
+            harness,
+            harness_unknown_here: _,
+            model,
+            no_model,
+            capabilities,
+            no_capabilities,
+            roles,
+            instructions,
+            autonomy:
+                AutonomyArgs {
+                    start,
+                    permissions,
+                    nudges,
+                    park_timeout,
+                    background_limit,
+                    max_duration,
+                },
+            no_max_duration,
+        } = self;
+        harness.is_none()
+            && model.is_none()
+            && !no_model
+            && capabilities.is_empty()
+            && !no_capabilities
+            && roles.is_empty()
+            && instructions.is_none()
+            && start.is_none()
+            && permissions.is_none()
+            && nudges.is_none()
+            && park_timeout.is_none()
+            && background_limit.is_none()
+            && max_duration.is_none()
+            && !no_max_duration
+    }
 }
 
 #[derive(Subcommand)]

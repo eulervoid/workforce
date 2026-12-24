@@ -7,6 +7,7 @@ use tui_input::{Input, InputRequest};
 
 use wf_core::event::{CommentKind, LineAnchor};
 use wf_core::id::{BundleId, CommentId, ItemId, SessionId, TaskId};
+use wf_core::identity::AgentId;
 use wf_core::item::{BundleState, Priority, TaskState};
 use wf_core::name::{AgentName, Label, NameError, RecoveryLevelName, Requirement, ReviewLevelName};
 
@@ -647,6 +648,14 @@ pub enum Unsent {
     BundleText {
         bundle: BundleId,
     },
+    /// A new agent, as `n` writes it on the Agents tab.
+    NewAgent,
+    /// The fields and instructions of an agent. What was edited is what differs from `opened`, the
+    /// draft as it was opened, also when the text is saved later.
+    AgentText {
+        agent: AgentId,
+        opened: String,
+    },
     /// Why a session is stopped.
     StopNote {
         session: SessionId,
@@ -660,9 +669,9 @@ impl Unsent {
             Unsent::Comment { .. } | Unsent::LineComment { .. } => "c, then ↑",
             Unsent::Answer { .. } => "r, then ↑",
             Unsent::Changes { .. } => "the review, then r",
-            Unsent::NewTask { .. } => "n",
+            Unsent::NewTask { .. } | Unsent::NewAgent => "n",
             Unsent::StopNote { .. } => "x, then ↑",
-            Unsent::TaskText { .. } | Unsent::BundleText { .. } => "e",
+            Unsent::TaskText { .. } | Unsent::BundleText { .. } | Unsent::AgentText { .. } => "e",
         }
     }
 }

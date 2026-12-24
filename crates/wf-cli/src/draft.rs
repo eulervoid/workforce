@@ -18,7 +18,7 @@ use wf_core::remedy::Remedy;
 
 use crate::report::advised;
 
-const FENCE: &str = "+++";
+pub(crate) const FENCE: &str = "+++";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Draft {
@@ -228,7 +228,7 @@ impl Draft {
 }
 
 /// The front matter of a draft, and its body after the closing fence.
-fn split(text: &str) -> anyhow::Result<(String, String)> {
+pub(crate) fn split(text: &str) -> anyhow::Result<(String, String)> {
     let mut lines = text.split_inclusive('\n');
     if lines.next().map(str::trim_end) != Some(FENCE) {
         bail!("the draft must start with a `{FENCE}` line before the TOML front matter");
