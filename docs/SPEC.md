@@ -1175,9 +1175,11 @@ itself, and one thing twice only after a crash (What was told, below).
 
 In ACP v2 a session that works is told **during its turn**, as soon as it is written: v2 takes a
 further prompt while a turn runs (section 12). The prompt says that it came just now, while the
-agent works, that the turn goes on, and what was written. One such prompt is underway at a time;
-what is written before the agent answers it is told in the next one. A session whose agent is done
-but waits on its background work is told the same way. Nothing is told during the turn
+agent works, and what was written, then that the turn goes on; or, to a work session whose task has
+an open blocker (its own question, say, that a supervisor escalated), that it must not go on or
+submit but end its turn, which parks it until no blocker is open. One such prompt is underway at a
+time; what is written before the agent answers it is told in the next one. A session whose agent is
+done but waits on its background work is told the same way. Nothing is told during the turn
 
 * while the checks of a submission run, or once they ended and the turn did not yet: the prompt
   after them tells it (below). A submission that passed ends with the commit it was made on, so
@@ -1201,14 +1203,16 @@ turn that does the work and submits, the common case, would otherwise never hear
 
 * **`wf work submit` is refused** while something is untold, before any check runs. The refusal
   says what, as a prompt would, and counts as told: the agent read the output of its own command.
-  It changes the work, or submits again as it is. While a prompt that tells it is underway, the
-  refusal says only that, so that nothing is told twice: the agent reads the prompt, then submits
-  again.
+  It changes the work, or submits again as it is; while its task has an open blocker, the refusal
+  tells it to end its turn instead, as the prompt during a turn does. While a prompt that tells it
+  is underway, the refusal says only that, so that nothing is told twice: the agent reads the
+  prompt, then submits again.
 * **When the checks pass**, the session's task looks once more before it ends the session. If
   something was written while they ran, the session is prompted with it instead of ending, and
-  submits again (which runs no check on the same work again) or changes the work. It ends
-  `Submitted` once it submits with nothing untold. The blockers that passed checks write to the
-  principal (section 10) are not for the session and count as told without being shown.
+  submits again (which runs no check on the same work again) or changes the work, or ends its turn
+  while a blocker is open. It ends `Submitted` once it submits with nothing untold. The blockers
+  that passed checks write to the principal (section 10) are not for the session and count as told
+  without being shown.
 
 A parked session is not woken by a comment, in v2 either, only by its task being ready.
 `State::untold(session, told)` in `wf-core` says what to tell, from the state and what the session
