@@ -23,6 +23,11 @@ extra='{
 # a token from `claude setup-token` as CLAUDE_CODE_OAUTH_TOKEN with `[environment] inherit`.
 keychain=no
 
+# `yes` lets agents use the GPU, to run games and other programs that draw with it. They then reach
+# the graphics driver, in which a malicious program may find a hole. On macOS this needs Apple
+# Silicon; on Linux nothing starts with it on a machine without a GPU.
+gpu=no
+
 # On Linux: `yes` gives agents a localhost and a `/tmp` of their own, with which tests can listen on
 # any port, and hides the sockets of Docker, systemd and the like. Servers on your localhost are then
 # out of reach. It needs user namespaces, which Ubuntu allows only programs with an AppArmor profile.
@@ -56,7 +61,7 @@ profile="${WF_SANDBOX_ACCESS%.json}.nono.json"
 
 # Writes the profile, isolated or not, as `$1` says.
 write_profile() {
-jq --argjson extra "$extra" --arg keychain "$keychain" --arg system "$system" --arg isolate "$1" '
+jq --argjson extra "$extra" --arg keychain "$keychain" --arg gpu "$gpu" --arg system "$system" --arg isolate "$1" '
   def expanded: if . == "~" or startswith("~/") then env.HOME + .[1:] else . end;
   def covers($path): . as $root | $path == $root or ($path | startswith($root + "/"));
   ($extra.write | map(expanded)) as $extra_write
@@ -68,6 +73,7 @@ jq --argjson extra "$extra" --arg keychain "$keychain" --arg system "$system" --
   | {
       meta: {name: "wf"},
       extends: "default",
+      allow_gpu: ($gpu == "yes"),
       groups: {
         include: ["bun_runtime", "git_config", "go_runtime", "nix_runtime", "node_runtime",
           "python_runtime", "rust_runtime"],
@@ -122,7 +128,10 @@ jq --argjson extra "$extra" --arg keychain "$keychain" --arg system "$system" --
 ' "$WF_SANDBOX_ACCESS" >"$profile" || fail "could not write the profile $profile"
 }
 
-run="nono run --silent --no-diagnostics --no-audit --profile"
+run="nono run --silent --no-diagnostics --no-audit"
+# nono wants it here as well as in the profile.
+[ "$gpu" != yes ] || run="$run --allow-gpu"
+run="$run --profile"
 case "$system-$isolate" in
   Linux-yes) write_profile yes ;;
   Linux-auto)

@@ -189,6 +189,13 @@ fn in_nono_programs_work_and_the_principals_files_are_not_written() {
 
     assert!(serves_on_localhost(&templated, 0));
 
+    // On Linux nono only starts with it where there is a GPU.
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        templated.edit("gpu=no", "gpu=yes");
+        let (passed, said) = templated.wf(&["sandbox", "check"]);
+        assert!(passed, "{said}");
+    }
+
     // macOS only lets a process look at its output if it may read the file. A script that does not
     // pass that on fails the probe.
     if cfg!(target_os = "macos") {

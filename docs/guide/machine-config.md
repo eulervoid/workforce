@@ -146,6 +146,12 @@ On macOS Claude Code's login is not found, unless you set `keychain=yes` in the 
 read your login keychain, and with it what other programs keep there, such as the token of `gh`. A
 token of their own is safer: see [Harness logins](#harness-logins).
 
+Agents cannot use the GPU, so a game or another program that draws with it finds none, unless you set
+`gpu=yes` in the script. They then reach the graphics driver too, in which a malicious program may
+find a hole. It takes effect in sessions that start afterwards. On macOS it was tried on Apple Silicon,
+the only Macs nono supports it on; on Linux it was not tried with a GPU, and without one nothing
+starts with it.
+
 Agents have a `TMPDIR` of their own, `/tmp/wf-agents-<uid>`. Tests connect to the Unix sockets they
 make there, but not to those of your programs.
 
