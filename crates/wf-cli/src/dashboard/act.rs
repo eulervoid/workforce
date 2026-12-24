@@ -442,7 +442,14 @@ fn unmovable(state: &State, live: &Task, to: TaskState) -> Option<String> {
         return Some(format!("only its sessions move it to {to}"));
     }
     if to == TaskState::Open && state.holder(live.id(), &SessionRole::Work).is_some() {
-        return Some("held by a session".to_owned());
+        return Some(match live.state() {
+            TaskState::Active => "already active".to_owned(),
+            TaskState::Draft
+            | TaskState::Open
+            | TaskState::Review
+            | TaskState::Done
+            | TaskState::Cancelled => "held by a session".to_owned(),
+        });
     }
     if to == TaskState::Review {
         return state

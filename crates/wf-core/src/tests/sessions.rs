@@ -1,12 +1,12 @@
 use crate::event::Event;
-use crate::id::{SessionId, TaskId};
+use crate::id::{HashId, SessionId, TaskId};
 use crate::identity::Actor;
 use crate::item::{TaskEntry, TaskState};
 use crate::name::ReviewLevelName;
 use crate::session::{EndReason, SessionRole};
 use crate::state::{State, Trust};
 use crate::testing::*;
-use crate::validate::Invalid;
+use crate::validate::{Invalid, PolicyViolation};
 
 fn item_id(event: &Event) -> TaskId {
     event.id().into()
@@ -780,4 +780,36 @@ mod review_levels {
             Ok(())
         );
     }
+}
+
+/// A task drafted or cancelled while a session works on it can be opened only once the session,
+/// which stops after its turn, has ended.
+#[test]
+fn a_task_is_not_opened_while_a_session_holds_it() {
+    let (fixture, mut state, task) = with_task();
+    let session = session_id(&fixture.apply(&mut state, 0, 2_010, start_session("coder", task)));
+    fixture.apply(&mut state, 0, 2_020, moved(task, TaskState::Draft));
+    let open = moved(task, TaskState::Open);
+    let device = fixture.devices[0].key();
+    let principal = Actor::Principal(fixture.founder.key());
+    let refused = state.check_actor(device, &principal, &open).unwrap_err();
+    assert_eq!(
+        refused,
+        PolicyViolation::OpenWhileHeld {
+            item: task,
+            session
+        }
+    );
+    let remedy = refused.remedy().unwrap().to_string();
+    assert!(
+        remedy.contains(&format!("wf session stop {}", session.short())),
+        "{remedy}"
+    );
+    fixture.apply(
+        &mut state,
+        0,
+        2_030,
+        end_session(session, EndReason::Cancelled),
+    );
+    assert_eq!(state.check_actor(device, &principal, &open), Ok(()));
 }

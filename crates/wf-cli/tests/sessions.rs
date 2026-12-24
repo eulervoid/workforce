@@ -3899,29 +3899,21 @@ async fn cancelling_an_item_stops_its_session() {
     );
 }
 
-/// An item never shows `open` while a session works on it: opening it is refused, and holding it
-/// back as a draft stops the session as a cancel does.
+/// An item never shows `open` while a session works on it: opening it leaves it active, and holding
+/// it back as a draft stops the session as a cancel does.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_item_a_session_works_on_is_held_back_but_not_opened() {
     let world = World::new("wf comment {item} \"which crate?\" --block\n").await;
     let item = world.wf.add(&["--title", "Changed my mind"]);
-    let session = start_session(&world, &item);
+    start_session(&world, &item);
     world
         .wait("the blocker", |world| {
             !world.item(&item)["open"].as_array().unwrap().is_empty()
         })
         .await;
-    let error = world.wf.fail(&["task", "open", short(&item)]);
-    assert!(
-        error.contains(&format!("wf session stop {}", short(&session))),
-        "{error}"
-    );
-    assert!(
-        error.contains(&format!("`wf task draft {}`", short(&item)))
-            && error.contains(&format!("`wf task cancel {}`", short(&item)))
-            && error.contains("from any machine")
-            && error.contains("on the session's machine"),
-        "{error}"
+    assert_eq!(
+        world.wf.run(&["task", "open", short(&item)]),
+        format!("#{} already active\n", short(&item))
     );
     assert_eq!(world.item(&item)["state"], "active");
 

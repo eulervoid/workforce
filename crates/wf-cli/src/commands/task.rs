@@ -392,7 +392,8 @@ fn moved_verb(state: TaskState) -> &'static str {
 }
 
 /// Moves each of `args.items`, or one picked at a terminal, to `to`. Every item is checked before
-/// anything is written, so a typo moves none of them.
+/// anything is written, so a typo moves none of them. One already there stays as it is, and so
+/// does one to open that a session works on: it is past what opening it is for.
 fn move_items(
     json: bool,
     mode: Mode,
@@ -420,8 +421,11 @@ fn move_items(
             let TaskEntry::Live(live) = state.task(*id).expect("resolved ids exist") else {
                 return Err(archived("task", id));
             };
-            if live.state() == to {
-                unchanged.push(*id);
+            let worked_on = to == TaskState::Open
+                && live.state() == TaskState::Active
+                && state.holder(*id, &SessionRole::Work).is_some();
+            if live.state() == to || worked_on {
+                unchanged.push((*id, live.state()));
                 continue;
             }
             let probe = EventBody::TaskMoved(TaskMoved {
@@ -459,11 +463,20 @@ fn move_items(
         [] => String::new(),
         moved => format!("{} {}", moved_verb(to), list(moved)),
     };
-    if !unchanged.is_empty() {
+    // Those opened are `open` or `active` already; every other move leaves only those in `to`.
+    for already in [to, TaskState::Active] {
+        let there: Vec<TaskId> = unchanged
+            .iter()
+            .filter(|(_, state)| *state == already)
+            .map(|(id, _)| *id)
+            .collect();
+        if there.is_empty() {
+            continue;
+        }
         if !message.is_empty() {
             message.push_str("; ");
         }
-        message.push_str(&format!("{} already {to}", list(&unchanged)));
+        message.push_str(&format!("{} already {already}", list(&there)));
     }
     emit(
         json,
@@ -471,7 +484,7 @@ fn move_items(
             message,
             events,
             items: moving.iter().map(|id| id.to_base32()).collect(),
-            unchanged: unchanged.iter().map(|id| id.to_base32()).collect(),
+            unchanged: unchanged.iter().map(|(id, _)| id.to_base32()).collect(),
         },
         |moved| format!("{}\n", moved.message),
     )

@@ -486,7 +486,7 @@ fn m_moves_the_marked_items_that_can_take_the_state_and_skips_the_others() {
     assert_eq!(
         did(&workforce.app),
         format!(
-            "moved {} to open; skipped {} (already open), {} (held by a session), {} (already \
+            "moved {} to open; skipped {} (already open), {} (already active), {} (already \
              open)",
             name(draft),
             name(dashboard),

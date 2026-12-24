@@ -1083,10 +1083,10 @@ pub enum TaskCommand {
     Check(TaskCheckArgs),
     /// Release drafts or reopen tasks: `wf task open k3f a8c`.
     ///
-    /// Released drafts go to the dispatcher. A task a live work session holds cannot be opened
-    /// until the session ends. From any machine, `wf task draft` or `wf task cancel` stops the
-    /// session after its current turn, then `wf task open` once it ended; `wf session stop
-    /// <session>` stops it at once, but only on the session's machine, and leaves a blocker.
+    /// Released drafts go to the dispatcher. A task a session works on is active already and stays
+    /// so. To start it over, end the session first: from any machine, `wf task draft` or `wf task
+    /// cancel` stops it after its current turn, then `wf task open` once it ended; `wf session
+    /// stop <session>` stops it at once, but only on the session's machine, and leaves a blocker.
     Open(TaskMoveArgs),
     /// Hold tasks back as drafts, until `wf task open`.
     ///
