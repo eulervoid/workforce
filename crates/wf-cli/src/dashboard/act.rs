@@ -14,7 +14,7 @@ use wf_core::event::{
     TaskEdited, TaskMoved,
 };
 use wf_core::id::{BundleId, CommentId, HashId, ItemId, SessionId, TaskId};
-use wf_core::identity::{DeviceKey, PrincipalKey};
+use wf_core::identity::{AgentId, DeviceKey, PrincipalKey};
 use wf_core::inbox::Unread;
 use wf_core::item::{Bundle, BundleState, Priority, Task, TaskEntry, TaskState};
 use wf_core::lifecycle::AfterStop;
@@ -32,9 +32,11 @@ use super::app::{
 };
 use super::diff::LineComment;
 use super::terminal::Terminal;
+use crate::agent_draft::{AgentDraft, NewAgentDraft};
 use crate::commands::{
-    create_task, draft_changes, edit_in_editor, edit_until_valid, item_work, preset_priority,
-    resolving, write_verdict,
+    Defined, NOTHING_CREATED, create_agent, create_task, draft_changes, edit_in_editor,
+    edit_until_valid, free_name, item_work, new_agent_parser, preset_priority, resolving,
+    save_agent_edits, write_verdict,
 };
 use crate::draft::{BundleDraft, Draft, NewItemDraft};
 use crate::report::{Report, advised};
@@ -170,6 +172,10 @@ pub fn carry_out(
                 bundle.short(),
                 priority.map_or_else(|| "none".to_owned(), |p| p.to_string())
             )))
+        }
+        Effect::AddAgent => add_agent(workspace, terminal, kept),
+        Effect::EditAgent { agent, kept_from } => {
+            edit_agent(workspace, terminal, agent, kept_from, kept)
         }
         Effect::Edit { items, field } => edit(workspace, terminal, &items, field, kept),
         Effect::Change { items, change } => {
@@ -1362,6 +1368,98 @@ fn edit_item(
             Ok(format!("edited #{}{brought}", item.short()))
         },
     ))
+}
+
+/// Writes a new agent in `$EDITOR`, as `wf agent add` does without a harness. A draft left as it
+/// was opened creates nothing.
+fn add_agent(
+    workspace: &mut Workspace,
+    terminal: &mut Terminal,
+    kept: Option<String>,
+) -> anyhow::Result<Outcome> {
+    let new = NewAgentDraft {
+        name: free_name(workspace.state()),
+        draft: AgentDraft::default(),
+    };
+    let markdown = new.to_markdown()?;
+    let parse = new_agent_parser(workspace, new);
+    let mut settled = Ok(());
+    let outcome = write_draft(
+        terminal,
+        &markdown,
+        kept,
+        Unsent::NewAgent,
+        parse,
+        |agent| {
+            let Some(agent) = agent else {
+                return Ok(NOTHING_CREATED.to_owned());
+            };
+            let defined = create_agent(workspace, agent)?;
+            Ok(said_of(defined, &mut settled))
+        },
+    );
+    settled.map(|()| outcome)
+}
+
+/// Edits `agent` in `$EDITOR`, as `wf agent edit` does without flags. `kept` was written in the
+/// draft `kept_from`, and what it edits is what differs from that.
+fn edit_agent(
+    workspace: &mut Workspace,
+    terminal: &mut Terminal,
+    agent: AgentId,
+    kept_from: Option<String>,
+    kept: Option<String>,
+) -> anyhow::Result<Outcome> {
+    let current = agent_draft(workspace.state(), workspace.principal(), &agent)?;
+    let markdown = match kept_from {
+        Some(opened) => opened,
+        None => current.to_markdown()?,
+    };
+    let opened = AgentDraft::from_markdown(&markdown)?;
+    let unsent = Unsent::AgentText {
+        agent: agent.clone(),
+        opened: markdown.clone(),
+    };
+    let mut settled = Ok(());
+    let outcome = write_draft(
+        terminal,
+        &markdown,
+        kept,
+        unsent,
+        |text| AgentDraft::from_markdown(text)?.edits(&opened),
+        |edits| match save_agent_edits(workspace, &agent.name, edits)? {
+            Some(defined) => Ok(said_of(defined, &mut settled)),
+            None => Ok("nothing changed".to_owned()),
+        },
+    );
+    settled.map(|()| outcome)
+}
+
+/// What to say of an agent that was defined. What failed after that goes into `settled`: the agent
+/// is defined by then, so its text is not kept to define it again.
+fn said_of(defined: Defined, settled: &mut anyhow::Result<()>) -> String {
+    defined.said.unwrap_or_else(|error| {
+        *settled = Err(error);
+        String::new()
+    })
+}
+
+/// The draft of `agent`, which only its principal edits.
+pub(super) fn agent_draft(
+    state: &State,
+    own: PrincipalKey,
+    agent: &AgentId,
+) -> anyhow::Result<AgentDraft> {
+    if agent.principal != own {
+        let principal = state.principal_label(&agent.principal);
+        bail!(
+            "only {principal} can edit {principal}/{}, as its principal",
+            agent.name
+        );
+    }
+    let definition = (state.agent(&agent.name, own))
+        .with_context(|| format!("the agent {} was removed", agent.name))?;
+    Ok(AgentDraft::of(definition))
 }
 
 /// Has a draft written in `$EDITOR` until `parse` accepts it, from the text `kept` for `unsent`,

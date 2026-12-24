@@ -116,3 +116,42 @@ fn an_agent_is_added_in_the_editor_from_the_flags_given() {
     assert_eq!(grace["start"], "auto");
     assert_eq!(grace["capabilities"], serde_json::json!(["rust"]));
 }
+
+#[test]
+fn the_dashboard_edits_and_adds_agents_and_keeps_a_text_that_was_not_saved() {
+    if skip_without_terminal() {
+        return;
+    }
+    let sandbox = Sandbox::new();
+    let _daemon = with_coder(&sandbox);
+    let mut dashboard = at_terminal(&sandbox, &[]);
+    dashboard.wait_for("j/k move");
+    dashboard.press("3");
+    dashboard.wait_for("e edit");
+    dashboard.press("e");
+    dashboard.wait_for("nudges = 3");
+    sandbox.json(&["daemon", "stop"]);
+    dashboard.press("s/nudges = 3/nudges = 5/\n");
+    dashboard.wait_for("your text is kept: e");
+    sandbox.json(&["daemon", "start", "--no-network"]);
+    // Edited elsewhere before the text is saved: that stays.
+    sandbox.run(&["agent", "edit", "coder", "--model", "deep"]);
+    dashboard.wait_until("the daemon to be back", |screen| {
+        !screen.contents().contains("error: ") && screen.contents().contains("deep")
+    });
+    dashboard.press("e");
+    dashboard.wait_for("nudges = 5");
+    dashboard.press("\n");
+    dashboard.wait_for("updated agent coder");
+    let coder = agent(&sandbox, "coder");
+    assert_eq!(coder["model"], "deep");
+    assert_eq!(coder["nudges"], 5);
+
+    dashboard.press("n");
+    dashboard.wait_for("harness = \"\"");
+    dashboard.press("s/^name = .*/name = \"grace\"/; s/harness = \"\"/harness = \"opencode\"/\n");
+    dashboard.wait_for("defined agent grace");
+    assert_eq!(agent(&sandbox, "grace")["harness"], "opencode");
+    dashboard.press("q");
+    assert!(dashboard.wait().success());
+}

@@ -1,10 +1,13 @@
 //! Dashboard tests: agents.
 
 use super::support::*;
-use crate::dashboard::app::{AgentRow, App, NowRow, Wheel};
+use crate::dashboard::act;
+use crate::dashboard::app::{AgentRow, App, Effect, NowRow, Unsent, Wheel};
 use crate::dashboard::snapshot::{Detail, Listing, Snapshot};
 use ratatui::crossterm::event::KeyCode;
 use wf_core::id::{SessionId, TaskId};
+use wf_core::identity::PrincipalSigner;
+use wf_core::testing::{Fixture, define_agent};
 use wf_harness::Permission;
 
 #[test]
@@ -36,6 +39,63 @@ fn the_agents_tab_lists_each_agent_with_its_sessions() {
     // A session that ended cannot be stopped.
     assert_eq!(press(&mut app, KeyCode::Char('x')), None);
     assert!(app.prompt.is_none());
+}
+
+#[test]
+fn e_edits_the_agent_on_its_row_and_in_its_detail_and_n_writes_a_new_one() {
+    let edit = || {
+        Some(Effect::EditAgent {
+            agent: coder_agent(),
+            kept_from: None,
+        })
+    };
+    let mut app = app();
+    press(&mut app, KeyCode::Char('3'));
+    app.refresh(with_agents());
+    assert_eq!(press(&mut app, KeyCode::Char('e')), edit());
+    assert_eq!(press(&mut app, KeyCode::Char('n')), Some(Effect::AddAgent));
+    // On the row of a session, it edits the item, as on the Now tab.
+    press(&mut app, KeyCode::Char('j'));
+    assert!(matches!(
+        press(&mut app, KeyCode::Char('e')),
+        Some(Effect::Edit { .. })
+    ));
+
+    let mut app = app_with_agent(80, &coder_detail(true));
+    assert_eq!(press(&mut app, KeyCode::Char('e')), edit());
+    assert_eq!(press(&mut app, KeyCode::Char('n')), None);
+}
+
+#[test]
+fn a_kept_edit_of_an_agent_comes_back_with_the_draft_it_was_written_in() {
+    let mut app = app_with_agent(80, &coder_detail(true));
+    let unsent = Unsent::AgentText {
+        agent: coder_agent(),
+        opened: "as opened".to_owned(),
+    };
+    app.not_sent(
+        unsent.clone(),
+        "as written".to_owned(),
+        &anyhow::anyhow!("the daemon went away"),
+        NOW_MS,
+    );
+    let effect = press(&mut app, KeyCode::Char('e')).unwrap();
+    assert_eq!(effect.written_in_editor(), Some(unsent));
+}
+
+#[test]
+fn only_the_principal_of_an_agent_edits_it() {
+    let fixture = Fixture::new(1);
+    let mut state = fixture.state();
+    fixture.apply(&mut state, 0, 1_000, define_agent("coder"));
+    let own = fixture.founder.key();
+    assert!(act::agent_draft(&state, own, &coder_agent()).is_ok());
+    let other = PrincipalSigner::from_bytes(&[30; 32]).unwrap().key();
+    let error = act::agent_draft(&state, other, &coder_agent()).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "only @ada can edit @ada/coder, as its principal"
+    );
 }
 
 /// The first line of the detail as drawn, beside the list or alone: where it is scrolled to.

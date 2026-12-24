@@ -132,8 +132,11 @@ impl App {
             KeyCode::Char('q') => return self.quit(),
             // In a transcript, `n` goes to the next session.
             KeyCode::Char('n') if self.list_has_keys() => {
-                return Some(Effect::AddTask {
-                    bundle: self.bundle_of_selection(),
+                return Some(match self.tab {
+                    Tab::Agents => Effect::AddAgent,
+                    Tab::Now | Tab::Items | Tab::Log => Effect::AddTask {
+                        bundle: self.bundle_of_selection(),
+                    },
                 });
             }
             KeyCode::Char('?') => {
@@ -315,10 +318,13 @@ impl App {
                 self.item_subject()
                     .map(|item| Effect::ChooseWorkAt { item }),
             ),
-            KeyCode::Char('e') => Acted::from(self.item_subject().map(|item| Effect::Edit {
-                items: vec![item],
-                field: Field::Text,
-            })),
+            KeyCode::Char('e') => Acted::from(match self.agent_subject() {
+                Some(agent) => Some(self.edit_agent(agent)),
+                None => self.item_subject().map(|item| Effect::Edit {
+                    items: vec![item],
+                    field: Field::Text,
+                }),
+            }),
             KeyCode::Char(key @ ('m' | 'p')) => {
                 let field = if key == 'm' {
                     Field::State

@@ -1,6 +1,7 @@
 //! What a key asks of the workforce or the terminal.
 
 use wf_core::id::{BundleId, CommentId, ItemId, SessionId, TaskId};
+use wf_core::identity::AgentId;
 use wf_core::inbox::Unread;
 use wf_core::item::{BundleState, Priority, TaskState};
 use wf_core::name::{AgentName, Label, RecoveryLevelName, Requirement, ReviewLevelName};
@@ -118,6 +119,15 @@ pub enum Effect {
     ArchiveBundle {
         bundle: BundleId,
     },
+    /// Writes a new agent in `$EDITOR`, from the draft `wf agent add` opens, then defines it.
+    AddAgent,
+    /// Edits an agent in `$EDITOR`, as `wf agent edit` does.
+    EditAgent {
+        agent: AgentId,
+        /// The draft as it was opened that the text kept for the agent was written in, if one is
+        /// kept ([`Unsent::AgentText`]).
+        kept_from: Option<String>,
+    },
     StartSession {
         item: TaskId,
         agent: AgentName,
@@ -187,6 +197,13 @@ impl Effect {
                 bundle,
                 field: BundleField::Text,
             } => Some(Unsent::BundleText { bundle: *bundle }),
+            Effect::AddAgent => Some(Unsent::NewAgent),
+            Effect::EditAgent { agent, kept_from } => {
+                kept_from.as_ref().map(|opened| Unsent::AgentText {
+                    agent: agent.clone(),
+                    opened: opened.clone(),
+                })
+            }
             Effect::Quit
             | Effect::Copy(_)
             | Effect::Permit { .. }

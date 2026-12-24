@@ -14,8 +14,8 @@ use crate::dashboard::app::{App, Scroll, Spot, Status, Tab, Target};
 use crate::dashboard::hint::{
     ALLOW, ANSWER, ANSWER_IN_EDITOR, ARCHIVE, BACK, CHANGE, CHANGE_FILTER, CLEAR_FILTER, COMMENT,
     DENY, DIFF, DROP, EDIT, EDIT_MARKED, EXTEND, FILE, FILTER, FOLD, FOLLOW, FULL, GROUP, Hint,
-    ITEM, JUMP_BACK, KEYS, MARK, MARK_OVER, MARK_READ, MOVE, MOVE_MARKED, NEW_ITEM, NEXT_SESSION,
-    OPEN, OPEN_DIFF, OPEN_SESSION, PAGER, PRIORITY, PULL_REQUEST, READINESS, RETRY_MERGE, REVIEW,
+    ITEM, JUMP_BACK, KEYS, MARK, MARK_OVER, MARK_READ, MOVE, MOVE_MARKED, NEW, NEXT_SESSION, OPEN,
+    OPEN_DIFF, OPEN_SESSION, PAGER, PRIORITY, PULL_REQUEST, READINESS, RETRY_MERGE, REVIEW,
     REVIEW_IN_DIFF, SCROLL, SELECT, UNMARK, UNSELECT, WORK_AT,
 };
 use crate::dashboard::snapshot::Detail;
@@ -568,6 +568,9 @@ fn hints(app: &App) -> Vec<Hint> {
     if app.pull_request().is_some() && !answers.contains(&PULL_REQUEST) {
         acts.push(PULL_REQUEST);
     }
+    if app.marked_items().is_empty() && app.agent_subject().is_some() {
+        acts.push(EDIT);
+    }
     if app.marked_items().is_empty() && app.bundle_subject().is_some() {
         acts.extend([MOVE_MARKED, EDIT_MARKED, COMMENT]);
     }
@@ -615,10 +618,10 @@ fn hints(app: &App) -> Vec<Hint> {
         (Tab::Items, None) if !app.items.filter.is_empty() => {
             &[OPEN, GROUP, CHANGE_FILTER, CLEAR_FILTER, READINESS]
         }
-        (Tab::Items, None) => &[OPEN, GROUP, FILTER, READINESS, NEW_ITEM],
+        (Tab::Items, None) => &[OPEN, GROUP, FILTER, READINESS, NEW],
         (Tab::Log, None) if !app.log.filter.is_empty() => &[CHANGE_FILTER, CLEAR_FILTER],
         (Tab::Log, None) => &[FILTER, SCROLL],
-        (Tab::Agents, None) => &[OPEN, MOVE],
+        (Tab::Agents, None) => &[OPEN, MOVE, NEW],
     };
     // What follows what is added, once scrolled away from its end.
     let followed = match (app.tab, opened) {
