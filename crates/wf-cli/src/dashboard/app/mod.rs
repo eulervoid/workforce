@@ -678,10 +678,8 @@ impl App {
 
     /// Asks the principal what `prompt` asks.
     pub fn ask(&mut self, prompt: Prompt) {
-        match prompt {
-            Prompt::Model(input) => self.ask_model(input),
-            prompt => self.prompt = Some(prompt),
-        }
+        self.prompt = Some(prompt);
+        self.start_model_input();
     }
 
     pub fn resize(&mut self, width: u16, height: u16) {

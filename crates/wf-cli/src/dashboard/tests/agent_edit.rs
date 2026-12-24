@@ -55,6 +55,10 @@ impl Workforce {
 
     /// Presses `code`, and opens what it asks for as the loop does; the change it asks for is
     /// returned instead.
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "what does not open a prompt is returned as it is"
+    )]
     fn press(&mut self, code: KeyCode) -> Option<Effect> {
         let own = self.fixture.founder.key();
         let device = self.fixture.devices[0].key();

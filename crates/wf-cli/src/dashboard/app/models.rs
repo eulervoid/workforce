@@ -138,24 +138,25 @@ impl App {
     /// wherever it is among them, so that enter picks what it did before.
     pub fn models_told(&mut self, harness: HarnessName, models: Models) {
         let before = self.models.get(&harness);
-        match &mut self.prompt {
-            Some(Prompt::Model(input)) if input.harness == harness => {
-                let selected = (input.found(before).get(input.index)).and_then(|row| row.model());
-                input.select(Some(&models), selected.as_deref());
-            }
-            _ => {}
+        if let Some(Prompt::Model(input)) = &mut self.prompt
+            && input.harness == harness
+        {
+            let selected = (input.found(before).get(input.index)).and_then(|row| row.model());
+            input.select(Some(&models), selected.as_deref());
         }
         self.models.insert(harness, models);
     }
 
-    /// Opens the prompt on the model the agent has. A harness that could not be asked before is
-    /// asked again.
-    pub(super) fn ask_model(&mut self, mut input: ModelInput) {
+    /// Has the prompt for a model, if that is what was opened, start on the model the agent has. A
+    /// harness that could not be asked before is asked again.
+    pub(super) fn start_model_input(&mut self) {
+        let Some(Prompt::Model(input)) = &mut self.prompt else {
+            return;
+        };
         if let Some(Models::Failed(_)) = self.models.get(&input.harness) {
             self.models.remove(&input.harness);
         }
         let current = input.current.clone();
         input.select(self.models.get(&input.harness), current.as_deref());
-        self.prompt = Some(Prompt::Model(input));
     }
 }
