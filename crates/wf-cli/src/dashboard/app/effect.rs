@@ -127,9 +127,6 @@ pub enum Effect {
     /// Edits an agent in `$EDITOR`, as `wf agent edit` does.
     EditAgent {
         agent: AgentId,
-        /// The draft as it was opened that the text kept for the agent was written in, if one is
-        /// kept ([`Unsent::AgentText`]).
-        kept_from: Option<String>,
     },
     /// Asks which field of an agent to edit: its edit menu.
     ChooseAgentField {
@@ -221,12 +218,9 @@ impl Effect {
                 field: BundleField::Text,
             } => Some(Unsent::BundleText { bundle: *bundle }),
             Effect::AddAgent => Some(Unsent::NewAgent),
-            Effect::EditAgent { agent, kept_from } => {
-                kept_from.as_ref().map(|opened| Unsent::AgentText {
-                    agent: agent.clone(),
-                    opened: opened.clone(),
-                })
-            }
+            Effect::EditAgent { agent } => Some(Unsent::AgentText {
+                agent: agent.clone(),
+            }),
             Effect::Quit
             | Effect::Copy(_)
             | Effect::Permit { .. }

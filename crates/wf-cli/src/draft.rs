@@ -188,43 +188,54 @@ impl Draft {
         })
     }
 
-    /// The edits that turn `item` into this draft, but for its bundle, which the command
-    /// resolves. Removals name the adds the item currently has.
-    pub fn changes(&self, item: &Task) -> Vec<Change> {
+    /// The edits that make to `item` what this draft changed of `opened`, the draft as it was
+    /// before it was written in, but for its bundle, which the command resolves. What `item` has
+    /// already is left out, and removals name the adds it currently has.
+    pub fn changes(&self, opened: &Draft, item: &Task) -> Vec<Change> {
         let current = Draft::of(item);
         let mut changes = Vec::new();
-        if self.title != current.title {
+        if edited(&self.title, &opened.title, &current.title) {
             changes.push(Change::Title(self.title.clone()));
         }
-        if self.body.trim_end() != current.body.trim_end() {
+        if edited(
+            self.body.trim_end(),
+            opened.body.trim_end(),
+            current.body.trim_end(),
+        ) {
             changes.push(Change::Body(self.body.clone()));
         }
-        if self.priority != current.priority {
+        if edited(&self.priority, &opened.priority, &current.priority) {
             changes.push(Change::Priority(self.priority));
         }
-        if self.review != current.review {
+        if edited(&self.review, &opened.review, &current.review) {
             changes.push(Change::ReviewLevel(self.review.clone()));
         }
-        if self.recovery != current.recovery {
+        if edited(&self.recovery, &opened.recovery, &current.recovery) {
             changes.push(Change::RecoveryLevel(self.recovery.clone()));
         }
-        if self.target != current.target {
+        if edited(&self.target, &opened.target, &current.target) {
             changes.push(Change::Target(self.target.clone()));
         }
-        for label in self.labels.difference(&current.labels) {
-            changes.push(Change::Labels(SetChange::Add(label.clone())));
+        for label in &(&self.labels - &opened.labels) - &current.labels {
+            changes.push(Change::Labels(SetChange::Add(label)));
         }
-        for label in current.labels.difference(&self.labels) {
-            changes.push(Change::Labels(item.labels().removal(label)));
+        for label in &(&opened.labels - &self.labels) & &current.labels {
+            changes.push(Change::Labels(item.labels().removal(&label)));
         }
-        for requirement in self.requires.difference(&current.requires) {
-            changes.push(Change::Requires(SetChange::Add(requirement.clone())));
+        for requirement in &(&self.requires - &opened.requires) - &current.requires {
+            changes.push(Change::Requires(SetChange::Add(requirement)));
         }
-        for requirement in current.requires.difference(&self.requires) {
-            changes.push(Change::Requires(item.requires().removal(requirement)));
+        for requirement in &(&opened.requires - &self.requires) & &current.requires {
+            changes.push(Change::Requires(item.requires().removal(&requirement)));
         }
         changes
     }
+}
+
+/// Whether `written` is an edit to make: it differs from what the draft was `opened` with, and the
+/// field does not say so already.
+fn edited<T: PartialEq + ?Sized>(written: &T, opened: &T, current: &T) -> bool {
+    written != opened && written != current
 }
 
 /// The front matter of a draft, and its body after the closing fence.
@@ -341,20 +352,25 @@ impl BundleDraft {
         Ok((front_matter.state, draft))
     }
 
-    /// The edits that turn `bundle` into this draft.
-    pub fn changes(&self, bundle: &Bundle) -> Vec<BundleChange> {
+    /// The edits that make to `bundle` what this draft changed of `opened`, the draft as it was
+    /// before it was written in. What `bundle` has already is left out.
+    pub fn changes(&self, opened: &BundleDraft, bundle: &Bundle) -> Vec<BundleChange> {
         let current = BundleDraft::of(bundle);
         let mut changes = Vec::new();
-        if self.title != current.title {
+        if edited(&self.title, &opened.title, &current.title) {
             changes.push(BundleChange::Title(self.title.clone()));
         }
-        if self.body.trim_end() != current.body.trim_end() {
+        if edited(
+            self.body.trim_end(),
+            opened.body.trim_end(),
+            current.body.trim_end(),
+        ) {
             changes.push(BundleChange::Body(self.body.clone()));
         }
-        if self.priority != current.priority {
+        if edited(&self.priority, &opened.priority, &current.priority) {
             changes.push(BundleChange::Priority(self.priority));
         }
-        if self.target != current.target {
+        if edited(&self.target, &opened.target, &current.target) {
             changes.push(BundleChange::Target(self.target.clone()));
         }
         changes
@@ -417,6 +433,7 @@ impl NewItemDraft {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wf_core::event::{BundleEdited, EventBody, TaskEdited};
     use wf_core::item::TaskEntry;
     use wf_core::testing::*;
 
@@ -430,7 +447,7 @@ mod tests {
             panic!()
         };
         let draft = Draft::of(item);
-        assert!(draft.changes(item).is_empty());
+        assert!(draft.changes(&draft, item).is_empty());
 
         let text = draft.to_markdown().unwrap();
         assert!(text.starts_with("+++\ntitle = \"Old\"\n"));
@@ -446,7 +463,7 @@ mod tests {
         edited.title = "New".into();
         edited.priority = Some(Priority::P1);
         edited.labels.insert(Label::new("urgent").unwrap());
-        let changes = edited.changes(item);
+        let changes = edited.changes(&draft, item);
         assert_eq!(changes.len(), 3);
         assert!(matches!(&changes[0], Change::Title(title) if title == "New"));
         let set = edited.to_markdown().unwrap();
@@ -536,7 +553,7 @@ mod tests {
         assert!(text.contains("\n# target = \"release\""), "{text}");
         let named = Draft::from_markdown(&text.replace("# target", "target")).unwrap();
         assert_eq!(
-            named.changes(item),
+            named.changes(&Draft::of(item), item),
             [Change::Target(Some(branch("release")))]
         );
         let text = named.to_markdown().unwrap();
@@ -560,9 +577,87 @@ mod tests {
         assert!(text.contains("\ntarget = \"release\"\n"), "{text}");
         let unnamed =
             BundleDraft::from_markdown(&text.replace("target = \"release\"\n", "")).unwrap();
-        assert_eq!(unnamed.changes(bundle), [BundleChange::Target(None)]);
+        assert_eq!(
+            unnamed.changes(&BundleDraft::of(bundle), bundle),
+            [BundleChange::Target(None)]
+        );
         let text = unnamed.to_markdown().unwrap();
         assert!(text.contains("\n# target = \"release\""), "{text}");
+    }
+
+    #[test]
+    fn what_was_changed_elsewhere_since_a_draft_was_opened_stays() {
+        let fixture = Fixture::new(1);
+        let mut state = fixture.state();
+        let id = fixture
+            .apply(&mut state, 0, 2_000, create("Task"))
+            .id()
+            .into();
+        let label = |name: &str| Label::new(name).unwrap();
+        let edit = |changes| EventBody::TaskEdited(TaskEdited { task: id, changes });
+        let add = |name: &str| Change::Labels(SetChange::Add(label(name)));
+        fixture.apply(&mut state, 0, 2_001, edit(vec![add("old"), add("gone")]));
+        let TaskEntry::Live(item) = state.task(id).unwrap() else {
+            panic!()
+        };
+        let opened = Draft::of(item);
+        let gone = item.labels().removal(&label("gone"));
+        let elsewhere = vec![
+            Change::Priority(Some(Priority::P0)),
+            Change::Body("Written elsewhere".to_owned()),
+            Change::Target(Some(branch("release"))),
+            add("elsewhere"),
+            add("both"),
+            Change::Labels(gone),
+        ];
+        fixture.apply(&mut state, 0, 2_002, edit(elsewhere));
+        let TaskEntry::Live(item) = state.task(id).unwrap() else {
+            panic!()
+        };
+        let mut written = opened.clone();
+        written.title = "Renamed".to_owned();
+        written.target = Some(branch("release"));
+        written.labels = BTreeSet::from([label("new"), label("both")]);
+        assert_eq!(
+            written.changes(&opened, item),
+            [
+                Change::Title("Renamed".to_owned()),
+                add("new"),
+                Change::Labels(item.labels().removal(&label("old"))),
+            ]
+        );
+    }
+
+    #[test]
+    fn what_was_changed_elsewhere_since_the_draft_of_a_bundle_was_opened_stays() {
+        let fixture = Fixture::new(1);
+        let mut state = fixture.state();
+        let id = fixture
+            .apply(
+                &mut state,
+                0,
+                2_000,
+                create_bundle("Bundle", BundleState::Open),
+            )
+            .id()
+            .into();
+        let opened = BundleDraft::of(state.bundle(id).unwrap());
+        let elsewhere = EventBody::BundleEdited(BundleEdited {
+            bundle: id,
+            changes: vec![
+                BundleChange::Priority(Some(Priority::P0)),
+                BundleChange::Target(Some(branch("release"))),
+            ],
+        });
+        fixture.apply(&mut state, 0, 2_001, elsewhere);
+        let written = BundleDraft {
+            title: "Renamed".to_owned(),
+            ..opened.clone()
+        };
+        assert_eq!(
+            written.changes(&opened, state.bundle(id).unwrap()),
+            [BundleChange::Title("Renamed".to_owned())]
+        );
     }
 
     #[test]

@@ -194,7 +194,8 @@ fn edit(
                 Remedy::new("pass flags, or run at a terminal to edit in your editor"),
             ));
         }
-        let mut draft = BundleDraft::of(bundle);
+        let current = BundleDraft::of(bundle);
+        let mut draft = current.clone();
         if let Some(title) = args.title {
             draft.title = title;
         }
@@ -213,7 +214,7 @@ fn edit(
         if wants_editor {
             draft = edit_until_valid(&draft.to_markdown()?, ".md", BundleDraft::from_markdown)?;
         }
-        draft.changes(bundle)
+        draft.changes(&current, bundle)
     };
     if changes.is_empty() {
         return emit(

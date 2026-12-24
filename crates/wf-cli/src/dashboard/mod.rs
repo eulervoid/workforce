@@ -307,9 +307,9 @@ fn handle(
                 }
                 Ok(act::Outcome::NotSent {
                     unsent,
-                    text,
+                    kept,
                     error,
-                }) => app.not_sent(unsent, text, &why_not(error), wf_store::now_ms()),
+                }) => app.not_sent(unsent, kept, &why_not(error), wf_store::now_ms()),
                 Ok(act::Outcome::Ask(prompt)) => app.ask(prompt),
                 Ok(act::Outcome::Drafted {
                     item,
@@ -328,7 +328,7 @@ fn handle(
                 }) => {
                     app.drafts_posted(item, posted);
                     let unsent = Unsent::Changes { item };
-                    app.not_sent(unsent, changes, &why_not(error), wf_store::now_ms());
+                    app.not_sent(unsent, changes.into(), &why_not(error), wf_store::now_ms());
                 }
                 Err(error) => {
                     // It did not come to writing anything.

@@ -186,13 +186,18 @@ pub(crate) fn create_task(
     })
 }
 
-/// The edits that turn `item` into `draft`, its bundle resolved.
+/// The edits that make to `item` what `draft` changed of `opened`, its bundle resolved
+/// ([`Draft::changes`]).
 pub(crate) fn draft_changes(
     workspace: &Workspace,
     item: &Task,
+    opened: &Draft,
     draft: &Draft,
 ) -> anyhow::Result<Vec<Change>> {
-    let mut changes = draft.changes(item);
+    let mut changes = draft.changes(opened, item);
+    if draft.bundle == opened.bundle {
+        return Ok(changes);
+    }
     let bundle = draft
         .bundle
         .as_deref()
@@ -565,7 +570,7 @@ fn edit(
                 Remedy::new("pass flags, or run at a terminal to edit in your editor"),
             ));
         }
-        let mut draft = current;
+        let mut draft = current.clone();
         if let Some(title) = args.title {
             draft.title = title;
         }
@@ -604,7 +609,7 @@ fn edit(
         if wants_editor {
             draft = edit_until_valid(&draft.to_markdown()?, ".md", Draft::from_markdown)?;
         }
-        draft_changes(workspace, item, &draft)?
+        draft_changes(workspace, item, &current, &draft)?
     };
     if changes.is_empty() {
         return emit(

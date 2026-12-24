@@ -2922,7 +2922,8 @@ wf fork [--exclude <device|@member|member key>]... [--new-principal] [--name <na
 * **`wf task add` and `edit`** without flags open a draft in `$EDITOR`: TOML front matter between
   `+++` fences (`title`, `priority`, `labels`, `requires`, `review`, `recovery`, `bundle`, `target`;
   and for new tasks `depends_on` and a commented `state = "draft"`), then the body verbatim. Unknown keys are refused. State
-  changes only through the verbs.
+  changes only through the verbs. Only what differs from the draft as it was opened is applied, so what
+  was changed elsewhere while it was written stays; the drafts of bundles do the same.
 * **`wf agent add`** without `--harness` and **`wf agent edit`** without flags open such a draft too, at a
   terminal: `harness`, `model`, `capabilities`, `roles`, `start`, `permissions`, `nudges`,
   `park_timeout`, `background_limit`, `max_duration`, for a new agent also `name`, then the
