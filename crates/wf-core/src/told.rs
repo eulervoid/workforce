@@ -1,11 +1,12 @@
-//! What a live session is told: the comments on its item that someone else wrote, those elsewhere
-//! that mention the session or its agent, and an edit of its item's body that someone else made.
-//! The daemon that runs the session keeps what it told, and tells the rest with the next prompt.
+//! What a live session is told: the comments on its item that someone else wrote, those on other
+//! tasks and on bundles that mention the session or its agent, and an edit of its item's body that
+//! someone else made. The daemon that runs the session keeps what it told, and tells the rest with
+//! the next prompt.
 
 use std::collections::BTreeSet;
 
 use crate::hlc::Hlc;
-use crate::id::{CommentId, EventId, SessionId, TaskId};
+use crate::id::{CommentId, EventId, ItemId, SessionId, TaskId};
 use crate::identity::Actor;
 use crate::item::TaskEntry;
 use crate::refs::Token;
@@ -69,15 +70,16 @@ impl Untold {
 /// A comment, with the item it is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ItemComment {
-    pub item: TaskId,
+    pub item: ItemId,
     pub comment: CommentId,
 }
 
 impl State {
     /// The comments written for `session`, oldest first: every comment on its item that it did not
-    /// write, every comment on another live item that mentions it, and every one there that
-    /// mentions its agent and was written since the agent's previous session started. The brief
-    /// tells all of them; later prompts tell those that came since.
+    /// write, every comment on another live item, a task or a bundle, that
+    /// mentions it, and every one there that mentions its agent and was written since the agent's
+    /// previous session started. The brief tells all of them; later prompts tell those that came
+    /// since.
     pub fn written_for(&self, session: SessionId) -> Vec<ItemComment> {
         self.written_for_at(session)
             .into_iter()
@@ -99,9 +101,9 @@ impl State {
             .max();
         let resolver = self.resolver();
         let mut written = Vec::new();
-        for item in self.live_tasks() {
+        for item in self.live_items() {
             let own_item = item.id() == folded.task();
-            for (id, comment) in item.item().comments() {
+            for (id, comment) in item.comments() {
                 if comment.session() == Some(session) {
                     continue;
                 }
@@ -169,9 +171,8 @@ impl State {
     /// What a session that goes on in the conversation of `previous` was told already, when that
     /// was `told`: the same, and what `previous` wrote itself, its own body of the item included.
     pub fn told_in_conversation(&self, previous: SessionId, mut told: Told) -> Told {
-        for item in self.live_tasks() {
+        for item in self.live_items() {
             let own = item
-                .item()
                 .comments()
                 .iter()
                 .filter(|(_, comment)| comment.session() == Some(previous))
