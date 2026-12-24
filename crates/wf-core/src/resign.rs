@@ -19,7 +19,7 @@
 //! §17.7).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Debug;
+use std::fmt::{Debug, Display};
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -40,7 +40,7 @@ use crate::id::{
 use crate::identity::{
     Actor, AgentId, DeviceKey, DeviceSigner, MemberSeed, PrincipalKey, PrincipalSigner, Signed,
 };
-use crate::item::{Priority, TaskState};
+use crate::item::{Item, Priority, TaskState};
 use crate::lifecycle::{AfterEnd, Closing, Interruption, SessionEnd};
 use crate::name::{AgentName, HarnessName, Label, RecoveryLevelName, Requirement, ReviewLevelName};
 use crate::policy::{BranchName, MergeConfig, Policy, PolicyError, RecoveryStep};
@@ -1621,13 +1621,17 @@ fn prefix_of(id: impl HashId, length: usize) -> String {
     text[..length.min(text.len())].to_string()
 }
 
-/// What the comparison looks at: the agents and, per item, each field as text, ids renamed. The
-/// export was read without lanes, so they are on neither side of it.
+/// The compared fields of an item by name, each as text, ids renamed.
+type Fields = Vec<(&'static str, String)>;
+
+/// What the comparison looks at, ids renamed. Both sides were read from the export in the current
+/// form, so what its version lacked or had besides (targets, lanes) differs on neither.
 #[derive(PartialEq, Eq)]
 struct Folded {
     /// Every agent's definition, as text, or that it was removed.
     agents: BTreeMap<AgentId, String>,
-    items: BTreeMap<TaskId, Vec<(&'static str, String)>>,
+    tasks: BTreeMap<TaskId, Fields>,
+    bundles: BTreeMap<BundleId, Fields>,
     sessions: BTreeMap<SessionId, FoldedSession>,
     target_chains: BTreeMap<BranchName, Vec<EventId>>,
 }
@@ -1665,7 +1669,7 @@ fn compare(
             .filter(|session| session.role() == SessionRole::Work)
             .filter(|session| old.live_state(session.task()) == Some(TaskState::Active));
         if working.is_some()
-            && let Some(fields) = before.items.get_mut(&folded.task)
+            && let Some(fields) = before.tasks.get_mut(&folded.task)
         {
             for (name, value) in fields {
                 if *name == "state" {
@@ -1675,25 +1679,8 @@ fn compare(
         }
     }
     let after = folded(new, &|id| id);
-    for (item, fields) in &before.items {
-        let Some(new_fields) = after.items.get(item) else {
-            return Err(ResignError::Mismatch(format!("item {item} is missing")));
-        };
-        for ((name, was), (_, is)) in fields.iter().zip(new_fields) {
-            if was != is {
-                return Err(ResignError::Mismatch(format!(
-                    "the {name} of item {item} is {is}, not {was}"
-                )));
-            }
-        }
-    }
-    if before.items.len() != after.items.len() {
-        return Err(ResignError::Mismatch(format!(
-            "{} items, not {}",
-            after.items.len(),
-            before.items.len()
-        )));
-    }
+    compare_items("task", &before.tasks, &after.tasks)?;
+    compare_items("bundle", &before.bundles, &after.bundles)?;
     if before.sessions != after.sessions {
         let differs = before
             .sessions
@@ -1716,6 +1703,32 @@ fn compare(
     Ok(())
 }
 
+/// Refuses items of one `kind` that are not the same ones with the same fields.
+fn compare_items<Id: Ord + Display>(
+    kind: &str,
+    before: &BTreeMap<Id, Fields>,
+    after: &BTreeMap<Id, Fields>,
+) -> Result<(), ResignError> {
+    for (id, fields) in before {
+        let Some(new_fields) = after.get(id) else {
+            return Err(ResignError::Mismatch(format!("{kind} {id} is missing")));
+        };
+        for ((name, was), (_, is)) in fields.iter().zip(new_fields) {
+            if was != is {
+                return Err(ResignError::Mismatch(format!(
+                    "the {name} of {kind} {id} is {is}, not {was}"
+                )));
+            }
+        }
+    }
+    match after.keys().find(|id| !before.contains_key(id)) {
+        Some(id) => Err(ResignError::Mismatch(format!(
+            "{kind} {id} is not in the export"
+        ))),
+        None => Ok(()),
+    }
+}
+
 fn text(value: impl Debug) -> String {
     format!("{value:?}")
 }
@@ -1724,7 +1737,8 @@ fn folded(state: &State, rename: &impl Fn(EventId) -> EventId) -> Folded {
     let Some(workforce) = &state.workforce else {
         return Folded {
             agents: BTreeMap::new(),
-            items: BTreeMap::new(),
+            tasks: BTreeMap::new(),
+            bundles: BTreeMap::new(),
             sessions: BTreeMap::new(),
             target_chains: BTreeMap::new(),
         };
@@ -1732,19 +1746,21 @@ fn folded(state: &State, rename: &impl Fn(EventId) -> EventId) -> Folded {
     let id = |id: EventId| rename(id);
     let item_id = |item: TaskId| rename_id(item, rename);
     let comment_id = |comment: CommentId| rename_id(comment, rename);
-    let items = workforce
+    let comments = |item: &Item| {
+        let comments: BTreeMap<CommentId, _> = item
+            .comments
+            .iter()
+            .map(|(comment, folded)| {
+                let resolved = folded.resolved().map(|resolved| comment_id(resolved.by));
+                (comment_id(*comment), (folded.kind, folded.step, resolved))
+            })
+            .collect();
+        text(comments)
+    };
+    let tasks = workforce
         .tasks
         .values()
         .map(|item| {
-            let comments: BTreeMap<CommentId, _> = item
-                .item
-                .comments
-                .iter()
-                .map(|(comment, folded)| {
-                    let resolved = folded.resolved().map(|resolved| comment_id(resolved.by));
-                    (comment_id(*comment), (folded.kind, folded.step, resolved))
-                })
-                .collect();
             let verdicts: BTreeMap<EventId, _> = item
                 .verdicts
                 .iter()
@@ -1788,12 +1804,34 @@ fn folded(state: &State, rename: &impl Fn(EventId) -> EventId) -> Folded {
                 ("dependencies", text(depends_on)),
                 ("archived", text(item.item.archived.value().is_some())),
                 ("ticked steps", text(marks)),
-                ("comments", text(comments)),
+                ("comments", comments(item.item())),
                 ("verdicts", text(verdicts)),
                 ("merges", text(merges)),
                 ("merge claims", text(claims)),
+                (
+                    "bundle",
+                    text(item.bundle().map(|bundle| rename_id(bundle, rename))),
+                ),
+                ("target", text(item.own_target())),
             ];
             (item_id(item.id()), fields)
+        })
+        .collect();
+    let bundles = workforce
+        .bundles
+        .values()
+        .map(|bundle| {
+            let item = bundle.item();
+            let fields = vec![
+                ("title", text(bundle.title())),
+                ("body", text(item.written_body().render())),
+                ("state", text(bundle.state())),
+                ("priority", text(bundle.priority())),
+                ("target", text(bundle.target())),
+                ("comments", comments(item)),
+                ("archived", text(item.archived_at().is_some())),
+            ];
+            (rename_id(bundle.id(), rename), fields)
         })
         .collect();
     let sessions = workforce
@@ -1824,7 +1862,8 @@ fn folded(state: &State, rename: &impl Fn(EventId) -> EventId) -> Folded {
         .collect();
     Folded {
         agents,
-        items,
+        tasks,
+        bundles,
         sessions,
         target_chains,
     }
@@ -1835,9 +1874,9 @@ mod tests {
     use super::*;
     use crate::event::DeviceProfile;
     use crate::testing::{
-        Fixture, branch, comment, create, create_bundle, create_with_body, define_agent,
-        define_supervisor, end_session_at, merged_onto, moved, put_in_bundle, start_review,
-        start_session, target_moved,
+        Fixture, archive, branch, bundle_moved, comment, create, create_bundle, create_placed,
+        create_with_body, define_agent, define_supervisor, edit, edit_bundle, end_session_at,
+        merged_onto, moved, put_in_bundle, start_review, start_session, target_moved,
     };
 
     fn ending() -> EndSessions {
@@ -2248,11 +2287,12 @@ mod tests {
             event.id()
         };
         write(&mut state, define_supervisor("boss"));
-        write(
+        let bundle = write(
             &mut state,
             create_bundle("Release", crate::item::BundleState::Open),
         );
-        let task: TaskId = write(&mut state, create("Work")).into();
+        let placed = create_placed("Work", Some(bundle.into()), &[]);
+        let task: TaskId = write(&mut state, placed).into();
         let push = write(&mut state, target_moved(at(11), at(10)));
         for (policy_ms, policy) in [
             // One no version could run on changes nothing.
@@ -2268,6 +2308,12 @@ mod tests {
         }
         let merge = write(&mut state, merged_onto(task, commit(), at(12), at(11)));
         write(&mut state, moved(task, TaskState::Done));
+        write(&mut state, comment(BundleId::from(bundle), "shipped"));
+        write(
+            &mut state,
+            bundle_moved(bundle.into(), crate::item::BundleState::Done),
+        );
+        write(&mut state, archive(BundleId::from(bundle)));
 
         let resigned = Export::read(lines)
             .unwrap()
@@ -2286,6 +2332,13 @@ mod tests {
         let work = by_title(&state, "Work");
         assert_eq!(work.latest_merge().unwrap().target, branch("release"));
         assert_eq!(work.own_target(), None);
+        let new_bundle = BundleId::from(resigned.event(bundle).unwrap());
+        assert_eq!(work.bundle(), Some(new_bundle));
+        let release = state.bundle(new_bundle).unwrap();
+        assert_eq!(release.target(), None);
+        assert_eq!(release.state(), crate::item::BundleState::Done);
+        assert_eq!(release.item().comments().len(), 1);
+        assert!(release.item().archived_at().is_some());
         let (_, boss) = state.agents().next().unwrap();
         assert_eq!(
             boss.roles.iter().collect::<Vec<_>>(),
@@ -2308,6 +2361,73 @@ mod tests {
         );
         let error = compare(&old, &new, &BTreeMap::new(), &[]).unwrap_err();
         assert!(matches!(error, ResignError::Mismatch(_)), "{error}");
+    }
+
+    #[test]
+    fn the_comparison_names_what_differs_of_a_bundle_or_of_the_place_of_a_task() {
+        use crate::item::BundleState;
+        let fixture = Fixture::new(1);
+        let mut old = fixture.state();
+        let mut write = |at, body| fixture.apply(&mut old, 0, at, body).id();
+        let bundle = BundleId::from(write(2_000, create_bundle("Release", BundleState::Open)));
+        let other = BundleId::from(write(3_000, create_bundle("Later", BundleState::Open)));
+        let task = TaskId::from(write(4_000, create_placed("Work", Some(bundle), &[])));
+        let compared = |body| {
+            let mut new = old.clone();
+            let id = fixture.apply(&mut new, 0, 30_000, body).id();
+            (id, compare(&old, &new, &BTreeMap::new(), &[]))
+        };
+        let of_bundle = |change| edit_bundle(bundle, change);
+        for (field, body) in [
+            ("title", of_bundle(BundleChange::Title("Other".into()))),
+            ("body", of_bundle(BundleChange::Body("Other".into()))),
+            (
+                "priority",
+                of_bundle(BundleChange::Priority(Some(Priority::P0))),
+            ),
+            (
+                "target",
+                of_bundle(BundleChange::Target(Some(branch("release")))),
+            ),
+            ("state", bundle_moved(bundle, BundleState::Done)),
+            ("comments", comment(bundle, "more")),
+            ("archived", archive(bundle)),
+        ] {
+            let error = compared(body).1.unwrap_err().to_string();
+            let named = format!("the {field} of bundle {bundle} is ");
+            assert!(error.contains(&named), "{field}: {error}");
+        }
+        for (field, body) in [
+            ("bundle", put_in_bundle(task, Some(other))),
+            ("bundle", put_in_bundle(task, None)),
+            (
+                "target",
+                edit(task, Change::Target(Some(branch("release")))),
+            ),
+        ] {
+            let error = compared(body).1.unwrap_err().to_string();
+            let named = format!("the {field} of task {task} is ");
+            assert!(error.contains(&named), "{field}: {error}");
+        }
+
+        let (added, result) = compared(create_bundle("More", BundleState::Open));
+        let added = BundleId::from(added);
+        let error = result.unwrap_err().to_string();
+        let named = format!("bundle {added} is not in the export");
+        assert!(error.contains(&named), "{error}");
+        let empty = fixture.state();
+        let mut only_bundle = empty.clone();
+        let lost = fixture.apply(
+            &mut only_bundle,
+            0,
+            2_000,
+            create_bundle("Release", BundleState::Open),
+        );
+        let error = compare(&only_bundle, &empty, &BTreeMap::new(), &[])
+            .unwrap_err()
+            .to_string();
+        let named = format!("bundle {} is missing", BundleId::from(lost.id()));
+        assert!(error.contains(&named), "{error}");
     }
 
     fn commit() -> CommitId {
