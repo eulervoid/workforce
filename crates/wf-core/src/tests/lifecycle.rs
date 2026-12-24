@@ -1293,7 +1293,7 @@ fn a_submission_with_something_untold_says_what_it_is() {
 }
 
 #[test]
-fn a_work_session_with_an_open_blocker_is_told_to_stop_until_it_is_resolved() {
+fn a_work_session_with_an_open_blocker_is_told_to_wait_or_to_resolve_it() {
     use crate::brief::{during_turn_text, untold_at_submit};
     let mut scene = Scene::new();
     let mut texts = Texts(Default::default());
@@ -1308,17 +1308,21 @@ fn a_work_session_with_an_open_blocker_is_told_to_stop_until_it_is_resolved() {
     let refused = untold_at_submit(&scene.state, session, &untold, &texts);
     for text in [&during, &refused] {
         assert!(text.contains(question), "{text}");
-        assert!(text.contains("End your turn now"), "{text}");
+        assert!(text.contains("end your turn now"), "{text}");
+        assert!(
+            text.contains(&format!("--resolve {}", asked.short())),
+            "{text}"
+        );
         assert!(!text.contains("go on with your work"), "{text}");
         assert!(!text.contains("submit again"), "{text}");
     }
     told.extend(untold.told());
 
-    // A comment that leaves the blocker open does not let the work go on.
+    // A comment that leaves the blocker open changes nothing about it.
     scene.say(&mut texts, comment(task, "looking"), "looking");
     let untold = scene.state.untold(session, &told);
     let during = during_turn_text(&scene.state, session, &untold, &texts).unwrap();
-    assert!(during.contains("End your turn now"), "{during}");
+    assert!(during.contains("end your turn now"), "{during}");
     told.extend(untold.told());
 
     scene.say(&mut texts, resolving(task, "yes", &[asked]), "yes");
@@ -1327,6 +1331,28 @@ fn a_work_session_with_an_open_blocker_is_told_to_stop_until_it_is_resolved() {
     assert!(during.contains("Your turn goes on"), "{during}");
     let refused = untold_at_submit(&scene.state, session, &untold, &texts);
     assert!(refused.contains("submit again"), "{refused}");
+}
+
+#[test]
+fn a_submission_waits_for_the_blockers_of_agents_and_principals_but_not_of_the_daemon() {
+    use crate::brief::untold_at_submit;
+    let mut scene = Scene::new();
+    let mut texts = Texts(Default::default());
+    let task = scene.item(create("work"));
+    let session = scene.start(task);
+
+    scene.apply_by_daemon(blocker(task, "main itself fails `clippy`"));
+    assert!(scene.state.blockers_of_submission(session).is_empty());
+    let told = scene.state.told_in_brief(session);
+    scene.say(&mut texts, comment(task, "a hint"), "a hint");
+    let untold = scene.state.untold(session, &told);
+    let refused = untold_at_submit(&scene.state, session, &untold, &texts);
+    assert!(refused.contains("submit again"), "{refused}");
+
+    let asked = scene.say(&mut texts, blocker(task, "which one?"), "which one?");
+    assert_eq!(scene.state.blockers_of_submission(session), [asked]);
+    scene.say(&mut texts, resolving(task, "this", &[asked]), "this");
+    assert!(scene.state.blockers_of_submission(session).is_empty());
 }
 
 #[test]

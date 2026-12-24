@@ -29,8 +29,8 @@ use super::resume::AgentSessionRecord;
 use super::snapshots::SnapshotPoint;
 use super::start::sandboxed;
 use super::{
-    Begin, CANCEL_GRACE, Continued, End, GRACE, Run, SILENCE_LIMIT, START_TIMEOUT, SetUp, Stop,
-    blocking,
+    Begin, CANCEL_GRACE, Continued, End, GRACE, Run, SILENCE_LIMIT, START_TIMEOUT, SessionError,
+    SetUp, Stop, blocking,
 };
 use crate::faults::Faults;
 use crate::proto::EndAnswer;
@@ -931,6 +931,14 @@ async fn end_submitted(
         // submission.
         Ok(EndAnswer::Untold { told }) => Submitted::WentOn(Prompt::plain(told)),
         Ok(EndAnswer::Checking { .. }) => Submitted::Checking,
+        // The agent asked after it submitted. To submit again at once would be refused too.
+        Err(error @ SessionError::OpenBlockers { .. }) => {
+            Submitted::WentOn(Prompt::plain(format!(
+                "Your submission passed its checks, but was not sent to review: {}\nThe checks do \
+                 not run again on the same work.",
+                crate::explain(&error)
+            )))
+        }
         Err(error) => {
             daemon.submissions.went_on(run.session);
             Submitted::WentOn(Prompt::plain(format!(

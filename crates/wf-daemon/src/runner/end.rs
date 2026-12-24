@@ -336,6 +336,16 @@ impl Daemon {
             self.submissions.went_on(session);
             return Ok(EndAnswer::Untold { told: untold.text });
         }
+        // After what is untold, so that the agent reads a blocker it was not told of. Not a rule of
+        // `check_policy`: a blocker written while the end is would refuse it halfway, with the
+        // item moved already. The merge waits for that one.
+        if let SessionEnd::Finish(Finish::Submit { .. }) = &end {
+            let blockers = state.blockers_of_submission(session);
+            if !blockers.is_empty() {
+                self.submissions.went_on(session);
+                return Err(SessionError::OpenBlockers { item, blockers });
+            }
+        }
         // The checks of the policy run on the submission before anyone reviews it.
         if let (SessionEnd::Finish(finish @ Finish::Submit { .. }), Some(commit)) = (&end, head)
             && !self.submission_checked(session, commit)

@@ -230,7 +230,6 @@ they hold against an agent in its sandbox, though not against members. An agent 
   `DraftRead`);
 * start a session (`SessionStarted`), end another session, or write what only the daemon does:
   `Merged`, `TargetMoved`, `MergeClaimed`, `CheckRun`, `SessionUsage` and `SessionTime`;
-* resolve a blocker its own session wrote;
 * lower the review level of an item its agent worked on (an agent with the `supervise` role may),
   change a recovery level, or give a new item one;
 * move its item to `done` (it submits), or open an item a live work session holds;
@@ -1176,8 +1175,9 @@ itself, and one thing twice only after a crash (What was told, below).
 In ACP v2 a session that works is told **during its turn**, as soon as it is written: v2 takes a
 further prompt while a turn runs (section 12). The prompt says that it came just now, while the
 agent works, and what was written, then that the turn goes on; or, to a work session whose task has
-an open blocker (its own question, say, that a supervisor escalated), that it must not go on or
-submit but end its turn, which parks it until no blocker is open. One such prompt is underway at a
+an open blocker (its own question, say, that a supervisor escalated), that it ends its turn
+if the work has to wait for the answer, which parks it until no blocker is open, or resolves the
+blocker itself. One such prompt is underway at a
 time; what is written before the agent answers it is told in the next one. A session whose agent is
 done but waits on its background work is told the same way. Nothing is told during the turn
 
@@ -1204,9 +1204,17 @@ turn that does the work and submits, the common case, would otherwise never hear
 * **`wf work submit` is refused** while something is untold, before any check runs. The refusal
   says what, as a prompt would, and counts as told: the agent read the output of its own command.
   It changes the work, or submits again as it is; while its task has an open blocker, the refusal
-  tells it to end its turn instead, as the prompt during a turn does. While a prompt that tells it
+  tells it to wait or to resolve the blocker, as the prompt during a turn does. While a prompt that tells it
   is underway, the refusal says only that, so that nothing is told twice: the agent reads the
   prompt, then submits again.
+* **It is refused too while a blocker is open**, before any check runs, and the refusal names how
+  to go on: the agent ends its turn and parks until the answer comes, or it resolves the blocker
+  itself and says why, as any session may, and submits again. If it asked while the checks ran, it
+  is prompted with the refusal once they pass, and they do not run again on the same work. The daemon's
+  own blockers refuse nothing (`State::blockers_of_submission`): one for a check that fails by
+  another fault than the work's is for the merge to wait for (section 10), and one for checks that
+  failed too often is followed by the same checks when the work is submitted again. A blocker that
+  arrives as the session ends does not undo the submission; the merge waits for it.
 * **When the checks pass**, the session's task looks once more before it ends the session. If
   something was written while they ran, the session is prompted with it instead of ending, and
   submits again (which runs no check on the same work again) or changes the work, or ends its turn
@@ -1648,7 +1656,8 @@ request says why.
   log's path, also written as one change request by `@daemon` for the run, which the session resolves
   before it submits again. When all pass, the session ends `Submitted` as the agent said and the
   task moves to review, unless something was written for it meanwhile (What a session is told,
-  section 9): then it is prompted with that, and a new submission of the same commit runs no check. A submission with open change requests is refused before anything runs; a
+  section 9): then it is prompted with that, and a new submission of the same commit runs no check. A submission with open change requests, or with an open blocker that the daemon did
+  not write (section 9), is refused before anything runs; a
   new submission while the checks run is refused; stopping the session stops them. A daemon that
   restarts loses the run, and the resumed session submits again.
 * **At the merge** checks that passed at submission on the same tree do not run again; they run again
@@ -2095,7 +2104,7 @@ Both stay **open** until a later comment resolves them.
 
 | Kind | Says | While open | Goes to |
 |---|---|---|---|
-| **Blocker** | the work cannot start or go on until someone answers or acts | the item is not ready; a work session on it parks | the first principal or agent it mentions; else a supervisor; else the writer's principal |
+| **Blocker** | the work cannot start or go on until someone answers or acts | the item is not ready; a work session on it parks, and its `wf work submit` is refused, but for the daemon's own blockers (section 9) | the first principal or agent it mentions; else a supervisor; else the writer's principal |
 | **Change request** | something the work must do before it is submitted | `wf work submit` is refused, and so is `Approve`, but for the cases in section 10 (Review) | whoever works on the item next; the brief lists it |
 
 * An agent asks by writing a blocker on its own item and ending its turn; its session parks and
@@ -2109,7 +2118,8 @@ Both stay **open** until a later comment resolves them.
 * Stopping a session leaves a blocker on its item that mentions the principal who stopped it, and
   resolving it lets the item go on (section 9).
 * **Resolving:** any comment can resolve open blockers and change requests of its item, including a
-  blocker or change request (an escalation), and may have empty text. `--resolve-blockers` and
+  blocker or change request (an escalation), and may have empty text. An agent may resolve any
+  blocker, its own too: a blocker informs, and nothing keeps an agent that has the answer waiting. `--resolve-blockers` and
   `--resolve-change-requests` expand to the ids open when the command runs, and the event stores those,
   so a blocker written concurrently elsewhere is never resolved by a reply that did not see it.
   Resolution is grow-only; a resolution someone does not accept gets a new comment.

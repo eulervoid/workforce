@@ -256,7 +256,8 @@ interrupts what the agent does: the agent reads it at its next opportunity, such
 calls. Nothing you write is lost on a session that submits: `wf work submit` is refused while
 something is untold and prints it, and when the checks pass the session is prompted with what came
 while they ran instead of ending. It then submits again, which runs no check twice on the same work,
-or changes the work.
+or changes the work. It is refused as well while a blocker of yours or of an agent is open: the
+agent waits for the answer, or resolves the blocker itself and says why, then submits.
 
 When submitted work comes back, the next session by the same agent on the same machine goes on in the
 conversation that did the work, if the provider still has it in its prompt cache: it is told that the
