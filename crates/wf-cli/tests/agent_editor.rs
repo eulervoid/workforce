@@ -1,0 +1,118 @@
+//! Agents are added and edited as drafts in `$EDITOR`, from the commands and the dashboard.
+
+use serde_json::Value;
+
+mod common;
+
+use common::terminal::{AtTerminal, skip_without_terminal};
+use common::{BackgroundDaemon, Sandbox};
+
+/// A workforce with the agent `coder`, whose daemon runs, so that others can write while an editor
+/// is open.
+fn with_coder(sandbox: &Sandbox) -> BackgroundDaemon<'_> {
+    sandbox.run(&["init", "--name", "demo"]);
+    sandbox.run(&["agent", "add", "coder", "--harness", "claude-code"]);
+    let daemon = BackgroundDaemon(sandbox);
+    sandbox.json(&["daemon", "start", "--no-network"]);
+    daemon
+}
+
+/// `wf` with `args` in a terminal, with an editor that shows the draft, and applies the `sed`
+/// expression typed to it.
+fn at_terminal(sandbox: &Sandbox, args: &[&str]) -> AtTerminal {
+    let editor = sandbox.root.path().join("editor");
+    std::fs::write(
+        &editor,
+        "echo editing\n\
+         /bin/cat \"$1\"\n\
+         read -r line\n\
+         /usr/bin/sed \"$line\" \"$1\" > \"$1.new\"\n\
+         /bin/cat \"$1.new\" > \"$1\"\n\
+         /bin/rm \"$1.new\"\n",
+    )
+    .unwrap();
+    let mut command = sandbox.command(args);
+    command.env("VISUAL", format!("/bin/sh '{}'", editor.display()));
+    AtTerminal::spawn(command)
+}
+
+fn agent(sandbox: &Sandbox, name: &str) -> Value {
+    let agents = sandbox.json(&["agent", "list"]);
+    let label = format!("@ada/{name}");
+    let mut agents = agents.as_array().unwrap().iter();
+    let found = agents.find(|agent| agent["id"] == label.as_str());
+    found.unwrap_or_else(|| panic!("no {label}")).clone()
+}
+
+fn events(sandbox: &Sandbox) -> usize {
+    sandbox.json(&["log"]).as_array().unwrap().len()
+}
+
+#[test]
+fn an_edit_in_the_editor_leaves_what_was_edited_elsewhere_meanwhile() {
+    if skip_without_terminal() {
+        return;
+    }
+    let sandbox = Sandbox::new();
+    let _daemon = with_coder(&sandbox);
+    let mut edit = at_terminal(&sandbox, &["agent", "edit", "coder"]);
+    let shown = edit.wait_for("park_timeout = \"2h\"");
+    assert!(!shown.contains("name ="), "{shown}");
+    sandbox.run(&["agent", "edit", "coder", "--model", "deep"]);
+    edit.press("s/nudges = 3/nudges = 5/\n");
+    edit.wait_for("updated agent coder");
+    assert!(edit.wait().success());
+    let coder = agent(&sandbox, "coder");
+    assert_eq!(coder["model"], "deep");
+    assert_eq!(coder["nudges"], 5);
+}
+
+#[test]
+fn an_edit_that_changes_nothing_writes_no_event() {
+    if skip_without_terminal() {
+        return;
+    }
+    let sandbox = Sandbox::new();
+    let _daemon = with_coder(&sandbox);
+    let before = events(&sandbox);
+    let mut edit = at_terminal(&sandbox, &["agent", "edit", "coder"]);
+    edit.wait_for("park_timeout");
+    edit.press("\n");
+    edit.wait_for("nothing changed");
+    assert!(edit.wait().success());
+    let error = sandbox.fail(&["agent", "edit", "coder"]);
+    assert!(error.contains("nothing to change"), "{error}");
+    assert_eq!(events(&sandbox), before);
+}
+
+#[test]
+fn an_agent_is_added_in_the_editor_from_the_flags_given() {
+    if skip_without_terminal() {
+        return;
+    }
+    let sandbox = Sandbox::new();
+    let _daemon = with_coder(&sandbox);
+    let error = sandbox.fail(&["agent", "add", "grace"]);
+    assert!(error.contains("missing --harness"), "{error}");
+    let before = events(&sandbox);
+    let args = ["agent", "add", "grace", "--capability", "rust"];
+    let mut untouched = at_terminal(&sandbox, &args);
+    untouched.wait_for("park_timeout");
+    untouched.press("\n");
+    untouched.wait_for("nothing created");
+    assert!(untouched.wait().success());
+    assert_eq!(events(&sandbox), before);
+
+    // What the draft refuses comes back with the reason.
+    let mut add = at_terminal(&sandbox, &args);
+    add.wait_for("capabilities = [\"rust\"]");
+    add.press("s/harness = \"\"/harness = \"claud-code\"/\n");
+    add.wait_for("wf-error: this machine cannot start the harness `claud-code`");
+    add.press("s/claud-code/claude-code/; s/manual\"/auto\"/\n");
+    add.wait_for("defined agent grace; this device runs it");
+    assert!(add.wait().success());
+    let grace = agent(&sandbox, "grace");
+    assert_eq!(grace["harness"], "claude-code");
+    assert_eq!(grace["start"], "auto");
+    assert_eq!(grace["capabilities"], serde_json::json!(["rust"]));
+}

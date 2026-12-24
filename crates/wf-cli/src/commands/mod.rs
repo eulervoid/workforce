@@ -241,7 +241,7 @@ pub fn run(cli: Cli, data: DataDir, cwd: &Path) -> anyhow::Result<()> {
         Command::Inbox {
             command: Some(InboxCommand::Read { items }),
         } => inbox_read(json, &mut open(json, movable, data, cwd)?, &items),
-        Command::Agent(command) => agent(json, command, &mut open(json, movable, data, cwd)?),
+        Command::Agent(command) => agent(json, mode, command, &mut open(json, movable, data, cwd)?),
         Command::Task(command) => task(json, mode, command, &mut open(json, movable, data, cwd)?),
         Command::Bundle(command) => {
             bundle(json, mode, command, &mut open(json, movable, data, cwd)?)
