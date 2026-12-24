@@ -93,7 +93,8 @@ wf CLI, dashboard, agents ──unix socket──► wf daemon (one per machine,
 **The daemon owns the store when it runs.** redb is single-process. The CLI reads and writes through
 a `Workspace`, which asks the daemon or, when none runs, opens the store itself. In the daemon one
 storage task owns each store and takes writes over a channel. Agents and the dashboard need the
-daemon. The CLI fetches the whole folded `State` per command, the dashboard twice a second. The
+daemon. The CLI fetches the whole folded `State` per command; the dashboard asks for new events twice
+a second, and for the state when there are some. The
 daemon answers `Call::Events { from }` with a page of the log from a position, which the dashboard
 polls with. The state grows with the log past what one frame holds, so it is sent in as many frames
 as it needs. *Planned:* when folding the whole `State` grows too slow, a local fold cache on top of
@@ -206,7 +207,8 @@ and agents, and a pid only says where a process started (`setsid`, double forks 
 it). The token puts the boundary where the keys already have it: in the sandbox. An agent without
 one can read the token, as it can read the keys.
 
-Without a daemon the CLI opens the store itself and takes the actor from `WF_SESSION`, unchecked.
+Without a daemon the CLI opens the store itself and takes the actor from `WF_SESSION`, unchecked. With
+`WF_SESSION_TOKEN` set, as in a session, it fails instead (section 13, Environment).
 
 ### Roles and guards
 
@@ -321,7 +323,7 @@ received bytes (the decoder does not insist on minimal varints).
 | integers | varints |
 | strings, bytes, `Vec`, `BTreeMap`, `BTreeSet` | varint length, then elements; maps and sets in key order; hash maps are never encoded |
 | `Option<T>` | `0` or `1`, then `T` |
-| enums | varint variant index, then fields; variants are append-only |
+| enums | varint variant index, then fields; variants are append-only. `TaskState` and `BundleState` are their name, a string |
 | ids (`EventId`, `WorkforceId`, `ItemId`, `TaskId`, `BundleId`, `SessionId`, `CommentId`) | 32-byte BLAKE3 hash, length-prefixed; shown as lowercase base32 |
 | `PrincipalKey`, `DeviceKey` | 32 bytes, length-prefixed, not checked as curve points (a bad point never verifies) |
 | `Signature` | 64 bytes, no prefix |
@@ -348,7 +350,7 @@ statement cannot be replayed into another workforce; an invite proof covers `wf/
 | 6 | `DeviceBound` | `invite: EventId`, `proof` by the invite key |
 | 7 | `DeviceProfile` | `name`, `hardware` (requirements in one string, comma or space separated), `agents: {agent → max_sessions}`, `max_sessions` |
 | 8 | `ForkAnnounced` | `Signed<ForkAnnounced>`: `to: WorkforceId`, `members` |
-| 9 | `TaskCreated` | `title`, `body`, `priority`, `labels`, `requires`, `review`, `recovery`, `bundle: Option<BundleId>`, `depends_on: Vec<TaskId>`, `target: Option<BranchName>`, `state` (*was `TaskCreated` with `item_type` and without `recovery`, M2.4; without `bundle` and `depends_on` before event version 5; with a `lane` before event version 6; without `target` before event version 7*) |
+| 9 | `TaskCreated` | `title`, `body`, `priority`, `labels`, `requires`, `review`, `recovery`, `bundle: Option<BundleId>`, `depends_on: Vec<TaskId>`, `target: Option<BranchName>`, `state` (*was `ItemCreated` with `item_type` and without `recovery`, M2.4; without `bundle` and `depends_on` before event version 5; with a `lane` before event version 6; without `target` before event version 7*) |
 | 10 | `TaskEdited` | `task`, `changes`: `Title`, `Body`, `Priority`, `Labels`, `Requires` (set changes), `ReviewLevel`, `StepDone{step, done}`, `RecoveryLevel`, `Bundle(Option<BundleId>)`, `Target(Option<BranchName>)` |
 | 11 | `TaskMoved` | `task`, `to: TaskState`, `by_session: Option<SessionId>`, `because: Option<CommentId>` |
 | 12 | `TaskLinked` | `task`, `depends_on: SetChange<TaskId>` |
@@ -477,7 +479,8 @@ module, deleted once no log of the older version is left. It writes a new workfo
 A rule is safe for peers to enforce only if its answer cannot depend on arrival order. So rules come
 in two kinds.
 
-**Admission** (`State::receive`, every peer; depends only on the event's causal past): version;
+**Admission** (`State::receive`, every peer; depends only on the event's causal past): version; at
+most 1 MiB, encoded;
 device signature; workforce; all parents known; `prev` is the author's `seq - 1`; `hlc` above every
 parent's and neither part at its maximum; the author is a bound device and the actor belongs to its
 principal (a `DeviceBound` as the author's first event, with its invite among its deps and a valid
@@ -490,8 +493,13 @@ past; a `PolicySet`
 or `WorkforceRenamed` names the `hlc` of its own event, and a `WorkforceRenamed` a name that is not
 blank; genesis is signed by its founder from a founder device, with unique principals, handles and
 devices; referenced items, sessions and agents exist; the bundle and the dependencies a
-`TaskCreated` names are in the event's causal past; a `SessionUsage` is of a session of the
-actor's principal; no item links to itself; the comments a `Commented` resolves and the one a
+`TaskCreated` names are in the event's causal past; a `SessionUsage` or `SessionTime` is of a session
+of the actor's principal; a `SessionEnded` is by the device of the session, or a takeover by a daemon
+of the same principal (`LeaseExpired`, section 9); a `head` is named only by a work session, from its
+own device, at its end or in a comment on its task; a `CheckRun` at submission names a session of its
+task; only a principal writes a `BundleMoved`, and a comment on a bundle is plain; a hold on a device
+is placed and lifted by the device's principal, and the hold a `HoldLifted` lifts is in the event's
+causal past; no item links to itself; the comments a `Commented` resolves and the one a
 `MentionsRead` reads up to are in the event's causal past, and so is the item of a `DraftRead`, which
 only a principal writes.
 
@@ -508,7 +516,8 @@ only a principal writes.
   follows it is admitted, but what it says is left out of the state. `wf status` flags it with the
   reason. Only a refused genesis, refused history that a fork still needs, or an event of another
   workforce keeps the store from opening.
-* Events with missing parents wait in a **pending set** (at most 10,000, including events waiting
+* Events with missing parents wait in a **pending set** (at most 10,000, of them 64 that bind a device
+  or a member, including events waiting
   on a fork's history, which first need a bound device of their actor's principal, or a
   `DeviceBound` or `MemberJoined` at `seq` 1; a device bound only later is refused, and sync offers its events again once
   the history is complete; history events need consistent `seq`/`prev`) and are applied when their parents arrive. Any arrival order and duplication
@@ -516,7 +525,7 @@ only a principal writes.
 
 **Authoring checks** (`check_policy` and `check_actor`, run by the author before signing; peers do
 not repeat them, because a concurrent policy change would make acceptance order-dependent): the guards
-of section 5; a new item starts `open` or as a draft, with a priority; the levels exist; no
+of section 5; a new item starts `open` or as a draft, a task with a priority; the levels exist; no
 dependency cycle and no dependency between tasks with different targets; the target of a task that
 work has begun on stays (section 8, Target); archive only from `done` or `cancelled`; verdict rules (section 10), including what
 a verdict records of the round limit. The fold keeps whatever a peer wrote.
@@ -532,7 +541,8 @@ a verdict records of the round limit. The fold keeps whatever a peer wrote.
   in the log. Resolving is grow-only, so concurrent resolutions converge. `#refs` and `@mentions` are
   resolved at query time, since resolution depends on what is known.
 * Each target branch has a chain of its own, of the moves and merges that name it (section 10).
-* Handles come from genesis seeds; a device bound twice resolves to its earliest `DeviceBound`.
+* Handles come from the genesis seeds, and that of a member who joined later from the invite of its
+  earliest `MemberJoined`; a device bound twice resolves to its earliest `DeviceBound`.
 * The workforce's name is a last-writer-wins register: the latest by stamp, from the genesis or a
   `WorkforceRenamed`, so concurrent renames converge.
 * What a session used is a last-writer-wins register per session: the latest `SessionUsage` by
@@ -593,8 +603,8 @@ A fork is a **new genesis that points at a frozen point of the parent's history*
   the seed lists the old key as `previous`.
 * Any member that holds the principal key on the machine can fork and becomes the founder. An owner
   forking without `--new-principal` writes `ForkAnnounced{to, members}` in the old workforce. Devices
-  follow by hand: `wf fork accept <id>` fetches the history from the kept devices, then rewrites
-  `.workforce.toml`.
+  follow by hand: `wf fork accept <id>` fetches the fork from the devices of the kept members, takes the
+  old history from this machine's own store when it has it, then rewrites `.workforce.toml`.
 
 *Planned:* following a fork automatically once a fork is not a security event; asking first for
 non-owner forks; archiving the old workforce locally; importing a fork from an export.
@@ -947,7 +957,7 @@ hold keeps the items until `wf resume`.
 session its step of the submitted commit, a supervise session the task's open blockers, a diagnose
 session the task's diagnosis (`wf-core::claims`). Its `SessionStarted` is the claim; no other
 event is written for it. Of two live claims on the same thing, the earliest by `(hlc, EventId)`
-holds it. Starts take a per-task lock and refuse what a live session already claims. A session is
+holds it. Starts take a lock per task and role (for a review, per commit and step) and refuse what a live session already claims. A session is
 live until its `SessionEnded`, so liveness is read from the log alone, the same on every device.
 
 **Leases.** Across devices nothing coordinates a start. Two devices that claim one thing before they
@@ -1002,13 +1012,14 @@ commits. Then, for each agent with `start = auto` and a free slot, it starts the
 following that its roles include and no hold covers (Holds, below); a blocker that mentions the
 agent needs no role:
 
-1. a **review** of a task waiting on a step the agent can take: its capabilities meet the step's
+1. a **review** of a task waiting on a step the agent can take: its capabilities and the device's hardware meet the step's
    `requires`, it never worked on the task, and no live review session holds the step. The steps of
    an entry that run at once are started one session each, on as many agents and devices as have a
    slot; an agent that gave a verdict on the commit is not offered the task again;
 2. a **supervise** session for a blocker waiting on the agent (section 11), on a task it never
    worked on and without a live supervise session;
-3. a **diagnose** session for a task whose recovery level asks for one the agent can take;
+3. a **diagnose** session for a task whose recovery level asks for one whose `requires` the agent and device
+   meet;
 4. a **work** session on the first ready task whose `requires` the agent and device meet, in
    dispatch order.
 
@@ -1020,7 +1031,7 @@ retried for that task and agent for 10 minutes.
 Priority first (`P0` first, none last): that of the task's bundle, then the task's own (Bundles,
 section 8); within a priority: work sent back by review with change
 requests still open, then other started work, then work never started; within each, fewer unchecked
-steps first (more checked steps first when equal), then oldest, then id. A plain sort key, no weights.
+steps first (for other started work, more checked steps first when equal), then oldest, then id. A plain sort key, no weights.
 `wf task list --ready` keeps its own order; `--for <agent>` applies the dispatcher's filter.
 
 `wf session start <task> [--agent] [--step <name>]` starts a session by hand, for any agent (by
@@ -1361,7 +1372,8 @@ conversation too.
   checkout, and the dashboard when the standing it shows changes, fast-forwards the checkout's branch,
   with `git merge --ff-only` when it is checked out (which refuses to touch uncommitted changes), and
   otherwise by a fetch into the branch, which only fast-forwards and refuses a branch another worktree
-  has checked out or is rebasing. Ahead: `wf task add`, `wf task open`, `wf session start`, and the
+  has checked out or is rebasing. Ahead: `wf task add`, `wf task open`, `wf bundle open`, `wf task edit`
+  and `wf bundle edit` with `--target`, `wf session start`, and the
   dashboard when it starts or opens a task, push it to `<wf>/git`, unforced, which the daemon writes
   as `TargetMoved` like any push; a target in use that `<wf>/git` and the log lack is pushed as a new
   branch. Either keeps `wf/<target>` in step and is said in one line
@@ -2013,7 +2025,7 @@ Every move of a target names the branch and the tip it moved from, so every devi
 * An agent commits as itself: the daemon sets `GIT_AUTHOR_NAME` and `GIT_COMMITTER_NAME` to
   `@principal/agent`, with the email of the git config. `SessionEnded` says which session made a
   commit. With `[commits] attribution = "principal"` in the policy, name and email of authors and
-  committers are those of the git config of `<wf>/git`; a session does not start without them.
+  committers are those of the git config of `<wf>/git`; a work session does not start without them.
 * The commits the daemon makes, merges and squashed ones, and its replays have the committer the git
   config names, whatever the environment the daemon was started in says.
 * Agents commit unsigned by default (`[commits] agent_signing`), so they never wait for a key the
@@ -2028,7 +2040,8 @@ Every move of a target names the branch and the tip it moved from, so every devi
 * The signature of a device names the workforce, so `device` conflicts with `attribution =
   "principal"`. `wf policy edit` and `apply` refuse such a policy on a machine that signs so; on
   another, which the one who sets the policy cannot see, approved work is not merged and waits in
-  `wf inbox` as `cannot_merge`, with what to change. Neither is ignored.
+  `wf inbox` as `cannot_merge`, with what to change (in merge mode `origin` only with `landing =
+  "squash"`, as the daemon signs nothing there otherwise). Neither is ignored.
 * A squashed commit and replayed ones are signed as merges are. Commits the target is fast-forwarded to
   stay as the agent made them.
 * *Planned:* a signing key per session, readable only by its sandbox, with its public key in
@@ -2067,7 +2080,7 @@ Both stay **open** until a later comment resolves them.
 | Kind | Says | While open | Goes to |
 |---|---|---|---|
 | **Blocker** | the work cannot start or go on until someone answers or acts | the item is not ready; a work session on it parks | the first principal or agent it mentions; else a supervisor; else the writer's principal |
-| **Change request** | something the work must do before it is submitted | `wf work submit` and `Approve` are refused | whoever works on the item next; the brief lists it |
+| **Change request** | something the work must do before it is submitted | `wf work submit` is refused, and so is `Approve`, but for the cases in section 10 (Review) | whoever works on the item next; the brief lists it |
 
 * An agent asks by writing a blocker on its own item and ending its turn; its session parks and
   continues, with what was written meanwhile, once the blocker is resolved. The same holds for waits
@@ -2335,7 +2348,8 @@ daemon has found it again or it is over. A fault of the machine itself, which ev
 is announced by one of them.
 
 An origin or forge that cannot be reached is announced only once that has lasted 5 minutes: both are
-tried again every minute, and a short network drop is not worth a notification. While the machine
+tried again every minute, and a short network drop is not worth a notification. A missing target is
+announced after 1 minute, as it may still be on its way from another device or the origin. While the machine
 config cannot be read, the daemon uses the command it last read; if it has read none since it
 started, its log says that it cannot tell. A command that fails or takes over 20 s is logged and
 stopped.
@@ -2393,7 +2407,7 @@ absolute paths, written anew for each run:
 |---|---|
 | `directory` | the session's directory (its own repository, whole: `.git` included), writable |
 | `write` | writable too: the directory of the session's harness in wf's data directory |
-| `read` | readable: `<data>/bin`, the git objects the repository borrows, git's global config, and the log the output of a check goes to |
+| `read` | readable: `<data>/bin`, the git objects the repository borrows, git's global config, the log the output of a check or of `[prepare]` goes to, and for `[prepare]` the check worktree |
 | `deny.read_write` | neither read nor written, whatever the principal allows: the device key, principal keys, the principal token and the directory of the machine config, with which an agent could sign as the device or the principal, have the daemon act for the principal, or turn its sandbox off |
 | `deny.write` | not written: the sandbox script wherever it is, and git's global config, with which git would run the agent's code outside the sandbox |
 | `sockets` | the daemon's socket |
@@ -2404,7 +2418,8 @@ beside the access file. A process that has the variable is in a sandbox, by whic
 more skip themselves.
 
 **The probe.** Before anything runs in a command, and again when its words, the contents of the files
-among them or the harness changed, the daemon runs `wf sandbox probe-inside` through it. It has to
+among them or the harness changed, the daemon runs `wf sandbox probe-inside` through it, as `wf sandbox
+check` does when asked. It has to
 write its directory and its harness's, connect to the daemon, `fstat` its output (without which Python
 prints nothing and Node aborts), have the output arrive in a log and its exit code come back; it must
 not read a file in `<data>/keys`, write next to its directory, or connect to another Unix socket. A
@@ -2423,11 +2438,13 @@ not set up right; it does not prove that the sandbox holds.
   writable.
 * **Read:** system files, tool chains and what is allowed.
 * **Network:** model APIs, git hosts, package registries and the domains the principal adds. Tests bind
-  and reach local ports, and Unix sockets they make in the template's own `TMPDIR`, which is not the
+  and reach local ports, and Unix sockets they make in the session's directory or the template's own
+  `TMPDIR`, which is not the
   principal's, where sockets of other programs are; on macOS a local service that trusts any local caller is reachable from the
   sandbox. On Linux nono gives agents a localhost and a `/tmp` of their own where the machine lets it
   (`isolate` in the script), and otherwise ports 1024 to 65535 of the shared one.
 * **Commands:** none are denied: what holds is that no credentials are readable.
+* **GPU:** not without `gpu=yes` in the script, which also opens the graphics driver to agents.
 
 **Harnesses.** The harness wf starts in a sandbox command keeps its config, state and sessions in
 `<data>/harness/<harness>`, shared by the agents of the machine, through its own variable:
@@ -2484,7 +2501,9 @@ the daemon never packs or prunes it itself; the principal's own git does as it a
 
 An agent's environment is only: what wf sets (`WF_SESSION`, `WF_SESSION_TOKEN`, `WF_WORKFORCE`,
 `WF_DATA_DIR`, `WF_DAEMON_SOCKET`, `PATH` with `<data>/bin` first, `GIT_AUTHOR_NAME`, `GIT_COMMITTER_NAME`, signing
-through `GIT_CONFIG_*`, and with a sandbox command the variables that give the harness its directory); what every program expects (`HOME`, `USER`, `LOGNAME`,
+through `GIT_CONFIG_*`, and with a sandbox command `WF_SANDBOX_ACCESS` and the variables that give the
+harness its directory; with `attribution = "principal"` a work session has the principal's name and
+email in the git variables, and other sessions have neither); what every program expects (`HOME`, `USER`, `LOGNAME`,
 `SHELL`, `TMPDIR`, `LANG`, `LC_ALL`, `LC_CTYPE`, `XDG_*_HOME`); and what the machine config inherits or sets, for
 all agents or one (the agent's value wins). wf's own variables cannot be set or inherited there; the
 variables of the harness's directory can, and replace wf's, whether set or inherited (an inherited
@@ -2817,9 +2836,10 @@ wf target adopt <commit> [--target <branch>]
 wf session start [--step <name>] [--watch] | list [--live] | show | stop [--note <text>] | watch | allow | deny
 wf work brief | submit | release                            # agents, inside a session
 wf permissions test [--command <cmd>]
+wf sandbox init [--force] | check
 wf daemon start | stop | restart | status | log | run
 wf sync [--serve] | invite device | invite member <handle> | join <code> | device list | edit | allowed-signers
-wf fork [--exclude <device|@member|member key>]... [--new-principal] | fork accept <id> | fork list
+wf fork [--exclude <device|@member|member key>]... [--new-principal] [--name <name>] | fork accept <id> | fork list
 ```
 
 * **Ids** print as 6 characters of base32 for items (any unique prefix of at least 4 is accepted,
@@ -2888,7 +2908,7 @@ wf fork [--exclude <device|@member|member key>]... [--new-principal] | fork acce
   `waits_on_you` and `auto_merge_refused` (`merging: waits at origin · a review is required · <url>`), `checking_target` with `check` and
   `for_ms`), null otherwise. Without a daemon nothing merges, and there is no line.
 * **`wf task add` and `edit`** without flags open a draft in `$EDITOR`: TOML front matter between
-  `+++` fences (`title`, `priority`, `labels`, `requires`, `review`, `recovery`, `bundle`;
+  `+++` fences (`title`, `priority`, `labels`, `requires`, `review`, `recovery`, `bundle`, `target`;
   and for new tasks `depends_on` and a commented `state = "draft"`), then the body verbatim. Unknown keys are refused. State
   changes only through the verbs.
 * **`wf inbox`** lists what waits on the principal: `blocker`, `principal_review`, `recovery`, `mention` (a comment that
@@ -2930,8 +2950,9 @@ actions write the same events as the commands. Four tabs, each a list with a det
   their own, the live and parked sessions with what each is doing and how much context it used, the
   approved work in the merge (MERGE CHECKS: the check running and for how long, or the item it waits
   behind, while there is any), the open pull requests in merge mode `origin` (AT ORIGIN: what each
-  waits for and its URL; `b` opens it in the browser), and the `wf status` flags.
-* **Items:** grouped by bundle, state, priority, filtered by readiness or title. By
+  waits for and its URL; `b` opens it in the browser), the commits work waits for, the `wf status` flags,
+  and the devices with when each was last seen.
+* **Items:** grouped by bundle, state, priority, filtered by readiness, title or id, or searched in full text (`//`). By
   bundle, each bundle is a row of its own with its state, priority and progress, its members under
   it; its detail is `wf bundle show`, and the keys that move, edit and comment act on it (`n` on it
   writes a new item in it). A hold on the workforce or the device shows as a line above the tabs.
