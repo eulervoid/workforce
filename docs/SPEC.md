@@ -1350,7 +1350,8 @@ conversation too.
 ## 10. VCS, review and merge
 
 * Git only, through the `git` CLI (2.38 or later), run by `wf-vcs` alone, always with
-  `core.hooksPath=/dev/null`, `core.fsmonitor=false`, `LC_ALL=C` and no terminal prompt. Commit ids
+  `core.hooksPath=/dev/null`, `core.fsmonitor=false`, `LC_ALL=C` and no terminal prompt. Hooks from the
+  config (`hook.<name>.event`, git 2.54 or later) are off too, also the principal's own. Commit ids
   are a `vcs` enum with one variant, so jj can be added without a format change.
 * **wf's own repository.** Each device keeps a bare repository, `<wf>/git`, with only the
   targets (the policy's, and each branch that is the target of a task, below) and the task branches. Agent repositories take their alternates from it; imports, rebases, the check

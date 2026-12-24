@@ -43,7 +43,7 @@ impl GitCli {
     ///
     /// Whoever waits for it says so with [`Stoppable::ended`].
     pub fn spawn_upload_pack(&self, stoppable: &Stoppable) -> Result<Child, VcsError> {
-        let mut command = git();
+        let mut command = git(&self.repository)?;
         command
             .args(["upload-pack", "--strict"])
             .arg(&self.repository)
