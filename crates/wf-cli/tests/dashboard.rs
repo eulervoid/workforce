@@ -178,6 +178,8 @@ fn a_kept_edit_leaves_what_was_changed_elsewhere_meanwhile() {
         !screen.contents().contains("error: ")
     });
     sandbox.run(&["task", "edit", &item, "--priority", "P0"]);
+    // The kept text is saved onto an item the dashboard knows to have changed.
+    dashboard.wait_for("P0");
     dashboard.press("e");
     dashboard.wait_for("title = \"Parse eagerly\"");
     dashboard.press("\n");
