@@ -343,8 +343,6 @@ pub enum PolicyViolation {
     NotResolvable(CommentId),
     #[error("comment {} is resolved already", .0.short())]
     AlreadyResolved(CommentId),
-    #[error("a session cannot resolve a blocker it wrote; someone else has to")]
-    SessionResolvesItsOwnBlocker,
     #[error("only an owner invites a member")]
     MemberInviteByNonOwner,
     #[error("@{0} is taken: a member or an open member invite has it")]
@@ -428,7 +426,6 @@ impl PolicyViolation {
             | Self::NoLines { .. }
             | Self::NotResolvable(_)
             | Self::AlreadyResolved(_)
-            | Self::SessionResolvesItsOwnBlocker
             | Self::MemberInviteByNonOwner
             | Self::HandleTaken(_) => None,
         }
@@ -1502,22 +1499,9 @@ impl State {
                 }
             }
             EventBody::Commented(comment) => {
-                let own_blocker = self
-                    .task_id(comment.item)
-                    .and_then(|task| workforce.tasks.get(&task))
-                    .is_some_and(|item| {
-                        comment.resolves.iter().any(|resolved| {
-                            item.item().comments().get(resolved).is_some_and(|target| {
-                                target.kind == CommentKind::Blocker
-                                    && target.session() == Some(*session)
-                            })
-                        })
-                    });
                 let on_a_step_in_review =
                     comment.step.is_some() && matches!(folded.role(), SessionRole::Review { .. });
-                if own_blocker {
-                    Err(PolicyViolation::SessionResolvesItsOwnBlocker)
-                } else if on_a_step_in_review {
+                if on_a_step_in_review {
                     Err(PolicyViolation::StepInReviewComment)
                 } else {
                     Ok(())

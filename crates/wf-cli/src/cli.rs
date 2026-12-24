@@ -801,7 +801,7 @@ pub struct CommentArgs {
     /// Write the comment in `$VISUAL` or `$EDITOR`, starting from the text given.
     #[arg(long)]
     pub edit: bool,
-    /// A blocker: the work cannot start or continue until someone else resolves it.
+    /// A blocker: the work cannot start or continue until it is resolved.
     #[arg(long, conflicts_with = "request_change")]
     pub block: bool,
     /// A change request: the work has to do this before it is submitted.
