@@ -3228,6 +3228,8 @@ wf work submit
     world.machine_config("[acp]\nprotocol = \"v1\"\n");
     let item = world.wf.add(&["--title", "Told while working"]);
     let elsewhere = world.wf.add(&["--title", "Elsewhere"]);
+    let bundle = world.wf.json(&["bundle", "add", "--title", "Plan"]);
+    let bundle = bundle["id"].as_str().unwrap().to_string();
     let session = start_session(&world, &item);
     world
         .wait("the first turn", |world| {
@@ -3250,6 +3252,9 @@ wf work submit
     world
         .wf
         .run(&["comment", short(&elsewhere), "not for coder"]);
+    world
+        .wf
+        .run(&["comment", short(&bundle), "@ada/coder the plan changed too"]);
     std::fs::write(world.wf.data.join("go"), "").unwrap();
     let ended = world.ended_session().await;
     assert_eq!(ended["status"], "submitted", "{ended}");
@@ -3265,6 +3270,7 @@ wf work submit
         "): Change of plan: use humantime",
         "): @ada/coder this changes the API",
         "and you",
+        "): @ada/coder the plan changed too",
     ] {
         assert_eq!(transcript.matches(told).count(), 1, "{told}: {transcript}");
     }

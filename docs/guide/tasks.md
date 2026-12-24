@@ -231,7 +231,8 @@ before a `P2` bundle, whatever the tasks' own priorities, which order the tasks 
 without a bundle counts its own priority for both.
 
 A comment on a bundle is plain: blockers, change requests and steps are about work, which happens on
-its tasks. Mentions in it wait in the inbox as on a task.
+its tasks. Mentions in it work as on a task: yours wait in the inbox, those of an agent or a session
+are told to it.
 
 ## Comments
 
@@ -248,8 +249,8 @@ is shown next to each comment.
 
 Comments reach the sessions they are for while they work: at once if the harness speaks ACP v2, as
 `claude-code` does, else at the end of their current turn. A session is told every comment on its
-task, and every comment elsewhere that mentions its agent (`@ada/coder`) or the session itself
-(`@ada/coder/s4k2`). So a change of plan written on the task needs no restart. An agent with no live
+task, and every comment on another task or on a bundle that mentions its agent (`@ada/coder`) or the
+session itself (`@ada/coder/s4k2`). So a change of plan written on the task needs no restart. An agent with no live
 session finds the mentions in the brief of its next one. A comment that mentions you (`@ada`) waits
 in `wf inbox` until you act on its task (comment, edit or move it) or mark it read (`wf inbox
 read`).

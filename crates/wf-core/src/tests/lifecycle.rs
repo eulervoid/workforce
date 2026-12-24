@@ -1,7 +1,7 @@
-use crate::event::CommentKind;
-use crate::id::{HashId, SessionId, TaskId};
+use crate::event::{Change, CommentKind};
+use crate::id::{BundleId, HashId, SessionId, TaskId};
 use crate::identity::Actor;
-use crate::item::{TaskEntry, TaskState};
+use crate::item::{BundleState, TaskEntry, TaskState};
 use crate::lifecycle::{
     AfterEnd, AfterFailedChecks, AfterPullRequest, AfterStop, AtOrigin, Closing, ClosingNote,
     Finish, Interruption, MergeFailure, MergePlan, Mergeable, OriginWait, OriginWork,
@@ -972,6 +972,82 @@ fn a_session_is_told_what_others_wrote_on_its_item_and_what_mentions_it_elsewher
 }
 
 #[test]
+fn a_mention_on_a_bundle_is_told_once_to_a_live_session() {
+    use crate::brief::{during_turn_text, with_untold};
+    let mut scene = Scene::new();
+    let mut texts = Texts(Default::default());
+    let task = scene.item(create("work"));
+    let bundle = BundleId::from(scene.apply(create_bundle("plan", BundleState::Open)).id());
+    scene.apply(edit(task, Change::Bundle(Some(bundle))));
+    let session = scene.start(task);
+    let mut told = scene.state.told_in_brief(session);
+
+    scene.say(&mut texts, comment(bundle, "nobody"), "nobody");
+    assert!(
+        scene.state.untold(session, &told).is_empty(),
+        "a comment without a mention is told to nobody, also not to a session on a member"
+    );
+
+    let to_session = format!("@ada/coder/{} and you", session.short());
+    for text in ["@ada/coder mind the API", &to_session] {
+        let written = scene.say(&mut texts, comment(bundle, text), text);
+        let line = format!(
+            "- @ada on #{} plan (comment {}): {text}",
+            bundle.short(),
+            written.short()
+        );
+        let untold = scene.state.untold(session, &told);
+        let during = during_turn_text(&scene.state, session, &untold, &texts).unwrap();
+        assert!(during.contains(&line), "{during}");
+        let after = with_untold(&scene.state, session, &untold, &texts, "Continue.".into());
+        assert_eq!(
+            after,
+            format!("Written for you during your turn:\n{line}\n\nContinue.")
+        );
+        told.extend(untold.told());
+        assert!(scene.state.untold(session, &told).is_empty(), "told once");
+    }
+
+    // What the session wrote itself is not told to one that goes on in its conversation.
+    let own = "@ada/coder keep this in mind";
+    scene.say_as_agent(&mut texts, session, comment(bundle, own), own);
+    assert!(scene.state.untold(session, &told).is_empty());
+    scene.end(session, EndReason::Released);
+    let next = scene.start(task);
+    let told = scene.state.told_in_conversation(session, told);
+    assert_eq!(scene.state.untold(next, &told).comments, []);
+}
+
+#[test]
+fn a_mention_on_a_bundle_is_in_the_brief_of_the_agents_next_session_only() {
+    use crate::brief::Brief;
+    let mut scene = Scene::new();
+    let mut texts = Texts(Default::default());
+    let task = scene.item(create("work"));
+    let bundle = BundleId::from(scene.apply(create_bundle("plan", BundleState::Open)).id());
+    for text in ["@coder mind the API", "nobody"] {
+        scene.say(&mut texts, comment(bundle, text), text);
+    }
+    let first = scene.start(task);
+    let brief = Brief::of(&scene.state, first, &texts).unwrap().render();
+    assert!(
+        brief.contains(&format!(
+            "## Mentions of you elsewhere\n\n- @ada on #{} plan: @coder mind the API\n",
+            bundle.short()
+        )),
+        "{brief}"
+    );
+    assert!(!brief.contains("nobody"), "{brief}");
+    let told = scene.state.told_in_brief(first);
+    assert!(scene.state.untold(first, &told).is_empty(), "told once");
+
+    scene.end(first, EndReason::Released);
+    let second = scene.start(task);
+    let brief = Brief::of(&scene.state, second, &texts).unwrap().render();
+    assert!(!brief.contains("mind the API"), "{brief}");
+}
+
+#[test]
 fn mentions_of_the_agent_before_its_previous_session_started_are_not_for_the_next() {
     let mut scene = Scene::new();
     let mut texts = Texts(Default::default());
@@ -1132,7 +1208,6 @@ fn the_prompt_at_the_end_of_a_turn_tells_the_comments_from_elsewhere_by_their_it
 #[test]
 fn a_session_is_told_an_edit_of_its_item_body_by_someone_else_once() {
     use crate::brief::with_untold;
-    use crate::event::Change;
     let mut scene = Scene::new();
     let mut texts = Texts(Default::default());
     let task = scene.item(create("work"));
@@ -1198,7 +1273,6 @@ fn a_working_session_is_told_that_it_came_while_it_works() {
 #[test]
 fn a_submission_with_something_untold_says_what_it_is() {
     use crate::brief::untold_at_submit;
-    use crate::event::Change;
     let mut scene = Scene::new();
     let mut texts = Texts(Default::default());
     let task = scene.item(create("work"));
@@ -1254,7 +1328,6 @@ fn the_brief_lists_the_mentions_of_the_agent_elsewhere() {
 
 #[test]
 fn a_draft_of_an_agent_waits_in_the_inbox_until_the_principal_acts_on_it() {
-    use crate::event::Change;
     use crate::inbox::Waiting;
     let mut scene = Scene::new();
     let ada = scene.fixture.founder.key();

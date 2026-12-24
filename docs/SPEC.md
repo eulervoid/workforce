@@ -772,10 +772,10 @@ and the editor form has it as `target`.
   may only have looked. A blocker is in the inbox as a blocker instead, and a principal's own comment
   does not mention them. A mention is information, not something that holds work up: the dashboard
   lists it apart from what waits (section 16).
-* `@ada/coder`: every live session of the agent is told, wherever the comment is (section 9). Without
-  one, it waits in the agent's inbox, which is `wf mentions @ada/coder`; the brief of the agent's next
-  session lists the mentions written since its previous session started.
-* `@ada/coder/s4k2`: that session is told, while it is live.
+* `@ada/coder`: every live session of the agent is told, wherever the comment is, on a task or a
+  bundle (section 9). Without one, it waits in the agent's inbox, which is `wf mentions @ada/coder`;
+  the brief of the agent's next session lists the mentions written since its previous session started.
+* `@ada/coder/s4k2`: that session is told, while it is live, wherever the comment is.
 
 **A draft an agent wrote**, a task or a bundle, **waits** in its principal's `wf inbox` as `draft` until a principal acts on it
 (section 16), or until its principal marks it read (`DraftRead`, `wf inbox read`): seen, not now. A mark
@@ -837,8 +837,10 @@ references, search, archiving and the `$EDITOR` draft takes an item, whatever it
   session, a review), the id is a task's, checked once.
 * A comment on a bundle is `Plain`, without `resolves`, `step`, `lines` or `head`: blockers, change
   requests and check failures are about work, and work happens on tasks.
-* Mentions in a bundle's comments wait in the inbox as on a task, until the principal acts on the
-  bundle (comments, edits, moves it) or marks them read.
+* Mentions in a bundle's comments are delivered as on a task: one of a principal waits in the inbox
+  until the principal acts on the bundle (comments, edits, moves it) or marks it read, and one of an
+  agent or a session is told to it (section 9). A comment on a bundle that mentions no agent or
+  session is told to none, also not to the sessions on its members.
 
 ### Archiving
 
@@ -1116,9 +1118,9 @@ its own sessions), without the blockers `wf session stop` leaves, so `wf resume`
 ### Briefs
 
 The first prompt is the brief (`wf work brief` prints it again): the agent's instructions, the task
-with its numbered steps, every earlier comment with its kind, and the comments elsewhere that
-mention the agent and were written since its previous session started (the agent's inbox, section
-8). By role it adds:
+with its numbered steps, every earlier comment with its kind, and the comments on other tasks and on
+bundles that mention the agent and were written since its previous session started (the agent's
+inbox, section 8). By role it adds:
 
 * **Work:** dependencies with their last comment; open change requests, each to resolve; the rules:
   commit small on the branch, tick steps (`wf task check`), report per step (`wf comment --step
@@ -1162,9 +1164,9 @@ it read (section 16), so what a session notices beside its task is neither lost 
 ### What a session is told
 
 A live session is told what is written **for it**: every comment on its task by someone else
-(a principal, another session or `@daemon`), every comment on another task that mentions the
-session, and every one there that mentions its agent and was written since the agent's previous
-session started (section 8); and an edit of its task's body by someone else, as who made it and the
+(a principal, another session or `@daemon`), every comment on another item, a task or a bundle, that
+mentions the session, and every one there that mentions its agent and was written since the agent's
+previous session started (section 8); and an edit of its task's body by someone else, as who made it and the
 whole body as it is now. The whole body rather than what changed: its steps are numbered in it, so
 the agent ticks the steps it sees, the log keeps no older body to compare with, and an edit that won
 over another would read as a change from a body the agent never saw. Never what it wrote or edited

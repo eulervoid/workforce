@@ -379,10 +379,8 @@ pub fn untold_at_submit(
 /// body with who made it and the body as it is now.
 fn told_lines(state: &State, own: TaskId, untold: &Untold, sources: &impl Sources) -> Vec<String> {
     let comments = untold.comments.iter().filter_map(|written| {
-        let Some(TaskEntry::Live(item)) = state.task(written.item) else {
-            return None;
-        };
-        let comment = item.item().comments().get(&written.comment)?;
+        let item = state.item(written.item)?;
+        let comment = item.comments().get(&written.comment)?;
         let text = sources.text(written.comment)?;
         let on = if written.item == own {
             String::new()
@@ -450,8 +448,8 @@ fn earlier(
         .collect()
 }
 
-/// The comments on other items written for `session`, which holds `own`: the agent's inbox, and
-/// so far nothing that mentions the session.
+/// The comments on other items, tasks and bundles, written for `session`, which holds `own`: the
+/// agent's inbox, and so far nothing that mentions the session.
 fn mentioned(
     state: &State,
     session: SessionId,
@@ -463,10 +461,8 @@ fn mentioned(
         .into_iter()
         .filter(|written| written.item != own)
         .filter_map(|written| {
-            let Some(TaskEntry::Live(item)) = state.task(written.item) else {
-                return None;
-            };
-            let comment = item.item().comments().get(&written.comment)?;
+            let item = state.item(written.item)?;
+            let comment = item.comments().get(&written.comment)?;
             Some(Mentioned {
                 by: speaker(state, &comment.by),
                 item: HashId::short(&item.id()),
