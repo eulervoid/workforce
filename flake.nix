@@ -47,7 +47,7 @@
             doCheck = false;
 
             nativeBuildInputs = [ pkgs.makeWrapper ];
-            # wf runs git, and the default sandbox script nono and jq; the ones on the PATH come first.
+            # wf runs git, and the script of `wf sandbox init` nono and jq; the ones on the PATH come first.
             postInstall = ''
               wrapProgram $out/bin/wf --suffix PATH : ${pkgs.lib.makeBinPath [ pkgs.git pkgs.jq pkgs.nono ]}
             '';

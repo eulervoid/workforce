@@ -5,7 +5,7 @@
 - Don't be afraid to question previous assumptions if something does not click
 - Consider future implications of your changes, but lean towards simplicity and **don't over-engineer**
 - Use precise language and take great care that the names and concepts you use are descriptive and consistent 
-- Types that do things (call, sample, judge, measure) get the plain name (`Provider`, `Target`, `Judge`); what is read from the policy or the machine config is marked with a `Config` suffix (`ReviewLevelConfig`, `MachineConfig`). Say "config", never "settings"
+- Types that do things (call, sample, judge, measure) get the plain name (`Sandbox`, `Judge`); what is read from the policy or the machine config is marked with a `Config` suffix (`ReviewLevelConfig`, `MachineConfig`). Say "config", never "settings"
 - *Principal* always means the accountable person (SPEC §5); never say human, user or person for it in code, CLI or docs
 - When two concepts compete for one name, don't separate them with a synonym or a prefix (`Settings` vs `Config`, `Raw*`, `Ready*`). Step back, state the purpose of each in one sentence and name it for that purpose; if you can't state two distinct purposes, they should be one concept
 - Practice type driven design and make illegal states unrepresentable
@@ -27,7 +27,7 @@
 - `wf-core` is pure: no IO, no async, no clock or randomness except through parameters
 - `wf-net` protocols are written against generic streams and a `SyncLog` trait, so convergence is tested in memory; iroh only carries them
 - The daemon owns the store when it runs: CLI code reads and writes through `Workspace`, never through the store directly
-- `wf-vcs` is the only crate that runs `git` (`wf-cli/build.rs` asks it for the commit `wf --version` names). What happens to an item when a session starts, ends or finishes a turn is a pure function in `wf-core::lifecycle`; the daemon only carries it out
+- `wf-vcs` is the only crate that runs `git` (but for `wf-cli/build.rs`, which runs it for the commit `wf --version` names). What happens to an item when a session starts, ends or finishes a turn is a pure function in `wf-core::lifecycle`; the daemon only carries it out
 
 ## Error Handling
 - `thiserror` enums in library crates, `anyhow` only at the CLI boundary
@@ -42,7 +42,7 @@
 - A test guards a real scenario, not itself: its setup (sizes, concurrency, timing, load) matches what can happen in use. When a test fails because of its environment (open files, time limits, load), first ask whether it models anything real; if not, change the test, not the system or the machine to fit it
 - A test that needs more than a sandbox allows (the network for iroh, starting nono) starts with `if wf_core::testing::skip_in_sandbox("...") { return; }`, so `cargo test` in a session passes or fails for real and runs everything outside a sandbox; a test that needs git signing, which a session's `GIT_CONFIG_*` would override, runs `git` without them (`wf_vcs::testing`, `Sandbox`)
 - Tests ignore the machine's git config and have no git identity of their own (`wf_vcs::testing::ignore_machine_config`, which the shared helpers and fixtures call): a repository that is committed or merged in gets one from `wf_vcs::testing::set_identity`
-- The `wf-cli` test `Sandbox` removes `WF_SESSION`, `WF_SESSION_TOKEN`, `WF_WORKFORCE` and `WF_DATA_DIR` (which the daemon sets in sessions) from itself and from every `wf` it spawns; a new helper that spawns `wf` must go through `Sandbox::command`, or `cargo test` fails inside a session with "the local log for workforce ... is missing or does not match"
+- The `wf-cli` test `Sandbox` removes `WF_SESSION`, `WF_SESSION_TOKEN`, `WF_WORKFORCE`, `WF_DATA_DIR` and `WF_DAEMON_SOCKET` (which the daemon sets in sessions) from itself and from every `wf` it spawns; a new helper that spawns `wf` must go through `Sandbox::command`, or `cargo test` fails inside a session with "the local log for workforce ... is missing or does not match"
 - Any other failing test is yours to explain: never report a failure as "sandbox-only", and fix or explain it before you submit
 - The principal, or a check outside the sandbox, runs the marked tests with `cargo test --workspace -- --ignored` (the slow ones among them are marked "slow" and run in release mode)
 
