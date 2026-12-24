@@ -456,11 +456,19 @@ module, deleted once no log of the older version is left. It writes a new workfo
   `diagnose`. Tasks lose their lane, an edit of nothing but a lane is dropped, and the policy loses
   `[lanes]` and the `lane` of `[tasks]`. The import prints the tasks that were in another lane than
   that of `[tasks]` (`laned_tasks` in `--json`), since who may take them changes.
-* Before the new store is kept, the old and the new log fold to the same items under the id map
-  (title, body, state, step ticks, comments, links, review verdicts, merges, the chain of each target branch) and
-  the same agents; the import refuses otherwise. The only differences it expects are the lanes,
-  which it compares neither side of, and what the ends of open sessions change (next point). It
-  refuses too a log with an actor of another principal, or a policy that does not read in the
+* Before the new store is kept, the old and the new log are folded and compared under the id map; the
+  import refuses if they differ, and names what does. It compares:
+  * of each task its title, body, state, priority, review and recovery level, labels, requirements,
+    dependencies, bundle, own target, step ticks, comments, review verdicts, merges, merge claims and
+    whether it is archived;
+  * of each bundle its title, body, state, priority, target, comments and whether it is archived;
+  * of each session its task, agent, role, end and head;
+  * the definition of each agent, and the chain of each target branch.
+
+  Of a comment it compares the kind, the step and what resolved it: the fold does not hold its text.
+  Both sides are read in the current form, so what an older version lacked (bundles, targets) or had
+  besides (lanes) is no difference. The only one it expects is what the ends of open sessions change
+  (next point). It refuses too a log with an actor of another principal, or a policy that does not read in the
   current form.
 * A session that has not ended, as a daemon that stops leaves it, ends after the last event as the
   daemon ends one it cannot resume: the task of a work session goes from `active` back to `open`, then
