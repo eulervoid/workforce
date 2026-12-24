@@ -2974,7 +2974,16 @@ actions write the same events as the commands. Four tabs, each a list with a det
   it; its detail is `wf bundle show`, and the keys that move, edit and comment act on it (`n` on it
   writes a new item in it). A hold on the workforce or the device shows as a line above the tabs.
 * **Agents:** this week's numbers, and each agent's load and sessions. `n` writes a new agent and `e`
-  edits one of the principal's, in the drafts of `wf agent add` and `edit`.
+  edits one of the principal's, in the drafts of `wf agent add` and `edit`. `E` opens its edit menu:
+  model, harness, start, permissions, roles, capabilities, sessions here, and the instructions in the
+  draft. Each change is one `AgentDefined` that changes only its field, on the agent as it is by then;
+  the value it has already writes nothing. A new harness also takes the model back to the harness's
+  own choice, in the same event. Start `auto` has this device run the agent, as `wf agent edit` does,
+  when it does not yet; no other change of the menu does. Sessions here is what
+  `wf device edit --agent` says of this agent on this device, in one `DeviceProfile` that leaves its
+  other agents as they are. The models are asked of the harness as `wf harness models` does, in the
+  background, and kept while the dashboard runs; a harness still being asked is killed when the
+  dashboard ends.
 * **Log:** `wf log --follow`.
 
 An item's detail is `wf task show`, with its `merging:` line while it is in the merge; a session's is its live transcript, of a session on any device:

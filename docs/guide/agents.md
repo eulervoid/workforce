@@ -104,6 +104,9 @@ meanwhile stays, and a draft saved as it was writes nothing. A draft that is not
 the reason. A new harness has to be one this machine knows; an agent that has another one can still be
 edited in its other fields.
 
+To change one thing, such as the model, `E` on the agent in the dashboard opens
+[a menu](dashboard.md#the-edit-menu-of-an-agent).
+
 ## A small team
 
 A coder that works on tasks, a reviewer for the `light` and `standard` review levels, and a supervisor
@@ -140,6 +143,9 @@ wf device edit --max-sessions 3                  # at most 3 sessions on this ma
 wf device edit --agent coder=2 --agent reviewer=1   # replaces the list: these agents, this many each
 wf device edit --hardware gpu                    # items that require `gpu` can run here
 ```
+
+To change how many sessions of one agent this machine runs and leave the others as they are, pick
+**sessions here** in [its edit menu](dashboard.md#the-edit-menu-of-an-agent) in the dashboard.
 
 `--hardware` replaces what was given before; the `os:` and `arch:` wf detects stay, unless you name
 others.

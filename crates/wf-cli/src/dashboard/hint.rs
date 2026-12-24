@@ -101,6 +101,7 @@ pub const MOVE_MARKED: Hint = Hint::key("m", KeyCode::Char('m'), "move");
 pub const PRIORITY: Hint = Hint::key("p", KeyCode::Char('p'), "priority");
 pub const NEW: Hint = Hint::key("n", KeyCode::Char('n'), "new");
 pub const EDIT_MARKED: Hint = Hint::key("E", KeyCode::Char('E'), "edit");
+pub const EDIT_MENU: Hint = Hint::key("E", KeyCode::Char('E'), "menu");
 pub const ARCHIVE: Hint = Hint::key("A", KeyCode::Char('A'), "archive");
 pub const UNMARK: Hint = Hint::key("esc", KeyCode::Esc, "unmark");
 pub const KEYS: Hint = Hint::key("?", KeyCode::Char('?'), "keys");
@@ -203,6 +204,8 @@ pub const HELP: &[Section] = &[
         hints: &[
             Hint::keys("n", "a new agent in $EDITOR, from the list"),
             Hint::keys("e", "edit the agent, selected or open"),
+            Hint::keys("E", "its edit menu: model, start, roles, …"),
+            Hint::keys("model", "type to search, or to name one"),
         ],
     },
     Section {

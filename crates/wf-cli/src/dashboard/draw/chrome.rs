@@ -13,10 +13,10 @@ use super::{KeysAt, Themed, accent, ansi_text, highlight, highlight_ends, themed
 use crate::dashboard::app::{App, Scroll, Spot, Status, Tab, Target};
 use crate::dashboard::hint::{
     ALLOW, ANSWER, ANSWER_IN_EDITOR, ARCHIVE, BACK, CHANGE, CHANGE_FILTER, CLEAR_FILTER, COMMENT,
-    DENY, DIFF, DROP, EDIT, EDIT_MARKED, EXTEND, FILE, FILTER, FOLD, FOLLOW, FULL, GROUP, Hint,
-    ITEM, JUMP_BACK, KEYS, MARK, MARK_OVER, MARK_READ, MOVE, MOVE_MARKED, NEW, NEXT_SESSION, OPEN,
-    OPEN_DIFF, OPEN_SESSION, PAGER, PRIORITY, PULL_REQUEST, READINESS, RETRY_MERGE, REVIEW,
-    REVIEW_IN_DIFF, SCROLL, SELECT, UNMARK, UNSELECT, WORK_AT,
+    DENY, DIFF, DROP, EDIT, EDIT_MARKED, EDIT_MENU, EXTEND, FILE, FILTER, FOLD, FOLLOW, FULL,
+    GROUP, Hint, ITEM, JUMP_BACK, KEYS, MARK, MARK_OVER, MARK_READ, MOVE, MOVE_MARKED, NEW,
+    NEXT_SESSION, OPEN, OPEN_DIFF, OPEN_SESSION, PAGER, PRIORITY, PULL_REQUEST, READINESS,
+    RETRY_MERGE, REVIEW, REVIEW_IN_DIFF, SCROLL, SELECT, UNMARK, UNSELECT, WORK_AT,
 };
 use crate::dashboard::snapshot::Detail;
 use crate::dashboard::snapshot::{InView, InboxEntry, MovedBack, SessionInfo};
@@ -569,7 +569,7 @@ fn hints(app: &App) -> Vec<Hint> {
         acts.push(PULL_REQUEST);
     }
     if app.marked_items().is_empty() && app.agent_subject().is_some() {
-        acts.push(EDIT);
+        acts.extend([EDIT, EDIT_MENU]);
     }
     if app.marked_items().is_empty() && app.bundle_subject().is_some() {
         acts.extend([MOVE_MARKED, EDIT_MARKED, COMMENT]);
