@@ -8286,9 +8286,10 @@ wf work release --note \"not yet\"
         ],
     );
     world.wf.run(&["comment", short(&item), "the head is back"]);
+    // The agent releases the work at once, so it may have started more than once by now.
     world
         .wait("the work to start again", |world| {
-            world.sessions().len() == 2
+            world.sessions().len() >= 2
         })
         .await;
 }
