@@ -150,8 +150,9 @@ To change how many sessions of one agent this machine runs and leave the others 
 `--hardware` replaces what was given before; the `os:` and `arch:` wf detects stay, unless you name
 others.
 
-`wf agent add --start auto` and `wf agent edit --start auto` add the agent to this machine with one
-session, unless the machine lists it already. A machine runs one session at a time unless you raise
+An agent added with `--start auto`, or changed from `manual` to `auto`, is added to this machine with
+one session, unless the machine lists it already. Other edits leave where it runs as it is: an agent
+you took off this machine stays off it until you list it again. A machine runs one session at a time unless you raise
 `--max-sessions`; parked sessions count. `wf status` flags an agent that starts on its own
 but that no machine runs. An agent may run on several machines; which of them takes an item is
 in [machines.md](machines.md#adding-a-machine).
