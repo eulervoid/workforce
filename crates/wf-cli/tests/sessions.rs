@@ -325,11 +325,12 @@ impl World {
     /// Waits until `condition` holds. The 20s are for a daemon that starts a session while the rest
     /// of the suite loads the machine (about 1s alone); the polls count against them.
     /// They are for one step: a session and the merge after it, with its checks, get a wait each.
+    /// What timed out is said last, as a failed check quotes only the end of the output.
     async fn wait(&self, what: &str, condition: impl Fn(&World) -> bool) {
         let waited = poll_until(what, WAIT_LIMITS, || condition(self).then_some(())).await;
         if let Err(timed_out) = waited {
             panic!(
-                "{timed_out}\n{}\nthe end of the daemon log:\n{}",
+                "{}\nthe end of the daemon log:\n{}\n{timed_out}",
                 self.sessions_report(),
                 self.log.tail(LOG_TAIL)
             );
@@ -386,8 +387,8 @@ impl World {
         .await;
         ended.unwrap_or_else(|timed_out| {
             panic!(
-                "{timed_out}\nthe sessions at the last poll that finished: {sessions:?}\n\
-                 the end of the daemon log:\n{}",
+                "the sessions at the last poll that finished: {sessions:?}\n\
+                 the end of the daemon log:\n{}\n{timed_out}",
                 self.log.tail(LOG_TAIL)
             )
         })
@@ -4679,8 +4680,11 @@ async fn a_diagnosis_comes_before_the_retry_and_the_principal_decides_after() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_supervisor_escalates_a_blocker_to_the_principal() {
+    // The turn ends only once the escalation came: one that comes just as the turn ends would start
+    // another, which submits before the principal answered.
     let coder = "\
 wf comment {item} \"is this still wanted?\" --block
+await-prompt
 turn
 sh echo done > a.txt && git add a.txt && git commit -q -m a
 wf work submit
