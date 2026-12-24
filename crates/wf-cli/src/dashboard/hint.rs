@@ -134,7 +134,8 @@ pub const HELP: &[Section] = &[
             Hint::keys("ctrl+o", "back to where a link was followed"),
             Hint::keys("n", "a new task in $EDITOR, from a list;"),
             Hint::keys("", "on a bundle or its task, in the bundle"),
-            Hint::keys("q", "quit, asks if a text would be lost"),
+            Hint::keys("/", "on the Log tab: filter the events"),
+            Hint::keys("q ctrl+c", "quit, asks if a text would be lost"),
             Hint::keys("tmux", "focus-events on: dims when unfocused"),
         ],
     },
@@ -143,6 +144,7 @@ pub const HELP: &[Section] = &[
         hints: &[
             Hint::keys("o O", "grouping, order"),
             Hint::keys("/ F", "filter by title or id, by readiness"),
+            Hint::keys("//", "search title, body and comments"),
             Hint::keys(".", "hide or show done and cancelled"),
             Hint::keys("B", "bundles: titles, ids, hidden"),
             Hint::keys("space", "mark or unmark an item"),
@@ -169,7 +171,7 @@ pub const HELP: &[Section] = &[
     Section {
         title: "selected item",
         hints: &[
-            Hint::keys("s x", "start a session, stop one"),
+            Hint::keys("s", "start a session, release a draft"),
             Hint::keys("c", "comment"),
             Hint::keys("e", "title and body in $EDITOR"),
             Hint::keys("m p", "move, priority"),
@@ -201,6 +203,7 @@ pub const HELP: &[Section] = &[
         hints: &[
             Hint::keys("enter f", "open or close one entry, all"),
             Hint::keys("i l", "item, diff"),
+            Hint::keys("x", "stop the session"),
             Hint::keys("n", "an ended session: its item's next"),
         ],
     },

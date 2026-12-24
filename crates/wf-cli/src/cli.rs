@@ -687,7 +687,7 @@ pub enum ForkCommand {
 pub enum DaemonCommand {
     /// Start the daemon in the background.
     Start(DaemonArgs),
-    /// Stop the daemon and its sessions.
+    /// Stop the daemon. Its sessions stop with it, and the next daemon resumes them.
     Stop,
     /// Stop the daemon if it runs, then start this `wf` in the background.
     ///

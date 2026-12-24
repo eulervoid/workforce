@@ -91,7 +91,7 @@ pub(super) fn preset(preset: PolicyPreset) -> String {
     let (comments, review) = match preset {
         PolicyPreset::Barebones => (
             "# Barebones: nothing is reviewed. A task's work is merged when its agent submits it.\n\
-             # Agents run without a sandbox of wf's and are allowed what they ask, for a machine that is a\n\
+             # Agents run without a sandbox command and are allowed what they ask, for a machine that is a\n\
              # sandbox itself, such as a container. Set this in the machine config\n\
              # (~/.config/workforce/config.toml) of each machine that runs agents:\n\
              #\n\

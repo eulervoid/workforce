@@ -473,7 +473,7 @@ fn the_keys_show_in_sections_in_order_general_at_the_top_left() {
     /// The titles of the sections, by the column and the row they are in.
     fn sections(app: &mut App, width: u16) -> Vec<String> {
         press(app, KeyCode::Char('?'));
-        let drawn = Drawn::of(app, width, 80);
+        let drawn = Drawn::of(app, width, 90);
         press(app, KeyCode::Esc);
         let titles = [
             "general",
