@@ -589,7 +589,7 @@ fn link_lines(detail: &ItemDetail) -> Vec<String> {
 
 /// What about an item waits on the principal and what needs attention, in full. Styled, a block
 /// under a bar: yellow for what waits, red for failed sessions and the item's flags, each entry
-/// under a heading. Raw, one `!` line per entry with what it points to indented below.
+/// under a heading. Raw, one `!` line per entry with what was written about it indented below.
 pub(super) fn notices(detail: &ItemDetail, width: Option<usize>, format: Format) -> RenderedText {
     let mut out = RenderedText::default();
     match format {
@@ -613,11 +613,12 @@ pub(super) fn notices(detail: &ItemDetail, width: Option<usize>, format: Format)
                         | InboxKind::Permission
                         | InboxKind::AtOrigin => theme::attention(),
                     };
-                    let paragraphs = std::iter::once(&waiting.what)
-                        .chain(&waiting.points_to)
-                        .cloned()
-                        .collect();
-                    (style, waiting.heading.as_str(), paragraphs)
+                    Notice {
+                        style,
+                        heading: waiting_heading(waiting),
+                        paragraphs: vec![waiting.to_do.clone()],
+                        written: written_notices(waiting),
+                    }
                 })
                 .collect();
             if !detail.flags.is_empty() {
@@ -626,7 +627,7 @@ pub(super) fn notices(detail: &ItemDetail, width: Option<usize>, format: Format)
                     .iter()
                     .map(|flag| format!("- {flag}"))
                     .collect();
-                entries.push((theme::error(), "needs attention", vec![flags.join("\n")]));
+                entries.push(Notice::plain("needs attention", vec![flags.join("\n")]));
             }
             if entries.is_empty() {
                 return out;
@@ -636,14 +637,18 @@ pub(super) fn notices(detail: &ItemDetail, width: Option<usize>, format: Format)
         }
         Format::Raw => {
             for waiting in &detail.waiting {
-                let line = format!("! {}: {}", waiting.heading, waiting.what);
+                let heading = plain_heading(&waiting_heading(waiting));
+                let line = format!("! {heading}: {}", waiting.to_do);
                 let _ = writeln!(
                     out,
                     "  {}",
                     paint(theme::warning(), fill(&line, width, "    "))
                 );
-                for paragraph in &waiting.points_to {
-                    let _ = writeln!(out, "{}", indented(paragraph, "    "));
+                for written in written_notices(waiting) {
+                    if let Some(heading) = written.heading {
+                        let _ = writeln!(out, "    {}:", plain_heading(&heading));
+                    }
+                    let _ = writeln!(out, "{}", indented(&written.comment.text, "    "));
                 }
             }
             for flag in &detail.flags {
@@ -658,27 +663,174 @@ pub(super) fn notices(detail: &ItemDetail, width: Option<usize>, format: Format)
     out
 }
 
-/// An entry of a notice box: the style of its bar, its heading, and its paragraphs in markdown.
-type Notice<'a> = (anstyle::Style, &'a str, Vec<String>);
+/// A part of a heading in a notice, which a `·` sets apart from the next.
+enum HeadingPart<'a> {
+    /// What it is about: `blocker fn6y`.
+    About(String),
+    /// Someone, after what they have to do with it, and before how that went, if anything:
+    /// `from @ada`, `last @ada/coder/bh2m released`.
+    Actor {
+        relation: &'static str,
+        actor: &'a ActorView,
+        outcome: Option<&'a str>,
+    },
+}
 
-/// Notices under a bar in their style, each under its heading, the paragraphs wrapped to `width`
-/// and never cut.
+/// An entry of a notice box: the style of its bar, its heading, what wf says about it as
+/// paragraphs of markdown, and what someone wrote.
+struct Notice<'a> {
+    style: anstyle::Style,
+    heading: Vec<HeadingPart<'a>>,
+    paragraphs: Vec<String>,
+    written: Vec<WrittenNotice<'a>>,
+}
+
+/// A comment shown in a notice, with a heading of its own where that of the notice does not say
+/// who wrote it.
+struct WrittenNotice<'a> {
+    heading: Option<Vec<HeadingPart<'a>>>,
+    comment: &'a WrittenView,
+}
+
+impl Notice<'_> {
+    /// Something wrong that no one wrote about.
+    fn plain(heading: &str, paragraphs: Vec<String>) -> Self {
+        Notice {
+            style: theme::error(),
+            heading: vec![HeadingPart::About(heading.to_string())],
+            paragraphs,
+            written: Vec::new(),
+        }
+    }
+}
+
+/// `blocker fn6y · from @ada/coder/bh2m · waits on @ada`.
+fn waiting_heading(waiting: &WaitingView) -> Vec<HeadingPart<'_>> {
+    let actor = |relation, actor| HeadingPart::Actor {
+        relation,
+        actor,
+        outcome: None,
+    };
+    let mut parts = vec![HeadingPart::About(waiting.heading.clone())];
+    parts.extend(waiting.from.iter().map(|from| actor("from", from)));
+    parts.extend(waiting.waits_on.iter().map(|on| actor("waits on", on)));
+    parts.extend(waiting.last_session.iter().map(|last| HeadingPart::Actor {
+        relation: "last",
+        actor: &last.session,
+        outcome: Some(&last.ended),
+    }));
+    parts
+}
+
+fn written_notices(waiting: &WaitingView) -> Vec<WrittenNotice<'_>> {
+    let heading_names_author = waiting.from.is_some() || waiting.last_session.is_some();
+    waiting
+        .written
+        .iter()
+        .filter(|comment| !comment.text.trim().is_empty())
+        .map(|comment| WrittenNotice {
+            heading: (!heading_names_author).then(|| {
+                vec![
+                    HeadingPart::About(format!(
+                        "{} {}",
+                        comment_kind_label(comment.kind),
+                        comment.comment
+                    )),
+                    HeadingPart::Actor {
+                        relation: "from",
+                        actor: &comment.by,
+                        outcome: None,
+                    },
+                ]
+            }),
+            comment,
+        })
+        .collect()
+}
+
+fn plain_heading(parts: &[HeadingPart]) -> String {
+    let parts: Vec<String> = parts
+        .iter()
+        .map(|part| match part {
+            HeadingPart::About(about) => about.clone(),
+            HeadingPart::Actor {
+                relation,
+                actor,
+                outcome: None,
+            } => format!("{relation} {}", actor.label),
+            HeadingPart::Actor {
+                relation,
+                actor,
+                outcome: Some(outcome),
+            } => format!("{relation} {} {outcome}", actor.label),
+        })
+        .collect();
+    parts.join(" · ")
+}
+
+/// The lines of a heading, what it is about in `style`, wrapped to `width`. Each word is styled by
+/// itself, so that a line drawn after a bar keeps its style.
+fn styled_heading(
+    parts: &[HeadingPart],
+    style: anstyle::Style,
+    width: Option<usize>,
+) -> RenderedText {
+    let words = |style: anstyle::Style, text: &str| -> String {
+        let words: Vec<String> = text.split(' ').map(|word| paint(style, word)).collect();
+        words.join(" ")
+    };
+    let dimmed = theme::text_dimmed();
+    let parts: Vec<String> = parts
+        .iter()
+        .map(|part| match part {
+            HeadingPart::About(about) => words(style, about),
+            HeadingPart::Actor {
+                relation,
+                actor,
+                outcome,
+            } => {
+                let named = format!("{} {}", words(dimmed, relation), paint_actor(actor));
+                match outcome {
+                    Some(outcome) => format!("{named} {}", words(dimmed, outcome)),
+                    None => named,
+                }
+            }
+        })
+        .collect();
+    let separator = format!(" {} ", paint(dimmed, "·"));
+    fill(&parts.join(&separator), width, "").into()
+}
+
+/// Notices under a bar in their style, each under its heading, everything wrapped to `width` and
+/// never cut. An empty line sets apart what someone wrote.
 fn notice_box(entries: Vec<Notice>, width: Option<usize>, wide_tables: WideTables) -> RenderedText {
     let mut out = RenderedText::default();
     // The indent, the bar and the space after it.
     let left = 4;
     let inner = width.map(|width| width.saturating_sub(left));
-    for (index, (style, heading, paragraphs)) in entries.into_iter().enumerate() {
-        let bar = paint(style, "┃");
+    for (index, notice) in entries.into_iter().enumerate() {
+        let bar = paint(notice.style, "┃");
+        let empty_line = format!("  {bar}\n");
+        let under_bar = |text: &RenderedText| text.indented(left, |line| format!("  {bar} {line}"));
         if index > 0 {
-            let _ = writeln!(out, "  {bar}");
+            out.push_str(&empty_line);
         }
-        let heading = paint(style.bold(), heading);
-        let _ = writeln!(out, "  {bar} {heading}");
-        for paragraph in paragraphs {
+        let bold = notice.style.bold();
+        out.push(under_bar(&styled_heading(&notice.heading, bold, inner)));
+        for paragraph in notice.paragraphs {
             let mut text = markdown::render(&paragraph, inner, "", wide_tables);
             text.trim_end();
-            out.push(text.indented(left, |line| format!("  {bar} {line}")));
+            out.push(under_bar(&text));
+        }
+        for written in notice.written {
+            out.push_str(&empty_line);
+            if let Some(heading) = &written.heading {
+                out.push(under_bar(&styled_heading(heading, bold, inner)));
+            }
+            let WrittenView { text, mentions, .. } = written.comment;
+            let mut text = markdown::render_with_mentions(text, inner, "", wide_tables, mentions);
+            text.trim_end();
+            out.push(under_bar(&text));
         }
     }
     out
@@ -688,7 +840,7 @@ fn notice_box(entries: Vec<Notice>, width: Option<usize>, wide_tables: WideTable
 /// item: its heading, and what it is and what to do about it.
 pub fn machine_notice_for(title: &str, paragraphs: Vec<String>, width: Option<usize>) -> String {
     notice_box(
-        vec![(theme::error(), title, paragraphs)],
+        vec![Notice::plain(title, paragraphs)],
         width,
         WideTables::Wrapped,
     )
@@ -701,7 +853,7 @@ pub fn flag_detail_for(flag: &Flag, width: Option<usize>) -> String {
     let mut paragraphs = vec![flag.what()];
     paragraphs.extend(flag.command().map(|command| format!("`{command}`")));
     notice_box(
-        vec![(theme::error(), flag.heading(), paragraphs)],
+        vec![Notice::plain(flag.heading(), paragraphs)],
         width,
         WideTables::Wrapped,
     )
@@ -1098,42 +1250,284 @@ mod tests {
             .collect()
     }
 
+    /// A task of the founder, `@ada`, with a session of `@ada/coder` on it.
+    struct Noticed {
+        fixture: wf_core::testing::Fixture,
+        state: wf_core::state::State,
+        events: Vec<wf_core::event::Event>,
+        now: u64,
+        item: wf_core::id::TaskId,
+        session: wf_core::id::SessionId,
+    }
+
+    impl Noticed {
+        fn new() -> Self {
+            use wf_core::testing::*;
+            let fixture = Fixture::new(1);
+            let mut noticed = Self {
+                state: fixture.state(),
+                fixture,
+                events: Vec::new(),
+                now: 2_000,
+                item: test_id("a"),
+                session: wf_core::id::SessionId::from_bytes([0; 32]),
+            };
+            noticed.apply(define_agent("coder"));
+            noticed.item = noticed.apply(create("Build the drone")).id().into();
+            noticed.session = noticed
+                .apply(start_session("coder", noticed.item))
+                .id()
+                .into();
+            noticed
+        }
+
+        fn apply(&mut self, body: wf_core::event::EventBody) -> wf_core::event::Event {
+            self.now += 1_000;
+            let event = self.fixture.apply(&mut self.state, 0, self.now, body);
+            self.events.push(event.clone());
+            event
+        }
+
+        /// The coder writes `body`, a comment.
+        fn coder_says(&mut self, body: wf_core::event::EventBody) -> wf_core::id::CommentId {
+            self.now += 1_000;
+            let actor = self.fixture.agent_actor("coder", self.session);
+            let event = self
+                .fixture
+                .author_as(&self.state, 0, actor, self.now, body);
+            self.state
+                .receive(event.clone(), wf_core::state::Trust::Untrusted)
+                .unwrap();
+            self.events.push(event.clone());
+            event.id().into()
+        }
+
+        fn coder(&self) -> String {
+            format!("@ada/coder/{}", self.session.short())
+        }
+
+        /// The item as the principal sees it, with what waits on them.
+        fn shown(&self, width: Option<usize>, format: Format) -> String {
+            self.shown_with(&self.state.inbox(self.fixture.founder.key()), width, format)
+        }
+
+        fn shown_with(
+            &self,
+            inbox: &[wf_core::inbox::InboxEntry],
+            width: Option<usize>,
+            format: Format,
+        ) -> String {
+            let wf_core::item::TaskEntry::Live(live) = self.state.task(self.item).unwrap() else {
+                panic!("the item is live")
+            };
+            let mut detail = crate::view::item_detail(
+                &self.state,
+                self.fixture.devices[0].key(),
+                &self.state.dependency_graph(),
+                inbox,
+                live,
+                &self.events,
+                0,
+            );
+            // Only the notices are looked at, and they come from what waits.
+            detail.flags.clear();
+            notices(&detail, width, format).into_string()
+        }
+
+        /// The lines of the box for `waiting` alone.
+        fn boxed_waiting(&self, waiting: wf_core::inbox::Waiting) -> Vec<String> {
+            let entry = wf_core::inbox::InboxEntry {
+                item: self.item.into(),
+                waiting,
+            };
+            boxed(&self.shown_with(&[entry], Some(200), STYLED))
+        }
+    }
+
+    const STYLED: Format = Format::Styled(WideTables::Wrapped);
+
     #[test]
-    fn a_blocker_is_its_markdown_under_the_bar_alone() {
-        use wf_core::id::TaskId;
-        use wf_core::item::TaskEntry;
+    fn a_blocker_has_a_heading_what_to_do_and_its_text_apart() {
         use wf_core::testing::*;
-
-        let fixture = Fixture::new(1);
-        let mut state = fixture.state();
-        let created = fixture.apply(&mut state, 0, 2_000, create("Blocked"));
-        let item: TaskId = created.id().into();
-        let blocked = fixture.apply(
-            &mut state,
-            0,
-            3_000,
-            blocker(item, "Which **one**?\n\n- this\n- that"),
+        let mut noticed = Noticed::new();
+        let text = "Which **one**?\n\n- this\n- that";
+        let asked = noticed.coder_says(blocker(noticed.item, text)).short();
+        let (coder, item) = (noticed.coder(), noticed.item.short());
+        assert_eq!(
+            boxed(&noticed.shown(Some(100), STYLED)),
+            [
+                &format!("blocker {asked} · from {coder} · waits on @ada"),
+                &format!("answer with wf comment {item} \"...\" --resolve {asked}"),
+                "",
+                "Which one?",
+                "",
+                "• this",
+                "• that",
+            ]
         );
-        let events = [created, blocked];
 
-        let TaskEntry::Live(live) = state.task(item).unwrap() else {
-            panic!()
+        let narrow = noticed.shown(Some(40), STYLED);
+        let plain = anstream::adapter::strip_str(&narrow).to_string();
+        for line in plain.lines() {
+            assert!(crate::text::display_width(line) <= 40, "{line:?}");
+        }
+        let lines = boxed(&narrow);
+        let heading: Vec<&str> = lines
+            .iter()
+            .map(String::as_str)
+            .take_while(|line| !line.starts_with("answer"))
+            .collect();
+        assert!(heading.len() > 1, "{lines:?}");
+        assert_eq!(
+            heading.join(" "),
+            format!("blocker {asked} · from {coder} · waits on @ada")
+        );
+
+        let raw = noticed.shown(None, Format::Raw);
+        assert_eq!(
+            anstream::adapter::strip_str(&raw).to_string(),
+            format!(
+                "  ! blocker {asked} · from {coder} · waits on @ada: answer with `wf comment {item} \"...\" --resolve {asked}`\n    Which **one**?\n\n    - this\n    - that\n"
+            )
+        );
+    }
+
+    #[test]
+    fn whom_a_notice_names_is_in_their_color_but_not_what_only_looks_like_a_mention() {
+        use wf_core::testing::*;
+        let mut noticed = Noticed::new();
+        let text = "**Ask @ada** or @ada/coder, not @nobody or `@ada in code`.\n\n```\n@ada in a block\n```";
+        noticed.coder_says(blocker(noticed.item, text));
+        let principal = |label: &str| paint(theme::principal(), label);
+        let agent = |label: &str| paint(theme::agent(), label);
+        for width in [40, 100] {
+            let shown = noticed.shown(Some(width), STYLED);
+            // In the heading and in the text.
+            assert_eq!(shown.matches(&principal("@ada")).count(), 2, "{shown:?}");
+            assert_eq!(shown.matches(&agent(&noticed.coder())).count(), 1);
+            assert_eq!(shown.matches(&agent("@ada/coder")).count(), 1, "{shown:?}");
+            assert!(shown.contains("@nobody"));
+            assert!(!shown.contains(&principal("@nobody")));
+            assert!(!shown.contains(&agent("@nobody")));
+            assert!(shown.contains(&paint(theme::text_dimmed(), "@ada in a block")));
+        }
+        let raw = noticed.shown(None, Format::Raw);
+        assert!(!raw.contains(&principal("@ada")), "{raw:?}");
+    }
+
+    #[test]
+    fn a_mention_and_a_draft_say_their_kind_and_who_it_is_from_once() {
+        use wf_core::testing::*;
+        let mut noticed = Noticed::new();
+        let (coder, item) = (noticed.coder(), noticed.item.short());
+        let mention = noticed
+            .coder_says(comment(noticed.item, "@ada the API changed"))
+            .short();
+        assert_eq!(
+            boxed(&noticed.shown(Some(200), STYLED)),
+            [
+                &format!("mention {mention} · from {coder}"),
+                &format!(
+                    "answer with wf comment {item} \"...\", or mark it read with wf mentions read {item}"
+                ),
+                "",
+                "@ada the API changed",
+            ]
+        );
+        assert_eq!(
+            noticed.boxed_waiting(wf_core::inbox::Waiting::Draft),
+            [
+                "draft · from @ada",
+                &format!(
+                    "release it with wf task open {item}, edit it, cancel it with wf task cancel {item}, or mark it read with wf inbox read {item}"
+                ),
+            ],
+            "no text, so no empty line"
+        );
+    }
+
+    #[test]
+    fn a_review_has_no_text_and_a_round_limit_the_open_change_requests() {
+        use wf_core::inbox::{PrincipalReviewReason, Waiting};
+        use wf_core::testing::*;
+        let mut noticed = Noticed::new();
+        let review = |reason, commit| Waiting::PrincipalReview {
+            commit,
+            stale: None,
+            reason,
         };
-        let detail = crate::view::item_detail(
-            &state,
-            fixture.devices[0].key(),
-            &state.dependency_graph(),
-            &state.inbox(fixture.founder.key()),
-            live,
-            &events,
-            0,
+        let commit = wf_core::session::CommitId::Git(
+            "00112233445566778899aabbccddeeff00112233".parse().unwrap(),
         );
-        let shown =
-            item_detail_for(&detail, Some(40), Format::Styled(WideTables::Wrapped)).into_string();
-        let boxed = boxed(&shown);
-        assert!(boxed.iter().any(|line| line == "Which one?"), "{boxed:?}");
-        assert!(boxed.iter().any(|line| line == "• that"), "{boxed:?}");
-        assert!(!boxed.iter().any(|line| line.contains('│')), "{boxed:?}");
+        assert_eq!(
+            noticed.boxed_waiting(review(PrincipalReviewReason::Step, Some(commit))),
+            [
+                &format!("review of {}", commit.short()),
+                "wf task diff, then wf review"
+            ]
+        );
+        assert_eq!(
+            noticed.boxed_waiting(review(PrincipalReviewReason::Step, None)),
+            ["review of work without commits", "read it, then wf review"]
+        );
+
+        let first = noticed
+            .coder_says(change_request(noticed.item, "Add a test"))
+            .short();
+        let second: wf_core::id::CommentId = noticed
+            .apply(change_request(noticed.item, "Name it"))
+            .id()
+            .into();
+        let limit = PrincipalReviewReason::RoundLimit { rounds: 2 };
+        assert_eq!(
+            noticed.boxed_waiting(review(limit, Some(commit))),
+            [
+                "round limit reached after 2 rounds",
+                "approve with wf review --approve, send it back with wf review --request-changes, or edit or cancel it",
+                "",
+                &format!("change request {first} · from {}", noticed.coder()),
+                "Add a test",
+                "",
+                &format!("change request {} · from @ada", second.short()),
+                "Name it",
+            ]
+        );
+    }
+
+    #[test]
+    fn failed_sessions_name_the_last_with_how_it_ended_and_what_it_wrote() {
+        use wf_core::session::{EndReason, SessionRole};
+        use wf_core::testing::*;
+        let mut noticed = Noticed::new();
+        let recovery = |failures| wf_core::inbox::Waiting::Recovery {
+            role: SessionRole::Work,
+            failures,
+            last: noticed.session,
+        };
+        let (one, two) = (recovery(1), recovery(2));
+        noticed.apply(end_session(noticed.session, EndReason::Released));
+        let to_do = format!(
+            "comment with what to do differently, or wf session start {}",
+            noticed.item.short()
+        );
+        let coder = noticed.coder();
+        assert_eq!(
+            noticed.boxed_waiting(one),
+            [
+                format!("a session failed · last {coder} released"),
+                to_do.clone()
+            ]
+        );
+        noticed.coder_says(comment(noticed.item, "The relay is down"));
+        assert_eq!(
+            noticed.boxed_waiting(two),
+            [
+                &format!("2 sessions failed · last {coder} released"),
+                &to_do,
+                "",
+                "The relay is down",
+            ]
+        );
     }
 
     #[test]

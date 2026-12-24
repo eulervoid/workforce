@@ -3,7 +3,7 @@ source: crates/wf-cli/tests/schemas.rs
 expression: "Envelope::new(view::status(&scenario.state,\n&scenario.state.dependency_graph(), view::StatusContext\n{\n    machine_faults: &Default::default(), merges: &[], awaited: &[], own: None,\n    presence: None, now_ms: 0, daemon: false, waiting_on_you: 0, refolded:\n    false, caches: None, checkout_targets:\n    view::CheckoutTarget::new(\"main\", view::TargetNamedBy::Policy,\n    wf_vcs::TargetStanding::Behind { commits: 2 },\n    wf_vcs::Upstream::Wf).into_iter().collect(), inbox:\n    &scenario.state.inbox(scenario.principal), gh:\n    Some(view::GhProblem::NotLoggedIn),\n}))"
 ---
 {
-  "schema": 15,
+  "schema": 16,
   "data": {
     "name": "demo",
     "id": "isg4vm7mhbdtqwmiasjetgn7q2w2a3k7bbqe6ozhmhpp4wfj4mba",
