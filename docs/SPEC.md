@@ -2862,8 +2862,8 @@ wf fork [--exclude <device|@member|member key>]... [--new-principal] [--name <na
   so the dashboard shows it on its own lines too and a log line ends with it.
 * **`wf task search <word>...`** finds tasks by text with a plain scan of the folded state and the
   comment texts read from the log, no index. Matching is case-insensitive; every word must occur
-  somewhere in the task (title, body or comment texts together), and a task id or its start of at
-  least 4 characters, with or without `#`, counts as an occurrence. It takes the filters of `task list`
+  somewhere in the task (title, body or comment texts together), and a task id or its start,
+  however short, with or without `#`, counts as an occurrence. It takes the filters of `task list`
   (`--state`, `--label`, `--priority`, `--ready`, `--for`, `--blocked`, `--held`, `--stranded`,
   `--bundle`, `--archived`). Tasks named by an id come first, then those with a word in the title, then in the
   body, then only in comments; within each the order of `task list`. The text output is the list row

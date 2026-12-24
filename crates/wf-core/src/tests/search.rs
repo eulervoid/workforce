@@ -158,6 +158,18 @@ fn an_id_or_its_prefix_matches_the_item_and_comes_first() {
 }
 
 #[test]
+fn an_id_is_found_from_its_first_letter_on() {
+    let mut scene = Scene::new();
+    let named = scene.item("plain", "");
+    let id = named.to_base32();
+    for length in 1..=id.len() {
+        let start = &id[..length];
+        assert_eq!(scene.live(start), [named], "{start}");
+        assert_eq!(scene.live(&format!("#{start}")), [named], "#{start}");
+    }
+}
+
+#[test]
 fn archived_items_are_searched_on_request_and_come_last_in_their_tier() {
     let mut scene = Scene::new();
     let old = scene.item("nudges old", "");

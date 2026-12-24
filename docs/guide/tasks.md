@@ -149,9 +149,10 @@ wf mentions read k3f7 --up-to q4tz   # only those up to comment q4tz; later ones
 ```
 
 `wf task search` ignores case. Tasks with the words in the title come first, then in the body, then
-only in comments; a task id (`#k3f7`) in the query finds that task. Under each task it shows the line
-of each field that matched, with the words highlighted, and the author for a comment. Archived tasks
-are included with `--archived`, and `wf task show` shows them in full, as it does live ones.
+only in comments; a task id or its first letters (`#k3f7`, `k3`) find that task. Under each task it
+shows the line of each field that matched, with the words highlighted, and the author for a comment.
+Archived tasks are included with `--archived`, and `wf task show` shows them in full, as it does
+live ones.
 
 ## Why a line is there
 
