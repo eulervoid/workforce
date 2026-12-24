@@ -318,6 +318,11 @@ pub fn with_untold(
     text
 }
 
+/// What a work session is told to do while its item has an open blocker.
+const STOP_FOR_BLOCKER: &str = "Your item has an open blocker, so stop here: do not go on with \
+     the work and do not submit it. End your turn now; you are prompted again once no blocker is \
+     open.";
+
 /// What `session` is told while its turn runs, as soon as something was written for it that is
 /// `untold`; `None` when nothing of it can be told.
 pub fn during_turn_text(
@@ -332,10 +337,13 @@ pub fn during_turn_text(
     }
     let mut text = String::from("This was written for you just now, while you work:");
     lines.iter().for_each(|line| text.push_str(line));
-    text.push_str(
-        "\n\nYour turn goes on: take it into account from here, also for what you did already, and \
-         then go on with your work.",
-    );
+    text.push_str("\n\n");
+    text.push_str(if state.waits_on_blocker(session) {
+        STOP_FOR_BLOCKER
+    } else {
+        "Your turn goes on: take it into account from here, also for what you did already, and \
+         then go on with your work."
+    });
     Some(text)
 }
 
@@ -367,10 +375,13 @@ pub fn untold_at_submit(
             .iter()
             .for_each(|line| text.push_str(line));
     }
-    text.push_str(
-        "\n\nIf the work stays as it is, submit again: checks that passed on it do not run again. \
-         Otherwise change the work first, then submit.",
-    );
+    text.push_str("\n\n");
+    text.push_str(if state.waits_on_blocker(session) {
+        STOP_FOR_BLOCKER
+    } else {
+        "If the work stays as it is, submit again: checks that passed on it do not run again. \
+         Otherwise change the work first, then submit."
+    });
     text
 }
 

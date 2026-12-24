@@ -1293,6 +1293,61 @@ fn a_submission_with_something_untold_says_what_it_is() {
 }
 
 #[test]
+fn a_work_session_with_an_open_blocker_is_told_to_stop_until_it_is_resolved() {
+    use crate::brief::{during_turn_text, untold_at_submit};
+    let mut scene = Scene::new();
+    let mut texts = Texts(Default::default());
+    let task = scene.item(create("work"));
+    let session = scene.start(task);
+    let mut told = scene.state.told_in_brief(session);
+
+    let question = "@ada this is about intent";
+    let asked = scene.say(&mut texts, blocker(task, question), question);
+    let untold = scene.state.untold(session, &told);
+    let during = during_turn_text(&scene.state, session, &untold, &texts).unwrap();
+    let refused = untold_at_submit(&scene.state, session, &untold, &texts);
+    for text in [&during, &refused] {
+        assert!(text.contains(question), "{text}");
+        assert!(text.contains("End your turn now"), "{text}");
+        assert!(!text.contains("go on with your work"), "{text}");
+        assert!(!text.contains("submit again"), "{text}");
+    }
+    told.extend(untold.told());
+
+    // A comment that leaves the blocker open does not let the work go on.
+    scene.say(&mut texts, comment(task, "looking"), "looking");
+    let untold = scene.state.untold(session, &told);
+    let during = during_turn_text(&scene.state, session, &untold, &texts).unwrap();
+    assert!(during.contains("End your turn now"), "{during}");
+    told.extend(untold.told());
+
+    scene.say(&mut texts, resolving(task, "yes", &[asked]), "yes");
+    let untold = scene.state.untold(session, &told);
+    let during = during_turn_text(&scene.state, session, &untold, &texts).unwrap();
+    assert!(during.contains("Your turn goes on"), "{during}");
+    let refused = untold_at_submit(&scene.state, session, &untold, &texts);
+    assert!(refused.contains("submit again"), "{refused}");
+}
+
+#[test]
+fn a_supervise_session_goes_on_while_the_blocker_it_answers_is_open() {
+    use crate::brief::during_turn_text;
+    let mut scene = Scene::new();
+    let mut texts = Texts(Default::default());
+    let task = scene.item(create("work"));
+    scene.say(&mut texts, blocker(task, "which one?"), "which one?");
+    let session: SessionId = scene
+        .apply(start_session_as("coder", task, SessionRole::Supervise))
+        .id()
+        .into();
+    let told = scene.state.told_in_brief(session);
+    scene.say(&mut texts, comment(task, "a hint"), "a hint");
+    let untold = scene.state.untold(session, &told);
+    let text = during_turn_text(&scene.state, session, &untold, &texts).unwrap();
+    assert!(text.contains("Your turn goes on"), "{text}");
+}
+
+#[test]
 fn the_brief_names_the_target_of_its_task() {
     use crate::brief::Brief;
     let mut scene = Scene::new();

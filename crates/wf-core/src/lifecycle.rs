@@ -914,18 +914,26 @@ impl State {
     /// turn, and the dashboards show it as parked. `graph` is the dependency graph of this state,
     /// which callers asking about many sessions build once.
     pub fn session_waits(&self, session: SessionId, graph: &DependencyGraph) -> bool {
-        let Some(folded) = self.session(session) else {
-            return false;
-        };
-        if !folded.is_live() || folded.role() != SessionRole::Work {
-            return false;
-        }
-        let item = folded.task();
-        let blocked_by_comment = match self.task(item) {
-            Some(TaskEntry::Live(live)) => live.item().has_open_blocker(),
-            Some(TaskEntry::Archived(_)) | None => false,
-        };
-        blocked_by_comment || !self.unfinished_dependencies(graph, item).is_empty()
+        self.live_work_of(session).is_some_and(|item| {
+            self.waits_on_blocker(session) || !self.unfinished_dependencies(graph, item).is_empty()
+        })
+    }
+
+    /// Whether `session` is a live work session whose item has an open blocker, so that it must
+    /// stop until the blocker is resolved. Sessions in other roles act on an item all the same.
+    pub fn waits_on_blocker(&self, session: SessionId) -> bool {
+        self.live_work_of(session)
+            .is_some_and(|item| match self.task(item) {
+                Some(TaskEntry::Live(live)) => live.item().has_open_blocker(),
+                Some(TaskEntry::Archived(_)) | None => false,
+            })
+    }
+
+    /// The item `session` works on, when it is a live work session.
+    fn live_work_of(&self, session: SessionId) -> Option<TaskId> {
+        self.session(session)
+            .filter(|folded| folded.is_live() && folded.role() == SessionRole::Work)
+            .map(|folded| folded.task())
     }
 
     /// What `session` is told first after a restart of the daemon, which last prompted it at
