@@ -5,6 +5,7 @@ use std::io::Write;
 use std::net::Shutdown;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
 use std::process::{Child, Stdio};
 use std::time::Duration;
 
@@ -234,6 +235,7 @@ fn spawn_bridge(sandbox: &Sandbox, bridge_end: UnixStream, output: Stdio) -> Chi
     command
         .stdin(Stdio::piped())
         .stdout(output)
+        .process_group(0)
         .spawn()
         .unwrap()
 }
