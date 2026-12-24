@@ -4524,12 +4524,16 @@ wf work submit
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_supervisor_that_answers_more_blockers_than_its_nudges_one_at_a_time_is_not_released() {
+    // The first turn lasts until every blocker is answered. The agent takes no answer in while it
+    // waits, so its first submission may be refused; by the next turn it was told all of them.
     let coder = "\
 wf comment {item} \"first?\" --block
 wf comment {item} \"second?\" --block
 wf comment {item} \"third?\" --block
 wf comment {item} \"fourth?\" --block
 wf comment {item} \"fifth?\" --block
+sh while [ ! -f \"$XDG_DATA_HOME/answered\" ]; do sleep 0.1; done
+wf work submit
 turn
 wf work submit
 ";
@@ -4557,6 +4561,7 @@ wf work submit
             })
             .await;
     }
+    std::fs::write(world.wf.data.join("answered"), "").unwrap();
     world
         .wait("the work to be submitted", |world| {
             ended_as(world, "work", "submitted") == 1
