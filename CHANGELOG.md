@@ -28,11 +28,16 @@ The first release, 0.1. wf runs on macOS and Linux.
 - **Domains the sandbox does not list** are asked about, through the deciders and the inbox, instead
   of just failing; what agents may reach on top is said in nono profiles, one per workforce:
   [machine-config.md](docs/guide/machine-config.md#domains-that-are-not-listed).
+- **Two presets of the nono sandbox**: `wf sandbox init` hides logins from agents behind nono's proxy;
+  `wf sandbox init nono` does not, for those whom the proxy costs too much:
+  [machine-config.md](docs/guide/machine-config.md#with-or-without-the-login-proxy).
 
 ### If you ran wf before 0.1
 
 - To be asked about domains, move what `extra` in your sandbox script allows to a nono profile and
   write the script anew with `wf sandbox init --force`. The old script works on without asking.
+- The new script hides logins from agents. To have them see the real values as before, write it with
+  `wf sandbox init nono --force`.
 - Restart the daemon after installing (`wf daemon restart`), and install the same version on all
   machines.
 - Invite codes start with `wfi2`: an open invite from before needs a new code.

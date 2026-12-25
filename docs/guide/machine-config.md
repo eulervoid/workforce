@@ -71,12 +71,15 @@ no agent starts, and `wf inbox` says so as a machine fault while an agent is to 
 machine. `wf sandbox init` sets one up:
 
 ```sh
-wf sandbox init                  # with nono, https://nono.sh
+wf sandbox init                  # with nono, https://nono.sh; agents see no logins
+wf sandbox init nono             # the same, but agents see the logins you give them
 wf sandbox check                 # tries the sandbox out again
 ```
 
 It writes a script, `~/.config/workforce/sandbox/nono`, names it in the machine config, and tries it
 out. If a script is there and differs, it changes nothing and says so, unless you pass `--force`.
+The two **presets**, `nono-login-proxy` (the default) and `nono`, differ only in
+[what agents see of logins](#with-or-without-the-login-proxy).
 
 ```toml
 [sandbox]
@@ -193,7 +196,8 @@ read your login keychain, and with it what other programs keep there, such as th
 token of their own is safer: see [Harness logins](#harness-logins).
 
 Of a login in their environment agents see a placeholder, for the variables in `logins` in the script;
-nono puts in the real value on the way out: see [Harness logins](#harness-logins).
+nono puts in the real value on the way out. With `login_proxy=no` they see the real value: see
+[With or without the login proxy](#with-or-without-the-login-proxy).
 
 An agent is told with its brief that `nono why --self` says why a path or a domain is refused. The
 sentence is `WF_SANDBOX_HINT` in the script.
@@ -309,9 +313,30 @@ there a process sees the environment of your other processes, so that of the dae
 you started with the variable, such as an editor from a shell that exports it. On Linux nono keeps
 agents from looking.
 
-In the nono script agents get a **placeholder** instead of the real value of these variables, so an
-agent that was talked into sending its environment somewhere gives nothing away. nono puts the real
-value into the requests to the provider's own host, and to no other:
+#### With or without the login proxy
+
+`wf sandbox init` writes the nono script with one of two presets. They filter domains, ask about those
+nobody lists and refuse profiles in the same way; only the logins differ:
+
+| | `nono-login-proxy` (default) | `nono` |
+|---|---|---|
+| Agents see | a placeholder of the logins the script lists | the real value of every login you pass on |
+| An agent talked into sending its environment somewhere | gives none of these logins away | gives your logins away |
+| Several logins for one host, such as `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` | one is used, for every harness | each harness uses its own |
+| Codex | starts about 10 seconds later | starts at once |
+| `before` under `session_hooks` in your profile | does not run while a login is set | runs |
+| TLS connections to the provider of a login | opened by nono on your machine | go through unopened |
+| Login files | one for each login, until the agent starts | none |
+
+Take `nono` if one of these costs gets in your way, and then give agents logins you can revoke, with a
+spending limit where the provider has one. To change your mind, edit `login_proxy` at the start of the
+script, `yes` or `no`; it takes effect in sessions that start afterwards. `wf sandbox init <preset>
+--force` does so too, but replaces your other edits.
+
+#### What the login proxy does
+
+With `login_proxy=yes` agents get a **placeholder** instead of the real value of these variables. nono
+puts the real value into the requests to the provider's own host, and to no other:
 
 | Variable | Tried with |
 |---|---|
@@ -340,8 +365,10 @@ agents cannot read it meanwhile. On Linux nono does not start if you allow agent
 holds this one, such as `~`. A `before` under `session_hooks` in your profile does not run while a login
 is set, as the script uses it to remove the file.
 
-A script written before this keeps giving agents the real value: `wf sandbox init --force` replaces it
-with the new one, so copy what you changed first.
+A script without `login_proxy` at its start is an older one: `wf sandbox init --force` replaces it with
+the new one, so copy what you changed first.
+
+#### A login in a file
 
 To give agents your own login stored in a file instead, point the harness at your directory, and allow
 writing it in the sandbox script, as a token refresh rewrites the file. Agents then also run with, and
