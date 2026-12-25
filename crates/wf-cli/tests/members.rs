@@ -396,6 +396,18 @@ async fn a_join_that_failed_writes_no_workforce_file_and_can_be_repeated() {
     assert!(!workforce_file.exists());
 
     connect(&ada, &vm).await;
-    vm.json(&["join", code, "--name", "vm"]).await;
+    let joined = vm.json(&["join", code, "--name", "vm"]).await;
     assert!(workforce_file.is_file());
+    assert_eq!(joined["name"], "vm");
+    assert_eq!(joined["kept_profile"], Value::Null, "{joined}");
+    assert_eq!(joined["has_target"], true, "{joined}");
+
+    // Run again with other flags, it says what the machine is called and that they were not used.
+    let again = ["join", code, "--name", "desktop", "--agent", "coder=1"];
+    let said = vm.text(&again).await;
+    assert!(said.contains(" as vm "), "{said}");
+    assert!(said.contains("were not used"), "{said}");
+    let joined = vm.json(&again).await;
+    assert_eq!(joined["name"], "vm");
+    assert_eq!(joined["kept_profile"]["agents"], serde_json::json!({}));
 }

@@ -206,6 +206,10 @@ fn the_dashboard_waits_on_as_many_things_as_wf_status_and_shows_the_machine_faul
             },
             since_ms: 1_000,
         }),
+        no_git_identity: Some(wf_daemon::NoGitIdentity {
+            key: "user.email".to_owned(),
+            since_ms: 1_000,
+        }),
     };
     let graph = state.dependency_graph();
     let inbox = state.inbox(fixture.founder.key());
@@ -236,7 +240,7 @@ fn the_dashboard_waits_on_as_many_things_as_wf_status_and_shows_the_machine_faul
         in_inbox,
         "the count is of the entries, none of them a mention"
     );
-    assert_eq!(snapshot.waiting.len(), 12);
+    assert_eq!(snapshot.waiting.len(), 13);
     assert!(snapshot.waiting.iter().any(|entry| matches!(
         entry,
         InboxEntry::MissingTarget { target, what, .. }
@@ -312,6 +316,7 @@ fn the_dashboard_waits_on_as_many_things_as_wf_status_and_shows_the_machine_faul
         [
             "The disk is full",
             "The machine config cannot be read",
+            "Git has no `user.email` on this machine",
             "The origin cannot be reached",
             "Pull requests cannot be followed at the origin",
             "The login of claude has lapsed"

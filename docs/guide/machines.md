@@ -54,8 +54,27 @@ wf's repository is ~/.local/share/workforce/kjfllqz46iux.../git; the daemon keep
   git fetch wf
 ```
 
+`wf join` fetches the project from the machine that invited, so the commands it prints work right
+away, before the daemon runs. If it could not (that machine served with `wf sync --serve`, say, which
+sends events only), it says so, and how to see that the daemon has fetched the project since.
+
+Agents commit under their own name, with the email address of your git config, and a fresh machine
+has none. `wf join` then says so. Set it for your account, as wf's repository does not read the
+config of your checkout there:
+
+```sh
+git config --global user.email 'ada@example.com'
+```
+
+Until then no agent starts work on this machine: `wf inbox`, `wf status` and the dashboard say what
+is missing, and `wf session start` refuses. Reviews go on, and other machines take the work. The daemon
+sees the address within half a minute. A policy with `attribution = "principal"` needs `user.name`
+as well.
+
 A mistyped code is refused before anything is done with it. A join that failed, say because no
-machine of the invite was online, can be repeated in the same directory. `runs another version of
+machine of the invite was online, can be repeated in the same directory. Once the machine is a device
+of the workforce, joining again does not use `--name`, `--agent` and the other flags: it says what the
+machine is called and runs, which `wf device edit` changes. `runs another version of
 wf` means that the other machine answered, but its wf does not speak the same protocol: install the
 same version on both.
 

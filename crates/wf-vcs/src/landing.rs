@@ -46,21 +46,27 @@ impl GitIdentity {
 impl GitCli {
     /// Whom the git config of this repository names.
     pub fn configured_identity(&self) -> Result<GitIdentity, VcsError> {
-        let configured = |key: &'static str| {
-            let found = self.run(self.repository(), &[], ["config", "--get", key])?;
-            let value = found.stdout.trim();
-            if value.is_empty() {
-                return Err(VcsError::NotConfigured {
-                    repository: self.repository().to_path_buf(),
-                    key,
-                });
-            }
-            Ok(value.to_string())
-        };
         Ok(GitIdentity {
-            name: configured("user.name")?,
-            email: configured("user.email")?,
+            name: self.configured("user.name")?,
+            email: self.configured_email()?,
         })
+    }
+
+    /// The address the git config of this repository gives, for commits under another name.
+    pub fn configured_email(&self) -> Result<String, VcsError> {
+        self.configured("user.email")
+    }
+
+    fn configured(&self, key: &'static str) -> Result<String, VcsError> {
+        let found = self.run(self.repository(), &[], ["config", "--get", key])?;
+        let value = found.stdout.trim();
+        if value.is_empty() {
+            return Err(VcsError::NotConfigured {
+                repository: self.repository().to_path_buf(),
+                key,
+            });
+        }
+        Ok(value.to_string())
     }
 
     /// The commits `head` has that `target` does not, the oldest first, as the history shows them.

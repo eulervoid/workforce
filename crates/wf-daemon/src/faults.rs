@@ -3,7 +3,8 @@
 //! there so that it shares no history with the tip the log names, and, in merge mode `origin`, an origin that
 //! cannot be reached or was rewritten, a forge that cannot be asked about pull requests, and a push
 //! to `wf` that the origin does not have; and approved work that this device cannot merge, as when
-//! the signer of its merges fails. The daemon remembers since when, so that the inbox tells the
+//! the signer of its merges fails; and a git config without an address for the commits of agents.
+//! The daemon remembers since when, so that the inbox tells the
 //! principal once what is wrong instead of a comment per session, and so that no session is started
 //! that would fail for it. It forgets a fault once the machine is fine again.
 
@@ -52,6 +53,8 @@ pub struct MachineFaults {
     pub cannot_merge: Vec<CannotMerge>,
     /// The machine config, if no agent can start for it.
     pub config: Option<ConfigAtFault>,
+    /// In the workforce asked about, what git lacks to commit the work of its agents.
+    pub no_git_identity: Option<NoGitIdentity>,
 }
 
 impl MachineFaults {
@@ -59,7 +62,7 @@ impl MachineFaults {
         self.count() == 0
     }
 
-    /// How many things are wrong: the disk, each harness, each target and the origin.
+    /// How many things are wrong: the disk, each harness, each target, the origin and so on.
     pub fn count(&self) -> usize {
         usize::from(self.out_of_space.is_some())
             + self.harnesses.len()
@@ -71,6 +74,7 @@ impl MachineFaults {
             + self.pushes_not_on_origin.len()
             + self.cannot_merge.len()
             + usize::from(self.config.is_some())
+            + usize::from(self.no_git_identity.is_some())
     }
 }
 
@@ -88,6 +92,16 @@ pub enum ConfigFault {
 pub struct ConfigAtFault {
     pub fault: ConfigFault,
     /// When it was first seen, in milliseconds since the Unix epoch.
+    pub since_ms: u64,
+}
+
+/// The git config of `<wf>/git`, which includes that of the principal's account, has no `key`, so
+/// agents could not commit: no work session starts until it has.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoGitIdentity {
+    /// Such as `user.email`.
+    pub key: String,
+    /// When it was first missed, in milliseconds since the Unix epoch.
     pub since_ms: u64,
 }
 
@@ -154,13 +168,15 @@ pub struct CannotMerge {
 /// The longest a merge that failed waits before it is tried again.
 pub const MERGE_RETRY_MAX: Duration = Duration::from_secs(10 * 60);
 
-/// What is wrong in one workforce: with its `<wf>/git`, with its origin, and with its merges.
+/// What is wrong in one workforce: with its `<wf>/git` and the git config
+/// there, with its origin, and with its merges.
 #[derive(Clone, Debug, Default)]
 struct WorkforceFaults {
     targets: BTreeMap<BranchName, TargetFaults>,
     origin_unreachable: Option<OriginUnreachable>,
     forge_unusable: Option<ForgeUnusable>,
     cannot_merge: BTreeMap<TaskId, CannotMerge>,
+    no_git_identity: Option<NoGitIdentity>,
 }
 
 /// What is wrong with one target branch.
@@ -520,6 +536,26 @@ impl Faults {
         }
     }
 
+    /// Remembers which key the git config lacks for the agents of `workforce` to commit, or that it
+    /// lacks none. Logged when that changes.
+    pub(crate) fn note_git_identity(&self, workforce: WorkforceId, missing: Option<&str>) {
+        let mut workforces = self.workforces();
+        let known = &mut workforces.entry(workforce).or_default().no_git_identity;
+        if known.as_ref().map(|known| known.key.as_str()) == missing {
+            return;
+        }
+        match missing {
+            Some(key) => tracing::warn!(
+                "the git config has no `{key}`, so agents cannot commit; no work session starts"
+            ),
+            None => tracing::info!("the git config has what agents need to commit"),
+        }
+        *known = missing.map(|key| NoGitIdentity {
+            key: key.to_string(),
+            since_ms: wf_store::now_ms(),
+        });
+    }
+
     /// Remembers that `target` of the origin of `workforce` is at `origin`, which does not go on
     /// from the `tip` of the log. Logged once for each commit and tip.
     pub(crate) fn note_rewritten_origin(
@@ -851,6 +887,7 @@ impl Faults {
             origin_unreachable: of_workforce.origin_unreachable,
             forge_unusable: of_workforce.forge_unusable,
             cannot_merge: of_workforce.cannot_merge.into_values().collect(),
+            no_git_identity: of_workforce.no_git_identity,
             ..self.current()
         };
         for target in of_workforce.targets.into_values() {

@@ -98,8 +98,22 @@ pub(crate) fn sandboxed_in(
         .map_err(|error| error.to_string())
 }
 
+/// Fails when the git config of `repository`, `<wf>/git`, lacks what work under `attribution` is
+/// committed with: the address, and with the principal's attribution their name.
+pub fn ensure_git_identity(
+    attribution: AttributionConfig,
+    repository: &Path,
+) -> Result<(), VcsError> {
+    let git = GitCli::open(repository)?;
+    match attribution {
+        AttributionConfig::Agent => git.configured_email().map(|_| ()),
+        AttributionConfig::Principal => git.configured_identity().map(|_| ()),
+    }
+}
+
 /// The environment that says whom the commits of an agent of `principal` name: `@principal/agent`,
 /// as it is named everywhere else, or whom the git config of `repository` does, as the policy says.
+/// Fails for work that could not be committed ([`ensure_git_identity`]).
 fn git_identity(
     state: &State,
     principal: PrincipalKey,
@@ -107,14 +121,21 @@ fn git_identity(
     role: &SessionRole,
     repository: &Path,
 ) -> Result<Vec<(String, String)>, SessionError> {
-    match (state.history_config().attribution, role) {
-        (AttributionConfig::Agent, _) => {}
+    let attribution = state.history_config().attribution;
+    match (attribution, role) {
+        (AttributionConfig::Agent, SessionRole::Work) => {
+            ensure_git_identity(attribution, repository)?;
+        }
         (AttributionConfig::Principal, SessionRole::Work) => {
             return Ok(GitCli::open(repository)?
                 .configured_identity()?
                 .environment());
         }
         // They hand in no commits.
+        (
+            AttributionConfig::Agent,
+            SessionRole::Review { .. } | SessionRole::Supervise | SessionRole::Diagnose,
+        ) => {}
         (
             AttributionConfig::Principal,
             SessionRole::Review { .. } | SessionRole::Supervise | SessionRole::Diagnose,
@@ -256,11 +277,12 @@ impl Daemon {
             state.ensure_unblocked(item)?;
         }
         state.ensure_not_stopped(item, &role)?;
+        // Its git config says whom the commits name.
+        self.ensure_bare_repository(workforce, &loaded.storage)
+            .await;
         let setup = self.setup(&state, workforce, agent, item, &role).await?;
         let (presence, now_ms) = self.presence_now();
         let takeover = state.claimable(item, &role, self.device(), &presence, now_ms)?;
-        self.ensure_bare_repository(workforce, &loaded.storage)
-            .await;
         // What the log names as the start of the work, or as the work to review, has to be here.
         let head = state.work_head(item);
         match &role {

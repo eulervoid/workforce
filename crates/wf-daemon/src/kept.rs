@@ -19,8 +19,8 @@ use crate::machine_config::Notice;
 use crate::sandbox::SandboxFault;
 use crate::{
     AutoMerge, CannotMerge, ConfigAtFault, ConfigFault, ForgeUnusable, HarnessAtFault,
-    MachineFaults, MergeProgress, MergeStep, MissingTarget, OriginUnreachable, OutOfSpace,
-    PushNotOnOrigin, Retry, RewrittenOrigin, UnrelatedTarget,
+    MachineFaults, MergeProgress, MergeStep, MissingTarget, NoGitIdentity, OriginUnreachable,
+    OutOfSpace, PushNotOnOrigin, Retry, RewrittenOrigin, UnrelatedTarget,
 };
 
 /// `wf target adopt <commit>` for `target`, naming the target unless it is the policy's.
@@ -242,6 +242,7 @@ impl FaultNotice {
 pub fn machine_fault_notices(faults: &MachineFaults) -> Vec<(String, FaultNotice)> {
     (faults.out_of_space.iter().map(out_of_space_notice))
         .chain(faults.config.iter().map(config_notice))
+        .chain(faults.no_git_identity.iter().map(no_git_identity_notice))
         .chain(
             faults
                 .origin_unreachable
@@ -269,6 +270,19 @@ pub(crate) fn out_of_space_notice(full: &OutOfSpace) -> (String, FaultNotice) {
             blocked: "nothing is started until there is".to_string(),
             since_ms: full.since_ms,
             said: Said::Error(full.what.clone()),
+        },
+    )
+}
+
+pub(crate) fn no_git_identity_notice(missing: &NoGitIdentity) -> (String, FaultNotice) {
+    (
+        format!("Git has no `{}` on this machine", missing.key),
+        FaultNotice {
+            todo: wf_vcs::set_for_account(&missing.key).to_string(),
+            retry: Retry::Never,
+            blocked: "no agent starts work here until then".to_string(),
+            since_ms: missing.since_ms,
+            said: Said::Note("agents cannot commit without it".to_string()),
         },
     )
 }

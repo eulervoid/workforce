@@ -57,10 +57,10 @@ pub use data_dir::DataDir;
 pub use failure::{Failure, explain, remedy_of};
 pub use faults::{
     CannotMerge, ConfigAtFault, ConfigFault, ForgeUnusable, HarnessAtFault, MERGE_RETRY_MAX,
-    MachineFaults, MissingTarget, OriginUnreachable, OutOfSpace, PushNotOnOrigin, RETRY_HARNESS,
-    Retry, RewrittenOrigin, UnrelatedTarget,
+    MachineFaults, MissingTarget, NoGitIdentity, OriginUnreachable, OutOfSpace, PushNotOnOrigin,
+    RETRY_HARNESS, Retry, RewrittenOrigin, UnrelatedTarget,
 };
-pub use git_service::{FetchError, run_git_bridge};
+pub use git_service::{FetchError, build_joined_repository, run_git_bridge};
 pub use kept::{
     FaultNotice, PullRequestView, Said, cannot_merge_notice, cannot_merge_to_do, cannot_merge_what,
     in_review, lost_push_notice, machine_fault_notices, missing_target_notice,
@@ -70,8 +70,8 @@ pub use open_files::raise_open_file_limit;
 pub use panics::{Panics, watch_panics};
 pub use peers::{PeerOutcome, PeerSync, peers_of, sync_all};
 pub use runner::{
-    AutoMerge, MergeProgress, MergeStep, SessionError, copy_session_record, session_continues,
-    session_model,
+    AutoMerge, MergeProgress, MergeStep, SessionError, copy_session_record, ensure_git_identity,
+    session_continues, session_model,
 };
 pub use storage::{StorageClosed, StorageHandle};
 

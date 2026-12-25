@@ -58,6 +58,9 @@ enum Announced {
 #[serde(rename_all = "snake_case")]
 enum Kept {
     Machine(MachineWide),
+    NoGitIdentity {
+        key: String,
+    },
     OriginUnreachable,
     ForgeUnusable,
     MissingTarget {
@@ -205,6 +208,7 @@ fn faults_waiting(state: &State, faults: MachineFaults) -> Vec<Waits> {
         pushes_not_on_origin,
         cannot_merge,
         config,
+        no_git_identity,
     } = faults;
     let mut waiting = Vec::new();
     waiting.extend(out_of_space.map(|full| {
@@ -217,6 +221,10 @@ fn faults_waiting(state: &State, faults: MachineFaults) -> Vec<Waits> {
             ConfigFault::NoSandbox(_) => MachineWide::NoSandbox,
         };
         Waits::fault(Kept::Machine(what), kept::config_notice(&at_fault))
+    }));
+    waiting.extend(no_git_identity.map(|missing| {
+        let notice = kept::no_git_identity_notice(&missing);
+        Waits::fault(Kept::NoGitIdentity { key: missing.key }, notice)
     }));
     waiting.extend(harnesses.iter().map(|(harness, at_fault)| {
         let what = MachineWide::Harness {
@@ -339,6 +347,7 @@ impl Notifier {
                 Announced::Inbox(_)
                 | Announced::Kept(
                     Kept::LostPush { .. }
+                    | Kept::NoGitIdentity { .. }
                     | Kept::Machine(MachineWide::ConfigUnreadable | MachineWide::NoSandbox),
                 ) => false,
                 Announced::Kept(

@@ -194,16 +194,21 @@ pub enum VcsError {
     Origin { command: String, stderr: String },
 }
 
+/// Sets `key`, which git lacks, for the account of the principal, and so for all repositories.
+pub fn set_for_account(key: &str) -> Remedy {
+    Remedy::run(
+        "set it for your account",
+        format!("git config --global {key} '<value>'"),
+    )
+}
+
 impl VcsError {
     /// What to do about it, if there is something.
     pub fn remedy(&self) -> Option<Remedy> {
         match self {
             Self::DirtyCheckout(_) => Some(Remedy::new("commit or stash them first")),
             Self::NoRemote(_) => Some(Remedy::new("add wf's repository as that remote")),
-            Self::NotConfigured { key, .. } => Some(Remedy::run(
-                "set it for your account",
-                format!("git config --global {key} '<value>'"),
-            )),
+            Self::NotConfigured { key, .. } => Some(set_for_account(key)),
             Self::TooOld { .. } => Some(Remedy::new("install a newer git")),
             Self::Spawn(_)
             | Self::Git { .. }

@@ -46,7 +46,7 @@ impl GitCli {
     /// Makes the repository of an agent at `path`, with `branch` checked out at `commit`, and
     /// returns whether it made it. The agent's objects directory has the principal's as
     /// alternate. Does nothing if the repository is there already, which later sessions on the
-    /// item continue.
+    /// item continue. Fails when the principal's git config has no address for the agent.
     ///
     /// This is the only time the daemon runs git in the repository, before the agent touches it.
     pub fn create_agent_repository(
@@ -58,19 +58,17 @@ impl GitCli {
         if path.join(".git").exists() {
             return Ok(false);
         }
+        // The agent commits under its own name, from the environment, but git wants an address,
+        // which the principal's repository may be the only place to give one. Asked for first, so
+        // that nothing is made without one.
+        let email = self.configured_email()?;
         self.init_with_alternates(path, ["-b", branch])?;
         let reference = format!("refs/heads/{branch}");
         self.run(path, &[], ["update-ref", &reference, &commit.to_string()])?
             .ok()?;
         self.run(path, &[], ["reset", "--hard", "--quiet"])?.ok()?;
-        // The agent commits under its own name, from the environment, but git wants an address,
-        // which the principal's repository may be the only place to give one.
-        let email = self.run(&self.repository, &[], ["config", "--get", "user.email"])?;
-        if email.success && !email.stdout.trim().is_empty() {
-            let address = email.stdout.trim().to_string();
-            self.run(path, &[], ["config", "user.email", &address])?
-                .ok()?;
-        }
+        self.run(path, &[], ["config", "user.email", &email])?
+            .ok()?;
         Ok(true)
     }
 
