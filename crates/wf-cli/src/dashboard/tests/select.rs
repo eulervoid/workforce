@@ -6,6 +6,7 @@ use crate::dashboard::app::{App, Effect};
 use crate::dashboard::snapshot::Detail;
 use crate::markdown::{WideTables, render};
 use ratatui::crossterm::event::KeyCode;
+use serde_json::json;
 use wf_core::id::{HashId, TaskId};
 
 /// The app with an item open whose comment is indented under its time and wraps.
@@ -133,6 +134,23 @@ fn a_drag_over_a_code_block_of_an_item_copies_its_lines_as_written() {
     );
     let mut snapshot = snapshot();
     snapshot.in_view = Some(item_in_view(id, text, None));
+    app.refresh(snapshot);
+    assert_copies_commands(&mut app);
+}
+
+#[test]
+fn a_long_line_of_code_in_a_transcript_is_shown_whole_and_copied_as_written() {
+    let mut app = app();
+    let coder = app.snapshot.working[0].clone();
+    let said = format!("Run this:\n\n```sh\n{COMMANDS}\n```\n\nThen tell me.\n\n");
+    let message = update(
+        0,
+        json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": said}}),
+    );
+    app.transcribed(coder.id, &[message]);
+    open_through_item(&mut app, coder.id);
+    let mut snapshot = snapshot();
+    snapshot.in_view = Some(session_in_view(coder));
     app.refresh(snapshot);
     assert_copies_commands(&mut app);
 }

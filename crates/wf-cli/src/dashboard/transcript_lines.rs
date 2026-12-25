@@ -19,7 +19,7 @@ use wf_core::session::GitOid;
 use wf_vcs::diff::FileDiff;
 
 use super::app::{PlacedTable, Scroll};
-use super::draw::{TextRow, ansi_text};
+use super::draw::{TextRow, text_rows};
 use crate::rendered::{RenderedText, TableLines};
 use crate::transcript::{Block, Compaction, Layout, Spacing, Transcript, Verbosity};
 
@@ -130,17 +130,18 @@ impl TranscriptLines {
         }
         for (index, block) in blocks.iter().enumerate().skip(self.entries.len()) {
             let (text, extent) = self.lay_out(index, block);
-            let lines = add(
+            let (lines, tables) = add(
                 &mut self.lines,
                 &mut self.last,
                 block.opens(),
                 block.leaves(),
                 &text,
+                self.layout.width(),
             );
             self.entries.push(Entry {
                 lines,
                 extent,
-                tables: text.tables().to_vec(),
+                tables,
             });
         }
     }
@@ -225,20 +226,42 @@ impl TranscriptLines {
         let mut lines = Vec::new();
         let mut tables = Vec::new();
         let mut last = self.last;
+        let width = self.layout.width();
         if let Some(prose) = transcript.open_prose() {
             let text = self.layout.prose(prose.kind, &prose.text);
-            let added = add(&mut lines, &mut last, Spacing::Prose, Spacing::Prose, &text);
+            let (added, prose_tables) = add(
+                &mut lines,
+                &mut last,
+                Spacing::Prose,
+                Spacing::Prose,
+                &text,
+                width,
+            );
             // The block it becomes once it is done, so its tables stay where they are scrolled.
             let block = self.entries.len();
-            tables.extend(PlacedTable::of_block(block, added.start, text.tables()));
+            tables.extend(PlacedTable::of_block(block, added.start, &prose_tables));
         }
         for call in transcript.open_calls() {
             let text = self.layout.running(call, now).into();
-            add(&mut lines, &mut last, Spacing::Tool, Spacing::Tool, &text);
+            add(
+                &mut lines,
+                &mut last,
+                Spacing::Tool,
+                Spacing::Tool,
+                &text,
+                width,
+            );
         }
         for subagent in transcript.open_subagents() {
             let text = self.layout.running_subagent(subagent, now).into();
-            add(&mut lines, &mut last, Spacing::Tool, Spacing::Tool, &text);
+            add(
+                &mut lines,
+                &mut last,
+                Spacing::Tool,
+                Spacing::Tool,
+                &text,
+                width,
+            );
         }
         OpenLines { lines, tables }
     }
@@ -311,17 +334,13 @@ impl TranscriptLines {
     fn lay_out_again(&mut self, index: usize, block: &Block) -> Option<usize> {
         let old = self.entries.get(index)?.lines.clone();
         let (text, extent) = self.lay_out(index, block);
-        let lines: Vec<TextRow> = ansi_text(text.as_str())
-            .lines
-            .into_iter()
-            .map(TextRow::from)
-            .collect();
+        let (lines, tables) = text_rows(&text, self.layout.width());
         let new = old.start..old.start + lines.len();
         self.lines.splice(old.clone(), lines);
         self.entries[index] = Entry {
             lines: new.clone(),
             extent,
-            tables: text.tables().to_vec(),
+            tables,
         };
         for later in &mut self.entries[index + 1..] {
             later.lines =
@@ -488,28 +507,26 @@ impl TranscriptLines {
     }
 }
 
-/// Adds the lines of `text` to `lines`, spaced from what came before, which left off as `last`;
-/// returns where they are, empty when it shows nothing.
+/// Adds the lines of `text`, broken to `width` columns, to `lines`, spaced from what came before,
+/// which left off as `last`; returns where they are, empty when it shows nothing, and the tables
+/// among them, by its own lines.
 fn add(
     lines: &mut Vec<TextRow>,
     last: &mut Spacing,
     opens: Spacing,
     leaves: Spacing,
     text: &RenderedText,
-) -> Range<usize> {
+    width: usize,
+) -> (Range<usize>, Vec<TableLines>) {
     if text.is_empty() {
-        return lines.len()..lines.len();
+        return (lines.len()..lines.len(), Vec::new());
     }
     if !last.before(opens).is_empty() {
         lines.push(Line::default().into());
     }
     let start = lines.len();
-    lines.extend(
-        ansi_text(text.as_str())
-            .lines
-            .into_iter()
-            .map(TextRow::from),
-    );
+    let (rows, tables) = text_rows(text, width);
+    lines.extend(rows);
     *last = leaves;
-    start..lines.len()
+    (start..lines.len(), tables)
 }
