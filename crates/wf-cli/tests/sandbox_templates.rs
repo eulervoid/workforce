@@ -453,6 +453,9 @@ fn answer_once(listener: &std::os::unix::net::UnixListener, decision: &str) -> S
         answer.len()
     )
     .unwrap();
+    // The daemon does not hang up first either. nono fails on macOS when it still sets up its end
+    // of a connection that is closed already.
+    let _ = reader.read_to_end(&mut Vec::new());
     String::from_utf8(body).unwrap()
 }
 
