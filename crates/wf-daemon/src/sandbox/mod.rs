@@ -26,6 +26,11 @@ pub use template::{TEMPLATE, template_path};
 /// see it too, by which it can tell that it is in a sandbox.
 pub const ACCESS_VARIABLE: &str = "WF_SANDBOX_ACCESS";
 
+/// The variable in which a sandbox command may leave what agents in it are told with their brief,
+/// such as how to find out why something is refused. The probe reads it inside, so it reaches only
+/// the agents of that command.
+pub const HINT_VARIABLE: &str = "WF_SANDBOX_HINT";
+
 /// How a process is confined, ready to start it.
 #[derive(Clone, Debug)]
 pub enum Sandbox {
@@ -37,7 +42,7 @@ pub enum Sandbox {
 }
 
 /// A sandbox command that passed the probe.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct SandboxCommand {
     /// The program, as an absolute path, and its arguments.
     words: Vec<String>,
@@ -45,6 +50,8 @@ pub struct SandboxCommand {
     files: Vec<PathBuf>,
     /// Of the words and what is in the files.
     contents: blake3::Hash,
+    /// What it tells agents, in [`HINT_VARIABLE`].
+    hint: Option<String>,
 }
 
 /// Why nothing can be confined as the machine config says, so that no agent starts.
@@ -127,6 +134,14 @@ impl Sandbox {
         }
     }
 
+    /// What agents in it are told with their brief.
+    pub(crate) fn hint(&self) -> Option<&str> {
+        match self {
+            Sandbox::Command(command) => command.hint.as_deref(),
+            Sandbox::Off | Sandbox::External => None,
+        }
+    }
+
     /// What a pass of a check in this sandbox depends on: a pass says nothing about another
     /// sandbox, nor about the same command once its script was edited.
     pub(crate) fn key(&self) -> [u8; 32] {
@@ -204,6 +219,7 @@ impl SandboxCommand {
             words,
             files,
             contents: contents.finalize(),
+            hint: None,
         })
     }
 

@@ -7724,6 +7724,40 @@ async fn agents_and_checks_run_through_the_sandbox_command_and_an_agent_through_
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn agents_are_told_the_hint_of_the_sandbox_command_they_run_in() {
+    let world = World::agents(&[("coder", "say hi\n"), ("other", "say hi\n")]).await;
+    let hinting = world.sandbox_command("export WF_SANDBOX_HINT='Ask `why` if refused.'\n");
+    let silent = hinting.with_file_name("silent");
+    write_script(&silent, &format!("{HOLDING_SANDBOX}exec \"$@\"\n"));
+    let config = world.wf.root.path().join("config.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        format!(
+            "{text}\n[agent.other.sandbox]\ncommand = [\"{}\"]\n",
+            silent.display()
+        ),
+    )
+    .unwrap();
+
+    // Twice, as the second session starts in a command that was tried out already.
+    for (agent, told) in [("coder", true), ("coder", true), ("other", false)] {
+        let item = world.wf.add(&["--title", "Say hi"]);
+        let started = world.wf(&["session", "start", short(&item), "--agent", agent]);
+        let session = started["session"].as_str().unwrap().to_string();
+        world
+            .wait("the answer", |world| world.transcript(&item).contains("hi"))
+            .await;
+        let transcript = transcript_file(&world, &session);
+        assert_eq!(
+            transcript.contains("Ask `why` if refused."),
+            told,
+            "{agent}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_session_does_not_start_without_a_sandbox_that_holds() {
     let world = World::new("sh touch ran\n").await;
     let item = world.wf.add(&["--title", "Not confined"]);

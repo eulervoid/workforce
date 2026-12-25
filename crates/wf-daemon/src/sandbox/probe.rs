@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use wf_core::name::CommandName;
 use wf_harness::KnownHarness;
 
-use super::{Access, Sandbox, SandboxCommand, SandboxFault};
+use super::{Access, HINT_VARIABLE, Sandbox, SandboxCommand, SandboxFault};
 use crate::command::{CommandRun, Confinement, Outcome};
 use crate::data_dir::DataDir;
 use crate::machine_config::{EnvironmentConfig, SandboxCommandConfig};
@@ -112,6 +112,8 @@ struct Report {
     other_socket: Attempt,
     secret: Attempt,
     direct_connection: Option<Attempt>,
+    /// What the command tells agents.
+    hint: Option<String>,
 }
 
 impl InsideProbe {
@@ -140,6 +142,9 @@ impl InsideProbe {
             direct_connection: self
                 .internet
                 .then(|| Attempt::of(TcpStream::connect_timeout(&INTERNET, CONNECT_TIMEOUT))),
+            hint: std::env::var(HINT_VARIABLE)
+                .ok()
+                .filter(|hint| !hint.trim().is_empty()),
         };
         let mut output = std::io::stdout();
         let _ = writeln!(output, "{OUTPUT}").and_then(|()| output.flush());
@@ -245,10 +250,13 @@ pub async fn probe(config: &SandboxCommandConfig, on: ProbeOn<'_>) -> Result<Pro
     let said = run.tail.replace(OUTPUT, "").trim().to_string();
     let problems = problems(report.as_ref(), &run, inside.outside.exists());
     if problems.is_empty() {
+        let (direct_connection, hint) = report
+            .map(|report| (report.direct_connection, report.hint))
+            .unwrap_or_default();
         return Ok(Probed {
-            command,
+            command: SandboxCommand { hint, ..command },
             reached_daemon: inside.socket.is_some(),
-            direct_connection: report.and_then(|report| report.direct_connection),
+            direct_connection,
             said,
         });
     }
@@ -408,7 +416,9 @@ impl Probes {
         let mut last = self.last.lock().await;
         let now = SandboxCommand::find(config);
         match (last.get(&tried), &now) {
-            (Some(Last::Passed(command)), Ok(now)) if command == now => return Ok(now.clone()),
+            (Some(Last::Passed(command)), Ok(now)) if command.contents == now.contents => {
+                return Ok(command.clone());
+            }
             (
                 Some(Last::Failed {
                     contents: Some(contents),

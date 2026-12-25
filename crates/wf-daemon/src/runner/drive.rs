@@ -1038,7 +1038,15 @@ async fn first_prompt(
     told: &Told,
 ) -> Result<Prompt, End> {
     let prompted_ms = match begins {
-        FirstPrompt::Brief => return brief(loaded, run).await.map_err(failed),
+        FirstPrompt::Brief => {
+            let mut prompt = brief(loaded, run).await.map_err(failed)?;
+            if let Some(hint) = run.sandbox.hint() {
+                prompt
+                    .text
+                    .push_str(&format!("\n## Your sandbox\n\n{hint}\n"));
+            }
+            return Ok(prompt);
+        }
         FirstPrompt::CameBack => return came_back(loaded, run, told).await.map_err(failed),
         FirstPrompt::Restarted { prompted_ms } => prompted_ms,
     };
