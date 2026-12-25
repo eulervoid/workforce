@@ -37,7 +37,7 @@ use wf_core::resolve::MentionTarget;
 use wf_core::state::State;
 
 /// Bump when a view changes shape incompatibly. Snapshot tests pin the current shapes.
-pub const SCHEMA_VERSION: u32 = 16;
+pub const SCHEMA_VERSION: u32 = 17;
 
 #[derive(Serialize)]
 pub struct Envelope<T> {

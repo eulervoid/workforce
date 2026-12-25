@@ -232,13 +232,13 @@ pub enum Command {
     Log(LogArgs),
     /// What the work took and used: this week, in total and by agent.
     ///
-    /// On one screen: how this week went, how attempts ended, and what all sessions used; then a
-    /// line for each agent, the highest cost first: its cost, with a bar against the most expensive
-    /// agent's, its time in turns, with a bar that splits it into model and tools, and its
-    /// sessions. Without a cost, or with costs in several currencies, the time in turns orders the
-    /// agents and draws their first bar. Costs are the harness's estimates. A `*` marks what leaves
-    /// something out, and a footnote says what. `wf stats agents` and `wf stats items` print the
-    /// full tables; `--json` prints both with the figures of the workforce.
+    /// On one screen: how this week went, how much of its work failed or was sent back, and what
+    /// all sessions used; then a line for each agent, the highest cost first: its cost, with a bar
+    /// against the most expensive agent's, its time in turns, with a bar that splits it into model
+    /// and tools, and its sessions. Without a cost, or with costs in several currencies, the time
+    /// in turns orders the agents and draws their first bar. Costs are the harness's estimates. A
+    /// `*` marks what leaves something out, and a footnote says what. `wf stats agents` and `wf
+    /// stats items` print the full tables; `--json` prints both with the figures of the workforce.
     Stats {
         #[command(subcommand)]
         command: Option<StatsCommand>,

@@ -464,26 +464,28 @@ fn week_summary(stats: &ProjectStats) -> String {
     parts.join(&dimmed(" · "))
 }
 
-/// `13 of 500 attempts failed · 1.3 change requests a merge`. `None` before the first attempt has
-/// ended and the first work was merged.
+/// `2 of 110 attempts failed · 21 of 98 done items sent back this week`. `None` when no attempt
+/// ended and no item was done in it.
 fn quality_summary(stats: &ProjectStats) -> Option<String> {
     let mut parts = Vec::new();
-    if stats.attempts > 0 {
-        let failed = failed_figure(stats.failed_attempts as u64);
-        let attempts = crate::text::count(stats.attempts as u64);
+    if stats.attempts_lately > 0 {
+        let failed = failed_figure(stats.failed_attempts_lately as u64);
+        let attempts = crate::text::count(stats.attempts_lately as u64);
         parts.push(format!(
             "{failed} {}",
             dimmed(&format!("of {attempts} attempts failed"))
         ));
     }
-    if let Some(per_merge) = change_requests_per_merge(stats) {
+    if stats.done_lately > 0 {
+        let sent_back = crate::text::count(stats.sent_back_lately as u64);
+        let done = count(stats.done_lately, "done item", "done items");
         parts.push(format!(
             "{} {}",
-            bold(per_merge),
-            dimmed("change requests a merge")
+            bold(sent_back),
+            dimmed(&format!("of {done} sent back"))
         ));
     }
-    (!parts.is_empty()).then(|| parts.join(&dimmed(" · ")))
+    (!parts.is_empty()).then(|| format!("{} {}", parts.join(&dimmed(" · ")), dimmed("this week")))
 }
 
 /// `$1,068.28* · 2.2B* tokens · 22,431 tool calls, 504 failed`.
@@ -709,13 +711,8 @@ fn agent_lines(view: &StatsView, width: Option<usize>) -> Vec<String> {
     lines(&names, AgentBars::None)
 }
 
-/// `1.3`: the change requests written on merged items, for each. `None` before the first merge.
-fn change_requests_per_merge(stats: &ProjectStats) -> Option<String> {
-    (stats.merged > 0).then(|| format!("{:.1}", stats.change_requests as f64 / stats.merged as f64))
-}
-
 /// `this week: 5 done`, `3h05m start to done`, `$3.10 estimated a done item`, `1 done item of
-/// unknown cost`, `2 of 9 attempts failed` and `0.5 change requests a merge`, leaving out what
+/// unknown cost`, `2 of 9 attempts failed` and `1 of 5 done items sent back`, leaving out what
 /// there is nothing to say about.
 pub fn this_week(stats: &ProjectStats) -> Vec<String> {
     let mut parts = vec![format!(
@@ -734,15 +731,19 @@ pub fn this_week(stats: &ProjectStats) -> Vec<String> {
             count(stats.done_cost_unknown, "done item", "done items")
         ));
     }
-    if stats.attempts > 0 {
+    if stats.attempts_lately > 0 {
         parts.push(format!(
             "{} of {} attempts failed",
-            crate::text::count(stats.failed_attempts as u64),
-            crate::text::count(stats.attempts as u64)
+            crate::text::count(stats.failed_attempts_lately as u64),
+            crate::text::count(stats.attempts_lately as u64)
         ));
     }
-    if let Some(per_merge) = change_requests_per_merge(stats) {
-        parts.push(format!("{per_merge} change requests a merge"));
+    if stats.done_lately > 0 {
+        parts.push(format!(
+            "{} of {} sent back",
+            crate::text::count(stats.sent_back_lately as u64),
+            count(stats.done_lately, "done item", "done items")
+        ));
     }
     parts
 }
@@ -1174,9 +1175,12 @@ mod tests {
             }],
             workforce: ProjectStats {
                 done_lately: 43,
+                sent_back_lately: 9,
                 median_lead_ms: Some(33 * MINUTE),
                 attempts: 500,
                 failed_attempts: 13,
+                attempts_lately: 60,
+                failed_attempts_lately: 2,
                 merged: 10,
                 change_requests: 13,
                 median_done_cost: [("USD".to_string(), 3_390_000)].into(),
@@ -1211,7 +1215,7 @@ mod tests {
         assert_eq!(
             plain(stats_for(&whole_view(), None)),
             "  this week   43 done · 33m start to done · $3.39 an item · 1 done item of unknown cost
-  quality     13 of 500 attempts failed · 1.3 change requests a merge
+  quality     2 of 60 attempts failed · 9 of 43 done items sent back this week
   used        $1,068.28 · 1.1B tokens · 1,200 tool calls, 4 failed
   time        4d 13h  ██████████░░░░░░░░░░░░░░  █ model 1d 20h · ░ tools 2d 17h
   commands    cargo test 2d 17h

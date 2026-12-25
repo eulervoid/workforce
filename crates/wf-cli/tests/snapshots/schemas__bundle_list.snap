@@ -3,7 +3,7 @@ source: crates/wf-cli/tests/schemas.rs
 expression: "Envelope::new(view::bundle_list(state, true))"
 ---
 {
-  "schema": 16,
+  "schema": 17,
   "data": [
     {
       "id": "qohoiizxonuocqwe5mamcz23eswe2xqnbworvygvxrtrsswmo5ma",

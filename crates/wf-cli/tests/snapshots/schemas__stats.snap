@@ -3,13 +3,16 @@ source: crates/wf-cli/tests/schemas.rs
 expression: "Envelope::new(view::stats_view(&state, 10_000))"
 ---
 {
-  "schema": 16,
+  "schema": 17,
   "data": {
     "workforce": {
       "done_lately": 0,
+      "sent_back_lately": 0,
       "median_lead_ms": null,
       "attempts": 1,
       "failed_attempts": 1,
+      "attempts_lately": 1,
+      "failed_attempts_lately": 1,
       "merged": 0,
       "change_requests": 0,
       "usage": {

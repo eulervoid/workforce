@@ -466,7 +466,7 @@ agents:
 
 ```
   this week   43 done · 33m start to done · $3.39 an item · 1 done item of unknown cost
-  quality     13 of 500 attempts failed · 1.3 change requests a merge
+  quality     2 of 60 attempts failed · 9 of 43 done items sent back this week
   used        $1,068.28* · 2.2B* tokens · 22,431 tool calls, 504 failed
   time        4d 13h  ██████████░░░░░░░░░░░░░░  █ model 1d 20h · ░ tools 2d 17h
   commands    cargo test 7h42m, python3; cargo test 1h55m, ...
@@ -483,7 +483,9 @@ agents:
 
 * **this week**: the items done in the last seven days, the median time from start to done and the
   median cost of a done item;
-* **quality**: the attempts that failed and the change requests a merge, over all time;
+* **quality**: of the attempts that ended in the last seven days, those that failed; of the items done
+  in them, those sent back at least once, by a reviewer or by the daemon for a conflict or a failed
+  check. `--json` also has the attempts and the change requests on merged work over all time;
 * **used**, **time** and **commands**: what all sessions used, how their time in turns splits into
   model and tools, and the three commands that ran longest;
 * **a line for each agent**, the highest cost first: its cost, a bar of it against the most

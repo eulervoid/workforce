@@ -1119,8 +1119,8 @@ pub(super) fn bundle_row_lines(bundle: &BundleSummary, row: RowLines) -> Vec<Lin
     row.lines(first, Some(Line::from(right)), Vec::new())
 }
 
-/// `this week: 5 done · 3h05m start to done · 2 of 9 attempts failed · 0.5 change requests a
-/// merge`, leaving out what there is nothing to say about, wrapped between its parts to `width`.
+/// `this week: 5 done · 3h05m start to done · 2 of 9 attempts failed · 1 of 5 done items
+/// sent back`, leaving out what there is nothing to say about, wrapped between its parts to `width`.
 pub(super) fn stats_lines(stats: &ProjectStats, width: u16) -> Vec<Line<'static>> {
     wrapped_parts(
         render::this_week(stats),

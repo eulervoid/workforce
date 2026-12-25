@@ -445,10 +445,9 @@ pub(super) fn with_agents() -> Snapshot {
     snapshot.stats = ProjectStats {
         done_lately: 5,
         median_lead_ms: Some(3 * 60 * 60_000),
-        attempts: 9,
-        failed_attempts: 2,
-        merged: 4,
-        change_requests: 2,
+        sent_back_lately: 1,
+        attempts_lately: 9,
+        failed_attempts_lately: 2,
         ..ProjectStats::default()
     };
     snapshot

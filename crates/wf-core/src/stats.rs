@@ -141,12 +141,19 @@ impl UsageStats {
 pub struct ProjectStats {
     /// Items that reached a done state in the last seven days.
     pub done_lately: usize,
+    /// Of those, the ones whose work was sent back at least once, at any time: with a change
+    /// request, of a reviewer or of the daemon for a conflict or a check that failed.
+    pub sent_back_lately: usize,
     /// For those items, the median time from their first work session to done, in milliseconds.
     pub median_lead_ms: Option<u64>,
     /// Work sessions that ended as attempts: all but the interrupted and the cancelled.
     pub attempts: usize,
     /// Of those, the ones that did not submit: released, timed out or failed.
     pub failed_attempts: usize,
+    /// The attempts that ended in the last seven days.
+    pub attempts_lately: usize,
+    /// Of those, the ones that did not submit.
+    pub failed_attempts_lately: usize,
     /// Items whose work was merged.
     pub merged: usize,
     /// The change requests written on those items.
@@ -249,6 +256,7 @@ impl State {
             let done = item.state() == TaskState::Done;
             if done && now_ms.saturating_sub(done_at) <= RECENT_MS {
                 stats.done_lately += 1;
+                stats.sent_back_lately += usize::from(change_requests(item) > 0);
                 leads.extend(self.lead_ms(item));
                 let usage = self.usage_of(item.id());
                 match usage.whole_cost() {
@@ -262,12 +270,7 @@ impl State {
             }
             if item.merges().next().is_some() {
                 stats.merged += 1;
-                stats.change_requests += item
-                    .item()
-                    .comments()
-                    .values()
-                    .filter(|comment| comment.kind.is_change_request())
-                    .count();
+                stats.change_requests += change_requests(item);
             }
         }
         stats.median_lead_ms = median(leads);
@@ -283,13 +286,16 @@ impl State {
             if session.role() != SessionRole::Work {
                 continue;
             }
-            match ended.reason.outcome() {
-                Outcome::Submitted | Outcome::Finished => stats.attempts += 1,
-                Outcome::Failed => {
-                    stats.attempts += 1;
-                    stats.failed_attempts += 1;
-                }
-                Outcome::Neither => {}
+            let failed = match ended.reason.outcome() {
+                Outcome::Submitted | Outcome::Finished => false,
+                Outcome::Failed => true,
+                Outcome::Neither => continue,
+            };
+            stats.attempts += 1;
+            stats.failed_attempts += usize::from(failed);
+            if now_ms.saturating_sub(ended.at().wall_ms()) <= RECENT_MS {
+                stats.attempts_lately += 1;
+                stats.failed_attempts_lately += usize::from(failed);
             }
         }
         stats
@@ -301,12 +307,7 @@ impl State {
         let item = self.workforce.as_ref()?.tasks.get(&item)?;
         let mut stats = ItemStats {
             lead_ms: self.lead_ms(item),
-            change_requests: item
-                .item()
-                .comments()
-                .values()
-                .filter(|comment| comment.kind.is_change_request())
-                .count(),
+            change_requests: change_requests(item),
             checks: check_stats(item),
             time: self.item_time(item, now_ms),
             ..ItemStats::default()
@@ -367,6 +368,15 @@ impl State {
         stats.median_duration_ms = median(durations);
         stats
     }
+}
+
+/// How many change requests were written on `item`, whoever wrote them, resolved ones included.
+fn change_requests(item: &Task) -> usize {
+    item.item()
+        .comments()
+        .values()
+        .filter(|comment| comment.kind.is_change_request())
+        .count()
 }
 
 fn check_stats(item: &Task) -> CheckStats {

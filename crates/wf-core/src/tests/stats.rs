@@ -71,6 +71,9 @@ fn stats_count_what_was_done_lately_and_how_attempts_ended() {
     assert_eq!(project.median_lead_ms, Some(4 * HOUR));
     // The released, the failed and the submitted session; not the cancelled one.
     assert_eq!((project.failed_attempts, project.attempts), (2, 3));
+    // Without the released one, of long ago.
+    let lately = (project.failed_attempts_lately, project.attempts_lately);
+    assert_eq!(lately, (1, 2));
 
     let coder = AgentId {
         principal: fixture.founder.key(),
@@ -133,6 +136,42 @@ fn item_stats_count_rounds_and_the_time_to_done() {
     fixture.apply(&mut state, 0, 7 * HOUR, archive(item));
     // From the first session to done, and still for the archived item.
     assert_eq!(state.item_stats(item, 0).unwrap().lead_ms, Some(4 * HOUR));
+}
+
+#[test]
+fn items_done_lately_that_were_sent_back_count_once_whoever_sent_them_back() {
+    let fixture = Fixture::new(1);
+    let mut state = fixture.state();
+    let start = 10 * RECENT_MS;
+    let now = start + 2 * RECENT_MS;
+    let mut created = |title| item_id(&fixture.apply(&mut state, 0, start, create(title)));
+    let [long_ago, reviewed, checked, unchanged, unfinished] = [
+        "done long ago",
+        "sent back by a reviewer",
+        "sent back by a check",
+        "never sent back",
+        "sent back and not done",
+    ]
+    .map(&mut created);
+    for body in [
+        change_request(long_ago, "rename"),
+        moved(long_ago, TaskState::Done),
+    ] {
+        fixture.apply(&mut state, 0, start, body);
+    }
+    for body in [
+        change_request(reviewed, "rename"),
+        change_request(reviewed, "and add a test"),
+        check_failure(checked, "cargo test"),
+        change_request(unfinished, "rename"),
+        moved(reviewed, TaskState::Done),
+        moved(checked, TaskState::Done),
+        moved(unchanged, TaskState::Done),
+    ] {
+        fixture.apply(&mut state, 0, now - HOUR, body);
+    }
+    let project = state.project_stats(now);
+    assert_eq!((project.sent_back_lately, project.done_lately), (2, 3));
 }
 
 #[test]
