@@ -223,7 +223,7 @@ of a check goes to a log file outside the directory, which is in `read`: on macO
 nothing and Node aborts when they cannot look at the file they write to. The command may write files
 of its own next to the access file.
 
-If the command sets `WF_SANDBOX_HINT` in the environment of what it runs, wf tells its text to the
+If the command sets the optional `WF_SANDBOX_HINT` in the environment of what it runs, wf tells its text to the
 agents in that command with their brief, such as how to find out why something is refused.
 
 ### What wf tries out
@@ -281,8 +281,9 @@ They were tried on macOS, with made-up keys and a stand-in for the provider. Wha
   key is used; `CODEX_API_KEY` goes before `OPENAI_API_KEY`, and `GEMINI_API_KEY` before
   `GOOGLE_GENERATIVE_AI_API_KEY`, for every harness.
 * **Codex starts about 10 seconds later**, as nono refuses its WebSocket and it then goes on over HTTPS.
-* On macOS, while a login is replaced, programs in the sandbox cannot see the arguments and environment
-  of other processes, not even of those they start, as those of nono hold the real value.
+* On macOS, while a login is replaced, programs in the sandbox cannot look at processes outside it, as
+  the environment of nono and of the daemon holds the real value. They still see the arguments and
+  environment of processes they start.
 
 A script written before this keeps giving agents the real value: `wf sandbox init --force` replaces it
 with the new one, so copy what you changed first.

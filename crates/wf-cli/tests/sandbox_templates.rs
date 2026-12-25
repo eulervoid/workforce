@@ -10,7 +10,7 @@ use serde_json::Value;
 
 mod common;
 
-use common::{Sandbox, output};
+use common::{BackgroundDaemon, Sandbox, output};
 
 /// A workforce whose checks run in the sandbox of the template.
 struct Templated {
@@ -47,6 +47,8 @@ impl Templated {
     fn wf(&self, args: &[&str]) -> (bool, String) {
         let mut command = self.wf.command(args);
         command.env("PATH", std::env::var_os("PATH").unwrap());
+        // Only passed on where the machine config inherits it.
+        command.env("TEST_LOGIN", "real-value");
         let output = output(&mut command);
         let printed = [output.stdout, output.stderr].concat();
         (
@@ -235,22 +237,26 @@ fn upstream() -> (u16, std::sync::mpsc::Receiver<Vec<String>>) {
     (port, requests)
 }
 
-/// Exits with an error if it finds the login `real-value` in the environment of the process whose
-/// id is its argument. That it cannot be read is as good as that it is not there.
-const LOOK_AT_PROCESS: &str = r#"import ctypes, sys
+/// Prints what came of reading the environment of the process whose id is its argument: `refused`,
+/// `found` when the login `real-value` is in it, `absent` when it is not, or another error.
+const LOOK_AT_PROCESS: &str = r#"import ctypes, errno, os, sys
 pid = int(sys.argv[1])
-if sys.platform == "darwin":
-    size = ctypes.c_size_t(1 << 20)
-    read = ctypes.create_string_buffer(size.value)
-    name = (ctypes.c_int * 3)(1, 49, pid)  # CTL_KERN, KERN_PROCARGS2
-    ctypes.CDLL(None).sysctl(name, 3, read, ctypes.byref(size), None, ctypes.c_size_t(0))
-    environment = read.raw
-else:
-    try:
-        environment = open(f"/proc/{pid}/environ", "rb").read()
-    except OSError:
-        environment = b""
-sys.exit(b"real-" b"value" in environment)"#;
+try:
+    if sys.platform == "darwin":
+        size = ctypes.c_size_t(1 << 20)
+        read = ctypes.create_string_buffer(size.value)
+        name = (ctypes.c_int * 3)(1, 49, pid)  # CTL_KERN, KERN_PROCARGS2
+        libc = ctypes.CDLL(None, use_errno=True)
+        if libc.sysctl(name, 3, read, ctypes.byref(size), None, ctypes.c_size_t(0)) != 0:
+            raise OSError(ctypes.get_errno(), "sysctl")
+        environment = read.raw[:size.value]
+    else:
+        with open(f"/proc/{pid}/environ", "rb") as file:
+            environment = file.read()
+    print("found" if b"real-value" in environment else "absent")
+except OSError as error:
+    refused = error.errno in (errno.EPERM, errno.EACCES)
+    print("refused" if refused else f"failed: {error}")"#;
 
 #[test]
 fn in_nono_an_agent_sees_a_placeholder_of_its_login_and_the_upstream_gets_the_real_value() {
@@ -274,14 +280,37 @@ fn in_nono_an_agent_sees_a_placeholder_of_its_login_and_the_upstream_gets_the_re
         .path()
         .join("config/workforce/config.toml");
     let text = std::fs::read_to_string(&config).unwrap();
-    let with_login = format!("{text}\n[environment]\nset = {{ TEST_LOGIN = \"real-value\" }}\n");
+    let with_login = format!("{text}\n[environment]\ninherit = [\"TEST_LOGIN\"]\n");
     std::fs::write(&config, with_login).unwrap();
 
+    // The daemon of another workforce, as the path of its socket would be too long in this one.
+    let outside = Sandbox::new();
+    outside.run(&["init", "--name", "outside"]);
+    let _guard = BackgroundDaemon(&outside);
+    let mut start = outside.command(&["daemon", "start", "--no-network"]);
+    let started = output(start.env("TEST_LOGIN", "real-value"));
+    assert!(started.status.success(), "{started:?}");
+    let daemon = &outside.json(&["daemon", "status"])["pid"];
+
     templated.passes("case \"$TEST_LOGIN\" in placeholder-?*) ;; *) false ;; esac");
-    // The parent of the shell is nono, which knows the real value.
+
+    // The parent of the shell is nono, and a daemon runs outside. Both have the real value, which
+    // shows from outside.
     let script = templated.wf.repository.join("look.py");
     std::fs::write(&script, LOOK_AT_PROCESS).unwrap();
-    templated.passes(&format!("python3 \"{}\" $PPID", script.display()));
+    let seen_outside = Command::new("python3")
+        .arg(&script)
+        .arg(daemon.to_string())
+        .output()
+        .unwrap();
+    assert_eq!(seen_outside.stdout, b"found\n", "{seen_outside:?}");
+    for process in ["$PPID", &daemon.to_string()] {
+        let look = format!("python3 \"{}\" {process}", script.display());
+        let seen = templated.passes(&look);
+        assert!(seen.contains("refused"), "{process}: {seen}");
+    }
+    // What agents run works with the rules that keep it from there.
+    programs_work(&templated);
 
     let answer = templated.passes(
         "curl -sS --max-time 20 --noproxy \"*\" -H \"Authorization: Bearer $TEST_LOGIN\" \

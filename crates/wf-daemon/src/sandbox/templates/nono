@@ -157,9 +157,14 @@ jq --argjson extra "$extra" --argjson logins "$used" --arg keychain "$keychain" 
       # Every port of localhost, which tests serve on and connect to.
       .network.open_port = [0]
       # nono and the daemon have the real value in their environment, which a process could read as
-      # that of any other of yours. It then sees no arguments of other processes either.
+      # that of any other of yours. Only the three rules together keep it from that. It still sees
+      # the arguments and environment of its own children.
       | if $logins != [] then
-          .unsafe_macos_seatbelt_rules = ["(deny sysctl-read (sysctl-name-prefix \"kern.procargs\"))"]
+          .unsafe_macos_seatbelt_rules = [
+            "(deny process-info*)",
+            "(allow process-info* (target self))",
+            "(deny sysctl-read (sysctl-name-prefix \"kern.proc\"))"
+          ]
         else . end
     else
       # Without it agents connect to every socket of yours, and through that of systemd or Docker
