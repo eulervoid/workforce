@@ -1,17 +1,19 @@
 //! `wf diff`, `wf checkout` and `wf path`: the work of an item in git.
 
-use anyhow::{Context, bail};
+use anyhow::{Context, anyhow, bail};
 use serde::Serialize;
 use wf_core::id::{CommentId, HashId, SessionId, TaskId};
 use wf_core::identity::DeviceKey;
+use wf_core::remedy::Remedy;
 use wf_core::review::ReviewStatus;
-use wf_core::session::{CommitId, GitOid, SessionRole};
+use wf_core::session::{CommitId, GitOid, Session, SessionRole};
 use wf_daemon::proto::{ChangesDiff, LiveDiff, SnapshotDiff};
 use wf_net::{ChangesAnswer, DiffAnswer, Uncommitted, WorkAt};
 
 use super::emit;
 use super::task::{Scope, choose_task};
 use crate::interactive::Mode;
+use crate::report::advised;
 use crate::workspace::Workspace;
 
 #[derive(Serialize)]
@@ -98,12 +100,54 @@ pub(crate) fn item_work(
         return Ok(work);
     }
     match submission {
+        Some((Some(commit), _)) if git.find_commit(&commit.to_string())?.is_none() => {
+            Err(work_not_here(workspace, id))
+        }
         Some((Some(commit), _)) => Ok(wf_vcs::Work::Unmerged { target, commit }),
         Some((None, _)) => bail!(
             "#{} was submitted without commits, there is no work to show",
             id.short()
         ),
-        None => bail!("#{} has no work yet", id.short()),
+        None => Err(work_not_here(workspace, id)),
+    }
+}
+
+/// Why this machine has no commits of `id`: they are on another one, or there are none.
+fn work_not_here(workspace: &Workspace, id: TaskId) -> anyhow::Error {
+    let state = workspace.state();
+    let item = id.short();
+    let elsewhere = |session: &&Session| session.device() != workspace.device_key();
+    if let Some(session) = state.holder(id, &SessionRole::Work).filter(elsewhere) {
+        let device = state.device_name(session.device());
+        let remedy = if workspace.follows_daemon() {
+            Remedy::run("see what it has so far", format!("wf task diff {item}"))
+        } else {
+            Remedy::run(
+                "start the daemon, which asks that machine for it",
+                "wf daemon start",
+            )
+        };
+        return advised(
+            format!("the work on #{item} is still only on {device}, where its session runs"),
+            remedy,
+        );
+    }
+    let named = state
+        .sessions()
+        .filter(|session| session.task() == id && session.head().is_some())
+        .max_by_key(|session| session.started())
+        .filter(elsewhere);
+    match named {
+        Some(session) => {
+            let device = state.device_name(session.device());
+            advised(
+                format!("the work on #{item} is still only on {device}"),
+                Remedy::new(format!(
+                    "it arrives once the daemons of this machine and of {device} reach each other"
+                )),
+            )
+        }
+        None => anyhow!("#{item} has no work yet"),
     }
 }
 
