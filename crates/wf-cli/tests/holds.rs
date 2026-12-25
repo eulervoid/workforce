@@ -34,7 +34,15 @@ fn holds_are_placed_and_lifted_by_scope_and_open_items_read_held_under_a_workfor
     );
 
     let on_device = wf.run(&["hold", "--device"]);
-    assert!(on_device.contains("held device"), "{on_device}");
+    // The command it names lifts that hold, which `wf resume` alone does not.
+    let device = wf.json(&["status"])["holds"][1]["name"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        on_device.trim(),
+        format!("held device {device}; `wf resume --device {device}` lets work go on")
+    );
     let holds = wf.json(&["status"])["holds"].clone();
     assert_eq!(holds[0]["scope"], "workforce");
     assert_eq!(holds[0]["note"], "the release is cut");
@@ -62,7 +70,7 @@ fn holds_are_placed_and_lifted_by_scope_and_open_items_read_held_under_a_workfor
             .contains("no hold on the workforce stands")
     );
     assert!(
-        wf.run(&["resume", "--device"])
+        wf.run(&["resume", "--device", &device])
             .contains("lifted the hold on device")
     );
 

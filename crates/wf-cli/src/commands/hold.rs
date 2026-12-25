@@ -49,7 +49,7 @@ pub(super) fn hold(json: bool, workspace: &mut Workspace, args: HoldArgs) -> any
             .count(),
         (true, HoldScope::Device(_)) | (false, _) => 0,
     };
-    let held = view::scope_name(state, scope);
+    let held = view::hold_scope_view(state, scope);
     let note = args
         .note
         .map(|note| note.trim().to_string())
@@ -59,7 +59,11 @@ pub(super) fn hold(json: bool, workspace: &mut Workspace, args: HoldArgs) -> any
     for session in &stopping {
         workspace.stop_session(*session, AfterStop::Hold)?;
     }
-    let mut message = format!("held {held}; `wf resume` lets work go on");
+    let mut message = format!(
+        "held {}; `{}` lets work go on",
+        held.name(),
+        held.resume_command()
+    );
     if !stopping.is_empty() {
         message.push_str(&format!(
             "\nstopped {} of this machine",
@@ -104,7 +108,7 @@ pub(super) fn resume(
     }
     let scope = scope(workspace.state(), workspace.device_key(), device.as_ref())?;
     let state = workspace.state();
-    let held = view::scope_name(state, scope);
+    let held = view::hold_scope_view(state, scope).name();
     let standing: Vec<_> = state
         .holds()
         .into_iter()
@@ -133,7 +137,7 @@ pub(super) fn resume(
         };
         message.push_str(&format!(
             "\nwork here stays held by the hold on {} ({}); `wf resume{flag}` lifts it",
-            view::scope_name(state, other.scope),
+            view::hold_scope_view(state, other.scope).name(),
             view::hold_view(state, other).by,
         ));
     }
