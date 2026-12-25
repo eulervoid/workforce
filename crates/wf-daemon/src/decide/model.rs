@@ -12,7 +12,7 @@ use super::{DeciderRequest, Outcome};
 use crate::machine_config::QuestionConfig;
 
 const INSTRUCTIONS: &str = "A coding agent works on the item in the state, in its own \
-    directory, and asks to make the tool call in `tool`. Should it be allowed? Follow the \
+    directory, and asks to make the tool call in `tool`, or to connect to the host in `domain`. Should it be allowed? Follow the \
     guidance in the state when there is one.";
 
 /// Where a decision model is and how it is asked.

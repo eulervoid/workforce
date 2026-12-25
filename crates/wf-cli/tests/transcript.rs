@@ -118,6 +118,7 @@ fn turns(transcript: &str) -> Vec<Vec<String>> {
                 turns.push(Vec::new());
             }
             Block::Continues { .. }
+            | Block::Domain { .. }
             | Block::Prompt { .. }
             | Block::Answer { .. }
             | Block::Prose { .. }
@@ -161,6 +162,7 @@ fn outline(block: &Block) -> String {
             format!("Subagent [{}]", calls.join(", "))
         }
         Block::Continues { .. }
+        | Block::Domain { .. }
         | Block::Prompt { .. }
         | Block::Answer { .. }
         | Block::Prose { .. }

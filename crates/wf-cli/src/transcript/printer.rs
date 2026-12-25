@@ -150,6 +150,7 @@ impl Printer {
                     self.layout.block(block)
                 }
                 Block::Continues { .. }
+                | Block::Domain { .. }
                 | Block::Prompt { .. }
                 | Block::Answer { .. }
                 | Block::Log(_)
@@ -571,7 +572,7 @@ mod tests {
         assert!(!raw.contains('│'), "{raw}");
         let styled = printed(Format::Styled(WideTables::Wrapped));
         assert!(
-            styled.contains("  id      │ what\n") && styled.contains("  #k3f9ab │ one two"),
+            styled.contains("  id       what\n") && styled.contains("  #k3f9ab  one two"),
             "{styled}"
         );
         for line in styled.lines() {
@@ -938,6 +939,34 @@ coder  00:00
             "{output}"
         );
         assert!(!output.contains("running"), "{output}");
+    }
+
+    #[test]
+    fn a_domain_the_sandbox_does_not_list_says_what_was_decided_and_by_whom() {
+        let docs = wf_harness::Domain::new("docs.rs", 443).unwrap();
+        let decision = Decision {
+            permission: Permission::Deny,
+            by: Decider::Hook {
+                program: "sh".to_owned(),
+            },
+            reason: Some("no docs".to_owned()),
+        };
+        let mut renderer = renderer(Format::Styled(WideTables::Wrapped), Verbosity::Abridged, 80);
+        let printed = render_all(
+            &mut renderer,
+            &[
+                TranscriptEntry::domain(at(0), &docs, None),
+                TranscriptEntry::domain(at(1), &docs, Some(&decision)),
+            ],
+        );
+        assert!(
+            printed.contains("connection to docs.rs:443 refused: nobody decided on it yet"),
+            "{printed}"
+        );
+        assert!(
+            printed.contains("connections to docs.rs:443 denied by hook sh: no docs"),
+            "{printed}"
+        );
     }
 
     #[test]

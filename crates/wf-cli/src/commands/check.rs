@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use anyhow::{Context, bail};
 use serde::Serialize;
+use wf_core::id::WorkforceId;
 use wf_core::name::CommandName;
 use wf_core::policy::CheckConfig;
 use wf_daemon::DataDir;
@@ -172,6 +173,7 @@ enum Machine<'a> {
     /// Outside a session: in the sandbox the machine config gives checks, with the environment
     /// of agents, as the daemon runs them before a merge.
     Agents {
+        workforce: WorkforceId,
         directory: &'a Path,
         /// Where git keeps the objects of the checkout, outside of it in a linked worktree.
         git_directory: PathBuf,
@@ -206,6 +208,7 @@ impl<'a> Machine<'a> {
             Some(SandboxConfig::External) => Sandbox::External,
             Some(SandboxConfig::Command(command)) => {
                 let on = ProbeOn {
+                    workforce: Some(workspace.workforce()),
                     data_dir: &workspace.data,
                     socket: &socket,
                     machine_config: Some(&config_path),
@@ -218,6 +221,7 @@ impl<'a> Machine<'a> {
             }
         };
         Ok(Machine::Agents {
+            workforce: workspace.workforce(),
             directory,
             git_directory: wf_vcs::GitCli::open(directory)?
                 .git_directory()
@@ -236,6 +240,7 @@ impl<'a> Machine<'a> {
         match self {
             Machine::Session { directory } => Confinement::Session { directory },
             Machine::Agents {
+                workforce,
                 directory,
                 git_directory,
                 socket,
@@ -247,13 +252,16 @@ impl<'a> Machine<'a> {
                 git_config,
             } => Confinement::for_checks(
                 Access {
+                    workforce: Some(*workforce),
                     directory,
                     git_directory: Some(git_directory),
                     read: Vec::new(),
                     socket,
+                    approval_socket: None,
                     data_dir,
                     machine_config: Some(config_path),
                     harness: None,
+                    report_config_files: None,
                 },
                 sandbox,
                 &config.environment,

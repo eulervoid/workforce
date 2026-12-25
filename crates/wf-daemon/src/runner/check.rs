@@ -289,7 +289,7 @@ impl Daemon {
             let repository = repository.to_path_buf();
             blocking(move || GitCli::open(&repository)).await??
         };
-        let sandbox = &self.sandbox_of_checks(&config).await?;
+        let sandbox = &self.sandbox_of_checks(&config, workforce).await?;
         let directory = self.workforce_directory(workforce);
         let (worktree, access_file, git_config, logs) = (
             self.launch.data_dir.check_worktree(&workforce),
@@ -318,13 +318,16 @@ impl Daemon {
                 git: &git,
                 confinement: Confinement::for_checks(
                     crate::sandbox::Access {
+                        workforce: Some(workforce),
                         directory: &worktree,
                         git_directory: Some(git.git_directory()),
                         read: Vec::new(),
                         socket: &self.launch.socket,
+                        approval_socket: None,
                         data_dir: &self.launch.data_dir,
                         machine_config: self.launch.machine_config.as_deref(),
                         harness: None,
+                        report_config_files: None,
                     },
                     sandbox,
                     &environment,

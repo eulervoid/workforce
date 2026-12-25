@@ -58,6 +58,21 @@ impl TranscriptEntry {
         }
     }
 
+    /// `{"domain": {"host": "docs.rs", "port": 443}, "decision": {"permission": "allow", ...}}`:
+    /// the decision on a domain the sandbox does not list. Without one, the connection was
+    /// refused as nobody had decided yet, and `decision` is `null`.
+    pub fn domain(
+        at: Timestamp,
+        domain: &crate::permission::Domain,
+        decision: Option<&crate::permission::Decision>,
+    ) -> Self {
+        TranscriptEntry {
+            at,
+            direction: Direction::Wf,
+            message: serde_json::json!({ "domain": domain, "decision": decision }),
+        }
+    }
+
     /// `{"continues": "<session>"}`: the session goes on in the conversation the agent had in
     /// `session`.
     pub fn continues(at: Timestamp, session: SessionId) -> Self {

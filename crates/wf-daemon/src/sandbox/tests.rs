@@ -1,5 +1,7 @@
 use std::os::unix::fs::PermissionsExt;
 
+use wf_core::id::EventId;
+
 use super::*;
 
 /// A machine with a sandbox script that hands on what it runs, and an agent repository.
@@ -48,9 +50,12 @@ impl Machine {
     }
 
     fn find(&self, words: &[&str]) -> Result<SandboxCommand, SandboxFault> {
-        SandboxCommand::find(&SandboxCommandConfig {
-            command: words.iter().map(ToString::to_string).collect(),
-        })
+        SandboxCommand::find(
+            &SandboxCommandConfig {
+                command: words.iter().map(ToString::to_string).collect(),
+            },
+            Vec::new(),
+        )
     }
 
     fn sandbox(&self) -> Sandbox {
@@ -64,13 +69,16 @@ impl Machine {
         agent: AcpAgentConfig,
     ) -> (String, serde_json::Value) {
         let access = Access {
+            workforce: Some(WorkforceId::from(EventId::of(b"workforce"))),
             directory: &self.repository,
             git_directory: Some(&self.path("data/w1/git")),
             read: vec![self.path("log"), self.path("not-there")],
             socket: &self.path("data/daemon.sock"),
+            approval_socket: None,
             data_dir: &self.data_dir,
             machine_config: Some(&self.path("config/config.toml")),
             harness,
+            report_config_files: None,
         };
         std::fs::write(self.path("log"), "").unwrap();
         let access_file = self.path("data/w1/sandbox/session.json");
@@ -160,13 +168,16 @@ fn a_script_behind_a_link_is_denied_as_the_link_and_as_what_it_leads_to() {
     std::os::unix::fs::symlink(&machine.script, &link).unwrap();
     let command = machine.find(&[link.to_str().unwrap()]).unwrap();
     let access = command.access_file(&Access {
+        workforce: None,
         directory: &machine.repository,
         git_directory: None,
         read: Vec::new(),
         socket: Path::new("/run/wf.sock"),
+        approval_socket: None,
         data_dir: &machine.data_dir,
         machine_config: None,
         harness: None,
+        report_config_files: None,
     });
     assert!(access.deny.write.contains(&link));
     assert!(access.deny.write.contains(&machine.script));

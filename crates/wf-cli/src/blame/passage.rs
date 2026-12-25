@@ -102,6 +102,7 @@ impl ReadTranscript {
                 files,
             }),
             Block::Continues { .. }
+            | Block::Domain { .. }
             | Block::Prompt { .. }
             | Block::Answer { .. }
             | Block::Prose { .. }
@@ -130,6 +131,7 @@ impl ReadTranscript {
                 Block::Call { call, .. } => Some(call_line(call)),
                 Block::Subagent { title, .. } => Some(format!("Subagent  {title}")),
                 Block::Continues { .. }
+                | Block::Domain { .. }
                 | Block::Prompt { .. }
                 | Block::Answer { .. }
                 | Block::Prose { .. }
@@ -207,6 +209,7 @@ fn said(block: &Block) -> Option<Said> {
             text: text.trim().to_owned(),
         }),
         Block::Continues { .. }
+        | Block::Domain { .. }
         | Block::Prompt { .. }
         | Block::Answer { .. }
         | Block::Call { .. }

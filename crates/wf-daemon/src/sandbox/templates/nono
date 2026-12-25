@@ -4,19 +4,22 @@
 # again once you did. `wf sandbox check` does so at once.
 #
 # wf starts this in the agent's directory, with the agent's command as arguments. The JSON file
-# $WF_SANDBOX_ACCESS says what the agent needs: `directory`, `write`, `read`, `deny` and `sockets`.
-# Everything nono is told is in here, as wf only notices changes to this file.
+# $WF_SANDBOX_ACCESS says what the agent needs and for which `workforce` it works.
 set -eu
 
-# What you allow agents on top. An agent can put code where it writes, which you may run later.
-# `read` and `write` take directories, `~` is your home, `domains` takes names such as
-# "*.example.com". Agents need a CARGO_HOME, npm_config_cache and so on of their own to download
-# packages: see "Caches of package managers" in the guide of the machine config.
-extra='{
-  "read": [],
-  "write": [],
-  "domains": []
-}'
+# Which domains and files agents may reach on top is said in nono profiles of yours, in
+# ~/.config/nono/profiles (`nono profile guide` describes them). This names the one for a workforce,
+# by the id `wf status` shows; `default` is nono's own, which allows nothing more. Agents and checks
+# get what it allows. An agent that wants to reach a domain nobody lists has you asked, unless the
+# profile lists "*", which allows every domain; `deny_domain` always refuses. An agent can put code
+# where it writes, which you may run later. Agents need a CARGO_HOME, npm_config_cache and so on of
+# their own to download packages: see "Caches of package managers" in the guide of the machine config.
+profile_of() {
+  case "$1" in
+    # zrdheir4ul3nbikzysrfazp3gji3qydrdijuipbcteaexzn4j4ka) echo my-game ;;
+    *) echo default ;;
+  esac
+}
 
 # `yes` lets agents read your macOS login keychain, where Claude Code finds your login. They can
 # then read what other programs keep there too, such as the token of `gh`. Without it, give agents
@@ -80,6 +83,8 @@ without_logins() {
 # directory in one it allows, such as `/tmp`, where the access file of `wf check` is; nothing that is
 # allowed covers this one. $XDG_STATE_HOME may be a directory agents write.
 login_files="$HOME/.local/state/wf-logins"
+# For when this fails before it becomes nono, such as over your profile.
+trap 'rm -f "$login_files/$$".*' EXIT
 used=
 hosts=
 listed=$(printf '%s' "$logins" | without_logins jq -r '.[] | "\(.host) \(.variable)"') ||
@@ -130,26 +135,93 @@ export TMPDIR="$temporary"
 # wf tells agents this with their brief.
 export WF_SANDBOX_HINT='You run in a sandbox of nono. When a path or a domain is refused, `nono why --self --path <path> --op read` (or `write`) and `nono why --self --host <host>` say why. You cannot allow it yourself: if you need it, ask your principal.'
 
+# The files of the profile `$1` and of those it extends, also where there is none yet. wf tries this
+# out again once one of them changed, and agents may not write them.
+profiles="${XDG_CONFIG_HOME:-$HOME/.config}/nono/profiles"
+files_of() {
+  [ "$2" -gt 0 ] || return 0
+  echo "$profiles/$1.json"
+  [ -f "$profiles/$1.json" ] || return 0
+  extended=$(jq -r '.extends // [] | if type == "array" then .[] else . end' "$profiles/$1.json") ||
+    fail "$profiles/$1.json cannot be read as JSON"
+  for extended_profile in $extended; do
+    files_of "$extended_profile" $(($2 - 1)) || return 1
+  done
+}
+base=$(profile_of "$(jq -r '.workforce // empty' "$WF_SANDBOX_ACCESS")")
+base_files=$(files_of "$base" 10) || exit 1
+report=$(jq -r '.report_config_files // empty' "$WF_SANDBOX_ACCESS")
+[ -z "$report" ] || printf '%s\n' "$base_files" >"$report"
+
+# What it amounts to with all it extends. nono merges it with what is written below, where it could
+# undo what wf denies: that is refused.
+resolved=$(nono --silent profile show "$base" --json) || fail "nono cannot read the profile $base"
+
+# The paths of the profile that the jq filter `$1` picks, one per line, with their variables
+# expanded: as they are written, and where they lead.
+paths_of() {
+  listed=$(printf '%s' "$resolved" | jq -r --slurpfile access "$WF_SANDBOX_ACCESS" '
+    {
+      HOME: env.HOME, WORKDIR: $access[0].directory, TMPDIR: env.TMPDIR,
+      XDG_CONFIG_HOME: (env.XDG_CONFIG_HOME // "\(env.HOME)/.config"),
+      XDG_DATA_HOME: (env.XDG_DATA_HOME // "\(env.HOME)/.local/share"),
+      XDG_STATE_HOME: (env.XDG_STATE_HOME // "\(env.HOME)/.local/state"),
+      XDG_CACHE_HOME: (env.XDG_CACHE_HOME // "\(env.HOME)/.cache")
+    } as $variables
+    | [.filesystem | '"$1"' | .[]?][]
+    | sub("^~(?=/|$)"; "$HOME")
+    | sub("^\\$\\{?(?<name>[A-Z_]+)\\}?"; $variables[.name] // "$\(.name)")
+    | if test("^/") and (test("\\$|(^|/)\\.\\.(/|$)") | not) then .
+      else error("write \(.) as an absolute path without `..`") end
+  ') || fail "the profile $base has a path that cannot be compared with what wf denies"
+  printf '%s\n' "$listed" | while read -r path; do
+    [ -n "$path" ] || continue
+    echo "$path"
+    readlink -f "$path" 2>/dev/null || :
+  done
+}
+base_write=$(paths_of '.allow, .write, .allow_file, .write_file, .unix_socket_bind,
+  .unix_socket_dir_bind, .unix_socket_subtree_bind') || exit 1
+base_bypass=$(paths_of '.bypass_protection') || exit 1
+
 system=$(uname -s)
 profile="${WF_SANDBOX_ACCESS%.json}.nono.json"
 
 # Writes the profile, isolated or not, as `$1` says.
 write_profile() {
-jq --argjson extra "$extra" --argjson logins "$logins" --arg used "$used" \
-  --arg login_files "$login_files" --arg run "$$" --arg keychain "$keychain" \
-  --arg gpu "$gpu" --arg system "$system" --arg isolate "$1" '
-  def expanded: if . == "~" or startswith("~/") then env.HOME + .[1:] else . end;
-  def covers($path): . as $root | $path == $root or ($path | startswith($root + "/"));
-  ($extra.write | map(expanded)) as $extra_write
-  | ($logins | map(select(.variable | IN($used | splits(" "))))) as $logins
+jq --argjson base "$resolved" --arg base_name "$base" --arg base_files "$base_files" \
+  --arg base_write "$base_write" --arg base_bypass "$base_bypass" \
+  --argjson logins "$logins" --arg used "$used" --arg login_files "$login_files" --arg run "$$" \
+  --arg keychain "$keychain" --arg gpu "$gpu" --arg system "$system" --arg isolate "$1" '
+  def lines: split("\n") | map(select(. != ""));
+  # What a pattern matches starts with what is before its first `*`.
+  def covers($path): (split("*")[0]) as $start | ($path | split("*")[0]) as $other
+    | if contains("*") then $other | startswith($start)
+      else ($start | rtrimstr("/")) as $root | $other == $root or ($other | startswith($root + "/"))
+      end;
+  def touches($path): . as $one | covers($path) or ($path | covers($one));
+  ($logins | map(select(.variable | IN($used | splits(" "))))) as $logins
+  | (.deny.read_write + if $logins == [] then [] else [$login_files] end) as $not_accessed
+  | (.deny.write + ($base_files | lines)) as $not_written
+  | .approval_socket as $approval_socket
   # nono denies reading and writing together, so what agents may read but never write has to stay
   # out of what they may write.
-  | [.deny.write[] as $denied | (.directory, .write[], $extra_write[])
-      | select(covers($denied)) | "\(.) must not be writable: \($denied) is in it"] as $problems
+  | [
+      ($not_written[] as $denied | (.directory, .write[], ($base_write | lines[]))
+        | select(touches($denied))
+        | "agents must not write \($denied), which \(.) lets them"),
+      (($not_accessed + $not_written)[] as $denied | ($base_bypass | lines[])
+        | select(touches($denied))
+        | "the profile \($base_name) must not bypass the protection of \($denied) with \(.)"),
+      # nono applies these past what is denied.
+      ("unsafe_macos_seatbelt_rules", "command_policies", "allow_launch_services" | . as $key
+        | select($base[$key] | . != null and . != false and . != [] and . != {})
+        | "the profile \($base_name) must not have \($key), which can undo what wf denies")
+    ] as $problems
   | if $problems != [] then error($problems[0]) else . end
   | {
       meta: {name: "wf"},
-      extends: "default",
+      extends: $base_name,
       allow_gpu: ($gpu == "yes"),
       groups: {
         include: ["bun_runtime", "git_config", "go_runtime", "nix_runtime", "node_runtime",
@@ -158,14 +230,14 @@ jq --argjson extra "$extra" --argjson logins "$logins" --arg used "$used" \
         exclude: ["dangerous_commands", "dangerous_commands_linux", "dangerous_commands_macos"]
       },
       filesystem: {
-        allow: ([.directory, env.TMPDIR] + .write + $extra_write),
-        read: (.read + ($extra.read | map(expanded))),
-        deny: (.deny.read_write + if $logins == [] then [] else [$login_files] end),
+        allow: ([.directory, env.TMPDIR] + .write),
+        read: .read,
+        deny: $not_accessed,
         unix_socket: .sockets,
         unix_socket_subtree_bind: [.directory, env.TMPDIR]
       },
       network: {
-        allow_domain: ([
+        allow_domain: [
           # Model APIs
           "*.anthropic.com", "api.openai.com", "chatgpt.com", "generativelanguage.googleapis.com",
           "api.mistral.ai", "openrouter.ai", "opencode.ai", "api.opencode.ai", "models.dev",
@@ -177,7 +249,7 @@ jq --argjson extra "$extra" --argjson logins "$logins" --arg used "$used" \
           "registry.npmjs.org", "*.npmjs.org", "registry.yarnpkg.com", "pypi.org",
           "files.pythonhosted.org", "crates.io", "static.crates.io", "index.crates.io",
           "proxy.golang.org", "sum.golang.org", "formulae.brew.sh"
-        ] + $extra.domains),
+        ],
         deny_domain: ["statsig.anthropic.com", "*.sentry.io"],
         # nono sets `<name>_BASE_URL` too. The name is not that of the provider, as a harness with
         # e.g. ANTHROPIC_BASE_URL takes nono for a gateway and leaves out what only the provider
@@ -212,6 +284,15 @@ jq --argjson extra "$extra" --argjson logins "$logins" --arg used "$used" \
           .network.open_port_range = [[1024, 65535]]
         end
     end
+  # The daemon answers for a domain that is not listed, through the deciders and the inbox. Nobody
+  # does for a check, which has no socket: what is not listed is refused. An agent waits for the
+  # answer as long as its client does for a connection, so not longer than programs commonly do.
+  | if $approval_socket then
+      .network.approval_backends = {
+        wf: {type: "webhook", url: "unix://\($approval_socket)", timeout_secs: 10}
+      }
+      | .network.approval_defaults = {backend: "wf"}
+    else . end
   | if $system == "Darwin" and $keychain == "yes" then
       "~/Library/Keychains/login.keychain-db" as $login
       | .filesystem.read_file = [$login]
@@ -220,7 +301,7 @@ jq --argjson extra "$extra" --argjson logins "$logins" --arg used "$used" \
 ' "$WF_SANDBOX_ACCESS" >"$profile" || fail "could not write the profile $profile"
 }
 
-run="nono run --silent --no-diagnostics --no-audit"
+run="nono run --no-approval-view --silent --no-diagnostics --no-audit"
 # nono wants it here as well as in the profile.
 [ "$gpu" != yes ] || run="$run --allow-gpu"
 run="$run --profile"

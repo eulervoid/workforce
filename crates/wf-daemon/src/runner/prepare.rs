@@ -65,16 +65,20 @@ impl Daemon {
             sandbox_directory.join("prepare.gitconfig"),
         );
         let log = self.launch.data_dir.prepare_log(&run.workforce, session);
+        let git_directory = self.bare_repository(run.workforce);
         let confinement = Confinement::Agents {
-            access: Access {
+            access: Box::new(Access {
+                workforce: Some(run.workforce),
                 directory,
-                git_directory: Some(&self.bare_repository(run.workforce)),
+                git_directory: Some(&git_directory),
                 read: vec![check_worktree],
                 socket: &self.launch.socket,
+                approval_socket: None,
                 data_dir: &self.launch.data_dir,
                 machine_config: self.launch.machine_config.as_deref(),
                 harness: None,
-            },
+                report_config_files: None,
+            }),
             sandbox: &run.sandbox,
             environment: Cow::Owned(environment),
             access_file: &access_file,

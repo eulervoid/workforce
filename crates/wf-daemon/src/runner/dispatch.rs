@@ -324,7 +324,7 @@ async fn dispatch_once(
     // agent is to run. Once it is fine, what it held resumes before anything new starts.
     let to_run = !auto_agents.is_empty() || daemon.holds_sessions(loaded);
     let fault = if to_run {
-        sandbox_fault(daemon, &auto_agents).await
+        sandbox_fault(daemon, workforce, &auto_agents).await
     } else {
         None
     };
@@ -415,13 +415,20 @@ async fn dispatch_once(
 
 /// What is wrong with the sandbox of checks or of one of `agents`; none for a config that cannot be
 /// read, which is a fault of its own.
-async fn sandbox_fault(daemon: &Daemon, agents: &[(AgentId, HarnessName)]) -> Option<SandboxFault> {
+async fn sandbox_fault(
+    daemon: &Daemon,
+    workforce: WorkforceId,
+    agents: &[(AgentId, HarnessName)],
+) -> Option<SandboxFault> {
     let config = daemon.machine_config().ok()?;
-    if let Err(fault) = daemon.sandbox_of_checks(&config).await {
+    if let Err(fault) = daemon.sandbox_of_checks(&config, workforce).await {
         return Some(fault);
     }
     for (agent, harness) in agents {
-        if let Err(fault) = daemon.sandbox_of(&config, &agent.name, harness).await {
+        if let Err(fault) = daemon
+            .sandbox_of(&config, workforce, &agent.name, harness)
+            .await
+        {
             return Some(fault);
         }
     }

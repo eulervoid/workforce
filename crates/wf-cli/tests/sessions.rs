@@ -6445,6 +6445,175 @@ wf work submit
         .await;
 }
 
+/// An operation of an agent that asks for `host` as the sandbox command of its session would, and
+/// keeps the answer in `<to>` outside its repository.
+fn asks_for_domain(host: &str, to: &std::path::Path) -> String {
+    format!(
+        "sh curl -sS --http1.1 -H 'X-Nono-Timeout-Secs: 3' --data \
+         '{{\"request\":{{\"capability_type\":\"network\",\"host\":\"{host}\",\"port\":443}}}}' \
+         --unix-socket \"$(sed -n 's/.*\"approval_socket\": \"\\(.*\\)\".*/\\1/p' \"$WF_SANDBOX_ACCESS\")\" \
+         http://localhost/ > \"{}\"\n",
+        to.display()
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_domain_nobody_decides_on_waits_in_the_inbox_and_the_agent_is_told_the_answer() {
+    let answers = tempfile::tempdir().unwrap();
+    let answer = |name: &str| answers.path().join(name);
+    let read = |name: &str| std::fs::read_to_string(answer(name)).unwrap_or_default();
+    let script = format!(
+        "{}{}{}await-prompt\n{}wf work release --note done\n",
+        asks_for_domain("tracker.example", &answer("tracker")),
+        asks_for_domain("docs.rs", &answer("first")),
+        asks_for_domain("docs.rs", &answer("second")),
+        asks_for_domain("docs.rs", &answer("third")),
+    );
+    let world = World::new(&script).await;
+    // An agent that is allowed everything its sandbox allows, as is the default.
+    world.sandbox_command("");
+    let config = world.wf.root.path().join("config.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        format!(
+            r#"{text}
+[[permissions.decider]]
+kind = "hook"
+command = ["sh", "-c", "grep -q '\"domain\":{{\"host\":\"tracker.example\"' && echo '{{\"permission\":\"deny\",\"reason\":\"no trackers\"}}'"]
+"#
+        ),
+    )
+    .unwrap();
+    let item = world.wf.add(&["--title", "Reads docs"]);
+    start_session(&world, &item);
+    world
+        .wait("the refused tries", |_| !read("second").is_empty())
+        .await;
+    assert!(
+        read("tracker").contains("denied_session"),
+        "{}",
+        read("tracker")
+    );
+    assert!(
+        read("tracker").contains("no trackers"),
+        "{}",
+        read("tracker")
+    );
+    for refused in ["first", "second"] {
+        assert!(read(refused).contains("\"denied\""), "{}", read(refused));
+    }
+
+    let waiting: Vec<Value> = inbox(&world)
+        .into_iter()
+        .filter(|entry| entry["kind"] == "permission")
+        .collect();
+    assert_eq!(waiting.len(), 1, "asked about once: {waiting:?}");
+    let what = waiting[0]["what"].as_str().unwrap();
+    assert!(
+        what.contains("coder asks to connect to docs.rs:443"),
+        "{what}"
+    );
+    let session = waiting[0]["session"].as_str().unwrap().to_string();
+    let said = world.wf.run(&["session", "allow", short(&session)]);
+    assert!(said.contains("allowed: connect to docs.rs:443"), "{said}");
+
+    // Told during its turn, it tries again in the same session.
+    world.ended_session().await;
+    assert!(
+        read("third").contains("granted_session"),
+        "{}",
+        read("third")
+    );
+    let transcript = world
+        .wf
+        .run(&["session", "watch", short(&item), "--no-follow", "--full"]);
+    for said in [
+        "connections to tracker.example:443 denied by hook sh: no trackers",
+        "connection to docs.rs:443 refused: nobody decided on it yet",
+        "connections to docs.rs:443 allowed by you",
+        "`docs.rs:443` is allowed now",
+    ] {
+        assert!(transcript.contains(said), "{said}: {transcript}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_that_is_denied_everything_has_no_socket_to_ask_for_domains() {
+    let world = World::new("wf work release --note done\n").await;
+    let seen = world.wf.root.path().join("access.json");
+    world.sandbox_command(&format!(
+        "case \"$*\" in *fake-acp-agent*) cp \"$WF_SANDBOX_ACCESS\" \"{}\" ;; esac\n",
+        seen.display()
+    ));
+    let access =
+        || -> Value { serde_json::from_str(&std::fs::read_to_string(&seen).unwrap()).unwrap() };
+    start_session(&world, &world.wf.add(&["--title", "One"]));
+    world.ended_session().await;
+    let workforce = access()["workforce"].as_str().unwrap().to_string();
+    assert!(world.wf.run(&["status"]).contains(&workforce));
+    assert!(access()["approval_socket"].is_string());
+
+    world
+        .wf
+        .run(&["agent", "edit", "coder", "--permissions", "deny"]);
+    start_session(&world, &world.wf.add(&["--title", "Two"]));
+    world
+        .wait("the second session", |world| {
+            let sessions = world.sessions();
+            sessions.len() == 2 && sessions.iter().all(|session| session["status"] != "live")
+        })
+        .await;
+    assert!(access().get("approval_socket").is_none(), "{}", access());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sandbox_is_tried_out_again_once_a_file_it_says_it_reads_changed() {
+    let world = World::new("wf work release --note done\n").await;
+    let root = world.wf.root.path();
+    let (profile, tried) = (root.join("profile"), root.join("tried.txt"));
+    let access = root.join("access.json");
+    world.sandbox_command(&format!(
+        "report=$(sed -n 's/.*\"report_config_files\": \"\\(.*\\)\".*/\\1/p' \"$WF_SANDBOX_ACCESS\")\n\
+         if [ -n \"$report\" ]; then echo \"{profile}\" > \"$report\"; echo tried >> \"{tried}\"; fi\n\
+         case \"$*\" in *fake-acp-agent*) cp \"$WF_SANDBOX_ACCESS\" \"{access}\" ;; esac\n",
+        profile = profile.display(),
+        tried = tried.display(),
+        access = access.display(),
+    ));
+    let runs_a_session = async |number: usize| {
+        start_session(
+            &world,
+            &world.wf.add(&["--title", &format!("Task {number}")]),
+        );
+        world
+            .wait("the session", |world| {
+                let sessions = world.sessions();
+                sessions.len() == number
+                    && sessions.iter().all(|session| session["status"] != "live")
+            })
+            .await;
+        std::fs::read_to_string(&tried).unwrap().lines().count()
+    };
+    let first = runs_a_session(1).await;
+    assert_eq!(runs_a_session(2).await, first, "nothing changed");
+    // It was not there before.
+    std::fs::write(&profile, "allow docs.rs").unwrap();
+    let second = runs_a_session(3).await;
+    assert!(second > first);
+    std::fs::write(&profile, "allow everything").unwrap();
+    assert!(runs_a_session(4).await > second);
+    let access = std::fs::read_to_string(&access).unwrap();
+    let access: Value = serde_json::from_str(&access).unwrap();
+    let not_written = access["deny"]["write"].as_array().unwrap();
+    assert!(
+        not_written
+            .iter()
+            .any(|path| path == profile.to_str().unwrap()),
+        "{access}"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_hook_of_the_machine_config_decides_before_the_principal_is_asked() {
     let script = "\

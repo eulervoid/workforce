@@ -25,8 +25,14 @@ The first release, 0.1. wf runs on macOS and Linux.
 - **Scrubbing** of keys and personal data from transcripts and from what agents write into the log:
   [machine-config.md](docs/guide/machine-config.md#keys-and-personal-data).
 
+- **Domains the sandbox does not list** are asked about, through the deciders and the inbox, instead
+  of just failing; what agents may reach on top is said in nono profiles, one per workforce:
+  [machine-config.md](docs/guide/machine-config.md#domains-that-are-not-listed).
+
 ### If you ran wf before 0.1
 
+- To be asked about domains, move what `extra` in your sandbox script allows to a nono profile and
+  write the script anew with `wf sandbox init --force`. The old script works on without asking.
 - Restart the daemon after installing (`wf daemon restart`), and install the same version on all
   machines.
 - Invite codes start with `wfi2`: an open invite from before needs a new code.

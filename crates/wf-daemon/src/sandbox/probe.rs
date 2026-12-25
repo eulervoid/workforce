@@ -10,12 +10,14 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
+use wf_core::id::WorkforceId;
 use wf_core::name::CommandName;
 use wf_harness::KnownHarness;
 
 use super::{Access, HINT_VARIABLE, Sandbox, SandboxCommand, SandboxFault};
 use crate::command::{CommandRun, Confinement, Outcome};
 use crate::data_dir::DataDir;
+use crate::domains::ApprovalSocket;
 use crate::machine_config::{EnvironmentConfig, SandboxCommandConfig};
 
 /// How long the probe may take: a sandbox starts in seconds, or hangs.
@@ -41,6 +43,8 @@ const INTERNET: SocketAddr = SocketAddr::V4(std::net::SocketAddrV4::new(
 /// Where and how a command is tried out: as agents are run on this machine.
 #[derive(Clone, Copy)]
 pub struct ProbeOn<'a> {
+    /// The workforce it is tried out for: a command may let each reach something else.
+    pub workforce: Option<WorkforceId>,
     pub data_dir: &'a DataDir,
     pub socket: &'a Path,
     pub machine_config: Option<&'a Path>,
@@ -188,7 +192,7 @@ fn look_at_output() -> std::io::Result<()> {
 
 /// Runs the probe through the command of `config`, and returns the command once it passed.
 pub async fn probe(config: &SandboxCommandConfig, on: ProbeOn<'_>) -> Result<Probed, SandboxFault> {
-    let command = SandboxCommand::find(config)?;
+    let command = SandboxCommand::find(config, Vec::new())?;
     let failed = |what: String| SandboxFault::Command {
         command: command.to_string(),
         what,
@@ -216,16 +220,24 @@ pub async fn probe(config: &SandboxCommandConfig, on: ProbeOn<'_>) -> Result<Pro
     let sandbox = Sandbox::Command(command.clone());
     let access_file = scratch_path.join("access").join("probe.json");
     let git_config = scratch_path.join("access").join("probe.gitconfig");
+    let reported = scratch_path.join("access").join("config-files");
+    // As a session has one, so that a command that cannot use it fails here and not at its start.
+    let approval_socket = on.harness.and_then(|_| {
+        ApprovalSocket::bind(on.socket, &format!("probe-{}", std::process::id())).ok()
+    });
     let confinement = Confinement::Agents {
-        access: Access {
+        access: Box::new(Access {
+            workforce: on.workforce,
             directory: &inside.directory,
             git_directory: None,
             read: vec![on.wf.to_path_buf()],
             socket: on.socket,
+            approval_socket: approval_socket.as_ref().map(ApprovalSocket::path),
             data_dir: on.data_dir,
             machine_config: on.machine_config,
             harness: on.harness,
-        },
+            report_config_files: Some(&reported),
+        }),
         sandbox: &sandbox,
         environment: std::borrow::Cow::Borrowed(on.environment),
         access_file: &access_file,
@@ -254,7 +266,10 @@ pub async fn probe(config: &SandboxCommandConfig, on: ProbeOn<'_>) -> Result<Pro
             .map(|report| (report.direct_connection, report.hint))
             .unwrap_or_default();
         return Ok(Probed {
-            command: SandboxCommand { hint, ..command },
+            command: SandboxCommand {
+                hint,
+                ..SandboxCommand::find(config, config_files_in(&reported))?
+            },
             reached_daemon: inside.socket.is_some(),
             direct_connection,
             said,
@@ -323,6 +338,16 @@ fn problems(report: Option<&Report>, run: &CommandRun, wrote_outside: bool) -> V
     problems
 }
 
+/// The files the command named in `reported`; none when it wrote nothing there.
+fn config_files_in(reported: &Path) -> Vec<PathBuf> {
+    std::fs::read_to_string(reported)
+        .unwrap_or_default()
+        .lines()
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .collect()
+}
+
 /// A directory for one probe in wf's data directory, removed with it.
 fn scratch_in(data_dir: &DataDir) -> std::io::Result<tempfile::TempDir> {
     std::fs::create_dir_all(data_dir.root())?;
@@ -380,6 +405,7 @@ fn secret_in(data_dir: &DataDir) -> std::io::Result<tempfile::NamedTempFile> {
 struct Tried {
     words: Vec<String>,
     harness: Option<&'static str>,
+    workforce: Option<WorkforceId>,
 }
 
 /// What came of the last probe of a command.
@@ -411,10 +437,15 @@ impl Probes {
         let tried = Tried {
             words: config.command.clone(),
             harness: on.harness.map(KnownHarness::name),
+            workforce: on.workforce,
         };
         // Held while it runs, so that sessions that start at once wait for one probe.
         let mut last = self.last.lock().await;
-        let now = SandboxCommand::find(config);
+        let config_files = match last.get(&tried) {
+            Some(Last::Passed(command)) => command.config_files.clone(),
+            Some(Last::Failed { .. }) | None => Vec::new(),
+        };
+        let now = SandboxCommand::find(config, config_files);
         match (last.get(&tried), &now) {
             (Some(Last::Passed(command)), Ok(now)) if command.contents == now.contents => {
                 return Ok(command.clone());
