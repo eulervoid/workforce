@@ -1133,8 +1133,7 @@ pub fn golden_forking_state() -> State {
     state
 }
 
-/// Whether a test that needs more than a sandbox allows (such as the `AF_ROUTE` socket iroh opens,
-/// or a sandbox of its own) is skipped here, saying why: in the sandbox command of a session or a
+/// Whether a test that needs more than any sandbox allows (such as a sandbox of its own) is skipped here, saying why: in the sandbox command of a session or a
 /// check, which gets this variable. Such a test starts with
 /// `if skip_in_sandbox("...") { return; }`.
 pub fn skip_in_sandbox(reason: &str) -> bool {
@@ -1143,6 +1142,21 @@ pub fn skip_in_sandbox(reason: &str) -> bool {
         eprintln!("skipped in the sandbox: {reason}");
     }
     in_sandbox
+}
+
+/// Whether a test that starts iroh is skipped here, saying why: in a sandbox that refuses the socket
+/// iroh watches the network with. The nono script allows it on macOS with `local_udp=yes`. Outside a
+/// sandbox such a test always runs.
+pub fn skip_without_iroh() -> bool {
+    use rustix::net::{AddressFamily, SocketType, socket};
+    #[cfg(target_os = "linux")]
+    let route_socket = AddressFamily::NETLINK;
+    #[cfg(not(target_os = "linux"))]
+    let route_socket = AddressFamily::ROUTE;
+    socket(route_socket, SocketType::RAW, None).is_err()
+        && skip_in_sandbox(
+            "it refuses the route socket iroh needs, which `local_udp=yes` in the nono script allows on macOS",
+        )
 }
 
 /// The TOML examples of a markdown guide, the fenced blocks marked `toml`, each with the line of

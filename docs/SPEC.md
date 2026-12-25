@@ -2598,6 +2598,13 @@ protection of a denied path, lets agents write what they must not, or has `unsaf
   with it what `[environment] inherit` passes on, so a login belongs under `set`. Every other variable
   the principal passes on is visible to agents.
 * **GPU:** not without `gpu=yes` in the script, which also opens the graphics driver to agents.
+* **UDP:** none, unless `local_udp=yes` in the script, for tests of programs that talk over QUIC, as wf's
+  own do with iroh. On macOS agents can then send UDP to localhost and open the `AF_ROUTE` socket, which
+  shows them the interfaces and routes; UDP and TCP to other machines stay refused. nono has no setting
+  for this, so the script writes `unsafe_macos_seatbelt_rules` itself, and still refuses a profile of
+  the principal's that has them. On Linux it changes nothing: nono refuses UDP and netlink with a seccomp
+  filter, isolated or not. Its `sandbox_policy = "landlock"` leaves the filter out, but then UDP is open
+  to every machine where agents are not isolated, and `io_uring` and `AF_VSOCK` are open where they are.
 
 **Harnesses.** The harness wf starts in a sandbox command keeps its config, state and sessions in
 `<data>/harness/<harness>`, shared by the agents of the machine, through its own variable:

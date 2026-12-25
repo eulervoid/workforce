@@ -238,6 +238,72 @@ fn programs_work_and_the_principals_files_are_not_written(preset: SandboxPreset)
     }
 }
 
+/// Tries what the tests of a program that talks to its peers over UDP need, and what no agent may,
+/// and prints for each `open`, or `refused` when it is the sandbox that does not let it. What fails
+/// for another reason, such as a machine without a network, is printed as it is.
+const TRY_NETWORK: &str = r#"import errno, socket
+def attempt(name, action):
+    try:
+        action()
+        print(name, "open")
+    except OSError as error:
+        refused = error.errno in (errno.EPERM, errno.EACCES)
+        print(name, "refused" if refused else error)
+def udp_to_itself():
+    receiver = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    receiver.bind(("0.0.0.0", 0))
+    receiver.settimeout(20)
+    sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sender.sendto(b"hello", ("127.0.0.1", receiver.getsockname()[1]))
+    assert receiver.recv(5) == b"hello"
+# An address for documentation, which no machine has.
+other = ("192.0.2.1", 443)
+attempt("route socket", lambda: socket.socket(getattr(socket, "AF_ROUTE", 16), socket.SOCK_RAW))
+attempt("local udp", udp_to_itself)
+attempt("udp to others", lambda: socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b"x", other))
+attempt("tcp to others", lambda: socket.create_connection(other, timeout=5))"#;
+
+/// On Linux nono refuses UDP in both variants, also with the switch.
+#[test]
+fn in_nono_local_udp_opens_udp_on_this_machine_and_nothing_to_others() {
+    let Some(templated) = Templated::new(SandboxPreset::NonoLoginProxy) else {
+        return;
+    };
+    let script = templated.wf.repository.join("network.py");
+    std::fs::write(&script, TRY_NETWORK).unwrap();
+    let tried = || templated.passes(&format!("python3 \"{}\"", script.display()));
+    let refuses_others = |tried: &str| {
+        assert!(tried.contains("udp to others refused"), "{tried}");
+        // In a network of its own on Linux there is no way to other machines to refuse.
+        let no_way = cfg!(target_os = "linux") && tried.contains("Network is unreachable");
+        assert!(tried.contains("tcp to others refused") || no_way, "{tried}");
+    };
+
+    let without = tried();
+    assert!(without.contains("route socket refused"), "{without}");
+    assert!(without.contains("local udp refused"), "{without}");
+    refuses_others(&without);
+
+    templated.edit("local_udp=no", "local_udp=yes");
+    let with = tried();
+    let local = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "refused"
+    };
+    assert!(with.contains(&format!("route socket {local}")), "{with}");
+    assert!(with.contains(&format!("local udp {local}")), "{with}");
+    refuses_others(&with);
+
+    if cfg!(target_os = "linux") {
+        templated.edit("isolate=auto", "isolate=no");
+        let shared = tried();
+        assert!(shared.contains("route socket refused"), "{shared}");
+        assert!(shared.contains("local udp refused"), "{shared}");
+        refuses_others(&shared);
+    }
+}
+
 /// Answers every request on a free port of localhost with "hello", and returns the port and what
 /// arrives: the lines of the head of each request.
 fn upstream() -> (u16, std::sync::mpsc::Receiver<Vec<String>>) {
@@ -652,6 +718,30 @@ fn refuses_a_profile_that_undoes_what_wf_denies(preset: SandboxPreset) {
             "bypass_protection": ["$HOME/.zshrc"]}}),
     );
     written.run("game", json!({})).unwrap();
+}
+
+#[test]
+fn local_udp_is_off_by_default_and_does_not_let_a_profile_have_rules_of_its_own() {
+    let Some(written) = Written::new(SandboxPreset::NonoLoginProxy) else {
+        return;
+    };
+    let rules = |profile: &Value| profile.get("unsafe_macos_seatbelt_rules").cloned();
+    assert_eq!(rules(&written.run("other", json!({})).unwrap()), None);
+
+    let script = std::fs::read_to_string(written.path("sandbox")).unwrap();
+    let switched_on = script.replacen("\nlocal_udp=no\n", "\nlocal_udp=yes\n", 1);
+    assert_ne!(script, switched_on);
+    std::fs::write(written.path("sandbox"), switched_on).unwrap();
+    let with = written.run("other", json!({})).unwrap();
+    assert_eq!(rules(&with).is_some(), cfg!(target_os = "macos"), "{with}");
+
+    written.write_profile(
+        "game",
+        json!({"meta": {"name": "game"}, "extends": "default",
+            "unsafe_macos_seatbelt_rules": ["(allow network-outbound)"]}),
+    );
+    let refused = written.run("game", json!({})).unwrap_err();
+    assert!(refused.contains("unsafe_macos_seatbelt_rules"), "{refused}");
 }
 
 #[test]

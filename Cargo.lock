@@ -5962,6 +5962,7 @@ dependencies = [
  "postcard",
  "proptest",
  "pulldown-cmark",
+ "rustix",
  "serde",
  "serde_ignored",
  "serde_json",

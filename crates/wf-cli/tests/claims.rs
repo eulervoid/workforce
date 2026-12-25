@@ -502,7 +502,7 @@ fn a_takeover_whose_start_fails_leaves_the_item_open_for_the_next_start() {
 #[test]
 fn two_devices_that_claim_one_item_before_they_sync_end_the_later_session_outclaimed() {
     on_runtime(async {
-        if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
+        if wf_core::testing::skip_without_iroh() {
             return;
         }
         let fixture = Fixture::new(2);
@@ -561,7 +561,7 @@ fn two_devices_that_claim_one_item_before_they_sync_end_the_later_session_outcla
 #[test]
 fn a_silent_device_is_taken_over_after_the_lease_and_stops_its_session_when_it_hears() {
     on_runtime(async {
-        if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
+        if wf_core::testing::skip_without_iroh() {
             return;
         }
         let fixture = Fixture::new(2);
@@ -724,7 +724,7 @@ fn the_device_ranked_second_waits_until_it_hears_from_the_first_and_takes_over_o
 #[test]
 fn of_two_devices_that_could_start_an_item_the_first_by_rank_does_and_the_other_does_not() {
     on_runtime(async {
-        if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
+        if wf_core::testing::skip_without_iroh() {
             return;
         }
         let fixture = Fixture::new(2);
@@ -795,7 +795,7 @@ fn a_returning_device_leaves_the_task(
     expected: TaskState,
 ) {
     on_runtime(async move {
-        if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
+        if wf_core::testing::skip_without_iroh() {
             return;
         }
         let fixture = Fixture::new(2);
@@ -908,7 +908,7 @@ fn a_returning_device_leaves_a_submission_in_review() {
 #[test]
 fn a_device_that_wakes_hears_what_the_other_did_before_it_starts_a_session() {
     on_runtime(async {
-        if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
+        if wf_core::testing::skip_without_iroh() {
             return;
         }
         let fixture = Fixture::new(2);
@@ -973,7 +973,7 @@ fn a_device_that_wakes_hears_what_the_other_did_before_it_starts_a_session() {
 #[test]
 fn a_daemon_that_halts_closes_its_endpoint_and_lets_go_of_the_store() {
     on_runtime(async {
-        if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
+        if wf_core::testing::skip_without_iroh() {
             return;
         }
         let fixture = Fixture::new(2);
