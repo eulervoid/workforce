@@ -2336,6 +2336,17 @@ decides by accident. What every decider passes on goes to the principal (`wf inb
 the chain is `rules`, then the principal. Each decision, its decider and reason go into the session's
 transcript. `wf permissions test` runs the chain on a request without a session.
 
+**Domains.** A sandbox command may ask about a domain it does not list (section 13). `allow` does not
+answer that: what an agent is allowed is safe because its sandbox bounds it, and a domain widens the
+bound. So with `allow` and `ask` alike the request goes through the deciders, then to the principal; the
+`rules` allow none. With `deny` the session has no socket, and what the command does not list is
+refused. In the request of a hook, a model or an agent, `domain` (`host`, `port`) stands in place of
+`tool`. A decision holds for the host and port until the session ends or the daemon restarts, and
+all connections that want it meanwhile share one request. The client of the agent does not wait as
+long as the principal may take: what is not decided in time is refused, the request stays, and once it
+is decided the agent is told, during its turn in v2 and with its next prompt in v1, to try again.
+The transcript has each decision, and that a connection was refused without one.
+
 Deciders live in the machine config, never in the signed policy: policy that syncs must not make
 other machines run programs or call paid APIs.
 
@@ -2444,14 +2455,37 @@ absolute paths, written anew for each run:
 | `deny.read_write` | neither read nor written, whatever the principal allows: the device key, principal keys, the principal token and the directory of the machine config, with which an agent could sign as the device or the principal, have the daemon act for the principal, or turn its sandbox off |
 | `deny.write` | not written: the sandbox script wherever it is, and git's global config, with which git would run the agent's code outside the sandbox |
 | `sockets` | the daemon's socket |
+| `workforce` | the id of the workforce it runs for, by which the command may let each reach something else; absent only when a command is tried out on a machine without one |
+| `approval_socket` | where the command, not the process, may ask about domains (below); absent when nobody answers |
+| `report_config_files` | only in a probe: a file in which the command may name the config files it reads (below) |
 
 In a denied path `*` stands for any one name, as for the principal keys of all workforces. Paths that
 are links are denied both as written and where they lead. The command may write files of its own
 beside the access file. A process that has the variable is in a sandbox, by which tests that need
 more skip themselves.
 
+**Asking about a domain.** A command may ask whether the process may connect to a host it does not
+list. One that ignores `approval_socket` works as without it. The socket speaks HTTP/1.1; the format is that of nono's
+approval webhook, so that nono needs nothing in between, but what counts is what is said here:
+
+* The command sends `POST /` with a JSON object, `{"request": {"capability_type": "network", "host":
+  "docs.rs", "port": 443}}`, and may say in the header `X-Nono-Timeout-Secs` how many seconds it waits;
+  without it wf takes 10. Fields wf does not know are ignored.
+* wf answers `{"decision": ...}` with a status of 200, 2 s before that time is up at the latest:
+  `granted_session` and `denied_session` hold for this host and port until the session ends, so the
+  command may keep them; `denied` refuses this one connection. A denial may have a `reason`. A
+  request for something else than a host is `denied`, as is one that cannot be read, with a status
+  of 400 or 405.
+* A command has to refuse the connection when it gets no such answer: the daemon may be gone.
+
+Each session has a socket of its own, which says who asks: `approvals/<session>.sock` beside the
+daemon's, where no agent may write, as it could put its own in its place. It goes with the session. A
+session whose socket cannot be made, such as for a path too long, runs without, and the daemon's log says so.
+Who decides is in section 12. Checks, `[prepare]` and judges have no socket, as nobody waits for them:
+they reach what the command lists.
+
 **The probe.** Before anything runs in a command, and again when its words, the contents of the files
-among them or the harness changed, the daemon runs `wf sandbox probe-inside` through it, as `wf sandbox
+among them, a config file it reported or the harness changed, the daemon runs `wf sandbox probe-inside` through it, as `wf sandbox
 check` does when asked. It has to
 write its directory and its harness's, connect to the daemon, `fstat` its output (without which Python
 prints nothing and Node aborts), have the output arrive in a log and its exit code come back; it must
@@ -2461,16 +2495,27 @@ direct connection past any proxy is tried and only reported. A command that fail
 probe, so no code path starts a process in one that did not pass. The probe finds a command that is
 not set up right; it does not prove that the sandbox holds.
 
-**What the template lets agents do** (`wf sandbox init`, `crates/wf-daemon/src/sandbox/templates/nono`):
+A command is tried out for each workforce by itself. What it reads besides its script, such as a
+profile, wf cannot know, so the command may write the paths of these files, one absolute path per
+line, to `report_config_files`. wf watches them as it does the script, also those that are not there
+yet: when one changes, the command is tried out again and checks that passed run again, and they are
+in `deny.write` from then on.
 
-* **Write:** what the access file says, temporary files, and what the principal adds at the top of the
-  script. Nothing else: not the principal's home, whose caches and harness directories hold code the
+**What the template lets agents do** (`wf sandbox init`, `crates/wf-daemon/src/sandbox/templates/nono`),
+on top of which a nono profile of the principal's, which the script names per workforce, allows and denies
+domains and files. nono merges the two, and an inherited `bypass_protection` would undo what wf
+denies. So the script looks at the profile with all it extends and does not start with one that bypasses the
+protection of a denied path, lets agents write what they must not, or has `unsafe_macos_seatbelt_rules`,
+`command_policies` or `allow_launch_services`, which nono applies past the denials:
+
+* **Write:** what the access file says, temporary files, and what the principal's profile allows. Nothing else: not the principal's home, whose caches and harness directories hold code the
   principal runs later, outside the sandbox (`npx` runs packages from `~/.npm/_npx`, `~/.bun/bin` is on
   the principal's `PATH`, `~/.cache` holds e.g. pre-commit's hook repositories, a harness runs the hooks
   and MCP servers of its settings), and no other part of `<data>`. The principal's repository is not
   writable.
 * **Read:** system files, tool chains and what is allowed.
-* **Network:** model APIs, git hosts, package registries and the domains the principal adds. Tests bind
+* **Network:** model APIs, git hosts, package registries and the domains of the principal's profile; wf is
+  asked about any other. Tests bind
   and reach local ports, and Unix sockets they make in the session's directory or the template's own
   `TMPDIR`, which is not the
   principal's, where sockets of other programs are; on macOS a local service that trusts any local caller is reachable from the

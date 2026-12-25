@@ -16,6 +16,9 @@ With `[sandbox] kind = "off"`, an agent runs with your privileges, so wf treats 
 With `kind = "external"`, the machine is the sandbox (a container or a virtual machine), and `allow`
 stays `allow`.
 
+These modes are about tools. A domain the sandbox does not list is another matter: see
+[Domains](#domains).
+
 ## Answering a request
 
 A request that no decider answers waits for you. It shows in the dashboard's first tab, in
@@ -31,6 +34,25 @@ Without a session id, both commands offer the pending requests to pick from at a
 dashboard, `a` allows and `d` denies the selected request. The item of the request shows it in full
 at its top, and `a` allows only what is on screen there to its end: from a row that may cut the
 command short it opens the item, and a second `a` allows.
+
+## Domains
+
+When an agent wants to connect to a domain its sandbox does not list, wf is asked. The request goes
+through the deciders and then to you, also for an agent set to `allow`: its sandbox is what makes that
+safe, and a new domain widens it. For an agent set to `deny` it is refused. It waits where every
+request does:
+
+```sh
+wf inbox                         # coder asks to connect to docs.rs:443; `wf session allow s4k2` or ...
+```
+
+Your answer holds for that host and port until the session ends. An agent's program does not wait for
+you as long as you may take: a connection that nobody decided on within some seconds is refused, and
+the agent is told to try again once you allowed it. When a session has several requests, `wf session
+allow` answers the oldest; the dashboard answers the one you selected.
+
+To allow or refuse a domain for good, or all of them, put it in the profile of the sandbox:
+[machine-config.md](machine-config.md#domains-that-are-not-listed).
 
 ## The deciders
 
@@ -113,6 +135,9 @@ and answers with one JSON object on stdout:
 ```json
 {"permission": "allow", "reason": "runs the tests"}
 ```
+
+For a [domain](#domains), the request has `"domain": { "host": "docs.rs", "port": 443 }` in place of
+`tool`. A hook that allows whatever it does not know allows every domain too.
 
 `permission` is `allow`, `deny` or `ask` (pass it on); `reason` is optional. Fields either side does
 not know are ignored, so a hook keeps working as wf adds to the request. `hook` is always
