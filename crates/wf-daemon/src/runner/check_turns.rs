@@ -197,7 +197,7 @@ mod tests {
         let mut submission = pin!(turns.take(workforce(1), SUBMISSION, || ()));
         assert!(poll(submission.as_mut()).is_none());
         {
-            let mut merge = Box::pin(turns.take(workforce(1), CheckStage::Merge, || ()));
+            let mut merge = pin!(turns.take(workforce(1), CheckStage::Merge, || ()));
             assert!(poll(merge.as_mut()).is_none());
             drop(running);
             // The merge was sent the turn but stops waiting before it sees it.
