@@ -146,6 +146,12 @@ On macOS Claude Code's login is not found, unless you set `keychain=yes` in the 
 read your login keychain, and with it what other programs keep there, such as the token of `gh`. A
 token of their own is safer: see [Harness logins](#harness-logins).
 
+Of a login in their environment agents see a placeholder, for the variables in `logins` in the script;
+nono puts in the real value on the way out: see [Harness logins](#harness-logins).
+
+An agent is told with its brief that `nono why --self` says why a path or a domain is refused. The
+sentence is `WF_SANDBOX_HINT` in the script.
+
 Agents cannot use the GPU, so a game or another program that draws with it finds none, unless you set
 `gpu=yes` in the script. They then reach the graphics driver too, in which a malicious program may
 find a hole. It takes effect in sessions that start afterwards. On macOS it was tried on Apple Silicon,
@@ -217,6 +223,9 @@ of a check goes to a log file outside the directory, which is in `read`: on macO
 nothing and Node aborts when they cannot look at the file they write to. The command may write files
 of its own next to the access file.
 
+If the command sets `WF_SANDBOX_HINT` in the environment of what it runs, wf tells its text to the
+agents in that command with their brief, such as how to find out why something is refused.
+
 ### What wf tries out
 
 Before the first agent starts in a command, and again once the command, its script or the harness
@@ -247,6 +256,36 @@ your login is found there depends on the harness:
 [environment]
 inherit = ["CLAUDE_CODE_OAUTH_TOKEN"]
 ```
+
+In the nono script agents get a **placeholder** instead of the real value of these variables, so an
+agent that was talked into sending its environment somewhere gives nothing away. nono puts the real
+value into the requests to the provider's own host, and to no other:
+
+| Variable | Tried with |
+|---|---|
+| `CLAUDE_CODE_OAUTH_TOKEN` | Claude Code 2.1 |
+| `ANTHROPIC_API_KEY` | Claude Code 2.1, OpenCode |
+| `CODEX_API_KEY` | Codex 0.180 |
+| `OPENAI_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`, `MISTRAL_API_KEY`, `OPENROUTER_API_KEY` | OpenCode |
+| `GEMINI_API_KEY` | Gemini CLI 0.74 |
+
+They were tried on macOS, with made-up keys and a stand-in for the provider. What to know:
+
+* **Agents can still use the login** while they run, with any program and as much as they like. They
+  cannot take it along.
+* **Every other variable you pass on is visible to agents**, such as `OPENCODE_API_KEY` or the key of
+  another provider. If the provider takes its key in one header, add a line for it to `logins` in the
+  script, and its host to `domains`. A login agents read from a file or the keychain is visible to
+  them too.
+* **One login for each host.** If both `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` are set, the API
+  key is used; `CODEX_API_KEY` goes before `OPENAI_API_KEY`, and `GEMINI_API_KEY` before
+  `GOOGLE_GENERATIVE_AI_API_KEY`, for every harness.
+* **Codex starts about 10 seconds later**, as nono refuses its WebSocket and it then goes on over HTTPS.
+* On macOS, while a login is replaced, programs in the sandbox cannot see the arguments and environment
+  of other processes, not even of those they start, as those of nono hold the real value.
+
+A script written before this keeps giving agents the real value: `wf sandbox init --force` replaces it
+with the new one, so copy what you changed first.
 
 To give agents your own login stored in a file instead, point the harness at your directory, and allow
 writing it in the sandbox script, as a token refresh rewrites the file. Agents then also run with, and

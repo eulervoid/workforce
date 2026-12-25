@@ -2440,8 +2440,10 @@ absolute paths, written anew for each run:
 
 In a denied path `*` stands for any one name, as for the principal keys of all workforces. Paths that
 are links are denied both as written and where they lead. The command may write files of its own
-beside the access file. A process that has the variable is in a sandbox, by which tests that need
-more skip themselves.
+beside the access file. What it sets as `WF_SANDBOX_HINT` in the environment of what it runs,
+such as how to find out why something is refused, the probe reads and agents in the command are told
+with their brief; so a hint about one sandbox does not reach agents in another. A process that has
+`WF_SANDBOX_ACCESS` is in a sandbox, by which tests that need more skip themselves.
 
 **The probe.** Before anything runs in a command, and again when its words, the contents of the files
 among them or the harness changed, the daemon runs `wf sandbox probe-inside` through it, as `wf sandbox
@@ -2470,6 +2472,14 @@ not set up right; it does not prove that the sandbox holds.
   sandbox. On Linux nono gives agents a localhost and a `/tmp` of their own where the machine lets it
   (`isolate` in the script), and otherwise ports 1024 to 65535 of the shared one.
 * **Commands:** none are denied: what holds is that no credentials are readable.
+* **Logins:** of a login variable the script lists (`logins`: the keys and tokens of Anthropic, OpenAI,
+  Google, Mistral and OpenRouter) agents see a placeholder. The proxy of nono opens the TLS connection
+  to the provider's host and puts the real value into its header, so an agent can use the login while it
+  runs, but not take it along. The routes are not named after the provider: nono sets
+  `<name>_BASE_URL`, and with `ANTHROPIC_BASE_URL` Claude Code takes nono for a gateway and leaves out
+  beta features and the shared prompt cache. On macOS a process could read the real value in the
+  environment of nono or of the daemon, so with a login agents cannot read `kern.procargs*`. Every
+  other variable the principal passes on is visible to agents.
 * **GPU:** not without `gpu=yes` in the script, which also opens the graphics driver to agents.
 
 **Harnesses.** The harness wf starts in a sandbox command keeps its config, state and sessions in
