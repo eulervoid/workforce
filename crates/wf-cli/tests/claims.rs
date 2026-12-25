@@ -918,8 +918,11 @@ fn a_device_that_wakes_hears_what_the_other_did_before_it_starts_a_session() {
         .await;
 
         // While the vm sleeps, the task is cancelled on the laptop, which the vm cannot reach at
-        // first as it wakes: the laptop's daemon has a new address.
+        // first as it wakes: the laptop's daemon has a new address. The endpoint of the old one is
+        // closed, as when its process ends, or it would answer the vm from the log it had.
+        let old_node = within("a node", laptop.daemon.node()).await.unwrap();
         laptop.stop().await;
+        within("closing the endpoint", old_node.endpoint().close()).await;
         let mut state = fixture.state();
         for event in &events {
             state.receive(event.clone(), Trust::Untrusted).unwrap();
