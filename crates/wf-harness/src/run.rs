@@ -579,6 +579,16 @@ pub struct Launch<W> {
     pub silence_limit: Duration,
 }
 
+/// Writes into the transcript of a [`Conversation`].
+#[derive(Clone)]
+pub struct Recorder(Arc<Shared>);
+
+impl Recorder {
+    pub fn record(&self, entry: TranscriptEntry) {
+        self.0.transcript.record(entry);
+    }
+}
+
 struct Turn {
     prompt: String,
     reply: oneshot::Sender<Result<(StopReason, String), Error>>,
@@ -1733,6 +1743,11 @@ impl Conversation {
     /// Writes `entry`, a line of wf's own, into the transcript.
     pub fn record(&self, entry: TranscriptEntry) {
         self.shared.transcript.record(entry);
+    }
+
+    /// Writes lines of wf's own into the transcript, also while a turn runs.
+    pub fn recorder(&self) -> Recorder {
+        Recorder(Arc::clone(&self.shared))
     }
 
     /// Sends a prompt and waits for the turn to end.

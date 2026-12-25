@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use wf_core::autonomy::PermissionMode;
+use wf_core::id::WorkforceId;
 use wf_core::remedy::Remedy;
 use wf_harness::{AcpAgentConfig, KnownHarness};
 
@@ -43,6 +44,8 @@ pub struct SandboxCommand {
     words: Vec<String>,
     /// The program, and the arguments that name a file.
     files: Vec<PathBuf>,
+    /// What else it said it reads, such as its own config, when the probe ran through it.
+    config_files: Vec<PathBuf>,
     /// Of the words and what is in the files.
     contents: blake3::Hash,
 }
@@ -74,6 +77,9 @@ impl SandboxFault {
 
 /// What a process is let to touch besides its directory, and what of wf it must not.
 pub struct Access<'a> {
+    /// The workforce the process works for; none when a command is only tried out on a machine
+    /// that has none yet.
+    pub workforce: Option<WorkforceId>,
     /// The repository or directory the process works in, which it can write whole.
     pub directory: &'a Path,
     /// The git directory outside `directory` that git in it reads objects from, as the daemon
@@ -83,6 +89,9 @@ pub struct Access<'a> {
     pub read: Vec<PathBuf>,
     /// The socket of the daemon, which `wf` in the process talks to.
     pub socket: &'a Path,
+    /// Where the daemon answers whether a domain may be reached that the command does not list;
+    /// none for a process nobody is asked about. The process itself has no use for it.
+    pub approval_socket: Option<&'a Path>,
     /// wf's data directory, which holds the keys of the device and of the principals.
     pub data_dir: &'a DataDir,
     /// The machine config, which says whether agents run in a sandbox at all.
@@ -90,12 +99,17 @@ pub struct Access<'a> {
     /// The harness wf starts, which keeps its state in its directory in `data_dir`; none for a
     /// command, which starts no harness, and for a harness wf does not know.
     pub harness: Option<KnownHarness>,
+    /// Where the command says which config files it reads, when it is tried out.
+    pub report_config_files: Option<&'a Path>,
 }
 
 /// What the sandbox command is told, as JSON. Paths are absolute; those a process gets access to
 /// exist, with symlinks resolved.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct AccessFile {
+    /// The id of the workforce the process works for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workforce: Option<WorkforceId>,
     /// Writable whole, `.git` included, and where the command is started.
     pub directory: PathBuf,
     /// Files and directories writable too.
@@ -105,6 +119,14 @@ pub struct AccessFile {
     pub deny: DeniedAccess,
     /// The Unix sockets it connects to.
     pub sockets: Vec<PathBuf>,
+    /// The Unix socket at which the command, not the process, may ask whether a domain it does
+    /// not list may be reached.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approval_socket: Option<PathBuf>,
+    /// Only when the command is tried out: the file in which it may name the config files it
+    /// reads, one absolute path per line, so that it is tried out again once one changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub report_config_files: Option<PathBuf>,
 }
 
 /// What stays out of reach whatever else is allowed. In a path, `*` stands for any one name.
@@ -169,8 +191,12 @@ impl std::fmt::Display for SandboxCommand {
 }
 
 impl SandboxCommand {
-    /// The command of `config` as it is on this machine now, which no probe ran through yet.
-    fn find(config: &SandboxCommandConfig) -> Result<Self, SandboxFault> {
+    /// The command of `config` as it is on this machine now, which no probe ran through yet, and
+    /// `config_files` as they are, which it said it reads.
+    fn find(
+        config: &SandboxCommandConfig,
+        config_files: Vec<PathBuf>,
+    ) -> Result<Self, SandboxFault> {
         let fault = |what: String| SandboxFault::Command {
             command: config.command.join(" "),
             what,
@@ -200,9 +226,25 @@ impl SandboxCommand {
             contents.update(&(text.len() as u64).to_le_bytes());
             contents.update(&text);
         }
+        for file in &config_files {
+            let path = file.as_os_str().as_encoded_bytes();
+            contents.update(&(path.len() as u64).to_le_bytes());
+            contents.update(path);
+            // One that is not there says something too: the command reads it once it is.
+            match std::fs::read(file) {
+                Ok(text) => {
+                    contents.update(&(text.len() as u64).to_le_bytes());
+                    contents.update(&text);
+                }
+                Err(_) => {
+                    contents.update(&u64::MAX.to_le_bytes());
+                }
+            }
+        }
         Ok(Self {
             words,
             files,
+            config_files,
             contents: contents.finalize(),
         })
     }
@@ -270,8 +312,10 @@ impl SandboxCommand {
         // With these an agent changes what confines it, or has git run its code outside the
         // sandbox the next time the principal runs git.
         let mut write = self.files.clone();
+        write.extend(self.config_files.iter().cloned());
         write.extend(git_config());
         AccessFile {
+            workforce: access.workforce,
             directory: resolved(access.directory),
             write: there(
                 access
@@ -286,6 +330,8 @@ impl SandboxCommand {
                 write: as_written_and_resolved(write),
             },
             sockets: vec![resolved(access.socket)],
+            approval_socket: access.approval_socket.map(resolved),
+            report_config_files: access.report_config_files.map(Path::to_path_buf),
         }
     }
 }

@@ -67,13 +67,16 @@ impl Daemon {
         let log = self.launch.data_dir.prepare_log(&run.workforce, session);
         let confinement = Confinement::Agents {
             access: Access {
+                workforce: Some(run.workforce),
                 directory,
                 git_directory: Some(&self.bare_repository(run.workforce)),
                 read: vec![check_worktree],
                 socket: &self.launch.socket,
+                approval_socket: None,
                 data_dir: &self.launch.data_dir,
                 machine_config: self.launch.machine_config.as_deref(),
                 harness: None,
+                report_config_files: None,
             },
             sandbox: &run.sandbox,
             environment: Cow::Owned(environment),

@@ -436,13 +436,16 @@ mod tests {
                 git: &self.repository.git,
                 confinement: Confinement::for_checks(
                     Access {
+                        workforce: None,
                         directory: &worktree,
                         git_directory: None,
                         read: Vec::new(),
                         socket: Path::new("/nonexistent/daemon.sock"),
+                        approval_socket: None,
                         data_dir: &data_dir,
                         machine_config: None,
                         harness: None,
+                        report_config_files: None,
                     },
                     sandbox,
                     environment,

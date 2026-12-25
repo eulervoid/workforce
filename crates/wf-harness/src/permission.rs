@@ -154,6 +154,43 @@ impl PermissionRequest {
     }
 }
 
+/// Where a program in the sandbox wants to connect to: the name or address of a host, and a port.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Domain {
+    host: String,
+    port: u16,
+}
+
+impl Domain {
+    /// `None` when `host` is neither a domain name nor an IP address. The agent chooses it, and it
+    /// is shown to the principal, so it holds nothing else. One host has one spelling.
+    pub fn new(host: &str, port: u16) -> Option<Self> {
+        let host = host
+            .strip_prefix('[')
+            .and_then(|host| host.strip_suffix(']'))
+            .unwrap_or(host);
+        let host = host.strip_suffix('.').unwrap_or(host).to_ascii_lowercase();
+        let is_address = host.parse::<std::net::IpAddr>().is_ok();
+        let is_name = (1..=253).contains(&host.len())
+            && host
+                .chars()
+                .all(|letter| letter.is_ascii_alphanumeric() || "-_.".contains(letter));
+        (is_address || is_name).then_some(Domain { host, port })
+    }
+}
+
+/// `docs.rs:443`
+impl std::fmt::Display for Domain {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Domain { host, port } = self;
+        if host.contains(':') {
+            write!(formatter, "[{host}]:{port}")
+        } else {
+            write!(formatter, "{host}:{port}")
+        }
+    }
+}
+
 /// The answer to a permission request, who gave it and why.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Decision {
@@ -217,6 +254,24 @@ impl Permissions for Permission {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_domain_is_a_name_or_an_address_and_has_one_spelling() {
+        let shown = |host: &str| Domain::new(host, 443).map(|domain| domain.to_string());
+        assert_eq!(shown("Docs.RS.").as_deref(), Some("docs.rs:443"));
+        assert_eq!(shown("192.0.2.1").as_deref(), Some("192.0.2.1:443"));
+        assert_eq!(shown("[2001:db8::1]").as_deref(), Some("[2001:db8::1]:443"));
+        for host in [
+            "",
+            ".",
+            "docs.rs; rm",
+            "docs.rs\u{1b}[2J",
+            "a:b",
+            "docs.rs/x",
+        ] {
+            assert_eq!(shown(host), None, "{host:?}");
+        }
+    }
 
     fn options() -> Vec<PermissionOption> {
         vec![

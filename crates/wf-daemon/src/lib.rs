@@ -9,6 +9,7 @@ pub mod command;
 mod commits;
 pub mod data_dir;
 pub mod decide;
+mod domains;
 mod environment;
 pub mod failure;
 mod faults;
@@ -1019,6 +1020,8 @@ impl Daemon {
                 path: self.launch.data_dir.principal_token(),
                 source,
             })?;
+        // Of sessions an earlier daemon ran.
+        domains::remove_sockets(&self.launch.socket);
         let listener = UnixListener::bind(&self.launch.socket).map_err(socket_error)?;
         std::fs::set_permissions(&self.launch.socket, std::fs::Permissions::from_mode(0o600))
             .map_err(socket_error)?;
