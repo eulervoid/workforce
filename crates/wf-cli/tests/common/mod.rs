@@ -2,6 +2,7 @@
 
 #![allow(dead_code)]
 
+pub mod store;
 pub mod terminal;
 
 use std::cell::Cell;

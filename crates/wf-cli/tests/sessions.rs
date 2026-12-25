@@ -243,11 +243,15 @@ impl World {
 
     /// Writes the machine config of the daemon: `text`, with the fake agents unsandboxed.
     fn machine_config(&self, text: &str) {
-        std::fs::write(
-            self.wf.root.path().join("config.toml"),
-            format!("{SANDBOX_OFF}{text}"),
-        )
-        .unwrap();
+        self.replace_machine_config(&format!("{SANDBOX_OFF}{text}"));
+    }
+
+    /// Makes `text` the whole machine config in one step: the daemon reads it at any time, and
+    /// one that is emptied first and then written would for a moment have no sandbox.
+    fn replace_machine_config(&self, text: &str) {
+        let staged = self.wf.root.path().join("config.toml.staged");
+        std::fs::write(&staged, text).unwrap();
+        std::fs::rename(&staged, self.wf.root.path().join("config.toml")).unwrap();
     }
 
     /// Runs agents and checks in a sandbox script that first runs `before` and then holds, and
@@ -259,11 +263,10 @@ impl World {
         let bin = self.wf.data.join("workforce/bin");
         std::fs::create_dir_all(&bin).unwrap();
         let _ = std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_wf"), bin.join("wf"));
-        std::fs::write(
-            self.wf.root.path().join("config.toml"),
-            format!("[sandbox]\ncommand = [\"{}\"]\n", script.display()),
-        )
-        .unwrap();
+        self.replace_machine_config(&format!(
+            "[sandbox]\ncommand = [\"{}\"]\n",
+            script.display()
+        ));
         script
     }
 
@@ -3034,13 +3037,20 @@ wf work submit
     dashboard.press("t");
     dashboard.wait_for(&format!("trying to merge #{} now", short(&item)));
     dashboard.wait_for("the second reason");
-    let entry = inbox(&world)
-        .into_iter()
-        .find(|entry| entry["kind"] == "cannot_merge")
-        .unwrap();
-    let what = entry["what"].as_str().unwrap();
+    let cannot_merge = |world: &World| {
+        inbox(world)
+            .into_iter()
+            .find(|entry| entry["kind"] == "cannot_merge")
+            .map(|entry| entry["what"].as_str().unwrap().to_string())
+    };
+    // The reason is known a moment before the try is over.
+    world
+        .wait("the second try to be over", |world| {
+            cannot_merge(world).is_some_and(|what| what.contains("it is tried again at "))
+        })
+        .await;
+    let what = cannot_merge(&world).unwrap();
     assert!(what.contains("the second reason"), "{what}");
-    assert!(what.contains("it is tried again at "), "{what}");
     assert!(what.contains("Failed 2 times"), "{what}");
 
     // The key is there again once that try is over.
@@ -6526,17 +6536,13 @@ async fn a_domain_nobody_decides_on_waits_in_the_inbox_and_the_agent_is_told_the
     world.sandbox_command("");
     let config = world.wf.root.path().join("config.toml");
     let text = std::fs::read_to_string(&config).unwrap();
-    std::fs::write(
-        &config,
-        format!(
+    world.replace_machine_config(&format!(
             r#"{text}
 [[permissions.decider]]
 kind = "hook"
 command = ["sh", "-c", "grep -q '\"domain\":{{\"host\":\"tracker.example\"' && echo '{{\"permission\":\"deny\",\"reason\":\"no trackers\"}}'"]
 "#
-        ),
-    )
-    .unwrap();
+    ));
     let item = world.wf.add(&["--title", "Reads docs"]);
     start_session(&world, &item);
     world
@@ -7841,11 +7847,7 @@ async fn passing_checks_end_the_session_submitted_and_the_merge_reuses_the_pass(
 async fn a_check_at_the_merge_runs_in_the_sandbox_of_agents() {
     let world = World::new(ADD_HELLO).await;
     // Not the `off` of other tests, so that the sandbox told is the one of `[sandbox]`.
-    std::fs::write(
-        world.wf.root.path().join("config.toml"),
-        "[sandbox]\nkind = \"external\"\n",
-    )
-    .unwrap();
+    world.replace_machine_config("[sandbox]\nkind = \"external\"\n");
     let repository = world.wf.repository.clone();
     // The run at the submission passes and moves main, so that the merge is another tree; that
     // one fails.
@@ -7897,14 +7899,10 @@ async fn agents_and_checks_run_through_the_sandbox_command_and_an_agent_through_
     );
     let config = world.wf.root.path().join("config.toml");
     let text = std::fs::read_to_string(&config).unwrap();
-    std::fs::write(
-        &config,
-        format!(
-            "{text}\n[agent.other.sandbox]\ncommand = [\"{}\"]\n",
-            own.display()
-        ),
-    )
-    .unwrap();
+    world.replace_machine_config(&format!(
+        "{text}\n[agent.other.sandbox]\ncommand = [\"{}\"]\n",
+        own.display()
+    ));
     add_checks(
         &world,
         "[[merge.check]]\nname = \"hello\"\nrun = [\"sh\", \"-c\", \"test -f hello.txt\"]\n",

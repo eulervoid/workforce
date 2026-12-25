@@ -1007,6 +1007,7 @@ impl Workspace {
         session: SessionId,
         after: AfterStop,
     ) -> anyhow::Result<Option<CommentId>> {
+        self.ensure_runs_here(session)?;
         let workforce = self.workforce;
         let (client, state) = self.daemon("stop sessions")?;
         client.stop_session(workforce, session, after)?;
@@ -1016,6 +1017,34 @@ impl Workspace {
             (state.stop_blocker(stopped.task(), &stopped.role()) == Some(because))
                 .then_some(because)
         }))
+    }
+
+    /// Refuses a session of another machine, which only that machine stops at once, with what
+    /// can be done about it from here.
+    fn ensure_runs_here(&self, id: SessionId) -> anyhow::Result<()> {
+        let state = self.state();
+        let Some(session) = state
+            .session(id)
+            .filter(|session| session.device() != self.device_key())
+        else {
+            return Ok(());
+        };
+        let device = state.device_name(session.device());
+        let short = id.short();
+        if !session.is_live() {
+            return Err(anyhow!("session {short} ran on {device} and has ended"));
+        }
+        let item = session.task().short();
+        Err(advised(
+            format!("session {short} runs on {device}, and only that machine can stop it"),
+            Remedy::run(
+                format!(
+                    "run `wf session stop {short}` on {device}, or cancel #{item} from here, \
+                     which stops the session after its current turn"
+                ),
+                format!("wf task cancel {item}"),
+            ),
+        ))
     }
 
     fn daemon(&mut self, what: &str) -> anyhow::Result<(&mut DaemonClient, &mut State)> {

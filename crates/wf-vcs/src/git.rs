@@ -948,6 +948,9 @@ impl GitCli {
 
     /// Goes back to what the main checkout had before the last checkout: `git checkout -`.
     pub fn checkout_previous(&self) -> Result<(), VcsError> {
+        if self.find_commit("@{-1}")?.is_none() {
+            return Err(VcsError::NoPreviousCheckout(self.repository.clone()));
+        }
         if !self.is_clean(&self.repository)? {
             return Err(VcsError::DirtyCheckout(self.repository.clone()));
         }
@@ -1679,6 +1682,10 @@ mod tests {
         let repo = TestRepo::new();
         let commit = repo.work("wf/k3f9", "file.txt", "one\ntwo\nthree\nfour\n");
         let main = repo.directory();
+        assert!(matches!(
+            repo.git.checkout_previous(),
+            Err(VcsError::NoPreviousCheckout(_))
+        ));
         repo.git.checkout_detached(commit).unwrap();
         assert_eq!(
             git_in(&main, &["rev-parse", "HEAD"]).trim(),
