@@ -797,6 +797,104 @@ impl DevicePresence {
     }
 }
 
+/// Whether a device other than this one has an agent that starts on its own and could take a ready
+/// item.
+#[derive(Debug, PartialEq, Eq)]
+enum StartsElsewhere {
+    No,
+    /// On a device that is not known to be gone.
+    There,
+    /// Only on devices that are gone.
+    OnlyGone(AgentOnGoneDevices),
+}
+
+/// An agent that could take a ready item if one of its devices were there.
+#[derive(Debug, PartialEq, Eq)]
+struct AgentOnGoneDevices {
+    agent: FlaggedAgent,
+    /// The names of the devices that run it, at least one.
+    devices: Vec<String>,
+    /// The command that has this device run the agent too; `None` where this device could not take
+    /// the item with it, or the agent is another member's.
+    run_here: Option<String>,
+}
+
+impl StartsElsewhere {
+    fn of(state: &State, own: Option<DeviceKey>, presence: Option<&Presence>, now_ms: u64) -> Self {
+        let mut gone: BTreeMap<AgentId, Vec<String>> = BTreeMap::new();
+        for info in state.devices().filter(|info| Some(info.device) != own) {
+            for (agent, _) in state.auto_agents(info.device) {
+                if state
+                    .dispatchable(info.device, &agent, &Default::default())
+                    .is_empty()
+                {
+                    continue;
+                }
+                match DevicePresence::of(state, info.device, own, presence, now_ms) {
+                    DevicePresence::Gone { .. } => gone
+                        .entry(agent)
+                        .or_default()
+                        .push(state.device_name(info.device)),
+                    DevicePresence::ThisDevice
+                    | DevicePresence::Unknown
+                    | DevicePresence::There { .. } => return StartsElsewhere::There,
+                }
+            }
+        }
+        // Rather an agent that this device could run than one it could not.
+        gone.into_iter()
+            .map(|(agent, devices)| AgentOnGoneDevices {
+                run_here: own.and_then(|device| run_here_command(state, device, &agent)),
+                agent: FlaggedAgent::new(state, &agent, own),
+                devices,
+            })
+            .min_by_key(|agent| agent.run_here.is_none())
+            .map_or(StartsElsewhere::No, StartsElsewhere::OnlyGone)
+    }
+}
+
+/// The command that adds `agent` to those `device` runs, if it could take a ready item there.
+/// `wf device edit --agent` replaces the list, so the command names the agents already on it too.
+fn run_here_command(state: &State, device: DeviceKey, agent: &AgentId) -> Option<String> {
+    if state.principal_of(&device) != Some(agent.principal)
+        || state
+            .dispatchable(device, agent, &Default::default())
+            .is_empty()
+    {
+        return None;
+    }
+    let mut agents = state
+        .device_profile(device)
+        .map(|profile| profile.agents.clone())
+        .unwrap_or_default();
+    agents.insert(agent.name.clone(), 1);
+    let flags: String = agents
+        .iter()
+        .map(|(name, sessions)| format!(" --agent {name}={sessions}"))
+        .collect();
+    Some(format!("wf device edit{flags}"))
+}
+
+/// ``coder runs only on vm, which is gone; to run it here too: `wf device edit --agent coder=1` ``
+impl fmt::Display for AgentOnGoneDevices {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        let are_gone = match self.devices.len() {
+            1 => "which is gone",
+            _ => "which are gone",
+        };
+        write!(
+            formatter,
+            "{} runs only on {}, {are_gone}",
+            self.agent,
+            self.devices.join(", ")
+        )?;
+        match &self.run_here {
+            Some(command) => write!(formatter, "; to run it here too: `{command}`"),
+            None => Ok(()),
+        }
+    }
+}
+
 pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) -> StatusView {
     let StatusContext {
         own,
@@ -968,6 +1066,7 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
         })
     };
     let an_agent_starts_here = own.is_some_and(|device| takes_here(device, false));
+    let elsewhere = StartsElsewhere::of(state, own, presence, now_ms);
     let unknown_harness_stops_some = own.is_some_and(|device| takes_here(device, true));
     let warned = checkout_targets.iter().find(|target| target.warns());
     let next = if let Some(target) = warned {
@@ -987,12 +1086,14 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
         Some("follow the agents: `wf`".to_string())
     } else if ready_items == 0 {
         Some("add an item: `wf task add`".to_string())
-    } else if !an_agent_starts_here {
+    } else if !an_agent_starts_here && elsewhere != StartsElsewhere::There {
         let items = if ready_items == 1 { "item" } else { "items" };
         if unknown_harness_stops_some {
             Some(format!(
                 "{ready_items} ready {items}, but the harness of every agent that could take them is unknown: `wf agent edit <name> --harness …`"
             ))
+        } else if let StartsElsewhere::OnlyGone(gone) = elsewhere {
+            Some(format!("{ready_items} ready {items}, but {gone}"))
         } else {
             Some(format!(
                 "{ready_items} ready {items}, but no agent starts on its own: `wf agent edit <name> --start auto`"
@@ -1084,8 +1185,9 @@ mod tests {
     use std::collections::BTreeMap;
 
     use wf_core::autonomy::{Autonomy, StartMode};
-    use wf_core::event::{AgentDefined, DeviceProfile, EventBody};
-    use wf_core::name::{AgentName, HarnessName};
+    use wf_core::crdt::SetChange;
+    use wf_core::event::{AgentDefined, Change, DeviceProfile, EventBody};
+    use wf_core::name::{AgentName, HarnessName, Requirement};
     use wf_core::testing::*;
 
     use super::*;
@@ -1123,6 +1225,16 @@ mod tests {
         state: &State,
         machine_faults: &MachineFaults,
     ) -> Option<String> {
+        next_seeing(fixture, state, machine_faults, None, 0)
+    }
+
+    fn next_seeing(
+        fixture: &Fixture,
+        state: &State,
+        machine_faults: &MachineFaults,
+        presence: Option<&Presence>,
+        now_ms: u64,
+    ) -> Option<String> {
         status(
             state,
             &state.dependency_graph(),
@@ -1131,8 +1243,8 @@ mod tests {
                 merges: &[],
                 awaited: &[],
                 own: Some(fixture.devices[0].key()),
-                presence: None,
-                now_ms: 0,
+                presence,
+                now_ms,
                 daemon: true,
                 waiting_on_you: 0,
                 refolded: false,
@@ -1255,6 +1367,100 @@ mod tests {
 
         fixture.apply(&mut state, 0, 6_000, agent(StartMode::Auto));
         assert_eq!(next(&fixture, &state), None);
+    }
+
+    /// A device that runs one session of each of `agents`.
+    fn hosting(device: &str, hardware: &str, agents: &[&str]) -> EventBody {
+        EventBody::DeviceProfile(DeviceProfile {
+            name: device.into(),
+            hardware: hardware.into(),
+            agents: agents
+                .iter()
+                .map(|name| (AgentName::new(*name).unwrap(), 1))
+                .collect(),
+            max_sessions: 1,
+        })
+    }
+
+    /// The hint on the first device, whose daemon has listened since 0 and heard from the second
+    /// one at 0: just after the lease of that one
+    /// ran out if it is `gone`, else just before.
+    fn next_with_the_other_device(fixture: &Fixture, state: &State, gone: bool) -> Option<String> {
+        let lease = u64::try_from(state.lease().as_millis()).unwrap();
+        let presence = Presence::new(0, [(fixture.devices[1].key(), 0)]);
+        let now_ms = lease + u64::from(gone);
+        next_seeing(
+            fixture,
+            state,
+            &MachineFaults::default(),
+            Some(&presence),
+            now_ms,
+        )
+    }
+
+    #[test]
+    fn an_agent_whose_only_device_is_gone_is_named_with_the_device_and_how_to_run_it_here() {
+        let fixture = Fixture::new(2);
+        let mut state = fixture.state();
+        fixture.apply(&mut state, 0, 2_000, agent(StartMode::Auto));
+        fixture.apply(&mut state, 0, 2_500, define_agent("ada"));
+        fixture.apply(&mut state, 0, 3_000, hosting("mac", "", &["ada"]));
+        fixture.apply(&mut state, 1, 3_500, hosting("vm", "", &["coder"]));
+        fixture.apply(&mut state, 0, 4_000, create("first"));
+        assert_eq!(
+            next_with_the_other_device(&fixture, &state, true).as_deref(),
+            Some(
+                "1 ready item, but coder runs only on vm, which is gone; to run it here too: `wf device edit --agent ada=1 --agent coder=1`"
+            )
+        );
+    }
+
+    #[test]
+    fn an_agent_that_could_not_take_the_item_here_is_named_without_a_command() {
+        let fixture = Fixture::new(2);
+        let mut state = fixture.state();
+        fixture.apply(&mut state, 0, 2_000, agent(StartMode::Auto));
+        fixture.apply(&mut state, 1, 3_000, hosting("vm", "gpu", &["coder"]));
+        let item = fixture.apply(&mut state, 0, 4_000, create("first"));
+        let gpu = Requirement::new("gpu").unwrap();
+        fixture.apply(
+            &mut state,
+            0,
+            5_000,
+            edit(
+                TaskId::from(item.id()),
+                Change::Requires(SetChange::Add(gpu)),
+            ),
+        );
+        assert_eq!(
+            next_with_the_other_device(&fixture, &state, true).as_deref(),
+            Some("1 ready item, but coder runs only on vm, which is gone")
+        );
+    }
+
+    #[test]
+    fn an_agent_on_another_device_that_is_there_starts_on_its_own() {
+        let fixture = Fixture::new(2);
+        let mut state = fixture.state();
+        fixture.apply(&mut state, 0, 2_000, agent(StartMode::Auto));
+        fixture.apply(&mut state, 1, 3_000, hosting("vm", "", &["coder"]));
+        fixture.apply(&mut state, 0, 4_000, create("first"));
+        assert_eq!(next_with_the_other_device(&fixture, &state, false), None);
+    }
+
+    #[test]
+    fn a_manual_agent_on_a_device_that_is_gone_is_to_be_set_to_auto() {
+        let fixture = Fixture::new(2);
+        let mut state = fixture.state();
+        fixture.apply(&mut state, 0, 2_000, agent(StartMode::Manual));
+        fixture.apply(&mut state, 1, 3_000, hosting("vm", "", &["coder"]));
+        fixture.apply(&mut state, 0, 4_000, create("first"));
+        assert_eq!(
+            next_with_the_other_device(&fixture, &state, true).as_deref(),
+            Some(
+                "1 ready item, but no agent starts on its own: `wf agent edit <name> --start auto`"
+            )
+        );
     }
 
     #[test]
