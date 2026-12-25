@@ -4,6 +4,7 @@ use super::support::Drawn;
 use super::support::*;
 use crate::dashboard::app::{App, Effect};
 use crate::dashboard::snapshot::Detail;
+use crate::markdown::{WideTables, render};
 use ratatui::crossterm::event::KeyCode;
 use wf_core::id::{HashId, TaskId};
 
@@ -35,14 +36,14 @@ fn drag(app: &mut App, from: (u16, u16), to: (u16, u16)) -> Option<Effect> {
 }
 
 #[test]
-fn a_drag_over_wrapped_and_indented_text_copies_the_rows_shown() {
+fn a_drag_over_a_line_broken_at_the_edge_copies_it_in_one_piece() {
     let mut app = app_with_comment();
-    // The comment breaks at the edge of the view and continues under its indent: its rows are
-    // copied as they are shown, without the spaces after them or the indent drawn again.
+    // The comment breaks at the edge of the view and continues under its indent, which is drawn
+    // again but not part of the text.
     let (column, row) = find(&mut app, 60, 24, "The file");
     let (end, below) = find(&mut app, 60, 24, "goes.");
     let copied = drag(&mut app, (column, row), (end + 4, below));
-    let wrapped = "The file is crates/wf-cli/src/dashboard/app/mouse\n.rs, where the drag goes.";
+    let wrapped = "The file is crates/wf-cli/src/dashboard/app/mouse.rs, where the drag goes.";
     assert_eq!(copied, Some(Effect::Copy(wrapped.to_owned())));
     // Up the text, the same; a row's indent is part of it, as shown.
     let (time, above) = find(&mut app, 60, 24, "07:00");
@@ -113,4 +114,36 @@ fn a_drag_over_a_transcript_leaves_out_its_bar_and_chevrons() {
     let copied = drag(&mut app, (1, heading), (58, said));
     let text = "coder  00:00\n  ✓ Read  crates/wf-core/src/policy.rs             1.0s\n\n  The loader now defers parsing until the first access.";
     assert_eq!(copied, Some(Effect::Copy(text.to_owned())));
+}
+
+/// Two commands, the first broken in the middle of its spaces and in a word in a view of 60
+/// columns.
+const COMMANDS: &str = "cargo test -p wf-cli --test dashboard -- --ignored         --test-threads 1 --nocapture selecting_a_long_command_copies_it_whole\n  git status";
+
+#[test]
+fn a_drag_over_a_code_block_of_an_item_copies_its_lines_as_written() {
+    let mut app = app();
+    let id = TaskId::from_bytes([2; 32]);
+    app.open_item(id);
+    let text = render(
+        &format!("Run this:\n\n```sh\n{COMMANDS}\n```\n"),
+        Some(56),
+        "  ",
+        WideTables::Unwrapped,
+    );
+    let mut snapshot = snapshot();
+    snapshot.in_view = Some(item_in_view(id, text, None));
+    app.refresh(snapshot);
+    assert_copies_commands(&mut app);
+}
+
+/// Drags from the start of [`COMMANDS`] on screen to their end.
+fn assert_copies_commands(app: &mut App) {
+    let from = find(app, 60, 24, "cargo test");
+    let (column, row) = find(app, 60, 24, "git status");
+    assert!(row > from.1 + 2, "the first command takes several rows");
+    let copied = drag(app, from, (column + 9, row));
+    // The second line keeps the indent of the block, as shown, besides its own.
+    let text = COMMANDS.replace('\n', "\n      ");
+    assert_eq!(copied, Some(Effect::Copy(text)));
 }

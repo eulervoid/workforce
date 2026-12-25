@@ -185,6 +185,7 @@ fn the_kept_lines_of_a_transcript_are_those_of_laying_it_out_at_once() {
                 .open_lines(transcript, Some(Timestamp::UNIX_EPOCH))
                 .lines,
         );
+        let kept: Vec<_> = kept.into_iter().map(|row| row.line).collect();
         let at_once = laid_out_at_once(&layout(width), transcript);
         assert_eq!(kept.len(), at_once.len());
         assert_eq!(drawn(kept, width), drawn(at_once, width));

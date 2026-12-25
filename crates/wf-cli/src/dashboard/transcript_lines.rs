@@ -19,6 +19,7 @@ use wf_core::session::GitOid;
 use wf_vcs::diff::FileDiff;
 
 use super::app::{PlacedTable, Scroll};
+use super::draw::{TextRow, ansi_text};
 use crate::rendered::{RenderedText, TableLines};
 use crate::transcript::{Block, Compaction, Layout, Spacing, Transcript, Verbosity};
 
@@ -48,7 +49,7 @@ pub struct Entry {
 
 /// The lines of what is still open in a transcript, and their tables, by these lines.
 pub struct OpenLines {
-    pub lines: Vec<Line<'static>>,
+    pub lines: Vec<TextRow>,
     pub tables: Vec<PlacedTable>,
 }
 
@@ -83,7 +84,7 @@ pub struct TranscriptLines {
     entries: Vec<Entry>,
     /// Each compaction as laid out, by its block: the only blocks that change.
     compactions: HashMap<usize, Compaction>,
-    lines: Vec<Line<'static>>,
+    lines: Vec<TextRow>,
     /// How the last block that showed anything left off.
     last: Spacing,
     cursor: EntryCursor,
@@ -190,7 +191,7 @@ impl TranscriptLines {
     }
 
     /// The lines of the finished blocks.
-    pub fn lines(&self) -> &[Line<'static>] {
+    pub fn lines(&self) -> &[TextRow] {
         &self.lines
     }
 
@@ -310,7 +311,11 @@ impl TranscriptLines {
     fn lay_out_again(&mut self, index: usize, block: &Block) -> Option<usize> {
         let old = self.entries.get(index)?.lines.clone();
         let (text, extent) = self.lay_out(index, block);
-        let lines = super::draw::ansi_text(text.as_str()).lines;
+        let lines: Vec<TextRow> = ansi_text(text.as_str())
+            .lines
+            .into_iter()
+            .map(TextRow::from)
+            .collect();
         let new = old.start..old.start + lines.len();
         self.lines.splice(old.clone(), lines);
         self.entries[index] = Entry {
@@ -486,7 +491,7 @@ impl TranscriptLines {
 /// Adds the lines of `text` to `lines`, spaced from what came before, which left off as `last`;
 /// returns where they are, empty when it shows nothing.
 fn add(
-    lines: &mut Vec<Line<'static>>,
+    lines: &mut Vec<TextRow>,
     last: &mut Spacing,
     opens: Spacing,
     leaves: Spacing,
@@ -496,10 +501,15 @@ fn add(
         return lines.len()..lines.len();
     }
     if !last.before(opens).is_empty() {
-        lines.push(Line::default());
+        lines.push(Line::default().into());
     }
     let start = lines.len();
-    lines.extend(super::draw::ansi_text(text.as_str()).lines);
+    lines.extend(
+        ansi_text(text.as_str())
+            .lines
+            .into_iter()
+            .map(TextRow::from),
+    );
     *last = leaves;
     start..lines.len()
 }

@@ -25,6 +25,7 @@ use self::lists::{
 use self::popups::{draw_choice, draw_keys, draw_models, draw_prompt, draw_set};
 use crate::dashboard::app::{App, Clickable, Drawn, DrawnDetail, Hovered, Prompt, STRIP, Tab};
 use crate::dashboard::links;
+use crate::rendered::{RenderedText, TableLines};
 use crate::theme;
 
 /// `text` in a style of the theme.
@@ -485,7 +486,7 @@ type StyledChar = (char, Style);
 /// The columns of the indent `line` starts with, its spaces and the bars of a quote or a notice,
 /// which its rows after the first continue under when it is broken into rows of `width`; none
 /// when that leaves less than half a row.
-pub(super) fn continued_indent(line: &Line, width: usize) -> usize {
+fn continued_indent(line: &Line, width: usize) -> usize {
     // Each character of an indent takes one column.
     let indent_width = line
         .spans
@@ -534,6 +535,74 @@ pub(super) fn break_line(line: Line<'static>, width: usize, at: BreakAt) -> Vec<
             Line::from(spans).style(line.style)
         })
         .collect()
+}
+
+/// A row of a text as drawn: a line of it, or a part of one too wide for its view.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct TextRow {
+    pub line: Line<'static>,
+    /// How it continues the row above; `None` where a line of the text starts.
+    pub continues: Option<Continuation>,
+}
+
+/// How a row continues the line broken at the edge of the row above.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Continuation {
+    /// The columns of the indent drawn again, which the line has only once.
+    pub indent: u16,
+    /// The columns the row above takes, the spaces it was broken after included.
+    pub width_above: u16,
+}
+
+impl From<Line<'static>> for TextRow {
+    fn from(line: Line<'static>) -> Self {
+        Self {
+            line,
+            continues: None,
+        }
+    }
+}
+
+/// The rows of `line` broken at the edge of a view of `width` columns.
+pub(super) fn line_rows(line: Line<'static>, width: usize) -> Vec<TextRow> {
+    let columns = |count: usize| u16::try_from(count).unwrap_or(u16::MAX);
+    let indent = columns(continued_indent(&line, width));
+    let mut width_above = None;
+    break_line(line, width, BreakAt::Edge)
+        .into_iter()
+        .map(|line| {
+            let continues = width_above
+                .replace(columns(line.width()))
+                .map(|width_above| Continuation {
+                    indent,
+                    width_above,
+                });
+            TextRow { line, continues }
+        })
+        .collect()
+}
+
+/// The rows of `text` in a view of `width` columns, and its tables by these rows. A line too wide
+/// is broken at the edge, but the lines of a table stay whole.
+pub(super) fn text_rows(text: &RenderedText, width: usize) -> (Vec<TextRow>, Vec<TableLines>) {
+    let mut rows: Vec<TextRow> = Vec::new();
+    let mut tables: Vec<TableLines> = Vec::new();
+    let mut coming = text.tables().iter().peekable();
+    for (index, line) in ansi_text(text.as_str()).lines.into_iter().enumerate() {
+        if let Some(table) = coming.next_if(|table| table.lines.start == index) {
+            // The lines above it may have taken several rows each.
+            tables.push(table.moved_down(rows.len() - index));
+        }
+        let in_table = tables
+            .last()
+            .is_some_and(|table| table.lines.contains(&rows.len()));
+        if in_table {
+            rows.push(line.into());
+        } else {
+            rows.extend(line_rows(line, width));
+        }
+    }
+    (rows, tables)
 }
 
 /// `text` broken between words into rows of at most `width` columns.

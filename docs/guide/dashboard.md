@@ -338,9 +338,10 @@ cursor and a drag selects lines.
 
 A drag over the text of an item, an agent, a flag or a transcript selects it, and letting go copies
 it to the clipboard; the footer says how much. A click without a drag stays a click, so a drag that
-starts on a link selects the link rather than following it. What is copied is the rows as shown: a
-line broken at the edge of the pane is copied as two, without the indent it continues under, and the
-bar and chevrons of a transcript and the spaces at the ends of rows are left out. The selection stays
+starts on a link selects the link rather than following it. What is copied is the text as shown, but
+a line broken at the edge of the pane, such as a long command in a code block, is copied in one piece.
+Prose wrapped between words is copied row by row. The bar and chevrons of a transcript and the spaces
+at the ends of lines are left out. The selection stays
 on its text as it scrolls; `esc` or a click clears it.
 
 The copy goes through the terminal (OSC 52), so it also works over ssh. In tmux it needs
