@@ -1,6 +1,8 @@
 //! The script `wf sandbox init` writes, with nono itself: what runs in it works, and what must not
 //! does not. Skipped where nono is not installed, and in a sandbox, as none starts in another.
 
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -207,6 +209,89 @@ fn in_nono_programs_work_and_the_principals_files_are_not_written() {
         assert!(!passed, "{said}");
         assert!(said.contains("cannot look at the log"), "{said}");
     }
+}
+
+/// Answers every request on a free port of localhost with "hello", and returns the port and what
+/// arrives: the lines of the head of each request.
+fn upstream() -> (u16, std::sync::mpsc::Receiver<Vec<String>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (sender, requests) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let head = BufReader::new(&stream)
+                .lines()
+                .map(|line| line.unwrap())
+                .take_while(|line| !line.is_empty())
+                .collect();
+            let answer = "HTTP/1.1 200 OK\r\ncontent-length: 5\r\nconnection: close\r\n\r\nhello";
+            stream.write_all(answer.as_bytes()).unwrap();
+            if sender.send(head).is_err() {
+                return;
+            }
+        }
+    });
+    (port, requests)
+}
+
+/// Exits with an error if it finds the login `real-value` in the environment of the process whose
+/// id is its argument. That it cannot be read is as good as that it is not there.
+const LOOK_AT_PROCESS: &str = r#"import ctypes, sys
+pid = int(sys.argv[1])
+if sys.platform == "darwin":
+    size = ctypes.c_size_t(1 << 20)
+    read = ctypes.create_string_buffer(size.value)
+    name = (ctypes.c_int * 3)(1, 49, pid)  # CTL_KERN, KERN_PROCARGS2
+    ctypes.CDLL(None).sysctl(name, 3, read, ctypes.byref(size), None, ctypes.c_size_t(0))
+    environment = read.raw
+else:
+    try:
+        environment = open(f"/proc/{pid}/environ", "rb").read()
+    except OSError:
+        environment = b""
+sys.exit(b"real-" b"value" in environment)"#;
+
+#[test]
+fn in_nono_an_agent_sees_a_placeholder_of_its_login_and_the_upstream_gets_the_real_value() {
+    let Some(templated) = Templated::new() else {
+        return;
+    };
+    let (port, requests) = upstream();
+    // A login for the upstream here instead of one of a model provider, without TLS.
+    templated.edit(
+        "logins='[",
+        &format!(
+            "logins='[\n  {{\"variable\": \"TEST_LOGIN\", \"host\": \"127.0.0.1:{port}\", \
+             \"header\": \"Authorization\", \"value\": \"Bearer {{}}\", \
+             \"placeholder\": \"placeholder-{{}}\"}},"
+        ),
+    );
+    templated.edit("https://\\(.host)", "http://\\(.host)");
+    let config = templated
+        .wf
+        .root
+        .path()
+        .join("config/workforce/config.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    let with_login = format!("{text}\n[environment]\nset = {{ TEST_LOGIN = \"real-value\" }}\n");
+    std::fs::write(&config, with_login).unwrap();
+
+    templated.passes("case \"$TEST_LOGIN\" in placeholder-?*) ;; *) false ;; esac");
+    // The parent of the shell is nono, which knows the real value.
+    let script = templated.wf.repository.join("look.py");
+    std::fs::write(&script, LOOK_AT_PROCESS).unwrap();
+    templated.passes(&format!("python3 \"{}\" $PPID", script.display()));
+
+    let answer = templated.passes(
+        "curl -sS --max-time 20 --noproxy \"*\" -H \"Authorization: Bearer $TEST_LOGIN\" \
+         \"$TEST_LOGIN_BASE_URL/models\"",
+    );
+    assert!(answer.contains("hello"), "{answer}");
+    let arrived = requests.recv().unwrap();
+    assert!(arrived[0].starts_with("GET /models "), "{arrived:?}");
+    let login = |line: &String| line.eq_ignore_ascii_case("authorization: Bearer real-value");
+    assert!(arrived.iter().any(login), "{arrived:?}");
 }
 
 /// Where the machine does not let nono give agents a localhost and a `/tmp` of their own.
