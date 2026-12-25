@@ -201,14 +201,22 @@ earlier move wins on every machine, and the other machine puts its `main` back o
 * **A merge that lost** goes back to review, with a comment from `@daemon`, and is merged again on
   the new `main`, checks included.
 * **A push of yours that lost** waits in `wf inbox` as `lost_push`, and on the dashboard: rebase onto
-  `main` with `git pull --rebase` and push again. The same happens to a push on top of a merge you
-  pulled before it lost.
+  `main` with the command it names, `git switch main && git fetch wf main && git rebase --onto FETCH_HEAD <commit>`,
+  where `<commit>` is the one your push went on from, and push again. Not with `git pull --rebase`,
+  which leaves out the very commit that lost: git finds it in the reflog of `wf/main` and takes it for
+  one dropped on purpose. The same happens to a push on
+  top of a merge you pulled before it lost.
 
 ### Rewriting the target
 
 A push cannot rewrite `main`, and wf never takes a rewrite by itself: it may just as well be a
 mistake. You adopt it with `wf target adopt`, and the log goes on from it. The waiting merges then go
 on, and your other machines move their `main` to the rewrite once its commit arrives.
+
+The checkouts there still have what the rewrite replaced. `wf status` says so and names the command
+that takes only your own commits along, `git switch main && git fetch wf main && git rebase --onto FETCH_HEAD <commit>`,
+where `<commit>` is the last one that was replaced. A plain `git rebase FETCH_HEAD` would bring the
+replaced commits back, a removed secret among them.
 
 When the rewrite keeps the older history and replaces the last commits (a `git filter-branch` of the
 commits since some point to drop trailers, a rebase that removes a leaked secret), push it to another

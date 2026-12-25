@@ -17,7 +17,7 @@ use wf_core::item::{BundleState, TaskEntry};
 use wf_core::name::{AgentName, ReviewStepName};
 use wf_core::policy::{BranchName, UnknownKey};
 use wf_core::resolve::MentionTarget;
-use wf_core::session::HarnessFault;
+use wf_core::session::{CommitId, HarnessFault};
 use wf_core::shown::ShownState;
 use wf_core::state::State;
 use wf_daemon::caches::CacheUsage;
@@ -466,9 +466,16 @@ pub enum TargetNamedBy {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CheckoutStanding {
     OnlyInCheckout,
-    Ahead { commits: usize },
-    Behind { commits: usize },
-    Diverged,
+    Ahead {
+        commits: usize,
+    },
+    Behind {
+        commits: usize,
+    },
+    /// `replaced` as in [`TargetStanding::Diverged`].
+    Diverged {
+        replaced: Option<CommitId>,
+    },
 }
 
 impl CheckoutTarget {
@@ -485,7 +492,7 @@ impl CheckoutTarget {
             TargetStanding::OnlyInCheckout => CheckoutStanding::OnlyInCheckout,
             TargetStanding::Ahead { commits } => CheckoutStanding::Ahead { commits },
             TargetStanding::Behind { commits } => CheckoutStanding::Behind { commits },
-            TargetStanding::Diverged => CheckoutStanding::Diverged,
+            TargetStanding::Diverged { replaced } => CheckoutStanding::Diverged { replaced },
         };
         Some(Self {
             branch: branch.to_string(),
@@ -495,21 +502,13 @@ impl CheckoutTarget {
         })
     }
 
-    /// The remote of the principal's checkout that its commits on the target go to.
-    fn push_remote(&self) -> &'static str {
-        match self.upstream {
-            Upstream::Wf => wf_vcs::REMOTE,
-            Upstream::Origin => wf_vcs::ORIGIN,
-        }
-    }
-
     /// Whether agents miss commits of the checkout, which every command warns of. Being behind
     /// is normal after merges, and only `wf status` and the dashboard say so.
     pub fn warns(&self) -> bool {
         match self.standing {
             CheckoutStanding::OnlyInCheckout
             | CheckoutStanding::Ahead { .. }
-            | CheckoutStanding::Diverged => true,
+            | CheckoutStanding::Diverged { .. } => true,
             CheckoutStanding::Behind { .. } => false,
         }
     }
@@ -523,7 +522,7 @@ impl CheckoutTarget {
             CheckoutStanding::Behind { commits } => {
                 format!("{branch} {commits} behind {remote}")
             }
-            CheckoutStanding::Diverged => format!("{branch} diverged from {remote}"),
+            CheckoutStanding::Diverged { .. } => format!("{branch} diverged from {remote}"),
         }
     }
 
@@ -558,17 +557,21 @@ impl CheckoutTarget {
             CheckoutStanding::Behind { commits: count } => {
                 format!("{branch} here is {} behind wf's repository", commits(count))
             }
-            CheckoutStanding::Diverged => format!(
+            CheckoutStanding::Diverged { replaced: Some(_) } => format!(
+                "{branch} in wf's repository was rewritten, and {branch} here still has what that replaced, so a push is refused until it is rebased onto {}/{branch}",
+                self.upstream.remote()
+            ),
+            CheckoutStanding::Diverged { replaced: None } => format!(
                 "{branch} here and in wf's repository have diverged, so a push is refused until it is rebased onto {}/{branch}",
-                self.push_remote()
+                self.upstream.remote()
             ),
         }
     }
 
-    /// The command that fixes it. A pull works on the branch that is checked out, which may be
+    /// The command that fixes it. A pull or a rebase works on the branch that is checked out, which may be
     /// another one by the time the command is run, so it always switches to the target first.
     pub fn command(&self) -> String {
-        let (remote, branch) = (self.push_remote(), &self.branch);
+        let (remote, branch) = (self.upstream.remote(), &self.branch);
         match (self.standing, self.named_by) {
             (CheckoutStanding::OnlyInCheckout | CheckoutStanding::Ahead { .. }, _) => {
                 format!("git push {remote} {branch}")
@@ -579,8 +582,8 @@ impl CheckoutTarget {
             (CheckoutStanding::Behind { .. }, TargetNamedBy::Items) => {
                 format!("git switch {branch} && git pull --ff-only {remote} {branch}")
             }
-            (CheckoutStanding::Diverged, _) => {
-                format!("git switch {branch} && git pull --rebase {remote} {branch}")
+            (CheckoutStanding::Diverged { replaced }, _) => {
+                self.upstream.rebase_command(branch, replaced)
             }
         }
     }

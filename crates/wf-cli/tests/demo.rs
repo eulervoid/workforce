@@ -2137,7 +2137,7 @@ fn the_checkout_and_wfs_repository_follow_each_other_where_one_fast_forwards_the
         let warned = stderr(args);
         assert!(warned.contains("have diverged"), "{warned}");
         assert!(
-            warned.contains("`git switch main && git pull --rebase wf main`"),
+            warned.contains("`git switch main && git fetch wf main && git rebase FETCH_HEAD`"),
             "{warned}"
         );
     }
@@ -2148,17 +2148,168 @@ fn the_checkout_and_wfs_repository_follow_each_other_where_one_fast_forwards_the
     commit("unrelated.txt", "unrelated\n");
     let own_tip = git_in(&wf.repository, &["rev-parse", "own"]);
     let warned = stderr(&["task", "list"]);
-    let command = warned.split('`').nth(1).expect("a command in backticks");
-    for step in command.split(" && ") {
-        let arguments: Vec<&str> = step.split(' ').skip(1).collect();
-        git_in(&wf.repository, &arguments);
-    }
+    run_named_command(&wf.repository, &warned);
     assert_eq!(git_in(&wf.repository, &["rev-parse", "own"]), own_tip);
     assert_eq!(
         git_in(&wf.repository, &["rev-parse", "main~1"]),
         tip(&bare),
         "main is rebased onto wf's"
     );
+}
+
+/// Runs the first command in backticks in `text`, git commands joined by `&&`, in `checkout`.
+fn run_named_command(checkout: &std::path::Path, text: &str) {
+    let command = text.split('`').nth(1).expect("a command in backticks");
+    for step in command.split(" && ") {
+        let arguments = step.strip_prefix("git ").expect("a git command");
+        let arguments: Vec<&str> = arguments.split(' ').collect();
+        wf_vcs::testing::git_in(checkout, &arguments);
+    }
+}
+
+/// A checkout of a machine that did not make the rewrite, with a commit of its own on top of what
+/// the rewrite replaced. The policy's target has a remote-tracking branch, another has none.
+#[test]
+fn the_command_named_after_an_adopted_rewrite_keeps_only_the_checkouts_own_commit() {
+    use wf_core::session::CommitId;
+    use wf_core::testing::{into_target, target_moved};
+    use wf_vcs::testing::{git_in, init_repository};
+
+    /// What the checkout had when the rewrite came.
+    #[derive(Debug, PartialEq)]
+    enum Own {
+        Unpushed,
+        /// Pushed at the same time as the rewrite, which won.
+        LostPush,
+    }
+
+    for (target, own) in [
+        ("main", Own::Unpushed),
+        ("release", Own::Unpushed),
+        ("main", Own::LostPush),
+        ("release", Own::LostPush),
+    ] {
+        let case = format!("{target}, {own:?}");
+        let wf = Sandbox::new();
+        init_repository(&wf.repository);
+        wf.run(&["init", "--name", "demo"]);
+        let git = |args: &[&str]| git_in(&wf.repository, args);
+        if target != "main" {
+            git(&["switch", "--quiet", "-c", target]);
+            wf.add(&["--title", "Fix", "--target", target]);
+        }
+        let (_, workforce) = wf_cli::workspace::require_workforce(&wf.repository).unwrap();
+        let bare = wf_vcs::bare_repository(
+            &wf_daemon::DataDir::new(wf.data.join("workforce")).workforce(&workforce),
+        );
+        let commit = |name: &str| {
+            std::fs::write(wf.repository.join(name), name).unwrap();
+            git(&["add", name]);
+            git(&["commit", "--quiet", "-m", name]);
+            git(&["rev-parse", "HEAD"])
+        };
+        let moved = |to: &str, onto: &str| {
+            let id = |id: &str| CommitId::Git(id.parse().unwrap());
+            wf.author(into_target(target_moved(id(to), id(onto)), target));
+        };
+        let start = git(&["rev-parse", "HEAD"]);
+        let secret = commit("secret.txt");
+        git(&["push", "--quiet", "wf", target]);
+        moved(&secret, &start);
+        let pushed = commit("own.txt");
+
+        let tree = format!("{start}^{{tree}}");
+        let rewritten = git_in(
+            &bare,
+            &["commit-tree", &tree, "-p", &start, "-m", "rewritten"],
+        );
+        moved(&rewritten, &secret);
+        if own == Own::LostPush {
+            git(&["push", "--quiet", "wf", target]);
+            moved(&pushed, &secret);
+        }
+        let reference = format!("refs/heads/{target}");
+        git_in(&bare, &["update-ref", &reference, &rewritten]);
+
+        let status = wf.json(&["status"])["checkout_targets"][0].clone();
+        let status = status.as_str().expect("it diverged").to_string();
+        assert!(status.contains("was rewritten"), "{case}: {status}");
+        let mut named = vec![status];
+        if own == Own::LostPush {
+            let inbox = wf.json(&["inbox"]);
+            assert_eq!(inbox[0]["kind"], "lost_push", "{case}: {inbox}");
+            named.push(inbox[0]["what"].as_str().unwrap().to_string());
+        }
+        for text in named {
+            git(&["reset", "--quiet", "--hard", &pushed]);
+            run_named_command(&wf.repository, &text);
+            assert_eq!(
+                git(&["log", "--format=%s", &format!("{start}..{target}")]),
+                "own.txt\nrewritten",
+                "{case}, after: {text}"
+            );
+            assert!(!wf.repository.join("secret.txt").exists(), "{case}");
+        }
+        git(&["push", "--quiet", "wf", target]);
+    }
+}
+
+/// The push left its commit in the reflog of `wf/main`, where `git pull --rebase` would find it and
+/// leave it out.
+#[test]
+fn the_commands_named_after_a_lost_push_put_its_commit_on_top_of_the_winner() {
+    use wf_core::session::CommitId;
+    use wf_core::testing::target_moved;
+    use wf_vcs::testing::{git_in, init_repository};
+
+    let from_inbox = |wf: &Sandbox| {
+        let inbox = wf.json(&["inbox"]);
+        let lost = inbox.as_array().unwrap().iter();
+        let lost: Vec<_> = lost.filter(|entry| entry["kind"] == "lost_push").collect();
+        assert_eq!(lost.len(), 1, "{inbox}");
+        lost[0]["what"].as_str().unwrap().to_string()
+    };
+    let from_status = |wf: &Sandbox| {
+        let targets = wf.json(&["status"])["checkout_targets"].clone();
+        targets[0].as_str().expect("main diverged").to_string()
+    };
+    let named_by: [&dyn Fn(&Sandbox) -> String; 2] = [&from_inbox, &from_status];
+    for named in named_by {
+        let wf = Sandbox::new();
+        init_repository(&wf.repository);
+        wf.run(&["init", "--name", "demo"]);
+        let (_, workforce) = wf_cli::workspace::require_workforce(&wf.repository).unwrap();
+        let bare = wf_vcs::bare_repository(
+            &wf_daemon::DataDir::new(wf.data.join("workforce")).workforce(&workforce),
+        );
+        let git = |args: &[&str]| git_in(&wf.repository, args);
+        let start = git(&["rev-parse", "main"]);
+
+        std::fs::write(wf.repository.join("own.txt"), "own\n").unwrap();
+        git(&["add", "own.txt"]);
+        git(&["commit", "--quiet", "-m", "own"]);
+        git(&["push", "--quiet", "wf", "main"]);
+        let pushed = git(&["rev-parse", "main"]);
+
+        // Another move from the same commit came earlier, so wf's repository goes back to it.
+        let tree = format!("{start}^{{tree}}");
+        let winner = git_in(&bare, &["commit-tree", &tree, "-p", &start, "-m", "winner"]);
+        let commit = |id: &str| CommitId::Git(id.parse().unwrap());
+        wf.author(target_moved(commit(&winner), commit(&start)));
+        wf.author(target_moved(commit(&pushed), commit(&start)));
+        git_in(&bare, &["update-ref", "refs/heads/main", &winner]);
+
+        let text = named(&wf);
+        run_named_command(&wf.repository, &text);
+        assert_eq!(
+            git(&["log", "--format=%s", &format!("{winner}..main")]),
+            "own",
+            "after: {text}"
+        );
+        assert_eq!(git(&["rev-parse", "main~1"]), winner, "after: {text}");
+        assert!(wf.repository.join("own.txt").is_file(), "after: {text}");
+        git(&["push", "--quiet", "wf", "main"]);
+    }
 }
 
 /// A branch the principal makes in the checkout becomes a target by naming it.
@@ -2250,7 +2401,7 @@ fn a_target_that_a_task_names_is_taken_from_the_checkout_and_followed_both_ways(
     commit_on_release("other");
     let warned = stderr(&["task", "list"]);
     assert!(
-        warned.contains("`git switch release && git pull --rebase wf release`"),
+        warned.contains("`git switch release && git fetch wf release && git rebase FETCH_HEAD`"),
         "{warned}"
     );
     git(&["branch", "--quiet", "--force", "release", "wf/release"]);
@@ -2398,7 +2549,7 @@ fn in_merge_mode_origin_the_checkout_is_not_pushed_to_wf_and_the_hints_say_origi
     git_in(&bare, &["update-ref", "refs/heads/main", &merged]);
     let warned = stderr(&["task", "list"]);
     assert!(
-        warned.contains("`git switch main && git pull --rebase origin main`"),
+        warned.contains("`git switch main && git fetch origin main && git rebase FETCH_HEAD`"),
         "{warned}"
     );
 

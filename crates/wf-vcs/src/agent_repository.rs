@@ -15,7 +15,7 @@ use crate::git::{GitCli, git};
 use crate::{Import, ImportMode, VcsError, item_branch};
 
 /// The variable that adds object directories to those git reads from.
-const ALTERNATE_OBJECTS: &str = "GIT_ALTERNATE_OBJECT_DIRECTORIES";
+pub(crate) const ALTERNATE_OBJECTS: &str = "GIT_ALTERNATE_OBJECT_DIRECTORIES";
 
 /// Git options for reading the agent's objects: it controls the `commit-graph` and
 /// `multi-pack-index` files in its objects directory, and git would believe a forged one about

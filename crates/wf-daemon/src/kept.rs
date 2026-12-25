@@ -14,6 +14,7 @@ use wf_core::policy::{BranchName, MergeMode};
 use wf_core::session::{CommitId, HarnessFault};
 use wf_core::state::State;
 use wf_core::target::TargetMove;
+use wf_vcs::Upstream;
 
 use crate::machine_config::Notice;
 use crate::sandbox::SandboxFault;
@@ -39,14 +40,18 @@ fn adopt_command(state: &State, target: &BranchName, commit: CommitId) -> String
 /// commit first, so the pushed commit is not in it.
 pub fn lost_push_notice(state: &State, push: &TargetMove) -> Notice {
     let target = &push.target;
+    let upstream = state.policy().map_or(Upstream::Wf, |document| {
+        (&document.policy.merge.mode).into()
+    });
     Notice {
         kind: InboxKind::LostPush,
         item: None,
         title: format!("The push of {} to {target} lost", push.commit.short()),
         what: format!(
-            "rebase it onto {target}, such as with `git pull --rebase`, and push again: another \
+            "rebase it onto {target} with `{}`, and push again: another \
              device moved {target} from {} before the push from {}. If it rewrites {target} on \
              purpose, `{}`",
+            upstream.rebase_command(target.as_str(), Some(state.lost_from(push))),
             push.onto.short(),
             state.device_name(push.device),
             adopt_command(state, target, push.commit)

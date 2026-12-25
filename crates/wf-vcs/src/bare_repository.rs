@@ -8,6 +8,7 @@
 use std::path::Path;
 
 use wf_core::policy::MergeMode;
+use wf_core::session::CommitId;
 
 use crate::git::GitCli;
 use crate::{ITEM_BRANCH_PREFIX, VcsError};
@@ -24,6 +25,34 @@ pub enum Upstream {
     /// The origin, as the checkout has it already (merge mode `origin`): the checkout's upstream
     /// of the target is left as it is, and `wf` only serves `wf task checkout`.
     Origin,
+}
+
+impl Upstream {
+    /// The name of the remote in the principal's checkout.
+    pub fn remote(self) -> &'static str {
+        match self {
+            Upstream::Wf => REMOTE,
+            Upstream::Origin => crate::ORIGIN,
+        }
+    }
+
+    /// The command that rebases `target` of the principal's checkout onto the remote's. With
+    /// `after`, it takes only the commits after that one along, and leaves out what a rewrite of the
+    /// target replaced; without, each commit the remote lacks.
+    ///
+    /// Not `git pull --rebase`, which decides what to leave out by the reflog of the
+    /// remote-tracking branch: it drops a push that lost, which is in there, and brings back what a
+    /// rewrite replaced where there is no such branch, as for a target other than the policy's.
+    ///
+    /// It switches to `target` first, as another branch may be checked out when it is run.
+    pub fn rebase_command(self, target: &str, after: Option<CommitId>) -> String {
+        let remote = self.remote();
+        let rebase = match after {
+            Some(after) => format!("git rebase --onto FETCH_HEAD {}", after.short()),
+            None => "git rebase FETCH_HEAD".to_string(),
+        };
+        format!("git switch {target} && git fetch {remote} {target} && {rebase}")
+    }
 }
 
 impl From<&MergeMode> for Upstream {
