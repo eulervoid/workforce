@@ -26,6 +26,28 @@ pub enum Upstream {
     Origin,
 }
 
+impl Upstream {
+    /// The name of the remote in the principal's checkout.
+    pub fn remote(self) -> &'static str {
+        match self {
+            Upstream::Wf => REMOTE,
+            Upstream::Origin => crate::ORIGIN,
+        }
+    }
+
+    /// The command that rebases `target` of the principal's checkout onto the remote's, keeping
+    /// each commit the remote lacks. Not `git pull --rebase`: once the remote put back a commit
+    /// that was pushed to it, as wf does with a push that lost, the pull finds that commit in the
+    /// reflog of the remote-tracking branch, takes it for one dropped on purpose and leaves it out,
+    /// whatever `rebase.forkPoint` says. A rebase onto `FETCH_HEAD` has no reflog to look in.
+    ///
+    /// It switches to `target` first, as another branch may be checked out when it is run.
+    pub fn rebase_command(self, target: &str) -> String {
+        let remote = self.remote();
+        format!("git switch {target} && git fetch {remote} {target} && git rebase FETCH_HEAD")
+    }
+}
+
 impl From<&MergeMode> for Upstream {
     fn from(mode: &MergeMode) -> Self {
         match mode {

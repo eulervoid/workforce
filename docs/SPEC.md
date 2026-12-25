@@ -2006,8 +2006,11 @@ Every move of a target names the branch and the tip it moved from, so every devi
   comment from `@daemon`, or any device of its principal once it is gone (its lease, as for merge
   claims), and it waits for its merge again, which runs on the new tip, checks included.
 * **A lost push** of the principal waits in their inbox (`lost_push`), the latest of each device
-  and branch, until a later push from it is on the chain of that branch: rebase onto the target (`git pull --rebase`) and push
-  again. A principal who pulled a merge that later lost finds their next push lost the same way.
+  and branch, until a later push from it is on the chain of that branch: rebase onto the target
+  (`git switch <target> && git fetch wf <target> && git rebase FETCH_HEAD`) and push again. Not with
+  `git pull --rebase`: the push left its commit in the reflog of `wf/<target>`, where git finds it as
+  the fork point, takes it for one the upstream dropped and leaves it out. `wf status` names the same
+  command for a checkout that diverged, with `origin` for `wf` in merge mode `origin`. A principal who pulled a merge that later lost finds their next push lost the same way.
 * **A rewritten target.** No push rewrites the target, and the daemon never takes a rewrite by
   itself: it cannot tell one from a mistake, nor a rewrite that keeps the older history from a push
   that lost a race. The principal adopts it, `wf target adopt <commit>`

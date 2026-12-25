@@ -182,8 +182,10 @@ earlier move wins on every machine, and the other machine puts its `main` back o
 * **A merge that lost** goes back to review, with a comment from `@daemon`, and is merged again on
   the new `main`, checks included.
 * **A push of yours that lost** waits in `wf inbox` as `lost_push`, and on the dashboard: rebase onto
-  `main` with `git pull --rebase` and push again. The same happens to a push on top of a merge you
-  pulled before it lost.
+  `main` with `git switch main && git fetch wf main && git rebase FETCH_HEAD`
+  and push again. Not with `git pull --rebase`, which leaves out the very commit that lost: git finds
+  it in the reflog of `wf/main` and takes it for one dropped on purpose. The same happens to a push on
+  top of a merge you pulled before it lost.
 
 ### Rewriting the target
 

@@ -166,8 +166,9 @@ follow each other on their own, where one fast-forwards the other:
   commands warn on stderr until then, `wf status` says it first in `next:`, and the dashboard's header
   has it.
 * **Diverged**, each has commits the other lacks: nothing moves, and every command warns, as your
-  push would be refused. Rebase onto `wf/main`, `git switch main && git pull --rebase wf main`, then
-  push.
+  push would be refused. Rebase onto wf's `main`,
+  `git switch main && git fetch wf main && git rebase FETCH_HEAD`, then push
+  (not with `git pull --rebase`, which can [leave out a commit you pushed](machines.md#the-target-across-devices)).
 
 The same goes for every other branch that unfinished tasks have as their target, checked out or not;
 the messages name it: `release/1.2: pushed 1 commit to wf`. Once no unfinished task goes into it, wf

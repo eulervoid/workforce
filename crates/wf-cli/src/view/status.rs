@@ -495,14 +495,6 @@ impl CheckoutTarget {
         })
     }
 
-    /// The remote of the principal's checkout that its commits on the target go to.
-    fn push_remote(&self) -> &'static str {
-        match self.upstream {
-            Upstream::Wf => wf_vcs::REMOTE,
-            Upstream::Origin => wf_vcs::ORIGIN,
-        }
-    }
-
     /// Whether agents miss commits of the checkout, which every command warns of. Being behind
     /// is normal after merges, and only `wf status` and the dashboard say so.
     pub fn warns(&self) -> bool {
@@ -560,15 +552,15 @@ impl CheckoutTarget {
             }
             CheckoutStanding::Diverged => format!(
                 "{branch} here and in wf's repository have diverged, so a push is refused until it is rebased onto {}/{branch}",
-                self.push_remote()
+                self.upstream.remote()
             ),
         }
     }
 
-    /// The command that fixes it. A pull works on the branch that is checked out, which may be
+    /// The command that fixes it. A pull or a rebase works on the branch that is checked out, which may be
     /// another one by the time the command is run, so it always switches to the target first.
     pub fn command(&self) -> String {
-        let (remote, branch) = (self.push_remote(), &self.branch);
+        let (remote, branch) = (self.upstream.remote(), &self.branch);
         match (self.standing, self.named_by) {
             (CheckoutStanding::OnlyInCheckout | CheckoutStanding::Ahead { .. }, _) => {
                 format!("git push {remote} {branch}")
@@ -579,9 +571,7 @@ impl CheckoutTarget {
             (CheckoutStanding::Behind { .. }, TargetNamedBy::Items) => {
                 format!("git switch {branch} && git pull --ff-only {remote} {branch}")
             }
-            (CheckoutStanding::Diverged, _) => {
-                format!("git switch {branch} && git pull --rebase {remote} {branch}")
-            }
+            (CheckoutStanding::Diverged, _) => self.upstream.rebase_command(branch),
         }
     }
 }
