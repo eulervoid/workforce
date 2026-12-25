@@ -571,7 +571,7 @@ mod tests {
         assert!(!raw.contains('│'), "{raw}");
         let styled = printed(Format::Styled(WideTables::Wrapped));
         assert!(
-            styled.contains("  id      │ what\n") && styled.contains("  #k3f9ab │ one two"),
+            styled.contains("  id       what\n") && styled.contains("  #k3f9ab  one two"),
             "{styled}"
         );
         for line in styled.lines() {
