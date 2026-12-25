@@ -890,6 +890,68 @@ fn a_returning_device_leaves_a_submission_in_review() {
 }
 
 #[test]
+fn a_device_that_wakes_hears_what_the_other_did_before_it_starts_a_session() {
+    on_runtime(async {
+        if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
+            return;
+        }
+        let fixture = Fixture::new(2);
+        let workforce = fixture.workforce();
+        let (mut events, item) = workforce_with_a_task(&fixture);
+        let repository = test_repository().await;
+        let laptop = within(
+            "starting the laptop",
+            Device::start(&fixture, 0, &events, &repository),
+        )
+        .await;
+        // Longer than the test may take, so that only hearing from the laptop ends the wait.
+        let vm = within(
+            "starting the vm",
+            Device::start_catching_up(&fixture, 1, &events, &repository, Duration::from_secs(600)),
+        )
+        .await;
+        connect(&laptop, &vm).await;
+        vm.sync_now(workforce).await;
+        eventually("the vm caught up as it started", async || {
+            vm.log.contains("dispatched: waiting for a change")
+        })
+        .await;
+
+        // While the vm sleeps, the task is cancelled on the laptop, which the vm cannot reach at
+        // first as it wakes: the laptop's daemon has a new address.
+        laptop.stop().await;
+        let mut state = fixture.state();
+        for event in &events {
+            state.receive(event.clone(), Trust::Untrusted).unwrap();
+        }
+        events.push(fixture.apply(&mut state, 0, 4_000, moved(item, TaskState::Cancelled)));
+        let laptop = within(
+            "starting the laptop again",
+            Device::start(&fixture, 0, &events, &repository),
+        )
+        .await;
+        vm.daemon.slept(Duration::from_secs(60 * 60));
+
+        let (started, ()) = tokio::join!(vm.start_session(workforce, item), async {
+            eventually("the vm catches up after its sleep", async || {
+                vm.log
+                    .contains("catching up with the other devices, after 1 breaks")
+            })
+            .await;
+            connect(&laptop, &vm).await;
+            vm.sync_now(workforce).await;
+        });
+
+        started.expect_err("the task was cancelled while the vm slept");
+        let state = vm.state(workforce).await;
+        assert_eq!(state.live_state(item), Some(TaskState::Cancelled));
+        assert!(work_sessions(&state, item).is_empty());
+        within("halting the laptop", laptop.daemon.halt()).await;
+        within("halting the vm", vm.daemon.halt()).await;
+    });
+}
+
+#[test]
 fn a_device_whose_session_was_taken_over_while_it_was_off_names_its_last_head_as_it_starts() {
     on_runtime(async {
         // One daemon, so it runs in a sandbox too: the takeover is in its log as it starts.

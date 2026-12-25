@@ -387,9 +387,12 @@ async fn call(
                 return reply(Vec::<PeerSync>::new());
             }
             let node = daemon.node().await.map_err(|error| Failure::of(&error))?;
+            let breaks = loaded.catch_up.breaks();
             let results = sync_all(&node, workforce, peers).await;
             for result in &results {
-                loaded.catch_up.tried(result.device, result.reached());
+                loaded
+                    .catch_up
+                    .tried(breaks, result.device, result.reached());
             }
             reply(results)
         }

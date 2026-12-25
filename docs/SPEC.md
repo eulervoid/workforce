@@ -1030,6 +1030,12 @@ finished or took over. Its moves then do not count for a session that was taken 
 finished or cancelled task (section 6), and it stops those sessions once it syncs. What a new session
 submits offline on a task that is in review elsewhere does replace that submission.
 
+A daemon whose machine slept while it ran comes back in the same way: once it finds that its
+listening broke off (the wall clock moved by more than 30 s, above), it syncs with every device at
+once, giving up a sync that the sleep cut off, and starts nothing new, by hand either, until it heard
+from them or 20 s passed. Its own sessions go on meanwhile. A machine that sleeps again before that
+starts over at the next wake.
+
 One branch per task: every work session on it (after a release, a crash or requested changes)
 continues `wf/<task>`. Context carries over within a session in the conversation, and across sessions
 through comments. Reassignment carries only what was committed (across devices: what the log names a

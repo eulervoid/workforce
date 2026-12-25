@@ -83,22 +83,24 @@ pub fn needs_network(state: &State, own: DeviceKey, now_ms: u64) -> bool {
     !peers_of(state, own).is_empty() || state.has_open_invite(now_ms)
 }
 
-/// How the first sync of this daemon with each other device of a workforce went.
+/// How far a daemon got with catching up since its listening last broke off.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum FirstSyncs {
-    /// Of the devices tried so far, whether each was reached.
+    /// Of the devices tried since, whether each was reached.
     Tried(BTreeMap<DeviceKey, bool>),
-    /// This machine has no network endpoint, so nobody can be reached.
+    /// It heard what it could, or waited as long as it may.
+    CaughtUp,
+    /// This machine has no network endpoint, so nobody can ever be reached.
     NoEndpoint,
 }
 
 impl FirstSyncs {
     /// Whether this daemon has heard what it can from `others`: each was tried and one at least was
     /// reached, which has what the rest told it. With none reached, the network may still be on its way
-    /// up, as after the machine starts, and the devices are tried again.
+    /// up, as after the machine starts or wakes, and the devices are tried again.
     fn heard_from(&self, others: &[DeviceKey]) -> bool {
         match self {
-            Self::NoEndpoint => true,
+            Self::CaughtUp | Self::NoEndpoint => true,
             Self::Tried(tried) => {
                 let reached = |device| tried.get(device) == Some(&true);
                 others.is_empty()
@@ -109,70 +111,132 @@ impl FirstSyncs {
     }
 }
 
-/// Catching up with the other devices of a workforce as the daemon starts: until it is over, the log
-/// here may be long out of date, so the daemon neither resumes nor starts sessions.
+/// What [`CatchUp`] is at: the first syncs after this many breaks of the daemon's listening
+/// ([`wf_core::claims::Listener::breaks`]).
+#[derive(Debug)]
+struct Progress {
+    breaks: u64,
+    first_syncs: FirstSyncs,
+}
+
+/// Catching up with the other devices of a workforce, as the daemon starts and again after each
+/// break of its listening, as over a sleep of the machine: until it has, the log here may be long
+/// out of date, so the daemon neither resumes nor starts sessions.
 #[derive(Clone, Debug)]
 pub(crate) struct CatchUp {
-    first_syncs: Arc<watch::Sender<FirstSyncs>>,
-    over: Arc<watch::Sender<bool>>,
+    progress: Arc<watch::Sender<Progress>>,
 }
 
 impl CatchUp {
-    pub(crate) fn new() -> Self {
+    /// Of a workforce loaded after `breaks` breaks, not caught up yet.
+    pub(crate) fn new(breaks: u64) -> Self {
         Self {
-            first_syncs: Arc::new(watch::Sender::new(FirstSyncs::Tried(BTreeMap::new()))),
-            over: Arc::new(watch::Sender::new(false)),
+            progress: Arc::new(watch::Sender::new(Progress {
+                breaks,
+                first_syncs: FirstSyncs::Tried(BTreeMap::new()),
+            })),
         }
     }
 
-    /// Notes that a sync with `device` ended, and whether it was reached.
-    pub(crate) fn tried(&self, device: DeviceKey, reached: bool) {
-        self.first_syncs.send_if_modified(|syncs| match syncs {
-            FirstSyncs::NoEndpoint => false,
-            FirstSyncs::Tried(tried) => {
-                let known = tried.get(&device).copied();
-                let now = known == Some(true) || reached;
-                tried.insert(device, now);
-                known != Some(now)
+    /// The break it catches up after, to name in [`CatchUp::tried`] for a sync that begins now.
+    pub(crate) fn breaks(&self) -> u64 {
+        self.progress.borrow().breaks
+    }
+
+    /// Waits until it catches up after a later break than `breaks`.
+    async fn until_after(&self, breaks: u64) {
+        let mut progress = self.progress.subscribe();
+        // The sender is `self`'s, so it is not gone.
+        let _ = progress.wait_for(|progress| progress.breaks > breaks).await;
+    }
+
+    /// Notes that a sync with `device` that began after `breaks` breaks ended, and whether the
+    /// device was reached. One from before a later break says nothing about what came during it.
+    pub(crate) fn tried(&self, breaks: u64, device: DeviceKey, reached: bool) {
+        self.progress.send_if_modified(|progress| {
+            if progress.breaks != breaks {
+                return false;
+            }
+            match &mut progress.first_syncs {
+                FirstSyncs::CaughtUp | FirstSyncs::NoEndpoint => false,
+                FirstSyncs::Tried(tried) => {
+                    let known = tried.get(&device).copied();
+                    let now = known == Some(true) || reached;
+                    tried.insert(device, now);
+                    known != Some(now)
+                }
             }
         });
     }
 
     pub(crate) fn no_endpoint(&self) {
-        self.first_syncs.send_replace(FirstSyncs::NoEndpoint);
+        self.progress
+            .send_modify(|progress| progress.first_syncs = FirstSyncs::NoEndpoint);
     }
 
-    /// Waits until the daemon on `own` has heard what it can from the other devices of the
-    /// workforce in `storage`, for `at_most`, and then has it be over.
-    pub(crate) async fn run(&self, storage: &StorageHandle, own: DeviceKey, at_most: Duration) {
+    /// Has the devices synced with anew if the listening broke off since it last caught up.
+    fn begin(&self, breaks: u64) {
+        self.progress.send_if_modified(|progress| {
+            if progress.breaks >= breaks {
+                return false;
+            }
+            progress.breaks = breaks;
+            match progress.first_syncs {
+                FirstSyncs::NoEndpoint => {}
+                FirstSyncs::Tried(_) | FirstSyncs::CaughtUp => {
+                    progress.first_syncs = FirstSyncs::Tried(BTreeMap::new());
+                }
+            }
+            true
+        });
+    }
+
+    /// Waits until the daemon on `own`, whose listening broke off `breaks` times, has heard since
+    /// then what it can from the other devices of the workforce in `storage`, for `at_most`.
+    /// Returns at once when it already has.
+    pub(crate) async fn run(
+        &self,
+        breaks: u64,
+        storage: &StorageHandle,
+        own: DeviceKey,
+        at_most: Duration,
+    ) {
         let others = || async move {
             let others = storage.with(move |replica| peers_of(replica.state(), own));
             others.await.ok()
         };
-        self.run_with(others, storage.watch_heads(), at_most).await;
+        self.run_with(breaks, others, storage.watch_heads(), at_most)
+            .await;
     }
 
     /// Like [`CatchUp::run`], with the other devices from `others`, which may change with `heads`;
     /// `None` once the log is closed.
     async fn run_with<Others>(
         &self,
+        breaks: u64,
         others: impl Fn() -> Others,
         mut heads: watch::Receiver<BTreeSet<EventId>>,
         at_most: Duration,
     ) where
         Others: Future<Output = Option<Vec<DeviceKey>>>,
     {
+        self.begin(breaks);
+        let mut progress = self.progress.subscribe();
+        match progress.borrow_and_update().first_syncs {
+            FirstSyncs::CaughtUp | FirstSyncs::NoEndpoint => return,
+            FirstSyncs::Tried(_) => {}
+        }
+        tracing::debug!("catching up with the other devices, after {breaks} breaks");
         let heard = async {
-            let mut syncs = self.first_syncs.subscribe();
             loop {
                 let Some(others) = others().await else {
                     return;
                 };
-                if syncs.borrow_and_update().heard_from(&others) {
+                if progress.borrow_and_update().first_syncs.heard_from(&others) {
                     return;
                 }
                 tokio::select! {
-                    _ = syncs.changed() => {}
+                    _ = progress.changed() => {}
                     changed = heads.changed() => {
                         if changed.is_err() {
                             return;
@@ -184,12 +248,14 @@ impl CatchUp {
         if tokio::time::timeout(at_most, heard).await.is_err() {
             tracing::info!("no other device was reached within {at_most:?}: going on without");
         }
-        self.over.send_replace(true);
-    }
-
-    pub(crate) async fn until_over(&self) {
-        // The sender is `self`'s, so it is not gone.
-        let _ = self.over.subscribe().wait_for(|over| *over).await;
+        self.progress.send_if_modified(|progress| {
+            let over =
+                progress.breaks == breaks && matches!(progress.first_syncs, FirstSyncs::Tried(_));
+            if over {
+                progress.first_syncs = FirstSyncs::CaughtUp;
+            }
+            over
+        });
     }
 }
 
@@ -266,7 +332,8 @@ impl Backoff {
 
 /// Keeps one device in sync: right away, whenever the heads here change and a minute after the
 /// last time. A device that cannot be reached is left alone for longer each time, unless it
-/// announces itself over gossip.
+/// announces itself over gossip. After a sleep of this machine it is synced with at once, and a sync
+/// that the sleep cut off is given up.
 async fn keep_in_sync(
     node: Arc<Node<StorageHandle>>,
     workforce: WorkforceId,
@@ -280,14 +347,25 @@ async fn keep_in_sync(
     loop {
         let attempted = Instant::now();
         let label = peer_label_of(&storage, device).await;
-        let results = sync_all(&node, workforce, vec![(device, label)]).await;
+        let breaks = catch_up.breaks();
+        let results = tokio::select! {
+            results = sync_all(&node, workforce, vec![(device, label)]) => results,
+            () = catch_up.until_after(breaks) => {
+                backoff = Backoff::default();
+                continue;
+            }
+        };
         let reached = results.iter().all(PeerSync::reached);
-        catch_up.tried(device, reached);
+        catch_up.tried(breaks, device, reached);
         backoff.record(reached, Instant::now());
         let mut retry_at = Instant::now() + backoff.wait(Instant::now());
         loop {
             tokio::select! {
                 _ = kick.notified() => {
+                    backoff = Backoff::default();
+                    break;
+                }
+                () = catch_up.until_after(breaks) => {
                     backoff = Backoff::default();
                     break;
                 }
@@ -436,26 +514,103 @@ mod tests {
 
     const AT_MOST: Duration = Duration::from_secs(20);
 
-    /// How long a daemon catches up with `devices` when `tried` are the syncs that end, each at its
-    /// second, with a device by its index.
+    /// How long a daemon that starts catches up with `devices` when `tried` are the syncs that end,
+    /// each at its second, with a device by its index.
     async fn catches_up_in(devices: &[DeviceKey], tried: &[(u64, usize, bool)]) -> Duration {
-        let catch_up = CatchUp::new();
+        catches_up_after(&CatchUp::new(0), 0, devices, tried).await
+    }
+
+    /// Like [`catches_up_in`], for a daemon whose listening broke off `breaks` times.
+    async fn catches_up_after(
+        catch_up: &CatchUp,
+        breaks: u64,
+        devices: &[DeviceKey],
+        tried: &[(u64, usize, bool)],
+    ) -> Duration {
         let others = || std::future::ready(Some(devices.to_vec()));
         let (_heads, watched) = watch::channel(BTreeSet::new());
         let started = tokio::time::Instant::now();
         let syncs = async {
             for (at_s, device, reached) in tried {
                 tokio::time::sleep_until(started + Duration::from_secs(*at_s)).await;
-                catch_up.tried(devices[*device], *reached);
+                catch_up.tried(breaks, devices[*device], *reached);
             }
             std::future::pending::<()>().await;
         };
         tokio::select! {
-            () = catch_up.run_with(others, watched, AT_MOST) => {}
+            () = catch_up.run_with(breaks, others, watched, AT_MOST) => {}
             () = syncs => {}
         }
-        catch_up.until_over().await;
         started.elapsed()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_daemon_catches_up_again_after_each_sleep_and_only_then() {
+        let others = [Fixture::new(2).devices[0].key()];
+        let seconds = Duration::from_secs;
+        let catch_up = CatchUp::new(0);
+        assert_eq!(
+            catches_up_after(&catch_up, 0, &others, &[(1, 0, true)]).await,
+            seconds(1)
+        );
+        assert_eq!(
+            catches_up_after(&catch_up, 0, &others, &[]).await,
+            Duration::ZERO,
+            "it has not slept since"
+        );
+        assert_eq!(
+            catches_up_after(&catch_up, 1, &others, &[(3, 0, true)]).await,
+            seconds(3),
+            "it slept"
+        );
+        assert_eq!(
+            catches_up_after(&catch_up, 2, &others, &[]).await,
+            AT_MOST,
+            "it woke offline"
+        );
+        assert_eq!(
+            catches_up_after(&catch_up, 2, &others, &[]).await,
+            Duration::ZERO,
+            "it goes on without the others until it sleeps again"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_sync_from_before_a_sleep_does_not_count_after_it() {
+        let others = [Fixture::new(2).devices[0].key()];
+        let catch_up = CatchUp::new(0);
+        let before = catch_up.breaks();
+        let (_heads, watched) = watch::channel(BTreeSet::new());
+        let started = tokio::time::Instant::now();
+        let woken = async {
+            catch_up.until_after(before).await;
+            catch_up.tried(before, others[0], true);
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            catch_up.tried(catch_up.breaks(), others[0], true);
+        };
+        tokio::join!(
+            catch_up.run_with(
+                1,
+                || std::future::ready(Some(others.to_vec())),
+                watched,
+                AT_MOST
+            ),
+            woken
+        );
+        assert_eq!(started.elapsed(), Duration::from_secs(4));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_machine_without_a_network_endpoint_does_not_wait_after_a_sleep_either() {
+        let others = [Fixture::new(2).devices[0].key()];
+        let catch_up = CatchUp::new(0);
+        catch_up.no_endpoint();
+        for breaks in [0, 1] {
+            assert_eq!(
+                catches_up_after(&catch_up, breaks, &others, &[]).await,
+                Duration::ZERO
+            );
+        }
     }
 
     #[tokio::test(start_paused = true)]
