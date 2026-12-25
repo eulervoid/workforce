@@ -11,12 +11,32 @@ use serde::{Deserialize, Serialize};
 use wf_core::id::{SessionId, TaskId, WorkforceId};
 use wf_core::inbox::{InboxKind, permission_waits};
 use wf_core::name::AgentName;
-use wf_harness::{Decider, Decision, Permission, PermissionRequest, Permissions};
+use wf_harness::{Decider, Decision, Domain, Permission, PermissionRequest, Permissions};
 
 use crate::machine_config::{DeciderConfig, MachineConfig, Notice};
 use crate::permissions::Held;
 
-/// What every decider is given: the call and what it is part of. Hooks get it as JSON on stdin.
+/// What an agent asks to do.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Asked {
+    /// To make a tool call, as its harness asks.
+    Tool(PermissionRequest),
+    /// To connect to a domain the sandbox does not list, as the sandbox command asks.
+    Domain(Domain),
+}
+
+impl Asked {
+    /// What the principal reads after "asks to".
+    fn title(&self) -> String {
+        match self {
+            Asked::Tool(tool) => tool.title.clone(),
+            Asked::Domain(domain) => format!("connect to {domain}"),
+        }
+    }
+}
+
+/// What every decider is given: what is asked and what it is part of. Hooks get it as JSON on stdin.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DeciderRequest {
     #[serde(flatten)]
@@ -27,7 +47,9 @@ pub struct DeciderRequest {
     pub agent: AgentContext,
     /// Where the session works.
     pub directory: PathBuf,
-    pub tool: PermissionRequest,
+    /// `tool` or `domain`.
+    #[serde(flatten)]
+    pub asked: Asked,
     pub guidance: Option<String>,
 }
 
@@ -126,15 +148,21 @@ async fn ask(
     agents: Option<&dyn AgentDeciders>,
 ) -> Outcome {
     match decider {
-        DeciderConfig::Rules {} => match rules::allows(&request.tool) {
-            Some(reason) => Outcome::Decided {
-                permission: Permission::Allow,
-                reason: Some(reason),
-            },
-            None => Outcome::Passed {
-                why: "no rule covers it".to_string(),
-            },
-        },
+        DeciderConfig::Rules {} => {
+            let allowed = match &request.asked {
+                Asked::Tool(tool) => rules::allows(tool),
+                Asked::Domain(_) => None,
+            };
+            match allowed {
+                Some(reason) => Outcome::Decided {
+                    permission: Permission::Allow,
+                    reason: Some(reason),
+                },
+                None => Outcome::Passed {
+                    why: "no rule covers it".to_string(),
+                },
+            }
+        }
         DeciderConfig::Hook { command, timeout } => hook::ask(command, *timeout, request).await,
         DeciderConfig::Model {
             url,
@@ -217,19 +245,25 @@ pub(crate) struct Deciding {
     pub(crate) machine_config: Option<PathBuf>,
     /// Has the notify command for when the config cannot be read.
     pub(crate) notifications: Arc<crate::notify::Notifications>,
-    /// Everything of the request but the tool call, which is filled in for each.
+    /// Everything of the request but what is asked, which is filled in for each.
     pub(crate) context: DeciderRequest,
     pub(crate) agents: crate::judges::WorkforceJudges,
 }
 
 impl Permissions for Deciding {
     fn decide(&self, tool: PermissionRequest) -> wf_harness::BoxFuture<'_, Decision> {
+        self.decide_on(Asked::Tool(tool))
+    }
+}
+
+impl Deciding {
+    pub(crate) fn decide_on(&self, asked: Asked) -> wf_harness::BoxFuture<'_, Decision> {
         Box::pin(async move {
             let config = match &self.machine_config {
                 Some(path) => MachineConfig::load(path),
                 None => Ok(MachineConfig::default()),
             };
-            let title = tool.title.clone();
+            let title = asked.title();
             let notify = match &config {
                 Ok(config) => config.notify.clone(),
                 Err(_) => self.notifications.last_config().unwrap_or_default(),
@@ -237,7 +271,7 @@ impl Permissions for Deciding {
             let (result, broken) = match config {
                 Ok(config) => {
                     let request = DeciderRequest {
-                        tool,
+                        asked,
                         guidance: config.permissions.guidance.clone(),
                         ..self.context.clone()
                     };
@@ -303,11 +337,11 @@ pub(crate) mod tests {
                 capabilities: vec![],
             },
             directory: std::env::temp_dir(),
-            tool: PermissionRequest {
+            asked: Asked::Tool(PermissionRequest {
                 kind: Some(wf_harness::ToolKind::Execute),
                 title: "cargo test".into(),
                 input: Some(serde_json::json!({"command": "cargo test"})),
-            },
+            }),
             guidance: None,
         }
     }
@@ -318,6 +352,25 @@ pub(crate) mod tests {
         assert_eq!(json["hook"], "permission");
         assert_eq!(json["version"], 1);
         assert_eq!(json["tool"]["kind"], "execute");
+        assert_eq!(
+            serde_json::from_value::<DeciderRequest>(json).unwrap(),
+            request()
+        );
+
+        let domain = DeciderRequest {
+            asked: Asked::Domain(Domain::new("docs.rs", 443).unwrap()),
+            ..request()
+        };
+        let json = serde_json::to_value(&domain).unwrap();
+        assert_eq!(
+            json["domain"],
+            serde_json::json!({"host": "docs.rs", "port": 443})
+        );
+        assert!(json.get("tool").is_none());
+        assert_eq!(
+            serde_json::from_value::<DeciderRequest>(json).unwrap(),
+            domain
+        );
     }
 
     #[test]

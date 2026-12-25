@@ -32,6 +32,7 @@ use super::{
     Begin, CANCEL_GRACE, Continued, End, GRACE, Run, SILENCE_LIMIT, START_TIMEOUT, SessionError,
     SetUp, Stop, blocking,
 };
+use crate::domains::{ApprovalSocket, DomainAnswers, DomainServer, LateDecision, decided_text};
 use crate::faults::Faults;
 use crate::proto::EndAnswer;
 use crate::sandbox::Sandbox;
@@ -179,7 +180,12 @@ async fn drive(
     for (name, value) in &run.git_environment {
         agent = agent.env(name, value);
     }
-    let agent = match sandboxed(daemon, run, agent) {
+    let domains = run
+        .domains
+        .as_ref()
+        .and_then(|answers| serve_domains(daemon, run, answers));
+    let approval_socket = domains.as_ref().map(DomainServer::socket);
+    let agent = match sandboxed(daemon, run, approval_socket, agent) {
         Ok(agent) => agent,
         Err(problem) => {
             tracing::warn!(
@@ -234,6 +240,9 @@ async fn drive(
         Ok(conversation) => conversation,
         Err(failed) => return not_started(daemon, run, failed),
     };
+    if let Some(answers) = &run.domains {
+        answers.record_with(conversation.recorder());
+    }
     tracing::info!(
         "session {}: {} speaks ACP {}",
         run.session.short(),
@@ -313,6 +322,21 @@ async fn drive(
         );
     }
     end
+}
+
+/// Listens for what the sandbox command of the session asks about domains. A session whose socket
+/// cannot be made runs without: what its sandbox does not list is refused.
+fn serve_domains(daemon: &Daemon, run: &Run, answers: &Arc<DomainAnswers>) -> Option<DomainServer> {
+    ApprovalSocket::bind(&daemon.launch.socket, &run.session.short())
+        .and_then(|socket| DomainServer::start(socket, Arc::clone(answers)))
+        .inspect_err(|error| {
+            tracing::warn!(
+                "session {}: nobody is asked about domains its sandbox does not list, as the \
+                 socket for it cannot be made: {error}",
+                run.session.short()
+            );
+        })
+        .ok()
 }
 
 /// Why the harness of a session did not open its conversation.
@@ -503,7 +527,7 @@ async fn turns(
     let cancel = conversation.cancel();
     let mut accepted = conversation.accepted();
     let mut blocks = conversation.blocks();
-    let mut telling = Telling::new(conversation.further_prompts());
+    let mut telling = Telling::new(conversation.further_prompts(), run.domains.clone());
     let mut written = loaded.storage.watch_heads();
     let mut last_head = branch_head(run);
     if run.role == SessionRole::Work
@@ -532,8 +556,12 @@ async fn turns(
         let (replied, mut reply_came) = watch::channel(false);
         telling.refused = false;
         let mut underway = telling.underway.subscribe();
+        let mut text = prompt.text;
+        if let Some(decided) = telling.domains_decided() {
+            text = format!("{}\n\n{text}", decided_text(&decided));
+        }
         let turn = async {
-            let mut reply = conversation.reply(prompt.text).await?;
+            let mut reply = conversation.reply(text).await?;
             replied.send_replace(true);
             loop {
                 let waiting = conversation.background().borrow().besides(&kept).len();
@@ -581,6 +609,9 @@ async fn turns(
                     }
                 }
                 Ok(()) = written.changed(), if telling.can_tell() => {
+                    telling.tell(daemon, loaded, run).await;
+                }
+                () = until_domain_decided(run), if telling.can_tell() => {
                     telling.tell(daemon, loaded, run).await;
                 }
                 answer = telling.answered() => {
@@ -794,16 +825,28 @@ struct Telling {
     underway: watch::Sender<bool>,
     /// The agent did not take a prompt in during this turn: the rest is told at its end.
     refused: bool,
+    domains: Option<Arc<DomainAnswers>>,
+    /// The decisions on domains that the prompt that is underway tells.
+    sent_domains: Vec<LateDecision>,
 }
 
 impl Telling {
-    fn new(prompts: Option<FurtherPrompts>) -> Self {
+    fn new(prompts: Option<FurtherPrompts>, domains: Option<Arc<DomainAnswers>>) -> Self {
         Telling {
             prompts,
             sent: None,
             underway: watch::Sender::new(false),
             refused: false,
+            domains,
+            sent_domains: Vec::new(),
         }
+    }
+
+    /// Takes what was decided on domains after a connection to them was refused, to tell it;
+    /// `None` when nothing was.
+    fn domains_decided(&self) -> Option<Vec<LateDecision>> {
+        let decided = self.domains.as_ref()?.take_late();
+        (!decided.is_empty()).then_some(decided)
     }
 
     fn can_tell(&self) -> bool {
@@ -823,9 +866,18 @@ impl Telling {
         if daemon.submissions.is_open(run.session) {
             return;
         }
-        let Some(prompt) = during_turn(loaded, run, told_now(daemon, run)).await else {
-            return;
+        let written = during_turn(loaded, run, told_now(daemon, run)).await;
+        let decided = self.domains_decided();
+        let prompt = match (written, &decided) {
+            (None, None) => return,
+            (Some(written), None) => written,
+            (None, Some(decided)) => Prompt::plain(decided_text(decided)),
+            (Some(written), Some(decided)) => Prompt {
+                text: format!("{}\n\n{}", decided_text(decided), written.text),
+                tells: written.tells,
+            },
         };
+        self.sent_domains = decided.unwrap_or_default();
         daemon.records.send_underway(run.session, prompt.tells);
         tracing::info!(
             "session {}: is told during its turn what was written for it",
@@ -864,16 +916,28 @@ impl Telling {
     fn take_answer(&mut self, daemon: &Daemon, run: &Run, told: ToldInTurn) -> Result<(), End> {
         self.sent = None;
         self.underway.send_replace(false);
+        let sent_domains = std::mem::take(&mut self.sent_domains);
         match told {
             ToldInTurn::Inserted(kept) => {
                 kept.map_err(|error| not_kept(&daemon.faults, &run.agent_session, &error))
             }
             ToldInTurn::NotInserted => {
                 daemon.records.underway_not_told(run.session);
+                if let Some(domains) = &self.domains {
+                    domains.not_told(sent_domains);
+                }
                 self.refused = true;
                 Ok(())
             }
         }
+    }
+}
+
+/// Until something is decided that [`Telling::domains_decided`] takes.
+async fn until_domain_decided(run: &Run) {
+    match &run.domains {
+        Some(domains) => domains.until_late().await,
+        None => std::future::pending().await,
     }
 }
 

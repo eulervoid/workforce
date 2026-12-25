@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use tokio::sync::mpsc;
+use wf_core::autonomy::PermissionMode;
 use wf_core::continuation::{NextWork, RunsOn};
 use wf_core::event::{EventBody, SessionStarted};
 use wf_core::id::{HashId, SessionId, TaskId, WorkforceId};
@@ -21,7 +22,8 @@ use super::drive::run_session;
 use super::resume::{AgentSessionRecord, record_path};
 use super::target::TargetAt;
 use super::{Begin, Continued, Preparation, Run, SessionError, SetUp, Stop, blocking};
-use crate::decide::{AgentContext, DeciderRequest, Deciding, ItemContext};
+use crate::decide::{AgentContext, Asked, DeciderRequest, Deciding, ItemContext};
+use crate::domains::DomainAnswers;
 use crate::machine_config::{EnvironmentConfig, MachineConfig, PrepareConfig};
 use crate::sandbox::Sandbox;
 use crate::{Daemon, Loaded};
@@ -31,6 +33,7 @@ use crate::{Daemon, Loaded};
 pub(super) fn sandboxed(
     daemon: &Daemon,
     run: &Run,
+    approval_socket: Option<&Path>,
     agent: AcpAgentConfig,
 ) -> Result<AcpAgentConfig, String> {
     let access_file = daemon
@@ -41,32 +44,54 @@ pub(super) fn sandboxed(
         daemon,
         &run.sandbox,
         &run.harness,
-        &run.directory,
-        Some(&daemon.bare_repository(run.workforce)),
+        Workplace {
+            workforce: run.workforce,
+            directory: &run.directory,
+            git_directory: Some(&daemon.bare_repository(run.workforce)),
+            approval_socket,
+        },
         &access_file,
         agent,
     )
 }
 
-/// `agent`, which runs `harness`, in `sandbox`, working in `directory`, where git reads objects
-/// from `git_directory`; what the sandbox command is told is written to `access_file`.
+/// Where and for whom an agent works in a sandbox.
+pub(crate) struct Workplace<'a> {
+    pub(crate) workforce: WorkforceId,
+    pub(crate) directory: &'a Path,
+    /// Where git in `directory` reads objects from.
+    pub(crate) git_directory: Option<&'a Path>,
+    /// Where the sandbox command asks about domains it does not list, when somebody answers.
+    pub(crate) approval_socket: Option<&'a Path>,
+}
+
+/// `agent`, which runs `harness`, in `sandbox`, working at `workplace`; what the sandbox command is
+/// told is written to `access_file`.
 pub(crate) fn sandboxed_in(
     daemon: &Daemon,
     sandbox: &Sandbox,
     harness: &HarnessName,
-    directory: &Path,
-    git_directory: Option<&Path>,
+    workplace: Workplace<'_>,
     access_file: &Path,
     agent: AcpAgentConfig,
 ) -> Result<AcpAgentConfig, String> {
+    let Workplace {
+        workforce,
+        directory,
+        git_directory,
+        approval_socket,
+    } = workplace;
     let access = crate::sandbox::Access {
+        workforce: Some(workforce),
         directory,
         git_directory,
         read: Vec::new(),
         socket: &daemon.launch.socket,
+        approval_socket,
         data_dir: &daemon.launch.data_dir,
         machine_config: daemon.launch.machine_config.as_deref(),
         harness: wf_harness::KnownHarness::from_name(harness.as_str()),
+        report_config_files: None,
     };
     sandbox
         .wrap(&access, agent, access_file)
@@ -133,7 +158,7 @@ impl Daemon {
             .ok_or_else(|| SessionError::UnknownHarness(definition.harness.clone()))?;
         let machine_config = self.machine_config()?;
         let sandbox = self
-            .sandbox_of(&machine_config, &agent, &definition.harness)
+            .sandbox_of(&machine_config, workforce, &agent, &definition.harness)
             .await?;
         let environment = machine_config.environment_of(&agent);
         let target = state
@@ -545,42 +570,57 @@ impl Daemon {
             Begin::Resume(record) => record.protocol_up_to(protocol),
         };
         let autonomy = definition.autonomy;
-        let permissions: Arc<dyn Permissions> = match sandbox.permissions(autonomy.permissions) {
-            wf_core::autonomy::PermissionMode::Allow => Arc::new(Permission::Allow),
-            wf_core::autonomy::PermissionMode::Deny => Arc::new(Permission::Deny),
-            wf_core::autonomy::PermissionMode::Ask => Arc::new(Deciding {
-                held: Arc::clone(&self.held),
+        let deciding = Arc::new(Deciding {
+            held: Arc::clone(&self.held),
+            workforce,
+            item,
+            session,
+            machine_config: self.launch.machine_config.clone(),
+            notifications: Arc::clone(&self.notifications),
+            agents: crate::judges::WorkforceJudges {
+                daemon: Arc::downgrade(self),
                 workforce,
-                item,
-                session,
-                machine_config: self.launch.machine_config.clone(),
-                notifications: Arc::clone(&self.notifications),
-                agents: crate::judges::WorkforceJudges {
-                    daemon: Arc::downgrade(self),
-                    workforce,
+            },
+            context: DeciderRequest {
+                header: Default::default(),
+                workforce: workforce.to_base32(),
+                item: item_context,
+                session: session.to_base32(),
+                agent: AgentContext {
+                    name: agent.to_string(),
+                    capabilities: definition
+                        .capabilities
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect(),
                 },
-                context: DeciderRequest {
-                    header: Default::default(),
-                    workforce: workforce.to_base32(),
-                    item: item_context,
-                    session: session.to_base32(),
-                    agent: AgentContext {
-                        name: agent.to_string(),
-                        capabilities: definition
-                            .capabilities
-                            .iter()
-                            .map(ToString::to_string)
-                            .collect(),
-                    },
-                    directory: directory.clone(),
-                    tool: PermissionRequest {
-                        kind: None,
-                        title: String::new(),
-                        input: None,
-                    },
-                    guidance: None,
-                },
-            }),
+                directory: directory.clone(),
+                asked: Asked::Tool(PermissionRequest {
+                    kind: None,
+                    title: String::new(),
+                    input: None,
+                }),
+                guidance: None,
+            },
+        });
+        // What an agent is allowed is bounded by its sandbox, and a domain widens that bound, so
+        // `allow` does not answer for one.
+        let domains = match (&sandbox, autonomy.permissions) {
+            (Sandbox::Command(_), PermissionMode::Allow | PermissionMode::Ask) => {
+                let deciding = Arc::clone(&deciding);
+                Some(DomainAnswers::new(Box::new(move |domain| {
+                    let deciding = Arc::clone(&deciding);
+                    Box::pin(async move { deciding.decide_on(Asked::Domain(domain)).await })
+                })))
+            }
+            (Sandbox::Command(_), PermissionMode::Deny) | (Sandbox::Off | Sandbox::External, _) => {
+                None
+            }
+        };
+        let permissions: Arc<dyn Permissions> = match sandbox.permissions(autonomy.permissions) {
+            PermissionMode::Allow => Arc::new(Permission::Allow),
+            PermissionMode::Deny => Arc::new(Permission::Deny),
+            PermissionMode::Ask => deciding,
         };
         Run {
             workforce,
@@ -603,6 +643,7 @@ impl Daemon {
             max_duration: autonomy.max_duration,
             background_limit: autonomy.background_limit,
             permissions,
+            domains,
             sandbox,
             git_environment,
             environment,

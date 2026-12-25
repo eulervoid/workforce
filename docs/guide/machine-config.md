@@ -91,7 +91,8 @@ it, an agent may:
   not readable to it, unless you allow it);
 * write the config, state and sessions of its harness, which wf keeps in
   `~/.local/share/workforce/harness/<harness>` instead of your `~/.claude`, `~/.codex` and so on;
-* reach model APIs, git hosts and package registries.
+* reach model APIs, git hosts and package registries. About any other domain
+  [you are asked](#domains-that-are-not-listed).
 
 It writes nowhere else, your home included: what an agent writes in `~/.cache`, `~/.npm`, `~/.bun`,
 `~/.cargo` or a harness's directory would run the next time *you* run `npx`, a global install,
@@ -100,21 +101,67 @@ with `--permissions allow` (the default) is allowed what it asks without anyone 
 
 ### What you allow on top
 
-The script is yours. What agents may do on top is at its start:
+Which domains and files agents may reach on top is said in a nono profile of yours, such as
+`~/.config/nono/profiles/my-game.json` (`nono profile guide` describes the format):
 
-```sh
-extra='{
-  "read": [],
-  "write": ["~/.cache/workforce"],
-  "domains": ["*.example.com"]
-}'
+```json
+{
+  "meta": { "name": "my-game" },
+  "extends": "default",
+  "filesystem": {
+    "read": ["~/assets"],
+    "allow": ["~/.cache/workforce"]
+  },
+  "network": {
+    "allow_domain": ["*.example.com"],
+    "deny_domain": ["*.doubleclick.net"]
+  }
+}
 ```
 
-What an agent writes there you may run later. Further down is everything else the sandbox is told;
-change it as you like. wf tries a script out again once it changed, and no agent starts in one that
-fails. A file the script reads is not noticed, so keep everything in the script.
+`allow` under `filesystem` is reading and writing; what an agent writes there you may run later. The
+start of the script says which workforce gets which profile, by the id that `wf status` prints:
 
-For one agent, name another script, such as a copy of the first with more domains; it replaces that of
+```sh
+profile_of() {
+  case "$1" in
+    zrdheir4ul3nbikzysrfazp3gji3qydrdijuipbcteaexzn4j4ka) echo my-game ;;
+    *) echo default ;;
+  esac
+}
+```
+
+`default` is nono's own and allows nothing more. Agents, judges, `[prepare]` and checks of the
+workforce all get the profile. wf tries the script out again once the script, the profile or one it
+extends changed, and no agent starts in one that fails; `wf sandbox check` says why.
+
+What wf denies stays denied: the script refuses a profile that has a `bypass_protection` for one of
+these paths, lets agents write the script, the profile or your git config, or has
+`unsafe_macos_seatbelt_rules`, `command_policies` or `allow_launch_services`.
+
+The rest of the script is yours too; change it as you like. A script from before profiles, with
+`extra` at its start, works on as it is, but asks you nothing. `wf sandbox init --force` replaces it: move
+what you added to a profile first.
+
+### Domains that are not listed
+
+When an agent connects to a domain that neither the script nor your profile lists, the
+[deciders](permissions.md#domains) are asked, and then you. In the profile you choose how much:
+
+* `"allow_domain": ["*"]` lets agents reach every domain without asking anyone, except for those in
+  `deny_domain`. An agent can then send whatever it reads anywhere, also when a web page it read
+  talked it into that. Its tools may still ask: that is `--permissions ask` of the agent.
+* A domain in `allow_domain` or `deny_domain` is allowed or refused without asking.
+* Everything else is asked about, and refused for an agent with `--permissions deny`.
+
+Checks, judges and `[prepare]` have nobody waiting for an answer: a domain they need goes in the profile.
+
+A sandbox command of your own can ask too, with a request on a Unix socket: see "Asking about a
+domain" in the [SPEC](../SPEC.md).
+
+### A script for one agent
+
+For one agent, name another script, such as a copy of the first with another profile; it replaces that of
 `[sandbox]` for this agent:
 
 ```toml
@@ -331,8 +378,11 @@ directory apart from yours, as what an agent puts there is code your tools would
 [environment]
 set = { CARGO_HOME = "~/.cache/workforce/agents/cargo", npm_config_cache = "~/.cache/workforce/agents/npm", BUN_INSTALL = "~/.cache/workforce/agents/bun", XDG_CACHE_HOME = "~/.cache/workforce/agents/cache" }
 ```
-```sh
-  "write": ["~/.cache/workforce/agents"],
+
+and let them write there in [your nono profile](#what-you-allow-on-top):
+
+```json
+"filesystem": { "allow": ["~/.cache/workforce/agents"] }
 ```
 
 Agents then download the crates and packages once for the machine. Your `~/.cargo/config.toml`

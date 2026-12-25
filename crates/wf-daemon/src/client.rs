@@ -388,7 +388,7 @@ impl DaemonClient {
         self.call(workforce, Call::RetryMerge(item))
     }
 
-    /// Answers the oldest request of a session, if it is the one held since `since_ms`, and says
+    /// Answers the request of a session held since `since_ms`, and says
     /// which it was.
     pub fn answer_permission(
         &mut self,

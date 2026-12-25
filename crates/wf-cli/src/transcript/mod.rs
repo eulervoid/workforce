@@ -25,7 +25,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use wf_core::id::SessionId;
 use wf_core::session::{ChangedFile, GitOid, SnapshotChanges};
-use wf_harness::{Answer, Decision, Direction, Permission, TranscriptEntry, TurnEnd, UsageUpdate};
+use wf_harness::{
+    Answer, Decision, Direction, Domain, Permission, TranscriptEntry, TurnEnd, UsageUpdate,
+};
 
 pub use crate::markdown::WideTables;
 pub use compaction::{Compaction, CompactionStatus};
@@ -181,6 +183,12 @@ pub enum Block {
     /// The session goes on in the conversation the agent had in `session`.
     Continues {
         session: SessionId,
+    },
+    /// The sandbox was asked for a domain it does not list. Without a decision, the connection was
+    /// refused as nobody had decided yet.
+    Domain {
+        domain: Domain,
+        decision: Option<Decision>,
     },
     Prompt {
         by: Prompter,
@@ -495,7 +503,10 @@ impl Transcript {
                 }
             }
             Direction::Wf => {
-                if let Ok(decision) = serde_json::from_value(message["decision"].clone()) {
+                if let Ok(domain) = serde_json::from_value(message["domain"].clone()) {
+                    let decision = serde_json::from_value(message["decision"].clone()).ok();
+                    self.blocks.push(Block::Domain { domain, decision });
+                } else if let Ok(decision) = serde_json::from_value(message["decision"].clone()) {
                     self.decided(entry.at, message["toolCallId"].as_str(), &decision);
                 } else if let Some(snapshot) = message["snapshot"].as_str() {
                     self.snapshot(snapshot, &message["changes"]);
@@ -1499,6 +1510,7 @@ mod tests {
             .iter()
             .map(|block| match block {
                 Block::Continues { session } => format!("continues {}", session.short()),
+                Block::Domain { domain, .. } => format!("domain {domain}"),
                 Block::Prompt { by, text, .. } => format!("{by:?}: {text}"),
                 Block::Answer { .. } => "answer".to_owned(),
                 Block::Prose { kind, text, .. } => format!("{kind:?}: {}", text.trim()),

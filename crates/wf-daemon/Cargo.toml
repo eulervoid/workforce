@@ -37,6 +37,10 @@ nix = { version = "0.32", default-features = false, features = ["signal", "proce
 data-encoding.workspace = true
 rand.workspace = true
 url = { version = "2", features = ["serde"] }
+# What `reqwest` brings anyway, to answer sandbox commands on a socket.
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 tempfile.workspace = true

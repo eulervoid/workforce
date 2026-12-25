@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, bail};
 use serde::Serialize;
 use toml_edit::{Array, DocumentMut, Item, Table, value};
+use wf_core::id::{HashId, WorkforceId};
 use wf_core::remedy::Remedy;
 use wf_daemon::DataDir;
 use wf_daemon::machine_config::{MachineConfig, SandboxConfig};
@@ -176,6 +177,8 @@ fn with_sandbox(text: &str, script: &str) -> anyhow::Result<Edited> {
 #[derive(Serialize)]
 struct CheckedView {
     command: String,
+    /// The workforce it was tried out for; none on a machine that has none.
+    workforce: Option<WorkforceId>,
     /// Whether it reached the daemon; not when none runs, which is no fault of the sandbox.
     reached_daemon: bool,
     /// Whether a connection past any proxy gets out.
@@ -205,8 +208,12 @@ fn check(json: bool, config_path: &Path, data: &DataDir) -> anyhow::Result<()> {
                     "" => String::new(),
                     said => format!("\n{said}\n"),
                 };
+                let workforce = match checked.workforce {
+                    Some(workforce) => format!(" for workforce {}", workforce.short()),
+                    None => String::new(),
+                };
                 format!(
-                    "`{}` works: an agent writes in its directory{daemon}, reads no keys of wf's \
+                    "`{}` works{workforce}: an agent writes in its directory{daemon}, reads no keys of wf's \
                      and writes nothing next to it; {direct}\n{said}",
                     checked.command
                 )
@@ -241,22 +248,32 @@ fn try_out(config_path: &Path, data: &DataDir) -> anyhow::Result<Vec<CheckedView
         .enable_all()
         .build()?;
     let mut checked = Vec::new();
-    for (command, environment) in commands {
+    // A command may let each workforce reach something else.
+    let workforces = match data.workforce_ids() {
+        ids if ids.is_empty() => vec![None],
+        ids => ids.into_iter().map(Some).collect(),
+    };
+    let each = commands
+        .iter()
+        .flat_map(|tried| workforces.iter().map(move |workforce| (tried, *workforce)));
+    for ((command, environment), workforce) in each {
         let on = ProbeOn {
+            workforce,
             data_dir: data,
             socket: &socket,
             machine_config: Some(config_path),
-            environment: &environment,
+            environment,
             // Any of them: what it takes to write its directory is the same.
             harness: Some(KnownHarness::ClaudeCode),
             wf: &wf,
             internet: true,
         };
         let probed = runtime
-            .block_on(probe(&command, on))
+            .block_on(probe(command, on))
             .map_err(|fault| advised(fault.to_string(), fault.remedy()))?;
         checked.push(CheckedView {
             command: probed.command.to_string(),
+            workforce,
             reached_daemon: probed.reached_daemon,
             direct_connection: matches!(probed.direct_connection, Some(Attempt::Worked)),
             said: probed.said,

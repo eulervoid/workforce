@@ -32,7 +32,7 @@ pub(crate) use origin::run_origin;
 pub(crate) use pull_request::{PullRequests, run_pull_requests};
 pub(crate) use records::SessionRecords;
 pub use resume::{copy_session_record, session_continues, session_model};
-pub(crate) use start::sandboxed_in;
+pub(crate) use start::{Workplace, sandboxed_in};
 pub(crate) use submit::SubmissionChecks;
 pub(crate) use target::{TargetBranches, run_targets};
 
@@ -59,6 +59,7 @@ use wf_store::{AuthorError, ReceiveError};
 use wf_vcs::{GitCli, GitIdentity, VcsError};
 
 use crate::command::CommandError;
+use crate::domains::DomainAnswers;
 use crate::machine_config::{MachineConfig, MachineConfigError, SandboxConfig};
 use crate::sandbox::{ProbeOn, Sandbox, SandboxFault};
 use crate::{Daemon, Loaded, StorageClosed};
@@ -557,6 +558,8 @@ struct Run {
     /// How long only background work may run before the agent is asked about it.
     background_limit: Duration,
     permissions: Arc<dyn Permissions>,
+    /// What answers the sandbox command about domains it does not list, when somebody is asked.
+    domains: Option<Arc<DomainAnswers>>,
     sandbox: Sandbox,
     /// What git in the agent's processes signs with and commits as.
     git_environment: Vec<(String, String)>,
@@ -677,12 +680,13 @@ impl Daemon {
     pub(crate) async fn sandbox_of(
         &self,
         config: &MachineConfig,
+        workforce: WorkforceId,
         agent: &AgentName,
         harness: &HarnessName,
     ) -> Result<Sandbox, SandboxFault> {
         let harness = wf_harness::KnownHarness::from_name(harness.as_str());
         let environment = config.environment_of(agent);
-        self.probed(config.sandbox_of(agent), &environment, harness)
+        self.probed(workforce, config.sandbox_of(agent), &environment, harness)
             .await
     }
 
@@ -690,13 +694,15 @@ impl Daemon {
     pub(crate) async fn sandbox_of_checks(
         &self,
         config: &MachineConfig,
+        workforce: WorkforceId,
     ) -> Result<Sandbox, SandboxFault> {
-        self.probed(config.sandbox.clone(), &config.environment, None)
+        self.probed(workforce, config.sandbox.clone(), &config.environment, None)
             .await
     }
 
     async fn probed(
         &self,
+        workforce: WorkforceId,
         sandbox: Option<SandboxConfig>,
         environment: &crate::machine_config::EnvironmentConfig,
         harness: Option<wf_harness::KnownHarness>,
@@ -710,6 +716,7 @@ impl Daemon {
         let mut environment = environment.clone();
         crate::command::mark_as_daemon_command(&mut environment, &self.launch.data_dir);
         let on = ProbeOn {
+            workforce: Some(workforce),
             data_dir: &self.launch.data_dir,
             socket: &self.launch.socket,
             machine_config: self.launch.machine_config.as_deref(),

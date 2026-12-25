@@ -4,9 +4,9 @@
 use anstyle::Style;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
-use wf_core::id::{HashId, SessionId};
+use wf_core::id::HashId;
 use wf_core::session::{ChangedFile, FileChange};
-use wf_harness::{Decider, Decision, Permission};
+use wf_harness::{Decider, Decision, Domain, Permission};
 use wf_vcs::diff::{Content, DiffLine, FileDiff};
 
 use super::{
@@ -87,6 +87,7 @@ impl Block {
             Block::Call { .. } | Block::Changes { .. } | Block::Subagent { .. } => Spacing::Tool,
             Block::Log(_) => Spacing::Log,
             Block::Continues { .. }
+            | Block::Domain { .. }
             | Block::Prompt { .. }
             | Block::Answer { .. }
             | Block::Plan(_)
@@ -102,6 +103,7 @@ impl Block {
         match self {
             Block::Answer { .. } => Spacing::Header,
             Block::Continues { .. }
+            | Block::Domain { .. }
             | Block::Prompt { .. }
             | Block::Prose { .. }
             | Block::Call { .. }
@@ -126,6 +128,7 @@ impl Block {
             | Block::Subagent { .. }
             | Block::Compaction(_) => true,
             Block::Continues { .. }
+            | Block::Domain { .. }
             | Block::Answer { .. }
             | Block::Prose { .. }
             | Block::Plan(_)
@@ -181,7 +184,11 @@ impl Layout {
     /// The lines of `block`, each ending in a newline; empty when it shows nothing.
     pub fn block(&self, block: &Block) -> RenderedText {
         let text = match block {
-            Block::Continues { session } => self.continues(*session),
+            Block::Continues { session } => self.note(
+                &format!("continues the conversation of session {}", session.short()),
+                theme::text_dimmed(),
+            ),
+            Block::Domain { domain, decision } => self.domain(domain, decision.as_ref()),
             Block::Prompt { by, at, text } => self.prompt(*by, *at, text),
             Block::Answer { at } => self.turn_header(&self.agent, theme::agent().bold(), *at, ""),
             Block::Prose { kind, text, .. } => return self.prose(*kind, text),
@@ -557,14 +564,33 @@ impl Layout {
         }
     }
 
-    fn continues(&self, session: SessionId) -> String {
-        let text = format!("continues the conversation of session {}", session.short());
+    /// Who decided whether the sandbox lets the agent connect to `domain`, and why.
+    fn domain(&self, domain: &Domain, decision: Option<&Decision>) -> String {
+        let Some(decision) = decision else {
+            let text = format!("connection to {domain} refused: nobody decided on it yet");
+            return self.note(&text, theme::text_dimmed());
+        };
+        let (verdict, style) = match decision.permission {
+            Permission::Allow => ("allowed", theme::text_dimmed()),
+            Permission::Deny => ("denied", theme::error()),
+        };
+        let by = decided_by(&decision.by);
+        let reason = match &decision.reason {
+            Some(reason) => format!(": {reason}"),
+            None => String::new(),
+        };
+        let text = format!("connections to {domain} {verdict} by {by}{reason}");
+        self.note(&text, style)
+    }
+
+    /// Something wf says in the transcript.
+    fn note(&self, text: &str, style: Style) -> String {
         let mut out = String::new();
-        for line in self.fit(&text, MARGIN, true) {
+        for line in self.fit(text, MARGIN, true) {
             out.push_str(&format!(
                 "{}{}\n",
                 " ".repeat(MARGIN),
-                self.styled(&line, theme::text_dimmed())
+                self.styled(&line, style)
             ));
         }
         out
@@ -986,14 +1012,7 @@ impl Layout {
         if unweighed && self.verbosity == Verbosity::Abridged {
             return None;
         }
-        let by = match &decision.by {
-            Decider::Principal => "you".to_owned(),
-            Decider::FixedPermissions
-            | Decider::Rules
-            | Decider::Hook { .. }
-            | Decider::Model { .. }
-            | Decider::Agent { .. } => decision.by.to_string(),
-        };
+        let by = decided_by(&decision.by);
         let verb = match decision.permission {
             Permission::Allow => "allowed",
             Permission::Deny => "denied",
@@ -1166,6 +1185,18 @@ fn stop_text(reason: &StopReason) -> (&str, Style) {
     }
 }
 
+/// `decider` as the principal reads it.
+fn decided_by(decider: &Decider) -> String {
+    match decider {
+        Decider::Principal => "you".to_owned(),
+        Decider::FixedPermissions
+        | Decider::Rules
+        | Decider::Hook { .. }
+        | Decider::Model { .. }
+        | Decider::Agent { .. } => decider.to_string(),
+    }
+}
+
 /// How many calls the blocks hold, those of the subagents among them as well.
 fn count_calls(blocks: &[Block]) -> usize {
     blocks
@@ -1174,6 +1205,7 @@ fn count_calls(blocks: &[Block]) -> usize {
             Block::Call { .. } => 1,
             Block::Subagent { blocks, .. } => count_calls(blocks),
             Block::Continues { .. }
+            | Block::Domain { .. }
             | Block::Prompt { .. }
             | Block::Answer { .. }
             | Block::Prose { .. }

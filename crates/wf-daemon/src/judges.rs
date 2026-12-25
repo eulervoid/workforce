@@ -165,15 +165,20 @@ impl WorkforceJudges {
             .join("sandbox")
             .join(format!("judge-{agent}.json"));
         let sandbox = daemon
-            .sandbox_of(&machine_config, agent, &definition.harness)
+            .sandbox_of(&machine_config, self.workforce, agent, &definition.harness)
             .await
             .map_err(|fault| fault.to_string())?;
         let command = crate::runner::sandboxed_in(
             daemon,
             &sandbox,
             &definition.harness,
-            &directory,
-            None,
+            crate::runner::Workplace {
+                workforce: self.workforce,
+                directory: &directory,
+                git_directory: None,
+                // Nobody is asked for a judge, which has nothing to look up.
+                approval_socket: None,
+            },
             &access_file,
             command,
         )
@@ -234,7 +239,8 @@ async fn start_within<W: std::io::Write + Send + 'static>(
 fn prompt(request: &DeciderRequest) -> String {
     let request = serde_json::to_string_pretty(request).unwrap_or_default();
     format!(
-        "You decide whether a coding agent may make a tool call. Do not use any tools yourself: \
+        "You decide whether a coding agent may make a tool call (`tool`) or connect to a host its \
+         sandbox does not list (`domain`). Do not use any tools yourself: \
          read the request below and answer.\n\n\
          The agent works on the item in the request, in its own directory. Follow the guidance \
          in the request when there is one. Allow what is safe and serves the item; deny what is \
