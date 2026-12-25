@@ -424,7 +424,7 @@ impl Workspace {
             TargetStanding::OnlyInCheckout
             | TargetStanding::Ahead { .. }
             | TargetStanding::Same
-            | TargetStanding::Diverged => None,
+            | TargetStanding::Diverged { .. } => None,
         };
         match moved {
             Some(moved) => Some(TargetFollowed::Moved(moved)),
@@ -493,8 +493,13 @@ impl Workspace {
                 MergeMode::Origin { repository, .. } => Some(repository),
             });
         let in_checkout = repositories.is_some_and(|repositories| {
-            let standing =
-                wf_vcs::target_standing(repositories.checkout, &repositories.bare, target.as_str());
+            let chain = self.state().chain_commits(target);
+            let standing = wf_vcs::target_standing(
+                repositories.checkout,
+                &repositories.bare,
+                target.as_str(),
+                &chain,
+            );
             matches!(standing, Ok(Some(_)))
         });
         let (place, remote) = match origin {
@@ -625,6 +630,7 @@ impl Workspace {
             repositories.checkout,
             &repositories.bare,
             target.branch.as_str(),
+            &self.state().chain_commits(target.branch),
         )
         .ok()??;
         let awaited = standing == wf_vcs::TargetStanding::OnlyInCheckout

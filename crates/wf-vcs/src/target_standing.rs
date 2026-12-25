@@ -8,13 +8,14 @@
 //! is never forced, and a fast-forward of the checkout that never touches uncommitted changes.
 //! Diverged branches stay as they are, for the principal to rebase.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use wf_core::session::CommitId;
 
-use crate::agent_repository::read_branch_head;
+use crate::agent_repository::{ALTERNATE_OBJECTS, read_branch_head};
 use crate::bare_repository::target_refspec;
-use crate::git::{receive_pack, spawn};
+use crate::git::{receive_pack, spawn, spawn_with_input};
 use crate::{REMOTE, VcsError};
 
 /// How the checkout's target branch stands against the target in wf's repository.
@@ -29,19 +30,25 @@ pub enum TargetStanding {
     /// wf's repository has `commits` that the checkout lacks, as after merges.
     Behind { commits: usize },
     /// Each has commits the other lacks: a push is refused until the checkout is rebased.
-    Diverged,
+    /// `replaced` is the newest commit of the checkout that a rewrite of the target left out: only
+    /// the commits after it are the principal's own.
+    Diverged { replaced: Option<CommitId> },
 }
 
 /// How the branch `target` of the checkout at `checkout` stands against `target` in the bare
 /// repository at `bare`. `None` when there is nothing to compare: no bare repository yet, or no
 /// branch `target` in the checkout.
 ///
-/// Two git calls when both are at the same commit, and four at most: the comparison runs in
-/// whichever repository has both commits.
+/// `chain` is every commit the target was at, as the log says. One the target no longer has was
+/// rewritten away, where a push that lost was never on the chain.
+///
+/// Two git calls when both are at the same commit, and four at most unless they diverged: the
+/// comparison runs in whichever repository has both commits.
 pub fn target_standing(
     checkout: &Path,
     bare: &Path,
     target: &str,
+    chain: &BTreeSet<CommitId>,
 ) -> Result<Option<TargetStanding>, VcsError> {
     if !bare.join("HEAD").is_file() {
         return Ok(None);
@@ -55,20 +62,52 @@ pub fn target_standing(
     if tip == target_tip {
         return Ok(Some(TargetStanding::Same));
     }
+    let diverged = || {
+        let replaced = replaced_commit(checkout, bare, &tip, &target_tip, chain)?;
+        Ok(Some(TargetStanding::Diverged { replaced }))
+    };
     let both = if has_commit(checkout, &target_tip)? {
         checkout
     } else if has_commit(bare, &tip)? {
         bare
     } else {
-        return Ok(Some(TargetStanding::Diverged));
+        return diverged();
     };
     let (ahead, behind) = ahead_and_behind(both, &tip, &target_tip)?;
     Ok(Some(match (ahead, behind) {
         (0, 0) => TargetStanding::Same,
         (commits, 0) => TargetStanding::Ahead { commits },
         (0, commits) => TargetStanding::Behind { commits },
-        _ => TargetStanding::Diverged,
+        _ => return diverged(),
     }))
+}
+
+/// The newest commit in the history of `tip` that is in that of a commit of `chain` and not in that
+/// of `target_tip`.
+fn replaced_commit(
+    checkout: &Path,
+    bare: &Path,
+    tip: &str,
+    target_tip: &str,
+    chain: &BTreeSet<CommitId>,
+) -> Result<Option<CommitId>, VcsError> {
+    // Neither repository needs to have all of these commits: the checkout may not have fetched
+    // the rewrite, and wf's never saw what the principal did not push.
+    let objects = bare.join("objects").display().to_string();
+    let environment = [(ALTERNATE_OBJECTS, objects.as_str())];
+    let commits_without = |left_out: String| {
+        let args = ["rev-list", "--topo-order", "--ignore-missing", "--stdin"];
+        spawn_with_input(checkout, &environment, args, format!("{tip}\n{left_out}"))?.ok()
+    };
+    let not_in_target = commits_without(format!("^{target_tip}\n"))?;
+    let left_out: String = chain.iter().map(|commit| format!("^{commit}\n")).collect();
+    let own = commits_without(format!("^{target_tip}\n{left_out}"))?;
+    let own: BTreeSet<&str> = own.lines().collect();
+    Ok(not_in_target
+        .lines()
+        .find(|commit| !own.contains(commit))
+        .and_then(|commit| commit.parse().ok())
+        .map(CommitId::Git))
 }
 
 /// Where the branch `target` points in the checkout and in wf's repository, read from the files of
@@ -253,7 +292,7 @@ mod tests {
     }
 
     fn standing(repo: &TestRepository, bare: &Path) -> Option<TargetStanding> {
-        target_standing(&repo.directory(), bare, "main").unwrap()
+        target_standing(&repo.directory(), bare, "main", &BTreeSet::new()).unwrap()
     }
 
     /// Commits on `main` in a clone of `bare` and pushes them, as a merge would move the target.
@@ -364,11 +403,14 @@ mod tests {
             "some fetched, one not"
         );
         commit_in_checkout(&repo, "a.txt");
-        assert_eq!(standing(&repo, &bare), Some(TargetStanding::Diverged));
+        assert_eq!(
+            standing(&repo, &bare),
+            Some(TargetStanding::Diverged { replaced: None })
+        );
         git_in(&repo.directory(), &["fetch", "--quiet", "wf"]);
         assert_eq!(
             standing(&repo, &bare),
-            Some(TargetStanding::Diverged),
+            Some(TargetStanding::Diverged { replaced: None }),
             "whichever repository has both"
         );
     }
@@ -385,7 +427,7 @@ mod tests {
     fn nothing_compares_without_a_bare_repository_or_a_target_branch() {
         let (repo, bare) = checkout_and_bare();
         assert_eq!(
-            target_standing(&repo.directory(), &bare, "trunk").unwrap(),
+            target_standing(&repo.directory(), &bare, "trunk", &BTreeSet::new()).unwrap(),
             None
         );
         let missing = repo.root.path().join("no-git");
@@ -561,7 +603,10 @@ mod tests {
         assert!(fast_forward(&repo, &bare).is_err());
         assert_eq!(tip(&repo.directory(), "main"), checkout);
         assert_eq!(tip(&bare, "main"), bare_tip);
-        assert_eq!(standing(&repo, &bare), Some(TargetStanding::Diverged));
+        assert_eq!(
+            standing(&repo, &bare),
+            Some(TargetStanding::Diverged { replaced: None })
+        );
 
         git_in(&repo.directory(), &["switch", "--quiet", "-c", "own"]);
         assert!(fast_forward(&repo, &bare).is_err(), "nor the branch alone");

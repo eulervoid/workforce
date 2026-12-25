@@ -2167,6 +2167,93 @@ fn run_named_command(checkout: &std::path::Path, text: &str) {
     }
 }
 
+/// A checkout of a machine that did not make the rewrite, with a commit of its own on top of what
+/// the rewrite replaced. The policy's target has a remote-tracking branch, another has none.
+#[test]
+fn the_command_named_after_an_adopted_rewrite_keeps_only_the_checkouts_own_commit() {
+    use wf_core::session::CommitId;
+    use wf_core::testing::{into_target, target_moved};
+    use wf_vcs::testing::{git_in, init_repository};
+
+    /// What the checkout had when the rewrite came.
+    #[derive(Debug, PartialEq)]
+    enum Own {
+        Unpushed,
+        /// Pushed at the same time as the rewrite, which won.
+        LostPush,
+    }
+
+    for (target, own) in [
+        ("main", Own::Unpushed),
+        ("release", Own::Unpushed),
+        ("main", Own::LostPush),
+        ("release", Own::LostPush),
+    ] {
+        let case = format!("{target}, {own:?}");
+        let wf = Sandbox::new();
+        init_repository(&wf.repository);
+        wf.run(&["init", "--name", "demo"]);
+        let git = |args: &[&str]| git_in(&wf.repository, args);
+        if target != "main" {
+            git(&["switch", "--quiet", "-c", target]);
+            wf.add(&["--title", "Fix", "--target", target]);
+        }
+        let (_, workforce) = wf_cli::workspace::require_workforce(&wf.repository).unwrap();
+        let bare = wf_vcs::bare_repository(
+            &wf_daemon::DataDir::new(wf.data.join("workforce")).workforce(&workforce),
+        );
+        let commit = |name: &str| {
+            std::fs::write(wf.repository.join(name), name).unwrap();
+            git(&["add", name]);
+            git(&["commit", "--quiet", "-m", name]);
+            git(&["rev-parse", "HEAD"])
+        };
+        let moved = |to: &str, onto: &str| {
+            let id = |id: &str| CommitId::Git(id.parse().unwrap());
+            wf.author(into_target(target_moved(id(to), id(onto)), target));
+        };
+        let start = git(&["rev-parse", "HEAD"]);
+        let secret = commit("secret.txt");
+        git(&["push", "--quiet", "wf", target]);
+        moved(&secret, &start);
+        let pushed = commit("own.txt");
+
+        let tree = format!("{start}^{{tree}}");
+        let rewritten = git_in(
+            &bare,
+            &["commit-tree", &tree, "-p", &start, "-m", "rewritten"],
+        );
+        moved(&rewritten, &secret);
+        if own == Own::LostPush {
+            git(&["push", "--quiet", "wf", target]);
+            moved(&pushed, &secret);
+        }
+        let reference = format!("refs/heads/{target}");
+        git_in(&bare, &["update-ref", &reference, &rewritten]);
+
+        let status = wf.json(&["status"])["checkout_targets"][0].clone();
+        let status = status.as_str().expect("it diverged").to_string();
+        assert!(status.contains("was rewritten"), "{case}: {status}");
+        let mut named = vec![status];
+        if own == Own::LostPush {
+            let inbox = wf.json(&["inbox"]);
+            assert_eq!(inbox[0]["kind"], "lost_push", "{case}: {inbox}");
+            named.push(inbox[0]["what"].as_str().unwrap().to_string());
+        }
+        for text in named {
+            git(&["reset", "--quiet", "--hard", &pushed]);
+            run_named_command(&wf.repository, &text);
+            assert_eq!(
+                git(&["log", "--format=%s", &format!("{start}..{target}")]),
+                "own.txt\nrewritten",
+                "{case}, after: {text}"
+            );
+            assert!(!wf.repository.join("secret.txt").exists(), "{case}");
+        }
+        git(&["push", "--quiet", "wf", target]);
+    }
+}
+
 /// The push left its commit in the reflog of `wf/main`, where `git pull --rebase` would find it and
 /// leave it out.
 #[test]

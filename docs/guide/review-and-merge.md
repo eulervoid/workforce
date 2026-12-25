@@ -169,6 +169,8 @@ follow each other on their own, where one fast-forwards the other:
   push would be refused. Rebase onto wf's `main`,
   `git switch main && git fetch wf main && git rebase FETCH_HEAD`, then push
   (not with `git pull --rebase`, which can [leave out a commit you pushed](machines.md#the-target-across-devices)).
+  After a [rewrite](machines.md#rewriting-the-target) the command ends in `--onto FETCH_HEAD <commit>`,
+  so that what the rewrite replaced stays out: run the one wf names.
 
 The same goes for every other branch that unfinished tasks have as their target, checked out or not;
 the messages name it: `release/1.2: pushed 1 commit to wf`. Once no unfinished task goes into it, wf

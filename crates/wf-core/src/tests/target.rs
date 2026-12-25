@@ -173,6 +173,21 @@ fn of_two_moves_onto_the_same_tip_the_earliest_wins_on_every_device() {
     assert_eq!(rebased.lost_pushes(principal), []);
 }
 
+/// A push on top of another that lost took both off the chain, so both are to be rebased.
+#[test]
+fn a_lost_push_goes_on_from_the_chain_below_every_lost_move() {
+    let (fixture, mut state, _) = submitted();
+    let principal = fixture.founder.key();
+    for (at, commit_to, onto) in [(4_000, 12, 11), (4_001, 13, 11), (4_002, 14, 13)] {
+        let body = target_moved(commit(commit_to), commit(onto));
+        write(&fixture, &mut state, 0, at, body);
+    }
+    let lost = state.lost_pushes(principal);
+    assert_eq!(lost.len(), 1);
+    assert_eq!(lost[0].commit, commit(14));
+    assert_eq!(state.lost_from(&lost[0]), commit(11));
+}
+
 /// Moves of two branches from the same tip, by two devices at once, are no fork: each branch has a
 /// chain of its own.
 #[test]

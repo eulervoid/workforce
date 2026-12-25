@@ -2007,10 +2007,15 @@ Every move of a target names the branch and the tip it moved from, so every devi
   claims), and it waits for its merge again, which runs on the new tip, checks included.
 * **A lost push** of the principal waits in their inbox (`lost_push`), the latest of each device
   and branch, until a later push from it is on the chain of that branch: rebase onto the target
-  (`git switch <target> && git fetch wf <target> && git rebase FETCH_HEAD`) and push again. Not with
-  `git pull --rebase`: the push left its commit in the reflog of `wf/<target>`, where git finds it as
-  the fork point, takes it for one the upstream dropped and leaves it out. `wf status` names the same
-  command for a checkout that diverged, with `origin` for `wf` in merge mode `origin`. A principal who pulled a merge that later lost finds their next push lost the same way.
+  (`git switch <target> && git fetch wf <target> && git rebase --onto FETCH_HEAD <commit>`, where
+  `<commit>` is the one of the chain the push went on from) and push again. A principal who pulled a merge that later lost finds their next push lost the same way.
+* **A checkout that diverged.** `wf status` and the warnings name `git switch <target> && git fetch
+  wf <target> && git rebase FETCH_HEAD`, with `origin` for `wf` in merge mode `origin`. If the checkout
+  has commits that were on the chain and that the target no longer has, a rewrite replaced them: the
+  command then ends in `git rebase --onto FETCH_HEAD <commit>`, the newest of them, so that they do not
+  come back. A push that lost was never on the chain, so its commits are kept. Neither is
+  `git pull --rebase`, which goes by the reflog of `wf/<target>`: a lost push is in it and would be
+  left out, and a target other than the policy's has none, so what a rewrite replaced would come back.
 * **A rewritten target.** No push rewrites the target, and the daemon never takes a rewrite by
   itself: it cannot tell one from a mistake, nor a rewrite that keeps the older history from a push
   that lost a race. The principal adopts it, `wf target adopt <commit>`

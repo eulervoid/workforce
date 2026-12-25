@@ -51,7 +51,7 @@ pub fn lost_push_notice(state: &State, push: &TargetMove) -> Notice {
             "rebase it onto {target} with `{}`, and push again: another \
              device moved {target} from {} before the push from {}. If it rewrites {target} on \
              purpose, `{}`",
-            upstream.rebase_command(target.as_str()),
+            upstream.rebase_command(target.as_str(), Some(state.lost_from(push))),
             push.onto.short(),
             state.device_name(push.device),
             adopt_command(state, target, push.commit)

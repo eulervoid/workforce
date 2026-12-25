@@ -420,6 +420,23 @@ impl State {
             .collect()
     }
 
+    /// The commit of the chain that `push`, which lost a fork, went on from, below every lost move
+    /// it was made on top of: the commits after it are not in the target.
+    pub fn lost_from(&self, push: &TargetMove) -> CommitId {
+        let on_chain = self.chain_commits(&push.target);
+        let mut from = push;
+        // Each step goes to an earlier move, so this ends also where moves go round in a circle.
+        while !on_chain.contains(&from.onto)
+            && let Some(below) = self
+                .target_moves(&push.target)
+                .filter(|step| step.commit == from.onto && step.stamp < from.stamp)
+                .max_by_key(|step| step.stamp)
+        {
+            from = below;
+        }
+        from.onto
+    }
+
     /// Whether `device` meets the policy's `[merge] requires` with its hardware, so that it may
     /// claim merges and make them.
     pub fn may_merge(&self, device: DeviceKey) -> bool {

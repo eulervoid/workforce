@@ -8,6 +8,7 @@
 use std::path::Path;
 
 use wf_core::policy::MergeMode;
+use wf_core::session::CommitId;
 
 use crate::git::GitCli;
 use crate::{ITEM_BRANCH_PREFIX, VcsError};
@@ -35,16 +36,22 @@ impl Upstream {
         }
     }
 
-    /// The command that rebases `target` of the principal's checkout onto the remote's, keeping
-    /// each commit the remote lacks. Not `git pull --rebase`: once the remote put back a commit
-    /// that was pushed to it, as wf does with a push that lost, the pull finds that commit in the
-    /// reflog of the remote-tracking branch, takes it for one dropped on purpose and leaves it out,
-    /// whatever `rebase.forkPoint` says. A rebase onto `FETCH_HEAD` has no reflog to look in.
+    /// The command that rebases `target` of the principal's checkout onto the remote's. With
+    /// `after`, it takes only the commits after that one along, and leaves out what a rewrite of the
+    /// target replaced; without, each commit the remote lacks.
+    ///
+    /// Not `git pull --rebase`, which decides what to leave out by the reflog of the
+    /// remote-tracking branch: it drops a push that lost, which is in there, and brings back what a
+    /// rewrite replaced where there is no such branch, as for a target other than the policy's.
     ///
     /// It switches to `target` first, as another branch may be checked out when it is run.
-    pub fn rebase_command(self, target: &str) -> String {
+    pub fn rebase_command(self, target: &str, after: Option<CommitId>) -> String {
         let remote = self.remote();
-        format!("git switch {target} && git fetch {remote} {target} && git rebase FETCH_HEAD")
+        let rebase = match after {
+            Some(after) => format!("git rebase --onto FETCH_HEAD {}", after.short()),
+            None => "git rebase FETCH_HEAD".to_string(),
+        };
+        format!("git switch {target} && git fetch {remote} {target} && {rebase}")
     }
 }
 
