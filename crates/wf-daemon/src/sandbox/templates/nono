@@ -28,6 +28,30 @@ keychain=no
 # Silicon; on Linux nothing starts with it on a machine without a GPU.
 gpu=no
 
+# The logins agents only get a placeholder for, where the variable is set: nono puts the real value
+# into `header` of their requests to `host`, in place of {} in `value`, and into those of no other
+# host. Agents can still use the login while they run, but not take it along. If several variables
+# of one host are set, the value of the first here is used for all of them. The value of a variable
+# that is not here is visible to agents.
+logins='[
+  {"variable": "ANTHROPIC_API_KEY", "host": "api.anthropic.com",
+    "header": "x-api-key", "value": "{}", "placeholder": "sk-ant-api03-{}"},
+  {"variable": "CLAUDE_CODE_OAUTH_TOKEN", "host": "api.anthropic.com",
+    "header": "Authorization", "value": "Bearer {}", "placeholder": "sk-ant-oat01-{}"},
+  {"variable": "CODEX_API_KEY", "host": "api.openai.com",
+    "header": "Authorization", "value": "Bearer {}", "placeholder": "sk-{}"},
+  {"variable": "OPENAI_API_KEY", "host": "api.openai.com",
+    "header": "Authorization", "value": "Bearer {}", "placeholder": "sk-{}"},
+  {"variable": "GEMINI_API_KEY", "host": "generativelanguage.googleapis.com",
+    "header": "x-goog-api-key", "value": "{}", "placeholder": "AIza{}"},
+  {"variable": "GOOGLE_GENERATIVE_AI_API_KEY", "host": "generativelanguage.googleapis.com",
+    "header": "x-goog-api-key", "value": "{}", "placeholder": "AIza{}"},
+  {"variable": "MISTRAL_API_KEY", "host": "api.mistral.ai",
+    "header": "Authorization", "value": "Bearer {}", "placeholder": "placeholder-{}"},
+  {"variable": "OPENROUTER_API_KEY", "host": "openrouter.ai",
+    "header": "Authorization", "value": "Bearer {}", "placeholder": "sk-or-v1-{}"}
+]'
+
 # On Linux: `yes` gives agents a localhost and a `/tmp` of their own, with which tests can listen on
 # any port, and hides the sockets of Docker, systemd and the like. Servers on your localhost are then
 # out of reach. It needs user namespaces, which Ubuntu allows only programs with an AppArmor profile.
@@ -56,12 +80,25 @@ mkdir -p -m 700 "$temporary"
 [ -O "$temporary" ] && [ ! -L "$temporary" ] || fail "$temporary is not yours"
 export TMPDIR="$temporary"
 
+# wf tells agents this with their brief.
+export WF_SANDBOX_HINT='You run in a sandbox of nono. When a path or a domain is refused, `nono why --self --path <path> --op read` (or `write`) and `nono why --self --host <host>` say why. You cannot allow it yourself: if you need it, ask your principal.'
+
+# Of the logins that are set, the one nono puts in for each host.
+used=$(printf '%s' "$logins" | jq -c '[group_by(.host)[] | map(select((env[.variable] // "") != "")) | .[:1][]]') ||
+  fail "\`logins\` is not valid"
+# The other variables of these hosts get a placeholder that means nothing: nono replaces the header
+# of every request to the host, whatever is in it.
+for variable in $(printf '%s' "$logins" | jq -r --argjson used "$used" '
+  .[].variable | select((env[.] // "") != "" and (IN($used[].variable) | not))'); do
+  export "$variable=placeholder"
+done
+
 system=$(uname -s)
 profile="${WF_SANDBOX_ACCESS%.json}.nono.json"
 
 # Writes the profile, isolated or not, as `$1` says.
 write_profile() {
-jq --argjson extra "$extra" --arg keychain "$keychain" --arg gpu "$gpu" --arg system "$system" --arg isolate "$1" '
+jq --argjson extra "$extra" --argjson logins "$used" --arg keychain "$keychain" --arg gpu "$gpu" --arg system "$system" --arg isolate "$1" '
   def expanded: if . == "~" or startswith("~/") then env.HOME + .[1:] else . end;
   def covers($path): . as $root | $path == $root or ($path | startswith($root + "/"));
   ($extra.write | map(expanded)) as $extra_write
@@ -101,12 +138,29 @@ jq --argjson extra "$extra" --arg keychain "$keychain" --arg gpu "$gpu" --arg sy
           "files.pythonhosted.org", "crates.io", "static.crates.io", "index.crates.io",
           "proxy.golang.org", "sum.golang.org", "formulae.brew.sh"
         ] + $extra.domains),
-        deny_domain: ["statsig.anthropic.com", "*.sentry.io"]
+        deny_domain: ["statsig.anthropic.com", "*.sentry.io"],
+        # nono sets `<name>_BASE_URL` too. The name is not that of the provider, as a harness with
+        # e.g. ANTHROPIC_BASE_URL takes nono for a gateway and leaves out what only the provider
+        # itself understands. So harnesses connect as always, and nono opens the TLS connection.
+        credentials: [$logins[].variable | ascii_downcase],
+        custom_credentials: ($logins | map({key: (.variable | ascii_downcase), value: {
+          upstream: "https://\(.host)",
+          credential_key: "env://\(.variable)",
+          env_var: .variable,
+          inject_header: .header,
+          credential_format: .value,
+          phantom_format: .placeholder
+        }}) | from_entries)
       }
     }
   | if $system == "Darwin" then
       # Every port of localhost, which tests serve on and connect to.
       .network.open_port = [0]
+      # nono and the daemon have the real value in their environment, which a process could read as
+      # that of any other of yours. It then sees no arguments of other processes either.
+      | if $logins != [] then
+          .unsafe_macos_seatbelt_rules = ["(deny sysctl-read (sysctl-name-prefix \"kern.procargs\"))"]
+        else . end
     else
       # Without it agents connect to every socket of yours, and through that of systemd or Docker
       # have anything run outside, such as a copy of the keys of wf.
