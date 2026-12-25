@@ -154,7 +154,8 @@ An agent added with `--start auto`, or changed from `manual` to `auto`, is added
 one session, unless the machine lists it already. Other edits leave where it runs as it is: an agent
 you took off this machine stays off it until you list it again. A machine runs one session at a time unless you raise
 `--max-sessions`; parked sessions count. `wf status` flags an agent that starts on its own
-but that no machine runs. An agent may run on several machines; which of them takes an item is
+but that no machine runs, and when items are ready but the machines that run the agent are gone, it
+names them and the command that has this machine run it too. An agent may run on several machines; which of them takes an item is
 in [machines.md](machines.md#adding-a-machine).
 
 ## Running a session by hand
