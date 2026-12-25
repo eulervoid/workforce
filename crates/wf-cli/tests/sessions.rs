@@ -29,7 +29,7 @@ mod common;
 use common::terminal::AtTerminal;
 use common::{
     BackgroundDaemon, DaemonLog, HOLDING_SANDBOX, LOG_TAIL, Sandbox, comments, fake_agent, output,
-    short, write_script,
+    short, write_nono,
 };
 
 /// A workforce in a git repository, a daemon, and agents that follow their scripts.
@@ -104,7 +104,9 @@ impl World {
             ]);
             scripts.insert(harness, path);
         }
-        std::fs::write(wf.root.path().join("config.toml"), SANDBOX_OFF).unwrap();
+        let machine_config = machine_config_of(&wf);
+        std::fs::create_dir_all(machine_config.parent().unwrap()).unwrap();
+        std::fs::write(machine_config, SANDBOX_OFF).unwrap();
         WorldSetup {
             wf,
             scripts,
@@ -249,25 +251,31 @@ impl World {
     /// Makes `text` the whole machine config in one step: the daemon reads it at any time, and
     /// one that is emptied first and then written would for a moment have no sandbox.
     fn replace_machine_config(&self, text: &str) {
-        let staged = self.wf.root.path().join("config.toml.staged");
+        let machine_config = machine_config_of(&self.wf);
+        let staged = machine_config.with_extension("staged");
         std::fs::write(&staged, text).unwrap();
-        std::fs::rename(&staged, self.wf.root.path().join("config.toml")).unwrap();
+        std::fs::rename(&staged, machine_config).unwrap();
     }
 
-    /// Runs agents and checks in a sandbox script that first runs `before` and then holds, and
-    /// returns the script.
-    fn sandbox_command(&self, before: &str) -> PathBuf {
-        let script = self.wf.root.path().join("scripts/sandbox");
-        write_script(&script, &format!("{before}{HOLDING_SANDBOX}exec \"$@\"\n"));
+    /// Runs agents and checks in a stand-in for nono that first runs `before` and then holds, with
+    /// `more` in the machine config.
+    fn in_nono(&self, before: &str, more: &str) {
+        write_nono(
+            &self.wf.bin,
+            &format!("{before}{HOLDING_SANDBOX}exec \"$@\"\n"),
+        );
         // The daemon of these tests installs no `wf`, which runs as the probe.
         let bin = self.wf.data.join("workforce/bin");
         std::fs::create_dir_all(&bin).unwrap();
         let _ = std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_wf"), bin.join("wf"));
-        self.replace_machine_config(&format!(
-            "[sandbox]\ncommand = [\"{}\"]\n",
-            script.display()
-        ));
-        script
+        self.replace_machine_config(&format!("[sandbox]\nkind = \"nono\"\n{more}"));
+    }
+
+    /// Writes the nono profile `name` of the principal.
+    fn nono_profile(&self, name: &str, text: &str) {
+        let profiles = self.wf.root.path().join(".config/nono/profiles");
+        std::fs::create_dir_all(&profiles).unwrap();
+        std::fs::write(profiles.join(format!("{name}.json")), text).unwrap();
     }
 
     /// Sets a notify command that appends `kind|item|what` to a file, and returns the file.
@@ -453,6 +461,12 @@ struct WorldSetup {
     log: DaemonLog,
 }
 
+/// The machine config of the daemon, in a directory of its own as anywhere: the whole directory is
+/// kept from agents.
+fn machine_config_of(wf: &Sandbox) -> PathBuf {
+    wf.root.path().join("config/workforce/config.toml")
+}
+
 impl WorldSetup {
     async fn start_daemon(self) -> World {
         let (daemon, shutdown) = start_daemon(
@@ -506,10 +520,11 @@ async fn start_daemon(
             socket: socket.clone(),
             network: Network::Direct,
             harnesses,
-            machine_config: Some(wf.root.path().join("config.toml")),
+            machine_config: Some(machine_config_of(&wf)),
             // A fresh copy of a binary is slow to start the first time on macOS, and the
             // fake agent runs `$WF_BIN`.
             wf_binary: None,
+            machine: wf_nono::Machine::below(wf.root.path(), wf.bin.clone().into()),
             intervals,
         },
         device,
@@ -6507,13 +6522,13 @@ wf work submit
         .await;
 }
 
-/// An operation of an agent that asks for `host` as the sandbox command of its session would, and
+/// An operation of an agent that asks for `host` as the nono of its session would, and
 /// keeps the answer in `<to>` outside its repository.
 fn asks_for_domain(host: &str, to: &std::path::Path) -> String {
     format!(
         "sh curl -sS --http1.1 -H 'X-Nono-Timeout-Secs: 3' --data \
          '{{\"request\":{{\"capability_type\":\"network\",\"host\":\"{host}\",\"port\":443}}}}' \
-         --unix-socket \"$(sed -n 's/.*\"approval_socket\": \"\\(.*\\)\".*/\\1/p' \"$WF_SANDBOX_ACCESS\")\" \
+         --unix-socket \"$(sed -n 's|.*\"unix://\\(.*\\)\".*|\\1|p' \"$FAKE_NONO_PROFILE\")\" \
          http://localhost/ > \"{}\"\n",
         to.display()
     )
@@ -6533,16 +6548,14 @@ async fn a_domain_nobody_decides_on_waits_in_the_inbox_and_the_agent_is_told_the
     );
     let world = World::new(&script).await;
     // An agent that is allowed everything its sandbox allows, as is the default.
-    world.sandbox_command("");
-    let config = world.wf.root.path().join("config.toml");
-    let text = std::fs::read_to_string(&config).unwrap();
-    world.replace_machine_config(&format!(
-            r#"{text}
+    world.in_nono(
+        "",
+        r#"
 [[permissions.decider]]
 kind = "hook"
-command = ["sh", "-c", "grep -q '\"domain\":{{\"host\":\"tracker.example\"' && echo '{{\"permission\":\"deny\",\"reason\":\"no trackers\"}}'"]
-"#
-    ));
+command = ["sh", "-c", "grep -q '\"domain\":{\"host\":\"tracker.example\"' && echo '{\"permission\":\"deny\",\"reason\":\"no trackers\"}'"]
+"#,
+    );
     let item = world.wf.add(&["--title", "Reads docs"]);
     start_session(&world, &item);
     world
@@ -6599,18 +6612,20 @@ command = ["sh", "-c", "grep -q '\"domain\":{{\"host\":\"tracker.example\"' && e
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_that_is_denied_everything_has_no_socket_to_ask_for_domains() {
     let world = World::new("wf work release --note done\n").await;
-    let seen = world.wf.root.path().join("access.json");
-    world.sandbox_command(&format!(
-        "case \"$*\" in *fake-acp-agent*) cp \"$WF_SANDBOX_ACCESS\" \"{}\" ;; esac\n",
+    let seen = world.wf.root.path().join("profile.json");
+    let keep = format!(
+        "case \"$*\" in *fake-acp-agent*) cp \"$profile\" \"{}\" ;; esac\n",
         seen.display()
-    ));
-    let access =
-        || -> Value { serde_json::from_str(&std::fs::read_to_string(&seen).unwrap()).unwrap() };
+    );
+    world.in_nono(&keep, "");
+    let backend = || -> Value {
+        let text = std::fs::read_to_string(&seen).unwrap();
+        let profile: Value = serde_json::from_str(&text).unwrap();
+        profile["network"]["approval_backends"].clone()
+    };
     start_session(&world, &world.wf.add(&["--title", "One"]));
     world.ended_session().await;
-    let workforce = access()["workforce"].as_str().unwrap().to_string();
-    assert!(world.wf.run(&["status"]).contains(&workforce));
-    assert!(access()["approval_socket"].is_string());
+    assert!(backend()["wf"]["url"].is_string());
 
     world
         .wf
@@ -6622,23 +6637,18 @@ async fn an_agent_that_is_denied_everything_has_no_socket_to_ask_for_domains() {
             sessions.len() == 2 && sessions.iter().all(|session| session["status"] != "live")
         })
         .await;
-    assert!(access().get("approval_socket").is_none(), "{}", access());
+    assert_eq!(backend(), Value::Null);
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_sandbox_is_tried_out_again_once_a_file_it_says_it_reads_changed() {
+async fn nono_is_tried_out_again_once_a_profile_changed_and_no_agent_starts_with_a_broken_one() {
     let world = World::new("wf work release --note done\n").await;
-    let root = world.wf.root.path();
-    let (profile, tried) = (root.join("profile"), root.join("tried.txt"));
-    let access = root.join("access.json");
-    world.sandbox_command(&format!(
-        "report=$(sed -n 's/.*\"report_config_files\": \"\\(.*\\)\".*/\\1/p' \"$WF_SANDBOX_ACCESS\")\n\
-         if [ -n \"$report\" ]; then echo \"{profile}\" > \"$report\"; echo tried >> \"{tried}\"; fi\n\
-         case \"$*\" in *fake-acp-agent*) cp \"$WF_SANDBOX_ACCESS\" \"{access}\" ;; esac\n",
-        profile = profile.display(),
-        tried = tried.display(),
-        access = access.display(),
-    ));
+    let tried = world.wf.root.path().join("tried.txt");
+    let count = format!(
+        "case \"$*\" in *probe-inside*) echo tried >> \"{}\" ;; esac\n",
+        tried.display()
+    );
+    world.in_nono(&count, "");
     let runs_a_session = async |number: usize| {
         start_session(
             &world,
@@ -6656,20 +6666,63 @@ async fn a_sandbox_is_tried_out_again_once_a_file_it_says_it_reads_changed() {
     let first = runs_a_session(1).await;
     assert_eq!(runs_a_session(2).await, first, "nothing changed");
     // It was not there before.
-    std::fs::write(&profile, "allow docs.rs").unwrap();
+    world.nono_profile("default", r#"{"extends": "base"}"#);
+    world.nono_profile("base", r#"{"network": {"allow_domain": ["docs.rs"]}}"#);
     let second = runs_a_session(3).await;
     assert!(second > first);
-    std::fs::write(&profile, "allow everything").unwrap();
-    assert!(runs_a_session(4).await > second);
-    let access = std::fs::read_to_string(&access).unwrap();
-    let access: Value = serde_json::from_str(&access).unwrap();
-    let not_written = access["deny"]["write"].as_array().unwrap();
-    assert!(
-        not_written
-            .iter()
-            .any(|path| path == profile.to_str().unwrap()),
-        "{access}"
+    world.nono_profile("base", r#"{"network": {"allow_domain": ["*"]}}"#);
+    let third = runs_a_session(4).await;
+    assert!(third > second);
+
+    world.nono_profile("base", "{\n  \"filesystem\": {\"allow\": [\"~/data\"]}\n}");
+    let item = world.wf.add(&["--title", "Not started"]);
+    let refused = world
+        .wf
+        .fail(&["session", "start", short(&item), "--agent", "coder"]);
+    for said in ["base.json", "filesystem.allow", "~/data"] {
+        assert!(refused.contains(said), "{said}: {refused}");
+    }
+}
+
+/// A stand-in for nono that starts an agent only with the login `the-key` in a file, which it
+/// removes, and not in the environment. It adds a line to `log` for each.
+fn takes_the_login(log: &std::path::Path) -> String {
+    format!(
+        "case \"$*\" in *fake-acp-agent*)
+  file=$(sed -n 's|.*\"credential_key\": \"file://\\(.*\\)\".*|\\1|p' \"$profile\")
+  [ \"$(cat \"$file\")\" = the-key ] || exit 1
+  rm \"$file\"
+  echo \"started with ${{OPENAI_API_KEY-none}}\" >> \"{}\" ;;
+esac
+",
+        log.display()
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_start_of_an_agent_gives_nono_the_login_and_leaves_it_nowhere() {
+    let came_back = CameBack::new(CONTINUE_WITHIN_AN_HOUR).await;
+    let world = &came_back.world;
+    let log = world.wf.root.path().join("started.txt");
+    world.in_nono(
+        &takes_the_login(&log),
+        &format!(
+            "[environment]\nset = {{ OPENAI_API_KEY = \"the-key\" }}\n{CONTINUE_WITHIN_AN_HOUR}"
+        ),
     );
+    // The conversation cannot be opened again, so the harness is started for it, and once more for
+    // a new one.
+    let conversation = came_back.record(&came_back.first)["id"].clone();
+    let script = world.scripts["fake-coder"].to_str().unwrap();
+    std::fs::remove_file(format!("{script}.{}", conversation.as_str().unwrap())).unwrap();
+    let second = came_back.rework("coder").await;
+    came_back.assert_started_afresh(&second);
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap(),
+        "started with none\n".repeat(2)
+    );
+    let logins = world.wf.root.path().join(".local/state/wf-logins");
+    assert_eq!(std::fs::read_dir(logins).unwrap().count(), 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -7880,33 +7933,36 @@ async fn a_check_at_the_merge_runs_in_the_sandbox_of_agents() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn agents_and_checks_run_through_the_sandbox_command_and_an_agent_through_its_own() {
+async fn agents_and_checks_run_in_nono_with_the_profile_of_the_workforce_or_of_the_agent() {
     let world = World::agents(&[("coder", ADD_HELLO), ("other", "say hi\n")]).await;
     let seen = world.wf.root.path().join("seen.txt");
-    // What it runs for: the last word of what is confined, and the directory it is told.
+    // What it runs, where, and what the profile of the principal adds.
     let record = format!(
-        "for last; do :; done\necho \"$1 $last $(grep '\"directory\"' \"$WF_SANDBOX_ACCESS\")\" >> \"{}\"\n",
+        "for last; do :; done\necho \"$1 $last in $PWD: $(grep -o '[a-z]*\\.example' \"$profile\")\" >> \"{}\"\n",
         seen.display()
     );
-    let script = world.sandbox_command(&record);
-    let own = script.with_file_name("own");
-    write_script(
-        &own,
-        &format!(
-            "echo own >> \"{}\"\n{HOLDING_SANDBOX}exec \"$@\"\n",
-            seen.display()
-        ),
+    let status = world.wf(&["status"]);
+    let more = format!(
+        "[sandbox.profiles]\ndefault = \"nobody\"\n{} = \"every\"\n\
+         [agent.other]\nsandbox_profile = \"own\"\n",
+        status["id"].as_str().unwrap()
     );
-    let config = world.wf.root.path().join("config.toml");
-    let text = std::fs::read_to_string(&config).unwrap();
-    world.replace_machine_config(&format!(
-        "{text}\n[agent.other.sandbox]\ncommand = [\"{}\"]\n",
-        own.display()
-    ));
+    for name in ["every", "own"] {
+        let allows = format!(r#"{{"network": {{"allow_domain": ["{name}.example"]}}}}"#);
+        world.nono_profile(name, &allows);
+    }
+    world.in_nono(&record, &more);
     add_checks(
         &world,
         "[[merge.check]]\nname = \"hello\"\nrun = [\"sh\", \"-c\", \"test -f hello.txt\"]\n",
     );
+    let line_with = |what: &str| {
+        let seen = std::fs::read_to_string(&seen).unwrap();
+        seen.lines()
+            .find(|line| line.contains(what))
+            .unwrap_or_else(|| panic!("{what}: {seen}"))
+            .to_string()
+    };
 
     let item = world.wf.add(&["--title", "Add hello"]);
     start_session(&world, &item);
@@ -7914,18 +7970,11 @@ async fn agents_and_checks_run_through_the_sandbox_command_and_an_agent_through_
     world
         .wait("the merge", |world| world.item(&item)["state"] == "done")
         .await;
-    let seen_by_every = std::fs::read_to_string(&seen).unwrap();
-    let agent = seen_by_every
-        .lines()
-        .find(|line| line.contains("fake-acp-agent"))
-        .unwrap_or_else(|| panic!("the agent: {seen_by_every}"));
+    let agent = line_with("fake-acp-agent");
     assert!(agent.contains("/repos/"), "{agent}");
-    let check = seen_by_every
-        .lines()
-        .find(|line| line.contains("test -f hello.txt"))
-        .unwrap_or_else(|| panic!("the check: {seen_by_every}"));
-    assert!(check.contains("/check\""), "{check}");
-    assert!(!seen_by_every.contains("own"), "{seen_by_every}");
+    assert!(agent.ends_with("every.example"), "{agent}");
+    let check = line_with("test -f hello.txt");
+    assert!(check.contains("/check: every.example"), "{check}");
 
     std::fs::write(&seen, "").unwrap();
     let item = world.wf.add(&["--title", "Say hi"]);
@@ -7935,52 +7984,28 @@ async fn agents_and_checks_run_through_the_sandbox_command_and_an_agent_through_
             world.transcript(&item).contains("hi")
         })
         .await;
-    let seen_by_own = std::fs::read_to_string(&seen).unwrap();
-    assert!(
-        seen_by_own.lines().all(|line| line == "own"),
-        "{seen_by_own}"
-    );
+    let own = line_with("fake-acp-agent");
+    assert!(own.ends_with("own.example"), "{own}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn agents_are_told_the_hint_of_the_sandbox_command_they_run_in() {
-    let world = World::agents(&[("coder", "say hi\n"), ("other", "say hi\n")]).await;
-    let hinting = world.sandbox_command("export WF_SANDBOX_HINT='Ask `why` if refused.'\n");
-    let silent = hinting.with_file_name("silent");
-    write_script(&silent, &format!("{HOLDING_SANDBOX}exec \"$@\"\n"));
-    let config = world.wf.root.path().join("config.toml");
-    let text = std::fs::read_to_string(&config).unwrap();
-    std::fs::write(
-        &config,
-        format!(
-            "{text}\n[agent.other.sandbox]\ncommand = [\"{}\"]\n",
-            silent.display()
-        ),
-    )
-    .unwrap();
-
-    // Twice, as the second session starts in a command that was tried out already.
-    for (agent, told) in [("coder", true), ("coder", true), ("other", false)] {
-        let item = world.wf.add(&["--title", "Say hi"]);
-        let started = world.wf(&["session", "start", short(&item), "--agent", agent]);
-        let session = started["session"].as_str().unwrap().to_string();
-        world
-            .wait("the answer", |world| world.transcript(&item).contains("hi"))
-            .await;
-        let transcript = transcript_file(&world, &session);
-        assert_eq!(
-            transcript.contains("Ask `why` if refused."),
-            told,
-            "{agent}"
-        );
-    }
+async fn agents_in_nono_are_told_how_to_find_out_why_something_is_refused() {
+    let world = World::new("say hi\n").await;
+    world.in_nono("", "");
+    let item = world.wf.add(&["--title", "Say hi"]);
+    let session = start_session(&world, &item);
+    world
+        .wait("the answer", |world| world.transcript(&item).contains("hi"))
+        .await;
+    let transcript = transcript_file(&world, &session);
+    assert!(transcript.contains("nono why --self"), "{transcript}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_session_does_not_start_without_a_sandbox_that_holds() {
     let world = World::new("sh touch ran\n").await;
     let item = world.wf.add(&["--title", "Not confined"]);
-    let config = world.wf.root.path().join("config.toml");
+    let config = machine_config_of(&world.wf);
     let start = || {
         world
             .wf
@@ -7991,19 +8016,19 @@ async fn a_session_does_not_start_without_a_sandbox_that_holds() {
     let error = start();
     assert!(error.contains("wf sandbox init"), "{error}");
 
-    let script = world.sandbox_command("");
-    write_script(&script, "exec \"$@\"\n");
+    world.in_nono("", "");
+    write_nono(&world.wf.bin, "exec \"$@\"\n");
     let error = start();
     assert!(error.contains("can read wf's keys"), "{error}");
     assert!(world.sessions().is_empty(), "no session was written");
 
-    world.sandbox_command("");
+    world.in_nono("", "");
     start_session(&world, &item);
     world.ended_session().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_check_that_passed_runs_again_once_the_sandbox_script_was_edited() {
+async fn a_check_that_passed_runs_again_once_a_nono_profile_changed() {
     let world = World::new(ADD_HELLO).await;
     let policy = world.wf.run(&["policy", "show"]);
     let path = world.wf.root.path().join("reviewed-policy.toml");
@@ -8013,7 +8038,7 @@ async fn a_check_that_passed_runs_again_once_the_sandbox_script_was_edited() {
     )
     .unwrap();
     world.wf.run(&["policy", "apply", path.to_str().unwrap()]);
-    world.sandbox_command("");
+    world.in_nono("", "");
     let (check, check_runs) = counted_check(&world, "counted", "true");
     add_checks(&world, &check);
     let submitted = |title: &'static str| {
@@ -8030,7 +8055,7 @@ async fn a_check_that_passed_runs_again_once_the_sandbox_script_was_edited() {
 
     let item = submitted("Unchanged").await;
     assert_eq!(runs(&check_runs), 1);
-    world.sandbox_command("# edited\n");
+    world.nono_profile("default", r#"{"network": {"allow_domain": ["docs.rs"]}}"#);
     world.wf.run(&["review", short(&item), "--approve"]);
     world
         .wait("the merge", |world| world.item(&item)["state"] == "done")

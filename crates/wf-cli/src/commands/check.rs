@@ -5,7 +5,6 @@ use std::time::Duration;
 
 use anyhow::{Context, bail};
 use serde::Serialize;
-use wf_core::id::WorkforceId;
 use wf_core::name::CommandName;
 use wf_core::policy::CheckConfig;
 use wf_daemon::DataDir;
@@ -102,7 +101,7 @@ pub(super) fn check(
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let machine = runtime.block_on(Machine::here(workspace, &directory, scratch.path()))?;
+    let machine = runtime.block_on(Machine::here(workspace, &directory))?;
     let confinement = machine.confinement();
 
     let mut views = Vec::new();
@@ -173,7 +172,6 @@ enum Machine<'a> {
     /// Outside a session: in the sandbox the machine config gives checks, with the environment
     /// of agents, as the daemon runs them before a merge.
     Agents {
-        workforce: WorkforceId,
         directory: &'a Path,
         /// Where git keeps the objects of the checkout, outside of it in a linked worktree.
         git_directory: PathBuf,
@@ -182,19 +180,17 @@ enum Machine<'a> {
         config_path: PathBuf,
         config: Box<MachineConfig>,
         sandbox: Box<Sandbox>,
-        /// Where the access file of the sandbox command is written.
-        access_file: PathBuf,
+        /// Where the profile of nono is written.
+        profile_file: PathBuf,
         /// Where the git config the checks run with is written.
         git_config: PathBuf,
+        /// Holds both: where agents cannot write, as they could change them.
+        _sandbox_files: tempfile::TempDir,
     },
 }
 
 impl<'a> Machine<'a> {
-    async fn here(
-        workspace: &Workspace,
-        directory: &'a Path,
-        scratch: &Path,
-    ) -> anyhow::Result<Self> {
+    async fn here(workspace: &Workspace, directory: &'a Path) -> anyhow::Result<Self> {
         if workspace.session().is_some() {
             return Ok(Machine::Session { directory });
         }
@@ -206,9 +202,9 @@ impl<'a> Machine<'a> {
             None => return Err(fault(SandboxFault::NotSetUp)),
             Some(SandboxConfig::Off) => Sandbox::Off,
             Some(SandboxConfig::External) => Sandbox::External,
-            Some(SandboxConfig::Command(command)) => {
+            Some(SandboxConfig::Nono(sandbox)) => {
                 let on = ProbeOn {
-                    workforce: Some(workspace.workforce()),
+                    machine: &wf_nono::Machine::from_env().context("HOME is not set")?,
                     data_dir: &workspace.data,
                     socket: &socket,
                     machine_config: Some(&config_path),
@@ -217,11 +213,22 @@ impl<'a> Machine<'a> {
                     wf: &std::env::current_exe().context("finding the wf binary")?,
                     internet: false,
                 };
-                Sandbox::Command(probe(command, on).await.map_err(fault)?.command)
+                let profile = sandbox.profile_of(&workspace.workforce());
+                let probed = probe(sandbox.nono, &profile, on).await.map_err(fault)?;
+                Sandbox::Nono(Box::new(probed.nono))
             }
         };
+        let sandbox_directory = workspace
+            .data
+            .workforce(&workspace.workforce())
+            .join("sandbox");
+        std::fs::create_dir_all(&sandbox_directory)
+            .with_context(|| sandbox_directory.display().to_string())?;
+        let sandbox_files = tempfile::Builder::new()
+            .prefix("check-")
+            .tempdir_in(&sandbox_directory)
+            .with_context(|| sandbox_directory.display().to_string())?;
         Ok(Machine::Agents {
-            workforce: workspace.workforce(),
             directory,
             git_directory: wf_vcs::GitCli::open(directory)?
                 .git_directory()
@@ -231,8 +238,9 @@ impl<'a> Machine<'a> {
             config_path,
             config,
             sandbox: Box::new(sandbox),
-            access_file: scratch.join("sandbox").join("check.json"),
-            git_config: scratch.join("check.gitconfig"),
+            profile_file: sandbox_files.path().join("check.json"),
+            git_config: sandbox_files.path().join("check.gitconfig"),
+            _sandbox_files: sandbox_files,
         })
     }
 
@@ -240,7 +248,6 @@ impl<'a> Machine<'a> {
         match self {
             Machine::Session { directory } => Confinement::Session { directory },
             Machine::Agents {
-                workforce,
                 directory,
                 git_directory,
                 socket,
@@ -248,11 +255,11 @@ impl<'a> Machine<'a> {
                 config_path,
                 config,
                 sandbox,
-                access_file,
+                profile_file,
                 git_config,
+                _sandbox_files: _,
             } => Confinement::for_checks(
                 Access {
-                    workforce: Some(*workforce),
                     directory,
                     git_directory: Some(git_directory),
                     read: Vec::new(),
@@ -261,11 +268,10 @@ impl<'a> Machine<'a> {
                     data_dir,
                     machine_config: Some(config_path),
                     harness: None,
-                    report_config_files: None,
                 },
                 sandbox,
                 &config.environment,
-                access_file,
+                profile_file,
                 git_config,
             ),
         }

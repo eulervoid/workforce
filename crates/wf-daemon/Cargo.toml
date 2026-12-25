@@ -18,6 +18,7 @@ wf-net.workspace = true
 wf-vcs.workspace = true
 wf-harness.workspace = true
 wf-scrub.workspace = true
+wf-nono.workspace = true
 regex.workspace = true
 n0-future.workspace = true
 blake3.workspace = true
@@ -37,7 +38,7 @@ nix = { version = "0.32", default-features = false, features = ["signal", "proce
 data-encoding.workspace = true
 rand.workspace = true
 url = { version = "2", features = ["serde"] }
-# What `reqwest` brings anyway, to answer sandbox commands on a socket.
+# What `reqwest` brings anyway, to answer the webhooks of nono on a socket.
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"

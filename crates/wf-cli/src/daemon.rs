@@ -297,6 +297,7 @@ fn run(json: bool, args: DaemonArgs, data: DataDir) -> anyhow::Result<()> {
         harnesses: Default::default(),
         machine_config: MachineConfig::path_from_env(),
         wf_binary: Some(std::env::current_exe().context("finding the wf binary")?),
+        machine: wf_nono::Machine::from_env().context("HOME is not set")?,
         intervals: Default::default(),
     };
     let runtime = tokio::runtime::Builder::new_multi_thread()

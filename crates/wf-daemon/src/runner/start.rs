@@ -16,6 +16,7 @@ use wf_core::policy::AttributionConfig;
 use wf_core::session::{MachineFault, SessionRole};
 use wf_core::state::{AgentDefinition, State};
 use wf_harness::{AcpAgentConfig, Permission, PermissionRequest, Permissions};
+use wf_nono::NonoError;
 use wf_vcs::{GitCli, VcsError, remove_agent_repository, session_directory, task_branch};
 
 use super::drive::run_session;
@@ -25,22 +26,18 @@ use super::{Begin, Continued, Preparation, Run, SessionError, SetUp, Stop, block
 use crate::decide::{AgentContext, Asked, DeciderRequest, Deciding, TaskContext};
 use crate::domains::DomainAnswers;
 use crate::machine_config::{EnvironmentConfig, MachineConfig, PrepareConfig};
-use crate::sandbox::Sandbox;
+use crate::sandbox::{Confined, Sandbox};
 use crate::{Daemon, Loaded};
 
-/// The agent as the session's sandbox runs it. What goes wrong stops the session, so that an agent
-/// never runs unconfined by mistake.
-pub(super) fn sandboxed(
+/// The agent as the session's sandbox runs it, to be started once. What goes wrong stops the session,
+/// so that an agent never runs unconfined by mistake.
+pub(super) fn confined(
     daemon: &Daemon,
     run: &Run,
     approval_socket: Option<&Path>,
     agent: AcpAgentConfig,
-) -> Result<AcpAgentConfig, String> {
-    let access_file = daemon
-        .workforce_directory(run.workforce)
-        .join("sandbox")
-        .join(format!("{}.json", run.session));
-    sandboxed_in(
+) -> Result<Confined, NonoError> {
+    confined_in(
         daemon,
         &run.sandbox,
         &run.harness,
@@ -50,7 +47,8 @@ pub(super) fn sandboxed(
             git_directory: Some(&daemon.bare_repository(run.workforce)),
             approval_socket,
         },
-        &access_file,
+        &run.environment,
+        &run.session.to_string(),
         agent,
     )
 }
@@ -61,20 +59,21 @@ pub(crate) struct Workplace<'a> {
     pub(crate) directory: &'a Path,
     /// Where git in `directory` reads objects from.
     pub(crate) git_directory: Option<&'a Path>,
-    /// Where the sandbox command asks about domains it does not list, when somebody answers.
+    /// Where nono asks about domains that are not listed, when somebody answers.
     pub(crate) approval_socket: Option<&'a Path>,
 }
 
-/// `agent`, which runs `harness`, in `sandbox`, working at `workplace`; what the sandbox command is
-/// told is written to `access_file`.
-pub(crate) fn sandboxed_in(
+/// `agent`, which runs `harness`, in `sandbox`, working at `workplace` with `environment`. `name`
+/// tells its nono profile from those of others in the workforce.
+pub(crate) fn confined_in(
     daemon: &Daemon,
     sandbox: &Sandbox,
     harness: &HarnessName,
     workplace: Workplace<'_>,
-    access_file: &Path,
+    environment: &EnvironmentConfig,
+    name: &str,
     agent: AcpAgentConfig,
-) -> Result<AcpAgentConfig, String> {
+) -> Result<Confined, NonoError> {
     let Workplace {
         workforce,
         directory,
@@ -82,7 +81,6 @@ pub(crate) fn sandboxed_in(
         approval_socket,
     } = workplace;
     let access = crate::sandbox::Access {
-        workforce: Some(workforce),
         directory,
         git_directory,
         read: Vec::new(),
@@ -91,11 +89,12 @@ pub(crate) fn sandboxed_in(
         data_dir: &daemon.launch.data_dir,
         machine_config: daemon.launch.machine_config.as_deref(),
         harness: wf_harness::KnownHarness::from_name(harness.as_str()),
-        report_config_files: None,
     };
-    sandbox
-        .wrap(&access, agent, access_file)
-        .map_err(|error| error.to_string())
+    let profile_file = daemon
+        .workforce_directory(workforce)
+        .join("sandbox")
+        .join(format!("{name}.json"));
+    sandbox.confine(&access, environment, agent, &profile_file)
 }
 
 /// Fails when the git config of `repository`, `<wf>/git`, lacks what work under `attribution` is
@@ -651,14 +650,14 @@ impl Daemon {
         // What an agent is allowed is bounded by its sandbox, and a domain widens that bound, so
         // `allow` does not answer for one.
         let domains = match (&sandbox, autonomy.permissions) {
-            (Sandbox::Command(_), PermissionMode::Allow | PermissionMode::Ask) => {
+            (Sandbox::Nono(_), PermissionMode::Allow | PermissionMode::Ask) => {
                 let deciding = Arc::clone(&deciding);
                 Some(DomainAnswers::new(Box::new(move |domain| {
                     let deciding = Arc::clone(&deciding);
                     Box::pin(async move { deciding.decide_on(Asked::Domain(domain)).await })
                 })))
             }
-            (Sandbox::Command(_), PermissionMode::Deny) | (Sandbox::Off | Sandbox::External, _) => {
+            (Sandbox::Nono(_), PermissionMode::Deny) | (Sandbox::Off | Sandbox::External, _) => {
                 None
             }
         };

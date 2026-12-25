@@ -67,6 +67,7 @@ impl Scene {
                 harnesses: Default::default(),
                 machine_config: Some(machine_config),
                 wf_binary: None,
+                machine: wf_nono::Machine::below(directory.path(), Default::default()),
                 intervals: crate::Intervals {
                     // The other device has no daemon.
                     catch_up: Duration::ZERO,

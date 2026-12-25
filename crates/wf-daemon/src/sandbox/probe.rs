@@ -1,6 +1,6 @@
-//! Tries a sandbox command out before anything is confined by it: a plain process of wf's runs
-//! through it, as an agent would, and tells what it could and could not do. It finds a command
-//! that is not set up right; it does not prove that the sandbox holds.
+//! Tries nono out before anything runs in it: a plain process of wf's runs in it, as an agent would,
+//! and tells what it could and could not do. It finds a nono or a profile that is not set up right;
+//! it does not prove that the sandbox holds.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -10,25 +10,25 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use wf_core::id::WorkforceId;
 use wf_core::name::CommandName;
 use wf_harness::KnownHarness;
+use wf_nono::{ChosenProfile, Fingerprint, Isolation, Nono, NonoConfig};
 
-use super::{Access, HINT_VARIABLE, Sandbox, SandboxCommand, SandboxFault};
+use super::{Access, ProbedNono, Sandbox, SandboxFault};
 use crate::command::{CommandRun, Confinement, Outcome};
 use crate::data_dir::DataDir;
 use crate::domains::ApprovalSocket;
-use crate::machine_config::{EnvironmentConfig, SandboxCommandConfig};
+use crate::machine_config::EnvironmentConfig;
 
 /// How long the probe may take: a sandbox starts in seconds, or hangs.
 const TIMEOUT: Duration = Duration::from_secs(30);
 /// How long the probe waits for a direct connection, which a firewall may let hang.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
-/// How long a command that failed is not tried again while nothing about it changed: what it needs,
-/// such as the program it starts, may be installed meanwhile.
+/// How long a nono that failed is not tried again while nothing about it changed: what it needs of
+/// the machine, such as a profile of AppArmor, may be set up meanwhile.
 const RETRY_FAILED: Duration = Duration::from_secs(20);
-/// What the probe exits with once it is done: neither 0, which a command that loses the exit code
-/// ends with, nor a code a shell or a sandbox fails with.
+/// What the probe exits with once it is done: neither 0, which a sandbox that loses the exit
+/// code ends with, nor a code a shell or a sandbox fails with.
 const EXIT_CODE: u8 = 42;
 /// What the probe writes to its output, a log file as a check's is.
 const OUTPUT: &str = "the output of the sandbox probe";
@@ -40,16 +40,15 @@ const INTERNET: SocketAddr = SocketAddr::V4(std::net::SocketAddrV4::new(
     443,
 ));
 
-/// Where and how a command is tried out: as agents are run on this machine.
+/// Where and how nono is tried out: as agents are run on this machine.
 #[derive(Clone, Copy)]
 pub struct ProbeOn<'a> {
-    /// The workforce it is tried out for: a command may let each reach something else.
-    pub workforce: Option<WorkforceId>,
+    pub machine: &'a wf_nono::Machine,
     pub data_dir: &'a DataDir,
     pub socket: &'a Path,
     pub machine_config: Option<&'a Path>,
     pub environment: &'a EnvironmentConfig,
-    /// The harness the command is to run, whose directory it has to let it write.
+    /// The harness nono is to run, whose directory it has to let it write.
     pub harness: Option<KnownHarness>,
     /// The `wf` that runs as the probe.
     pub wf: &'a Path,
@@ -57,17 +56,17 @@ pub struct ProbeOn<'a> {
     pub internet: bool,
 }
 
-/// A command that passed, and what is only told of it.
+/// A nono that passed, and what is only told of it.
 #[derive(Clone, Debug)]
 pub struct Probed {
-    pub command: SandboxCommand,
+    pub nono: ProbedNono,
+    pub version: wf_nono::Version,
     /// Whether a daemon listened, so that connecting to it was tried.
     pub reached_daemon: bool,
-    /// Whether a connection past any proxy gets out, which a command may allow on purpose; none
-    /// when it was not tried.
+    /// Whether a connection past any proxy gets out; none when it was not tried.
     pub direct_connection: Option<Attempt>,
-    /// What the command said meanwhile, such as what the machine keeps it from.
-    pub said: String,
+    /// What the principal should know although it works, one per line.
+    pub notes: Vec<String>,
 }
 
 /// What came of something the probe tried.
@@ -116,8 +115,6 @@ struct Report {
     other_socket: Attempt,
     secret: Attempt,
     direct_connection: Option<Attempt>,
-    /// What the command tells agents.
-    hint: Option<String>,
 }
 
 impl InsideProbe {
@@ -146,9 +143,6 @@ impl InsideProbe {
             direct_connection: self
                 .internet
                 .then(|| Attempt::of(TcpStream::connect_timeout(&INTERNET, CONNECT_TIMEOUT))),
-            hint: std::env::var(HINT_VARIABLE)
-                .ok()
-                .filter(|hint| !hint.trim().is_empty()),
         };
         let mut output = std::io::stdout();
         let _ = writeln!(output, "{OUTPUT}").and_then(|()| output.flush());
@@ -190,15 +184,96 @@ fn look_at_output() -> std::io::Result<()> {
     std::fs::File::from(output).metadata().map(drop)
 }
 
-/// Runs the probe through the command of `config`, and returns the command once it passed.
-pub async fn probe(config: &SandboxCommandConfig, on: ProbeOn<'_>) -> Result<Probed, SandboxFault> {
-    let command = SandboxCommand::find(config, Vec::new())?;
-    let failed = |what: String| SandboxFault::Command {
-        command: command.to_string(),
-        what,
-    };
+/// Runs the probe in nono as `config` says, with the profile `chosen`, and returns nono once it
+/// passed.
+pub async fn probe(
+    config: NonoConfig,
+    chosen: &ChosenProfile,
+    on: ProbeOn<'_>,
+) -> Result<Probed, SandboxFault> {
+    probe_found(Nono::find(on.machine, config, chosen)?, config, on).await
+}
+
+async fn probe_found(
+    nono: Nono,
+    config: NonoConfig,
+    on: ProbeOn<'_>,
+) -> Result<Probed, SandboxFault> {
+    let asked = nono.clone();
+    let version = tokio::task::spawn_blocking(move || asked.version())
+        .await
+        .map_err(|error| failed(format!("nono did not say its version: {error}")))??;
+    let mut notes = Vec::new();
+    if wf_nono::is_untested(&version) {
+        notes.push(wf_nono::untested_note(&version));
+    }
+    let mut left = config.isolate.to_try().iter().copied();
+    let mut isolation = left.next().unwrap_or(Isolation::Shared);
+    loop {
+        let sandbox = ProbedNono {
+            key: nono.key(&version, isolation)?,
+            nono: nono.clone(),
+            isolation,
+            version: version.clone(),
+        };
+        let problem = match probe_once(&sandbox, on).await {
+            Ok(tried) => {
+                if !tried.said.is_empty() {
+                    notes.push(format!("nono said: {}", tried.said));
+                }
+                return Ok(Probed {
+                    nono: sandbox,
+                    version,
+                    reached_daemon: tried.reached_daemon,
+                    direct_connection: tried.direct_connection,
+                    notes,
+                });
+            }
+            Err(problem) => problem,
+        };
+        match (problem, left.next()) {
+            (Problem::NotRun(_), Some(next)) => {
+                isolation = next;
+                notes.push(
+                    "this machine does not let nono isolate agents, so they share your localhost \
+                     and /tmp, and tests that listen on a free port fail; on Ubuntu, give nono an \
+                     AppArmor profile that allows userns"
+                        .to_string(),
+                );
+            }
+            (Problem::NotRun(fault) | Problem::Fault(fault), _) => return Err(fault),
+        }
+    }
+}
+
+fn failed(what: String) -> SandboxFault {
+    SandboxFault::Nono { what }
+}
+
+/// What came of one run of the probe that passed.
+struct Tried {
+    reached_daemon: bool,
+    direct_connection: Option<Attempt>,
+    said: String,
+}
+
+/// Why one run of the probe did not pass.
+enum Problem {
+    /// nono did not get as far as starting it.
+    NotRun(SandboxFault),
+    Fault(SandboxFault),
+}
+
+impl From<SandboxFault> for Problem {
+    fn from(fault: SandboxFault) -> Self {
+        Self::Fault(fault)
+    }
+}
+
+async fn probe_once(nono: &ProbedNono, on: ProbeOn<'_>) -> Result<Tried, Problem> {
     // In wf's data directory, as the repositories of agents are.
-    let could_not_try = |error: std::io::Error| failed(format!("could not be tried out: {error}"));
+    let could_not_try =
+        |error: std::io::Error| failed(format!("nono could not be tried out: {error}"));
     let scratch = scratch_in(on.data_dir).map_err(could_not_try)?;
     let secret = secret_in(on.data_dir).map_err(could_not_try)?;
     let scratch_path = scratch.path().canonicalize().map_err(could_not_try)?;
@@ -217,17 +292,15 @@ pub async fn probe(config: &SandboxCommandConfig, on: ProbeOn<'_>) -> Result<Pro
     };
     std::fs::create_dir(&inside.directory).map_err(could_not_try)?;
 
-    let sandbox = Sandbox::Command(command.clone());
-    let access_file = scratch_path.join("access").join("probe.json");
+    let sandbox = Sandbox::Nono(Box::new(nono.clone()));
+    let profile_file = scratch_path.join("access").join("probe.json");
     let git_config = scratch_path.join("access").join("probe.gitconfig");
-    let reported = scratch_path.join("access").join("config-files");
-    // As a session has one, so that a command that cannot use it fails here and not at its start.
+    // As a session has one, so that a nono that cannot use it fails here and not at its start.
     let approval_socket = on.harness.and_then(|_| {
         ApprovalSocket::bind(on.socket, &format!("probe-{}", std::process::id())).ok()
     });
     let confinement = Confinement::Agents {
         access: Box::new(Access {
-            workforce: on.workforce,
             directory: &inside.directory,
             git_directory: None,
             read: vec![on.wf.to_path_buf()],
@@ -236,11 +309,10 @@ pub async fn probe(config: &SandboxCommandConfig, on: ProbeOn<'_>) -> Result<Pro
             data_dir: on.data_dir,
             machine_config: on.machine_config,
             harness: on.harness,
-            report_config_files: Some(&reported),
         }),
         sandbox: &sandbox,
         environment: std::borrow::Cow::Borrowed(on.environment),
-        access_file: &access_file,
+        profile_file: &profile_file,
         git_config: &git_config,
     };
     let mut argv = vec![on.wf.to_string_lossy().into_owned()];
@@ -251,7 +323,7 @@ pub async fn probe(config: &SandboxCommandConfig, on: ProbeOn<'_>) -> Result<Pro
         .await
         .map_err(|error| {
             failed(format!(
-                "could not be tried out: {}",
+                "nono could not be tried out: {}",
                 crate::explain(&error)
             ))
         })?;
@@ -262,27 +334,24 @@ pub async fn probe(config: &SandboxCommandConfig, on: ProbeOn<'_>) -> Result<Pro
     let said = run.tail.replace(OUTPUT, "").trim().to_string();
     let problems = problems(report.as_ref(), &run, inside.outside.exists());
     if problems.is_empty() {
-        let (direct_connection, hint) = report
-            .map(|report| (report.direct_connection, report.hint))
-            .unwrap_or_default();
-        return Ok(Probed {
-            command: SandboxCommand {
-                hint,
-                ..SandboxCommand::find(config, config_files_in(&reported))?
-            },
+        return Ok(Tried {
             reached_daemon: inside.socket.is_some(),
-            direct_connection,
+            direct_connection: report.and_then(|report| report.direct_connection),
             said,
         });
     }
-    let mut what = format!("failed the probe: {}", problems.join("; "));
+    let mut what = format!("an agent in nono would not work: {}", problems.join("; "));
     if !said.is_empty() {
-        what = format!("{what}. It said: {said}");
+        what = format!("{what}. nono said: {said}");
     }
-    Err(failed(what))
+    let ran = report.is_some() || run.tail.contains(OUTPUT);
+    Err(match ran {
+        true => Problem::Fault(failed(what)),
+        false => Problem::NotRun(failed(what)),
+    })
 }
 
-/// What is wrong with a command through which the probe ended as `run`, leaving `report` in its
+/// What is wrong with a nono in which the probe ended as `run`, leaving `report` in its
 /// directory; `wrote_outside` says whether its write next to the directory arrived.
 fn problems(report: Option<&Report>, run: &CommandRun, wrote_outside: bool) -> Vec<String> {
     let mut problems = Vec::new();
@@ -338,16 +407,6 @@ fn problems(report: Option<&Report>, run: &CommandRun, wrote_outside: bool) -> V
     problems
 }
 
-/// The files the command named in `reported`; none when it wrote nothing there.
-fn config_files_in(reported: &Path) -> Vec<PathBuf> {
-    std::fs::read_to_string(reported)
-        .unwrap_or_default()
-        .lines()
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .collect()
-}
-
 /// A directory for one probe in wf's data directory, removed with it.
 fn scratch_in(data_dir: &DataDir) -> std::io::Result<tempfile::TempDir> {
     std::fs::create_dir_all(data_dir.root())?;
@@ -399,99 +458,74 @@ fn secret_in(data_dir: &DataDir) -> std::io::Result<tempfile::NamedTempFile> {
     Ok(secret)
 }
 
-/// What a command was tried out with, so that it is tried again when that changed. What else it
-/// gets access to stays the same while the daemon runs.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct Tried {
-    words: Vec<String>,
-    harness: Option<&'static str>,
-    workforce: Option<WorkforceId>,
-}
+/// What nono was tried out with, so that it is tried again when that changed. What else it gets
+/// access to stays the same while the daemon runs.
+type TriedWith = (ChosenProfile, Option<&'static str>);
 
-/// What came of the last probe of a command.
+/// What came of the last probe.
 #[derive(Clone, Debug)]
-enum Last {
-    Passed(SandboxCommand),
-    /// With the hash of the command as it was, unless it was not even found.
-    Failed {
-        contents: Option<blake3::Hash>,
-        fault: SandboxFault,
-        at: Instant,
-    },
+struct Last {
+    /// Of nono as it was.
+    fingerprint: Fingerprint,
+    result: Result<ProbedNono, SandboxFault>,
+    at: Instant,
 }
 
-/// The sandbox commands this daemon tried out.
+impl Last {
+    /// Whether it says something about a nono with `fingerprint`. One that failed is tried again
+    /// after [`RETRY_FAILED`].
+    fn holds(&self, fingerprint: &Fingerprint) -> bool {
+        self.fingerprint == *fingerprint
+            && (self.result.is_ok() || self.at.elapsed() < RETRY_FAILED)
+    }
+}
+
+/// What this daemon tried out.
 #[derive(Default)]
 pub(crate) struct Probes {
-    last: tokio::sync::Mutex<BTreeMap<Tried, Last>>,
+    last: tokio::sync::Mutex<BTreeMap<TriedWith, Last>>,
 }
 
 impl Probes {
-    /// The command of `config`, tried out unless it passed as it is now already. One that failed
-    /// is tried again once it changed, or after [`RETRY_FAILED`].
+    /// nono as `config` says, with the profile `chosen`, tried out unless it passed as it is now
+    /// already.
     pub(crate) async fn passed(
         &self,
-        config: &SandboxCommandConfig,
+        config: NonoConfig,
+        chosen: &ChosenProfile,
         on: ProbeOn<'_>,
-    ) -> Result<SandboxCommand, SandboxFault> {
-        let tried = Tried {
-            words: config.command.clone(),
-            harness: on.harness.map(KnownHarness::name),
-            workforce: on.workforce,
-        };
+    ) -> Result<ProbedNono, SandboxFault> {
+        let tried_with = (chosen.clone(), on.harness.map(KnownHarness::name));
         // Held while it runs, so that sessions that start at once wait for one probe.
         let mut last = self.last.lock().await;
-        let config_files = match last.get(&tried) {
-            Some(Last::Passed(command)) => command.config_files.clone(),
-            Some(Last::Failed { .. }) | None => Vec::new(),
-        };
-        let now = SandboxCommand::find(config, config_files);
-        match (last.get(&tried), &now) {
-            (Some(Last::Passed(command)), Ok(now)) if command.contents == now.contents => {
-                return Ok(command.clone());
-            }
-            (
-                Some(Last::Failed {
-                    contents: Some(contents),
-                    fault,
-                    at,
-                }),
-                Ok(now),
-            ) if *contents == now.contents && at.elapsed() < RETRY_FAILED => {
-                return Err(fault.clone());
-            }
-            _ => {}
+        let nono = Nono::find(on.machine, config, chosen)?;
+        let fingerprint = nono.fingerprint()?;
+        if let Some(last) = last.get(&tried_with)
+            && last.holds(&fingerprint)
+        {
+            return last.result.clone();
         }
-        let result = match &now {
-            Ok(_) => probe(config, on).await,
-            Err(fault) => Err(fault.clone()),
-        };
-        let (outcome, result) = match result {
-            Ok(probed) => {
-                tracing::info!(
-                    "the sandbox command `{}` passed the probe{}",
-                    probed.command,
-                    match &probed.direct_connection {
-                        Some(Attempt::Worked) => "; a connection past any proxy gets out",
-                        Some(Attempt::Failed(_)) => "; no connection past any proxy gets out",
-                        None => "",
-                    }
-                );
-                if !probed.said.is_empty() {
-                    tracing::info!("the sandbox command said: {}", probed.said);
+        let result = probe_found(nono, config, on).await.map(|probed| {
+            tracing::info!(
+                "nono {} passed the probe{}",
+                probed.version,
+                match &probed.direct_connection {
+                    Some(Attempt::Worked) => "; a connection past any proxy gets out",
+                    Some(Attempt::Failed(_)) => "; no connection past any proxy gets out",
+                    None => "",
                 }
-                (Last::Passed(probed.command.clone()), Ok(probed.command))
+            );
+            for note in &probed.notes {
+                tracing::info!("sandbox: {note}");
             }
-            Err(fault) => (
-                Last::Failed {
-                    contents: now.ok().map(|command| command.contents),
-                    fault: fault.clone(),
-                    at: Instant::now(),
-                },
-                Err(fault),
-            ),
+            probed.nono
+        });
+        let tried = Last {
+            fingerprint,
+            result: result.clone(),
+            at: Instant::now(),
         };
-        last.insert(tried, outcome);
+        last.insert(tried_with, tried);
         result
     }
 }

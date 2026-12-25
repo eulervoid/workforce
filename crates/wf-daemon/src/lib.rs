@@ -160,6 +160,8 @@ pub struct Launch {
     /// change what running agents call. `None` leaves `PATH` as it is.
     pub wf_binary: Option<PathBuf>,
     pub intervals: Intervals,
+    /// Where nono, its profiles and the logins it is given are.
+    pub machine: wf_nono::Machine,
 }
 
 /// How often the daemon looks for what happens on this machine without anything telling it. What
@@ -1180,6 +1182,7 @@ mod tests {
                 harnesses: Default::default(),
                 machine_config: None,
                 wf_binary: None,
+                machine: wf_nono::Machine::below(directory.path(), Default::default()),
                 intervals: Intervals::default(),
             },
             fixture.devices[0].clone(),

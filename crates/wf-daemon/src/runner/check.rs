@@ -291,7 +291,7 @@ impl Daemon {
         };
         let sandbox = &self.sandbox_of_checks(&config, workforce).await?;
         let directory = self.workforce_directory(workforce);
-        let (worktree, access_file, git_config, logs) = (
+        let (worktree, profile_file, git_config, logs) = (
             self.launch.data_dir.check_worktree(&workforce),
             directory.join("sandbox").join("check.json"),
             directory.join("sandbox").join("check.gitconfig"),
@@ -318,7 +318,6 @@ impl Daemon {
                 git: &git,
                 confinement: Confinement::for_checks(
                     crate::sandbox::Access {
-                        workforce: Some(workforce),
                         directory: &worktree,
                         git_directory: Some(git.git_directory()),
                         read: Vec::new(),
@@ -327,11 +326,10 @@ impl Daemon {
                         data_dir: &self.launch.data_dir,
                         machine_config: self.launch.machine_config.as_deref(),
                         harness: None,
-                        report_config_files: None,
                     },
                     sandbox,
                     &environment,
-                    &access_file,
+                    &profile_file,
                     &git_config,
                 ),
                 logs: &logs,

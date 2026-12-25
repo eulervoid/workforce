@@ -91,6 +91,7 @@ impl Machine {
                 machine_config: Some(wf.root.path().join("config.toml")),
                 // The bridge `git fetch` runs over `wf/git/1`.
                 wf_binary: Some(PathBuf::from(env!("CARGO_BIN_EXE_wf"))),
+                machine: wf_nono::Machine::below(wf.root.path(), Default::default()),
                 intervals: Default::default(),
             },
             device,

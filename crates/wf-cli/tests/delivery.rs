@@ -92,6 +92,7 @@ impl Device {
                 harnesses,
                 machine_config: Some(machine_config),
                 wf_binary: Some(PathBuf::from(env!("CARGO_BIN_EXE_wf"))),
+                machine: wf_nono::Machine::below(directory.path(), Default::default()),
                 intervals: wf_daemon::Intervals {
                     // The devices find each other only later.
                     catch_up: Duration::ZERO,

@@ -12,10 +12,12 @@ use std::time::Duration;
 use wf_core::name::CommandName;
 use wf_core::session::{CommitId, GitOid};
 use wf_harness::AcpAgentConfig;
+use wf_nono::NonoError;
 use wf_vcs::{GitCli, VcsError};
 
 use crate::DataDir;
 use crate::machine_config::EnvironmentConfig;
+use crate::sandbox::Confined;
 pub use crate::sandbox::{Access, Sandbox};
 
 /// How many lines of the end of the output a run returns.
@@ -49,8 +51,8 @@ pub enum Confinement<'a> {
         access: Box<Access<'a>>,
         sandbox: &'a Sandbox,
         environment: Cow<'a, EnvironmentConfig>,
-        /// Where the access file of the sandbox command is written.
-        access_file: &'a Path,
+        /// Where the profile of nono is written.
+        profile_file: &'a Path,
         /// Where the git config the command runs with is written: see [`wf_vcs::config::write_unsigned_global_config`].
         git_config: &'a Path,
     },
@@ -66,7 +68,7 @@ impl<'a> Confinement<'a> {
         access: Access<'a>,
         sandbox: &'a Sandbox,
         environment: &'a EnvironmentConfig,
-        access_file: &'a Path,
+        profile_file: &'a Path,
         git_config: &'a Path,
     ) -> Self {
         let mut environment = environment.clone();
@@ -76,7 +78,7 @@ impl<'a> Confinement<'a> {
             access: Box::new(access),
             sandbox,
             environment: Cow::Owned(environment),
-            access_file,
+            profile_file,
             git_config,
         }
     }
@@ -113,6 +115,8 @@ pub enum CommandError {
         #[source]
         source: std::io::Error,
     },
+    #[error("cannot be run in the sandbox: {0}")]
+    Sandbox(NonoError),
     #[error("a background task did not finish")]
     Task(#[source] tokio::task::JoinError),
 }
@@ -193,7 +197,7 @@ impl Confinement<'_> {
         let errors = output.try_clone().map_err(io_error)?;
         // Set on the command, not on the process that starts it: the daemon may carry a mark of
         // its own, as one started by a check does, which confining it removes.
-        let command = self.confined(
+        let Confined { command, logins } = self.confined(
             AcpAgentConfig::new(program)
                 .args(arguments.iter().cloned())
                 .envs(owner.mark.variables()),
@@ -216,10 +220,7 @@ impl Confinement<'_> {
             // The session's variables, its token among them, would let the command act as the
             // session; outside a session the agents' environment leaves them out already.
             for name in crate::environment::daemon_variables() {
-                // That it runs in a sandbox stays true.
-                if name.starts_with(SESSION_VARIABLES_PREFIX)
-                    && name != crate::sandbox::ACCESS_VARIABLE
-                {
+                if name.starts_with(SESSION_VARIABLES_PREFIX) {
                     process.env_remove(name);
                 }
             }
@@ -247,6 +248,7 @@ impl Confinement<'_> {
             }
             Err(_) => Outcome::TimedOut,
         };
+        drop(logins);
         let stopped = running.stop().await;
         if stopped.running > 0 {
             tracing::warn!(
@@ -268,20 +270,19 @@ impl Confinement<'_> {
 
     /// `command` in the sandbox, with the environment it is confined to, and with the git config
     /// of [`wf_vcs::config::write_unsigned_global_config`]. Its output goes to `log`.
-    fn confined(
-        &self,
-        command: AcpAgentConfig,
-        log: &Path,
-    ) -> Result<AcpAgentConfig, CommandError> {
+    fn confined(&self, command: AcpAgentConfig, log: &Path) -> Result<Confined, CommandError> {
         let Confinement::Agents {
             access,
             sandbox,
             environment,
-            access_file,
+            profile_file,
             git_config: git_config_path,
         } = self
         else {
-            return Ok(command);
+            return Ok(Confined {
+                command,
+                logins: None,
+            });
         };
         let io_error = |source| CommandError::Io {
             path: git_config_path.to_path_buf(),
@@ -292,22 +293,14 @@ impl Confinement<'_> {
         // A program looks at what its output goes to, and git reads its config.
         read.extend([log.to_path_buf(), git_config_path.to_path_buf()]);
         let access = Access { read, ..**access };
-        let command = sandbox
-            .wrap(&access, command, access_file)
-            .map_err(|source| CommandError::Io {
-                path: access_file.to_path_buf(),
-                source,
-            })?;
         let mut environment = environment.clone().into_owned();
         environment.set.insert(
             wf_vcs::config::GLOBAL_CONFIG_VARIABLE.to_string(),
             git_config_path.to_string_lossy().into_owned(),
         );
-        Ok(crate::environment::confine(
-            command,
-            &environment,
-            crate::environment::daemon_variables(),
-        ))
+        sandbox
+            .confine(&access, &environment, command, profile_file)
+            .map_err(CommandError::Sandbox)
     }
 }
 
@@ -425,7 +418,7 @@ mod tests {
             argv: &[&str],
             timeout: Duration,
         ) -> CommandRun {
-            let (worktree, logs, access_file, git_config) = (
+            let (worktree, logs, profile_file, git_config) = (
                 self.path("check"),
                 self.path("logs"),
                 self.path("check.json"),
@@ -436,7 +429,6 @@ mod tests {
                 git: &self.repository.git,
                 confinement: Confinement::for_checks(
                     Access {
-                        workforce: None,
                         directory: &worktree,
                         git_directory: None,
                         read: Vec::new(),
@@ -445,11 +437,10 @@ mod tests {
                         data_dir: &data_dir,
                         machine_config: None,
                         harness: None,
-                        report_config_files: None,
                     },
                     sandbox,
                     environment,
-                    &access_file,
+                    &profile_file,
                     &git_config,
                 ),
                 logs: &logs,

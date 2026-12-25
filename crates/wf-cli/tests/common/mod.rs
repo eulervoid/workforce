@@ -513,7 +513,27 @@ pub const HOLDING_SANDBOX: &str = r#"for word do
 done
 "#;
 
-/// Writes the shell script `text` at `path`, for `[sandbox] command`.
+/// Writes a stand-in for nono to `directory`: it says its version, and what it is to run it hands to
+/// the shell script `text`, with the profile it got in `$profile`. That stays in the environment as
+/// `FAKE_NONO_PROFILE`, for agents that look at it.
+pub fn write_nono(directory: &std::path::Path, text: &str) {
+    let script = format!(
+        r#"if [ "$1" = --version ]; then echo "nono 0.84.0"; exit; fi
+while [ "$1" != -- ]; do
+  [ "$1" != --profile ] || profile=$2
+  shift
+done
+shift
+export FAKE_NONO_PROFILE="$profile"
+{text}"#
+    );
+    // In one step, as the daemon may run it at any time.
+    let staged = directory.join("nono.staged");
+    write_script(&staged, &script);
+    std::fs::rename(staged, directory.join("nono")).unwrap();
+}
+
+/// Writes the shell script `text` at `path`.
 pub fn write_script(path: &std::path::Path, text: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, format!("#!/bin/sh\n{text}")).unwrap();

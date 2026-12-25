@@ -9,13 +9,15 @@ use std::time::Duration;
 use bytesize::ByteSize;
 use regex::Regex;
 use serde::Deserialize;
+use toml::Spanned;
 use url::Url;
 use wf_core::continuation::ContinueWithin;
-use wf_core::id::{HashId, ItemId};
+use wf_core::id::{HashId, ItemId, WorkforceId};
 use wf_core::inbox::InboxKind;
 use wf_core::name::{AgentName, HarnessName};
 use wf_core::policy::CheckConfig;
 use wf_harness::{Decider, KnownHarness, Protocol};
+use wf_nono::{ChosenProfile, IsolateConfig, NonoConfig, ProfileName};
 use wf_scrub::KnownValue;
 use wf_vcs::CommitSigning;
 
@@ -267,8 +269,8 @@ pub struct EnvironmentConfig {
 pub struct AgentConfig {
     #[serde(default)]
     pub environment: EnvironmentConfig,
-    /// The command that confines this agent, in place of `[sandbox]`.
-    pub sandbox: Option<SandboxCommandConfig>,
+    /// The nono profile of its sandbox, in place of that of the workforce.
+    pub sandbox_profile: Option<Spanned<ProfileName>>,
 }
 
 /// How the principal is told that something new waits on them.
@@ -379,12 +381,12 @@ impl AgentSigningConfig {
     }
 }
 
-/// How agents, judges, the prepare command and checks are confined on this machine.
+/// How agents, judges, the prepare command and checks are confined on this machine: `[sandbox]`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "SandboxTable")]
 pub enum SandboxConfig {
-    /// They are started by a command of the principal's.
-    Command(SandboxCommandConfig),
+    /// They run in nono.
+    Nono(NonoSandboxConfig),
     /// They run with the privileges of the daemon, so an agent that is allowed everything is
     /// asked instead.
     Off,
@@ -393,28 +395,67 @@ pub enum SandboxConfig {
     External,
 }
 
-/// A command wf puts in front of what it confines. wf says what that needs in a file
-/// ([`crate::sandbox::AccessFile`]); the command decides how to enforce it.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SandboxCommandConfig {
-    /// The program and its arguments, run without a shell, with what is confined appended. `~`
-    /// and `$NAME` are expanded as the values of `[environment.set]`.
-    pub command: Vec<String>,
+/// What `[sandbox]` says of nono.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NonoSandboxConfig {
+    pub nono: NonoConfig,
+    /// `[sandbox.profiles]`: what the agents and checks of a workforce may reach on top.
+    profiles: BTreeMap<ProfileOf, ProfileName>,
 }
 
-/// `[sandbox]` as it is written. Read as a plain struct rather than as an untagged enum, so that
-/// an unknown key is refused by its name and line.
+/// Whose profile an entry of `[sandbox.profiles]` names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(try_from = "String")]
+enum ProfileOf {
+    /// `default`: of every workforce that has no entry of its own.
+    Default,
+    Workforce(WorkforceId),
+}
+
+impl TryFrom<String> for ProfileOf {
+    type Error = String;
+
+    fn try_from(key: String) -> Result<Self, String> {
+        match key.as_str() {
+            "default" => Ok(Self::Default),
+            _ => key.parse().map(Self::Workforce).map_err(|_| {
+                format!(
+                    "`{key}` is neither `default` nor the id of a workforce, which `wf status` shows"
+                )
+            }),
+        }
+    }
+}
+
+impl std::fmt::Display for ProfileOf {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Default => formatter.write_str("sandbox.profiles.default"),
+            Self::Workforce(workforce) => {
+                write!(formatter, "sandbox.profiles.{}", workforce.to_base32())
+            }
+        }
+    }
+}
+
+/// `[sandbox]` as it is written. Read as a plain struct rather than as an enum tagged by `kind`, so
+/// that an unknown key is refused by its name and line.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SandboxTable {
-    command: Option<Vec<String>>,
-    kind: Option<SandboxKind>,
+    kind: SandboxKind,
+    login_proxy: Option<bool>,
+    gpu: Option<bool>,
+    keychain: Option<bool>,
+    local_udp: Option<bool>,
+    isolate: Option<IsolateConfig>,
+    profiles: Option<BTreeMap<ProfileOf, ProfileName>>,
 }
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum SandboxKind {
+    Nono,
     Off,
     External,
 }
@@ -423,18 +464,96 @@ impl TryFrom<SandboxTable> for SandboxConfig {
     type Error = String;
 
     fn try_from(table: SandboxTable) -> Result<Self, String> {
-        match (table.command, table.kind) {
-            (Some(command), None) => Ok(SandboxConfig::Command(SandboxCommandConfig { command })),
-            (None, Some(SandboxKind::Off)) => Ok(SandboxConfig::Off),
-            (None, Some(SandboxKind::External)) => Ok(SandboxConfig::External),
-            (Some(_), Some(_)) => Err(
-                "`command` runs agents in a sandbox and `kind` without one: give only one of them"
-                    .to_string(),
-            ),
-            (None, None) => Err(
-                "`[sandbox]` needs a `command`, or `kind = \"off\"` or `\"external\"`".to_string(),
-            ),
+        let SandboxTable {
+            kind,
+            login_proxy,
+            gpu,
+            keychain,
+            local_udp,
+            isolate,
+            profiles,
+        } = table;
+        let (config, name) = match kind {
+            SandboxKind::Nono => {
+                let default = NonoConfig::default();
+                return Ok(SandboxConfig::Nono(NonoSandboxConfig {
+                    nono: NonoConfig {
+                        login_proxy: login_proxy.unwrap_or(default.login_proxy),
+                        gpu: gpu.unwrap_or(default.gpu),
+                        keychain: keychain.unwrap_or(default.keychain),
+                        local_udp: local_udp.unwrap_or(default.local_udp),
+                        isolate: isolate.unwrap_or(default.isolate),
+                    },
+                    profiles: profiles.unwrap_or_default(),
+                }));
+            }
+            SandboxKind::Off => (SandboxConfig::Off, "off"),
+            SandboxKind::External => (SandboxConfig::External, "external"),
+        };
+        let given = [
+            ("login_proxy", login_proxy.is_some()),
+            ("gpu", gpu.is_some()),
+            ("keychain", keychain.is_some()),
+            ("local_udp", local_udp.is_some()),
+            ("isolate", isolate.is_some()),
+            ("profiles", profiles.is_some()),
+        ];
+        match given.into_iter().find(|(_, given)| *given) {
+            Some((key, _)) => Err(format!(
+                "`{key}` is only for `kind = \"nono\"`, and `kind = \"{name}\"` runs agents \
+                 without it"
+            )),
+            None => Ok(config),
         }
+    }
+}
+
+/// The keys of the time when a command of the principal's confined agents, which say what to do in
+/// place of that they are not known.
+mod gone {
+    use serde::de::{Deserialize, Deserializer, Error, IgnoredAny};
+
+    const SANDBOX: &str = "`command` is gone, as wf runs nono itself: `wf sandbox init` writes \
+        `kind = \"nono\"` in its place, and the changelog says which key each switch of the script \
+        became";
+    const AGENT: &str = "an agent has no `sandbox` of its own any more: `sandbox_profile` names a \
+        nono profile for it";
+
+    #[derive(serde::Deserialize)]
+    struct Config {
+        #[serde(default, rename = "sandbox")]
+        _sandbox: Sandbox,
+        #[serde(default, rename = "agent")]
+        _agents: std::collections::BTreeMap<String, Agent>,
+    }
+
+    #[derive(Default, serde::Deserialize)]
+    struct Sandbox {
+        #[serde(default, rename = "command", deserialize_with = "command")]
+        _command: (),
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Agent {
+        #[serde(default, rename = "sandbox", deserialize_with = "sandbox")]
+        _sandbox: (),
+    }
+
+    fn command<'de, D: Deserializer<'de>>(value: D) -> Result<(), D::Error> {
+        IgnoredAny::deserialize(value)?;
+        Err(D::Error::custom(SANDBOX))
+    }
+
+    fn sandbox<'de, D: Deserializer<'de>>(value: D) -> Result<(), D::Error> {
+        IgnoredAny::deserialize(value)?;
+        Err(D::Error::custom(AGENT))
+    }
+
+    /// What is wrong with a config that has one of these keys.
+    pub(super) fn error_in(text: &str) -> Option<toml::de::Error> {
+        toml::from_str::<Config>(text)
+            .err()
+            .filter(|error| [SANDBOX, AGENT].contains(&error.message()))
     }
 }
 
@@ -661,8 +780,13 @@ impl MachineConfig {
         Self::parse(&text).map_err(|error| match error {
             ParseError::Toml(error) => MachineConfigError::Parse {
                 path: path.to_path_buf(),
-                line: line_of(&text, &error),
+                line: line_of(&text, error.span().map_or(0, |span| span.start)),
                 problem: error.message().to_string(),
+            },
+            ParseError::At { start, problem } => MachineConfigError::Parse {
+                path: path.to_path_buf(),
+                line: line_of(&text, start),
+                problem,
             },
             ParseError::Invalid(problem) => MachineConfigError::Invalid {
                 path: path.to_path_buf(),
@@ -675,10 +799,10 @@ impl MachineConfig {
         Self::parse_in(text, &|name| std::env::var(name).ok())
     }
 
-    /// Parses `text`, expanding the variables of `[environment.set]` and the sandbox commands
-    /// from `variable`.
+    /// Parses `text`, expanding the variables of `[environment.set]` from `variable`.
     fn parse_in(text: &str, variable: &dyn Fn(&str) -> Option<String>) -> Result<Self, ParseError> {
-        let mut config: MachineConfig = toml::from_str(text).map_err(ParseError::Toml)?;
+        let mut config: MachineConfig = toml::from_str(text)
+            .map_err(|error| ParseError::Toml(gone::error_in(text).unwrap_or(error)))?;
         for decider in &config.permissions.deciders {
             decider.check().map_err(ParseError::Invalid)?;
         }
@@ -719,13 +843,18 @@ impl MachineConfig {
             })?;
         }
         config.environment.expand(variable)?;
-        if let Some(SandboxConfig::Command(sandbox)) = &mut config.sandbox {
-            sandbox.expand("[sandbox]", variable)?;
-        }
-        for (agent, agent_config) in &mut config.agents {
+        for agent_config in config.agents.values_mut() {
             agent_config.environment.expand(variable)?;
-            if let Some(sandbox) = &mut agent_config.sandbox {
-                sandbox.expand(&format!("[agent.{agent}.sandbox]"), variable)?;
+            match (&config.sandbox, &agent_config.sandbox_profile) {
+                (Some(SandboxConfig::Off | SandboxConfig::External), Some(profile)) => {
+                    return Err(ParseError::At {
+                        start: profile.span().start,
+                        problem:
+                            "`sandbox_profile` is only for `kind = \"nono\"` under `[sandbox]`"
+                                .to_string(),
+                    });
+                }
+                (Some(SandboxConfig::Nono(_)) | None, _) | (_, None) => {}
             }
         }
         Ok(config)
@@ -778,15 +907,41 @@ impl MachineConfig {
         secrets
     }
 
-    /// The sandbox `agent` runs in: its own, or that of every agent. None when `[sandbox]` is not
-    /// set up, also for an agent with its own, as the checks of its work could not run.
-    pub fn sandbox_of(&self, agent: &AgentName) -> Option<SandboxConfig> {
-        let every = self.sandbox.as_ref()?;
-        let own = self
-            .agents
-            .get(agent)
-            .and_then(|config| config.sandbox.clone());
-        Some(own.map_or_else(|| every.clone(), SandboxConfig::Command))
+    /// The nono profile that `agent` names for itself.
+    pub fn profile_of(&self, agent: &AgentName) -> Option<ChosenProfile> {
+        let name = self.agents.get(agent)?.sandbox_profile.as_ref()?;
+        Some(ChosenProfile::Named {
+            name: name.get_ref().clone(),
+            by: format!("agent.{agent}.sandbox_profile"),
+        })
+    }
+}
+
+impl NonoSandboxConfig {
+    /// The profile of what runs for `workforce`.
+    pub fn profile_of(&self, workforce: &WorkforceId) -> ChosenProfile {
+        [ProfileOf::Workforce(*workforce), ProfileOf::Default]
+            .into_iter()
+            .find_map(|of| self.named(of))
+            .unwrap_or(ChosenProfile::Default)
+    }
+
+    /// The profiles the entries name, and what applies without an entry.
+    pub fn profiles(&self) -> Vec<ChosenProfile> {
+        let every = self
+            .named(ProfileOf::Default)
+            .unwrap_or(ChosenProfile::Default);
+        let own = self.profiles.keys().filter(|of| **of != ProfileOf::Default);
+        std::iter::once(every)
+            .chain(own.filter_map(|of| self.named(*of)))
+            .collect()
+    }
+
+    fn named(&self, of: ProfileOf) -> Option<ChosenProfile> {
+        self.profiles.get(&of).map(|name| ChosenProfile::Named {
+            name: name.clone(),
+            by: of.to_string(),
+        })
     }
 }
 
@@ -836,25 +991,6 @@ impl EnvironmentConfig {
     }
 }
 
-impl SandboxCommandConfig {
-    /// Expands the words of the command of `table`, and refuses one without a program.
-    fn expand(
-        &mut self,
-        table: &str,
-        variable: &dyn Fn(&str) -> Option<String>,
-    ) -> Result<(), ParseError> {
-        for word in &mut self.command {
-            *word = expand(word, variable)?;
-        }
-        match self.command.first() {
-            Some(program) if !program.is_empty() => Ok(()),
-            Some(_) | None => Err(ParseError::Invalid(format!(
-                "`command` under `{table}` needs a program"
-            ))),
-        }
-    }
-}
-
 /// The text of the config at `path`, or `None` when there is no file.
 fn read(path: &Path) -> Result<Option<String>, MachineConfigError> {
     match std::fs::read_to_string(path) {
@@ -867,10 +1003,9 @@ fn read(path: &Path) -> Result<Option<String>, MachineConfigError> {
     }
 }
 
-/// The line of `text`, from 1, where `error` is.
-fn line_of(text: &str, error: &toml::de::Error) -> usize {
-    let start = error.span().map_or(0, |span| span.start).min(text.len());
-    text.as_bytes()[..start]
+/// The line of `text`, from 1, that the byte at `start` is in.
+fn line_of(text: &str, start: usize) -> usize {
+    text.as_bytes()[..start.min(text.len())]
         .iter()
         .filter(|byte| **byte == b'\n')
         .count()
@@ -879,6 +1014,11 @@ fn line_of(text: &str, error: &toml::de::Error) -> usize {
 
 enum ParseError {
     Toml(toml::de::Error),
+    At {
+        /// The byte where it is.
+        start: usize,
+        problem: String,
+    },
     Invalid(String),
 }
 
@@ -926,15 +1066,34 @@ mod tests {
         );
     }
 
+    fn nono_sandbox(text: &str) -> NonoSandboxConfig {
+        match MachineConfig::parse(text).ok().unwrap().sandbox {
+            Some(SandboxConfig::Nono(config)) => config,
+            other => panic!("not nono: {other:?}"),
+        }
+    }
+
     #[test]
-    fn the_sandbox_is_a_command_off_external_or_not_set_up() {
+    fn the_sandbox_is_nono_off_external_or_not_set_up() {
         let sandbox = |text: &str| MachineConfig::parse(text).ok().unwrap().sandbox;
         assert_eq!(sandbox(""), None);
         assert_eq!(
-            sandbox("[sandbox]\ncommand = [\"/opt/sandbox\", \"--strict\"]\n"),
-            Some(SandboxConfig::Command(SandboxCommandConfig {
-                command: vec!["/opt/sandbox".to_string(), "--strict".to_string()],
-            }))
+            nono_sandbox("[sandbox]\nkind = \"nono\"\n"),
+            NonoSandboxConfig::default()
+        );
+        assert_eq!(
+            nono_sandbox(
+                "[sandbox]\nkind = \"nono\"\nlogin_proxy = false\ngpu = true\nkeychain = true\n\
+                 local_udp = true\nisolate = \"never\"\n"
+            )
+            .nono,
+            NonoConfig {
+                login_proxy: false,
+                gpu: true,
+                keychain: true,
+                local_udp: true,
+                isolate: IsolateConfig::Never,
+            }
         );
         assert_eq!(
             sandbox("[sandbox]\nkind = \"off\"\n"),
@@ -944,16 +1103,35 @@ mod tests {
             sandbox("[sandbox]\nkind = \"external\"\n"),
             Some(SandboxConfig::External)
         );
-        for text in [
-            "[sandbox]\n",
-            "[sandbox]\ncommand = []\n",
-            "[sandbox]\ncommand = [\"\"]\n",
-            "[sandbox]\ncommand = [\"/opt/sandbox\"]\nkind = \"off\"\n",
-            "[sandbox]\nkind = \"docker\"\n",
-            "[agent.coder.sandbox]\ncommand = []\n",
-        ] {
-            assert!(MachineConfig::parse(text).is_err(), "{text}");
-        }
+    }
+
+    #[test]
+    fn an_agents_profile_wins_over_that_of_its_workforce_and_that_over_the_default() {
+        let [games, other] =
+            [&b"games"[..], b"other"].map(|name| WorkforceId::from(wf_core::id::EventId::of(name)));
+        let text = format!(
+            "[sandbox]\nkind = \"nono\"\n[sandbox.profiles]\ndefault = \"mine\"\n{} = \"games\"\n\
+             [agent.coder]\nsandbox_profile = \"docs\"\n",
+            games.to_base32()
+        );
+        let named = |name: &str, by: &str| ChosenProfile::Named {
+            name: ProfileName::try_from(name.to_string()).unwrap(),
+            by: by.to_string(),
+        };
+        let sandbox = nono_sandbox(&text);
+        let by_games = format!("sandbox.profiles.{}", games.to_base32());
+        assert_eq!(sandbox.profile_of(&games), named("games", &by_games));
+        let default = named("mine", "sandbox.profiles.default");
+        assert_eq!(sandbox.profile_of(&other), default);
+        assert_eq!(sandbox.profiles(), [default, named("games", &by_games)]);
+        let config = MachineConfig::parse(&text).ok().unwrap();
+        assert_eq!(
+            config.profile_of(&AgentName::new("coder").unwrap()),
+            Some(named("docs", "agent.coder.sandbox_profile"))
+        );
+        assert_eq!(config.profile_of(&AgentName::new("other").unwrap()), None);
+        let none = nono_sandbox("[sandbox]\nkind = \"nono\"\n");
+        assert_eq!(none.profile_of(&games), ChosenProfile::Default);
     }
 
     /// The error `text` is refused with, as `wf` and the daemon log print it.
@@ -971,15 +1149,57 @@ mod tests {
     }
 
     #[test]
+    fn a_config_with_a_sandbox_command_says_what_took_its_place() {
+        let said = refusal("[sandbox]\ncommand = [\"~/sandbox\"]\n");
+        assert!(said.starts_with(":2: `command` is gone"), "{said}");
+        assert!(said.contains("`wf sandbox init`"), "{said}");
+        let said = refusal(
+            "[sandbox]\nkind = \"nono\"\n[agent.coder.sandbox]\ncommand = [\"~/sandbox\"]\n",
+        );
+        assert!(said.starts_with(":3: an agent has no `sandbox`"), "{said}");
+        assert!(said.contains("`sandbox_profile`"), "{said}");
+    }
+
+    #[test]
     fn a_config_that_cannot_be_read_says_the_key_and_its_line_once() {
-        assert_eq!(
-            refusal("[sandbox]\nkind = \"off\"\nallow_wrte = []\n"),
-            ":3: unknown field `allow_wrte`, expected `command` or `kind`"
-        );
-        assert_eq!(
-            refusal("[acp]\nprotocol = \"v2\"\n\n[sandbox]\n"),
-            ":4: `[sandbox]` needs a `command`, or `kind = \"off\"` or `\"external\"`"
-        );
+        for (text, said) in [
+            (
+                "[sandbox]\nkind = \"nono\"\ngpus = true\n",
+                ":3: unknown field `gpus`, expected one of `kind`, `login_proxy`, `gpu`, `keychain`, \
+                 `local_udp`, `isolate`, `profiles`",
+            ),
+            (
+                "[acp]\nprotocol = \"v2\"\n\n[sandbox]\n",
+                ":4: missing field `kind`",
+            ),
+            (
+                "[sandbox]\nkind = \"docker\"\n",
+                ":2: unknown variant `docker`, expected one of `nono`, `off`, `external`",
+            ),
+            (
+                "[sandbox]\nkind = \"nono\"\ngpu = \"yes\"\n",
+                ":3: invalid type: string \"yes\", expected a boolean",
+            ),
+            (
+                "[sandbox]\nkind = \"nono\"\n[sandbox.profiles]\ndefault = \"../mine\"\n",
+                ":4: `../mine` is not the name of a nono profile: it has only letters, digits and \
+                 hyphens",
+            ),
+            (
+                "[sandbox]\nkind = \"nono\"\n[sandbox.profiles]\ngames = \"mine\"\n",
+                ":4: `games` is neither `default` nor the id of a workforce, which `wf status` shows",
+            ),
+            (
+                "[sandbox]\nkind = \"off\"\ngpu = true\n",
+                ":1: `gpu` is only for `kind = \"nono\"`, and `kind = \"off\"` runs agents without it",
+            ),
+            (
+                "[sandbox]\nkind = \"off\"\n[agent.coder]\nsandbox_profile = \"docs\"\n",
+                ":4: `sandbox_profile` is only for `kind = \"nono\"` under `[sandbox]`",
+            ),
+        ] {
+            assert_eq!(refusal(text), said, "{text}");
+        }
         assert_eq!(
             refusal("[[permissions.decider]]\nkind = \"rules\"\nextra = 1\n"),
             ":3: unknown field `extra`, expected one of `kind`, `command`, `timeout`, `url`, `model`, \
@@ -1170,22 +1390,17 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_gets_the_environment_and_sandbox_of_every_agent_and_its_own() {
+    fn an_agent_gets_the_environment_of_every_agent_and_its_own() {
         let text = r#"
             [environment]
             inherit = ["ANTHROPIC_API_KEY"]
             set = { CARGO_TARGET_DIR = "~/.cache/target", NOTE = "$$HOME is ${HOME}" }
 
-            [sandbox]
-            command = ["~/sandbox", "$CACHE"]
-
             [agent.coder]
             environment = { inherit = ["SSH_AUTH_SOCK"], set = { CARGO_TARGET_DIR = "target" } }
-            sandbox = { command = ["~/sandbox-of-coder"] }
         "#;
         let variable = |name: &str| match name {
             "HOME" => Some("/home/me".to_string()),
-            "CACHE" => Some("/var/cache".to_string()),
             _ => None,
         };
         let config = MachineConfig::parse_in(text, &variable).ok().unwrap();
@@ -1201,25 +1416,6 @@ mod tests {
         let own = config.environment_of(&coder);
         assert_eq!(own.inherit, ["ANTHROPIC_API_KEY", "SSH_AUTH_SOCK"]);
         assert_eq!(own.set["CARGO_TARGET_DIR"], "target");
-
-        let command = |words: &[&str]| {
-            Some(SandboxConfig::Command(SandboxCommandConfig {
-                command: words.iter().map(ToString::to_string).collect(),
-            }))
-        };
-        assert_eq!(
-            config.sandbox_of(&coder),
-            command(&["/home/me/sandbox-of-coder"])
-        );
-        assert_eq!(
-            config.sandbox_of(&reviewer),
-            command(&["/home/me/sandbox", "/var/cache"])
-        );
-        let without = MachineConfig {
-            sandbox: None,
-            ..config
-        };
-        assert_eq!(without.sandbox_of(&coder), None);
     }
 
     #[test]
@@ -1257,7 +1453,7 @@ mod tests {
                 if let Err(error) = MachineConfig::parse_in(&text, &variable) {
                     let error = match error {
                         ParseError::Toml(error) => error.to_string(),
-                        ParseError::Invalid(problem) => problem,
+                        ParseError::At { problem, .. } | ParseError::Invalid(problem) => problem,
                     };
                     panic!("the example at {name}:{line} is refused: {error}");
                 }
