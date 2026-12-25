@@ -51,7 +51,7 @@ you as long as you may take: a connection that nobody decided on within some sec
 the agent is told to try again once you allowed it. When a session has several requests, `wf session
 allow` answers the oldest; the dashboard answers the one you selected.
 
-To allow or refuse a domain for good, or all of them, put it in the profile of the sandbox:
+To allow or refuse a domain for good, or all of them, put it in a nono profile:
 [machine-config.md](machine-config.md#domains-that-are-not-listed).
 
 ## The deciders

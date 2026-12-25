@@ -87,6 +87,7 @@ wf CLI, dashboard, agents ──unix socket──► wf daemon (one per machine,
 | `wf-vcs` | git |
 | `wf-harness` | the ACP client |
 | `wf-scrub` | finds keys and personal data in text and puts their kind in their place, with the rules of gitleaks. Pure |
+| `wf-nono` | runs a process in nono: what wf allows and denies, the principal's profiles, the files of logins. The only crate that knows nono (section 13) |
 | `wf-daemon` | socket, runner, machine config, sandbox, deciders, the storage task that owns each replica and serves it to the network |
 | `wf-cli` | the `wf` binary: commands, views, the dashboard |
 
@@ -114,7 +115,7 @@ harnesses inherit it rather than the 256 a macOS terminal gives; it logs a warni
 | `<data>/keys/principal.token` | the principal token (section 5) |
 | `<data>/keys/device-ssh` | the device key as an OpenSSH key, for signing merges |
 | `<data>/bin/wf` | the daemon's copy of its own binary, first on the agents' `PATH` |
-| `<data>/harness/<harness>/` | the config, state and sessions of a harness agents run in a sandbox command (section 13) |
+| `<data>/harness/<harness>/` | the config, state and sessions of a harness agents run in nono (section 13) |
 | `<data>/daemon.pid`, `<data>/daemon.log` | the daemon (`WF_LOG` sets the `tracing` filter) |
 | `$XDG_RUNTIME_DIR/workforce/daemon.sock` | the socket (else `<data>/daemon.sock`), 0600 in a 0700 directory |
 | `<wf>/principal.key` | the principal key for this workforce |
@@ -127,7 +128,7 @@ harnesses inherit it rather than the 256 a macOS terminal gives; it logs a warni
 | `<wf>/check/`, `check-logs/`, `checks-passed/` | the check worktree, logs, passes |
 | `<wf>/replay/` | the worktree in which commits are replayed on a target that moved, there only meanwhile (section 10) |
 | `<wf>/prepare-logs/` | the output of the machine config's `[prepare]` command, per session |
-| `<wf>/sandbox/`, `judges/`, `announced.json` | what the sandbox command is told per run, and what it writes beside it, agent deciders, notified inbox entries |
+| `<wf>/sandbox/`, `judges/`, `announced.json` | the nono profile of each run, agent deciders, notified inbox entries |
 | `$XDG_CONFIG_HOME/workforce/config.toml` | the machine config (section 13) |
 | `.workforce.toml` in the repository | only the workforce id, committed so clones find it, or ignored where the repository should not name wf |
 
@@ -1671,11 +1672,11 @@ only at submission). They run in the workforce's one check worktree (`<wf>/check
 caches warm), one after another in the policy's order, all of them even after a failure, each without
 a shell, for its timeout at most (capped by the machine config's `[check] max_timeout`). They get the
 agents' environment without `CARGO_TARGET_DIR` (a shared target could give a false pass), the global
-git config with signing off, and `[sandbox]` of the machine config (section 13), every agent's sandbox
-not that of `[agent.<name>]`, at submission and at the merge alike: no check runs outside the
+git config with signing off, and `[sandbox]` of the machine config (section 13) with the profile of the
+workforce, not that of `[agent.<name>]`, at submission and at the merge alike: no check runs outside the
 sandbox. Each run's output stays in `check-logs/<name>/`. A pass is kept per tree, command and sandbox
-on this machine, the contents of the sandbox script included, so a check does not run twice on the
-same tree, and runs again once `[sandbox]` or its script changed. Runs of one workforce take turns in the check
+on this machine, the nono profile and the version of nono included, so a check does not run twice on the
+same tree, and runs again once one of them changed. Runs of one workforce take turns in the check
 worktree: a waiting merge goes before a waiting submission, since its work is approved and every merge
 moves the target under the merges behind it; merges keep the merge queue's order, submissions the
 order they came in.
@@ -2389,10 +2390,10 @@ decides by accident. What every decider passes on goes to the principal (`wf inb
 the chain is `rules`, then the principal. Each decision, its decider and reason go into the session's
 transcript. `wf permissions test` runs the chain on a request without a session.
 
-**Domains.** A sandbox command may ask about a domain it does not list (section 13). `allow` does not
+**Domains.** nono asks about a domain that neither wf nor the profile lists (section 13). `allow` does not
 answer that: what an agent is allowed is safe because its sandbox bounds it, and a domain widens the
 bound. So with `allow` and `ask` alike the request goes through the deciders, then to the principal; the
-`rules` allow none. With `deny` the session has no socket, and what the command does not list is
+`rules` allow none. With `deny` the session has no socket, and what is not listed is
 refused. In the request of a hook, a model or an agent, `domain` (`host`, `port`) stands in place of
 `tool`. A decision holds for the host and port until the session ends or the daemon restarts, and
 all connections that want it meanwhile share one request. The client of the agent does not wait as
@@ -2458,15 +2459,15 @@ agent starts meanwhile, and a session an earlier daemon left live stays live, un
 resumes once it is fixed, instead of ending `Interrupted`. It is notified with the command that was
 last read (section 12). `wf daemon start` and `restart` refuse it before anything is stopped; a daemon started
 otherwise (`wf daemon run`, or by a command that needs one) runs and shows the fault. A machine
-without `[sandbox]`, or whose sandbox command is missing or fails the probe (below), is the same kind
+without `[sandbox]`, or whose nono is missing, refused or fails the probe (below), is the same kind
 of fault, while an agent is to start on the machine or a session waits to resume.
 
 | Section | Sets |
 |---|---|
-| `[sandbox]` | `command`, the words of the command agents run through (with `~`, `$NAME` expanded), or `kind = "off"` or `"external"`. No default: without it no agent starts |
+| `[sandbox]` | `kind`: `"nono"`, `"off"` or `"external"`. No default: without it no agent starts. With `"nono"` also `login_proxy` (default on), `gpu`, `keychain`, `local_udp` (default off), `isolate` (`"auto"`, `"always"`, `"never"`) and `[sandbox.profiles]`, the nono profile of each workforce by its id, and of the others by `default` |
 | `[environment]` | `inherit` from the daemon's environment, `set` values (with `~`, `$NAME` expanded), and `not_secret`, which of these are not scrubbed |
 | `[scrub]` | `[[scrub.pattern]]` (`kind`, `regex`) and `exceptions`, on top of what is scrubbed anyway |
-| `[agent.<name>]` | more `environment` for one agent, and `sandbox`, the `command` it runs through instead |
+| `[agent.<name>]` | more `environment` for one agent, and `sandbox_profile`, the nono profile it gets instead of the workforce's |
 | `[commits]` | `agent_signing`, `merge_signing` (section 10) |
 | `[check]` | `max_timeout` |
 | `[storage]` | `budget` and the rebuildable `caches` paths inside agent repositories (section 9) |
@@ -2479,134 +2480,153 @@ of fault, while an agent is to start on the machine or a session waits to resume
 
 ### The agent sandbox
 
-wf confines nothing itself. The daemon runs every harness, judge, `[prepare]` command and check through
-the **sandbox command** the principal names in the machine config, usually a script that `wf sandbox
-init` wrote for nono. How an agent is confined is thus the principal's to
-read and change, and wf says only what a session needs and what must stay out of its reach. Without a
-command, or with one that fails the probe, no session starts, and the inbox says so (above); there is
-no silent fallback. `kind = "off"` runs agents with the principal's privileges, and then `allow` is
+wf confines nothing itself: the daemon runs every harness, judge, `[prepare]` command and check in
+**nono** (https://nono.sh), as `[sandbox] kind = "nono"` says, which `wf sandbox init` writes. Without
+`[sandbox]`, or with a nono that fails the probe, no session starts, and the inbox says so (above); there
+is no silent fallback. `kind = "off"` runs agents with the principal's privileges, and then `allow` is
 treated as `ask`. `kind = "external"` does so on a machine that is a sandbox itself (a container, a
 virtual machine), and keeps `allow`.
 
-**wf depends on no particular sandbox.** nono is the default, not a requirement: whatever takes the
-handover below and passes the probe will do. The machine config therefore has no keys for what a
-sandbox allows, such as `[sandbox.domains]` or a list of paths. They would be a second config beside
-the sandbox's own, which every sandbox command would have to translate and which could contradict it.
-Which domains and files agents reach is said in the sandbox's own config (for nono the script and its
-profiles), and what is specific to one sandbox stays in its template, not in the daemon.
+**One sandbox, and not any.** Until 0.1 the machine config named a command of the principal's, usually a
+script that `wf sandbox init` wrote for nono, which got what to allow in a file. That was to keep wf
+independent of any sandbox and the rules the principal's to change. But nono was the only one wf came
+with, and what this independence cost was a script that:
 
-**The handover.** The command is started in the session's directory with the argv of the process
-appended. It passes on stdio, the environment and the exit code, keeps absolute paths as they are, and
-leaves nothing running once its process group is killed. `WF_SANDBOX_ACCESS` names a JSON file with
-absolute paths, written anew for each run:
+* was a copy on each machine, so that a fix in wf, also of a hole, reached no machine where the script was
+  there already;
+* was shell with `jq`, which had to look at the principal's profiles for what undoes a denial, and whose
+  mistakes showed only once an agent started;
+* had switches that were config, but neither checked nor documented as such.
 
-| Field | What |
-|---|---|
-| `directory` | the session's directory (its own repository, whole: `.git` included), writable |
-| `write` | writable too: the directory of the session's harness in wf's data directory |
-| `read` | readable: `<data>/bin`, the git objects the repository borrows, git's global config, the log the output of a check or of `[prepare]` goes to, and for `[prepare]` the check worktree |
-| `deny.read_write` | neither read nor written, whatever the principal allows: the device key, principal keys, the principal token and the directory of the machine config, with which an agent could sign as the device or the principal, have the daemon act for the principal, or turn its sandbox off |
-| `deny.write` | not written: the sandbox script wherever it is, and git's global config, with which git would run the agent's code outside the sandbox |
-| `sockets` | the daemon's socket |
-| `workforce` | the id of the workforce it runs for, by which the command may let each reach something else; absent only when a command is tried out on a machine without one |
-| `approval_socket` | where the command, not the process, may ask about domains (below); absent when nobody answers |
-| `report_config_files` | only in a probe: a file in which the command may name the config files it reads (below) |
+So wf runs nono itself. What wf needs and denies is in its code (`wf-nono`, the only crate that knows
+nono), and what the principal decides is in the machine config and in their nono profiles. Another sandbox
+would be another `kind`, with keys of its own. Whoever wants one now runs wf in it, with `"external"`.
 
-In a denied path `*` stands for any one name, as for the principal keys of all workforces. Paths that
-are links are denied both as written and where they lead. The command may write files of its own
-beside the access file. Any sandbox command may set `WF_SANDBOX_HINT` in the environment of what it
-runs, such as how to find out why something is refused. The probe reads it, and agents in the command
-are told it with their brief, so a hint about one sandbox does not reach agents in another. A process
-that has `WF_SANDBOX_ACCESS` is in a sandbox, by which tests that need more skip themselves.
+**The switches.** The keys of `[sandbox]` are what differs between machines and no profile can say, because
+wf has to do something for it: `login_proxy`, `gpu`, `keychain`, `local_udp` and `isolate` (below). The
+domains agents reach and the logins that are hidden are not among them: they are constants of wf, on top of
+which a profile adds (`allow_domain`, `custom_credentials`) and takes away (`deny_domain`).
 
-**Asking about a domain.** A command may ask whether the process may connect to a host it does not
-list. One that ignores `approval_socket` works as without it. The socket speaks HTTP/1.1; the format is that of nono's
-approval webhook, so that nono needs nothing in between, but what counts is what is said here:
+**The principal's profile.** Which domains and files agents reach on top is said in a nono profile of the
+principal's. `[sandbox.profiles]` names one for each workforce by its id, and `default` for every other;
+without either it is the principal's profile `default` if they have one. `sandbox_profile` of
+`[agent.<name>]` is in place of the workforce's, not on top, so that it can also allow less. It holds
+for the agent's sessions, their `[prepare]` and the agent as a judge. A check is of the workforce and
+gets the workforce's.
 
-* The command sends `POST /` with a JSON object, `{"request": {"capability_type": "network", "host":
-  "docs.rs", "port": 443}}`, and may say in the header `X-Nono-Timeout-Secs` how many seconds it waits;
+nono would merge a profile with one of wf's, and then an inherited `bypass_protection`,
+`platform_overrides` or `unsafe_macos_seatbelt_rules` undoes what wf denies. So wf reads the profile and
+those it extends itself, and gives nono **one complete profile without `extends`**, written anew for
+each run. It takes only the keys it knows: `$schema`, `meta`, `extends`, `groups`, `session_hooks`, all of
+`filesystem`, and of `network` `allow_domain`, `deny_domain`, the lists of ports, `credentials` and
+`custom_credentials`. Any other key, also one that a later nono adds, is refused by name, rather than
+left out or handed on. `extends` names the principal's own profiles and `default`; one of a pack is refused,
+as what it says can change without the principal.
+
+**What wf denies.** Whatever a profile allows, a process in nono
+
+* neither reads nor writes the device key, principal keys, the principal token and the directory of the
+  machine config, with which an agent could sign as the device or the principal, have the daemon act for
+  the principal, or turn its sandbox off; nor the directory of the login files (below);
+* does not write git's global config, with which git would run the agent's code outside the sandbox,
+  nor nono's config with the profiles, the program nono and the scripts of `session_hooks`.
+
+Paths that are links are denied both as written and where they lead. A profile with a
+`bypass_protection` for one of these paths is refused, as is one that lets agents write one, something in
+it or a directory that holds it: whoever writes a directory can move it, and then read what was denied in
+it under another name. The same is checked of what wf itself lets agents write.
+
+**Faults are found before an agent starts.** A mistake in `[sandbox]` is one of the machine config, with
+its line. One in a profile is a machine fault with the file and the key, as is a profile that is named but
+not there, with the key that names it. `wf sandbox check` tries every profile the config names.
+
+**Versions.** wf refuses a nono older than 0.84.0, which has known holes. A newer one than wf was tested
+with is used if it passes the probe, so that an update of nono stops nobody's agents; `wf status` and
+`wf sandbox check` say that wf was not tested with it.
+
+**The probe.** Before anything runs in nono with a profile, and again when the version of nono,
+`[sandbox]`, the profile or one it extends, what wf itself allows, or the harness changed, the daemon runs
+`wf sandbox probe-inside` in it, as `wf sandbox check` does when asked. It has to
+write its directory and its harness's, connect to the daemon, `fstat` its output (without which Python
+prints nothing and Node aborts), have the output arrive in a log and its exit code come back; it must
+not read a file in `<data>/keys`, write next to its directory, or connect to another Unix socket. A
+direct connection past nono's proxy is tried and only reported. One that failed is tried again after
+20 s, as what it needs may be installed meanwhile. The type of a nono to run in is only made by the
+probe, so no code path starts a process in one that did not pass. The probe finds a sandbox that is not
+set up right; it does not prove that it holds. A check that passed runs again when one of these changed.
+
+A process in nono knows so by `NONO_CAP_FILE`, which nono sets; by this tests that need more skip
+themselves. Agents are told with their brief how to find out why something is refused.
+
+**What agents may do:**
+
+* **Write:** the session's directory (its own repository, whole: `.git` included), the directory of the
+  session's harness in wf's data directory, temporary files, and what the principal's profile allows.
+  Nothing else: not the principal's home, whose caches and harness directories hold code the
+  principal runs later, outside the sandbox (`npx` runs packages from `~/.npm/_npx`, `~/.bun/bin` is on
+  the principal's `PATH`, `~/.cache` holds e.g. pre-commit's hook repositories, a harness runs the hooks
+  and MCP servers of its settings), and no other part of `<data>`. The principal's repository is not
+  writable.
+* **Read:** system files, tool chains, `<data>/bin`, the git objects the repository borrows, git's
+  global config, the log the output of a check or of `[prepare]` goes to, for `[prepare]` the check
+  worktree, and what the profile allows.
+* **Network:** model APIs, git hosts, package registries and the domains of the principal's profile; wf is
+  asked about any other. Tests bind and reach local ports, and Unix sockets they make in the session's
+  directory or in the agents' own `TMPDIR`, `/tmp/wf-agents-<uid>`, which is not the principal's, where
+  sockets of other programs are; on macOS a local service that trusts any local caller is reachable from
+  the sandbox. On Linux `isolate` says whether nono gives agents a localhost and a `/tmp` of their own:
+  `"auto"` does where the machine lets it, which the probe tries, and otherwise they get ports 1024 to
+  65535 of the shared one.
+* **Commands:** none are denied: what holds is that no credentials are readable.
+* **Logins:** of a login variable wf knows (the keys and tokens of Anthropic, OpenAI, Google, Mistral and
+  OpenRouter) or a `custom_credentials` of the profile names, agents see a placeholder. The proxy of nono
+  opens the TLS connection to the provider's host and puts the real value into its header, so an agent can
+  use the login while it runs, but not take it along. It takes one login for each host, so a
+  `custom_credentials` for a host wf has a login for is refused. The routes are not named after the
+  provider: nono sets `<name>_BASE_URL`, and with `ANTHROPIC_BASE_URL` Claude Code takes nono for a
+  gateway and leaves out beta features and the shared prompt cache. With `login_proxy = false` agents see
+  the real values of the variables wf knows: for a principal whom the proxy costs too much, as it opens
+  the TLS connections to the providers and refuses Codex's WebSocket, which delays its start by 10 s.
+* **Keychain, GPU:** not without `keychain = true`, which on macOS opens all the login keychain holds, and
+  `gpu = true`, which also opens the graphics driver to agents.
+* **UDP:** none, unless `local_udp = true`, for tests of programs that talk over QUIC, as wf's
+  own do with iroh. On macOS agents can then send UDP to localhost and open the `AF_ROUTE` socket, which
+  shows them the interfaces and routes; UDP and TCP to other machines stay refused. nono has no key
+  for this, so wf writes `unsafe_macos_seatbelt_rules` itself, and still refuses a profile of
+  the principal's that has them. On Linux it changes nothing: nono refuses UDP and netlink with a seccomp
+  filter, isolated or not. Its `sandbox_policy = "landlock"` leaves the filter out, but then UDP is open
+  to every machine where agents are not isolated, and `io_uring` and `AF_VSOCK` are open where they are.
+
+**Login files.** On macOS a process can read the environment of every other process of the principal's
+but those of Apple's programs. So no login wf hides is in the environment of anything it starts: nono gets each in
+a file in `~/.local/state/wf-logins`, which agents are denied. A `before` hook of wf's removes the files
+before the agent starts, and then runs the principal's own `before` hook, as nono runs only one. wf
+removes them too when nono fails, and the next start those of a run that was killed. They are not in
+`/tmp`, which agents may write. A harness that is started again, such as for another conversation, gets new
+ones. The environment of the daemon stays readable on macOS, and with it what `[environment] inherit`
+passes on, so a login belongs under `set`. Every other variable the principal passes on is visible to
+agents.
+
+**Asking about a domain.** nono asks wf whether an agent may connect to a host nobody lists, through its
+approval webhook, on a Unix socket that speaks HTTP/1.1:
+
+* nono sends `POST /` with a JSON object, `{"request": {"capability_type": "network", "host":
+  "docs.rs", "port": 443}}`, and says in the header `X-Nono-Timeout-Secs` how many seconds it waits;
   without it wf takes 10. Fields wf does not know are ignored.
 * wf answers `{"decision": ...}` with a status of 200, 2 s before that time is up at the latest:
-  `granted_session` and `denied_session` hold for this host and port until the session ends, so the
-  command may keep them; `denied` refuses this one connection. A denial may have a `reason`. A
+  `granted_session` and `denied_session` hold for this host and port until the session ends, so
+  nono keeps them; `denied` refuses this one connection. A denial may have a `reason`. A
   request for something else than a host is `denied`, as is one that cannot be read, with a status
   of 400 or 405.
-* A command has to refuse the connection when it gets no such answer: the daemon may be gone.
+* nono refuses the connection when it gets no such answer: the daemon may be gone.
 
 Each session has a socket of its own, which says who asks: `approvals/<session>.sock` beside the
 daemon's, where no agent may write, as it could put its own in its place. It goes with the session. A
 session whose socket cannot be made, such as for a path too long, runs without, and the daemon's log says so.
 Who decides is in section 12. Checks, `[prepare]` and judges have no socket, as nobody waits for them:
-they reach what the command lists.
+they reach what wf and the profile list.
 
-**The probe.** Before anything runs in a command, and again when its words, the contents of the files
-among them, a config file it reported or the harness changed, the daemon runs `wf sandbox probe-inside` through it, as `wf sandbox
-check` does when asked. It has to
-write its directory and its harness's, connect to the daemon, `fstat` its output (without which Python
-prints nothing and Node aborts), have the output arrive in a log and its exit code come back; it must
-not read a file in `<data>/keys`, write next to its directory, or connect to another Unix socket. A
-direct connection past any proxy is tried and only reported. A command that failed is tried again after
-20 s, as what it needs may be installed meanwhile. The type of a sandbox command is only made by the
-probe, so no code path starts a process in one that did not pass. The probe finds a command that is
-not set up right; it does not prove that the sandbox holds.
-
-A command is tried out for each workforce by itself. What it reads besides its script, such as a
-profile, wf cannot know, so the command may write the paths of these files, one absolute path per
-line, to `report_config_files`. wf watches them as it does the script, also those that are not there
-yet: when one changes, the command is tried out again and checks that passed run again, and they are
-in `deny.write` from then on.
-
-**What the template lets agents do** (`wf sandbox init`, `crates/wf-daemon/src/sandbox/templates/nono`),
-on top of which a nono profile of the principal's, which the script names per workforce, allows and denies
-domains and files. nono merges the two, and an inherited `bypass_protection` would undo what wf
-denies. So the script looks at the profile with all it extends and does not start with one that bypasses the
-protection of a denied path, lets agents write what they must not, or has `unsafe_macos_seatbelt_rules`,
-`command_policies` or `allow_launch_services`, which nono applies past the denials:
-
-* **Write:** what the access file says, temporary files, and what the principal's profile allows. Nothing else: not the principal's home, whose caches and harness directories hold code the
-  principal runs later, outside the sandbox (`npx` runs packages from `~/.npm/_npx`, `~/.bun/bin` is on
-  the principal's `PATH`, `~/.cache` holds e.g. pre-commit's hook repositories, a harness runs the hooks
-  and MCP servers of its settings), and no other part of `<data>`. The principal's repository is not
-  writable.
-* **Read:** system files, tool chains and what is allowed.
-* **Network:** model APIs, git hosts, package registries and the domains of the principal's profile; wf is
-  asked about any other. Tests bind
-  and reach local ports, and Unix sockets they make in the session's directory or the template's own
-  `TMPDIR`, which is not the
-  principal's, where sockets of other programs are; on macOS a local service that trusts any local caller is reachable from the
-  sandbox. On Linux nono gives agents a localhost and a `/tmp` of their own where the machine lets it
-  (`isolate` in the script), and otherwise ports 1024 to 65535 of the shared one.
-* **Commands:** none are denied: what holds is that no credentials are readable.
-* **Logins:** what agents see of them is the one difference between the two presets of `wf sandbox
-  init`: `nono-login-proxy`, the default, and `nono`. Both are the same script, with `login_proxy=yes` or
-  `no` at its start, so that a fix to the sandbox is made once. With `no` the script leaves the variables
-  as they are: agents see the real values, and nono gets no credentials, login files or hook. That is for
-  a principal whom the proxy costs too much: it takes one login for each host, opens the TLS connections to the
-  providers, refuses Codex's WebSocket, which delays its start by 10 s, and needs the one
-  `session_hooks.before` nono runs. Any other value is refused, so that a misspelled one does not show
-  agents the logins. With `yes`, of a login variable the script lists (`logins`: the keys and tokens of Anthropic, OpenAI,
-  Google, Mistral and OpenRouter) agents see a placeholder. The proxy of nono opens the TLS connection
-  to the provider's host and puts the real value into its header, so an agent can use the login while it
-  runs, but not take it along. The routes are not named after the provider: nono sets
-  `<name>_BASE_URL`, and with `ANTHROPIC_BASE_URL` Claude Code takes nono for a gateway and leaves out
-  beta features and the shared prompt cache. On macOS a process can read the environment of
-  every other process of the principal's but those of Apple's programs. So the script takes the logins
-  out of the environment before it starts anything, and hands them to nono in files agents are denied,
-  which are removed before the agent starts. They are in one directory in the principal's home, not
-  beside the access file: that of `wf check` is in `/tmp`, which agents may write, and on Linux nono
-  cannot deny a directory in one it allows. The environment of the daemon stays readable there, and
-  with it what `[environment] inherit` passes on, so a login belongs under `set`. Every other variable
-  the principal passes on is visible to agents.
-* **GPU:** not without `gpu=yes` in the script, which also opens the graphics driver to agents.
-* **UDP:** none, unless `local_udp=yes` in the script, for tests of programs that talk over QUIC, as wf's
-  own do with iroh. On macOS agents can then send UDP to localhost and open the `AF_ROUTE` socket, which
-  shows them the interfaces and routes; UDP and TCP to other machines stay refused. nono has no setting
-  for this, so the script writes `unsafe_macos_seatbelt_rules` itself, and still refuses a profile of
-  the principal's that has them. On Linux it changes nothing: nono refuses UDP and netlink with a seccomp
-  filter, isolated or not. Its `sandbox_policy = "landlock"` leaves the filter out, but then UDP is open
-  to every machine where agents are not isolated, and `io_uring` and `AF_VSOCK` are open where they are.
-
-**Harnesses.** The harness wf starts in a sandbox command keeps its config, state and sessions in
+**Harnesses.** The harness wf starts in nono keeps its config, state and sessions in
 `<data>/harness/<harness>`, shared by the agents of the machine, through its own variable:
 `CLAUDE_CONFIG_DIR` (Claude Code), `CODEX_HOME` (Codex), `GEMINI_CLI_HOME` (Gemini CLI), and
 `XDG_DATA_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` below it (OpenCode). The principal's
@@ -2619,13 +2639,13 @@ read the keychain; the variable is not documented by Claude Code. Every other lo
 from wf's directory (Claude Code on Linux, Codex, Gemini CLI, OpenCode's OAuth providers): the
 principal sets an API key or token (`CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_API_KEY`,
 `GEMINI_API_KEY`, a provider's key), or sets the harness's variable to their own directory and has
-the sandbox let agents write it. A harness that reports at start that it needs a login ends the
+their nono profile let agents write it. A harness that reports at start that it needs a login ends the
 session with an error that names both, unless the machine config already moves the harness's
 directory.
 
 **Caches.** wf sets none. The tools an agent runs (cargo, npm, bun, uv, pre-commit) cannot write
 their caches in the principal's home; the principal gives agents caches of their own through
-`[environment] set` and the sandbox script, apart from the principal's own caches.
+`[environment] set` and their nono profile, apart from the principal's own caches.
 
 `wf` in a session reads no key: the daemon signs what it writes.
 
@@ -2633,8 +2653,7 @@ their caches in the principal's home; the principal gives agents caches of their
 sandbox: their own directory of a harness, given to agents for their login, holds its settings with
 hooks and MCP servers; a cache the principal's own tools read holds what an agent put there. Which of
 these agents need is the principal's call, not a default. The macOS login keychain, which Claude Code
-keeps its login in, holds the secrets of other programs too, so the template does not let agents
-read it by default. In nono on Linux an agent can signal the principal's processes, the daemon included.
+keeps its login in, holds the secrets of other programs too, so agents do not read it by default. In nono on Linux an agent can signal the principal's processes, the daemon included.
 
 **What can outlive a session** (section 9): its processes are found by the mark in their
 environment, and on macOS an orphan of an Apple program by its directory, so
@@ -2661,15 +2680,14 @@ the daemon never packs or prunes it itself; the principal's own git does as it a
 
 An agent's environment is only: what wf sets (`WF_SESSION`, `WF_SESSION_TOKEN`, `WF_WORKFORCE`,
 `WF_DATA_DIR`, `WF_DAEMON_SOCKET`, `PATH` with `<data>/bin` first, `GIT_AUTHOR_NAME`, `GIT_COMMITTER_NAME`, signing
-through `GIT_CONFIG_*`, and with a sandbox command `WF_SANDBOX_ACCESS` and the variables that give the
-harness its directory; with `attribution = "principal"` a work session has the principal's name and
+through `GIT_CONFIG_*`, and in nono the variables that give the harness its directory; with `attribution = "principal"` a work session has the principal's name and
 email in the git variables, and other sessions have neither); what every program expects (`HOME`, `USER`, `LOGNAME`,
 `SHELL`, `TMPDIR`, `LANG`, `LC_ALL`, `LC_CTYPE`, `XDG_*_HOME`); and what the machine config inherits or sets, for
 all agents or one (the agent's value wins). wf's own variables cannot be set or inherited there; the
 variables of the harness's directory can, and replace wf's, whether set or inherited (an inherited
 one the daemon does not have is then unset, and the harness uses its default), which is how the
 principal hands an agent their own login. A variable allows nothing in the sandbox by itself: a
-directory to write to also goes in the sandbox script.
+directory to write to also goes in the nono profile.
 
 `wf` in a session finds the data directory through `WF_DATA_DIR` and the daemon that started it
 through `WF_DAEMON_SOCKET`, wherever its socket is (`$XDG_RUNTIME_DIR/workforce/daemon.sock` when
@@ -2996,7 +3014,7 @@ wf target adopt <commit> [--target <branch>]
 wf session start [--step <name>] [--watch] | list [--live] | show | stop [--note <text>] | watch | allow | deny
 wf work brief | submit | release                            # agents, inside a session
 wf permissions test [--command <cmd>]
-wf sandbox init [nono-login-proxy | nono] [--force] | check
+wf sandbox init | check
 wf daemon start | stop | restart | status | log | run
 wf sync [--serve] | invite device | invite member <handle> | join <code> | device list | edit | allowed-signers
 wf fork [--exclude <device|@member|member key>]... [--new-principal] [--name <name>] | fork accept <id> | fork list
