@@ -6,6 +6,7 @@
 - Consider future implications of your changes, but lean towards simplicity and **don't over-engineer**
 - Use precise language and take great care that the names and concepts you use are descriptive and consistent 
 - Types that do things (call, sample, judge, measure) get the plain name (`Sandbox`, `Judge`); what is read from the policy or the machine config is marked with a `Config` suffix (`ReviewLevelConfig`, `MachineConfig`). Say "config", never "settings"
+- An *item* is a task or a bundle (SPEC §8): use it only where both are possible (`ItemId`, comments, mentions). What only a task can be or have is called a task, in code, CLI, JSON and docs
 - *Principal* always means the accountable person (SPEC §5); never say human, user or person for it in code, CLI or docs
 - When two concepts compete for one name, don't separate them with a synonym or a prefix (`Settings` vs `Config`, `Raw*`, `Ready*`). Step back, state the purpose of each in one sentence and name it for that purpose; if you can't state two distinct purposes, they should be one concept
 - Practice type driven design and make illegal states unrepresentable
@@ -27,7 +28,7 @@
 - `wf-core` is pure: no IO, no async, no clock or randomness except through parameters
 - `wf-net` protocols are written against generic streams and a `SyncLog` trait, so convergence is tested in memory; iroh only carries them
 - The daemon owns the store when it runs: CLI code reads and writes through `Workspace`, never through the store directly
-- `wf-vcs` is the only crate that runs `git` (but for `wf-cli/build.rs`, which runs it for the commit `wf --version` names). What happens to an item when a session starts, ends or finishes a turn is a pure function in `wf-core::lifecycle`; the daemon only carries it out
+- `wf-vcs` is the only crate that runs `git` (but for `wf-cli/build.rs`, which runs it for the commit `wf --version` names). What happens to a task when a session starts, ends or finishes a turn is a pure function in `wf-core::lifecycle`; the daemon only carries it out
 
 ## Error Handling
 - `thiserror` enums in library crates, `anyhow` only at the CLI boundary
