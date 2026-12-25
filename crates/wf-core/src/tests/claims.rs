@@ -952,3 +952,27 @@ fn a_verdict_of_a_review_session_that_was_taken_over_does_not_send_the_work_back
     assert_eq!(state.live_state(task), Some(TaskState::Review));
     assert_eq!(state.review_status(task), status, "its step is still open");
 }
+
+#[test]
+fn a_device_counts_as_heard_when_an_event_it_wrote_lately_arrives() {
+    let (fixture, _, _) = with_task();
+    let device = fixture.devices[1].key();
+    let now_ms = 113 * MINUTE_MS;
+    let after = |wrote_ms| {
+        let mut listener = listened_for_ten_minutes(device);
+        for now_ms in (110 * MINUTE_MS..=now_ms).step_by(10_000) {
+            listener.listen(now_ms);
+        }
+        listener.hear_of(device, wrote_ms, now_ms);
+        listener.presence(now_ms)
+    };
+    assert!(!after(now_ms - 1_000).gone(device, LEASE, now_ms));
+    assert!(
+        after(100 * MINUTE_MS).gone(device, LEASE, now_ms),
+        "an old event says nothing of now"
+    );
+    assert!(
+        after(now_ms + 30 * MINUTE_MS).gone(device, LEASE, now_ms + 3 * MINUTE_MS + 1),
+        "a clock that is ahead does not keep a device there for longer than a lease"
+    );
+}

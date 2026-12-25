@@ -13,7 +13,8 @@ use tempfile::TempDir;
 use tracing::instrument::WithSubscriber;
 use wf_core::event::{AgentDefined, Event, EventBody};
 use wf_core::id::{HashId, SessionId, TaskId, WorkforceId};
-use wf_core::identity::DeviceKey;
+use wf_core::identity::{Actor, DeviceKey};
+use wf_core::item::TaskState;
 use wf_core::name::{AgentName, HarnessName};
 use wf_core::session::{CommitId, EndReason, SessionRole};
 use wf_core::state::{State, Trust};
@@ -106,8 +107,9 @@ fn work_sessions(state: &State, item: TaskId) -> Vec<(SessionId, DeviceKey)> {
 }
 
 struct Device {
-    directory: TempDir,
+    directory: Arc<TempDir>,
     daemon: Arc<Daemon>,
+    serving: tokio::task::JoinHandle<()>,
     socket: PathBuf,
     key: DeviceKey,
     log: DaemonLog,
@@ -135,6 +137,19 @@ impl Device {
         events: &[Event],
         repository: &Arc<TestRepository>,
     ) -> Self {
+        // The devices of most tests find each other only later, or never.
+        Self::start_catching_up(fixture, device, events, repository, Duration::ZERO).await
+    }
+
+    /// Like [`Device::start`], with a daemon that waits for `catch_up` at most to hear from the
+    /// other device.
+    async fn start_catching_up(
+        fixture: &Fixture,
+        device: usize,
+        events: &[Event],
+        repository: &Arc<TestRepository>,
+        catch_up: Duration,
+    ) -> Self {
         let directory = TempDir::new().unwrap();
         let data_dir = DataDir::new(directory.path().to_path_buf());
         // Off the runtime's threads, as it runs git, so that the caller's limit covers it.
@@ -156,6 +171,26 @@ impl Device {
             }
         })
         .await;
+        Self::launch(fixture, device, Arc::new(directory), catch_up).await
+    }
+
+    /// Stops the daemon as `wf daemon stop` does, and waits until it has let go of the store.
+    async fn stop(self) -> Arc<TempDir> {
+        within("halting the daemon", self.daemon.halt()).await;
+        self.serving.abort();
+        let directory = Arc::clone(&self.directory);
+        drop(self);
+        directory
+    }
+
+    /// Starts a daemon for `device` on what is in `directory`.
+    async fn launch(
+        fixture: &Fixture,
+        device: usize,
+        directory: Arc<TempDir>,
+        catch_up: Duration,
+    ) -> Self {
+        let data_dir = DataDir::new(directory.path().to_path_buf());
         let script = directory.path().join("script");
         std::fs::write(&script, SCRIPT).unwrap();
         let machine_config = directory.path().join("config.toml");
@@ -176,22 +211,26 @@ impl Device {
                 machine_config: Some(machine_config),
                 // The bridge `git fetch` runs.
                 wf_binary: Some(PathBuf::from(env!("CARGO_BIN_EXE_wf"))),
-                intervals: Default::default(),
+                intervals: wf_daemon::Intervals {
+                    catch_up,
+                    ..Default::default()
+                },
             },
             fixture.devices[device].clone(),
         )
         .with_subscriber(dispatch.clone())
         .await
         .unwrap();
-        tokio::spawn(
-            Arc::clone(&daemon)
-                .serve(std::future::pending())
-                .with_subscriber(dispatch),
-        );
+        let serving_task = tokio::spawn({
+            let daemon = Arc::clone(&daemon);
+            async move { daemon.serve(std::future::pending()).await.unwrap() }
+                .with_subscriber(dispatch)
+        });
         serving(&socket).await;
         Self {
             directory,
             daemon,
+            serving: serving_task,
             socket,
             key: fixture.devices[device].key(),
             log,
@@ -729,5 +768,181 @@ fn of_two_devices_that_could_start_an_item_the_first_by_rank_does_and_the_other_
         for device in devices {
             within("halting a device", device.daemon.halt()).await;
         }
+    });
+}
+
+/// A device whose daemon starts with a log from before the other one took over its session on a
+/// task, and before `since` happened to the task: once it has synced, it leaves the task where it
+/// is, in `expected`, although it hosts an agent that takes any open task.
+fn a_returning_device_leaves_the_task(
+    since: impl Fn(TaskId, SessionId) -> Vec<EventBody> + 'static,
+    expected: TaskState,
+) {
+    on_runtime(async move {
+        if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
+            return;
+        }
+        let fixture = Fixture::new(2);
+        let workforce = fixture.workforce();
+        let (mut events, item, _) = workforce_with_an_auto_agent(&fixture);
+        let mut state = fixture.state();
+        for event in &events {
+            state.receive(event.clone(), Trust::Untrusted).unwrap();
+        }
+        let started = fixture.apply(&mut state, 1, 3_000, start_session("coder", item));
+        let on_vm = SessionId::from(started.id());
+        let active = moved_by(item, TaskState::Active, on_vm);
+        events.extend([started, fixture.apply(&mut state, 1, 3_001, active)]);
+        let stale = events.clone();
+
+        let daemon = Actor::Daemon(fixture.founder.key());
+        let mut write = |at_ms, body| {
+            let event = fixture.author_as(&state, 0, daemon.clone(), at_ms, body);
+            state.receive(event.clone(), Trust::Untrusted).unwrap();
+            events.push(event.clone());
+            event
+        };
+        write(4_000, moved_by(item, TaskState::Open, on_vm));
+        write(4_001, end_session(on_vm, EndReason::LeaseExpired));
+        let takeover = write(4_002, start_session("coder", item)).id().into();
+        write(4_003, moved_by(item, TaskState::Active, takeover));
+        for (at_ms, body) in (4_004..).zip(since(item, takeover)) {
+            write(at_ms, body);
+        }
+
+        let repository = test_repository().await;
+        let laptop = within(
+            "starting the laptop",
+            Device::start(&fixture, 0, &events, &repository),
+        )
+        .await;
+        // Longer than the test may take, so that only hearing from the laptop ends the wait.
+        let vm = within(
+            "starting the vm",
+            Device::start_catching_up(&fixture, 1, &stale, &repository, Duration::from_secs(600)),
+        )
+        .await;
+        connect(&laptop, &vm).await;
+        vm.sync_now(workforce).await;
+        eventually("the dispatcher of the vm looks for work", async || {
+            vm.log.contains("coder has nothing to start")
+        })
+        .await;
+        vm.sync_now(workforce).await;
+
+        for device in [&laptop, &vm] {
+            let state = device.state(workforce).await;
+            assert_eq!(state.live_state(item), Some(expected));
+            assert_eq!(reason(&state, on_vm), Some(EndReason::LeaseExpired));
+            assert_eq!(
+                work_sessions(&state, item).len(),
+                2,
+                "the vm started no session"
+            );
+        }
+        within("halting the laptop", laptop.daemon.halt()).await;
+        within("halting the vm", vm.daemon.halt()).await;
+    });
+}
+
+fn any_commit() -> CommitId {
+    CommitId::Git("0123456789abcdef0123456789abcdef01234567".parse().unwrap())
+}
+
+#[test]
+fn a_returning_device_leaves_a_finished_task_done() {
+    a_returning_device_leaves_the_task(
+        |item, takeover| {
+            vec![
+                moved_by(item, TaskState::Review, takeover),
+                submit_session(takeover, any_commit()),
+                moved(item, TaskState::Done),
+            ]
+        },
+        TaskState::Done,
+    );
+}
+
+#[test]
+fn a_returning_device_leaves_a_cancelled_task_cancelled() {
+    a_returning_device_leaves_the_task(
+        |item, takeover| {
+            vec![
+                moved(item, TaskState::Cancelled),
+                end_session(takeover, EndReason::Cancelled),
+            ]
+        },
+        TaskState::Cancelled,
+    );
+}
+
+#[test]
+fn a_returning_device_leaves_a_submission_in_review() {
+    a_returning_device_leaves_the_task(
+        |item, takeover| {
+            vec![
+                moved_by(item, TaskState::Review, takeover),
+                submit_session(takeover, any_commit()),
+            ]
+        },
+        TaskState::Review,
+    );
+}
+
+#[test]
+fn a_device_whose_session_was_taken_over_while_it_was_off_names_its_last_head_as_it_starts() {
+    on_runtime(async {
+        // One daemon, so it runs in a sandbox too: the takeover is in its log as it starts.
+        let fixture = Fixture::new(2);
+        let workforce = fixture.workforce();
+        let (events, item) = workforce_with_a_task(&fixture);
+        let repository = test_repository().await;
+        let vm = within(
+            "starting the vm",
+            Device::start(&fixture, 1, &events, &repository),
+        )
+        .await;
+        let on_vm = vm.start_session(workforce, item).await.unwrap();
+        vm.committed(workforce, item).await;
+        let directory = vm.stop().await;
+
+        let store = DataDir::new(directory.path().to_path_buf()).store(&workforce);
+        let store = within("the stopped daemon lets go of the store", async {
+            loop {
+                let path = store.clone();
+                match blocking(move || RedbStore::open(path)).await {
+                    Ok(store) => break store,
+                    Err(wf_store::StoreError::Locked) => {}
+                    Err(error) => panic!("{error}"),
+                }
+            }
+        })
+        .await;
+        let mut replica = Replica::open(store, workforce).unwrap();
+        for body in [
+            moved_by(item, TaskState::Open, on_vm),
+            end_session(on_vm, EndReason::LeaseExpired),
+        ] {
+            let daemon = Actor::Daemon(fixture.founder.key());
+            let now_ms = wf_store::now_ms();
+            let event = fixture.author_as(replica.state(), 0, daemon, now_ms, body);
+            replica.receive(event).unwrap();
+        }
+        drop(replica);
+
+        let vm = within(
+            "starting the vm again",
+            Device::launch(&fixture, 1, directory, Duration::ZERO),
+        )
+        .await;
+        vm.wait_for(workforce, "the vm names the last head", |state| {
+            state.session(on_vm).unwrap().head().is_some()
+        })
+        .await;
+        let state = vm.state(workforce).await;
+        let head = state.session(on_vm).unwrap().head().unwrap();
+        assert!(has_commit(&vm.bare(workforce), head));
+        assert_eq!(state.live_state(item), Some(TaskState::Open));
+        within("halting the vm", vm.daemon.halt()).await;
     });
 }

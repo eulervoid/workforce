@@ -388,6 +388,9 @@ async fn call(
             }
             let node = daemon.node().await.map_err(|error| Failure::of(&error))?;
             let results = sync_all(&node, workforce, peers).await;
+            for result in &results {
+                loaded.catch_up.tried(result.device, result.reached());
+            }
             reply(results)
         }
         Call::Fork(genesis) => {

@@ -1,7 +1,7 @@
 //! Keeping in touch with the other devices: one-shot rounds of syncing, and the loop that
 //! repeats them while the daemon runs.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, watch};
 use tokio::task::{AbortHandle, JoinSet};
 use tracing::instrument::WithSubscriber;
-use wf_core::id::WorkforceId;
+use wf_core::id::{EventId, WorkforceId};
 use wf_core::identity::DeviceKey;
 use wf_core::state::State;
 use wf_net::{Exchange, HeadsTopic, Heard, NetError, Node, Route, SyncLog, heads_digest};
@@ -126,7 +126,7 @@ impl CatchUp {
     }
 
     /// Notes that a sync with `device` ended, and whether it was reached.
-    fn tried(&self, device: DeviceKey, reached: bool) {
+    pub(crate) fn tried(&self, device: DeviceKey, reached: bool) {
         self.first_syncs.send_if_modified(|syncs| match syncs {
             FirstSyncs::NoEndpoint => false,
             FirstSyncs::Tried(tried) => {
@@ -145,14 +145,27 @@ impl CatchUp {
     /// Waits until the daemon on `own` has heard what it can from the other devices of the
     /// workforce in `storage`, for `at_most`, and then has it be over.
     pub(crate) async fn run(&self, storage: &StorageHandle, own: DeviceKey, at_most: Duration) {
+        let others = || async move {
+            let others = storage.with(move |replica| peers_of(replica.state(), own));
+            others.await.ok()
+        };
+        self.run_with(others, storage.watch_heads(), at_most).await;
+    }
+
+    /// Like [`CatchUp::run`], with the other devices from `others`, which may change with `heads`;
+    /// `None` once the log is closed.
+    async fn run_with<Others>(
+        &self,
+        others: impl Fn() -> Others,
+        mut heads: watch::Receiver<BTreeSet<EventId>>,
+        at_most: Duration,
+    ) where
+        Others: Future<Output = Option<Vec<DeviceKey>>>,
+    {
         let heard = async {
             let mut syncs = self.first_syncs.subscribe();
-            let mut heads = storage.watch_heads();
             loop {
-                let Ok(others) = storage
-                    .with(move |replica| peers_of(replica.state(), own))
-                    .await
-                else {
+                let Some(others) = others().await else {
                     return;
                 };
                 if syncs.borrow_and_update().heard_from(&others) {
@@ -408,7 +421,6 @@ pub(crate) fn peer_label(state: &State, device: DeviceKey) -> String {
 #[cfg(test)]
 mod tests {
     use wf_core::testing::Fixture;
-    use wf_store::{RedbStore, Replica};
 
     use super::*;
 
@@ -422,30 +434,24 @@ mod tests {
         assert_eq!(backoff.wait(now + FIRST_RETRY * 2), Duration::ZERO);
     }
 
-    fn storage(fixture: &Fixture) -> StorageHandle {
-        let mut replica =
-            Replica::open(RedbStore::in_memory().unwrap(), fixture.workforce()).unwrap();
-        replica.receive(fixture.genesis.clone()).unwrap();
-        StorageHandle::in_memory(replica)
-    }
-
     const AT_MOST: Duration = Duration::from_secs(20);
 
-    /// How long a daemon on device 0 of `fixture` catches up when `tried` are the syncs that end,
-    /// each at its second.
-    async fn catches_up_in(fixture: &Fixture, tried: &[(u64, usize, bool)]) -> Duration {
+    /// How long a daemon catches up with `devices` when `tried` are the syncs that end, each at its
+    /// second, with a device by its index.
+    async fn catches_up_in(devices: &[DeviceKey], tried: &[(u64, usize, bool)]) -> Duration {
         let catch_up = CatchUp::new();
-        let storage = storage(fixture);
+        let others = || std::future::ready(Some(devices.to_vec()));
+        let (_heads, watched) = watch::channel(BTreeSet::new());
         let started = tokio::time::Instant::now();
         let syncs = async {
             for (at_s, device, reached) in tried {
                 tokio::time::sleep_until(started + Duration::from_secs(*at_s)).await;
-                catch_up.tried(fixture.devices[*device].key(), *reached);
+                catch_up.tried(devices[*device], *reached);
             }
             std::future::pending::<()>().await;
         };
         tokio::select! {
-            () = catch_up.run(&storage, fixture.devices[0].key(), AT_MOST) => {}
+            () = catch_up.run_with(others, watched, AT_MOST) => {}
             () = syncs => {}
         }
         catch_up.until_over().await;
@@ -454,23 +460,22 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_daemon_catches_up_with_the_devices_it_can_reach_and_not_for_longer_than_its_limit() {
-        let alone = Fixture::new(1);
-        assert_eq!(catches_up_in(&alone, &[]).await, Duration::ZERO);
+        assert_eq!(catches_up_in(&[], &[]).await, Duration::ZERO, "alone");
 
-        let fixture = Fixture::new(3);
+        let others = [0, 1].map(|index| Fixture::new(2).devices[index].key());
         let seconds = Duration::from_secs;
         assert_eq!(
-            catches_up_in(&fixture, &[(1, 1, true), (2, 2, false)]).await,
+            catches_up_in(&others, &[(1, 0, true), (2, 1, false)]).await,
             seconds(2),
             "every device was tried, and one was reached"
         );
         assert_eq!(
-            catches_up_in(&fixture, &[(0, 1, false), (0, 2, false), (5, 2, true)]).await,
+            catches_up_in(&others, &[(0, 0, false), (0, 1, false), (5, 1, true)]).await,
             seconds(5),
             "the network came up later"
         );
         assert_eq!(
-            catches_up_in(&fixture, &[(0, 1, false), (0, 2, false)]).await,
+            catches_up_in(&others, &[(0, 0, false), (0, 1, false)]).await,
             AT_MOST,
             "the machine is offline"
         );

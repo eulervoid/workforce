@@ -122,16 +122,6 @@ impl StorageHandle {
         }
     }
 
-    /// Of a replica that is not on disk, for the tests: it is not opened again after a failed write.
-    #[cfg(test)]
-    pub(crate) fn in_memory(replica: Replica<RedbStore>) -> Self {
-        let workforce = replica.state().workforce_id().expect("a genesis");
-        Self::spawn(replica, listen_from_now(), move |_| {
-            Replica::open(RedbStore::in_memory().unwrap(), workforce)
-                .map_err(OpenError::at(std::path::Path::new("in memory")))
-        })
-    }
-
     /// The events that can show in the activity of any of `items`, in log order. The log is read
     /// only at the positions of the events that can concern them, which the index of the log
     /// finds; the index takes in the events appended since it was last used.
@@ -302,7 +292,11 @@ mod tests {
         let mut replica =
             Replica::open(RedbStore::in_memory().unwrap(), fixture.workforce()).unwrap();
         replica.receive(fixture.genesis.clone()).unwrap();
-        StorageHandle::in_memory(replica)
+        let workforce = fixture.workforce();
+        StorageHandle::spawn(replica, listen_from_now(), move |_| {
+            Replica::open(RedbStore::in_memory().unwrap(), workforce)
+                .map_err(OpenError::at(std::path::Path::new("in memory")))
+        })
     }
 
     #[tokio::test]
@@ -371,5 +365,29 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(events, [first, own]);
+    }
+
+    #[tokio::test]
+    async fn the_devices_that_sync_and_those_whose_events_arrive_are_heard_from() {
+        let fixture = Fixture::new(3);
+        let storage = handle(&fixture);
+        let mut state = fixture.state();
+        let written = fixture.apply(
+            &mut state,
+            1,
+            wf_store::now_ms(),
+            wf_core::testing::create("work"),
+        );
+        // Whichever device sent it.
+        storage.receive(vec![written]).await.unwrap();
+        storage.hear(fixture.devices[2].key());
+        let presence = lock(&storage.listener).presence(wf_store::now_ms());
+        let heard = |device: usize| {
+            presence
+                .heard_ms()
+                .any(|(key, _)| key == fixture.devices[device].key())
+        };
+        assert!(heard(1));
+        assert!(heard(2));
     }
 }

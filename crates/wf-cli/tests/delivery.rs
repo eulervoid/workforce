@@ -92,7 +92,11 @@ impl Device {
                 harnesses,
                 machine_config: Some(machine_config),
                 wf_binary: Some(PathBuf::from(env!("CARGO_BIN_EXE_wf"))),
-                intervals: Default::default(),
+                intervals: wf_daemon::Intervals {
+                    // The devices find each other only later.
+                    catch_up: Duration::ZERO,
+                    ..Default::default()
+                },
             },
             fixture.devices[device].clone(),
         )

@@ -53,7 +53,7 @@ pub enum Blocked {
     },
     #[error("#{} is blocked: a blocker on it is open", .task.short())]
     OpenBlocker { task: TaskId },
-    /// A session does not take up a finished or cancelled task ([`Task::settle_state`]).
+    /// A session does not take up a finished or cancelled task: it is opened again first.
     #[error("#{} is {state}", .task.short())]
     Finished { task: TaskId, state: TaskState },
     #[error("the {} of #{} was stopped", .role.name(), .task.short())]
