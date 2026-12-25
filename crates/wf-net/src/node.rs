@@ -892,7 +892,8 @@ impl<L: SyncLog + Clone + 'static> Node<L> {
         })
     }
 
-    pub async fn shutdown(self) {
+    /// Stops serving and closes the endpoint, for every holder of this node.
+    pub async fn shutdown(&self) {
         let _ = self.router.shutdown().await;
     }
 }

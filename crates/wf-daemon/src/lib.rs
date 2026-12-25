@@ -180,7 +180,7 @@ pub struct Intervals {
     /// `origin`.
     pub ask_origin: std::time::Duration,
     /// For the other devices as the daemon starts and after its machine slept: how long it waits at
-    /// most to hear from them before it resumes and starts sessions, as when this machine is offline.
+    /// most to reach one of them before it resumes and starts sessions, as when this machine is offline.
     pub catch_up: std::time::Duration,
 }
 
@@ -262,7 +262,12 @@ async fn go_online_when_needed(
     let Some(daemon) = daemon.upgrade() else {
         return;
     };
-    let node = match daemon.node().await {
+    let started = tokio::select! {
+        biased;
+        _ = halted.wait_for(|halted| *halted) => return,
+        started = daemon.node() => started,
+    };
+    let node = match started {
         Ok(node) => node,
         Err(error) => {
             tracing::warn!("workforce {id} stays offline: {}", crate::explain(&error));
@@ -272,7 +277,13 @@ async fn go_online_when_needed(
     };
     daemon.serve_on(&node, id, &storage);
     drop(daemon);
-    peers::run_peer_loop(node, id, storage, catch_up).await;
+    // The loop holds the store open, so it ends with the endpoint, which a daemon that halts closes
+    // last: the others still get what its sessions wrote as they stopped.
+    let closed = node.endpoint().closed();
+    tokio::select! {
+        _ = closed => {}
+        () = peers::run_peer_loop(node, id, storage, catch_up) => {}
+    }
 }
 
 /// Copies `binary` to `<directory>/wf`. Through a rename, so an agent that runs the old copy at
@@ -297,6 +308,9 @@ const ACCEPT_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis
 /// How long a halting daemon waits for its checks to stop: what a check started is killed at once,
 /// so only a run that hangs outside its command, as on a mount that hangs, takes this long.
 const CHECKS_HALT_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
+/// How long a halting daemon waits for its endpoint to close: the other devices are told, and iroh
+/// waits about 3 s for one that does not answer.
+const ENDPOINT_CLOSE_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// How often the daemon notes that it listens: well within the longest pause that does not count as
 /// a sleep of the machine ([`Listener::listen`]).
@@ -530,7 +544,7 @@ impl Daemon {
 
     /// Stops the harness of every session and judge without ending the sessions, and the daemon's
     /// background tasks, so that the next daemon resumes the sessions. Waits until the harnesses
-    /// are closed.
+    /// and the network endpoint are closed.
     pub async fn halt(&self) {
         self.halted.send_replace(true);
         // A check stops as the daemon halts, and the turn at the checks is handed on once what
@@ -543,6 +557,20 @@ impl Daemon {
         }
         self.runners.halt().await;
         self.judges.close().await;
+        self.close_endpoint().await;
+    }
+
+    async fn close_endpoint(&self) {
+        // Starts none, but waits for one that is being started.
+        let Ok(node) = self.node.get_or_try_init(|| async { Err(()) }).await else {
+            return;
+        };
+        if tokio::time::timeout(ENDPOINT_CLOSE_GRACE, node.shutdown())
+            .await
+            .is_err()
+        {
+            tracing::warn!("the network endpoint did not close within {ENDPOINT_CLOSE_GRACE:?}");
+        }
     }
 
     /// Takes `error` as the error of a write of the daemon that failed: whether it says the disk

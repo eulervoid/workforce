@@ -365,6 +365,22 @@ async fn eventually(what: &str, mut check: impl AsyncFnMut() -> bool) {
         .unwrap_or_else(|_| panic!("{what} did not happen within 30 seconds"));
 }
 
+/// The store in `directory`, once the daemon that was stopped there has let go of it.
+async fn opened_once_let_go(directory: &TempDir, workforce: WorkforceId) -> RedbStore {
+    let store = DataDir::new(directory.path().to_path_buf()).store(&workforce);
+    within("the stopped daemon lets go of the store", async {
+        loop {
+            let path = store.clone();
+            match blocking(move || RedbStore::open(path)).await {
+                Ok(store) => break store,
+                Err(wf_store::StoreError::Locked) => {}
+                Err(error) => panic!("{error}"),
+            }
+        }
+    })
+    .await
+}
+
 async fn test_repository() -> Arc<TestRepository> {
     within(
         "making the repository",
@@ -955,6 +971,43 @@ fn a_device_that_wakes_hears_what_the_other_did_before_it_starts_a_session() {
 }
 
 #[test]
+fn a_daemon_that_halts_closes_its_endpoint_and_lets_go_of_the_store() {
+    on_runtime(async {
+        if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
+            return;
+        }
+        let fixture = Fixture::new(2);
+        let workforce = fixture.workforce();
+        let (events, _) = workforce_with_a_task(&fixture);
+        let repository = test_repository().await;
+        let laptop = within(
+            "starting the laptop",
+            Device::start(&fixture, 0, &events, &repository),
+        )
+        .await;
+        let vm = within(
+            "starting the vm",
+            Device::start(&fixture, 1, &events, &repository),
+        )
+        .await;
+        connect(&laptop, &vm).await;
+        laptop.sync_now(workforce).await;
+
+        let closed = within("a node", vm.daemon.node())
+            .await
+            .unwrap()
+            .endpoint()
+            .closed();
+        let log = vm.log.clone();
+        let directory = vm.stop().await;
+        within("the endpoint closes", closed).await;
+        opened_once_let_go(&directory, workforce).await;
+        assert!(!log.contains("Endpoint dropped without calling"));
+        within("halting the laptop", laptop.daemon.halt()).await;
+    });
+}
+
+#[test]
 fn a_device_whose_session_was_taken_over_while_it_was_off_names_its_last_head_as_it_starts() {
     on_runtime(async {
         // One daemon, so it runs in a sandbox too: the takeover is in its log as it starts.
@@ -971,18 +1024,7 @@ fn a_device_whose_session_was_taken_over_while_it_was_off_names_its_last_head_as
         vm.committed(workforce, item).await;
         let directory = vm.stop().await;
 
-        let store = DataDir::new(directory.path().to_path_buf()).store(&workforce);
-        let store = within("the stopped daemon lets go of the store", async {
-            loop {
-                let path = store.clone();
-                match blocking(move || RedbStore::open(path)).await {
-                    Ok(store) => break store,
-                    Err(wf_store::StoreError::Locked) => {}
-                    Err(error) => panic!("{error}"),
-                }
-            }
-        })
-        .await;
+        let store = opened_once_let_go(&directory, workforce).await;
         let mut replica = Replica::open(store, workforce).unwrap();
         for body in [
             moved_by(item, TaskState::Open, on_vm),
