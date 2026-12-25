@@ -31,12 +31,19 @@ keychain=no
 # Silicon; on Linux nothing starts with it on a machine without a GPU.
 gpu=no
 
-# The logins agents only get a placeholder for, where the variable is set: nono puts the real value
-# into `header` of their requests to `host`, in place of {} in `value`, and into those of no other
-# host. Agents can still use the login while they run, but not take it along. If several variables
-# of one host are set, the value of the first here is used for all of them. The value of a variable
-# that is not here is visible to agents. Set them with `[environment] set`: on macOS agents can read
-# the environment of the daemon, and with it what `inherit` passes on.
+# `yes` lets agents see only a placeholder of the logins below, and nono's proxy put in the real
+# value. `no` leaves the variables as they are: agents see the real logins, and can take them along.
+# In exchange Codex starts 10 seconds sooner, several logins of one host work side by side, a `before`
+# under `session_hooks` in your profile runs, and nono does not open the connections to the providers.
+login_proxy=yes
+
+# With `login_proxy=yes`, the logins agents only get a placeholder for, where the variable is set:
+# nono puts the real value into `header` of their requests to `host`, in place of {} in `value`,
+# and into those of no other host. Agents can still use the login while they run, but not take it
+# along. If several variables of one host are set, the value of the first here is used for all of
+# them. The value of a variable that is not here is visible to agents. Set them with `[environment]
+# set`: on macOS agents can read the environment of the daemon, and with it what `inherit` passes
+# on.
 logins='[
   {"variable": "ANTHROPIC_API_KEY", "host": "api.anthropic.com",
     "header": "x-api-key", "value": "{}", "placeholder": "sk-ant-api03-{}"},
@@ -73,6 +80,13 @@ fail() {
 command -v nono >/dev/null || fail "nono is not installed: https://nono.sh"
 command -v jq >/dev/null || fail "jq is not installed: https://jqlang.org"
 
+case "$login_proxy" in
+  yes) ;;
+  no) logins='[]' ;;
+  # Not taken for `no`, with which agents see the logins.
+  *) fail "\`login_proxy\` is \`yes\` or \`no\`, not \`$login_proxy\`" ;;
+esac
+
 # Moves the logins that are set from the environment to files that nono reads as it starts, one for
 # each host. On macOS a process can read the environment of any other of yours, but of programs of
 # Apple, such as the shell that runs this. So what starts before they are out of it gets none.
@@ -90,6 +104,8 @@ hosts=
 listed=$(printf '%s' "$logins" | without_logins jq -r '.[] | "\(.host) \(.variable)"') ||
   fail "\`logins\` is not valid"
 while read -r host variable; do
+  # The one empty line of an empty list.
+  [ -n "$variable" ] || continue
   eval "value=\${$variable-}"
   [ -n "$value" ] || continue
   case " $hosts " in

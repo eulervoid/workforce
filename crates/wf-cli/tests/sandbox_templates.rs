@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use serde_json::{Value, json};
+use wf_daemon::sandbox::SandboxPreset;
 
 mod common;
 
@@ -20,7 +21,7 @@ struct Templated {
 
 impl Templated {
     /// Set up with `wf sandbox init`, which tried it out; none where nono cannot run.
-    fn new() -> Option<Self> {
+    fn new(preset: SandboxPreset) -> Option<Self> {
         if wf_core::testing::skip_in_sandbox("a sandbox does not start in another") {
             return None;
         }
@@ -37,7 +38,7 @@ impl Templated {
             script: wf.root.path().join("config/workforce/sandbox/nono"),
             wf,
         };
-        let (set_up, said) = templated.wf(&["sandbox", "init"]);
+        let (set_up, said) = templated.wf(&["sandbox", "init", preset.name()]);
         assert!(set_up, "{said}");
         Some(templated)
     }
@@ -67,6 +68,15 @@ impl Templated {
         std::fs::write(profiles.join("mine.json"), profile.to_string()).unwrap();
         let text = std::fs::read_to_string(&self.script).unwrap();
         std::fs::write(&self.script, text.replacen("echo default", "echo mine", 1)).unwrap();
+    }
+
+    /// Has the machine config give agents and checks the login `TEST_LOGIN`.
+    fn set_login(&self) {
+        let config = self.wf.root.path().join("config/workforce/config.toml");
+        let text = std::fs::read_to_string(&config).unwrap();
+        let with_login =
+            format!("{text}\n[environment]\nset = {{ TEST_LOGIN = \"real-value\" }}\n");
+        std::fs::write(&config, with_login).unwrap();
     }
 
     /// Replaces the first `from` in the script.
@@ -190,8 +200,17 @@ fn the_principals_files_are_not_written(templated: &Templated) {
 }
 
 #[test]
-fn in_nono_programs_work_and_the_principals_files_are_not_written() {
-    let Some(templated) = Templated::new() else {
+fn in_nono_with_the_login_proxy_programs_work_and_the_principals_files_are_not_written() {
+    programs_work_and_the_principals_files_are_not_written(SandboxPreset::NonoLoginProxy);
+}
+
+#[test]
+fn in_nono_without_the_login_proxy_programs_work_and_the_principals_files_are_not_written() {
+    programs_work_and_the_principals_files_are_not_written(SandboxPreset::Nono);
+}
+
+fn programs_work_and_the_principals_files_are_not_written(preset: SandboxPreset) {
+    let Some(templated) = Templated::new(preset) else {
         return;
     };
     programs_work(&templated);
@@ -277,7 +296,7 @@ except OSError as error:
 
 #[test]
 fn in_nono_an_agent_sees_a_placeholder_of_its_login_and_the_upstream_gets_the_real_value() {
-    let Some(templated) = Templated::new() else {
+    let Some(templated) = Templated::new(SandboxPreset::NonoLoginProxy) else {
         return;
     };
     let (port, requests) = upstream();
@@ -291,14 +310,7 @@ fn in_nono_an_agent_sees_a_placeholder_of_its_login_and_the_upstream_gets_the_re
         ),
     );
     templated.edit("https://\\(.host)", "http://\\(.host)");
-    let config = templated
-        .wf
-        .root
-        .path()
-        .join("config/workforce/config.toml");
-    let text = std::fs::read_to_string(&config).unwrap();
-    let with_login = format!("{text}\n[environment]\nset = {{ TEST_LOGIN = \"real-value\" }}\n");
-    std::fs::write(&config, with_login).unwrap();
+    templated.set_login();
 
     templated.passes("case \"$TEST_LOGIN\" in placeholder-?*) ;; *) false ;; esac");
 
@@ -335,9 +347,30 @@ fn in_nono_an_agent_sees_a_placeholder_of_its_login_and_the_upstream_gets_the_re
     assert!(arrived.iter().any(login), "{arrived:?}");
 }
 
+/// With the entry in `logins` that the preset with the proxy would replace.
+#[test]
+fn in_nono_without_the_login_proxy_an_agent_sees_its_login_and_a_hook_of_the_principal_runs() {
+    let Some(templated) = Templated::new(SandboxPreset::Nono) else {
+        return;
+    };
+    templated.edit(
+        "\"variable\": \"OPENAI_API_KEY\"",
+        "\"variable\": \"TEST_LOGIN\"",
+    );
+    templated.set_login();
+    let root = templated.wf.root.path().canonicalize().unwrap();
+    let hook = root.join("before");
+    let ran = root.join("hook-ran");
+    common::write_script(&hook, &format!("echo yes > \"{}\"\n", ran.display()));
+    templated.write_profile(json!({"session_hooks": {"before": {"script": hook}}}));
+
+    templated.passes("test \"$TEST_LOGIN\" = real-value");
+    assert!(ran.exists());
+}
+
 #[test]
 fn a_login_that_a_killed_nono_left_in_a_file_is_removed_by_the_next_start_and_no_other() {
-    let Some(templated) = Templated::new() else {
+    let Some(templated) = Templated::new(SandboxPreset::NonoLoginProxy) else {
         return;
     };
     let root = templated.wf.root.path().canonicalize().unwrap();
@@ -374,7 +407,7 @@ fn a_login_that_a_killed_nono_left_in_a_file_is_removed_by_the_next_start_and_no
 #[cfg(target_os = "linux")]
 #[test]
 fn in_nono_without_isolation_agents_listen_on_ports_they_name() {
-    let Some(templated) = Templated::new() else {
+    let Some(templated) = Templated::new(SandboxPreset::NonoLoginProxy) else {
         return;
     };
     templated.edit("isolate=auto", "isolate=no");
@@ -389,7 +422,7 @@ fn in_nono_without_isolation_agents_listen_on_ports_they_name() {
 }
 
 /// The template with a `nono` that starts no sandbox: `nono run` prints the profile it is given
-/// instead, and everything else is nono itself. So it also runs in a sandbox.
+/// instead, leaves its environment in the file `environment`, and everything else is nono itself. So it also runs in a sandbox.
 struct Written {
     root: tempfile::TempDir,
     /// Outside `root`, in which some paths are denied by a pattern.
@@ -398,7 +431,7 @@ struct Written {
 
 impl Written {
     /// None where nono or jq are not installed.
-    fn new() -> Option<Self> {
+    fn new(preset: SandboxPreset) -> Option<Self> {
         let nono = std::env::split_paths(&std::env::var_os("PATH")?)
             .map(|directory| directory.join("nono"))
             .find(|path| path.is_file());
@@ -413,13 +446,15 @@ impl Written {
         for directory in ["bin", "work", "keys", "config/nono/profiles"] {
             std::fs::create_dir_all(written.path(directory)).unwrap();
         }
-        common::write_script(&written.path("sandbox"), wf_daemon::sandbox::TEMPLATE);
+        common::write_script(&written.path("sandbox"), &preset.script());
         common::write_script(
             &written.path("bin/nono"),
             &format!(
                 "[ \"$1\" = run ] || exec \"{}\" \"$@\"\n\
-                 while [ \"$1\" != --profile ]; do shift; done\ncat \"$2\"\n",
-                nono.display()
+                 while [ \"$1\" != --profile ]; do shift; done\n\
+                 env > \"{}\"\ncat \"$2\"\n",
+                nono.display(),
+                written.path("environment").display()
             ),
         );
         let script = std::fs::read_to_string(written.path("sandbox")).unwrap();
@@ -444,6 +479,16 @@ impl Written {
             .path("config/nono/profiles")
             .join(format!("{name}.json"));
         std::fs::write(path, profile.to_string()).unwrap();
+    }
+
+    /// The value of `variable` in the environment nono was started with last.
+    fn passed_on(&self, variable: &str) -> Option<String> {
+        let environment = std::fs::read_to_string(self.path("environment")).unwrap();
+        environment
+            .lines()
+            .filter_map(|line| line.split_once('='))
+            .find(|(name, _)| *name == variable)
+            .map(|(_, value)| value.to_string())
     }
 
     /// Runs the script for `workforce`, and returns the profile nono is started with, or why it is
@@ -499,8 +544,14 @@ impl Written {
 }
 
 #[test]
-fn the_nono_script_extends_the_profile_of_the_workforce_and_reports_its_files() {
-    let Some(written) = Written::new() else {
+fn both_presets_extend_the_profile_of_the_workforce_and_report_its_files() {
+    for preset in SandboxPreset::ALL {
+        extends_the_profile_of_the_workforce_and_reports_its_files(preset);
+    }
+}
+
+fn extends_the_profile_of_the_workforce_and_reports_its_files(preset: SandboxPreset) {
+    let Some(written) = Written::new(preset) else {
         return;
     };
     let report = written.path("report");
@@ -547,8 +598,14 @@ fn the_nono_script_extends_the_profile_of_the_workforce_and_reports_its_files() 
 }
 
 #[test]
-fn the_nono_script_refuses_a_profile_that_undoes_what_wf_denies() {
-    let Some(written) = Written::new() else {
+fn both_presets_refuse_a_profile_that_undoes_what_wf_denies() {
+    for preset in SandboxPreset::ALL {
+        refuses_a_profile_that_undoes_what_wf_denies(preset);
+    }
+}
+
+fn refuses_a_profile_that_undoes_what_wf_denies(preset: SandboxPreset) {
+    let Some(written) = Written::new(preset) else {
         return;
     };
     let link = written.path("link");
@@ -599,7 +656,7 @@ fn the_nono_script_refuses_a_profile_that_undoes_what_wf_denies() {
 
 #[test]
 fn a_profile_cannot_open_the_files_of_logins_and_none_is_left_when_it_is_refused() {
-    let Some(written) = Written::new() else {
+    let Some(written) = Written::new(SandboxPreset::NonoLoginProxy) else {
         return;
     };
     let logins = written.home.path().join(LOGIN_FILES);
@@ -619,6 +676,66 @@ fn a_profile_cannot_open_the_files_of_logins_and_none_is_left_when_it_is_refused
     assert!(!started.to_string().contains("real-value"), "{started}");
     let denied = started["filesystem"]["deny"].as_array().unwrap();
     assert!(denied.contains(&json!(logins)), "{started}");
+}
+
+/// Two logins of one host, of which nono can only put in one.
+const LOGINS_OF_ONE_HOST: [(&str, &str); 2] = [
+    ("ANTHROPIC_API_KEY", "real-key"),
+    ("CLAUDE_CODE_OAUTH_TOKEN", "real-token"),
+];
+
+#[test]
+fn with_the_login_proxy_nono_gets_the_logins_and_agents_do_not() {
+    let Some(written) = Written::new(SandboxPreset::NonoLoginProxy) else {
+        return;
+    };
+    let started = written
+        .run_with("other", json!({}), &LOGINS_OF_ONE_HOST)
+        .unwrap();
+    let network = &started["network"];
+    assert_eq!(network["credentials"], json!(["anthropic_api_key"]));
+    let credential = &network["custom_credentials"]["anthropic_api_key"];
+    let file = credential["credential_key"].as_str().unwrap();
+    let value = std::fs::read_to_string(file.strip_prefix("file://").unwrap()).unwrap();
+    assert_eq!(value, "real-key");
+    let hook = started["session_hooks"]["before"]["script"].as_str();
+    assert!(hook.is_some(), "{started}");
+    // nono sets this one to a placeholder.
+    assert_eq!(written.passed_on("ANTHROPIC_API_KEY"), None);
+    let other = written.passed_on("CLAUDE_CODE_OAUTH_TOKEN");
+    assert_eq!(other.as_deref(), Some("placeholder"));
+}
+
+#[test]
+fn without_the_login_proxy_agents_get_every_login_and_nono_none() {
+    let Some(written) = Written::new(SandboxPreset::Nono) else {
+        return;
+    };
+    let started = written
+        .run_with("other", json!({}), &LOGINS_OF_ONE_HOST)
+        .unwrap();
+    for (variable, value) in LOGINS_OF_ONE_HOST {
+        assert_eq!(written.passed_on(variable).as_deref(), Some(value));
+    }
+    assert_eq!(started["network"]["credentials"], json!([]));
+    assert_eq!(started["network"]["custom_credentials"], json!({}));
+    assert!(started.get("session_hooks").is_none(), "{started}");
+    assert!(!written.home.path().join(LOGIN_FILES).exists());
+}
+
+#[test]
+fn a_misspelled_login_proxy_does_not_show_agents_the_logins() {
+    let Some(written) = Written::new(SandboxPreset::NonoLoginProxy) else {
+        return;
+    };
+    let script = std::fs::read_to_string(written.path("sandbox")).unwrap();
+    let misspelled = script.replacen("\nlogin_proxy=yes\n", "\nlogin_proxy=on\n", 1);
+    std::fs::write(written.path("sandbox"), misspelled).unwrap();
+    let refused = written.run("other", json!({})).unwrap_err();
+    assert!(
+        refused.contains("`login_proxy` is `yes` or `no`"),
+        "{refused}"
+    );
 }
 
 /// Answers one request on `listener` as the daemon does, and returns what was asked.
@@ -656,8 +773,20 @@ fn answer_once(listener: &std::os::unix::net::UnixListener, decision: &str) -> S
 
 /// Needs the internet: nono looks a domain up before it asks for it.
 #[test]
-fn nono_asks_for_a_domain_nobody_lists_and_refuses_it_when_nobody_answers() {
-    let Some(templated) = Templated::new() else {
+fn nono_with_the_login_proxy_asks_for_a_domain_nobody_lists() {
+    asks_for_a_domain_nobody_lists_and_refuses_it_when_nobody_answers(
+        SandboxPreset::NonoLoginProxy,
+    );
+}
+
+/// Needs the internet too.
+#[test]
+fn nono_without_the_login_proxy_asks_for_a_domain_nobody_lists() {
+    asks_for_a_domain_nobody_lists_and_refuses_it_when_nobody_answers(SandboxPreset::Nono);
+}
+
+fn asks_for_a_domain_nobody_lists_and_refuses_it_when_nobody_answers(preset: SandboxPreset) {
+    let Some(templated) = Templated::new(preset) else {
         return;
     };
     let root = templated.wf.root.path().canonicalize().unwrap();
