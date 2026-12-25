@@ -1045,7 +1045,8 @@ submits offline on a task that is in review elsewhere does replace that submissi
 A daemon whose machine slept while it ran comes back in the same way: once it finds that its
 listening broke off (the wall clock moved by more than 30 s, above), it syncs with every device at
 once, giving up a sync that the sleep cut off, and starts nothing new, by hand either, until it heard
-from them or 20 s passed. Its own sessions go on meanwhile. A machine that sleeps again before that
+from them or 20 s passed; a start that the sleep fell into is decided anew after that. Its own
+sessions go on meanwhile. A machine that sleeps again before that
 starts over at the next wake.
 
 One branch per task: every work session on it (after a release, a crash or requested changes)

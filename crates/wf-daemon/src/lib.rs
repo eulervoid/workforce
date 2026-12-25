@@ -1094,7 +1094,7 @@ impl Daemon {
     }
 
     /// How often the listening of this daemon broke off so far, as over a sleep of its machine.
-    fn listening_breaks(&self) -> u64 {
+    pub(crate) fn listening_breaks(&self) -> u64 {
         self.listener().breaks(wf_store::now_ms())
     }
 
