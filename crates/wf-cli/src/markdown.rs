@@ -3,8 +3,7 @@
 
 use anstyle::Style;
 use comfy_table::{
-    Cell, CellAlignment, ColumnConstraint, ContentArrangement, ContentLineStyle, LineStyle, Table,
-    TableStyle, Width,
+    Cell, CellAlignment, ColumnConstraint, ContentArrangement, LineStyle, Table, TableStyle, Width,
 };
 use pulldown_cmark::{Alignment, Event, LinkType, Options, Parser, Tag, TagEnd};
 
@@ -88,11 +87,8 @@ struct TableCells {
     rows: Vec<Vec<String>>,
 }
 
-/// A rule under the header, and a line between the columns.
-const TABLE_STYLE: TableStyle = TableStyle::new()
-    .header_lines(ContentLineStyle::none().junction('│'))
-    .header_separator(LineStyle::none().fill('─').junction('┼'))
-    .content_lines(ContentLineStyle::none().junction('│'));
+/// A rule under the header; the columns are only set apart by the padding of the cells.
+const TABLE_STYLE: TableStyle = TableStyle::new().header_separator(LineStyle::none().fill('─'));
 
 impl TableCells {
     /// The lines of the table, its columns as wide as their widest cell; with `room`, the cells
@@ -527,17 +523,17 @@ mod tests {
     fn a_table_is_laid_out_in_columns_aligned_as_its_delimiter_row_says() {
         let source = "Before.\n\n| step | who | n | mid |\n|:-|---|--:|:-:|\n| one | ada **now** `x` | 7 | a |\n| 日本 | b | 12 | abcde |\n\nAfter.";
         let rendered = render(source, Some(60), "  ");
-        let table = "  step │ who       │  n │  mid
-  ─────┼───────────┼────┼──────
-  one  │ ada now x │  7 │   a
-  日本 │ b         │ 12 │ abcde";
+        let table = "  step  who         n   mid
+  ──────────────────────────
+  one   ada now x   7    a
+  日本  b          12  abcde";
         assert_eq!(
             plain(&rendered),
             format!("  Before.\n\n{table}\n\n  After.\n\n")
         );
         assert_eq!(tables(&rendered), [table]);
         assert_eq!(rendered.tables()[0].indent, 2);
-        assert_eq!(rendered.tables()[0].width, 29);
+        assert_eq!(rendered.tables()[0].width, 26);
         let bold = theme::text_bold();
         let code = theme::code();
         for styled in [
@@ -554,19 +550,19 @@ mod tests {
         let table = "| a | b |\n  |---|---|\n  | 1 | 2 |";
         assert_eq!(
             plain(&render(&format!("- one\n\n  {table}"), Some(20), "  ")),
-            "  • one\n    a │ b\n    ──┼──\n    1 │ 2\n\n"
+            "  • one\n    a  b\n    ────\n    1  2\n\n"
         );
         // The first thing in its item, it starts at the bullet or the number of the step.
         assert_eq!(
             plain(&render_after("(1)[ ] ", table, Some(20), "  ")),
-            "  (1)[ ] a │ b\n         ──┼──\n         1 │ 2\n\n"
+            "  (1)[ ] a  b\n         ────\n         1  2\n\n"
         );
         let quoted = render(
             "> | a | b |\n> |---|---|\n> | 1 | 2 |\n\nAfter.",
             Some(20),
             "",
         );
-        assert_eq!(plain(&quoted), "│ a │ b\n│ ──┼──\n│ 1 │ 2\n\n\nAfter.\n\n");
+        assert_eq!(plain(&quoted), "│ a  b\n│ ────\n│ 1  2\n\n\nAfter.\n\n");
         assert_eq!(quoted.tables()[0].lines, 0..3);
         assert_eq!(quoted.tables()[0].indent, 2);
     }
@@ -575,30 +571,30 @@ mod tests {
 
     #[test]
     fn the_cells_of_a_table_too_wide_wrap_between_words() {
-        let rendered = render(WIDE, Some(24), "  ");
+        let rendered = render(WIDE, Some(23), "  ");
         assert_eq!(
             plain(&rendered),
-            "  id      │ what
-  ────────┼─────────────
-  #k3f9ab │ one two
-          │ three four
-          │ five
+            "  id       what
+  ─────────────────────
+  #k3f9ab  one two
+           three four
+           five
 
 "
         );
         for line in plain(&rendered).lines() {
-            assert!(display_width(line) <= 24, "{line:?}");
+            assert!(display_width(line) <= 23, "{line:?}");
         }
         // Its longest words do not fit: they stay whole, and the table is wider.
         assert_eq!(
             plain(&render(WIDE, Some(10), "  ")),
-            "  id      │ what
-  ────────┼──────
-  #k3f9ab │ one
-          │ two
-          │ three
-          │ four
-          │ five
+            "  id       what
+  ──────────────
+  #k3f9ab  one
+           two
+           three
+           four
+           five
 
 "
         );
@@ -609,13 +605,13 @@ mod tests {
         let rendered = super::render(WIDE, Some(10), "  ", WideTables::Unwrapped);
         assert_eq!(
             plain(&rendered),
-            "  id      │ what
-  ────────┼────────────────────────
-  #k3f9ab │ one two three four five
+            "  id       what
+  ────────────────────────────────
+  #k3f9ab  one two three four five
 
 "
         );
-        assert_eq!(rendered.tables()[0].width, 33);
+        assert_eq!(rendered.tables()[0].width, 32);
     }
 
     #[test]

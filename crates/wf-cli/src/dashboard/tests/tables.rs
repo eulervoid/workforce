@@ -17,7 +17,7 @@ Before the tables, a line of text that is wider than the view and so takes two r
 
 | first | what it is about | where it links to | the end |
 |---|---|---|---|
-| one | alpha beta gamma delta | see #aeaqca for more | last one |
+| one | alpha beta gamma delta | see #aeaqca for more of it | last one |
 | two | epsilon zeta eta theta | nothing here | last two |
 
 Between.
@@ -76,12 +76,12 @@ fn control(app: &mut App, key: char) {
 fn a_wide_table_keeps_its_rows_on_a_line_each_and_the_wheel_over_it_scrolls_it_alone() {
     let mut app = app_with(TABLES);
     let before = lines(&mut app);
-    let (_, row) = find(&mut app, WIDTH, 40, "one   │");
+    let (_, row) = find(&mut app, WIDTH, 40, "one    ");
     let row = usize::from(row);
     // Header, rule and rows on consecutive lines, cut off at the edge and marked there.
-    assert!(before[row - 2].starts_with("   first │ what it is about"));
-    assert!(before[row - 1].starts_with("   ──────┼──"));
-    assert!(before[row + 1].starts_with("   two   │ epsilon"));
+    assert!(before[row - 2].starts_with("   first  what it is about"));
+    assert!(before[row - 1].starts_with("   ─────────"));
+    assert!(before[row + 1].starts_with("   two    epsilon"));
     for line in &before[row - 2..=row + 1] {
         assert!(line.ends_with('›') && !line.contains('‹'), "{line:?}");
     }
@@ -91,7 +91,7 @@ fn a_wide_table_keeps_its_rows_on_a_line_each_and_the_wheel_over_it_scrolls_it_a
     assert!(app.wheel_sideways(column, row as u16, Sideways::Right));
     let scrolled = lines(&mut app);
     assert!(
-        scrolled[row].starts_with("  ‹  │ alpha beta"),
+        scrolled[row].starts_with("  ‹   alpha beta"),
         "{scrolled:#?}"
     );
     assert!(scrolled[row].ends_with('›'), "{scrolled:#?}");
@@ -117,7 +117,7 @@ fn a_wide_table_keeps_its_rows_on_a_line_each_and_the_wheel_over_it_scrolls_it_a
 fn the_horizontal_wheel_does_nothing_off_a_wide_table() {
     let mut app = app_with(TABLES);
     let before = lines(&mut app);
-    for text in ["Between.", "yes  │", "After the"] {
+    for text in ["Between.", "yes   ", "After the"] {
         let (column, row) = find(&mut app, WIDTH, 40, text);
         assert!(!app.wheel_sideways(column, row, Sideways::Right), "{text}");
     }
@@ -144,12 +144,12 @@ fn ctrl_l_and_ctrl_h_scroll_the_first_wide_table_on_screen_and_h_still_goes_back
     // With the first scrolled off the top, the keys go to the second.
     let short = |app: &mut App| Drawn::of(app, WIDTH, 16).lines().join("\n");
     short(&mut app);
-    while short(&mut app).contains("two   │") {
+    while short(&mut app).contains("two    ") {
         press(&mut app, KeyCode::Char('j'));
     }
-    assert!(short(&mut app).contains("three  │"));
+    assert!(short(&mut app).contains("three   "));
     control(&mut app, 'l');
-    assert!(!short(&mut app).contains("three  │"));
+    assert!(!short(&mut app).contains("three   "));
 
     let spans = Detail::Item(TaskId::from_bytes([2; 32]));
     assert_eq!(app.wanted().detail, Some(spans));
@@ -159,7 +159,7 @@ fn ctrl_l_and_ctrl_h_scroll_the_first_wide_table_on_screen_and_h_still_goes_back
 
 /// A table whose link to an item is at the right edge of the view.
 const LINKED: &str = "\
-| first | what it is about | where it links to | the end |
+| the 1st | what it is about | where it links to | the end |
 |---|---|---|---|
 | one | alpha beta gamma delta epsilon zeta | see #aeaqca for more | last one |";
 
@@ -240,7 +240,7 @@ fn a_wide_character_cut_in_half_leaves_the_columns_in_line() {
     let mut app = app_with(&format!(
         "| a | b |\n|---|---|\n| {} | end |\n| {} | end |",
         "日本語".repeat(20),
-        "x".repeat(121)
+        "x".repeat(120)
     ));
     // The end is an odd number of columns in, so the first character is half out of the view.
     wheel_to_the_end(&mut app, "xxx", Sideways::Right);
@@ -248,10 +248,10 @@ fn a_wide_character_cut_in_half_leaves_the_columns_in_line() {
     let (column, row) = drawn.find("xxx");
     let wide = row - 1;
     assert_eq!(drawn.symbol_at(column, wide), " ");
-    assert_eq!(drawn.symbol_at(column + 1, wide), "日");
-    let bar = (0..WIDTH).find(|x| drawn.symbol_at(*x, row) == "│");
-    assert!(bar.is_some());
-    assert_eq!((0..WIDTH).find(|x| drawn.symbol_at(*x, wide) == "│"), bar);
+    assert_eq!(drawn.symbol_at(column + 1, wide), "語");
+    let end = |row| (0..WIDTH).find(|x| drawn.symbol_at(*x, row) == "e");
+    assert!(end(row).is_some());
+    assert_eq!(end(wide), end(row));
 
     // Some notches back the last character is half out as well, and the marks stay in line.
     for _ in 0..4 {
@@ -286,7 +286,7 @@ fn a_wide_table_an_agent_writes_scrolls_in_its_transcript_and_keeps_its_place() 
     snapshot.in_view = Some(session_in_view(coder.clone()));
     app.refresh(snapshot);
 
-    let row = line_with(&mut app, "one   │");
+    let row = line_with(&mut app, "one    ");
     assert!(row.ends_with('›'), "{row:?}");
     wheel_to_the_end(&mut app, "alpha", Sideways::Right);
     let end = line_with(&mut app, "last one");

@@ -1001,10 +1001,10 @@ mod tests {
              \n\
              \x20     let value = 1;\n\
              \n\
-             \x20 who │ what it does to the\n\
-             \x20     │ item\n\
-             \x20 ────┼───────────────────────\n\
-             \x20 ada │ renders it\n\
+             \x20 who  what it does to the\n\
+             \x20      item\n\
+             \x20 ────────────────────────────\n\
+             \x20 ada  renders it\n\
              \n\
              \x20 (1)[x] render the body\n\
              \x20 (2)[ ] render the comments\n\
@@ -1067,7 +1067,7 @@ mod tests {
             anstream::adapter::strip_str(&line).to_string(),
             "  00:27  @ada/coder/bh2m · commented · nn73"
         );
-        let table = ["a │ b", "──┼──", "1 │ 2"]
+        let table = ["a  b", "────", "1  2"]
             .map(|row| format!("{ACTIVITY_TEXT_INDENT}{row}"))
             .join("\n");
         assert_eq!(
