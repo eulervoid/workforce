@@ -1,8 +1,9 @@
 use crate::event::{Change, EVENT_VERSION, Event, EventBody, EventContent};
 use crate::hlc::Hlc;
-use crate::id::WorkforceId;
+use crate::id::{TaskId, WorkforceId};
 use crate::identity::{Actor, DeviceSigner, PrincipalSigner, Signed};
 use crate::item::TaskState;
+use crate::name::Handle;
 use crate::state::{Disposition, MAX_PENDING, MAX_PENDING_BINDINGS, State, Trust};
 use crate::testing::*;
 use crate::validate::Invalid;
@@ -222,6 +223,58 @@ fn a_new_principal_keeps_the_handle_of_events_in_the_history() {
         state.principal_of(&scenario.fixture.devices[0].key()),
         Some(new)
     );
+}
+
+/// Bob joined the parent and commented there; the fork leaves him out. `founder_handle` is what the
+/// fork calls its founder.
+fn fork_without_bob(founder_handle: &str) -> (State, PrincipalSigner) {
+    let fixture = Fixture::new(1);
+    let mut parent = fixture.state();
+    let mut history = vec![fixture.genesis.clone()];
+    let task = fixture.apply(&mut parent, 0, 2_000, create("a task"));
+    let (invite, secret) = fixture.member_invite(&parent, "bob", 2_001, 99_000);
+    parent.receive(invite.clone(), Trust::Untrusted).unwrap();
+    let bob = PrincipalSigner::from_bytes(&[30; 32]).unwrap();
+    let device = DeviceSigner::from_bytes(&[31; 32]).unwrap();
+    let join = fixture.join_member(&parent, &device, &bob, &invite, &secret, 2_002);
+    parent.receive(join.clone(), Trust::Untrusted).unwrap();
+    let said = parent
+        .builder(device.key(), Actor::Principal(bob.key()), 2_003)
+        .unwrap()
+        .sign(&device, comment(TaskId::from(task.id()), "@ada look"))
+        .unwrap();
+    parent.receive(said.clone(), Trust::Untrusted).unwrap();
+    history.extend([task, invite, join, said]);
+
+    let mut genesis = fixture.fork(&parent, &fixture.founder, 9_000);
+    let EventBody::Genesis(signed) = genesis.content.body else {
+        unreachable!("a fork starts with a genesis")
+    };
+    let mut statement = signed.statement;
+    statement.founder.handle = Handle::new(founder_handle).unwrap();
+    genesis.content.body =
+        EventBody::Genesis(Signed::sign(&fixture.founder, None, statement).unwrap());
+    let genesis = Event::sign_content(genesis.content, &fixture.devices[0]).unwrap();
+    let mut state = State::new();
+    state.receive(genesis, Trust::Untrusted).unwrap();
+    fetch_history(&mut state, &history);
+    (state, bob)
+}
+
+#[test]
+fn a_member_the_fork_leaves_out_is_still_named_by_their_handle() {
+    let (state, bob) = fork_without_bob("ada");
+    assert!(state.member(&bob.key()).is_none());
+    let task = state.tasks().next().unwrap().id();
+    let item = state.task_including_archived(task).unwrap().item();
+    let by = &item.comments().values().next().unwrap().by;
+    assert_eq!(state.actor_label(by), "@bob");
+}
+
+#[test]
+fn a_member_with_the_handle_of_one_left_out_is_not_taken_for_them() {
+    let (state, bob) = fork_without_bob("bob");
+    assert_eq!(state.principal_label(&bob.key()), bob.key().fmt_short());
 }
 
 #[test]

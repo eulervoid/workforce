@@ -130,11 +130,7 @@ pub fn mention_label(state: &State, target: &MentionTarget) -> String {
     match target {
         MentionTarget::Principal(key) => state.actor_label(&Actor::Principal(*key)),
         MentionTarget::Agent(agent) => {
-            let handle = state.member(&agent.principal).map_or_else(
-                || agent.principal.fmt_short(),
-                |member| member.handle.to_string(),
-            );
-            format!("@{handle}/{}", agent.name)
+            format!("{}/{}", state.principal_label(&agent.principal), agent.name)
         }
         MentionTarget::Session(session) => match state.session(*session) {
             Some(folded) => format!(

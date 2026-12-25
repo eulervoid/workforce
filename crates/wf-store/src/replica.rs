@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use wf_core::event::{Event, EventBody, EventError};
+use wf_core::event::{Commented, Event, EventBody, EventError, TaskMoved};
 use wf_core::hlc::HLC_TOLERANCE_MS;
 use wf_core::id::{EventId, WorkforceId};
 use wf_core::identity::{Actor, DeviceSigner};
@@ -19,7 +19,7 @@ pub const SNAPSHOT_INTERVAL: usize = 256;
 
 /// Bumped whenever the serialized shape of [`State`] or [`EventIndex`] changes. Snapshots are a
 /// cache: a mismatch discards the snapshot and refolds from the log.
-const SNAPSHOT_FORMAT: u32 = 39;
+const SNAPSHOT_FORMAT: u32 = 40;
 
 /// What a snapshot depends on besides the log. The version of wf covers what a release changed;
 /// the others what changed between two builds of one version.
@@ -66,6 +66,8 @@ pub enum ForkError {
     Store(#[from] StoreError),
     #[error("the history this fork was made from is not complete here")]
     HistoryIncomplete,
+    #[error("writing what becomes of the tasks that were being worked on")]
+    Author(#[from] AuthorError),
 }
 
 impl AuthorError {
@@ -285,17 +287,41 @@ impl<S: EventStore> Replica<S> {
     }
 
     /// Founds a fork in `store` from its genesis and the history `parent` holds. The fork is
-    /// complete when this returns: nothing needs to be fetched from a peer.
-    pub fn create_fork(
+    /// complete when this returns: nothing needs to be fetched from a peer, and the tasks `parent`
+    /// was at work on are where the fork can go on with them ([`State::resettled_in`]), written by
+    /// `signer`, the device of the genesis, before anyone else reads the fork.
+    pub fn create_fork<P: EventStore + Send>(
         store: S,
         genesis: Event,
-        parent: &dyn HistorySource,
+        parent: &Replica<P>,
+        signer: &DeviceSigner,
+        now_ms: u64,
     ) -> Result<Self, ForkError> {
+        let daemon = Actor::Daemon(genesis.content.actor.principal());
         let mut replica = Self::open(store, WorkforceId::from(genesis.id()))?;
         replica.receive(genesis)?;
         replica.take_in_history(parent)?;
         if replica.state.history_incomplete() {
             return Err(ForkError::HistoryIncomplete);
+        }
+        for resettled in parent.state.resettled_in(&replica.state) {
+            let why = replica.author(
+                signer,
+                daemon.clone(),
+                now_ms,
+                EventBody::Commented(Commented::plain(resettled.task.into(), resettled.why)),
+            )?;
+            replica.author(
+                signer,
+                daemon.clone(),
+                now_ms,
+                EventBody::TaskMoved(TaskMoved {
+                    task: resettled.task,
+                    to: resettled.to,
+                    by_session: None,
+                    because: Some(why.id().into()),
+                }),
+            )?;
         }
         Ok(replica)
     }
@@ -484,8 +510,8 @@ mod tests {
     }
 
     const GOLDEN_SNAPSHOT: (u32, usize, &str) = (
-        39,
-        23023,
-        "2igl6srj2vparq43dbkv7pjuxwrsys5zpwvpttrsrrkz6ix6tyzq",
+        40,
+        23101,
+        "5jkvjit6bs4b435ujzr4uiferlj5oudhroau3xeyxidsufeqr72q",
     );
 }

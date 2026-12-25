@@ -610,6 +610,16 @@ A fork is a **new genesis that points at a frozen point of the parent's history*
   devices. What does not: policy, renames (the fork's genesis names it; `wf fork` defaults to the
   current name and " (fork)"), invites, bindings, holds, sessions, reviews
   and merges.
+* **Unfinished work is open again.** No session, review or merge in the fork stands behind a task
+  that was `active` or in `review` (waiting for a verdict or for its merge), so whoever founds the fork
+  writes, as `@daemon` and before anyone else reads it, a comment that says why and names the last commit
+  of its work, and a move to `open`; to `done` when its work was merged already. The next session goes
+  on from the task's branch, and what was approved is reviewed again. A task whose state came from
+  a verdict the fork does not read (changes requested) is moved to where it was, in the same way.
+  Sessions in the old workforce run on there.
+* Principals the fork leaves out keep their handle on what they wrote (from the geneses, invites
+  and joins of the history), unless a member of the fork has that handle: then they are shown by their
+  short key, so that neither is taken for the other.
 * Excluded members and devices are absent from the new seeds, so their events are not admitted and
   their sync connections are refused once they name the fork. A lost machine is excluded as a device;
   the forker cannot exclude itself.
@@ -618,7 +628,9 @@ A fork is a **new genesis that points at a frozen point of the parent's history*
 * Any member that holds the principal key on the machine can fork and becomes the founder. An owner
   forking without `--new-principal` writes `ForkAnnounced{to, members}` in the old workforce. Devices
   follow by hand: `wf fork accept <id>` fetches the fork from the devices of the kept members, takes the
-  old history from this machine's own store when it has it, then rewrites `.workforce.toml`.
+  old history from this machine's own store when it has it, then rewrites `.workforce.toml`, which is
+  to be committed. A member the announcement does not name is told that the fork leaves them out, and
+  `wf fork accept` refuses.
 
 *Planned:* following a fork automatically once a fork is not a security event; asking first for
 non-owner forks; archiving the old workforce locally; importing a fork from an export.

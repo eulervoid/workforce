@@ -363,6 +363,19 @@ wf fork list                     # what this workforce was forked from, and the 
 wf fork accept <id>              # on each remaining device: follow the fork
 ```
 
+Both `wf fork` and `wf fork accept` change `.workforce.toml` in the checkout to name the fork. Commit
+it, unless you keep it out of git, or other checkouts stay with the old workforce.
+
+Sessions, reviews and merges do not carry over. A task that was being worked on, in review or about
+to be merged is open again in the fork, with a comment that says so and names its last commit; the
+next session goes on from its branch, and it is reviewed again. A task whose work was merged already
+is done. Sessions that still run in the old workforce go on there, so that two agents
+may work on one task: run `wf hold --stop` on each machine before you fork. The hold stays behind in
+the old workforce.
+
+A member you leave out is told so by `wf status` in the old workforce, and cannot follow the fork.
+What they wrote keeps their handle.
+
 ## Backups
 
 ```sh

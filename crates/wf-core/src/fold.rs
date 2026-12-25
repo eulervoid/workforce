@@ -8,10 +8,11 @@ use crate::event::{BundleChange, Change, Event, EventBody, InviteKind, TaskLinke
 use crate::hold::Hold;
 use crate::id::{BundleId, CommentId, EventId, HashId, ItemId, SessionId, TaskId};
 use crate::identity::DeviceKey;
-use crate::identity::{Actor, AgentId, Role};
+use crate::identity::{Actor, AgentId, PrincipalKey, Role};
 use crate::item::{
     Bundle, Comment, Merge, MergeClaim, Resolved, Review, StateMove, Task, TaskState,
 };
+use crate::name::Handle;
 use crate::refs;
 use crate::session::{Ended, Session, Verdict};
 use crate::state::{
@@ -132,6 +133,7 @@ impl State {
                     .as_ref()
                     .map(|point| ForkState::starting_at(point.workforce, point.heads.clone())),
                 aliases,
+                handles_in_history: BTreeMap::new(),
                 announcements: BTreeMap::new(),
                 holds: BTreeMap::new(),
                 lifted_holds: BTreeSet::new(),
@@ -194,6 +196,7 @@ impl State {
             })
             .collect();
         history.sort_by_key(|(stamp, _)| *stamp);
+        workforce.handles_in_history = handles_given_in(&history);
         for (stamp, event) in history {
             self.fold_body(&event, stamp.id, stamp, Origin::History);
         }
@@ -700,6 +703,34 @@ impl Workforce {
             }
         }
     }
+}
+
+/// The handle each principal had in `history`, which is in the order of its stamps: from the genesis
+/// that seeded them, or from the invite of their first join.
+fn handles_given_in(history: &[(Stamp, Event)]) -> BTreeMap<PrincipalKey, Handle> {
+    let mut invited: BTreeMap<EventId, &Handle> = BTreeMap::new();
+    let mut handles = BTreeMap::new();
+    for (stamp, event) in history {
+        if let EventBody::Genesis(signed) = &event.content.body {
+            let genesis = &signed.statement;
+            for seed in std::iter::once(&genesis.founder).chain(&genesis.members) {
+                for principal in seed.previous.iter().chain([&seed.principal]) {
+                    handles.insert(*principal, seed.handle.clone());
+                }
+            }
+        } else if let EventBody::InviteCreated(signed) = &event.content.body
+            && let InviteKind::Member { handle } = &signed.statement.kind
+        {
+            invited.insert(stamp.id, handle);
+        } else if let EventBody::MemberJoined(joined) = &event.content.body
+            && let Some(handle) = invited.get(&joined.invite)
+        {
+            handles
+                .entry(joined.accepted.signer)
+                .or_insert_with(|| (*handle).clone());
+        }
+    }
+    handles
 }
 
 fn apply_change(item: &mut Task, change: &Change, stamp: Stamp, actor: &Actor) {

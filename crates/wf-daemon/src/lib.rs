@@ -917,11 +917,13 @@ impl Daemon {
         let path = self.launch.data_dir.store(&child);
         let created = {
             let path = path.clone();
+            let device = self.device.clone();
             parent
                 .storage
                 .with(move |replica| {
                     let store = RedbStore::open(path)?;
-                    Replica::create_fork(store, genesis, &*replica).map(drop)
+                    Replica::create_fork(store, genesis, replica, &device, wf_store::now_ms())
+                        .map(drop)
                 })
                 .await?
         };
