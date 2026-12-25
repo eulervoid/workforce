@@ -27,7 +27,6 @@ A complete example:
 command = ["~/.config/workforce/sandbox/nono"]
 
 [environment]
-inherit = ["ANTHROPIC_API_KEY"]
 set = { CARGO_TARGET_DIR = "~/.cache/workforce/target", CARGO_HOME = "~/.cache/workforce/agents/cargo" }
 
 [agent.coder]
@@ -247,15 +246,21 @@ your login is found there depends on the harness:
 
 | Harness | Your login in the sandbox |
 |---|---|
-| `claude-code` | inherit `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or `ANTHROPIC_API_KEY`; on macOS it is also found in the keychain, where the sandbox lets agents read that ([`keychain=yes`](#what-to-know-about-nono)) |
-| `codex` | inherit `CODEX_API_KEY` or `OPENAI_API_KEY` |
-| `gemini-cli` | inherit `GEMINI_API_KEY` |
-| `opencode` | API keys of providers from the environment work when inherited; OAuth logins (Claude, Copilot, ChatGPT) are not found |
+| `claude-code` | set `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or `ANTHROPIC_API_KEY`; on macOS it is also found in the keychain, where the sandbox lets agents read that ([`keychain=yes`](#what-to-know-about-nono)) |
+| `codex` | set `CODEX_API_KEY` or `OPENAI_API_KEY` |
+| `gemini-cli` | set `GEMINI_API_KEY` |
+| `opencode` | API keys of providers from the environment work when set; OAuth logins (Claude, Copilot, ChatGPT) are not found |
 
 ```toml
 [environment]
-inherit = ["CLAUDE_CODE_OAUTH_TOKEN"]
+set = { CLAUDE_CODE_OAUTH_TOKEN = "sk-ant-oat01-…" }
 ```
+
+Keep the config to yourself then (`chmod 600 ~/.config/workforce/config.toml`); agents cannot read it.
+`inherit = ["CLAUDE_CODE_OAUTH_TOKEN"]` works too, but **on macOS agents can then read the real value**:
+there a process sees the environment of your other processes, so that of the daemon and of whatever else
+you started with the variable, such as an editor from a shell that exports it. On Linux nono keeps
+agents from looking.
 
 In the nono script agents get a **placeholder** instead of the real value of these variables, so an
 agent that was talked into sending its environment somewhere gives nothing away. nono puts the real
@@ -281,9 +286,10 @@ They were tried on macOS, with made-up keys and a stand-in for the provider. Wha
   key is used; `CODEX_API_KEY` goes before `OPENAI_API_KEY`, and `GEMINI_API_KEY` before
   `GOOGLE_GENERATIVE_AI_API_KEY`, for every harness.
 * **Codex starts about 10 seconds later**, as nono refuses its WebSocket and it then goes on over HTTPS.
-* On macOS, while a login is replaced, programs in the sandbox cannot look at processes outside it, as
-  the environment of nono and of the daemon holds the real value. They still see the arguments and
-  environment of processes they start.
+
+The script hands nono each login in a file only you can read, in `logins` beside the access file. It is
+gone before the agent starts; if nono is killed in that moment, the next start removes it, and agents
+cannot read it meanwhile.
 
 A script written before this keeps giving agents the real value: `wf sandbox init --force` replaces it
 with the new one, so copy what you changed first.
@@ -320,7 +326,7 @@ So the API key a model decider uses does not reach the agents unless you pass it
 
 ```toml
 [environment]
-inherit = ["ANTHROPIC_API_KEY"]  # passed on from the daemon's environment, when it is set
+inherit = ["NPM_TOKEN"]  # passed on from the daemon's environment, when it is set
 set = { CARGO_TARGET_DIR = "~/.cache/workforce/target" }
 ```
 
@@ -337,7 +343,7 @@ agents write, as most are keys. Name those that hold no secret, such as the path
 
 ```toml
 [environment]
-inherit = ["ANTHROPIC_API_KEY"]
+inherit = ["NPM_TOKEN"]
 set = { CARGO_TARGET_DIR = "~/.cache/workforce/target" }
 not_secret = ["CARGO_TARGET_DIR"]
 ```

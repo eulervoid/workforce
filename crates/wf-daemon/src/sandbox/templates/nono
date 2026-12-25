@@ -20,7 +20,7 @@ extra='{
 
 # `yes` lets agents read your macOS login keychain, where Claude Code finds your login. They can
 # then read what other programs keep there too, such as the token of `gh`. Without it, give agents
-# a token from `claude setup-token` as CLAUDE_CODE_OAUTH_TOKEN with `[environment] inherit`.
+# a token from `claude setup-token` as CLAUDE_CODE_OAUTH_TOKEN with `[environment] set`.
 keychain=no
 
 # `yes` lets agents use the GPU, to run games and other programs that draw with it. They then reach
@@ -32,7 +32,8 @@ gpu=no
 # into `header` of their requests to `host`, in place of {} in `value`, and into those of no other
 # host. Agents can still use the login while they run, but not take it along. If several variables
 # of one host are set, the value of the first here is used for all of them. The value of a variable
-# that is not here is visible to agents.
+# that is not here is visible to agents. Set them with `[environment] set`: on macOS agents can read
+# the environment of the daemon, and with it what `inherit` passes on.
 logins='[
   {"variable": "ANTHROPIC_API_KEY", "host": "api.anthropic.com",
     "header": "x-api-key", "value": "{}", "placeholder": "sk-ant-api03-{}"},
@@ -68,6 +69,49 @@ fail() {
 }
 command -v nono >/dev/null || fail "nono is not installed: https://nono.sh"
 command -v jq >/dev/null || fail "jq is not installed: https://jqlang.org"
+
+# Moves the logins that are set from the environment to files that nono reads as it starts, one for
+# each host. On macOS a process can read the environment of any other of yours, but of programs of
+# Apple, such as the shell that runs this. So what starts before they are out of it gets none.
+without_logins() {
+  /usr/bin/env -i "PATH=$PATH" "$@"
+}
+login_files="${WF_SANDBOX_ACCESS%/*}/logins"
+used=
+hosts=
+listed=$(printf '%s' "$logins" | without_logins jq -r '.[] | "\(.host) \(.variable)"') ||
+  fail "\`logins\` is not valid"
+while read -r host variable; do
+  eval "value=\${$variable-}"
+  [ -n "$value" ] || continue
+  case " $hosts " in
+    *" $host "*)
+      # Means nothing: nono replaces the header of every request to the host, whatever is in it.
+      export "$variable=placeholder"
+      ;;
+    *)
+      without_logins mkdir -p -m 700 "$login_files"
+      (umask 077 && printf '%s' "$value" >"$login_files/$$.$variable")
+      unset "$variable"
+      used="$used $variable"
+      hosts="$hosts $host"
+      ;;
+  esac
+done <<END
+$listed
+END
+unset value
+if [ -n "$used" ]; then
+  # What a run left that ended before nono removed its files. nono keeps the process id of this.
+  for file in "$login_files"/*; do
+    owner=${file##*/}
+    kill -0 "${owner%%.*}" 2>/dev/null || rm -f "$file"
+  done
+  # nono runs this once it has read the files, before it starts the agent.
+  printf '#!/bin/sh\nexec "%s" -f "${0%%.forget}".*\n' "$(command -v rm)" >"$login_files/$$.forget"
+  chmod 700 "$login_files/$$.forget"
+fi
+
 version=$(nono --version | sed -n 's/^nono \([0-9][0-9.]*\).*/\1/p')
 [ "$(printf '%s\n' "$required" "${version:-0}" | sort -V | head -n 1)" = "$required" ] ||
   fail "nono $required or later is needed, not ${version:-an unknown version}"
@@ -83,25 +127,18 @@ export TMPDIR="$temporary"
 # wf tells agents this with their brief.
 export WF_SANDBOX_HINT='You run in a sandbox of nono. When a path or a domain is refused, `nono why --self --path <path> --op read` (or `write`) and `nono why --self --host <host>` say why. You cannot allow it yourself: if you need it, ask your principal.'
 
-# Of the logins that are set, the one nono puts in for each host.
-used=$(printf '%s' "$logins" | jq -c '[group_by(.host)[] | map(select((env[.variable] // "") != "")) | .[:1][]]') ||
-  fail "\`logins\` is not valid"
-# The other variables of these hosts get a placeholder that means nothing: nono replaces the header
-# of every request to the host, whatever is in it.
-for variable in $(printf '%s' "$logins" | jq -r --argjson used "$used" '
-  .[].variable | select((env[.] // "") != "" and (IN($used[].variable) | not))'); do
-  export "$variable=placeholder"
-done
-
 system=$(uname -s)
 profile="${WF_SANDBOX_ACCESS%.json}.nono.json"
 
 # Writes the profile, isolated or not, as `$1` says.
 write_profile() {
-jq --argjson extra "$extra" --argjson logins "$used" --arg keychain "$keychain" --arg gpu "$gpu" --arg system "$system" --arg isolate "$1" '
+jq --argjson extra "$extra" --argjson logins "$logins" --arg used "$used" \
+  --arg login_files "$login_files" --arg run "$$" --arg keychain "$keychain" \
+  --arg gpu "$gpu" --arg system "$system" --arg isolate "$1" '
   def expanded: if . == "~" or startswith("~/") then env.HOME + .[1:] else . end;
   def covers($path): . as $root | $path == $root or ($path | startswith($root + "/"));
   ($extra.write | map(expanded)) as $extra_write
+  | ($logins | map(select(.variable | IN($used | splits(" "))))) as $logins
   # nono denies reading and writing together, so what agents may read but never write has to stay
   # out of what they may write.
   | [.deny.write[] as $denied | (.directory, .write[], $extra_write[])
@@ -120,7 +157,7 @@ jq --argjson extra "$extra" --argjson logins "$used" --arg keychain "$keychain" 
       filesystem: {
         allow: ([.directory, env.TMPDIR] + .write + $extra_write),
         read: (.read + ($extra.read | map(expanded))),
-        deny: .deny.read_write,
+        deny: (.deny.read_write + if $logins == [] then [] else [$login_files] end),
         unix_socket: .sockets,
         unix_socket_subtree_bind: [.directory, env.TMPDIR]
       },
@@ -145,7 +182,7 @@ jq --argjson extra "$extra" --argjson logins "$used" --arg keychain "$keychain" 
         credentials: [$logins[].variable | ascii_downcase],
         custom_credentials: ($logins | map({key: (.variable | ascii_downcase), value: {
           upstream: "https://\(.host)",
-          credential_key: "env://\(.variable)",
+          credential_key: "file://\($login_files)/\($run).\(.variable)",
           env_var: .variable,
           inject_header: .header,
           credential_format: .value,
@@ -153,19 +190,12 @@ jq --argjson extra "$extra" --argjson logins "$used" --arg keychain "$keychain" 
         }}) | from_entries)
       }
     }
+  | if $logins == [] then . else
+      .session_hooks.before.script = "\($login_files)/\($run).forget"
+    end
   | if $system == "Darwin" then
       # Every port of localhost, which tests serve on and connect to.
       .network.open_port = [0]
-      # nono and the daemon have the real value in their environment, which a process could read as
-      # that of any other of yours. Only the three rules together keep it from that. It still sees
-      # the arguments and environment of its own children.
-      | if $logins != [] then
-          .unsafe_macos_seatbelt_rules = [
-            "(deny process-info*)",
-            "(allow process-info* (target self))",
-            "(deny sysctl-read (sysctl-name-prefix \"kern.proc\"))"
-          ]
-        else . end
     else
       # Without it agents connect to every socket of yours, and through that of systemd or Docker
       # have anything run outside, such as a copy of the keys of wf.
@@ -195,7 +225,10 @@ case "$system-$isolate" in
   Linux-yes) write_profile yes ;;
   Linux-auto)
     write_profile yes
-    if ! $run "$profile" -- true >/dev/null 2>&1; then
+    # Without the logins, whose files are removed once nono has read them.
+    trial="${profile%.json}.trial.json"
+    jq 'del(.session_hooks, .network.credentials, .network.custom_credentials)' "$profile" >"$trial"
+    if ! $run "$trial" -- true >/dev/null 2>&1; then
       write_profile no
       case " $* " in
         # Only said when wf tries this out, not in the output of every check.

@@ -10,7 +10,7 @@ use serde_json::Value;
 
 mod common;
 
-use common::{BackgroundDaemon, Sandbox, output};
+use common::{Sandbox, output};
 
 /// A workforce whose checks run in the sandbox of the template.
 struct Templated {
@@ -47,8 +47,6 @@ impl Templated {
     fn wf(&self, args: &[&str]) -> (bool, String) {
         let mut command = self.wf.command(args);
         command.env("PATH", std::env::var_os("PATH").unwrap());
-        // Only passed on where the machine config inherits it.
-        command.env("TEST_LOGIN", "real-value");
         let output = output(&mut command);
         let printed = [output.stdout, output.stderr].concat();
         (
@@ -237,10 +235,18 @@ fn upstream() -> (u16, std::sync::mpsc::Receiver<Vec<String>>) {
     (port, requests)
 }
 
-/// Prints what came of reading the environment of the process whose id is its argument: `refused`,
-/// `found` when the login `real-value` is in it, `absent` when it is not, or another error.
+fn names_in(directory: &std::path::Path) -> Vec<String> {
+    std::fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect()
+}
+
+/// Prints what came of reading the environment of the process whose id is its argument, or its own:
+/// `refused`, `found` when the login `real-value` is in it, `absent` when it is not, or another
+/// error.
 const LOOK_AT_PROCESS: &str = r#"import ctypes, errno, os, sys
-pid = int(sys.argv[1])
+pid = int(sys.argv[1]) if sys.argv[1:] else os.getpid()
 try:
     if sys.platform == "darwin":
         size = ctypes.c_size_t(1 << 20)
@@ -280,37 +286,33 @@ fn in_nono_an_agent_sees_a_placeholder_of_its_login_and_the_upstream_gets_the_re
         .path()
         .join("config/workforce/config.toml");
     let text = std::fs::read_to_string(&config).unwrap();
-    let with_login = format!("{text}\n[environment]\ninherit = [\"TEST_LOGIN\"]\n");
+    let with_login = format!("{text}\n[environment]\nset = {{ TEST_LOGIN = \"real-value\" }}\n");
     std::fs::write(&config, with_login).unwrap();
-
-    // The daemon of another workforce, as the path of its socket would be too long in this one.
-    let outside = Sandbox::new();
-    outside.run(&["init", "--name", "outside"]);
-    let _guard = BackgroundDaemon(&outside);
-    let mut start = outside.command(&["daemon", "start", "--no-network"]);
-    let started = output(start.env("TEST_LOGIN", "real-value"));
-    assert!(started.status.success(), "{started:?}");
-    let daemon = &outside.json(&["daemon", "status"])["pid"];
 
     templated.passes("case \"$TEST_LOGIN\" in placeholder-?*) ;; *) false ;; esac");
 
-    // The parent of the shell is nono, and a daemon runs outside. Both have the real value, which
-    // shows from outside.
+    // The parent of the shell is nono, which puts the real value in. On Linux it cannot be looked at.
     let script = templated.wf.repository.join("look.py");
     std::fs::write(&script, LOOK_AT_PROCESS).unwrap();
-    let seen_outside = Command::new("python3")
-        .arg(&script)
-        .arg(daemon.to_string())
-        .output()
-        .unwrap();
-    assert_eq!(seen_outside.stdout, b"found\n", "{seen_outside:?}");
-    for process in ["$PPID", &daemon.to_string()] {
-        let look = format!("python3 \"{}\" {process}", script.display());
-        let seen = templated.passes(&look);
-        assert!(seen.contains("refused"), "{process}: {seen}");
-    }
-    // What agents run works with the rules that keep it from there.
-    programs_work(&templated);
+    let look = format!("python3 \"{}\"", script.display());
+    let own = templated.passes(&format!("TEST_LOGIN=real-\"\"value {look}"));
+    assert!(own.contains("found"), "{own}");
+    let nono = templated.passes(&format!("{look} $PPID"));
+    let hidden = if cfg!(target_os = "macos") {
+        "absent"
+    } else {
+        "refused"
+    };
+    assert!(nono.contains(hidden), "{nono}");
+
+    // It is not left in a file either, in a directory agents cannot read.
+    let (listed, said) = templated.check(
+        "echo \"files: ${WF_SANDBOX_ACCESS%/*}/logins\"; ls \"${WF_SANDBOX_ACCESS%/*}/logins\"",
+    );
+    assert!(!listed, "{said}");
+    let files = said.lines().find_map(|line| line.strip_prefix("files: "));
+    let left = names_in(std::path::Path::new(files.unwrap()));
+    assert!(left.is_empty(), "{left:?}");
 
     let answer = templated.passes(
         "curl -sS --max-time 20 --noproxy \"*\" -H \"Authorization: Bearer $TEST_LOGIN\" \
@@ -321,6 +323,39 @@ fn in_nono_an_agent_sees_a_placeholder_of_its_login_and_the_upstream_gets_the_re
     assert!(arrived[0].starts_with("GET /models "), "{arrived:?}");
     let login = |line: &String| line.eq_ignore_ascii_case("authorization: Bearer real-value");
     assert!(arrived.iter().any(login), "{arrived:?}");
+}
+
+#[test]
+fn a_login_that_a_killed_nono_left_in_a_file_is_removed_by_the_next_start_and_no_other() {
+    let Some(templated) = Templated::new() else {
+        return;
+    };
+    let root = templated.wf.root.path().canonicalize().unwrap();
+    let logins = root.join("access/logins");
+    std::fs::create_dir_all(&logins).unwrap();
+    // No process has this id, and that of the test runs.
+    let running = format!("{}.OPENAI_API_KEY", std::process::id());
+    for name in ["999999999.OPENAI_API_KEY", &running] {
+        std::fs::write(logins.join(name), "real-value").unwrap();
+    }
+    let access = root.join("access/session.json");
+    let told = serde_json::json!({
+        "directory": templated.wf.repository.canonicalize().unwrap(),
+        "write": [],
+        "read": [],
+        "deny": { "read_write": [], "write": [] },
+        "sockets": [],
+    });
+    std::fs::write(&access, told.to_string()).unwrap();
+    let ran = Command::new(&templated.script)
+        .args(["sh", "-c", "echo \"$OPENAI_API_KEY\""])
+        .current_dir(&templated.wf.repository)
+        .env("WF_SANDBOX_ACCESS", &access)
+        .env("OPENAI_API_KEY", "real-value")
+        .output()
+        .unwrap();
+    assert!(ran.stdout.starts_with(b"sk-"), "{ran:?}");
+    assert_eq!(names_in(&logins), [running]);
 }
 
 /// Where the machine does not let nono give agents a localhost and a `/tmp` of their own.

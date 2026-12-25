@@ -2484,9 +2484,12 @@ not set up right; it does not prove that the sandbox holds.
   to the provider's host and puts the real value into its header, so an agent can use the login while it
   runs, but not take it along. The routes are not named after the provider: nono sets
   `<name>_BASE_URL`, and with `ANTHROPIC_BASE_URL` Claude Code takes nono for a gateway and leaves out
-  beta features and the shared prompt cache. On macOS a process could read the real value in the
-  environment of nono or of the daemon, so with a login agents cannot look at processes outside. Every
-  other variable the principal passes on is visible to agents.
+  beta features and the shared prompt cache. On macOS a process can read the environment of
+  every other process of the principal's but those of Apple's programs. So the script takes the logins
+  out of the environment before it starts anything, and hands them to nono in files agents are denied,
+  which are removed before the agent starts. The environment of the daemon stays readable there, and
+  with it what `[environment] inherit` passes on, so a login belongs under `set`. Every other variable
+  the principal passes on is visible to agents.
 * **GPU:** not without `gpu=yes` in the script, which also opens the graphics driver to agents.
 
 **Harnesses.** The harness wf starts in a sandbox command keeps its config, state and sessions in
@@ -2500,7 +2503,7 @@ sandbox. The daemon sets `WF_DATA_DIR` in sessions, so that `wf` finds the data 
 empty, with which it keeps using the keychain item of the principal's login, if the sandbox lets it
 read the keychain; the variable is not documented by Claude Code. Every other login is not found
 from wf's directory (Claude Code on Linux, Codex, Gemini CLI, OpenCode's OAuth providers): the
-principal inherits an API key or token (`CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_API_KEY`,
+principal sets an API key or token (`CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_API_KEY`,
 `GEMINI_API_KEY`, a provider's key), or sets the harness's variable to their own directory and has
 the sandbox let agents write it. A harness that reports at start that it needs a login ends the
 session with an error that names both, unless the machine config already moves the harness's

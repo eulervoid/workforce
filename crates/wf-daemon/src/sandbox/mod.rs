@@ -412,21 +412,21 @@ pub(crate) fn login_help(
     let ways = match harness {
         KnownHarness::ClaudeCode => {
             "give agents a token from `claude setup-token` as `CLAUDE_CODE_OAUTH_TOKEN`, or \
-             `ANTHROPIC_API_KEY`, with `[environment] inherit`; or, on macOS, have the sandbox \
+             `ANTHROPIC_API_KEY`, with `[environment] set`; or, on macOS, have the sandbox \
              command let them read the login keychain; or set `CLAUDE_CONFIG_DIR` to `~/.claude` \
              with `[environment] set` and have the sandbox command let them write `~/.claude`"
         }
         KnownHarness::Codex => {
-            "give agents `CODEX_API_KEY` or `OPENAI_API_KEY` with `[environment] inherit`; or set \
+            "give agents `CODEX_API_KEY` or `OPENAI_API_KEY` with `[environment] set`; or set \
              `CODEX_HOME` to `~/.codex` with `[environment] set` and have the sandbox command let \
              them write `~/.codex`"
         }
         KnownHarness::GeminiCli => {
-            "give agents `GEMINI_API_KEY` with `[environment] inherit`; or set `GEMINI_CLI_HOME` to \
+            "give agents `GEMINI_API_KEY` with `[environment] set`; or set `GEMINI_CLI_HOME` to \
              `~` with `[environment] set` and have the sandbox command let them write `~/.gemini`"
         }
         KnownHarness::Opencode => {
-            "give agents the API key of the provider with `[environment] inherit`; or set \
+            "give agents the API key of the provider with `[environment] set`; or set \
              `XDG_DATA_HOME` to `~/.local/share` with `[environment] set` and have the sandbox \
              command let them write `~/.local/share/opencode`"
         }
