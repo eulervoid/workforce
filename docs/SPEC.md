@@ -1031,23 +1031,25 @@ names it, to rebase onto. A head named that way counts as of the takeover, so th
 from what the sessions after the takeover named, if they did. The overlap is accepted, not prevented: for a few minutes two sessions may
 work on one thing. `LeaseExpired` and `Outclaimed`, like `Interrupted`, cost no recovery step.
 
-**Coming back.** A daemon that starts may have a log from long ago, so before it resumes or starts any
-session, by hand too, it hears from the other devices: until it tried to sync with each and
-reached one at least, which has what the rest told it. It waits 20 s at most, tries again meanwhile
-as the network may come up after it, and then works with the log it has, as a machine that is
-offline must. A workforce with one device, or a machine without a network endpoint, does not wait.
-Only then it resumes the sessions that are still its own, names the last heads of those that were
-taken over, and dispatches. A machine that stays offline for longer may still work on what others
-finished or took over. Its moves then do not count for a session that was taken over, or on a
-finished or cancelled task (section 6), and it stops those sessions once it syncs. What a new session
-submits offline on a task that is in review elsewhere does replace that submission.
+**Coming back.** A daemon that starts may have a log from long ago, so before it resumes or starts
+any session, by hand too, it hears from the other devices: until it reached one at least, which has
+what the rest told it, and tried to sync with each, for which it waits 3 s at most once it reached
+the first, as a try at a device that is off takes long to fail. While it reaches none it waits 20 s
+at most, tries again meanwhile as the network may come up after it, and then works with the log it
+has, as a machine that is offline must. The log says which devices it went on without. A workforce
+with one device, or a machine without a network endpoint, does not wait. Only then it resumes the
+sessions that are still its own, names the last heads of those that were taken over, and dispatches.
+A machine that stays offline for longer may still work on what others finished or took over. Its
+moves then do not count for a session that was taken over, or on a finished or cancelled task
+(section 6), and it stops those sessions once it syncs. What a new session submits offline on a task
+that is in review elsewhere does replace that submission.
 
 A daemon whose machine slept while it ran comes back in the same way: once it finds that its
 listening broke off (the wall clock moved by more than 30 s, above), it syncs with every device at
-once, giving up a sync that the sleep cut off, and starts nothing new, by hand either, until it heard
-from them or 20 s passed; a start that the sleep fell into is decided anew after that. Its own
-sessions go on meanwhile. A machine that sleeps again before that
-starts over at the next wake.
+once, giving up a sync that the sleep cut off, and starts nothing new, by hand either, until it
+heard from them as above or 20 s passed; a start that the sleep fell into is decided anew after
+that. Its own sessions go on meanwhile. A machine that sleeps again before that starts over at the
+next wake.
 
 One branch per task: every work session on it (after a release, a crash or requested changes)
 continues `wf/<task>`. Context carries over within a session in the conversation, and across sessions

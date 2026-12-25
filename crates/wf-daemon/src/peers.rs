@@ -23,6 +23,9 @@ const SETTLE: Duration = Duration::from_millis(300);
 const FIRST_RETRY: Duration = Duration::from_secs(5);
 const RETRY_ON_NEWS_AFTER: Duration = Duration::from_secs(1);
 const LONGEST_RETRY: Duration = Duration::from_secs(300);
+/// How long a daemon that catches up waits for the rest once it reached one device: time for those
+/// that are on to answer too, and far less than a try at one that is off takes.
+const WAIT_FOR_THE_REST: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PeerSync {
@@ -94,21 +97,67 @@ enum FirstSyncs {
     NoEndpoint,
 }
 
+/// What a daemon that catches up heard so far from the other devices.
+enum HeardSoFar {
+    /// None was reached. The network may still be on its way up, as after the machine starts or
+    /// wakes, and the devices are tried again.
+    Nothing,
+    /// One at least was reached, which has what the rest told it; others were not tried to the end.
+    FromSome,
+    /// What it can: each was tried and one at least was reached, or there is nobody to wait for.
+    Enough,
+}
+
 impl FirstSyncs {
-    /// Whether this daemon has heard what it can from `others`: each was tried and one at least was
-    /// reached, which has what the rest told it. With none reached, the network may still be on its way
-    /// up, as after the machine starts or wakes, and the devices are tried again.
-    fn heard_from(&self, others: &[DeviceKey]) -> bool {
-        match self {
-            Self::CaughtUp | Self::NoEndpoint => true,
-            Self::Tried(tried) => {
-                let reached = |device| tried.get(device) == Some(&true);
-                others.is_empty()
-                    || (others.iter().all(|device| tried.contains_key(device))
-                        && others.iter().any(reached))
-            }
+    fn heard_from(&self, others: &[DeviceKey]) -> HeardSoFar {
+        let tried = match self {
+            Self::CaughtUp | Self::NoEndpoint => return HeardSoFar::Enough,
+            Self::Tried(tried) => tried,
+        };
+        if others.is_empty() {
+            HeardSoFar::Enough
+        } else if unreached(others, tried).len() == others.len() {
+            HeardSoFar::Nothing
+        } else if others.iter().all(|device| tried.contains_key(device)) {
+            HeardSoFar::Enough
+        } else {
+            HeardSoFar::FromSome
         }
     }
+}
+
+/// Those of `others` that `tried` does not say were reached.
+fn unreached(others: &[DeviceKey], tried: &BTreeMap<DeviceKey, bool>) -> Vec<DeviceKey> {
+    others
+        .iter()
+        .copied()
+        .filter(|device| tried.get(device) != Some(&true))
+        .collect()
+}
+
+/// What the log says of a daemon that goes on after it `waited` for `others`; `None` when it reached
+/// them all.
+fn going_on_without(
+    others: &[DeviceKey],
+    tried: &BTreeMap<DeviceKey, bool>,
+    waited: Duration,
+) -> Option<String> {
+    let unreached = unreached(others, tried);
+    if unreached.is_empty() {
+        return None;
+    }
+    if unreached.len() == others.len() {
+        return Some(format!(
+            "no other device was reached within {waited:.1?}: going on without"
+        ));
+    }
+    let names: Vec<_> = unreached.iter().map(DeviceKey::fmt_short).collect();
+    Some(format!(
+        "{} of {} other devices reached within {waited:.1?}: going on without {}",
+        others.len() - unreached.len(),
+        others.len(),
+        names.join(", ")
+    ))
 }
 
 /// What [`CatchUp`] is at: the first syncs after this many breaks of the daemon's listening
@@ -237,35 +286,51 @@ impl CatchUp {
             FirstSyncs::Tried(_) => {}
         }
         tracing::debug!("catching up with the other devices, after {breaks} breaks");
-        let heard = async {
-            loop {
-                let Some(others) = others().await else {
-                    return;
-                };
-                if progress.borrow_and_update().first_syncs.heard_from(&others) {
-                    return;
+        let started = tokio::time::Instant::now();
+        let limit = started + at_most;
+        let mut first_reached = None;
+        let others = loop {
+            let Some(others) = others().await else {
+                return;
+            };
+            let until = match progress.borrow_and_update().first_syncs.heard_from(&others) {
+                HeardSoFar::Enough => break others,
+                HeardSoFar::Nothing => limit,
+                HeardSoFar::FromSome => {
+                    let reached = *first_reached.get_or_insert_with(tokio::time::Instant::now);
+                    limit.min(reached + WAIT_FOR_THE_REST)
                 }
-                tokio::select! {
-                    _ = progress.changed() => {}
-                    changed = heads.changed() => {
-                        if changed.is_err() {
-                            return;
-                        }
+            };
+            tokio::select! {
+                _ = progress.changed() => {}
+                changed = heads.changed() => {
+                    if changed.is_err() {
+                        return;
                     }
                 }
+                () = tokio::time::sleep_until(until) => break others,
             }
         };
-        if tokio::time::timeout(at_most, heard).await.is_err() {
-            tracing::info!("no other device was reached within {at_most:?}: going on without");
-        }
+        let mut ended = None;
         self.progress.send_if_modified(|progress| {
-            let over =
-                progress.breaks == breaks && matches!(progress.first_syncs, FirstSyncs::Tried(_));
-            if over {
-                progress.first_syncs = FirstSyncs::CaughtUp;
+            if progress.breaks != breaks {
+                return false;
             }
-            over
+            match &mut progress.first_syncs {
+                FirstSyncs::CaughtUp | FirstSyncs::NoEndpoint => false,
+                FirstSyncs::Tried(tried) => {
+                    ended = Some(std::mem::take(tried));
+                    progress.first_syncs = FirstSyncs::CaughtUp;
+                    true
+                }
+            }
         });
+        // Of several that wait at once, the one that ends the wait logs it.
+        if let Some(message) =
+            ended.and_then(|tried| going_on_without(&others, &tried, started.elapsed()))
+        {
+            tracing::info!("{message}");
+        }
     }
 }
 
@@ -640,10 +705,41 @@ mod tests {
             "the network came up later"
         );
         assert_eq!(
+            catches_up_in(&others, &[(1, 0, true), (20, 1, false)]).await,
+            seconds(1) + WAIT_FOR_THE_REST,
+            "one is off, and the try at it takes long to fail"
+        );
+        assert_eq!(
+            catches_up_in(&others, &[(19, 0, true)]).await,
+            AT_MOST,
+            "one was reached just before the limit"
+        );
+        assert_eq!(
             catches_up_in(&others, &[(0, 0, false), (0, 1, false)]).await,
             AT_MOST,
             "the machine is offline"
         );
+    }
+
+    #[test]
+    fn the_log_tells_apart_that_no_device_was_reached_and_that_some_were_not() {
+        let fixture = Fixture::new(2);
+        let [on, off] = [0, 1].map(|index| fixture.devices[index].key());
+        let message = |tried: &[(DeviceKey, bool)]| {
+            let tried = tried.iter().copied().collect();
+            going_on_without(&[on, off], &tried, Duration::from_secs(4))
+        };
+        assert_eq!(
+            message(&[(on, false)]).unwrap(),
+            "no other device was reached within 4.0s: going on without"
+        );
+        let some = format!(
+            "1 of 2 other devices reached within 4.0s: going on without {}",
+            off.fmt_short()
+        );
+        assert_eq!(message(&[(on, true)]).unwrap(), some, "still being tried");
+        assert_eq!(message(&[(on, true), (off, false)]).unwrap(), some);
+        assert_eq!(message(&[(on, true), (off, true)]), None);
     }
 
     #[test]
