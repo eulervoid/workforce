@@ -72,7 +72,9 @@ sees the address within half a minute. A policy with `attribution = "principal"`
 as well.
 
 A mistyped code is refused before anything is done with it. A join that failed, say because no
-machine of the invite was online, can be repeated in the same directory. `runs another version of
+machine of the invite was online, can be repeated in the same directory. Once the machine is a device
+of the workforce, joining again does not use `--name`, `--agent` and the other flags: it says what the
+machine is called and runs, which `wf device edit` changes. `runs another version of
 wf` means that the other machine answered, but its wf does not speak the same protocol: install the
 same version on both.
 

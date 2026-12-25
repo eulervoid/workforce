@@ -307,6 +307,9 @@ pub struct JoinView {
     /// Where the principal key of the new member is, when a member invite made this machine's
     /// principal a new member.
     pub principal_key: Option<String>,
+    /// What this machine says of itself since an earlier run of the join, when this run asked for
+    /// something else, which was not used.
+    pub kept_profile: Option<DeviceProfile>,
     /// The branch that work is merged into.
     pub target: String,
     /// Whether `repository` has the target already, so that a checkout can fetch it.
@@ -389,7 +392,7 @@ pub fn join(
         bail!("the device name must not be empty");
     }
     let profile = DeviceProfile {
-        name: name.clone(),
+        name,
         hardware: match args.hardware {
             Some(text) => hardware(&text)?,
             None => detect_hardware(),
@@ -408,7 +411,7 @@ pub fn join(
         Some(_) => true,
         None => false,
     };
-    let joined = join_with(&code, profile, network, &data)?;
+    let joined = join_with(&code, profile.clone(), network, &data)?;
     // Only now, so that a join that failed leaves the directory free for another invite.
     if !has_workforce_file {
         let path = cwd.join(WORKFORCE_FILE);
@@ -423,7 +426,7 @@ pub fn join(
             )
         })?;
     }
-    finish_join(json, &joined, &code, name, &data)
+    finish_join(json, &joined, &code, &profile, &data)
 }
 
 /// What a join leaves on this machine.
@@ -612,7 +615,7 @@ fn finish_join(
     json: bool,
     joined: &Joined,
     code: &InviteCode,
-    name: String,
+    asked: &DeviceProfile,
     data: &DataDir,
 ) -> anyhow::Result<()> {
     let Joined {
@@ -623,6 +626,9 @@ fn finish_join(
     let principal = state
         .principal_of(device)
         .context("the join did not bind this device")?;
+    let profile = state
+        .device_profile(*device)
+        .context("the join wrote no profile of this device")?;
     let policy = &state
         .policy()
         .context("the workforce has no policy")?
@@ -650,7 +656,8 @@ fn finish_join(
         &JoinView {
             workforce: code.workforce.to_string(),
             device: device.to_string(),
-            name,
+            name: profile.name.clone(),
+            kept_profile: (profile != asked).then(|| profile.clone()),
             principal: state.actor_label(&Actor::Principal(principal)),
             events: state.event_count(),
             has_target: wf_vcs::GitCli::open(&repository)
@@ -684,6 +691,24 @@ fn render_join(view: &JoinView) -> String {
         "joined workforce {} as {} ({principal}) with {} events\n",
         view.workforce, view.name, view.events,
     );
+    if let Some(kept) = &view.kept_profile {
+        let agents = kept
+            .agents
+            .iter()
+            .map(|(agent, sessions)| format!("{agent}={sessions}"))
+            .collect::<Vec<_>>();
+        let agents = if agents.is_empty() {
+            "no agents".to_string()
+        } else {
+            format!("the agents {}", agents.join(", "))
+        };
+        out.push_str(&format!(
+            "this machine had joined already, so the flags of this join were not used: it is still called {}, with {agents}, `--max-sessions {}` and the hardware `{}`; `wf device edit` changes that\n",
+            kept.name,
+            kept.max_sessions,
+            kept.hardware,
+        ));
+    }
     if let Some(key) = &view.principal_key {
         out.push_str(&format!(
             "you are a new member, {principal}; your principal key is {key}: keep a copy, nothing else signs as you\n",
@@ -749,7 +774,11 @@ mod tests {
 
     /// What `wf join` says on a machine whose repository of the workforce is at `repository`.
     fn joined(repository: &Path, has_target: bool, missing: Option<&str>) -> String {
-        render_join(&JoinView {
+        render_join(&join_view(repository, has_target, missing))
+    }
+
+    fn join_view(repository: &Path, has_target: bool, missing: Option<&str>) -> JoinView {
+        JoinView {
             workforce: "kjfllqz46iux".to_string(),
             device: "device".to_string(),
             name: "vm".to_string(),
@@ -757,10 +786,11 @@ mod tests {
             events: 12,
             repository: repository.display().to_string(),
             principal_key: None,
+            kept_profile: None,
             target: "main".to_string(),
             has_target,
             missing_git_config: missing.map(str::to_string),
-        })
+        }
     }
 
     /// The lines of `text` that are commands.
@@ -814,6 +844,28 @@ mod tests {
                 "git fetch wf"
             ]
         );
+    }
+
+    #[test]
+    fn a_join_run_again_with_other_flags_says_what_the_machine_is_called_and_that_it_used_none() {
+        let mut view = join_view(Path::new("/data/git"), true, None);
+        assert!(!render_join(&view).contains("not used"));
+        view.kept_profile = Some(DeviceProfile {
+            name: "vm".to_string(),
+            hardware: "os:linux".to_string(),
+            agents: parse_agents(&["coder=2".to_string()]).unwrap(),
+            max_sessions: 3,
+        });
+        let said = render_join(&view);
+        for part in [
+            "flags of this join were not used",
+            "still called vm",
+            "coder=2",
+            "--max-sessions 3",
+            "`wf device edit`",
+        ] {
+            assert!(said.contains(part), "{part}: {said}");
+        }
     }
 
     #[test]
