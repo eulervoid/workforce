@@ -3037,13 +3037,20 @@ wf work submit
     dashboard.press("t");
     dashboard.wait_for(&format!("trying to merge #{} now", short(&item)));
     dashboard.wait_for("the second reason");
-    let entry = inbox(&world)
-        .into_iter()
-        .find(|entry| entry["kind"] == "cannot_merge")
-        .unwrap();
-    let what = entry["what"].as_str().unwrap();
+    let cannot_merge = |world: &World| {
+        inbox(world)
+            .into_iter()
+            .find(|entry| entry["kind"] == "cannot_merge")
+            .map(|entry| entry["what"].as_str().unwrap().to_string())
+    };
+    // The reason is known a moment before the try is over.
+    world
+        .wait("the second try to be over", |world| {
+            cannot_merge(world).is_some_and(|what| what.contains("it is tried again at "))
+        })
+        .await;
+    let what = cannot_merge(&world).unwrap();
     assert!(what.contains("the second reason"), "{what}");
-    assert!(what.contains("it is tried again at "), "{what}");
     assert!(what.contains("Failed 2 times"), "{what}");
 
     // The key is there again once that try is over.
