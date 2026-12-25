@@ -135,6 +135,7 @@ impl Device {
                 machine_config: Some(machine_config),
                 // The bridge `git fetch` runs.
                 wf_binary: Some(PathBuf::from(env!("CARGO_BIN_EXE_wf"))),
+                machine: wf_nono::Machine::below(directory.path(), Default::default()),
                 // A target the tests move in `<wf>/git` by hand is a push nothing announces: the
                 // daemon finds it when it looks.
                 intervals: wf_daemon::Intervals {

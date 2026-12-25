@@ -174,7 +174,7 @@ async fn a_sandbox_command_is_answered_over_http_and_only_about_domains() {
         assert_eq!(answer["decision"], "denied", "{body}");
     }
 
-    // Once the session is over nobody answers, which a sandbox command takes as a no.
+    // Once the session is over nobody answers, which nono takes as a no.
     drop(server);
     assert!(tokio::net::UnixStream::connect(&path).await.is_err());
     assert!(!path.exists());

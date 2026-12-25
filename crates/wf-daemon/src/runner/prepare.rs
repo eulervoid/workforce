@@ -58,9 +58,9 @@ impl Daemon {
         );
         crate::command::mark_as_daemon_command(&mut environment, &self.launch.data_dir);
         let sandbox_directory = workforce_directory.join("sandbox");
-        // Its own, as a sandbox command may write beside the access file, and removed after it.
+        // Its own, removed after it.
         let sandbox_directory = sandbox_directory.join(format!("prepare-{session}"));
-        let (access_file, git_config) = (
+        let (profile_file, git_config) = (
             sandbox_directory.join("prepare.json"),
             sandbox_directory.join("prepare.gitconfig"),
         );
@@ -68,7 +68,6 @@ impl Daemon {
         let git_directory = self.bare_repository(run.workforce);
         let confinement = Confinement::Agents {
             access: Box::new(Access {
-                workforce: Some(run.workforce),
                 directory,
                 git_directory: Some(&git_directory),
                 read: vec![check_worktree],
@@ -77,11 +76,10 @@ impl Daemon {
                 data_dir: &self.launch.data_dir,
                 machine_config: self.launch.machine_config.as_deref(),
                 harness: None,
-                report_config_files: None,
             }),
             sandbox: &run.sandbox,
             environment: Cow::Owned(environment),
-            access_file: &access_file,
+            profile_file: &profile_file,
             git_config: &git_config,
         };
         let name = CommandName::new("prepare").expect("`prepare` is a command name");

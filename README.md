@@ -17,8 +17,8 @@ syncs peer to peer. There is no server and no account: wf runs from your termina
 ## Install
 
 wf runs on macOS and Linux. You need Rust 1.100 or later, git 2.38 or later, [nono](https://nono.sh) 0.84.0 or
-later and [jq](https://jqlang.org) for the sandbox agents run in
-([or another sandbox](docs/guide/machine-config.md#the-sandbox)), and at least one harness, logged
+later, in which agents run
+([or a machine that is a sandbox](docs/guide/machine-config.md#without-nono)), and at least one harness, logged
 in, with its ACP (Agent Client Protocol) adapter on your `PATH`:
 
 ```sh
@@ -35,7 +35,7 @@ git clone https://github.com/eulervoid/workforce && cd workforce
 cargo install --locked --path crates/wf-cli   # installs `wf` into ~/.cargo/bin
 ```
 
-With Nix, `nix profile add .` installs `wf` with git, nono and jq, and `nix develop` gives a
+With Nix, `nix profile add .` installs `wf` with git and nono, and `nix develop` gives a
 shell with the toolchain, `just`, git and nono. The flake covers Linux and Macs with Apple silicon.
 
 ### Upgrading
@@ -84,11 +84,12 @@ it; when they diverge, it says what to run.
 Set up the sandbox of this machine, without which no agent starts:
 
 ```sh
-wf sandbox init                  # writes ~/.config/workforce/sandbox/nono and tries it out
+wf sandbox init                  # has agents run in nono, and tries it out
 ```
 
-Agents then see only a placeholder of the logins you pass on; `wf sandbox init nono` is
-[the preset without that](docs/guide/machine-config.md#with-or-without-the-login-proxy).
+Agents then see only a placeholder of the logins you pass on
+([how that works](docs/guide/machine-config.md#what-the-login-proxy-does)). What they may reach on top is
+said in [a nono profile](docs/guide/machine-config.md#what-you-allow-on-top).
 
 Your login of the harness may not be found in it: Claude Code needs a token passed on to it, for
 example. [Harness logins](docs/guide/machine-config.md#harness-logins)

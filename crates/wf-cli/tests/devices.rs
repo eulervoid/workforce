@@ -55,6 +55,7 @@ impl Device {
                 harnesses: Default::default(),
                 machine_config: None,
                 wf_binary: Some(bridge.to_path_buf()),
+                machine: wf_nono::Machine::below(directory.path(), Default::default()),
                 intervals: Default::default(),
             },
             fixture.devices[device].clone(),

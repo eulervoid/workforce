@@ -29,6 +29,7 @@ wf-core.workspace = true
 wf-store.workspace = true
 wf-net.workspace = true
 wf-daemon.workspace = true
+wf-nono.workspace = true
 wf-harness.workspace = true
 wf-scrub.workspace = true
 wf-vcs.workspace = true

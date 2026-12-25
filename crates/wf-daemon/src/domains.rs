@@ -1,10 +1,10 @@
-//! Answers the sandbox command of a session whether a domain it does not list may be reached.
+//! Answers the nono of a session whether a domain that is not listed may be reached.
 //!
-//! wf does not filter the network, the sandbox command does. One that can ask does so over HTTP on
-//! a Unix socket that the access file names ([`crate::sandbox::AccessFile::approval_socket`]). Each
-//! session has a socket of its own, which says who asks. An answer comes soon, as the client of the
-//! agent waits for its connection: what is not decided by then is refused, and the agent is told
-//! once it is decided.
+//! wf does not filter the network, nono does, and has a webhook for this: it asks over HTTP on a Unix
+//! socket that its profile names ([`crate::sandbox::Access::approval_socket`]). Each session has a
+//! socket of its own, which says who asks. An answer comes soon, as the client of the agent waits
+//! for its connection: what is not decided by then is refused, and the agent is told once it is
+//! decided.
 
 use std::collections::BTreeMap;
 use std::convert::Infallible;
@@ -102,7 +102,7 @@ pub(crate) fn decided_text(decided: &[LateDecision]) -> String {
     )
 }
 
-/// What a sandbox command is answered.
+/// What nono is answered.
 #[derive(Debug, PartialEq, Eq)]
 enum Answer {
     /// For the session.
@@ -215,7 +215,7 @@ impl DomainAnswers {
     }
 }
 
-/// The socket a sandbox command asks on, removed when this is dropped.
+/// The socket nono asks on, removed when this is dropped.
 pub(crate) struct ApprovalSocket {
     path: PathBuf,
     listener: std::os::unix::net::UnixListener,
@@ -302,7 +302,7 @@ async fn serve(listener: tokio::net::UnixListener, answers: Arc<DomainAnswers>) 
             accepted = listener.accept() => match accepted {
                 Ok((stream, _)) => stream,
                 Err(error) => {
-                    tracing::warn!("could not take a connection of a sandbox command: {error}");
+                    tracing::warn!("could not take a connection of nono: {error}");
                     // Such as too many open files, which does not pass at once.
                     tokio::time::sleep(Duration::from_secs(1)).await;
                     continue;
@@ -320,13 +320,13 @@ async fn serve(listener: tokio::net::UnixListener, answers: Arc<DomainAnswers>) 
                 .serve_connection(TokioIo::new(stream), service)
                 .await;
             if let Err(error) = served {
-                tracing::debug!("a connection of a sandbox command ended: {error}");
+                tracing::debug!("a connection of nono ended: {error}");
             }
         });
     }
 }
 
-/// A request of a sandbox command; fields wf does not know are ignored.
+/// A request of nono's webhook; fields wf does not know are ignored.
 #[derive(Deserialize)]
 struct ApprovalRequest {
     request: Capability,

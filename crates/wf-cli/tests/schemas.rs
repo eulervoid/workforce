@@ -210,6 +210,7 @@ fn events_and_status() {
                 .collect(),
                 inbox: &scenario.state.inbox(scenario.principal),
                 gh: Some(view::GhProblem::NotLoggedIn),
+                untested_nono: None,
             }
         ))
     );
@@ -276,6 +277,7 @@ fn a_pull_request_at_the_origin() {
             caches: None,
             checkout_targets: Vec::new(),
             gh: None,
+            untested_nono: None,
         },
     );
     let inbox = view::inbox_views(

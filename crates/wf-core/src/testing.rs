@@ -1133,11 +1133,11 @@ pub fn golden_forking_state() -> State {
     state
 }
 
-/// Whether a test that needs more than any sandbox allows (such as a sandbox of its own) is skipped here, saying why: in the sandbox command of a session or a
-/// check, which gets this variable. Such a test starts with
+/// Whether a test that needs more than any sandbox allows (such as a sandbox of its own) is skipped
+/// here, saying why: in the nono of a session or a check, which sets this variable. Such a test starts with
 /// `if skip_in_sandbox("...") { return; }`.
 pub fn skip_in_sandbox(reason: &str) -> bool {
-    let in_sandbox = std::env::var_os("WF_SANDBOX_ACCESS").is_some();
+    let in_sandbox = std::env::var_os("NONO_CAP_FILE").is_some();
     if in_sandbox {
         eprintln!("skipped in the sandbox: {reason}");
     }
@@ -1145,7 +1145,7 @@ pub fn skip_in_sandbox(reason: &str) -> bool {
 }
 
 /// Whether a test that starts iroh is skipped here, saying why: in a sandbox that refuses the socket
-/// iroh watches the network with. The nono script allows it on macOS with `local_udp=yes`. Outside a
+/// iroh watches the network with. `local_udp = true` in the machine config allows it on macOS. Outside a
 /// sandbox such a test always runs.
 pub fn skip_without_iroh() -> bool {
     use rustix::net::{AddressFamily, SocketType, socket};
@@ -1155,7 +1155,7 @@ pub fn skip_without_iroh() -> bool {
     let route_socket = AddressFamily::ROUTE;
     socket(route_socket, SocketType::RAW, None).is_err()
         && skip_in_sandbox(
-            "it refuses the route socket iroh needs, which `local_udp=yes` in the nono script allows on macOS",
+            "it refuses the route socket iroh needs, which `local_udp = true` in the machine config allows on macOS",
         )
 }
 

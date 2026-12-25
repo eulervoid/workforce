@@ -2,7 +2,7 @@
   description = "workforce (wf): coordinates coding agents working on a git repository across machines";
 
   inputs = {
-    # The small channel, as the sandbox script needs nono 0.84.0, which it has first.
+    # The small channel, as wf needs nono 0.84.0, which it has first.
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable-small";
     rust-overlay = {
       url = "github:oxalica/rust-overlay";
@@ -47,9 +47,9 @@
             doCheck = false;
 
             nativeBuildInputs = [ pkgs.makeWrapper ];
-            # wf runs git, and the script of `wf sandbox init` nono and jq; the ones on the PATH come first.
+            # wf runs git and nono; the ones on the PATH come first.
             postInstall = ''
-              wrapProgram $out/bin/wf --suffix PATH : ${pkgs.lib.makeBinPath [ pkgs.git pkgs.jq pkgs.nono ]}
+              wrapProgram $out/bin/wf --suffix PATH : ${pkgs.lib.makeBinPath [ pkgs.git pkgs.nono ]}
             '';
 
             meta = {
@@ -72,7 +72,6 @@
             git
             nono
             nixpkgs-fmt
-            jq
           ];
 
           env = {

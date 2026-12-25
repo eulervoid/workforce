@@ -192,6 +192,10 @@ pub enum Flag {
     GhUnusable {
         problem: GhProblem,
     },
+    /// Agents run in a nono that is newer than any wf was tested with.
+    UntestedNono {
+        version: wf_nono::Version,
+    },
 }
 
 /// Why `gh` on this machine cannot open pull requests.
@@ -278,6 +282,7 @@ impl Flag {
             Flag::Fork { .. } => "fork announced",
             Flag::ForkWithoutYou { .. } => "fork without you",
             Flag::GhUnusable { .. } => "no usable gh",
+            Flag::UntestedNono { .. } => "untested nono",
         }
     }
 
@@ -365,6 +370,7 @@ impl Flag {
                 };
                 format!("merge mode `origin` opens pull requests with `gh`, {why}")
             }
+            Flag::UntestedNono { version } => wf_nono::untested_note(version),
         }
     }
 
@@ -393,6 +399,7 @@ impl Flag {
             | Flag::RefusedEvents { .. }
             | Flag::IgnoredDependency { .. }
             | Flag::ForkWithoutYou { .. }
+            | Flag::UntestedNono { .. }
             | Flag::Equivocation { .. } => None,
         }
     }
@@ -412,7 +419,8 @@ impl Flag {
             | Flag::InviteUsedTwice { .. }
             | Flag::Fork { .. }
             | Flag::ForkWithoutYou { .. }
-            | Flag::GhUnusable { .. } => None,
+            | Flag::GhUnusable { .. }
+            | Flag::UntestedNono { .. } => None,
         }
     }
 }
@@ -442,6 +450,7 @@ impl fmt::Display for Flag {
             | Flag::IgnoredDependency { .. }
             | Flag::ForkWithoutYou { .. }
             | Flag::Equivocation { .. }
+            | Flag::UntestedNono { .. }
             | Flag::GhUnusable { .. } => write!(formatter, "{what}; `{command}`"),
         }
     }
@@ -713,6 +722,9 @@ pub struct StatusContext<'a> {
     /// What keeps `gh` from opening pull requests on this machine, where merge mode `origin` needs
     /// it here. Only `wf status` asks `gh`.
     pub gh: Option<GhProblem>,
+    /// The version of the nono agents run in, when wf was not tested with it. Only `wf status` asks
+    /// nono.
+    pub untested_nono: Option<wf_nono::Version>,
 }
 
 /// What the commits wait for, as `wf status` and the dashboard say it: the task, the commit, what
@@ -926,6 +938,7 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
         checkout_targets,
         inbox,
         gh,
+        untested_nono,
     } = context;
     let (mut review_tasks, mut merging_tasks) = (0, 0);
     let mut flagged = Vec::new();
@@ -1040,6 +1053,9 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
     }
     if let Some(problem) = gh {
         flagged.push(Flag::GhUnusable { problem });
+    }
+    if let Some(version) = untested_nono {
+        flagged.push(Flag::UntestedNono { version });
     }
     // In the order of their text, as `wf status` lists them.
     flagged.sort_by_cached_key(ToString::to_string);
@@ -1274,6 +1290,7 @@ mod tests {
                 checkout_targets: Vec::new(),
                 inbox: &state.inbox(fixture.founder.key()),
                 gh: None,
+                untested_nono: None,
             },
         )
         .next
@@ -1315,6 +1332,7 @@ mod tests {
                 checkout_targets: Vec::new(),
                 inbox: &state.inbox(fixture.founder.key()),
                 gh: None,
+                untested_nono: None,
             },
         );
         view.flagged.iter().map(ToString::to_string).collect()

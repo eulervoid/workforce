@@ -22,7 +22,7 @@ use crate::permissions::Held;
 pub enum Asked {
     /// To make a tool call, as its harness asks.
     Tool(PermissionRequest),
-    /// To connect to a domain the sandbox does not list, as the sandbox command asks.
+    /// To connect to a domain the sandbox does not list, as nono asks.
     Domain(Domain),
 }
 

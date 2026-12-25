@@ -217,6 +217,7 @@ pub fn run(cli: Cli, data: DataDir, cwd: &Path) -> anyhow::Result<()> {
                 checkout_targets,
                 inbox: &workspace.state().inbox(workspace.principal()),
                 gh: gh_problem(workspace.state(), workspace.device_key()),
+                untested_nono: untested_nono(&workspace),
             };
             emit(
                 json,
@@ -395,6 +396,21 @@ fn say_brought(json: bool, brought: Option<view::TargetFollowed>) {
         Some(view::TargetFollowed::Moved(moved)) => say_moved(json, &moved),
         Some(view::TargetFollowed::Apart(apart)) => warn_apart(json, &apart),
         None => {}
+    }
+}
+
+/// The version of nono here when wf was not tested with it, where agents run in it.
+fn untested_nono(workspace: &Workspace) -> Option<wf_nono::Version> {
+    use wf_daemon::machine_config::{MachineConfig, SandboxConfig};
+    // A session cannot read the config, nor do anything about it.
+    if workspace.session().is_some() {
+        return None;
+    }
+    // A config that cannot be read is told of otherwise.
+    let config = MachineConfig::load(&MachineConfig::path_from_env()?).ok()?;
+    match config.sandbox? {
+        SandboxConfig::Nono(_) => wf_nono::untested_version(&wf_nono::Machine::from_env()?),
+        SandboxConfig::Off | SandboxConfig::External => None,
     }
 }
 

@@ -542,6 +542,7 @@ impl Snapshot {
             inbox,
             // Asking `gh` is too slow for every frame.
             gh: None,
+            untested_nono: None,
         };
         let mut live: Vec<&Session> = state.live_sessions().collect();
         live.sort_by_key(|session| std::cmp::Reverse(session.started()));

@@ -13,7 +13,7 @@ The first release, 0.1. wf runs on macOS and Linux.
 - **Tasks and bundles** in a signed event log, with steps, dependencies, comments, blockers and
   change requests: [tasks.md](docs/guide/tasks.md).
 - **Agents** on Claude Code, opencode, Codex and Gemini CLI, each session in its own clone of the
-  repository and in a sandbox of your choice, with a script for nono:
+  repository and in a [nono](https://nono.sh) sandbox:
   [agents.md](docs/guide/agents.md), [machine-config.md](docs/guide/machine-config.md#the-sandbox).
 - **Review and merge**: review levels with agent and principal steps, checks at submission and at the
   merge, recovery levels, and merging in wf or through GitHub pull requests:
@@ -28,16 +28,14 @@ The first release, 0.1. wf runs on macOS and Linux.
 - **Domains the sandbox does not list** are asked about, through the deciders and the inbox, instead
   of just failing; what agents may reach on top is said in nono profiles, one per workforce:
   [machine-config.md](docs/guide/machine-config.md#domains-that-are-not-listed).
-- **Two presets of the nono sandbox**: `wf sandbox init` hides logins from agents behind nono's proxy;
-  `wf sandbox init nono` does not, for those whom the proxy costs too much:
-  [machine-config.md](docs/guide/machine-config.md#with-or-without-the-login-proxy).
+- **Agents do not see your logins**: nono's proxy puts them into the requests to the provider, and
+  agents get a placeholder. `login_proxy = false` turns this off, for those whom it costs too much:
+  [machine-config.md](docs/guide/machine-config.md#what-the-login-proxy-does).
 
 ### If you ran wf before 0.1
 
-- To be asked about domains, move what `extra` in your sandbox script allows to a nono profile and
-  write the script anew with `wf sandbox init --force`. The old script works on without asking.
-- The new script hides logins from agents. To have them see the real values as before, write it with
-  `wf sandbox init nono --force`.
+- wf runs nono itself now, without a script or `jq`: see
+  [Moving from the sandbox script](#moving-from-the-sandbox-script). Until then no agent starts.
 - Restart the daemon after installing (`wf daemon restart`), and install the same version on all
   machines.
 - `wf --item <id>` is now `wf --open <id>`, `wf log --item <id>` is `wf log <id>`, and `wf stats items`
@@ -47,6 +45,33 @@ The first release, 0.1. wf runs on macOS and Linux.
 - Invite codes start with `wfi2`: an open invite from before needs a new code.
 - A log of an older event version has to be signed again:
   [Moving to a new event version](docs/guide/machines.md#moving-to-a-new-event-version).
+
+### Moving from the sandbox script
+
+`command` under `[sandbox]` and `sandbox` of an agent are gone, with the script `wf sandbox init` wrote.
+What you changed in the script goes in the machine config or in a nono profile of yours:
+
+| In the script | Now |
+|---|---|
+| `profile_of`, a profile for each workforce | `[sandbox.profiles]`: `default = "wf-agents"`, `<workforce id> = "my-game"` |
+| `extra`, `write`, `read` and domains you added | `filesystem` and `network` of [your profile](docs/guide/machine-config.md#what-you-allow-on-top) |
+| `login_proxy=no`, or `wf sandbox init nono` | `login_proxy = false` under `[sandbox]` |
+| a line you added to `logins` | `custom_credentials` and `credentials` in your profile ([Hiding another login](docs/guide/machine-config.md#hiding-another-login)) |
+| `gpu=yes`, `keychain=yes`, `local_udp=yes` | `gpu = true`, `keychain = true`, `local_udp = true` under `[sandbox]` |
+| `isolate=yes`, `no`, `auto` | `isolate = "always"`, `"never"`, `"auto"` under `[sandbox]` |
+| `WF_SANDBOX_HINT` | gone: agents in nono are told how to ask it why something is refused |
+| another script for one agent | `sandbox_profile = "docs"` under `[agent.<name>]`, a profile in place of the workforce's |
+| a command that is not nono | gone: run wf itself in that sandbox, with `kind = "external"` |
+
+1. Move what you added, by the table.
+2. Run `wf sandbox init`. It writes `kind = "nono"` in place of `command`, shows what stood there and tries
+   nono out. It does not read the script.
+3. Delete the script and, under `[agent.<name>]`, `sandbox`.
+
+Two things are stricter than in the script. A profile with a key wf does not know is refused, such as
+`platform_overrides`. And a profile must not let agents write a directory that holds something wf denies,
+such as `~/.local/share`: allow the directories in it that they need. Tests that skip themselves in the
+sandbox look for `NONO_CAP_FILE` instead of `WF_SANDBOX_ACCESS`.
 
 ### Known limits
 

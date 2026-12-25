@@ -16,9 +16,10 @@ use wf_core::session::{CommitId, HarnessFault, MachineFault, SessionRole};
 use wf_core::state::State;
 use wf_core::told::Told;
 use wf_harness::{
-    AcpAgentConfig, AgentSessionId, BackgroundKind, BackgroundWork, Conversation, FurtherPrompts,
-    Launch, Opening, Protocol, Settled, TranscriptEntry,
+    AgentSessionId, BackgroundKind, BackgroundWork, Conversation, FurtherPrompts, Launch, Opening,
+    Protocol, Settled, TranscriptEntry,
 };
+use wf_nono::NonoError;
 use wf_scrub::Scrubber;
 use wf_vcs::{ImportMode, StoppedRebase};
 
@@ -27,7 +28,7 @@ use super::brief::{
 };
 use super::resume::AgentSessionRecord;
 use super::snapshots::SnapshotPoint;
-use super::start::sandboxed;
+use super::start::confined;
 use super::{
     Begin, CANCEL_GRACE, Continued, End, GRACE, Run, SILENCE_LIMIT, START_TIMEOUT, SessionError,
     SetUp, Stop, blocking,
@@ -35,7 +36,7 @@ use super::{
 use crate::domains::{ApprovalSocket, DomainAnswers, DomainServer, LateDecision, decided_text};
 use crate::faults::Faults;
 use crate::proto::EndAnswer;
-use crate::sandbox::Sandbox;
+use crate::sandbox::{Confined, Sandbox};
 use crate::{Daemon, Loaded};
 
 /// The task of one session: sets a new one up, runs the harness, and ends the session if nobody
@@ -185,22 +186,7 @@ async fn drive(
         .as_ref()
         .and_then(|answers| serve_domains(daemon, run, answers));
     let approval_socket = domains.as_ref().map(DomainServer::socket);
-    let agent = match sandboxed(daemon, run, approval_socket, agent) {
-        Ok(agent) => agent,
-        Err(problem) => {
-            tracing::warn!(
-                "could not sandbox {} for session {}: {problem}",
-                run.agent,
-                run.session
-            );
-            return failed(format!("the sandbox could not be set up: {problem}"));
-        }
-    };
-    let agent = crate::environment::confine(
-        agent,
-        &run.environment,
-        crate::environment::daemon_variables(),
-    );
+    let agent = || confined(daemon, run, approval_socket, agent.clone());
     let opened = {
         let (daemon, session) = (Arc::clone(daemon), run.session);
         let (config, git) = (run.machine_config.clone(), run.git.clone());
@@ -324,7 +310,7 @@ async fn drive(
     end
 }
 
-/// Listens for what the sandbox command of the session asks about domains. A session whose socket
+/// Listens for what the nono of the session asks about domains. A session whose socket
 /// cannot be made runs without: what its sandbox does not list is refused.
 fn serve_domains(daemon: &Daemon, run: &Run, answers: &Arc<DomainAnswers>) -> Option<DomainServer> {
     ApprovalSocket::bind(&daemon.launch.socket, &run.session.short())
@@ -345,15 +331,19 @@ enum NotOpened {
     Stopped,
     /// It did not within [`START_TIMEOUT`].
     TooSlow,
+    NoSandbox(NonoError),
     Failed(wf_harness::Error),
 }
+
+/// Confines the agent of the session for one start: nono reads its logins once.
+type Agent<'a> = dyn Fn() -> Result<Confined, NonoError> + Sync + 'a;
 
 /// Starts the harness of the session as `agent` and opens the conversation `opening`.
 async fn open(
     run: &Run,
     opening: Opening,
     protocol: Protocol,
-    agent: &AcpAgentConfig,
+    agent: &Agent<'_>,
     scrubber: &Arc<Scrubber>,
     stopped: &mut mpsc::UnboundedReceiver<Stop>,
 ) -> Result<Conversation, NotOpened> {
@@ -362,8 +352,13 @@ async fn open(
         .append(true)
         .open(&run.transcript)
         .map_err(|error| NotOpened::Failed(wf_harness::Error::Transcript(error)))?;
+    // Kept until the harness answered or is gone: nono has read the logins then.
+    let Confined {
+        command,
+        logins: _logins,
+    } = agent().map_err(NotOpened::NoSandbox)?;
     let start = Conversation::start(Launch {
-        agent: agent.clone(),
+        agent: command,
         protocol,
         opening,
         model: run.model.clone(),
@@ -388,7 +383,7 @@ async fn open(
 async fn reopen(
     run: &Run,
     continued: &Continued,
-    agent: &AcpAgentConfig,
+    agent: &Agent<'_>,
     scrubber: &Arc<Scrubber>,
     stopped: &mut mpsc::UnboundedReceiver<Stop>,
 ) -> Result<Option<Conversation>, NotOpened> {
@@ -412,6 +407,7 @@ async fn reopen(
             "its agent runs another model now".to_string()
         }
         Err(NotOpened::Stopped) => return Err(NotOpened::Stopped),
+        Err(NotOpened::NoSandbox(error)) => return Err(NotOpened::NoSandbox(error)),
         Err(NotOpened::Failed(error))
             if error.needs_login()
                 || error.usage_limit(Timestamp::now()).is_some()
@@ -448,6 +444,14 @@ fn not_started(daemon: &Daemon, run: &Run, failed_to_open: NotOpened) -> End {
                     humantime::format_duration(START_TIMEOUT)
                 ),
             );
+        }
+        NotOpened::NoSandbox(error) => {
+            tracing::warn!(
+                "could not sandbox {} for session {}: {error}",
+                run.agent,
+                run.session
+            );
+            return failed(format!("the sandbox could not be set up: {error}"));
         }
         NotOpened::Failed(error) => error,
     };
@@ -1201,13 +1205,13 @@ fn login_lapsed(daemon: &Daemon, run: &Run, error: &wf_harness::Error) -> End {
     let mut what = crate::explain(error);
     let harness = wf_harness::KnownHarness::from_name(run.harness.as_str());
     match (&run.sandbox, harness) {
-        (Sandbox::Command(_), Some(harness)) => {
+        (Sandbox::Nono(_), Some(harness)) => {
             let home = daemon.launch.data_dir.harness_home(harness);
             if let Some(help) = crate::sandbox::login_help(harness, &home, &run.environment) {
                 what = format!("{what}; {help}");
             }
         }
-        (Sandbox::Command(_) | Sandbox::Off | Sandbox::External, _) => {}
+        (Sandbox::Nono(_) | Sandbox::Off | Sandbox::External, _) => {}
     }
     harness_fault(daemon, run, HarnessFault::LoginLapsed, what)
 }

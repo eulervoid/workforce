@@ -14,7 +14,6 @@ use wf_core::name::{
 use wf_core::policy::{BranchName, BranchNameError};
 use wf_core::session::AgentRole;
 use wf_core::shown::ShownState;
-use wf_daemon::sandbox::SandboxPreset;
 
 /// The most columns a line of help takes: the default width of most terminals. Clap wraps at it,
 /// except for the list of commands in `wf --help`, whose texts have to be short enough.
@@ -416,23 +415,14 @@ pub enum HarnessCommand {
 
 #[derive(Subcommand)]
 pub enum SandboxCommand {
-    /// Set up the sandbox of this machine: a script, and `[sandbox]` in the machine config.
+    /// Set up the sandbox of this machine: `[sandbox]` in the machine config.
     ///
-    /// The script confines agents with nono (https://nono.sh). It is yours to edit: what agents
-    /// may read, write and reach on top is at its start. Afterwards the sandbox is tried out, as
-    /// `wf sandbox check` does.
-    Init {
-        /// What agents see of the logins you pass on to them: with `nono-login-proxy` a placeholder,
-        /// for which nono's proxy puts in the real value; with `nono` the real value.
-        ///
-        /// Everything else is the same. `login_proxy` in the script changes it later.
-        #[arg(value_parser = sandbox_preset_parser(), default_value = SandboxPreset::NonoLoginProxy.name())]
-        preset: SandboxPreset,
-        /// Replace the script that is there, with the edits in it.
-        #[arg(long)]
-        force: bool,
-    },
-    /// Try the sandbox out, as the daemon does before it starts agents in it.
+    /// Agents, judges and checks then run in nono (https://nono.sh), which has to be installed.
+    /// What `[sandbox]` said before is shown. Afterwards the sandbox is tried out, as `wf sandbox
+    /// check` does.
+    Init,
+    /// Try the sandbox out, as the daemon does before it starts agents in it, with every nono
+    /// profile the machine config names.
     ///
     /// Finds a sandbox that is not set up right. It does not prove that an agent cannot get out.
     Check,
@@ -1181,15 +1171,6 @@ fn task_state_parser() -> impl TypedValueParser<Value = ShownState> {
         .map(|name| name.parse().expect("every possible value is a state"))
 }
 
-fn sandbox_preset_parser() -> impl TypedValueParser<Value = SandboxPreset> {
-    PossibleValuesParser::new(SandboxPreset::ALL.map(SandboxPreset::name)).map(|name| {
-        SandboxPreset::ALL
-            .into_iter()
-            .find(|preset| preset.name() == name)
-            .expect("every possible value is a preset")
-    })
-}
-
 /// Without `--title`, opens a new task as markdown with TOML front matter in `$VISUAL` or
 /// `$EDITOR` when run at a terminal.
 #[derive(Args)]
@@ -1598,7 +1579,7 @@ pub enum PolicyCommand {
 /// its comments what to set in the machine config.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum PolicyPreset {
-    /// Nothing is reviewed, and agents run without a sandbox command, on a machine that is a sandbox itself.
+    /// Nothing is reviewed, and agents run without nono, on a machine that is a sandbox itself.
     Barebones,
     /// You review every task, and agents run in a sandbox: the policy `wf init` starts with.
     Simple,

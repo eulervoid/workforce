@@ -14,6 +14,7 @@ use wf_scrub::Scrubber;
 
 use crate::Daemon;
 use crate::decide::{AgentDeciders, DeciderRequest, Outcome, read_answer};
+use crate::sandbox::Confined;
 
 /// How long an agent has to answer one request.
 const ANSWER_WITHIN: Duration = Duration::from_secs(120);
@@ -161,14 +162,11 @@ impl WorkforceJudges {
         }
         // Judges read text the requesting agent controls, so they run in the sandbox of their agent,
         // working in their own directory.
-        let access_file = workforce
-            .join("sandbox")
-            .join(format!("judge-{agent}.json"));
         let sandbox = daemon
             .sandbox_of(&machine_config, self.workforce, agent, &definition.harness)
             .await
             .map_err(|fault| fault.to_string())?;
-        let command = crate::runner::sandboxed_in(
+        let Confined { command, logins } = crate::runner::confined_in(
             daemon,
             &sandbox,
             &definition.harness,
@@ -179,15 +177,11 @@ impl WorkforceJudges {
                 // Nobody is asked for a judge, which has nothing to look up.
                 approval_socket: None,
             },
-            &access_file,
+            &environment,
+            &format!("judge-{agent}"),
             command,
         )
         .map_err(|problem| format!("the sandbox could not be set up: {problem}"))?;
-        let command = crate::environment::confine(
-            command,
-            &environment,
-            crate::environment::daemon_variables(),
-        );
         let transcript_path = transcripts.join(format!("judge-{agent}.jsonl"));
         let transcript = std::fs::OpenOptions::new()
             .create(true)
@@ -209,7 +203,10 @@ impl WorkforceJudges {
                 silence_limit: crate::runner::SILENCE_LIMIT,
             },
         )
-        .await?;
+        .await;
+        // It answered, or it is gone: nono has no more use for them.
+        drop(logins);
+        let conversation = conversation?;
         Ok(Judge {
             conversation,
             prompts: 0,

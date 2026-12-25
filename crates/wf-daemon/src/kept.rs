@@ -370,7 +370,7 @@ pub(crate) fn config_notice(at_fault: &ConfigAtFault) -> (String, FaultNotice) {
         ConfigFault::NoSandbox(fault) => (
             match fault {
                 SandboxFault::NotSetUp => "No sandbox is set up for agents".to_string(),
-                SandboxFault::Command { .. } => "The sandbox of agents does not work".to_string(),
+                SandboxFault::Nono { .. } => "The sandbox of agents does not work".to_string(),
             },
             FaultNotice {
                 todo: fault.remedy().to_string(),

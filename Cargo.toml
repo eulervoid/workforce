@@ -17,6 +17,7 @@ wf-store = { path = "crates/wf-store" }
 wf-net = { path = "crates/wf-net" }
 wf-daemon = { path = "crates/wf-daemon" }
 wf-harness = { path = "crates/wf-harness" }
+wf-nono = { path = "crates/wf-nono" }
 wf-scrub = { path = "crates/wf-scrub" }
 wf-vcs = { path = "crates/wf-vcs" }
 aho-corasick = "1.1"
