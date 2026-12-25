@@ -140,15 +140,19 @@ impl Daemon {
                 continue;
             };
             let merges = match checked.merges.get(&(item, commit)) {
-                Some((checked_head, merges)) if *checked_head == head => Ok(merges.clone()),
+                Some((checked_head, merges)) if *checked_head == head => Ok(Some(merges.clone())),
                 _ => {
                     let (repository, target) = (repository.to_path_buf(), target.clone());
                     let chain = chain.clone();
                     let merges = blocking(move || {
-                        GitCli::open(&repository)?.merge_tree(target.as_str(), commit, &chain)
+                        let git = GitCli::open(&repository)?;
+                        if !git.missing_commits(&[commit])?.is_empty() {
+                            return Ok(None);
+                        }
+                        git.merge_tree(target.as_str(), commit, &chain).map(Some)
                     })
                     .await?;
-                    if let Ok(merges) = &merges {
+                    if let Ok(Some(merges)) = &merges {
                         checked
                             .merges
                             .insert((item, commit), (head, merges.clone()));
@@ -157,7 +161,21 @@ impl Daemon {
                 }
             };
             let paths = match merges {
-                Ok(MergeTree::Landed { .. } | MergeTree::Clean { .. }) => {
+                // The event arrives before the commit it names. The dispatcher checks again once
+                // the commit is here, and `wf status` names one that no device could give.
+                Ok(None) => {
+                    tracing::debug!(
+                        "#{}: {} has not arrived yet, so whether it merges into {target} is checked later",
+                        item.short(),
+                        commit.short()
+                    );
+                    // Offered before the restart all the same, for when the commit is there.
+                    if after_restart && matches!(step, ReviewStep::Principal) {
+                        checked.seen.insert((item, commit));
+                    }
+                    continue;
+                }
+                Ok(Some(MergeTree::Landed { .. } | MergeTree::Clean { .. })) => {
                     if matches!(step, ReviewStep::Principal) && checked.seen.insert((item, commit))
                     {
                         tracing::info!("#{}: merges into {target}", item.short());
@@ -180,9 +198,9 @@ impl Daemon {
                     }
                     continue;
                 }
-                Ok(MergeTree::Conflict { paths }) => paths,
+                Ok(Some(MergeTree::Conflict { paths })) => paths,
                 // The merge tells, once the principal has settled the target.
-                Ok(MergeTree::Rewritten) => continue,
+                Ok(Some(MergeTree::Rewritten)) => continue,
                 Err(error) => {
                     tracing::warn!(
                         "could not check whether #{} merges into {target}: {}",
@@ -228,5 +246,95 @@ impl Daemon {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tracing::instrument::WithSubscriber;
+    use wf_core::testing::create_reviewed;
+
+    use super::*;
+    use crate::runner::testing::Scene;
+
+    /// What the daemon logs while it checks the offered reviews once.
+    async fn logged_by_a_check(scene: &Scene) -> String {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("log");
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(std::sync::Mutex::new(std::fs::File::create(&path).unwrap()))
+            .finish();
+        scene
+            .daemon
+            .check_offered_reviews(&scene.loaded, &scene.bare(), &mut CheckedReviews::new())
+            .with_subscriber(subscriber)
+            .await
+            .unwrap();
+        std::fs::read_to_string(path).unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn work_still_on_its_way_is_checked_once_it_arrives_without_a_warning() {
+        let mut scene = Scene::new().await;
+        let work = scene.repository.work("work", "file.txt", "work\n");
+        scene.repository.work("other", "file.txt", "other\n");
+        scene.push("other");
+        let (item, _) = scene
+            .submitted_as(create_reviewed("work", "light"), work)
+            .await;
+
+        let logged = logged_by_a_check(&scene).await;
+        assert!(!logged.contains("WARN"), "{logged}");
+        assert_eq!(scene.comments(item).await, []);
+
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+        while scene.loaded.commits.awaited().is_empty() {
+            assert!(tokio::time::Instant::now() < deadline, "work is awaited");
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        scene.fetch("work", "refs/test/work");
+        scene.loaded.commits.copied_here();
+        scene
+            .wait_for("the work goes back for its conflict", |state| {
+                state
+                    .live_tasks()
+                    .any(|task| task.id() == item && task.state() == TaskState::Open)
+            })
+            .await;
+        let comments = scene.comments(item).await;
+        assert!(
+            comments
+                .iter()
+                .any(|(_, text)| text.contains("conflicts in file.txt")),
+            "{comments:?}"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn work_that_is_here_but_cannot_be_checked_is_warned_of() {
+        let mut scene = Scene::new().await;
+        let work = scene.commit("work");
+        // The commit is here, but the repository lost its tree.
+        let tree = GitCli::open(&scene.bare())
+            .unwrap()
+            .tree_of(work)
+            .unwrap()
+            .to_string();
+        let object = scene
+            .bare()
+            .join("objects")
+            .join(&tree[..2])
+            .join(&tree[2..]);
+        std::fs::remove_file(object).unwrap();
+        scene
+            .submitted_as(create_reviewed("work", "light"), work)
+            .await;
+
+        let logged = logged_by_a_check(&scene).await;
+        assert!(
+            logged.contains("WARN") && logged.contains("could not check whether"),
+            "{logged}"
+        );
     }
 }
