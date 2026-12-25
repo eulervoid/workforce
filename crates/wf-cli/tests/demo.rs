@@ -1377,7 +1377,9 @@ fn the_network_stays_off_until_another_device_may_join() {
 
 mod forking {
     use super::*;
-    use wf_core::event::{DeviceBound, DeviceProfile, EventBody, InviteCreated, InviteKind};
+    use wf_core::event::{
+        DeviceBound, DeviceProfile, EventBody, ForkAnnounced, InviteCreated, InviteKind,
+    };
     use wf_core::identity::{Actor, DeviceSigner, InviteSigner, PrincipalSigner, Signed};
     use wf_store::{RedbStore, Replica};
 
@@ -1504,6 +1506,62 @@ mod forking {
         assert_eq!(sandbox.json(&["task", "list"]).as_array().unwrap().len(), 1);
         let list = sandbox.json(&["fork", "list"]);
         assert_eq!(list["forks"][0]["workforce"], child.as_str());
+
+        // Forking says what is left to do in the checkout.
+        let forked = sandbox.run(&["fork", "--name", "demo v3"]);
+        assert!(
+            forked.contains("`.workforce.toml` now names the fork: commit it"),
+            "{forked}"
+        );
+    }
+
+    #[test]
+    fn a_member_left_out_of_a_fork_is_told_so_and_not_to_follow_it() {
+        let sandbox = Sandbox::new();
+        sandbox.run(&["init", "--name", "demo", "--handle", "ada"]);
+        let id = sandbox.json(&["status"])["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let directory = sandbox.data.join("workforce").join(&id);
+        let principal =
+            PrincipalSigner::from_bytes(&read_key(&directory.join("principal.key"))).unwrap();
+        let device =
+            DeviceSigner::from_bytes(&read_key(&sandbox.data.join("workforce/keys/device.key")))
+                .unwrap();
+        let child = wf_core::id::WorkforceId::from(wf_core::id::EventId::of(b"child"));
+        let other = PrincipalSigner::generate(rand::random());
+        let mut replica = Replica::open(
+            RedbStore::open(directory.join("store.redb")).unwrap(),
+            id.parse().unwrap(),
+        )
+        .unwrap();
+        let announced = Signed::sign(
+            &principal,
+            Some(id.parse().unwrap()),
+            ForkAnnounced {
+                to: child,
+                members: vec![other.key()],
+            },
+        )
+        .unwrap();
+        replica
+            .author(
+                &device,
+                Actor::Principal(principal.key()),
+                wf_store::now_ms(),
+                EventBody::ForkAnnounced(announced),
+            )
+            .unwrap();
+        drop(replica);
+
+        let status = sandbox.run(&["status"]);
+        assert!(status.contains("left you out"), "{status}");
+        assert!(!status.contains("wf fork accept"), "{status}");
+        let before = workforce_file(&sandbox);
+        let error = sandbox.fail(&["fork", "accept", &child.to_string()]);
+        assert!(error.contains("@ada left you out of the fork"), "{error}");
+        assert_eq!(workforce_file(&sandbox), before);
     }
 
     #[test]

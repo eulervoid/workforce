@@ -22,7 +22,7 @@ use crate::commands::emit;
 use crate::network::{network_for, sync_devices};
 use crate::report::advised;
 use crate::view::device_label;
-use crate::workspace::{self, Replicated, WORKFORCE_FILE, WorkforceFile, Workspace};
+use crate::workspace::{self, Replicated, WorkforceFile, Workspace};
 use wf_daemon::DataDir;
 
 /// The workforce the fork was made from, opened in this process, as the place its replica looks
@@ -112,6 +112,10 @@ fn resolve_exclusion(state: &State, text: &str) -> anyhow::Result<Exclusion> {
         )),
     }
 }
+
+/// What is left to do once the checkout names the fork.
+const COMMIT_WORKFORCE_FILE: &str = "`.workforce.toml` now names the fork: commit it, unless you \
+     keep it out of git, or other checkouts stay with the old workforce\n";
 
 #[derive(Serialize)]
 pub struct ForkView {
@@ -307,6 +311,7 @@ pub fn fork(
                 "this directory now uses the fork; on each other device run `wf fork accept {}`\n",
                 view.workforce
             ));
+            out.push_str(COMMIT_WORKFORCE_FILE);
             if !view.announced {
                 out.push_str("the fork is not announced in the old workforce\n");
             }
@@ -337,12 +342,19 @@ pub fn accept(
         .map_err(|_| anyhow!("`{id}` is not a workforce id"))?;
     let network = network_for(relay)?;
     let workspace = Workspace::open(data.clone(), cwd, false)?;
-    let known = workspace
+    let announced = workspace
         .state()
         .announcements()
-        .any(|announcement| announcement.to == child);
-    if !known {
-        eprintln!("note: this workforce has no announcement of a fork to {child}");
+        .find(|announcement| announcement.to == child);
+    match announced {
+        Some(announcement) if !announcement.members.contains(&workspace.principal()) => bail!(
+            "{} left you out of the fork {child}, so you cannot follow it",
+            workspace
+                .state()
+                .actor_label(&Actor::Principal(announcement.by))
+        ),
+        Some(_) => {}
+        None => eprintln!("note: this workforce has no announcement of a fork to {child}"),
     }
     let own = workspace.device_key();
     let bootstrap = bootstrap_devices(workspace.state(), child, own);
@@ -399,7 +411,7 @@ pub fn accept(
         },
         |view| {
             format!(
-                "following workforce {} ({} events); {WORKFORCE_FILE} updated\n",
+                "following workforce {} ({} events)\n{COMMIT_WORKFORCE_FILE}",
                 view.workforce, view.events
             )
         },

@@ -182,6 +182,11 @@ pub enum Flag {
         by: String,
         to: String,
     },
+    /// A fork that leaves out the principal of this device, who cannot follow it.
+    ForkWithoutYou {
+        by: String,
+        to: String,
+    },
     /// Merge mode `origin` opens pull requests with `gh`, which cannot on this machine, although
     /// it may make merges.
     GhUnusable {
@@ -271,6 +276,7 @@ impl Flag {
             Flag::Equivocation { .. } => "equivocation",
             Flag::InviteUsedTwice { .. } => "invite used twice",
             Flag::Fork { .. } => "fork announced",
+            Flag::ForkWithoutYou { .. } => "fork without you",
             Flag::GhUnusable { .. } => "no usable gh",
         }
     }
@@ -345,6 +351,10 @@ impl Flag {
                 format!("device {device} was bound with an invite that two devices used")
             }
             Flag::Fork { by, to } => format!("{by} forked this workforce to {to}"),
+            Flag::ForkWithoutYou { by, to } => format!(
+                "{by} forked this workforce to {to} and left you out, so you cannot follow it; \
+                 this workforce stays as it is"
+            ),
             Flag::GhUnusable { problem } => {
                 let why = match problem {
                     GhProblem::Missing => "which this machine does not have".to_string(),
@@ -382,6 +392,7 @@ impl Flag {
             | Flag::UnstaffedReview { .. }
             | Flag::RefusedEvents { .. }
             | Flag::IgnoredDependency { .. }
+            | Flag::ForkWithoutYou { .. }
             | Flag::Equivocation { .. } => None,
         }
     }
@@ -400,6 +411,7 @@ impl Flag {
             | Flag::Equivocation { .. }
             | Flag::InviteUsedTwice { .. }
             | Flag::Fork { .. }
+            | Flag::ForkWithoutYou { .. }
             | Flag::GhUnusable { .. } => None,
         }
     }
@@ -428,6 +440,7 @@ impl fmt::Display for Flag {
             | Flag::UnstaffedReview { .. }
             | Flag::RefusedEvents { .. }
             | Flag::IgnoredDependency { .. }
+            | Flag::ForkWithoutYou { .. }
             | Flag::Equivocation { .. }
             | Flag::GhUnusable { .. } => write!(formatter, "{what}; `{command}`"),
         }
@@ -1014,9 +1027,15 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
         })
         .collect();
     for announcement in state.announcements() {
-        flagged.push(Flag::Fork {
-            by: state.actor_label(&Actor::Principal(announcement.by)),
-            to: announcement.to.to_string(),
+        let by = state.actor_label(&Actor::Principal(announcement.by));
+        let to = announcement.to.to_string();
+        let left_out = own
+            .and_then(|device| state.principal_of(&device))
+            .is_some_and(|principal| !announcement.members.contains(&principal));
+        flagged.push(if left_out {
+            Flag::ForkWithoutYou { by, to }
+        } else {
+            Flag::Fork { by, to }
         });
     }
     if let Some(problem) = gh {
