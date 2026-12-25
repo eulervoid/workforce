@@ -2424,6 +2424,13 @@ no silent fallback. `kind = "off"` runs agents with the principal's privileges, 
 treated as `ask`. `kind = "external"` does so on a machine that is a sandbox itself (a container, a
 virtual machine), and keeps `allow`.
 
+**wf depends on no particular sandbox.** nono is the default, not a requirement: whatever takes the
+handover below and passes the probe will do. The machine config therefore has no keys for what a
+sandbox allows, such as `[sandbox.domains]` or a list of paths. They would be a second config beside
+the sandbox's own, which every sandbox command would have to translate and which could contradict it.
+Which domains and files agents reach is said in the sandbox's own config (for nono the script and its
+profiles), and what is specific to one sandbox stays in its template, not in the daemon.
+
 **The handover.** The command is started in the session's directory with the argv of the process
 appended. It passes on stdio, the environment and the exit code, keeps absolute paths as they are, and
 leaves nothing running once its process group is killed. `WF_SANDBOX_ACCESS` names a JSON file with
