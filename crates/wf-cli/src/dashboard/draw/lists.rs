@@ -26,8 +26,8 @@ use crate::text::{self, duration, prefix_within};
 use crate::theme;
 use crate::transcript::{self, Now, Transcript};
 use crate::view::{
-    AgentView, BundleRefView, BundleSummary, DevicePresence, DeviceStatus, ItemSummary,
-    SessionStatus,
+    AgentView, BundleRefView, BundleSummary, DevicePresence, DeviceStatus, SessionStatus,
+    TaskSummary,
 };
 use wf_core::id::TaskId;
 use wf_core::inbox::PrincipalReviewReason;
@@ -840,7 +840,7 @@ fn device_line(device: &DeviceStatus, names: usize, now_ms: u64) -> Line<'static
 /// `by state · sorted by merge · only ready · finished hidden`: how the items are grouped and
 /// ordered, and which are left out, wrapped between its parts to `width`. The footer shows the
 /// text filter.
-pub(super) fn items_heading(app: &App, width: u16) -> Vec<Line<'static>> {
+pub(super) fn tasks_heading(app: &App, width: u16) -> Vec<Line<'static>> {
     let grouping = match app.items.grouping {
         TaskGrouping::State => "state",
         TaskGrouping::Priority => "priority",
@@ -959,7 +959,7 @@ impl BundleColumn {
 
 fn item_row_lines(
     app: &App,
-    item: &ItemSummary,
+    item: &TaskSummary,
     indent: &'static str,
     bundle_column: Option<BundleColumn>,
     row: RowLines,
@@ -996,7 +996,7 @@ fn into_target(target: Option<&BranchName>) -> Option<Span<'static>> {
 }
 
 /// `✎ 2 drafts blocked 0/5 P2`: what the row of a task says at its right end.
-fn annotations(app: &App, item: &ItemSummary) -> Vec<Span<'static>> {
+fn annotations(app: &App, item: &TaskSummary) -> Vec<Span<'static>> {
     let mut annotations: Vec<String> = drafts_note(app, item.id).into_iter().collect();
     match item.readiness {
         Some(Readiness::Blocked) => annotations.push("blocked".to_owned()),
@@ -1022,7 +1022,7 @@ fn annotations(app: &App, item: &ItemSummary) -> Vec<Span<'static>> {
 }
 
 /// `held: bundle draft`, `held: workforce`: what holds a task.
-fn held(held_by: HeldBy, item: &ItemSummary) -> String {
+fn held(held_by: HeldBy, item: &TaskSummary) -> String {
     match held_by {
         HeldBy::Bundle(_) => match &item.bundle {
             Some(bundle) => format!("held: bundle {}", bundle.state),
@@ -1215,13 +1215,13 @@ pub(super) fn agents_lines(app: &App, width: u16) -> ListText {
 
 /// The tasks in their groups under how they are grouped; by bundle, under the row of their
 /// bundle.
-pub(super) fn items_lines(app: &App, width: u16) -> ListText {
+pub(super) fn tasks_lines(app: &App, width: u16) -> ListText {
     let selected = app.items.list.selection.get();
     let mut list = ListText::default();
-    for line in items_heading(app, width) {
+    for line in tasks_heading(app, width) {
         list.push(line);
     }
-    let groups = app.item_groups();
+    let groups = app.task_groups();
     let nothing_listed = groups.is_empty();
     let bundle_column = BundleColumn::of(app, &groups, width);
     for group in groups {
@@ -1248,7 +1248,7 @@ pub(super) fn items_lines(app: &App, width: u16) -> ListText {
         }
     }
     if nothing_listed {
-        let empty = if app.items_filtered() {
+        let empty = if app.tasks_filtered() {
             " no items match"
         } else {
             match app.items.finished {

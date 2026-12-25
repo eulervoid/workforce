@@ -64,7 +64,7 @@ fn uncommitted_text(diff: &str, head: &str) -> String {
 /// The work on an item: once merged, the merge that brought it into the target, also while the log
 /// does not record it yet; before, the head of its branch, or after the branch is gone, what was
 /// submitted.
-pub(crate) fn item_work(
+pub(crate) fn task_work(
     workspace: &Workspace,
     git: &wf_vcs::GitCli,
     id: TaskId,
@@ -185,7 +185,7 @@ pub(crate) fn uncommitted_here(
 }
 
 /// What the work on an item changes, and where it was read.
-pub(crate) enum ItemDiff {
+pub(crate) enum TaskDiff {
     /// Read from the branch in this repository.
     Local(wf_vcs::Work),
     /// Read from the device of the live session of the item.
@@ -203,13 +203,13 @@ pub(crate) enum DeviceDiff {
 
 /// The changes of `id`: those of its live session when it runs on another device, asked of that
 /// device with `since`, where the work was in the answer the caller last had; otherwise
-/// [`item_work`].
-pub(crate) fn item_diff(
+/// [`task_work`].
+pub(crate) fn task_diff(
     workspace: &Workspace,
     git: &wf_vcs::GitCli,
     id: TaskId,
     since: Option<WorkAt>,
-) -> anyhow::Result<ItemDiff> {
+) -> anyhow::Result<TaskDiff> {
     let session_device = workspace
         .state()
         .holder(id, &SessionRole::Work)
@@ -225,7 +225,7 @@ pub(crate) fn item_diff(
     {
         return Ok(diff);
     }
-    Ok(ItemDiff::Local(item_work(workspace, git, id)?))
+    Ok(TaskDiff::Local(task_work(workspace, git, id)?))
 }
 
 /// What the daemon's answer for the session of `id` on `device` shows; `None` when the session
@@ -234,8 +234,8 @@ fn device_answer(
     id: TaskId,
     device: DeviceKey,
     live: LiveDiff,
-) -> anyhow::Result<Option<ItemDiff>> {
-    let shown = |device, diff| Ok(Some(ItemDiff::Device { device, diff }));
+) -> anyhow::Result<Option<TaskDiff>> {
+    let shown = |device, diff| Ok(Some(TaskDiff::Device { device, diff }));
     match live {
         LiveDiff::Answer(DiffAnswer::Work(work)) => shown(device, DeviceDiff::Work(work)),
         LiveDiff::Answer(DiffAnswer::Unchanged) => shown(device, DeviceDiff::Unchanged),
@@ -347,9 +347,9 @@ pub(super) fn diff(
     git_args: &[String],
 ) -> anyhow::Result<()> {
     let git = workspace.repository()?;
-    let work = match item_diff(workspace, &git, id, None)? {
-        ItemDiff::Local(work) => work,
-        ItemDiff::Device { device, diff } => {
+    let work = match task_diff(workspace, &git, id, None)? {
+        TaskDiff::Local(work) => work,
+        TaskDiff::Device { device, diff } => {
             return device_diff(json, workspace, id, device, diff);
         }
     };
@@ -532,7 +532,7 @@ pub(super) fn checkout(
         });
     }
     let id = choose_task(workspace, mode, item, Scope::Live)?;
-    let commit = item_work(workspace, &workspace.repository()?, id)?.commit();
+    let commit = task_work(workspace, &workspace.repository()?, id)?.commit();
     checkout.checkout_detached(commit)?;
     let view = CheckoutView {
         item: Some(id.to_base32()),
@@ -560,7 +560,7 @@ pub(super) fn path(
     item: Option<String>,
 ) -> anyhow::Result<()> {
     let id = choose_task(workspace, mode, item, Scope::Live)?;
-    let path = wf_vcs::item_repository(&workspace.data.workforce(&workspace.workforce()), id);
+    let path = wf_vcs::task_repository(&workspace.data.workforce(&workspace.workforce()), id);
     if !path.is_dir() {
         let merged = match workspace.state().review_status(id) {
             Some(ReviewStatus::Merged { commit }) => {

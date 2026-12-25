@@ -313,7 +313,7 @@ impl Daemon {
                 Some((target.to_string(), state.chain_commits(target)))
             })
             .await?
-            .ok_or(SessionError::UnknownItem(item))?;
+            .ok_or(SessionError::UnknownTask(item))?;
         let repository = self.bare_repository(workforce);
         let made = {
             let (repository, target) = (repository.clone(), target.clone());

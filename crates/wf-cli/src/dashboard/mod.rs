@@ -29,12 +29,12 @@ use wf_core::remedy::Remedy;
 use wf_daemon::proto::HeldPermission;
 
 use self::app::{App, LogEntry, Models, Sideways, Tab, Unsent, Wheel};
-use self::diff::{Changes, ItemWork, UncommittedFiles};
+use self::diff::{Changes, TaskWork, UncommittedFiles};
 use self::models::AskedHarnesses;
 use self::restart::{Executable, Mismatch};
 use self::snapshot::{Detail, InView, Snapshot, Sources, Wanted};
 use self::terminal::{Ending, Terminal};
-use crate::commands::{DeviceDiff, ItemDiff};
+use crate::commands::{DeviceDiff, TaskDiff};
 use crate::daemon::StartedDaemon;
 use crate::report::{Report, advised};
 use crate::transcript::{Format, WideTables};
@@ -114,7 +114,7 @@ fn event_loop(
         if let Some(bundle) = state.bundle_id(item) {
             app.open_bundle(bundle);
         } else if let Some(task) = state.task_id(item) {
-            app.open_item(task);
+            app.open_task(task);
         }
     }
     feed.read_transcripts(workspace, &mut app);
@@ -480,7 +480,7 @@ impl KeptEvents {
         detail: Option<&Detail>,
     ) -> anyhow::Result<&[Event]> {
         match detail {
-            Some(Detail::Item(item) | Detail::Diff(item) | Detail::WorkAt { item, .. }) => {
+            Some(Detail::Task(item) | Detail::Diff(item) | Detail::WorkAt { item, .. }) => {
                 self.read(workspace, &[(*item).into()])?;
                 Ok(self.of((*item).into()))
             }
@@ -781,7 +781,7 @@ impl Feed {
             return;
         }
         let read = match commands::comment_work(workspace, item, comment) {
-            Ok(Some(work)) => Ok(ItemWork {
+            Ok(Some(work)) => Ok(TaskWork {
                 commit: work.head,
                 changes: Changes::Files(wf_vcs::diff::parse(&work.committed)),
                 uncommitted: work.uncommitted.as_ref().map(UncommittedFiles::read),
@@ -815,8 +815,8 @@ impl Feed {
                 None => self.git.insert(workspace.repository()?),
             };
             let now_ms = wf_store::now_ms();
-            match commands::item_diff(workspace, git, item, pane.work_at())? {
-                ItemDiff::Local(work) => {
+            match commands::task_diff(workspace, git, item, pane.work_at())? {
+                TaskDiff::Local(work) => {
                     self.asked_devices.forget(item);
                     let commit = work.shown();
                     // A session working here has its uncommitted part in its latest snapshot.
@@ -843,18 +843,18 @@ impl Feed {
                         )),
                         None => None,
                     };
-                    pane.read(Ok(ItemWork {
+                    pane.read(Ok(TaskWork {
                         commit,
                         changes,
                         uncommitted,
                     }));
                 }
-                ItemDiff::Device { device, diff } => {
+                TaskDiff::Device { device, diff } => {
                     self.asked_devices.asked(item);
                     match diff {
                         DeviceDiff::Work(work) => {
                             let changes = Changes::Files(wf_vcs::diff::parse(&work.committed));
-                            let work = ItemWork {
+                            let work = TaskWork {
                                 commit: work.head,
                                 changes,
                                 uncommitted: work.uncommitted.as_ref().map(UncommittedFiles::read),

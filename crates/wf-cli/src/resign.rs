@@ -282,7 +282,7 @@ fn work_heads(
         if session.role != SessionRole::Work || session.device != *device {
             continue;
         }
-        let agent_repository = wf_vcs::item_repository(&directory, session.task);
+        let agent_repository = wf_vcs::task_repository(&directory, session.task);
         let head = bare
             .work_head(&agent_repository, session.task, target.as_str())
             .with_context(|| format!("reading the commits in {}", agent_repository.display()))?;
@@ -301,7 +301,7 @@ fn import_heads(data: &DataDir, resigned: &Resigned, target: &str) -> anyhow::Re
         if ended.head.is_none() {
             continue;
         }
-        let agent_repository = wf_vcs::item_repository(&directory, ended.task);
+        let agent_repository = wf_vcs::task_repository(&directory, ended.task);
         wf_vcs::GitCli::open(&wf_vcs::bare_repository(&directory))?
             .import_commits(
                 &agent_repository,
@@ -409,8 +409,8 @@ fn move_repository(
     )?;
     for (old_item, new_item) in resigned.tasks() {
         new.rename_branch(
-            &wf_vcs::item_branch(old_item),
-            &wf_vcs::item_branch(new_item),
+            &wf_vcs::task_branch(old_item),
+            &wf_vcs::task_branch(new_item),
         )?;
     }
     moved
@@ -432,7 +432,7 @@ fn move_agent_repositories(
     }
     let items: BTreeMap<String, (TaskId, TaskId)> = resigned
         .tasks()
-        .map(|(old, new)| (wf_vcs::item_name(old), (old, new)))
+        .map(|(old, new)| (wf_vcs::task_name(old), (old, new)))
         .collect();
     let bare = wf_vcs::GitCli::open(&wf_vcs::bare_repository(
         &data.workforce(&resigned.workforce),
@@ -445,12 +445,12 @@ fn move_agent_repositories(
             (Some((old, new)), Some(bare)) => {
                 let path = data
                     .repositories(&resigned.workforce)
-                    .join(wf_vcs::item_name(*new));
+                    .join(wf_vcs::task_name(*new));
                 copy_tree(&entry.path(), &path)?;
                 bare.adopt_agent_repository(&path, *old, *new)?;
                 moved
                     .moved
-                    .push(format!("repos/{name} to repos/{}", wf_vcs::item_name(*new)));
+                    .push(format!("repos/{name} to repos/{}", wf_vcs::task_name(*new)));
             }
             (Some(_), None) => moved
                 .dropped
@@ -481,7 +481,7 @@ fn move_snapshot_repositories(
     }
     let items: BTreeMap<String, TaskId> = resigned
         .tasks()
-        .map(|(old, new)| (wf_vcs::item_name(old), new))
+        .map(|(old, new)| (wf_vcs::task_name(old), new))
         .collect();
     let has_repository = wf_vcs::bare_repository(&new).join("HEAD").is_file();
     for entry in std::fs::read_dir(&from)? {
@@ -493,7 +493,7 @@ fn move_snapshot_repositories(
                 wf_vcs::adopt_snapshot_repository(&new, *item)?;
                 moved.moved.push(format!(
                     "snapshots/{name} to snapshots/{}",
-                    wf_vcs::item_name(*item)
+                    wf_vcs::task_name(*item)
                 ));
             }
             (Some(_), false) => moved

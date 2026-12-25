@@ -185,7 +185,7 @@ pub struct AgentStats {
 
 /// How long the work on an item took, how many rounds it went through, and what it used.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
-pub struct ItemStats {
+pub struct TaskStats {
     /// Its sessions of every role, live ones included.
     pub sessions: usize,
     /// The work sessions that submitted: each starts a round of review.
@@ -199,7 +199,7 @@ pub struct ItemStats {
     /// What the runs of the checks on the merge of its work took.
     pub checks: CheckStats,
     /// Where its own time went, from its creation to now or to its end.
-    pub time: ItemTime,
+    pub time: TaskTime,
 }
 
 /// What runs of the checks took, from the `CheckRun`s of the log (SPEC §10).
@@ -223,7 +223,7 @@ pub struct CheckStats {
 /// cancelled) or to now. Spans that overlap in one figure count once; the figures overlap each
 /// other, as a principal's review can wait while a session runs.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
-pub struct ItemTime {
+pub struct TaskTime {
     /// From its creation to the start of its first session, or to its end without one.
     pub before_sessions_ms: u64,
     /// While any of its sessions ran.
@@ -303,14 +303,14 @@ impl State {
 
     /// How the work on `item` went, archived or not, at `now_ms`. `None` for an item that does
     /// not exist.
-    pub fn item_stats(&self, item: TaskId, now_ms: u64) -> Option<ItemStats> {
+    pub fn task_stats(&self, item: TaskId, now_ms: u64) -> Option<TaskStats> {
         let item = self.workforce.as_ref()?.tasks.get(&item)?;
-        let mut stats = ItemStats {
+        let mut stats = TaskStats {
             lead_ms: self.lead_ms(item),
             change_requests: change_requests(item),
             checks: check_stats(item),
-            time: self.item_time(item, now_ms),
-            ..ItemStats::default()
+            time: self.task_time(item, now_ms),
+            ..TaskStats::default()
         };
         for session in self.sessions_of(item.id()) {
             stats.sessions += 1;
@@ -402,7 +402,7 @@ fn check_stats(item: &Task) -> CheckStats {
 }
 
 impl State {
-    fn item_time(&self, item: &Task, now_ms: u64) -> ItemTime {
+    fn task_time(&self, item: &Task, now_ms: u64) -> TaskTime {
         let end_ms = match item.state() {
             TaskState::Done | TaskState::Cancelled => item.state.stamp().hlc.wall_ms(),
             TaskState::Draft | TaskState::Open | TaskState::Active | TaskState::Review => now_ms,
@@ -496,7 +496,7 @@ impl State {
             }
             None => None,
         };
-        ItemTime {
+        TaskTime {
             before_sessions_ms,
             in_sessions_ms: union_ms(sessions),
             waiting_on_principal_ms: union_ms(waiting),

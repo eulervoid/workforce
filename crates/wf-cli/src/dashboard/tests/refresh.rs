@@ -21,12 +21,12 @@ fn keys_ignore_what_is_in_view_for_another_detail() {
     let parse = TaskId::from_bytes([1; 32]);
     let spans = TaskId::from_bytes([2; 32]);
     let session = SessionId::from_bytes([11; 32]);
-    app.open_item(spans);
+    app.open_task(spans);
     // The snapshot still has the item that was open before.
     let mut snapshot = snapshot();
-    snapshot.in_view = Some(item_in_view(parse, "previous\n".to_owned(), Some(session)));
+    snapshot.in_view = Some(task_in_view(parse, "previous\n".to_owned(), Some(session)));
     app.refresh(snapshot);
-    assert_eq!(app.in_view_of(&Detail::Item(spans)), None);
+    assert_eq!(app.in_view_of(&Detail::Task(spans)), None);
     press(&mut app, KeyCode::Char('l'));
     assert_eq!(app.wanted().detail, Some(Detail::Diff(spans)));
 }
@@ -59,7 +59,7 @@ fn a_verdict_carries_the_commit_the_diff_on_screen_shows() {
     // Work without commits is reviewed as submitted without a commit.
     app.diff_on_top_mut()
         .unwrap()
-        .read(Ok(crate::dashboard::diff::ItemWork {
+        .read(Ok(crate::dashboard::diff::TaskWork {
             commit: work_commit(),
             changes: crate::dashboard::diff::Changes::NoCommits,
             uncommitted: None,
@@ -326,7 +326,7 @@ fn the_dashboard_waits_on_as_many_things_as_wf_status_and_shows_the_machine_faul
 
 #[test]
 fn the_items_list_holds_the_items_found_in_titles_or_after_slashes_in_the_full_text() {
-    use crate::dashboard::snapshot::{ItemListing, Listing, Sources, Wanted};
+    use crate::dashboard::snapshot::{Listing, Sources, TaskListing, Wanted};
     use wf_core::search::Query;
     use wf_core::testing::*;
 
@@ -364,11 +364,11 @@ fn the_items_list_holds_the_items_found_in_titles_or_after_slashes_in_the_full_t
     let titles = |search: &str| {
         let wanted = Wanted {
             detail: None,
-            listing: Some(Listing::Items(ItemListing {
+            listing: Some(Listing::Tasks(TaskListing {
                 grouping: crate::cli::TaskGrouping::State,
                 order: crate::cli::TaskOrder::Priority,
                 search: {
-                    let (searched, words) = crate::dashboard::app::items_filter(search);
+                    let (searched, words) = crate::dashboard::app::tasks_filter(search);
                     Query::parse(words, searched)
                 },
             })),

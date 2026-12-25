@@ -60,7 +60,7 @@ pub struct HeadOf {
 
 /// The heads the log names for the work on an item.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ItemHeads {
+pub struct TaskHeads {
     pub item: TaskId,
     /// The item is done or cancelled, or the holder's head is merged: its refs and its agent
     /// repository are no longer needed. Merged counts before the item is moved to done, or a
@@ -84,7 +84,7 @@ impl State {
     /// here: no device is asked for it.
     pub fn named_commits(&self) -> Vec<NamedCommit> {
         let mut named = Vec::new();
-        for heads in self.item_heads().iter().filter(|heads| !heads.finished) {
+        for heads in self.task_heads().iter().filter(|heads| !heads.finished) {
             for head in heads.holder.iter().chain(&heads.others) {
                 named.push(NamedCommit {
                     commit: head.commit,
@@ -128,7 +128,7 @@ impl State {
     }
 
     /// Where the work on each item that is not archived stands, as the log names the heads.
-    pub fn item_heads(&self) -> Vec<ItemHeads> {
+    pub fn task_heads(&self) -> Vec<TaskHeads> {
         self.live_tasks()
             .map(|item| {
                 let head_of = |session: &crate::session::Session| {
@@ -159,7 +159,7 @@ impl State {
                 let merged = holder.is_some_and(|holder| {
                     item.merges().any(|merge| merge.reviewed == holder.commit)
                 });
-                ItemHeads {
+                TaskHeads {
                     item: id,
                     finished: merged || item.state().is_terminal(),
                     sessions: work().map(|session| session.id()).collect(),

@@ -370,7 +370,7 @@ mod actors {
         let other = item_id(&fixture.apply(&mut state, 0, 3_002, create("other")));
         assert_eq!(
             check(&fixture, &state, 0, session, &moved(task, TaskState::Done)),
-            Err(PolicyViolation::SessionFinishesItsItem)
+            Err(PolicyViolation::SessionFinishesItsTask)
         );
         assert_eq!(
             check(

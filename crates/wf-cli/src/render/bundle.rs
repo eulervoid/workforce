@@ -148,9 +148,9 @@ mod tests {
     use wf_core::item::{BundleState, Priority};
     use wf_core::shown::ShownState;
 
-    fn done_task(prefix: &str, title: &str, blocking: &[&str]) -> ItemSummary {
+    fn done_task(prefix: &str, title: &str, blocking: &[&str]) -> TaskSummary {
         let id = |prefix: &str| format!("{prefix:a<52}").parse().unwrap();
-        ItemSummary {
+        TaskSummary {
             id: id(prefix),
             title: title.to_string(),
             state: ShownState::Done,
@@ -160,7 +160,7 @@ mod tests {
             blocked_by: Vec::new(),
             blocking: blocking
                 .iter()
-                .map(|blocked| ItemRefView {
+                .map(|blocked| TaskRefView {
                     id: id(blocked),
                     title: "Blocked".to_string(),
                     state: ShownState::Open,

@@ -3,7 +3,7 @@
 use super::support::*;
 use crate::dashboard::act;
 use crate::dashboard::app::{App, Choice, Effect, Field, Prompt, Status};
-use crate::view::{ItemGroup, ItemSummary};
+use crate::view::{TaskGroup, TaskSummary};
 use ratatui::crossterm::event::KeyCode;
 use wf_core::crdt::SetChange;
 use wf_core::event::{Change, EventBody, ItemRef, TaskEdited};
@@ -42,9 +42,9 @@ impl Workforce {
         let mut app = app();
         press(&mut app, KeyCode::Char('2'));
         let mut snapshot = snapshot();
-        snapshot.items = vec![ItemGroup {
+        snapshot.items = vec![TaskGroup {
             group: "open".to_owned(),
-            items: vec![ItemSummary {
+            items: vec![TaskSummary {
                 id: item,
                 ..item_row(4, "Dashboard", ShownState::Open)
             }],
@@ -147,11 +147,11 @@ fn marked() -> (Workforce, [TaskId; 4]) {
     ));
     let items = [workforce.item, draft, held, docs];
     let mut snapshot = snapshot();
-    snapshot.items = vec![ItemGroup {
+    snapshot.items = vec![TaskGroup {
         group: "open".to_owned(),
         items: items
             .iter()
-            .map(|id| ItemSummary {
+            .map(|id| TaskSummary {
                 id: *id,
                 ..item_row(4, "Item", ShownState::Open)
             })
@@ -161,7 +161,7 @@ fn marked() -> (Workforce, [TaskId; 4]) {
     for key in ['J', 'J', 'J'] {
         workforce.press(KeyCode::Char(key));
     }
-    assert_eq!(workforce.app.marked_items(), items);
+    assert_eq!(workforce.app.marked_tasks(), items);
     (workforce, items)
 }
 
@@ -495,7 +495,7 @@ fn m_moves_the_marked_items_that_can_take_the_state_and_skips_the_others() {
         )
     );
     assert!(
-        workforce.app.marked_items().is_empty(),
+        workforce.app.marked_tasks().is_empty(),
         "the marks go once it ran, skips and all"
     );
 }
@@ -577,7 +577,7 @@ fn archiving_a_draft_says_as_an_error_that_nothing_changed_and_keeps_the_marks()
             name(draft)
         )
     );
-    assert_eq!(workforce.app.marked_items(), [draft]);
+    assert_eq!(workforce.app.marked_tasks(), [draft]);
     let shown = screen(&mut workforce.app, 100, 16);
     assert!(shown.contains(" error: nothing changed: "), "{shown}");
 }
@@ -674,7 +674,7 @@ fn esc_in_a_choice_for_the_marked_items_keeps_the_marks() {
     workforce.press(KeyCode::Char('m'));
     assert!(workforce.press(KeyCode::Esc).is_empty());
     assert!(workforce.app.prompt.is_none());
-    assert_eq!(workforce.app.marked_items(), items);
+    assert_eq!(workforce.app.marked_tasks(), items);
 }
 
 /// The labels an event gives to or takes from its item: `+cli`, `-ui`.
@@ -731,7 +731,7 @@ fn the_labels_of_marked_items_show_on_all_on_some_or_on_none_and_each_gets_only_
         ]
     );
     assert_eq!(did(&workforce.app), "changed the labels of 4");
-    assert!(workforce.app.marked_items().is_empty());
+    assert!(workforce.app.marked_tasks().is_empty());
 }
 
 #[test]

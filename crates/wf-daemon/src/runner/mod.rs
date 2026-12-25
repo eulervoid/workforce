@@ -43,7 +43,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::sync::mpsc;
-use wf_core::claims::ItemClaimed;
+use wf_core::claims::TaskClaimed;
 use wf_core::event::{Event, EventBody};
 use wf_core::graph::Blocked;
 use wf_core::history::RefusedCommit;
@@ -138,13 +138,13 @@ pub enum SessionError {
     #[error("the target is at {}", .branch.short())]
     TargetElsewhere { branch: CommitId },
     #[error("there is no item #{}", .0.short())]
-    UnknownItem(TaskId),
+    UnknownTask(TaskId),
     #[error("#{} is not work this device could not merge; it may have merged by now", .0.short())]
     NoFailedMerge(TaskId),
     #[error("#{} is archived", .0.short())]
     Archived(TaskId),
     #[error(transparent)]
-    Claimed(#[from] ItemClaimed),
+    Claimed(#[from] TaskClaimed),
     #[error(transparent)]
     Blocked(#[from] Blocked),
     #[error("a {} session is already starting on #{}", .1.name(), .0.short())]
@@ -312,7 +312,7 @@ impl SessionError {
             | Self::MissingTarget(_)
             | Self::AwaitingTarget(_)
             | Self::NotATarget(_)
-            | Self::UnknownItem(_)
+            | Self::UnknownTask(_)
             | Self::NoFailedMerge(_)
             | Self::Starting(..)
             | Self::AwaitingCommit(_)
@@ -362,7 +362,7 @@ impl SessionError {
             | Self::TargetElsewhere { .. }
             | Self::UnknownAgent(_)
             | Self::UnknownHarness(_)
-            | Self::UnknownItem(_)
+            | Self::UnknownTask(_)
             | Self::NoFailedMerge(_)
             | Self::Archived(_)
             | Self::Claimed(_)

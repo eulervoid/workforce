@@ -12,7 +12,7 @@ use wf_core::session::{CommitId, GitOid};
 use crate::diff;
 use crate::landing::landed_ref;
 use crate::transfer::Bridge;
-use crate::{DirtyCheckout, MergeTree, Pager, Rebase, StoppedRebase, VcsError, Work, item_branch};
+use crate::{DirtyCheckout, MergeTree, Pager, Rebase, StoppedRebase, VcsError, Work, task_branch};
 
 const MINIMUM_VERSION: (u32, u32) = (2, 38);
 
@@ -844,7 +844,7 @@ impl GitCli {
     /// The unmerged work on the branch of `item`, compared against `target`; `None` when this
     /// repository has no branch of the item.
     pub fn branch_work(&self, item: TaskId, target: &str) -> Result<Option<Work>, VcsError> {
-        match self.branch_head(&item_branch(item)) {
+        match self.branch_head(&task_branch(item)) {
             Ok(commit) => Ok(Some(Work::Unmerged {
                 target: target.to_string(),
                 commit,
@@ -1558,7 +1558,7 @@ mod tests {
     fn hooks_in_the_config_that_fail_stop_neither_an_import_nor_a_merge() {
         let repo = TestRepo::new();
         let item = TaskId::from_bytes([7; 32]);
-        let branch = item_branch(item);
+        let branch = task_branch(item);
         let before = repo.main();
         if !crate::testing::configure_failing_hooks(&repo.directory()) {
             return;
@@ -2093,7 +2093,7 @@ mod tests {
         let repo = TestRepo::new();
         let item = TaskId::from_bytes([7; 32]);
         assert_eq!(repo.git.starting_commit(item, "main").unwrap(), repo.main());
-        let work = repo.work(&item_branch(item), "a.txt", "a\n");
+        let work = repo.work(&task_branch(item), "a.txt", "a\n");
         assert_eq!(repo.git.starting_commit(item, "main").unwrap(), work);
         assert!(matches!(
             repo.git.starting_commit(item, "trunk"),
@@ -2152,7 +2152,7 @@ mod tests {
         let repo = TestRepo::new();
         let item = TaskId::from_bytes([7; 32]);
         let path = repo.root.path().join("agent");
-        let branch = item_branch(item);
+        let branch = task_branch(item);
         repo.git
             .create_agent_repository(&path, &branch, repo.main())
             .unwrap();
@@ -2189,7 +2189,7 @@ mod tests {
         let repo = TestRepo::new();
         let item = TaskId::from_bytes([7; 32]);
         let path = repo.root.path().join("agent");
-        let branch = item_branch(item);
+        let branch = task_branch(item);
         repo.git
             .create_agent_repository(&path, &branch, repo.main())
             .unwrap();
@@ -2237,7 +2237,7 @@ mod tests {
         let repo = TestRepo::new();
         let item = TaskId::from_bytes([7; 32]);
         let path = repo.root.path().join("agent");
-        let branch = item_branch(item);
+        let branch = task_branch(item);
         repo.git
             .create_agent_repository(&path, &branch, repo.main())
             .unwrap();
@@ -2274,7 +2274,7 @@ mod tests {
         let repo = TestRepo::new();
         let item = TaskId::from_bytes([7; 32]);
         let path = repo.root.path().join("agent");
-        let branch = item_branch(item);
+        let branch = task_branch(item);
         repo.git
             .create_agent_repository(&path, &branch, repo.main())
             .unwrap();
@@ -2308,7 +2308,7 @@ mod tests {
     fn agent_repository_of_item(repo: &TestRepo) -> (PathBuf, TaskId, String) {
         let item = TaskId::from_bytes([7; 32]);
         let path = repo.root.path().join("agent");
-        let branch = item_branch(item);
+        let branch = task_branch(item);
         repo.git
             .create_agent_repository(&path, &branch, repo.main())
             .unwrap();
@@ -2397,9 +2397,9 @@ mod tests {
         let repo = TestRepo::new();
         let item = TaskId::from_bytes([7; 32]);
         let other = TaskId::from_bytes([8; 32]);
-        let other_work = repo.work(&item_branch(other), "other.txt", "other\n");
+        let other_work = repo.work(&task_branch(other), "other.txt", "other\n");
         let path = repo.root.path().join("agent");
-        let branch = item_branch(item);
+        let branch = task_branch(item);
         repo.git
             .create_agent_repository(&path, &branch, repo.main())
             .unwrap();
@@ -2409,7 +2409,7 @@ mod tests {
         let head = commit_in(&path, "a.txt", "a\n");
         // The agent points `main` and the other item's branch of its own repository anywhere.
         git_in(&path, &["branch", "main", "HEAD"]);
-        git_in(&path, &["branch", &item_branch(other), "HEAD"]);
+        git_in(&path, &["branch", &task_branch(other), "HEAD"]);
         git_in(&path, &["-c", "tag.gpgsign=false", "tag", "main", "HEAD"]);
         let main = repo.main();
 
@@ -2420,7 +2420,7 @@ mod tests {
         assert_eq!(imported, Import::Imported { commit: head });
         assert_eq!(repo.main(), main, "the target is where it was");
         assert_eq!(
-            repo.git.branch_head(&item_branch(other)).unwrap(),
+            repo.git.branch_head(&task_branch(other)).unwrap(),
             other_work,
             "another item's branch is where it was"
         );
@@ -2446,7 +2446,7 @@ mod tests {
         let item = TaskId::from_bytes([7; 32]);
         let path = repo.root.path().join("agent");
         repo.git
-            .create_agent_repository(&path, &item_branch(item), repo.main())
+            .create_agent_repository(&path, &task_branch(item), repo.main())
             .unwrap();
         git_in(&path, &["config", "user.name", "Ada"]);
         git_in(&path, &["config", "user.email", "ada@example.com"]);
@@ -2463,7 +2463,7 @@ mod tests {
         git_in(&path, &["gc", "--quiet", "--prune=now"]);
         git_in(&repo.directory(), &["gc", "--quiet", "--prune=now"]);
         assert_eq!(repo.main(), main);
-        assert_eq!(repo.git.branch_head(&item_branch(item)).unwrap(), head);
+        assert_eq!(repo.git.branch_head(&task_branch(item)).unwrap(), head);
 
         remove_agent_repository(&path).unwrap();
         let principal = repo.directory();

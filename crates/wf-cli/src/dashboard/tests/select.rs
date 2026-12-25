@@ -13,9 +13,9 @@ use wf_core::id::{HashId, TaskId};
 fn app_with_comment() -> App {
     let mut app = app();
     let id = TaskId::from_bytes([2; 32]);
-    app.open_item(id);
+    app.open_task(id);
     let mut snapshot = snapshot();
-    snapshot.in_view = Some(item_in_view(
+    snapshot.in_view = Some(task_in_view(
         id,
         format!(
             "◐ #{} (active) Copy a path\n\n  07:00  @ada · commented\n         The file is crates/wf-cli/src/dashboard/app/mouse.rs, where the drag goes.\n",
@@ -87,7 +87,7 @@ fn a_click_without_a_drag_still_opens_a_link_and_lets_go_of_the_selection() {
     let mut app = app_with_links();
     let (column, row) = find(&mut app, 60, 24, "Fix error spans");
     assert!(drag(&mut app, (column, row), (column + 8, row)).is_some());
-    let parse = Detail::Item(TaskId::from_bytes([1; 32]));
+    let parse = Detail::Task(TaskId::from_bytes([1; 32]));
     let (column, row) = find(&mut app, 60, 24, "#aeaqca");
     // A drag from the link selects it rather than opening it.
     let copied = drag(&mut app, (column, row), (column + 6, row));
@@ -125,7 +125,7 @@ const COMMANDS: &str = "cargo test -p wf-cli --test dashboard -- --ignored      
 fn a_drag_over_a_code_block_of_an_item_copies_its_lines_as_written() {
     let mut app = app();
     let id = TaskId::from_bytes([2; 32]);
-    app.open_item(id);
+    app.open_task(id);
     let text = render(
         &format!("Run this:\n\n```sh\n{COMMANDS}\n```\n"),
         Some(56),
@@ -133,7 +133,7 @@ fn a_drag_over_a_code_block_of_an_item_copies_its_lines_as_written() {
         WideTables::Unwrapped,
     );
     let mut snapshot = snapshot();
-    snapshot.in_view = Some(item_in_view(id, text, None));
+    snapshot.in_view = Some(task_in_view(id, text, None));
     app.refresh(snapshot);
     assert_copies_commands(&mut app);
 }

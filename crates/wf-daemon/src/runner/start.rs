@@ -16,13 +16,13 @@ use wf_core::policy::AttributionConfig;
 use wf_core::session::{MachineFault, SessionRole};
 use wf_core::state::{AgentDefinition, State};
 use wf_harness::{AcpAgentConfig, Permission, PermissionRequest, Permissions};
-use wf_vcs::{GitCli, VcsError, item_branch, remove_agent_repository, session_directory};
+use wf_vcs::{GitCli, VcsError, remove_agent_repository, session_directory, task_branch};
 
 use super::drive::run_session;
 use super::resume::{AgentSessionRecord, record_path};
 use super::target::TargetAt;
 use super::{Begin, Continued, Preparation, Run, SessionError, SetUp, Stop, blocking};
-use crate::decide::{AgentContext, Asked, DeciderRequest, Deciding, ItemContext};
+use crate::decide::{AgentContext, Asked, DeciderRequest, Deciding, TaskContext};
 use crate::domains::DomainAnswers;
 use crate::machine_config::{EnvironmentConfig, MachineConfig, PrepareConfig};
 use crate::sandbox::Sandbox;
@@ -184,10 +184,10 @@ impl Daemon {
         let environment = machine_config.environment_of(&agent);
         let target = state
             .target_of_id(item)
-            .ok_or(SessionError::UnknownItem(item))?
+            .ok_or(SessionError::UnknownTask(item))?
             .to_string();
-        let item_context = match state.task(item).ok_or(SessionError::UnknownItem(item))? {
-            TaskEntry::Live(live) => ItemContext {
+        let task_context = match state.task(item).ok_or(SessionError::UnknownTask(item))? {
+            TaskEntry::Live(live) => TaskContext {
                 id: item.to_base32(),
                 title: live.title().to_string(),
                 state: live.state().to_string(),
@@ -208,7 +208,7 @@ impl Daemon {
             environment,
             git_identity,
             agent_signing: machine_config.commits.agent_signing.signing(),
-            item_context,
+            task_context,
             target,
             transcripts,
             prepare: machine_config.prepare.clone(),
@@ -322,7 +322,7 @@ impl Daemon {
             // needed until now.
             let target = state
                 .target_of_id(item)
-                .ok_or(SessionError::UnknownItem(item))?;
+                .ok_or(SessionError::UnknownTask(item))?;
             match self.follow_target(workforce, loaded, target).await? {
                 TargetAt::Missing => return Err(SessionError::MissingTarget(target.clone())),
                 TargetAt::Awaited => return Err(SessionError::AwaitingTarget(target.clone())),
@@ -360,7 +360,7 @@ impl Daemon {
                 let _ending = self.ending.lock(session).await;
                 let state = self.snapshot(loaded).await?;
                 if let Some((item, to)) = state.start_move(session) {
-                    self.move_item(loaded, setup.principal, item, to, None, Some(session))
+                    self.move_task(loaded, setup.principal, item, to, None, Some(session))
                         .await?;
                 }
             }
@@ -534,13 +534,13 @@ impl Daemon {
                     (run.branch.clone(), run.target.clone(), run.git.clone());
                 let loaded = Arc::clone(loaded);
                 blocking(move || {
-                    let _writing = loaded.item_refs.blocking_lock();
+                    let _writing = loaded.task_refs.blocking_lock();
                     if let Some(head) = head {
-                        git.bring_item_branch_to(item, head)?;
+                        git.bring_task_branch_to(item, head)?;
                     }
                     let commit = git.starting_commit(item, &target)?;
                     let made = git.create_agent_repository(&path, &branch, commit)?;
-                    git.ensure_item_branch(item, commit)?;
+                    git.ensure_task_branch(item, commit)?;
                     Ok::<_, VcsError>(made)
                 })
                 .await??
@@ -587,7 +587,7 @@ impl Daemon {
             environment,
             git_identity,
             agent_signing,
-            item_context,
+            task_context,
             target,
             transcripts,
             prepare: _,
@@ -615,7 +615,7 @@ impl Daemon {
             context: DeciderRequest {
                 header: Default::default(),
                 workforce: workforce.to_base32(),
-                item: item_context,
+                item: task_context,
                 session: session.to_base32(),
                 agent: AgentContext {
                     name: agent.to_string(),
@@ -666,7 +666,7 @@ impl Daemon {
             transcript: self.launch.data_dir.transcript(&workforce, session),
             agent_session: super::resume::record_path(&transcripts, session),
             begin,
-            branch: item_branch(item),
+            branch: task_branch(item),
             target,
             git,
             nudges: autonomy.nudges,
@@ -712,7 +712,7 @@ pub(super) struct Setup {
     /// The environment that says whom the agent's commits name.
     pub(super) git_identity: Vec<(String, String)>,
     pub(super) agent_signing: wf_vcs::CommitSigning,
-    pub(super) item_context: ItemContext,
+    pub(super) task_context: TaskContext,
     pub(super) target: String,
     pub(super) transcripts: PathBuf,
     /// What prepares a repository made for the session, as the machine config says.

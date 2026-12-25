@@ -948,8 +948,8 @@ fn give_work(
     let bare = wf_vcs::bare_repository(&workforce_directory);
     std::fs::remove_dir_all(&bare).unwrap();
     std::os::unix::fs::symlink(repository.directory().join(".git"), bare).unwrap();
-    let agent_repository = wf_vcs::item_repository(&workforce_directory, item);
-    repository.prepare_worktree(&wf_vcs::item_branch(item), &agent_repository, "main");
+    let agent_repository = wf_vcs::task_repository(&workforce_directory, item);
+    repository.prepare_worktree(&wf_vcs::task_branch(item), &agent_repository, "main");
     repository.write(&agent_repository, "live.txt", "work in progress\n");
     repository.commit(&agent_repository, "the first step")
 }
@@ -1029,7 +1029,7 @@ fn snapshot_at_comment(
 
     let data_dir = DataDir::new(directory.to_path_buf());
     let workforce_directory = data_dir.workforce(&workforce);
-    let agent_repository = wf_vcs::item_repository(&workforce_directory, item);
+    let agent_repository = wf_vcs::task_repository(&workforce_directory, item);
     std::fs::write(agent_repository.join("notes.md"), "draft\n").unwrap();
     let snapshot = wf_vcs::take_snapshot(&workforce_directory, item, session).unwrap();
     wf_vcs::record_snapshot(&workforce_directory, item, session, snapshot.tree).unwrap();
@@ -1131,7 +1131,7 @@ async fn a_session_on_this_device_is_answered_from_its_agent_repository() {
 
     // A block after the comment changes the file again, and its entry records what it changed.
     let workforce_directory = DataDir::new(directory.to_path_buf()).workforce(&workforce);
-    let agent_repository = wf_vcs::item_repository(&workforce_directory, item);
+    let agent_repository = wf_vcs::task_repository(&workforce_directory, item);
     std::fs::write(agent_repository.join("notes.md"), "final\n").unwrap();
     let block = wf_vcs::take_snapshot(&workforce_directory, item, session).unwrap();
     let entry = serde_json::json!({
@@ -1180,14 +1180,14 @@ async fn a_session_on_this_device_is_answered_from_its_agent_repository() {
     }
 
     // The branch and the agent repository are gone, as after the session ended.
-    let agent_repository = wf_vcs::item_repository(
+    let agent_repository = wf_vcs::task_repository(
         &DataDir::new(running._directory.path().to_path_buf()).workforce(&workforce),
         item,
     );
     repository.remove_worktree(&agent_repository);
     repository
         .git
-        .delete_branch(&wf_vcs::item_branch(item))
+        .delete_branch(&wf_vcs::task_branch(item))
         .unwrap();
     assert_eq!(
         live_diff(&running.socket, workforce, item, None).await,
@@ -1261,14 +1261,14 @@ async fn a_device_reads_the_work_of_a_session_on_another_and_the_work_at_its_com
     );
 
     // The branch and the agent repository are gone, as after the session ended.
-    let agent_repository = wf_vcs::item_repository(
+    let agent_repository = wf_vcs::task_repository(
         &DataDir::new(vm_dir.path().to_path_buf()).workforce(&workforce),
         item,
     );
     repository.remove_worktree(&agent_repository);
     repository
         .git
-        .delete_branch(&wf_vcs::item_branch(item))
+        .delete_branch(&wf_vcs::task_branch(item))
         .unwrap();
     assert_eq!(
         live_diff(&laptop_socket, workforce, item, None).await,

@@ -194,7 +194,7 @@ fn a_head_named_on_one_device_is_fetched_by_the_other_over_wf_git() {
             "the head arrives on the laptop as the branch of the item",
             || {
                 GitCli::open(&laptop_bare)
-                    .and_then(|git| git.branch_head(&wf_vcs::item_branch(item)))
+                    .and_then(|git| git.branch_head(&wf_vcs::task_branch(item)))
                     .is_ok_and(|branch| branch == head)
             },
         )

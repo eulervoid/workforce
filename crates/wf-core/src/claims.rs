@@ -28,14 +28,14 @@ use crate::state::State;
 /// A session cannot start on what a live session holds.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("#{} already has a live {} session, {holder}", .item.short(), .role.name())]
-pub struct ItemClaimed {
+pub struct TaskClaimed {
     pub item: TaskId,
     pub role: SessionRole,
     /// The session that holds the item, as [`State::actor_label`] names it.
     pub holder: String,
 }
 
-impl ItemClaimed {
+impl TaskClaimed {
     pub fn remedy(&self) -> Remedy {
         Remedy::run("stop it first", "wf session stop")
     }
@@ -195,9 +195,9 @@ impl State {
     }
 
     /// Refuses a session on `item` in `role` while a live one holds it.
-    pub fn ensure_unclaimed(&self, item: TaskId, role: &SessionRole) -> Result<(), ItemClaimed> {
+    pub fn ensure_unclaimed(&self, item: TaskId, role: &SessionRole) -> Result<(), TaskClaimed> {
         match self.holder(item, role) {
-            Some(holder) => Err(ItemClaimed {
+            Some(holder) => Err(TaskClaimed {
                 item,
                 role: role.clone(),
                 holder: self.actor_label(&holder.actor()),
@@ -299,14 +299,14 @@ impl State {
         item: TaskId,
         role: &SessionRole,
         device: DeviceKey,
-    ) -> Result<(), ItemClaimed> {
+    ) -> Result<(), TaskClaimed> {
         let kept = self
             .sessions_of(item)
             .filter(|session| session.is_live() && session.role == *role)
             .filter(|session| !self.may_take_over(device, session))
             .min_by_key(|session| session.started());
         match kept {
-            Some(holder) => Err(ItemClaimed {
+            Some(holder) => Err(TaskClaimed {
                 item,
                 role: role.clone(),
                 holder: self.actor_label(&holder.actor()),
@@ -356,7 +356,7 @@ impl State {
         device: DeviceKey,
         presence: &Presence,
         now_ms: u64,
-    ) -> Result<Vec<SessionId>, ItemClaimed> {
+    ) -> Result<Vec<SessionId>, TaskClaimed> {
         let expired = self.expired(device, presence, now_ms);
         let mut claimants: Vec<&Session> = self
             .sessions_of(item)
@@ -367,7 +367,7 @@ impl State {
             .iter()
             .find(|claimant| !expired.contains(&claimant.id()))
         {
-            return Err(ItemClaimed {
+            return Err(TaskClaimed {
                 item,
                 role: role.clone(),
                 holder: self.actor_label(&holder.actor()),

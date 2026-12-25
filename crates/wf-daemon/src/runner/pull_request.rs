@@ -18,7 +18,7 @@ use wf_core::policy::{
 };
 use wf_core::session::CommitId;
 use wf_core::state::State;
-use wf_vcs::{Forge, ForgeError, GitCli, Landing, OriginPush, PullRequest, item_branch};
+use wf_vcs::{Forge, ForgeError, GitCli, Landing, OriginPush, PullRequest, task_branch};
 
 use super::merge::{AutoMerge, Claiming, MergeProgress, MergeStep};
 use super::target::TargetAt;
@@ -258,7 +258,7 @@ impl Daemon {
         let OriginWork { item, commit } = work;
         let target_branch = state
             .target_of_id(item)
-            .ok_or(SessionError::UnknownItem(item))?
+            .ok_or(SessionError::UnknownTask(item))?
             .clone();
         let target = target_branch.to_string();
         let tip = state.target_commit(&target_branch);
@@ -389,7 +389,7 @@ impl Daemon {
                 };
                 let written = self.submitted_message(loaded, &state, item).await?;
                 let PullRequestText { title, body } =
-                    state.pull_request_text(live, commit, &item_branch(item), written.as_deref());
+                    state.pull_request_text(live, commit, &task_branch(item), written.as_deref());
                 drop(state);
                 let opened = {
                     let (forge, branch, target) =
@@ -453,7 +453,7 @@ impl Daemon {
                 ))
                 .await?;
                 if let Some(open) = back_to {
-                    self.move_item(loaded, principal, item, open, Some(written), None)
+                    self.move_task(loaded, principal, item, open, Some(written), None)
                         .await?;
                 }
             }
@@ -483,9 +483,9 @@ impl Daemon {
             .await??;
         let title = match created.map(|event| event.content.body) {
             Some(EventBody::TaskCreated(created)) => created.title,
-            Some(_) | None => return Err(SessionError::UnknownItem(item)),
+            Some(_) | None => return Err(SessionError::UnknownTask(item)),
         };
-        let (named, unnamed) = (item_branch(item), unnamed_branch(item, &title));
+        let (named, unnamed) = (task_branch(item), unnamed_branch(item, &title));
         let (current, other) = match state.history_config().task_reference {
             TaskReferenceConfig::Included => (named, unnamed),
             TaskReferenceConfig::Omitted => (unnamed, named),
@@ -539,7 +539,7 @@ impl Daemon {
         work: OriginWork,
         branch: String,
     ) -> Result<(), SessionError> {
-        self.move_item(loaded, principal, work.item, TaskState::Done, None, None)
+        self.move_task(loaded, principal, work.item, TaskState::Done, None, None)
             .await?;
         let git = git.clone();
         if let Err(error) = blocking(move || git.delete_origin_branch(&branch)).await? {
@@ -805,7 +805,7 @@ mod tests {
     }
 
     fn branch_of(item: TaskId) -> String {
-        wf_vcs::item_branch(item)
+        wf_vcs::task_branch(item)
     }
 
     const WRITTEN: &str = "Parse durations\n\nHours and minutes, such as `1h 30m`.";

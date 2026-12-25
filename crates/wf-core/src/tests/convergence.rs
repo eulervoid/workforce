@@ -77,7 +77,7 @@ impl Simulation {
         self.clock / 2
     }
 
-    fn pick_item(&self, device: usize, choice: u8) -> Option<TaskId> {
+    fn pick_task(&self, device: usize, choice: u8) -> Option<TaskId> {
         let ids: Vec<TaskId> = self.replicas[device]
             .tasks()
             .map(|view| view.id())
@@ -137,8 +137,8 @@ impl Simulation {
 
     fn step(&mut self, (device, operation, first, second): (u8, u8, u8, u8)) {
         let device = usize::from(device) % DEVICES;
-        let item = self.pick_item(device, first);
-        let other = self.pick_item(device, second);
+        let item = self.pick_task(device, first);
+        let other = self.pick_task(device, second);
         let label = Label::new(format!("l{}", second % 3)).unwrap();
         match (operation % 22, item) {
             (0 | 1, _) => {

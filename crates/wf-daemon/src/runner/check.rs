@@ -511,7 +511,7 @@ impl Daemon {
                     );
                     comment(CommentKind::Plain, to_principal(text)).await?;
                 }
-                self.move_item(loaded, principal, item, to, None, attempt.by_session())
+                self.move_task(loaded, principal, item, to, None, attempt.by_session())
                     .await?;
             }
             AfterFailedChecks::WaitsForPrincipal { runs } => {

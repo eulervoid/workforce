@@ -1,7 +1,7 @@
 use std::fmt::Write;
 
 use super::activity::*;
-use super::stats::item_stats_lines;
+use super::stats::task_stats_lines;
 use super::table::table;
 use super::text::*;
 use crate::cli::TaskGrouping;
@@ -78,7 +78,7 @@ pub fn item_icon_style(
 }
 
 /// `○ #7ph6ds (open)  Title`. Pickers take plain text, so nothing is colored.
-pub fn item_choice(summary: &ItemSummary) -> String {
+pub fn task_choice(summary: &TaskSummary) -> String {
     let state = if summary.archived {
         "archived"
     } else {
@@ -149,7 +149,7 @@ pub(crate) fn bundle_state_icon(state: BundleState) -> &'static str {
 
 const ITEM_COLUMNS: [&str; 5] = ["TASK (STATE)", "PRIORITY", "TITLE", "STEPS", "BLOCKING"];
 
-fn item_row(item: &ItemSummary) -> [String; 5] {
+fn item_row(item: &TaskSummary) -> [String; 5] {
     let suffix = if item.archived { " · archived" } else { "" };
     let priority = item.priority.map_or_else(
         || paint(theme::text_dimmed(), "-"),
@@ -187,7 +187,7 @@ pub(super) fn steps_label(steps: Option<StepsView>) -> String {
     })
 }
 
-pub fn item_list(items: &[ItemSummary]) -> String {
+pub fn task_list(items: &[TaskSummary]) -> String {
     if items.is_empty() {
         return "no items\n".to_string();
     }
@@ -198,9 +198,9 @@ pub fn item_list(items: &[ItemSummary]) -> String {
     format!("{table}\n")
 }
 
-/// The tasks of a bundle as [`item_list`] shows them, under the indent of the bundle's detail and
+/// The tasks of a bundle as [`task_list`] shows them, under the indent of the bundle's detail and
 /// within `width`; without one, within the terminal's.
-pub(super) fn bundle_tasks(tasks: &[ItemSummary], width: Option<usize>) -> String {
+pub(super) fn bundle_tasks(tasks: &[TaskSummary], width: Option<usize>) -> String {
     if tasks.is_empty() {
         return "  no tasks\n".to_string();
     }
@@ -269,7 +269,7 @@ fn highlighted(text: &str, highlights: &[[usize; 2]]) -> String {
 }
 
 /// `◐ active (3)`: the group's icon and name, with the number of items.
-fn group_heading(grouping: TaskGrouping, group: &ItemGroup) -> String {
+fn group_heading(grouping: TaskGrouping, group: &TaskGroup) -> String {
     let Some(first) = group.items.first() else {
         return group.group.clone();
     };
@@ -296,7 +296,7 @@ fn group_heading(grouping: TaskGrouping, group: &ItemGroup) -> String {
 }
 
 /// One table, so columns line up across groups; each group starts with a heading row.
-pub fn item_groups(grouping: TaskGrouping, groups: &[ItemGroup]) -> String {
+pub fn task_groups(grouping: TaskGrouping, groups: &[TaskGroup]) -> String {
     if groups.is_empty() {
         return "no items\n".to_string();
     }
@@ -319,12 +319,12 @@ pub fn item_groups(grouping: TaskGrouping, groups: &[ItemGroup]) -> String {
     format!("{table}\n")
 }
 
-pub fn item_detail(detail: &ItemDetail) -> String {
-    item_detail_for(detail, text_width(), text_format()).into_string()
+pub fn task_detail(detail: &TaskDetail) -> String {
+    task_detail_for(detail, text_width(), text_format()).into_string()
 }
 
-/// [`item_detail`] with prose wrapped to `width`, or not at all, and its markdown in `format`.
-pub fn item_detail_for(detail: &ItemDetail, width: Option<usize>, format: Format) -> RenderedText {
+/// [`task_detail`] with prose wrapped to `width`, or not at all, and its markdown in `format`.
+pub fn task_detail_for(detail: &TaskDetail, width: Option<usize>, format: Format) -> RenderedText {
     let summary = &detail.summary;
     let mut out = RenderedText::default();
     // A header line continues under its text: past the label for the title, past `↳ ` for a link.
@@ -353,7 +353,7 @@ pub fn item_detail_for(detail: &ItemDetail, width: Option<usize>, format: Format
     }
     line(format!("  {}", byline(detail)), "  ");
     if detail.stats.sessions > 0 {
-        for stats in item_stats_lines(&detail.stats) {
+        for stats in task_stats_lines(&detail.stats) {
             line(format!("  {}", paint(theme::text_dimmed(), stats)), "  ");
         }
     }
@@ -376,7 +376,7 @@ pub fn item_detail_for(detail: &ItemDetail, width: Option<usize>, format: Format
 
 /// Priority, review and the other facts about the item that fit on one line, or nothing when
 /// there are none.
-fn status_line(detail: &ItemDetail) -> Option<String> {
+fn status_line(detail: &TaskDetail) -> Option<String> {
     let summary = &detail.summary;
     let mut status = Vec::new();
     if let Some(priority) = summary.priority {
@@ -496,7 +496,7 @@ fn review_status_label(review: &ReviewStatusView) -> String {
 }
 
 /// Who created the item and when it was created and last updated.
-fn byline(detail: &ItemDetail) -> String {
+fn byline(detail: &TaskDetail) -> String {
     [
         paint_actor(&detail.author),
         paint(
@@ -512,7 +512,7 @@ fn byline(detail: &ItemDetail) -> String {
 }
 
 /// `2 open: ⧗ c1 blocker by @ada · △ c2 change request by @bo`, or nothing when no comment is open.
-fn open_comments_line(detail: &ItemDetail) -> Option<String> {
+fn open_comments_line(detail: &TaskDetail) -> Option<String> {
     if detail.open.is_empty() {
         return None;
     }
@@ -538,7 +538,7 @@ fn open_comments_line(detail: &ItemDetail) -> Option<String> {
 
 /// One `↳` line for each link of the item: what it depends on and requires, what it
 /// references and is referenced by, and who it mentions.
-fn link_lines(detail: &ItemDetail) -> Vec<String> {
+fn link_lines(detail: &TaskDetail) -> Vec<String> {
     let mut lines = Vec::new();
     for (label, links) in [
         ("depends on", detail.depends_on.as_slice()),
@@ -590,7 +590,7 @@ fn link_lines(detail: &ItemDetail) -> Vec<String> {
 /// What about an item waits on the principal and what needs attention, in full. Styled, a block
 /// under a bar: yellow for what waits, red for failed sessions and the item's flags, each entry
 /// under a heading. Raw, one `!` line per entry with what was written about it indented below.
-pub(super) fn notices(detail: &ItemDetail, width: Option<usize>, format: Format) -> RenderedText {
+pub(super) fn notices(detail: &TaskDetail, width: Option<usize>, format: Format) -> RenderedText {
     let mut out = RenderedText::default();
     match format {
         Format::Styled(wide_tables) => {
@@ -947,7 +947,7 @@ mod tests {
         let TaskEntry::Live(item) = state.task(target).unwrap() else {
             panic!()
         };
-        let detail = crate::view::item_detail(
+        let detail = crate::view::task_detail(
             &state,
             fixture.devices[0].key(),
             &state.dependency_graph(),
@@ -957,7 +957,7 @@ mod tests {
             0,
         );
         let shown =
-            anstream::adapter::strip_str(item_detail_for(&detail, None, Format::Raw).as_str())
+            anstream::adapter::strip_str(task_detail_for(&detail, None, Format::Raw).as_str())
                 .to_string();
         let mut backlinks: Vec<&str> = shown
             .lines()
@@ -1010,13 +1010,13 @@ mod tests {
         format!("{prefix:a<52}").parse().unwrap()
     }
 
-    fn detail_with_a_reference(title: &str, referenced: &str) -> ItemDetail {
+    fn detail_with_a_reference(title: &str, referenced: &str) -> TaskDetail {
         let author = crate::view::ActorView {
             kind: crate::view::ActorKind::Agent,
             label: "@ada/coder/bh2m".to_string(),
         };
-        ItemDetail {
-            summary: crate::view::ItemSummary {
+        TaskDetail {
+            summary: crate::view::TaskSummary {
                 id: test_id("dm3q4j"),
                 title: title.to_string(),
                 state: ShownState::Open,
@@ -1069,7 +1069,7 @@ mod tests {
             "Wrap long activity lines under their indent",
         );
         let shown = anstream::adapter::strip_str(
-            item_detail_for(&detail, Some(40), Format::Styled(WideTables::Wrapped)).as_str(),
+            task_detail_for(&detail, Some(40), Format::Styled(WideTables::Wrapped)).as_str(),
         )
         .to_string();
         let time = short_time(jiff::Timestamp::UNIX_EPOCH);
@@ -1089,7 +1089,7 @@ mod tests {
             )
         );
         let shown =
-            anstream::adapter::strip_str(item_detail_for(&detail, None, Format::Raw).as_str())
+            anstream::adapter::strip_str(task_detail_for(&detail, None, Format::Raw).as_str())
                 .to_string();
         assert_eq!(
             shown,
@@ -1104,7 +1104,7 @@ mod tests {
 
     const BODY: &str = "## Plan\n\nKeep **bold** and `#k3f9` as links.\n\n- one\n- two\n\n```\nlet value = 1;\n```\n\n| who | what it does to the item |\n|-----|--------------------------|\n| ada | renders it               |";
 
-    fn detail_with_a_body() -> ItemDetail {
+    fn detail_with_a_body() -> TaskDetail {
         let mut detail = detail_with_a_reference("Render", "Other");
         detail.references.clear();
         detail.body = vec![
@@ -1133,7 +1133,7 @@ mod tests {
 
     #[test]
     fn a_body_is_rendered_when_styled() {
-        let shown = item_detail_for(
+        let shown = task_detail_for(
             &detail_with_a_body(),
             Some(30),
             Format::Styled(WideTables::Wrapped),
@@ -1166,7 +1166,7 @@ mod tests {
 
     #[test]
     fn a_body_is_its_markdown_when_raw() {
-        let shown = item_detail_for(&detail_with_a_body(), None, Format::Raw).into_string();
+        let shown = task_detail_for(&detail_with_a_body(), None, Format::Raw).into_string();
         let indented: String = BODY
             .lines()
             .map(|line| match line {
@@ -1320,7 +1320,7 @@ mod tests {
             let wf_core::item::TaskEntry::Live(live) = self.state.task(self.item).unwrap() else {
                 panic!("the item is live")
             };
-            let mut detail = crate::view::item_detail(
+            let mut detail = crate::view::task_detail(
                 &self.state,
                 self.fixture.devices[0].key(),
                 &self.state.dependency_graph(),
@@ -1532,7 +1532,7 @@ mod tests {
 
     #[test]
     fn an_item_with_nothing_waiting_has_no_box() {
-        let shown = item_detail_for(
+        let shown = task_detail_for(
             &detail_with_a_body(),
             Some(40),
             Format::Styled(WideTables::Wrapped),
@@ -1578,7 +1578,7 @@ mod tests {
         );
 
         let graph = state.dependency_graph();
-        let items: Vec<ItemSummary> = state
+        let items: Vec<TaskSummary> = state
             .tasks()
             .map(|view| summary(&state, &graph, view))
             .collect();
@@ -1651,7 +1651,7 @@ mod tests {
         };
 
         let graph = state.dependency_graph();
-        let items: Vec<ItemSummary> = state
+        let items: Vec<TaskSummary> = state
             .tasks()
             .map(|view| {
                 let mut item = summary(&state, &graph, view);
@@ -1659,7 +1659,7 @@ mod tests {
                 item
             })
             .collect();
-        let groups = group_items(TaskGrouping::State, items);
+        let groups = group_tasks(TaskGrouping::State, items);
         let shown: Vec<(String, Vec<(&str, &str)>)> = groups
             .iter()
             .map(|group| {

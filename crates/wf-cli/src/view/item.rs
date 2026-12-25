@@ -11,14 +11,14 @@ use wf_core::policy::BranchName;
 use wf_core::resolve::MentionTarget;
 use wf_core::shown::ShownState;
 use wf_core::state::State;
-use wf_core::stats::{AgentStats, ItemStats, ProjectStats};
+use wf_core::stats::{AgentStats, ProjectStats, TaskStats};
 use wf_daemon::MachineFaults;
 
 use super::bundle::{BundleRefView, bundle_label, bundle_ref_view};
 use crate::cli::TaskGrouping;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct ItemRefView {
+pub struct TaskRefView {
     pub id: TaskId,
     pub title: String,
     pub state: ShownState,
@@ -26,7 +26,7 @@ pub struct ItemRefView {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct ItemSummary {
+pub struct TaskSummary {
     pub id: TaskId,
     pub title: String,
     pub state: ShownState,
@@ -35,9 +35,9 @@ pub struct ItemSummary {
     pub readiness: Option<Readiness>,
     /// What holds the item up; `None` when nothing does.
     pub waiting: Option<Waiting>,
-    pub blocked_by: Vec<ItemRefView>,
+    pub blocked_by: Vec<TaskRefView>,
     /// Live items waiting on this one, highest priority first.
-    pub blocking: Vec<ItemRefView>,
+    pub blocking: Vec<TaskRefView>,
     pub labels: Vec<String>,
     /// How many steps of the body are checked off; `None` without steps.
     pub steps: Option<StepsView>,
@@ -57,11 +57,11 @@ pub enum Waiting {
     /// The item is in review and changes were requested that nothing resolved yet.
     ChangeRequests,
     /// The work is approved, and this device could not merge it; it is tried again. Only the daemon
-    /// knows, so [`ItemSummary::set_cannot_merge`] sets it.
+    /// knows, so [`TaskSummary::set_cannot_merge`] sets it.
     CannotMerge,
 }
 
-impl ItemSummary {
+impl TaskSummary {
     /// Marks approved work that this device could not merge, from what the daemon says is wrong
     /// with the machine.
     pub fn set_cannot_merge(&mut self, faults: &MachineFaults) {
@@ -112,12 +112,12 @@ fn shown_state(state: &State, view: TaskEntry<'_>) -> ShownState {
         .expect("the task is one of the state")
 }
 
-pub fn item_ref_view(state: &State, view: TaskEntry<'_>) -> ItemRefView {
+pub fn task_ref_view(state: &State, view: TaskEntry<'_>) -> TaskRefView {
     let priority = match view {
         TaskEntry::Live(item) => item.priority(),
         TaskEntry::Archived(_) => None,
     };
-    ItemRefView {
+    TaskRefView {
         id: view.id(),
         title: view.title().to_string(),
         state: shown_state(state, view),
@@ -131,7 +131,7 @@ pub fn item_ref_view(state: &State, view: TaskEntry<'_>) -> ItemRefView {
 pub struct StatsView {
     pub workforce: ProjectStats,
     pub agents: Vec<AgentStatsView>,
-    pub items: Vec<ItemStatsView>,
+    pub items: Vec<TaskStatsView>,
 }
 
 /// One line of `wf stats agents`: an agent that had sessions, removed ones included.
@@ -157,29 +157,29 @@ pub fn stats_view(state: &State, now_ms: u64) -> StatsView {
     StatsView {
         workforce: state.project_stats(now_ms),
         agents,
-        items: item_stats_views(state, now_ms),
+        items: task_stats_views(state, now_ms),
     }
 }
 
 /// One line of `wf stats items`: an item that was worked on, and how that went.
 #[derive(Serialize)]
-pub struct ItemStatsView {
+pub struct TaskStatsView {
     #[serde(flatten)]
-    pub item: ItemRefView,
+    pub item: TaskRefView,
     pub archived: bool,
     #[serde(flatten)]
-    pub stats: ItemStats,
+    pub stats: TaskStats,
 }
 
 /// The items that had sessions, archived ones included, at `now_ms`: the most submissions first,
 /// then the most change requests.
-pub fn item_stats_views(state: &State, now_ms: u64) -> Vec<ItemStatsView> {
-    let mut views: Vec<ItemStatsView> = state
+pub fn task_stats_views(state: &State, now_ms: u64) -> Vec<TaskStatsView> {
+    let mut views: Vec<TaskStatsView> = state
         .tasks()
         .filter_map(|view| {
-            let stats = state.item_stats(view.id(), now_ms)?;
-            (stats.sessions > 0).then(|| ItemStatsView {
-                item: item_ref_view(state, view),
+            let stats = state.task_stats(view.id(), now_ms)?;
+            (stats.sessions > 0).then(|| TaskStatsView {
+                item: task_ref_view(state, view),
                 archived: matches!(view, TaskEntry::Archived(_)),
                 stats,
             })
@@ -193,7 +193,7 @@ pub fn item_stats_views(state: &State, now_ms: u64) -> Vec<ItemStatsView> {
     views
 }
 
-fn blocking_views(state: &State, graph: &DependencyGraph, item: &Task) -> Vec<ItemRefView> {
+fn blocking_views(state: &State, graph: &DependencyGraph, item: &Task) -> Vec<TaskRefView> {
     let mut waiting: Vec<&Task> = graph
         .dependents(item.id())
         .filter_map(|id| match state.task(id) {
@@ -211,18 +211,18 @@ fn blocking_views(state: &State, graph: &DependencyGraph, item: &Task) -> Vec<It
     });
     waiting
         .into_iter()
-        .map(|waiting| item_ref_view(state, TaskEntry::Live(waiting)))
+        .map(|waiting| task_ref_view(state, TaskEntry::Live(waiting)))
         .collect()
 }
 
 /// Everything a list says about a task, archived or not: filters and groups read it too, so an
 /// archived task is found by its labels, priority and bundle as a live one is.
-pub fn summary(state: &State, graph: &DependencyGraph, view: TaskEntry<'_>) -> ItemSummary {
+pub fn summary(state: &State, graph: &DependencyGraph, view: TaskEntry<'_>) -> TaskSummary {
     let item = state
         .task_including_archived(view.id())
         .expect("the task is one of the state");
     let shown = shown_state(state, view);
-    ItemSummary {
+    TaskSummary {
         id: item.id(),
         title: item.title().to_string(),
         state: shown,
@@ -233,7 +233,7 @@ pub fn summary(state: &State, graph: &DependencyGraph, view: TaskEntry<'_>) -> I
             .unfinished_dependencies(graph, item.id())
             .iter()
             .map(|dependency| {
-                item_ref_view(
+                task_ref_view(
                     state,
                     state.task(dependency.item).expect("dependencies exist"),
                 )
@@ -252,9 +252,9 @@ pub fn summary(state: &State, graph: &DependencyGraph, view: TaskEntry<'_>) -> I
 
 /// One group of `wf task list --group-by`; `group` names the state, readiness or label the items share.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct ItemGroup {
+pub struct TaskGroup {
     pub group: String,
-    pub items: Vec<ItemSummary>,
+    pub items: Vec<TaskSummary>,
 }
 
 /// Open items by readiness; everything else together.
@@ -265,17 +265,17 @@ enum ReadinessGroup {
 }
 
 fn collect_groups<Key: Ord>(
-    entries: Vec<ItemSummary>,
-    key: impl Fn(&ItemSummary) -> Key,
+    entries: Vec<TaskSummary>,
+    key: impl Fn(&TaskSummary) -> Key,
     label: impl Fn(&Key) -> String,
-) -> Vec<ItemGroup> {
-    let mut groups: BTreeMap<Key, Vec<ItemSummary>> = BTreeMap::new();
+) -> Vec<TaskGroup> {
+    let mut groups: BTreeMap<Key, Vec<TaskSummary>> = BTreeMap::new();
     for summary in entries {
         groups.entry(key(&summary)).or_default().push(summary);
     }
     groups
         .into_iter()
-        .map(|(key, items)| ItemGroup {
+        .map(|(key, items)| TaskGroup {
             group: label(&key),
             items,
         })
@@ -304,8 +304,8 @@ fn assigned_name(key: &Assigned<String>, unassigned: &str) -> String {
 }
 
 /// An item with several labels is listed under each of them.
-fn group_by_label(entries: Vec<ItemSummary>) -> Vec<ItemGroup> {
-    let mut groups: BTreeMap<Assigned<String>, Vec<ItemSummary>> = BTreeMap::new();
+fn group_by_label(entries: Vec<TaskSummary>) -> Vec<TaskGroup> {
+    let mut groups: BTreeMap<Assigned<String>, Vec<TaskSummary>> = BTreeMap::new();
     for summary in entries {
         if summary.labels.is_empty() {
             groups
@@ -323,7 +323,7 @@ fn group_by_label(entries: Vec<ItemSummary>) -> Vec<ItemGroup> {
     }
     groups
         .into_iter()
-        .map(|(key, items)| ItemGroup {
+        .map(|(key, items)| TaskGroup {
             group: assigned_name(&key, "unlabeled"),
             items,
         })
@@ -332,15 +332,15 @@ fn group_by_label(entries: Vec<ItemSummary>) -> Vec<ItemGroup> {
 
 /// By bundle, the most urgent first as the dispatcher takes them, then by creation; items without
 /// one last.
-fn group_by_bundle(entries: Vec<ItemSummary>) -> Vec<ItemGroup> {
-    let mut groups: BTreeMap<Assigned<BundleKey>, Vec<ItemSummary>> = BTreeMap::new();
+fn group_by_bundle(entries: Vec<TaskSummary>) -> Vec<TaskGroup> {
+    let mut groups: BTreeMap<Assigned<BundleKey>, Vec<TaskSummary>> = BTreeMap::new();
     for summary in entries {
         let key = Assigned::from(summary.bundle.clone().map(BundleKey));
         groups.entry(key).or_default().push(summary);
     }
     groups
         .into_iter()
-        .map(|(key, items)| ItemGroup {
+        .map(|(key, items)| TaskGroup {
             group: match key {
                 Assigned::Value(BundleKey(bundle)) => bundle_label(&bundle),
                 Assigned::Unassigned => "no_bundle".to_string(),
@@ -373,7 +373,7 @@ impl Ord for BundleKey {
 }
 
 /// Groups `entries`, keeping their order inside each group.
-pub fn group_items(grouping: TaskGrouping, entries: Vec<ItemSummary>) -> Vec<ItemGroup> {
+pub fn group_tasks(grouping: TaskGrouping, entries: Vec<TaskSummary>) -> Vec<TaskGroup> {
     match grouping {
         TaskGrouping::Bundle => group_by_bundle(entries),
         TaskGrouping::Label => group_by_label(entries),

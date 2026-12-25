@@ -13,7 +13,7 @@ use wf_core::session::{CommitId, SessionRole};
 use wf_core::state::State;
 use wf_core::told::{Told, Untold};
 use wf_store::RedbStore;
-use wf_vcs::{Work, diverged_ref, item_branch};
+use wf_vcs::{Work, diverged_ref, task_branch};
 
 use super::{Run, blocking};
 use crate::Loaded;
@@ -41,7 +41,7 @@ impl Sources for Logged<'_> {
     }
 
     fn branch(&self, item: TaskId) -> String {
-        item_branch(item)
+        task_branch(item)
     }
 
     fn diff(&self, _target: &str, _commit: CommitId) -> String {

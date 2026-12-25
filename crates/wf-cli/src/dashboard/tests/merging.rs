@@ -86,7 +86,7 @@ fn enter_on_a_merge_opens_its_item() {
     }
     assert_eq!(app.now.selection.get(), Some(&NowRow::Merging(parse)));
     press(&mut app, KeyCode::Enter);
-    assert_eq!(app.wanted().detail, Some(Detail::Item(parse)));
+    assert_eq!(app.wanted().detail, Some(Detail::Task(parse)));
 }
 
 #[test]
@@ -184,7 +184,7 @@ fn the_snapshot_shows_the_merges_of_items_in_review_and_their_line_in_the_item_d
         detail_width: 80,
     };
     let wanted = Wanted {
-        detail: Some(Detail::Item(checked)),
+        detail: Some(Detail::Task(checked)),
         listing: None,
     };
     let snapshot = Snapshot::take(&sources, &[], &[], None, Vec::new(), wanted);
@@ -214,7 +214,7 @@ fn the_snapshot_shows_the_merges_of_items_in_review_and_their_line_in_the_item_d
         ],
         "the merged item is left out"
     );
-    let Some(InView::Item { text, .. }) = snapshot.in_view else {
+    let Some(InView::Task { text, .. }) = snapshot.in_view else {
         panic!("the item is in view");
     };
     let text = text.as_str();

@@ -112,7 +112,7 @@ fn resolve(
     if text.starts_with('#') {
         let (item, name) = item_of(word, links)?;
         return Some(Target::Open {
-            detail: Detail::Item(item),
+            detail: Detail::Task(item),
             name,
         });
     }
@@ -132,7 +132,7 @@ fn resolve(
         let item = about
             .iter()
             .find(|item| links.comments.contains(&(**item, text.to_owned())))?;
-        if shown == Some(&Detail::Item(*item))
+        if shown == Some(&Detail::Task(*item))
             && let Some(comment) = links.with_work.get(&(*item, text.to_owned()))
         {
             return Some(Target::Open {
@@ -144,7 +144,7 @@ fn resolve(
             });
         }
         return Some(Target::Open {
-            detail: Detail::Item(*item),
+            detail: Detail::Task(*item),
             name: format!("#{}", item.short()),
         });
     }

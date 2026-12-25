@@ -70,7 +70,7 @@ pub(super) fn draw_warning(
     frame.render_widget(Paragraph::new(line), area);
     Spot {
         target: Target::Open {
-            detail: Detail::Item(moved.item),
+            detail: Detail::Task(moved.item),
             name,
         },
         area,
@@ -236,7 +236,7 @@ pub(super) fn draw_breadcrumb(frame: &mut Frame, app: &App, area: Rect) -> Vec<S
     for (index, detail) in path.iter().enumerate() {
         let depth = Some(index + 1);
         match detail {
-            Detail::Item(item) => {
+            Detail::Task(item) => {
                 crumbs.push((vec![Span::raw(format!("#{}", item.short()))], depth));
             }
             Detail::Bundle(bundle) => {
@@ -250,7 +250,7 @@ pub(super) fn draw_breadcrumb(frame: &mut Frame, app: &App, area: Rect) -> Vec<S
                 // A diff is of an item: named, unless the way here went through it.
                 let name = format!("#{}", item.short());
                 let through_item = path[..index].iter().any(|before| match before {
-                    Detail::Item(before)
+                    Detail::Task(before)
                     | Detail::Diff(before)
                     | Detail::WorkAt { item: before, .. } => before == item,
                     Detail::Session(session) => app
@@ -285,7 +285,7 @@ pub(super) fn draw_breadcrumb(frame: &mut Frame, app: &App, area: Rect) -> Vec<S
                     let mut crumb = vec![Span::raw(format!("#{}", item.short()))];
                     // With the detail in its place, the list with its title is not on screen.
                     if !app.shows_both()
-                        && let Some(title) = app.item_title(item)
+                        && let Some(title) = app.task_title(item)
                     {
                         crumb.push(Span::raw(format!(" {title}")));
                     }
@@ -558,7 +558,7 @@ fn hints(app: &App) -> Vec<Hint> {
             }
         }
     }
-    if app.marked_items().is_empty() && app.failed_merge().is_some() {
+    if app.marked_tasks().is_empty() && app.failed_merge().is_some() {
         answers.push(RETRY_MERGE);
     }
     let mut acts: Vec<Hint> = Vec::new();
@@ -568,17 +568,17 @@ fn hints(app: &App) -> Vec<Hint> {
     if app.pull_request().is_some() && !answers.contains(&PULL_REQUEST) {
         acts.push(PULL_REQUEST);
     }
-    if app.marked_items().is_empty() && app.agent_subject().is_some() {
+    if app.marked_tasks().is_empty() && app.agent_subject().is_some() {
         acts.extend([EDIT, EDIT_MENU]);
     }
-    if app.marked_items().is_empty() && app.bundle_subject().is_some() {
+    if app.marked_tasks().is_empty() && app.bundle_subject().is_some() {
         acts.extend([MOVE_MARKED, EDIT_MARKED, COMMENT]);
     }
     // A detail kept while the list has the keys takes none.
     let opened = app.stack().last().filter(|_| !app.list_has_keys());
-    let item_session = matches!(
+    let task_session = matches!(
         opened.and_then(|opened| app.in_view_of(&opened.detail)),
-        Some(InView::Item {
+        Some(InView::Task {
             session: Some(_),
             ..
         })
@@ -601,12 +601,12 @@ fn hints(app: &App) -> Vec<Hint> {
             Some(_) | None => &[BACK, MOVE, SELECT, COMMENT, CHANGE, FILE, FOLD, ITEM, PAGER],
         },
         (_, Some(Detail::WorkAt { .. })) => &[BACK, MOVE, FILE, FOLD],
-        (_, Some(Detail::Item(_))) if item_session => &[BACK, SCROLL, OPEN_SESSION],
-        (_, Some(Detail::Item(_) | Detail::Bundle(_) | Detail::Agent(_) | Detail::Flag(_))) => {
+        (_, Some(Detail::Task(_))) if task_session => &[BACK, SCROLL, OPEN_SESSION],
+        (_, Some(Detail::Task(_) | Detail::Bundle(_) | Detail::Agent(_) | Detail::Flag(_))) => {
             &[BACK, SCROLL]
         }
         (Tab::Now, None) => &[OPEN, MOVE],
-        (Tab::Tasks, None) if !app.marked_items().is_empty() => &[
+        (Tab::Tasks, None) if !app.marked_tasks().is_empty() => &[
             MARK,
             MARK_OVER,
             MOVE_MARKED,
@@ -627,7 +627,7 @@ fn hints(app: &App) -> Vec<Hint> {
     let followed = match (app.tab, opened) {
         (_, Some(opened)) => match opened.detail {
             Detail::Session(_) => Some(opened.scroll),
-            Detail::Item(_)
+            Detail::Task(_)
             | Detail::Bundle(_)
             | Detail::Agent(_)
             | Detail::Flag(_)
@@ -646,7 +646,7 @@ fn hints(app: &App) -> Vec<Hint> {
         hints.push(JUMP_BACK);
     }
     hints.extend(acts);
-    if let Some(Detail::Item(_)) = opened.map(|opened| &opened.detail) {
+    if let Some(Detail::Task(_)) = opened.map(|opened| &opened.detail) {
         hints.push(WORK_AT);
     }
     hints

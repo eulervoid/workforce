@@ -5,7 +5,7 @@ use std::path::Path;
 
 use anyhow::Context;
 use serde::Serialize;
-use wf_daemon::decide::{AgentContext, Asked, DeciderRequest, ItemContext, run_chain};
+use wf_daemon::decide::{AgentContext, Asked, DeciderRequest, TaskContext, run_chain};
 use wf_daemon::machine_config::MachineConfig;
 use wf_harness::{Decider, Permission, PermissionRequest};
 
@@ -78,7 +78,7 @@ fn request_for(command: &str, cwd: &Path) -> DeciderRequest {
     DeciderRequest {
         header: Default::default(),
         workforce: String::new(),
-        item: ItemContext {
+        item: TaskContext {
             id: String::new(),
             title: "a test of the permission chain".to_string(),
             state: "active".to_string(),

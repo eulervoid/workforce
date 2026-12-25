@@ -899,7 +899,7 @@ impl Daemon {
                 )
                 .await?;
             let because = Some(CommentId::from(comment.id()));
-            self.move_item(loaded, principal, *item, TaskState::Review, because, None)
+            self.move_task(loaded, principal, *item, TaskState::Review, because, None)
                 .await?;
         }
         Ok(())
@@ -1430,7 +1430,7 @@ mod tests {
 
         scene
             .daemon
-            .merge_item(
+            .merge_task(
                 scene.fixture.workforce(),
                 &scene.loaded,
                 MergeRequest {

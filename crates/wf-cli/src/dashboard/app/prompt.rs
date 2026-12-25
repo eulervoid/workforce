@@ -13,7 +13,7 @@ use wf_core::item::{BundleState, Priority, TaskState};
 use wf_core::name::{AgentName, Label, RecoveryLevelName, Requirement, ReviewLevelName};
 use wf_core::session::{AgentRole, NoRoles};
 
-use super::effect::{AgentEdit, Effect, ItemChange, Toggled};
+use super::effect::{AgentEdit, Effect, TaskChange, Toggled};
 use super::models::ModelInput;
 use super::nav::Scroll;
 use super::{App, Status};
@@ -367,14 +367,14 @@ impl Choice {
                 starters,
                 index,
             } => Some(match starters.into_iter().nth(index)? {
-                Starter::Dispatcher => change(vec![item], ItemChange::Move(TaskState::Open)),
+                Starter::Dispatcher => change(vec![item], TaskChange::Move(TaskState::Open)),
                 Starter::Agent(agent) => Effect::StartSession { item, agent },
             }),
             Choice::State {
                 items,
                 states,
                 index,
-            } => Some(change(items, ItemChange::Move(*states.get(index)?))),
+            } => Some(change(items, TaskChange::Move(*states.get(index)?))),
             Choice::Field {
                 items,
                 fields,
@@ -387,7 +387,7 @@ impl Choice {
                 items,
                 priorities,
                 index,
-            } => Some(change(items, ItemChange::Priority(*priorities.get(index)?))),
+            } => Some(change(items, TaskChange::Priority(*priorities.get(index)?))),
             Choice::Review {
                 items,
                 levels,
@@ -395,7 +395,7 @@ impl Choice {
                 ..
             } => Some(change(
                 items,
-                ItemChange::Review(levels.into_iter().nth(index)?),
+                TaskChange::Review(levels.into_iter().nth(index)?),
             )),
             Choice::Recovery {
                 items,
@@ -404,7 +404,7 @@ impl Choice {
                 ..
             } => Some(change(
                 items,
-                ItemChange::Recovery(levels.into_iter().nth(index)?),
+                TaskChange::Recovery(levels.into_iter().nth(index)?),
             )),
             Choice::Bundle {
                 items,
@@ -412,7 +412,7 @@ impl Choice {
                 index,
             } => Some(change(
                 items,
-                ItemChange::Bundle(bundles.get(index)?.as_ref().map(|bundle| bundle.id)),
+                TaskChange::Bundle(bundles.get(index)?.as_ref().map(|bundle| bundle.id)),
             )),
             Choice::BundleField {
                 bundle,
@@ -547,11 +547,11 @@ impl Set {
         Some(match self {
             Set::Labels { items } => Effect::Change {
                 items,
-                change: ItemChange::Labels(toggled(members, |value| Label::new(value))?),
+                change: TaskChange::Labels(toggled(members, |value| Label::new(value))?),
             },
             Set::Requires { items, .. } => Effect::Change {
                 items,
-                change: ItemChange::Requires(toggled(members, |value| Requirement::new(value))?),
+                change: TaskChange::Requires(toggled(members, |value| Requirement::new(value))?),
             },
             Set::Roles { agent } => Effect::ChangeAgent {
                 agent,
@@ -767,7 +767,7 @@ pub enum Written {
 /// A list that can be filtered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Filtered {
-    Items,
+    Tasks,
     Log,
 }
 
@@ -978,7 +978,7 @@ impl App {
         if let Some(Prompt::Filter { list, input }) = &self.prompt {
             let text = input.value().to_owned();
             match list {
-                Filtered::Items => self.items.filter = text,
+                Filtered::Tasks => self.items.filter = text,
                 Filtered::Log => {
                     self.log.scroll = Scroll::END;
                     self.log.filter = text;
@@ -1014,7 +1014,7 @@ impl App {
         match prompt {
             Prompt::Filter { list, mut input } => {
                 let filter = match list {
-                    Filtered::Items => &mut self.items.filter,
+                    Filtered::Tasks => &mut self.items.filter,
                     Filtered::Log => {
                         // A line of the lines that matched is no place in those that match now.
                         self.log.scroll = Scroll::END;

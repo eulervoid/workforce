@@ -17,7 +17,7 @@ use wf_core::policy::{AttributionConfig, LandingConfig, MergeMode};
 use wf_core::review::PendingMerge;
 use wf_core::session::CommitId;
 use wf_core::state::State;
-use wf_vcs::{CommitSigning, GitCli, Landing, MergeOutcome, MergeTree, SquashAuthor, item_branch};
+use wf_vcs::{CommitSigning, GitCli, Landing, MergeOutcome, MergeTree, SquashAuthor, task_branch};
 
 use super::target::TargetAt;
 use super::{SessionError, blocking};
@@ -336,7 +336,7 @@ pub(crate) async fn run_merger(daemon: Weak<Daemon>, workforce: WorkforceId, loa
         let Some(daemon) = daemon.upgrade() else {
             return;
         };
-        if let Err(error) = daemon.merge_item(workforce, loaded, request).await {
+        if let Err(error) = daemon.merge_task(workforce, loaded, request).await {
             tracing::warn!(
                 "could not merge #{}: {}",
                 item.short(),
@@ -375,7 +375,7 @@ impl Daemon {
 
     /// Merges reviewed work into the target branch and finishes the item. What cannot be merged
     /// now leaves the item where the principal or a later session will see it.
-    pub(super) async fn merge_item(
+    pub(super) async fn merge_task(
         &self,
         workforce: WorkforceId,
         loaded: &Loaded,
@@ -388,7 +388,7 @@ impl Daemon {
             attempt,
         } = request;
         let state = self.snapshot(loaded).await?;
-        let TaskEntry::Live(live) = state.task(item).ok_or(SessionError::UnknownItem(item))? else {
+        let TaskEntry::Live(live) = state.task(item).ok_or(SessionError::UnknownTask(item))? else {
             return Err(SessionError::Archived(item));
         };
         let policy = &state.policy().ok_or(SessionError::NoPolicy)?.policy;
@@ -417,7 +417,7 @@ impl Daemon {
         }
         let principal = self.principal_of_device(&state)?;
         if plan == MergePlan::MoveToDone {
-            self.move_item(
+            self.move_task(
                 loaded,
                 principal,
                 item,
@@ -590,7 +590,7 @@ impl Daemon {
                     .await?;
                     if let Some(open) = open {
                         let because = Some(CommentId::from(written.id()));
-                        self.move_item(
+                        self.move_task(
                             loaded,
                             principal,
                             item,
@@ -699,7 +699,7 @@ impl Daemon {
                     );
                 }
                 // The refs pass removes its branch and repository: a merged item is finished.
-                self.move_item(
+                self.move_task(
                     loaded,
                     principal,
                     item,
@@ -717,7 +717,7 @@ impl Daemon {
                 .await?;
                 if let Some(open) = open {
                     let because = Some(CommentId::from(written.id()));
-                    self.move_item(loaded, principal, item, open, because, attempt.by_session())
+                    self.move_task(loaded, principal, item, open, because, attempt.by_session())
                         .await?;
                 }
             }
@@ -738,10 +738,10 @@ impl Daemon {
         item: TaskId,
     ) -> Result<Landing, SessionError> {
         let Some(TaskEntry::Live(live)) = state.task(item) else {
-            return Err(SessionError::UnknownItem(item));
+            return Err(SessionError::UnknownTask(item));
         };
         let config = state.history_config();
-        let branch = item_branch(item);
+        let branch = task_branch(item);
         Ok(match config.landing {
             LandingConfig::Merge => Landing::Merge {
                 message: state.merge_message(live, &branch),
@@ -790,10 +790,10 @@ impl Daemon {
         item: TaskId,
     ) -> Result<String, SessionError> {
         let Some(TaskEntry::Live(live)) = state.task(item) else {
-            return Err(SessionError::UnknownItem(item));
+            return Err(SessionError::UnknownTask(item));
         };
         let written = self.submitted_message(loaded, state, item).await?;
-        Ok(state.squash_message(live, &item_branch(item), written.as_deref()))
+        Ok(state.squash_message(live, &task_branch(item), written.as_deref()))
     }
 }
 
@@ -1369,7 +1369,7 @@ mod landing_tests {
         };
         scene
             .daemon
-            .merge_item(scene.fixture.workforce(), &scene.loaded, request)
+            .merge_task(scene.fixture.workforce(), &scene.loaded, request)
             .await
             .unwrap();
     }

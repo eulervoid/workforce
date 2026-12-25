@@ -2,12 +2,12 @@
 
 use super::support::*;
 use crate::dashboard::app::{
-    App, Choice, Effect, Field, ItemChange, NowRow, Opened, Prompt, Scroll, Split, Starter, Status,
-    Tab, Wheel,
+    App, Choice, Effect, Field, NowRow, Opened, Prompt, Scroll, Split, Starter, Status, Tab,
+    TaskChange, Wheel,
 };
 use crate::dashboard::snapshot::Detail;
 use crate::theme;
-use crate::view::{ItemGroup, ItemSummary, Waiting};
+use crate::view::{TaskGroup, TaskSummary, Waiting};
 use ratatui::crossterm::event::KeyCode;
 use ratatui::style::{Color, Modifier, Style};
 use wf_core::id::{HashId, SessionId, TaskId};
@@ -44,13 +44,13 @@ fn the_items_tab_lists_items_by_state_and_filters_them() {
     let mut app = app();
     press(&mut app, KeyCode::Char('2'));
     assert_eq!(
-        item_listing(&app).map(|listing| listing.grouping),
+        task_listing(&app).map(|listing| listing.grouping),
         Some(crate::cli::TaskGrouping::State)
     );
     app.refresh(with_items());
     insta::assert_snapshot!("items", screen(&mut app, 60, 14));
     press(&mut app, KeyCode::Char('F'));
-    assert_eq!(app.item_groups().len(), 1, "only the ready item");
+    assert_eq!(app.task_groups().len(), 1, "only the ready item");
     press(&mut app, KeyCode::Char('F'));
     press(&mut app, KeyCode::Char('F'));
     press(&mut app, KeyCode::Char('F'));
@@ -58,7 +58,7 @@ fn the_items_tab_lists_items_by_state_and_filters_them() {
     press(&mut app, KeyCode::Char('/'));
     for character in "parse".chars() {
         press(&mut app, KeyCode::Char(character));
-        assert!(item_listing(&app).unwrap().search.is_some());
+        assert!(task_listing(&app).unwrap().search.is_some());
     }
     // How many items pass shows while it is typed, of all the live items.
     let count = app.filter_count().unwrap();
@@ -66,7 +66,7 @@ fn the_items_tab_lists_items_by_state_and_filters_them() {
     assert!(screen(&mut app, 60, 14).contains(&format!("{count}")));
     press(&mut app, KeyCode::Enter);
     assert_eq!(
-        item_listing(&app).unwrap().search,
+        task_listing(&app).unwrap().search,
         wf_core::search::Query::parse("parse", wf_core::search::SearchedText::Title)
     );
     // Once enter has left it, the filter stays in the footer where it was typed, with the count.
@@ -77,7 +77,7 @@ fn the_items_tab_lists_items_by_state_and_filters_them() {
         "{footer}"
     );
     press(&mut app, KeyCode::Esc);
-    assert_eq!(item_listing(&app).unwrap().search, None);
+    assert_eq!(task_listing(&app).unwrap().search, None);
     // While typed, the footer says what is searched; `//` searches the full text.
     press(&mut app, KeyCode::Char('/'));
     type_text(&mut app, "parse");
@@ -91,7 +91,7 @@ fn the_items_tab_lists_items_by_state_and_filters_them() {
     assert!(!footer.contains("titles"), "{footer}");
     press(&mut app, KeyCode::Enter);
     assert_eq!(
-        item_listing(&app).unwrap().search,
+        task_listing(&app).unwrap().search,
         wf_core::search::Query::parse("parse", wf_core::search::SearchedText::FullText)
     );
     let footer = screen(&mut app, 80, 14).lines().last().unwrap().to_owned();
@@ -99,7 +99,7 @@ fn the_items_tab_lists_items_by_state_and_filters_them() {
     press(&mut app, KeyCode::Esc);
     press(&mut app, KeyCode::Char('o'));
     assert_eq!(
-        item_listing(&app).map(|listing| listing.grouping),
+        task_listing(&app).map(|listing| listing.grouping),
         Some(crate::cli::TaskGrouping::Bundle)
     );
 }
@@ -110,7 +110,7 @@ fn the_items_tab_cycles_its_order_and_shows_it_in_its_title() {
     let mut app = app();
     press(&mut app, KeyCode::Char('2'));
     app.refresh(with_items());
-    let order = |app: &App| item_listing(app).map(|listing| listing.order);
+    let order = |app: &App| task_listing(app).map(|listing| listing.order);
     assert_eq!(order(&app), Some(TaskOrder::Priority));
     assert!(screen(&mut app, 60, 14).contains("by state · sorted by priority"));
     press(&mut app, KeyCode::Char('O'));
@@ -155,10 +155,10 @@ fn an_item_opens_on_its_detail_and_enter_goes_on_to_its_session() {
     press(&mut app, KeyCode::Char('G'));
     press(&mut app, KeyCode::Enter);
     let parse = TaskId::from_bytes([1; 32]);
-    assert_eq!(app.wanted().detail, Some(Detail::Item(parse)));
+    assert_eq!(app.wanted().detail, Some(Detail::Task(parse)));
     let coder = SessionId::from_bytes([11; 32]);
     let mut snapshot = with_items();
-    snapshot.in_view = Some(item_in_view(
+    snapshot.in_view = Some(task_in_view(
         parse,
         "◐ #aeaqca (active) Parse config lazily\n".to_owned(),
         Some(coder),
@@ -183,8 +183,8 @@ fn a_move_of_the_selection_takes_in_only_the_new_detail() {
     app.refresh(with_items());
     press(&mut app, KeyCode::Char('j'));
     let subscription = TaskId::from_bytes([5; 32]);
-    assert_eq!(app.wanted().detail, Some(Detail::Item(subscription)));
-    let in_view = item_in_view(
+    assert_eq!(app.wanted().detail, Some(Detail::Task(subscription)));
+    let in_view = task_in_view(
         subscription,
         "#aukcuq Session subscription\n".to_owned(),
         None,
@@ -195,7 +195,7 @@ fn a_move_of_the_selection_takes_in_only_the_new_detail() {
     for title in ["Dashboard", "Parse config lazily"] {
         assert!(shown.contains(title), "the list stays: {shown}");
     }
-    assert_eq!(app.wanted().detail, Some(Detail::Item(subscription)));
+    assert_eq!(app.wanted().detail, Some(Detail::Task(subscription)));
     // So do the other tabs.
     press(&mut app, KeyCode::Char('1'));
     let shown = screen(&mut app, 130, 24);
@@ -268,7 +268,7 @@ fn going_back_from_a_session_opened_on_an_item_leaves_the_item_as_it_was() {
     let parse = TaskId::from_bytes([1; 32]);
     let coder = SessionId::from_bytes([11; 32]);
     let mut snapshot = with_items();
-    snapshot.in_view = Some(item_in_view(
+    snapshot.in_view = Some(task_in_view(
         parse,
         (1..=40)
             .map(|line| format!("line {line}\n"))
@@ -280,13 +280,13 @@ fn going_back_from_a_session_opened_on_an_item_leaves_the_item_as_it_was() {
     press(&mut app, KeyCode::Enter);
     press(&mut app, KeyCode::Char('j'));
     press(&mut app, KeyCode::Enter);
-    assert_eq!(app.path(), [Detail::Item(parse), Detail::Session(coder)]);
+    assert_eq!(app.path(), [Detail::Task(parse), Detail::Session(coder)]);
     press(&mut app, KeyCode::Esc);
     assert!(!app.list_has_keys());
     assert_eq!(
         app.on_screen(),
         Some(Opened {
-            detail: Detail::Item(parse),
+            detail: Detail::Task(parse),
             scroll: Scroll::At(1),
             tables: Default::default(),
         })
@@ -337,7 +337,7 @@ fn item_keys_act_on_the_selected_item() {
         press(&mut app, KeyCode::Enter),
         Some(Effect::Change {
             items: vec![dashboard],
-            change: ItemChange::Move(TaskState::Done)
+            change: TaskChange::Move(TaskState::Done)
         })
     );
     app.ask(Prompt::Choose(Choice::Start {
@@ -353,7 +353,7 @@ fn item_keys_act_on_the_selected_item() {
         press(&mut app, KeyCode::Enter),
         Some(Effect::Change {
             items: vec![dashboard],
-            change: ItemChange::Move(TaskState::Open)
+            change: TaskChange::Move(TaskState::Open)
         }),
         "s enter releases a draft"
     );
@@ -540,7 +540,7 @@ fn items_app() -> (App, [TaskId; 3]) {
 }
 
 fn marked(app: &App) -> Vec<TaskId> {
-    app.marked_items()
+    app.marked_tasks()
 }
 
 #[test]
@@ -559,7 +559,7 @@ fn space_marks_the_item_under_the_cursor_and_the_cursor_then_moves_without_marki
     // The detail beside the list stays the item under the cursor.
     app.resize(130, 24);
     press(&mut app, KeyCode::Char('j'));
-    assert_eq!(app.wanted().detail, Some(Detail::Item(subscription)));
+    assert_eq!(app.wanted().detail, Some(Detail::Task(subscription)));
     // The last mark removed ends the mode: esc clears the filter again.
     press(&mut app, KeyCode::Char('G'));
     press(&mut app, KeyCode::Char(' '));
@@ -735,8 +735,8 @@ fn keys_that_act_on_one_item_refuse_while_items_are_marked_and_navigation_still_
     // The cursor opens the item under it, marked or not.
     press(&mut app, KeyCode::Char('j'));
     press(&mut app, KeyCode::Enter);
-    assert_eq!(app.wanted().detail, Some(Detail::Item(subscription)));
-    assert_eq!(app.marked_items(), [dashboard]);
+    assert_eq!(app.wanted().detail, Some(Detail::Task(subscription)));
+    assert_eq!(app.marked_tasks(), [dashboard]);
     // Without marks, they act again.
     press(&mut app, KeyCode::Esc);
     press(&mut app, KeyCode::Esc);
@@ -762,7 +762,7 @@ fn the_hints_show_the_keys_of_the_marks_while_items_are_marked() {
     // A click on a hint presses its key.
     let (column, row) = find(&mut app, 100, 14, "esc unmark");
     app.click(column, row);
-    assert!(app.marked_items().is_empty());
+    assert!(app.marked_tasks().is_empty());
 }
 
 #[test]
@@ -790,20 +790,20 @@ fn an_item_row_shows_an_open_blocker_and_open_change_requests_in_place_of_its_st
     press(&mut app, KeyCode::Char('2'));
     let mut snapshot = snapshot();
     snapshot.items = vec![
-        ItemGroup {
+        TaskGroup {
             group: "active".to_owned(),
             items: vec![
-                ItemSummary {
+                TaskSummary {
                     waiting: Some(Waiting::Blocker),
                     ..item_row(1, "Parse config lazily", ShownState::Active)
                 },
                 item_row(2, "Cache the policy", ShownState::Active),
             ],
         },
-        ItemGroup {
+        TaskGroup {
             group: "review".to_owned(),
             items: vec![
-                ItemSummary {
+                TaskSummary {
                     waiting: Some(Waiting::ChangeRequests),
                     ..item_row(3, "Session subscription", ShownState::Review)
                 },

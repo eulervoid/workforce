@@ -15,11 +15,11 @@ use n0_future::boxed::BoxFuture;
 use tokio::sync::{Notify, Semaphore};
 use tokio::task::JoinSet;
 use tracing::instrument::WithSubscriber;
-use wf_core::commits::{AwaitedCommit, Fetching, ItemHeads, NamedCommit};
+use wf_core::commits::{AwaitedCommit, Fetching, NamedCommit, TaskHeads};
 use wf_core::id::{SessionId, TaskId, WorkforceId};
 use wf_core::identity::DeviceKey;
 use wf_core::session::{CommitId, SessionRole};
-use wf_vcs::{GitCli, VcsError, diverged_ref, item_branch, item_repository};
+use wf_vcs::{GitCli, VcsError, diverged_ref, task_branch, task_repository};
 
 use crate::peers::{Backoff, peers_of};
 use crate::runner::SessionError;
@@ -215,7 +215,7 @@ struct Finished {
 /// What a pass reads from the log.
 struct Reading {
     named: Vec<NamedCommit>,
-    heads: Vec<ItemHeads>,
+    heads: Vec<TaskHeads>,
     peers: Vec<DeviceKey>,
     finished: Vec<Finished>,
     /// The items a work session of this device runs on: their branch is the session's, which
@@ -224,7 +224,7 @@ struct Reading {
 }
 
 fn read(state: &wf_core::state::State, own: DeviceKey) -> Reading {
-    let heads = state.item_heads();
+    let heads = state.task_heads();
     let work_of = |item: TaskId| {
         state
             .sessions_of(item)
@@ -283,7 +283,7 @@ pub(crate) async fn reconcile(
     }
     // Read only once no other write of the refs is under way, so that none comes between the
     // reading and the refs set from it.
-    let _writing = loaded.item_refs.lock().await;
+    let _writing = loaded.task_refs.lock().await;
     let reading = loaded
         .storage
         .with(move |replica| read(replica.state(), own))
@@ -367,7 +367,7 @@ pub(crate) async fn reconcile(
 
 /// Moves the refs of the items to the heads the log names, for those whose commits are here,
 /// and removes what finished items left: nothing else removes them. Runs while it holds
-/// [`Loaded::item_refs`], which the imports and starts that move a branch hold too. Each branch
+/// [`Loaded::task_refs`], which the imports and starts that move a branch hold too. Each branch
 /// moves only from where it was read, and not at all while a work session of this device runs on
 /// the item.
 fn set_refs(
@@ -378,7 +378,7 @@ fn set_refs(
 ) -> Result<(), VcsError> {
     let git = GitCli::open(bare)?;
     let apart: BTreeSet<String> = git.refs_apart()?.into_iter().collect();
-    let branches: BTreeSet<String> = git.item_branches()?.into_iter().collect();
+    let branches: BTreeSet<String> = git.task_branches()?.into_iter().collect();
     for item in reading.heads.iter().filter(|item| !item.finished) {
         let Some(holder) = item
             .holder
@@ -387,13 +387,13 @@ fn set_refs(
             continue;
         };
         if !reading.worked_here.contains(&item.item) {
-            let branch = match git.branch_head(&item_branch(item.item)) {
+            let branch = match git.branch_head(&task_branch(item.item)) {
                 Ok(branch) => Some(branch),
                 Err(VcsError::NoBranch(_)) => None,
                 Err(error) => return Err(error),
             };
             if branch != Some(holder.commit) {
-                git.move_item_branch(item.item, branch, holder.commit)?;
+                git.move_task_branch(item.item, branch, holder.commit)?;
             }
         }
         // The holder's work, and work that became the same as it, is the branch's.
@@ -428,10 +428,10 @@ fn set_refs(
                 git.drop_apart(*session)?;
             }
         }
-        if branches.contains(&item_branch(done.item)) {
-            git.delete_branch(&item_branch(done.item))?;
+        if branches.contains(&task_branch(done.item)) {
+            git.delete_branch(&task_branch(done.item))?;
         }
-        let directory = item_repository(workforce_directory, done.item);
+        let directory = task_repository(workforce_directory, done.item);
         if directory.exists() {
             wf_vcs::remove_agent_repository(&directory)?;
         }
@@ -694,7 +694,7 @@ mod tests {
         let again = scene.reconcile().await;
         assert_eq!(again, None, "nothing is missing any more");
         assert!(scene.bare().has_commit(head).unwrap());
-        assert_eq!(scene.bare().branch_head(&item_branch(item)).unwrap(), head);
+        assert_eq!(scene.bare().branch_head(&task_branch(item)).unwrap(), head);
         assert!(scene.loaded.commits.awaited().is_empty());
         let asked = scene.fetcher.asked.lock().unwrap().clone();
         assert_eq!(asked.first(), Some(&scene.fixture.devices[1].key()));
@@ -812,7 +812,7 @@ mod tests {
 
         assert_eq!(scene.reconcile().await, None);
         let bare = scene.bare();
-        assert_eq!(bare.branch_head(&item_branch(item)).unwrap(), second);
+        assert_eq!(bare.branch_head(&task_branch(item)).unwrap(), second);
         assert_eq!(bare.refs_apart().unwrap(), vec![diverged_ref(lost)]);
     }
 
@@ -829,8 +829,8 @@ mod tests {
         scene.reconcile().await;
         assert_eq!(scene.bare().refs_apart().unwrap().len(), 1);
         assert_eq!(
-            scene.bare().item_branches().unwrap(),
-            vec![item_branch(item)]
+            scene.bare().task_branches().unwrap(),
+            vec![task_branch(item)]
         );
 
         let founder = scene.fixture.founder_actor();
@@ -839,7 +839,7 @@ mod tests {
             .await;
         scene.reconcile().await;
         assert!(scene.bare().refs_apart().unwrap().is_empty());
-        assert!(scene.bare().item_branches().unwrap().is_empty());
+        assert!(scene.bare().task_branches().unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -865,7 +865,7 @@ mod tests {
         .await
         .expect("a pass does not wait for a fetch");
         assert!(passed.is_some(), "the stuck commit is still missing");
-        assert_eq!(scene.bare().branch_head(&item_branch(item)).unwrap(), head);
+        assert_eq!(scene.bare().branch_head(&task_branch(item)).unwrap(), head);
         assert!(scene.fetches.is_running(stuck));
         let awaited = scene.loaded.commits.awaited();
         assert_eq!(
@@ -890,7 +890,7 @@ mod tests {
         scene.reconcile().await;
         assert_eq!(scene.bare().refs_apart().unwrap().len(), 1);
         let workforce = scene.fixture.workforce();
-        let repository = item_repository(&scene.daemon.workforce_directory(workforce), item);
+        let repository = task_repository(&scene.daemon.workforce_directory(workforce), item);
         std::fs::create_dir_all(&repository).unwrap();
 
         scene.end(lost, EndReason::Released).await;
@@ -899,7 +899,7 @@ mod tests {
         scene.write(0, founder, moved(item, TaskState::Done)).await;
         assert_eq!(scene.reconcile().await, None);
         assert!(scene.bare().refs_apart().unwrap().is_empty());
-        assert!(scene.bare().item_branches().unwrap().is_empty());
+        assert!(scene.bare().task_branches().unwrap().is_empty());
         assert!(!repository.exists());
         assert!(
             scene.bare().has_commit(head).unwrap(),
@@ -915,7 +915,7 @@ mod tests {
         let head = scene.remote.work("wf/work", "a.txt", "a\n");
         scene.name_head(holder, item, head).await;
         scene.reconcile().await;
-        assert_eq!(scene.bare().branch_head(&item_branch(item)).unwrap(), head);
+        assert_eq!(scene.bare().branch_head(&task_branch(item)).unwrap(), head);
 
         // A pass reads the log just before the end, and sets the refs just after it.
         let own = scene.daemon.device();
@@ -938,9 +938,9 @@ mod tests {
             &BTreeSet::new(),
         )
         .unwrap();
-        assert_eq!(scene.bare().branch_head(&item_branch(item)).unwrap(), head);
+        assert_eq!(scene.bare().branch_head(&task_branch(item)).unwrap(), head);
         assert_eq!(scene.reconcile().await, None);
-        assert!(scene.bare().item_branches().unwrap().is_empty());
+        assert!(scene.bare().task_branches().unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -956,7 +956,7 @@ mod tests {
         scene.name_head(second, item, second_head).await;
         scene.reconcile().await;
         assert_eq!(
-            scene.bare().branch_head(&item_branch(item)).unwrap(),
+            scene.bare().branch_head(&task_branch(item)).unwrap(),
             first_head
         );
         assert_eq!(
@@ -969,7 +969,7 @@ mod tests {
         scene.end(first, EndReason::Released).await;
         assert_eq!(scene.reconcile().await, None);
         assert_eq!(
-            scene.bare().branch_head(&item_branch(item)).unwrap(),
+            scene.bare().branch_head(&task_branch(item)).unwrap(),
             second_head
         );
         assert_eq!(
@@ -997,7 +997,7 @@ mod tests {
         assert!(
             scene
                 .bare()
-                .move_item_branch(item, None, local_head)
+                .move_task_branch(item, None, local_head)
                 .unwrap()
         );
         let elsewhere = scene.work_session(item).await;
@@ -1007,7 +1007,7 @@ mod tests {
         scene.reconcile().await;
         assert!(scene.bare().has_commit(head).unwrap());
         assert_eq!(
-            scene.bare().branch_head(&item_branch(item)).unwrap(),
+            scene.bare().branch_head(&task_branch(item)).unwrap(),
             local_head,
             "the import of the session here moves it"
         );
@@ -1017,6 +1017,6 @@ mod tests {
             .write(0, founder, end_session(here, EndReason::Outclaimed))
             .await;
         scene.reconcile().await;
-        assert_eq!(scene.bare().branch_head(&item_branch(item)).unwrap(), head);
+        assert_eq!(scene.bare().branch_head(&task_branch(item)).unwrap(), head);
     }
 }

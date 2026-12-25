@@ -119,7 +119,7 @@ impl Draft {
     }
 
     /// TOML has no null, so unset fields appear as commented-out hints.
-    fn render(&self, new: Option<&NewItemDraft>) -> anyhow::Result<String> {
+    fn render(&self, new: Option<&NewTaskDraft>) -> anyhow::Result<String> {
         let mut front_matter = toml::to_string(&FrontMatter {
             state: new
                 .map(|new| new.state)
@@ -402,7 +402,7 @@ impl NewBundleDraft {
 
 /// A draft of an item that does not exist yet, so it also says in what state to create it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NewItemDraft {
+pub struct NewTaskDraft {
     /// `open`, or `draft` to hold it back.
     pub state: TaskState,
     /// The tasks it waits for, as written: the starts of their ids, resolved as
@@ -411,7 +411,7 @@ pub struct NewItemDraft {
     pub draft: Draft,
 }
 
-impl NewItemDraft {
+impl NewTaskDraft {
     pub fn to_markdown(&self) -> anyhow::Result<String> {
         self.draft.render(Some(self))
     }
@@ -497,7 +497,7 @@ mod tests {
 
     #[test]
     fn new_item_drafts_have_no_type() {
-        let new = NewItemDraft {
+        let new = NewTaskDraft {
             state: TaskState::Open,
             depends_on: BTreeSet::new(),
             draft: Draft::default(),
@@ -507,20 +507,20 @@ mod tests {
             !text.contains("\nstate ="),
             "an open item names no state: {text}"
         );
-        assert_eq!(NewItemDraft::from_markdown(&text).unwrap(), new);
-        let drafted = NewItemDraft {
+        assert_eq!(NewTaskDraft::from_markdown(&text).unwrap(), new);
+        let drafted = NewTaskDraft {
             state: TaskState::Draft,
             ..new
         };
         let text = drafted.to_markdown().unwrap();
         assert!(text.contains("\nstate = \"draft\"\n"), "{text}");
-        assert_eq!(NewItemDraft::from_markdown(&text).unwrap(), drafted);
-        assert!(NewItemDraft::from_markdown("+++\ntitle = \"x\"\ntype = \"task\"\n+++\n").is_err());
+        assert_eq!(NewTaskDraft::from_markdown(&text).unwrap(), drafted);
+        assert!(NewTaskDraft::from_markdown("+++\ntitle = \"x\"\ntype = \"task\"\n+++\n").is_err());
     }
 
     #[test]
     fn the_dependencies_are_in_the_draft_of_a_new_item_only() {
-        let new = NewItemDraft {
+        let new = NewTaskDraft {
             state: TaskState::Open,
             depends_on: BTreeSet::from(["a8c2".to_string(), "k3f7".to_string()]),
             draft: Draft::default(),
@@ -530,7 +530,7 @@ mod tests {
             text.contains("\ndepends_on = [\"a8c2\", \"k3f7\"]\n"),
             "{text}"
         );
-        assert_eq!(NewItemDraft::from_markdown(&text).unwrap(), new);
+        assert_eq!(NewTaskDraft::from_markdown(&text).unwrap(), new);
         let refused = Draft::from_markdown(&text).unwrap_err();
         let refused = crate::report::Report::of(&refused).line();
         assert!(refused.contains("wf task link"), "{refused}");
@@ -662,7 +662,7 @@ mod tests {
 
     #[test]
     fn a_new_item_draft_can_hold_the_item_back() {
-        let new = NewItemDraft {
+        let new = NewTaskDraft {
             state: TaskState::Open,
             depends_on: BTreeSet::new(),
             draft: Draft::from_markdown("+++\ntitle = \"x\"\n+++\n").unwrap(),
@@ -670,7 +670,7 @@ mod tests {
         let text = new.to_markdown().unwrap();
         assert!(text.contains("\n# state = \"draft\""));
         let held = text.replace("# state = \"draft\"", "state = \"draft\"");
-        let parsed = NewItemDraft::from_markdown(&held).unwrap();
+        let parsed = NewTaskDraft::from_markdown(&held).unwrap();
         assert_eq!(parsed.state, TaskState::Draft);
         assert!(
             parsed
@@ -680,7 +680,7 @@ mod tests {
         );
         assert!(Draft::from_markdown("+++\ntitle = \"x\"\nstate = \"done\"\n+++\n").is_err());
         assert!(
-            NewItemDraft::from_markdown("+++\ntitle = \"x\"\nstate = \"backlog\"\n+++\n").is_err()
+            NewTaskDraft::from_markdown("+++\ntitle = \"x\"\nstate = \"backlog\"\n+++\n").is_err()
         );
     }
 }

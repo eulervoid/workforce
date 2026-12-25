@@ -292,7 +292,7 @@ async fn dispatch_once(
             continue;
         };
         if let Err(error) = daemon
-            .move_item(loaded, principal, item, TaskState::Done, None, None)
+            .move_task(loaded, principal, item, TaskState::Done, None, None)
             .await
         {
             tracing::warn!(

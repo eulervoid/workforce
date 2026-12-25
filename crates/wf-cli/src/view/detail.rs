@@ -21,11 +21,11 @@ use wf_core::review::{ReviewStatus, step_names};
 use wf_core::session::{CommitId, EndReason, SessionRole, Verdict};
 use wf_core::shown::ShownState;
 use wf_core::state::State;
-use wf_core::stats::ItemStats;
+use wf_core::stats::TaskStats;
 use wf_core::supervision::WaitsOn;
 use wf_core::usage::Usage;
 
-use super::item::{ItemSummary, summary};
+use super::item::{TaskSummary, summary};
 use super::session::session_label;
 use super::status::unstaffed_steps;
 use super::{ActorKind, ActorView, actor_view, mention_view, set_change, timestamp};
@@ -263,9 +263,9 @@ pub fn body_parts(body: &Body) -> Vec<BodyPartView> {
 }
 
 #[derive(Serialize)]
-pub struct ItemDetail {
+pub struct TaskDetail {
     #[serde(flatten)]
-    pub summary: ItemSummary,
+    pub summary: TaskSummary,
     pub body: Vec<BodyPartView>,
     pub author: ActorView,
     pub created: Timestamp,
@@ -278,13 +278,13 @@ pub struct ItemDetail {
     /// item, when its review level limits them.
     pub review_rounds: Option<ReviewRoundsView>,
     /// Where the approved work is on its way to the target branch, while it is in the merge of
-    /// the daemon; set by whoever asked the daemon ([`ItemDetail::set_merging`]).
+    /// the daemon; set by whoever asked the daemon ([`TaskDetail::set_merging`]).
     pub merging: Option<super::MergingView>,
     /// What happens when a session ends without finishing: its own level, or the policy's for
     /// tasks.
     pub recovery: String,
     /// How many rounds the work went through, and how long it took.
-    pub stats: ItemStats,
+    pub stats: TaskStats,
     /// What about the item waits on the principal, as `wf inbox` lists it, in full.
     pub waiting: Vec<WaitingView>,
     pub requires: Vec<String>,
@@ -783,7 +783,7 @@ pub(crate) fn step_ref(body: &Body, step: StepId) -> StepRefView {
     }
 }
 
-impl ItemDetail {
+impl TaskDetail {
     /// Sets where the approved work is on its way to the target branch, as the daemon says; a
     /// pull request that waits for the principal at the origin also waits in [`Self::waiting`].
     pub fn set_merging(&mut self, merging: Option<super::MergingView>) {
@@ -796,7 +796,7 @@ impl ItemDetail {
     }
 }
 
-impl ItemDetail {
+impl TaskDetail {
     /// Sets what keeps the approved work of the item from merging on this device, if anything,
     /// from what the daemon says is wrong with the machine and is in the merge.
     pub fn set_cannot_merge(
@@ -1015,7 +1015,7 @@ fn waiting_views(
 
 /// The detail of an item, archived or not, as the device `own` shows it. `inbox` is [`State::inbox`], `events` the log, for the item's
 /// activity.
-pub fn item_detail(
+pub fn task_detail(
     state: &State,
     own: DeviceKey,
     graph: &DependencyGraph,
@@ -1023,7 +1023,7 @@ pub fn item_detail(
     item: &Task,
     events: &[Event],
     now_ms: u64,
-) -> ItemDetail {
+) -> TaskDetail {
     let policy = &state.policy().expect("a workforce has a policy").policy;
     let mut flags = Vec::new();
     if item.priority().is_none() && item.item().archived_at().is_none() {
@@ -1074,14 +1074,14 @@ pub fn item_detail(
         })
         .collect();
 
-    ItemDetail {
+    TaskDetail {
         summary: summary(state, graph, TaskEntry::of(item)),
         body: body_parts(&item.body()),
         author: actor_view(state, item.author()),
         created: timestamp(item.created()),
         updated: timestamp(item.updated()),
         stats: state
-            .item_stats(item.id(), now_ms)
+            .task_stats(item.id(), now_ms)
             .expect("an item of the state has stats"),
         review: item.effective_review_level(policy).to_string(),
         review_status: state.review_status(item.id()).and_then(review_status_view),
@@ -1152,7 +1152,7 @@ mod tests {
             unreachable!("the item is live")
         };
         let inbox = state.inbox(item.author().principal());
-        item_detail(state, own, &state.dependency_graph(), &inbox, item, &[], 0).flags
+        task_detail(state, own, &state.dependency_graph(), &inbox, item, &[], 0).flags
     }
 
     #[test]
@@ -1274,7 +1274,7 @@ mod tests {
             let TaskEntry::Live(live) = state.task(item).unwrap() else {
                 unreachable!("the item is live")
             };
-            item_detail(
+            task_detail(
                 state,
                 fixture.devices[0].key(),
                 &state.dependency_graph(),

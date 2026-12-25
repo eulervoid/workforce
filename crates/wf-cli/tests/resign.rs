@@ -194,11 +194,11 @@ fn the_export_of_a_fork_is_signed_again_as_one_workforce_with_its_local_data() {
     let first_item: TaskId = first.parse().unwrap();
     bare.create_agent_repository(
         &old_directory.join("repos").join(first_name),
-        &wf_vcs::item_branch(first_item),
+        &wf_vcs::task_branch(first_item),
         main,
     )
     .unwrap();
-    bare.ensure_item_branch(first_item, main).unwrap();
+    bare.ensure_task_branch(first_item, main).unwrap();
     std::fs::write(
         old_directory.join("repos").join(first_name).join("new.txt"),
         "uncommitted",
@@ -297,14 +297,14 @@ fn the_export_of_a_fork_is_signed_again_as_one_workforce_with_its_local_data() {
     assert_eq!(
         wf_vcs::agent_branch_head(
             &repository,
-            &wf_vcs::item_branch(new_first.parse().unwrap())
+            &wf_vcs::task_branch(new_first.parse().unwrap())
         ),
         Some(main)
     );
     let new_bare = wf_vcs::GitCli::open(&new_directory.join("git")).unwrap();
     assert_eq!(
         new_bare
-            .branch_head(&wf_vcs::item_branch(new_first.parse().unwrap()))
+            .branch_head(&wf_vcs::task_branch(new_first.parse().unwrap()))
             .unwrap(),
         main
     );
@@ -372,9 +372,9 @@ fn the_sessions_a_stopped_daemon_left_open_end_interrupted_with_the_commits_of_t
     let old_directory = workforce_directory(&sandbox, &workforce_id(&sandbox));
     let bare = wf_vcs::GitCli::open(&old_directory.join("git")).unwrap();
     let main = bare.branch_head("main").unwrap();
-    bare.ensure_item_branch(first, main).unwrap();
-    let agent = wf_vcs::item_repository(&old_directory, first);
-    let branch = wf_vcs::item_branch(first);
+    bare.ensure_task_branch(first, main).unwrap();
+    let agent = wf_vcs::task_repository(&old_directory, first);
+    let branch = wf_vcs::task_branch(first);
     bare.create_agent_repository(&agent, &branch, main).unwrap();
     // Committed after the daemon last copied the commits of the agent.
     std::fs::write(agent.join("work.txt"), "work").unwrap();
@@ -415,10 +415,10 @@ fn the_sessions_a_stopped_daemon_left_open_end_interrupted_with_the_commits_of_t
     let directory = workforce_directory(&sandbox, resigned["workforce"].as_str().unwrap());
     let bare = wf_vcs::GitCli::open(&directory.join("git")).unwrap();
     assert_eq!(
-        bare.branch_head(&wf_vcs::item_branch(new_first)).unwrap(),
+        bare.branch_head(&wf_vcs::task_branch(new_first)).unwrap(),
         head
     );
-    let agent = wf_vcs::item_repository(&directory, new_first);
+    let agent = wf_vcs::task_repository(&directory, new_first);
     assert_eq!(
         wf_vcs::testing::git_in(&agent, &["status", "--porcelain"]),
         "?? unfinished.txt"

@@ -42,7 +42,7 @@ pub struct DeciderRequest {
     #[serde(flatten)]
     pub header: HookHeader,
     pub workforce: String,
-    pub item: ItemContext,
+    pub item: TaskContext,
     pub session: String,
     pub agent: AgentContext,
     /// Where the session works.
@@ -71,7 +71,7 @@ impl Default for HookHeader {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ItemContext {
+pub struct TaskContext {
     pub id: String,
     pub title: String,
     pub state: String,
@@ -326,7 +326,7 @@ pub(crate) mod tests {
         DeciderRequest {
             header: HookHeader::default(),
             workforce: "w".into(),
-            item: ItemContext {
+            item: TaskContext {
                 id: "k3f7".into(),
                 title: "t".into(),
                 state: "active".into(),

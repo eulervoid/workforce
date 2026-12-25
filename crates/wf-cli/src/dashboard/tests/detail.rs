@@ -9,12 +9,12 @@ use wf_core::id::{SessionId, TaskId};
 fn a_long_item_shows_how_far_down_it_is_scrolled_and_keeps_off_the_right_edge() {
     let mut app = app();
     let spans = TaskId::from_bytes([2; 32]);
-    app.open_item(spans);
+    app.open_task(spans);
     let mut snapshot = snapshot();
     // A word too long for the pane, then twelve short lines.
     let mut text = format!("{}\n", "x".repeat(200));
     text.extend((1..=12).map(|line| format!("line {line}\n")));
-    snapshot.in_view = Some(item_in_view(spans, text, None));
+    snapshot.in_view = Some(task_in_view(spans, text, None));
     app.refresh(snapshot);
     // The body is on rows 4 to 6, its text 58 columns wide after the margin at the left: 16
     // lines, scrolled from 0 to 13.
@@ -46,7 +46,7 @@ fn a_long_item_shows_how_far_down_it_is_scrolled_and_keeps_off_the_right_edge() 
 fn a_line_as_wide_as_the_laid_out_item_stays_one_line() {
     let mut app = app();
     let spans = TaskId::from_bytes([2; 32]);
-    app.open_item(spans);
+    app.open_task(spans);
     screen(&mut app, 60, 10);
     // Words filling exactly the width the item is laid out for.
     let width = usize::from(app.detail_width());
@@ -54,7 +54,7 @@ fn a_line_as_wide_as_the_laid_out_item_stays_one_line() {
     full.truncate(full.len() - 1);
     full.push_str(&"x".repeat(width - full.len()));
     let mut snapshot = snapshot();
-    snapshot.in_view = Some(item_in_view(spans, format!("{full}\nnext\n"), None));
+    snapshot.in_view = Some(task_in_view(spans, format!("{full}\nnext\n"), None));
     app.refresh(snapshot);
     let body = Drawn::of(&mut app, 60, 10).lines()[4..=6].to_vec();
     assert_eq!(body[0].trim(), full, "{body:#?}");
@@ -65,7 +65,7 @@ fn a_line_as_wide_as_the_laid_out_item_stays_one_line() {
 fn rendered_markdown_is_laid_out_at_the_width_it_was_rendered_for() {
     let mut app = app();
     let spans = TaskId::from_bytes([2; 32]);
-    app.open_item(spans);
+    app.open_task(spans);
     screen(&mut app, 60, 10);
     // Bold words fill each line up to the width; their escape codes take no columns.
     let words = "**word** ".repeat(usize::from(app.detail_width()) / 5 * 2);
@@ -81,7 +81,7 @@ fn rendered_markdown_is_laid_out_at_the_width_it_was_rendered_for() {
         .map(|line| anstream::adapter::strip_str(line).to_string())
         .collect();
     let mut snapshot = snapshot();
-    snapshot.in_view = Some(item_in_view(spans, text, None));
+    snapshot.in_view = Some(task_in_view(spans, text, None));
     app.refresh(snapshot);
     let body = Drawn::of(&mut app, 60, 10).lines()[4..=5].to_vec();
     assert_eq!(body[0].trim(), rendered[0].trim(), "{body:#?}");
@@ -92,9 +92,9 @@ fn rendered_markdown_is_laid_out_at_the_width_it_was_rendered_for() {
 fn an_item_that_fits_shows_no_position() {
     let mut app = app();
     let spans = TaskId::from_bytes([2; 32]);
-    app.open_item(spans);
+    app.open_task(spans);
     let mut snapshot = snapshot();
-    snapshot.in_view = Some(item_in_view(spans, "line 1\nline 2\n".to_owned(), None));
+    snapshot.in_view = Some(task_in_view(spans, "line 1\nline 2\n".to_owned(), None));
     app.refresh(snapshot);
     let body = Drawn::of(&mut app, 60, 10).lines()[4..=6].join("\n");
     for position in ["Top", "Bot", "All", "%"] {
@@ -148,13 +148,13 @@ fn a_list_inside_a_step_lines_up_under_the_step_text() {
     let created = fixture.apply(&mut state, 0, 1_000, create_with_body("Steps", body));
     let id: TaskId = created.id().into();
     let mut app = app();
-    app.open_item(id);
+    app.open_task(id);
     screen(&mut app, 60, 20);
     let TaskEntry::Live(item) = state.task(id).unwrap() else {
         panic!()
     };
-    let text = crate::render::item_detail_for(
-        &crate::view::item_detail(
+    let text = crate::render::task_detail_for(
+        &crate::view::task_detail(
             &state,
             fixture.devices[0].key(),
             &state.dependency_graph(),
@@ -167,7 +167,7 @@ fn a_list_inside_a_step_lines_up_under_the_step_text() {
         crate::transcript::Format::Styled(crate::transcript::WideTables::Unwrapped),
     );
     let mut snapshot = snapshot();
-    snapshot.in_view = Some(item_in_view(id, text, None));
+    snapshot.in_view = Some(task_in_view(id, text, None));
     app.refresh(snapshot);
     let drawn = Drawn::of(&mut app, 60, 20);
     let lines = drawn.lines();
@@ -214,13 +214,13 @@ fn a_line_too_wide_for_the_view_continues_under_its_indent() {
         .receive(mention.clone(), wf_core::state::Trust::Untrusted)
         .unwrap();
     let mut app = app();
-    app.open_item(id);
+    app.open_task(id);
     screen(&mut app, 60, 60);
     let TaskEntry::Live(item) = state.task(id).unwrap() else {
         panic!()
     };
-    let text = crate::render::item_detail_for(
-        &crate::view::item_detail(
+    let text = crate::render::task_detail_for(
+        &crate::view::task_detail(
             &state,
             fixture.devices[0].key(),
             &state.dependency_graph(),
@@ -233,7 +233,7 @@ fn a_line_too_wide_for_the_view_continues_under_its_indent() {
         crate::transcript::Format::Styled(crate::transcript::WideTables::Unwrapped),
     );
     let mut snapshot = snapshot();
-    snapshot.in_view = Some(item_in_view(id, text, None));
+    snapshot.in_view = Some(task_in_view(id, text, None));
     app.refresh(snapshot);
     let lines: Vec<Vec<char>> = Drawn::of(&mut app, 60, 60)
         .lines()

@@ -555,7 +555,7 @@ impl App {
             }) => true,
             Some(
                 Prompt::Filter {
-                    list: Filtered::Items,
+                    list: Filtered::Tasks,
                     ..
                 }
                 | Prompt::Answer { .. }

@@ -2,7 +2,7 @@
 
 use super::support::*;
 use crate::dashboard::app::{AgentRow, Effect, Prompt, Tab, Wheel};
-use crate::dashboard::snapshot::{Detail, ItemListing};
+use crate::dashboard::snapshot::{Detail, TaskListing};
 use ratatui::crossterm::event::KeyCode;
 use wf_core::id::{SessionId, TaskId};
 
@@ -112,7 +112,7 @@ fn the_list_behind_an_open_detail_takes_no_keys() {
     press(&mut app, KeyCode::Right);
     assert!(matches!(
         app.path()[..],
-        [Detail::Item(_), Detail::Session(_), Detail::Diff(_)]
+        [Detail::Task(_), Detail::Session(_), Detail::Diff(_)]
     ));
     press(&mut app, KeyCode::Esc);
     press(&mut app, KeyCode::Esc);
@@ -128,15 +128,15 @@ fn the_list_behind_an_open_detail_takes_no_keys() {
     press(&mut app, KeyCode::Char('F'));
     press(&mut app, KeyCode::Char('/'));
     assert_eq!(
-        item_listing(&app),
-        Some(ItemListing {
+        task_listing(&app),
+        Some(TaskListing {
             grouping: crate::cli::TaskGrouping::State,
             order: crate::cli::TaskOrder::Priority,
             search: None,
         })
     );
     assert!(app.prompt.is_none());
-    assert_eq!(app.item_groups().len(), with_items().items.len());
+    assert_eq!(app.task_groups().len(), with_items().items.len());
     press(&mut app, KeyCode::Char('?'));
     assert!(matches!(app.prompt, Some(Prompt::Keys { .. })));
     press(&mut app, KeyCode::Esc);
@@ -198,11 +198,11 @@ fn a_click_on_an_entry_selects_it_and_a_second_opens_it() {
     // A click on the selection opens it, as enter would.
     let (_, row) = find(&mut app, 60, 11, "Parse config lazily");
     app.click(20, row);
-    assert_eq!(app.wanted().detail, Some(Detail::Item(parse)));
+    assert_eq!(app.wanted().detail, Some(Detail::Task(parse)));
     // With the detail in place of the list, the click lands in the detail.
     screen(&mut app, 60, 11);
     app.click(20, row);
-    assert_eq!(app.path(), vec![Detail::Item(parse)]);
+    assert_eq!(app.path(), vec![Detail::Task(parse)]);
     press(&mut app, KeyCode::Esc);
     press(&mut app, KeyCode::Char('g'));
     assert_eq!(selected_item(&app), Some(dashboard));

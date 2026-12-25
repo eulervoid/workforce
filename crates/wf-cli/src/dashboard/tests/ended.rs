@@ -61,7 +61,7 @@ fn an_open_session_that_ends_says_so_and_offers_the_session_its_item_goes_on_in(
     assert_eq!(app.wanted().detail, Some(Detail::Session(next.id)));
     // In place of the one that ended: esc goes back to the item.
     press(&mut app, KeyCode::Esc);
-    assert_eq!(app.wanted().detail, Some(Detail::Item(coder.item)));
+    assert_eq!(app.wanted().detail, Some(Detail::Task(coder.item)));
 }
 
 #[test]
@@ -69,9 +69,9 @@ fn the_next_session_takes_the_place_of_the_ended_one_opened_from_its_item() {
     let mut app = app();
     let coder = app.snapshot.working[0].clone();
     let parse = coder.item;
-    app.open_item(parse);
+    app.open_task(parse);
     let mut snapshot = snapshot();
-    snapshot.in_view = Some(item_in_view(parse, "Parse\n".to_owned(), Some(coder.id)));
+    snapshot.in_view = Some(task_in_view(parse, "Parse\n".to_owned(), Some(coder.id)));
     app.refresh(snapshot);
     press(&mut app, KeyCode::Enter);
     assert_eq!(app.wanted().detail, Some(Detail::Session(coder.id)));
@@ -82,7 +82,7 @@ fn the_next_session_takes_the_place_of_the_ended_one_opened_from_its_item() {
     app.click(column, row);
     assert_eq!(app.wanted().detail, Some(Detail::Session(next.id)));
     press(&mut app, KeyCode::Esc);
-    assert_eq!(app.wanted().detail, Some(Detail::Item(parse)));
+    assert_eq!(app.wanted().detail, Some(Detail::Task(parse)));
 }
 
 #[test]
@@ -145,7 +145,7 @@ fn a_session_kept_beside_the_list_gives_way_when_its_row_is_gone() {
     // The selection moved to the row now where the coder's was, and its detail is beside it.
     assert_eq!(app.now.selection.get(), Some(&NowRow::Session(reviewer)));
     assert!(app.stack().is_empty());
-    assert_eq!(app.wanted().detail, Some(Detail::Item(archive)));
+    assert_eq!(app.wanted().detail, Some(Detail::Task(archive)));
 }
 
 #[test]

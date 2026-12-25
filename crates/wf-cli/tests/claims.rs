@@ -301,7 +301,7 @@ impl Device {
 
     /// Waits until the agent working on `item` here has made its commit.
     async fn committed(&self, workforce: WorkforceId, item: TaskId) {
-        let repository = wf_vcs::item_repository(
+        let repository = wf_vcs::task_repository(
             &DataDir::new(self.directory.path().to_path_buf()).workforce(&workforce),
             item,
         );

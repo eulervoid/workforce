@@ -5,7 +5,7 @@
 use std::error::Error;
 
 use serde::{Deserialize, Serialize};
-use wf_core::claims::ItemClaimed;
+use wf_core::claims::TaskClaimed;
 use wf_core::graph::Blocked;
 use wf_core::remedy::{Advised, Remedy};
 use wf_core::resign::ResignError;
@@ -108,7 +108,7 @@ fn own_remedy(error: &(dyn Error + 'static)) -> Option<Remedy> {
         .or_else(|| of(error, PolicyViolation::remedy))
         .or_else(|| of(error, NotReviewable::remedy))
         .or_else(|| of(error, Blocked::remedy))
-        .or_else(|| of(error, |claimed: &ItemClaimed| Some(claimed.remedy())))
+        .or_else(|| of(error, |claimed: &TaskClaimed| Some(claimed.remedy())))
         .or_else(|| of(error, ResignError::remedy))
         .or_else(|| of(error, VcsError::remedy))
         .or_else(|| of(error, ForgeError::remedy))

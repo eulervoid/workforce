@@ -297,7 +297,7 @@ fn without_a_claim_the_branch_is_at_the_head_named_last_not_that_of_the_session_
     scene.apply(end_session(newer, EndReason::Released));
 
     assert_eq!(scene.state.work_head(item), Some(commit(2)));
-    let heads = &scene.state.item_heads()[0];
+    let heads = &scene.state.task_heads()[0];
     assert_eq!(heads.holder.map(|head| head.session), Some(older));
     assert_eq!(
         heads
@@ -320,7 +320,7 @@ fn the_branch_is_at_the_head_of_the_session_holding_the_claim_and_the_others_are
     let second = scene.start(item, SessionRole::Work);
     scene.comment_naming(second, item, commit(2));
 
-    let heads = scene.state.item_heads();
+    let heads = scene.state.task_heads();
     let [heads] = heads.as_slice() else {
         panic!("one item: {heads:?}");
     };
@@ -332,7 +332,7 @@ fn the_branch_is_at_the_head_of_the_session_holding_the_claim_and_the_others_are
 
     // Once the holder is gone the latest named head is the branch, and nothing is apart.
     scene.apply(end_session(first, EndReason::Released));
-    let heads = &scene.state.item_heads()[0];
+    let heads = &scene.state.task_heads()[0];
     assert_eq!(heads.holder.map(|head| head.commit), Some(commit(2)));
     assert_eq!(
         heads
@@ -349,7 +349,7 @@ fn a_finished_item_says_so() {
     let mut scene = Scene::new();
     let item = scene.item();
     scene.apply(moved(item, TaskState::Cancelled));
-    assert!(scene.state.item_heads()[0].finished);
+    assert!(scene.state.task_heads()[0].finished);
 }
 
 #[test]
@@ -360,15 +360,15 @@ fn an_item_whose_head_is_merged_is_finished_before_it_is_moved_to_done() {
     scene.comment_naming(session, item, commit(1));
     scene.apply(submit_session(session, commit(1)));
     scene.apply(moved(item, TaskState::Review));
-    assert!(!scene.state.item_heads()[0].finished);
+    assert!(!scene.state.task_heads()[0].finished);
     scene.apply(merged(item, commit(1), commit(2)));
-    assert!(scene.state.item_heads()[0].finished);
+    assert!(scene.state.task_heads()[0].finished);
 
     // Work after the merge has a head of its own, which is not merged.
     scene.apply(moved(item, TaskState::Open));
     let again = scene.start(item, SessionRole::Work);
     scene.comment_naming(again, item, commit(3));
-    assert!(!scene.state.item_heads()[0].finished);
+    assert!(!scene.state.task_heads()[0].finished);
 }
 
 /// Sources that keep the work of one session apart.

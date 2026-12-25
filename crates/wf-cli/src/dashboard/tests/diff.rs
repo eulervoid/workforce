@@ -10,7 +10,7 @@ use wf_core::id::{HashId, SessionId, TaskId};
 fn the_diff_says_when_the_agent_has_not_made_any_commits_or_they_change_no_files() {
     let mut app = diff_app();
     let pane = app.diff_on_top_mut().unwrap();
-    pane.read(Ok(crate::dashboard::diff::ItemWork {
+    pane.read(Ok(crate::dashboard::diff::TaskWork {
         commit: work_commit(),
         changes: crate::dashboard::diff::Changes::NoCommits,
         uncommitted: None,
@@ -21,7 +21,7 @@ fn the_diff_says_when_the_agent_has_not_made_any_commits_or_they_change_no_files
         "{screen_text}"
     );
     let pane = app.diff_on_top_mut().unwrap();
-    pane.read(Ok(crate::dashboard::diff::ItemWork {
+    pane.read(Ok(crate::dashboard::diff::TaskWork {
         commit: work_commit(),
         changes: crate::dashboard::diff::Changes::Files(Vec::new()),
         uncommitted: None,
@@ -38,7 +38,7 @@ fn the_diff_says_once_that_there_are_no_commits_when_nothing_is_uncommitted_eith
     let mut app = diff_app();
     app.diff_on_top_mut()
         .unwrap()
-        .read(Ok(crate::dashboard::diff::ItemWork {
+        .read(Ok(crate::dashboard::diff::TaskWork {
             commit: work_commit(),
             changes: crate::dashboard::diff::Changes::NoCommits,
             uncommitted: Some(crate::dashboard::diff::UncommittedFiles {
@@ -116,7 +116,7 @@ fn the_cursor_moves_over_files_and_lines_and_enter_folds_a_file() {
     assert!(cursor_line(&mut app).contains("Indented."));
     // `i` goes to the item, `D` back to the diff.
     press(&mut app, KeyCode::Char('i'));
-    assert!(matches!(app.path().last(), Some(Detail::Item(_))));
+    assert!(matches!(app.path().last(), Some(Detail::Task(_))));
     press(&mut app, KeyCode::Char('D'));
     assert!(matches!(app.path().last(), Some(Detail::Diff(_))));
     assert_eq!(
@@ -131,7 +131,7 @@ fn the_cursor_moves_over_files_and_lines_and_enter_folds_a_file() {
 fn i_in_a_diff_opened_from_the_list_replaces_it_with_its_item() {
     let mut app = diff_app();
     press(&mut app, KeyCode::Char('i'));
-    assert_eq!(app.path(), [Detail::Item(TaskId::from_bytes([3; 32]))]);
+    assert_eq!(app.path(), [Detail::Task(TaskId::from_bytes([3; 32]))]);
 }
 
 #[test]
@@ -141,7 +141,7 @@ fn i_in_a_diff_or_session_opened_from_its_item_goes_back_to_the_item() {
     let parse = TaskId::from_bytes([1; 32]);
     let coder = SessionId::from_bytes([11; 32]);
     let mut snapshot = with_items();
-    snapshot.in_view = Some(item_in_view(
+    snapshot.in_view = Some(task_in_view(
         parse,
         (1..=40)
             .map(|line| format!("line {line}\n"))
@@ -155,9 +155,9 @@ fn i_in_a_diff_or_session_opened_from_its_item_goes_back_to_the_item() {
     press(&mut app, KeyCode::Char('j'));
     let item_scrolled = screen(&mut app, 60, 24);
     press(&mut app, KeyCode::Enter);
-    assert_eq!(app.path(), [Detail::Item(parse), Detail::Session(coder)]);
+    assert_eq!(app.path(), [Detail::Task(parse), Detail::Session(coder)]);
     press(&mut app, KeyCode::Char('i'));
-    assert_eq!(app.path(), [Detail::Item(parse)]);
+    assert_eq!(app.path(), [Detail::Task(parse)]);
     assert_eq!(
         screen(&mut app, 60, 24),
         item_scrolled,
@@ -165,9 +165,9 @@ fn i_in_a_diff_or_session_opened_from_its_item_goes_back_to_the_item() {
     );
     // The diff, opened from the item.
     press(&mut app, KeyCode::Char('D'));
-    assert_eq!(app.path(), [Detail::Item(parse), Detail::Diff(parse)]);
+    assert_eq!(app.path(), [Detail::Task(parse), Detail::Diff(parse)]);
     press(&mut app, KeyCode::Char('i'));
-    assert_eq!(app.path(), [Detail::Item(parse)]);
+    assert_eq!(app.path(), [Detail::Task(parse)]);
 }
 
 #[test]
@@ -176,7 +176,7 @@ fn i_in_a_diff_below_an_item_and_its_session_goes_back_to_the_item() {
     press(&mut app, KeyCode::Char('2'));
     let parse = TaskId::from_bytes([1; 32]);
     let mut snapshot = with_items();
-    snapshot.in_view = Some(item_in_view(
+    snapshot.in_view = Some(task_in_view(
         parse,
         String::new(),
         Some(SessionId::from_bytes([11; 32])),
@@ -192,10 +192,10 @@ fn i_in_a_diff_below_an_item_and_its_session_goes_back_to_the_item() {
     press(&mut app, KeyCode::Char('l'));
     assert!(matches!(
         app.path()[..],
-        [Detail::Item(_), Detail::Session(_), Detail::Diff(_)]
+        [Detail::Task(_), Detail::Session(_), Detail::Diff(_)]
     ));
     press(&mut app, KeyCode::Char('i'));
-    assert_eq!(app.path(), [Detail::Item(parse)]);
+    assert_eq!(app.path(), [Detail::Task(parse)]);
 }
 
 #[test]
@@ -215,7 +215,7 @@ fn i_in_a_diff_opened_from_a_session_replaces_it_with_the_item() {
     press(&mut app, KeyCode::Char('i'));
     assert!(matches!(
         app.path()[..],
-        [Detail::Session(_), Detail::Item(_)]
+        [Detail::Session(_), Detail::Task(_)]
     ));
 }
 
@@ -423,12 +423,12 @@ fn a_click_on_drop_in_a_diff_drops_the_draft_instead_of_denying() {
 fn without_a_review_a_comment_on_lines_is_posted_at_once() {
     let mut app = app();
     let parse = TaskId::from_bytes([1; 32]);
-    app.open_item(parse);
+    app.open_task(parse);
     press(&mut app, KeyCode::Char('l'));
     assert_eq!(app.wanted().detail, Some(Detail::Diff(parse)));
     app.diff_on_top_mut()
         .unwrap()
-        .read(Ok(crate::dashboard::diff::ItemWork {
+        .read(Ok(crate::dashboard::diff::TaskWork {
             commit: work_commit(),
             changes: crate::dashboard::diff::Changes::Files(wf_vcs::diff::parse(DIFF)),
             uncommitted: None,
@@ -505,7 +505,7 @@ fn a_diff_read_from_another_device_says_where_and_keeps_the_last_one_while_it_do
     let mut app = diff_app();
     let now_ms = app.snapshot.now_ms;
     let pane = app.diff_on_top_mut().unwrap();
-    let work = crate::dashboard::diff::ItemWork {
+    let work = crate::dashboard::diff::TaskWork {
         commit: work_commit(),
         changes: crate::dashboard::diff::Changes::Files(wf_vcs::diff::parse(DIFF)),
         uncommitted: None,
@@ -581,7 +581,7 @@ fn uncommitted() -> crate::dashboard::diff::UncommittedFiles {
 fn the_uncommitted_part_is_a_section_after_the_committed_files_where_no_comment_is_written() {
     let mut app = diff_app();
     let pane = app.diff_on_top_mut().unwrap();
-    pane.read(Ok(crate::dashboard::diff::ItemWork {
+    pane.read(Ok(crate::dashboard::diff::TaskWork {
         commit: work_commit(),
         changes: crate::dashboard::diff::Changes::Files(wf_vcs::diff::parse(DIFF)),
         uncommitted: Some(uncommitted()),
@@ -617,7 +617,7 @@ fn the_uncommitted_part_is_a_section_after_the_committed_files_where_no_comment_
 
     // Once the agent repository is gone only the commits are left.
     let pane = app.diff_on_top_mut().unwrap();
-    pane.read(Ok(crate::dashboard::diff::ItemWork {
+    pane.read(Ok(crate::dashboard::diff::TaskWork {
         commit: work_commit(),
         changes: crate::dashboard::diff::Changes::Files(wf_vcs::diff::parse(DIFF)),
         uncommitted: None,
@@ -630,7 +630,7 @@ fn the_uncommitted_part_is_a_section_after_the_committed_files_where_no_comment_
 fn the_pane_says_the_agent_made_no_commits_while_it_shows_the_uncommitted_part() {
     let mut app = diff_app();
     let pane = app.diff_on_top_mut().unwrap();
-    pane.read(Ok(crate::dashboard::diff::ItemWork {
+    pane.read(Ok(crate::dashboard::diff::TaskWork {
         commit: work_commit(),
         changes: crate::dashboard::diff::Changes::NoCommits,
         uncommitted: Some(uncommitted()),

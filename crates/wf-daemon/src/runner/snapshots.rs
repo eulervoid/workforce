@@ -243,7 +243,7 @@ impl Daemon {
             let git = GitCli::open(&wf_vcs::bare_repository(&workforce_directory)).ok();
             let head = git
                 .as_ref()
-                .and_then(|git| git.branch_head(&wf_vcs::item_branch(item)).ok());
+                .and_then(|git| git.branch_head(&wf_vcs::task_branch(item)).ok());
             let base = match (&git, head, &target) {
                 (Some(git), Some(head), Some(target)) => git
                     .branch_head(target)

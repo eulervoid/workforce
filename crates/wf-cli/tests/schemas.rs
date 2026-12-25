@@ -108,11 +108,11 @@ fn item_lists() {
         .tasks()
         .map(|view| view::summary(state, &graph, view))
         .collect();
-    insta::assert_json_snapshot!("item_list", Envelope::new(&all));
+    insta::assert_json_snapshot!("task_list", Envelope::new(&all));
 }
 
 #[test]
-fn item_search() {
+fn task_search() {
     let scenario = scenario();
     let state = &scenario.state;
     let events: Vec<_> = scenario.events.values().cloned().collect();
@@ -131,7 +131,7 @@ fn item_search() {
         .map(|hit| view::search_hit_view(state, &graph, hit))
         .collect();
     assert_eq!(found.len(), 1);
-    insta::assert_json_snapshot!("item_search", Envelope::new(&found));
+    insta::assert_json_snapshot!("task_search", Envelope::new(&found));
 }
 
 #[test]
@@ -142,7 +142,7 @@ fn live_item_detail() {
         panic!()
     };
     let events: Vec<_> = scenario.events.values().cloned().collect();
-    let detail = view::item_detail(
+    let detail = view::task_detail(
         state,
         scenario.device,
         &state.dependency_graph(),
@@ -151,7 +151,7 @@ fn live_item_detail() {
         &events,
         0,
     );
-    insta::assert_json_snapshot!("item_detail", Envelope::new(&detail));
+    insta::assert_json_snapshot!("task_detail", Envelope::new(&detail));
 }
 
 #[test]
@@ -162,7 +162,7 @@ fn dependency_detail_shows_backlinks_and_dependents() {
         panic!()
     };
     let events: Vec<_> = scenario.events.values().cloned().collect();
-    let detail = view::item_detail(
+    let detail = view::task_detail(
         state,
         scenario.device,
         &state.dependency_graph(),
@@ -249,7 +249,7 @@ fn a_pull_request_at_the_origin() {
     let TaskEntry::Live(item) = state.task(task).unwrap() else {
         panic!()
     };
-    let mut detail = view::item_detail(
+    let mut detail = view::task_detail(
         &state,
         fixture.devices[0].key(),
         &state.dependency_graph(),

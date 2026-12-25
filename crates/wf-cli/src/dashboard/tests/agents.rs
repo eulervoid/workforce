@@ -115,7 +115,7 @@ fn top_of_detail(app: &mut App, width: u16) -> String {
 
 /// `snapshot` with the item `id` in view, forty lines long.
 fn with_long_item(mut snapshot: Snapshot, id: TaskId) -> Snapshot {
-    snapshot.in_view = Some(item_in_view(
+    snapshot.in_view = Some(task_in_view(
         id,
         (1..=40)
             .map(|line| format!("line {line}\n"))
@@ -130,8 +130,8 @@ fn the_wheel_moves_what_is_under_the_pointer() {
     let mut app = app();
     app.resize(130, 24);
     let dashboard = TaskId::from_bytes([4; 32]);
-    let item = Detail::Item(dashboard);
-    let blocked = Detail::Item(TaskId::from_bytes([5; 32]));
+    let item = Detail::Task(dashboard);
+    let blocked = Detail::Task(TaskId::from_bytes([5; 32]));
     // Over the detail beside the list, the wheel scrolls it and leaves the keys with the list.
     // The coder's permission request is selected, beside it the coder's item.
     let parse = app.snapshot.working[0].item;

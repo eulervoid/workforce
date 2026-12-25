@@ -527,7 +527,7 @@ fn open_change_requests(state: &State, item: &Task, sources: &impl Sources) -> V
 fn diverged(state: &State, item: &Task, sources: &impl Sources) -> Vec<Diverged> {
     // What the branch holds is not set apart from it, whatever a ref left over says.
     let branch = state
-        .item_heads()
+        .task_heads()
         .into_iter()
         .find(|heads| heads.item == item.id())
         .and_then(|heads| heads.holder);

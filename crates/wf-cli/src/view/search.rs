@@ -4,12 +4,12 @@ use wf_core::id::CommentId;
 use wf_core::search::{Hit, Match, MatchedField};
 use wf_core::state::State;
 
-use super::{ActorView, ItemSummary, actor_view, summary};
+use super::{ActorView, TaskSummary, actor_view, summary};
 
 /// An item found by `wf task search`, with where the words occur in it.
 #[derive(Clone, Serialize)]
 pub struct SearchHitView {
-    pub item: ItemSummary,
+    pub item: TaskSummary,
     /// Empty when only the item's id matched.
     pub matches: Vec<MatchView>,
 }

@@ -14,7 +14,7 @@ use super::chrome::SEPARATOR;
 use super::{KeysAt, Themed, accent, clear, draw_position, highlight, themed};
 use crate::dashboard::app::{
     App, Choice, DrawnOptions, Found, HeldBy, ModelInput, ModelRow, Models, OWN_CHOICE, Prompt,
-    Scroll, Set, SetInput, Starter, Tab, Written, items_filter,
+    Scroll, Set, SetInput, Starter, Tab, Written, tasks_filter,
 };
 use crate::dashboard::hint::HELP;
 use crate::render;
@@ -508,7 +508,7 @@ pub(super) fn draw_prompt(frame: &mut Frame, app: &App, prompt: &Prompt, area: R
     };
     // What the filter searches as it is typed, and how many entries pass it.
     let searched: &[&str] = match app.tab {
-        Tab::Tasks => match items_filter(&app.items.filter).0 {
+        Tab::Tasks => match tasks_filter(&app.items.filter).0 {
             SearchedText::Title => &["titles and ids", "// full text"],
             SearchedText::FullText => &["full text"],
         },

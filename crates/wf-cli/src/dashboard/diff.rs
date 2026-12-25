@@ -17,7 +17,7 @@ use super::app::FirstRow;
 
 /// The work of an item as git read it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ItemWork {
+pub struct TaskWork {
     /// The commit whose files the diff shows: the head of the item's branch, or once merged,
     /// the merge.
     pub commit: CommitId,
@@ -159,7 +159,7 @@ pub struct DeviceReading {
 #[derive(Clone, Debug)]
 pub struct DiffPane {
     /// The work as last read, or why it could not be; `None` until it is read.
-    work: Option<Result<ItemWork, String>>,
+    work: Option<Result<TaskWork, String>>,
     /// The device `work` was read from; `None` when it was read here.
     device: Option<DeviceReading>,
     /// The row the cursor is on.
@@ -220,7 +220,7 @@ impl DiffPane {
     }
 
     /// The work as last read, or why it could not be; `None` until it is read.
-    pub fn work(&self) -> Option<&Result<ItemWork, String>> {
+    pub fn work(&self) -> Option<&Result<TaskWork, String>> {
         self.work.as_ref()
     }
 
@@ -288,7 +288,7 @@ impl DiffPane {
 
     /// Takes in the work as read again. The cursor stays on its row, as near as there is one.
     /// A selection is of lines that may be gone.
-    pub fn read(&mut self, work: Result<ItemWork, String>) {
+    pub fn read(&mut self, work: Result<TaskWork, String>) {
         if self.device.is_none() && self.work.as_ref() == Some(&work) {
             return;
         }
@@ -297,7 +297,7 @@ impl DiffPane {
     }
 
     /// Takes in the work as `device` showed it at `now_ms`.
-    pub fn read_from_device(&mut self, device: DeviceKey, work: ItemWork, now_ms: u64) {
+    pub fn read_from_device(&mut self, device: DeviceKey, work: TaskWork, now_ms: u64) {
         self.take_in(Ok(work));
         self.device = Some(DeviceReading {
             device,
@@ -336,7 +336,7 @@ impl DiffPane {
         self.device.as_ref()
     }
 
-    fn take_in(&mut self, work: Result<ItemWork, String>) {
+    fn take_in(&mut self, work: Result<TaskWork, String>) {
         // Rows of the uncommitted part come last, so a selection and a press in the commits
         // stay as they are while only the uncommitted files move.
         let same_commits = match (&self.work, &work) {
@@ -359,11 +359,11 @@ impl DiffPane {
     /// The files the commits of the work change.
     pub fn files(&self) -> &[FileDiff] {
         match &self.work {
-            Some(Ok(ItemWork {
+            Some(Ok(TaskWork {
                 changes: Changes::Files(files),
                 ..
             })) => files,
-            Some(Ok(ItemWork {
+            Some(Ok(TaskWork {
                 changes: Changes::NoCommits,
                 ..
             }))
@@ -375,11 +375,11 @@ impl DiffPane {
     /// The files changed in the agent repository since the head; none while it was not read.
     pub fn uncommitted_files(&self) -> &[FileDiff] {
         match &self.work {
-            Some(Ok(ItemWork {
+            Some(Ok(TaskWork {
                 uncommitted: Some(uncommitted),
                 ..
             })) => &uncommitted.files,
-            Some(Ok(ItemWork {
+            Some(Ok(TaskWork {
                 uncommitted: None, ..
             }))
             | Some(Err(_))
@@ -417,7 +417,7 @@ impl DiffPane {
     pub fn has_uncommitted_part(&self) -> bool {
         matches!(
             &self.work,
-            Some(Ok(ItemWork {
+            Some(Ok(TaskWork {
                 uncommitted: Some(_),
                 ..
             }))

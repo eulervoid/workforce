@@ -9,7 +9,7 @@ use wf_core::id::{HashId, SessionId, TaskId, WorkforceId};
 use wf_core::item::TaskEntry;
 use wf_core::session::{MachineFault, SessionRole};
 use wf_core::state::State;
-use wf_vcs::{item_repository, remove_agent_repository, repositories};
+use wf_vcs::{remove_agent_repository, repositories, task_repository};
 
 use super::blocking;
 use crate::{Daemon, Loaded, caches};
@@ -69,7 +69,7 @@ impl Daemon {
         for view in state.tasks() {
             match view {
                 TaskEntry::Live(item) if !item.state().is_terminal() => {
-                    kept.insert(item_repository(&workforce_directory, item.id()));
+                    kept.insert(task_repository(&workforce_directory, item.id()));
                 }
                 TaskEntry::Live(_) | TaskEntry::Archived(_) => {}
             }

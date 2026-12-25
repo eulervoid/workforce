@@ -18,13 +18,13 @@ fn the_part_with_the_keys_has_the_accent_and_the_other_the_dimmed_accent() {
     }
     let mut snapshot = snapshot();
     let spans = snapshot.working[1].item;
-    snapshot.in_view = Some(item_in_view(spans, "Spans\n".to_owned(), Some(blocked)));
+    snapshot.in_view = Some(task_in_view(spans, "Spans\n".to_owned(), Some(blocked)));
     app.refresh(snapshot.clone());
     // The parked coder is selected on line 9; the breadcrumb is on line 3, right of the list.
     let row = 9;
     let (crumb_x, crumb_y) = find(&mut app, 130, 14, &format!("▐#{}", HashId::short(&spans)));
     let crumb_x = crumb_x + 1;
-    assert_eq!(app.wanted().detail, Some(Detail::Item(spans)));
+    assert_eq!(app.wanted().detail, Some(Detail::Task(spans)));
     assert_eq!(Drawn::of(&mut app, 130, 14).bg_at(30, row), Some(accent()));
     assert_eq!(
         Drawn::of(&mut app, 130, 14).bg_at(crumb_x, crumb_y),

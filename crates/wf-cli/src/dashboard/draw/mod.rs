@@ -20,7 +20,7 @@ use self::chrome::{
 };
 use self::detail::{draw_detail, draw_log, draw_notice};
 use self::lists::{
-    ListLines, agents_lines, draw_indicator, draw_list, items_lines, now_lines, row,
+    ListLines, agents_lines, draw_indicator, draw_list, now_lines, row, tasks_lines,
 };
 use self::popups::{draw_choice, draw_keys, draw_models, draw_prompt, draw_set};
 use crate::dashboard::app::{App, Clickable, Drawn, DrawnDetail, Hovered, Prompt, STRIP, Tab};
@@ -335,7 +335,7 @@ pub(super) fn draw_all(frame: &mut Frame, app: &App) -> Drawn {
 pub(super) fn draw_body(frame: &mut Frame, app: &App, area: Rect) -> Drawn {
     match app.tab {
         Tab::Now => draw_split(frame, app, area, now_lines),
-        Tab::Tasks => draw_split(frame, app, area, items_lines),
+        Tab::Tasks => draw_split(frame, app, area, tasks_lines),
         Tab::Log => {
             let mut drawn = Drawn::default();
             match app.on_screen() {

@@ -8,7 +8,7 @@ use crate::dashboard::act;
 use crate::dashboard::app::{App, BundleField, Effect, ItemRow, NowRow, Prompt};
 use crate::dashboard::snapshot::{Detail, InView, Snapshot, Sources};
 use crate::theme;
-use crate::view::{BundleRefView, BundleSummary, ItemGroup, ItemSummary, ProgressView, StepsView};
+use crate::view::{BundleRefView, BundleSummary, ProgressView, StepsView, TaskGroup, TaskSummary};
 use ratatui::crossterm::event::KeyCode;
 use ratatui::style::{Color, Style};
 use wf_core::event::{
@@ -54,8 +54,8 @@ fn bundle(
     }
 }
 
-fn in_bundle(task: ItemSummary, bundle: &BundleSummary) -> ItemSummary {
-    ItemSummary {
+fn in_bundle(task: TaskSummary, bundle: &BundleSummary) -> TaskSummary {
+    TaskSummary {
         bundle: Some(BundleRefView {
             id: bundle.id,
             title: bundle.title.clone(),
@@ -85,26 +85,26 @@ fn with_bundles() -> Snapshot {
     );
     let empty = bundle(42, "Empty", BundleState::Open, None, &[]);
     let mut snapshot = snapshot();
-    snapshot.items = vec![ItemGroup {
+    snapshot.items = vec![TaskGroup {
         group: "unused while grouped by bundle".to_owned(),
         items: vec![
-            ItemSummary {
+            TaskSummary {
                 priority: Some(Priority::P1),
                 readiness: Some(Readiness::Ready),
                 ..in_bundle(item_row(4, "Dashboard", ShownState::Open), &principals)
             },
-            ItemSummary {
+            TaskSummary {
                 readiness: Some(Readiness::Blocked),
                 ..in_bundle(
                     item_row(5, "Session subscription", ShownState::Open),
                     &principals,
                 )
             },
-            ItemSummary {
+            TaskSummary {
                 readiness: Some(Readiness::Held(HeldBy::Bundle(later.id))),
                 ..in_bundle(item_row(6, "Write the plan", ShownState::Open), &later)
             },
-            ItemSummary {
+            TaskSummary {
                 readiness: Some(Readiness::Ready),
                 ..item_row(7, "Loose task", ShownState::Open)
             },
@@ -120,7 +120,7 @@ fn bundles_app() -> App {
     press(&mut app, KeyCode::Char('2'));
     press(&mut app, KeyCode::Char('o'));
     assert_eq!(
-        item_listing(&app).map(|listing| listing.grouping),
+        task_listing(&app).map(|listing| listing.grouping),
         Some(TaskGrouping::Bundle)
     );
     app.refresh(with_bundles());
@@ -305,11 +305,11 @@ fn space_marks_tasks_and_passes_over_bundles() {
     let mut app = bundles_app();
     // The cursor starts on the first bundle, which is not marked.
     press(&mut app, KeyCode::Char(' '));
-    assert!(app.marked_items().is_empty());
+    assert!(app.marked_tasks().is_empty());
     press(&mut app, KeyCode::Char('J'));
     press(&mut app, KeyCode::Char('J'));
     press(&mut app, KeyCode::Char('J'));
-    assert_eq!(app.marked_items(), vec![task_id(4), task_id(5)]);
+    assert_eq!(app.marked_tasks(), vec![task_id(4), task_id(5)]);
 }
 
 /// A workforce with the bundle `Several principals`, open at `P2`, and the task `Member
@@ -751,7 +751,7 @@ fn with_bundles_by_state() -> Snapshot {
         ),
         in_bundle(item_row(9, "Install script", ShownState::Done), &shipped),
     ];
-    let group = |group: &str, items| ItemGroup {
+    let group = |group: &str, items| TaskGroup {
         group: group.to_owned(),
         items,
     };
@@ -867,7 +867,7 @@ fn b_does_nothing_while_the_rows_are_grouped_by_bundle() {
     press(&mut app, KeyCode::Char('B'));
     assert_eq!(screen(&mut app, 100, 20), before);
     // Nor does it show once they are grouped otherwise.
-    while item_listing(&app).map(|listing| listing.grouping) != Some(TaskGrouping::State) {
+    while task_listing(&app).map(|listing| listing.grouping) != Some(TaskGrouping::State) {
         press(&mut app, KeyCode::Char('o'));
     }
     app.refresh(with_bundles_by_state());
@@ -982,12 +982,12 @@ fn hiding_finished_tasks_unmarks_them() {
     for _ in 0..5 {
         press(&mut app, KeyCode::Char('J'));
     }
-    assert_eq!(app.marked_items().len(), 6);
+    assert_eq!(app.marked_tasks().len(), 6);
     press(&mut app, KeyCode::Char('.'));
     let unfinished = [4, 5, 6, 7].map(task_id);
-    assert_eq!(app.marked_items(), unfinished);
+    assert_eq!(app.marked_tasks(), unfinished);
     press(&mut app, KeyCode::Char('.'));
-    assert_eq!(app.marked_items(), unfinished);
+    assert_eq!(app.marked_tasks(), unfinished);
 }
 
 #[test]

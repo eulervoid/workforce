@@ -281,7 +281,7 @@ pub enum PolicyViolation {
     #[error("a session cannot end another session")]
     SessionEndsAnother,
     #[error("a session cannot move its own item to `done`; it submits the work instead")]
-    SessionFinishesItsItem,
+    SessionFinishesItsTask,
     #[error(
         "#{} is held by the live work session {}, so it cannot be opened until that session ends",
         .item.short(),
@@ -408,7 +408,7 @@ impl PolicyViolation {
             | Self::SessionNotLive(_)
             | Self::AgentCannotWrite(_)
             | Self::SessionEndsAnother
-            | Self::SessionFinishesItsItem
+            | Self::SessionFinishesItsTask
             | Self::NotTheReviewer
             | Self::NotInReview(_)
             | Self::PrincipalCannotEscalate
@@ -1493,7 +1493,7 @@ impl State {
             }
             EventBody::TaskMoved(moved) => {
                 if moved.to == TaskState::Done && moved.task == folded.task() {
-                    Err(PolicyViolation::SessionFinishesItsItem)
+                    Err(PolicyViolation::SessionFinishesItsTask)
                 } else {
                     self.check_open_while_held(moved)
                 }

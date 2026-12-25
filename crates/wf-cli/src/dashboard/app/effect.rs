@@ -97,7 +97,7 @@ pub enum Effect {
     /// the others.
     Change {
         items: Vec<TaskId>,
-        change: ItemChange,
+        change: TaskChange,
     },
     /// Asks which field of a bundle to edit: its edit menu.
     ChooseBundleField {
@@ -255,7 +255,7 @@ impl Effect {
 
 /// A change the principal makes to one item or to several at once, the same for each.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ItemChange {
+pub enum TaskChange {
     Move(TaskState),
     /// `None` for none.
     Priority(Option<Priority>),
@@ -266,7 +266,7 @@ pub enum ItemChange {
     /// Each item gets the labels put on and loses those taken off; it keeps the others as it has
     /// them.
     Labels(Vec<Toggled<Label>>),
-    /// As [`ItemChange::Labels`], for the requirements.
+    /// As [`TaskChange::Labels`], for the requirements.
     Requires(Vec<Toggled<Requirement>>),
     /// `None` to take items out of their bundle.
     Bundle(Option<BundleId>),

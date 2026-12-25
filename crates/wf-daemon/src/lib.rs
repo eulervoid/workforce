@@ -210,7 +210,7 @@ pub(crate) struct Loaded {
     /// set apart): the refs pass, imports and starts. The refs pass reads the log only once it
     /// holds it, so it never acts on a state older than a write before it. Only the refs pass
     /// removes them.
-    pub(crate) item_refs: tokio::sync::Mutex<()>,
+    pub(crate) task_refs: tokio::sync::Mutex<()>,
     pub(crate) targets: runner::TargetBranches,
     /// The follower of the pull requests asks the forge at once, as its next tick would.
     pub(crate) ask_forge: tokio::sync::Notify,
@@ -738,7 +738,7 @@ impl Daemon {
             merges: runner::MergeQueue::default(),
             pull_requests: runner::PullRequests::default(),
             commits: commits::Commits::default(),
-            item_refs: tokio::sync::Mutex::new(()),
+            task_refs: tokio::sync::Mutex::new(()),
             targets: runner::TargetBranches::default(),
             ask_forge: tokio::sync::Notify::new(),
             bare: std::sync::OnceLock::new(),

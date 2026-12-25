@@ -222,9 +222,9 @@ impl GitCli {
                 ["rev-parse", "--verify", "--quiet", &target_reference],
             )?
             .success;
-        let item_branches =
+        let task_branches =
             format!("+refs/heads/{ITEM_BRANCH_PREFIX}*:refs/heads/{ITEM_BRANCH_PREFIX}*");
-        let mut refspecs = vec![item_branches];
+        let mut refspecs = vec![task_branches];
         if has_target {
             refspecs.push(format!("+{target_reference}:{target_reference}"));
         }
@@ -322,7 +322,7 @@ mod tests {
     use super::*;
     use crate::Landing;
     use crate::testing::{TestRepository, git_in};
-    use crate::{Import, ImportMode, item_branch};
+    use crate::{Import, ImportMode, task_branch};
     use wf_core::id::TaskId;
     use wf_core::session::CommitId;
 
@@ -336,22 +336,22 @@ mod tests {
     /// A checkout on `main` with an item branch and a branch of the principal's own.
     fn checkout_with_branches() -> (TestRepository, String) {
         let repo = TestRepository::new();
-        let item_branch = "wf/k3f9k3f9k3f9";
-        repo.work(item_branch, "a.txt", "a\n");
+        let task_branch = "wf/k3f9k3f9k3f9";
+        repo.work(task_branch, "a.txt", "a\n");
         repo.work("private", "b.txt", "b\n");
-        (repo, item_branch.to_string())
+        (repo, task_branch.to_string())
     }
 
     #[test]
     fn the_bare_repository_starts_with_the_target_and_the_item_branches_only() {
-        let (repo, item_branch) = checkout_with_branches();
+        let (repo, task_branch) = checkout_with_branches();
         let path = repo.root.path().join("wf-git");
         let bare =
             GitCli::create_bare_repository(&path, "main", Some(&repo.directory()), Upstream::Wf)
                 .unwrap();
         let mut found = branches(&path);
         found.sort();
-        assert_eq!(found, ["main", item_branch.as_str()]);
+        assert_eq!(found, ["main", task_branch.as_str()]);
         assert_eq!(bare.branch_head("main").unwrap(), repo.main());
         assert_eq!(
             git_in(&path, &["rev-parse", "--is-bare-repository"]),
@@ -412,7 +412,7 @@ mod tests {
     #[test]
     fn a_fork_repository_takes_the_branches_and_commits_of_its_parent_and_the_checkout_moves_to_it()
     {
-        let (repo, item_branch) = checkout_with_branches();
+        let (repo, task_branch) = checkout_with_branches();
         let checkout = repo.directory();
         let parent = repo.root.path().join("parent-git");
         let parent_bare =
@@ -426,7 +426,7 @@ mod tests {
                 .unwrap();
         let mut found = branches(&path);
         found.sort();
-        assert_eq!(found, ["main", item_branch.as_str()]);
+        assert_eq!(found, ["main", task_branch.as_str()]);
         assert_eq!(fork.branch_head("main").unwrap(), repo.main());
         assert_eq!(
             git_in(&path, &["cat-file", "-t", &orphan.to_string()]),
@@ -455,7 +455,7 @@ mod tests {
 
     #[test]
     fn a_fork_without_a_parent_repository_starts_from_the_checkout() {
-        let (repo, item_branch) = checkout_with_branches();
+        let (repo, task_branch) = checkout_with_branches();
         let path = repo.root.path().join("fork-git");
         let parent = repo.root.path().join("no-parent-git");
         GitCli::create_fork_repository(
@@ -468,7 +468,7 @@ mod tests {
         .unwrap();
         let mut found = branches(&path);
         found.sort();
-        assert_eq!(found, ["main", item_branch.as_str()]);
+        assert_eq!(found, ["main", task_branch.as_str()]);
     }
 
     #[test]
@@ -562,7 +562,7 @@ mod tests {
 
     #[test]
     fn a_pull_gets_the_target_while_an_item_branch_cannot_be_read() {
-        let (repo, item_branch) = checkout_with_branches();
+        let (repo, task_branch) = checkout_with_branches();
         let checkout = repo.directory();
         // The remote is there already, and fetches every branch.
         git_in(&checkout, &["remote", "add", REMOTE, "/nowhere"]);
@@ -570,7 +570,7 @@ mod tests {
         GitCli::create_bare_repository(&path, "main", Some(&checkout), Upstream::Wf).unwrap();
         let merged = bare_commit(&path, "main", "merged.txt");
         let work = bare_commit(&path, "wf/later", "later.txt");
-        make_unreadable(&path, &item_branch);
+        make_unreadable(&path, &task_branch);
 
         git_in(&checkout, &["pull", "--quiet", "--ff-only"]);
         assert_eq!(repo.main(), merged);
@@ -584,7 +584,7 @@ mod tests {
 
     #[test]
     fn a_checkout_that_fetched_every_branch_is_made_to_fetch_the_target_alone() {
-        let (repo, item_branch) = checkout_with_branches();
+        let (repo, task_branch) = checkout_with_branches();
         let checkout = repo.directory();
         let path = repo.root.path().join("wf-git");
         GitCli::create_bare_repository(&path, "main", Some(&checkout), Upstream::Wf).unwrap();
@@ -594,7 +594,7 @@ mod tests {
         fetch_target_only(&checkout, "main").unwrap();
 
         let merged = bare_commit(&path, "main", "second.txt");
-        make_unreadable(&path, &item_branch);
+        make_unreadable(&path, &task_branch);
         git_in(&checkout, &["pull", "--quiet", "--ff-only"]);
         assert_eq!(repo.main(), merged);
     }
@@ -623,12 +623,12 @@ mod tests {
     fn a_merge_in_the_bare_repository_comes_into_the_checkout_with_a_pull_and_loses_to_a_push() {
         use crate::{CommitSigning, MergeOutcome, MergeTree};
 
-        let (repo, item_branch) = checkout_with_branches();
+        let (repo, task_branch) = checkout_with_branches();
         let checkout = repo.directory();
         let path = repo.root.path().join("wf-git");
         let bare =
             GitCli::create_bare_repository(&path, "main", Some(&checkout), Upstream::Wf).unwrap();
-        let work = bare.branch_head(&item_branch).unwrap();
+        let work = bare.branch_head(&task_branch).unwrap();
         let MergeTree::Clean { base, tree, .. } = bare
             .merge_tree("main", work, &std::collections::BTreeSet::new())
             .unwrap()
@@ -738,12 +738,12 @@ mod tests {
             GitCli::create_bare_repository(&path, "main", Some(&repo.directory()), Upstream::Wf)
                 .unwrap();
         let item = TaskId::from_bytes([7; 32]);
-        let branch = item_branch(item);
+        let branch = task_branch(item);
         let agent = repo.root.path().join("repos").join("agent");
         let start = bare.starting_commit(item, "main").unwrap();
         bare.create_agent_repository(&agent, &branch, start)
             .unwrap();
-        bare.ensure_item_branch(item, start).unwrap();
+        bare.ensure_task_branch(item, start).unwrap();
         let alternates =
             std::fs::read_to_string(agent.join(".git/objects/info/alternates")).unwrap();
         assert_eq!(
@@ -808,7 +808,7 @@ mod tests {
         .unwrap();
         let (old_item, new_item) = (TaskId::from_bytes([7; 32]), TaskId::from_bytes([9; 32]));
         let old_agent = repo.root.path().join("old-repos").join("agent");
-        old.create_agent_repository(&old_agent, &item_branch(old_item), repo.main())
+        old.create_agent_repository(&old_agent, &task_branch(old_item), repo.main())
             .unwrap();
         std::fs::write(old_agent.join("work.txt"), "work\n").unwrap();
         git_in(&old_agent, &["add", "--all"]);
@@ -838,7 +838,7 @@ mod tests {
         let new_path = repo.root.path().join("new-git");
         let new = GitCli::create_fork_repository(&new_path, "main", &old_path, None, Upstream::Wf)
             .unwrap();
-        new.rename_branch(&item_branch(old_item), &item_branch(new_item))
+        new.rename_branch(&task_branch(old_item), &task_branch(new_item))
             .unwrap();
         let new_agent = repo.root.path().join("new-repos").join("agent");
         copy_tree(&old_agent, &new_agent);
@@ -847,14 +847,14 @@ mod tests {
         std::fs::remove_dir_all(&old_path).unwrap();
         std::fs::remove_dir_all(&old_agent).unwrap();
 
-        assert_eq!(new.branch_head(&item_branch(new_item)).unwrap(), commit);
+        assert_eq!(new.branch_head(&task_branch(new_item)).unwrap(), commit);
         assert_eq!(
-            crate::agent_branch_head(&new_agent, &item_branch(new_item)),
+            crate::agent_branch_head(&new_agent, &task_branch(new_item)),
             Some(commit)
         );
         assert_eq!(
             git_in(&new_agent, &["symbolic-ref", "HEAD"]),
-            format!("refs/heads/{}", item_branch(new_item))
+            format!("refs/heads/{}", task_branch(new_item))
         );
         // The objects come from the new repository, and the work not committed is still there.
         git_in(&new_agent, &["fsck", "--no-dangling"]);
@@ -878,7 +878,7 @@ mod tests {
             .unwrap();
             let (old_item, new_item) = (TaskId::from_bytes([7; 32]), TaskId::from_bytes([9; 32]));
             let agent = repo.root.path().join("agent");
-            old.create_agent_repository(&agent, &item_branch(old_item), repo.main())
+            old.create_agent_repository(&agent, &task_branch(old_item), repo.main())
                 .unwrap();
             for (key, value) in [
                 ("user.name", "A"),
@@ -897,7 +897,7 @@ mod tests {
             };
             git_in(&agent, &["checkout", "--quiet", "-b", "onto"]);
             commit("theirs");
-            git_in(&agent, &["checkout", "--quiet", &item_branch(old_item)]);
+            git_in(&agent, &["checkout", "--quiet", &task_branch(old_item)]);
             commit("ours");
             let stopped = std::process::Command::new("git")
                 .args(["rebase", backend, "onto"])
@@ -919,19 +919,19 @@ mod tests {
 
             assert_eq!(
                 git_in(&agent, &["symbolic-ref", "HEAD"]),
-                format!("refs/heads/{}", item_branch(new_item)),
+                format!("refs/heads/{}", task_branch(new_item)),
                 "{backend}"
             );
             assert_eq!(
                 git_in(
                     &agent,
-                    &["log", "--format=%s", "-2", &item_branch(new_item)]
+                    &["log", "--format=%s", "-2", &task_branch(new_item)]
                 ),
                 "ours\ntheirs",
                 "{backend}"
             );
             assert_eq!(
-                git_in(&agent, &["branch", "--list", &item_branch(old_item)]),
+                git_in(&agent, &["branch", "--list", &task_branch(old_item)]),
                 "",
                 "{backend}"
             );

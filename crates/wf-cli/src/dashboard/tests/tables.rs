@@ -39,7 +39,7 @@ fn app_with(text: &str) -> App {
     let mut snapshot = with_links();
     let width = usize::from(app.detail_width());
     let text = render(text, Some(width), "  ", WideTables::Unwrapped);
-    snapshot.in_view = Some(item_in_view(TaskId::from_bytes([2; 32]), text, None));
+    snapshot.in_view = Some(task_in_view(TaskId::from_bytes([2; 32]), text, None));
     app.refresh(snapshot);
     screen(&mut app, WIDTH, 40);
     app
@@ -151,7 +151,7 @@ fn ctrl_l_and_ctrl_h_scroll_the_first_wide_table_on_screen_and_h_still_goes_back
     control(&mut app, 'l');
     assert!(!short(&mut app).contains("three   "));
 
-    let spans = Detail::Item(TaskId::from_bytes([2; 32]));
+    let spans = Detail::Task(TaskId::from_bytes([2; 32]));
     assert_eq!(app.wanted().detail, Some(spans));
     press(&mut app, KeyCode::Char('h'));
     assert_eq!(app.wanted().detail, None);
@@ -165,7 +165,7 @@ const LINKED: &str = "\
 
 #[test]
 fn a_link_in_a_table_opens_where_it_shows_also_scrolled_and_cut_off() {
-    let parse = Detail::Item(TaskId::from_bytes([1; 32]));
+    let parse = Detail::Task(TaskId::from_bytes([1; 32]));
     let mut app = app_with(LINKED);
     // The edge of the view cuts the id off: it is still the link it is in the whole row.
     let row = line_with(&mut app, "alpha");
@@ -189,7 +189,7 @@ fn a_link_in_a_table_opens_where_it_shows_also_scrolled_and_cut_off() {
     app.click(column + 7, row);
     assert_eq!(
         app.wanted().detail,
-        Some(Detail::Item(TaskId::from_bytes([2; 32])))
+        Some(Detail::Task(TaskId::from_bytes([2; 32])))
     );
 }
 
@@ -299,6 +299,6 @@ fn a_wide_table_an_agent_writes_scrolls_in_its_transcript_and_keeps_its_place() 
     app.click(column, row);
     assert_eq!(
         app.wanted().detail,
-        Some(Detail::Item(TaskId::from_bytes([1; 32])))
+        Some(Detail::Task(TaskId::from_bytes([1; 32])))
     );
 }

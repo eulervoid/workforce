@@ -81,7 +81,7 @@ impl Sources for Here<'_> {
     }
 
     fn branch(&self, item: TaskId) -> String {
-        wf_vcs::item_branch(item)
+        wf_vcs::task_branch(item)
     }
 
     fn diff(&self, target: &str, commit: CommitId) -> String {
@@ -120,7 +120,7 @@ fn rebase_onto_target(workspace: &mut Workspace, session: SessionId) -> anyhow::
     let onto = workspace.target_commit(item)?;
     let chain = workspace.state().chain_commits(&target);
     let directory =
-        wf_vcs::item_repository(&workspace.data.workforce(&workspace.workforce()), item);
+        wf_vcs::task_repository(&workspace.data.workforce(&workspace.workforce()), item);
     match wf_vcs::GitCli::open(&directory)?.rebase(onto, &chain)? {
         wf_vcs::Rebase::UpToDate => Ok(()),
         wf_vcs::Rebase::Rebased => Ok(()),

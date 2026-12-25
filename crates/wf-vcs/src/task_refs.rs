@@ -4,7 +4,7 @@
 use wf_core::id::{HashId, SessionId, TaskId};
 use wf_core::session::CommitId;
 
-use crate::{GitCli, VcsError, item_branch};
+use crate::{GitCli, VcsError, task_branch};
 
 /// What the refs of work set apart begin with. They are refs of the bare repository, so the
 /// principal's checkout sees them and git does not collect what they keep.
@@ -19,13 +19,13 @@ pub fn diverged_ref(session: SessionId) -> String {
 impl GitCli {
     /// Moves the branch of `item` from `expected` (`None`: it does not exist) to `commit`, unless
     /// something else moved it meanwhile. Returns whether it moved.
-    pub fn move_item_branch(
+    pub fn move_task_branch(
         &self,
         item: TaskId,
         expected: Option<CommitId>,
         commit: CommitId,
     ) -> Result<bool, VcsError> {
-        self.move_branch(&item_branch(item), expected, commit)
+        self.move_branch(&task_branch(item), expected, commit)
     }
 
     /// Moves `branch` from `expected` (`None`: it does not exist) to `commit`, unless something
@@ -61,9 +61,9 @@ impl GitCli {
     /// Makes the branch of `item` contain `head`: moves it there when it is missing or does not
     /// reach it, and leaves it when it is at `head` or ahead. A branch moved by someone else
     /// meanwhile is looked at again.
-    pub fn bring_item_branch_to(&self, item: TaskId, head: CommitId) -> Result<(), VcsError> {
+    pub fn bring_task_branch_to(&self, item: TaskId, head: CommitId) -> Result<(), VcsError> {
         loop {
-            let branch = match self.branch_head(&item_branch(item)) {
+            let branch = match self.branch_head(&task_branch(item)) {
                 Ok(branch) => Some(branch),
                 Err(VcsError::NoBranch(_)) => None,
                 Err(error) => return Err(error),
@@ -73,14 +73,14 @@ impl GitCli {
             {
                 return Ok(());
             }
-            if self.move_item_branch(item, branch, head)? {
+            if self.move_task_branch(item, branch, head)? {
                 return Ok(());
             }
         }
     }
 
     /// The branches of items, by name (`wf/<item>`).
-    pub fn item_branches(&self) -> Result<Vec<String>, VcsError> {
+    pub fn task_branches(&self) -> Result<Vec<String>, VcsError> {
         let listed = self
             .run(
                 &self.repository,
@@ -186,18 +186,18 @@ mod tests {
         let second = repository.commit(&directory, "second");
         let item = TaskId::from_bytes([3; 32]);
         let git = &repository.git;
-        assert!(git.move_item_branch(item, None, first).unwrap());
-        assert_eq!(git.branch_head(&item_branch(item)).unwrap(), first);
-        assert!(git.move_item_branch(item, Some(first), second).unwrap());
-        assert_eq!(git.branch_head(&item_branch(item)).unwrap(), second);
+        assert!(git.move_task_branch(item, None, first).unwrap());
+        assert_eq!(git.branch_head(&task_branch(item)).unwrap(), first);
+        assert!(git.move_task_branch(item, Some(first), second).unwrap());
+        assert_eq!(git.branch_head(&task_branch(item)).unwrap(), second);
 
         // Someone else got there first: nothing moves.
-        assert!(!git.move_item_branch(item, Some(first), first).unwrap());
-        assert!(!git.move_item_branch(item, None, first).unwrap());
-        assert_eq!(git.branch_head(&item_branch(item)).unwrap(), second);
+        assert!(!git.move_task_branch(item, Some(first), first).unwrap());
+        assert!(!git.move_task_branch(item, None, first).unwrap());
+        assert_eq!(git.branch_head(&task_branch(item)).unwrap(), second);
         let other = TaskId::from_bytes([4; 32]);
-        assert!(!git.move_item_branch(other, Some(first), second).unwrap());
-        assert!(git.branch_head(&item_branch(other)).is_err());
+        assert!(!git.move_task_branch(other, Some(first), second).unwrap());
+        assert!(git.branch_head(&task_branch(other)).is_err());
     }
 
     #[test]
@@ -209,13 +209,13 @@ mod tests {
         let second = repository.commit(&directory, "second");
         let item = TaskId::from_bytes([3; 32]);
         let git = &repository.git;
-        git.bring_item_branch_to(item, first).unwrap();
-        assert_eq!(git.branch_head(&item_branch(item)).unwrap(), first);
-        git.bring_item_branch_to(item, second).unwrap();
-        assert_eq!(git.branch_head(&item_branch(item)).unwrap(), second);
-        git.bring_item_branch_to(item, first).unwrap();
+        git.bring_task_branch_to(item, first).unwrap();
+        assert_eq!(git.branch_head(&task_branch(item)).unwrap(), first);
+        git.bring_task_branch_to(item, second).unwrap();
+        assert_eq!(git.branch_head(&task_branch(item)).unwrap(), second);
+        git.bring_task_branch_to(item, first).unwrap();
         assert_eq!(
-            git.branch_head(&item_branch(item)).unwrap(),
+            git.branch_head(&task_branch(item)).unwrap(),
             second,
             "a branch ahead stays"
         );

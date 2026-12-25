@@ -29,19 +29,19 @@ use wf_core::validate::PolicyViolation;
 use wf_harness::{KnownHarness, Permission};
 
 use super::app::{
-    AgentEdit, AgentField, BundleField, Choice, Effect, Field, HeldBy, ItemChange, Kept, Member,
-    ModelInput, OWN_CHOICE, Prompt, Request, Set, SetInput, Starter, Toggled, Unsent, Written,
+    AgentEdit, AgentField, BundleField, Choice, Effect, Field, HeldBy, Kept, Member, ModelInput,
+    OWN_CHOICE, Prompt, Request, Set, SetInput, Starter, TaskChange, Toggled, Unsent, Written,
 };
 use super::diff::LineComment;
 use super::terminal::Terminal;
 use crate::agent_draft::{AgentDraft, NewAgentDraft};
 use crate::commands::{
     Defined, NOTHING_CREATED, change_agent, create_agent, create_task, draft_changes,
-    edit_in_editor, edit_until_valid, free_name, item_work, new_agent_parser, preset_priority,
-    resolving, save_agent_edits, write_verdict,
+    edit_in_editor, edit_until_valid, free_name, new_agent_parser, preset_priority, resolving,
+    save_agent_edits, task_work, write_verdict,
 };
 use crate::devices::set_sessions_here;
-use crate::draft::{BundleDraft, Draft, NewItemDraft};
+use crate::draft::{BundleDraft, Draft, NewTaskDraft};
 use crate::report::{Report, advised};
 use crate::view::{BundleRefView, TargetFollowed, bundle_ref_view};
 use crate::workspace::{Movable, Workspace};
@@ -230,7 +230,7 @@ pub fn carry_out(
         }
         Effect::Edit { items, field } => edit(workspace, terminal, &items, field, kept),
         Effect::Change { items, change } => {
-            let what = change_items(workspace, &items, &change)?;
+            let what = change_tasks(workspace, &items, &change)?;
             Ok(Outcome::Changed { items, what })
         }
         Effect::Approve {
@@ -680,7 +680,7 @@ fn edit(
     match asked(workspace.state(), items, field)? {
         Some(prompt) => Ok(Outcome::Ask(prompt)),
         None => match items {
-            [item] => edit_item(workspace, terminal, *item, kept),
+            [item] => edit_task(workspace, terminal, *item, kept),
             _ => bail!("the title and body are edited one item at a time"),
         },
     }
@@ -863,7 +863,7 @@ pub(super) fn bundle_priority_event(
 }
 
 /// Asks for the new value of `field` of `bundle`, or edits its title and body in `$EDITOR`: what
-/// differs from the draft as it was opened, as [`edit_item`] does.
+/// differs from the draft as it was opened, as [`edit_task`] does.
 fn edit_bundle(
     workspace: &mut Workspace,
     terminal: &mut Terminal,
@@ -1132,7 +1132,7 @@ fn stop_session(
 pub(super) fn change_event(
     state: &State,
     item: TaskId,
-    change: &ItemChange,
+    change: &TaskChange,
 ) -> Result<EventBody, String> {
     let live = live_or_why(state, item)?;
     let already = |is_there: bool, value: String| {
@@ -1144,7 +1144,7 @@ pub(super) fn change_event(
     };
     let of_policy = "the policy's".to_owned();
     let edit = match change {
-        ItemChange::Move(to) => {
+        TaskChange::Move(to) => {
             if let Some(why) = unmovable(state, live, *to) {
                 return Err(why);
             }
@@ -1155,28 +1155,28 @@ pub(super) fn change_event(
                 because: None,
             }));
         }
-        ItemChange::Priority(priority) => {
+        TaskChange::Priority(priority) => {
             already(
                 live.priority() == *priority,
                 priority.map_or_else(|| "without a priority".to_owned(), |p| p.to_string()),
             )?;
             Change::Priority(*priority)
         }
-        ItemChange::Review(level) => {
+        TaskChange::Review(level) => {
             already(
                 live.review_level() == level.as_ref(),
                 level.as_ref().map_or(of_policy, ToString::to_string),
             )?;
             Change::ReviewLevel(level.clone())
         }
-        ItemChange::Recovery(level) => {
+        TaskChange::Recovery(level) => {
             already(
                 live.recovery_level() == level.as_ref(),
                 level.as_ref().map_or(of_policy, ToString::to_string),
             )?;
             Change::RecoveryLevel(level.clone())
         }
-        ItemChange::Bundle(bundle) => {
+        TaskChange::Bundle(bundle) => {
             already(
                 live.bundle() == *bundle,
                 bundle.map_or_else(
@@ -1186,7 +1186,7 @@ pub(super) fn change_event(
             )?;
             Change::Bundle(*bundle)
         }
-        ItemChange::Labels(toggled) => {
+        TaskChange::Labels(toggled) => {
             let changes = set_changes(live.labels(), toggled, "labels")?;
             let changes = changes.into_iter().map(Change::Labels).collect();
             return Ok(EventBody::TaskEdited(TaskEdited {
@@ -1194,7 +1194,7 @@ pub(super) fn change_event(
                 changes,
             }));
         }
-        ItemChange::Requires(toggled) => {
+        TaskChange::Requires(toggled) => {
             let changes = set_changes(live.requires(), toggled, "requirements")?;
             let changes = changes.into_iter().map(Change::Requires).collect();
             return Ok(EventBody::TaskEdited(TaskEdited {
@@ -1202,7 +1202,7 @@ pub(super) fn change_event(
                 changes,
             }));
         }
-        ItemChange::Archive => {
+        TaskChange::Archive => {
             return match live.state() {
                 TaskState::Done | TaskState::Cancelled => {
                     Ok(EventBody::ItemArchived(ItemRef { item: item.into() }))
@@ -1261,16 +1261,16 @@ fn author_work(workspace: &mut Workspace, body: EventBody) -> anyhow::Result<Str
 
 /// Makes `change` to each of `items` that can take it, with an event each, and says what it
 /// did. Fails only when it changed nothing for an error.
-fn change_items(
+fn change_tasks(
     workspace: &mut Workspace,
     items: &[TaskId],
-    change: &ItemChange,
+    change: &TaskChange,
 ) -> anyhow::Result<String> {
     let events: Vec<(TaskId, Result<EventBody, String>)> = items
         .iter()
         .map(|item| (*item, change_event(workspace.state(), *item, change)))
         .collect();
-    let opens = *change == ItemChange::Move(TaskState::Open);
+    let opens = *change == TaskChange::Move(TaskState::Open);
     let mut pushed = if opens && events.iter().any(|(_, event)| event.is_ok()) {
         push_targets(workspace)
     } else {
@@ -1297,7 +1297,7 @@ fn change_items(
 
 /// What a change did to the items: `moved 3 to done; skipped #abc (held by a session)`, with
 /// each that failed and why. An error when none changed: `nothing changed: #abc (already done)`.
-pub(super) fn summary(change: &ItemChange, fates: Vec<(TaskId, Fate)>) -> anyhow::Result<String> {
+pub(super) fn summary(change: &TaskChange, fates: Vec<(TaskId, Fate)>) -> anyhow::Result<String> {
     let mut changed = Vec::new();
     let mut skipped = Vec::new();
     let mut failed = Vec::new();
@@ -1326,24 +1326,24 @@ pub(super) fn summary(change: &ItemChange, fates: Vec<(TaskId, Fate)>) -> anyhow
     };
     let level = |level: Option<String>| level.unwrap_or_else(|| "the policy's".to_owned());
     let mut parts = vec![match change {
-        ItemChange::Move(to) => format!("moved {who} to {to}"),
-        ItemChange::Priority(priority) => format!(
+        TaskChange::Move(to) => format!("moved {who} to {to}"),
+        TaskChange::Priority(priority) => format!(
             "set the priority of {who} to {}",
             priority.map_or_else(|| "none".to_owned(), |p| p.to_string())
         ),
-        ItemChange::Review(review) => format!(
+        TaskChange::Review(review) => format!(
             "set the review of {who} to {}",
             level(review.as_ref().map(ToString::to_string))
         ),
-        ItemChange::Recovery(recovery) => format!(
+        TaskChange::Recovery(recovery) => format!(
             "set the recovery of {who} to {}",
             level(recovery.as_ref().map(ToString::to_string))
         ),
-        ItemChange::Labels(_) => format!("changed the labels of {who}"),
-        ItemChange::Requires(_) => format!("changed the requirements of {who}"),
-        ItemChange::Bundle(Some(bundle)) => format!("put {who} in #{}", bundle.short()),
-        ItemChange::Bundle(None) => format!("took {who} out of its bundle"),
-        ItemChange::Archive => format!("archived {who}"),
+        TaskChange::Labels(_) => format!("changed the labels of {who}"),
+        TaskChange::Requires(_) => format!("changed the requirements of {who}"),
+        TaskChange::Bundle(Some(bundle)) => format!("put {who} in #{}", bundle.short()),
+        TaskChange::Bundle(None) => format!("took {who} out of its bundle"),
+        TaskChange::Archive => format!("archived {who}"),
     }];
     if !skipped.is_empty() {
         parts.push(format!("skipped {}", skipped.join(", ")));
@@ -1354,7 +1354,7 @@ pub(super) fn summary(change: &ItemChange, fates: Vec<(TaskId, Fate)>) -> anyhow
             .map(|(name, error)| format!("{name} failed: {}", Report::of(error).line())),
     );
     // The dashboard lists no archived item, so it says how to bring one back.
-    if *change == ItemChange::Archive {
+    if *change == TaskChange::Archive {
         parts.push("`wf task unarchive` undoes it".to_owned());
     }
     Ok(parts.join("; "))
@@ -1377,7 +1377,7 @@ fn add_task(
         &markdown,
         kept,
         Unsent::NewTask { bundle },
-        NewItemDraft::from_markdown,
+        NewTaskDraft::from_markdown,
         |new_item| {
             if new_item.draft.title.trim().is_empty() {
                 return Ok("nothing created: the title is empty".to_owned());
@@ -1393,8 +1393,8 @@ fn add_task(
 }
 
 /// The draft of a new task `n` opens, in `bundle` if one is given.
-pub(super) fn new_task(bundle: Option<BundleId>) -> NewItemDraft {
-    NewItemDraft {
+pub(super) fn new_task(bundle: Option<BundleId>) -> NewTaskDraft {
+    NewTaskDraft {
         state: TaskState::Open,
         depends_on: BTreeSet::new(),
         draft: Draft {
@@ -1406,7 +1406,7 @@ pub(super) fn new_task(bundle: Option<BundleId>) -> NewItemDraft {
 
 /// Edits `item` in `$EDITOR`, as `wf task edit` does. What it edits is what differs from the draft
 /// as it was opened, also for a text kept since, so what was changed elsewhere meanwhile stays.
-fn edit_item(
+fn edit_task(
     workspace: &mut Workspace,
     terminal: &mut Terminal,
     item: TaskId,
@@ -1471,7 +1471,7 @@ fn add_agent(
 }
 
 /// Edits `agent` in `$EDITOR`, as `wf agent edit` does without flags: what differs from the
-/// draft as it was opened, as [`edit_item`] does.
+/// draft as it was opened, as [`edit_task`] does.
 fn edit_agent(
     workspace: &mut Workspace,
     terminal: &mut Terminal,
@@ -1885,7 +1885,7 @@ fn page_diff(
     item: TaskId,
 ) -> anyhow::Result<String> {
     let git = workspace.repository()?;
-    let work = item_work(workspace, &git, item)?;
+    let work = task_work(workspace, &git, item)?;
     // The pager stays open on a short diff too, so quitting it goes back to the dashboard.
     terminal.suspended(|| git.show_diff(&work, &[], wf_vcs::Pager::StaysOpen))?;
     Ok(String::new())
@@ -2395,7 +2395,7 @@ mod tests {
     fn a_change_that_failed_for_every_item_is_an_error_and_one_that_changed_some_names_those_that_failed()
      {
         let [first, second] = [TaskId::from_bytes([1; 32]), TaskId::from_bytes([2; 32])];
-        let change = ItemChange::Move(TaskState::Done);
+        let change = TaskChange::Move(TaskState::Done);
         let failed = || Fate::Failed(anyhow!("write failed"));
         let alone = summary(&change, vec![(first, failed())]).unwrap_err();
         assert_eq!(alone.to_string(), "write failed");

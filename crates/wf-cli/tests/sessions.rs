@@ -300,7 +300,7 @@ impl World {
 
     /// Waits until the bare repository has no item branches: the refs pass removes those of
     /// finished items after the event that finishes them.
-    async fn no_item_branches(&self) {
+    async fn no_task_branches(&self) {
         self.wait("the item branches to go", |world| {
             git_in(&world.bare(), &["branch", "--list", "wf/*"]).is_empty()
         })
@@ -892,7 +892,7 @@ wf work submit --note \"all done\"
     let subject = git_in(repository, &["log", "-1", "--format=%s", "main"]);
     assert!(subject.starts_with("Merge #"), "{subject}");
     assert_eq!(git_in(repository, &["status", "--porcelain"]), "");
-    world.no_item_branches().await;
+    world.no_task_branches().await;
     assert_eq!(
         git_in(&world.bare(), &["worktree", "list"]).lines().count(),
         1
@@ -3279,8 +3279,8 @@ wf work submit
         })
         .await;
     // A starting daemon removes stray repositories once it has resumed its sessions.
-    let item_repository = PathBuf::from(world.wf.run(&["task", "path", short(&item)]).trim());
-    let stray = item_repository.parent().unwrap().join("stray-12345678");
+    let task_repository = PathBuf::from(world.wf.run(&["task", "path", short(&item)]).trim());
+    let stray = task_repository.parent().unwrap().join("stray-12345678");
     std::fs::create_dir_all(&stray).unwrap();
     world.restart().await;
     world
@@ -4159,7 +4159,7 @@ async fn submitting_without_commits_finishes_the_item_and_leaves_no_branch() {
     let session = world.ended_session().await;
     assert_eq!(session["status"], "submitted");
     assert_eq!(world.item(&item)["state"], "done");
-    world.no_item_branches().await;
+    world.no_task_branches().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -5030,7 +5030,7 @@ async fn work_approved_by_a_reviewer_agent_is_merged() {
 
     world.pull();
     assert!(world.wf.repository.join("hello.txt").is_file());
-    world.no_item_branches().await;
+    world.no_task_branches().await;
     let bare = world.bare();
     // The reviewer's checkout goes once its harness has closed.
     world
@@ -8941,8 +8941,8 @@ async fn a_session_stops_what_it_left_running_at_its_end_and_not_a_live_sessions
 
     // A starting daemon removes stray repositories only once it has stopped what ended sessions
     // left running.
-    let item_repository = PathBuf::from(world.wf.run(&["task", "path", short(&kept_item)]).trim());
-    let stray = item_repository.parent().unwrap().join("stray-12345678");
+    let task_repository = PathBuf::from(world.wf.run(&["task", "path", short(&kept_item)]).trim());
+    let stray = task_repository.parent().unwrap().join("stray-12345678");
     std::fs::create_dir_all(&stray).unwrap();
     world.restart().await;
     world

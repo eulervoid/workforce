@@ -3,7 +3,7 @@
 use super::support::*;
 use crate::dashboard::act;
 use crate::dashboard::app::{App, Choice, Effect, Prompt};
-use crate::dashboard::diff::{Changes, ItemWork, UncommittedFiles};
+use crate::dashboard::diff::{Changes, TaskWork, UncommittedFiles};
 use crate::dashboard::snapshot::{Detail, InView};
 use ratatui::crossterm::event::KeyCode;
 use wf_core::event::Event;
@@ -24,13 +24,13 @@ fn report() -> CommentId {
 /// The app with `#spans` open, whose comment [`report`] shows work.
 fn app_with_work() -> App {
     let mut app = app();
-    app.open_item(spans());
+    app.open_task(spans());
     let mut snapshot = with_links();
     snapshot
         .links
         .with_work
         .insert((spans(), report().short()), report());
-    let Some(InView::Item { id, text, session }) = snapshot.in_view.take() else {
+    let Some(InView::Task { id, text, session }) = snapshot.in_view.take() else {
         unreachable!("`with_links` has `#spans` in view")
     };
     let text = format!(
@@ -38,7 +38,7 @@ fn app_with_work() -> App {
         text.as_str(),
         report().short()
     );
-    snapshot.in_view = Some(item_in_view(id, text, session));
+    snapshot.in_view = Some(task_in_view(id, text, session));
     app.refresh(snapshot);
     app
 }
@@ -52,8 +52,8 @@ new file mode 100644
 +draft
 ";
 
-fn work() -> ItemWork {
-    ItemWork {
+fn work() -> TaskWork {
+    TaskWork {
         commit: work_commit(),
         changes: Changes::Files(wf_vcs::diff::parse(DIFF)),
         uncommitted: Some(UncommittedFiles {
@@ -119,7 +119,7 @@ fn w_picks_a_comment_that_shows_work_and_opens_the_work_at_it_read_only() {
     }
     assert_eq!(app.wanted().detail, Some(opened));
     press(&mut app, KeyCode::Esc);
-    assert_eq!(app.wanted().detail, Some(Detail::Item(spans())));
+    assert_eq!(app.wanted().detail, Some(Detail::Task(spans())));
 }
 
 #[test]

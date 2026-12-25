@@ -2789,7 +2789,7 @@ fn the_diff_of_work_whose_merge_is_not_in_the_log_yet_is_what_the_merge_brought_
     let id: TaskId = item.parse().unwrap();
     let git = |args: &[&str]| git_in(&wf.repository, args);
 
-    let branch = wf_vcs::item_branch(id);
+    let branch = wf_vcs::task_branch(id);
     git(&["checkout", "--quiet", "-b", &branch]);
     std::fs::write(wf.repository.join("hello.txt"), "hello\n").unwrap();
     git(&["add", "hello.txt"]);

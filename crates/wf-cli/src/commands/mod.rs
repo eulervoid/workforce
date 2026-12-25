@@ -27,7 +27,7 @@ pub(crate) use task::{
     Scope, choose_task, create_task, draft_changes, preset_priority, sorted_views,
 };
 pub(crate) use vcs::{
-    DeviceDiff, ItemDiff, comment_work, item_diff, item_work, snapshot_changes, snapshot_here,
+    DeviceDiff, TaskDiff, comment_work, snapshot_changes, snapshot_here, task_diff, task_work,
     uncommitted_here,
 };
 
@@ -281,7 +281,7 @@ pub fn run(cli: Cli, data: DataDir, cwd: &Path) -> anyhow::Result<()> {
                     emit_paged(json, mode, &view.agents, |_| render::agent_stats(&view))
                 }
                 Some(StatsCommand::Items) => {
-                    emit_paged(json, mode, &view.items, |_| render::item_stats_table(&view))
+                    emit_paged(json, mode, &view.items, |_| render::task_stats_table(&view))
                 }
             }
         }

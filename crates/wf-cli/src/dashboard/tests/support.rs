@@ -3,12 +3,12 @@
 use crate::dashboard::app::{App, Effect, ItemRow, LogEntry, Opened, Request, Scroll};
 use crate::dashboard::draw;
 use crate::dashboard::snapshot::{
-    AgentInfo, Counts, Detail, InView, InboxEntry, ItemListing, Links, Listing, MovedBack, Place,
-    SessionInfo, Snapshot,
+    AgentInfo, Counts, Detail, InView, InboxEntry, Links, Listing, MovedBack, Place, SessionInfo,
+    Snapshot, TaskListing,
 };
 use crate::rendered::RenderedText;
 use crate::theme;
-use crate::view::{Flag, ItemGroup, ItemRefView, ItemSummary, SessionStatus};
+use crate::view::{Flag, SessionStatus, TaskGroup, TaskRefView, TaskSummary};
 use jiff::tz::TimeZone;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -98,8 +98,8 @@ pub(super) fn find(app: &mut App, width: u16, height: u16, text: &str) -> (u16, 
     Drawn::of(app, width, height).find(text)
 }
 
-pub(super) fn item(seed: u8, title: &str) -> ItemRefView {
-    ItemRefView {
+pub(super) fn item(seed: u8, title: &str) -> TaskRefView {
+    TaskRefView {
         id: TaskId::from_bytes([seed; 32]),
         title: title.to_owned(),
         state: ShownState::Open,
@@ -107,7 +107,7 @@ pub(super) fn item(seed: u8, title: &str) -> ItemRefView {
     }
 }
 
-pub(super) fn session(seed: u8, agent: &str, item: ItemRefView, minutes: u64) -> SessionInfo {
+pub(super) fn session(seed: u8, agent: &str, item: TaskRefView, minutes: u64) -> SessionInfo {
     SessionInfo {
         view: session_view(seed, agent, &item, SessionStatus::Live, minutes),
         agent_name: agent.to_owned(),
@@ -116,12 +116,12 @@ pub(super) fn session(seed: u8, agent: &str, item: ItemRefView, minutes: u64) ->
 }
 
 /// The item `id` as `wf task show` prints it, `text`, in view with its latest `session`.
-pub(super) fn item_in_view(
+pub(super) fn task_in_view(
     id: TaskId,
     text: impl Into<RenderedText>,
     session: Option<SessionId>,
 ) -> InView {
-    InView::Item {
+    InView::Task {
         id,
         text: text.into(),
         session,
@@ -246,9 +246,9 @@ pub(super) fn log_entry(text: impl Into<String>) -> LogEntry {
 }
 
 /// How the items are listed, while the Tasks tab is on screen.
-pub(super) fn item_listing(app: &App) -> Option<ItemListing> {
+pub(super) fn task_listing(app: &App) -> Option<TaskListing> {
     match app.wanted().listing {
-        Some(Listing::Items(listing)) => Some(listing),
+        Some(Listing::Tasks(listing)) => Some(listing),
         Some(Listing::Agents) | None => None,
     }
 }
@@ -323,7 +323,7 @@ pub(super) fn with_links() -> Snapshot {
         agents: [("@ada/coder".to_owned(), coder_agent())].into(),
         sessions: [(format!("@ada/coder/{}", coder.short()), coder)].into(),
     };
-    snapshot.in_view = Some(item_in_view(
+    snapshot.in_view = Some(task_in_view(
         spans,
         format!(
             "◐ #{} (active) Fix error spans\n  review: merged a8d49484\n\nAfter #{}, ask @ada/coder.\n\n  07:00  @ada/coder/{} · commented\n  07:01  @ada · moved to review\n",
@@ -339,7 +339,7 @@ pub(super) fn with_links() -> Snapshot {
 /// The app with `#spans` open on the Now tab.
 pub(super) fn app_with_links() -> App {
     let mut app = app();
-    app.open_item(TaskId::from_bytes([2; 32]));
+    app.open_task(TaskId::from_bytes([2; 32]));
     app.refresh(with_links());
     app
 }
@@ -481,8 +481,8 @@ pub(super) fn footer(app: &mut App, width: u16) -> String {
     lines[lines.len() - 3..].join("\n")
 }
 
-pub(super) fn item_row(seed: u8, title: &str, state: ShownState) -> ItemSummary {
-    ItemSummary {
+pub(super) fn item_row(seed: u8, title: &str, state: ShownState) -> TaskSummary {
+    TaskSummary {
         id: TaskId::from_bytes([seed; 32]),
         title: title.to_owned(),
         state,
@@ -503,23 +503,23 @@ pub(super) fn item_row(seed: u8, title: &str, state: ShownState) -> ItemSummary 
 pub(super) fn with_items() -> Snapshot {
     let mut snapshot = snapshot();
     snapshot.items = vec![
-        ItemGroup {
+        TaskGroup {
             group: "open".to_owned(),
             items: vec![
-                ItemSummary {
+                TaskSummary {
                     priority: Some(Priority::P1),
                     readiness: Some(Readiness::Ready),
                     ..item_row(4, "Dashboard", ShownState::Open)
                 },
-                ItemSummary {
+                TaskSummary {
                     readiness: Some(Readiness::Blocked),
                     ..item_row(5, "Session subscription", ShownState::Open)
                 },
             ],
         },
-        ItemGroup {
+        TaskGroup {
             group: "active".to_owned(),
-            items: vec![ItemSummary {
+            items: vec![TaskSummary {
                 steps: Some(crate::view::StepsView { done: 2, total: 5 }),
                 priority: Some(Priority::P0),
                 ..item_row(1, "Parse config lazily", ShownState::Active)
@@ -536,7 +536,7 @@ pub(super) fn scrolled_item(width: u16) -> (App, Opened) {
     press(&mut app, KeyCode::Char('2'));
     let parse = TaskId::from_bytes([1; 32]);
     let mut snapshot = with_items();
-    snapshot.in_view = Some(item_in_view(
+    snapshot.in_view = Some(task_in_view(
         parse,
         (1..=40)
             .map(|line| format!("line {line}\n"))
@@ -549,7 +549,7 @@ pub(super) fn scrolled_item(width: u16) -> (App, Opened) {
     press(&mut app, KeyCode::Char('j'));
     press(&mut app, KeyCode::Char('j'));
     let scrolled = Opened {
-        detail: Detail::Item(parse),
+        detail: Detail::Task(parse),
         scroll: Scroll::At(2),
         tables: Default::default(),
     };
@@ -671,7 +671,7 @@ pub(super) fn long_item_list() -> App {
     app.resize(130, 14);
     press(&mut app, KeyCode::Char('2'));
     let mut snapshot = snapshot();
-    snapshot.items = vec![ItemGroup {
+    snapshot.items = vec![TaskGroup {
         group: "open".to_owned(),
         items: (1..=30)
             .map(|seed| item_row(seed, &format!("Item {seed}"), ShownState::Open))
@@ -692,7 +692,7 @@ pub(super) fn selected_item(app: &App) -> Option<TaskId> {
 pub(super) fn session_view(
     seed: u8,
     agent: &str,
-    item: &ItemRefView,
+    item: &TaskRefView,
     status: SessionStatus,
     started_minutes_ago: u64,
 ) -> crate::view::SessionView {
@@ -724,7 +724,7 @@ pub(super) fn diff_app() -> App {
     assert_eq!(app.wanted().detail, Some(Detail::Diff(archive)));
     app.diff_on_top_mut()
         .unwrap()
-        .read(Ok(crate::dashboard::diff::ItemWork {
+        .read(Ok(crate::dashboard::diff::TaskWork {
             commit: work_commit(),
             changes: crate::dashboard::diff::Changes::Files(wf_vcs::diff::parse(DIFF)),
             uncommitted: None,
@@ -757,11 +757,11 @@ pub(super) fn read_then_press(app: &mut App, key: KeyCode) -> Option<Effect> {
 
 /// Brings the item the coder's request is about into view, with `text`, once it is open.
 pub(super) fn show_requests_item(app: &mut App, text: String) {
-    let Some(Detail::Item(item)) = app.wanted().detail else {
+    let Some(Detail::Task(item)) = app.wanted().detail else {
         panic!("no item is open: {:?}", app.wanted().detail);
     };
     let mut snapshot = app.snapshot.clone();
-    snapshot.in_view = Some(item_in_view(item, text, None));
+    snapshot.in_view = Some(task_in_view(item, text, None));
     app.refresh(snapshot);
 }
 
@@ -859,11 +859,11 @@ pub(super) fn coder_agent() -> AgentId {
 /// item, and enter in the item, read with `session` as the one it opens, opens the session.
 pub(super) fn open_through_item(app: &mut App, session: SessionId) {
     press(app, KeyCode::Enter);
-    let Some(Detail::Item(item)) = app.wanted().detail else {
+    let Some(Detail::Task(item)) = app.wanted().detail else {
         panic!("the row opens no item: {:?}", app.wanted().detail);
     };
     let mut snapshot = app.snapshot.clone();
-    snapshot.in_view = Some(item_in_view(item, String::new(), Some(session)));
+    snapshot.in_view = Some(task_in_view(item, String::new(), Some(session)));
     app.refresh(snapshot);
     press(app, KeyCode::Enter);
 }

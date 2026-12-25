@@ -58,8 +58,8 @@ pub(super) fn draw_detail(
         .filter(|selection| selection.detail == opened.detail);
     // Until the snapshot has caught up with what was opened, the detail stays empty.
     let (detail, text, item) = match &opened.detail {
-        Detail::Item(id) => {
-            let Some(InView::Item { text, .. }) = in_view else {
+        Detail::Task(id) => {
+            let Some(InView::Task { text, .. }) = in_view else {
                 return;
             };
             let asked = request_of(

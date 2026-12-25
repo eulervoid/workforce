@@ -7,7 +7,7 @@ use wf_core::id::{BundleId, SessionId, TaskId};
 use wf_harness::Permission;
 
 use super::clickable::Request;
-use super::effect::{Effect, ItemChange};
+use super::effect::{Effect, TaskChange};
 use super::nav::{Navigated, NowRow, Opened, Pane, Scroll, Sideways};
 use super::prompt::{BundleField, Field, Filtered, Prompt, Written};
 use super::{App, Extending, GROUPINGS, ItemRow, ORDERS, Split, Status, Tab, bundle_titles_fit};
@@ -39,7 +39,7 @@ impl From<Option<Effect>> for Acted {
     clippy::wildcard_enum_match_arm,
     reason = "crossterm's `KeyCode` has keys no binding uses"
 )]
-fn one_item_key(code: KeyCode) -> Option<&'static str> {
+fn one_task_key(code: KeyCode) -> Option<&'static str> {
     Some(match code {
         KeyCode::Char('e') => "e edits one item",
         KeyCode::Char('c') => "c comments on one item",
@@ -244,8 +244,8 @@ impl App {
         reason = "crossterm's `KeyCode` has keys no binding uses"
     )]
     pub(super) fn act(&mut self, key: KeyEvent) -> Acted {
-        if let Some(what) = one_item_key(key.code)
-            && !self.marked_items().is_empty()
+        if let Some(what) = one_task_key(key.code)
+            && !self.marked_tasks().is_empty()
         {
             self.status = Some(Status::ActionFailed {
                 error: format!("{what}; esc clears the marks"),
@@ -260,7 +260,7 @@ impl App {
                     .map(|(item, unread)| Effect::MarkRead { item, unread }),
             );
         }
-        if self.marked_items().is_empty()
+        if self.marked_tasks().is_empty()
             && let Some(bundle) = self.bundle_subject()
         {
             return self.bundle_key(bundle, key);
@@ -306,22 +306,22 @@ impl App {
                 Acted::Handled
             }
             KeyCode::Char('D') => {
-                let Some(item) = self.item_with_work() else {
+                let Some(item) = self.task_with_work() else {
                     return Acted::Unhandled;
                 };
                 self.open(Detail::Diff(item));
                 Acted::Handled
             }
             KeyCode::Char('s') => {
-                Acted::from(self.item_subject().map(|item| Effect::ChooseStart { item }))
+                Acted::from(self.task_subject().map(|item| Effect::ChooseStart { item }))
             }
             KeyCode::Char('w') => Acted::from(
-                self.item_subject()
+                self.task_subject()
                     .map(|item| Effect::ChooseWorkAt { item }),
             ),
             KeyCode::Char('e') => Acted::from(match self.agent_subject() {
                 Some(agent) => Some(Effect::EditAgent { agent }),
-                None => self.item_subject().map(|item| Effect::Edit {
+                None => self.task_subject().map(|item| Effect::Edit {
                     items: vec![item],
                     field: Field::Text,
                 }),
@@ -333,20 +333,20 @@ impl App {
                     Field::Priority
                 };
                 Acted::from(
-                    self.items_subject()
+                    self.tasks_subject()
                         .map(|items| Effect::Edit { items, field }),
                 )
             }
             KeyCode::Char('E') => Acted::from(match self.agent_subject() {
                 Some(agent) => Some(Effect::ChooseAgentField { agent }),
-                None => (self.items_subject()).map(|items| Effect::ChooseField { items }),
+                None => (self.tasks_subject()).map(|items| Effect::ChooseField { items }),
             }),
-            KeyCode::Char('A') => Acted::from(self.items_subject().map(|items| Effect::Change {
+            KeyCode::Char('A') => Acted::from(self.tasks_subject().map(|items| Effect::Change {
                 items,
-                change: ItemChange::Archive,
+                change: TaskChange::Archive,
             })),
             KeyCode::Char('c') => {
-                let Some(item) = self.item_subject() else {
+                let Some(item) = self.task_subject() else {
                     return Acted::Unhandled;
                 };
                 self.prompt = Some(Prompt::Comment {
@@ -425,12 +425,12 @@ impl App {
 
     /// The keys of the open detail.
     pub(super) fn detail_key(&mut self, key: KeyEvent) -> Option<Effect> {
-        let (item_session, successor) = match self
+        let (task_session, successor) = match self
             .stack()
             .last()
             .and_then(|opened| self.in_view_of(&opened.detail))
         {
-            Some(InView::Item { session, .. }) => (*session, None),
+            Some(InView::Task { session, .. }) => (*session, None),
             Some(InView::Session { successor, .. }) => {
                 (None, successor.as_ref().map(|successor| successor.id))
             }
@@ -443,7 +443,7 @@ impl App {
             )
             | None => (None, None),
         };
-        let item_of_session = self.item_subject();
+        let item_of_session = self.task_subject();
         let page = self.page();
         // A selection in a diff ends before esc goes back.
         if key.code == KeyCode::Esc
@@ -503,9 +503,9 @@ impl App {
         }
         match (key.code, &opened.detail) {
             // Item, transcript, diff: each further right.
-            (KeyCode::Enter | KeyCode::Right | KeyCode::Char('l'), Detail::Item(item)) => {
+            (KeyCode::Enter | KeyCode::Right | KeyCode::Char('l'), Detail::Task(item)) => {
                 let item = *item;
-                match item_session {
+                match task_session {
                     Some(session) => self.open(Detail::Session(session)),
                     None => self.open(Detail::Diff(item)),
                 }
@@ -527,7 +527,7 @@ impl App {
             }
             (KeyCode::Char('i'), Detail::Session(_)) => {
                 if let Some(item) = item_of_session {
-                    self.open_item_of_top(item);
+                    self.open_task_of_top(item);
                 }
             }
             // The session that ended gives way to the one its item went on in.
@@ -581,7 +581,7 @@ impl App {
     pub(super) fn diff_key(&mut self, item: TaskId, key: KeyEvent) -> Option<Effect> {
         let page = self.page();
         match key.code {
-            KeyCode::Char('i') => self.open_item_of_top(item),
+            KeyCode::Char('i') => self.open_task_of_top(item),
             KeyCode::Char('R') => {
                 if self.review_waits(item) {
                     self.prompt = Some(Prompt::Verdict { item });
@@ -774,7 +774,7 @@ impl App {
             }
             (Tab::Tasks, KeyCode::Char('/')) => {
                 self.prompt = Some(Prompt::Filter {
-                    list: Filtered::Items,
+                    list: Filtered::Tasks,
                     input: Input::new(self.items.filter.clone()),
                 });
             }

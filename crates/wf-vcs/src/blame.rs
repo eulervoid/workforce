@@ -8,7 +8,7 @@ use wf_core::id::TaskId;
 use wf_core::session::{CommitId, GitOid};
 
 use crate::git::{NO_TRANSPORT, spawn};
-use crate::{GitCli, ITEM_BRANCH_PREFIX, VcsError, item_name};
+use crate::{GitCli, ITEM_BRANCH_PREFIX, VcsError, task_name};
 
 /// Where a line of a file in a checkout comes from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -335,7 +335,7 @@ impl GitCli {
             .collect();
         Ok(tasks
             .into_iter()
-            .find(|task| named.contains(item_name(*task).as_str())))
+            .find(|task| named.contains(task_name(*task).as_str())))
     }
 }
 
@@ -585,7 +585,7 @@ mod tests {
     fn a_commit_not_merged_yet_is_on_the_branch_of_its_task() {
         let test = TestRepository::new();
         let (task, other) = (TaskId::from_bytes([1; 32]), TaskId::from_bytes([2; 32]));
-        let commit = test.work(&crate::item_branch(task), "one.txt", "one\n");
+        let commit = test.work(&crate::task_branch(task), "one.txt", "one\n");
         let on = |commit| test.git.task_with_commit(commit, [other, task]).unwrap();
         assert_eq!(on(commit), Some(task));
         assert_eq!(on(CommitId::Git(GitOid::from_bytes([7; 20]))), None);

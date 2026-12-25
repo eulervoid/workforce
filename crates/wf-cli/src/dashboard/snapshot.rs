@@ -24,7 +24,7 @@ use crate::cli::{TaskGrouping, TaskOrder};
 use crate::commands::sorted_views;
 use crate::rendered::RenderedText;
 use crate::transcript::{Format, WideTables};
-use crate::view::{BundleSummary, Flag, ItemGroup, ItemRefView};
+use crate::view::{BundleSummary, Flag, TaskGroup, TaskRefView};
 use crate::{render, view};
 
 /// Everything the dashboard draws besides transcripts, as plain data: the loop takes one at each
@@ -57,7 +57,7 @@ pub struct Snapshot {
     /// What the detail on screen shows.
     pub in_view: Option<InView>,
     /// The live items in groups, when the Tasks tab is on screen.
-    pub items: Vec<ItemGroup>,
+    pub items: Vec<TaskGroup>,
     /// The bundles the Tasks tab lists while it groups by bundle: the live ones as `wf bundle
     /// list` orders them, then the archived ones a listed task is still in.
     pub bundles: Vec<BundleSummary>,
@@ -155,7 +155,7 @@ pub struct Counts {
 /// An item whose approved work is in the merge, and where it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MergingEntry {
-    pub item: ItemRefView,
+    pub item: TaskRefView,
     pub merging: view::MergingView,
 }
 
@@ -182,17 +182,17 @@ pub enum InboxEntry {
         /// When it asked, which tells two requests of a session apart.
         since_ms: u64,
         agent: String,
-        item: Option<ItemRefView>,
+        item: Option<TaskRefView>,
         what: String,
     },
     Blocker {
-        item: ItemRefView,
+        item: TaskRefView,
         comment: CommentId,
         by: String,
         text: String,
     },
     Review {
-        item: ItemRefView,
+        item: TaskRefView,
         commit: Option<CommitId>,
         /// The branch stopped merging into the target after the review was offered.
         stale: Option<Stale>,
@@ -200,14 +200,14 @@ pub enum InboxEntry {
     },
     /// A pull request that waits for the principal at the origin: opened in the browser.
     AtOrigin {
-        item: ItemRefView,
+        item: TaskRefView,
         pull_request: view::PullRequestView,
     },
     /// A draft of an agent, for the principal to release, drop or mark read.
     Draft { item: RowItem, what: String },
     /// A merge or a recovery step: answered with commands for now.
     Notice {
-        item: ItemRefView,
+        item: TaskRefView,
         kind: InboxKind,
         what: String,
     },
@@ -254,7 +254,7 @@ pub struct MentionEntry {
 /// The item a row is about, where it can be of either kind: a task, or a bundle.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RowItem {
-    Task(ItemRefView),
+    Task(TaskRefView),
     Bundle(view::BundleRefView),
 }
 
@@ -267,7 +267,7 @@ impl RowItem {
     }
 
     /// The task, if it is one.
-    pub fn task(&self) -> Option<&ItemRefView> {
+    pub fn task(&self) -> Option<&TaskRefView> {
         match self {
             RowItem::Task(task) => Some(task),
             RowItem::Bundle(_) => None,
@@ -277,7 +277,7 @@ impl RowItem {
     /// The detail that opens the item.
     pub fn detail(&self) -> Detail {
         match self {
-            RowItem::Task(task) => Detail::Item(task.id),
+            RowItem::Task(task) => Detail::Task(task.id),
             RowItem::Bundle(bundle) => Detail::Bundle(bundle.id),
         }
     }
@@ -291,7 +291,7 @@ pub enum InboxKey {
         since_ms: u64,
     },
     Blocker(CommentId),
-    Item {
+    Task {
         item: TaskId,
         kind: InboxKind,
     },
@@ -314,16 +314,16 @@ impl InboxEntry {
                 since_ms: *since_ms,
             },
             InboxEntry::Blocker { comment, .. } => InboxKey::Blocker(*comment),
-            InboxEntry::Review { item, .. } => InboxKey::Item {
+            InboxEntry::Review { item, .. } => InboxKey::Task {
                 item: item.id,
                 kind: InboxKind::PrincipalReview,
             },
             InboxEntry::Draft { item, .. } => InboxKey::Draft(item.id()),
-            InboxEntry::Notice { item, kind, .. } => InboxKey::Item {
+            InboxEntry::Notice { item, kind, .. } => InboxKey::Task {
                 item: item.id,
                 kind: *kind,
             },
-            InboxEntry::AtOrigin { item, .. } => InboxKey::Item {
+            InboxEntry::AtOrigin { item, .. } => InboxKey::Task {
                 item: item.id,
                 kind: InboxKind::AtOrigin,
             },
@@ -366,7 +366,7 @@ pub enum InView {
     /// The definition of an agent and how it is doing.
     Agent { id: AgentId, text: RenderedText },
     /// The item as `wf task show` prints it.
-    Item {
+    Task {
         id: TaskId,
         text: RenderedText,
         /// The session `enter` opens: the live one, else the latest.
@@ -402,7 +402,7 @@ impl InView {
     /// Whether this is what `detail` shows.
     pub fn is_of(&self, detail: &Detail) -> bool {
         match (self, detail) {
-            (Self::Item { id, .. }, Detail::Item(wanted)) => id == wanted,
+            (Self::Task { id, .. }, Detail::Task(wanted)) => id == wanted,
             (Self::Bundle { id, .. }, Detail::Bundle(wanted)) => id == wanted,
             (Self::Session { info, .. }, Detail::Session(wanted)) => info.view.id == *wanted,
             (Self::Diff { id, .. }, Detail::Diff(wanted)) => id == wanted,
@@ -416,7 +416,7 @@ impl InView {
             (Self::Agent { id, .. }, Detail::Agent(wanted)) => id == wanted,
             (Self::Flag { flag, .. }, Detail::Flag(wanted)) => flag == wanted,
             (
-                Self::Item { .. }
+                Self::Task { .. }
                 | Self::Bundle { .. }
                 | Self::Session { .. }
                 | Self::Diff { .. }
@@ -441,7 +441,7 @@ pub struct Wanted {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Listing {
     /// The items, listed so.
-    Items(ItemListing),
+    Tasks(TaskListing),
     /// The agents and the stats.
     Agents,
 }
@@ -449,7 +449,7 @@ pub enum Listing {
 /// How the items are listed: `wf task list --group-by --sort`, or `wf task search` when there
 /// is something to search for.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ItemListing {
+pub struct TaskListing {
     pub grouping: TaskGrouping,
     pub order: TaskOrder,
     /// Only the items with all of its words are listed.
@@ -459,7 +459,7 @@ pub struct ItemListing {
 /// What a detail shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Detail {
-    Item(TaskId),
+    Task(TaskId),
     Bundle(BundleId),
     Session(SessionId),
     /// The work of an item against its target, read from git by the loop rather than taken
@@ -548,9 +548,9 @@ impl Snapshot {
         let status = view::status(state, graph, context);
         let flagged = status.flagged;
         let (items, bundles) = match &wanted.listing {
-            Some(Listing::Items(listing)) => {
+            Some(Listing::Tasks(listing)) => {
                 let grouping = listing.grouping;
-                let items = item_groups(sources, listing.clone());
+                let items = task_groups(sources, listing.clone());
                 let bundles = match grouping {
                     TaskGrouping::Bundle => listed_bundles(state, &items),
                     TaskGrouping::State
@@ -592,7 +592,7 @@ impl Snapshot {
             checkout_targets,
             agents: match wanted.listing {
                 Some(Listing::Agents) => agents(state, graph, own),
-                Some(Listing::Items(_)) | None => Vec::new(),
+                Some(Listing::Tasks(_)) | None => Vec::new(),
             },
             agent_names: state
                 .agents()
@@ -600,7 +600,7 @@ impl Snapshot {
                 .collect(),
             stats: match wanted.listing {
                 Some(Listing::Agents) => state.project_stats(now_ms),
-                Some(Listing::Items(_)) | None => ProjectStats::default(),
+                Some(Listing::Tasks(_)) | None => ProjectStats::default(),
             },
             items,
             bundles,
@@ -630,11 +630,11 @@ fn counts(state: &State, graph: &DependencyGraph) -> Counts {
 }
 
 /// `None` for an item that is not a task: the dashboard shows tasks only.
-fn item_ref(state: &State, id: impl Into<ItemId>) -> Option<ItemRefView> {
+fn item_ref(state: &State, id: impl Into<ItemId>) -> Option<TaskRefView> {
     state
         .task_id(id.into())
         .and_then(|task| state.task(task))
-        .map(|task| view::item_ref_view(state, task))
+        .map(|task| view::task_ref_view(state, task))
 }
 
 fn row_item(state: &State, id: ItemId) -> Option<RowItem> {
@@ -887,18 +887,18 @@ impl InView {
             detail_width: width,
         } = *sources;
         match wanted {
-            Detail::Item(id) => {
+            Detail::Task(id) => {
                 let item = state.task_including_archived(id)?;
-                let mut detail = view::item_detail(state, own, graph, inbox, item, events, now_ms);
+                let mut detail = view::task_detail(state, own, graph, inbox, item, events, now_ms);
                 detail.set_merging(view::merging(state, merges, id, now_ms));
                 detail.set_cannot_merge(state, machine_faults, merges);
-                let text = render::item_detail_for(
+                let text = render::task_detail_for(
                     &detail,
                     Some(usize::from(width).min(100)),
                     Format::Styled(WideTables::Unwrapped),
                 );
-                let session = item_session(state, id).map(Session::id);
-                Some(InView::Item { id, text, session })
+                let session = task_session(state, id).map(Session::id);
+                Some(InView::Task { id, text, session })
             }
             Detail::Bundle(id) => {
                 let mut detail = view::bundle_detail(state, own, graph, state.bundle(id)?, events);
@@ -916,7 +916,7 @@ impl InView {
                 let session = state.session(id)?;
                 let successor = state
                     .taken_over_by(session)
-                    .or_else(|| item_session(state, session.task()))
+                    .or_else(|| task_session(state, session.task()))
                     .filter(|successor| !session.is_live() && successor.id() != id)
                     .map(|successor| Box::new(session_info(state, graph, own, successor)));
                 Some(InView::Session {
@@ -993,7 +993,7 @@ impl InView {
 }
 
 /// The session of `item` that `enter` opens from it: the live one, else the latest.
-fn item_session(state: &State, item: TaskId) -> Option<&Session> {
+fn task_session(state: &State, item: TaskId) -> Option<&Session> {
     state
         .sessions()
         .filter(|session| session.task() == item)
@@ -1037,7 +1037,7 @@ fn agents(state: &State, graph: &DependencyGraph, own: DeviceKey) -> Vec<AgentIn
         .collect()
 }
 
-fn item_groups(sources: &Sources, listing: ItemListing) -> Vec<ItemGroup> {
+fn task_groups(sources: &Sources, listing: TaskListing) -> Vec<TaskGroup> {
     let Sources {
         state,
         graph,
@@ -1064,11 +1064,11 @@ fn item_groups(sources: &Sources, listing: ItemListing) -> Vec<ItemGroup> {
             summary
         })
         .collect();
-    view::group_items(listing.grouping, summaries)
+    view::group_tasks(listing.grouping, summaries)
 }
 
 /// The bundles to list with `items`: the live ones, then the archived ones a listed task is in.
-fn listed_bundles(state: &State, items: &[ItemGroup]) -> Vec<BundleSummary> {
+fn listed_bundles(state: &State, items: &[TaskGroup]) -> Vec<BundleSummary> {
     let held: HashSet<BundleId> = items
         .iter()
         .flat_map(|group| &group.items)
@@ -1161,7 +1161,7 @@ impl Detail {
     /// Where a detail starts: a transcript at its end, which is what happens now.
     pub(super) fn start(&self) -> Scroll {
         match self {
-            Detail::Item(_)
+            Detail::Task(_)
             | Detail::Bundle(_)
             | Detail::Agent(_)
             | Detail::Flag(_)

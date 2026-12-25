@@ -105,7 +105,7 @@ pub fn session(
             if json {
                 bail!("`wf session watch` has no --json output; the transcript is JSON lines");
             }
-            let id = choose_session_or_item(workspace, mode, args.session)?;
+            let id = choose_session_or_task(workspace, mode, args.session)?;
             if let Some(snapshot) = args.at {
                 return watch_passage(
                     workspace,
@@ -250,7 +250,7 @@ fn pick_session(workspace: &Workspace, mode: Mode, which: Which) -> anyhow::Resu
 }
 
 /// A session, or an item's id for its latest session.
-fn choose_session_or_item(
+fn choose_session_or_task(
     workspace: &Workspace,
     mode: Mode,
     given: Option<String>,

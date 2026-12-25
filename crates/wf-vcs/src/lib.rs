@@ -9,13 +9,13 @@ pub mod config;
 pub mod diff;
 mod forge;
 mod git;
-mod item_refs;
 mod landing;
 mod origin;
 pub mod signing;
 mod snapshot;
 mod stop;
 mod target_standing;
+mod task_refs;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 mod transfer;
@@ -31,7 +31,6 @@ pub use bare_repository::{REMOTE, Upstream, fetch_target_only};
 pub use blame::{Arrival, BlamedLine, CommitSummary, CommittedLine, blame_line};
 pub use forge::{Forge, ForgeError, GhCli, PullRequest};
 pub use git::{BRIDGE_DESCRIPTOR, GitCli, inherit_as_bridge};
-pub use item_refs::diverged_ref;
 pub use landing::GitIdentity;
 pub use origin::{ORIGIN, OriginPush};
 pub use snapshot::{
@@ -43,6 +42,7 @@ pub use stop::{StopOnDrop, Stoppable};
 pub use target_standing::{
     TargetStanding, TargetTips, fast_forward_target, push_target, target_standing, target_tips,
 };
+pub use task_refs::diverged_ref;
 pub use transfer::Bridge;
 
 /// The variables that give git config through the environment: how many, then each key and value.
@@ -107,8 +107,8 @@ const NAME_LEN: usize = 12;
 const ITEM_BRANCH_PREFIX: &str = "wf/";
 
 /// The name of the branch that holds the work of an item. Sessions continue it.
-pub fn item_branch(item: TaskId) -> String {
-    format!("{ITEM_BRANCH_PREFIX}{}", item_name(item))
+pub fn task_branch(item: TaskId) -> String {
+    format!("{ITEM_BRANCH_PREFIX}{}", task_name(item))
 }
 
 /// The bare repository of a workforce on this machine, `git` in its directory: the target and the
@@ -119,7 +119,7 @@ pub fn bare_repository(workforce_directory: &Path) -> PathBuf {
 }
 
 /// The name of the directory of the agent repository of an item.
-pub fn item_name(item: TaskId) -> String {
+pub fn task_name(item: TaskId) -> String {
     item.to_base32()[..NAME_LEN].to_string()
 }
 
@@ -131,8 +131,8 @@ pub fn repositories(workforce_directory: &Path) -> PathBuf {
 
 /// The repository of the agent that works on an item. It is the agent's own, with the principal's
 /// objects as alternates, and the daemon copies the commits it submits into the principal's.
-pub fn item_repository(workforce_directory: &Path, item: TaskId) -> PathBuf {
-    repositories(workforce_directory).join(item_name(item))
+pub fn task_repository(workforce_directory: &Path, item: TaskId) -> PathBuf {
+    repositories(workforce_directory).join(task_name(item))
 }
 
 /// The repository or directory `session` of `role` on `item` runs in. Work sessions share the
@@ -145,14 +145,14 @@ pub fn session_directory(
     role: &SessionRole,
 ) -> PathBuf {
     let purpose = match role {
-        SessionRole::Work => return item_repository(workforce_directory, item),
+        SessionRole::Work => return task_repository(workforce_directory, item),
         SessionRole::Review { .. } => "review",
         SessionRole::Supervise => "supervise",
         SessionRole::Diagnose => "diagnose",
     };
     repositories(workforce_directory).join(format!(
         "{}-{purpose}-{}",
-        item_name(item),
+        task_name(item),
         session.short()
     ))
 }
@@ -425,7 +425,7 @@ mod tests {
         ] {
             let directory = session_directory(workforce, item, first, &role);
             assert_ne!(directory, session_directory(workforce, item, second, &role));
-            assert_ne!(directory, item_repository(workforce, item));
+            assert_ne!(directory, task_repository(workforce, item));
         }
         assert_eq!(
             session_directory(workforce, item, first, &SessionRole::Work),

@@ -41,14 +41,14 @@ use crate::cli::{TaskGrouping, TaskOrder};
 use crate::dashboard::diff::{Changes, DiffPane, LineComment};
 use crate::dashboard::draw;
 use crate::dashboard::snapshot::{
-    Detail, InView, InboxEntry, InboxKey, ItemListing, Listing, MentionEntry, MovedBack,
-    SessionInfo, Snapshot, Wanted,
+    Detail, InView, InboxEntry, InboxKey, Listing, MentionEntry, MovedBack, SessionInfo, Snapshot,
+    TaskListing, Wanted,
 };
 use crate::dashboard::transcript_lines::{self, TranscriptLines};
 use crate::render;
 use crate::theme;
 use crate::transcript::{self, Format, Transcript, Verbosity, WideTables};
-use crate::view::{BundleSummary, ItemSummary, SessionStatus};
+use crate::view::{BundleSummary, SessionStatus, TaskSummary};
 
 /// `1 draft`, `2 drafts`: comments on lines written for a review.
 pub fn drafts_label(drafts: usize) -> String {
@@ -227,7 +227,7 @@ impl ItemRow {
 #[derive(Debug)]
 pub struct ListedGroup<'a> {
     pub heading: Heading<'a>,
-    pub tasks: Vec<&'a ItemSummary>,
+    pub tasks: Vec<&'a TaskSummary>,
 }
 
 #[derive(Debug)]
@@ -273,7 +273,7 @@ pub struct Extending {
 pub const FULL_TEXT: &str = "//";
 
 /// What the Tasks filter `filter` searches, and its words without [`FULL_TEXT`].
-pub fn items_filter(filter: &str) -> (SearchedText, &str) {
+pub fn tasks_filter(filter: &str) -> (SearchedText, &str) {
     match filter.strip_prefix(FULL_TEXT) {
         Some(words) => (SearchedText::FullText, words),
         None => (SearchedText::Title, filter),
@@ -512,9 +512,9 @@ impl App {
     }
 
     /// Opens the dashboard on a task.
-    pub fn open_item(&mut self, item: TaskId) {
+    pub fn open_task(&mut self, item: TaskId) {
         self.tab = Tab::Now;
-        self.open(Detail::Item(item));
+        self.open(Detail::Task(item));
     }
 
     /// Opens the dashboard on a bundle.
@@ -875,7 +875,7 @@ impl App {
     /// shows how: `/`, or `//` for the full text of items; none for a tab that has no filter.
     pub fn tab_filter(&self) -> Option<(&'static str, &str)> {
         match self.tab {
-            Tab::Tasks => Some(match items_filter(&self.items.filter) {
+            Tab::Tasks => Some(match tasks_filter(&self.items.filter) {
                 (SearchedText::Title, words) => ("/", words),
                 (SearchedText::FullText, words) => (FULL_TEXT, words),
             }),
@@ -890,7 +890,7 @@ impl App {
         match self.tab {
             Tab::Tasks => Some(FilterCount {
                 passing: self
-                    .item_groups()
+                    .task_groups()
                     .iter()
                     .map(|group| group.tasks.len())
                     .sum(),
@@ -942,27 +942,27 @@ impl App {
     /// nothing is filtered, so that a new one is there to write tasks into. A finished bundle
     /// without a listed task is hidden with the finished tasks. The text filter is applied when
     /// the snapshot is taken, as `wf task search` does.
-    pub fn item_groups(&self) -> Vec<ListedGroup<'_>> {
+    pub fn task_groups(&self) -> Vec<ListedGroup<'_>> {
         let TasksTab {
             readiness,
             finished,
             ..
         } = self.items;
         let accepts =
-            |task: &&ItemSummary| readiness.accepts(task.readiness) && finished.accepts(task.state);
+            |task: &&TaskSummary| readiness.accepts(task.readiness) && finished.accepts(task.state);
         let named = |name, tasks| ListedGroup {
             heading: Heading::Named(name),
             tasks,
         };
         let mut groups: Vec<ListedGroup<'_>> = match self.items.grouping {
             TaskGrouping::Bundle => {
-                let mut tasks: Vec<&ItemSummary> = self
+                let mut tasks: Vec<&TaskSummary> = self
                     .snapshot
                     .items
                     .iter()
                     .flat_map(|group| group.items.iter().filter(accepts))
                     .collect();
-                let filtered = self.items_filtered();
+                let filtered = self.tasks_filtered();
                 let mut groups: Vec<ListedGroup<'_>> = self
                     .snapshot
                     .bundles
@@ -1004,13 +1004,13 @@ impl App {
     }
 
     /// Whether the Tasks tab leaves out items, by readiness or by a search.
-    pub fn items_filtered(&self) -> bool {
-        self.items.readiness != ReadinessFilter::All || self.items_search().is_some()
+    pub fn tasks_filtered(&self) -> bool {
+        self.items.readiness != ReadinessFilter::All || self.tasks_search().is_some()
     }
 
     /// What the Tasks tab searches for, when there is something to search for.
-    fn items_search(&self) -> Option<Query> {
-        let (searched, words) = items_filter(&self.items.filter);
+    fn tasks_search(&self) -> Option<Query> {
+        let (searched, words) = tasks_filter(&self.items.filter);
         Query::parse(words, searched)
     }
 
@@ -1023,7 +1023,7 @@ impl App {
     }
 
     /// The marked tasks, in the order of the list; none off the Tasks tab.
-    pub fn marked_items(&self) -> Vec<TaskId> {
+    pub fn marked_tasks(&self) -> Vec<TaskId> {
         if self.tab != Tab::Tasks {
             return Vec::new();
         }
@@ -1036,7 +1036,7 @@ impl App {
 
     /// The rows of the Tasks tab: each bundle above its tasks, and the tasks of the other groups.
     pub fn item_rows(&self) -> Vec<ItemRow> {
-        self.item_groups()
+        self.task_groups()
             .into_iter()
             .flat_map(|group| {
                 let bundle = match group.heading {
@@ -1081,12 +1081,12 @@ impl App {
             NowRow::Waiting(key) => match self.waiting(key)? {
                 InboxEntry::Permission { session, item, .. } => Some(
                     item.as_ref()
-                        .map_or(Detail::Session(*session), |item| Detail::Item(item.id)),
+                        .map_or(Detail::Session(*session), |item| Detail::Task(item.id)),
                 ),
                 InboxEntry::Blocker { item, .. }
                 | InboxEntry::Review { item, .. }
                 | InboxEntry::Notice { item, .. }
-                | InboxEntry::AtOrigin { item, .. } => Some(Detail::Item(item.id)),
+                | InboxEntry::AtOrigin { item, .. } => Some(Detail::Task(item.id)),
                 InboxEntry::Draft { item, .. } => Some(item.detail()),
                 // The row says all there is to say.
                 InboxEntry::MachineFault { .. }
@@ -1098,13 +1098,13 @@ impl App {
             NowRow::Mention(comment) => Some(self.mention(*comment)?.item.detail()),
             NowRow::Session(session) => Some(
                 self.session_info(*session)
-                    .map_or(Detail::Session(*session), |info| Detail::Item(info.item)),
+                    .map_or(Detail::Session(*session), |info| Detail::Task(info.item)),
             ),
-            NowRow::Merging(item) => Some(Detail::Item(*item)),
+            NowRow::Merging(item) => Some(Detail::Task(*item)),
             // A flag about an item shows in the item's notice box.
             NowRow::Flag(flag) => Some(
                 flag.item()
-                    .map_or_else(|| Detail::Flag(flag.clone()), Detail::Item),
+                    .map_or_else(|| Detail::Flag(flag.clone()), Detail::Task),
             ),
         }
     }
@@ -1139,7 +1139,7 @@ impl App {
 
     /// The pull request at the origin of the item the item keys act on, while it is open.
     pub fn pull_request(&self) -> Option<&str> {
-        let item = self.item_subject()?;
+        let item = self.task_subject()?;
         self.snapshot
             .merging
             .iter()
@@ -1149,7 +1149,7 @@ impl App {
 
     /// The item the item keys act on, if this device could not merge it and is not trying to now.
     pub fn failed_merge(&self) -> Option<TaskId> {
-        let item = self.item_subject()?;
+        let item = self.task_subject()?;
         let failed = self.snapshot.waiting.iter().any(|entry| {
             matches!(
                 entry,
@@ -1372,7 +1372,7 @@ impl App {
     }
 
     /// The title of an item, as far as the snapshot knows it.
-    pub fn item_title(&self, item: TaskId) -> Option<&str> {
+    pub fn task_title(&self, item: TaskId) -> Option<&str> {
         let snapshot = &self.snapshot;
         let sessions = snapshot
             .working
@@ -1426,7 +1426,7 @@ impl App {
         match self.tab {
             Tab::Now => self.detail_of(self.now.selection.get()?),
             Tab::Tasks => Some(match *self.items.list.selection.get()? {
-                ItemRow::Task(task) => Detail::Item(task),
+                ItemRow::Task(task) => Detail::Task(task),
                 ItemRow::Bundle(bundle) => Detail::Bundle(bundle),
             }),
             Tab::Agents => Some(match self.agents.selection.get()? {
@@ -1491,10 +1491,10 @@ impl App {
         Wanted {
             detail: self.on_screen().map(|opened| opened.detail),
             listing: match self.tab {
-                Tab::Tasks => Some(Listing::Items(ItemListing {
+                Tab::Tasks => Some(Listing::Tasks(TaskListing {
                     grouping: self.items.grouping,
                     order: self.items.order,
-                    search: self.items_search(),
+                    search: self.tasks_search(),
                 })),
                 Tab::Agents => Some(Listing::Agents),
                 Tab::Now | Tab::Log => None,
@@ -1518,7 +1518,7 @@ impl App {
                     |entry| matches!(entry, InboxEntry::Permission { session, .. } if *session == id),
                 )
                 .collect(),
-            Some(Detail::Item(id)) => waiting
+            Some(Detail::Task(id)) => waiting
                 .filter(|entry| match entry {
                     InboxEntry::Blocker { item, .. }
                     | InboxEntry::Review { item, .. }
@@ -1556,9 +1556,9 @@ impl App {
     }
 
     /// The item the item keys act on: of the open or selected detail.
-    pub fn item_subject(&self) -> Option<TaskId> {
+    pub fn task_subject(&self) -> Option<TaskId> {
         match self.detail_for_keys()? {
-            Detail::Item(item) | Detail::Diff(item) => Some(item),
+            Detail::Task(item) | Detail::Diff(item) => Some(item),
             Detail::Session(session) => self.session_info(session).map(|info| info.item),
             // The work at a comment is only read.
             Detail::Bundle(_) | Detail::Agent(_) | Detail::Flag(_) | Detail::WorkAt { .. } => None,
@@ -1569,7 +1569,7 @@ impl App {
     pub fn bundle_subject(&self) -> Option<BundleId> {
         match self.detail_for_keys()? {
             Detail::Bundle(bundle) => Some(bundle),
-            Detail::Item(_)
+            Detail::Task(_)
             | Detail::Session(_)
             | Detail::Diff(_)
             | Detail::WorkAt { .. }
@@ -1582,7 +1582,7 @@ impl App {
     pub fn agent_subject(&self) -> Option<AgentId> {
         match self.detail_for_keys()? {
             Detail::Agent(agent) => Some(agent),
-            Detail::Item(_)
+            Detail::Task(_)
             | Detail::Bundle(_)
             | Detail::Session(_)
             | Detail::Diff(_)
@@ -1598,7 +1598,7 @@ impl App {
             return None;
         }
         let selected = *self.items.list.selection.get()?;
-        self.item_groups().into_iter().find_map(|group| {
+        self.task_groups().into_iter().find_map(|group| {
             let Heading::Bundle(bundle) = group.heading else {
                 return None;
             };
@@ -1613,10 +1613,10 @@ impl App {
 
     /// The items the keys that change items act on: those marked, else the one the item keys
     /// act on.
-    pub fn items_subject(&self) -> Option<Vec<TaskId>> {
-        let marked = self.marked_items();
+    pub fn tasks_subject(&self) -> Option<Vec<TaskId>> {
+        let marked = self.marked_tasks();
         if marked.is_empty() {
-            self.item_subject().map(|item| vec![item])
+            self.task_subject().map(|item| vec![item])
         } else {
             Some(marked)
         }
@@ -1632,7 +1632,7 @@ impl App {
                     SessionStatus::Ended { .. } => false,
                 })
                 .map(|info| info.id),
-            Detail::Item(_)
+            Detail::Task(_)
             | Detail::Bundle(_)
             | Detail::Agent(_)
             | Detail::Flag(_)
@@ -1646,7 +1646,7 @@ impl App {
         let in_view = match &self.snapshot.in_view {
             Some(InView::Session { info, .. }) => Some(&**info),
             Some(
-                InView::Item { .. }
+                InView::Task { .. }
                 | InView::Bundle { .. }
                 | InView::Agent { .. }
                 | InView::Flag { .. }
@@ -1694,12 +1694,12 @@ impl App {
     }
 
     /// The item whose work `D` shows: of a review waiting, or of the item keys.
-    fn item_with_work(&self) -> Option<TaskId> {
+    fn task_with_work(&self) -> Option<TaskId> {
         let review = self
             .subjects()
             .into_iter()
             .find_map(|entry| entry.review().map(|(item, _)| item));
-        review.or_else(|| self.item_subject())
+        review.or_else(|| self.task_subject())
     }
 
     /// Opens `detail`: on top of the one with the keys, or from the list in place of those
@@ -1757,7 +1757,7 @@ impl App {
 
     /// An item opened is warned of no more; a diff opened keeps its cursor and comments.
     fn opening(&mut self, detail: &Detail) {
-        if let Detail::Item(item) = detail {
+        if let Detail::Task(item) = detail {
             self.moved_back.retain(|moved| moved.item != *item);
         }
         match detail {
@@ -1767,7 +1767,7 @@ impl App {
             Detail::WorkAt { item, comment } => {
                 self.work_at.entry((*item, *comment)).or_default();
             }
-            Detail::Item(_)
+            Detail::Task(_)
             | Detail::Bundle(_)
             | Detail::Session(_)
             | Detail::Agent(_)
@@ -1783,18 +1783,18 @@ impl App {
     /// `i` in a diff or session of `item`: the item stands left of it, so back to the nearest
     /// `item` lower on the stack (as `h` would, keeping its scroll), else the item in place of
     /// the diff or session.
-    fn open_item_of_top(&mut self, item: TaskId) {
+    fn open_task_of_top(&mut self, item: TaskId) {
         let stack = self.stack_mut();
         let lower = stack.len().saturating_sub(1);
         if let Some(index) = stack[..lower]
             .iter()
-            .rposition(|opened| opened.detail == Detail::Item(item))
+            .rposition(|opened| opened.detail == Detail::Task(item))
         {
             stack.truncate(index + 1);
             return;
         }
         stack.pop();
-        let detail = Detail::Item(item);
+        let detail = Detail::Task(item);
         self.opening(&detail);
         self.push(detail);
     }
@@ -1813,7 +1813,7 @@ impl App {
         match self.stack().last()?.detail {
             Detail::Diff(item) => self.diffs.get(&item),
             Detail::WorkAt { item, comment } => self.work_at.get(&(item, comment)),
-            Detail::Item(_)
+            Detail::Task(_)
             | Detail::Bundle(_)
             | Detail::Session(_)
             | Detail::Agent(_)
@@ -1826,7 +1826,7 @@ impl App {
         match self.stack().last()?.detail {
             Detail::Diff(item) => self.diffs.get_mut(&item),
             Detail::WorkAt { item, comment } => self.work_at.get_mut(&(item, comment)),
-            Detail::Item(_)
+            Detail::Task(_)
             | Detail::Bundle(_)
             | Detail::Session(_)
             | Detail::Agent(_)

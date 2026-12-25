@@ -12,7 +12,7 @@ use wf_core::id::{HashId, SessionId, TaskId, WorkforceId};
 use wf_core::session::{CommentSnapshot, SessionRole};
 use wf_core::state::State;
 use wf_net::{ChangesAnswer, ChangesRequest, DiffAnswer, Uncommitted, Work, WorkAt};
-use wf_vcs::{GitCli, VcsError, item_repository};
+use wf_vcs::{GitCli, VcsError, task_repository};
 
 use crate::proto::{ChangesDiff, LiveDiff, SnapshotDiff};
 use crate::runner::snapshots::{find_snapshot, records_changes};
@@ -23,7 +23,7 @@ pub enum LiveDiffError {
     #[error("workforce {0} is not loaded")]
     NotLoaded(WorkforceId),
     #[error("there is no item #{}, so there is no target to compare against", .0.short())]
-    UnknownItem(TaskId),
+    UnknownTask(TaskId),
     #[error("session {} is not known here", .0.short())]
     UnknownSession(SessionId),
     #[error(transparent)]
@@ -65,7 +65,7 @@ impl Daemon {
                 (target_of(state, item), session)
             })
             .await?;
-        let target = target.ok_or(LiveDiffError::UnknownItem(item))?;
+        let target = target.ok_or(LiveDiffError::UnknownTask(item))?;
         self.ensure_bare_repository(workforce, &loaded.storage)
             .await;
         let workforce_directory = self.workforce_directory(workforce);
@@ -99,7 +99,7 @@ impl Daemon {
                 (target_of(state, item), ours)
             })
             .await?;
-        let target = target.ok_or(LiveDiffError::UnknownItem(item))?;
+        let target = target.ok_or(LiveDiffError::UnknownTask(item))?;
         if !ours {
             return Ok(DiffAnswer::NotHere);
         }
@@ -291,7 +291,7 @@ fn read_work(
     session: Option<SessionId>,
     since: Option<WorkAt>,
 ) -> Result<DiffAnswer, LiveDiffError> {
-    if !item_repository(&workforce_directory, item).is_dir() {
+    if !task_repository(&workforce_directory, item).is_dir() {
         return Ok(DiffAnswer::NotHere);
     }
     let git = GitCli::open(&wf_vcs::bare_repository(&workforce_directory))?;

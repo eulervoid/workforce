@@ -11,7 +11,7 @@ use wf_core::id::{HashId, SessionId, TaskId};
 use wf_core::session::{CommitId, GitOid};
 
 use crate::git::{show_diff_in, spawn, spawn_with_input};
-use crate::{Pager, VcsError, bare_repository, item_name, item_repository};
+use crate::{Pager, VcsError, bare_repository, task_name, task_repository};
 
 /// The largest file a snapshot takes; a larger one is left out and named.
 pub const LARGEST_FILE: u64 = 8 * 1024 * 1024;
@@ -25,7 +25,7 @@ pub fn snapshots(workforce_directory: &Path) -> PathBuf {
 /// as alternates, so that what is committed there is not stored twice. It is kept as long as the
 /// transcripts of the item's sessions, and never packed or pruned.
 pub fn snapshot_repository(workforce_directory: &Path, item: TaskId) -> PathBuf {
-    snapshots(workforce_directory).join(item_name(item))
+    snapshots(workforce_directory).join(task_name(item))
 }
 
 /// The files of the agent repository of an item at one moment, committed or not.
@@ -51,7 +51,7 @@ pub fn take_snapshot(
 ) -> Result<Snapshot, VcsError> {
     let repository = snapshot_repository(workforce_directory, item);
     create_snapshot_repository(&repository, &bare_repository(workforce_directory))?;
-    let work_tree = item_repository(workforce_directory, item);
+    let work_tree = task_repository(workforce_directory, item);
     let index = repository.join(format!("{}.index", session.to_base32()));
     let latest = latest_snapshot_ref(session);
     let (Some(repository_text), Some(work_tree_text), Some(index)) =
@@ -385,7 +385,7 @@ mod tests {
         }
 
         fn agent(&self) -> PathBuf {
-            item_repository(self.root.path(), self.item)
+            task_repository(self.root.path(), self.item)
         }
 
         fn write(&self, name: &str, contents: &[u8]) {

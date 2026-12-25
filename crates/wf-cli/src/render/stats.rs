@@ -8,7 +8,7 @@ use super::table::table;
 use super::text::*;
 use crate::theme;
 use crate::view::*;
-use wf_core::stats::{CheckStats, ItemStats, ItemTime, ProjectStats, TimeStats, UsageStats};
+use wf_core::stats::{CheckStats, ProjectStats, TaskStats, TaskTime, TimeStats, UsageStats};
 
 const NOTHING_WORKED_ON: &str = "no items were worked on\n";
 
@@ -102,16 +102,16 @@ fn agent_stats_for(view: &StatsView, width: Option<usize>) -> String {
 }
 
 /// `wf stats items`: every item that had sessions, in the order of the view.
-pub fn item_stats_table(view: &StatsView) -> String {
-    item_stats_table_for(view, terminal_width())
+pub fn task_stats_table(view: &StatsView) -> String {
+    task_stats_table_for(view, terminal_width())
 }
 
-fn item_stats_table_for(view: &StatsView, width: Option<usize>) -> String {
+fn task_stats_table_for(view: &StatsView, width: Option<usize>) -> String {
     if view.items.is_empty() {
         return NOTHING_WORKED_ON.to_string();
     }
     let figures =
-        |figure: fn(&ItemStatsView) -> Figure| column(view.items.iter().map(figure).collect());
+        |figure: fn(&TaskStatsView) -> Figure| column(view.items.iter().map(figure).collect());
     let columns = [
         view.items
             .iter()
@@ -748,13 +748,13 @@ pub fn this_week(stats: &ProjectStats) -> Vec<String> {
     parts
 }
 
-/// The lines of [`item_stats`], [`turn_time`], [`check_runs`] and [`item_time`], those with
+/// The lines of [`task_stats`], [`turn_time`], [`check_runs`] and [`task_time`], those with
 /// something to say.
-pub fn item_stats_lines(stats: &ItemStats) -> Vec<String> {
-    let mut lines = vec![item_stats(stats)];
+pub fn task_stats_lines(stats: &TaskStats) -> Vec<String> {
+    let mut lines = vec![task_stats(stats)];
     lines.extend(turn_time(&stats.usage));
     lines.extend(check_runs(&stats.checks));
-    lines.push(item_time(&stats.time));
+    lines.push(task_time(&stats.time));
     lines
 }
 
@@ -843,7 +843,7 @@ pub fn check_runs(checks: &CheckStats) -> Option<String> {
 
 /// `item 2h before its first session · 3h in sessions · 1h waiting on a principal · 20m from
 /// approval to merge`.
-pub fn item_time(time: &ItemTime) -> String {
+pub fn task_time(time: &TaskTime) -> String {
     let mut parts = vec![
         format!(
             "item {} before its first session",
@@ -868,7 +868,7 @@ pub fn item_time(time: &ItemTime) -> String {
 
 /// `3 sessions · 2 submissions · 4 change requests · 2d to done`, then what the sessions used as
 /// [`usage_stats`] says it.
-pub fn item_stats(stats: &ItemStats) -> String {
+pub fn task_stats(stats: &TaskStats) -> String {
     let mut parts = vec![
         count(stats.sessions, "session", "sessions"),
         count(stats.submissions, "submission", "submissions"),
@@ -971,30 +971,30 @@ mod tests {
         usage.tokens.output = 1_200_000;
         usage.cost.insert("USD".into(), 4_120_000);
         usage.cost.insert("EUR".into(), 500_000);
-        let stats = ItemStats {
+        let stats = TaskStats {
             sessions: 4,
             submissions: 2,
             change_requests: 2,
             lead_ms: Some(22 * 60_000),
             usage,
-            ..ItemStats::default()
+            ..TaskStats::default()
         };
         assert_eq!(
-            item_stats(&stats),
+            task_stats(&stats),
             "4 sessions · 2 submissions · 2 change requests · 22m to done · 1.2M tokens \
              · 0.50 EUR estimated, 2 turns unreported · $4.12 estimated, 2 turns unreported \
              · 1h02m in turns · 120 tool calls, 7 failed · 1 session not counted yet"
         );
-        let uncounted = ItemStats {
+        let uncounted = TaskStats {
             sessions: 1,
             usage: UsageStats {
                 uncounted: 1,
                 ..UsageStats::default()
             },
-            ..ItemStats::default()
+            ..TaskStats::default()
         };
         assert_eq!(
-            item_stats(&uncounted),
+            task_stats(&uncounted),
             "1 session · 0 submissions · 0 change requests · 1 session not counted yet"
         );
     }
@@ -1081,14 +1081,14 @@ mod tests {
         );
         assert_eq!(check_runs(&CheckStats::default()), None);
 
-        let time = ItemTime {
+        let time = TaskTime {
             before_sessions_ms: minutes(120),
             in_sessions_ms: minutes(180),
             waiting_on_principal_ms: minutes(60),
             approval_to_merge_ms: Some(minutes(20)),
         };
         assert_eq!(
-            item_time(&time),
+            task_time(&time),
             "item 2h00m before its first session · 3h00m in sessions · 1h00m waiting on a \
              principal · 20m from approval to merge"
         );
@@ -1156,21 +1156,21 @@ mod tests {
     /// The stats of `agents`, whose sessions used `workforce` together, all on one item.
     fn view(workforce: UsageStats, agents: Vec<AgentStatsView>) -> StatsView {
         StatsView {
-            items: vec![ItemStatsView {
-                item: ItemRefView {
+            items: vec![TaskStatsView {
+                item: TaskRefView {
                     id: wf_core::id::TaskId::from_bytes([7; 32]),
                     title: "Admission checks the author and the shape of every event".into(),
                     state: wf_core::shown::ShownState::Done,
                     priority: None,
                 },
                 archived: true,
-                stats: ItemStats {
+                stats: TaskStats {
                     sessions: workforce.counted + workforce.uncounted,
                     submissions: 8,
                     change_requests: 10,
                     lead_ms: Some(53 * HOUR),
                     usage: workforce.clone(),
-                    ..ItemStats::default()
+                    ..TaskStats::default()
                 },
             }],
             workforce: ProjectStats {
@@ -1227,7 +1227,7 @@ mod tests {
 "
         );
         assert!(!plain(agent_stats_for(&whole_view(), None)).contains('*'));
-        assert!(!plain(item_stats_table_for(&whole_view(), None)).contains('*'));
+        assert!(!plain(task_stats_table_for(&whole_view(), None)).contains('*'));
     }
 
     #[test]
@@ -1304,7 +1304,7 @@ mod tests {
         };
         assert_eq!(end_of("irene", "$5.00"), end_of("betty", "$1.00"));
         assert!(agents.ends_with(footnote), "{agents}");
-        assert!(plain(item_stats_table_for(&view, None)).ends_with(footnote));
+        assert!(plain(task_stats_table_for(&view, None)).ends_with(footnote));
     }
 
     /// The names of the agents in the order of `text`.
@@ -1413,7 +1413,7 @@ mod tests {
         for text in [
             stats_for(&nothing, None),
             agent_stats_for(&nothing, None),
-            item_stats_table_for(&nothing, None),
+            task_stats_table_for(&nothing, None),
         ] {
             assert_eq!(text, "no items were worked on\n");
         }
@@ -1453,9 +1453,9 @@ mod tests {
     #[test]
     fn a_title_is_cut_to_the_terminal_and_whole_when_piped() {
         let title = "Admission checks the author and the shape of every event";
-        let piped = plain(item_stats_table_for(&whole_view(), None));
+        let piped = plain(task_stats_table_for(&whole_view(), None));
         assert!(piped.contains(title), "{piped}");
-        let narrow = plain(item_stats_table_for(&whole_view(), Some(100)));
+        let narrow = plain(task_stats_table_for(&whole_view(), Some(100)));
         assert_eq!(
             narrow.lines().count(),
             piped.lines().count(),

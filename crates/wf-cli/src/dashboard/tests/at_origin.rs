@@ -108,7 +108,7 @@ fn b_opens_the_pull_request_of_the_entry_or_of_the_item() {
         press(&mut app, KeyCode::Char('b')),
         Some(Effect::OpenPullRequest { url: url(12) })
     );
-    assert_eq!(app.wanted().detail, Some(Detail::Item(parse)));
+    assert_eq!(app.wanted().detail, Some(Detail::Task(parse)));
 
     let spans = item(2, "Fix error spans").id;
     select(&mut app, &NowRow::Merging(spans));
@@ -177,7 +177,7 @@ fn the_snapshot_has_what_waits_at_the_origin_and_the_item_says_it_in_its_notices
         detail_width: 80,
     };
     let wanted = Wanted {
-        detail: Some(Detail::Item(reviewed)),
+        detail: Some(Detail::Task(reviewed)),
         listing: None,
     };
     let snapshot = Snapshot::take(&sources, &[], &[], None, Vec::new(), wanted);
@@ -197,7 +197,7 @@ fn the_snapshot_has_what_waits_at_the_origin_and_the_item_says_it_in_its_notices
         "only the failing check waits on the principal"
     );
     assert_eq!(snapshot.merging.len(), 2);
-    let Some(InView::Item { text, .. }) = snapshot.in_view else {
+    let Some(InView::Task { text, .. }) = snapshot.in_view else {
         panic!("the item is in view");
     };
     let text = text.as_str();

@@ -18,11 +18,11 @@ use super::comment::comment_why;
 use super::vcs::{checkout, diff, diff_at, path};
 use super::{Done, done, edit_until_valid, emit, emit_paged, say_brought};
 use crate::cli::*;
-use crate::draft::{Draft, NewItemDraft};
+use crate::draft::{Draft, NewTaskDraft};
 use crate::interactive::{self, Choice, Mode};
 use crate::render;
 use crate::report::{advised, archived};
-use crate::view::{self, ItemSummary, SearchHitView, TargetFollowed};
+use crate::view::{self, SearchHitView, TargetFollowed, TaskSummary};
 use crate::workspace::Workspace;
 
 /// The items, the live ones in `order` and the archived ones after them by when they were
@@ -93,14 +93,14 @@ impl Scope {
     }
 }
 
-fn item_choice(summary: &ItemSummary) -> Choice {
+fn task_choice(summary: &TaskSummary) -> Choice {
     Choice {
         value: summary.id.to_base32(),
-        label: render::item_choice(summary),
+        label: render::task_choice(summary),
     }
 }
 
-fn pick_item(
+fn pick_task(
     workspace: &Workspace,
     mode: Mode,
     scope: Scope,
@@ -116,7 +116,7 @@ fn pick_item(
     let graph = state.dependency_graph();
     let choices = sorted_views(state, scope, TaskOrder::Priority)
         .into_iter()
-        .map(|view| item_choice(&view::summary(state, &graph, view)))
+        .map(|view| task_choice(&view::summary(state, &graph, view)))
         .collect();
     let picked = interactive::pick(what, choices)?;
     workspace.resolve_task(&picked)
@@ -130,12 +130,12 @@ pub(crate) fn choose_task(
 ) -> anyhow::Result<TaskId> {
     match given {
         Some(item) => workspace.resolve_task(&item),
-        None => pick_item(workspace, mode, scope, "task"),
+        None => pick_task(workspace, mode, scope, "task"),
     }
 }
 
 /// Gives `new_item` the default priority when none is set, as `wf task add` presets it.
-pub(crate) fn preset_priority(new_item: &mut NewItemDraft) {
+pub(crate) fn preset_priority(new_item: &mut NewTaskDraft) {
     new_item.draft.priority.get_or_insert(Priority::DEFAULT);
 }
 
@@ -151,7 +151,7 @@ pub(crate) struct Created {
 /// event, so nothing starts it in between.
 pub(crate) fn create_task(
     workspace: &mut Workspace,
-    new_item: NewItemDraft,
+    new_item: NewTaskDraft,
 ) -> anyhow::Result<Created> {
     let draft = new_item.draft;
     let bundle = draft
@@ -224,7 +224,7 @@ pub(super) fn task(
                     Remedy::new("pass it, or run at a terminal to write the task in your editor"),
                 ));
             }
-            let mut new_item = NewItemDraft {
+            let mut new_item = NewTaskDraft {
                 state: match args.draft {
                     true => TaskState::Draft,
                     false => TaskState::Open,
@@ -245,7 +245,7 @@ pub(super) fn task(
             preset_priority(&mut new_item);
             if wants_editor {
                 new_item =
-                    edit_until_valid(&new_item.to_markdown()?, ".md", NewItemDraft::from_markdown)?;
+                    edit_until_valid(&new_item.to_markdown()?, ".md", NewTaskDraft::from_markdown)?;
             }
             let created = create_task(workspace, new_item)?;
             say_brought(json, created.brought);
@@ -258,7 +258,7 @@ pub(super) fn task(
                 format!(
                     "created #{}\n{}",
                     created.id.short(),
-                    render::item_list(std::slice::from_ref(created))
+                    render::task_list(std::slice::from_ref(created))
                 )
             })
         }
@@ -274,9 +274,9 @@ pub(super) fn task(
                 },
                 args.sort,
             );
-            let dispatchable = dispatchable_items(workspace, &args.filters)?;
+            let dispatchable = dispatchable_tasks(workspace, &args.filters)?;
             let bundle = bundle_filter(workspace, &args.filters)?;
-            let mut entries: Vec<ItemSummary> = views
+            let mut entries: Vec<TaskSummary> = views
                 .into_iter()
                 .map(|view| view::summary(state, &graph, view))
                 .filter(|summary| {
@@ -288,11 +288,11 @@ pub(super) fn task(
                 entry.set_cannot_merge(&faults);
             }
             match args.group_by {
-                None => emit(json, &entries, |items| render::item_list(items)),
+                None => emit(json, &entries, |items| render::task_list(items)),
                 Some(grouping) => {
-                    let groups = view::group_items(grouping, entries);
+                    let groups = view::group_tasks(grouping, entries);
                     emit(json, &groups, |groups| {
-                        render::item_groups(grouping, groups)
+                        render::task_groups(grouping, groups)
                     })
                 }
             }
@@ -304,11 +304,11 @@ pub(super) fn task(
         }
         TaskCommand::Edit(args) => edit(json, mode, workspace, args),
         TaskCommand::Check(args) => check(json, workspace, args),
-        TaskCommand::Open(args) => move_items(json, mode, workspace, args, TaskState::Open),
-        TaskCommand::Draft(args) => move_items(json, mode, workspace, args, TaskState::Draft),
-        TaskCommand::Review(args) => move_items(json, mode, workspace, args, TaskState::Review),
-        TaskCommand::Done(args) => move_items(json, mode, workspace, args, TaskState::Done),
-        TaskCommand::Cancel(args) => move_items(json, mode, workspace, args, TaskState::Cancelled),
+        TaskCommand::Open(args) => move_tasks(json, mode, workspace, args, TaskState::Open),
+        TaskCommand::Draft(args) => move_tasks(json, mode, workspace, args, TaskState::Draft),
+        TaskCommand::Review(args) => move_tasks(json, mode, workspace, args, TaskState::Review),
+        TaskCommand::Done(args) => move_tasks(json, mode, workspace, args, TaskState::Done),
+        TaskCommand::Cancel(args) => move_tasks(json, mode, workspace, args, TaskState::Cancelled),
         TaskCommand::Link(args) => link(json, mode, workspace, args),
         TaskCommand::Diff {
             task: item,
@@ -394,7 +394,7 @@ fn moved_verb(state: TaskState) -> &'static str {
 /// Moves each of `args.items`, or one picked at a terminal, to `to`. Every item is checked before
 /// anything is written, so a typo moves none of them. One already there stays as it is, and so
 /// does one to open that a session works on: it is past what opening it is for.
-fn move_items(
+fn move_tasks(
     json: bool,
     mode: Mode,
     workspace: &mut Workspace,
@@ -548,7 +548,7 @@ fn show(json: bool, mode: Mode, workspace: &Workspace, id: TaskId) -> anyhow::Re
     let state = workspace.state();
     let item = (state.task_including_archived(id)).expect("resolved ids exist");
     let events = workspace.item_events(&[id.into()])?;
-    let mut detail = view::item_detail(
+    let mut detail = view::task_detail(
         state,
         workspace.device_key(),
         &state.dependency_graph(),
@@ -560,7 +560,7 @@ fn show(json: bool, mode: Mode, workspace: &Workspace, id: TaskId) -> anyhow::Re
     let merges = workspace.merges()?;
     detail.set_merging(view::merging(state, &merges, id, wf_store::now_ms()));
     detail.set_cannot_merge(state, &workspace.machine_faults()?, &merges);
-    emit_paged(json, mode, &detail, render::item_detail)
+    emit_paged(json, mode, &detail, render::task_detail)
 }
 
 fn edit(
@@ -723,7 +723,7 @@ fn check(json: bool, workspace: &mut Workspace, args: TaskCheckArgs) -> anyhow::
 }
 
 /// The items the `--for` agent would be given, when the filters name one.
-fn dispatchable_items(
+fn dispatchable_tasks(
     workspace: &Workspace,
     filters: &TaskFilterArgs,
 ) -> anyhow::Result<Option<BTreeSet<TaskId>>> {
@@ -753,7 +753,7 @@ fn dispatchable_items(
 }
 
 fn passes_filters(
-    summary: &ItemSummary,
+    summary: &TaskSummary,
     filters: &TaskFilterArgs,
     dispatchable: Option<&BTreeSet<TaskId>>,
     bundle: Option<BundleId>,
@@ -792,7 +792,7 @@ fn search(json: bool, workspace: &Workspace, args: TaskSearchArgs) -> anyhow::Re
     let state = workspace.state();
     let query = Query::parse(&args.query.join(" "), SearchedText::FullText)
         .context("give at least one word to search for")?;
-    let dispatchable = dispatchable_items(workspace, &args.filters)?;
+    let dispatchable = dispatchable_tasks(workspace, &args.filters)?;
     let bundle = bundle_filter(workspace, &args.filters)?;
     let comment_texts = view::comment_texts(&workspace.events()?);
     let graph = state.dependency_graph();
@@ -836,7 +836,7 @@ fn link(
     } else {
         match pick_link_action()? {
             LinkAction::DependsOn => {
-                let target = pick_item(workspace, mode, Scope::Live, "task to depend on")?;
+                let target = pick_task(workspace, mode, Scope::Live, "task to depend on")?;
                 depends_on(workspace, id, target)?
             }
             LinkAction::RemoveDependsOn => {
@@ -952,7 +952,7 @@ fn pick_dependency(workspace: &Workspace, id: TaskId) -> anyhow::Result<TaskId> 
         .depends_on()
         .values()
         .filter_map(|dependency| state.task(*dependency))
-        .map(|view| item_choice(&view::summary(state, &graph, view)))
+        .map(|view| task_choice(&view::summary(state, &graph, view)))
         .collect();
     workspace.resolve_task(&interactive::pick("dependency", choices)?)
 }

@@ -1176,7 +1176,7 @@ pub struct TaskMoveArgs {
 }
 
 /// The states, as `--state` takes them: the values complete and show in `--help`.
-fn item_state_parser() -> impl TypedValueParser<Value = ShownState> {
+fn task_state_parser() -> impl TypedValueParser<Value = ShownState> {
     PossibleValuesParser::new(ShownState::ALL.map(ShownState::name))
         .map(|name| name.parse().expect("every possible value is a state"))
 }
@@ -1240,7 +1240,7 @@ pub struct TaskAddArgs {
 pub struct TaskFilterArgs {
     /// Only tasks in these states, such as `draft,open`. Work in `review` waits for a verdict;
     /// work that is `merging` is approved, or needs no review.
-    #[arg(long, value_delimiter = ',', value_parser = item_state_parser())]
+    #[arg(long, value_delimiter = ',', value_parser = task_state_parser())]
     pub state: Vec<ShownState>,
     /// Only tasks with this label.
     #[arg(long)]

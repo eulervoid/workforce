@@ -32,7 +32,7 @@ fn a_click_on_an_item_or_a_session_of_an_agent_opens_it_in_place_and_ctrl_o_come
     let mut app = app_with_agent(80, &coder_detail(true));
     let agent = Detail::Agent(coder_agent());
     let opens = [
-        ("#aeaqca", Detail::Item(TaskId::from_bytes([1; 32]))),
+        ("#aeaqca", Detail::Task(TaskId::from_bytes([1; 32]))),
         (
             "@ada/coder/",
             Detail::Session(SessionId::from_bytes([11; 32])),

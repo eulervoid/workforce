@@ -4,7 +4,7 @@ use super::support::*;
 use crate::dashboard::app::{App, Effect, LogEntry, NowRow, Prompt, STATUS_LASTS_MS, Scroll, Tab};
 use crate::dashboard::snapshot::{Detail, InView, InboxEntry, MentionEntry, RowItem, Snapshot};
 use crate::render;
-use crate::view::{Flag, HoldScopeView, HoldView, ItemRefView};
+use crate::view::{Flag, HoldScopeView, HoldView, TaskRefView};
 use jiff::tz::TimeZone;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use wf_core::id::{CommentId, HashId, SessionId, TaskId};
@@ -139,13 +139,13 @@ fn m_marks_the_mentions_on_the_selected_mentions_item_read_up_to_the_newest_list
     // Opening a mention opens its item, and reads nothing: the key acts on the list only.
     press(&mut app, KeyCode::Char('k'));
     assert_eq!(press(&mut app, KeyCode::Enter), None);
-    assert_eq!(app.wanted().detail, Some(Detail::Item(spans)));
+    assert_eq!(app.wanted().detail, Some(Detail::Task(spans)));
     assert_eq!(press(&mut app, KeyCode::Char('M')), None);
 }
 
 #[test]
 fn m_marks_the_selected_draft_read_with_the_mentions_on_it() {
-    let draft = |drafted: ItemRefView| InboxEntry::Draft {
+    let draft = |drafted: TaskRefView| InboxEntry::Draft {
         item: RowItem::Task(drafted),
         what: "drafted by @coder".to_owned(),
     };
@@ -203,7 +203,7 @@ fn a_flag_about_an_item_opens_the_item() {
     press(&mut app, KeyCode::Char('G'));
     assert!(matches!(app.now.selection.get(), Some(NowRow::Flag(_))));
     press(&mut app, KeyCode::Enter);
-    assert_eq!(app.wanted().detail, Some(Detail::Item(item(4, "Watch").id)));
+    assert_eq!(app.wanted().detail, Some(Detail::Task(item(4, "Watch").id)));
 }
 
 #[test]
@@ -278,7 +278,7 @@ fn a_session_opens_on_its_transcript_and_esc_goes_back() {
     app.refresh(snapshot);
     insta::assert_snapshot!(screen(&mut app, 60, 16));
     press(&mut app, KeyCode::Esc);
-    assert_eq!(app.wanted().detail, Some(Detail::Item(parse)));
+    assert_eq!(app.wanted().detail, Some(Detail::Task(parse)));
     press(&mut app, KeyCode::Esc);
     assert_eq!(app.wanted().detail, None);
 }
@@ -294,8 +294,8 @@ fn a_wide_window_shows_the_selection_beside_the_list() {
     press(&mut app, KeyCode::Char('j'));
     let mut snapshot = snapshot();
     let spans = snapshot.working[1].item;
-    assert_eq!(app.wanted().detail, Some(Detail::Item(spans)));
-    snapshot.in_view = Some(item_in_view(
+    assert_eq!(app.wanted().detail, Some(Detail::Task(spans)));
+    snapshot.in_view = Some(task_in_view(
         spans,
         "Fix error spans\n".to_owned(),
         Some(blocked),
@@ -314,7 +314,7 @@ fn h_and_l_fold_the_list_or_the_detail_to_a_strip() {
     }
     let mut snapshot = snapshot();
     let blocked = &snapshot.working[1];
-    snapshot.in_view = Some(item_in_view(
+    snapshot.in_view = Some(task_in_view(
         blocked.item,
         "Fix error spans\n".to_owned(),
         Some(blocked.id),
@@ -378,9 +378,9 @@ fn a_click_on_the_strip_brings_both_panes_back() {
 fn an_item_detail_shows_the_item_as_wf_item_show_prints_it() {
     let mut app = app();
     let spans = TaskId::from_bytes([2; 32]);
-    app.open_item(spans);
+    app.open_task(spans);
     let mut snapshot = snapshot();
-    snapshot.in_view = Some(item_in_view(
+    snapshot.in_view = Some(task_in_view(
         spans,
         "◐ #cicicicicici (active) Fix error spans\n\nThe span is lost.\n".to_owned(),
         Some(SessionId::from_bytes([12; 32])),
@@ -401,7 +401,7 @@ fn enter_on_what_waits_opens_the_item_with_its_notice_in_view() {
     let mut app = App::new(snapshot.clone(), TimeZone::UTC);
     app.resize(60, 24);
     press(&mut app, KeyCode::Enter);
-    assert_eq!(app.wanted().detail, Some(Detail::Item(held.id)));
+    assert_eq!(app.wanted().detail, Some(Detail::Task(held.id)));
     assert_eq!(
         app.on_screen().map(|opened| opened.scroll),
         Some(Scroll::At(0))
@@ -417,7 +417,7 @@ fn enter_on_what_waits_opens_the_item_with_its_notice_in_view() {
     for line in 1..=30 {
         text.push_str(&format!("  body line {line}\n"));
     }
-    snapshot.in_view = Some(item_in_view(held.id, text, None));
+    snapshot.in_view = Some(task_in_view(held.id, text, None));
     app.refresh(snapshot);
     let shown = screen(&mut app, 60, 16);
     assert!(shown.contains("┃ draft"), "{shown}");
@@ -429,10 +429,10 @@ fn enter_on_what_waits_opens_the_item_with_its_notice_in_view() {
 fn scrolling_stops_at_the_end_of_a_detail() {
     let mut app = app();
     let spans = TaskId::from_bytes([2; 32]);
-    app.open_item(spans);
+    app.open_task(spans);
     let mut snapshot = snapshot();
     let text: String = (1..=12).map(|line| format!("line {line}\n")).collect();
-    snapshot.in_view = Some(item_in_view(spans, text, None));
+    snapshot.in_view = Some(task_in_view(spans, text, None));
     app.refresh(snapshot);
     // Drawn after each key, as the dashboard is.
     for _ in 0..20 {
@@ -633,7 +633,7 @@ fn right_on_a_session_opens_its_item_then_its_transcript_and_esc_goes_back_to_th
     let (item, session) = (HashId::short(&coder.item), HashId::short(&coder.id));
     app.transcribed(coder.id, &coder_transcript());
     let mut with_item = snapshot();
-    with_item.in_view = Some(item_in_view(
+    with_item.in_view = Some(task_in_view(
         coder.item,
         "Parse the config lazily.\n".to_owned(),
         Some(coder.id),
@@ -678,7 +678,7 @@ fn the_item_in_the_breadcrumb_of_a_session_opened_on_now_goes_back_to_it() {
         &format!("#{} ›", HashId::short(&coder.item)),
     );
     app.click(column, row);
-    assert_eq!(app.wanted().detail, Some(Detail::Item(coder.item)));
+    assert_eq!(app.wanted().detail, Some(Detail::Task(coder.item)));
 }
 
 #[test]

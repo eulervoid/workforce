@@ -14,7 +14,7 @@ use wf_core::policy::{AttributionConfig, TaskReferenceConfig};
 use wf_core::session::{CommitId, SessionRole};
 use wf_core::state::State;
 use wf_scrub::ScrubCounts;
-use wf_vcs::{GitCli, Import, ImportMode, VcsError, item_branch, item_repository};
+use wf_vcs::{GitCli, Import, ImportMode, VcsError, task_branch, task_repository};
 
 use super::merge::{Attempt, MergeRequest, Reservation};
 use super::snapshots::SnapshotPoint;
@@ -24,7 +24,7 @@ use crate::proto::EndAnswer;
 use crate::{Daemon, Loaded};
 
 impl Daemon {
-    pub(super) async fn move_item(
+    pub(super) async fn move_task(
         &self,
         loaded: &Loaded,
         principal: wf_core::identity::PrincipalKey,
@@ -49,7 +49,7 @@ impl Daemon {
 
     /// Moves `item` to `to` for the session that is ending, unless it is there already.
     #[allow(clippy::too_many_arguments)]
-    async fn move_item_once(
+    async fn move_task_once(
         &self,
         loaded: &Loaded,
         state: &State,
@@ -62,7 +62,7 @@ impl Daemon {
         if state.live_state(item) == Some(to) {
             return Ok(());
         }
-        self.move_item(loaded, principal, item, to, because, Some(session))
+        self.move_task(loaded, principal, item, to, because, Some(session))
             .await
     }
 
@@ -168,7 +168,7 @@ impl Daemon {
             (SubmitMessage::SquashedCommit | SubmitMessage::PullRequest, Some(_))
             | (SubmitMessage::Unused, None) => {}
         }
-        let branch = item_branch(item);
+        let branch = task_branch(item);
         let names = message
             .map(|message| state.left_out_in(message, &branch))
             .unwrap_or_default();
@@ -404,7 +404,7 @@ impl Daemon {
         let effect = match state.after_end(session, reason, head) {
             None | Some(AfterEnd::Nothing) => Ok(None),
             Some(AfterEnd::MoveTo(to)) => self
-                .move_item_once(loaded, &state, principal, item, to, because, session)
+                .move_task_once(loaded, &state, principal, item, to, because, session)
                 .await
                 .map(|()| None),
             Some(AfterEnd::MergeThenDone { commit, wait_in }) => {
@@ -418,7 +418,7 @@ impl Daemon {
                 });
                 match wait_in {
                     Some(to) => self
-                        .move_item_once(loaded, &state, principal, item, to, because, session)
+                        .move_task_once(loaded, &state, principal, item, to, because, session)
                         .await
                         .map(|()| Some(first_attempt)),
                     None => Ok(Some(first_attempt)),
@@ -520,7 +520,7 @@ impl Daemon {
         // start that takes over moves it on at once, and one that fails leaves it ready again.
         if let Some(AfterEnd::MoveTo(to)) = state.after_end(session, reason, head) {
             let principal = self.principal_of_device(&state)?;
-            self.move_item_once(
+            self.move_task_once(
                 loaded,
                 &state,
                 principal,
@@ -632,10 +632,10 @@ impl Daemon {
     ) -> Result<Option<CommitId>, SessionError> {
         let repository = self.bare_repository(workforce);
         let target = target_of(state, item)?;
-        let agent_repository = item_repository(&self.workforce_directory(workforce), item);
-        let branch = item_branch(item);
+        let agent_repository = task_repository(&self.workforce_directory(workforce), item);
+        let branch = task_branch(item);
         let onto = target.clone();
-        let _writing = loaded.item_refs.lock().await;
+        let _writing = loaded.task_refs.lock().await;
         let imported = blocking(move || {
             let git = GitCli::open(&repository)?;
             let import = git.import_commits(&agent_repository, item, &onto, mode)?;
@@ -661,6 +661,6 @@ impl Daemon {
 fn target_of(state: &State, item: TaskId) -> Result<String, SessionError> {
     let target = state
         .target_of_id(item)
-        .ok_or(SessionError::UnknownItem(item))?;
+        .ok_or(SessionError::UnknownTask(item))?;
     Ok(target.to_string())
 }

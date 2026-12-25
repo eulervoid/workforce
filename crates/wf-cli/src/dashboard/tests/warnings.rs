@@ -46,7 +46,7 @@ fn a_click_on_a_warning_opens_its_item_and_ends_the_warning() {
     app.click(column, row);
     assert_eq!(
         app.on_screen().map(|opened| opened.detail),
-        Some(Detail::Item(TaskId::from_bytes([2; 32])))
+        Some(Detail::Task(TaskId::from_bytes([2; 32])))
     );
     // The other one is left.
     assert!(footer(&mut app, ROOMY).contains("⚠ #aeaqca back to open"));

@@ -12,7 +12,7 @@ use wf_core::id::TaskId;
 use wf_core::session::{CommitId, GitOid};
 
 use crate::git::{GitCli, git};
-use crate::{Import, ImportMode, VcsError, item_branch};
+use crate::{Import, ImportMode, VcsError, task_branch};
 
 /// The variable that adds object directories to those git reads from.
 pub(crate) const ALTERNATE_OBJECTS: &str = "GIT_ALTERNATE_OBJECT_DIRECTORIES";
@@ -88,7 +88,7 @@ impl GitCli {
     /// The commit an agent starts the work on `item` at: where its branch is when the principal's
     /// repository has it already, otherwise the tip of `target`.
     pub fn starting_commit(&self, item: TaskId, target: &str) -> Result<CommitId, VcsError> {
-        match self.branch_head(&item_branch(item)) {
+        match self.branch_head(&task_branch(item)) {
             Err(VcsError::NoBranch(_)) => self.branch_head(target),
             found => found,
         }
@@ -96,8 +96,8 @@ impl GitCli {
 
     /// Makes the branch of `item` at `commit`, unless the principal's repository has it already,
     /// so that the item has a branch from the start of its first session.
-    pub fn ensure_item_branch(&self, item: TaskId, commit: CommitId) -> Result<(), VcsError> {
-        let branch = item_branch(item);
+    pub fn ensure_task_branch(&self, item: TaskId, commit: CommitId) -> Result<(), VcsError> {
+        let branch = task_branch(item);
         if !self.branch_exists(&branch)? {
             let reference = format!("refs/heads/{branch}");
             // The empty old value makes this fail, not overwrite, if the branch came meanwhile.
@@ -154,8 +154,8 @@ impl GitCli {
             format!("{}\n", self.git_directory.join("objects").display()),
         )?;
         let (old_reference, new_reference) = (
-            format!("refs/heads/{}", item_branch(old)),
-            format!("refs/heads/{}", item_branch(new)),
+            format!("refs/heads/{}", task_branch(old)),
+            format!("refs/heads/{}", task_branch(new)),
         );
         for directory in [git_directory.clone(), git_directory.join("logs")] {
             let file = directory.join(&old_reference);
@@ -202,7 +202,7 @@ impl GitCli {
         item: TaskId,
         target: &str,
     ) -> Result<Option<CommitId>, VcsError> {
-        let branch = item_branch(item);
+        let branch = task_branch(item);
         let objects = agent_repository.join(".git/objects").display().to_string();
         let mut environment = vec![NO_LAZY_FETCH];
         let head = match agent_branch_head(agent_repository, &branch) {
@@ -239,7 +239,7 @@ impl GitCli {
         target: &str,
         mode: ImportMode,
     ) -> Result<Import, VcsError> {
-        let branch = item_branch(item);
+        let branch = task_branch(item);
         let Some(head) = agent_branch_head(agent_repository, &branch) else {
             return Ok(Import::NoCommits);
         };

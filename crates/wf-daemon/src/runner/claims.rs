@@ -9,7 +9,7 @@ use wf_core::event::{Commented, EventBody};
 use wf_core::id::{CommentId, HashId, SessionId, TaskId, WorkforceId};
 use wf_core::lifecycle::{Interruption, SessionEnd};
 use wf_core::session::{EndReason, Session, SessionRole};
-use wf_vcs::{ImportMode, item_repository};
+use wf_vcs::{ImportMode, task_repository};
 
 use super::snapshots::SnapshotPoint;
 use super::{SessionError, Stop};
@@ -137,7 +137,7 @@ impl Daemon {
         };
         let directory = self.workforce_directory(workforce);
         for (task, session) in latest {
-            if !item_repository(&directory, task).is_dir() {
+            if !task_repository(&directory, task).is_dir() {
                 continue;
             }
             if let Err(error) = self.name_last_head(workforce, loaded, session).await {

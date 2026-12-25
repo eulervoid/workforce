@@ -241,7 +241,7 @@ impl Daemon {
             }
             if let Some(open) = after_conflict {
                 let because = Some(CommentId::from(written.id()));
-                self.move_item(loaded, principal, item, open, because, None)
+                self.move_task(loaded, principal, item, open, because, None)
                     .await?;
             }
         }

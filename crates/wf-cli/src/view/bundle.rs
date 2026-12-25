@@ -17,7 +17,7 @@ use wf_daemon::MachineFaults;
 use super::detail::{
     ActivityView, BacklinkView, BodyPartView, activity_views, backlink_views, body_parts,
 };
-use super::item::{ItemSummary, StepsView, steps_view, summary};
+use super::item::{StepsView, TaskSummary, steps_view, summary};
 use super::{ActorView, actor_view, timestamp};
 
 /// The bundle a task is in, as lists name it.
@@ -148,7 +148,7 @@ pub struct BundleDetail {
     pub created: Timestamp,
     pub updated: Timestamp,
     /// Its tasks, archived ones too, most urgent first.
-    pub tasks: Vec<ItemSummary>,
+    pub tasks: Vec<TaskSummary>,
     pub referenced_by: Vec<BacklinkView>,
     /// Everything that happened to the bundle, oldest first.
     pub activity: Vec<ActivityView>,
@@ -184,7 +184,7 @@ pub fn bundle_detail(
             (first.archived_at(), first.id()).cmp(&(second.archived_at(), second.id()))
         }
     });
-    let tasks: Vec<ItemSummary> = members
+    let tasks: Vec<TaskSummary> = members
         .into_iter()
         .map(|member| summary(state, graph, member))
         .collect();
