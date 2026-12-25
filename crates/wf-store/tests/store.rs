@@ -674,9 +674,10 @@ fn tasks_that_were_worked_on_reviewed_or_merged_go_on_in_a_fork() {
     let mut write = |parent: &mut Replica<RedbStore>, body: EventBody| -> EventId {
         now += 1;
         // The daemon moves a task for its sessions.
-        let actor = match &body {
-            EventBody::TaskMoved(_) => Actor::Daemon(fixture.founder.key()),
-            _ => fixture.founder_actor(),
+        let actor = if matches!(body, EventBody::TaskMoved(_)) {
+            Actor::Daemon(fixture.founder.key())
+        } else {
+            fixture.founder_actor()
         };
         parent
             .author(&fixture.devices[0], actor, now, body)
@@ -741,10 +742,10 @@ fn tasks_that_were_worked_on_reviewed_or_merged_go_on_in_a_fork() {
                 if event.content.actor == fixture.founder_actor() {
                     return None;
                 }
-                match event.content.body {
-                    EventBody::Commented(comment) => Some(comment.text),
-                    other => panic!("a comment, not a {}", other.name()),
-                }
+                let EventBody::Commented(comment) = event.content.body else {
+                    panic!("the event of a comment is a `Commented`");
+                };
+                Some(comment.text)
             })
             .collect()
     };
