@@ -3,121 +3,14 @@
 
 mod common;
 
-use std::path::Path;
-
+use common::store::Store;
 use common::{Sandbox, short};
 use serde_json::Value;
-use wf_core::event::{DeviceBound, Event, EventBody, InviteCreated, InviteKind};
-use wf_core::id::{SessionId, TaskId, WorkforceId};
-use wf_core::identity::{Actor, DeviceSigner, InviteSigner, PrincipalSigner, Signed};
+use wf_core::event::Event;
+use wf_core::id::{SessionId, TaskId};
 use wf_core::session::{EndReason, SessionRole};
 use wf_core::testing::{count_usage, end_session, start_session, start_session_as};
 use wf_core::usage::{Tokens, Usage};
-use wf_store::{RedbStore, Replica};
-
-fn read_key(path: &Path) -> [u8; 32] {
-    let text = std::fs::read_to_string(path).unwrap();
-    let bytes = data_encoding::HEXLOWER
-        .decode(text.trim().as_bytes())
-        .unwrap();
-    bytes.try_into().unwrap()
-}
-
-/// The store of the sandbox's workforce, written as its daemon and another device of the
-/// principal would.
-struct Store {
-    replica: Replica<RedbStore>,
-    workforce: WorkforceId,
-    principal: PrincipalSigner,
-    device: DeviceSigner,
-}
-
-impl Store {
-    fn open(sandbox: &Sandbox) -> Self {
-        let id = sandbox.json(&["status"])["id"]
-            .as_str()
-            .unwrap()
-            .to_string();
-        let directory = sandbox.data.join("workforce").join(&id);
-        let workforce: WorkforceId = id.parse().unwrap();
-        Self {
-            replica: Replica::open(
-                RedbStore::open(directory.join("store.redb")).unwrap(),
-                workforce,
-            )
-            .unwrap(),
-            workforce,
-            principal: PrincipalSigner::from_bytes(&read_key(&directory.join("principal.key")))
-                .unwrap(),
-            device: DeviceSigner::from_bytes(&read_key(
-                &sandbox.data.join("workforce/keys/device.key"),
-            ))
-            .unwrap(),
-        }
-    }
-
-    fn actor(&self) -> Actor {
-        Actor::Principal(self.principal.key())
-    }
-
-    /// Writes `body` from this device.
-    fn here(&mut self, body: EventBody) -> Event {
-        let actor = self.actor();
-        self.replica
-            .author(&self.device, actor, wf_store::now_ms(), body)
-            .unwrap()
-    }
-
-    /// Writes `body` from `device`, another device of the principal.
-    fn on(&mut self, device: &DeviceSigner, body: EventBody) -> Event {
-        let event = self
-            .replica
-            .state()
-            .builder(device.key(), self.actor(), wf_store::now_ms())
-            .unwrap()
-            .sign(device, body)
-            .unwrap();
-        self.replica.receive(event.clone()).unwrap();
-        event
-    }
-
-    /// Binds a second device to the principal, as `wf device join` would.
-    fn bind_another_device(&mut self) -> DeviceSigner {
-        let secret = InviteSigner::generate([7; 32]);
-        let invite = self.here(EventBody::InviteCreated(
-            Signed::sign(
-                &self.principal,
-                Some(self.workforce),
-                InviteCreated {
-                    kind: InviteKind::Device,
-                    invite: secret.key(),
-                    expires_ms: wf_store::now_ms() + 60 * 60 * 1000,
-                },
-            )
-            .unwrap(),
-        ));
-        let other = DeviceSigner::from_bytes(&[8; 32]).unwrap();
-        let proof = secret
-            .prove(self.workforce, invite.id(), other.key())
-            .unwrap();
-        let bound = self
-            .replica
-            .state()
-            .builder(other.key(), self.actor(), wf_store::now_ms())
-            .unwrap()
-            .depending_on(invite.id())
-            .sign(
-                &other,
-                EventBody::DeviceBound(DeviceBound {
-                    invite: invite.id(),
-                    proof,
-                }),
-            )
-            .unwrap();
-        self.replica.receive(bound).unwrap();
-        other
-    }
-}
 
 /// `turns` turns of a minute, of which the harness left the cost of `without_cost` out, costing
 /// `micros` dollars in millionths for the rest, with `calls` tool calls of which one failed.
