@@ -480,6 +480,8 @@ impl Written {
         .unwrap();
         let output = Command::new(self.path("sandbox"))
             .arg("true")
+            // Without the logins that are set on this machine.
+            .env_clear()
             .env("PATH", path)
             // Where the script puts logins.
             .env("HOME", self.home.path())
