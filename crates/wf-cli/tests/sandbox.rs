@@ -116,6 +116,10 @@ fn init_writes_a_script_and_the_config_and_keeps_an_edited_script() {
 fn no_agent_starts_until_the_sandbox_is_set_up_and_holds() {
     let wf = Sandbox::new();
     wf.run(&["init", "--name", "demo"]);
+    // Without an address of the principal in git, no work would start either.
+    let (_, workforce) = wf_cli::workspace::require_workforce(&wf.repository).unwrap();
+    let data = wf_daemon::DataDir::new(wf.data.join("workforce"));
+    wf_vcs::testing::set_identity(&wf_vcs::bare_repository(&data.workforce(&workforce)));
     let _guard = BackgroundDaemon(&wf);
     wf.json(&["daemon", "start", "--no-network"]);
     /// The title of a fault and what it says.
