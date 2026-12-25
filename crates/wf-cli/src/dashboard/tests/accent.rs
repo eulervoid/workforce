@@ -143,8 +143,8 @@ fn the_active_tab_has_its_ends_in_the_colour_of_its_highlight() {
     // The others have spaces in their place, and are clicked there too.
     assert_eq!(Drawn::of(&mut app, 60, 16).symbol_at(column + 9, row), " ");
     app.click(column + 9, row);
-    assert_eq!(app.tab, Tab::Items);
-    assert_ends(&mut app, 60, 16, "2 Items", behind);
+    assert_eq!(app.tab, Tab::Tasks);
+    assert_ends(&mut app, 60, 16, "2 Tasks", behind);
     // The log looks like the others.
     press(&mut app, KeyCode::Char('4'));
     assert_ends(&mut app, 60, 16, "4 Log", behind);

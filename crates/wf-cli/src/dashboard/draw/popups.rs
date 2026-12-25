@@ -508,7 +508,7 @@ pub(super) fn draw_prompt(frame: &mut Frame, app: &App, prompt: &Prompt, area: R
     };
     // What the filter searches as it is typed, and how many entries pass it.
     let searched: &[&str] = match app.tab {
-        Tab::Items => match items_filter(&app.items.filter).0 {
+        Tab::Tasks => match items_filter(&app.items.filter).0 {
             SearchedText::Title => &["titles and ids", "// full text"],
             SearchedText::FullText => &["full text"],
         },

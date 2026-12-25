@@ -134,7 +134,7 @@ impl App {
             KeyCode::Char('n') if self.list_has_keys() => {
                 return Some(match self.tab {
                     Tab::Agents => Effect::AddAgent,
-                    Tab::Now | Tab::Items | Tab::Log => Effect::AddTask {
+                    Tab::Now | Tab::Tasks | Tab::Log => Effect::AddTask {
                         bundle: self.bundle_of_selection(),
                     },
                 });
@@ -145,7 +145,7 @@ impl App {
                 });
             }
             KeyCode::Char('1') => self.tab = Tab::Now,
-            KeyCode::Char('2') => self.tab = Tab::Items,
+            KeyCode::Char('2') => self.tab = Tab::Tasks,
             KeyCode::Char('3') => self.tab = Tab::Agents,
             KeyCode::Char('4') => self.tab = Tab::Log,
             KeyCode::Tab => self.tab = self.tab.next(),
@@ -161,7 +161,7 @@ impl App {
             // A detail covers the list behind it, so the list takes no keys while one is open.
             _ if !self.list_has_keys() => return self.detail_key(key),
             _ if self.tab == Tab::Log => self.log_key(key),
-            _ if self.tab == Tab::Items && self.mark_key(key) => {}
+            _ if self.tab == Tab::Tasks && self.mark_key(key) => {}
             _ if self.move_selection(key) => {}
             _ => self.list_key(key),
         }
@@ -647,7 +647,7 @@ impl App {
                 let rows = self.now_rows();
                 self.now.selection.key(&rows, key, page)
             }
-            Tab::Items => {
+            Tab::Tasks => {
                 let rows = self.item_rows();
                 self.items.list.selection.key(&rows, key, page)
             }
@@ -668,7 +668,7 @@ impl App {
         navigated != Navigated::Unused
     }
 
-    /// The keys that mark items on the Items tab: space marks or unmarks the item under the
+    /// The keys that mark items on the Tasks tab: space marks or unmarks the item under the
     /// cursor, `J`/`K` and shift ↓/↑ mark the items from where they started to the cursor, and esc
     /// unmarks them all. `false` for another key.
     #[expect(
@@ -725,7 +725,7 @@ impl App {
         self.items.extending = Some(extending);
     }
 
-    /// The row the cursor of the Items tab is on, kept to the rows listed.
+    /// The row the cursor of the Tasks tab is on, kept to the rows listed.
     fn row_under_cursor(&mut self) -> Option<ItemRow> {
         let rows = self.item_rows();
         self.items.list.selection.update(&rows);
@@ -736,50 +736,50 @@ impl App {
     pub(super) fn list_key(&mut self, key: KeyEvent) {
         match (self.tab, key.code) {
             (
-                Tab::Now | Tab::Items | Tab::Agents,
+                Tab::Now | Tab::Tasks | Tab::Agents,
                 KeyCode::Enter | KeyCode::Right | KeyCode::Char('l'),
             ) => {
                 if let Some(detail) = self.selected_detail() {
                     self.open(detail);
                 }
             }
-            (Tab::Items, KeyCode::Char('o')) => {
+            (Tab::Tasks, KeyCode::Char('o')) => {
                 let index = GROUPINGS
                     .iter()
                     .position(|grouping| *grouping == self.items.grouping)
                     .map_or(0, |index| (index + 1) % GROUPINGS.len());
                 self.items.grouping = GROUPINGS[index];
             }
-            (Tab::Items, KeyCode::Char('O')) => {
+            (Tab::Tasks, KeyCode::Char('O')) => {
                 let index = ORDERS
                     .iter()
                     .position(|order| *order == self.items.order)
                     .map_or(0, |index| (index + 1) % ORDERS.len());
                 self.items.order = ORDERS[index];
             }
-            (Tab::Items, KeyCode::Char('F')) => {
+            (Tab::Tasks, KeyCode::Char('F')) => {
                 self.items.readiness = self.items.readiness.next();
                 let rows = self.item_rows();
                 self.keep_marks(&rows);
             }
             // Grouped by bundle, the rows say it already: nothing would change on screen.
-            (Tab::Items, KeyCode::Char('B')) if self.items.grouping != TaskGrouping::Bundle => {
+            (Tab::Tasks, KeyCode::Char('B')) if self.items.grouping != TaskGrouping::Bundle => {
                 let titles_fit = bundle_titles_fit(self.shown_list_width());
                 self.items.bundles = self.items.bundles.next(titles_fit);
             }
-            (Tab::Items, KeyCode::Char('.')) => {
+            (Tab::Tasks, KeyCode::Char('.')) => {
                 self.items.finished = self.items.finished.toggled();
                 let rows = self.item_rows();
                 self.keep_marks(&rows);
             }
-            (Tab::Items, KeyCode::Char('/')) => {
+            (Tab::Tasks, KeyCode::Char('/')) => {
                 self.prompt = Some(Prompt::Filter {
                     list: Filtered::Items,
                     input: Input::new(self.items.filter.clone()),
                 });
             }
-            (Tab::Items, KeyCode::Esc) => self.items.filter.clear(),
-            (Tab::Now | Tab::Items | Tab::Agents | Tab::Log, _) => {}
+            (Tab::Tasks, KeyCode::Esc) => self.items.filter.clear(),
+            (Tab::Now | Tab::Tasks | Tab::Agents | Tab::Log, _) => {}
         }
     }
 

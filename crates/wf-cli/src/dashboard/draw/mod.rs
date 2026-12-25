@@ -111,8 +111,8 @@ impl KeysAt {
             Some(Prompt::Choose(_) | Prompt::Set(_) | Prompt::Model(_)) => KeysAt::Choice,
             Some(Prompt::Keys { .. }) => KeysAt::Keys,
             None => match (app.tab, app.list_has_keys()) {
-                (Tab::Now | Tab::Items | Tab::Agents | Tab::Log, true) => KeysAt::List,
-                (Tab::Now | Tab::Items | Tab::Agents | Tab::Log, false) => KeysAt::Detail,
+                (Tab::Now | Tab::Tasks | Tab::Agents | Tab::Log, true) => KeysAt::List,
+                (Tab::Now | Tab::Tasks | Tab::Agents | Tab::Log, false) => KeysAt::Detail,
             },
         }
     }
@@ -335,7 +335,7 @@ pub(super) fn draw_all(frame: &mut Frame, app: &App) -> Drawn {
 pub(super) fn draw_body(frame: &mut Frame, app: &App, area: Rect) -> Drawn {
     match app.tab {
         Tab::Now => draw_split(frame, app, area, now_lines),
-        Tab::Items => draw_split(frame, app, area, items_lines),
+        Tab::Tasks => draw_split(frame, app, area, items_lines),
         Tab::Log => {
             let mut drawn = Drawn::default();
             match app.on_screen() {

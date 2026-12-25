@@ -606,7 +606,7 @@ fn hints(app: &App) -> Vec<Hint> {
             &[BACK, SCROLL]
         }
         (Tab::Now, None) => &[OPEN, MOVE],
-        (Tab::Items, None) if !app.marked_items().is_empty() => &[
+        (Tab::Tasks, None) if !app.marked_items().is_empty() => &[
             MARK,
             MARK_OVER,
             MOVE_MARKED,
@@ -615,10 +615,10 @@ fn hints(app: &App) -> Vec<Hint> {
             ARCHIVE,
             UNMARK,
         ],
-        (Tab::Items, None) if !app.items.filter.is_empty() => {
+        (Tab::Tasks, None) if !app.items.filter.is_empty() => {
             &[OPEN, GROUP, CHANGE_FILTER, CLEAR_FILTER, READINESS]
         }
-        (Tab::Items, None) => &[OPEN, GROUP, FILTER, READINESS, NEW],
+        (Tab::Tasks, None) => &[OPEN, GROUP, FILTER, READINESS, NEW],
         (Tab::Log, None) if !app.log.filter.is_empty() => &[CHANGE_FILTER, CLEAR_FILTER],
         (Tab::Log, None) => &[FILTER, SCROLL],
         (Tab::Agents, None) => &[OPEN, MOVE, NEW],
@@ -635,7 +635,7 @@ fn hints(app: &App) -> Vec<Hint> {
             | Detail::WorkAt { .. } => None,
         },
         (Tab::Log, None) => Some(app.log.scroll),
-        (Tab::Now | Tab::Items | Tab::Agents, None) => None,
+        (Tab::Now | Tab::Tasks | Tab::Agents, None) => None,
     };
     let mut hints = answers;
     hints.extend(navigation);

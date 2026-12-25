@@ -245,7 +245,7 @@ pub(super) fn log_entry(text: impl Into<String>) -> LogEntry {
     LogEntry::new(jiff::civil::date(2026, 10, 9), text.into())
 }
 
-/// How the items are listed, while the Items tab is on screen.
+/// How the items are listed, while the Tasks tab is on screen.
 pub(super) fn item_listing(app: &App) -> Option<ItemListing> {
     match app.wanted().listing {
         Some(Listing::Items(listing)) => Some(listing),
@@ -499,7 +499,7 @@ pub(super) fn item_row(seed: u8, title: &str, state: ShownState) -> ItemSummary 
     }
 }
 
-/// The snapshot while the Items tab is on screen.
+/// The snapshot while the Tasks tab is on screen.
 pub(super) fn with_items() -> Snapshot {
     let mut snapshot = snapshot();
     snapshot.items = vec![
@@ -529,7 +529,7 @@ pub(super) fn with_items() -> Snapshot {
     snapshot
 }
 
-/// The Items tab with its last item, scrolled two lines down from where it opened.
+/// The Tasks tab with its last item, scrolled two lines down from where it opened.
 pub(super) fn scrolled_item(width: u16) -> (App, Opened) {
     let mut app = app();
     app.resize(width, 24);
@@ -665,7 +665,7 @@ pub(super) fn app_with_agent(width: u16, detail: &crate::view::AgentDetail) -> A
     app
 }
 
-/// The Items tab in a wide window too short for its thirty items, the first selected.
+/// The Tasks tab in a wide window too short for its thirty items, the first selected.
 pub(super) fn long_item_list() -> App {
     let mut app = app();
     app.resize(130, 14);

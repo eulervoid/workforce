@@ -114,7 +114,7 @@ fn with_bundles() -> Snapshot {
     snapshot
 }
 
-/// The dashboard on the Items tab, grouped by bundle.
+/// The dashboard on the Tasks tab, grouped by bundle.
 fn bundles_app() -> App {
     let mut app = app();
     press(&mut app, KeyCode::Char('2'));
@@ -313,7 +313,7 @@ fn space_marks_tasks_and_passes_over_bundles() {
 }
 
 /// A workforce with the bundle `Several principals`, open at `P2`, and the task `Member
-/// invites` in it; and the dashboard on its Items tab, grouped by bundle, with the bundle
+/// invites` in it; and the dashboard on its Tasks tab, grouped by bundle, with the bundle
 /// selected.
 struct Planned {
     fixture: Fixture,
@@ -760,7 +760,7 @@ fn with_bundles_by_state() -> Snapshot {
     snapshot
 }
 
-/// The dashboard on the Items tab, grouped by state, in a window `width` wide.
+/// The dashboard on the Tasks tab, grouped by state, in a window `width` wide.
 fn by_state_app(width: u16) -> App {
     let mut app = app();
     app.resize(width, 20);

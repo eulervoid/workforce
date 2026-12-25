@@ -18,7 +18,7 @@ use wf_core::state::State;
 use wf_core::testing::{Fixture, create, define_agent_with, edit, moved, start_session};
 
 /// A workforce on the default policy with `#dashboard`, labelled `ui`, another item labelled `cli`, a coder with `rust`
-/// that takes work and a reviewer with `gpu` that only reviews; and the dashboard on its Items tab with `#dashboard` selected.
+/// that takes work and a reviewer with `gpu` that only reviews; and the dashboard on its Tasks tab with `#dashboard` selected.
 struct Workforce {
     fixture: Fixture,
     state: State,

@@ -273,7 +273,7 @@ pub fn id() -> Style {
     get().id
 }
 
-/// The id of a task in a bundle, in the Items tab.
+/// The id of a task in a bundle, in the Tasks tab.
 pub fn id_bundled() -> Style {
     get().id_bundled
 }

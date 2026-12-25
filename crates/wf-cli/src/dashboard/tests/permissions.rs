@@ -124,7 +124,7 @@ fn a_click_on_a_count_in_the_header_does_nothing() {
 fn an_inactive_tab_under_the_pointer_is_drawn_stronger_than_the_others() {
     use ratatui::style::Modifier;
     let mut app = app();
-    let (items, row) = find(&mut app, 60, 24, "2 Items");
+    let (items, row) = find(&mut app, 60, 24, "2 Tasks");
     let (agents, _) = find(&mut app, 60, 24, "3 Agents");
     let (now, _) = find(&mut app, 60, 24, "1 Now");
     let modifiers =

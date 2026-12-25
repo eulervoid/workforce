@@ -16,7 +16,7 @@ wf --item k3f7       # the dashboard, opened on an item
 Piped, plain `wf` prints the help instead; `wf log --follow` prints the event stream there.
 
 ```
- workforce            1 Now  2 Items  3 Agents  4 Log
+ workforce            1 Now  2 Tasks  3 Agents  4 Log
  2 live · 1 parked · 14 open · 3 waiting · 1 blocked · 2 devices
 ──────────────────────────────────────────────────────
  WAITING ON YOU
@@ -52,7 +52,7 @@ Piped, plain `wf` prints the help instead; `wf log --follow` prints the event st
 | Tab | What it shows |
 |---|---|
 | `1 Now` | what waits on you and who works on what; the line under the tabs counts what waits (`3 waiting`) |
-| `2 Items` | the live tasks and bundles |
+| `2 Tasks` | the live tasks and bundles |
 | `3 Agents` | this week's numbers, and each agent with its load and its live and latest sessions |
 | `4 Log` | the whole event stream, as `wf log --follow` prints it, under the date of each day |
 
@@ -78,7 +78,7 @@ Piped, plain `wf` prints the help instead; `wf log --follow` prints the event st
 * **Needs attention**: the flags of `wf status`, such as stranded items.
 * **Devices**: with several machines, when each was last heard from, and `gone` once its lease ran out.
 
-**The Items tab** groups the live tasks by state, bundle or priority, and sorts them by priority,
+**The Tasks tab** groups the live tasks by state, bundle or priority, and sorts them by priority,
 creation, merge or state, as `wf task list --sort` does. Each row has the task's steps and priority.
 
 * **By state**, drafts come first, and approved work (`merging` ◕) is apart from work that waits for a
@@ -199,10 +199,10 @@ session that is open.
 | `A` | archive the item, once it is done or cancelled; the footer says that `wf task unarchive` brings it back |
 | `i` | on a session or a diff: open its item |
 | `f` | on a session: the full transcript, without the abridged tool output |
-| `o` / `O` / `F` / `/` | on the Items tab: grouping, order, readiness filter (ready, blocked, stranded), search the items as you type: every word in the title, or the start of an id (`#` optional); start with `//` to search the full text, the title, body and comments, as `wf task search` does. The footer shows `/` or `//` before the words, and while you type, what is searched; `esc` clears |
-| `.` | on the Items tab: hide the finished tasks (`done`, `cancelled`), or show them again; the list header says `finished hidden` while they are |
-| `B` | on the Items tab: show the bundles of the tasks by title, then by id, then hide them again, as they are at first. A list narrower than 90 columns, as beside a detail, has no room for titles: it shows ids in their place, and `B` shows or hides them. Does nothing while grouped by bundle |
-| `space`, `J` / `K` (or `shift ↑/↓`) | on the Items tab: mark the item under the cursor, or every item passed over; see [Changing several items](#changing-several-items) |
+| `o` / `O` / `F` / `/` | on the Tasks tab: grouping, order, readiness filter (ready, blocked, stranded), search the items as you type: every word in the title, or the start of an id (`#` optional); start with `//` to search the full text, the title, body and comments, as `wf task search` does. The footer shows `/` or `//` before the words, and while you type, what is searched; `esc` clears |
+| `.` | on the Tasks tab: hide the finished tasks (`done`, `cancelled`), or show them again; the list header says `finished hidden` while they are |
+| `B` | on the Tasks tab: show the bundles of the tasks by title, then by id, then hide them again, as they are at first. A list narrower than 90 columns, as beside a detail, has no room for titles: it shows ids in their place, and `B` shows or hides them. Does nothing while grouped by bundle |
+| `space`, `J` / `K` (or `shift ↑/↓`) | on the Tasks tab: mark the item under the cursor, or every item passed over; see [Changing several items](#changing-several-items) |
 | `/` | on the Log tab: filter the events |
 | `n` | on a session that ended: the session its item went on in. On the Agents tab: write [a new agent](#agents-in-the-editor) in `$EDITOR`. From another list: write a new task there; on a bundle, or on one of its tasks, while grouped by bundle, the draft starts with `bundle = "…"` |
 | `ctrl+g` | carry the comment or answer you are typing to `$EDITOR` |
@@ -295,7 +295,7 @@ itself, and the wheel remains.
 
 ### Changing several items
 
-On the Items tab, `space` marks the item under the cursor, and `J` / `K` (or `shift ↑/↓`) mark the
+On the Tasks tab, `space` marks the item under the cursor, and `J` / `K` (or `shift ↑/↓`) mark the
 items from where they started to the cursor, as a selection in a text editor: going back unmarks
 again what they marked, and what was marked before stays. While items are marked, the marked rows are highlighted and the cursor has a
 wider bar, on a dimmer blue when it is not marked; `j`/`k` move it without marking, `space` marks or

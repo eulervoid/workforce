@@ -150,16 +150,16 @@ fn a_click_on_a_tab_switches_to_it() {
     app.click(column, row);
     assert_eq!(app.tab, Tab::Agents);
     // Its padding is part of it; the space between two tabs is not.
-    let (column, row) = find(&mut app, 60, 24, "2 Items");
+    let (column, row) = find(&mut app, 60, 24, "2 Tasks");
     app.click(column - 1, row);
-    assert_eq!(app.tab, Tab::Items);
+    assert_eq!(app.tab, Tab::Tasks);
     let (column, row) = find(&mut app, 60, 24, "1 Now");
     app.click(column - 2, row);
-    assert_eq!(app.tab, Tab::Items);
+    assert_eq!(app.tab, Tab::Tasks);
     // While a prompt is open, a click does nothing.
     press(&mut app, KeyCode::Char('?'));
     app.click(column, row);
-    assert_eq!(app.tab, Tab::Items);
+    assert_eq!(app.tab, Tab::Tasks);
     assert!(matches!(app.prompt, Some(Prompt::Keys { .. })));
     // The filter of the log lets the mouse through, and is taken as typed.
     press(&mut app, KeyCode::Esc);

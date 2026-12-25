@@ -383,7 +383,7 @@ impl App {
                 let rows = self.now_rows();
                 self.now.selection.pick(&rows, index)
             }
-            Tab::Items => {
+            Tab::Tasks => {
                 let rows = self.item_rows();
                 self.items.list.selection.pick(&rows, index)
             }

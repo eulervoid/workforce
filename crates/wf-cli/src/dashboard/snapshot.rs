@@ -56,9 +56,9 @@ pub struct Snapshot {
     pub checkout_targets: Vec<view::CheckoutTarget>,
     /// What the detail on screen shows.
     pub in_view: Option<InView>,
-    /// The live items in groups, when the Items tab is on screen.
+    /// The live items in groups, when the Tasks tab is on screen.
     pub items: Vec<ItemGroup>,
-    /// The bundles the Items tab lists while it groups by bundle: the live ones as `wf bundle
+    /// The bundles the Tasks tab lists while it groups by bundle: the live ones as `wf bundle
     /// list` orders them, then the archived ones a listed task is still in.
     pub bundles: Vec<BundleSummary>,
     /// The agents, when the Agents tab is on screen.
@@ -145,7 +145,7 @@ pub struct Counts {
     /// Those that work: a parked one is not among them.
     pub live_sessions: usize,
     pub parked_sessions: usize,
-    /// The items that aren't archived, which the Items tab lists before a filter narrows them.
+    /// The items that aren't archived, which the Tasks tab lists before a filter narrows them.
     pub live_items: usize,
     pub open_items: usize,
     pub blocked_items: usize,

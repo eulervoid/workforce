@@ -64,18 +64,18 @@ pub const STRIP: u16 = 2;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
     Now,
-    Items,
+    Tasks,
     Agents,
     Log,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 4] = [Tab::Now, Tab::Items, Tab::Agents, Tab::Log];
+    pub const ALL: [Tab; 4] = [Tab::Now, Tab::Tasks, Tab::Agents, Tab::Log];
 
     pub fn name(self) -> &'static str {
         match self {
             Tab::Now => "Now",
-            Tab::Items => "Items",
+            Tab::Tasks => "Tasks",
             Tab::Agents => "Agents",
             Tab::Log => "Log",
         }
@@ -84,7 +84,7 @@ impl Tab {
     pub fn key(self) -> char {
         match self {
             Tab::Now => '1',
-            Tab::Items => '2',
+            Tab::Tasks => '2',
             Tab::Agents => '3',
             Tab::Log => '4',
         }
@@ -93,7 +93,7 @@ impl Tab {
     fn index(self) -> usize {
         match self {
             Tab::Now => 0,
-            Tab::Items => 1,
+            Tab::Tasks => 1,
             Tab::Agents => 2,
             Tab::Log => 3,
         }
@@ -108,7 +108,7 @@ impl Tab {
     }
 }
 
-/// Which items the Items tab lists, by their readiness.
+/// Which items the Tasks tab lists, by their readiness.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReadinessFilter {
     All,
@@ -146,7 +146,7 @@ impl ReadinessFilter {
     }
 }
 
-/// What the rows of the Items tab show of the bundle of their task.
+/// What the rows of the Tasks tab show of the bundle of their task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShownBundles {
     Hidden,
@@ -175,7 +175,7 @@ pub fn bundle_titles_fit(width: u16) -> bool {
     width >= BUNDLE_TITLES_FROM
 }
 
-/// Whether the Items tab lists the finished tasks, those `done` or `cancelled`.
+/// Whether the Tasks tab lists the finished tasks, those `done` or `cancelled`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FinishedTasks {
     Shown,
@@ -207,7 +207,7 @@ impl FinishedTasks {
     }
 }
 
-/// A row of the Items tab: a task, or while they are grouped by bundle, a bundle above its tasks.
+/// A row of the Tasks tab: a task, or while they are grouped by bundle, a bundle above its tasks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ItemRow {
     Task(TaskId),
@@ -223,7 +223,7 @@ impl ItemRow {
     }
 }
 
-/// A group of the Items tab: its tasks under a heading, or under the row of their bundle.
+/// A group of the Tasks tab: its tasks under a heading, or under the row of their bundle.
 #[derive(Debug)]
 pub struct ListedGroup<'a> {
     pub heading: Heading<'a>,
@@ -240,7 +240,7 @@ pub enum Heading<'a> {
 
 /// `wf task list --group-by --sort`.
 #[derive(Clone, Debug)]
-pub struct ItemsTab {
+pub struct TasksTab {
     pub list: ListTab<ItemRow>,
     pub grouping: TaskGrouping,
     pub order: TaskOrder,
@@ -269,10 +269,10 @@ pub struct Extending {
     pub before: BTreeSet<TaskId>,
 }
 
-/// What the Items filter starts with to search the full text of the items.
+/// What the Tasks filter starts with to search the full text of the items.
 pub const FULL_TEXT: &str = "//";
 
-/// What the Items filter `filter` searches, and its words without [`FULL_TEXT`].
+/// What the Tasks filter `filter` searches, and its words without [`FULL_TEXT`].
 pub fn items_filter(filter: &str) -> (SearchedText, &str) {
     match filter.strip_prefix(FULL_TEXT) {
         Some(words) => (SearchedText::FullText, words),
@@ -415,7 +415,7 @@ pub struct App {
     pub work_at: HashMap<(TaskId, CommentId), DiffPane>,
     pub tab: Tab,
     pub now: ListTab<NowRow>,
-    pub items: ItemsTab,
+    pub items: TasksTab,
     pub agents: ListTab<AgentRow>,
     pub log: LogTab,
     pub prompt: Option<Prompt>,
@@ -467,7 +467,7 @@ impl App {
             work_at: HashMap::new(),
             tab: Tab::Now,
             now: ListTab::default(),
-            items: ItemsTab {
+            items: TasksTab {
                 list: ListTab::default(),
                 grouping: TaskGrouping::State,
                 order: TaskOrder::Priority,
@@ -557,7 +557,7 @@ impl App {
         self.now.update(&rows);
         // The rows of these tabs are only known while they are on screen.
         match self.tab {
-            Tab::Items => {
+            Tab::Tasks => {
                 let rows = self.item_rows();
                 self.items.list.update(&rows);
                 self.keep_marks(&rows);
@@ -869,7 +869,7 @@ impl App {
     /// shows how: `/`, or `//` for the full text of items; none for a tab that has no filter.
     pub fn tab_filter(&self) -> Option<(&'static str, &str)> {
         match self.tab {
-            Tab::Items => Some(match items_filter(&self.items.filter) {
+            Tab::Tasks => Some(match items_filter(&self.items.filter) {
                 (SearchedText::Title, words) => ("/", words),
                 (SearchedText::FullText, words) => (FULL_TEXT, words),
             }),
@@ -882,7 +882,7 @@ impl App {
     /// that has no filter.
     pub fn filter_count(&self) -> Option<FilterCount> {
         match self.tab {
-            Tab::Items => Some(FilterCount {
+            Tab::Tasks => Some(FilterCount {
                 passing: self
                     .item_groups()
                     .iter()
@@ -931,13 +931,13 @@ impl App {
             .collect()
     }
 
-    /// The groups of the Items tab with the tasks that pass its readiness filter, without the
+    /// The groups of the Tasks tab with the tasks that pass its readiness filter, without the
     /// finished ones while those are hidden; empty groups are left out, but for the bundles while
     /// nothing is filtered, so that a new one is there to write tasks into. A finished bundle
     /// without a listed task is hidden with the finished tasks. The text filter is applied when
     /// the snapshot is taken, as `wf task search` does.
     pub fn item_groups(&self) -> Vec<ListedGroup<'_>> {
-        let ItemsTab {
+        let TasksTab {
             readiness,
             finished,
             ..
@@ -997,12 +997,12 @@ impl App {
         groups
     }
 
-    /// Whether the Items tab leaves out items, by readiness or by a search.
+    /// Whether the Tasks tab leaves out items, by readiness or by a search.
     pub fn items_filtered(&self) -> bool {
         self.items.readiness != ReadinessFilter::All || self.items_search().is_some()
     }
 
-    /// What the Items tab searches for, when there is something to search for.
+    /// What the Tasks tab searches for, when there is something to search for.
     fn items_search(&self) -> Option<Query> {
         let (searched, words) = items_filter(&self.items.filter);
         Query::parse(words, searched)
@@ -1016,9 +1016,9 @@ impl App {
             .retain(|task| rows.contains(&ItemRow::Task(*task)));
     }
 
-    /// The marked tasks, in the order of the list; none off the Items tab.
+    /// The marked tasks, in the order of the list; none off the Tasks tab.
     pub fn marked_items(&self) -> Vec<TaskId> {
-        if self.tab != Tab::Items {
+        if self.tab != Tab::Tasks {
             return Vec::new();
         }
         self.item_rows()
@@ -1028,7 +1028,7 @@ impl App {
             .collect()
     }
 
-    /// The rows of the Items tab: each bundle above its tasks, and the tasks of the other groups.
+    /// The rows of the Tasks tab: each bundle above its tasks, and the tasks of the other groups.
     pub fn item_rows(&self) -> Vec<ItemRow> {
         self.item_groups()
             .into_iter()
@@ -1223,7 +1223,7 @@ impl App {
     pub fn stack(&self) -> &Vec<Opened> {
         match self.tab {
             Tab::Now => &self.now.panes.stack,
-            Tab::Items => &self.items.list.panes.stack,
+            Tab::Tasks => &self.items.list.panes.stack,
             Tab::Agents => &self.agents.panes.stack,
             Tab::Log => &self.log.stack,
         }
@@ -1232,7 +1232,7 @@ impl App {
     fn stack_mut(&mut self) -> &mut Vec<Opened> {
         match self.tab {
             Tab::Now => &mut self.now.panes.stack,
-            Tab::Items => &mut self.items.list.panes.stack,
+            Tab::Tasks => &mut self.items.list.panes.stack,
             Tab::Agents => &mut self.agents.panes.stack,
             Tab::Log => &mut self.log.stack,
         }
@@ -1241,7 +1241,7 @@ impl App {
     fn jumped_from_mut(&mut self) -> &mut Vec<Vec<Opened>> {
         match self.tab {
             Tab::Now => &mut self.now.panes.jumped_from,
-            Tab::Items => &mut self.items.list.panes.jumped_from,
+            Tab::Tasks => &mut self.items.list.panes.jumped_from,
             Tab::Agents => &mut self.agents.panes.jumped_from,
             Tab::Log => &mut self.log.jumped_from,
         }
@@ -1251,7 +1251,7 @@ impl App {
     pub fn jumped_from(&self) -> &Vec<Vec<Opened>> {
         match self.tab {
             Tab::Now => &self.now.panes.jumped_from,
-            Tab::Items => &self.items.list.panes.jumped_from,
+            Tab::Tasks => &self.items.list.panes.jumped_from,
             Tab::Agents => &self.agents.panes.jumped_from,
             Tab::Log => &self.log.jumped_from,
         }
@@ -1260,7 +1260,7 @@ impl App {
     pub fn panes(&self) -> Option<&Panes> {
         match self.tab {
             Tab::Now => Some(&self.now.panes),
-            Tab::Items => Some(&self.items.list.panes),
+            Tab::Tasks => Some(&self.items.list.panes),
             Tab::Agents => Some(&self.agents.panes),
             Tab::Log => None,
         }
@@ -1269,7 +1269,7 @@ impl App {
     fn panes_mut(&mut self) -> Option<&mut Panes> {
         match self.tab {
             Tab::Now => Some(&mut self.now.panes),
-            Tab::Items => Some(&mut self.items.list.panes),
+            Tab::Tasks => Some(&mut self.items.list.panes),
             Tab::Agents => Some(&mut self.agents.panes),
             Tab::Log => None,
         }
@@ -1419,7 +1419,7 @@ impl App {
     fn selected_detail(&self) -> Option<Detail> {
         match self.tab {
             Tab::Now => self.detail_of(self.now.selection.get()?),
-            Tab::Items => Some(match *self.items.list.selection.get()? {
+            Tab::Tasks => Some(match *self.items.list.selection.get()? {
                 ItemRow::Task(task) => Detail::Item(task),
                 ItemRow::Bundle(bundle) => Detail::Bundle(bundle),
             }),
@@ -1485,7 +1485,7 @@ impl App {
         Wanted {
             detail: self.on_screen().map(|opened| opened.detail),
             listing: match self.tab {
-                Tab::Items => Some(Listing::Items(ItemListing {
+                Tab::Tasks => Some(Listing::Items(ItemListing {
                     grouping: self.items.grouping,
                     order: self.items.order,
                     search: self.items_search(),
@@ -1585,10 +1585,10 @@ impl App {
         }
     }
 
-    /// The bundle `n` writes a new task in: the one selected on the Items tab, or that of the
+    /// The bundle `n` writes a new task in: the one selected on the Tasks tab, or that of the
     /// task selected under it, while the tab groups by bundle.
     pub fn bundle_of_selection(&self) -> Option<BundleId> {
-        if self.tab != Tab::Items {
+        if self.tab != Tab::Tasks {
             return None;
         }
         let selected = *self.items.list.selection.get()?;

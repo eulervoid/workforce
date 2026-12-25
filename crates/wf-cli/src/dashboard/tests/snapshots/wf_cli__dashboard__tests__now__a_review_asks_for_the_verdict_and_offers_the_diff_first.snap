@@ -2,7 +2,7 @@
 source: crates/wf-cli/src/dashboard/tests/now.rs
 expression: "screen(&mut app, 60, 8)"
 ---
-" workforce             ▐1 Now▌  2 Items   3 Agents   4 Log  "
+" workforce             ▐1 Now▌  2 Tasks   3 Agents   4 Log  "
 " 2 live · 1 parked · 14 open · 3 waiting · 1 blocked        "
 "────────────────────────────────────────────────────────────"
 "▎◎ #ambqga review  Archive by category                  ↑ 2 "

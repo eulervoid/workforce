@@ -3109,7 +3109,7 @@ actions write the same events as the commands. Four tabs, each a list with a det
   behind, while there is any), the open pull requests in merge mode `origin` (AT ORIGIN: what each
   waits for and its URL; `b` opens it in the browser), the commits work waits for, the `wf status` flags,
   and the devices with when each was last seen.
-* **Items:** grouped by bundle, state, priority, filtered by readiness, title or id, or searched in full text (`//`). By
+* **Tasks:** grouped by bundle, state, priority, filtered by readiness, title or id, or searched in full text (`//`). By
   bundle, each bundle is a row of its own with its state, priority and progress, its members under
   it; its detail is `wf bundle show`, and the keys that move, edit and comment act on it (`n` on it
   writes a new item in it). A hold on the workforce or the device shows as a line above the tabs.

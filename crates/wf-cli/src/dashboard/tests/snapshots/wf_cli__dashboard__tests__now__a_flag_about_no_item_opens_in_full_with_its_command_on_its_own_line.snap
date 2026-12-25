@@ -2,7 +2,7 @@
 source: crates/wf-cli/src/dashboard/tests/now.rs
 expression: "screen(&mut app, 44, 24)"
 ---
-" workfo▐1 Now▌  2 Items   3 Agents   4 Log  "
+" workfo▐1 Now▌  2 Tasks   3 Agents   4 Log  "
 " 2 live · 1 parked · 14 open · 3 waiting    "
 "────────────────────────────────────────────"
 " Now ›▐unreadable policy▌                   "

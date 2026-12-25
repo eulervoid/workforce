@@ -64,7 +64,7 @@ pub struct ThemeConfig {
     pub key: Option<Style>,
     #[serde(default, deserialize_with = "optional_style")]
     pub id: Option<Style>,
-    /// The id of a task in a bundle, in the Items tab.
+    /// The id of a task in a bundle, in the Tasks tab.
     #[serde(default, deserialize_with = "optional_style")]
     pub id_bundled: Option<Style>,
     #[serde(default, deserialize_with = "optional_style")]

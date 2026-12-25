@@ -530,7 +530,7 @@ fn the_keys_show_in_sections_in_order_general_at_the_top_left() {
     insta::assert_snapshot!("keys_in_columns_end", screen(&mut app, 120, 30));
 }
 
-/// The Items tab of [`with_items`]: `Dashboard`, `Session subscription`, `Parse config lazily`.
+/// The Tasks tab of [`with_items`]: `Dashboard`, `Session subscription`, `Parse config lazily`.
 fn items_app() -> (App, [TaskId; 3]) {
     let mut app = app();
     press(&mut app, KeyCode::Char('2'));

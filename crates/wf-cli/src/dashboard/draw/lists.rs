@@ -222,7 +222,7 @@ pub(super) enum Look {
 }
 
 impl Look {
-    /// The look of a row of the Items tab: the selection's while no task is marked; while some
+    /// The look of a row of the Tasks tab: the selection's while no task is marked; while some
     /// are, the marked rows have it, and the cursor is hollow.
     fn of_item(app: &App, row: ItemRow) -> Self {
         let under_cursor = app.items.list.selection.get() == Some(&row);
