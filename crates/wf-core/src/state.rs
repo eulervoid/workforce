@@ -31,7 +31,7 @@ pub const MAX_PENDING_BINDINGS: usize = 64;
 /// Bumped whenever the same log folds to another state than before: a body or a variant this
 /// version learned to read, a changed rule of admission or of the fold. A state folded under
 /// another version is folded again from the log.
-pub const FOLD_VERSION: u32 = 6;
+pub const FOLD_VERSION: u32 = 7;
 
 /// Whether an event's signatures still need checking. The store only holds verified events.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -310,6 +310,9 @@ pub(crate) struct Workforce {
     pub(crate) fork: Option<ForkState>,
     /// Principal keys of the parent workforce, by the key that replaced them here.
     pub(crate) aliases: BTreeMap<PrincipalKey, PrincipalKey>,
+    /// The handles the history of a fork gave to principals, by their key there: those the fork
+    /// leaves out are still named by them.
+    pub(crate) handles_in_history: BTreeMap<PrincipalKey, Handle>,
     pub(crate) announcements: BTreeMap<EventId, Announcement>,
     pub(crate) profiles: BTreeMap<DeviceKey, Lww<DeviceProfile>>,
     /// The policy as the genesis or the latest policy event set it.
@@ -534,16 +537,22 @@ impl State {
             .any(|(other, candidate)| *other != canonical && candidate.handle == member.handle)
     }
 
-    /// `@ada`, or the short key of a principal who is not a member.
+    /// `@ada`, also of a principal this fork left out, unless a member has that handle now: what
+    /// one wrote must not read as the other's. The short key of any other principal.
     pub fn principal_label(&self, principal: &PrincipalKey) -> String {
-        self.member(principal).map_or_else(
-            || principal.fmt_short(),
-            |member| format!("@{}", member.handle),
-        )
+        let handle = match self.member(principal) {
+            Some(member) => Some(&member.handle),
+            None => self
+                .workforce
+                .as_ref()
+                .and_then(|workforce| workforce.handles_in_history.get(principal))
+                .filter(|handle| !self.members().any(|(_, member)| member.handle == **handle)),
+        };
+        handle.map_or_else(|| principal.fmt_short(), |handle| format!("@{handle}"))
     }
 
     /// `@ada` for a principal, `@ada/coder/3f9a2c` for an agent in its session, and `@daemon`.
-    /// A principal who is not a member is named by its short key.
+    /// Principals are named as [`State::principal_label`] does.
     pub fn actor_label(&self, actor: &Actor) -> String {
         match actor {
             Actor::Principal(key) => self.principal_label(key),
