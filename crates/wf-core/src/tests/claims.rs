@@ -6,9 +6,9 @@ use crate::event::{Event, EventBody, SessionEnded};
 use crate::id::{SessionId, TaskId};
 use crate::identity::{Actor, AgentId, DeviceKey};
 use crate::item::TaskState;
-use crate::lifecycle::{Interruption, SessionEnd};
+use crate::lifecycle::{Interruption, SessionEnd, TurnOutcome};
 use crate::name::{AgentName, ReviewStepName};
-use crate::session::{CommitId, EndReason, SessionRole};
+use crate::session::{CommitId, EndReason, SessionRole, Verdict};
 use crate::state::{State, Trust};
 use crate::testing::*;
 use crate::validate::Invalid;
@@ -701,4 +701,254 @@ fn a_returning_device_names_the_last_head_of_its_session_that_was_taken_over() {
         state.check_actor(returning, &agent, &named).is_err(),
         "only a session that was taken over names its head after its end"
     );
+}
+
+/// What two devices of `@ada` wrote apart from each other, from the state both had.
+struct Apart {
+    fixture: Fixture,
+    before: State,
+    /// Of device 0, which was there all the time, and of device 1, which comes back.
+    there: Vec<Event>,
+    returning: Vec<Event>,
+}
+
+impl Apart {
+    fn new(fixture: Fixture, before: State) -> Self {
+        Self {
+            fixture,
+            before,
+            there: Vec::new(),
+            returning: Vec::new(),
+        }
+    }
+
+    /// Device `device` writes `bodies` one after the other, the first at `at_ms`, each made with the
+    /// id of the one before.
+    fn write(
+        &mut self,
+        device: usize,
+        at_ms: u64,
+        bodies: &[&dyn Fn(Option<SessionId>) -> EventBody],
+    ) -> SessionId {
+        let written = match device {
+            0 => &mut self.there,
+            _ => &mut self.returning,
+        };
+        let mut state = received(&self.before, &written.iter().collect::<Vec<_>>());
+        let mut first = None;
+        for (index, body) in bodies.iter().enumerate() {
+            let now_ms = at_ms + u64::try_from(index).unwrap();
+            let daemon = Actor::Daemon(self.fixture.founder.key());
+            let event = self
+                .fixture
+                .author_as(&state, device, daemon, now_ms, body(first));
+            state.receive(event.clone(), Trust::Untrusted).unwrap();
+            first.get_or_insert(SessionId::from(event.id()));
+            written.push(event);
+        }
+        first.expect("something is written")
+    }
+
+    /// A work session on `task` that starts on `device` at `at_ms` and submits `commit`.
+    fn submits(&mut self, device: usize, at_ms: u64, task: TaskId, commit: CommitId) -> SessionId {
+        self.write(
+            device,
+            at_ms,
+            &[
+                &|_| start_session("coder", task),
+                &|session| moved_by(task, TaskState::Active, session.unwrap()),
+                &|session| moved_by(task, TaskState::Review, session.unwrap()),
+                &|session| submit_session(session.unwrap(), commit),
+            ],
+        )
+    }
+
+    /// Device 0 takes `session` over at `at_ms`, as when its device was gone for the lease.
+    fn takes_over(&mut self, at_ms: u64, task: TaskId, session: SessionId) {
+        self.write(
+            0,
+            at_ms,
+            &[&|_| moved_by(task, TaskState::Open, session), &|_| {
+                end_session(session, EndReason::LeaseExpired)
+            }],
+        );
+    }
+
+    /// The state on every device once all of it arrived, which is the same in either order and
+    /// with the two logs mixed.
+    fn synced(&self) -> State {
+        let there: Vec<&Event> = self.there.iter().collect();
+        let returning: Vec<&Event> = self.returning.iter().collect();
+        let merged = received(&received(&self.before, &there), &returning);
+        assert_eq!(
+            received(&received(&self.before, &returning), &there),
+            merged
+        );
+        let mut mixed: Vec<&Event> = there.into_iter().chain(returning).collect();
+        mixed.sort_by_key(|event| (event.content.hlc, event.id()));
+        assert_eq!(received(&self.before, &mixed), merged);
+        merged
+    }
+}
+
+/// A task whose session runs on device 1, which both devices know of.
+fn with_a_session_on_the_returning_device() -> (Apart, TaskId, SessionId) {
+    let (fixture, mut state, task) = with_task();
+    let session = fixture
+        .apply(&mut state, 1, 3_000, start_session("coder", task))
+        .id()
+        .into();
+    fixture.apply(
+        &mut state,
+        1,
+        3_001,
+        moved_by(task, TaskState::Active, session),
+    );
+    (Apart::new(fixture, state), task, session)
+}
+
+#[test]
+fn a_merged_task_stays_done_whatever_a_device_that_had_not_heard_of_it_writes() {
+    let (mut apart, task, old) = with_a_session_on_the_returning_device();
+    apart.takes_over(4_000, task, old);
+    apart.submits(0, 4_010, task, commit(1));
+    apart.write(
+        0,
+        4_020,
+        &[&|_| merged(task, commit(1), commit(2)), &|_| {
+            moved(task, TaskState::Done)
+        }],
+    );
+    // It resumes its session, which gives the task back, and starts another, which submits.
+    apart.write(
+        1,
+        5_000,
+        &[&|_| moved_by(task, TaskState::Open, old), &|_| {
+            end_session(old, EndReason::Released)
+        }],
+    );
+    apart.submits(1, 5_010, task, commit(3));
+    let state = apart.synced();
+    assert_eq!(state.live_state(task), Some(TaskState::Done));
+    assert_eq!(
+        state.session(old).unwrap().ended().unwrap().reason,
+        EndReason::LeaseExpired
+    );
+}
+
+#[test]
+fn a_cancelled_task_stays_cancelled_when_a_device_that_had_not_heard_of_it_starts_a_session() {
+    let (fixture, state, task) = with_task();
+    let mut apart = Apart::new(fixture, state);
+    apart.write(0, 4_000, &[&|_| moved(task, TaskState::Cancelled)]);
+    let late = apart.write(
+        1,
+        5_000,
+        &[&|_| start_session("coder", task), &|session| {
+            moved_by(task, TaskState::Active, session.unwrap())
+        }],
+    );
+    let mut state = apart.synced();
+    assert_eq!(state.live_state(task), Some(TaskState::Cancelled));
+    assert_eq!(
+        state.turn_outcome(late, 0, 3, None),
+        TurnOutcome::Close,
+        "the session that started stops"
+    );
+
+    // Opened again, it can be worked on.
+    let fixture = &apart.fixture;
+    fixture.apply(&mut state, 0, 6_000, moved(task, TaskState::Open));
+    assert_eq!(state.live_state(task), Some(TaskState::Open));
+    fixture.apply(
+        &mut state,
+        1,
+        6_001,
+        moved_by(task, TaskState::Active, late),
+    );
+    assert_eq!(state.live_state(task), Some(TaskState::Active));
+}
+
+#[test]
+fn a_submission_stays_in_review_whatever_a_session_that_was_taken_over_writes() {
+    let (mut apart, task, old) = with_a_session_on_the_returning_device();
+    apart.takes_over(4_000, task, old);
+    apart.submits(0, 4_010, task, commit(1));
+    let mut releasing = Apart::new(apart.fixture, apart.before.clone());
+    releasing.there.clone_from(&apart.there);
+    releasing.write(
+        1,
+        5_000,
+        &[&|_| moved_by(task, TaskState::Open, old), &|_| {
+            end_session(old, EndReason::Released)
+        }],
+    );
+    let state = releasing.synced();
+    assert_eq!(state.live_state(task), Some(TaskState::Review));
+
+    let mut submitting = Apart::new(releasing.fixture, apart.before);
+    submitting.there = apart.there;
+    submitting.write(
+        1,
+        5_000,
+        &[&|_| moved_by(task, TaskState::Review, old), &|_| {
+            submit_session(old, commit(3))
+        }],
+    );
+    let state = submitting.synced();
+    assert_eq!(state.live_state(task), Some(TaskState::Review));
+    assert_eq!(state.submission(task).unwrap().0, Some(commit(1)));
+    assert_eq!(
+        state.work_head(task),
+        Some(commit(1)),
+        "the next session goes on from the work of the one that took over"
+    );
+}
+
+#[test]
+fn a_verdict_of_a_review_session_that_was_taken_over_does_not_send_the_work_back() {
+    let (fixture, mut state, _) = with_task();
+    fixture.apply(&mut state, 0, 2_002, define_agent("critic"));
+    let task: TaskId = fixture
+        .apply(&mut state, 0, 2_003, create_reviewed("work", "light"))
+        .id()
+        .into();
+    let worked = fixture
+        .apply(&mut state, 0, 2_004, start_session("coder", task))
+        .id();
+    fixture.apply(&mut state, 0, 2_005, moved(task, TaskState::Review));
+    fixture.apply(
+        &mut state,
+        0,
+        2_006,
+        submit_session(worked.into(), commit(1)),
+    );
+    let reviewing: SessionId = fixture
+        .apply(
+            &mut state,
+            1,
+            3_000,
+            start_review("critic", task, commit(1)),
+        )
+        .id()
+        .into();
+    let status = state.review_status(task);
+
+    let returning = fixture.author_as(
+        &state,
+        1,
+        fixture.agent_actor("critic", reviewing),
+        5_000,
+        verdict(task, commit(1), Verdict::RequestChanges),
+    );
+    let mut apart = Apart::new(fixture, state);
+    apart.returning.push(returning);
+    apart.write(
+        0,
+        4_000,
+        &[&|_| end_session(reviewing, EndReason::LeaseExpired)],
+    );
+    let state = apart.synced();
+    assert_eq!(state.live_state(task), Some(TaskState::Review));
+    assert_eq!(state.review_status(task), status, "its step is still open");
 }

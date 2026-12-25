@@ -288,7 +288,10 @@ impl Simulation {
                     .agent(&coder, self.fixture.founder.key())
                     .is_some()
                 {
-                    self.submit(device, start_session("coder", item));
+                    let started = self.submit_event(device, start_session("coder", item));
+                    if let Some(session) = started {
+                        self.submit(device, moved_by(item, TaskState::Active, session.into()));
+                    }
                 }
             }
             (14, _) if second % 4 == 2 => {
@@ -306,6 +309,12 @@ impl Simulation {
                         EndReason::Outclaimed,
                     ][usize::from(first) % 5];
                     let this_device = self.fixture.devices[device].key();
+                    if let Some(folded) = self.replicas[device].session(session)
+                        && folded.role() == SessionRole::Work
+                    {
+                        let item = folded.task();
+                        self.submit(device, moved_by(item, TaskState::Open, session));
+                    }
                     match self.replicas[device].session(session) {
                         // The daemon of the device names the head of a session it runs.
                         Some(folded)

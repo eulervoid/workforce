@@ -695,12 +695,14 @@ impl State {
         self.sessions().filter(|session| session.is_live())
     }
 
-    /// The work session of an item that named a head last, by when it did.
+    /// The work session of an item that named a head last, by when it did. One that was taken over
+    /// counts as of then, though its device names its head only once it comes back: what the
+    /// sessions after it named is later work.
     pub(crate) fn latest_head_session(&self, item: TaskId) -> Option<&Session> {
         self.sessions_of(item)
             .filter(|session| session.role() == SessionRole::Work)
             .filter(|session| session.head().is_some())
-            .max_by_key(|session| session.head_stamp())
+            .max_by_key(|session| session.head_order())
     }
 
     /// Where the work on an item is, as the log last named it: the latest head any of its work

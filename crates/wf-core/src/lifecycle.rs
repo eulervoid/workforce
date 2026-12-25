@@ -715,9 +715,8 @@ impl State {
             .collect();
         submitted.sort();
         let since = live.item().principal_touched();
-        let sent_back: BTreeSet<usize> = live
-            .verdicts()
-            .values()
+        let sent_back: BTreeSet<usize> = self
+            .standing_verdicts(live)
             .filter(|review| {
                 review.verdict == Verdict::RequestChanges
                     && review.round_limit_reached.is_none()

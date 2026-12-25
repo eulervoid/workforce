@@ -426,6 +426,16 @@ pub fn moved(item: TaskId, to: TaskState) -> EventBody {
     })
 }
 
+/// `task` moves to `to` for `session`, as its daemon writes when it starts or ends.
+pub fn moved_by(task: TaskId, to: TaskState, session: SessionId) -> EventBody {
+    EventBody::TaskMoved(TaskMoved {
+        task,
+        to,
+        by_session: Some(session),
+        because: None,
+    })
+}
+
 pub fn depends_on(item: TaskId, target: TaskId) -> EventBody {
     EventBody::TaskLinked(TaskLinked {
         task: item,

@@ -220,7 +220,7 @@ use crate::identity::{Actor, DeviceKey, PrincipalKey};
 use crate::name::{Label, RecoveryLevelName, Requirement, ReviewLevelName};
 use crate::policy::{BranchName, Policy};
 use crate::refs::Token;
-use crate::session::{CommitId, Verdict};
+use crate::session::{CommitId, Session, Verdict};
 
 /// What the fold keeps of a comment. The text stays in the log and is loaded on demand by id;
 /// the fold keeps who wrote it, what it holds up and the tokens found in it.
@@ -491,6 +491,15 @@ impl Item {
     }
 }
 
+/// A move of a task to another state, as the log names it. Whether it counts depends on the moves
+/// before it and on how its session ended ([`Task::settle_state`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct StateMove {
+    pub(crate) to: TaskState,
+    /// The session it was made for, or whose verdict it is.
+    pub(crate) by_session: Option<SessionId>,
+}
+
 /// A folded task: the item, and what work on it needs. Registers merge by [`Stamp`], sets are
 /// add-wins; see `crdt`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -498,7 +507,10 @@ pub struct Task {
     pub(crate) item: Item,
     /// Ticks of steps. One counts only while it is newer than the body it was made against.
     pub(crate) step_marks: BTreeMap<StepId, Lww<bool>>,
+    /// What the moves that count leave it in, and the last of them ([`Task::settle_state`]).
     pub(crate) state: Lww<TaskState>,
+    /// Every move the log names, the creation first.
+    pub(crate) moves: BTreeMap<Stamp, StateMove>,
     pub(crate) priority: Lww<Option<Priority>>,
     pub(crate) review: Lww<Option<ReviewLevelName>>,
     pub(crate) recovery: Lww<Option<RecoveryLevelName>>,
@@ -665,6 +677,41 @@ impl Task {
         self.state.stamp()
     }
 
+    /// Takes in a move, and works out anew which state the task is in.
+    pub(crate) fn record_move(
+        &mut self,
+        moved: StateMove,
+        stamp: Stamp,
+        sessions: &BTreeMap<SessionId, Session>,
+    ) {
+        self.moves.insert(stamp, moved);
+        self.settle_state(sessions);
+    }
+
+    /// Works out the state from the moves, in the order of their stamps, so that it does not
+    /// depend on the order they arrived in. The last one wins, but for two kinds of moves of
+    /// sessions, which a device makes that has not heard what the others did meanwhile:
+    ///
+    /// - one made after another device took the session over;
+    /// - one of a finished or cancelled task: only a principal or the daemon, for no session,
+    ///   opens it again.
+    pub(crate) fn settle_state(&mut self, sessions: &BTreeMap<SessionId, Session>) {
+        let mut state = self.state.clone();
+        // The creation is among them and counts, so nothing before it does.
+        for (stamp, moved) in &self.moves {
+            let counts = moved.by_session.is_none_or(|session| {
+                !state.value().is_terminal()
+                    && !sessions
+                        .get(&session)
+                        .is_some_and(|session| session.taken_over_before(*stamp))
+            });
+            if counts {
+                state = Lww::new(moved.to, *stamp);
+            }
+        }
+        self.state = state;
+    }
+
     /// Whether submitted work waits for review steps before it is done.
     pub fn needs_review(&self, policy: &Policy) -> bool {
         policy
@@ -698,6 +745,13 @@ impl Task {
             item: Item::new(id.into(), author, stamp, &created.title, &created.body),
             step_marks: BTreeMap::new(),
             state: Lww::new(created.state, stamp),
+            moves: BTreeMap::from([(
+                stamp,
+                StateMove {
+                    to: created.state,
+                    by_session: None,
+                },
+            )]),
             priority: Lww::new(created.priority, stamp),
             review: Lww::new(created.review.clone(), stamp),
             recovery: Lww::new(created.recovery.clone(), stamp),
