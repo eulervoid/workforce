@@ -31,6 +31,12 @@ keychain=no
 # Silicon; on Linux nothing starts with it on a machine without a GPU.
 gpu=no
 
+# `yes` lets agents and checks use UDP on your localhost, which tests of a program that talks to its
+# peers over QUIC, such as with iroh, need. Agents can then send UDP to every program that listens
+# there, and see your network interfaces and routes. UDP to other machines stays refused. Only on
+# macOS: on Linux nono refuses all UDP, whatever this says.
+local_udp=no
+
 # `yes` lets agents see only a placeholder of the logins below, and nono's proxy put in the real
 # value. `no` leaves the variables as they are: agents see the real logins, and can take them along.
 # In exchange Codex starts 10 seconds sooner, several logins of one host work side by side, a `before`
@@ -208,7 +214,8 @@ write_profile() {
 jq --argjson base "$resolved" --arg base_name "$base" --arg base_files "$base_files" \
   --arg base_write "$base_write" --arg base_bypass "$base_bypass" \
   --argjson logins "$logins" --arg used "$used" --arg login_files "$login_files" --arg run "$$" \
-  --arg keychain "$keychain" --arg gpu "$gpu" --arg system "$system" --arg isolate "$1" '
+  --arg keychain "$keychain" --arg gpu "$gpu" --arg local_udp "$local_udp" \
+  --arg system "$system" --arg isolate "$1" '
   def lines: split("\n") | map(select(. != ""));
   # What a pattern matches starts with what is before its first `*`.
   def covers($path): (split("*")[0]) as $start | ($path | split("*")[0]) as $other
@@ -287,6 +294,14 @@ jq --argjson base "$resolved" --arg base_name "$base" --arg base_files "$base_fi
   | if $system == "Darwin" then
       # Every port of localhost, which tests serve on and connect to.
       .network.open_port = [0]
+      | if $local_udp == "yes" then
+          # nono has no setting for these. With the ports above it lets agents listen on UDP already.
+          .unsafe_macos_seatbelt_rules = [
+            "(allow network-outbound (remote udp \"localhost:*\"))",
+            # Tells a program when the network changed, which QUIC libraries such as iroh watch.
+            "(allow system-socket (socket-domain AF_ROUTE))"
+          ]
+        else . end
     else
       # Without it agents connect to every socket of yours, and through that of systemd or Docker
       # have anything run outside, such as a copy of the keys of wf.
