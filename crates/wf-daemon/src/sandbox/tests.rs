@@ -247,7 +247,12 @@ fn the_login_help_names_where_the_harness_keeps_its_state_and_how_to_move_it() {
     for harness in KnownHarness::ALL {
         let help = login_help(harness, home, &EnvironmentConfig::default()).unwrap();
         let (variable, _) = harness_variables(harness, home)[0].clone();
-        for part in [variable, "sandbox command", "inherit", "/data/harness/x"] {
+        for part in [
+            variable,
+            "sandbox command",
+            "[environment] set",
+            "/data/harness/x",
+        ] {
             assert!(help.contains(part), "{harness:?} names {part}: {help}");
         }
     }

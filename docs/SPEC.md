@@ -2472,8 +2472,10 @@ absolute paths, written anew for each run:
 
 In a denied path `*` stands for any one name, as for the principal keys of all workforces. Paths that
 are links are denied both as written and where they lead. The command may write files of its own
-beside the access file. A process that has the variable is in a sandbox, by which tests that need
-more skip themselves.
+beside the access file. Any sandbox command may set `WF_SANDBOX_HINT` in the environment of what it
+runs, such as how to find out why something is refused. The probe reads it, and agents in the command
+are told it with their brief, so a hint about one sandbox does not reach agents in another. A process
+that has `WF_SANDBOX_ACCESS` is in a sandbox, by which tests that need more skip themselves.
 
 **Asking about a domain.** A command may ask whether the process may connect to a host it does not
 list. One that ignores `approval_socket` works as without it. The socket speaks HTTP/1.1; the format is that of nono's
@@ -2533,6 +2535,19 @@ protection of a denied path, lets agents write what they must not, or has `unsaf
   sandbox. On Linux nono gives agents a localhost and a `/tmp` of their own where the machine lets it
   (`isolate` in the script), and otherwise ports 1024 to 65535 of the shared one.
 * **Commands:** none are denied: what holds is that no credentials are readable.
+* **Logins:** of a login variable the script lists (`logins`: the keys and tokens of Anthropic, OpenAI,
+  Google, Mistral and OpenRouter) agents see a placeholder. The proxy of nono opens the TLS connection
+  to the provider's host and puts the real value into its header, so an agent can use the login while it
+  runs, but not take it along. The routes are not named after the provider: nono sets
+  `<name>_BASE_URL`, and with `ANTHROPIC_BASE_URL` Claude Code takes nono for a gateway and leaves out
+  beta features and the shared prompt cache. On macOS a process can read the environment of
+  every other process of the principal's but those of Apple's programs. So the script takes the logins
+  out of the environment before it starts anything, and hands them to nono in files agents are denied,
+  which are removed before the agent starts. They are in one directory in the principal's home, not
+  beside the access file: that of `wf check` is in `/tmp`, which agents may write, and on Linux nono
+  cannot deny a directory in one it allows. The environment of the daemon stays readable there, and
+  with it what `[environment] inherit` passes on, so a login belongs under `set`. Every other variable
+  the principal passes on is visible to agents.
 * **GPU:** not without `gpu=yes` in the script, which also opens the graphics driver to agents.
 
 **Harnesses.** The harness wf starts in a sandbox command keeps its config, state and sessions in
@@ -2546,7 +2561,7 @@ sandbox. The daemon sets `WF_DATA_DIR` in sessions, so that `wf` finds the data 
 empty, with which it keeps using the keychain item of the principal's login, if the sandbox lets it
 read the keychain; the variable is not documented by Claude Code. Every other login is not found
 from wf's directory (Claude Code on Linux, Codex, Gemini CLI, OpenCode's OAuth providers): the
-principal inherits an API key or token (`CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_API_KEY`,
+principal sets an API key or token (`CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_API_KEY`,
 `GEMINI_API_KEY`, a provider's key), or sets the harness's variable to their own directory and has
 the sandbox let agents write it. A harness that reports at start that it needs a login ends the
 session with an error that names both, unless the machine config already moves the harness's

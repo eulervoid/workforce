@@ -1,6 +1,8 @@
 //! The script `wf sandbox init` writes, with nono itself: what runs in it works, and what must not
 //! does not. Skipped where nono is not installed, and in a sandbox, as none starts in another.
 
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -217,6 +219,157 @@ fn in_nono_programs_work_and_the_principals_files_are_not_written() {
     }
 }
 
+/// Answers every request on a free port of localhost with "hello", and returns the port and what
+/// arrives: the lines of the head of each request.
+fn upstream() -> (u16, std::sync::mpsc::Receiver<Vec<String>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (sender, requests) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let head = BufReader::new(&stream)
+                .lines()
+                .map(|line| line.unwrap())
+                .take_while(|line| !line.is_empty())
+                .collect();
+            let answer = "HTTP/1.1 200 OK\r\ncontent-length: 5\r\nconnection: close\r\n\r\nhello";
+            stream.write_all(answer.as_bytes()).unwrap();
+            if sender.send(head).is_err() {
+                return;
+            }
+        }
+    });
+    (port, requests)
+}
+
+/// Where the script puts logins for nono, in the home directory.
+const LOGIN_FILES: &str = ".local/state/wf-logins";
+
+fn names_in(directory: &std::path::Path) -> Vec<String> {
+    std::fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect()
+}
+
+/// Prints what came of reading the environment of the process whose id is its argument, or its own:
+/// `refused`, `found` when the login `real-value` is in it, `absent` when it is not, or another
+/// error.
+const LOOK_AT_PROCESS: &str = r#"import ctypes, errno, os, sys
+pid = int(sys.argv[1]) if sys.argv[1:] else os.getpid()
+try:
+    if sys.platform == "darwin":
+        size = ctypes.c_size_t(1 << 20)
+        read = ctypes.create_string_buffer(size.value)
+        name = (ctypes.c_int * 3)(1, 49, pid)  # CTL_KERN, KERN_PROCARGS2
+        libc = ctypes.CDLL(None, use_errno=True)
+        if libc.sysctl(name, 3, read, ctypes.byref(size), None, ctypes.c_size_t(0)) != 0:
+            raise OSError(ctypes.get_errno(), "sysctl")
+        environment = read.raw[:size.value]
+    else:
+        with open(f"/proc/{pid}/environ", "rb") as file:
+            environment = file.read()
+    print("found" if b"real-value" in environment else "absent")
+except OSError as error:
+    refused = error.errno in (errno.EPERM, errno.EACCES)
+    print("refused" if refused else f"failed: {error}")"#;
+
+#[test]
+fn in_nono_an_agent_sees_a_placeholder_of_its_login_and_the_upstream_gets_the_real_value() {
+    let Some(templated) = Templated::new() else {
+        return;
+    };
+    let (port, requests) = upstream();
+    // A login for the upstream here instead of one of a model provider, without TLS.
+    templated.edit(
+        "logins='[",
+        &format!(
+            "logins='[\n  {{\"variable\": \"TEST_LOGIN\", \"host\": \"127.0.0.1:{port}\", \
+             \"header\": \"Authorization\", \"value\": \"Bearer {{}}\", \
+             \"placeholder\": \"placeholder-{{}}\"}},"
+        ),
+    );
+    templated.edit("https://\\(.host)", "http://\\(.host)");
+    let config = templated
+        .wf
+        .root
+        .path()
+        .join("config/workforce/config.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    let with_login = format!("{text}\n[environment]\nset = {{ TEST_LOGIN = \"real-value\" }}\n");
+    std::fs::write(&config, with_login).unwrap();
+
+    templated.passes("case \"$TEST_LOGIN\" in placeholder-?*) ;; *) false ;; esac");
+
+    // The parent of the shell is nono, which puts the real value in. On Linux it cannot be looked at.
+    let script = templated.wf.repository.join("look.py");
+    std::fs::write(&script, LOOK_AT_PROCESS).unwrap();
+    let look = format!("python3 \"{}\"", script.display());
+    let own = templated.passes(&format!("TEST_LOGIN=real-\"\"value {look}"));
+    assert!(own.contains("found"), "{own}");
+    let nono = templated.passes(&format!("{look} $PPID"));
+    let hidden = if cfg!(target_os = "macos") {
+        "absent"
+    } else {
+        "refused"
+    };
+    assert!(nono.contains(hidden), "{nono}");
+
+    // It is not left in a file either, in a directory agents cannot read.
+    templated.fails(&format!("ls \"$HOME/{LOGIN_FILES}\""));
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+    // Others are of sessions that start on this machine meanwhile.
+    let mut left = names_in(&home.join(LOGIN_FILES));
+    left.retain(|name| name.ends_with(".TEST_LOGIN"));
+    assert!(left.is_empty(), "{left:?}");
+
+    let answer = templated.passes(
+        "curl -sS --max-time 20 --noproxy \"*\" -H \"Authorization: Bearer $TEST_LOGIN\" \
+         \"$TEST_LOGIN_BASE_URL/models\"",
+    );
+    assert!(answer.contains("hello"), "{answer}");
+    let arrived = requests.recv().unwrap();
+    assert!(arrived[0].starts_with("GET /models "), "{arrived:?}");
+    let login = |line: &String| line.eq_ignore_ascii_case("authorization: Bearer real-value");
+    assert!(arrived.iter().any(login), "{arrived:?}");
+}
+
+#[test]
+fn a_login_that_a_killed_nono_left_in_a_file_is_removed_by_the_next_start_and_no_other() {
+    let Some(templated) = Templated::new() else {
+        return;
+    };
+    let root = templated.wf.root.path().canonicalize().unwrap();
+    let home = root.join("home");
+    let logins = home.join(LOGIN_FILES);
+    std::fs::create_dir_all(&logins).unwrap();
+    // No process has this id, and that of the test runs.
+    let running = format!("{}.OPENAI_API_KEY", std::process::id());
+    for name in ["999999999.OPENAI_API_KEY", &running] {
+        std::fs::write(logins.join(name), "real-value").unwrap();
+    }
+    let access = root.join("session.json");
+    let told = serde_json::json!({
+        "directory": templated.wf.repository.canonicalize().unwrap(),
+        "write": [],
+        "read": [],
+        "deny": { "read_write": [], "write": [] },
+        "sockets": [],
+    });
+    std::fs::write(&access, told.to_string()).unwrap();
+    let ran = Command::new(&templated.script)
+        .args(["sh", "-c", "echo \"$OPENAI_API_KEY\""])
+        .current_dir(&templated.wf.repository)
+        .env("HOME", &home)
+        .env("WF_SANDBOX_ACCESS", &access)
+        .env("OPENAI_API_KEY", "real-value")
+        .output()
+        .unwrap();
+    assert!(ran.stdout.starts_with(b"sk-"), "{ran:?}");
+    assert_eq!(names_in(&logins), [running]);
+}
+
 /// Where the machine does not let nono give agents a localhost and a `/tmp` of their own.
 #[cfg(target_os = "linux")]
 #[test]
@@ -239,6 +392,8 @@ fn in_nono_without_isolation_agents_listen_on_ports_they_name() {
 /// instead, and everything else is nono itself. So it also runs in a sandbox.
 struct Written {
     root: tempfile::TempDir,
+    /// Outside `root`, in which some paths are denied by a pattern.
+    home: tempfile::TempDir,
 }
 
 impl Written {
@@ -253,6 +408,7 @@ impl Written {
         };
         let written = Self {
             root: tempfile::tempdir().unwrap(),
+            home: tempfile::tempdir().unwrap(),
         };
         for directory in ["bin", "work", "keys", "config/nono/profiles"] {
             std::fs::create_dir_all(written.path(directory)).unwrap();
@@ -293,6 +449,16 @@ impl Written {
     /// Runs the script for `workforce`, and returns the profile nono is started with, or why it is
     /// not.
     fn run(&self, workforce: &str, more: Value) -> Result<Value, String> {
+        self.run_with(workforce, more, &[])
+    }
+
+    /// As [`Written::run`], with `variables` in the environment too.
+    fn run_with(
+        &self,
+        workforce: &str,
+        more: Value,
+        variables: &[(&str, &str)],
+    ) -> Result<Value, String> {
         let mut access = json!({
             "workforce": workforce,
             "directory": self.path("work"),
@@ -314,8 +480,13 @@ impl Written {
         .unwrap();
         let output = Command::new(self.path("sandbox"))
             .arg("true")
+            // Without the logins that are set on this machine.
+            .env_clear()
             .env("PATH", path)
+            // Where the script puts logins.
+            .env("HOME", self.home.path())
             .env("XDG_CONFIG_HOME", self.path("config"))
+            .envs(variables.iter().copied())
             .env("WF_SANDBOX_ACCESS", self.path("access.json"))
             .output()
             .unwrap();
@@ -424,6 +595,30 @@ fn the_nono_script_refuses_a_profile_that_undoes_what_wf_denies() {
             "bypass_protection": ["$HOME/.zshrc"]}}),
     );
     written.run("game", json!({})).unwrap();
+}
+
+#[test]
+fn a_profile_cannot_open_the_files_of_logins_and_none_is_left_when_it_is_refused() {
+    let Some(written) = Written::new() else {
+        return;
+    };
+    let logins = written.home.path().join(LOGIN_FILES);
+    written.write_profile(
+        "game",
+        json!({"meta": {"name": "game"}, "extends": "default",
+            "filesystem": {"bypass_protection": [logins]}}),
+    );
+    let login = [("OPENAI_API_KEY", "real-value")];
+    let refused = written.run_with("game", json!({}), &login).unwrap_err();
+    assert!(refused.contains("bypass"), "{refused}");
+    assert_eq!(names_in(&logins), [""; 0]);
+
+    // Without one there is nothing to protect, and with another profile it starts.
+    written.run("game", json!({})).unwrap();
+    let started = written.run_with("other", json!({}), &login).unwrap();
+    assert!(!started.to_string().contains("real-value"), "{started}");
+    let denied = started["filesystem"]["deny"].as_array().unwrap();
+    assert!(denied.contains(&json!(logins)), "{started}");
 }
 
 /// Answers one request on `listener` as the daemon does, and returns what was asked.

@@ -27,7 +27,6 @@ A complete example:
 command = ["~/.config/workforce/sandbox/nono"]
 
 [environment]
-inherit = ["ANTHROPIC_API_KEY"]
 set = { CARGO_TARGET_DIR = "~/.cache/workforce/target", CARGO_HOME = "~/.cache/workforce/agents/cargo" }
 
 [agent.coder]
@@ -193,6 +192,12 @@ On macOS Claude Code's login is not found, unless you set `keychain=yes` in the 
 read your login keychain, and with it what other programs keep there, such as the token of `gh`. A
 token of their own is safer: see [Harness logins](#harness-logins).
 
+Of a login in their environment agents see a placeholder, for the variables in `logins` in the script;
+nono puts in the real value on the way out: see [Harness logins](#harness-logins).
+
+An agent is told with its brief that `nono why --self` says why a path or a domain is refused. The
+sentence is `WF_SANDBOX_HINT` in the script.
+
 Agents cannot use the GPU, so a game or another program that draws with it finds none, unless you set
 `gpu=yes` in the script. They then reach the graphics driver too, in which a malicious program may
 find a hole. It takes effect in sessions that start afterwards. On macOS it was tried on Apple Silicon,
@@ -264,6 +269,9 @@ of a check goes to a log file outside the directory, which is in `read`: on macO
 nothing and Node aborts when they cannot look at the file they write to. The command may write files
 of its own next to the access file.
 
+If the command sets the optional `WF_SANDBOX_HINT` in the environment of what it runs, wf tells its text to the
+agents in that command with their brief, such as how to find out why something is refused.
+
 ### What wf tries out
 
 Before the first agent starts in a command, and again once the command, its script or the harness
@@ -285,15 +293,55 @@ your login is found there depends on the harness:
 
 | Harness | Your login in the sandbox |
 |---|---|
-| `claude-code` | inherit `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or `ANTHROPIC_API_KEY`; on macOS it is also found in the keychain, where the sandbox lets agents read that ([`keychain=yes`](#what-to-know-about-nono)) |
-| `codex` | inherit `CODEX_API_KEY` or `OPENAI_API_KEY` |
-| `gemini-cli` | inherit `GEMINI_API_KEY` |
-| `opencode` | API keys of providers from the environment work when inherited; OAuth logins (Claude, Copilot, ChatGPT) are not found |
+| `claude-code` | set `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or `ANTHROPIC_API_KEY`; on macOS it is also found in the keychain, where the sandbox lets agents read that ([`keychain=yes`](#what-to-know-about-nono)) |
+| `codex` | set `CODEX_API_KEY` or `OPENAI_API_KEY` |
+| `gemini-cli` | set `GEMINI_API_KEY` |
+| `opencode` | API keys of providers from the environment work when set; OAuth logins (Claude, Copilot, ChatGPT) are not found |
 
 ```toml
 [environment]
-inherit = ["CLAUDE_CODE_OAUTH_TOKEN"]
+set = { CLAUDE_CODE_OAUTH_TOKEN = "sk-ant-oat01-…" }
 ```
+
+Keep the config to yourself then (`chmod 600 ~/.config/workforce/config.toml`); agents cannot read it.
+`inherit = ["CLAUDE_CODE_OAUTH_TOKEN"]` works too, but **on macOS agents can then read the real value**:
+there a process sees the environment of your other processes, so that of the daemon and of whatever else
+you started with the variable, such as an editor from a shell that exports it. On Linux nono keeps
+agents from looking.
+
+In the nono script agents get a **placeholder** instead of the real value of these variables, so an
+agent that was talked into sending its environment somewhere gives nothing away. nono puts the real
+value into the requests to the provider's own host, and to no other:
+
+| Variable | Tried with |
+|---|---|
+| `CLAUDE_CODE_OAUTH_TOKEN` | Claude Code 2.1 |
+| `ANTHROPIC_API_KEY` | Claude Code 2.1, OpenCode |
+| `CODEX_API_KEY` | Codex 0.180 |
+| `OPENAI_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`, `MISTRAL_API_KEY`, `OPENROUTER_API_KEY` | OpenCode |
+| `GEMINI_API_KEY` | Gemini CLI 0.74 |
+
+They were tried on macOS, with made-up keys and a stand-in for the provider. What to know:
+
+* **Agents can still use the login** while they run, with any program and as much as they like. They
+  cannot take it along.
+* **Every other variable you pass on is visible to agents**, such as `OPENCODE_API_KEY` or the key of
+  another provider. If the provider takes its key in one header, add a line for it to `logins` in the
+  script, and its host to `allow_domain` of [your profile](#what-you-allow-on-top). A login agents read from a file or the keychain is visible to
+  them too.
+* **One login for each host.** If both `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` are set, the API
+  key is used; `CODEX_API_KEY` goes before `OPENAI_API_KEY`, and `GEMINI_API_KEY` before
+  `GOOGLE_GENERATIVE_AI_API_KEY`, for every harness.
+* **Codex starts about 10 seconds later**, as nono refuses its WebSocket and it then goes on over HTTPS.
+
+The script hands nono each login in a file only you can read, in `~/.local/state/wf-logins`. It is gone
+before the agent starts; if nono is killed in that moment, the next start with a login removes it, and
+agents cannot read it meanwhile. On Linux nono does not start if you allow agents a directory that
+holds this one, such as `~`. A `before` under `session_hooks` in your profile does not run while a login
+is set, as the script uses it to remove the file.
+
+A script written before this keeps giving agents the real value: `wf sandbox init --force` replaces it
+with the new one, so copy what you changed first.
 
 To give agents your own login stored in a file instead, point the harness at your directory, and allow
 writing it in the sandbox script, as a token refresh rewrites the file. Agents then also run with, and
@@ -327,7 +375,7 @@ So the API key a model decider uses does not reach the agents unless you pass it
 
 ```toml
 [environment]
-inherit = ["ANTHROPIC_API_KEY"]  # passed on from the daemon's environment, when it is set
+inherit = ["NPM_TOKEN"]  # passed on from the daemon's environment, when it is set
 set = { CARGO_TARGET_DIR = "~/.cache/workforce/target" }
 ```
 
@@ -344,7 +392,7 @@ agents write, as most are keys. Name those that hold no secret, such as the path
 
 ```toml
 [environment]
-inherit = ["ANTHROPIC_API_KEY"]
+inherit = ["NPM_TOKEN"]
 set = { CARGO_TARGET_DIR = "~/.cache/workforce/target" }
 not_secret = ["CARGO_TARGET_DIR"]
 ```

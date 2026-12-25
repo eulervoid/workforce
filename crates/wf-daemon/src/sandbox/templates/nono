@@ -23,13 +23,38 @@ profile_of() {
 
 # `yes` lets agents read your macOS login keychain, where Claude Code finds your login. They can
 # then read what other programs keep there too, such as the token of `gh`. Without it, give agents
-# a token from `claude setup-token` as CLAUDE_CODE_OAUTH_TOKEN with `[environment] inherit`.
+# a token from `claude setup-token` as CLAUDE_CODE_OAUTH_TOKEN with `[environment] set`.
 keychain=no
 
 # `yes` lets agents use the GPU, to run games and other programs that draw with it. They then reach
 # the graphics driver, in which a malicious program may find a hole. On macOS this needs Apple
 # Silicon; on Linux nothing starts with it on a machine without a GPU.
 gpu=no
+
+# The logins agents only get a placeholder for, where the variable is set: nono puts the real value
+# into `header` of their requests to `host`, in place of {} in `value`, and into those of no other
+# host. Agents can still use the login while they run, but not take it along. If several variables
+# of one host are set, the value of the first here is used for all of them. The value of a variable
+# that is not here is visible to agents. Set them with `[environment] set`: on macOS agents can read
+# the environment of the daemon, and with it what `inherit` passes on.
+logins='[
+  {"variable": "ANTHROPIC_API_KEY", "host": "api.anthropic.com",
+    "header": "x-api-key", "value": "{}", "placeholder": "sk-ant-api03-{}"},
+  {"variable": "CLAUDE_CODE_OAUTH_TOKEN", "host": "api.anthropic.com",
+    "header": "Authorization", "value": "Bearer {}", "placeholder": "sk-ant-oat01-{}"},
+  {"variable": "CODEX_API_KEY", "host": "api.openai.com",
+    "header": "Authorization", "value": "Bearer {}", "placeholder": "sk-{}"},
+  {"variable": "OPENAI_API_KEY", "host": "api.openai.com",
+    "header": "Authorization", "value": "Bearer {}", "placeholder": "sk-{}"},
+  {"variable": "GEMINI_API_KEY", "host": "generativelanguage.googleapis.com",
+    "header": "x-goog-api-key", "value": "{}", "placeholder": "AIza{}"},
+  {"variable": "GOOGLE_GENERATIVE_AI_API_KEY", "host": "generativelanguage.googleapis.com",
+    "header": "x-goog-api-key", "value": "{}", "placeholder": "AIza{}"},
+  {"variable": "MISTRAL_API_KEY", "host": "api.mistral.ai",
+    "header": "Authorization", "value": "Bearer {}", "placeholder": "placeholder-{}"},
+  {"variable": "OPENROUTER_API_KEY", "host": "openrouter.ai",
+    "header": "Authorization", "value": "Bearer {}", "placeholder": "sk-or-v1-{}"}
+]'
 
 # On Linux: `yes` gives agents a localhost and a `/tmp` of their own, with which tests can listen on
 # any port, and hides the sockets of Docker, systemd and the like. Servers on your localhost are then
@@ -47,6 +72,54 @@ fail() {
 }
 command -v nono >/dev/null || fail "nono is not installed: https://nono.sh"
 command -v jq >/dev/null || fail "jq is not installed: https://jqlang.org"
+
+# Moves the logins that are set from the environment to files that nono reads as it starts, one for
+# each host. On macOS a process can read the environment of any other of yours, but of programs of
+# Apple, such as the shell that runs this. So what starts before they are out of it gets none.
+without_logins() {
+  /usr/bin/env -i "PATH=$PATH" "$@"
+}
+# The same for every run, so that each removes what a killed one left. On Linux nono cannot deny a
+# directory in one it allows, such as `/tmp`, where the access file of `wf check` is; nothing that is
+# allowed covers this one. $XDG_STATE_HOME may be a directory agents write.
+login_files="$HOME/.local/state/wf-logins"
+# For when this fails before it becomes nono, such as over your profile.
+trap 'rm -f "$login_files/$$".*' EXIT
+used=
+hosts=
+listed=$(printf '%s' "$logins" | without_logins jq -r '.[] | "\(.host) \(.variable)"') ||
+  fail "\`logins\` is not valid"
+while read -r host variable; do
+  eval "value=\${$variable-}"
+  [ -n "$value" ] || continue
+  case " $hosts " in
+    *" $host "*)
+      # Means nothing: nono replaces the header of every request to the host, whatever is in it.
+      export "$variable=placeholder"
+      ;;
+    *)
+      without_logins mkdir -p -m 700 "$login_files"
+      (umask 077 && printf '%s' "$value" >"$login_files/$$.$variable")
+      unset "$variable"
+      used="$used $variable"
+      hosts="$hosts $host"
+      ;;
+  esac
+done <<END
+$listed
+END
+unset value
+if [ -n "$used" ]; then
+  # What a run left that ended before nono removed its files. nono keeps the process id of this.
+  for file in "$login_files"/*; do
+    owner=${file##*/}
+    kill -0 "${owner%%.*}" 2>/dev/null || rm -f "$file"
+  done
+  # nono runs this once it has read the files, before it starts the agent.
+  printf '#!/bin/sh\nexec "%s" -f "${0%%.forget}".*\n' "$(command -v rm)" >"$login_files/$$.forget"
+  chmod 700 "$login_files/$$.forget"
+fi
+
 version=$(nono --version | sed -n 's/^nono \([0-9][0-9.]*\).*/\1/p')
 [ "$(printf '%s\n' "$required" "${version:-0}" | sort -V | head -n 1)" = "$required" ] ||
   fail "nono $required or later is needed, not ${version:-an unknown version}"
@@ -58,6 +131,9 @@ temporary="/tmp/wf-agents-$(id -u)"
 mkdir -p -m 700 "$temporary"
 [ -O "$temporary" ] && [ ! -L "$temporary" ] || fail "$temporary is not yours"
 export TMPDIR="$temporary"
+
+# wf tells agents this with their brief.
+export WF_SANDBOX_HINT='You run in a sandbox of nono. When a path or a domain is refused, `nono why --self --path <path> --op read` (or `write`) and `nono why --self --host <host>` say why. You cannot allow it yourself: if you need it, ask your principal.'
 
 # The files of the profile `$1` and of those it extends, also where there is none yet. wf tries this
 # out again once one of them changed, and agents may not write them.
@@ -115,6 +191,7 @@ profile="${WF_SANDBOX_ACCESS%.json}.nono.json"
 write_profile() {
 jq --argjson base "$resolved" --arg base_name "$base" --arg base_files "$base_files" \
   --arg base_write "$base_write" --arg base_bypass "$base_bypass" \
+  --argjson logins "$logins" --arg used "$used" --arg login_files "$login_files" --arg run "$$" \
   --arg keychain "$keychain" --arg gpu "$gpu" --arg system "$system" --arg isolate "$1" '
   def lines: split("\n") | map(select(. != ""));
   # What a pattern matches starts with what is before its first `*`.
@@ -123,7 +200,8 @@ jq --argjson base "$resolved" --arg base_name "$base" --arg base_files "$base_fi
       else ($start | rtrimstr("/")) as $root | $other == $root or ($other | startswith($root + "/"))
       end;
   def touches($path): . as $one | covers($path) or ($path | covers($one));
-  .
+  ($logins | map(select(.variable | IN($used | splits(" "))))) as $logins
+  | (.deny.read_write + if $logins == [] then [] else [$login_files] end) as $not_accessed
   | (.deny.write + ($base_files | lines)) as $not_written
   | .approval_socket as $approval_socket
   # nono denies reading and writing together, so what agents may read but never write has to stay
@@ -132,7 +210,7 @@ jq --argjson base "$resolved" --arg base_name "$base" --arg base_files "$base_fi
       ($not_written[] as $denied | (.directory, .write[], ($base_write | lines[]))
         | select(touches($denied))
         | "agents must not write \($denied), which \(.) lets them"),
-      ((.deny.read_write + $not_written)[] as $denied | ($base_bypass | lines[])
+      (($not_accessed + $not_written)[] as $denied | ($base_bypass | lines[])
         | select(touches($denied))
         | "the profile \($base_name) must not bypass the protection of \($denied) with \(.)"),
       # nono applies these past what is denied.
@@ -154,7 +232,7 @@ jq --argjson base "$resolved" --arg base_name "$base" --arg base_files "$base_fi
       filesystem: {
         allow: ([.directory, env.TMPDIR] + .write),
         read: .read,
-        deny: .deny.read_write,
+        deny: $not_accessed,
         unix_socket: .sockets,
         unix_socket_subtree_bind: [.directory, env.TMPDIR]
       },
@@ -172,9 +250,24 @@ jq --argjson base "$resolved" --arg base_name "$base" --arg base_files "$base_fi
           "files.pythonhosted.org", "crates.io", "static.crates.io", "index.crates.io",
           "proxy.golang.org", "sum.golang.org", "formulae.brew.sh"
         ],
-        deny_domain: ["statsig.anthropic.com", "*.sentry.io"]
+        deny_domain: ["statsig.anthropic.com", "*.sentry.io"],
+        # nono sets `<name>_BASE_URL` too. The name is not that of the provider, as a harness with
+        # e.g. ANTHROPIC_BASE_URL takes nono for a gateway and leaves out what only the provider
+        # itself understands. So harnesses connect as always, and nono opens the TLS connection.
+        credentials: [$logins[].variable | ascii_downcase],
+        custom_credentials: ($logins | map({key: (.variable | ascii_downcase), value: {
+          upstream: "https://\(.host)",
+          credential_key: "file://\($login_files)/\($run).\(.variable)",
+          env_var: .variable,
+          inject_header: .header,
+          credential_format: .value,
+          phantom_format: .placeholder
+        }}) | from_entries)
       }
     }
+  | if $logins == [] then . else
+      .session_hooks.before.script = "\($login_files)/\($run).forget"
+    end
   | if $system == "Darwin" then
       # Every port of localhost, which tests serve on and connect to.
       .network.open_port = [0]
@@ -216,7 +309,10 @@ case "$system-$isolate" in
   Linux-yes) write_profile yes ;;
   Linux-auto)
     write_profile yes
-    if ! $run "$profile" -- true >/dev/null 2>&1; then
+    # Without the logins, whose files are removed once nono has read them.
+    trial="${profile%.json}.trial.json"
+    jq 'del(.session_hooks, .network.credentials, .network.custom_credentials)' "$profile" >"$trial"
+    if ! $run "$trial" -- true >/dev/null 2>&1; then
       write_profile no
       case " $* " in
         # Only said when wf tries this out, not in the output of every check.
