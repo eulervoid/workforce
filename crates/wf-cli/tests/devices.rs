@@ -245,6 +245,59 @@ fn a_head_named_on_one_device_is_fetched_by_the_other_over_wf_git() {
 }
 
 #[test]
+fn a_join_without_a_daemon_leaves_a_repository_with_the_branches_of_the_device_it_joined_through() {
+    on_runtime(async {
+        if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {
+            return;
+        }
+        let fixture = Fixture::new(2);
+        let workforce = fixture.workforce();
+        let repository = TestRepository::new();
+        let laptop = within(
+            "starting the laptop",
+            Device::start(&fixture, 0, Path::new(WF)),
+        )
+        .await;
+        eventually("the laptop's bare repository is made", || {
+            laptop.bare(workforce).join("HEAD").is_file()
+        })
+        .await;
+        let source = repository.directory().display().to_string();
+        git_in(
+            &laptop.bare(workforce),
+            &["fetch", "--quiet", &source, "main:refs/heads/main"],
+        );
+
+        let node = wf_net::Node::start(&fixture.devices[1], Network::Direct)
+            .await
+            .unwrap();
+        let laptop_node = within("the laptop's node", laptop.daemon.node())
+            .await
+            .unwrap();
+        node.remember(laptop_node.local_addr());
+        laptop_node.remember(node.local_addr());
+        let directory = TempDir::new().unwrap();
+        let state = fixture.state();
+        within(
+            "building the repository",
+            wf_daemon::build_joined_repository(
+                &node,
+                Path::new(WF),
+                directory.path(),
+                workforce,
+                &state.policy().unwrap().policy.merge,
+                laptop.daemon.device(),
+            ),
+        )
+        .await
+        .unwrap();
+        node.shutdown().await;
+        let bare = GitCli::open(&wf_vcs::bare_repository(directory.path())).unwrap();
+        assert_eq!(bare.branch_head("main").unwrap(), repository.main());
+    });
+}
+
+#[test]
 fn a_daemon_that_halts_stops_a_fetch_whose_bridge_does_not_end() {
     on_runtime(async {
         if wf_core::testing::skip_in_sandbox("iroh needs the route socket") {

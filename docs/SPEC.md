@@ -1946,13 +1946,13 @@ devices, nothing new for the principal to run.
   the only one that removes them, and the imports and starts that move a branch take turns with
   it: it reads the log only once none is under way, so it never brings back a branch on a reading
   older than the removal.
-* **Joining.** A device that joins starts with the repository the daemon makes, then fetches the
+* **Joining.** `wf join`, or the daemon when it runs, makes the repository and fetches the
   branches of the device it joined through, so it has the target and the task branches at once:
   into a repository without branches they are taken as they are, and a branch the repository has
   already (made from a checkout) only moves forward. `wf join` prints where the repository is and
-  how to point a checkout at it: `git remote add -t <target> wf <wf>/git` and `git fetch wf`. Without
-  a daemon there is nothing to fetch with, and the daemon fills the repository from the commits the
-  log names when it starts.
+  how to point a checkout at it: `git remote add -t <target> wf <wf>/git` and `git fetch wf`. When
+  that fetch fails, the join stands and says that the target is not there yet, and the daemon fills
+  the repository from the commits the log names when it runs.
 * **Not iroh-blobs.** Packs are built per request, so they have no stable hash to fetch by, and git
   verifies what it receives. iroh-blobs is planned for large files that are not git
   (attachments).
@@ -2048,9 +2048,12 @@ Every move of a target names the branch and the tip it moved from, so every devi
 ### Commit identity and signatures
 
 * An agent commits as itself: the daemon sets `GIT_AUTHOR_NAME` and `GIT_COMMITTER_NAME` to
-  `@principal/agent`, with the email of the git config. `SessionEnded` says which session made a
+  `@principal/agent`, with the email of the git config of `<wf>/git`. `SessionEnded` says which session made a
   commit. With `[commits] attribution = "principal"` in the policy, name and email of authors and
-  committers are those of the git config of `<wf>/git`; a work session does not start without them.
+  committers are those of the git config of `<wf>/git`.
+* A work session does not start while the git config of `<wf>/git` lacks what its commits need. With
+  an auto agent that works on the device, that is one fault of the machine in `wf inbox`
+  (`machine_fault`), which names the command that sets it; `wf join` says it too. Reviews go on.
 * The commits the daemon makes, merges and squashed ones, and its replays have the committer the git
   config names, whatever the environment the daemon was started in says.
 * Agents commit unsigned by default (`[commits] agent_signing`), so they never wait for a key the

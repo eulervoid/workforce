@@ -2,17 +2,19 @@
 //! repository of a workforce, and fetches the commits it lacks from other devices through a
 //! bridge, a small program that `git fetch` runs and that pipes to a socket of this daemon.
 
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use n0_future::boxed::BoxFuture;
 use wf_core::id::WorkforceId;
 use wf_core::identity::DeviceKey;
+use wf_core::policy::MergeConfig;
 use wf_core::session::CommitId;
-use wf_net::{GitProcess, GitSource, NetError, SourceError};
-use wf_vcs::{BRIDGE_DESCRIPTOR, Bridge, GitCli, StopOnDrop, VcsError};
+use wf_net::{GitProcess, GitSource, NetError, Node, SourceError};
+use wf_vcs::{BRIDGE_DESCRIPTOR, Bridge, GitCli, StopOnDrop, Upstream, VcsError};
 
-use crate::Daemon;
+use crate::{Daemon, StorageHandle};
 
 /// How long `git fetch` may take to end after the relay to the other device broke, which ends the
 /// input of its bridge.
@@ -141,49 +143,83 @@ impl Daemon {
         .await
     }
 
-    /// Runs `fetch`, a `git fetch` in the bare repository of `workforce` through the bridge it is
-    /// given, while this side pipes the bridge over iroh to `device`. `git fetch` runs the `wf`
-    /// binary of this daemon as its `ext::` bridge, which talks to this daemon over one end of a
-    /// socket pair that git inherits: no path leads to it, so no other process, an agent's
-    /// included, can take the place of the bridge. Bounded by the silence of the relay: when it
-    /// ends, the bridge's input ends, and so does git. A git that does not, or that still runs when
-    /// this is dropped, as when the daemon halts, is stopped.
     async fn fetch_through_bridge(
         self: &Arc<Self>,
         workforce: WorkforceId,
         device: DeviceKey,
         fetch: impl FnOnce(GitCli, Bridge) -> Result<(), VcsError> + Send + 'static,
     ) -> Result<(), FetchError> {
-        let peer = wf_net::endpoint_id(device)?;
         let binary = self
             .bin_dir()
             .map(|directory| directory.join("wf"))
             .ok_or(FetchError::NoBridge)?;
         let node = self.node().await?;
-        let (ours, theirs) = std::os::unix::net::UnixStream::pair()?;
-        ours.set_nonblocking(true)?;
-        let ours = tokio::net::UnixStream::from_std(ours)?;
-        let (_stop, stoppable) = StopOnDrop::new();
-        let bridge = Bridge {
-            command: vec![binary.display().to_string(), "git-bridge".to_string()],
-            descriptor: Some(theirs.into()),
-            stoppable,
-        };
         let repository = self.bare_repository(workforce);
-        let mut fetch =
-            tokio::task::spawn_blocking(move || fetch(GitCli::open(&repository)?, bridge));
-        let relay = node.git_connect(peer, workforce, ours);
-        tokio::select! {
-            fetched = &mut fetch => Ok(fetched??),
-            relayed = relay => {
-                // The relay ending first is a refusal or a broken connection, which says more
-                // than git's hanging up; ending well, git is about to finish.
-                if let Err(error) = relayed {
-                    let _ = tokio::time::timeout(HANG_UP_GRACE, &mut fetch).await;
-                    return Err(error.into());
-                }
-                Ok(fetch.await??)
+        fetch_through_bridge(&node, &binary, repository, workforce, device, fetch).await
+    }
+}
+
+/// Makes the bare repository of `workforce`, which this machine has just joined through `device`,
+/// in `directory`, and fetches the branches of `device` into it: what the daemon does when it joins,
+/// for a join without one. `node` is that of the join, and `binary` is `wf`.
+pub async fn build_joined_repository(
+    node: &Node<StorageHandle>,
+    binary: &Path,
+    directory: &Path,
+    workforce: WorkforceId,
+    merge: &MergeConfig,
+    device: DeviceKey,
+) -> Result<(), FetchError> {
+    let bare = wf_vcs::bare_repository(directory);
+    let (target, upstream) = (merge.target.clone(), Upstream::from(&merge.mode));
+    let path = bare.clone();
+    tokio::task::spawn_blocking(move || {
+        GitCli::create_bare_repository(&path, target.as_str(), None, upstream)
+    })
+    .await??;
+    fetch_through_bridge(node, binary, bare, workforce, device, |git, bridge| {
+        git.fetch_branches_through(bridge)
+    })
+    .await
+}
+
+/// Runs `fetch`, a `git fetch` in `repository`, the bare one of `workforce`, through the bridge it
+/// is given, while this side pipes the bridge over iroh to `device`. `git fetch` runs `binary`,
+/// `wf`, as its `ext::` bridge, which talks to this process over one end of a socket pair that git
+/// inherits: no path leads to it, so no other process, an agent's included, can take the place of
+/// the bridge. Bounded by the silence of the relay: when it ends, the bridge's input ends, and so
+/// does git. A git that does not, or that still runs when this is dropped, as when the daemon
+/// halts, is stopped.
+async fn fetch_through_bridge(
+    node: &Node<StorageHandle>,
+    binary: &Path,
+    repository: PathBuf,
+    workforce: WorkforceId,
+    device: DeviceKey,
+    fetch: impl FnOnce(GitCli, Bridge) -> Result<(), VcsError> + Send + 'static,
+) -> Result<(), FetchError> {
+    let peer = wf_net::endpoint_id(device)?;
+    let (ours, theirs) = std::os::unix::net::UnixStream::pair()?;
+    ours.set_nonblocking(true)?;
+    let ours = tokio::net::UnixStream::from_std(ours)?;
+    let (_stop, stoppable) = StopOnDrop::new();
+    let bridge = Bridge {
+        command: vec![binary.display().to_string(), "git-bridge".to_string()],
+        descriptor: Some(theirs.into()),
+        stoppable,
+    };
+    let mut fetch = tokio::task::spawn_blocking(move || fetch(GitCli::open(&repository)?, bridge));
+    let relay = node.git_connect(peer, workforce, ours);
+    tokio::select! {
+        fetched = &mut fetch => Ok(fetched??),
+        relayed = relay => {
+            // The relay ending first is a refusal or a broken connection, which says more
+            // than git's hanging up; ending well, git is about to finish.
+            if let Err(error) = relayed {
+                let _ = tokio::time::timeout(HANG_UP_GRACE, &mut fetch).await;
+                return Err(error.into());
             }
+            Ok(fetch.await??)
         }
     }
 }

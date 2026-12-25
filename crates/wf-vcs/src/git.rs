@@ -1495,6 +1495,21 @@ mod tests {
     }
 
     #[test]
+    fn no_repository_is_made_for_an_agent_that_git_has_no_address_for() {
+        let repo = TestRepo::new();
+        let git = GitCli::open(&repo.directory()).unwrap();
+        git_in(&repo.directory(), &["config", "--unset", "user.email"]);
+        let path = repo.root.path().join("agent");
+        let refused = git.create_agent_repository(&path, "wf/k3f9", repo.main());
+        let key = match refused {
+            Err(VcsError::NotConfigured { key, .. }) => key,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(key, "user.email");
+        assert!(!path.exists());
+    }
+
+    #[test]
     fn hooks_and_an_fsmonitor_in_the_config_never_run() {
         use std::os::unix::fs::PermissionsExt;
 

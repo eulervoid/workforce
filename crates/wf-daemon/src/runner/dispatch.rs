@@ -1,6 +1,7 @@
 //! The dispatcher: queues what is ready to merge and starts agents on what they may take.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -11,15 +12,17 @@ use wf_core::identity::DeviceKey;
 use wf_core::item::TaskState;
 use wf_core::name::{AgentName, HarnessName};
 use wf_core::placement::{Placement, Turn};
+use wf_core::policy::AttributionConfig;
 use wf_core::review::PendingMerge;
-use wf_core::session::SessionRole;
+use wf_core::session::{AgentRole, SessionRole};
 use wf_core::state::State;
 
-use wf_vcs::GitCli;
+use wf_vcs::{GitCli, VcsError};
 
 use super::SessionError;
 use super::merge::{Attempt, MergeRequest};
 use super::offered::CheckedReviews;
+use super::start::ensure_git_identity;
 use crate::notify::Notifier;
 use crate::sandbox::SandboxFault;
 use crate::{Daemon, Loaded};
@@ -201,7 +204,8 @@ async fn dispatch_loop(
 /// free slot a review first, then a blocker to supervise, then work to diagnose, and otherwise the
 /// first item it may take. Whatever could not be started is tried again after
 /// [`RETRY_FAILED_START`]. Nothing is started while the disk is full, and no agent of a harness
-/// whose login lapsed or that cannot be reached until it is tried again. What another device
+/// whose login lapsed or that cannot be reached until it is tried again, and no work while git
+/// lacks what its commits name. What another device
 /// ranks before this one waits its turn, and the agent with it ([`Waits::choose`]), and approved
 /// work this device could not merge waits for its retry; returns when the first of those is due.
 async fn dispatch_once(
@@ -304,7 +308,7 @@ async fn dispatch_once(
     // An agent whose session would fail for what is wrong with the machine waits until it is
     // fine, or until it is time to try again whether it is.
     let now_ms = wf_store::now_ms();
-    let Ok((auto_agents, unknown_harnesses)) = daemon
+    let Ok((auto_agents, unknown_harnesses, works_as)) = daemon
         .read(loaded, move |state| {
             (
                 state
@@ -313,6 +317,11 @@ async fn dispatch_once(
                     .map(|(agent, definition)| (agent, definition.harness.clone()))
                     .collect::<Vec<_>>(),
                 auto_agent_harnesses(state, device),
+                state
+                    .auto_agents(device)
+                    .iter()
+                    .any(|(_, definition)| definition.roles.contains(AgentRole::Work))
+                    .then(|| state.history_config().attribution),
             )
         })
         .await
@@ -332,6 +341,12 @@ async fn dispatch_once(
     if !daemon.faults.config_holds() {
         daemon.resume_held_sessions(workforce, loaded).await;
     }
+    // Work whose commits would fail does not start; the rest does.
+    let missing = match works_as {
+        Some(attribution) => missing_git_identity(attribution, repository.clone()).await,
+        None => None,
+    };
+    daemon.faults.note_git_identity(workforce, missing);
     let agents: Vec<_> = auto_agents
         .into_iter()
         .filter(|(_, harness)| !daemon.faults.holds(harness, now_ms))
@@ -351,7 +366,12 @@ async fn dispatch_once(
             let (presence, now_ms) = daemon.presence_now();
             let Ok(candidates) = daemon
                 .read(loaded, move |state| {
-                    ranked_starts(state, device, &candidate_of, &skipped, &presence, now_ms)
+                    let mut starts =
+                        ranked_starts(state, device, &candidate_of, &skipped, &presence, now_ms);
+                    if missing.is_some() {
+                        starts.retain(|(_, role, _)| *role != SessionRole::Work);
+                    }
+                    starts
                 })
                 .await
             else {
@@ -411,6 +431,20 @@ async fn dispatch_once(
     }
     waits.end_pass();
     next
+}
+
+/// The key that the git config of `<wf>/git` at `repository` lacks for agents to commit their work.
+async fn missing_git_identity(
+    attribution: AttributionConfig,
+    repository: PathBuf,
+) -> Option<&'static str> {
+    let checked =
+        tokio::task::spawn_blocking(move || ensure_git_identity(attribution, &repository)).await;
+    match checked {
+        Ok(Err(VcsError::NotConfigured { key, .. })) => Some(key),
+        // Any other error of git is for the start to tell of.
+        Ok(Ok(()) | Err(_)) | Err(_) => None,
+    }
 }
 
 /// What is wrong with the sandbox of checks or of one of `agents`; none for a config that cannot be

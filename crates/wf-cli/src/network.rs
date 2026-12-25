@@ -307,6 +307,12 @@ pub struct JoinView {
     /// Where the principal key of the new member is, when a member invite made this machine's
     /// principal a new member.
     pub principal_key: Option<String>,
+    /// The branch that work is merged into.
+    pub target: String,
+    /// Whether `repository` has the target already, so that a checkout can fetch it.
+    pub has_target: bool,
+    /// The key that git lacks for agents to commit here, such as `user.email`.
+    pub missing_git_config: Option<String>,
 }
 
 /// The operating system and architecture of this machine, as requirements items can name.
@@ -505,6 +511,13 @@ fn join_with(
             match result {
                 Ok(()) => {
                     joined = true;
+                    // The daemon fetches what this could not once it runs, so the join stands.
+                    if let Err(error) = build_repository(&node, &storage, data, *bootstrap).await {
+                        eprintln!(
+                            "could not fetch the project from {}: {error:#}",
+                            bootstrap.fmt_short()
+                        );
+                    }
                     break;
                 }
                 Err(error @ (NetError::JoinRefused { .. } | NetError::JoinAuthoring(_))) => {
@@ -528,6 +541,29 @@ fn join_with(
         device: device.key(),
         member_key,
     })
+}
+
+/// Makes wf's repository of the workforce in `storage`, just joined through `device`, with the
+/// branches `device` has.
+async fn build_repository(
+    node: &Node<StorageHandle>,
+    storage: &StorageHandle,
+    data: &DataDir,
+    device: DeviceKey,
+) -> anyhow::Result<()> {
+    let state = storage.with(|replica| replica.state().clone()).await?;
+    let workforce = state
+        .workforce_id()
+        .context("the join brought no workforce")?;
+    let merge = &state
+        .policy()
+        .context("the workforce has no policy")?
+        .policy
+        .merge;
+    let binary = std::env::current_exe().context("finding the wf binary")?;
+    let directory = data.workforce(&workforce);
+    wf_daemon::build_joined_repository(node, &binary, &directory, workforce, merge, device).await?;
+    Ok(())
 }
 
 /// Fails for a device that is bound already, other than by this invite: a join with it that
@@ -587,12 +623,12 @@ fn finish_join(
     let principal = state
         .principal_of(device)
         .context("the join did not bind this device")?;
-    let target = &state
+    let policy = &state
         .policy()
         .context("the workforce has no policy")?
-        .policy
-        .merge
-        .target;
+        .policy;
+    let target = policy.merge.target.as_str();
+    let repository = wf_vcs::bare_repository(&data.workforce(&code.workforce));
     let key_file = data.principal_key(&code.workforce);
     let principal_key = if principal == member_key.key() {
         Some(key_file.display().to_string())
@@ -617,31 +653,65 @@ fn finish_join(
             name,
             principal: state.actor_label(&Actor::Principal(principal)),
             events: state.event_count(),
-            repository: wf_vcs::bare_repository(&data.workforce(&code.workforce))
-                .display()
-                .to_string(),
+            has_target: wf_vcs::GitCli::open(&repository)
+                .and_then(|git| git.branch_head(target))
+                .is_ok(),
+            missing_git_config: match wf_daemon::ensure_git_identity(
+                policy.commits.attribution,
+                &repository,
+            ) {
+                Err(wf_vcs::VcsError::NotConfigured { key, .. }) => Some(key.to_string()),
+                // Without a repository the daemon finds out once it made one.
+                Ok(()) | Err(_) => None,
+            },
+            target: target.to_string(),
+            repository: repository.display().to_string(),
             principal_key,
         },
-        |view| {
-            let mut out = format!(
-                "joined workforce {} as {} ({}) with {} events\n",
-                view.workforce, view.name, view.principal, view.events,
-            );
-            if let Some(key) = &view.principal_key {
-                out.push_str(&format!(
-                    "you are a new member, {}; your principal key is {key}: keep a copy, nothing else signs as you\n",
-                    view.principal
-                ));
-            }
-            out.push_str(&format!(
-                "wf's repository is {}; the daemon keeps it current with the other devices. \
-                 To work from a checkout of the project, in it run:\n  \
-                 git remote add -t {target} wf {}\n  git fetch wf\n",
-                view.repository, view.repository
-            ));
-            out
-        },
+        render_join,
     )
+}
+
+/// The commands in it work in the order they are in.
+fn render_join(view: &JoinView) -> String {
+    let JoinView {
+        principal,
+        repository,
+        target,
+        ..
+    } = view;
+    let mut out = format!(
+        "joined workforce {} as {} ({principal}) with {} events\n",
+        view.workforce, view.name, view.events,
+    );
+    if let Some(key) = &view.principal_key {
+        out.push_str(&format!(
+            "you are a new member, {principal}; your principal key is {key}: keep a copy, nothing else signs as you\n",
+        ));
+    }
+    if let Some(key) = &view.missing_git_config {
+        out.push_str(&format!(
+            "git has no `{key}` on this machine, and agents cannot commit without it, so none starts work here until you set it:\n  \
+             git config --global {key} '<value>'\n",
+        ));
+    }
+    out.push_str(&format!(
+        "wf's repository is {repository}; the daemon keeps it current with the other devices. ",
+    ));
+    let when = if view.has_target {
+        "To work from a checkout of the project, in it run:".to_string()
+    } else {
+        format!(
+            "{target} is not in it yet: the daemon (`wf daemon start`) fetches it from a device whose daemon runs. \
+             To work from a checkout of the project, wait until this prints a commit:\n  \
+             git -C {repository} rev-parse --verify {target}\n\
+             then run in the checkout:"
+        )
+    };
+    out.push_str(&format!(
+        "{when}\n  git remote add -t {target} wf {repository}\n  git fetch wf\n"
+    ));
+    out
 }
 
 /// The name of this machine, for the device profile.
@@ -675,6 +745,85 @@ mod tests {
                 route,
             },
         }
+    }
+
+    /// What `wf join` says on a machine whose repository of the workforce is at `repository`.
+    fn joined(repository: &Path, has_target: bool, missing: Option<&str>) -> String {
+        render_join(&JoinView {
+            workforce: "kjfllqz46iux".to_string(),
+            device: "device".to_string(),
+            name: "vm".to_string(),
+            principal: "@ada".to_string(),
+            events: 12,
+            repository: repository.display().to_string(),
+            principal_key: None,
+            target: "main".to_string(),
+            has_target,
+            missing_git_config: missing.map(str::to_string),
+        })
+    }
+
+    /// The lines of `text` that are commands.
+    fn commands(text: &str) -> Vec<&str> {
+        text.lines()
+            .filter_map(|line| line.strip_prefix("  "))
+            .collect()
+    }
+
+    #[test]
+    fn the_commands_a_join_prints_work_in_their_order_in_a_checkout() {
+        use wf_vcs::testing::{TestRepository, git_in};
+
+        let project = TestRepository::new();
+        let checkout = tempfile::tempdir().unwrap();
+        git_in(checkout.path(), &["init", "--quiet"]);
+        let bare = project.root.path().join("wf-git");
+        wf_vcs::GitCli::create_bare_repository(
+            &bare,
+            "main",
+            Some(&project.directory()),
+            wf_vcs::Upstream::Wf,
+        )
+        .unwrap();
+        let said = joined(&bare, true, None);
+        assert_eq!(commands(&said).len(), 2, "{said}");
+        for command in commands(&said) {
+            let ran = std::process::Command::new("sh")
+                .args(["-c", command])
+                .current_dir(checkout.path())
+                .output()
+                .unwrap();
+            assert!(ran.status.success(), "{command}: {ran:?}");
+        }
+        assert_eq!(
+            git_in(checkout.path(), &["rev-parse", "wf/main"]),
+            project.main().to_string()
+        );
+    }
+
+    #[test]
+    fn a_join_that_could_not_fetch_the_target_says_what_to_wait_for_before_the_fetch() {
+        let said = joined(Path::new("/data/git"), false, None);
+        assert!(said.contains("main is not in it yet"), "{said}");
+        assert!(said.contains("`wf daemon start`"), "{said}");
+        assert_eq!(
+            commands(&said),
+            [
+                "git -C /data/git rev-parse --verify main",
+                "git remote add -t main wf /data/git",
+                "git fetch wf"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_join_says_what_git_lacks_for_agents_to_commit_and_the_command_that_sets_it() {
+        let said = joined(Path::new("/data/git"), true, Some("user.email"));
+        assert_eq!(
+            commands(&said)[0],
+            "git config --global user.email '<value>'",
+            "{said}"
+        );
     }
 
     #[test]

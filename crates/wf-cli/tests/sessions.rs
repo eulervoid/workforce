@@ -1206,6 +1206,58 @@ async fn squashed_work_merged_by_pull_request_leaves_no_trace_of_wf_at_the_origi
     merged_by_pull_request_without_a_trace("squash").await;
 }
 
+/// As on a machine whose git config names nobody.
+#[tokio::test(flavor = "multi_thread")]
+async fn work_waits_until_git_has_an_address_and_the_inbox_says_how_to_set_it() {
+    const SET_IT: &str = "git config --global user.email '<value>'";
+    let setup = World::without_daemon(&[(
+        "coder",
+        "sh echo hi > hello.txt && git add hello.txt && git commit -q -m \"add hello\"\n\
+         wf work submit --note \"done\"\n",
+    )]);
+    let (_, workforce) = wf_cli::workspace::require_workforce(&setup.wf.repository).unwrap();
+    let bare = wf_vcs::bare_repository(
+        &wf_daemon::DataDir::new(setup.wf.data.join("workforce")).workforce(&workforce),
+    );
+    git_in(&bare, &["config", "--unset", "user.email"]);
+    let world = setup.start_daemon().await;
+    let item = world.wf.add(&["--title", "Add hello"]);
+    world.automate("coder", "work");
+    let faults = |world: &World| -> Vec<Value> {
+        let inbox = world.wf(&["inbox"]);
+        let entries = inbox.as_array().unwrap().iter();
+        entries
+            .filter(|entry| entry["kind"] == "machine_fault")
+            .cloned()
+            .collect()
+    };
+    world
+        .wait("the inbox to name the address", |world| {
+            !faults(world).is_empty()
+        })
+        .await;
+    let found = faults(&world);
+    assert_eq!(found.len(), 1, "{found:?}");
+    let what = found[0]["what"].as_str().unwrap();
+    assert!(what.contains(SET_IT), "{what}");
+
+    let refused = world
+        .wf
+        .fail(&["session", "start", short(&item), "--agent", "coder"]);
+    assert!(refused.contains("user.email"), "{refused}");
+    assert!(refused.contains(SET_IT), "{refused}");
+    assert!(world.sessions().is_empty());
+
+    git_in(&bare, &["config", "user.email", "ada@example.com"]);
+    world
+        .dispatched(|world| {
+            world.wf.add(&["--title", "Later", "--draft"]);
+        })
+        .await;
+    assert_eq!(world.ended_session().await["status"], "submitted");
+    assert!(faults(&world).is_empty());
+}
+
 /// The origin cannot be reached when the task is written, so its target is fetched only later.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_auto_agent_starts_once_the_target_of_its_task_came_from_the_origin() {

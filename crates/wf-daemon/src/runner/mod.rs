@@ -32,6 +32,7 @@ pub(crate) use origin::run_origin;
 pub(crate) use pull_request::{PullRequests, run_pull_requests};
 pub(crate) use records::SessionRecords;
 pub use resume::{copy_session_record, session_continues, session_model};
+pub use start::ensure_git_identity;
 pub(crate) use start::{Workplace, sandboxed_in};
 pub(crate) use submit::SubmissionChecks;
 pub(crate) use target::{TargetBranches, run_targets};
