@@ -221,7 +221,7 @@ pub async fn probe(config: &SandboxCommandConfig, on: ProbeOn<'_>) -> Result<Pro
         ApprovalSocket::bind(on.socket, &format!("probe-{}", std::process::id())).ok()
     });
     let confinement = Confinement::Agents {
-        access: Access {
+        access: Box::new(Access {
             workforce: on.workforce,
             directory: &inside.directory,
             git_directory: None,
@@ -232,7 +232,7 @@ pub async fn probe(config: &SandboxCommandConfig, on: ProbeOn<'_>) -> Result<Pro
             machine_config: on.machine_config,
             harness: on.harness,
             report_config_files: Some(&reported),
-        },
+        }),
         sandbox: &sandbox,
         environment: std::borrow::Cow::Borrowed(on.environment),
         access_file: &access_file,

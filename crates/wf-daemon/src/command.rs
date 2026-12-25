@@ -46,7 +46,7 @@ pub enum Confinement<'a> {
     Agents {
         /// The directory it runs in, which [`Access::directory`] names, and what else the sandbox
         /// allows.
-        access: Access<'a>,
+        access: Box<Access<'a>>,
         sandbox: &'a Sandbox,
         environment: Cow<'a, EnvironmentConfig>,
         /// Where the access file of the sandbox command is written.
@@ -73,7 +73,7 @@ impl<'a> Confinement<'a> {
         environment.set.remove(CARGO_TARGET_DIR);
         environment.inherit.retain(|name| name != CARGO_TARGET_DIR);
         Confinement::Agents {
-            access,
+            access: Box::new(access),
             sandbox,
             environment: Cow::Owned(environment),
             access_file,
@@ -291,7 +291,7 @@ impl Confinement<'_> {
         let mut read = access.read.clone();
         // A program looks at what its output goes to, and git reads its config.
         read.extend([log.to_path_buf(), git_config_path.to_path_buf()]);
-        let access = Access { read, ..*access };
+        let access = Access { read, ..**access };
         let command = sandbox
             .wrap(&access, command, access_file)
             .map_err(|source| CommandError::Io {
