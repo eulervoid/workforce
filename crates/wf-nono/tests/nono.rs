@@ -21,7 +21,7 @@ struct Agent {
     /// Outside the temporary files of the system, which every sandbox lets agents write.
     _root: tempfile::TempDir,
     /// In a short path, as those of sockets are limited.
-    short: tempfile::TempDir,
+    _short: tempfile::TempDir,
     machine: Machine,
     config: NonoConfig,
     profile: ChosenProfile,
@@ -46,7 +46,7 @@ impl Agent {
         machine.temporary = short.path().join("agents");
         let agent = Self {
             _root: root,
-            short,
+            _short: short,
             machine,
             config: NonoConfig::default(),
             profile: ChosenProfile::Default,
@@ -484,7 +484,8 @@ fn a_domain_nobody_lists_is_asked_for_and_refused_when_nobody_answers() {
             return;
         };
         agent.config.login_proxy = login_proxy;
-        let socket = agent.short.path().join("asked.sock");
+        // Where agents do not write: nono does not start with one they could replace.
+        let socket = agent.path("asked.sock");
         agent.approval_socket = Some(socket.clone());
         // What the proxy of nono answers when it is asked to connect.
         let connects = || {
@@ -502,7 +503,7 @@ fn a_domain_nobody_lists_is_asked_for_and_refused_when_nobody_answers() {
             String::from_utf8_lossy(&output.stdout).into_owned()
         };
 
-        assert_ne!(connects(), "200", "nobody listens");
+        assert_eq!(connects(), "403", "nobody listens");
 
         let listener = UnixListener::bind(&socket).unwrap();
         let answering = std::thread::spawn(move || {
@@ -511,7 +512,7 @@ fn a_domain_nobody_lists_is_asked_for_and_refused_when_nobody_answers() {
                 answer_once(&listener, "granted_session"),
             ]
         });
-        assert_ne!(connects(), "200", "denied");
+        assert_eq!(connects(), "403", "denied");
         assert_eq!(connects(), "200", "allowed");
         for asked in answering.join().unwrap() {
             let asked: Value = serde_json::from_str(&asked).unwrap();
