@@ -176,6 +176,12 @@ pub enum VcsError {
     #[error("{} has uncommitted changes", .0.display())]
     DirtyCheckout(PathBuf),
     #[error(
+        "there is nothing to go back to in {}: it had no other checkout before, or the branch it \
+         had is gone",
+        .0.display()
+    )]
+    NoPreviousCheckout(PathBuf),
+    #[error(
         "{} has no remote `{}` to fetch the work from",
         .0.display(),
         REMOTE
@@ -216,6 +222,7 @@ impl VcsError {
             | Self::Io(_)
             | Self::NoBranch(_)
             | Self::NotARepository(_)
+            | Self::NoPreviousCheckout(_)
             | Self::Unserved(_)
             | Self::Origin { .. } => None,
         }
