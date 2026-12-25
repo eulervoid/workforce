@@ -179,8 +179,8 @@ pub struct Intervals {
     /// For the targets at the origin and what became of the pull requests there, in merge mode
     /// `origin`.
     pub ask_origin: std::time::Duration,
-    /// For the other devices as the daemon starts: how long it waits at most to hear from them
-    /// before it resumes and starts sessions, as when this machine is offline.
+    /// For the other devices as the daemon starts and after its machine slept: how long it waits at
+    /// most to hear from them before it resumes and starts sessions, as when this machine is offline.
     pub catch_up: std::time::Duration,
 }
 
@@ -193,7 +193,7 @@ impl Default for Intervals {
             retry_merge: std::time::Duration::from_secs(10),
             ask_origin: std::time::Duration::from_secs(60),
             // Time for a second and a third try at a device, when the network comes up only after
-            // the daemon.
+            // the daemon or the wake.
             catch_up: std::time::Duration::from_secs(20),
         }
     }
@@ -314,6 +314,38 @@ async fn keep_listening(daemon: std::sync::Weak<Daemon>) {
             return;
         }
         daemon.listener().listen(wf_store::now_ms());
+    }
+}
+
+/// The daemon, once it has caught up with the other devices of the workforce in `loaded` since it
+/// started and since its machine last slept; at once when it has. What the others did meanwhile,
+/// such as ending its sessions or finishing a task, comes before what it starts itself. `None` when
+/// it halted or is gone.
+pub(crate) async fn caught_up(
+    daemon: &std::sync::Weak<Daemon>,
+    loaded: &Loaded,
+) -> Option<Arc<Daemon>> {
+    loop {
+        // Not held while it waits, so that it can go.
+        let (breaks, own, at_most, mut halted) = {
+            let daemon = daemon.upgrade()?;
+            (
+                daemon.listening_breaks(),
+                daemon.device(),
+                daemon.launch.intervals.catch_up,
+                daemon.halted.subscribe(),
+            )
+        };
+        tokio::select! {
+            biased;
+            _ = halted.wait_for(|halted| *halted) => return None,
+            () = loaded.catch_up.run(breaks, &loaded.storage, own, at_most) => {}
+        }
+        let daemon = daemon.upgrade()?;
+        // A machine that wakes for a moment only may have slept again meanwhile.
+        if daemon.listening_breaks() == breaks {
+            return Some(daemon);
+        }
     }
 }
 
@@ -692,7 +724,7 @@ impl Daemon {
         if let Some(node) = self.node.get() {
             self.serve_on(node, id, &storage);
         }
-        let catch_up = peers::CatchUp::new();
+        let catch_up = peers::CatchUp::new(self.listening_breaks());
         crate::spawn(go_online_when_needed(
             Arc::downgrade(self),
             id,
@@ -743,17 +775,9 @@ impl Daemon {
             commits::DeviceFetcher::new(self, id),
         ));
         let daemon = Arc::downgrade(self);
-        let (own, mut halted) = (self.device(), self.halted.subscribe());
-        let at_most = self.launch.intervals.catch_up;
         let started = Arc::clone(&entry);
         crate::spawn(async move {
-            // What the others did while this daemon was off, such as ending its sessions, comes
-            // before what it does itself.
-            tokio::select! {
-                () = started.catch_up.run(&started.storage, own, at_most) => {}
-                _ = halted.wait_for(|halted| *halted) => return,
-            }
-            let Some(daemon) = daemon.upgrade() else {
+            let Some(daemon) = caught_up(&daemon, &started).await else {
                 return;
             };
             daemon.resume_sessions(id, &started).await;
@@ -1065,6 +1089,11 @@ impl Daemon {
         let mut listener = self.listener();
         let now_ms = wf_store::now_ms();
         (listener.presence(now_ms), now_ms)
+    }
+
+    /// How often the listening of this daemon broke off so far, as over a sleep of its machine.
+    fn listening_breaks(&self) -> u64 {
+        self.listener().breaks(wf_store::now_ms())
     }
 
     pub(crate) fn signer(&self) -> &DeviceSigner {

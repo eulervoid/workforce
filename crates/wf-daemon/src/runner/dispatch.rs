@@ -147,12 +147,10 @@ async fn dispatch_loop(
         None => return,
     };
     loop {
-        let Some(strong) = daemon.upgrade() else {
+        // The machine may have slept since the last pass.
+        let Some(strong) = crate::caught_up(daemon, loaded).await else {
             return;
         };
-        if *strong.halted.borrow() {
-            return;
-        }
         strong.faults.check_space(strong.launch.data_dir.root());
         // Before anything starts on what a sync just brought.
         strong.end_lost_claims(workforce, loaded).await;

@@ -105,8 +105,8 @@ each in a comment, so that commit reaches every machine and the next session's b
 A machine that wakes from sleep heard no one meanwhile, so it takes nothing over until it has
 listened for a whole lease again.
 
-A daemon that starts first hears from the other machines, so that it does not resume or start work
-that they finished meanwhile. When it reaches none of them, it goes on after 20 seconds.
+A daemon that starts, or whose machine wakes from sleep, first hears from the other machines, so that
+it does not resume or start work that they finished meanwhile. When it reaches none of them, it goes on after 20 seconds.
 
 `wf status`, `wf device list` and the Now tab of the dashboard show when each machine was last heard
 from, and say `gone` once its lease ran out; only a running daemon knows. A session that ended
