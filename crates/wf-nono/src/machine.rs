@@ -162,21 +162,33 @@ pub(crate) fn as_written_and_resolved(paths: impl IntoIterator<Item = PathBuf>) 
     both
 }
 
-/// Whether one of the paths may be in what the other names, where `*` stands for anything.
-pub(crate) fn touch(one: &Path, other: &Path) -> bool {
-    covers(one, other) || covers(other, one)
-}
-
-/// What a pattern matches starts with what is before its first `*`.
-fn covers(outer: &Path, inner: &Path) -> bool {
-    let (outer, inner) = (outer.to_string_lossy(), inner.to_string_lossy());
-    let start = |path: &str| path.split('*').next().unwrap_or_default().to_string();
-    let inner = start(&inner);
-    if outer.contains('*') {
-        inner.starts_with(&start(&outer))
-    } else {
-        Path::new(&inner).starts_with(&*outer)
+/// Whether what `opened` names and `kept`, which wf keeps from agents, may be in each other. In `kept`
+/// `*` stands for any one name, or a part of it; what a `*` in `opened` stands for is nono's to say,
+/// so it may be anything.
+pub(crate) fn touch(opened: &Path, kept: &Path) -> bool {
+    for (opened, kept) in opened.components().zip(kept.components()) {
+        let [opened, kept] = [opened, kept].map(|name| {
+            let name = name.as_os_str().to_string_lossy();
+            // Two names for one file, on the file system macOS comes with.
+            match cfg!(target_os = "macos") {
+                true => name.to_lowercase(),
+                false => name.into_owned(),
+            }
+        });
+        if let Some((start, _)) = opened.split_once('*') {
+            return kept.contains('*') || kept.starts_with(start);
+        }
+        let same = match (kept.split_once('*'), kept.rsplit_once('*')) {
+            (Some((start, _)), Some((_, end))) => {
+                opened.starts_with(start) && opened.ends_with(end)
+            }
+            _ => opened == kept,
+        };
+        if !same {
+            return false;
+        }
     }
+    true
 }
 
 #[cfg(test)]
@@ -215,5 +227,8 @@ mod tests {
         assert!(touch("/a/*/key", "/a/w1/key"));
         assert!(touch("/a/w1", "/a/*/key"));
         assert!(!touch("/b", "/a/*/key"));
+        assert!(!touch("/a/w1/work", "/a/*/key"));
+        assert!(!touch("/a/b*", "/a/c"));
+        assert_eq!(touch("/a/B", "/a/b"), cfg!(target_os = "macos"));
     }
 }

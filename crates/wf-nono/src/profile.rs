@@ -160,7 +160,7 @@ enum Effect {
     Writes,
     /// Takes the protection of nono, and with it what wf denies, away.
     Bypasses,
-    /// Nothing: what wf denies wins over what it lets agents read.
+    /// Nothing: what wf denies wins over what agents may read.
     Harmless,
 }
 
@@ -560,14 +560,13 @@ impl Layer {
             paths.extend(written.parent().map(Path::to_path_buf));
         }
         let paths = crate::machine::as_written_and_resolved(paths);
-        let touched = |denied: &[PathBuf]| {
-            denied
-                .iter()
-                .find(|denied| paths.iter().any(|path| touch(path, denied)))
-                .cloned()
+        // Whoever writes a directory can move it, and what is denied in it to where it is not.
+        let kept = || {
+            (protected.denied.iter().chain(protected.not_written))
+                .find(|kept| paths.iter().any(|path| touch(path, kept)))
         };
         match key.effect() {
-            Effect::Writes => match touched(protected.not_written) {
+            Effect::Writes => match kept() {
                 Some(denied) => Err(self.refused_path(
                     key,
                     format!(
@@ -578,19 +577,17 @@ impl Layer {
                 )),
                 None => Ok(()),
             },
-            Effect::Bypasses => {
-                match touched(protected.denied).or_else(|| touched(protected.not_written)) {
-                    Some(denied) => Err(self.refused_path(
-                        key,
-                        format!(
-                            "`{}` takes the protection of {} away, which wf denies agents",
-                            entry.text(),
-                            denied.display()
-                        ),
-                    )),
-                    None => Ok(()),
-                }
-            }
+            Effect::Bypasses => match kept() {
+                Some(denied) => Err(self.refused_path(
+                    key,
+                    format!(
+                        "`{}` takes the protection of {} away, which wf denies agents",
+                        entry.text(),
+                        denied.display()
+                    ),
+                )),
+                None => Ok(()),
+            },
             Effect::Harmless => Ok(()),
         }
     }

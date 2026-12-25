@@ -131,17 +131,20 @@ pub struct LoginFiles {
 
 impl LoginFiles {
     /// None yet. Removes what runs left whose process is gone.
-    pub(crate) fn new(machine: &Machine) -> Result<Self, NonoError> {
+    pub(crate) fn new(machine: &Machine) -> Self {
         let directory = directory(machine);
-        make_private(&directory)?;
-        for entry in std::fs::read_dir(&directory).map_err(NonoError::io(&directory))? {
-            let path = entry.map_err(NonoError::io(&directory))?.path();
-            if !owner_runs(&path) {
+        // Not there before the first login.
+        for entry in std::fs::read_dir(&directory)
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            if !owner_runs(&entry.path()) {
                 // Another start may have removed it meanwhile.
-                let _ = std::fs::remove_file(&path);
+                let _ = std::fs::remove_file(entry.path());
             }
         }
-        Ok(Self {
+        Self {
             directory,
             prefix: format!(
                 "{}.{}",
@@ -149,7 +152,7 @@ impl LoginFiles {
                 RUNS.fetch_add(1, Ordering::Relaxed)
             ),
             files: Vec::new(),
-        })
+        }
     }
 
     /// Puts the value of `variable` in a file, and returns that.
@@ -190,6 +193,7 @@ impl LoginFiles {
     }
 
     fn write(&mut self, name: &str, text: &str, mode: u32) -> Result<PathBuf, NonoError> {
+        make_private(&self.directory)?;
         let path = self.path(name);
         // One of an earlier process that had the id of this one.
         let _ = std::fs::remove_file(&path);

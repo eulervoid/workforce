@@ -13,7 +13,7 @@ mod rules;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use semver::Version;
+pub use semver::Version;
 use serde::Deserialize;
 
 pub use logins::LoginFiles;
@@ -91,7 +91,7 @@ impl IsolateConfig {
 }
 
 /// The name of a profile of the principal's, in the directory nono keeps them in.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[serde(try_from = "String")]
 pub struct ProfileName(String);
 
@@ -129,7 +129,7 @@ impl TryFrom<String> for ProfileName {
 }
 
 /// Which profile applies.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ChosenProfile {
     /// The principal's `default`, if there is one, and else none: only what wf allows.
     Default,
@@ -166,7 +166,7 @@ pub enum NonoError {
         why: String,
     },
     /// What wf itself lets agents write has something in it that they must not.
-    #[error("agents would write {path}, which they must not, as they work in {writable}")]
+    #[error("agents would write {path}, which they must not, as they may write in {writable}")]
     Unprotected { path: PathBuf, writable: PathBuf },
     #[error("{0} is not a directory of yours")]
     NotYours(PathBuf),
@@ -218,7 +218,7 @@ pub struct Confined {
     pub words: Vec<String>,
     /// To apply before anything is started, so that no program gets a login.
     pub variables: Vec<(String, Variable)>,
-    /// To keep until the process ended.
+    /// To keep until the process said something or ended: nono has read them then.
     pub logins: LoginFiles,
 }
 
@@ -300,7 +300,7 @@ impl Nono {
         self.machine.make_temporary()?;
         let access = self.with_own(access)?;
         self.check(&access)?;
-        let mut logins = LoginFiles::new(&self.machine)?;
+        let mut logins = LoginFiles::new(&self.machine);
         let mut variables = vec![(
             "TMPDIR".to_string(),
             Variable::Set(self.machine.temporary.to_string_lossy().into_owned()),
@@ -378,25 +378,32 @@ impl Nono {
         })
     }
 
-    /// Fails for what would undo what is denied: nono denies reading and writing together, so what
-    /// agents may read but never write has to stay out of what they may write.
+    /// Fails for what would undo what is kept from agents: they can move a directory they write, and
+    /// what is denied in it to where it is not. And nono denies reading and writing together, so
+    /// what agents may read but never write has to stay out of what they may write.
     fn check(&self, access: &AccessRules) -> Result<(), NonoError> {
-        let own = [
-            access.directory.clone(),
-            self.machine.temporary.clone(),
-            machine::resolved(&self.machine.temporary),
-        ];
-        for writable in own.iter().chain(&access.write) {
-            if let Some(path) = access
-                .not_written
-                .iter()
-                .find(|path| machine::touch(path, writable))
-            {
-                return Err(NonoError::Unprotected {
+        fn refuse_in<'a>(
+            writable: &Path,
+            kept: impl IntoIterator<Item = &'a PathBuf>,
+        ) -> Result<(), NonoError> {
+            match kept.into_iter().find(|path| machine::touch(writable, path)) {
+                Some(path) => Err(NonoError::Unprotected {
                     path: path.clone(),
-                    writable: writable.clone(),
-                });
+                    writable: writable.to_path_buf(),
+                }),
+                None => Ok(()),
             }
+        }
+        for writable in std::iter::once(&access.directory).chain(&access.write) {
+            refuse_in(writable, access.denied.iter().chain(&access.not_written))?;
+        }
+        // Whoever keeps their config there, as a workforce for a try does, keeps nothing from
+        // agents; but what nono runs outside the sandbox must not come from them.
+        let hooks = self.profile.hooks(&self.machine)?;
+        let hooks = [hooks.before, hooks.after].into_iter().flatten();
+        let scripts = as_written_and_resolved(hooks.map(|hook| hook.script.into()));
+        for temporary in as_written_and_resolved([self.machine.temporary.clone()]) {
+            refuse_in(&temporary, &scripts)?;
         }
         self.profile.check(
             &self.machine,
@@ -440,8 +447,12 @@ pub fn untested_note(version: &Version) -> String {
 }
 
 fn version_of(program: &Path) -> Result<Version, NonoError> {
+    // Without what else the environment holds, such as a login, which others could read there.
+    let kept = ["HOME", "PATH"].map(|name| (name, std::env::var_os(name).unwrap_or_default()));
     let output = std::process::Command::new(program)
         .arg("--version")
+        .env_clear()
+        .envs(kept)
         .stdin(std::process::Stdio::null())
         .output()
         .map_err(NonoError::io(program))?;

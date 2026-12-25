@@ -26,7 +26,10 @@ impl Home {
             std::fs::create_dir(root.join(path)).unwrap();
         }
         let machine = Machine::below(&root, root.join("bin").into());
-        let home = Self { _directory: directory, machine };
+        let home = Self {
+            _directory: directory,
+            machine,
+        };
         home.program("bin/nono", "#!/bin/sh\necho nono 0.84.0\n");
         home
     }
@@ -62,7 +65,7 @@ impl Home {
             read: vec![self.path("bin")],
             sockets: vec![self.path("daemon.sock")],
             approval_socket: Some(self.path("approval.sock")),
-            denied: vec![self.path("keys")],
+            denied: vec![self.path("keys"), self.path("data/*/principal.key")],
             not_written: vec![self.path("config")],
         }
     }
@@ -233,6 +236,9 @@ fn a_profile_cannot_open_what_wf_denies() {
         ("allow", "~/conf*"),
         ("allow", "$NONO_CONFIG/profiles"),
         ("write_file", "~/bin/nono"),
+        // What is denied: whoever can move `keys` reads it where it is not.
+        ("allow", "~/keys"),
+        ("write", "~/data/w1"),
         ("unix_socket_dir_bind", "~/config"),
         // nono lets agents write the directory of a socket that is not there yet.
         ("unix_socket_bind", "~/new.sock"),
@@ -247,6 +253,17 @@ fn a_profile_cannot_open_what_wf_denies() {
         assert!(said.contains(&format!("filesystem.{key}")), "{said}");
         assert!(said.contains(path), "{said}");
     }
+}
+
+#[test]
+fn a_profile_may_open_what_is_next_to_what_wf_denies() {
+    let home = Home::new();
+    home.with(json!({"filesystem": {
+        "allow": ["$WORKDIR/target", "~/data/w1/cache", "~/keys-of-others"],
+        "read": ["~"],
+        "bypass_protection": ["~/.zshrc"],
+    }}))
+    .unwrap();
 }
 
 #[test]
@@ -535,6 +552,12 @@ fn a_hook_is_a_program_that_agents_cannot_write() {
 
     let said = refusal(home.with(hook("~/work/hook")));
     assert!(said.contains(&shown(&home.path("work/hook"))), "{said}");
+
+    let said = refusal(home.with(hook("$TMPDIR/hook")));
+    assert!(
+        said.contains(&shown(&home.path("agents-tmp/hook"))),
+        "{said}"
+    );
 
     let mut profile = hook("~/hooks/after");
     profile["filesystem"] = json!({"allow": ["~/hooks"]});

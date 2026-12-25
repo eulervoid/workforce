@@ -25,3 +25,4 @@ url = { version = "2", features = ["serde"] }
 
 [dev-dependencies]
 tempfile.workspace = true
+wf-core = { workspace = true, features = ["testing"] }

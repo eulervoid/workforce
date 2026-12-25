@@ -5964,6 +5964,7 @@ dependencies = [
  "wf-daemon",
  "wf-harness",
  "wf-net",
+ "wf-nono",
  "wf-scrub",
  "wf-store",
  "wf-vcs",
@@ -6031,6 +6032,7 @@ dependencies = [
  "wf-core",
  "wf-harness",
  "wf-net",
+ "wf-nono",
  "wf-scrub",
  "wf-store",
  "wf-vcs",
@@ -6085,6 +6087,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "url",
+ "wf-core",
 ]
 
 [[package]]
