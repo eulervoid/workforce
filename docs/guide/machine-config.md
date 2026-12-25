@@ -208,6 +208,12 @@ find a hole. It takes effect in sessions that start afterwards. On macOS it was 
 the only Macs nono supports it on; on Linux it was not tried with a GPU, and without one nothing
 starts with it.
 
+Agents cannot use UDP, so tests of a program that talks over QUIC, such as with iroh, fail in the
+sandbox. On macOS `local_udp=yes` in the script lets them use it on your localhost. Agents can then
+send UDP to every program that listens there, and see your network interfaces and routes; other
+machines stay out of reach. It takes effect in sessions that start afterwards. On Linux nono
+refuses all UDP, whatever the script says.
+
 Agents have a `TMPDIR` of their own, `/tmp/wf-agents-<uid>`. Tests connect to the Unix sockets they
 make there, but not to those of your programs.
 
