@@ -278,6 +278,11 @@ for the work at a comment. Both machines need to be online and have synced; a ma
 reached is said so, and the dashboard keeps the last diff it had, with its age. The answer is asked
 for when you look and is not stored or synced.
 
+`wf task checkout` needs the commits themselves, which arrive once the log names them, as when the
+agent comments or submits; until then it names the machine that has them. `wf session stop` works
+only on the machine of the session, which `wf session show` names; from elsewhere, `wf task cancel`
+stops the session after its current turn.
+
 ## Devices and members
 
 ```sh

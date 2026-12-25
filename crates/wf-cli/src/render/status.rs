@@ -146,6 +146,7 @@ pub fn session_choice(session: &SessionView) -> String {
 pub fn session(detail: &SessionDetail) -> String {
     let SessionDetail {
         session,
+        device,
         continues,
         because,
         scrubbed,
@@ -158,6 +159,7 @@ pub fn session(detail: &SessionDetail) -> String {
         session.title
     );
     let _ = writeln!(out, "  role     {}", session.role.name());
+    let _ = writeln!(out, "  machine  {device}");
     if let Some(model) = &session.model {
         let _ = writeln!(out, "  model    {model}");
     }
@@ -347,11 +349,13 @@ mod tests {
             assert!(session_choice(&view).contains(&format!("({label})")));
             let shown = session(&SessionDetail {
                 session: view,
+                device: "laptop".to_string(),
                 continues: None,
                 because: None,
                 scrubbed: None,
             });
             assert!(shown.contains(&format!("  status   {label}\n")), "{shown}");
+            assert!(shown.contains("  machine  laptop\n"), "{shown}");
             assert!(!shown.contains("scrubbed"), "{shown}");
         }
     }

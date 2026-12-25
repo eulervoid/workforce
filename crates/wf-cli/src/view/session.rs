@@ -186,6 +186,8 @@ impl Serialize for SessionView {
 pub struct SessionDetail {
     #[serde(flatten)]
     pub session: SessionView,
+    /// The name of the device it runs or ran on.
+    pub device: String,
     /// The session whose conversation this one goes on in; `None` when it opened a new one, or
     /// when that is not known on this machine.
     pub continues: Option<SessionId>,

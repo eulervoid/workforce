@@ -55,6 +55,7 @@ pub fn session(
                     session,
                     session_model(workspace)(id),
                 ),
+                device: state.device_name(session.device()),
                 continues: wf_daemon::session_continues(&transcripts(workspace), id),
                 because: why_ended(workspace, session)?,
                 scrubbed: scrubbed(workspace, id)?,
