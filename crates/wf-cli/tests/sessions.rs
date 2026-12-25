@@ -520,7 +520,7 @@ async fn start_daemon(
             socket: socket.clone(),
             network: Network::Direct,
             harnesses,
-            machine_config: Some(machine_config_of(&wf)),
+            machine_config: Some(machine_config_of(wf)),
             // A fresh copy of a binary is slow to start the first time on macOS, and the
             // fake agent runs `$WF_BIN`.
             wf_binary: None,
