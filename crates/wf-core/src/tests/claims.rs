@@ -283,6 +283,19 @@ fn after_a_sleep_a_device_counts_as_heard_once_it_is_heard_again() {
 }
 
 #[test]
+fn a_sleep_breaks_off_the_listening_once_and_a_short_pause_does_not() {
+    let (fixture, _, _) = with_task();
+    let mut listener = listened_for_ten_minutes(fixture.devices[1].key());
+    assert_eq!(listener.breaks(110 * MINUTE_MS + 30_000), 0);
+    let woke = 170 * MINUTE_MS;
+    // Whatever notes first that the daemon listens again.
+    listener.hear(fixture.devices[1].key(), woke);
+    assert_eq!(listener.breaks(woke), 1);
+    assert_eq!(listener.breaks(woke + 10_000), 1);
+    assert_eq!(listener.breaks(50 * MINUTE_MS), 2, "the clock was set back");
+}
+
+#[test]
 fn a_daemon_that_wakes_takes_over_a_session_only_after_a_lease() {
     let (fixture, mut state, task) = with_task();
     let (asking, other) = (fixture.devices[0].key(), fixture.devices[1].key());

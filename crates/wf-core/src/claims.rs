@@ -56,6 +56,8 @@ pub struct Listener {
     presence: Presence,
     /// Up to when the daemon is known to have listened, in milliseconds since the epoch.
     listened_until_ms: u64,
+    /// How often its listening broke off so far.
+    breaks: u64,
 }
 
 impl Listener {
@@ -64,6 +66,7 @@ impl Listener {
         Self {
             presence: Presence::new(now_ms, []),
             listened_until_ms: now_ms,
+            breaks: 0,
         }
     }
 
@@ -73,6 +76,7 @@ impl Listener {
         let moved_ms = now_ms.abs_diff(self.listened_until_ms);
         if u128::from(moved_ms) > LONGEST_PAUSE.as_millis() {
             self.presence.listening_since_ms = now_ms;
+            self.breaks += 1;
             // Of a clock that was set back, no device was heard from later than now.
             for heard_ms in self.presence.heard_ms.values_mut() {
                 *heard_ms = now_ms.min(*heard_ms);
@@ -99,6 +103,13 @@ impl Listener {
     pub fn presence(&mut self, now_ms: u64) -> Presence {
         self.listen(now_ms);
         self.presence.clone()
+    }
+
+    /// How often the listening of the daemon broke off up to `now_ms`, as over a sleep of its
+    /// machine. When that grew, the others may have done things since that it has not heard of.
+    pub fn breaks(&mut self, now_ms: u64) -> u64 {
+        self.listen(now_ms);
+        self.breaks
     }
 
     /// Has the daemon have listened since `by_ms` earlier, and heard what it heard that much
