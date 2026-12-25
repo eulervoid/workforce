@@ -2,7 +2,7 @@
 
 An agent is a worker you define once: a harness (the program that runs the model), a model, what it
 can do, which kinds of work it takes, and how much it may do on its own. It is yours: `@ada/grace` is
-the agent `grace` of the principal `@ada`. A **session** is one run of an agent on one item.
+the agent `grace` of the principal `@ada`. A **session** is one run of an agent on one task.
 
 ## Harnesses
 
@@ -41,7 +41,7 @@ with `wf agent edit`.
 |---|---|
 | `--harness` | `claude-code`, `opencode`, `codex` or `gemini-cli` |
 | `--model` | the model, as `wf harness models` lists it; left out, the harness's own choice |
-| `--capability` | what it can do, matched against what items and review steps require, such as `rust`, `review` or `strong-model`; repeat for several |
+| `--capability` | what it can do, matched against what tasks and review steps require, such as `rust`, `review` or `strong-model`; repeat for several |
 | `--role` | the kinds of session the daemon starts it for: `work`, `review`, `supervise` (answer blockers) or `diagnose` (say why work failed); repeat for several. `work`, `review` and `diagnose` when left out |
 | `--instructions` | what it is told in every brief, such as how strictly to review |
 
@@ -49,7 +49,7 @@ Its autonomy:
 
 | Flag | Default | Says |
 |---|---|---|
-| `--start` | `manual` | `auto` lets the daemon start it on ready items; `manual` runs it only through `wf session start` |
+| `--start` | `manual` | `auto` lets the daemon start it on ready tasks; `manual` runs it only through `wf session start` |
 | `--permissions` | `allow` | `allow`, `ask` or `deny` what its sessions ask permission for; see [permissions.md](permissions.md) |
 | `--nudges` | `3` | how many turns in a row without a commit are answered with a nudge to go on; the next one releases the session |
 | `--park-timeout` | `2h` | how long a session may wait for an answer to a blocker |
@@ -120,18 +120,18 @@ wf device edit --max-sessions 3 --agent coder=1 --agent reviewer=1 --agent super
 wf task add --title "Parse durations in policy" --review standard
 ```
 
-* **Workers** are agents with the role `work`. They take items whose `requires` their capabilities (and
+* **Workers** are agents with the role `work`. They take tasks whose `requires` their capabilities (and
   the machine's hardware) meet.
 * **Reviewers** are agents with the role `review` whose capabilities meet a review step's `requires`. A reviewer never
-  reviews an item it worked on. When a review level has steps that run at once, the daemon starts
+  reviews a task it worked on. When a review level has steps that run at once, the daemon starts
   a session of a different agent for each, told the step's name and instructions in its brief.
 * **Supervisors** are agents with the role `supervise`. When an agent asks a question with a blocker
-  that mentions no one, a supervisor that never worked on the item gets it, with the item's history.
+  that mentions no one, a supervisor that never worked on the task gets it, with the task's history.
   It answers, or escalates the question to you. Without a supervisor, questions come to you.
 
 When the daemon has a free slot for an agent with `--start auto`, it starts, in this order: a review
 the agent can take, a blocker to supervise, work to diagnose, then
-the first ready item, each only if the agent has the role for it. A blocker that mentions an agent goes
+the first ready task, each only if the agent has the role for it. A blocker that mentions an agent goes
 to that agent whatever its roles, and `wf session start` starts any agent by hand.
 
 ## Where agents run
@@ -141,7 +141,7 @@ Each machine says how many sessions it runs at once, and of which agents:
 ```sh
 wf device edit --max-sessions 3                  # at most 3 sessions on this machine
 wf device edit --agent coder=2 --agent reviewer=1   # replaces the list: these agents, this many each
-wf device edit --hardware gpu                    # items that require `gpu` can run here
+wf device edit --hardware gpu                    # tasks that require `gpu` can run here
 ```
 
 To change how many sessions of one agent this machine runs and leave the others as they are, pick
@@ -154,8 +154,8 @@ An agent added with `--start auto`, or changed from `manual` to `auto`, is added
 one session, unless the machine lists it already. Other edits leave where it runs as it is: an agent
 you took off this machine stays off it until you list it again. A machine runs one session at a time unless you raise
 `--max-sessions`; parked sessions count. `wf status` flags an agent that starts on its own
-but that no machine runs, and when items are ready but the machines that run the agent are gone, it
-names them and the command that has this machine run it too. An agent may run on several machines; which of them takes an item is
+but that no machine runs, and when tasks are ready but the machines that run the agent are gone, it
+names them and the command that has this machine run it too. An agent may run on several machines; which of them takes a task is
 in [machines.md](machines.md#adding-a-machine).
 
 ## Running a session by hand
@@ -163,7 +163,7 @@ in [machines.md](machines.md#adding-a-machine).
 ```sh
 wf session start k3f7 --agent grace          # needs the daemon
 wf session start k3f7 --watch                # and follow the transcript
-wf session start k3f7 --agent ada --step security   # review the step `security` of an item in review
+wf session start k3f7 --agent ada --step security   # review the step `security` of a task in review
 ```
 
 ```
@@ -175,7 +175,7 @@ Without `--agent`, the policy's `default_agent` is used (see [policy.md](policy.
 takes the `--full` and `--raw` of `wf session watch`.
 
 ```sh
-wf session stop s4k2 --note "wrong crate"    # stop it, and hold its item with a blocker
+wf session stop s4k2 --note "wrong crate"    # stop it, and hold its task with a blocker
 ```
 
 ```
@@ -183,20 +183,20 @@ stopped session s4k2ab; blocker q4tz holds #k3f7ab
 `wf comment k3f7ab "..." --resolve q4tz` lets work on it go on
 ```
 
-The item stays held until you resolve the blocker, so nothing starts again on what you stopped: not
+The task stays held until you resolve the blocker, so nothing starts again on what you stopped: not
 the work, nor a review step, a supervisor or a diagnosis. The blocker is yours and waits in your
 inbox; no supervisor answers it. The comment that resolves it is in the brief of the next session, so
 say there what to do differently. `--note` says why you stopped it, and may be left out. A session
-whose item you moved on already, such as to done or back to draft, leaves no blocker.
+whose task you moved on already, such as to done or back to draft, leaves no blocker.
 
 ## Pausing work
 
-A hold pauses work without touching any item: while it stands, no daemon starts a session in any
+A hold pauses work without touching any task: while it stands, no daemon starts a session in any
 role or wakes a parked one where it covers. Sessions that run go on until they end, approved work
 still merges, and `wf session start` by hand still starts one.
 
 ```sh
-wf hold --note "cutting the release"     # every machine; open items read `held`
+wf hold --note "cutting the release"     # every machine; open tasks read `held`
 wf hold --device                         # only this machine; others go on
 wf hold --device laptop                  # another machine of yours, by name or key
 wf hold --stop                           # also stop the sessions of this machine
@@ -204,7 +204,7 @@ wf resume                                # lift every hold on the workforce
 wf resume --device                       # lift every hold on this machine
 ```
 
-`--stop` leaves no blockers: the hold keeps the items, and they go on after `wf resume`.
+`--stop` leaves no blockers: the hold keeps the tasks, and they go on after `wf resume`.
 
 Any member holds the workforce; only its principal holds a machine. Several holds can stand at
 once, and work goes on once the last is lifted. `wf status` and a line above the dashboard's tabs
@@ -212,24 +212,24 @@ say which stand, by whom, since when and why.
 
 ## What happens in a session
 
-The daemon creates a repository of the agent's own for the item and starts the agent there, on the
-branch `wf/<item>` at the tip of the target. It lives outside your checkout, under
+The daemon creates a repository of the agent's own for the task and starts the agent there, on the
+branch `wf/<task>` at the tip of the target. It lives outside your checkout, under
 `~/.local/share/workforce/<workforce id>/repos/`, and reads the objects of wf's own repository
 (`~/.local/share/workforce/<workforce id>/git`, see [review-and-merge.md](review-and-merge.md#the-merge))
-without being able to change it at all; `wf task path <item>` prints it. The daemon copies the agent's
-commits into wf's repository, on the branch `wf/<item>`, every few seconds while it works and when its
+without being able to change it at all; `wf task path <task>` prints it. The daemon copies the agent's
+commits into wf's repository, on the branch `wf/<task>`, every few seconds while it works and when its
 turn or session ends.
-`wf task checkout <item>` fetches them into your checkout.
-Every session on the item continues the same repository, so the next one picks up where the last one
+`wf task checkout <task>` fetches them into your checkout.
+Every session on the task continues the same repository, so the next one picks up where the last one
 stopped. `wf work submit` rebases the work onto the target first; when that stops at a conflict, the
 agent resolves the files and submits again.
 
-The agent gets a **brief**: the item, its steps, open change requests, what was said before, and how to
+The agent gets a **brief**: the task, its steps, open change requests, what was said before, and how to
 report. It works, commits, and reports with `wf comment`, ticking steps as it goes. When the policy has
 checks, the brief tells it to build and run the tests near its change and leave the whole suite to
 its submission, which runs the checks in its sandbox; a reviewer is told they passed. It asks a question
 with a blocker (`wf comment <id> "..." --block`) and parks until it is answered. What it notices
-beside its item, such as a flaky test, a wrong doc or a bug on the way, it writes down as a draft
+beside its task, such as a flaky test, a wrong doc or a bug on the way, it writes down as a draft
 task (`wf task add --draft`) rather than fixing it on the side; a reviewer does the same with a
 follow-up that should not hold the work back, and lists the drafts in its approval. Drafts start
 nothing: each waits in `wf inbox` as `draft` until you release it (`wf task open`), edit it, comment
@@ -239,20 +239,20 @@ The agent ends its session with one of:
 
 * `wf work submit --note "..."`: the work is done. With checks in the policy the daemon runs them
   first, while the session waits: what fails is the agent's next prompt, and when they pass the work
-  goes to review, or is merged right away if the item's review level has no steps. When the policy
+  goes to review, or is merged right away if the task's review level has no steps. When the policy
   squashes, the agent adds `--message "..."`, the message of the one commit, and so it does for the
-  text of a [pull request that does not name its item](origin.md#what-a-pull-request-shows); when the policy leaves
-  items or agents out of the history, commits that name one are refused until the agent rewords them
+  text of a [pull request that does not name its task](origin.md#what-a-pull-request-shows); when the policy leaves
+  tasks or agents out of the history, commits that name one are refused until the agent rewords them
   (see [What the history shows](policy.md#what-the-history-shows)).
-* `wf work release --note "..."`: it gives up; the item goes back to open, and its recovery level
+* `wf work release --note "..."`: it gives up; the task goes back to open, and its recovery level
   says what happens next.
 
 A session also ends when it runs out of nudges or time. Agents commit as themselves (`@ada/grace`),
 unless the policy has them commit as you, and unsigned; see [machine-config.md](machine-config.md#commits-and-signatures).
 
 What you write for a live session reaches it while it works, or with its next prompt if its harness
-speaks only ACP v1 or the session is parked: a comment on its item, a mention of it or its agent
-elsewhere, and an edit of the item's body (as who edited it and the body as it is now). It never
+speaks only ACP v1 or the session is parked: a comment on its task, a mention of it or its agent
+elsewhere, and an edit of the task's body (as who edited it and the body as it is now). It never
 interrupts what the agent does: the agent reads it at its next opportunity, such as between two tool
 calls. Nothing you write is lost on a session that submits: `wf work submit` is refused while
 something is untold and prints it, and when the checks pass the session is prompted with what came

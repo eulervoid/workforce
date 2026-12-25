@@ -45,7 +45,7 @@ can run in parallel, need a different review level or different capabilities.
 `wf task edit <task>` changes a task, in the editor or with the same flags (`--add-label`,
 `--remove-requires`, `--review default`, `--no-target` and so on).
 
-Tasks, like every item, are named by the start of their id, as `#k3f7ab` (`k3f7` is enough while it
+Tasks, like bundles, are named by the start of their id, as `#k3f7ab` (`k3f7` is enough while it
 is unique). Most commands that take one offer a picker at a terminal when you leave it out; `wf task
 check`, `wf inbox read` and `wf mentions read` need it.
 

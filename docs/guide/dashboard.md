@@ -59,23 +59,23 @@ Piped, plain `wf` prints the help instead; `wf log --follow` prints the event st
 **The Now tab** has these sections, each only while there is something in it:
 
 * **Waiting on you**: permission requests (`?`), blockers (`⧗`), reviews (`◎`), pull requests that wait
-  for you at the origin (`⇡`), drafts and other notices about an item (`•`), and what is wrong with the
+  for you at the origin (`⇡`), drafts and other notices about a task (`•`), and what is wrong with the
   machine or a target (`!`).
 * **Mentions** (`@`): comments that mention you, which you have neither answered nor marked read. They
   are information, not something that holds work up.
 * **Working**: live sessions (`◆`) and parked ones (`◇`), each with what it is doing right now and how
   much of its context it has used. One on another machine shows which machine that is.
-* **Merge checks**: approved work on its way into the target branch. Each item shows the check that
-  runs on its merge and for how long, or the item it waits behind. A check that failed there runs
-  again on the target alone, to tell whose fault it is. `enter` opens the item, which says the same on
-  its `merging:` line. An item leaves the section once it is merged, or once a failing check sent it
+* **Merge checks**: approved work on its way into the target branch. Each task shows the check that
+  runs on its merge and for how long, or the task it waits behind. A check that failed there runs
+  again on the target alone, to tell whose fault it is. `enter` opens the task, which says the same on
+  its `merging:` line. A task leaves the section once it is merged, or once a failing check sent it
   back with a change request.
-* **At origin**: in merge mode `origin`, the approved items whose pull request is open, with its URL and
+* **At origin**: in merge mode `origin`, the approved tasks whose pull request is open, with its URL and
   what it waits for, as far as GitHub says (a required review, a failing check). `b` opens it in the
   browser.
 * **Waiting for commits**: commits the log names that have not arrived from another machine yet; what
   needs them starts once they have.
-* **Needs attention**: the flags of `wf status`, such as stranded items.
+* **Needs attention**: the flags of `wf status`, such as stranded tasks.
 * **Devices**: with several machines, when each was last heard from, and `gone` once its lease ran out.
 
 **The Tasks tab** groups the live tasks by state, bundle or priority, and sorts them by priority,
@@ -101,10 +101,10 @@ on you, such as `a allow` or `R review`. A window too narrow for all of them say
 out, `… 5 more`; `?` lists every key.
 
 Each tab is a list with a detail. From 120 columns the detail sits right of the list and follows the
-selection; narrower, `enter` opens it and `esc` goes back. An item's detail shows its body, steps,
+selection; narrower, `enter` opens it and `esc` goes back. A task's detail shows its body, steps,
 comments and history; a session's detail is its live transcript, fetched from the machine it runs
 on when that is another one, yours or another member's; one further right is the diff of the
-item's work, as `wf task diff` computes it, against the target or, once merged, as its merge brought
+task's work, as `wf task diff` computes it, against the target or, once merged, as its merge brought
 it in: a header for each file with what it adds and removes, then its hunks, each line with its
 numbers before and after.
 
@@ -118,13 +118,13 @@ A session's transcript is fetched from its machine the same way, every second wh
 The daemon keeps a copy of it. When the machine cannot be reached, a line under the transcript says
 so, and what was fetched before stays on screen.
 
-While an agent works on the item on this machine, the diff follows what it has committed, as the
+While an agent works on the task on this machine, the diff follows what it has committed, as the
 daemon copies its commits into wf's repository within seconds. The daemon also keeps a
 snapshot of the agent's files, committed or not, at the end of each run of tool calls (when the
 agent writes again after them, and after every 50 calls without a word), after each of its comments,
 at the end of each turn and when its session ends, also when it is stopped, runs out of time or
 fails, in `snapshots/` of the workforce's data, without running anything of the agent's repository's
-own git config. The snapshots stay after the item is merged, as long as its transcripts. Under the committed part, the diff shows the uncommitted one: the latest snapshot
+own git config. The snapshots stay after the task is merged, as long as its transcripts. Under the committed part, the diff shows the uncommitted one: the latest snapshot
 against the head. Only the committed part takes comments on lines: the uncommitted lines are not in
 any commit to anchor to, and `c` and `r` do nothing on them. `p` shows the committed part through
 git.
@@ -140,8 +140,8 @@ explains what it still knows; it is abridged as long output is, and `enter` open
 agent sends, such as that a usage limit is reached, shows with its severity (`info`, `warning`,
 `error`, or the agent's own word). Only agents that report these, as some do in ACP v2, have them.
 
-The work at a comment shows the files as they were when it was written: `w` on an item picks one of
-its comments that show work, the newest first, and in the item's detail the id of such a comment is a
+The work at a comment shows the files as they were when it was written: `w` on a task picks one of
+its comments that show work, the newest first, and in the task's detail the id of such a comment is a
 link to it. A comment by the agent's work session shows its files then; an answer to a blocker shows
 them as the session parked on it, which is what the one answering saw. It is read from the machine
 the session ran on, and only read: the lines take no comments. When that machine cannot be reached
@@ -163,7 +163,7 @@ once with the mismatch.
 
 ### Keys
 
-`?` shows them all. The keys that act work on the selected entry of the Now tab, or on the item or
+`?` shows them all. The keys that act work on the selected entry of the Now tab, or on the task or
 session that is open.
 
 | Key | Does |
@@ -171,49 +171,49 @@ session that is open.
 | `1`–`4`, `tab`, `shift-tab` | switch tabs |
 | `j`/`k`, `↓`/`↑`, `g`/`G` | move, top, end (and follow a log or transcript) |
 | `pgup`/`pgdn`, `space` | a page up, down |
-| `enter`, `l`, `→` | open; on an item, its session, or its diff without one. On a session, `l` and `→` open the diff of its item, and `enter` opens or closes the entry under the cursor |
+| `enter`, `l`, `→` | open; on a task, its session, or its diff without one. On a session, `l` and `→` open the diff of its task, and `enter` opens or closes the entry under the cursor |
 | `esc`, `h`, `←` | go back |
 | `ctrl+o` | back to where you followed a link |
 | `ctrl+h`, `ctrl+l` | scroll the first table on screen that is wider than its view to the left, right; see [Wide tables](#wide-tables) |
 | `H`, `L` (or `shift ←/→`) | only the list, both, or only the detail, in a wide window |
-| `a` / `d` | allow / deny a permission request. `a` opens a request that is not on screen in full, at the top of its item, and allows it from there; `d` denies at once on its row of the Now tab |
+| `a` / `d` | allow / deny a permission request. `a` opens a request that is not on screen in full, at the top of its task, and allows it from there; `d` denies at once on its row of the Now tab |
 | `r` / `R` | answer a blocker in the footer / in `$EDITOR` |
-| `M` | on a draft (a task or a bundle) or a mention of the Now tab: mark it read, as `wf inbox read` does: seen, not now. A draft leaves **Waiting on you** for good and stays a draft; the mentions on the item are marked up to the newest listed, and one written later still shows. On a draft with mentions, it marks both. Opening the item marks nothing |
+| `M` | on a draft (a task or a bundle) or a mention of the Now tab: mark it read, as `wf inbox read` does: seen, not now. A draft leaves **Waiting on you** for good and stays a draft; the mentions on it are marked up to the newest listed, and one written later still shows. On a draft with mentions, it marks both. Opening it marks nothing |
 | `v` | review: then `a` approves, `r` writes change requests in `$EDITOR`, `D` opens the diff |
-| `D` | open the diff of the item |
-| `w` | the work at a comment: pick one of the item's comments, and see its files as they were then |
-| `b` | in merge mode `origin`: open the item's pull request in the browser, while it is open at the origin |
-| `t` | on an item whose approved work this machine could not merge: try the merge now, as after you unlocked the signing key, instead of when the entry says it is tried again. The key shows in the footer only on such an item, and not while its merge is being tried |
+| `D` | open the diff of the task |
+| `w` | the work at a comment: pick one of the task's comments, and see its files as they were then |
+| `b` | in merge mode `origin`: open the task's pull request in the browser, while it is open at the origin |
+| `t` | on a task whose approved work this machine could not merge: try the merge now, as after you unlocked the signing key, instead of when the entry says it is tried again. The key shows in the footer only on such a task, and not while its merge is being tried |
 | `]` / `[`, `enter` | in the diff: the next, previous file; fold a file to its header, or unfold it |
 | `v`, then `j`/`k` | in the diff: select lines, as in vim's visual line mode, within one hunk; `esc` ends the selection |
 | `c` / `r` | in the diff: comment on the selected lines, or the line of the cursor, or request a change to them |
 | `e` / `d` | in the diff, on a comment of the review being written: edit it, drop it |
 | `R` | in the diff: review, as `v` does elsewhere, sending the comments written on lines with the verdict |
 | `p` | in the diff: show it through git instead, with your pager and diff config, such as delta |
-| `s` | start a session on the item (pick the agent), or release a draft |
-| `x` | stop the session: asks why, which may stay empty; `enter` stops it, `esc` does not. A blocker then holds its item until you answer it with `r` |
-| `m` / `p` | move the item to another state / set its priority (pick it) |
-| `c` | comment on the item |
-| `e` | edit the item in `$EDITOR`; on an agent of yours, on its row of the Agents tab or in its detail: [edit the agent](#agents-in-the-editor) |
-| `E` | on an agent of yours: [its edit menu](#the-edit-menu-of-an-agent). Elsewhere the edit menu of the item: state, priority, review, recovery, labels, requirements, bundle, and the text. Pick with `j`/`k` and `enter`, or `1`–`9`. For labels and requirements, type to search; `enter` marks or creates what you typed, and with nothing typed applies; `esc` drops the changes. Dependencies are not in it: `wf task link` changes them |
-| `A` | archive the item, once it is done or cancelled; the footer says that `wf task unarchive` brings it back |
-| `i` | on a session or a diff: open its item |
+| `s` | start a session on the task (pick the agent), or release a draft |
+| `x` | stop the session: asks why, which may stay empty; `enter` stops it, `esc` does not. A blocker then holds its task until you answer it with `r` |
+| `m` / `p` | move the task to another state / set its priority (pick it) |
+| `c` | comment on the task |
+| `e` | edit the task in `$EDITOR`; on an agent of yours, on its row of the Agents tab or in its detail: [edit the agent](#agents-in-the-editor) |
+| `E` | on an agent of yours: [its edit menu](#the-edit-menu-of-an-agent). Elsewhere the edit menu of the task: state, priority, review, recovery, labels, requirements, bundle, and the text. Pick with `j`/`k` and `enter`, or `1`–`9`. For labels and requirements, type to search; `enter` marks or creates what you typed, and with nothing typed applies; `esc` drops the changes. Dependencies are not in it: `wf task link` changes them |
+| `A` | archive the task, once it is done or cancelled; the footer says that `wf task unarchive` brings it back |
+| `i` | on a session or a diff: open its task |
 | `f` | on a session: the full transcript, without the abridged tool output |
-| `o` / `O` / `F` / `/` | on the Tasks tab: grouping, order, readiness filter (ready, blocked, stranded), search the items as you type: every word in the title, or the start of an id (`#` optional); start with `//` to search the full text, the title, body and comments, as `wf task search` does. The footer shows `/` or `//` before the words, and while you type, what is searched; `esc` clears |
+| `o` / `O` / `F` / `/` | on the Tasks tab: grouping, order, readiness filter (ready, blocked, stranded), search the tasks as you type: every word in the title, or the start of an id (`#` optional); start with `//` to search the full text, the title, body and comments, as `wf task search` does. The footer shows `/` or `//` before the words, and while you type, what is searched; `esc` clears |
 | `.` | on the Tasks tab: hide the finished tasks (`done`, `cancelled`), or show them again; the list header says `finished hidden` while they are |
 | `B` | on the Tasks tab: show the bundles of the tasks by title, then by id, then hide them again, as they are at first. A list narrower than 90 columns, as beside a detail, has no room for titles: it shows ids in their place, and `B` shows or hides them. Does nothing while grouped by bundle |
-| `space`, `J` / `K` (or `shift ↑/↓`) | on the Tasks tab: mark the item under the cursor, or every item passed over; see [Changing several items](#changing-several-items) |
+| `space`, `J` / `K` (or `shift ↑/↓`) | on the Tasks tab: mark the task under the cursor, or every task passed over; see [Changing several tasks](#changing-several-tasks) |
 | `/` | on the Log tab: filter the events |
-| `n` | on a session that ended: the session its item went on in. On the Agents tab: write [a new agent](#agents-in-the-editor) in `$EDITOR`. From another list: write a new task there; on a bundle, or on one of its tasks, while grouped by bundle, the draft starts with `bundle = "…"` |
+| `n` | on a session that ended: the session its task went on in. On the Agents tab: write [a new agent](#agents-in-the-editor) in `$EDITOR`. From another list: write a new task there; on a bundle, or on one of its tasks, while grouped by bundle, the draft starts with `bundle = "…"` |
 | `ctrl+g` | carry the comment or answer you are typing to `$EDITOR` |
 | `q`, `ctrl+c` | quit; asks first when drafts of a review or a text not sent would be lost. A second `ctrl+c` quits |
 
 Answering a blocker posts a comment that resolves it. Requesting changes in a review writes one change
-request per line you write, then the verdict; the item goes back to the agent.
+request per line you write, then the verdict; the task goes back to the agent.
 
 While you write a comment, an answer, a comment on lines or why you stop a session, the wheel still
 scrolls the detail above, so you can read again what you are answering; clicks do nothing until the
-footer closes. `esc` keeps what you typed: the next time you write the same (on the same item,
+footer closes. `esc` keeps what you typed: the next time you write the same (on the same task,
 blocker or lines), `↑` in the empty footer brings it back, as a shell brings back the last command.
 A text that could not be sent is kept the same way, also one written in `$EDITOR`. When it is an edit
 of a task or a bundle, saving it later applies only what you edited, so what was changed elsewhere
@@ -293,30 +293,30 @@ Some terminals send `ctrl+h` for backspace; there backspace also scrolls a table
 no text is being typed. A multiplexer that uses `ctrl+h` and `ctrl+l` to switch panes keeps them for
 itself, and the wheel remains.
 
-### Changing several items
+### Changing several tasks
 
-On the Tasks tab, `space` marks the item under the cursor, and `J` / `K` (or `shift ↑/↓`) mark the
-items from where they started to the cursor, as a selection in a text editor: going back unmarks
-again what they marked, and what was marked before stays. While items are marked, the marked rows are highlighted and the cursor has a
+On the Tasks tab, `space` marks the task under the cursor, and `J` / `K` (or `shift ↑/↓`) mark the
+tasks from where they started to the cursor, as a selection in a text editor: going back unmarks
+again what they marked, and what was marked before stays. While tasks are marked, the marked rows are highlighted and the cursor has a
 wider bar, on a dimmer blue when it is not marked; `j`/`k` move it without marking, `space` marks or
-unmarks the item under it, and the list header says how many are marked. A marked item that leaves
-the list, by a filter, by `.` or because it was archived, is unmarked, so nothing changes an item you cannot
+unmarks the task under it, and the list header says how many are marked. A marked task that leaves
+the list, by a filter, by `.` or because it was archived, is unmarked, so nothing changes a task you cannot
 see.
 
-`m`, `p`, `E` and `A` then change every marked item: the choice offers what any of them can take, and an
-item that cannot take what you pick (a session holds it, or it is there already) is skipped. When
-none can, the footer says so as an error and the marks stay. In the labels and requirements, `[-]` marks a value some of the items
-have; each item gets only what you put on or took off. Every item gets its own event, and the footer
+`m`, `p`, `E` and `A` then change every marked task: the choice offers what any of them can take, and a
+task that cannot take what you pick (a session holds it, or it is there already) is skipped. When
+none can, the footer says so as an error and the marks stay. In the labels and requirements, `[-]` marks a value some of the tasks
+have; each task gets only what you put on or took off. Every task gets its own event, and the footer
 sums it up: `moved 3 to done; skipped #k3f7ab (held by a session)`. The marks go once it ran; `esc`
-clears them before it clears the filter. The keys that act on one item, such as `e`, `c` or `s`,
-are refused while items are marked; `enter` still opens the item under the cursor.
+clears them before it clears the filter. The keys that act on one task, such as `e`, `c` or `s`,
+are refused while tasks are marked; `enter` still opens the task under the cursor.
 
 ### Comments on lines
 
 In the diff, select lines with `v` and `j`/`k` or a drag, then `c` comments on them and `r` requests a
 change to them; without a selection, they are about the line of the cursor. While the work waits for
 your review, what you write is a draft of the review: it shows under its lines, `e` edits it and `d`
-drops it, and the verdict (`R`, or `v` on the item) sends them all with it, so the agent gets one
+drops it, and the verdict (`R`, or `v` on the task) sends them all with it, so the agent gets one
 review. Change requests on lines take the place of the ones written in `$EDITOR`; approving is refused
 while there are some. With no review waiting, a comment on lines is posted at once.
 
@@ -331,12 +331,12 @@ The wheel scrolls what is under the pointer, also while you write in the footer;
 a [table too wide](#wide-tables) for its view. A click picks a tab
 or an entry, and a second click opens it. `#id`, `@you/agent`, sessions and commits are links. A
 link opens in place of the detail it is in, so the breadcrumb at the top of a detail shows only the
-way along `l`: item, session, diff. `esc` goes back along that way and `ctrl+o` back to where the link
+way along `l`: task, session, diff. `esc` goes back along that way and `ctrl+o` back to where the link
 was followed. The footer's key hints and the breadcrumb are clickable too. Allowing a request by click
 needs a second click on it within three seconds; denying acts at once. In the diff, a click moves the
 cursor and a drag selects lines.
 
-A drag over the text of an item, an agent, a flag or a transcript selects it, and letting go copies
+A drag over the text of a task, an agent, a flag or a transcript selects it, and letting go copies
 it to the clipboard; the footer says how much. A click without a drag stays a click, so a drag that
 starts on a link selects the link rather than following it. What is copied is the text as shown, but
 a line broken at the edge of the pane, such as a long command in a code block, is copied in one piece.
@@ -351,19 +351,19 @@ dragging: Option in Terminal.app and iTerm2, Shift elsewhere.
 
 ### Warnings
 
-When the daemon moves an item from review back to open, as it does when approved work conflicts with
+When the daemon moves a task from review back to open, as it does when approved work conflicts with
 the target, the dashboard warns in yellow at the bottom right, on the line above the key hints:
 
 ```
 ⚠ #wjgenw back to open: merging into main conflicts in README.md
 ```
 
-A click opens the item. The warning stays until you press a key or open the item; several at once show
+A click opens the task. The warning stays until you press a key or open the task; several at once show
 the latest with ` · 2 more`. A tip under the pointer takes its place while it is hovered. Moves from
 before the dashboard started do not warn.
 
 As it refreshes, the dashboard fast-forwards your checkout's `main` to the work merged in wf's
-repository, and when it starts or opens an item it pushes the commits of yours that wf's lacks; the
+repository, and when it starts or opens a task it pushes the commits of yours that wf's lacks; the
 line of what it did says so, `main: pushed 2 commits to wf`. What it cannot do the header says beside
 the name: `⚠ main 3 ahead of wf: git push wf main`, how to rebase when the two have diverged, or a
 dimmed `main 2 behind wf: git switch main && git pull` when uncommitted changes keep `main` from moving. It does the same
@@ -394,10 +394,10 @@ The `WHAT` column says what to do. The kinds:
 | Kind | What waits | How to answer |
 |---|---|---|
 | `blocker` | a question or a wait that someone has to resolve | `wf comment <id> "<answer>" --resolve <comment>` |
-| `principal_review` | your step of a review, or a review that reached its round limit | `wf task diff <item>`, then `wf review <item> --approve` or `--request-changes` |
-| `recovery` | sessions that did not finish, and the item's recovery level leaves it to you | comment with what to do differently, or `wf session start <item>` |
-| `mention` | a comment that mentions you | `wf comment <id> "<answer>"`, or anything else you do to the item; `wf inbox read <id>` when there is nothing to do |
-| `draft` | a draft task an agent wrote down beside its item, or a bundle it drafted | `wf task open <item>` to release it, edit or comment on it, or `wf task cancel <item>`; for a bundle `wf bundle open` or `wf bundle cancel`; `wf inbox read <id>` to keep it as a draft for later |
+| `principal_review` | your step of a review, or a review that reached its round limit | `wf task diff <task>`, then `wf review <task> --approve` or `--request-changes` |
+| `recovery` | sessions that did not finish, and the task's recovery level leaves it to you | comment with what to do differently, or `wf session start <task>` |
+| `mention` | a comment that mentions you | `wf comment <id> "<answer>"`, or anything else you do to the task or bundle; `wf inbox read <id>` when there is nothing to do |
+| `draft` | a draft task an agent wrote down beside its task, or a bundle it drafted | `wf task open <task>` to release it, edit or comment on it, or `wf task cancel <task>`; for a bundle `wf bundle open` or `wf bundle cancel`; `wf inbox read <id>` to keep it as a draft for later |
 | `permission` | an agent waits for an answer | `wf session allow <session>` or `wf session deny <session>` |
 | `cannot_merge` | approved work this machine tried to merge and could not, as git or a signing key refused it | fix what the entry says fails; it is tried again by itself, or at once with `t` in the dashboard |
 | `machine_fault` | something wrong with this machine keeps work from going on: a full disk, a harness whose login lapsed or that cannot be reached, a machine config that cannot be read, a sandbox that is not set up or does not work, a git config without the address agents commit with, an origin or forge that cannot be reached | what the entry says, on this machine |
@@ -408,7 +408,7 @@ The `WHAT` column says what to do. The kinds:
 | `at_origin` | in merge mode `origin`, a pull request that waits for you at the origin | review or merge it there |
 
 `wf inbox read <id>...` marks drafts and mentions read, on all your machines: they leave the inbox,
-and a draft stays a draft (`wf task list --state draft`, `wf bundle list`). It fails for an item with neither waiting.
+and a draft stays a draft (`wf task list --state draft`, `wf bundle list`). It fails for a task or bundle with neither waiting.
 `wf mentions read <id> --up-to <comment>` marks only the mentions up to a comment.
 
 A bundle an agent drafted is one entry, also for the draft tasks the agent put in it. They wait by
@@ -431,7 +431,7 @@ events: 1,274  heads: 1  pending: 0  agents: 4
 devices: namioka (this)
 daemon: running
 sessions: 2 live, 0 parked
-items: 6 ready, 2 in review, 1 merging, 3 archived
+tasks: 6 ready, 2 in review, 1 merging, 3 archived
 waiting on you: 2
 next: 2 waiting on you: `wf inbox`
 ```
@@ -455,7 +455,7 @@ command that fixes it: `git push wf main` when yours has commits agents cannot s
 event as it arrives, one line per thing it did under the date of its day, until you interrupt it.
 `--follow` needs the daemon. `wf log <id>` keeps only the events of one task or bundle, also with `--follow`. With `--json`, `--follow` prints one JSON object per line.
 
-With `--json`, each event names its item and the item's title. A review carries its `outcome`: the
+With `--json`, each event names the task or bundle it is about (`item`) and its title. A review carries its `outcome`: the
 commit it judged, the verdict and the comment that says why. A session's end carries the reason it
 ended, the commit it submitted and its note.
 
@@ -465,8 +465,8 @@ ended, the commit it submitted and its note.
 agents:
 
 ```
-  this week   43 done · 33m start to done · $3.39 an item · 1 done item of unknown cost
-  quality     2 of 60 attempts failed · 9 of 43 done items sent back this week
+  this week   43 done · 33m start to done · $3.39 a task · 1 done task of unknown cost
+  quality     2 of 60 attempts failed · 9 of 43 done tasks sent back this week
   used        $1,068.28* · 2.2B* tokens · 22,431 tool calls, 504 failed
   time        4d 13h  ██████████░░░░░░░░░░░░░░  █ model 1d 20h · ░ tools 2d 17h
   commands    cargo test 7h42m, python3; cargo test 1h55m, ...
@@ -475,15 +475,15 @@ agents:
   @ada/irene    $324.18* ███████████████████▏         1d 6h █████░░░░░░░  139 sessions*  4 failed
   @ada/richard   $26.98  █▋                           1h47m ██████░░░░░░   22 sessions
 
-  wf stats agents · wf stats items for the full tables
+  wf stats agents · wf stats tasks for the full tables
 
 * leaves out 21 turns without tokens, 10 turns without cost, 4 sessions not counted yet · costs are
   the harness's estimates
 ```
 
-* **this week**: the items done in the last seven days, the median time from start to done and the
-  median cost of a done item;
-* **quality**: of the attempts that ended in the last seven days, those that failed; of the items done
+* **this week**: the tasks done in the last seven days, the median time from start to done and the
+  median cost of a done task;
+* **quality**: of the attempts that ended in the last seven days, those that failed; of the tasks done
   in them, those sent back at least once, by a reviewer or by the daemon for a conflict or a failed
   check. `--json` also has the attempts and the change requests on merged work over all time;
 * **used**, **time** and **commands**: what all sessions used, how their time in turns splits into
@@ -496,15 +496,15 @@ agents:
 A narrow terminal leaves out the second bar, then the first, then the start of the names.
 
 `wf stats agents` prints every figure of each agent in the same order: its sessions and those that
-failed, tokens, cost, time in turns, model, tools, tool calls and failed calls. `wf stats items`
-lists every item that had sessions, archived ones included: its sessions, its submissions (each a
+failed, tokens, cost, time in turns, model, tools, tool calls and failed calls. `wf stats tasks`
+lists every task that had sessions, archived ones included: its sessions, its submissions (each a
 round of review), its change requests, the time from its first work session to done, its tokens and
-cost, and its title, cut to the width of the terminal. The items with the most rounds come first.
-`wf task show` prints the same for one item, and each session's own count on the line of its end in
+cost, and its title, cut to the width of the terminal. The tasks with the most rounds come first.
+`wf task show` prints the same for one task, and each session's own count on the line of its end in
 the activity.
 
-`wf stats --json` prints the figures of the workforce, the agents and the items; `wf stats agents
---json` and `wf stats items --json` print only theirs, agents by name.
+`wf stats --json` prints the figures of the workforce, the agents and the tasks; `wf stats agents
+--json` and `wf stats tasks --json` print only theirs, agents by name.
 
 What sessions used is counted by the daemon of the machine that ran them once they end, so a
 session on another machine counts as soon as its count arrives:
@@ -532,11 +532,11 @@ starts; until then the former are `time not counted yet`, not time without tools
 `wf task show` also says what the merge checks took, from each run the daemon wrote at submission
 and at the merge: `checks 3 runs in 12m (2 at submission, 1 at the merge): test 10m, clippy 2m ·
 2 skipped, passed on the same tree · 1m waiting for the check worktree`. A failed check's run on
-the target's own tree counts with it. And it says where the item's own time went: `item 2h00m
+the target's own tree counts with it. And it says where the task's own time went: `task 2h00m
 before its first session · 3h00m in sessions · 1h00m waiting on a principal · 20m from approval to
 merge`. Waiting on a principal is the time a blocker waited on one, until it was resolved, and the
 time a principal's review step waited, from the submission or the agent review before it to the
-verdict; each counts time that overlaps once, and all end when the item is done or cancelled.
+verdict; each counts time that overlaps once, and all end when the task is done or cancelled.
 
 What is not known is said. In `wf stats` and its tables, a `*` marks a figure that leaves turns
 out, model and tools time that leaves sessions out, and a number of sessions of which some are not
@@ -544,17 +544,17 @@ counted yet, so that the other figures of the line leave them out. One footnote 
 left out; without one, nothing is. A `-` is a figure that is not known, or that there is nothing to
 know of. In `wf task show`, `$4.12 estimated, 2 turns unreported` is the cost of the turns the
 harness reported a cost for, and `1 session not counted yet` is a session, live or not counted yet,
-left out of the sums. The median cost of a done item takes only the items whose whole cost is
-known, and counts the others as `done items of unknown cost`.
+left out of the sums. The median cost of a done task takes only the tasks whose whole cost is
+known, and counts the others as `done tasks of unknown cost`.
 
 ## Sessions
 
 ```sh
 wf session list                  # live sessions first; --live for only those
 wf session show <session>        # one session, its machine, why it ended, and what was scrubbed
-wf session watch <item>          # the transcript of the item's latest session, followed
+wf session watch <task>          # the transcript of the task's latest session, followed
 wf session watch <session>       # or of one session
-wf session stop <session>        # stop it, and hold its item with a blocker; --note says why
+wf session stop <session>        # stop it, and hold its task with a blocker; --note says why
 ```
 
 `wf session watch` renders the agent's markdown, shows thoughts dimmed, and shows tool results,
@@ -569,6 +569,6 @@ daemon fetches its transcript from that machine every second while you watch, in
 this machine's own transcripts. When the machine cannot be reached, `wf session watch` says so and
 shows what was fetched before. It keeps watching a live session until the machine answers again.
 
-Every command that takes an item or a session offers a picker at a terminal when you leave it out:
+Every command that takes a task or a session offers a picker at a terminal when you leave it out:
 `wf session stop` offers the live sessions of this machine, `wf session allow` and `deny` the pending
 requests, `wf session watch` the sessions with a transcript here and those of other machines.

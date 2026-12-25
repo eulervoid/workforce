@@ -21,13 +21,13 @@ Stage 4 may never happen. Designs keep it in mind so they do not rule it out, bu
 members and their machines are trusted (section 5).
 
 * **Stage 1.** One developer with agents on their own machine, every day. Nothing to run besides
-  the daemon, no network. A session that fails, stalls or is interrupted never leaves an item stuck
+  the daemon, no network. A session that fails, stalls or is interrupted never leaves a task stuck
   without saying so. A daemon restart costs no work, and no agent context where the harness can
   resume its sessions.
 * **Stage 2.** A laptop (sleeps, roams), a cloud VM (always on), a desktop (GPU, behind a NAT), all
   of one principal, each running agents. No port forwarding or VPN; the laptop is often offline and
   merges back when it reconnects. Work goes to the machine that fits, and two agents never silently
-  take the same item.
+  take the same task.
 * **Stage 3.** Every change traces back to a principal; review by another principal is a useful
   default; lots of asynchronous "why did we decide X?". Code and transcripts are open to every
   member (section 5).
@@ -146,7 +146,7 @@ join; start, end or stop a session; list and answer permission requests; machine
 |---|---|---|---|
 | **Principal** | permanent | who is accountable | `@ada` |
 | **Agent** | long-lived definition | what kind of worker: harness, model, capabilities, roles, autonomy | `@ada/coder` |
-| **Session** | minutes to hours | which agent works on which item, where | `@ada/coder/s4k2` |
+| **Session** | minutes to hours | which agent works on which task, where | `@ada/coder/s4k2` |
 | **Device** | long-lived | where things run; mostly invisible | `<handle>@<device name>` in signatures |
 
 **Principal always means the accountable person**: who owns the keys, whom agents act for, who
@@ -230,11 +230,11 @@ they hold against an agent in its sandbox, though not against members. An agent 
   `DraftRead`);
 * start a session (`SessionStarted`), end another session, or write what only the daemon does:
   `Merged`, `TargetMoved`, `MergeClaimed`, `CheckRun`, `SessionUsage` and `SessionTime`;
-* lower the review level of an item its agent worked on (an agent with the `supervise` role may),
-  change a recovery level, or give a new item one;
-* move its item to `done` (it submits), or open an item a live work session holds;
+* lower the review level of a task its agent worked on (an agent with the `supervise` role may),
+  change a recovery level, or give a new task one;
+* move its task to `done` (it submits), or open a task a live work session holds;
 * give a verdict, unless it is the review session of that commit and its agent never worked on the
-  item, or comment on a step from a review session.
+  task, or comment on a step from a review session.
 
 A principal cannot `Escalate` (it decides instead).
 
@@ -720,7 +720,7 @@ link is dropped.
 
 A field of every task: `P0` (drop everything), `P1` (this cycle), `P2` (normal, the default), `P3`
 (when nothing else waits). `task list` orders by priority, then creation, then id (`--sort`, section
-16). *Not decided:* inheriting the highest priority of the items an item blocks.
+16). *Not decided:* inheriting the highest priority of the tasks a task blocks.
 
 ### Target
 
@@ -834,7 +834,7 @@ not nest.
   bundle is held from its first event, and by the `TaskEdited` change `Bundle(Option<BundleId>)`, the latest by `(hlc, EventId)` winning, so a task
   is in one bundle without a rule to keep. It is admitted when the bundle is in the causal past; the
   author refuses a bundle that is archived, as whether it is depends on what else arrived.
-* **Priority** ranks bundles: the dispatch order (section 9) sorts by the priority of an item's
+* **Priority** ranks bundles: the dispatch order (section 9) sorts by the priority of a task's
   bundle first, then by the task's own; a task without a bundle counts its own priority for both.
   So everything in a `P1` bundle comes before a `P2` bundle, whatever the members' priorities.
 * **Progress** is computed: the members by state, with their steps. `wf bundle show` lists them.
@@ -882,13 +882,13 @@ The fold never reads the clock; whatever depends on "now" is computed per query.
 |---|---|---|
 | scope | who can *see* it | *Planned (M5.1):* replication filter; v1 has one scope |
 | role | what kind of session an agent *takes* | the agent's roles: `work`, `review`, `supervise`, `diagnose` (section 9) |
-| requires | who is *able* to | the item's or the review step's `requires` against the agent's capabilities plus the device's hardware |
+| requires | who is *able* to | the task's or the review step's `requires` against the agent's capabilities plus the device's hardware |
 
 Roles and `requires` route; they are not security. *Removed (event version 6):* lanes. Every task
 was in one, and agents took tasks only from theirs. If "this agent takes only these tasks" is
 needed, a default `requires` in `[tasks]`, which a task replaces with its own, would do it. Judgment
-about what to work on lives in items, not the dispatcher: planner and supervisor agents create,
-split, order and unblock items, and the dispatcher follows the data.
+about what to work on lives in tasks, not the dispatcher: planner and supervisor agents create,
+split, order and unblock tasks, and the dispatcher follows the data.
 
 ## 9. Sessions
 
@@ -970,17 +970,17 @@ verdict, answer, diagnosis) is the agent's, and waits up to 20 s for its turn to
 command it ran waits for the answer; an `Interruption` (stop, moved on, timeout, failure, giving up,
 machine fault) is the daemon's and acts at once.
 
-**A stop holds the item.** Whoever stops a session wants the work to stop, so `wf session stop
-[--note <text>]` and `x` in the dashboard leave a blocker on its item: a comment by the principal who
+**A stop holds the task.** Whoever stops a session wants the work to stop, so `wf session stop
+[--note <text>]` and `x` in the dashboard leave a blocker on its task: a comment by the principal who
 stopped it that mentions them first, so that it waits in their inbox and no supervisor answers it. It
 is written before the end, whose `because` names it, so nothing starts in between. The blocker keeps
-work from starting as any does. The other roles start on items with open blockers, so for them the
-end counts: while the blocker it names is open, no session starts on the item in the role that was
+work from starting as any does. The other roles start on tasks with open blockers, so for them the
+end counts: while the blocker it names is open, no session starts on the task in the role that was
 stopped, for a review in the step of that name, not even by hand (`State::stop_blocker`). `wf comment
-<item> "..." --resolve <blocker>` frees the item, and the next brief has the comment. A stop leaves no
+<task> "..." --resolve <blocker>` frees the task, and the next brief has the comment. A stop leaves no
 blocker where nothing would start again: on work that moved on (to draft, review, done or cancelled),
-on a review of an item no longer in review, and on an archived item. Nor does `wf hold --stop`, whose
-hold keeps the items until `wf resume`.
+on a review of a task no longer in review, and on an archived task. Nor does `wf hold --stop`, whose
+hold keeps the tasks until `wf resume`.
 
 **Claims.** A session claims what it alone may work on: a work session the task's work, a review
 session its step of the submitted commit, a supervise session the task's open blockers, a diagnose
@@ -1151,7 +1151,7 @@ still starts one, as the principal decides.
 and lifts never cancel the wrong one. Several holds can stand at once, and work goes on when the last
 is lifted. `wf hold [--device [<device>]] [--note <text>] [--stop]` places one, on this device for a
 bare `--device`; `--stop` also stops the live sessions of this device it covers (a device stops only
-its own sessions), without the blockers `wf session stop` leaves, so `wf resume` lets the items go on.
+its own sessions), without the blockers `wf session stop` leaves, so `wf resume` lets the tasks go on.
 `wf resume [--device [<device>]]` lifts every hold of the scope. `wf status` and the dashboard say which holds stand, by whom, since when and why.
 
 ### Briefs
@@ -1231,7 +1231,7 @@ What was not told during a turn is told with the next prompt the session gets:
 | Prompt | Tells |
 |---|---|
 | the brief | everything for it so far (Briefs, above) |
-| the first prompt of a session that continues a conversation ("The work you submitted on item #k3f7ab came back") | the open change requests, and what was written for it that the conversation was not told yet |
+| the first prompt of a session that continues a conversation ("The work you submitted on task #k3f7ab came back") | the open change requests, and what was written for it that the conversation was not told yet |
 | the end of a turn that goes on (a nudge, or the checks that failed) | what was written for it and not told yet, before the nudge; a check failure's own change request is told by the prompt it is in |
 | the end of a park ("What you were waiting for is resolved") | the same, so what came during the turn that parked and while parked |
 | a resume after a restart ("wf restarted") | the same, so nothing is told again that the agent accepted before |
@@ -1656,7 +1656,7 @@ approved work, it shows as `merging` (section 8).
   is kept by the daemon of the device, not in the log, which grows by nothing while it fails. The
   first retry is 10 s after the failure, each after it waits twice as long, up to 10 min, and a new
   reviewed commit starts over; a failure does not start the retry by itself. The principal, never a
-  session, can have it tried at once: `t` in the dashboard, on the item. A reviewed commit that
+  session, can have it tried at once: `t` in the dashboard, on the task. A reviewed commit that
   already landed only moves the task to done.
 * What the daemon says about merging a task (that it cannot be merged and why, that the target
   kept moving, that the target shares no history with the tip) is said once for the task, the
@@ -2134,7 +2134,7 @@ struct Commented {
     kind: CommentKind,              // Plain | Blocker | ChangeRequest | CheckFailure | CommitMessage
     resolves: Vec<CommentId>,       // blockers and change requests this comment resolves
     step: Option<StepId>,           // the step it is about: the hash of the step's text
-    lines: Option<LineAnchor>,      // the lines of the diff of the item's work it is about
+    lines: Option<LineAnchor>,      // the lines of the diff of the task's work it is about
     head: Option<CommitId>,         // where the branch of the work session that comments was (section 10)
 }
 
@@ -2154,20 +2154,20 @@ Both stay **open** until a later comment resolves them.
 
 | Kind | Says | While open | Goes to |
 |---|---|---|---|
-| **Blocker** | the work cannot start or go on until someone answers or acts | the item is not ready; a work session on it parks, and its `wf work submit` is refused, but for the daemon's own blockers (section 9) | the first principal or agent it mentions; else a supervisor; else the writer's principal |
-| **Change request** | something the work must do before it is submitted | `wf work submit` is refused, and so is `Approve`, but for the cases in section 10 (Review) | whoever works on the item next; the brief lists it |
+| **Blocker** | the work cannot start or go on until someone answers or acts | the task is not ready; a work session on it parks, and its `wf work submit` is refused, but for the daemon's own blockers (section 9) | the first principal or agent it mentions; else a supervisor; else the writer's principal |
+| **Change request** | something the work must do before it is submitted | `wf work submit` is refused, and so is `Approve`, but for the cases in section 10 (Review) | whoever works on the task next; the brief lists it |
 
-* An agent asks by writing a blocker on its own item and ending its turn; its session parks and
+* An agent asks by writing a blocker on its own task and ending its turn; its session parks and
   continues, with what was written meanwhile, once the blocker is resolved. The same holds for waits
   outside the model (credentials, a vendor).
 * A blocker that mentions no one goes to the agents with the `supervise` role, if any: one that never
-  worked on the item gets a supervise session with the item's history in an empty directory. It
+  worked on the task gets a supervise session with the task's history in an empty directory. It
   either answers (a comment resolving the blocker) or escalates (a new blocker mentioning the
   principal that resolves the old one), which ends the session `Supervised`. A blocker that mentions
   an agent gets a supervise session for that agent. Blockers waiting on a principal are in `wf inbox`.
-* Stopping a session leaves a blocker on its item that mentions the principal who stopped it, and
-  resolving it lets the item go on (section 9).
-* **Resolving:** any comment can resolve open blockers and change requests of its item, including a
+* Stopping a session leaves a blocker on its task that mentions the principal who stopped it, and
+  resolving it lets the task go on (section 9).
+* **Resolving:** any comment can resolve open blockers and change requests of its task, including a
   blocker or change request (an escalation), and may have empty text. An agent may resolve any
   blocker, its own too: a blocker informs, and nothing keeps an agent that has the answer waiting. `--resolve-blockers` and
   `--resolve-change-requests` expand to the ids open when the command runs, and the event stores those,
@@ -2176,7 +2176,7 @@ Both stay **open** until a later comment resolves them.
 
 ### Comments on lines
 
-A comment can be about lines of the diff of the item's work, as the dashboard's diff writes them. The
+A comment can be about lines of the diff of the task's work, as the dashboard's diff writes them. The
 anchor names the commit the diff was of, so it means the same once the branch has moved on, and it
 quotes the lines, so it reads without git: everywhere a comment's text is shown (`wf task show`,
 `wf log`, a brief) the anchor goes above it, as `src/lib.rs:12-14 at a8d49484` and the lines indented
@@ -2196,7 +2196,7 @@ write concurrently.
 ### Reports and steps
 
 A report is a comment by a work session: progress, what was chosen and rejected, and why. It belongs
-to its session, so an item's activity shows which attempt said what. Reports are asked for, never
+to its session, so a task's activity shows which attempt said what. Reports are asked for, never
 required; nothing depends on commit messages.
 
 * Steps are the `- [ ]` lines of the body. `--step <n>` takes the number `wf task show` prints,
@@ -2208,7 +2208,7 @@ required; nothing depends on commit messages.
 
 ### Activity
 
-`wf task show` ends with the item's **activity**: one timeline of everything that happened to it, in
+`wf task show` ends with the task's **activity**: one timeline of everything that happened to it, in
 fold order, replacing a separate history.
 
 * Comments get a header (time, actor, kind, what they resolve, id) and their text; change requests
@@ -2216,12 +2216,12 @@ fold order, replacing a separate history.
 * Events get one line: moves (with their `because`), edits, links, sessions, verdicts, merges,
   archiving. A move carried out for a session (`by_session`) shows in the session's line
   (`submitted 3e8a1c → review`).
-* Other items appear where they change this one: a dependency done or cancelled, a new dependent, a
+* Other tasks appear where they change this one: a dependency done or cancelled, a new dependent, a
   reference.
 * A body edit that lost to a concurrent edit is shown with its text, so nothing disappears silently.
 * The header lists what is open: blockers with whom they wait on, and change requests.
 
-`wf task show` and `wf stats` also count each item's sessions, submissions (review rounds), change
+`wf task show` and `wf stats` also count each task's sessions, submissions (review rounds), change
 requests and the time from its first work session to done, and what its sessions used: the latest
 `SessionUsage` of each of its sessions (section 13), of every role and on every device, summed.
 
@@ -2238,10 +2238,10 @@ requests and the time from its first work session to done, and what its sessions
   yet`, never time without tools. The time per kind and per command can add up to more than the
   tools', as calls at the same time each count it there and once in the tools.
 * **Tool calls**, and those that ended failed, denied ones included.
-* **Checks**, from the item's `CheckRun`s (section 10): the runs at submission and at the merge, the
+* **Checks**, from the task's `CheckRun`s (section 10): the runs at submission and at the merge, the
   time each check ran, a failure's run on the target's tree included, the checks skipped as they
   passed on the same tree, and the time the runs waited for the check worktree.
-* **The item's own time**, on the wall clock of its events up to its end or to now, each part
+* **The task's own time**, on the wall clock of its events up to its end or to now, each part
   counting overlapping spans once: before its first session; in sessions; waiting on a principal,
   a blocker that waits on one until its resolution and a principal's review from the submission or
   agent verdict it came after to the principal's verdict, or to now while the review waits on
@@ -2254,21 +2254,21 @@ A session's own count is shown on a line of its own below that of its end.
 
 `wf stats` gives the same for all sessions and for each agent as a summary of one screen, with bars
 that compare the agents by cost and split their time in turns into model and tools. `wf stats
-agents` and `wf stats items` print the full tables, of each agent and of each item that had
+agents` and `wf stats tasks` print the full tables, of each agent and of each task that had
 sessions, archived ones included. Agents are sorted by cost, the highest first; with costs in more
 than one currency, or none, by time in turns, since currencies are never compared. All three mark
 with a `*` a figure that leaves out turns, model and tools time that leaves out sessions, and a
 count of sessions of which some are not counted yet. One footnote names everything left out, and that
 costs are estimates; it is absent when nothing is left out. With `--json`, `wf stats` prints the
-figures of the workforce, the agents and the items, and the other two their part of it.
+figures of the workforce, the agents and the tasks, and the other two their part of it.
 
-`wf stats` also gives the median cost of an item done in the last seven days, over the items whose
+`wf stats` also gives the median cost of a task done in the last seven days, over the tasks whose
 whole cost is known (every session counted, every turn's cost reported, one currency); the others
 are counted as of unknown cost.
 
 ### Planned: project decisions and search (M4)
 
-Decisions an agent makes while working are reports on the item. Decisions of the project, which
+Decisions an agent makes while working are reports on the task. Decisions of the project, which
 every brief would carry, may come back as a kind of item of their own (`Item = Task | Bundle |
 Decision`, section 8) once there is a use for them; how one replaces another is decided then. Search
 is local per peer: a derived, rebuildable index (tantivy for keywords, a local vector index with a local embedding
@@ -2291,7 +2291,7 @@ the pin, read what the release changed in v2, run the tests of `wf-harness` and 
 agent speaks both versions), try each harness below once and update its version in the table. The
 pin does not hold the harnesses: one updated on the machine may speak a newer draft of v2 than wf.
 When wf and a harness do not understand each other in v2 (a message one cannot parse, a request or
-its parameters the other does not know), the session fails, and the item and the daemon log name the
+its parameters the other does not know), the session fails, and the task and the daemon log name the
 harness and the config that sends it back to v1.
 
 | Harness | ACP command | Speaks, as tried with wf's v2 (2026-12-22) |
@@ -2312,7 +2312,7 @@ model the harness does not offer fails the session with the list.
 | `session/prompt` | the brief, "the work you submitted came back", nudges, "what you were waiting for is resolved", "wf restarted"; in v2 also what is written for the session during its turn (section 9) |
 | `session/update` | the transcript (kept on the session's device; `wf session watch` and the dashboard, on any device of the workforce) |
 | `session/request_permission` | answered by the agent's `permissions` (below) |
-| `session/cancel` | `wf session stop`, `max_duration`, a lost claim, daemon halt; not when the item moved on, which ends the session after its turn, nor when the agent ended its own session, which gets 20 s to finish its turn |
+| `session/cancel` | `wf session stop`, `max_duration`, a lost claim, daemon halt; not when the task moved on, which ends the session after its turn, nor when the agent ended its own session, which gets 20 s to finish its turn |
 | `terminal/cancel`, `tool_call/cancel` (v2) | when a session ends, for each item of the agent's `background` list that advertises `capabilities.cancel` |
 | `terminal/*`, `fs/*` (client side) | not offered; harnesses use their own tools |
 
@@ -2408,7 +2408,7 @@ ignored on both sides, and failure passes on. Only the permission hook is built.
 
 **Planned: command steps.** A review or recovery step may name a command, `{ command = "ci-gate" }`;
 the machine config's `[commands.<name>]` says what it runs there (argv, timeout), and a machine without
-it cannot take the step (flagged like an unstaffed step). The command gets the item, the submission
+it cannot take the step (flagged like an unstaffed step). The command gets the task, the submission
 and earlier steps (`"hook": "review"`) or the ended attempts (`"hook": "recovery"`) and answers a
 verdict with a note and change requests, or `retry | principal | cancel` with a note. wf validates the
 answer and writes the events, attributed to `@daemon` with the command's name; a command needs no key,
@@ -2429,7 +2429,7 @@ What was announced is kept in `<wf>/announced.json`, so a restart does not repea
 that goes and comes back (a resubmission, a disk that is full again) is announced again. What only the
 daemon knows is new by what it is about, not by its error or its retries: the fault, with the harness
 for a harness; the commits of a target or origin that went its own way; the push that was lost; the
-item and commit that cannot be merged; the pull request and what it waits for. Faults are not kept
+task and commit that cannot be merged; the pull request and what it waits for. Faults are not kept
 over a restart, so one that was announced counts as still there for 15 minutes after it, by when the
 daemon has found it again or it is over. A fault of the machine itself, which every workforce shows,
 is announced by one of them.
@@ -2849,12 +2849,12 @@ mDNS for LAN-only use.
   node that serves no repository answers `404`, and one already serving the device four fetches
   `429`. Neither side waits more than 30 s of silence.
 * **`wf/query/3`**: a device asks another for what only it has, read from its current state and
-  changing and storing nothing: the live diff of an item, which only the device with its branch and
+  changing and storing nothing: the live diff of a task, which only the device with its branch and
   agent repository has, and the transcript of a session, which only its device writes. One request,
   one answer of the type the request names. `Query::Diff { workforce, item, since }` (the head commit and
   snapshot the asker last saw) is answered with a `DiffAnswer`: `Unchanged` (the work is still at `since`, so polling
   is one small frame), `Work` (the target, the head commit and its diff against the target as git prints it), `NotHere` (no
-  branch or agent repository of the item on this device) or `TooLarge` (the work does not fit the answer,
+  branch or agent repository of the task on this device) or `TooLarge` (the work does not fit the answer,
   told apart from a broken connection). A request is at most 1 KiB, an answer at most
   32 MiB, and a peer silent for 30 s ends the exchange. `Work` also carries the diff of the
   session's latest snapshot against the head, the uncommitted part, with the tree of the snapshot.
@@ -2965,7 +2965,7 @@ until then),
 
 ```
 wf [--open <id>]                                    # the dashboard at a terminal; piped, the help
-wf init | status [--refold] | stats [agents | items] | members | log [--follow] [<id>] | export | import [--resign [--other-devices-stopped]] <file>
+wf init | status [--refold] | stats [agents | tasks] | members | log [--follow] [<id>] | export | import [--resign [--other-devices-stopped]] <file>
 wf rename <name>                                    # owners
 wf policy show | edit | apply <file> | preset <barebones|simple|automated>
 wf task add [--draft] [--bundle <bundle>] [--target <branch>] [--depends-on <task>]... | list [--sort priority|created|merged|state] [--group-by bundle|state|readiness|label|priority] | search <word>... | show | edit | link | check | archive | unarchive | diff | checkout | path
@@ -2977,7 +2977,7 @@ wf hold [--device [<device>]] [--note <text>] [--stop] | resume [--device [<devi
 wf comment <id> [<text>] [--block | --request-change] [--resolve <c>... | --resolve-blockers |
            --resolve-change-requests] [--step <n> [--done]]
 wf mentions <@handle | @handle/agent> | mentions read <id> [--up-to <comment>]
-wf review <item> --approve | --request-changes | --escalate [--note]
+wf review <task> --approve | --request-changes | --escalate [--note]
 wf check [<name>...]
 wf blame <file>:<line> | <commit>
 wf inbox | inbox read <id>...
@@ -3007,7 +3007,7 @@ wf fork [--exclude <device|@member|member key>]... [--new-principal] [--name <na
   `--bundle`, `--archived`). Tasks named by an id come first, then those with a word in the title, then in the
   body, then only in comments; within each the order of `task list`. The text output is the list row
   with one line under it per field that matched (`body: …`, or the comment's author), the words
-  highlighted. `--json` gives, per item, `item` (the list summary) and `matches`: each with `field`
+  highlighted. `--json` gives, per task, `task` (the list summary) and `matches`: each with `field`
   (`title`, `body`, `comment`), `comment` and `by` for a comment, `text` (the first line of the field
   with a word in it, cropped) and `highlights` (byte ranges in `text`). The matching is
   `wf_core::search`, a pure function over `State` that the dashboard shares; hybrid search (section
@@ -3049,7 +3049,7 @@ wf fork [--exclude <device|@member|member key>]... [--new-principal] [--name <na
   * **In a session** it works too: transcripts and snapshots of this device are read from disk, and
     the daemon asks for those of another device on behalf of a session as it does for the principal,
     as transcripts are open to every member (section 13).
-* **`wf task show`** says, while the item's approved work is in the merge of the daemon (Where a
+* **`wf task show`** says, while the task's approved work is in the merge of the daemon (Where a
   merge is, section 10), where it is, under the status line: `merging: checks running · test (2 of
   4), 2m`, `merging: queued behind #abc123`, `merging: checks wait for a submission's checks, 1m`,
   `merging: checks running · test on the target alone, 3m` or `merging: making the merge`. `--json`
@@ -3082,7 +3082,7 @@ wf fork [--exclude <device|@member|member key>]... [--new-principal] [--name <na
   names one waits on that one (a `blocker` on the principal it waits on, a `mention` on the principal
   it mentions, a `draft` on the principal of the agent that created it), and what a daemon keeps
   waits on the principal of its device. `wf status` summarises the workforce,
-  flags what needs someone (stranded items, steps no agent can take, an unreadable
+  flags what needs someone (stranded tasks, steps no agent can take, an unreadable
   policy) and says what to do next; its count of what waits on the principal leaves mentions out,
   since they hold nothing up.
 * **`wf inbox read <id>...`** marks what waits on each item read: a draft with one `DraftRead`, the
@@ -3090,7 +3090,7 @@ wf fork [--exclude <device|@member|member key>]... [--new-principal] [--name <na
   marks nothing, when neither waits on one of the items.
 * **`wf mentions read <id>`** marks the mentions on the item read up to the newest one waiting, or
   up to `--up-to <comment>`, with one `MentionsRead` (section 8); it fails when no mention waits.
-* **`--json`** gives `{"schema": 16, "data": ...}` for every command with output to read (not the
+* **`--json`** gives `{"schema": 18, "data": ...}` for every command with output to read (not the
   dashboard or `session watch`; `log --follow` prints one object per line). The number is bumped on
   incompatible changes, and the shapes are snapshot-tested.
 * **Plain output**: lists are borderless tables built by one function in `wf-cli`; times are local;
@@ -3105,14 +3105,14 @@ actions write the same events as the commands. Four tabs, each a list with a det
 
 * **Now:** what waits on the principal (the inbox but its mentions), the mentions in a section of
   their own, the live and parked sessions with what each is doing and how much context it used, the
-  approved work in the merge (MERGE CHECKS: the check running and for how long, or the item it waits
+  approved work in the merge (MERGE CHECKS: the check running and for how long, or the task it waits
   behind, while there is any), the open pull requests in merge mode `origin` (AT ORIGIN: what each
   waits for and its URL; `b` opens it in the browser), the commits work waits for, the `wf status` flags,
   and the devices with when each was last seen.
 * **Tasks:** grouped by bundle, state, priority, filtered by readiness, title or id, or searched in full text (`//`). By
   bundle, each bundle is a row of its own with its state, priority and progress, its members under
   it; its detail is `wf bundle show`, and the keys that move, edit and comment act on it (`n` on it
-  writes a new item in it). A hold on the workforce or the device shows as a line above the tabs.
+  writes a new task in it). A hold on the workforce or the device shows as a line above the tabs.
 * **Agents:** this week's numbers, and each agent's load and sessions. `n` writes a new agent and `e`
   edits one of the principal's, in the drafts of `wf agent add` and `edit`. `E` opens its edit menu:
   model, harness, start, permissions, roles, capabilities, sessions here, and the instructions in the
@@ -3126,12 +3126,12 @@ actions write the same events as the commands. Four tabs, each a list with a det
   dashboard ends.
 * **Log:** `wf log --follow`.
 
-An item's detail is `wf task show`, with its `merging:` line while it is in the merge; a session's is its live transcript, of a session on any device:
+A task's detail is `wf task show`, with its `merging:` line while it is in the merge; a session's is its live transcript, of a session on any device:
 another device's comes from the copy the daemon keeps while it is on screen, under a line that says
 when that device cannot be reached. Keys answer what waits in place (allow or deny a request, answer a blocker, approve or request
 changes, mark a draft or the mentions on an item read, start, stop, move, comment, edit), the mouse selects and follows links, and a footer warns
 when the daemon sends approved work back after a conflict. Markdown tables are laid out in columns; in
-an item's detail and a transcript one wider than the view keeps a line per row and scrolls sideways by
+a task's detail and a transcript one wider than the view keeps a line per row and scrolls sideways by
 itself (the wheel, `ctrl+h`/`ctrl+l`), where the commands wrap the text in its cells. Keys are in `docs/guide/dashboard.md`.
 *Planned:* a push subscription instead of polling.
 
@@ -3145,7 +3145,7 @@ itself (the wheel, `ctrl+h`/`ctrl+l`), where the commands wrap the text in its c
 3. With several principals (M5), can a review step require a principal other than the author?
 4. Merging without the checks: `wf task merge --unchecked`, or edit the policy for a moment?
 5. Should the limit of two failed check runs be part of the recovery level?
-6. Batching several approved items into one checked merge, if checks get slow. Not before it hurts.
+6. Batching several approved tasks into one checked merge, if checks get slow. Not before it hurts.
 7. *Settled:* one tag per body, in its current layout; no version byte per body and no tags kept for
    older layouts. A change of a layout is a new event version, and a log of an older version is signed
    again with `wf import --resign` (section 6) while the log is small and has one principal. 0.1 keeps

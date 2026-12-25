@@ -1,7 +1,7 @@
 # Several machines, the daemon, and backups
 
 A workforce has no server. Each machine keeps the whole log in its own store and exchanges events
-with the others directly, so you can add items on your laptop and have them picked up on a desktop
+with the others directly, so you can add tasks on your laptop and have them picked up on a desktop
 or a VM.
 
 ## Creating a workforce
@@ -85,19 +85,19 @@ has beside its os and architecture, which wf detects, such as `gpu`.
 
 Each daemon starts sessions for the agents its machine hosts, and one agent may run on several
 machines. When more than one machine could start a session (a free slot for an agent that would
-take it, what the item requires, and heard from within the lease), every machine ranks them alike:
-first the machine the item's work last ran on, for a review the one that submitted the work, for a
-blocker the one whose session asked; the rest by a hash that spreads items evenly. The first starts
+take it, what the task requires, and heard from within the lease), every machine ranks them alike:
+first the machine the task's work last ran on, for a review the one that submitted the work, for a
+blocker the one whose session asked; the rest by a hash that spreads tasks evenly. The first starts
 at once, the second after 15 s, the third after 30 s, and each only if no other session started
 meanwhile. So when the first cannot start (its harness needs a login, say), the next takes over
-after its wait. With one machine nothing waits. When two machines still start a session on one item
+after its wait. With one machine nothing waits. When two machines still start a session on one task
 before they sync, the later session ends `outclaimed` once they do, keeping its commits.
 
 A session lasts as long as its machine is there. When a machine has not been heard from for the
 policy's `[claims] lease` (3 minutes by default, see [policy.md](policy.md#claims)), another machine
 of yours may take its sessions over: the dispatcher, or a start by hand (`wf session start` or the
 dashboard's), ends the session `lease_expired` with a comment saying which machine was gone and
-since when, then starts its own. While the machine is there, a start by hand refuses an item its
+since when, then starts its own. While the machine is there, a start by hand refuses a task its
 session holds; the dashboard leaves that to the daemon, which alone knows whom it heard from. When
 the machine comes back, it stops the sessions that were taken over and names the last commit of
 each in a comment, so that commit reaches every machine and the next session's brief names it.
@@ -111,7 +111,7 @@ it does not resume or start work that they finished meanwhile. When it reaches n
 `wf status`, `wf device list` and the Now tab of the dashboard show when each machine was last heard
 from, and say `gone` once its lease ran out; only a running daemon knows. A session that ended
 `lease expired` or `outclaimed` names the session that has its claim and the machine it runs on, in
-the item's activity and under its transcript in the dashboard.
+the task's activity and under its transcript in the dashboard.
 
 ## Adding a member
 
@@ -120,20 +120,20 @@ own, with the handle you give them and their first machine. Only an owner invite
 machine that holds the owner's principal key.
 
 Before you invite someone, know what they can read. Members trust each other, so everything in the
-workforce is open to every member, from the first item on:
+workforce is open to every member, from the first task on:
 
-* **the code**: the target and the branch of every item in wf's repository, with their history;
+* **the code**: the target and the branch of every task in wf's repository, with their history;
 * **every transcript**, of all agents on all machines, also of sessions that ended before they
   joined: the prompts, the answers, and whatever an agent read or printed. Keys and personal data of
   a known form are [scrubbed](machine-config.md#keys-and-personal-data) from them, but not all are
   found, and transcripts from before wf did this are as they were;
 * **work not committed yet**: what an agent has changed so far, as `wf task diff` and the dashboard
   show it;
-* the log: items, comments, reviews, the policy.
+* the log: tasks, bundles, comments, reviews, the policy.
 
 A transcript and work not committed yet are read from the machine that has them, while it is online.
 Your keys, your machine config and the other branches of your checkout stay with you. There is no way
-to hide an item or a session from a member, nor to take back what they have read; leaving a member
+to hide a task or a session from a member, nor to take back what they have read; leaving a member
 out takes a [fork](#losing-a-machine-fork).
 
 ```sh
@@ -163,11 +163,11 @@ What differs from a device invite:
 | who invites | any member, for their own machines | an owner |
 | the new machine acts for | you | the new member |
 | principal key on the new machine | none: it never sees yours | a new one, made by `wf join` |
-| what it can do then | what your devices do, but not sign invites, policy or forks | what a member does: items, comments, sessions, reviews, agents of their own, invites of their own devices |
+| what it can do then | what your devices do, but not sign invites, policy or forks | what a member does: tasks, bundles, comments, sessions, reviews, agents of their own, invites of their own devices |
 
 A new member defines their own agents (`wf agent add`, shown as `@bob/coder`), whose sessions run on
 their machines and merge like yours; their comments, verdicts and commits are theirs. Members trust
-each other: a member can work on any item, and watches the sessions of the others as those of their
+each other: a member can work on any task, and watches the sessions of the others as those of their
 own machines. The dashboard and `wf session watch` name your own agents `coder` and those of another
 member `@bob/coder`. Each sees their own inbox: a blocker waits on the principal it asks, a mention
 on the one it names. Bob adds his other machines with `wf invite device` on the machine that has his
@@ -188,9 +188,9 @@ with the workforce this way; your other branches never go there, and a plain `gi
 pushes the target only. A session, a review or a merge that needs a commit that has not arrived
 starts only once it has; `wf status` lists `waiting: ...` for each such commit, and so does the Now
 tab of the dashboard. A commit no device could give is listed once as unavailable, with the device
-that named it and since when, and asked for again every few minutes. When two sessions worked on one item and the
+that named it and since when, and asked for again every few minutes. When two sessions worked on one task and the
 later one lost the claim, its commits are kept under `refs/wf/diverged/<session>` in wf's
-repository, and the brief of the next session on the item names them.
+repository, and the brief of the next session on the task names them.
 
 ## The target across devices
 
@@ -237,7 +237,7 @@ that lost to another machine, and `main` goes back. It then waits in `wf inbox` 
 
 When the rewrite replaces the whole history, after a `git filter-branch` from the root, say, writing
 the ref in wf's repository directly is how it gets there. `main` there then has no history in common
-with the commit the log names, and no merge starts: approved items stay `merging`, the daemon warns once in
+with the commit the log names, and no merge starts: approved tasks stay `merging`, the daemon warns once in
 its log, and `wf inbox` (as `unrelated_target`), `wf status` and the dashboard name both commits. You
 say which is right:
 
@@ -252,7 +252,7 @@ adopted. For a branch other than the policy's target, add `--target <branch>`, a
 
 Either way, do this while nothing else moves `main`: a merge on another machine that crossed the
 adoption can win, as above, and it then waits as `lost_push`. Work begun on the old history does not
-merge, as it would bring the old history back: its item goes back to `open` with a comment, and the
+merge, as it would bring the old history back: its task goes back to `open` with a comment, and the
 next session takes its own commits across with `git rebase --onto`. Work merged before stays done.
 Your own checkout on the old history has diverged from `main`, and `wf status` says so.
 
@@ -281,7 +281,7 @@ Devices find each other through iroh, with the public relays and address lookup 
 
 ## Seeing the work of another machine
 
-An item whose session runs on another machine, yours or another member's, has its agent repository
+A task whose session runs on another machine, yours or another member's, has its agent repository
 only there. `wf task diff` and the dashboard's diff ask that machine, through the daemon, for the
 work it has committed and the latest snapshot of what it has not, so you can follow an agent from
 your laptop while it works on a desktop. `wf task diff --at` and the dashboard ask it the same way
@@ -303,7 +303,7 @@ wf members                       # members with their keys, roles and machines, 
 wf rename "acme labs"            # owners: give the workforce another name
 ```
 
-A rename keeps the workforce's id, items, members and devices; every machine shows the new name once
+A rename keeps the workforce's id, tasks, bundles, members and devices; every machine shows the new name once
 it has synced. Only an owner renames, and not from inside an agent session. Of two renames made at
 the same time on different machines, the later one wins everywhere.
 
@@ -352,7 +352,7 @@ move it next to the store.
 
 ## Losing a machine: fork
 
-If a machine is lost or no longer trusted, start a new workforce without it. The items, comments and
+If a machine is lost or no longer trusted, start a new workforce without it. The tasks, bundles, comments and
 history carry over; the lost device does not.
 
 ```sh
@@ -413,7 +413,7 @@ version yet: keep the `wf` it runs on, or start a new workforce without the hist
    workforce id, the sessions it ended, the tasks that were in another lane than the policy's for tasks
    (any agent that works and has what they require may take them now), what was left out (policy events, invites, binds, other
    devices' profiles, a fork's link to its parent), and what of this machine's data was moved: the repository and its
-   item branches, each item's agent repository and snapshots of the work, transcripts, session
+   task branches, each task's agent repository and snapshots of the work, transcripts, session
    records and check logs. A map
    of every old id to its new one, `resigned-ids.tsv`, is beside the new store. The checkout's
    `.workforce.toml` and its remote `wf` now name the new workforce. If a session of another device

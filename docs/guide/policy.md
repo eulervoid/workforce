@@ -102,7 +102,7 @@ the top, before any `[table]`, with `wf policy edit`:
 default_agent = "ada"
 ```
 
-`wf session start <item> -a <name>` overrides it.
+`wf session start <task> -a <name>` overrides it.
 
 ## Tasks
 
@@ -121,7 +121,7 @@ A review level is a list of entries the submitted work goes through, in order. A
 a list of steps that run at once and must all approve before the next entry. A step is an agent that
 has the capabilities it `requires`, or `"principal"`: you. A level without entries is not reviewed:
 the work is merged as soon as the session submits. Levels are listed from least to most strict; an agent
-may raise the level of the item it works on, never lower it.
+may raise the level of the task it works on, never lower it.
 
 | Level | Steps |
 |---|---|
@@ -177,10 +177,10 @@ max_rounds = 3
 ```
 
 A round is a submission that an agent's review sent back with `request changes`; your own change
-requests, and those of the daemon for a conflict, do not count. Once the item has had `max_rounds`
-of them since you last acted on it, the next request for changes does not send it back: the item
+requests, and those of the daemon for a conflict, do not count. Once the task has had `max_rounds`
+of them since you last acted on it, the next request for changes does not send it back: the task
 stays in review and waits for you in `wf inbox`, with the open change requests and the number of
-rounds. Approve it, send it back with `wf review <item> --request-changes`, edit it, or cancel it;
+rounds. Approve it, send it back with `wf review <task> --request-changes`, edit it, or cancel it;
 whatever you do starts the count over. A level without `max_rounds` sends the work back every time.
 `max_rounds` is a positive number.
 
@@ -188,15 +188,15 @@ See [review-and-merge.md](review-and-merge.md) for how a review goes.
 
 ## Recovery levels
 
-A recovery level says what happens when a session ends without finishing (it released the item, ran
-out of time or nudges, or failed): one step per unsuccessful attempt, and after the last one the item
+A recovery level says what happens when a session ends without finishing (it released the task, ran
+out of time or nudges, or failed): one step per unsuccessful attempt, and after the last one the task
 waits for you.
 
 | Step | Does |
 |---|---|
-| `"retry"` | the item may be started again, by any agent that can take it |
+| `"retry"` | the task may be started again, by any agent that can take it |
 | `{ agent = { requires = [...] } }` | an agent with these capabilities says what went wrong, in a diagnose session, before the next step |
-| `"principal"` | the item waits for you in `wf inbox` |
+| `"principal"` | the task waits for you in `wf inbox` |
 
 `standard`, the default for tasks, tries twice more and then asks you.
 
@@ -207,9 +207,9 @@ waits for you.
 git accepts for a branch (`git check-ref-format --branch`), and must not start with `-`. `mode = "local"`
 merges in this repository; see [review-and-merge.md](review-and-merge.md#the-merge).
 
-Any machine of the workforce may merge, the first to claim the merge of an item. `[merge] requires`
-keeps merges, and with them the checks, on machines whose hardware offers what it lists, the way an
-item's `requires` keeps its sessions there:
+Any machine of the workforce may merge, the first to claim the merge of a task. `[merge] requires`
+keeps merges, and with them the checks, on machines whose hardware offers what it lists, the way a
+task's `requires` keeps its sessions there:
 
 ```toml
 [merge]
@@ -242,11 +242,11 @@ reached, for the network or the credentials on a machine, is one entry in `wf in
 goes through.
 
 Approved work goes to the origin as a pull request, opened by the machine that
-claims the merge, which comments its URL on the item; no `[[merge.check]]` runs then, since the
+claims the merge, which comments its URL on the task; no `[[merge.check]]` runs then, since the
 origin's CI decides (they still run when work is submitted). Once GitHub merges it, however it was
-merged, the item is done. A pull request that conflicts sends the item back to open, and the
+merged, the task is done. A pull request that conflicts sends the task back to open, and the
 rebased work goes to the same pull request once approved; one closed without merging waits for you
-as a blocker: reopen it on GitHub and resolve the blocker, or cancel the item. While it is open,
+as a blocker: reopen it on GitHub and resolve the blocker, or cancel the task. While it is open,
 `wf status`, `wf task show` and the dashboard say it waits at origin, and `wf inbox` lists what
 GitHub waits for you to do. See [origin.md](origin.md) for setting it up, and
 [SPEC section 10](../SPEC.md#merge).
@@ -293,7 +293,7 @@ them on your checkout.
 ### What the history shows
 
 By default agents commit under their own name (`@ada/coder`), and approved work lands as a merge
-commit that names its item, `Merge #k3f7ab: Parse durations`. For a repository whose history should
+commit that names its task, `Merge #k3f7ab: Parse durations`. For a repository whose history should
 not show that wf was at work, or should have another shape, three keys change that. They are
 independent of each other, and the first value is the default:
 
@@ -301,7 +301,7 @@ independent of each other, and the first value is the default:
 |---|---|---|
 | `[commits] attribution` | `"agent"`, `"principal"` | the name on commits: the agent's, or yours from the git config |
 | `[merge] landing` | `"merge"`, `"commits"`, `"squash"` | what `main` gets: a merge commit, the agent's commits as they are, or one commit |
-| `[merge] task_reference` | `"included"`, `"omitted"` | whether the history names the item |
+| `[merge] task_reference` | `"included"`, `"omitted"` | whether the history names the task |
 
 ```toml
 [merge]
@@ -317,16 +317,16 @@ attribution = "principal"
 * With `"commits"` the history is linear. If `main` moved since the work was submitted, the daemon
   replays the commits on it and runs the checks on the result.
 * With `"squash"` the agent writes the message of the one commit when it submits (`wf work submit
-  --message "..."`). It is a comment on the item, so you read it when you review. With `"included"`
+  --message "..."`). It is a comment on the task, so you read it when you review. With `"included"`
   the commit ends in the line `Task: #k3f7ab`.
-* With `"omitted"` a merge commit is `Merge: Parse durations`, and references in the title of the item
+* With `"omitted"` a merge commit is `Merge: Parse durations`, and references in the title of the task
   are left out.
 * With `"principal"` merges cannot be signed with the device key, which names a device of the
   workforce: `wf policy apply` refuses the combination with `merge_signing = "device"`, and a machine
   configured so merges nothing until you change it, which `wf inbox` says.
 
 The brief tells agents what to leave out of commit messages, code and comments. A submission is
-refused, with the commits, while a commit message still has it: a reference to an item or a comment
+refused, with the commits, while a commit message still has it: a reference to a task or a comment
 of the workforce, an agent's name, or the `Co-Authored-By` line a harness adds. `#123` of your issue
 tracker is fine. In mode `"origin"` that holds too, and pull requests follow the three keys: see
 [What a pull request shows](origin.md#what-a-pull-request-shows). What landed before you changed the
@@ -335,7 +335,7 @@ all, see [Working without a trace](without-a-trace.md).
 
 ## Claims
 
-A session claims what it alone works on: the item, its review step, its blockers or its diagnosis.
+A session claims what it alone works on: the task, its review step, its blockers or its diagnosis.
 `[claims] lease` is how long a device may go unheard before what its sessions claim can be taken
 over, `3m` by default and at least that: devices announce themselves every minute, and two lost
 announcements must not give a claim away.

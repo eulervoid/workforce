@@ -68,18 +68,18 @@ it there first, `git push origin release/1.2`.
 ## A pull request's life
 
 When work is approved, the machine that claims its merge pushes it to a branch of its own and opens a
-pull request into `main`. By default the branch is `wf/<item>` at the reviewed commit, and the pull
-request is titled `#<item>: <title>`, with the item's body and who approved it; the policy can
-[have it otherwise](#what-a-pull-request-shows). It comments the pull request's URL on the item. No `[[merge.check]]` runs then:
+pull request into `main`. By default the branch is `wf/<task>` at the reviewed commit, and the pull
+request is titled `#<task>: <title>`, with the task's body and who approved it; the policy can
+[have it otherwise](#what-a-pull-request-shows). It comments the pull request's URL on the task. No `[[merge.check]]` runs then:
 the origin's CI decides (they still run when the agent submits).
 
-While the pull request is open, the item shows as `merging`, not as `review`, and **waits at origin**.
+While the pull request is open, the task shows as `merging`, not as `review`, and **waits at origin**.
 That holds while GitHub wants a review too: the review in wf is over, and `wf review` cannot give the
 one on GitHub.
 
 - `wf task show` says `merging: waits at origin · <what it waits for> · <url>`;
-- `wf status` lists each open pull request with its item;
-- the dashboard lists them under AT ORIGIN on the Now tab, and `b` on one, or on its item, opens it
+- `wf status` lists each open pull request with its task;
+- the dashboard lists them under AT ORIGIN on the Now tab, and `b` on one, or on its task, opens it
   in the browser.
 
 GitHub says what the pull request waits for, and wf passes that on without looking at the checks
@@ -90,17 +90,17 @@ you: `wf inbox` lists it as `at_origin` with the URL, and so does WAITING ON YOU
 is ready while `auto_merge` merges it.
 
 Review comments made on GitHub do not come back into wf; to have the agent change the work, say so
-on the item in wf.
+on the task in wf.
 
 ## What a pull request shows
 
 The keys for [what the history shows](policy.md#what-the-history-shows) hold for pull requests too:
 
-* With `[merge] task_reference = "omitted"` nothing in it names the item. The branch has the words of
-  the title the item was created with and a few characters that keep it unique, such as
+* With `[merge] task_reference = "omitted"` nothing in it names the task. The branch has the words of
+  the title the task was created with and a few characters that keep it unique, such as
   `parse-durations-3fa94c`. The agent writes the title and text when it submits (`wf work submit
   --message "..."`, the first line is the title), and a submission without them is refused. They are a
-  comment on the item, so you read them when you review.
+  comment on the task, so you read them when you review.
 * With `[commits] attribution = "principal"` no agent is named in the title, the body or the line that
   says who approved.
 * With `[merge] landing = "squash"` the branch has one commit, with the message the agent wrote.
@@ -112,23 +112,23 @@ A pull request that is open when you change the policy keeps its branch, title a
 
 ## When it merges
 
-However the pull request is merged on GitHub (a merge commit, a squash or a rebase), the item is
-done once wf's `main` has the merge: it is fetched within a minute, the item moves to `done`, and its
+However the pull request is merged on GitHub (a merge commit, a squash or a rebase), the task is
+done once wf's `main` has the merge: it is fetched within a minute, the task moves to `done`, and its
 branch is deleted at the origin. This holds even for work that was not approved in wf, such as a
-pull request someone merged by hand after a conflict sent its item back.
+pull request someone merged by hand after a conflict sent its task back.
 
 ## A conflict
 
-When GitHub says the pull request conflicts with `main`, the item goes back to `open` with a comment
+When GitHub says the pull request conflicts with `main`, the task goes back to `open` with a comment
 that names the pull request. The next session rebases the branch onto `main` when it submits; once
 approved again, the branch is pushed over its last push and the same pull request goes on. Nothing
 needs doing at the origin.
 
 ## A closed pull request
 
-A pull request closed without merging waits for you as a blocker on the item; nothing is pushed or
+A pull request closed without merging waits for you as a blocker on the task; nothing is pushed or
 opened again by itself. Reopen it on GitHub and resolve the blocker, and wf follows it again; or
-cancel the item.
+cancel the task.
 
 ## A force push at the origin
 
@@ -138,15 +138,15 @@ wf never takes a rewrite by itself.
   followed. `wf inbox` shows it as `rewritten_origin` with both commits: if the rewrite was on
   purpose, `wf target adopt <commit>`; if not, push wf's commit back to the origin. See
   [Rewriting the target](machines.md#rewriting-the-target).
-- **Of an item's branch**: wf pushes the branch only with a lease on where it last
+- **Of a task's branch**: wf pushes the branch only with a lease on where it last
   pushed or fetched it, so someone else's push there is never overwritten. The next push of the
-  item (after a rebase, or by a machine that takes over the merge) is refused instead, and waits for
-  you as a blocker on the item: put the branch back at the origin, or cancel the item, then resolve
+  task (after a rebase, or by a machine that takes over the merge) is refused instead, and waits for
+  you as a blocker on the task: put the branch back at the origin, or cancel the task, then resolve
   the blocker.
 
 ## Several machines
 
-Any machine that meets `requires` may hold an item's merge: the first to claim it. If that machine
+Any machine that meets `requires` may hold a task's merge: the first to claim it. If that machine
 goes away, another one takes over, finds the pull request by its branch on GitHub, and follows it
 from there. What a pull request waits for is known to the machine that holds its merge, so `wf
 status`, `wf inbox` and the dashboard say it on that machine.

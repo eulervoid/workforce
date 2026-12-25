@@ -55,7 +55,7 @@ but each task leaves a merge commit, `Merge: Parse durations`. See
 
 - **Commits**: author, committer, message and signature. Merges cannot be signed with the device key,
   which names a device of the workforce.
-- **Branches**: `wf/<item>` branches stay in wf's own repository. A pull request comes from a branch
+- **Branches**: `wf/<task>` branches stay in wf's own repository. A pull request comes from a branch
   named after the title of the task, such as `parse-durations-3fa94c`.
 - **Pull requests**: title and body are what the agent wrote for them.
 

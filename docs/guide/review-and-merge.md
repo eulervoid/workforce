@@ -1,7 +1,7 @@
 # Review and merge
 
-When an agent submits, its commits go through the item's **review level**. Once every step approves,
-the daemon merges the work into the target branch and the item is done.
+When an agent submits, its commits go through the task's **review level**. Once every step approves,
+the daemon merges the work into the target branch and the task is done.
 
 ## Review levels
 
@@ -15,13 +15,13 @@ The default policy has five levels, from least to most strict:
 | `critical` | an agent with `review` and `strong-model`, then you |
 | `manual` | you alone; the default for tasks |
 
-An item gets the level of the policy's `[tasks]` unless it names one: `wf task add --review light`,
+A task gets the level of the policy's `[tasks]` unless it names one: `wf task add --review light`,
 or later `wf task edit k3f7 --review critical` (`--review default` goes back to the policy's). An agent may raise
-the level of the item it works on, never lower it. You can change the levels, or add your own, in the
+the level of the task it works on, never lower it. You can change the levels, or add your own, in the
 [policy](policy.md#review-levels).
 
 A review step for an agent is taken by one of your agents whose capabilities meet it, with `--start
-auto` and a free slot. It never reviews an item it worked on. If no agent can take a step, `wf status`
+auto` and a free slot. It never reviews a task it worked on. If no agent can take a step, `wf status`
 says so, and names the step when it has a name.
 
 ### Steps at once
@@ -34,7 +34,7 @@ one entry). `wf task show` and the dashboard tell where they stand:
 review: awaiting security, style; general approved
 ```
 
-If one reviewer requests changes, the item goes back to open at once. The reviewers still at work
+If one reviewer requests changes, the task goes back to open at once. The reviewers still at work
 are not stopped: they finish, their change requests reach the next work session along with the first
 one's, and their approvals are recorded but count for nothing. After the new submission the whole
 entry is reviewed again, and a review of the replaced commit is closed.
@@ -57,19 +57,19 @@ Look at the work:
 ```sh
 wf task show k3f7                # what the agent reported, step by step
 wf task diff k3f7                # the diff, through git: your pager, colors and diff config apply
-wf task diff k3f7 --stat         # anything after the item goes to `git diff`, such as `-- src/`
+wf task diff k3f7 --stat         # anything after the task goes to `git diff`, such as `-- src/`
 wf task checkout k3f7            # fetch the work and put your main checkout on it, detached, to build and try it
 wf task checkout -               # and back to where it was
 cd $(wf task path k3f7)          # or go to the repository its agent works in
 ```
 
-`wf task diff` shows what the work changes since it left the target. Once the item is merged, it shows
+`wf task diff` shows what the work changes since it left the target. Once the task is merged, it shows
 what the merge brought into the target, however far the target moved since, and `wf task checkout`
 still checks out the work itself. While the branch has no commits ahead of the target, it says the
 agent has not made any commits; with `--json`, `committed` is then `null`, where commits that change nothing
 give an empty one.
 
-While an agent works on the item, the diff shows what it has committed so far: the daemon copies
+While an agent works on the task, the diff shows what it has committed so far: the daemon copies
 the agent's commits into wf's repository within seconds. Under it, headed `uncommitted,
 against <head>`, comes what the agent has not committed, as the daemon's latest snapshot of its
 files shows it (taken at each of its comments and turn ends; `uncommitted` with `--json`). Git
@@ -90,7 +90,7 @@ When the agent's session runs on another machine, yours or another member's, `wf
 that machine through the daemon and prints what it has committed and its uncommitted part, saying
 which device it came from; `--json` has the device in `device`. Git's own options and pager do not
 apply to it. A machine that cannot be reached is said as such, not as a missing branch; the diff of
-an item with no running session is read here.
+a task with no running session is read here.
 
 Then give a verdict:
 
@@ -113,7 +113,7 @@ wf review k3f7 --request-changes --note "Close; two things."
 requested changes on #k3f7ab
 ```
 
-The item goes back to open, and the next session continues the same branch with your change requests
+The task goes back to open, and the next session continues the same branch with your change requests
 in its first prompt. It resolves each one before it can submit again. In the dashboard, `v` then `a` approves,
 and `v` then `r` writes the change requests in your editor, one per line, and sends the work back.
 
@@ -136,7 +136,7 @@ approved #k3f7ab, resolving the 2 change requests it overruled
 ```
 
 Requesting changes yourself sends it back for another round, and the count starts over. A comment
-of yours starts the count over too, but the item keeps waiting for your verdict: a request for
+of yours starts the count over too, but the task keeps waiting for your verdict: a request for
 changes from another step still under way waits with it.
 
 ## The merge
@@ -144,13 +144,13 @@ changes from another step still under way waits with it.
 Once the last step approves, the daemon merges the reviewed commit into the target branch: the
 policy's, `main` by default, or the one [the task or its bundle names](tasks.md#a-branch-other-than-main). It builds the merge commit,
 `Merge #k3f7ab: Parse durations in policy`, in wf's own repository and moves the branch there. Then it
-removes the agent's repository and the item's `wf/<item>` branch, and the item is done; what depended on
+removes the agent's repository and the task's `wf/<task>` branch, and the task is done; what depended on
 it can start. The policy can have the work land as its own commits or as one squashed commit instead,
-and leave the item or the agent out of the history: see
+and leave the task or the agent out of the history: see
 [What the history shows](policy.md#what-the-history-shows).
 
 `wf init` made wf's own repository, `~/.local/share/workforce/<workforce id>/git`, with only the
-target and the item branches, and gave your checkout its path as the remote `wf`, the upstream of the
+target and the task branches, and gave your checkout its path as the remote `wf`, the upstream of the
 target. Agents start from `main` there, not from your checkout, and the daemon merges there. The two
 follow each other on their own, where one fast-forwards the other:
 
@@ -162,7 +162,7 @@ follow each other on their own, where one fast-forwards the other:
   `git switch main && git pull`. With another branch checked out, `main` moves alone.
 * **Ahead**, your `main` has commits wf's lacks: the commands that lead to agents starting from it,
   `wf task add`, `wf task open`, `wf bundle open`, `wf task edit` and `wf bundle edit` with `--target`,
-  `wf session start`, and the dashboard when it starts or opens an item, push it to `wf` first, as `git push wf main` would: `main: pushed 2 commits to wf`. Other
+  `wf session start`, and the dashboard when it starts or opens a task, push it to `wf` first, as `git push wf main` would: `main: pushed 2 commits to wf`. Other
   commands warn on stderr until then, `wf status` says it first in `next:`, and the dashboard's header
   has it.
 * **Diverged**, each has commits the other lacks: nothing moves, and every command warns, as your
@@ -188,7 +188,7 @@ git pull                         # brings in what the daemon merged into main
 git push                         # sends your own commits on main to wf's repository
 ```
 
-The remote `wf` fetches `main` only, and a plain `git push wf` pushes `main` only, so your checkout has no `wf/<item>` branches: look at an item's
+The remote `wf` fetches `main` only, and a plain `git push wf` pushes `main` only, so your checkout has no `wf/<task>` branches: look at a task's
 work with `wf task diff` or `wf task checkout`.
 
 Your pushes are taken only as fast-forwards: a push that rewrites `main` is refused, as wf's merges
@@ -198,15 +198,15 @@ made and signed as the git config of wf's repository and of your account say (`w
 checkout's `user.name`, `user.email` and signing config into it; `git -C ~/.local/share/workforce/<workforce
 id>/git config` changes them); see `merge_signing` in [machine-config.md](machine-config.md#commits-and-signatures).
 
-Work on an item whose level has no steps is merged as soon as the session submits.
+Work on a task whose level has no steps is merged as soon as the session submits.
 
-With several machines, the first to claim an item's merge makes it, among those that meet the
+With several machines, the first to claim a task's merge makes it, among those that meet the
 policy's `[merge] requires` and have the approved commit; another takes over only once it is gone. See
 [machines.md](machines.md#the-target-across-devices) for what happens when machines that cannot
 reach each other move `main` at once.
 
 Two things can hold a merge: a failing [check](#checks) and a conflict. On a conflict, the daemon
-comments which files conflict, the item goes back to open, and the dashboard warns of it (see
+comments which files conflict, the task goes back to open, and the dashboard warns of it (see
 [Warnings](dashboard.md#warnings)). The next session resolves the conflict and submits again, for a
 new review.
 
@@ -229,17 +229,17 @@ agent's harness lets a command run. The session waits until they are done.
   of its output and where its whole log is, and writes one change request with the same. The agent
   fixes them, resolves the change request and submits again. Nobody reviews work that fails its
   checks.
-* **They pass:** the session ends and the item goes to review.
+* **They pass:** the session ends and the task goes to review.
 
 **At the merge** only a check that ran on another merge result, because the target moved, runs
 again.
 
 * **All pass:** the work is merged.
 * **The work broke one:** the daemon writes a change request that the check fails on the merge into
-  `main`, and the item goes back to open. The next session has to resolve it before it submits again;
+  `main`, and the task goes back to open. The next session has to resolve it before it submits again;
   the new submission is checked and reviewed again.
 * **It is not the work's fault:** a check that fails on the target itself too, or runs out of time,
-  is a blocker for you, at submission as well as at the merge, and the item waits, as `merging` with the icon `⧗` once it
+  is a blocker for you, at submission as well as at the merge, and the task waits, as `merging` with the icon `⧗` once it
   needs no more review. Fix the
   target, or the timeout, and resolve the blocker; the merge is checked again.
 * **The disk was full while it ran:** that says nothing of the work, so nobody is sent back and it
@@ -247,7 +247,7 @@ again.
   there is space, at submission as well as at the merge. At submission the agent is told after the third
   such run, as its own work may be what fills the disk, and submits again.
 * **It keeps failing:** after two failed runs, at submission or merge, since you last acted on the
-  item, the next failure is a blocker for you instead of going back to the agent.
+  task, the next failure is a blocker for you instead of going back to the agent.
 
 `wf check` runs the policy's checks on a checkout as it is, uncommitted changes included, and
 `wf check clippy` runs one. It prints `✓` or `✗` per check, with the end of the output of each that
@@ -260,17 +260,17 @@ The merge commit is signed as your git config says, or as the machine config cho
 
 ## When a session does not finish
 
-A session that releases its item, runs out of nudges or time, or fails, did not finish. The item's
+A session that releases its task, runs out of nudges or time, or fails, did not finish. The task's
 **recovery level** says what happens next, one step per unsuccessful attempt:
 
 | Level | After each unsuccessful attempt |
 |---|---|
-| `none` | the item waits for you |
+| `none` | the task waits for you |
 | `standard` | try again, try again, then it waits for you; the default for tasks |
 | `diagnose` | a reviewer agent says what went wrong, then one more try, then it waits for you |
 
-Set it with `wf task add --recovery diagnose` or `wf task edit --recovery`. An item that waits for you
+Set it with `wf task add --recovery diagnose` or `wf task edit --recovery`. A task that waits for you
 shows in `wf inbox` as `recovery`, with how the last session ended. Comment with what to do
-differently: whatever you do to the item starts its recovery level over, so the daemon tries again,
-and the next brief carries your comment. Or start a session yourself with `wf session start <item>`,
-or cancel the item.
+differently: whatever you do to the task starts its recovery level over, so the daemon tries again,
+and the next brief carries your comment. Or start a session yourself with `wf session start <task>`,
+or cancel the task.

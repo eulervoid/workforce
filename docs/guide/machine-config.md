@@ -429,7 +429,7 @@ the [sandbox script](#what-you-allow-on-top) as well.
 
 ### A shared build cache
 
-Each item gets its own repository, so each would build from scratch. One build directory for every
+Each task gets its own repository, so each would build from scratch. One build directory for every
 repository saves the time and the disk. Set it, and allow it in the sandbox script; make the directory
 first, as some sandboxes leave out what is not there:
 
@@ -526,7 +526,7 @@ machine the session ran on:
 ## Storage
 
 A shared build cache mixes the builds of different branches; one in each repository (cargo's default
-`target`, without `CARGO_TARGET_DIR`) does not, but each takes its own space, also while its item
+`target`, without `CARGO_TARGET_DIR`) does not, but each takes its own space, also while its task
 waits in review. With a budget, the daemon keeps the caches in the repositories under it: when a session
 ends and when the daemon starts, it deletes the caches of the least recently built repository that no
 session runs in, whole, until the rest fits. It measures them at most every 5 minutes, unless the disk
@@ -539,14 +539,14 @@ budget = "20GB"
 caches = ["target"]              # paths inside a repository that can be rebuilt
 ```
 
-The repository of a review goes when the review ends, the repository of an item when it is done or
+The repository of a review goes when the review ends, the repository of a task when it is done or
 cancelled, and a daemon that starts removes whatever else is left in its repositories directory.
 
 ## Preparing a new repository
 
 `[prepare]` names a command the daemon runs in each repository it makes for a session, the
-repository of an item at its first session and that of each review, before the agent starts. Later
-sessions on the item continue the repository as it is, without running it again. It runs without a
+repository of a task at its first session and that of each review, before the agent starts. Later
+sessions on the task continue the repository as it is, without running it again. It runs without a
 shell, in the sandbox and environment of the session's agent (a script next to the machine config is
 out of reach there; keep one elsewhere), and gets `WF_CHECK_DIRECTORY`: the
 workforce's check worktree, where the checks build the merge results, so its build output is close
@@ -597,7 +597,7 @@ v2 is unstable upstream: its SDK has it behind the `unstable_protocol_v2` featur
 release may change it. wf pins `agent-client-protocol` to its minor version, so its own side
 changes only when the SDK is updated on purpose (see [the harnesses in the SPEC](../SPEC.md#12-harnesses)).
 A harness updated on the machine may speak a newer draft of v2 than wf does. When the two do not
-understand each other, the session fails, and the item and the daemon log name the harness and the
+understand each other, the session fails, and the task and the daemon log name the harness and the
 config that sends it back to v1:
 
 ```text
@@ -726,7 +726,7 @@ command = ["terminal-notifier", "-title", "wf: {title}", "-message", "{what}"]  
 
 The command runs without a shell. In its arguments, `{kind}`, `{item}`, `{title}` and `{what}` are
 replaced as `wf inbox` shows them; `{kind}` is one of the
-[kinds of `wf inbox`](dashboard.md#wf-inbox), and `{item}` is empty for what is not about an item,
+[kinds of `wf inbox`](dashboard.md#wf-inbox), and `{item}` is empty for what is about neither a task nor a bundle,
 such as a full disk. What it already told you of is not told again after a restart, but a fault that
 went away and comes back is. A command that fails is logged in the daemon's log.
 
@@ -764,7 +764,7 @@ priority.p1 = "bold yellow"
 | `tab_active` | `bold brightwhite #555a69` | the label of the tab on screen |
 | `tab_active_dimmed` | `bold brightwhite #32363f` | the label of the tab on screen, in an unfocused pane: the same text on a dimmer background |
 | `key` | `yellow` | keys to press, in hints |
-| `id` | `cyan` | item ids |
+| `id` | `cyan` | ids of tasks and bundles |
 | `id_bundled` | `brightcyan` | the id of a task in a bundle, on the Tasks tab while it is not grouped by bundle |
 | `principal`, `agent`, `daemon` | `magenta`, `brightblue`, `green` | who did something; in transcripts, the headers of answers (`agent`) and of prompts from wf or the brief (`daemon`) |
 | `success`, `error` | `green`, `red` | what went through or failed; in transcripts, ✓ and ✗ |
@@ -775,8 +775,8 @@ priority.p1 = "bold yellow"
 | `model_time`, `tool_time` | `blue`, `cyan` | the time the model and the tools took, in the bars of `wf stats` |
 | `code` | `blue` | inline code |
 | `diff_added`, `diff_removed` | `green`, `red` | lines of diffs in transcripts and in the diff of the dashboard |
-| `state.draft`, `state.open`, `state.active`, `state.review`, `state.merging`, `state.done`, `state.cancelled` | `dim`, `green`, `blue`, `yellow`, `cyan`, `magenta`, `brightblack` | items in each state |
-| `readiness.blocked`, `readiness.stranded` | `red`, `bold red` | ready and claimed items look like `state.open` and `state.active` |
+| `state.draft`, `state.open`, `state.active`, `state.review`, `state.merging`, `state.done`, `state.cancelled` | `dim`, `green`, `blue`, `yellow`, `cyan`, `magenta`, `brightblack` | tasks in each state |
+| `readiness.blocked`, `readiness.stranded` | `red`, `bold red` | ready and claimed tasks look like `state.open` and `state.active` |
 | `priority.p0` … `priority.p3` | `bold red`, `yellow`, `normal`, `dim` | priorities |
 
 `background` and `text` apply to the dashboard only: printed output stays in the terminal's own
