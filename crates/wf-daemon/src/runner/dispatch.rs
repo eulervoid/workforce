@@ -412,6 +412,10 @@ async fn dispatch_once(
             } else if let Err(SessionError::MissingTarget(_)) = &started {
                 // The inbox says so. The pass after the target came starts it.
                 waiting.insert(item);
+            } else if let Err(SessionError::NotCaughtUp) = &started {
+                // The next pass catches up first.
+                tracing::info!("the machine slept: #{} is not started yet", item.short());
+                return Some(Instant::now());
             } else if let Err(error) = started {
                 daemon.faults.note_space(
                     &format!("the start of {} on #{}", agent.name, item.short()),

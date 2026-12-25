@@ -2107,6 +2107,7 @@ mod tests {
             .id()
             .into();
 
+        crate::caught_up(&Arc::downgrade(&scene.daemon), &scene.loaded).await;
         let refused = scene
             .daemon
             .start_session(

@@ -121,6 +121,8 @@ pub enum SessionError {
     Store(#[from] wf_store::StoreError),
     #[error("the daemon stops")]
     Halted,
+    #[error("the machine slept, and has not heard from the other devices since")]
+    NotCaughtUp,
     #[error("the target is not where the log says yet")]
     TargetMoving,
     #[error("there is no branch {0}, the target of the task, yet: `wf inbox` says what to do")]
@@ -308,6 +310,7 @@ impl SessionError {
             | Self::NoPolicy
             | Self::Store(_)
             | Self::Halted
+            | Self::NotCaughtUp
             | Self::InTarget(_)
             | Self::MissingTarget(_)
             | Self::AwaitingTarget(_)
@@ -352,6 +355,7 @@ impl SessionError {
             | Self::NoPolicy
             | Self::Store(_)
             | Self::Halted
+            | Self::NotCaughtUp
             | Self::TargetMoving
             | Self::MissingTarget(_)
             | Self::AwaitingTarget(_)

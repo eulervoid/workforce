@@ -241,29 +241,35 @@ impl Daemon {
         item: TaskId,
         role: SessionRole,
     ) -> Result<SessionId, SessionError> {
-        // Else it may start on what another device finished while this one was off or asleep.
-        if crate::caught_up(&Arc::downgrade(self), loaded)
-            .await
-            .is_none()
-        {
-            return Err(SessionError::Halted);
-        }
-        match self
-            .start_session(workforce, loaded, agent.clone(), item, role.clone())
-            .await
-        {
-            Err(SessionError::AwaitingTarget(target)) => {
-                self.await_first_fetch(loaded, &target).await?;
-                self.start_session(workforce, loaded, agent, item, role)
-                    .await
+        let mut awaited_target = false;
+        loop {
+            // Else it may start on what another device finished while this one was off or asleep.
+            if crate::caught_up(&Arc::downgrade(self), loaded)
+                .await
+                .is_none()
+            {
+                return Err(SessionError::Halted);
             }
-            started => started,
+            match self
+                .start_session(workforce, loaded, agent.clone(), item, role.clone())
+                .await
+            {
+                Err(SessionError::AwaitingTarget(target)) if !awaited_target => {
+                    self.await_first_fetch(loaded, &target).await?;
+                    awaited_target = true;
+                }
+                // It slept since.
+                Err(SessionError::NotCaughtUp) => {}
+                started => return started,
+            }
         }
     }
 
     /// Starts a session of `agent` on `item`, which moves the item of a work session to `active`,
     /// and a task that sets it up ([`Daemon::set_up`]) and runs the harness. It returns once the
-    /// session is in the log, without waiting for the setup.
+    /// session is in the log, without waiting for the setup. Refuses with
+    /// [`SessionError::NotCaughtUp`] when the machine slept and the daemon has not caught up since,
+    /// also when it slept during the start.
     pub(crate) async fn start_session(
         self: &Arc<Self>,
         workforce: WorkforceId,
@@ -280,6 +286,10 @@ impl Daemon {
             .starting
             .take(item, &role)
             .ok_or_else(|| SessionError::Starting(item, role.clone()))?;
+        let breaks = self.listening_breaks();
+        if !loaded.catch_up.is_done(breaks) {
+            return Err(SessionError::NotCaughtUp);
+        }
         drop(self.starts_held.read().await);
         let state = self.snapshot(loaded).await?;
         if role == SessionRole::Work {
@@ -337,6 +347,10 @@ impl Daemon {
             SessionRole::Review { .. } | SessionRole::Supervise | SessionRole::Diagnose => None,
         };
 
+        // The state it was decided on is from before the sleep.
+        if self.listening_breaks() != breaks {
+            return Err(SessionError::NotCaughtUp);
+        }
         for session in takeover {
             self.take_over(loaded, session, &presence).await?;
         }
@@ -720,4 +734,45 @@ pub(super) struct Setup {
     /// The highest version of ACP to speak to the harness, as the machine config says for it.
     pub(super) protocol: wf_harness::Protocol,
     pub(super) machine_config: MachineConfig,
+}
+
+#[cfg(test)]
+mod tests {
+    use wf_core::testing::*;
+
+    use super::super::testing::Scene;
+    use super::*;
+
+    #[tokio::test]
+    async fn a_start_that_the_machine_sleeps_in_starts_nothing() {
+        let mut scene = Scene::new().await;
+        scene.tip_at_main().await;
+        let founder = scene.fixture.founder_actor();
+        scene.write(0, founder.clone(), define_agent("coder")).await;
+        let item: TaskId = scene.write(0, founder, create("fix")).await.id().into();
+        crate::caught_up(&Arc::downgrade(&scene.daemon), &scene.loaded).await;
+
+        let held = scene.daemon.hold_starts().await;
+        let mut start = std::pin::pin!(scene.daemon.start_session(
+            scene.fixture.workforce(),
+            &scene.loaded,
+            AgentName::new("coder").unwrap(),
+            item,
+            SessionRole::Work,
+        ));
+        tokio::select! {
+            biased;
+            started = &mut start => panic!("the start is held: {started:?}"),
+            () = tokio::task::yield_now() => {}
+        }
+        scene.daemon.slept(std::time::Duration::from_secs(60 * 60));
+        drop(held);
+
+        let started = start.await;
+        assert!(
+            matches!(started, Err(SessionError::NotCaughtUp)),
+            "{started:?}"
+        );
+        assert_eq!(scene.state().await.sessions().count(), 0);
+    }
 }

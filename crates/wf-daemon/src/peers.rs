@@ -143,6 +143,16 @@ impl CatchUp {
         self.progress.borrow().breaks
     }
 
+    /// Whether it has caught up since the last of `breaks` breaks.
+    pub(crate) fn is_done(&self, breaks: u64) -> bool {
+        let progress = self.progress.borrow();
+        match progress.first_syncs {
+            FirstSyncs::NoEndpoint => true,
+            FirstSyncs::CaughtUp => progress.breaks == breaks,
+            FirstSyncs::Tried(_) => false,
+        }
+    }
+
     /// Waits until it catches up after a later break than `breaks`.
     async fn until_after(&self, breaks: u64) {
         let mut progress = self.progress.subscribe();
