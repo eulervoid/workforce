@@ -9,7 +9,9 @@ use crate::hold::Hold;
 use crate::id::{BundleId, CommentId, EventId, HashId, ItemId, SessionId, TaskId};
 use crate::identity::DeviceKey;
 use crate::identity::{Actor, AgentId, Role};
-use crate::item::{Bundle, Comment, Merge, MergeClaim, Resolved, Review, Task, TaskState};
+use crate::item::{
+    Bundle, Comment, Merge, MergeClaim, Resolved, Review, StateMove, Task, TaskState,
+};
 use crate::refs;
 use crate::session::{Ended, Session, Verdict};
 use crate::state::{
@@ -400,6 +402,12 @@ impl State {
                 {
                     session.name_head(head, stamp);
                 }
+                // A takeover that arrives after what the session wrote undoes its moves.
+                if let Some(session) = workforce.sessions.get(&ended.session)
+                    && let Some(task) = workforce.tasks.get_mut(&session.task)
+                {
+                    task.settle_state(&workforce.sessions);
+                }
             }
             EventBody::SessionUsage(counted) => {
                 if let Some(session) = workforce.sessions.get_mut(&counted.session) {
@@ -422,7 +430,18 @@ impl State {
                     if review.verdict == Verdict::RequestChanges
                         && review.round_limit_reached.is_none()
                     {
-                        item.state.set(TaskState::Open, stamp);
+                        let by_session = match &content.actor {
+                            Actor::Agent { session, .. } => Some(*session),
+                            Actor::Principal(_) | Actor::Daemon(_) => None,
+                        };
+                        item.record_move(
+                            StateMove {
+                                to: TaskState::Open,
+                                by_session,
+                            },
+                            stamp,
+                            &workforce.sessions,
+                        );
                     }
                     item.verdicts.insert(
                         id,
@@ -507,7 +526,14 @@ impl State {
             EventBody::TaskMoved(moved) => {
                 if let Some(item) = workforce.tasks.get_mut(&moved.task) {
                     item.item.touch(stamp, &content.actor);
-                    item.state.set(moved.to, stamp);
+                    item.record_move(
+                        StateMove {
+                            to: moved.to,
+                            by_session: moved.by_session,
+                        },
+                        stamp,
+                        &workforce.sessions,
+                    );
                 }
             }
             EventBody::TaskLinked(TaskLinked {

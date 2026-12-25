@@ -382,6 +382,8 @@ async fn start_peer_with(
             // A followed transcript has news as soon as the other device does.
             intervals: wf_daemon::Intervals {
                 ask_for_transcripts: std::time::Duration::from_millis(50),
+                // The devices find each other only later.
+                catch_up: std::time::Duration::ZERO,
                 ..Default::default()
             },
         },

@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, mpsc};
 
 use tokio::sync::{oneshot, watch};
 use wf_core::activity_index::ActivityIndex;
+use wf_core::claims::Listener;
 use wf_core::event::Event;
 use wf_core::id::{EventId, ItemId, WorkforceId};
 use wf_core::identity::{DeviceKey, Signature};
@@ -15,6 +16,20 @@ use wf_core::invite::JoinRefusal;
 use wf_core::sync::{BatchReceived, Versions};
 use wf_net::{LogError, SyncLog};
 use wf_store::{HistorySource, OpenError, RedbStore, Replica, StoreError};
+
+/// What a daemon hears of the other devices, shared by its workforces.
+pub type SharedListener = Arc<Mutex<Listener>>;
+
+/// Of a process that listens to the other devices from now on.
+pub fn listen_from_now() -> SharedListener {
+    Arc::new(Mutex::new(Listener::new(wf_store::now_ms())))
+}
+
+pub(crate) fn lock(listener: &Mutex<Listener>) -> std::sync::MutexGuard<'_, Listener> {
+    listener
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 type Job = Box<dyn FnOnce(&mut Replica<RedbStore>) + Send>;
 
@@ -34,6 +49,7 @@ pub struct StorageHandle {
     jobs: mpsc::Sender<Job>,
     activity: Arc<Mutex<ActivityIndex>>,
     heads: watch::Receiver<BTreeSet<EventId>>,
+    listener: SharedListener,
 }
 
 impl StorageHandle {
@@ -43,10 +59,12 @@ impl StorageHandle {
     /// workforce it was forked from. After a write failed, what the replica holds in memory may
     /// be ahead of the log, so the task opens it again; `on_write_failure` is told the failed
     /// write, with its causes, and the error if opening again fails too. If that happens, or a
-    /// job panics, the task ends and [`StorageHandle::is_closed`] turns true.
+    /// job panics, the task ends and [`StorageHandle::is_closed`] turns true. The devices that
+    /// sync, and those whose events arrive, are noted in `listener` as heard from.
     pub fn open(
         path: PathBuf,
         workforce: WorkforceId,
+        listener: SharedListener,
         history: impl Fn() -> Option<Box<dyn HistorySource>> + Send + 'static,
         on_write_failure: impl Fn(&(dyn std::error::Error + 'static)) + Send + 'static,
     ) -> Result<Self, OpenError> {
@@ -58,7 +76,7 @@ impl StorageHandle {
             Ok(replica)
         };
         let replica = open()?;
-        Ok(Self::spawn(replica, move |failed| {
+        Ok(Self::spawn(replica, listener, move |failed| {
             on_write_failure(&std::io::Error::other(failed.to_owned()));
             open().inspect_err(|error| on_write_failure(error))
         }))
@@ -66,6 +84,7 @@ impl StorageHandle {
 
     fn spawn(
         replica: Replica<RedbStore>,
+        listener: SharedListener,
         reopen: impl Fn(&str) -> Result<Replica<RedbStore>, OpenError> + Send + 'static,
     ) -> Self {
         let (jobs, queue) = mpsc::channel::<Job>();
@@ -99,6 +118,7 @@ impl StorageHandle {
             jobs,
             activity: Arc::default(),
             heads,
+            listener,
         }
     }
 
@@ -202,9 +222,32 @@ impl SyncLog for StorageHandle {
     }
 
     async fn receive(&self, events: Vec<Event>) -> Result<BatchReceived, LogError> {
-        self.with(move |replica| replica.receive_batch(events))
-            .await?
-            .map_err(LogError::new)
+        let listener = Arc::clone(&self.listener);
+        self.with(move |replica| {
+            let written: Vec<(EventId, DeviceKey, u64)> = events
+                .iter()
+                .map(|event| {
+                    let content = &event.content;
+                    (event.id(), content.author, content.hlc.wall_ms())
+                })
+                .collect();
+            let received = replica.receive_batch(events)?;
+            // In the same job, so that whoever acts on the new events knows their authors are there.
+            let mut listener = lock(&listener);
+            let now_ms = wf_store::now_ms();
+            for (event, author, wrote_ms) in written {
+                if replica.state().contains(&event) {
+                    listener.hear_of(author, wrote_ms, now_ms);
+                }
+            }
+            Ok(received)
+        })
+        .await?
+        .map_err(|error: StoreError| LogError::new(error))
+    }
+
+    fn hear(&self, device: DeviceKey) {
+        lock(&self.listener).hear(device, wf_store::now_ms());
     }
 
     async fn is_bound(&self, device: DeviceKey) -> Result<bool, LogError> {
@@ -246,10 +289,11 @@ mod tests {
     use wf_core::testing::Fixture;
 
     fn handle(fixture: &Fixture) -> StorageHandle {
-        let workforce = fixture.workforce();
-        let mut replica = Replica::open(RedbStore::in_memory().unwrap(), workforce).unwrap();
+        let mut replica =
+            Replica::open(RedbStore::in_memory().unwrap(), fixture.workforce()).unwrap();
         replica.receive(fixture.genesis.clone()).unwrap();
-        StorageHandle::spawn(replica, move |_| {
+        let workforce = fixture.workforce();
+        StorageHandle::spawn(replica, listen_from_now(), move |_| {
             Replica::open(RedbStore::in_memory().unwrap(), workforce)
                 .map_err(OpenError::at(std::path::Path::new("in memory")))
         })
@@ -321,5 +365,29 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(events, [first, own]);
+    }
+
+    #[tokio::test]
+    async fn the_devices_that_sync_and_those_whose_events_arrive_are_heard_from() {
+        let fixture = Fixture::new(3);
+        let storage = handle(&fixture);
+        let mut state = fixture.state();
+        let written = fixture.apply(
+            &mut state,
+            1,
+            wf_store::now_ms(),
+            wf_core::testing::create("work"),
+        );
+        // Whichever device sent it.
+        storage.receive(vec![written]).await.unwrap();
+        storage.hear(fixture.devices[2].key());
+        let presence = lock(&storage.listener).presence(wf_store::now_ms());
+        let heard = |device: usize| {
+            presence
+                .heard_ms()
+                .any(|(key, _)| key == fixture.devices[device].key())
+        };
+        assert!(heard(1));
+        assert!(heard(2));
     }
 }

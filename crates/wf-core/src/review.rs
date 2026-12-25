@@ -9,7 +9,7 @@ use crate::hlc::Hlc;
 use crate::id::{HashId, SessionId, TaskId};
 use crate::identity::{Actor, AgentId, DeviceKey};
 use crate::inbox::Stale;
-use crate::item::{Task, TaskEntry, TaskState};
+use crate::item::{Review, Task, TaskEntry, TaskState};
 use crate::name::{Requirement, ReviewStepName};
 use crate::policy::ReviewStep;
 use crate::remedy::Remedy;
@@ -142,7 +142,7 @@ impl State {
         }
         let later_head = self
             .latest_head_session(task)
-            .filter(|session| session.head_stamp() > Some(submitted_at))
+            .filter(|session| session.head_order() > Some(submitted_at))
             .and_then(Session::head)
             .filter(|head| Some(*head) != submitted);
         if let Some(head) = later_head {
@@ -188,9 +188,8 @@ impl State {
             return Some(ReviewStatus::NotNeeded { commit });
         };
         let mut progress = Progress::new(level.steps.clone());
-        let mut verdicts: Vec<_> = task
-            .verdicts()
-            .values()
+        let mut verdicts: Vec<_> = self
+            .standing_verdicts(task)
             .filter(|verdict| verdict.commit == commit && verdict.stamp > submitted)
             .collect();
         verdicts.sort_by_key(|verdict| verdict.stamp);
@@ -232,6 +231,20 @@ impl State {
                 steps: progress.open,
                 approved: progress.approved,
             }
+        })
+    }
+
+    /// The verdicts on `task` that count: not one a review session gave after another device had
+    /// taken it over, since the session that took over its step decides.
+    pub(crate) fn standing_verdicts<'a>(
+        &'a self,
+        task: &'a Task,
+    ) -> impl Iterator<Item = &'a Review> {
+        task.verdicts().values().filter(|verdict| match verdict.by {
+            Actor::Agent { session, .. } => !self
+                .session(session)
+                .is_some_and(|session| session.taken_over_before(verdict.stamp)),
+            Actor::Principal(_) | Actor::Daemon(_) => true,
         })
     }
 

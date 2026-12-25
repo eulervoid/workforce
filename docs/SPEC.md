@@ -539,8 +539,15 @@ a verdict records of the round limit. The fold keeps whatever a peer wrote.
 
 **Fold:**
 * Concurrent writes order by `(hlc, EventId)`.
-* Last-writer-wins registers: title, body, state, priority, review level, recovery level, bundle,
+* Last-writer-wins registers: title, body, priority, review level, recovery level, bundle,
   target, each step's tick, archived.
+* A task's state follows from all its moves, taken in the order of their stamps: the last one counts,
+  but for moves of a session (`by_session`, or a request for changes by a review session). One written
+  after the session was ended `LeaseExpired` does not count, nor does one of a task that is `done` or
+  `cancelled` at that point: only a move for no session, by a principal or the daemon, opens it
+  again. So a device that had not heard of the takeover, the merge or the cancellation does not undo
+  it, in whatever order the events arrive.
+* A verdict that a review session gave after it was ended `LeaseExpired` counts for no step.
 * Observed-remove sets, add wins: labels, requires, `depends_on`.
 * `depends_on` cycles from concurrent links are resolved at query time: edges in `(hlc, EventId)`
   order, an edge that would close a cycle is ignored and flagged.
@@ -978,7 +985,9 @@ device is ended by that device's daemon, as on one machine, so the only death ot
 the device's, which gossip already announces (section 14). The lease of a claim is therefore the
 presence of its session's device: a device not heard from for the policy's `[claims] lease` (default
 and least 3 minutes, measured by the receiver's clock from the last announcement it accepted, so two
-lost announcements do not expire it) counts as gone, once the receiver's daemon has itself listened
+lost announcements do not expire it; a sync with the device counts as hearing from it as soon as it
+is connected, whichever side began it, and so does an event it wrote, as of when it wrote it, whoever
+passed it on) counts as gone, once the receiver's daemon has itself listened
 that long without a break, so a daemon that just started does not count every device as gone.
 
 A sleep of the receiver's machine is such a break: it could hear no one, so the time says nothing
@@ -1006,8 +1015,20 @@ finds its sessions ended, stops them, and names the last head of each work sessi
 written as the session's agent (the one event an ended session may still write, only after a
 `LeaseExpired` end, and only its device's daemon writes it, since an agent never names a head
 itself), so what they committed reaches every device (section 10) and the brief of the next session
-names it, to rebase onto. The overlap is accepted, not prevented: for a few minutes two sessions may
+names it, to rebase onto. A head named that way counts as of the takeover, so the next session goes on
+from what the sessions after the takeover named, if they did. The overlap is accepted, not prevented: for a few minutes two sessions may
 work on one thing. `LeaseExpired` and `Outclaimed`, like `Interrupted`, cost no recovery step.
+
+**Coming back.** A daemon that starts may have a log from long ago, so before it resumes or starts any
+session, by hand too, it hears from the other devices: until it tried to sync with each and
+reached one at least, which has what the rest told it. It waits 20 s at most, tries again meanwhile
+as the network may come up after it, and then works with the log it has, as a machine that is
+offline must. A workforce with one device, or a machine without a network endpoint, does not wait.
+Only then it resumes the sessions that are still its own, names the last heads of those that were
+taken over, and dispatches. A machine that stays offline for longer may still work on what others
+finished or took over. Its moves then do not count for a session that was taken over, or on a
+finished or cancelled task (section 6), and it stops those sessions once it syncs. What a new session
+submits offline on a task that is in review elsewhere does replace that submission.
 
 One branch per task: every work session on it (after a release, a crash or requested changes)
 continues `wf/<task>`. Context carries over within a session in the conversation, and across sessions
@@ -1050,8 +1071,8 @@ is of the step named by `--step`; without it, of the only open step that no live
 else of the unnamed one. When several are open and none fits, a terminal offers them in a picker, and
 a script is told the open steps. Supervision and diagnosis need hosted `start = auto` agents. Work
 does not start on a blocked task, not even by hand, since its session would only wait: the daemon
-refuses it while a dependency is not done or a blocker on it is open, naming which
-(`State::ensure_unblocked`), and the dashboard says so at once, or offers a blocked draft only for
+refuses it while a dependency is not done or a blocker on it is open, naming which, and on a task that
+is done or cancelled, which has to be opened again first (`State::ensure_unblocked`), and the dashboard says so at once, or offers a blocked draft only for
 release to the dispatcher. A hold does not refuse a start by hand (section 9).
 
 **Placement across devices.** The dispatch target stays an agent; any device that hosts it with a
@@ -1313,7 +1334,7 @@ conversation too.
 * **Restart.** A daemon that stops cancels its sessions' turns and closes their harnesses, but leaves
   the sessions live. It keeps, beside each transcript, the agent's ACP session id, the times of the
   last prompt and of what the agent last sent, the harness and model, and the comments the session
-  was told. The next daemon resumes each session
+  was told. The next daemon, once it has heard from the other devices (Coming back, above), resumes each session
   in the agent's own conversation (ACP `session/resume`, else `session/load` with the replayed history
   left out of the transcript): a working session is told that wf restarted and what is untold, a
   parked one parks again, and `max_duration` counts from the resume. A session whose task moved on

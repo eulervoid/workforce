@@ -31,7 +31,7 @@ pub const MAX_PENDING_BINDINGS: usize = 64;
 /// Bumped whenever the same log folds to another state than before: a body or a variant this
 /// version learned to read, a changed rule of admission or of the fold. A state folded under
 /// another version is folded again from the log.
-pub const FOLD_VERSION: u32 = 5;
+pub const FOLD_VERSION: u32 = 6;
 
 /// Whether an event's signatures still need checking. The store only holds verified events.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -695,12 +695,14 @@ impl State {
         self.sessions().filter(|session| session.is_live())
     }
 
-    /// The work session of an item that named a head last, by when it did.
+    /// The work session of an item that named a head last, by when it did. One that was taken over
+    /// counts as of then, though its device names its head only once it comes back: what the
+    /// sessions after it named is later work.
     pub(crate) fn latest_head_session(&self, item: TaskId) -> Option<&Session> {
         self.sessions_of(item)
             .filter(|session| session.role() == SessionRole::Work)
             .filter(|session| session.head().is_some())
-            .max_by_key(|session| session.head_stamp())
+            .max_by_key(|session| session.head_order())
     }
 
     /// Where the work on an item is, as the log last named it: the latest head any of its work

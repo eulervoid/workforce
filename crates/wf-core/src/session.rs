@@ -537,6 +537,16 @@ impl Session {
         self.head.map(|named| named.stamp)
     }
 
+    /// Where the head of the session stands among those of its task's other sessions: when it was
+    /// named, but no later than another device took the session over.
+    pub(crate) fn head_order(&self) -> Option<Stamp> {
+        let named = self.head_stamp()?;
+        Some(match self.ended {
+            Some(ended) if self.taken_over_before(named) => ended.stamp,
+            Some(_) | None => named,
+        })
+    }
+
     pub(crate) fn name_head(&mut self, commit: CommitId, stamp: Stamp) {
         if self.head.is_none_or(|named| named.stamp < stamp) {
             self.head = Some(NamedHead { commit, stamp });
@@ -545,6 +555,13 @@ impl Session {
 
     pub fn is_live(&self) -> bool {
         self.ended.is_none()
+    }
+
+    /// Whether another device had taken the session over before `stamp`: what the session wrote
+    /// then, on a device that had not heard of it, does not move its task.
+    pub(crate) fn taken_over_before(&self, stamp: Stamp) -> bool {
+        self.ended
+            .is_some_and(|ended| ended.reason == EndReason::LeaseExpired && ended.stamp < stamp)
     }
 
     /// What the session used, as the latest count of its transcript has it; `None` until its

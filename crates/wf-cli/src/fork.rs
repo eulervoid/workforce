@@ -13,7 +13,7 @@ use wf_core::identity::{
 };
 use wf_core::remedy::{Remedy, Step};
 use wf_core::state::State;
-use wf_daemon::{PeerOutcome, PeerSync, StorageHandle};
+use wf_daemon::{PeerOutcome, PeerSync, StorageHandle, listen_from_now};
 use wf_net::Node;
 use wf_store::{HistorySource, RedbStore, Replica};
 
@@ -373,14 +373,14 @@ pub fn accept(
             let store = workspace::store_path(&data, &child)?;
             let parent = Arc::new(Mutex::new(parent));
             let history = move || Some(Box::new(ParentReplica(Arc::clone(&parent))) as Box<_>);
-            let storage = StorageHandle::open(store, child, history, |_| {})?;
+            let storage = StorageHandle::open(store, child, listen_from_now(), history, |_| {})?;
             let runtime = tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
                 .build()?;
             runtime.block_on(async {
                 let node: Arc<Node<_>> = Arc::new(Node::start(&device, network).await?);
                 node.serve(child, storage.clone());
-                let results = sync_devices(&node, child, bootstrap, None).await;
+                let results = sync_devices(&node, child, bootstrap).await;
                 require_an_answer(&results)
             })?;
             let state = storage.with_blocking(|replica| replica.state().clone())?;

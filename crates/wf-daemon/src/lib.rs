@@ -73,7 +73,7 @@ pub use runner::{
     AutoMerge, MergeProgress, MergeStep, SessionError, copy_session_record, ensure_git_identity,
     session_continues, session_model,
 };
-pub use storage::{StorageClosed, StorageHandle};
+pub use storage::{SharedListener, StorageClosed, StorageHandle, listen_from_now};
 
 /// The file in the directory of a workforce that said where its repository was on this machine,
 /// before wf had a bare repository of its own. A daemon that finds it makes the bare repository
@@ -179,6 +179,9 @@ pub struct Intervals {
     /// For the targets at the origin and what became of the pull requests there, in merge mode
     /// `origin`.
     pub ask_origin: std::time::Duration,
+    /// For the other devices as the daemon starts: how long it waits at most to hear from them
+    /// before it resumes and starts sessions, as when this machine is offline.
+    pub catch_up: std::time::Duration,
 }
 
 impl Default for Intervals {
@@ -189,12 +192,16 @@ impl Default for Intervals {
             ask_for_transcripts: std::time::Duration::from_secs(1),
             retry_merge: std::time::Duration::from_secs(10),
             ask_origin: std::time::Duration::from_secs(60),
+            // Time for a second and a third try at a device, when the network comes up only after
+            // the daemon.
+            catch_up: std::time::Duration::from_secs(20),
         }
     }
 }
 
 pub(crate) struct Loaded {
     pub(crate) storage: StorageHandle,
+    pub(crate) catch_up: peers::CatchUp,
     pub(crate) merges: runner::MergeQueue,
     /// In merge mode `origin`, the open pull requests this device follows.
     pub(crate) pull_requests: runner::PullRequests,
@@ -220,6 +227,7 @@ async fn go_online_when_needed(
     daemon: std::sync::Weak<Daemon>,
     id: WorkforceId,
     storage: StorageHandle,
+    catch_up: peers::CatchUp,
 ) {
     let Some((own, mut halted)) = daemon
         .upgrade()
@@ -258,13 +266,13 @@ async fn go_online_when_needed(
         Ok(node) => node,
         Err(error) => {
             tracing::warn!("workforce {id} stays offline: {}", crate::explain(&error));
+            catch_up.no_endpoint();
             return;
         }
     };
     daemon.serve_on(&node, id, &storage);
-    let listener = Arc::clone(&daemon.listener);
     drop(daemon);
-    peers::run_peer_loop(node, id, storage, listener).await;
+    peers::run_peer_loop(node, id, storage, catch_up).await;
 }
 
 /// Copies `binary` to `<directory>/wf`. Through a rename, so an agent that runs the old copy at
@@ -356,7 +364,7 @@ pub struct Daemon {
     /// goes online.
     node: tokio::sync::OnceCell<Arc<Node<StorageHandle>>>,
     /// What this daemon hears of the other devices, to tell which are gone.
-    listener: Arc<Mutex<Listener>>,
+    listener: storage::SharedListener,
     runners: runner::Runners,
     /// The records of the sessions that run here, with what each was told.
     records: runner::SessionRecords,
@@ -433,7 +441,7 @@ impl Daemon {
             launch,
             device,
             node: tokio::sync::OnceCell::new(),
-            listener: Arc::new(Mutex::new(Listener::new(wf_store::now_ms()))),
+            listener: storage::listen_from_now(),
             runners: runner::Runners::default(),
             records: runner::SessionRecords::default(),
             submissions: runner::SubmissionChecks::default(),
@@ -671,25 +679,30 @@ impl Daemon {
                 }
             }
         };
-        let storage =
-            tokio::task::spawn_blocking(move || StorageHandle::open(path, id, history, note_space))
-                .await
-                .map_err(|error| DaemonError::Io {
-                    path: self.launch.data_dir.store(&id),
-                    source: std::io::Error::other(error),
-                })??;
+        let listener = Arc::clone(&self.listener);
+        let storage = tokio::task::spawn_blocking(move || {
+            StorageHandle::open(path, id, listener, history, note_space)
+        })
+        .await
+        .map_err(|error| DaemonError::Io {
+            path: self.launch.data_dir.store(&id),
+            source: std::io::Error::other(error),
+        })??;
         // With the network on, serve at once: a device may sync a fork right after it was made.
         if let Some(node) = self.node.get() {
             self.serve_on(node, id, &storage);
         }
+        let catch_up = peers::CatchUp::new();
         crate::spawn(go_online_when_needed(
             Arc::downgrade(self),
             id,
             storage.clone(),
+            catch_up.clone(),
         ));
         self.ensure_bare_repository(id, &storage).await;
         let entry = Arc::new(Loaded {
             storage,
+            catch_up,
             merges: runner::MergeQueue::default(),
             pull_requests: runner::PullRequests::default(),
             commits: commits::Commits::default(),
@@ -729,10 +742,23 @@ impl Daemon {
             Arc::clone(&entry),
             commits::DeviceFetcher::new(self, id),
         ));
-        let daemon = Arc::clone(self);
+        let daemon = Arc::downgrade(self);
+        let (own, mut halted) = (self.device(), self.halted.subscribe());
+        let at_most = self.launch.intervals.catch_up;
         let started = Arc::clone(&entry);
         crate::spawn(async move {
+            // What the others did while this daemon was off, such as ending its sessions, comes
+            // before what it does itself.
+            tokio::select! {
+                () = started.catch_up.run(&started.storage, own, at_most) => {}
+                _ = halted.wait_for(|halted| *halted) => return,
+            }
+            let Some(daemon) = daemon.upgrade() else {
+                return;
+            };
             daemon.resume_sessions(id, &started).await;
+            // Before their repositories are tidied.
+            daemon.name_heads_left_behind(id, &started).await;
             daemon.stop_what_ended_sessions_left(id, &started).await;
             daemon.remove_stray_repositories(id, &started).await;
             daemon.keep_caches_in_budget(id, &started).await;
@@ -1028,15 +1054,8 @@ impl Daemon {
         Ok(listener)
     }
 
-    /// Where what is heard of the other devices is noted.
-    pub(crate) fn shared_listener(&self) -> &Mutex<Listener> {
-        &self.listener
-    }
-
     fn listener(&self) -> std::sync::MutexGuard<'_, Listener> {
-        self.listener
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        storage::lock(&self.listener)
     }
 
     /// What this daemon knows now of which other devices are there, and the time it knows it at,

@@ -211,6 +211,9 @@ mod tests {
         async fn receive(&self, _: Vec<Event>) -> Result<BatchReceived, LogError> {
             unimplemented!()
         }
+        fn hear(&self, _: DeviceKey) {
+            unimplemented!()
+        }
         async fn is_bound(&self, _: DeviceKey) -> Result<bool, LogError> {
             unimplemented!()
         }

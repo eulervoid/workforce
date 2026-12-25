@@ -2,13 +2,14 @@
 //! an earlier one holds ends `Outclaimed`, and one that another device ended while this one was
 //! gone is stopped.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use wf_core::event::{Commented, EventBody};
-use wf_core::id::{CommentId, HashId, SessionId, WorkforceId};
+use wf_core::id::{CommentId, HashId, SessionId, TaskId, WorkforceId};
 use wf_core::lifecycle::{Interruption, SessionEnd};
-use wf_core::session::SessionRole;
-use wf_vcs::ImportMode;
+use wf_core::session::{EndReason, Session, SessionRole};
+use wf_vcs::{ImportMode, item_repository};
 
 use super::snapshots::SnapshotPoint;
 use super::{SessionError, Stop};
@@ -101,6 +102,60 @@ impl Daemon {
         if !self.runners.is_running(session) {
             return Ok(());
         }
+        self.name_last_head(workforce, loaded, session).await
+    }
+
+    /// Names the last heads of the work sessions of this device that another took over while no
+    /// daemon ran here, as [`Daemon::stop_sessions_ended_elsewhere`] does for one that runs: of
+    /// each task the latest session here, whose commits are the last ones in its repository.
+    pub(crate) async fn name_heads_left_behind(&self, workforce: WorkforceId, loaded: &Loaded) {
+        let device = self.device();
+        let Ok(latest) = self
+            .read(loaded, move |state| {
+                let mut latest: BTreeMap<TaskId, &Session> = BTreeMap::new();
+                for session in state.sessions().filter(|session| {
+                    session.device() == device && session.role() == SessionRole::Work
+                }) {
+                    let known = latest.entry(session.task()).or_insert(session);
+                    if known.started() < session.started() {
+                        *known = session;
+                    }
+                }
+                latest
+                    .into_values()
+                    .filter(|session| {
+                        session
+                            .ended()
+                            .is_some_and(|ended| ended.reason == EndReason::LeaseExpired)
+                    })
+                    .map(|session| (session.task(), session.id()))
+                    .collect::<Vec<_>>()
+            })
+            .await
+        else {
+            return;
+        };
+        let directory = self.workforce_directory(workforce);
+        for (task, session) in latest {
+            if !item_repository(&directory, task).is_dir() {
+                continue;
+            }
+            if let Err(error) = self.name_last_head(workforce, loaded, session).await {
+                tracing::warn!(
+                    "could not name the last head of session {}, which was taken over: {}",
+                    session.short(),
+                    crate::explain(&error)
+                );
+            }
+        }
+    }
+
+    async fn name_last_head(
+        &self,
+        workforce: WorkforceId,
+        loaded: &Loaded,
+        session: SessionId,
+    ) -> Result<(), SessionError> {
         let state = self.snapshot(loaded).await?;
         let folded = state
             .session(session)

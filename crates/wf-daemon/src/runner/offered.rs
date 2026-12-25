@@ -257,25 +257,45 @@ mod tests {
     use super::*;
     use crate::runner::testing::Scene;
 
-    /// What the daemon logs while it checks the offered reviews once.
-    async fn logged_by_a_check(scene: &Scene) -> String {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("log");
-        let subscriber = tracing_subscriber::fmt()
-            .with_ansi(false)
-            .with_writer(std::sync::Mutex::new(std::fs::File::create(&path).unwrap()))
-            .finish();
-        scene
-            .daemon
-            .check_offered_reviews(&scene.loaded, &scene.bare(), &mut CheckedReviews::new())
-            .with_subscriber(subscriber)
-            .await
-            .unwrap();
-        std::fs::read_to_string(path).unwrap()
+    /// What the daemon logs while it checks the offered reviews once. Made before the work is
+    /// submitted, because the dispatcher of the scene checks the same work without this log:
+    /// with a single `Dispatch` alive, `tracing` asks only the thread that reaches a log line
+    /// first whether anyone wants it, and turns the line off for every thread if that one has
+    /// no subscriber. With two alive it asks both.
+    struct CheckLog {
+        dispatch: tracing::Dispatch,
+        _second: tracing::Dispatch,
+        file: tempfile::NamedTempFile,
+    }
+
+    impl CheckLog {
+        fn new() -> Self {
+            let file = tempfile::NamedTempFile::new().unwrap();
+            let subscriber = tracing_subscriber::fmt()
+                .with_ansi(false)
+                .with_writer(std::sync::Mutex::new(file.reopen().unwrap()))
+                .finish();
+            Self {
+                dispatch: tracing::Dispatch::new(subscriber),
+                _second: tracing::Dispatch::new(tracing::subscriber::NoSubscriber::new()),
+                file,
+            }
+        }
+
+        async fn of_a_check(&self, scene: &Scene) -> String {
+            scene
+                .daemon
+                .check_offered_reviews(&scene.loaded, &scene.bare(), &mut CheckedReviews::new())
+                .with_subscriber(self.dispatch.clone())
+                .await
+                .unwrap();
+            std::fs::read_to_string(self.file.path()).unwrap()
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn work_still_on_its_way_is_checked_once_it_arrives_without_a_warning() {
+        let log = CheckLog::new();
         let mut scene = Scene::new().await;
         let work = scene.repository.work("work", "file.txt", "work\n");
         scene.repository.work("other", "file.txt", "other\n");
@@ -284,7 +304,7 @@ mod tests {
             .submitted_as(create_reviewed("work", "light"), work)
             .await;
 
-        let logged = logged_by_a_check(&scene).await;
+        let logged = log.of_a_check(&scene).await;
         assert!(!logged.contains("WARN"), "{logged}");
         assert_eq!(scene.comments(item).await, []);
 
@@ -313,6 +333,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn work_that_is_here_but_cannot_be_checked_is_warned_of() {
+        let log = CheckLog::new();
         let mut scene = Scene::new().await;
         let work = scene.commit("work");
         // The commit is here, but the repository lost its tree.
@@ -331,7 +352,7 @@ mod tests {
             .submitted_as(create_reviewed("work", "light"), work)
             .await;
 
-        let logged = logged_by_a_check(&scene).await;
+        let logged = log.of_a_check(&scene).await;
         assert!(
             logged.contains("WARN") && logged.contains("could not check whether"),
             "{logged}"

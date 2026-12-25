@@ -67,7 +67,11 @@ impl Scene {
                 harnesses: Default::default(),
                 machine_config: Some(machine_config),
                 wf_binary: None,
-                intervals,
+                intervals: crate::Intervals {
+                    // The other device has no daemon.
+                    catch_up: Duration::ZERO,
+                    ..intervals
+                },
             },
             fixture.devices[0].clone(),
         )

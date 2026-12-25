@@ -139,6 +139,8 @@ impl Device {
                 // daemon finds it when it looks.
                 intervals: wf_daemon::Intervals {
                     look_for_pushes: Duration::from_millis(100),
+                    // The devices find each other only later, or never.
+                    catch_up: Duration::ZERO,
                     ..Default::default()
                 },
             },

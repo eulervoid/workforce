@@ -87,6 +87,14 @@ impl Listener {
         self.presence.heard_ms.insert(device, now_ms);
     }
 
+    /// Notes that an event `device` wrote at `wrote_ms` by its own clock arrived at `now_ms`, from
+    /// whichever device: it was there when it wrote it, if not later than now.
+    pub fn hear_of(&mut self, device: DeviceKey, wrote_ms: u64, now_ms: u64) {
+        self.listen(now_ms);
+        let heard_ms = self.presence.heard_ms.entry(device).or_default();
+        *heard_ms = (*heard_ms).max(wrote_ms.min(now_ms));
+    }
+
     /// Which devices are there as far as the daemon knows at `now_ms`.
     pub fn presence(&mut self, now_ms: u64) -> Presence {
         self.listen(now_ms);
