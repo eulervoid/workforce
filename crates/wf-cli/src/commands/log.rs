@@ -95,7 +95,7 @@ fn follow(json: bool, workspace: &mut Workspace, only: Option<ItemId>) -> anyhow
     }
 }
 
-/// Whether `event` is shown: every event without `--item`, otherwise those of the item.
+/// Whether `event` is shown: every event without `only`, otherwise those of that item.
 fn concerns(state: &State, event: &Event, only: Option<ItemId>) -> bool {
     only.is_none() || state.item_of(event) == only
 }

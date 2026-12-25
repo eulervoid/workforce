@@ -135,7 +135,7 @@ pub fn run(cli: Cli, data: DataDir, cwd: &Path) -> anyhow::Result<()> {
     let json = cli.json;
     let mode = Mode::detect(json);
     let Some(command) = cli.command else {
-        return dashboard(mode, data, cwd, cli.item.as_deref());
+        return dashboard(mode, data, cwd, cli.open.as_deref());
     };
     // The commands that lead to agents starting from the target push the principal's commits.
     let movable = if matches!(
@@ -427,16 +427,13 @@ fn gh_problem(state: &State, device: DeviceKey) -> Option<view::GhProblem> {
 }
 
 /// Plain `wf`: the dashboard at a terminal. Anywhere else nobody could use it, so the help.
-fn dashboard(mode: Mode, data: DataDir, cwd: &Path, item: Option<&str>) -> anyhow::Result<()> {
-    match (mode, item) {
+fn dashboard(mode: Mode, data: DataDir, cwd: &Path, open: Option<&str>) -> anyhow::Result<()> {
+    match (mode, open) {
         (Mode::Interactive, _) => {}
-        (Mode::Scripted, Some(item)) => {
+        (Mode::Scripted, Some(id)) => {
             return Err(advised(
                 "the dashboard needs a terminal",
-                Remedy::run(
-                    "print the events of the item",
-                    format!("wf log --follow --item {item}"),
-                ),
+                Remedy::run("print its events", format!("wf log --follow {id}")),
             ));
         }
         (Mode::Scripted, None) => {
@@ -461,8 +458,8 @@ fn dashboard(mode: Mode, data: DataDir, cwd: &Path, item: Option<&str>) -> anyho
         }
         Some(started)
     };
-    let only = item.map(|text| workspace.resolve_task(text)).transpose()?;
-    crate::dashboard::run(&mut workspace, only, started)
+    let open = open.map(|text| workspace.resolve_item(text)).transpose()?;
+    crate::dashboard::run(&mut workspace, open, started)
 }
 
 fn handle_from_environment() -> Handle {

@@ -228,7 +228,7 @@ The agent gets a **brief**: the item, its steps, open change requests, what was 
 report. It works, commits, and reports with `wf comment`, ticking steps as it goes. When the policy has
 checks, the brief tells it to build and run the tests near its change and leave the whole suite to
 its submission, which runs the checks in its sandbox; a reviewer is told they passed. It asks a question
-with a blocker (`wf comment <item> "..." --block`) and parks until it is answered. What it notices
+with a blocker (`wf comment <id> "..." --block`) and parks until it is answered. What it notices
 beside its item, such as a flaky test, a wrong doc or a bug on the way, it writes down as a draft
 task (`wf task add --draft`) rather than fixing it on the side; a reviewer does the same with a
 follow-up that should not hold the work back, and lists the drafts in its approval. Drafts start

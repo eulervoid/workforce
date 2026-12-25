@@ -54,13 +54,13 @@ const ITEMS_KEPT: usize = 64;
 /// `started` is the daemon this command started for the dashboard, which it says it did.
 pub fn run(
     workspace: &mut Workspace,
-    only: Option<TaskId>,
+    open: Option<ItemId>,
     started: Option<StartedDaemon>,
 ) -> anyhow::Result<()> {
     let executable = Executable::start()?;
     let rebuilt = executable.path().to_path_buf();
     let mut terminal = Terminal::take_over()?;
-    let result = event_loop(&mut terminal, workspace, only, started, executable);
+    let result = event_loop(&mut terminal, workspace, open, started, executable);
     terminal.give_back();
     match result? {
         Exit::Quit => Ok(()),
@@ -98,7 +98,7 @@ enum Handled {
 fn event_loop(
     terminal: &mut Terminal,
     workspace: &mut Workspace,
-    only: Option<TaskId>,
+    open: Option<ItemId>,
     started: Option<StartedDaemon>,
     executable: Executable,
 ) -> anyhow::Result<Exit> {
@@ -109,8 +109,13 @@ fn event_loop(
         app.did(started.to_string(), wf_store::now_ms());
     }
     let mut feed = Feed::new(workspace, &mut app, executable)?;
-    if let Some(item) = only {
-        app.open_item(item);
+    if let Some(item) = open {
+        let state = workspace.state();
+        if let Some(bundle) = state.bundle_id(item) {
+            app.open_bundle(bundle);
+        } else if let Some(task) = state.task_id(item) {
+            app.open_item(task);
+        }
     }
     feed.read_transcripts(workspace, &mut app);
     feed.read_diff(workspace, &mut app);

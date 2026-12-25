@@ -48,7 +48,7 @@ free, and at a terminal it offers the steps in a picker when several are.
 A step of yours waits in `wf inbox` and on the dashboard's first tab:
 
 ```
- WAITING           ITEM     TITLE                      WHAT
+ WAITING           ID       TITLE                      WHAT
  principal_review  #k3f7ab  Parse durations in policy  review of 3e8a1c4f: `wf task diff`, then `wf review`
 ```
 

@@ -10,7 +10,7 @@ start` does and says so in its status line, "started the daemon (pid 48213); it 
 
 ```sh
 wf                   # the dashboard
-wf --item k3f7       # the dashboard, opened on an item
+wf --open k3f7       # the dashboard, opened on a task or a bundle
 ```
 
 Piped, plain `wf` prints the help instead; `wf log --follow` prints the event stream there.
@@ -329,7 +329,7 @@ header of their file, outdated, with the lines they quote.
 
 The wheel scrolls what is under the pointer, also while you write in the footer; sideways it scrolls
 a [table too wide](#wide-tables) for its view. A click picks a tab
-or an entry, and a second click opens it. `#item`, `@you/agent`, sessions and commits are links. A
+or an entry, and a second click opens it. `#id`, `@you/agent`, sessions and commits are links. A
 link opens in place of the detail it is in, so the breadcrumb at the top of a detail shows only the
 way along `l`: item, session, diff. `esc` goes back along that way and `ctrl+o` back to where the link
 was followed. The footer's key hints and the breadcrumb are clickable too. Allowing a request by click
@@ -384,7 +384,7 @@ What waits on you, as a table:
 
 ```
 $ wf inbox
- WAITING           ITEM     TITLE                          WHAT
+ WAITING           ID       TITLE                          WHAT
  principal_review  #rz7rl6  Disk budget for build caches   review of c0e32354: `wf task diff`, then `wf review`
  blocker           #x7k2ab  Fix error spans                blocker q4tz: answer with `wf comment x7k2ab "..." --resolve q4tz`
 ```
@@ -393,11 +393,11 @@ The `WHAT` column says what to do. The kinds:
 
 | Kind | What waits | How to answer |
 |---|---|---|
-| `blocker` | a question or a wait that someone has to resolve | `wf comment <item> "<answer>" --resolve <comment>` |
+| `blocker` | a question or a wait that someone has to resolve | `wf comment <id> "<answer>" --resolve <comment>` |
 | `principal_review` | your step of a review, or a review that reached its round limit | `wf task diff <item>`, then `wf review <item> --approve` or `--request-changes` |
 | `recovery` | sessions that did not finish, and the item's recovery level leaves it to you | comment with what to do differently, or `wf session start <item>` |
-| `mention` | a comment that mentions you | `wf comment <item> "<answer>"`, or anything else you do to the item; `wf inbox read <item>` when there is nothing to do |
-| `draft` | a draft task an agent wrote down beside its item, or a bundle it drafted | `wf task open <item>` to release it, edit or comment on it, or `wf task cancel <item>`; for a bundle `wf bundle open` or `wf bundle cancel`; `wf inbox read <item>` to keep it as a draft for later |
+| `mention` | a comment that mentions you | `wf comment <id> "<answer>"`, or anything else you do to the item; `wf inbox read <id>` when there is nothing to do |
+| `draft` | a draft task an agent wrote down beside its item, or a bundle it drafted | `wf task open <item>` to release it, edit or comment on it, or `wf task cancel <item>`; for a bundle `wf bundle open` or `wf bundle cancel`; `wf inbox read <id>` to keep it as a draft for later |
 | `permission` | an agent waits for an answer | `wf session allow <session>` or `wf session deny <session>` |
 | `cannot_merge` | approved work this machine tried to merge and could not, as git or a signing key refused it | fix what the entry says fails; it is tried again by itself, or at once with `t` in the dashboard |
 | `machine_fault` | something wrong with this machine keeps work from going on: a full disk, a harness whose login lapsed or that cannot be reached, a machine config that cannot be read, a sandbox that is not set up or does not work, a git config without the address agents commit with, an origin or forge that cannot be reached | what the entry says, on this machine |
@@ -407,9 +407,9 @@ The `WHAT` column says what to do. The kinds:
 | `rewritten_origin` | in merge mode `origin`, the origin's target was rewritten, so it is not followed | `wf target adopt <commit>` |
 | `at_origin` | in merge mode `origin`, a pull request that waits for you at the origin | review or merge it there |
 
-`wf inbox read <item>...` marks drafts and mentions read, on all your machines: they leave the inbox,
+`wf inbox read <id>...` marks drafts and mentions read, on all your machines: they leave the inbox,
 and a draft stays a draft (`wf task list --state draft`, `wf bundle list`). It fails for an item with neither waiting.
-`wf mentions read <item> --up-to <comment>` marks only the mentions up to a comment.
+`wf mentions read <id> --up-to <comment>` marks only the mentions up to a comment.
 
 A bundle an agent drafted is one entry, also for the draft tasks the agent put in it. They wait by
 themselves once the bundle is no longer a draft.
@@ -453,7 +453,7 @@ command that fixes it: `git push wf main` when yours has commits agents cannot s
 
 `wf log` prints every event of the log, verified. `wf log --follow` prints the whole log, then each
 event as it arrives, one line per thing it did under the date of its day, until you interrupt it.
-`--follow` needs the daemon. `--item <item>` keeps only the events of one item. With `--json`, `--follow` prints one JSON object per line.
+`--follow` needs the daemon. `wf log <id>` keeps only the events of one task or bundle, also with `--follow`. With `--json`, `--follow` prints one JSON object per line.
 
 With `--json`, each event names its item and the item's title. A review carries its `outcome`: the
 commit it judged, the verdict and the comment that says why. A session's end carries the reason it

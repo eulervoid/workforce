@@ -4527,7 +4527,7 @@ async fn a_stopped_item_waits_for_the_answer_to_its_blocker_which_the_next_sessi
     );
     assert_eq!(blockers_in_inbox(&world, &item).len(), 1);
     let kinds: Vec<Value> = world
-        .wf(&["log", "--item", short(&item)])
+        .wf(&["log", short(&item)])
         .as_array()
         .unwrap()
         .iter()
@@ -6278,7 +6278,7 @@ async fn log_follow_prints_events_as_they_arrive() {
     let mut follow = common::KillOnDrop(
         world
             .wf
-            .command(&["log", "--follow", "--item", &item, "--json"])
+            .command(&["log", "--follow", &item, "--json"])
             .stdout(std::process::Stdio::piped())
             .spawn()
             .unwrap(),
@@ -6452,7 +6452,7 @@ wf comment {item} \"which crate?\" --block
     assert_eq!(waiting(&world, "draft"), Vec::<String>::new());
     let held = world.wf(&["task", "list", "--state", "draft"]);
     assert_eq!(held.as_array().unwrap().len(), 2, "still drafts: {held}");
-    let log = world.wf.run(&["log", "--item", first]);
+    let log = world.wf.run(&["log", first]);
     assert!(log.contains("draft read"), "{log}");
 }
 

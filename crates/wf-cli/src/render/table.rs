@@ -33,7 +33,7 @@ pub fn mentions(view: &MentionsView) -> String {
     if view.sources.is_empty() {
         return format!("{} is not mentioned anywhere\n", view.target);
     }
-    let mut table = table(&["ITEM", "TITLE", "IN"]);
+    let mut table = table(&["ID", "TITLE", "IN"]);
     for source in &view.sources {
         table.add_row([
             format!("#{}", source.item.short()),
@@ -181,7 +181,7 @@ pub fn inbox(entries: &[InboxEntryView]) -> String {
     if entries.is_empty() {
         return "nothing waits on you\n".to_string();
     }
-    let mut table = table(&["WAITING", "ITEM", "TITLE", "WHAT"]);
+    let mut table = table(&["WAITING", "ID", "TITLE", "WHAT"]);
     for entry in entries {
         table.add_row([
             entry.kind.to_string(),

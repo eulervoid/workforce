@@ -129,7 +129,7 @@ When the agent is done, it submits, and the review waits for you:
 wf inbox
 ```
 ```
- WAITING           ITEM     TITLE                      WHAT
+ WAITING           ID       TITLE                      WHAT
  principal_review  #k3f7ab  Parse durations in policy  review of 3e8a1c4f: `wf task diff`, then `wf review`
 ```
 
@@ -155,7 +155,7 @@ comments on a task, `D` opens the diff, `v` reviews.
 wf                               # the dashboard: keep it open next to your editor
 wf inbox                         # blockers, reviews, merges, permission requests
 wf status                        # a summary, and what to do next
-wf log --follow                  # the whole log, then events as they arrive; --item for one task
+wf log --follow                  # the whole log, then events as they arrive; an id for one task
 wf blame src/main.rs:42          # why a line is there: its task, the reports, the conversation
 
 # Tasks

@@ -56,6 +56,37 @@ fn open_dashboard(sandbox: &Sandbox, environment: &[(&str, &str)]) -> AtTerminal
 }
 
 #[test]
+fn open_shows_the_task_or_bundle_the_id_names() {
+    if skip_without_terminal() {
+        return;
+    }
+    let sandbox = Sandbox::new();
+    sandbox.run(&["init", "--name", "demo"]);
+    let _daemon = BackgroundDaemon(&sandbox);
+    let task = sandbox.add(&["--title", "Parse lazily", "--body", "Only what is read."]);
+    let bundle = sandbox.json(&[
+        "bundle",
+        "add",
+        "--title",
+        "Release",
+        "--body",
+        "All the release needs.",
+    ]);
+    let bundle = short(bundle["id"].as_str().unwrap());
+
+    // Only a detail shows the body.
+    for (id, body) in [
+        (task.as_str(), "Only what is read."),
+        (bundle, "All the release needs."),
+    ] {
+        let mut dashboard = AtTerminal::spawn(sandbox.command(&["--open", id]));
+        dashboard.wait_for(body);
+        dashboard.press("q");
+        assert!(dashboard.wait().success());
+    }
+}
+
+#[test]
 fn the_dashboard_stays_open_while_the_daemon_is_away_and_goes_on_once_it_is_back() {
     if skip_without_terminal() {
         return;

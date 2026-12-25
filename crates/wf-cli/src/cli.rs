@@ -28,16 +28,16 @@ const HELP_WIDTH: usize = 80;
     version = env!("WF_VERSION"),
     about = "Coordination for coding agents and their principals\n\n\
              Plain `wf` at a terminal opens the dashboard: what waits on you,\n\
-             who works on what, items and agents."
+             who works on what, tasks and agents."
 )]
 pub struct Cli {
     /// Print machine-readable output with a versioned schema.
     #[arg(long, global = true)]
     pub json: bool,
 
-    /// Open the dashboard on this item.
-    #[arg(long)]
-    pub item: Option<String>,
+    /// Open the dashboard on this task or bundle, named by the start of its id.
+    #[arg(long, value_name = "ID")]
+    pub open: Option<String>,
 
     // `None` opens the dashboard at a terminal and prints the help otherwise.
     #[command(subcommand)]
@@ -150,11 +150,11 @@ pub fn parse() -> Cli {
     let cli = Cli::from_arg_matches_mut(&mut matches)
         .unwrap_or_else(|error| error.format(&mut command()).exit());
     // `args_conflicts_with_subcommands` would refuse `--json` with a command as well.
-    if cli.item.is_some() && cli.command.is_some() {
+    if cli.open.is_some() && cli.command.is_some() {
         command()
             .error(
                 clap::error::ErrorKind::ArgumentConflict,
-                "`--item` opens the dashboard on an item and takes no command",
+                "`--open` opens the dashboard on a task or bundle and takes no command",
             )
             .exit();
     }
@@ -187,13 +187,13 @@ pub enum Command {
         #[arg(value_name = "FILE:LINE|COMMIT")]
         blamed: Blamed,
     },
-    /// Comment on an item: a task or a bundle.
+    /// Comment on a task or a bundle.
     ///
     /// Without text, opens the editor when run at a terminal.
     Comment(CommentArgs),
     /// Show where a principal or agent is mentioned, or mark it read.
     ///
-    /// `wf mentions read` marks the mentions on an item read.
+    /// `wf mentions read` marks the mentions on a task or bundle read.
     #[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
     Mentions {
         /// `@ada` or `@ada/coder`
@@ -362,8 +362,8 @@ pub struct LogArgs {
     /// `--json`, one object per line in that form, instead of one object for the log.
     #[arg(long, short)]
     pub follow: bool,
-    /// Print only the events of this item.
-    #[arg(long)]
+    /// Print only the events of this task or bundle, named by the start of its id.
+    #[arg(value_name = "ID")]
     pub item: Option<String>,
 }
 
@@ -647,29 +647,30 @@ pub enum StatsCommand {
 
 #[derive(Subcommand)]
 pub enum InboxCommand {
-    /// Mark drafts, and the mentions on items, read: seen, and nothing to do now.
+    /// Mark drafts, and the mentions on tasks and bundles, read: seen, and nothing to do now.
     ///
     /// They leave the inbox on every device of yours. A draft stays a draft and does not come
-    /// back; a mention written later still waits. Opening or showing an item does not mark it
-    /// read. To mark only some of the mentions read, use `wf mentions read --up-to`.
+    /// back; a mention written later still waits. Opening or showing a task or bundle does not
+    /// mark it read. To mark only some of the mentions read, use `wf mentions read --up-to`.
     Read {
-        /// The items, by the start of their ids.
-        #[arg(required = true, value_name = "ITEM")]
+        /// The tasks and bundles, by the start of their ids.
+        #[arg(required = true, value_name = "ID")]
         items: Vec<String>,
     },
 }
 
 #[derive(Subcommand)]
 pub enum MentionsCommand {
-    /// Mark the mentions on an item read, without answering them.
+    /// Mark the mentions on a task or bundle read, without answering them.
     ///
     /// They leave the inbox on every device of yours; a mention written later still waits.
-    /// Opening or showing an item does not mark them read.
+    /// Opening or showing the task or bundle does not mark them read.
     Read {
-        /// The item, by the start of its id.
+        /// The task or bundle, by the start of its id.
+        #[arg(value_name = "ID")]
         item: String,
         /// The comment to mark them read up to, that one included. Defaults to the newest
-        /// mention waiting on the item.
+        /// mention waiting on it.
         #[arg(long, value_name = "COMMENT")]
         up_to: Option<String>,
     },
@@ -801,9 +802,11 @@ pub struct JoinArgs {
 
 #[derive(Args)]
 pub struct CommentArgs {
-    /// The item to comment on. Without one, pick at a terminal.
+    /// The task or bundle to comment on, by the start of its id. Without one, pick a task at a
+    /// terminal.
+    #[arg(value_name = "ID")]
     pub item: Option<String>,
-    /// What to say; `#item` refers to an item and `@handle` mentions someone.
+    /// What to say; `#id` refers to a task or bundle and `@handle` mentions someone.
     pub text: Vec<String>,
     /// Write the comment in `$VISUAL` or `$EDITOR`, starting from the text given.
     #[arg(long)]

@@ -511,10 +511,16 @@ impl App {
         app
     }
 
-    /// Opens the dashboard on an item.
+    /// Opens the dashboard on a task.
     pub fn open_item(&mut self, item: TaskId) {
         self.tab = Tab::Now;
         self.open(Detail::Item(item));
+    }
+
+    /// Opens the dashboard on a bundle.
+    pub fn open_bundle(&mut self, bundle: BundleId) {
+        self.tab = Tab::Now;
+        self.open(Detail::Bundle(bundle));
     }
 
     pub fn refresh(&mut self, snapshot: Snapshot) {

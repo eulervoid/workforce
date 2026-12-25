@@ -2964,8 +2964,8 @@ until then),
 ## 16. CLI
 
 ```
-wf [--item <item>]                                  # the dashboard at a terminal; piped, the help
-wf init | status [--refold] | stats [agents | items] | members | log [--follow] [--item] | export | import [--resign [--other-devices-stopped]] <file>
+wf [--open <id>]                                    # the dashboard at a terminal; piped, the help
+wf init | status [--refold] | stats [agents | items] | members | log [--follow] [<id>] | export | import [--resign [--other-devices-stopped]] <file>
 wf rename <name>                                    # owners
 wf policy show | edit | apply <file> | preset <barebones|simple|automated>
 wf task add [--draft] [--bundle <bundle>] [--target <branch>] [--depends-on <task>]... | list [--sort priority|created|merged|state] [--group-by bundle|state|readiness|label|priority] | search <word>... | show | edit | link | check | archive | unarchive | diff | checkout | path
@@ -2974,13 +2974,13 @@ wf task open | draft | review | done | cancel <task>...     # [--note]
 wf bundle add [--draft] [--target <branch>] | list | show | edit | archive | unarchive
 wf bundle open | draft | done | cancel <bundle>             # [--note]
 wf hold [--device [<device>]] [--note <text>] [--stop] | resume [--device [<device>]]
-wf comment <item> [<text>] [--block | --request-change] [--resolve <c>... | --resolve-blockers |
+wf comment <id> [<text>] [--block | --request-change] [--resolve <c>... | --resolve-blockers |
            --resolve-change-requests] [--step <n> [--done]]
-wf mentions <@handle | @handle/agent> | mentions read <item> [--up-to <comment>]
+wf mentions <@handle | @handle/agent> | mentions read <id> [--up-to <comment>]
 wf review <item> --approve | --request-changes | --escalate [--note]
 wf check [<name>...]
 wf blame <file>:<line> | <commit>
-wf inbox | inbox read <item>...
+wf inbox | inbox read <id>...
 wf agent add | list | show | edit | remove;  wf harness models <harness>
 wf target adopt <commit> [--target <branch>]
 wf session start [--step <name>] [--watch] | list [--live] | show | stop [--note <text>] | watch | allow | deny
@@ -3085,10 +3085,10 @@ wf fork [--exclude <device|@member|member key>]... [--new-principal] [--name <na
   flags what needs someone (stranded items, steps no agent can take, an unreadable
   policy) and says what to do next; its count of what waits on the principal leaves mentions out,
   since they hold nothing up.
-* **`wf inbox read <item>...`** marks what waits on each item read: a draft with one `DraftRead`, the
+* **`wf inbox read <id>...`** marks what waits on each item read: a draft with one `DraftRead`, the
   mentions up to the newest one waiting with one `MentionsRead`, or both (section 8). It fails, and
   marks nothing, when neither waits on one of the items.
-* **`wf mentions read <item>`** marks the mentions on the item read up to the newest one waiting, or
+* **`wf mentions read <id>`** marks the mentions on the item read up to the newest one waiting, or
   up to `--up-to <comment>`, with one `MentionsRead` (section 8); it fails when no mention waits.
 * **`--json`** gives `{"schema": 16, "data": ...}` for every command with output to read (not the
   dashboard or `session watch`; `log --follow` prints one object per line). The number is bumped on

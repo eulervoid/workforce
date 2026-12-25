@@ -596,7 +596,7 @@ fn plain_wf_without_a_terminal_prints_the_help() {
     let help = wf.fail(&[]);
     assert!(help.contains("Usage:"), "{help}");
     assert!(help.contains("opens the dashboard"), "{help}");
-    assert!(wf.fail(&["--item", "x"]).contains("needs a terminal"));
+    assert!(wf.fail(&["--open", "x"]).contains("needs a terminal"));
 }
 
 #[test]
@@ -610,23 +610,23 @@ fn daemon_log_without_a_terminal_prints_the_log() {
 }
 
 #[test]
-fn item_opens_the_dashboard_and_takes_no_command() {
+fn open_opens_the_dashboard_and_takes_no_command() {
     let wf = Sandbox::new();
     assert!(
-        wf.fail(&["--item", "x", "task", "list"])
+        wf.fail(&["--open", "x", "task", "list"])
             .contains("takes no command")
     );
-    assert!(wf.fail(&["task", "list", "--item", "x"]).contains("--item"));
+    assert!(wf.fail(&["task", "list", "--open", "x"]).contains("--open"));
 }
 
 #[test]
-fn log_item_prints_only_the_events_of_the_item() {
+fn log_with_an_id_prints_only_the_events_of_that_task_or_bundle() {
     let wf = Sandbox::new();
     wf.run(&["init", "--name", "demo"]);
     let shown = wf.add(&["--title", "Shown"]);
     wf.add(&["--title", "Hidden"]);
     wf.run(&["comment", &shown, "on the shown item"]);
-    let events = wf.json(&["log", "--item", &shown]).clone();
+    let events = wf.json(&["log", &shown]).clone();
     let summaries: Vec<&str> = events
         .as_array()
         .unwrap()
@@ -636,7 +636,13 @@ fn log_item_prints_only_the_events_of_the_item() {
     assert_eq!(summaries.len(), 2, "{summaries:?}");
     assert!(summaries[0].contains("Shown"), "{summaries:?}");
     assert!(summaries[1].contains("commented"), "{summaries:?}");
-    assert!(!wf.run(&["log", "--item", &shown]).contains("Hidden"));
+    assert!(!wf.run(&["log", &shown]).contains("Hidden"));
+
+    let bundle = wf.json(&["bundle", "add", "--title", "Release"]);
+    let bundle = short(bundle["id"].as_str().unwrap()).to_owned();
+    let log = wf.run(&["log", &bundle]);
+    assert!(log.contains("Release"), "{log}");
+    assert!(!log.contains("Shown"), "{log}");
 }
 
 #[test]
