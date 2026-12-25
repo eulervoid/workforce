@@ -19,7 +19,9 @@ struct Request {
 pub(crate) enum NotAnswered {
     #[error("that session is not waiting for an answer")]
     NoRequest,
-    #[error("the oldest request of that session is another than the one answered; look again")]
+    #[error(
+        "the request that was answered does not wait any more, but another of that session does; look again"
+    )]
     Another,
 }
 
@@ -45,13 +47,16 @@ impl Held {
         passed: Vec<String>,
     ) -> oneshot::Receiver<Permission> {
         let (reply, answer) = oneshot::channel();
-        self.lock().push(Request {
+        let mut requests = self.lock();
+        // No two are held since the same time, so that it tells them apart.
+        let since_ms = requests.last().map_or(0, |last| last.held.since_ms + 1);
+        requests.push(Request {
             workforce,
             held: HeldPermission {
                 session,
                 what: what.to_string(),
                 passed,
-                since_ms: wf_store::now_ms(),
+                since_ms: since_ms.max(wf_store::now_ms()),
             },
             reply,
         });
@@ -66,8 +71,8 @@ impl Held {
             .collect()
     }
 
-    /// Answers the oldest request of the session, if it is the one from `since_ms` the principal
-    /// saw. Another one is left waiting: the principal has not read it.
+    /// Answers the request of the session held since `since_ms`, which the principal saw. When that
+    /// one is gone, another is left waiting: the principal has not read it.
     pub(crate) fn answer(
         &self,
         session: SessionId,
@@ -75,13 +80,17 @@ impl Held {
         answer: Permission,
     ) -> Result<HeldPermission, NotAnswered> {
         let mut requests = self.lock();
-        let index = requests
+        let mut of_session = requests
             .iter()
-            .position(|request| request.held.session == session)
-            .ok_or(NotAnswered::NoRequest)?;
-        if requests[index].held.since_ms != since_ms {
-            return Err(NotAnswered::Another);
+            .enumerate()
+            .filter(|(_, request)| request.held.session == session)
+            .peekable();
+        if of_session.peek().is_none() {
+            return Err(NotAnswered::NoRequest);
         }
+        let (index, _) = of_session
+            .find(|(_, request)| request.held.since_ms == since_ms)
+            .ok_or(NotAnswered::Another)?;
         let request = requests.remove(index);
         let _ = request.reply.send(answer);
         Ok(request.held)
@@ -109,22 +118,30 @@ mod tests {
     }
 
     #[test]
-    fn only_the_oldest_request_the_principal_saw_is_answered() {
+    fn only_the_request_the_principal_saw_is_answered() {
         let held = Held::default();
         let session = SessionId::from(EventId::of(b"session"));
         let mut first = held_by(&held, session);
         let seen = held.requests.lock().unwrap()[0].held.since_ms;
 
         // Another request arrives after the principal looked; the answer was for `seen`.
-        let _second = held_by(&held, session);
-        assert_eq!(
-            held.answer(session, seen + 1, Permission::Allow),
-            Err(NotAnswered::Another)
-        );
-        assert!(first.try_recv().is_err(), "nothing was answered");
-
+        let mut second = held_by(&held, session);
+        let later = held.requests.lock().unwrap()[1].held.since_ms;
+        assert_ne!(later, seen, "also when both came at once");
         assert!(held.answer(session, seen, Permission::Allow).is_ok());
         assert_eq!(first.try_recv().unwrap(), Permission::Allow);
+        assert_eq!(
+            held.answer(session, seen, Permission::Allow),
+            Err(NotAnswered::Another)
+        );
+        assert!(second.try_recv().is_err(), "nothing was answered");
+
+        // They are answered in any order.
+        let _third = held_by(&held, session);
+        let last = held.requests.lock().unwrap()[1].held.since_ms;
+        assert!(held.answer(session, last, Permission::Deny).is_ok());
+        assert!(held.answer(session, later, Permission::Deny).is_ok());
+        assert_eq!(second.try_recv().unwrap(), Permission::Deny);
 
         let other = SessionId::from(EventId::of(b"other"));
         assert_eq!(

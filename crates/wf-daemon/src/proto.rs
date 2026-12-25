@@ -172,8 +172,8 @@ pub enum Call {
     /// The permission requests that sessions of this machine wait to have answered, as
     /// `Vec<HeldPermission>`.
     Permissions,
-    /// Answers the oldest permission request of a session, which must be the one held since
-    /// `since_ms` ([`HeldPermission::since_ms`]); answered with that `HeldPermission`.
+    /// Answers the permission request of a session held since `since_ms`
+    /// ([`HeldPermission::since_ms`]); answered with that `HeldPermission`.
     AnswerPermission {
         session: SessionId,
         since_ms: u64,
@@ -282,11 +282,11 @@ pub enum TranscriptCopy {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HeldPermission {
     pub session: SessionId,
-    /// The tool call that wants permission.
+    /// What it asks to do: the title of a tool call, or to connect to a domain.
     pub what: String,
     /// Why each decider of the machine passed it on to the principal, as `decider: why`.
     pub passed: Vec<String>,
-    /// Milliseconds since the Unix epoch.
+    /// Milliseconds since the Unix epoch, by which the requests of a session are told apart.
     pub since_ms: u64,
 }
 
