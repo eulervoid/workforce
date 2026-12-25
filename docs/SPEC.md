@@ -2562,7 +2562,14 @@ protection of a denied path, lets agents write what they must not, or has `unsaf
   sandbox. On Linux nono gives agents a localhost and a `/tmp` of their own where the machine lets it
   (`isolate` in the script), and otherwise ports 1024 to 65535 of the shared one.
 * **Commands:** none are denied: what holds is that no credentials are readable.
-* **Logins:** of a login variable the script lists (`logins`: the keys and tokens of Anthropic, OpenAI,
+* **Logins:** what agents see of them is the one difference between the two presets of `wf sandbox
+  init`: `nono-login-proxy`, the default, and `nono`. Both are the same script, with `login_proxy=yes` or
+  `no` at its start, so that a fix to the sandbox is made once. With `no` the script leaves the variables
+  as they are: agents see the real values, and nono gets no credentials, login files or hook. That is for
+  a principal whom the proxy costs too much: it takes one login for each host, opens the TLS connections to the
+  providers, refuses Codex's WebSocket, which delays its start by 10 s, and needs the one
+  `session_hooks.before` nono runs. Any other value is refused, so that a misspelled one does not show
+  agents the logins. With `yes`, of a login variable the script lists (`logins`: the keys and tokens of Anthropic, OpenAI,
   Google, Mistral and OpenRouter) agents see a placeholder. The proxy of nono opens the TLS connection
   to the provider's host and puts the real value into its header, so an agent can use the login while it
   runs, but not take it along. The routes are not named after the provider: nono sets
@@ -2967,7 +2974,7 @@ wf target adopt <commit> [--target <branch>]
 wf session start [--step <name>] [--watch] | list [--live] | show | stop [--note <text>] | watch | allow | deny
 wf work brief | submit | release                            # agents, inside a session
 wf permissions test [--command <cmd>]
-wf sandbox init [--force] | check
+wf sandbox init [nono-login-proxy | nono] [--force] | check
 wf daemon start | stop | restart | status | log | run
 wf sync [--serve] | invite device | invite member <handle> | join <code> | device list | edit | allowed-signers
 wf fork [--exclude <device|@member|member key>]... [--new-principal] [--name <name>] | fork accept <id> | fork list

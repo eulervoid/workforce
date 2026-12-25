@@ -106,10 +106,41 @@ fn init_writes_a_script_and_the_config_and_keeps_an_edited_script() {
     let edited = format!("{template}# mine\n");
     std::fs::write(&script, &edited).unwrap();
     let error = wf.fail(&["sandbox", "init"]);
-    assert!(error.contains("differs from the template"), "{error}");
+    assert!(error.contains("differs from the preset"), "{error}");
     assert_eq!(std::fs::read_to_string(&script).unwrap(), edited);
     wf.fail(&["sandbox", "init", "--force"]);
     assert_eq!(std::fs::read_to_string(&script).unwrap(), template);
+}
+
+#[test]
+fn init_writes_the_preset_it_is_given_and_says_what_agents_see_of_logins() {
+    let wf = Sandbox::new();
+    let script = config_path(&wf).with_file_name("sandbox").join("nono");
+    // It fails after it wrote the script, as the `PATH` of the tests has no nono.
+    let init = |preset: &[&str]| {
+        let args = [&["sandbox", "init", "--force"], preset].concat();
+        let output = common::output(&mut wf.command(&args));
+        let said = String::from_utf8(output.stdout).unwrap();
+        (said, std::fs::read_to_string(&script).unwrap())
+    };
+    let (said, proxied) = init(&["nono-login-proxy"]);
+    assert!(said.contains("agents see a placeholder"), "{said}");
+    assert!(proxied.contains("\nlogin_proxy=yes\n"));
+    assert_eq!(init(&[]), (said, proxied.clone()), "the default");
+
+    let (said, plain) = init(&["nono"]);
+    assert!(said.contains("agents see the real value"), "{said}");
+    assert_eq!(
+        plain,
+        proxied.replace("\nlogin_proxy=yes\n", "\nlogin_proxy=no\n")
+    );
+    assert_ne!(plain, proxied);
+
+    let error = wf.fail(&["sandbox", "init", "fence"]);
+    for preset in ["nono-login-proxy", "nono"] {
+        assert!(error.contains(preset), "{error}");
+    }
+    assert_eq!(std::fs::read_to_string(&script).unwrap(), plain);
 }
 
 #[test]

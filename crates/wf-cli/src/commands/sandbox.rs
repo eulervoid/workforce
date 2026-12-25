@@ -11,7 +11,7 @@ use wf_core::id::{HashId, WorkforceId};
 use wf_core::remedy::Remedy;
 use wf_daemon::DataDir;
 use wf_daemon::machine_config::{MachineConfig, SandboxConfig};
-use wf_daemon::sandbox::{Attempt, ProbeOn, SandboxFault, TEMPLATE, probe, template_path};
+use wf_daemon::sandbox::{Attempt, ProbeOn, SandboxFault, SandboxPreset, probe, template_path};
 use wf_harness::KnownHarness;
 
 use super::emit;
@@ -21,7 +21,7 @@ use crate::report::advised;
 pub(super) fn sandbox(json: bool, command: SandboxCommand, data: &DataDir) -> anyhow::Result<()> {
     let config_path = MachineConfig::path_from_env().context("HOME is not set")?;
     match command {
-        SandboxCommand::Init { force } => init(json, force, &config_path, data),
+        SandboxCommand::Init { preset, force } => init(json, preset, force, &config_path, data),
         SandboxCommand::Check => check(json, &config_path, data),
         SandboxCommand::ProbeInside(_) => unreachable!("`main` runs it before anything else"),
     }
@@ -29,13 +29,20 @@ pub(super) fn sandbox(json: bool, command: SandboxCommand, data: &DataDir) -> an
 
 #[derive(Serialize)]
 struct InitView {
+    preset: &'static str,
     script: String,
     config: String,
     /// What `[sandbox]` said before, when it said something else.
     replaced: Option<String>,
 }
 
-fn init(json: bool, force: bool, config_path: &Path, data: &DataDir) -> anyhow::Result<()> {
+fn init(
+    json: bool,
+    preset: SandboxPreset,
+    force: bool,
+    config_path: &Path,
+    data: &DataDir,
+) -> anyhow::Result<()> {
     let script = template_path(config_path);
     // Read first, so that nothing is written when the config cannot be edited.
     let text = match std::fs::read_to_string(config_path) {
@@ -45,13 +52,14 @@ fn init(json: bool, force: bool, config_path: &Path, data: &DataDir) -> anyhow::
     };
     let edited = with_sandbox(&text, &below_home(&script))
         .with_context(|| config_path.display().to_string())?;
-    write_script(&script, TEMPLATE, force)?;
+    write_script(&script, preset, force)?;
     if edited.text != text {
         // In place, not through a rename, as the config may be a symlink.
         std::fs::write(config_path, &edited.text)
             .with_context(|| format!("writing {}", config_path.display()))?;
     }
     let view = InitView {
+        preset: preset.name(),
         script: script.display().to_string(),
         config: config_path.display().to_string(),
         replaced: edited.replaced,
@@ -62,9 +70,18 @@ fn init(json: bool, force: bool, config_path: &Path, data: &DataDir) -> anyhow::
                 Some(before) => format!(", in place of:\n\n{}\n", indented(before)),
                 None => String::new(),
             };
+            let logins = match preset {
+                SandboxPreset::NonoLoginProxy => {
+                    "agents see a placeholder of the logins the script lists, and nono puts in the \
+                     real value"
+                }
+                SandboxPreset::Nono => {
+                    "agents see the real value of the logins you pass on to them"
+                }
+            };
             format!(
-                "wrote {}, which is yours to edit\n`[sandbox]` in {} runs agents and checks in \
-                 it{replaced}\n",
+                "wrote {}, which is yours to edit\n{logins}\n`[sandbox]` in {} runs agents \
+                 and checks in it{replaced}\n",
                 view.script, view.config
             )
         })?;
@@ -93,16 +110,21 @@ fn below_home(path: &Path) -> String {
 }
 
 /// Writes the script, unless another one is there that `force` does not give up.
-fn write_script(path: &Path, script: &str, force: bool) -> anyhow::Result<()> {
+fn write_script(path: &Path, preset: SandboxPreset, force: bool) -> anyhow::Result<()> {
+    let script = preset.script();
     match std::fs::read(path) {
         Ok(there) if there == script.as_bytes() || force => {}
         Ok(_) => {
             return Err(advised(
                 format!(
-                    "{} is there already and differs from the template",
-                    path.display()
+                    "{} is there already and differs from the preset `{}`",
+                    path.display(),
+                    preset.name()
                 ),
-                Remedy::new("keep it, or replace it and your edits with `--force`"),
+                Remedy::new(
+                    "keep it, or replace it and your edits with `--force`; `login_proxy` in it is \
+                     all the presets differ in",
+                ),
             ));
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}

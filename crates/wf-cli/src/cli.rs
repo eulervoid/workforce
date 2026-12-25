@@ -14,6 +14,7 @@ use wf_core::name::{
 use wf_core::policy::{BranchName, BranchNameError};
 use wf_core::session::AgentRole;
 use wf_core::shown::ShownState;
+use wf_daemon::sandbox::SandboxPreset;
 
 /// The most columns a line of help takes: the default width of most terminals. Clap wraps at it,
 /// except for the list of commands in `wf --help`, whose texts have to be short enough.
@@ -421,6 +422,12 @@ pub enum SandboxCommand {
     /// may read, write and reach on top is at its start. Afterwards the sandbox is tried out, as
     /// `wf sandbox check` does.
     Init {
+        /// What agents see of the logins you pass on to them: with `nono-login-proxy` a placeholder,
+        /// for which nono's proxy puts in the real value; with `nono` the real value.
+        ///
+        /// Everything else is the same. `login_proxy` in the script changes it later.
+        #[arg(value_parser = sandbox_preset_parser(), default_value = SandboxPreset::NonoLoginProxy.name())]
+        preset: SandboxPreset,
         /// Replace the script that is there, with the edits in it.
         #[arg(long)]
         force: bool,
@@ -1169,6 +1176,15 @@ pub struct TaskMoveArgs {
 fn item_state_parser() -> impl TypedValueParser<Value = ShownState> {
     PossibleValuesParser::new(ShownState::ALL.map(ShownState::name))
         .map(|name| name.parse().expect("every possible value is a state"))
+}
+
+fn sandbox_preset_parser() -> impl TypedValueParser<Value = SandboxPreset> {
+    PossibleValuesParser::new(SandboxPreset::ALL.map(SandboxPreset::name)).map(|name| {
+        SandboxPreset::ALL
+            .into_iter()
+            .find(|preset| preset.name() == name)
+            .expect("every possible value is a preset")
+    })
 }
 
 /// Without `--title`, opens a new task as markdown with TOML front matter in `$VISUAL` or

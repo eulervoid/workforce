@@ -87,6 +87,9 @@ Set up the sandbox of this machine, without which no agent starts:
 wf sandbox init                  # writes ~/.config/workforce/sandbox/nono and tries it out
 ```
 
+Agents then see only a placeholder of the logins you pass on; `wf sandbox init nono` is
+[the preset without that](docs/guide/machine-config.md#with-or-without-the-login-proxy).
+
 Your login of the harness may not be found in it: Claude Code needs a token passed on to it, for
 example. [Harness logins](docs/guide/machine-config.md#harness-logins)
 says what each harness needs.
