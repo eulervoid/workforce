@@ -67,8 +67,8 @@ pub fn status(view: &StatusView) -> String {
     );
     let _ = writeln!(
         out,
-        "items: {} ready, {} in review, {} merging, {} archived",
-        view.ready_items, view.review_items, view.merging_items, view.archived_items,
+        "tasks: {} ready, {} in review, {} merging, {} archived",
+        view.ready_tasks, view.review_tasks, view.merging_tasks, view.archived_tasks,
     );
     if !view.other_targets.is_empty() {
         let targets: Vec<String> = view
@@ -94,7 +94,7 @@ pub fn status(view: &StatusView) -> String {
         let _ = writeln!(
             out,
             "#{} \"{}\" {}",
-            at_origin.item.short(),
+            at_origin.task.short(),
             at_origin.title,
             at_origin.pull_request.label()
         );
@@ -103,7 +103,7 @@ pub fn status(view: &StatusView) -> String {
         let _ = writeln!(
             out,
             "! #{} \"{}\" {}",
-            failed.item.short(),
+            failed.task.short(),
             failed.title,
             failed.what
         );
@@ -137,7 +137,7 @@ pub fn session_choice(session: &SessionView) -> String {
         "{} {} on #{} ({})  {}",
         session.id.short(),
         session.agent,
-        session.item.short(),
+        session.task.short(),
         session.status.label(),
         session.title
     )
@@ -155,7 +155,7 @@ pub fn session(detail: &SessionDetail) -> String {
         "session {} of {} on #{} {}\n",
         session.id.short(),
         session.agent,
-        session.item.short(),
+        session.task.short(),
         session.title
     );
     let _ = writeln!(out, "  role     {}", session.role.name());
@@ -211,14 +211,14 @@ mod tests {
             events: 10,
             pending: 0,
             heads: 1,
-            archived_items: 3,
+            archived_tasks: 3,
             forked_from: None,
             devices: Vec::new(),
             daemon: true,
             holds: Vec::new(),
-            ready_items: 6,
-            review_items: 2,
-            merging_items: 1,
+            ready_tasks: 6,
+            review_tasks: 2,
+            merging_tasks: 1,
             other_targets: Vec::new(),
             live_sessions: 2,
             parked_sessions: 0,
@@ -243,13 +243,13 @@ mod tests {
         let output = status(&view);
         let lines: Vec<&str> = output.lines().collect();
         assert!(
-            lines.contains(&"items: 6 ready, 2 in review, 1 merging, 3 archived"),
+            lines.contains(&"tasks: 6 ready, 2 in review, 1 merging, 3 archived"),
             "{output}"
         );
         assert!(lines.contains(&"waiting on you: 2"), "{output}");
         let items_line = lines
             .iter()
-            .find(|line| line.starts_with("items:"))
+            .find(|line| line.starts_with("tasks:"))
             .unwrap();
         assert!(!items_line.contains("waiting"), "{output}");
     }
@@ -266,12 +266,12 @@ mod tests {
         let view = StatusView {
             at_origin: vec![
                 AtOriginView {
-                    item,
+                    task: item,
                     title: "Feed sync".to_string(),
                     pull_request: pull_request(OriginWait::Origin, false),
                 },
                 AtOriginView {
-                    item,
+                    task: item,
                     title: "Feed sync".to_string(),
                     pull_request: pull_request(OriginWait::FailingCheck, true),
                 },
@@ -337,7 +337,7 @@ mod tests {
             let view = SessionView {
                 id: wf_core::id::SessionId::from_bytes([3; 32]),
                 agent: "@ada/coder".to_string(),
-                item: wf_core::id::TaskId::from_bytes([1; 32]),
+                task: wf_core::id::TaskId::from_bytes([1; 32]),
                 title: "Parse".to_string(),
                 role: wf_core::session::SessionRole::Work,
                 status: SessionStatus::Ended { reason, at },

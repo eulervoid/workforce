@@ -377,7 +377,7 @@ fn the_items_list_holds_the_items_found_in_titles_or_after_slashes_in_the_full_t
         let mut titles: Vec<String> = snapshot
             .items
             .iter()
-            .flat_map(|group| group.items.iter().map(|item| item.title.clone()))
+            .flat_map(|group| group.tasks.iter().map(|item| item.title.clone()))
             .collect();
         titles.sort();
         titles

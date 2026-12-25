@@ -14,9 +14,9 @@ use crate::dashboard::app::{App, Scroll, Spot, Status, Tab, Target};
 use crate::dashboard::hint::{
     ALLOW, ANSWER, ANSWER_IN_EDITOR, ARCHIVE, BACK, CHANGE, CHANGE_FILTER, CLEAR_FILTER, COMMENT,
     DENY, DIFF, DROP, EDIT, EDIT_MARKED, EDIT_MENU, EXTEND, FILE, FILTER, FOLD, FOLLOW, FULL,
-    GROUP, Hint, ITEM, JUMP_BACK, KEYS, MARK, MARK_OVER, MARK_READ, MOVE, MOVE_MARKED, NEW,
-    NEXT_SESSION, OPEN, OPEN_DIFF, OPEN_SESSION, PAGER, PRIORITY, PULL_REQUEST, READINESS,
-    RETRY_MERGE, REVIEW, REVIEW_IN_DIFF, SCROLL, SELECT, UNMARK, UNSELECT, WORK_AT,
+    GROUP, Hint, JUMP_BACK, KEYS, MARK, MARK_OVER, MARK_READ, MOVE, MOVE_MARKED, NEW, NEXT_SESSION,
+    OPEN, OPEN_DIFF, OPEN_SESSION, PAGER, PRIORITY, PULL_REQUEST, READINESS, RETRY_MERGE, REVIEW,
+    REVIEW_IN_DIFF, SCROLL, SELECT, TASK, UNMARK, UNSELECT, WORK_AT,
 };
 use crate::dashboard::snapshot::Detail;
 use crate::dashboard::snapshot::{InView, InboxEntry, MovedBack, SessionInfo};
@@ -255,7 +255,7 @@ pub(super) fn draw_breadcrumb(frame: &mut Frame, app: &App, area: Rect) -> Vec<S
                     | Detail::WorkAt { item: before, .. } => before == item,
                     Detail::Session(session) => app
                         .session_info(*session)
-                        .is_some_and(|session| session.item == *item),
+                        .is_some_and(|session| session.task == *item),
                     Detail::Bundle(_) | Detail::Agent(_) | Detail::Flag(_) => false,
                 });
                 if !through_item {
@@ -275,7 +275,7 @@ pub(super) fn draw_breadcrumb(frame: &mut Frame, app: &App, area: Rect) -> Vec<S
                     continue;
                 };
                 // A session is about an item: named, unless the way here went through it.
-                let item = session.item;
+                let item = session.task;
                 if crumbs
                     .last()
                     .and_then(|(crumb, _)| crumb.first())
@@ -592,13 +592,13 @@ fn hints(app: &App) -> Vec<Hint> {
     );
     let navigation: &[Hint] = match (app.tab, opened.map(|opened| &opened.detail)) {
         (_, Some(Detail::Session(_))) if successor => {
-            &[BACK, MOVE, FOLD, NEXT_SESSION, ITEM, FULL, OPEN_DIFF]
+            &[BACK, MOVE, FOLD, NEXT_SESSION, TASK, FULL, OPEN_DIFF]
         }
-        (_, Some(Detail::Session(_))) => &[BACK, MOVE, FOLD, ITEM, FULL, OPEN_DIFF],
+        (_, Some(Detail::Session(_))) => &[BACK, MOVE, FOLD, TASK, FULL, OPEN_DIFF],
         (_, Some(Detail::Diff(_))) => match app.diff_on_top() {
             Some(pane) if pane.selection.is_some() => &[UNSELECT, EXTEND, COMMENT, CHANGE],
             Some(pane) if pane.draft_at_cursor().is_some() => &[BACK, MOVE, EDIT, DROP],
-            Some(_) | None => &[BACK, MOVE, SELECT, COMMENT, CHANGE, FILE, FOLD, ITEM, PAGER],
+            Some(_) | None => &[BACK, MOVE, SELECT, COMMENT, CHANGE, FILE, FOLD, TASK, PAGER],
         },
         (_, Some(Detail::WorkAt { .. })) => &[BACK, MOVE, FILE, FOLD],
         (_, Some(Detail::Task(_))) if task_session => &[BACK, SCROLL, OPEN_SESSION],

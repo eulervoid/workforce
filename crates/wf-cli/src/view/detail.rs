@@ -627,7 +627,7 @@ pub(super) fn activity_views(
                     },
                     EndReason::Reviewed => "finished the review".into(),
                     EndReason::Supervised => "finished supervising".into(),
-                    EndReason::Released => "released the item".into(),
+                    EndReason::Released => "released the task".into(),
                     EndReason::TimedOut => "timed out".into(),
                     EndReason::Failed => "failed".into(),
                     EndReason::Cancelled => "was stopped".into(),
@@ -673,7 +673,7 @@ pub(super) fn activity_views(
                 ActivityKind::DependencyFinished,
                 match to {
                     TaskState::Cancelled => {
-                        format!("{} {to} · this item is stranded", item_label(item))
+                        format!("{} {to} · this task is stranded", item_label(item))
                     }
                     TaskState::Draft
                     | TaskState::Open
@@ -1082,7 +1082,7 @@ pub fn task_detail(
         updated: timestamp(item.updated()),
         stats: state
             .task_stats(item.id(), now_ms)
-            .expect("an item of the state has stats"),
+            .expect("a task of the state has stats"),
         review: item.effective_review_level(policy).to_string(),
         review_status: state.review_status(item.id()).and_then(review_status_view),
         review_rounds: policy
@@ -1149,7 +1149,7 @@ mod tests {
 
     fn flags(state: &State, own: DeviceKey, item: TaskId) -> Vec<String> {
         let TaskEntry::Live(item) = state.task(item).unwrap() else {
-            unreachable!("the item is live")
+            unreachable!("the task is live")
         };
         let inbox = state.inbox(item.author().principal());
         task_detail(state, own, &state.dependency_graph(), &inbox, item, &[], 0).flags
@@ -1272,7 +1272,7 @@ mod tests {
         );
         let summaries = |state: &State, events: &[Event]| {
             let TaskEntry::Live(live) = state.task(item).unwrap() else {
-                unreachable!("the item is live")
+                unreachable!("the task is live")
             };
             task_detail(
                 state,

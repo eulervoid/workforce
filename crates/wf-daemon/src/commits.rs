@@ -347,10 +347,10 @@ pub(crate) async fn reconcile(
     match referring {
         Ok(Ok(())) => {}
         Ok(Err(error)) => tracing::warn!(
-            "could not move the refs of the items: {}",
+            "could not move the refs of the tasks: {}",
             crate::explain(&error)
         ),
-        Err(error) => tracing::warn!("could not move the refs of the items: {error}"),
+        Err(error) => tracing::warn!("could not move the refs of the tasks: {error}"),
     }
     if arrived {
         loaded.commits.arrived.send_replace(());

@@ -3,7 +3,7 @@ source: crates/wf-cli/tests/schemas.rs
 expression: "Envelope::new(serde_json::json!({\n    \"merging\": detail.merging, \"waiting\": detail.waiting, \"status_at_origin\":\n    status.at_origin, \"inbox\": inbox,\n}))"
 ---
 {
-  "schema": 17,
+  "schema": 18,
   "data": {
     "merging": {
       "step": "at_origin",
@@ -25,7 +25,7 @@ expression: "Envelope::new(serde_json::json!({\n    \"merging\": detail.merging,
     ],
     "status_at_origin": [
       {
-        "item": "qkliqytet2ycvampos3ks7z66kvbxnfrbdkyshtv3agqwezdko4a",
+        "task": "qkliqytet2ycvampos3ks7z66kvbxnfrbdkyshtv3agqwezdko4a",
         "title": "Implement feed sync",
         "url": "https://github.com/owner/repo/pull/12",
         "waits_for": "review",

@@ -44,7 +44,7 @@ impl Workforce {
         let mut snapshot = snapshot();
         snapshot.items = vec![TaskGroup {
             group: "open".to_owned(),
-            items: vec![TaskSummary {
+            tasks: vec![TaskSummary {
                 id: item,
                 ..item_row(4, "Dashboard", ShownState::Open)
             }],
@@ -149,7 +149,7 @@ fn marked() -> (Workforce, [TaskId; 4]) {
     let mut snapshot = snapshot();
     snapshot.items = vec![TaskGroup {
         group: "open".to_owned(),
-        items: items
+        tasks: items
             .iter()
             .map(|id| TaskSummary {
                 id: *id,
@@ -471,7 +471,7 @@ fn m_moves_the_marked_items_that_can_take_the_state_and_skips_the_others() {
             TaskState::Cancelled
         ]
     );
-    assert!(screen(&mut workforce.app, 60, 14).contains("move 4 items to"));
+    assert!(screen(&mut workforce.app, 60, 14).contains("move 4 tasks to"));
     workforce.press(KeyCode::Char('j'));
     let written = workforce.press(KeyCode::Enter);
     assert_eq!(
@@ -587,7 +587,7 @@ fn the_edit_menu_of_marked_items_has_no_title_and_says_where_they_differ() {
     let (mut workforce, items) = marked();
     workforce.press(KeyCode::Char('E'));
     let screen = screen(&mut workforce.app, 60, 16);
-    assert!(screen.contains("edit 4 items"), "{screen}");
+    assert!(screen.contains("edit 4 tasks"), "{screen}");
     assert!(!screen.contains("title, body"), "{screen}");
     let Some(Prompt::Choose(Choice::Field { fields, .. })) = &workforce.app.prompt else {
         panic!("no edit menu");
@@ -651,7 +651,7 @@ fn review_and_recovery_of_marked_items_offer_the_policys_level() {
     workforce.press(KeyCode::Char('E'));
     workforce.press(KeyCode::Char('3'));
     let screen = screen(&mut workforce.app, 60, 16);
-    assert!(screen.contains("review of 4 items"), "{screen}");
+    assert!(screen.contains("review of 4 tasks"), "{screen}");
     assert!(screen.contains("the policy's: manual"), "{screen}");
     // Back to the policy's: only the docs task has a level of its own to drop.
     workforce.press(KeyCode::Esc);
@@ -708,7 +708,7 @@ fn the_labels_of_marked_items_show_on_all_on_some_or_on_none_and_each_gets_only_
     workforce.press(KeyCode::Char('E'));
     workforce.press(KeyCode::Char('5'));
     let shown = screen(&mut workforce.app, 60, 14);
-    assert!(shown.contains("labels of 4 items"), "{shown}");
+    assert!(shown.contains("labels of 4 tasks"), "{shown}");
     assert!(
         shown.contains("[-] ui"),
         "only the dashboard has it: {shown}"
@@ -777,7 +777,7 @@ fn a_requirement_set_on_marked_items_goes_on_each() {
     workforce.press(KeyCode::Char('E'));
     workforce.press(KeyCode::Char('6'));
     let shown = screen(&mut workforce.app, 70, 14);
-    assert!(shown.contains("requires of 4 items"), "{shown}");
+    assert!(shown.contains("requires of 4 tasks"), "{shown}");
     type_text(&mut workforce.app, "rust");
     workforce.press(KeyCode::Enter);
     let written = workforce.press(KeyCode::Enter);

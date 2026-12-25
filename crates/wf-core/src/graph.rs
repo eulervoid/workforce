@@ -291,7 +291,7 @@ impl State {
 
     /// Ready items, most urgent first, oldest first within a priority. Items without a priority,
     /// because their type has none, come last.
-    pub fn ready_items(&self) -> Vec<&Task> {
+    pub fn ready_tasks(&self) -> Vec<&Task> {
         let graph = self.dependency_graph();
         let mut ready: Vec<&Task> = self
             .live_tasks()

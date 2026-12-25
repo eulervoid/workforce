@@ -1,5 +1,5 @@
 //! The checks of the policy at submission: the daemon runs them on the merge of the work into the
-//! target of its item, in the sandbox of agents, while the session waits, and the work is reviewed only when
+//! target of its task, in the sandbox of agents, while the session waits, and the work is reviewed only when
 //! they pass.
 
 use std::collections::BTreeMap;
@@ -49,8 +49,8 @@ enum Checks {
 pub(super) struct ChecksFailed {
     /// Which checks failed and how, and what to do.
     pub(super) prompt: String,
-    /// The change request on the item that says the same, which the prompt tells; `None` when
-    /// the checks could not run, which the item does not hear of.
+    /// The change request on the task that says the same, which the prompt tells; `None` when
+    /// the checks could not run, which the task does not hear of.
     pub(super) comment: Option<CommentId>,
 }
 
@@ -243,7 +243,7 @@ impl Daemon {
                         Some(Checks::Failed(ChecksFailed {
                             prompt: format!(
                                 "Your submission was not sent to review: the checks could not \
-                                 run: {}\nSubmit again to try again, or release the item with \
+                                 run: {}\nSubmit again to try again, or release the task with \
                                  `wf work release --note \"<why>\"`.",
                                 crate::explain(&error)
                             ),
@@ -364,7 +364,7 @@ impl Daemon {
         target: &str,
         not_by_work: &[FailedCheck],
     ) -> Result<(), SessionError> {
-        // Before the session ends, so that the item goes to review with the blocker open, and
+        // Before the session ends, so that the task goes to review with the blocker open, and
         // the merge waits for the principal. The blockers are for the principal, not the session:
         // they count as told to it.
         if !not_by_work.is_empty() {
@@ -402,7 +402,7 @@ impl Daemon {
         not_by_work: &[FailedCheck],
     ) -> Result<Option<Checks>, SessionError> {
         let item = submission.item;
-        // The checks took a while: the principal may have acted on the item meanwhile.
+        // The checks took a while: the principal may have acted on the task meanwhile.
         let state = self.snapshot(loaded).await?;
         let principal = self.principal_of_device(&state)?;
         if !not_by_work.is_empty() {
@@ -435,7 +435,7 @@ impl Daemon {
             AfterFailedChecks::WaitsForPrincipal { runs } => {
                 let text = format!(
                     "The checks failed on the merge into {target} again, after {runs} failed runs \
-                     since you last acted on the item, so the work is not sent back by itself. \
+                     since you last acted on the task, so the work is not sent back by itself. \
                      Resolve this to check it again and send it back with what fails.\n\n{}",
                     told_all(by_work.iter().chain(not_by_work), target)
                 );

@@ -273,7 +273,7 @@ fn a_session_opens_on_its_transcript_and_esc_goes_back() {
     open_through_item(&mut app, coder.id);
     assert_eq!(app.wanted().detail, Some(Detail::Session(coder.id)));
     let mut snapshot = snapshot();
-    let parse = coder.item;
+    let parse = coder.task;
     snapshot.in_view = Some(session_in_view(coder));
     app.refresh(snapshot);
     insta::assert_snapshot!(screen(&mut app, 60, 16));
@@ -293,7 +293,7 @@ fn a_wide_window_shows_the_selection_beside_the_list() {
     press(&mut app, KeyCode::Char('j'));
     press(&mut app, KeyCode::Char('j'));
     let mut snapshot = snapshot();
-    let spans = snapshot.working[1].item;
+    let spans = snapshot.working[1].task;
     assert_eq!(app.wanted().detail, Some(Detail::Task(spans)));
     snapshot.in_view = Some(task_in_view(
         spans,
@@ -315,7 +315,7 @@ fn h_and_l_fold_the_list_or_the_detail_to_a_strip() {
     let mut snapshot = snapshot();
     let blocked = &snapshot.working[1];
     snapshot.in_view = Some(task_in_view(
-        blocked.item,
+        blocked.task,
         "Fix error spans\n".to_owned(),
         Some(blocked.id),
     ));
@@ -630,11 +630,11 @@ fn a_permission_request_is_answered_where_it_is_listed() {
 fn right_on_a_session_opens_its_item_then_its_transcript_and_esc_goes_back_to_the_item() {
     let mut app = app();
     let coder = app.snapshot.working[0].clone();
-    let (item, session) = (HashId::short(&coder.item), HashId::short(&coder.id));
+    let (item, session) = (HashId::short(&coder.task), HashId::short(&coder.id));
     app.transcribed(coder.id, &coder_transcript());
     let mut with_item = snapshot();
     with_item.in_view = Some(task_in_view(
-        coder.item,
+        coder.task,
         "Parse the config lazily.\n".to_owned(),
         Some(coder.id),
     ));
@@ -675,10 +675,10 @@ fn the_item_in_the_breadcrumb_of_a_session_opened_on_now_goes_back_to_it() {
         &mut app,
         60,
         16,
-        &format!("#{} ›", HashId::short(&coder.item)),
+        &format!("#{} ›", HashId::short(&coder.task)),
     );
     app.click(column, row);
-    assert_eq!(app.wanted().detail, Some(Detail::Task(coder.item)));
+    assert_eq!(app.wanted().detail, Some(Detail::Task(coder.task)));
 }
 
 #[test]

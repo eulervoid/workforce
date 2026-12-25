@@ -128,8 +128,8 @@ fn items_are_listed_by_priority_creation_or_merge() {
     // Nothing is merged, so all come by priority.
     assert_eq!(sorted("merged"), ["Urgent", "Soon", "Later"]);
     let by_state = wf.json(&["task", "list", "--group-by", "state", "--sort", "created"]);
-    assert_eq!(titles(&by_state[0]["items"]), ["Soon"]);
-    assert_eq!(titles(&by_state[1]["items"]), ["Later", "Urgent"]);
+    assert_eq!(titles(&by_state[0]["tasks"]), ["Soon"]);
+    assert_eq!(titles(&by_state[1]["tasks"]), ["Later", "Urgent"]);
     let listed = wf.run(&["task", "list", "--sort", "created"]);
     assert!(
         listed.find("Later").unwrap() < listed.find("Urgent").unwrap(),
@@ -162,10 +162,10 @@ fn items_are_listed_by_state_then_priority_also_within_their_bundle() {
     );
     let by_bundle = wf.json(&["task", "list", "--group-by", "bundle", "--sort", "state"]);
     assert_eq!(
-        titles(&by_bundle[0]["items"]),
+        titles(&by_bundle[0]["tasks"]),
         ["Open soon", "Open later", "Done"]
     );
-    assert_eq!(titles(&by_bundle[1]["items"]), ["Draft", "Cancelled"]);
+    assert_eq!(titles(&by_bundle[1]["tasks"]), ["Draft", "Cancelled"]);
 }
 
 #[test]
@@ -259,7 +259,7 @@ fn the_demo_script_works_end_to_end() {
         .map(|group| group["group"].as_str().unwrap())
         .collect();
     assert_eq!(groups, ["stranded", "not_open"]);
-    assert_eq!(titles(&by_readiness[0]["items"]), ["Implement feed sync"]);
+    assert_eq!(titles(&by_readiness[0]["tasks"]), ["Implement feed sync"]);
     let by_state = wf.run(&["task", "list", "--group-by", "state"]);
     assert!(
         by_state.contains("open (1)") && by_state.contains("cancelled (1)"),
@@ -2057,7 +2057,7 @@ fn archive_by_state_takes_every_finished_item() {
     );
 
     let archived = wf.json(&["task", "archive", "--done"]);
-    let mut items: Vec<&str> = archived["items"]
+    let mut items: Vec<&str> = archived["tasks"]
         .as_array()
         .unwrap()
         .iter()
@@ -3052,7 +3052,7 @@ fn items_are_found_by_words_in_title_body_and_comments() {
     assert!(text.contains("body: reads packed-refs here"), "{text}");
     assert_eq!(
         wf.run(&["task", "search", "nothing-like-it"]),
-        "no items found\n"
+        "no tasks found\n"
     );
     assert!(wf.fail(&["task", "search"]).contains("QUERY"));
 }
@@ -3104,7 +3104,7 @@ fn found_items(found: &serde_json::Value) -> serde_json::Value {
         .as_array()
         .unwrap()
         .iter()
-        .map(|hit| hit["item"].clone())
+        .map(|hit| hit["task"].clone())
         .collect()
 }
 

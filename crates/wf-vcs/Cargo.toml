@@ -1,6 +1,6 @@
 [package]
 name = "wf-vcs"
-description = "The git side of workforce: item branches, agent repositories and merges"
+description = "The git side of workforce: task branches, agent repositories and merges"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

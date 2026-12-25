@@ -37,7 +37,7 @@ fn add(replica: &mut Replica<RedbStore>, fixture: &Fixture, count: usize) -> Vec
 
 fn titles(state: &State) -> Vec<String> {
     state
-        .ready_items()
+        .ready_tasks()
         .iter()
         .map(|item| item.title().to_string())
         .collect()
@@ -772,7 +772,7 @@ fn tasks_that_were_worked_on_reviewed_or_merged_go_on_in_a_fork() {
     assert!(said(untouched).is_empty(), "nothing happened to it");
     let ready: Vec<TaskId> = child
         .state()
-        .ready_items()
+        .ready_tasks()
         .iter()
         .map(|task| task.id())
         .collect();

@@ -180,7 +180,7 @@ fn an_item_another_session_holds_is_not_reopened() {
     assert_eq!(
         scene.state.after_end(second, EndReason::Cancelled, None),
         Some(AfterEnd::Nothing),
-        "the earlier session holds the item, the later one gives way"
+        "the earlier session holds the task, the later one gives way"
     );
 }
 
@@ -258,8 +258,8 @@ fn a_turn_closes_when_the_session_ended_or_the_item_is_blocked() {
     );
 }
 
-/// Moving the item of a live work session to `draft` or `done` ends the session after its turn,
-/// as `cancel` does. Opening it is refused until the session ended, so an item never shows
+/// Moving the task of a live work session to `draft` or `done` ends the session after its turn,
+/// as `cancel` does. Opening it is refused until the session ended, so a task never shows
 /// `open` while a session works on it.
 #[test]
 fn an_item_a_live_work_session_holds_cannot_be_opened() {
@@ -305,14 +305,14 @@ fn an_item_a_live_work_session_holds_cannot_be_opened() {
             .after_end(session, EndReason::Cancelled, None)
             .unwrap(),
         AfterEnd::Nothing,
-        "the item stays a draft"
+        "the task stays a draft"
     );
     scene.end(session, EndReason::Cancelled);
     assert_eq!(scene.state.check_actor(device, &principal, &open), Ok(()));
 }
 
-/// The daemon moves the item of an ending session back to `open` while the session still holds
-/// it, so that the item is never ready in between.
+/// The daemon moves the task of an ending session back to `open` while the session still holds
+/// it, so that the task is never ready in between.
 #[test]
 fn the_daemon_opens_the_item_of_a_session_that_ends() {
     let mut scene = Scene::new();
@@ -565,7 +565,7 @@ fn a_turn_on_a_machine_at_fault_ends_the_session_without_using_up_the_nudges() {
             .state
             .turn_outcome(session, 0, 3, Some(MachineFault::NoSpace)),
         TurnOutcome::Close,
-        "an item that moved on is closed as before"
+        "a task that moved on is closed as before"
     );
 }
 
@@ -655,7 +655,7 @@ fn work_rebases_at_submit_until_it_is_approved() {
 }
 
 impl Scene {
-    /// Applies `body` as the daemon, which does not count as the principal acting on an item.
+    /// Applies `body` as the daemon, which does not count as the principal acting on a task.
     fn apply_by_daemon(&mut self, body: crate::event::EventBody) -> crate::event::Event {
         self.clock += 1;
         let actor = Actor::Daemon(self.fixture.founder_actor().principal());
@@ -705,7 +705,7 @@ fn failed_checks_send_work_back_twice_before_the_principal_decides() {
         AfterFailedChecks::WaitsForPrincipal { runs: 2 }
     );
 
-    // Once the principal acts on the item, the count starts again.
+    // Once the principal acts on the task, the count starts again.
     scene.apply(comment(task, "go on"));
     assert_eq!(scene.state.failed_check_runs(task), 0);
     assert_eq!(scene.state.after_failed_checks(task), back_to_work);
@@ -759,7 +759,7 @@ fn a_merge_is_planned_from_what_the_item_already_went_through() {
     let plan = |scene: &Scene| {
         let state = &scene.state;
         let Some(TaskEntry::Live(item)) = state.task(task) else {
-            panic!("the item is live");
+            panic!("the task is live");
         };
         MergePlan::of(item, commit())
     };
@@ -938,7 +938,7 @@ fn a_session_is_told_what_others_wrote_on_its_item_and_what_mentions_it_elsewher
     let elsewhere = scene.item(create("elsewhere"));
     let session = scene.start(task);
     let mut say = |item: TaskId, text: &str| scene.say(&mut texts, comment(item, text), text);
-    let on_the_item = say(task, "on the item");
+    let on_the_item = say(task, "on the task");
     let mentions_agent = say(elsewhere, "@ada/coder see this");
     let mentions_session = say(
         elsewhere,
@@ -1439,7 +1439,7 @@ fn a_draft_of_an_agent_waits_in_the_inbox_until_the_principal_acts_on_it() {
     let what = scene.state.what_waits(&entry);
     assert!(what.starts_with("drafted by @ada/coder: "), "{what}");
 
-    // Showing an item writes nothing; acting on it does.
+    // Showing a task writes nothing; acting on it does.
     scene.apply(comment(drafts[0], "Good catch"));
     scene.apply(edit(drafts[1], Change::Title("clearer".into())));
     scene.apply(moved(drafts[2], TaskState::Open));
@@ -1507,7 +1507,7 @@ fn a_comment_that_mentions_the_principal_waits_in_the_inbox_until_they_act_on_th
     scene.say(&mut texts, comment(task, "Thanks"), "Thanks");
     assert!(
         mentions(&scene.state).is_empty(),
-        "the principal acted on the item"
+        "the principal acted on the task"
     );
 }
 
@@ -1561,7 +1561,7 @@ fn marking_the_mentions_read_up_to_a_comment_leaves_a_later_mention_waiting() {
     assert_eq!(
         touched(&scene.state),
         touched_before,
-        "reading is not acting on the item: its recovery does not start again"
+        "reading is not acting on the task: its recovery does not start again"
     );
     assert_eq!(
         scene.state.check_actor(
@@ -1838,7 +1838,7 @@ fn a_session_that_continues_is_told_the_change_requests_and_what_the_conversatio
     let text = came_back_text(&scene.state, second, &untold, &texts);
     assert!(
         text.starts_with(&format!(
-            "The work you submitted on item #{} came back.",
+            "The work you submitted on task #{} came back.",
             task.short()
         )),
         "{text}"

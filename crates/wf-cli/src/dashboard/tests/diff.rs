@@ -687,7 +687,7 @@ fn the_lists_show_that_a_review_has_drafts() {
     let shown = screen(&mut app, 60, 24);
     assert!(shown.contains("✎ 1 draft"), "{shown}");
     let mut items = with_items();
-    items.items[0].items[0].id = TaskId::from_bytes([3; 32]);
+    items.items[0].tasks[0].id = TaskId::from_bytes([3; 32]);
     app.refresh(items);
     press(&mut app, KeyCode::Char('2'));
     let shown = screen(&mut app, 60, 24);

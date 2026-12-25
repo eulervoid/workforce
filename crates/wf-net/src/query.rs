@@ -29,7 +29,7 @@ const REQUEST_FRAME_LEN: u32 = 1024;
 pub enum QueryError {
     #[error(transparent)]
     Frame(#[from] FrameError),
-    #[error("the device could not read the work of the item")]
+    #[error("the device could not read the work of the task")]
     Source(#[source] SourceError),
 }
 

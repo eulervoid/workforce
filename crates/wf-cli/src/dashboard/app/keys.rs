@@ -41,16 +41,16 @@ impl From<Option<Effect>> for Acted {
 )]
 fn one_task_key(code: KeyCode) -> Option<&'static str> {
     Some(match code {
-        KeyCode::Char('e') => "e edits one item",
-        KeyCode::Char('c') => "c comments on one item",
-        KeyCode::Char('s') => "s starts one item",
-        KeyCode::Char('w') => "w shows the work of one item",
-        KeyCode::Char('D') => "D shows the diff of one item",
-        KeyCode::Char('r') => "r answers a blocker of one item",
-        KeyCode::Char('R') => "R answers a blocker of one item in $EDITOR",
-        KeyCode::Char('v') => "v reviews one item",
-        KeyCode::Char('t') => "t tries the merge of one item",
-        KeyCode::Char('x') => "x stops the session of one item",
+        KeyCode::Char('e') => "e edits one task",
+        KeyCode::Char('c') => "c comments on one task",
+        KeyCode::Char('s') => "s starts one task",
+        KeyCode::Char('w') => "w shows the work of one task",
+        KeyCode::Char('D') => "D shows the diff of one task",
+        KeyCode::Char('r') => "r answers a blocker of one task",
+        KeyCode::Char('R') => "R answers a blocker of one task in $EDITOR",
+        KeyCode::Char('v') => "v reviews one task",
+        KeyCode::Char('t') => "t tries the merge of one task",
+        KeyCode::Char('x') => "x stops the session of one task",
         _ => return None,
     })
 }

@@ -1,4 +1,4 @@
-//! What a session is told about its task: the item, what was said on it, and how to report back.
+//! What a session is told about its task: the task, what was said on it, and how to report back.
 //! The daemon sends it as the first prompt of a session, and `wf work brief` prints it again.
 
 use std::fmt::Write;
@@ -26,7 +26,7 @@ pub trait Sources {
     /// What `commit` changes against `target`.
     fn diff(&self, target: &str, commit: CommitId) -> String;
     /// The ref this device keeps the head of `session` under, when its work was set apart from
-    /// the branch of its item because that session lost the claim.
+    /// the branch of its task because that session lost the claim.
     fn diverged(&self, _session: SessionId) -> Option<String> {
         None
     }
@@ -41,7 +41,7 @@ pub enum Brief {
 }
 
 impl Brief {
-    /// The brief of `session`, or `None` when the session or its item is not known or archived.
+    /// The brief of `session`, or `None` when the session or its task is not known or archived.
     pub fn of(state: &State, session: SessionId, sources: &impl Sources) -> Option<Self> {
         let session = state.session(session)?;
         let Some(TaskEntry::Live(item)) = state.task(session.task()) else {
@@ -235,7 +235,7 @@ pub fn restarted_text(
         }
         lines.iter().for_each(|line| text.push_str(line));
     }
-    text.push_str("\n`wf work brief` shows the item as it is now. Continue.");
+    text.push_str("\n`wf work brief` shows the task as it is now. Continue.");
     text
 }
 
@@ -254,7 +254,7 @@ pub fn came_back_text(
     {
         let _ = write!(
             text,
-            "The work you submitted on item #{} came back. You go on with it in this \
+            "The work you submitted on task #{} came back. You go on with it in this \
              conversation, as a new session, in the same repository and on the same branch.\n\n",
             HashId::short(&item.id())
         );
@@ -289,7 +289,7 @@ pub fn came_back_text(
         }
     }
     text.push_str(
-        "`wf work brief` shows the item as it is now. Work and finish as before: commit, then \
+        "`wf work brief` shows the task as it is now. Work and finish as before: commit, then \
          `wf work submit --note \"<what the reviewer should know>\"`.",
     );
     text
@@ -318,14 +318,14 @@ pub fn with_untold(
     text
 }
 
-/// What a work session is told to do while its item has an open blocker: to wait for the answer, or
+/// What a work session is told to do while its task has an open blocker: to wait for the answer, or
 /// to resolve it itself. `None` when it has none.
 fn while_blocked(state: &State, session: SessionId) -> Option<String> {
     if !state.waits_on_blocker(session) {
         return None;
     }
     let mut text = String::from(
-        "Your item has an open blocker. If the work has to wait for its answer, end your turn \
+        "Your task has an open blocker. If the work has to wait for its answer, end your turn \
          now; you are prompted again once no blocker is open.",
     );
     let blockers = state.blockers_of_submission(session);
@@ -407,7 +407,7 @@ pub fn untold_at_submit(
 }
 
 /// What is `untold`, each as a line of a list: a comment with who wrote it, its kind and its id,
-/// and the item when it is on another one than `own`, the item of the session; an edit of the
+/// and the task when it is on another one than `own`, the task of the session; an edit of the
 /// body with who made it and the body as it is now.
 fn told_lines(state: &State, own: TaskId, untold: &Untold, sources: &impl Sources) -> Vec<String> {
     let comments = untold.comments.iter().filter_map(|written| {
@@ -453,7 +453,7 @@ fn body_edited(state: &State, edit: BodyEdit) -> Option<String> {
     ))
 }
 
-/// Everything said on the item, oldest first.
+/// Everything said on the task, oldest first.
 /// `listed` are the open comments the brief shows on their own, which are left out here.
 fn earlier(
     state: &State,
@@ -505,7 +505,7 @@ fn mentioned(
         .collect()
 }
 
-/// The change requests on the item nothing has resolved yet, oldest first.
+/// The change requests on the task nothing has resolved yet, oldest first.
 fn open_change_requests(state: &State, item: &Task, sources: &impl Sources) -> Vec<OpenComment> {
     let mut open: Vec<_> = item
         .item()
@@ -523,7 +523,7 @@ fn open_change_requests(state: &State, item: &Task, sources: &impl Sources) -> V
         .collect()
 }
 
-/// The work of the other sessions on the item that this device keeps apart from its branch.
+/// The work of the other sessions on the task that this device keeps apart from its branch.
 fn diverged(state: &State, item: &Task, sources: &impl Sources) -> Vec<Diverged> {
     // What the branch holds is not set apart from it, whatever a ref left over says.
     let branch = state
@@ -555,7 +555,7 @@ fn diverged(state: &State, item: &Task, sources: &impl Sources) -> Vec<Diverged>
         .collect()
 }
 
-/// The latest plain comment on an item: the answer, for a question.
+/// The latest plain comment on a task: the answer, for a question.
 pub fn last_comment(item: &Task, sources: &impl Sources) -> Option<String> {
     item.item()
         .comments()
@@ -615,17 +615,17 @@ fn review_step(state: &State, item: TaskId, name: &Option<ReviewStepName>) -> St
     }
 }
 
-/// What was said on the item before: a comment, a blocker or a change request.
+/// What was said on the task before: a comment, a blocker or a change request.
 pub struct Earlier {
     pub by: String,
     pub kind: String,
     pub text: String,
 }
 
-/// A comment on another item that mentions the agent.
+/// A comment on another task that mentions the agent.
 pub struct Mentioned {
     pub by: String,
-    /// The short id of the item it is on.
+    /// The short id of the task it is on.
     pub item: String,
     pub title: String,
     pub text: String,
@@ -639,7 +639,7 @@ pub struct OpenComment {
     pub text: String,
 }
 
-/// A dependency of the item, with what was said when it was finished.
+/// A dependency of the task, with what was said when it was finished.
 pub struct Dependency {
     pub item: String,
     pub title: String,
@@ -653,7 +653,7 @@ pub struct WorkBrief {
     pub agent: String,
     /// What the owner of the agent tells it in every brief.
     pub instructions: Option<String>,
-    /// The short id of the item, as `wf` commands take it.
+    /// The short id of the task, as `wf` commands take it.
     pub item: String,
     pub title: String,
     /// The body as markdown, with the number of each step after its checkbox.
@@ -674,7 +674,7 @@ pub struct WorkBrief {
     pub diverged: Vec<Diverged>,
 }
 
-/// The head of a work session that lost the claim on its item, kept apart from the branch.
+/// The head of a work session that lost the claim on its task, kept apart from the branch.
 pub struct Diverged {
     /// The ref that keeps it.
     pub reference: String,
@@ -687,7 +687,7 @@ impl WorkBrief {
     pub fn render(&self) -> String {
         let item = &self.item;
         let mut text = format!(
-            "You are the agent `{agent}`, working on item #{item}: {title}\n\n",
+            "You are the agent `{agent}`, working on task #{item}: {title}\n\n",
             agent = self.agent,
             title = self.title
         );
@@ -717,7 +717,7 @@ impl WorkBrief {
         if !self.diverged.is_empty() {
             text.push_str(
                 "## Work set apart\n\n\
-                 Sessions that lost the claim on this item left commits that are not in your \
+                 Sessions that lost the claim on this task left commits that are not in your \
                  branch. Look at them (`git log`, `git diff`) and take what is useful, for example \
                  with `git cherry-pick`.\n\n",
             );
@@ -741,9 +741,9 @@ impl WorkBrief {
              - Commit small and often: only commits carry over to a later session.\n\
              - Tick each step as soon as it is done, not all at the end: `wf task check {item} <number>`\n\
              - Report while you work: `wf comment {item} \"<what you chose, what you rejected, and why>\" --step <number>`\n  \
-             - Add `--done` to also tick the step; leave out `--step` to report on the whole item.\n  \
+             - Add `--done` to also tick the step; leave out `--step` to report on the whole task.\n  \
              - Each report must make sense on its own. Write markdown: `code` for names, paths and commands.\n\
-             - Trouble outside this item, such as a flaky test, a tool that got in the way, a wrong \
+             - Trouble outside this task, such as a flaky test, a tool that got in the way, a wrong \
              or outdated doc or a bug you came across: do not fix it on the side or leave it in a \
              note. {DRAFT_TASK}\n\
              - Departing from this brief in a protocol, an event or a file format: ask your \
@@ -847,7 +847,7 @@ pub struct ReviewBrief {
     pub agent: String,
     /// What the owner of the agent tells it in every brief.
     pub instructions: Option<String>,
-    /// The short id of the item.
+    /// The short id of the task.
     pub item: String,
     pub title: String,
     pub body: String,
@@ -870,7 +870,7 @@ impl ReviewBrief {
     pub fn render(&self) -> String {
         let item = &self.item;
         let mut text = format!(
-            "You are the agent `{agent}`, reviewing the work on item #{item}: {title}\n\n",
+            "You are the agent `{agent}`, reviewing the work on task #{item}: {title}\n\n",
             agent = self.agent,
             title = self.title
         );
@@ -979,7 +979,7 @@ pub struct SuperviseBrief {
     pub agent: String,
     /// What the owner of the agent tells it in every brief.
     pub instructions: Option<String>,
-    /// The short id of the item, as `wf` commands take it.
+    /// The short id of the task, as `wf` commands take it.
     pub item: String,
     pub title: String,
     pub body: String,
@@ -996,7 +996,7 @@ impl SuperviseBrief {
     pub fn render(&self) -> String {
         let item = &self.item;
         let mut text = format!(
-            "You are the agent `{agent}`, supervising item #{item}: {title}\n\n\
+            "You are the agent `{agent}`, supervising task #{item}: {title}\n\n\
              Work on it waits for an answer.\n\n",
             agent = self.agent,
             title = self.title
@@ -1034,7 +1034,7 @@ pub struct DiagnoseBrief {
     pub agent: String,
     /// What the owner of the agent tells it in every brief.
     pub instructions: Option<String>,
-    /// The short id of the item, as `wf` commands take it.
+    /// The short id of the task, as `wf` commands take it.
     pub item: String,
     pub title: String,
     pub body: String,
@@ -1049,7 +1049,7 @@ impl DiagnoseBrief {
     pub fn render(&self) -> String {
         let item = &self.item;
         let mut text = format!(
-            "You are the agent `{agent}`, looking into item #{item}: {title}\n\n\
+            "You are the agent `{agent}`, looking into task #{item}: {title}\n\n\
              Work on it did not finish. Find out why, so that the next attempt goes better.\n\n",
             agent = self.agent,
             title = self.title
@@ -1186,7 +1186,7 @@ fn left_out(history: HistoryConfig) -> String {
     lines
 }
 
-/// How the work and review briefs tell to write down what lies beside the item, so that the
+/// How the work and review briefs tell to write down what lies beside the task, so that the
 /// principal reads it before anything starts.
 const DRAFT_TASK: &str = "Write it down as a draft task, one for each thing, which waits for your \
      principal: `wf task add --draft --title '<what is wrong>' --body '<what someone without your \
@@ -1325,7 +1325,7 @@ mod tests {
             .into();
         fixture.apply(&mut state, 0, 2_001, check_failure(task, "cargo test"));
         let Some(TaskEntry::Live(item)) = state.task(task) else {
-            unreachable!("the item is live")
+            unreachable!("the task is live")
         };
         let open = open_change_requests(&state, item, &Texts);
         assert_eq!(open.len(), 1);
@@ -1358,7 +1358,7 @@ mod tests {
         let text = brief.render();
         assert!(
             text.starts_with(
-                "You are the agent `coder`, working on item #k3f9ab: Parse durations\n"
+                "You are the agent `coder`, working on task #k3f9ab: Parse durations\n"
             )
         );
         assert!(text.contains("## Task\n\n- [ ] 1. write parser\n"));

@@ -247,11 +247,11 @@ fn an_item_held_by_a_live_session_is_not_ready() {
         state.readiness(&state.dependency_graph(), item)
     };
     assert_eq!(readiness(&state), Some(Readiness::Ready));
-    assert_eq!(state.ready_items().len(), 1);
+    assert_eq!(state.ready_tasks().len(), 1);
 
     let session = session_id(&fixture.apply(&mut state, 0, 3_000, start_session("coder", task)));
     assert_eq!(readiness(&state), Some(Readiness::Claimed));
-    assert!(state.ready_items().is_empty());
+    assert!(state.ready_tasks().is_empty());
 
     fixture.apply(
         &mut state,
@@ -260,7 +260,7 @@ fn an_item_held_by_a_live_session_is_not_ready() {
         end_session(session, EndReason::Failed),
     );
     assert_eq!(readiness(&state), Some(Readiness::Ready));
-    assert_eq!(state.ready_items().len(), 1);
+    assert_eq!(state.ready_tasks().len(), 1);
 }
 
 mod actors {

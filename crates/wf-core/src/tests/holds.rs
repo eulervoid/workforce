@@ -162,7 +162,7 @@ fn open_items_read_held_while_a_workforce_hold_stands_and_a_device_hold_is_no_re
         readiness(&state, &task),
         Some(Readiness::Held(HeldBy::Workforce))
     );
-    assert!(state.ready_items().is_empty());
+    assert!(state.ready_tasks().is_empty());
     assert_eq!(readiness(&state, &stranded), Some(Readiness::Stranded));
     assert_eq!(
         readiness(&state, &gone),

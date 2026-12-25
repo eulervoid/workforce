@@ -115,7 +115,7 @@ pub(super) fn preset(preset: PolicyPreset) -> String {
              #     wf agent add reviewer --harness claude-code --role review \\\n\
              #         --capability review --capability strong-model --start auto\n\
              #\n\
-             # `wf task add --review manual` still has you review one item.\n\
+             # `wf task add --review manual` still has you review one task.\n\
              # Agents run in the sandbox of each machine, which `wf sandbox init` sets up.\n",
             "standard",
         ),

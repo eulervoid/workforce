@@ -298,7 +298,7 @@ fn start(
                 )
             })?,
     };
-    let item = choose_task(workspace, mode, args.item, Scope::Unclaimed)?;
+    let item = choose_task(workspace, mode, args.task, Scope::Unclaimed)?;
     let step = match args.step {
         Some(step) => Some(step),
         None => pick_review_step(workspace, mode, item)?,

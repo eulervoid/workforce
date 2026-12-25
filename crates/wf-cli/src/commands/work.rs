@@ -56,7 +56,7 @@ fn brief(json: bool, workspace: &Workspace, session: SessionId) -> anyhow::Resul
     let git = workspace.repository().ok();
     let sources = Here { workspace, git };
     let brief = Brief::of(workspace.state(), session, &sources)
-        .ok_or_else(|| anyhow!("session {} has no item to brief on", session.short()))?;
+        .ok_or_else(|| anyhow!("session {} has no task to brief on", session.short()))?;
     let view = BriefView {
         session: session.to_string(),
         brief: brief.render(),
@@ -115,7 +115,7 @@ fn rebase_onto_target(workspace: &mut Workspace, session: SessionId) -> anyhow::
     let target = workspace
         .state()
         .target_of_id(item)
-        .context("the item is not in the log")?
+        .context("the task is not in the log")?
         .clone();
     let onto = workspace.target_commit(item)?;
     let chain = workspace.state().chain_commits(&target);

@@ -508,7 +508,7 @@ fn state_offer(state: &State, item: TaskId) -> Result<Offer<TaskState>, String> 
         .filter(|to| unmovable(state, live, *to).is_none())
         .collect();
     if options.is_empty() {
-        return Err(format!("an item that is {} cannot be moved", live.state()));
+        return Err(format!("a task that is {} cannot be moved", live.state()));
     }
     Ok(Offer {
         options,
@@ -681,7 +681,7 @@ fn edit(
         Some(prompt) => Ok(Outcome::Ask(prompt)),
         None => match items {
             [item] => edit_task(workspace, terminal, *item, kept),
-            _ => bail!("the title and body are edited one item at a time"),
+            _ => bail!("the title and body are edited one task at a time"),
         },
     }
 }

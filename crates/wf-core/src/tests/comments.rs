@@ -169,7 +169,7 @@ fn a_move_names_a_comment_of_its_item_as_its_reason() {
 fn an_open_blocker_holds_up_the_work_until_it_is_resolved() {
     let (fixture, mut state, task) = with_task();
     fixture.apply(&mut state, 0, 2_001, define_agent("coder"));
-    let ready = |state: &State| state.ready_items().iter().any(|item| item.id() == task);
+    let ready = |state: &State| state.ready_tasks().iter().any(|item| item.id() == task);
     assert!(ready(&state));
 
     let session: SessionId = fixture

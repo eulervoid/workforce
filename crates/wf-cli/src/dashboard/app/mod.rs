@@ -960,7 +960,7 @@ impl App {
                     .snapshot
                     .items
                     .iter()
-                    .flat_map(|group| group.items.iter().filter(accepts))
+                    .flat_map(|group| group.tasks.iter().filter(accepts))
                     .collect();
                 let filtered = self.tasks_filtered();
                 let mut groups: Vec<ListedGroup<'_>> = self
@@ -991,7 +991,7 @@ impl App {
                 .items
                 .iter()
                 .map(|group| {
-                    let tasks = group.items.iter().filter(accepts).collect();
+                    let tasks = group.tasks.iter().filter(accepts).collect();
                     named(&group.group, tasks)
                 })
                 .collect(),
@@ -1098,7 +1098,7 @@ impl App {
             NowRow::Mention(comment) => Some(self.mention(*comment)?.item.detail()),
             NowRow::Session(session) => Some(
                 self.session_info(*session)
-                    .map_or(Detail::Session(*session), |info| Detail::Task(info.item)),
+                    .map_or(Detail::Session(*session), |info| Detail::Task(info.task)),
             ),
             NowRow::Merging(item) => Some(Detail::Task(*item)),
             // A flag about an item shows in the item's notice box.
@@ -1383,7 +1383,7 @@ impl App {
                     .iter()
                     .flat_map(|agent| agent.sessions.iter()),
             )
-            .map(|session| (session.item, session.title.as_str()));
+            .map(|session| (session.task, session.title.as_str()));
         let waiting = snapshot
             .waiting
             .iter()
@@ -1410,7 +1410,7 @@ impl App {
         let listed = snapshot
             .items
             .iter()
-            .flat_map(|group| group.items.iter())
+            .flat_map(|group| group.tasks.iter())
             .find(|row| row.id == item)
             .map(|row| row.title.as_str());
         listed.or_else(|| {
@@ -1559,7 +1559,7 @@ impl App {
     pub fn task_subject(&self) -> Option<TaskId> {
         match self.detail_for_keys()? {
             Detail::Task(item) | Detail::Diff(item) => Some(item),
-            Detail::Session(session) => self.session_info(session).map(|info| info.item),
+            Detail::Session(session) => self.session_info(session).map(|info| info.task),
             // The work at a comment is only read.
             Detail::Bundle(_) | Detail::Agent(_) | Detail::Flag(_) | Detail::WorkAt { .. } => None,
         }

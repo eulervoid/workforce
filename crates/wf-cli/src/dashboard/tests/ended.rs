@@ -1,4 +1,4 @@
-//! Dashboard tests: a session that ends while its detail is open, and the one its item goes on in.
+//! Dashboard tests: a session that ends while its detail is open, and the one its task goes on in.
 
 use super::support::*;
 use crate::dashboard::app::NowRow;
@@ -51,7 +51,7 @@ fn an_open_session_that_ends_says_so_and_offers_the_session_its_item_goes_on_in(
     let offered = screen(&mut app, 90, 16);
     assert!(
         offered.contains(&format!(
-            "its item goes on in ◆ coder/{} · 1m",
+            "its task goes on in ◆ coder/{} · 1m",
             HashId::short(&next.id)
         )),
         "{offered}"
@@ -61,14 +61,14 @@ fn an_open_session_that_ends_says_so_and_offers_the_session_its_item_goes_on_in(
     assert_eq!(app.wanted().detail, Some(Detail::Session(next.id)));
     // In place of the one that ended: esc goes back to the item.
     press(&mut app, KeyCode::Esc);
-    assert_eq!(app.wanted().detail, Some(Detail::Task(coder.item)));
+    assert_eq!(app.wanted().detail, Some(Detail::Task(coder.task)));
 }
 
 #[test]
 fn the_next_session_takes_the_place_of_the_ended_one_opened_from_its_item() {
     let mut app = app();
     let coder = app.snapshot.working[0].clone();
-    let parse = coder.item;
+    let parse = coder.task;
     app.open_task(parse);
     let mut snapshot = snapshot();
     snapshot.in_view = Some(task_in_view(parse, "Parse\n".to_owned(), Some(coder.id)));
@@ -130,7 +130,7 @@ fn a_session_kept_beside_the_list_gives_way_when_its_row_is_gone() {
     app.resize(130, 24);
     let coder = app.snapshot.working[0].clone();
     let reviewer = SessionId::from_bytes([13; 32]);
-    let archive = app.snapshot.working[2].item;
+    let archive = app.snapshot.working[2].task;
     // The coder's row, under the three that wait: opened, then the keys back to the list.
     for _ in 0..3 {
         press(&mut app, KeyCode::Char('j'));

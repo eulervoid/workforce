@@ -335,7 +335,7 @@ pub(crate) fn snapshot_changes(
 fn target(workspace: &Workspace, id: TaskId) -> anyhow::Result<String> {
     let target = workspace.state().target_of_id(id);
     Ok(target
-        .with_context(|| format!("there is no item #{}", id.short()))?
+        .with_context(|| format!("there is no task #{}", id.short()))?
         .to_string())
 }
 

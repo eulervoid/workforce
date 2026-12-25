@@ -125,7 +125,7 @@ impl AgentSessionRecord {
 
 #[derive(Debug, thiserror::Error)]
 enum NotResumed {
-    #[error("its item moved on")]
+    #[error("its task moved on")]
     MovedOn,
     #[error("the agent's id of the session was not kept")]
     NoRecord,
@@ -351,7 +351,7 @@ impl Daemon {
             .map_err(SessionError::from)?;
         let run = self.run(setup, session, directory, git, Begin::Resume(record));
         tracing::info!(
-            "session {}: {} resumed on item {}{}",
+            "session {}: {} resumed on task {}{}",
             session.short(),
             run.agent,
             item.short(),

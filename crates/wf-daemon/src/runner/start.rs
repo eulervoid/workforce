@@ -480,7 +480,7 @@ impl Daemon {
         match set_up {
             Some(Ok(())) => {
                 tracing::info!(
-                    "session {}: {} started on item {}{}",
+                    "session {}: {} started on task {}{}",
                     run.session.short(),
                     run.agent,
                     run.item.short(),

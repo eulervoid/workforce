@@ -141,7 +141,7 @@ pub enum Invalid {
     BundleCommentNotPlain,
     #[error("unknown session {0}")]
     UnknownSession(SessionId),
-    #[error("session {0} is of another item")]
+    #[error("session {0} is of another task")]
     SessionOfAnotherItem(SessionId),
     #[error("session {0} is not a session of this agent on this device")]
     SessionMismatch(SessionId),
@@ -150,10 +150,10 @@ pub enum Invalid {
     )]
     EndsSessionOfAnotherDevice(SessionId),
     #[error(
-        "only the device that runs a work session names a head, on a comment on its item or at its end"
+        "only the device that runs a work session names a head, on a comment on its task or at its end"
     )]
     HeadNotOfItsWorkSession,
-    #[error("an item cannot depend on itself")]
+    #[error("a task cannot depend on itself")]
     SelfDependency,
     #[error("{0} is not a comment of the item in the causal past of the event")]
     CommentOutsideCausalPast(CommentId),
@@ -280,7 +280,7 @@ pub enum PolicyViolation {
     AgentCannotWrite(&'static str),
     #[error("a session cannot end another session")]
     SessionEndsAnother,
-    #[error("a session cannot move its own item to `done`; it submits the work instead")]
+    #[error("a session cannot move its own task to `done`; it submits the work instead")]
     SessionFinishesItsTask,
     #[error(
         "#{} is held by the live work session {}, so it cannot be opened until that session ends",
@@ -318,10 +318,10 @@ pub enum PolicyViolation {
     )]
     AgentChangesRecovery(TaskId),
     #[error(
-        "an agent cannot give a new item a recovery level; the principal decides how much is retried"
+        "an agent cannot give a new task a recovery level; the principal decides how much is retried"
     )]
     AgentSetsRecovery,
-    #[error("a review session comments on the item, not on its steps")]
+    #[error("a review session comments on the task, not on its steps")]
     StepInReviewComment,
     #[error(
         "#{} has open change requests", .0.short()
@@ -366,7 +366,7 @@ impl PolicyViolation {
                             format!(
                                 "stop the session after its current turn, from any machine, with \
                                  `wf task draft {item}` or `wf task cancel {item}`; or at once, on \
-                                 the session's machine, which leaves a blocker on the item"
+                                 the session's machine, which leaves a blocker on the task"
                             ),
                             format!("wf session stop {}", session.short()),
                         ),

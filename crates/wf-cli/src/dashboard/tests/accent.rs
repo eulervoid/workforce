@@ -17,7 +17,7 @@ fn the_part_with_the_keys_has_the_accent_and_the_other_the_dimmed_accent() {
         press(&mut app, KeyCode::Char('j'));
     }
     let mut snapshot = snapshot();
-    let spans = snapshot.working[1].item;
+    let spans = snapshot.working[1].task;
     snapshot.in_view = Some(task_in_view(spans, "Spans\n".to_owned(), Some(blocked)));
     app.refresh(snapshot.clone());
     // The parked coder is selected on line 9; the breadcrumb is on line 3, right of the list.

@@ -290,7 +290,7 @@ fn a_bundle_that_is_not_open_holds_its_open_members() {
         readiness(&state),
         Some(Readiness::Held(HeldBy::Bundle(bundle)))
     );
-    assert!(state.ready_items().is_empty());
+    assert!(state.ready_tasks().is_empty());
     fixture.apply(
         &mut state,
         0,

@@ -42,7 +42,7 @@ impl Daemon {
                 .await;
             match ended {
                 Ok(_) => tracing::info!(
-                    "session {}: an earlier claim holds its item",
+                    "session {}: an earlier claim holds its task",
                     session.short()
                 ),
                 Err(error) => tracing::warn!(

@@ -137,7 +137,7 @@ pub enum SessionError {
     AheadOfTarget(CommitId),
     #[error("the target is at {}", .branch.short())]
     TargetElsewhere { branch: CommitId },
-    #[error("there is no item #{}", .0.short())]
+    #[error("there is no task #{}", .0.short())]
     UnknownTask(TaskId),
     #[error("#{} is not work this device could not merge; it may have merged by now", .0.short())]
     NoFailedMerge(TaskId),

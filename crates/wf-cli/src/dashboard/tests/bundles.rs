@@ -87,7 +87,7 @@ fn with_bundles() -> Snapshot {
     let mut snapshot = snapshot();
     snapshot.items = vec![TaskGroup {
         group: "unused while grouped by bundle".to_owned(),
-        items: vec![
+        tasks: vec![
             TaskSummary {
                 priority: Some(Priority::P1),
                 readiness: Some(Readiness::Ready),
@@ -731,7 +731,7 @@ fn a_draft_bundle_of_an_agent_waits_on_the_now_tab_opens_and_is_marked_read() {
 /// `Several principals`, and the one task of `Shipped`, done.
 fn with_bundles_by_state() -> Snapshot {
     let mut snapshot = with_bundles();
-    let mut open = snapshot.items.remove(0).items;
+    let mut open = snapshot.items.remove(0).tasks;
     open[0].title = "Dashboard: the Log tab scrolls through the whole event stream".to_owned();
     open[0].steps = Some(StepsView { done: 0, total: 5 });
     open[1].steps = Some(StepsView { done: 1, total: 4 });
@@ -753,7 +753,7 @@ fn with_bundles_by_state() -> Snapshot {
     ];
     let group = |group: &str, items| TaskGroup {
         group: group.to_owned(),
-        items,
+        tasks: items,
     };
     snapshot.items = vec![group("open", open), group("done", done)];
     snapshot.bundles.push(shipped);
@@ -847,7 +847,7 @@ fn a_task_without_a_bundle_keeps_no_room_for_one_nor_moves_those_of_the_others()
     let start = |app: &mut App| Drawn::of(app, 100, 20).find("Plan for later").0;
     let before = start(&mut app);
     let mut snapshot = with_bundles_by_state();
-    let loose = &mut snapshot.items[0].items[3];
+    let loose = &mut snapshot.items[0].tasks[3];
     loose.title = "A task without a bundle, whose long title goes on up to its own text".to_owned();
     // Wider at the right end than any task in a bundle.
     loose.readiness = Some(Readiness::Held(HeldBy::Workforce));
@@ -943,11 +943,11 @@ fn hiding_finished_tasks_hides_finished_bundles_and_keeps_the_open_ones_with_the
     let mut finished = bundle(44, "All done", BundleState::Open, None, &[]);
     finished.progress.tasks = [(ShownState::Done, 1)].into();
     let left_over = bundle(45, "Left over", BundleState::Cancelled, None, &[]);
-    snapshot.items[1].items.push(in_bundle(
+    snapshot.items[1].tasks.push(in_bundle(
         item_row(10, "Sign the build", ShownState::Cancelled),
         &finished,
     ));
-    snapshot.items[0].items.push(in_bundle(
+    snapshot.items[0].tasks.push(in_bundle(
         item_row(11, "Not dropped yet", ShownState::Open),
         &left_over,
     ));
@@ -998,5 +998,5 @@ fn a_list_of_only_finished_tasks_says_that_none_is_unfinished_while_they_are_hid
     app.refresh(snapshot);
     press(&mut app, KeyCode::Char('.'));
     let shown = screen(&mut app, 100, 20);
-    assert!(shown.contains(" no unfinished items"), "{shown}");
+    assert!(shown.contains(" no unfinished tasks"), "{shown}");
 }

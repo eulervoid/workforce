@@ -204,7 +204,7 @@ pub enum Command {
     },
     /// Give the workforce another name. Only an owner can.
     ///
-    /// The workforce keeps its id, items, members and devices; every device shows the new name
+    /// The workforce keeps its id, tasks, bundles, members and devices; every device shows the new name
     /// once it has synced. Of two renames made at once, the later one wins everywhere.
     Rename {
         /// The new name.
@@ -212,7 +212,7 @@ pub enum Command {
     },
     /// Pause work on the workforce, or with `--device` on a machine.
     ///
-    /// Items are left as they are. While a hold stands, no dispatcher starts a session in any role
+    /// Tasks are left as they are. While a hold stands, no dispatcher starts a session in any role
     /// or wakes a parked one where it covers. Running sessions go on until they end, approved work
     /// still merges, and `wf session start` still starts one. `wf resume` lifts it.
     Hold(HoldArgs),
@@ -238,18 +238,18 @@ pub enum Command {
     /// and tools, and its sessions. Without a cost, or with costs in several currencies, the time
     /// in turns orders the agents and draws their first bar. Costs are the harness's estimates. A
     /// `*` marks what leaves something out, and a footnote says what. `wf stats agents` and `wf
-    /// stats items` print the full tables; `--json` prints both with the figures of the workforce.
+    /// stats tasks` print the full tables; `--json` prints both with the figures of the workforce.
     Stats {
         #[command(subcommand)]
         command: Option<StatsCommand>,
     },
-    /// Start agents on items, and watch, stop or answer their sessions.
+    /// Start agents on tasks, and watch, stop or answer their sessions.
     #[command(subcommand)]
     Session(SessionCommand),
     /// Commands for agents, run inside a session.
     #[command(subcommand)]
     Work(WorkCommand),
-    /// Give a verdict on the submitted work of an item.
+    /// Give a verdict on the submitted work of a task.
     Review(ReviewArgs),
     /// Run the policy's checks on this checkout as it is.
     ///
@@ -350,7 +350,7 @@ pub struct HoldArgs {
     #[arg(long)]
     pub note: Option<String>,
     /// Also stop the live sessions of this machine that the hold covers, as `wf session stop`
-    /// does, but without a blocker on their items: the hold keeps them until `wf resume`.
+    /// does, but without a blocker on their tasks: the hold keeps them until `wf resume`.
     #[arg(long)]
     pub stop: bool,
 }
@@ -483,12 +483,12 @@ impl From<ProbeInsideArgs> for wf_daemon::sandbox::InsideProbe {
 #[derive(Args)]
 #[command(group(ArgGroup::new("verdict").required(true).args(["approve", "request_changes", "escalate"])))]
 pub struct ReviewArgs {
-    /// Defaults to the item of your review session.
-    pub item: Option<String>,
+    /// The task, by the start of its id. Defaults to that of your review session.
+    pub task: Option<String>,
     /// The work is good as it is.
     #[arg(long)]
     pub approve: bool,
-    /// The work needs changes. The item goes back to open for the next session.
+    /// The work needs changes. The task goes back to open for the next session.
     #[arg(long)]
     pub request_changes: bool,
     /// The principal has to decide. Only for agents.
@@ -515,7 +515,7 @@ pub enum WorkCommand {
         #[arg(long)]
         message: Option<String>,
     },
-    /// Give up: end the session so the item can be picked up again.
+    /// Give up: end the session so the task can be picked up again.
     Release {
         /// Why, for whoever picks it up.
         #[arg(long)]
@@ -525,7 +525,7 @@ pub enum WorkCommand {
 
 #[derive(Subcommand)]
 pub enum SessionCommand {
-    /// Start an agent on an item, in its own clone of the repository. Needs the daemon.
+    /// Start an agent on a task, in its own clone of the repository. Needs the daemon.
     Start(SessionStartArgs),
     /// List the sessions, live ones first.
     List {
@@ -538,10 +538,10 @@ pub enum SessionCommand {
         /// The start of a session id. Without one, pick at a terminal.
         session: Option<String>,
     },
-    /// Stop a live session of this machine, and hold its item with a blocker.
+    /// Stop a live session of this machine, and hold its task with a blocker.
     ///
     /// No session starts on what was stopped until a comment resolves the blocker: `wf comment
-    /// <item> "..." --resolve <blocker>`. The next session reads the comment in its brief.
+    /// <id> "..." --resolve <blocker>`. The next session reads the comment in its brief.
     Stop {
         /// The start of a session id. Without one, pick at a terminal.
         session: Option<String>,
@@ -565,12 +565,12 @@ pub enum SessionCommand {
 
 #[derive(Args)]
 pub struct SessionStartArgs {
-    /// Without one, pick at a terminal.
-    pub item: Option<String>,
+    /// The task, by the start of its id. Without one, pick at a terminal.
+    pub task: Option<String>,
     /// One of your agents, as listed by `wf agent list`. Defaults to the policy's `default_agent`.
     #[arg(short, long)]
     pub agent: Option<AgentName>,
-    /// The review step to take, when the item awaits a review with several steps open. Without
+    /// The review step to take, when the task awaits a review with several steps open. Without
     /// one, pick at a terminal.
     #[arg(short, long)]
     pub step: Option<ReviewStepName>,
@@ -587,7 +587,7 @@ pub struct SessionStartArgs {
 
 #[derive(Args)]
 pub struct SessionWatchArgs {
-    /// The start of a session id, or of an item id for its latest session. Without one, pick at
+    /// The start of a session id, or of a task id for its latest session. Without one, pick at
     /// a terminal.
     pub session: Option<String>,
     /// Print what is there and stop, instead of waiting for more.
@@ -637,12 +637,12 @@ pub enum StatsCommand {
     /// the model and the tools took, and tool calls with those that failed. In the order of
     /// `wf stats`: the highest cost first.
     Agents,
-    /// Every item that had sessions, archived ones included.
+    /// Every task that had sessions, archived ones included.
     ///
     /// Its sessions, submissions, change requests, the time from its first work session to done,
     /// and the tokens and estimated cost of its sessions, the most submissions first. At a
     /// terminal, titles are cut to its width.
-    Items,
+    Tasks,
 }
 
 #[derive(Subcommand)]
@@ -766,7 +766,7 @@ pub struct DeviceEditArgs {
     /// The name of this machine, shown by `wf device list`.
     #[arg(long)]
     pub name: Option<String>,
-    /// Replaces what the machine has, such as `gpu`; items and review steps that require it can
+    /// Replaces what the machine has, such as `gpu`; tasks and review steps that require it can
     /// run here. Its detected `os:` and `arch:` stay, unless others are given.
     #[arg(long)]
     pub hardware: Option<String>,
@@ -817,13 +817,13 @@ pub struct CommentArgs {
     /// A change request: the work has to do this before it is submitted.
     #[arg(long)]
     pub request_change: bool,
-    /// Resolve this blocker or change request of the item; repeat for several.
+    /// Resolve this blocker or change request; repeat for several.
     #[arg(long, value_name = "COMMENT")]
     pub resolve: Vec<String>,
-    /// Resolve every open blocker of the item.
+    /// Resolve every open blocker of the task.
     #[arg(long)]
     pub resolve_blockers: bool,
-    /// Resolve every open change request of the item.
+    /// Resolve every open change request of the task.
     #[arg(long)]
     pub resolve_change_requests: bool,
     /// The step the comment is about, numbered as `wf task show` prints them.
@@ -931,7 +931,7 @@ pub struct AgentAddArgs {
     /// harness's own choice.
     #[arg(long, value_parser = model_parser)]
     pub model: Option<String>,
-    /// What the agent can do, matched against what items require, such as `rust` or
+    /// What the agent can do, matched against what tasks require, such as `rust` or
     /// `review`; repeat for several.
     #[arg(long = "capability")]
     pub capabilities: Vec<Requirement>,
@@ -952,7 +952,7 @@ pub struct AgentAddArgs {
 #[derive(Args)]
 #[command(next_help_heading = "Autonomy")]
 pub struct AutonomyArgs {
-    /// `auto` lets the dispatcher start the agent on ready items.
+    /// `auto` lets the dispatcher start the agent on ready tasks.
     #[arg(long)]
     pub start: Option<StartMode>,
     /// `allow` (the default), `ask` or `deny` the permission requests of its sessions. A machine

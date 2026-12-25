@@ -465,7 +465,7 @@ impl Daemon {
     /// Tells of the checks that failed on the merge of the work of `item`, each to whoever can
     /// resolve it: what the work broke goes back to work as a change request per check, unless
     /// that happened too often since the principal last acted; what is not the work's fault, or
-    /// what waits for the principal, is a blocker that keeps the item in `review`.
+    /// what waits for the principal, is a blocker that keeps the task in `review`.
     pub(super) async fn checks_failed(
         &self,
         loaded: &Loaded,
@@ -475,7 +475,7 @@ impl Daemon {
         target: &str,
         failed: Vec<FailedCheck>,
     ) -> Result<(), SessionError> {
-        // The checks took a while: the principal may have acted on the item meanwhile.
+        // The checks took a while: the principal may have acted on the task meanwhile.
         let state = self.snapshot(loaded).await?;
         let comment = |kind: CommentKind, text: String| {
             self.author(
@@ -518,7 +518,7 @@ impl Daemon {
                 let all: Vec<_> = by_work.iter().chain(&not_by_work).collect();
                 let text = format!(
                     "The checks failed on the merge into {target} again, after {runs} failed runs \
-                     since you last acted on the item, so the work is not sent back by itself. \
+                     since you last acted on the task, so the work is not sent back by itself. \
                      Resolve this to check it again and send it back with what fails.\n\n{}",
                     told_all(all, target)
                 );

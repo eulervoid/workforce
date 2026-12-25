@@ -994,7 +994,7 @@ mod tests {
         assert_eq!(starts.recv().await, Some(TaskId::from_bytes([2; 32])));
         release.notify_one();
         tokio::time::sleep(Duration::from_millis(50)).await;
-        assert!(starts.try_recv().is_err(), "an item is queued once");
+        assert!(starts.try_recv().is_err(), "a task is queued once");
         merger.abort();
     }
 
@@ -1158,7 +1158,7 @@ mod tests {
         queue.push_unless_current(request(1, Attempt::Retry));
         assert_eq!(queue.progress().len(), 1, "only the merge being made");
         queue.push_unless_current(request(2, Attempt::Retry));
-        assert_eq!(queue.progress().len(), 2, "another item waits behind it");
+        assert_eq!(queue.progress().len(), 2, "another task waits behind it");
     }
 }
 
@@ -1272,7 +1272,7 @@ mod cannot_merge_tests {
         while notice.is_empty() {
             assert!(
                 tokio::time::Instant::now() < deadline,
-                "the item says why it does not merge"
+                "the task says why it does not merge"
             );
             tokio::time::sleep(Duration::from_millis(20)).await;
             notice = notices(&scene, item).await;
@@ -1379,7 +1379,7 @@ mod landing_tests {
     async fn merges(scene: &Scene, item: TaskId) -> Vec<(CommitId, CommitId, Option<CommitId>)> {
         let state = scene.state().await;
         let Some(TaskEntry::Live(live)) = state.task(item) else {
-            panic!("the item is live");
+            panic!("the task is live");
         };
         live.merges()
             .map(|merge| (merge.reviewed, merge.commit, merge.onto))

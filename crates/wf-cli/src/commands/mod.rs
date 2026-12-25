@@ -280,8 +280,8 @@ pub fn run(cli: Cli, data: DataDir, cwd: &Path) -> anyhow::Result<()> {
                 Some(StatsCommand::Agents) => {
                     emit_paged(json, mode, &view.agents, |_| render::agent_stats(&view))
                 }
-                Some(StatsCommand::Items) => {
-                    emit_paged(json, mode, &view.items, |_| render::task_stats_table(&view))
+                Some(StatsCommand::Tasks) => {
+                    emit_paged(json, mode, &view.tasks, |_| render::task_stats_table(&view))
                 }
             }
         }

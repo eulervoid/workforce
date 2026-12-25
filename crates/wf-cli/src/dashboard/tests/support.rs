@@ -505,7 +505,7 @@ pub(super) fn with_items() -> Snapshot {
     snapshot.items = vec![
         TaskGroup {
             group: "open".to_owned(),
-            items: vec![
+            tasks: vec![
                 TaskSummary {
                     priority: Some(Priority::P1),
                     readiness: Some(Readiness::Ready),
@@ -519,7 +519,7 @@ pub(super) fn with_items() -> Snapshot {
         },
         TaskGroup {
             group: "active".to_owned(),
-            items: vec![TaskSummary {
+            tasks: vec![TaskSummary {
                 steps: Some(crate::view::StepsView { done: 2, total: 5 }),
                 priority: Some(Priority::P0),
                 ..item_row(1, "Parse config lazily", ShownState::Active)
@@ -673,7 +673,7 @@ pub(super) fn long_item_list() -> App {
     let mut snapshot = snapshot();
     snapshot.items = vec![TaskGroup {
         group: "open".to_owned(),
-        items: (1..=30)
+        tasks: (1..=30)
             .map(|seed| item_row(seed, &format!("Item {seed}"), ShownState::Open))
             .collect(),
     }];
@@ -699,7 +699,7 @@ pub(super) fn session_view(
     crate::view::SessionView {
         id: SessionId::from_bytes([seed; 32]),
         agent: format!("@ada/{agent}"),
-        item: item.id,
+        task: item.id,
         title: item.title.clone(),
         role: SessionRole::Work,
         status,

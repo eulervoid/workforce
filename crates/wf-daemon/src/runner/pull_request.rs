@@ -1,6 +1,6 @@
 //! The merge task in merge mode `origin` (SPEC §10): approved work goes to the origin as a pull
 //! request, the origin decides the merge, and the daemon follows what becomes of it. What follows
-//! for an item is decided in `wf-core::lifecycle` ([`State::after_pull_request`]); this carries it
+//! for a task is decided in `wf-core::lifecycle` ([`State::after_pull_request`]); this carries it
 //! out on the device that holds the merge, as `[merge] requires` and the claim say. No check runs
 //! here: the origin's own checks and branch protection decide.
 
@@ -26,7 +26,7 @@ use super::{SessionError, blocking};
 use crate::machine_config::MergeSigningConfig;
 use crate::{Daemon, Loaded};
 
-/// The names the branch of an item can have at the origin.
+/// The names the branch of a task can have at the origin.
 #[derive(Clone, Debug)]
 struct OriginBranches {
     /// By the policy as it is now: what a new pull request gets.
@@ -36,7 +36,7 @@ struct OriginBranches {
     other: String,
 }
 
-/// The pull request of an item as [`find_at_origin`] found it.
+/// The pull request of a task as [`find_at_origin`] found it.
 struct Found {
     pull_request: Option<PullRequest>,
     /// The branch it has, or gets once it is opened.
@@ -237,7 +237,7 @@ impl Daemon {
     }
 
     /// Asks the origin about the pull request of `work`, if this device holds its merge, and does
-    /// what follows: opens it, pushes again, finishes the item, or sends it back.
+    /// what follows: opens it, pushes again, finishes the task, or sends it back.
     async fn follow_pull_request(
         &self,
         workforce: WorkforceId,
@@ -316,7 +316,7 @@ impl Daemon {
         let url = pull_request
             .as_ref()
             .map(|pull_request| pull_request.url.clone());
-        let named = url.as_deref().unwrap_or("of this item");
+        let named = url.as_deref().unwrap_or("of this task");
         let comment = |text: String| async move {
             let written = self
                 .author(
@@ -356,7 +356,7 @@ impl Daemon {
             blocker(format!(
                 "`{branch}` at the origin is not where this device last pushed or fetched it, \
                  so the reviewed commit {} was not pushed over it. Put the branch back at the \
-                 origin, or cancel the item, then resolve this.",
+                 origin, or cancel the task, then resolve this.",
                 commit.short()
             ))
         };
@@ -460,7 +460,7 @@ impl Daemon {
             AfterPullRequest::Closed => {
                 blocker(format!(
                     "The pull request {named} was closed without merging. Reopen it at the \
-                     origin and resolve this, or cancel the item; nothing is pushed again \
+                     origin and resolve this, or cancel the task; nothing is pushed again \
                      until then."
                 ))
                 .await?;
@@ -529,7 +529,7 @@ impl Daemon {
         Ok(())
     }
 
-    /// Moves the item of merged `work` to `done`, where the refs pass removes its branch and
+    /// Moves the task of merged `work` to `done`, where the refs pass removes its branch and
     /// agent repository, and deletes its `branch` at the origin.
     async fn finish_at_origin(
         &self,
@@ -553,7 +553,7 @@ impl Daemon {
     }
 }
 
-/// The latest pull request of an item and what the merge task needs to know of it: what became of
+/// The latest pull request of a task and what the merge task needs to know of it: what became of
 /// it, whether its branch at the origin has the work reviewed at `commit` as `landing` puts it
 /// there, and whether `tip`, the target as the log has it, has its merge. A branch a pull request
 /// has, which this repository never pushed nor fetched, is fetched first, as on a device that takes
@@ -695,7 +695,7 @@ mod tests {
             }
         }
 
-        /// Waits until the item has a comment of `kind` that contains `text`.
+        /// Waits until the task has a comment of `kind` that contains `text`.
         async fn commented(&self, item: TaskId, kind: CommentKind, text: &str) {
             let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
             while !self
@@ -941,7 +941,7 @@ mod tests {
         origin.ask_forge();
         origin
             .scene
-            .wait_for("the item is done", |state| {
+            .wait_for("the task is done", |state| {
                 state.live_state(item) == Some(TaskState::Done)
             })
             .await;
@@ -980,7 +980,7 @@ mod tests {
         origin.ask_forge();
         origin
             .scene
-            .wait_for("the item is open again", |state| {
+            .wait_for("the task is open again", |state| {
                 state.live_state(item) == Some(TaskState::Open)
             })
             .await;
@@ -1121,7 +1121,7 @@ mod tests {
         let state = origin.scene.state().await;
         assert_eq!(state.live_state(item), Some(TaskState::Review));
         let Some(TaskEntry::Live(live)) = state.task(item) else {
-            panic!("the item is live");
+            panic!("the task is live");
         };
         let own = origin.scene.daemon.device();
         assert!(live.merge_claims().any(|claim| claim.device == own));
@@ -1184,7 +1184,7 @@ mod tests {
         origin.ask_forge();
         let state = origin
             .scene
-            .wait_for("the item is done", |state| {
+            .wait_for("the task is done", |state| {
                 state.live_state(item) == Some(TaskState::Done)
             })
             .await;
@@ -1206,12 +1206,12 @@ mod tests {
         origin.ask_forge();
         let state = origin
             .scene
-            .wait_for("the item is done", |state| {
+            .wait_for("the task is done", |state| {
                 state.live_state(item) == Some(TaskState::Done)
             })
             .await;
         let Some(TaskEntry::Live(live)) = state.task(item) else {
-            panic!("the item is live");
+            panic!("the task is live");
         };
         let merges: Vec<_> = live
             .merges()
@@ -1223,7 +1223,7 @@ mod tests {
             Some(merged),
             "the merge moved nothing itself"
         );
-        // The daemon deletes the branch after it moves the item to done.
+        // The daemon deletes the branch after it moves the task to done.
         origin.removed_at_origin(&branch_of(item)).await;
     }
 
@@ -1246,7 +1246,7 @@ mod tests {
         origin.ask_forge();
         origin
             .scene
-            .wait_for("the item is open again", |state| {
+            .wait_for("the task is open again", |state| {
                 state.live_state(item) == Some(TaskState::Open)
             })
             .await;
@@ -1461,12 +1461,12 @@ mod tests {
         origin.ask_forge();
         let state = origin
             .scene
-            .wait_for("the item is done", |state| {
+            .wait_for("the task is done", |state| {
                 state.live_state(item) == Some(TaskState::Done)
             })
             .await;
         let Some(TaskEntry::Live(live)) = state.task(item) else {
-            panic!("the item is live");
+            panic!("the task is live");
         };
         assert_eq!(live.merges().count(), 1);
         assert_eq!(

@@ -19,7 +19,7 @@ fn state_of(state: &State, item: TaskId) -> TaskState {
 }
 
 fn ready_ids(state: &State) -> Vec<TaskId> {
-    state.ready_items().iter().map(|item| item.id()).collect()
+    state.ready_tasks().iter().map(|item| item.id()).collect()
 }
 
 #[test]

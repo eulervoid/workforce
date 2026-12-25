@@ -185,7 +185,7 @@ fn the_header_names_each_target_that_stands_apart_and_the_rows_what_goes_into_an
     .into_iter()
     .flatten()
     .collect();
-    let task = &mut taken.items[0].items[0];
+    let task = &mut taken.items[0].tasks[0];
     task.target = Some(wf_core::testing::branch("release"));
     let title = task.title.clone();
     app.refresh(taken.clone());

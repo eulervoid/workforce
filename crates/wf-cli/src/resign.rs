@@ -415,7 +415,7 @@ fn move_repository(
     }
     moved
         .moved
-        .push("git, with the branch of each item renamed".to_string());
+        .push("git, with the branch of each task renamed".to_string());
     Ok(())
 }
 
@@ -457,7 +457,7 @@ fn move_agent_repositories(
                 .push(format!("repos/{name}: the workforce has no repository")),
             (None, _) => moved
                 .dropped
-                .push(format!("repos/{name}: not the repository of an item")),
+                .push(format!("repos/{name}: not the repository of a task")),
         }
     }
     Ok(())
@@ -501,7 +501,7 @@ fn move_snapshot_repositories(
                 .push(format!("snapshots/{name}: the workforce has no repository")),
             (None, _) => moved
                 .dropped
-                .push(format!("snapshots/{name}: not the snapshots of an item")),
+                .push(format!("snapshots/{name}: not the snapshots of a task")),
         }
     }
     Ok(())

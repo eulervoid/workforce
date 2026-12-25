@@ -3,10 +3,10 @@ source: crates/wf-cli/tests/schemas.rs
 expression: "Envelope::new(&found)"
 ---
 {
-  "schema": 17,
+  "schema": 18,
   "data": [
     {
-      "item": {
+      "task": {
         "id": "of3pmdzxlrnteyi7c6uci4tkf2xtefm5oz55jw3b4klryock2ytq",
         "title": "Implement feed sync",
         "state": "open",

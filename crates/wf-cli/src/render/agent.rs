@@ -198,7 +198,7 @@ pub(super) fn agent_session(
     });
     format!(
         "  {icon} {} {}{separator}{}{separator}{label}",
-        id_label(session.item),
+        id_label(session.task),
         session.title,
         paint(theme::text_dimmed(), state),
     )

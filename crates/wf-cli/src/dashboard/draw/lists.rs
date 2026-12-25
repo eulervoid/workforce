@@ -626,7 +626,7 @@ pub(super) fn session_lines(app: &App, session: &SessionInfo, row: RowLines) -> 
         themed(format!("{:<9}", session.agent_name), theme::agent()),
         Span::raw(" "),
     ];
-    first.extend(item_spans(session.item, &session.title));
+    first.extend(item_spans(session.task, &session.title));
     let mut right = age(session.started, app.snapshot.now_ms);
     if session.status == SessionStatus::Parked {
         right = format!("parked {right}");
@@ -1167,7 +1167,7 @@ pub(super) fn agent_session_lines(
         SessionStatus::Ended { .. } => Span::raw("  · ").themed(theme::text_dimmed()),
     };
     let mut first = vec![glyph];
-    first.extend(item_spans(session.item, &session.title));
+    first.extend(item_spans(session.task, &session.title));
     let now_ms = app.snapshot.now_ms;
     let right = match session.status {
         SessionStatus::Live => format!("{} {}", session.role.name(), age(session.started, now_ms)),
@@ -1249,11 +1249,11 @@ pub(super) fn tasks_lines(app: &App, width: u16) -> ListText {
     }
     if nothing_listed {
         let empty = if app.tasks_filtered() {
-            " no items match"
+            " no tasks match"
         } else {
             match app.items.finished {
-                FinishedTasks::Shown => " no items",
-                FinishedTasks::Hidden => " no unfinished items",
+                FinishedTasks::Shown => " no tasks",
+                FinishedTasks::Hidden => " no unfinished tasks",
             }
         };
         list.push(Line::from(empty).themed(theme::text_dimmed()));

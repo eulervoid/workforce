@@ -1,4 +1,4 @@
-//! Items in lists: one summary per item, grouped as `wf task list` shows them.
+//! Tasks in lists: one summary per task, grouped as `wf task list` shows them.
 
 use std::collections::BTreeMap;
 
@@ -31,12 +31,12 @@ pub struct TaskSummary {
     pub title: String,
     pub state: ShownState,
     pub priority: Option<Priority>,
-    /// `None` unless the item is open.
+    /// `None` unless the task is open.
     pub readiness: Option<Readiness>,
-    /// What holds the item up; `None` when nothing does.
+    /// What holds the task up; `None` when nothing does.
     pub waiting: Option<Waiting>,
     pub blocked_by: Vec<TaskRefView>,
-    /// Live items waiting on this one, highest priority first.
+    /// Live tasks waiting on this one, highest priority first.
     pub blocking: Vec<TaskRefView>,
     pub labels: Vec<String>,
     /// How many steps of the body are checked off; `None` without steps.
@@ -48,13 +48,13 @@ pub struct TaskSummary {
     pub archived: bool,
 }
 
-/// What holds an item up. Not [`Readiness::Blocked`], which waits on dependencies.
+/// What holds a task up. Not [`Readiness::Blocked`], which waits on dependencies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Waiting {
     /// An open blocker waits for an answer.
     Blocker,
-    /// The item is in review and changes were requested that nothing resolved yet.
+    /// The task is in review and changes were requested that nothing resolved yet.
     ChangeRequests,
     /// The work is approved, and this device could not merge it; it is tried again. Only the daemon
     /// knows, so [`TaskSummary::set_cannot_merge`] sets it.
@@ -125,13 +125,13 @@ pub fn task_ref_view(state: &State, view: TaskEntry<'_>) -> TaskRefView {
     }
 }
 
-/// What `wf stats`, `wf stats agents` and `wf stats items` show: the workforce as a whole, each agent that had sessions, and each item
+/// What `wf stats`, `wf stats agents` and `wf stats tasks` show: the workforce as a whole, each agent that had sessions, and each task
 /// that was worked on.
 #[derive(Serialize)]
 pub struct StatsView {
     pub workforce: ProjectStats,
     pub agents: Vec<AgentStatsView>,
-    pub items: Vec<TaskStatsView>,
+    pub tasks: Vec<TaskStatsView>,
 }
 
 /// One line of `wf stats agents`: an agent that had sessions, removed ones included.
@@ -157,21 +157,21 @@ pub fn stats_view(state: &State, now_ms: u64) -> StatsView {
     StatsView {
         workforce: state.project_stats(now_ms),
         agents,
-        items: task_stats_views(state, now_ms),
+        tasks: task_stats_views(state, now_ms),
     }
 }
 
-/// One line of `wf stats items`: an item that was worked on, and how that went.
+/// One line of `wf stats tasks`: a task that was worked on, and how that went.
 #[derive(Serialize)]
 pub struct TaskStatsView {
     #[serde(flatten)]
-    pub item: TaskRefView,
+    pub task: TaskRefView,
     pub archived: bool,
     #[serde(flatten)]
     pub stats: TaskStats,
 }
 
-/// The items that had sessions, archived ones included, at `now_ms`: the most submissions first,
+/// The tasks that had sessions, archived ones included, at `now_ms`: the most submissions first,
 /// then the most change requests.
 pub fn task_stats_views(state: &State, now_ms: u64) -> Vec<TaskStatsView> {
     let mut views: Vec<TaskStatsView> = state
@@ -179,7 +179,7 @@ pub fn task_stats_views(state: &State, now_ms: u64) -> Vec<TaskStatsView> {
         .filter_map(|view| {
             let stats = state.task_stats(view.id(), now_ms)?;
             (stats.sessions > 0).then(|| TaskStatsView {
-                item: task_ref_view(state, view),
+                task: task_ref_view(state, view),
                 archived: matches!(view, TaskEntry::Archived(_)),
                 stats,
             })
@@ -188,7 +188,7 @@ pub fn task_stats_views(state: &State, now_ms: u64) -> Vec<TaskStatsView> {
     views.sort_by(|left, right| {
         (right.stats.submissions, right.stats.change_requests)
             .cmp(&(left.stats.submissions, left.stats.change_requests))
-            .then_with(|| left.item.id.cmp(&right.item.id))
+            .then_with(|| left.task.id.cmp(&right.task.id))
     });
     views
 }
@@ -250,14 +250,14 @@ pub fn summary(state: &State, graph: &DependencyGraph, view: TaskEntry<'_>) -> T
     }
 }
 
-/// One group of `wf task list --group-by`; `group` names the state, readiness or label the items share.
+/// One group of `wf task list --group-by`; `group` names the state, readiness or label the tasks share.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct TaskGroup {
     pub group: String,
-    pub items: Vec<TaskSummary>,
+    pub tasks: Vec<TaskSummary>,
 }
 
-/// Open items by readiness; everything else together.
+/// Open tasks by readiness; everything else together.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum ReadinessGroup {
     Open(Readiness),
@@ -277,12 +277,12 @@ fn collect_groups<Key: Ord>(
         .into_iter()
         .map(|(key, items)| TaskGroup {
             group: label(&key),
-            items,
+            tasks: items,
         })
         .collect()
 }
 
-/// A group keyed by an optional value. Values sort by their own order; items without a value
+/// A group keyed by an optional value. Values sort by their own order; tasks without a value
 /// come last.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum Assigned<T> {
@@ -303,7 +303,7 @@ fn assigned_name(key: &Assigned<String>, unassigned: &str) -> String {
     }
 }
 
-/// An item with several labels is listed under each of them.
+/// A task with several labels is listed under each of them.
 fn group_by_label(entries: Vec<TaskSummary>) -> Vec<TaskGroup> {
     let mut groups: BTreeMap<Assigned<String>, Vec<TaskSummary>> = BTreeMap::new();
     for summary in entries {
@@ -325,12 +325,12 @@ fn group_by_label(entries: Vec<TaskSummary>) -> Vec<TaskGroup> {
         .into_iter()
         .map(|(key, items)| TaskGroup {
             group: assigned_name(&key, "unlabeled"),
-            items,
+            tasks: items,
         })
         .collect()
 }
 
-/// By bundle, the most urgent first as the dispatcher takes them, then by creation; items without
+/// By bundle, the most urgent first as the dispatcher takes them, then by creation; tasks without
 /// one last.
 fn group_by_bundle(entries: Vec<TaskSummary>) -> Vec<TaskGroup> {
     let mut groups: BTreeMap<Assigned<BundleKey>, Vec<TaskSummary>> = BTreeMap::new();
@@ -345,7 +345,7 @@ fn group_by_bundle(entries: Vec<TaskSummary>) -> Vec<TaskGroup> {
                 Assigned::Value(BundleKey(bundle)) => bundle_label(&bundle),
                 Assigned::Unassigned => "no_bundle".to_string(),
             },
-            items,
+            tasks: items,
         })
         .collect()
 }

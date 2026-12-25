@@ -850,8 +850,8 @@ wf work submit --note \"all done\"
     );
     assert!(shown["stats"]["lead_ms"].is_u64(), "{}", shown["stats"]);
     let stats = world.wf(&["stats"]);
-    assert_eq!(stats["items"][0]["id"], shown["id"], "{stats}");
-    assert_eq!(stats["items"][0]["submissions"], 1);
+    assert_eq!(stats["tasks"][0]["id"], shown["id"], "{stats}");
+    assert_eq!(stats["tasks"][0]["submissions"], 1);
     let notes = comments(&shown);
     let notes = notes.as_array().unwrap();
     assert!(
@@ -876,7 +876,7 @@ wf work submit --note \"all done\"
     let transcript = world
         .wf
         .run(&["session", "watch", short(&item), "--no-follow"]);
-    assert!(transcript.contains("working on item"), "{transcript}");
+    assert!(transcript.contains("working on task"), "{transcript}");
     assert!(transcript.contains("hello"), "{transcript}");
     assert!(
         transcript.contains("finished") && !transcript.contains("stopped"),
@@ -5207,7 +5207,7 @@ async fn work_that_came_back_goes_on_in_the_warm_conversation_with_what_is_new()
     let continues = format!("continues the conversation of session {}", short(first));
     for shown in [
         continues.as_str(),
-        "The work you submitted on item #",
+        "The work you submitted on task #",
         "add a test",
         "nice names",
         "I still know what I did.",
@@ -6886,7 +6886,7 @@ wf work submit
     );
     assert!(
         brief.starts_with(&format!(
-            "You are the agent `coder`, working on item #{}: Add hello\n",
+            "You are the agent `coder`, working on task #{}: Add hello\n",
             short(&item)
         )),
         "{brief}"

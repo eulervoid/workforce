@@ -189,7 +189,7 @@ pub(super) fn steps_label(steps: Option<StepsView>) -> String {
 
 pub fn task_list(items: &[TaskSummary]) -> String {
     if items.is_empty() {
-        return "no items\n".to_string();
+        return "no tasks\n".to_string();
     }
     let mut table = table(&ITEM_COLUMNS);
     for item in items {
@@ -222,12 +222,12 @@ pub(super) fn bundle_tasks(tasks: &[TaskSummary], width: Option<usize>) -> Strin
 /// highlighted in the row itself.
 pub fn search_hits(hits: &[SearchHitView]) -> String {
     if hits.is_empty() {
-        return "no items found\n".to_string();
+        return "no tasks found\n".to_string();
     }
     let mut table = table(&ITEM_COLUMNS);
     for hit in hits {
-        let mut row = item_row(&hit.item);
-        let mut title = hit.item.title.clone();
+        let mut row = item_row(&hit.task);
+        let mut title = hit.task.title.clone();
         let mut lines = Vec::new();
         for found in &hit.matches {
             let context = highlighted(&found.text, &found.highlights);
@@ -243,7 +243,7 @@ pub fn search_hits(hits: &[SearchHitView]) -> String {
                 }
             }
         }
-        title.push_str(&into_target(hit.item.target.as_ref()));
+        title.push_str(&into_target(hit.task.target.as_ref()));
         for line in lines {
             title.push_str("\n  ");
             title.push_str(&line);
@@ -270,7 +270,7 @@ fn highlighted(text: &str, highlights: &[[usize; 2]]) -> String {
 
 /// `◐ active (3)`: the group's icon and name, with the number of items.
 fn group_heading(grouping: TaskGrouping, group: &TaskGroup) -> String {
-    let Some(first) = group.items.first() else {
+    let Some(first) = group.tasks.first() else {
         return group.group.clone();
     };
     let (icon, heading_style) = match grouping {
@@ -291,14 +291,14 @@ fn group_heading(grouping: TaskGrouping, group: &TaskGroup) -> String {
     format!(
         "{} {}",
         paint(heading_style, format!("{icon} {}", group.group)),
-        paint(theme::text_dimmed(), format!("({})", group.items.len()))
+        paint(theme::text_dimmed(), format!("({})", group.tasks.len()))
     )
 }
 
 /// One table, so columns line up across groups; each group starts with a heading row.
 pub fn task_groups(grouping: TaskGrouping, groups: &[TaskGroup]) -> String {
     if groups.is_empty() {
-        return "no items\n".to_string();
+        return "no tasks\n".to_string();
     }
     let mut table = table(&ITEM_COLUMNS);
     for (index, group) in groups.iter().enumerate() {
@@ -312,7 +312,7 @@ pub fn task_groups(grouping: TaskGrouping, groups: &[TaskGroup]) -> String {
             String::new(),
             String::new(),
         ]);
-        for item in &group.items {
+        for item in &group.tasks {
             table.add_row(item_row(item));
         }
     }
@@ -1664,7 +1664,7 @@ mod tests {
             .iter()
             .map(|group| {
                 let mut items: Vec<(&str, &str)> = group
-                    .items
+                    .tasks
                     .iter()
                     .map(|item| {
                         let icon = item_icon(item.state, item.readiness, item.waiting);

@@ -134,7 +134,7 @@ fn the_wheel_moves_what_is_under_the_pointer() {
     let blocked = Detail::Task(TaskId::from_bytes([5; 32]));
     // Over the detail beside the list, the wheel scrolls it and leaves the keys with the list.
     // The coder's permission request is selected, beside it the coder's item.
-    let parse = app.snapshot.working[0].item;
+    let parse = app.snapshot.working[0].task;
     app.refresh(with_long_item(snapshot(), parse));
     // The first three rows of it are the request.
     app.wheel(100, Wheel::Down);

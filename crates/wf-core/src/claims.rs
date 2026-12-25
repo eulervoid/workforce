@@ -1,7 +1,7 @@
-//! Claims: what a session alone may work on. A session claims its item in its role: a work
-//! session the item's work, a review session its step of the submitted commit, a supervise
-//! session the item's open blockers, a diagnose session the item's diagnosis. Two sessions with
-//! the same item and the same role (for a review: the same commit and step) claim the same thing,
+//! Claims: what a session alone may work on. A session claims its task in its role: a work
+//! session the task's work, a review session its step of the submitted commit, a supervise
+//! session the task's open blockers, a diagnose session the task's diagnosis. Two sessions with
+//! the same task and the same role (for a review: the same commit and step) claim the same thing,
 //! and of their live claims the earliest by `(hlc, EventId)` holds it. Pure functions of the
 //! state: nothing about a claim is stored.
 //!
@@ -31,7 +31,7 @@ use crate::state::State;
 pub struct TaskClaimed {
     pub item: TaskId,
     pub role: SessionRole,
-    /// The session that holds the item, as [`State::actor_label`] names it.
+    /// The session that holds the task, as [`State::actor_label`] names it.
     pub holder: String,
 }
 
@@ -185,7 +185,7 @@ impl Presence {
 }
 
 impl State {
-    /// The session that holds the claim on `item` in `role`: of the live sessions that claim it,
+    /// The session that holds the claim on `task` in `role`: of the live sessions that claim it,
     /// the earliest by `(hlc, EventId)`. The others have lost it and are meant to end
     /// `Outclaimed` ([`State::outclaimed`]).
     pub fn holder(&self, item: TaskId, role: &SessionRole) -> Option<&Session> {
@@ -194,7 +194,7 @@ impl State {
             .min_by_key(|session| session.started())
     }
 
-    /// Refuses a session on `item` in `role` while a live one holds it.
+    /// Refuses a session on `task` in `role` while a live one holds it.
     pub fn ensure_unclaimed(&self, item: TaskId, role: &SessionRole) -> Result<(), TaskClaimed> {
         match self.holder(item, role) {
             Some(holder) => Err(TaskClaimed {
@@ -207,7 +207,7 @@ impl State {
     }
 
     /// The live sessions on `device` whose claim an earlier session holds, such as after two
-    /// devices claimed the same item while they could not reach each other. Its daemon ends them
+    /// devices claimed the same task while they could not reach each other. Its daemon ends them
     /// `Outclaimed`.
     pub fn outclaimed(&self, device: DeviceKey) -> Vec<SessionId> {
         self.live_sessions()
@@ -221,7 +221,7 @@ impl State {
     }
 
     /// For a session that lost its claim, the session that has it instead. For one ended
-    /// `LeaseExpired`, the first of the same item and role that started after the end: the
+    /// `LeaseExpired`, the first of the same task and role that started after the end: the
     /// takeover's. For one ended `Outclaimed`, the earliest of them that started before it and had
     /// not ended by then: the holder. `None` for a live session, for the other ends, and while the
     /// session that has it has not arrived.
@@ -291,7 +291,7 @@ impl State {
                 .is_some_and(|principal| self.principal_of(&session.device()) == Some(principal))
     }
 
-    /// Refuses a session on `item` in `role` from a daemon on `device` while a live session holds
+    /// Refuses a session on `task` in `role` from a daemon on `device` while a live session holds
     /// it that no takeover could end: one on `device` itself, or one of another principal. Whether
     /// the devices of the others are gone only the daemon knows ([`State::claimable`]).
     pub fn ensure_takeable(
@@ -315,7 +315,7 @@ impl State {
         }
     }
 
-    /// Whether a live session holds the claim on `item` in `role`, leaving out the `expired` ones
+    /// Whether a live session holds the claim on `task` in `role`, leaving out the `expired` ones
     /// ([`State::expired`]), whose claims the asking daemon would take over.
     pub fn held(&self, item: TaskId, role: &SessionRole, expired: &BTreeSet<SessionId>) -> bool {
         self.sessions_of(item).any(|session| {
@@ -323,7 +323,7 @@ impl State {
         })
     }
 
-    /// The claim that holds the merge of the reviewed `commit` of `item`, as a daemon on `device`
+    /// The claim that holds the merge of the reviewed `commit` of `task`, as a daemon on `device`
     /// sees it at `now_ms`: of the claims on it by devices that meet `[merge] requires`
     /// ([`State::may_merge`]), the earliest whose device is `device` itself or is not gone. Its device makes the merge; with none, a device that can make it claims it. A
     /// device that comes back holds its claim again, so devices that reach each other never merge
@@ -344,7 +344,7 @@ impl State {
             .min_by_key(|claim| claim.stamp)
     }
 
-    /// Whether a daemon on `device` may start a session on `item` in `role` at `now_ms`, and which
+    /// Whether a daemon on `device` may start a session on `task` in `role` at `now_ms`, and which
     /// sessions it must end `LeaseExpired` first to take their claim over: the live ones that claim
     /// it on other devices of its principal that are gone. Refused while any other live session
     /// claims it, since its device is there or belongs to another principal, whose daemons alone

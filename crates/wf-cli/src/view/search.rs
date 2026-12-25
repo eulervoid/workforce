@@ -6,11 +6,11 @@ use wf_core::state::State;
 
 use super::{ActorView, TaskSummary, actor_view, summary};
 
-/// An item found by `wf task search`, with where the words occur in it.
+/// A task found by `wf task search`, with where the words occur in it.
 #[derive(Clone, Serialize)]
 pub struct SearchHitView {
-    pub item: TaskSummary,
-    /// Empty when only the item's id matched.
+    pub task: TaskSummary,
+    /// Empty when only the task's id matched.
     pub matches: Vec<MatchView>,
 }
 
@@ -37,7 +37,7 @@ pub enum MatchFieldView {
 
 pub fn search_hit_view(state: &State, graph: &DependencyGraph, hit: &Hit<'_>) -> SearchHitView {
     SearchHitView {
-        item: summary(state, graph, hit.item),
+        task: summary(state, graph, hit.item),
         matches: hit
             .matches
             .iter()

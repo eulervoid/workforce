@@ -122,7 +122,7 @@ pub(super) fn draw_detail(
                 selection,
             );
             drawn.request = request;
-            (detail, shown, Some(info.item))
+            (detail, shown, Some(info.task))
         }
         // Code is no text with links in it.
         Detail::Diff(id) => {
@@ -583,7 +583,7 @@ pub(super) fn draw_session(
                 | EndReason::Cancelled
                 | EndReason::Interrupted
                 | EndReason::Diagnosed
-                | EndReason::MachineFault(_) => " · its item goes on in ",
+                | EndReason::MachineFault(_) => " · its task goes on in ",
             }));
             line.extend(session_crumb(app, successor));
             if let Place::Elsewhere(device) = &successor.place {

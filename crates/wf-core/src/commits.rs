@@ -1,5 +1,5 @@
-//! The commits the log names and where the branch of each item belongs, which a device needs to
-//! fetch the commits it lacks and to keep the item refs of its repository. Pure: the daemon asks
+//! The commits the log names and where the branch of each task belongs, which a device needs to
+//! fetch the commits it lacks and to keep the task refs of its repository. Pure: the daemon asks
 //! git what is present and carries out the rest.
 
 use serde::{Deserialize, Serialize};
@@ -13,10 +13,10 @@ use crate::state::State;
 /// Why a device needs a commit the log names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Naming {
-    /// The head of a work session of an item that is not finished, named by one of its comments or
-    /// by its end: the branch of the item, or work set apart from it.
+    /// The head of a work session of a task that is not finished, named by one of its comments or
+    /// by its end: the branch of the task, or work set apart from it.
     Head { item: TaskId, session: SessionId },
-    /// The commit an item in review was submitted at, which a review and the merge start on.
+    /// The commit a task in review was submitted at, which a review and the merge start on.
     Submitted { item: TaskId },
     /// The tip of a target branch, the end of its chain in the log.
     Target,
@@ -58,17 +58,17 @@ pub struct HeadOf {
     pub commit: CommitId,
 }
 
-/// The heads the log names for the work on an item.
+/// The heads the log names for the work on a task.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskHeads {
     pub item: TaskId,
-    /// The item is done or cancelled, or the holder's head is merged: its refs and its agent
-    /// repository are no longer needed. Merged counts before the item is moved to done, or a
+    /// The task is done or cancelled, or the holder's head is merged: its refs and its agent
+    /// repository are no longer needed. Merged counts before the task is moved to done, or a
     /// device would bring back the branch the merge removed in between.
     pub finished: bool,
-    /// Every work session of the item, which may have a ref of work set apart.
+    /// Every work session of the task, which may have a ref of work set apart.
     pub sessions: Vec<SessionId>,
-    /// The head `wf/<item>` is at: that of the session holding the claim, or of the work session
+    /// The head `wf/<task>` is at: that of the session holding the claim, or of the work session
     /// that named a head last when none holds it.
     pub holder: Option<HeadOf>,
     /// The heads of the other work sessions that differ from the holder's. Whether one is an
@@ -77,10 +77,10 @@ pub struct TaskHeads {
 }
 
 impl State {
-    /// The commits that something on a device still needs: the heads of items that are not
-    /// finished (the holder's, and the others' to keep apart), the commit an item in review
+    /// The commits that something on a device still needs: the heads of tasks that are not
+    /// finished (the holder's, and the others' to keep apart), the commit a task in review
     /// was submitted at, which its reviews and its merge start on, and the tip of each target, also
-    /// of one left, whose last merge every device takes. What finished items or heads rewritten away once named, or verdicts on them, is not
+    /// of one left, whose last merge every device takes. What finished tasks or heads rewritten away once named, or verdicts on them, is not
     /// here: no device is asked for it.
     pub fn named_commits(&self) -> Vec<NamedCommit> {
         let mut named = Vec::new();
@@ -127,7 +127,7 @@ impl State {
         named
     }
 
-    /// Where the work on each item that is not archived stands, as the log names the heads.
+    /// Where the work on each task that is not archived stands, as the log names the heads.
     pub fn task_heads(&self) -> Vec<TaskHeads> {
         self.live_tasks()
             .map(|item| {

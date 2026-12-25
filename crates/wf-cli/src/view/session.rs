@@ -80,7 +80,7 @@ pub fn agent_view(state: &State, id: &AgentId, definition: &AgentDefinition) -> 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionStatus {
     Live,
-    /// Live, but its item waits on a dependency or an open blocker.
+    /// Live, but its task waits on a dependency or an open blocker.
     Parked,
     Ended {
         reason: EndReason,
@@ -125,7 +125,7 @@ fn serialize_role_name<S: Serializer>(
 pub struct SessionView {
     pub id: SessionId,
     pub agent: String,
-    pub item: TaskId,
+    pub task: TaskId,
     pub title: String,
     /// Written as its name: `work`, `review`, `supervise` or `diagnose`.
     pub role: SessionRole,
@@ -137,7 +137,7 @@ pub struct SessionView {
     pub model: Option<String>,
     /// What the session submitted, or the commit a review session reviews.
     pub commit: Option<String>,
-    /// How many steps of the item are checked off.
+    /// How many steps of the task are checked off.
     pub steps: Option<StepsView>,
 }
 
@@ -149,7 +149,7 @@ impl Serialize for SessionView {
         struct Wire<'a> {
             id: SessionId,
             agent: &'a str,
-            item: TaskId,
+            task: TaskId,
             title: &'a str,
             #[serde(serialize_with = "serialize_role_name")]
             role: SessionRole,
@@ -167,7 +167,7 @@ impl Serialize for SessionView {
         Wire {
             id: self.id,
             agent: &self.agent,
-            item: self.item,
+            task: self.task,
             title: &self.title,
             role: self.role.clone(),
             status: self.status.name(),
@@ -218,7 +218,7 @@ pub fn session_views(
 /// How many sessions have not ended, by whether they work or wait.
 pub struct SessionCounts {
     pub live: usize,
-    /// Their item waits on a dependency or an open blocker.
+    /// Their task waits on a dependency or an open blocker.
     pub parked: usize,
 }
 
@@ -257,7 +257,7 @@ pub fn session_view(
     SessionView {
         id: session.id(),
         agent: mention_label(state, &MentionTarget::Agent(session.agent().clone())),
-        item: session.task(),
+        task: session.task(),
         title,
         role: session.role(),
         status: session_status(state, graph, session),

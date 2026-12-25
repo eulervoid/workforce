@@ -62,7 +62,7 @@ fn a_refresh_that_moves_the_selection_shows_it() {
     }
     // The selected item is gone, so the selection moves to the next one, which the list shows.
     let mut snapshot = app.snapshot.clone();
-    snapshot.items[0].items.remove(0);
+    snapshot.items[0].tasks.remove(0);
     app.refresh(snapshot);
     assert_eq!(selected_item(&app), Some(TaskId::from_bytes([2; 32])));
     assert!(screen(&mut app, 130, 14).contains("Item 2 "));

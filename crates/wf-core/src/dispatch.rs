@@ -163,7 +163,7 @@ impl State {
 
         let graph = self.dependency_graph();
         let mut dispatchable: Vec<&Task> = self
-            .ready_items()
+            .ready_tasks()
             .into_iter()
             .chain(
                 self.live_tasks()

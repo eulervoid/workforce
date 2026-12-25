@@ -159,14 +159,14 @@ pub fn sessions(sessions: &[SessionView]) -> String {
         return "no sessions\n".to_string();
     }
     let mut table = table(&[
-        "SESSION", "AGENT", "MODEL", "ITEM", "TITLE", "STEPS", "ROLE", "STATUS", "STARTED",
+        "SESSION", "AGENT", "MODEL", "TASK", "TITLE", "STEPS", "ROLE", "STATUS", "STARTED",
     ]);
     for session in sessions {
         table.add_row([
             session.id.short().to_string(),
             session.agent.clone(),
             session.model.clone().unwrap_or_default(),
-            format!("#{}", session.item.short()),
+            format!("#{}", session.task.short()),
             session.title.clone(),
             steps_label(session.steps),
             session.role.name().to_string(),

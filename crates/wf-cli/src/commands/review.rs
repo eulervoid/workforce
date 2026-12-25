@@ -27,7 +27,7 @@ pub(crate) fn review(
             .session(id)
             .map(|session| (id, session.task(), session.role()))
     });
-    let item = match (&args.item, &own_session) {
+    let item = match (&args.task, &own_session) {
         (Some(text), _) => workspace.resolve_task(text)?,
         (None, Some((_, item, _))) => *item,
         (None, None) => choose_task(workspace, mode, None, Scope::Live)?,
@@ -81,7 +81,7 @@ pub(crate) struct VerdictWritten {
     pub overruled: usize,
 }
 
-/// A verdict of `actor` on `commit` of `item`, recording the round limit as wf-core decides it.
+/// A verdict of `actor` on `commit` of `task`, recording the round limit as wf-core decides it.
 fn verdict_event(
     state: &State,
     actor: &Actor,
@@ -99,7 +99,7 @@ fn verdict_event(
     })
 }
 
-/// Writes a verdict on `commit` of `item`, recording the round limit as wf-core decides it, and
+/// Writes a verdict on `commit` of `task`, recording the round limit as wf-core decides it, and
 /// then resolves the change requests it overrules, so that they do not hold up a later
 /// submission if the merge sends the work back.
 pub(crate) fn write_verdict(

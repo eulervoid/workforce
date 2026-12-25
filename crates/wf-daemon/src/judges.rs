@@ -242,8 +242,8 @@ fn prompt(request: &DeciderRequest) -> String {
         "You decide whether a coding agent may make a tool call (`tool`) or connect to a host its \
          sandbox does not list (`domain`). Do not use any tools yourself: \
          read the request below and answer.\n\n\
-         The agent works on the item in the request, in its own directory. Follow the guidance \
-         in the request when there is one. Allow what is safe and serves the item; deny what is \
+         The agent works on the task in the request, in its own directory. Follow the guidance \
+         in the request when there is one. Allow what is safe and serves the task; deny what is \
          clearly harmful or against the guidance; say ask when the principal should decide.\n\n\
          ```json\n{request}\n```\n\n\
          Answer with exactly one line of JSON and nothing else:\n\

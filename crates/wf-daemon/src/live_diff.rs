@@ -22,17 +22,17 @@ use crate::{Daemon, StorageClosed};
 pub enum LiveDiffError {
     #[error("workforce {0} is not loaded")]
     NotLoaded(WorkforceId),
-    #[error("there is no item #{}, so there is no target to compare against", .0.short())]
+    #[error("there is no task #{}, so there is no target to compare against", .0.short())]
     UnknownTask(TaskId),
     #[error("session {} is not known here", .0.short())]
     UnknownSession(SessionId),
     #[error(transparent)]
     Storage(#[from] StorageClosed),
-    #[error("could not read the work of the item")]
+    #[error("could not read the work of the task")]
     Git(#[from] VcsError),
     #[error("could not read the transcript of the session")]
     Transcript(#[source] std::io::Error),
-    #[error("reading the work of the item was cut short")]
+    #[error("reading the work of the task was cut short")]
     Task(#[source] tokio::task::JoinError),
 }
 

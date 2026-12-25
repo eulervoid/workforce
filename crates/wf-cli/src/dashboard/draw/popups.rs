@@ -168,7 +168,7 @@ fn priority_options(priorities: &[Option<wf_core::item::Priority>]) -> Vec<Strin
 fn named(items: &[TaskId]) -> String {
     match items {
         [item] => format!("#{}", item.short()),
-        items => format!("{} items", items.len()),
+        items => format!("{} tasks", items.len()),
     }
 }
 
@@ -551,7 +551,7 @@ pub(super) fn draw_prompt(frame: &mut Frame, app: &App, prompt: &Prompt, area: R
                 .iter()
                 .find(|working| working.id == *session)
                 .map_or_else(String::new, |working| {
-                    format!(" {} on #{}", working.agent_name, working.item.short())
+                    format!(" {} on #{}", working.agent_name, working.task.short())
                 });
             (
                 format!("stop{agent}, because:"),

@@ -587,7 +587,7 @@ impl Session<'_> {
     ) {
         eprintln!("fake agent got a prompt");
         let prompt = params["prompt"].to_string();
-        if let Some((_, rest)) = prompt.split_once("item #") {
+        if let Some((_, rest)) = prompt.split_once("task #") {
             self.item = rest
                 .chars()
                 .take_while(char::is_ascii_alphanumeric)

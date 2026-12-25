@@ -1071,7 +1071,7 @@ fn task_groups(sources: &Sources, listing: TaskListing) -> Vec<TaskGroup> {
 fn listed_bundles(state: &State, items: &[TaskGroup]) -> Vec<BundleSummary> {
     let held: HashSet<BundleId> = items
         .iter()
-        .flat_map(|group| &group.items)
+        .flat_map(|group| &group.tasks)
         .filter_map(|item| item.bundle.as_ref().map(|bundle| bundle.id))
         .collect();
     view::bundle_list(state, true)

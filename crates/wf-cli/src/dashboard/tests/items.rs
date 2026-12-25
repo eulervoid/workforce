@@ -20,11 +20,11 @@ fn an_empty_list_says_no_items_match_only_while_it_is_filtered() {
     let mut app = app();
     press(&mut app, KeyCode::Char('2'));
     let shown = screen(&mut app, 60, 14);
-    assert!(shown.contains("no items "), "{shown}");
+    assert!(shown.contains("no tasks "), "{shown}");
     assert!(!shown.contains("match"), "{shown}");
     press(&mut app, KeyCode::Char('F'));
     let shown = screen(&mut app, 60, 14);
-    assert!(shown.contains("no items match"), "{shown}");
+    assert!(shown.contains("no tasks match"), "{shown}");
 }
 
 #[test]
@@ -477,9 +477,9 @@ fn the_keys_show_in_sections_in_order_general_at_the_top_left() {
         press(app, KeyCode::Esc);
         let titles = [
             "general",
-            "item list",
+            "task list",
             "selected bundle",
-            "item view",
+            "task view",
             "selected item",
             "now",
             "transcript",
@@ -504,9 +504,9 @@ fn the_keys_show_in_sections_in_order_general_at_the_top_left() {
     }
     let expected = [
         "general",
-        "item list",
+        "task list",
         "selected bundle",
-        "item view",
+        "task view",
         "selected item",
         "now",
         "transcript",
@@ -649,8 +649,8 @@ fn marks_stay_on_their_items_across_a_refresh_and_go_with_an_item_that_leaves_th
     press(&mut app, KeyCode::Char(' '));
     // A move sends the dashboard to another group, after the others.
     let mut moved = with_items();
-    let row = moved.items[0].items.remove(0);
-    moved.items[1].items.push(row);
+    let row = moved.items[0].tasks.remove(0);
+    moved.items[1].tasks.push(row);
     app.refresh(moved);
     assert_eq!(marked(&app), [parse, dashboard]);
     // Only the ready dashboard is left by `F`: the parse item is unmarked, and stays so once
@@ -669,7 +669,7 @@ fn marks_stay_on_their_items_across_a_refresh_and_go_with_an_item_that_leaves_th
     press(&mut app, KeyCode::Char('g'));
     press(&mut app, KeyCode::Char('J'));
     let mut gone = with_items();
-    gone.items[0].items.remove(0);
+    gone.items[0].tasks.remove(0);
     app.refresh(gone);
     assert_eq!(marked(&app), [subscription]);
     assert_eq!(app.items.marked.len(), 1);
@@ -714,10 +714,10 @@ fn keys_that_act_on_one_item_refuse_while_items_are_marked_and_navigation_still_
             panic!("{key} says nothing: {:?}", app.status);
         };
         assert!(error.starts_with(&format!("{key} ")), "{error}");
-        assert!(error.ends_with("one item; esc clears the marks") || error.contains("$EDITOR"));
+        assert!(error.ends_with("one task; esc clears the marks") || error.contains("$EDITOR"));
     }
     press(&mut app, KeyCode::Char('e'));
-    assert!(screen(&mut app, 60, 14).contains("e edits one item; esc clears the marks"));
+    assert!(screen(&mut app, 60, 14).contains("e edits one task; esc clears the marks"));
     // The keys that change items change the marked ones.
     assert_eq!(
         press(&mut app, KeyCode::Char('m')),
@@ -792,7 +792,7 @@ fn an_item_row_shows_an_open_blocker_and_open_change_requests_in_place_of_its_st
     snapshot.items = vec![
         TaskGroup {
             group: "active".to_owned(),
-            items: vec![
+            tasks: vec![
                 TaskSummary {
                     waiting: Some(Waiting::Blocker),
                     ..item_row(1, "Parse config lazily", ShownState::Active)
@@ -802,7 +802,7 @@ fn an_item_row_shows_an_open_blocker_and_open_change_requests_in_place_of_its_st
         },
         TaskGroup {
             group: "review".to_owned(),
-            items: vec![
+            tasks: vec![
                 TaskSummary {
                     waiting: Some(Waiting::ChangeRequests),
                     ..item_row(3, "Session subscription", ShownState::Review)

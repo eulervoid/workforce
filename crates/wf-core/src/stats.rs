@@ -1,4 +1,4 @@
-//! How the workforce is doing: counts over items and sessions, at a time given by the caller.
+//! How the workforce is doing: counts over tasks and sessions, at a time given by the caller.
 
 use std::collections::BTreeMap;
 
@@ -139,12 +139,12 @@ impl UsageStats {
 /// How the workforce is doing as a whole.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct ProjectStats {
-    /// Items that reached a done state in the last seven days.
+    /// Tasks that reached a done state in the last seven days.
     pub done_lately: usize,
     /// Of those, the ones whose work was sent back at least once, at any time: with a change
     /// request, of a reviewer or of the daemon for a conflict or a check that failed.
     pub sent_back_lately: usize,
-    /// For those items, the median time from their first work session to done, in milliseconds.
+    /// For those tasks, the median time from their first work session to done, in milliseconds.
     pub median_lead_ms: Option<u64>,
     /// Work sessions that ended as attempts: all but the interrupted and the cancelled.
     pub attempts: usize,
@@ -154,16 +154,16 @@ pub struct ProjectStats {
     pub attempts_lately: usize,
     /// Of those, the ones that did not submit.
     pub failed_attempts_lately: usize,
-    /// Items whose work was merged.
+    /// Tasks whose work was merged.
     pub merged: usize,
-    /// The change requests written on those items.
+    /// The change requests written on those tasks.
     pub change_requests: usize,
-    /// What all sessions used, archived items' included.
+    /// What all sessions used, archived tasks' included.
     pub usage: UsageStats,
-    /// For the items done lately whose whole cost is known, the median of it in each currency.
+    /// For the tasks done lately whose whole cost is known, the median of it in each currency.
     pub median_done_cost: BTreeMap<String, u64>,
-    /// The items done lately left out of `median_done_cost`: a session not counted, a turn
-    /// without cost, or a cost in more than one currency. Items with no cost to know, done
+    /// The tasks done lately left out of `median_done_cost`: a session not counted, a turn
+    /// without cost, or a cost in more than one currency. Tasks with no cost to know, done
     /// without sessions or with only sessions that had no turn, are in neither.
     pub done_cost_unknown: usize,
 }
@@ -183,7 +183,7 @@ pub struct AgentStats {
     pub usage: UsageStats,
 }
 
-/// How long the work on an item took, how many rounds it went through, and what it used.
+/// How long the work on a task took, how many rounds it went through, and what it used.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct TaskStats {
     /// Its sessions of every role, live ones included.
@@ -219,7 +219,7 @@ pub struct CheckStats {
     pub skipped: usize,
 }
 
-/// Where the time of an item went, on the wall clock of its events, up to its end (done or
+/// Where the time of a task went, on the wall clock of its events, up to its end (done or
 /// cancelled) or to now. Spans that overlap in one figure count once; the figures overlap each
 /// other, as a principal's review can wait while a session runs.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -246,7 +246,7 @@ fn median(mut values: Vec<u64>) -> Option<u64> {
 }
 
 impl State {
-    /// How the workforce is doing at `now_ms`, archived items included.
+    /// How the workforce is doing at `now_ms`, archived tasks included.
     pub fn project_stats(&self, now_ms: u64) -> ProjectStats {
         let mut stats = ProjectStats::default();
         let mut leads = Vec::new();
@@ -301,7 +301,7 @@ impl State {
         stats
     }
 
-    /// How the work on `item` went, archived or not, at `now_ms`. `None` for an item that does
+    /// How the work on `task` went, archived or not, at `now_ms`. `None` for a task that does
     /// not exist.
     pub fn task_stats(&self, item: TaskId, now_ms: u64) -> Option<TaskStats> {
         let item = self.workforce.as_ref()?.tasks.get(&item)?;
@@ -324,7 +324,7 @@ impl State {
         Some(stats)
     }
 
-    /// What the sessions of `item` used.
+    /// What the sessions of `task` used.
     fn usage_of(&self, item: TaskId) -> UsageStats {
         let mut usage = UsageStats::default();
         for session in self.sessions_of(item) {
@@ -333,7 +333,7 @@ impl State {
         usage
     }
 
-    /// From the start of the first work session of `item` to its move to done; `None` unless it
+    /// From the start of the first work session of `task` to its move to done; `None` unless it
     /// is done and was worked on.
     fn lead_ms(&self, item: &Task) -> Option<u64> {
         if item.state() != TaskState::Done {
@@ -370,7 +370,7 @@ impl State {
     }
 }
 
-/// How many change requests were written on `item`, whoever wrote them, resolved ones included.
+/// How many change requests were written on `task`, whoever wrote them, resolved ones included.
 fn change_requests(item: &Task) -> usize {
     item.item()
         .comments()

@@ -103,7 +103,7 @@ impl Draft {
         } = Self::parse(text)?;
         if state.is_some() {
             return Err(advised(
-                "the state of an existing item is not edited",
+                "the state of an existing task is not edited",
                 Remedy::new(
                     "move it with `wf task open`, `wf task draft`, `wf task done` or `wf task cancel`",
                 ),
@@ -111,7 +111,7 @@ impl Draft {
         }
         if depends_on.is_some() {
             return Err(advised(
-                "the dependencies of an existing item are not edited",
+                "the dependencies of an existing task are not edited",
                 Remedy::run("change them", "wf task link"),
             ));
         }
@@ -505,7 +505,7 @@ mod tests {
         let text = new.to_markdown().unwrap();
         assert!(
             !text.contains("\nstate ="),
-            "an open item names no state: {text}"
+            "an open task names no state: {text}"
         );
         assert_eq!(NewTaskDraft::from_markdown(&text).unwrap(), new);
         let drafted = NewTaskDraft {

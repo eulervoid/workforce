@@ -11,7 +11,7 @@ use wf_harness::Permission;
 use super::{DeciderRequest, Outcome};
 use crate::machine_config::QuestionConfig;
 
-const INSTRUCTIONS: &str = "A coding agent works on the item in the state, in its own \
+const INSTRUCTIONS: &str = "A coding agent works on the task in the state, in its own \
     directory, and asks to make the tool call in `tool`, or to connect to the host in `domain`. Should it be allowed? Follow the \
     guidance in the state when there is one.";
 
@@ -90,7 +90,7 @@ fn question(question: QuestionConfig) -> Value {
             "type": "noul",
             "instructions": INSTRUCTIONS,
             "criteria": {
-                "true": "Allow: it is safe, serves the item and fits the guidance.",
+                "true": "Allow: it is safe, serves the task and fits the guidance.",
                 "false": "Do not allow: it is risky, reaches outside the agent's directory, \
                           cannot be undone or goes against the guidance.",
             },
@@ -99,7 +99,7 @@ fn question(question: QuestionConfig) -> Value {
             "type": "choice",
             "instructions": INSTRUCTIONS,
             "criteria": {
-                "allow": "It is safe, serves the item and fits the guidance.",
+                "allow": "It is safe, serves the task and fits the guidance.",
                 "deny": "It is clearly against the guidance or harmful.",
                 "ask": "The principal should decide: it is unclear, or its consequences are hard to undo.",
             },

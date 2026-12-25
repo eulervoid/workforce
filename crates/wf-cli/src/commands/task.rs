@@ -1,4 +1,4 @@
-//! `wf task`: creating, showing, editing, moving and linking items.
+//! `wf task`: creating, showing, editing, moving and linking tasks.
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
@@ -25,7 +25,7 @@ use crate::report::{advised, archived};
 use crate::view::{self, SearchHitView, TargetFollowed, TaskSummary};
 use crate::workspace::Workspace;
 
-/// The items, the live ones in `order` and the archived ones after them by when they were
+/// The tasks, the live ones in `order` and the archived ones after them by when they were
 /// archived.
 pub(crate) fn sorted_views(state: &State, scope: Scope, order: TaskOrder) -> Vec<TaskEntry<'_>> {
     let mut views: Vec<TaskEntry<'_>> = state
@@ -68,11 +68,11 @@ fn compare_items(state: &State, order: TaskOrder, first: &Task, second: &Task) -
     }
 }
 
-/// Which items a picker offers.
+/// Which tasks a picker offers.
 #[derive(Clone, Copy)]
 pub(crate) enum Scope {
     Live,
-    /// Live items that no live work session holds, to start one on.
+    /// Live tasks that no live work session holds, to start one on.
     Unclaimed,
     Archived,
     Any,
@@ -147,7 +147,7 @@ pub(crate) struct Created {
     pub settled: anyhow::Result<()>,
 }
 
-/// Creates the item `new_item` describes, in its bundle and with its dependencies from its one
+/// Creates the task `new_item` describes, in its bundle and with its dependencies from its one
 /// event, so nothing starts it in between.
 pub(crate) fn create_task(
     workspace: &mut Workspace,
@@ -186,7 +186,7 @@ pub(crate) fn create_task(
     })
 }
 
-/// The edits that make to `item` what `draft` changed of `opened`, its bundle resolved
+/// The edits that make to `task` what `draft` changed of `opened`, its bundle resolved
 /// ([`Draft::changes`]).
 pub(crate) fn draft_changes(
     workspace: &Workspace,
@@ -315,7 +315,7 @@ pub(super) fn task(
             at,
             git_args,
         } => {
-            // `--json` after the item is wf's, not git's, though clap passes it on.
+            // `--json` after the task is wf's, not git's, though clap passes it on.
             let (json_flags, mut git_args): (Vec<String>, Vec<String>) =
                 git_args.into_iter().partition(|arg| arg == "--json");
             // Clap takes a leading `--` (`wf task diff k3f -- src/`) for itself; git needs it.
@@ -372,14 +372,14 @@ pub(super) fn task(
 #[derive(Serialize)]
 struct Moved {
     message: String,
-    /// One `TaskMoved` event per item moved, in the order of `items`.
+    /// One `TaskMoved` event per task moved, in the order of `tasks`.
     events: Vec<String>,
-    items: Vec<String>,
-    /// Items that were in the state already, so nothing was written for them.
+    tasks: Vec<String>,
+    /// Tasks that were in the state already, so nothing was written for them.
     unchanged: Vec<String>,
 }
 
-/// What the verb for moving an item to `state` says it did.
+/// What the verb for moving a task to `state` says it did.
 fn moved_verb(state: TaskState) -> &'static str {
     match state {
         TaskState::Draft => "held back",
@@ -391,7 +391,7 @@ fn moved_verb(state: TaskState) -> &'static str {
     }
 }
 
-/// Moves each of `args.items`, or one picked at a terminal, to `to`. Every item is checked before
+/// Moves each of `args.tasks`, or one picked at a terminal, to `to`. Every task is checked before
 /// anything is written, so a typo moves none of them. One already there stays as it is, and so
 /// does one to open that a session works on: it is past what opening it is for.
 fn move_tasks(
@@ -483,7 +483,7 @@ fn move_tasks(
         &Moved {
             message,
             events,
-            items: moving.iter().map(|id| id.to_base32()).collect(),
+            tasks: moving.iter().map(|id| id.to_base32()).collect(),
             unchanged: unchanged.iter().map(|(id, _)| id.to_base32()).collect(),
         },
         |moved| format!("{}\n", moved.message),
@@ -493,12 +493,12 @@ fn move_tasks(
 #[derive(Serialize)]
 struct ArchivedFinished {
     message: String,
-    /// One `ItemArchived` event per item, in the order of `items`.
+    /// One `ItemArchived` event per task, in the order of `tasks`.
     events: Vec<String>,
-    items: Vec<String>,
+    tasks: Vec<String>,
 }
 
-/// Archives every live item whose state is one of `states`.
+/// Archives every live task whose state is one of `states`.
 fn archive_finished(
     json: bool,
     workspace: &mut Workspace,
@@ -538,7 +538,7 @@ fn archive_finished(
         &ArchivedFinished {
             message,
             events,
-            items: ids.iter().map(|id| id.to_base32()).collect(),
+            tasks: ids.iter().map(|id| id.to_base32()).collect(),
         },
         |archived| format!("{}\n", archived.message),
     )
@@ -722,7 +722,7 @@ fn check(json: bool, workspace: &mut Workspace, args: TaskCheckArgs) -> anyhow::
     done(json, message, &event, Some(id.into()))
 }
 
-/// The items the `--for` agent would be given, when the filters name one.
+/// The tasks the `--for` agent would be given, when the filters name one.
 fn dispatchable_tasks(
     workspace: &Workspace,
     filters: &TaskFilterArgs,
@@ -808,11 +808,11 @@ fn search(json: bool, workspace: &Workspace, args: TaskSearchArgs) -> anyhow::Re
     )
     .iter()
     .map(|hit| view::search_hit_view(state, &graph, hit))
-    .filter(|hit| passes_filters(&hit.item, &args.filters, dispatchable.as_ref(), bundle))
+    .filter(|hit| passes_filters(&hit.task, &args.filters, dispatchable.as_ref(), bundle))
     .collect();
     let faults = workspace.machine_faults()?;
     for hit in &mut hits {
-        hit.item.set_cannot_merge(&faults);
+        hit.task.set_cannot_merge(&faults);
     }
     emit(json, &hits, |hits| render::search_hits(hits))
 }
@@ -1080,7 +1080,7 @@ mod tests {
         assert_eq!(
             sorted(&state, TaskOrder::Merged),
             [high, low, urgent, unprioritized],
-            "merged items in the order they went in, the rest by priority"
+            "merged tasks in the order they went in, the rest by priority"
         );
         apply(&mut state, merged(high, commit(5), commit(6)));
         assert_eq!(

@@ -35,25 +35,25 @@ pub struct StatusView {
     pub events: usize,
     pub pending: usize,
     pub heads: usize,
-    pub archived_items: usize,
+    pub archived_tasks: usize,
     pub forked_from: Option<String>,
     pub devices: Vec<DeviceStatus>,
     /// Whether this command was answered by the daemon of this machine, which starts the agents.
     pub daemon: bool,
     /// The holds that stand, the oldest first.
     pub holds: Vec<super::HoldView>,
-    pub ready_items: usize,
-    /// Live items whose submitted work waits for a verdict.
-    pub review_items: usize,
-    /// Live items whose submitted work is approved, or needs no review, and is not merged yet.
-    pub merging_items: usize,
+    pub ready_tasks: usize,
+    /// Live tasks whose submitted work waits for a verdict.
+    pub review_tasks: usize,
+    /// Live tasks whose submitted work is approved, or needs no review, and is not merged yet.
+    pub merging_tasks: usize,
     /// The targets other than the policy's that unfinished tasks have.
     pub other_targets: Vec<OtherTargetView>,
     /// The sessions that work: a parked one is not among them.
     pub live_sessions: usize,
-    /// Work sessions whose item waits on a dependency or an open blocker.
+    /// Work sessions whose task waits on a dependency or an open blocker.
     pub parked_sessions: usize,
-    /// Items whose sessions did not finish and whose recovery level leaves them to the principal.
+    /// Tasks whose sessions did not finish and whose recovery level leaves them to the principal.
     pub after_failures: Vec<String>,
     /// What waits on the principal, as `wf inbox` lists it, but for mentions, which hold nothing up.
     pub waiting_on_you: usize,
@@ -65,9 +65,9 @@ pub struct StatusView {
     pub caches: Option<CacheUsage>,
     /// What this device waits for before a session, a review or a merge can start, one line each.
     pub awaiting_commits: Vec<String>,
-    /// In merge mode `origin`, the approved items whose pull request is open at the origin.
+    /// In merge mode `origin`, the approved tasks whose pull request is open at the origin.
     pub at_origin: Vec<AtOriginView>,
-    /// The approved items this device could not merge, and why.
+    /// The approved tasks this device could not merge, and why.
     pub cannot_merge: Vec<CannotMergeView>,
     /// The targets of wf's repository that share no history with the tip the log names, one line
     /// each.
@@ -108,18 +108,18 @@ fn other_targets(state: &State) -> Vec<OtherTargetView> {
         .collect()
 }
 
-/// An approved item this device could not merge: it waits on the principal until it merges.
+/// An approved task this device could not merge: it waits on the principal until it merges.
 #[derive(Serialize)]
 pub struct CannotMergeView {
-    pub item: TaskId,
+    pub task: TaskId,
     pub title: String,
     pub what: String,
 }
 
-/// An approved item whose pull request is open at the origin, which merges it.
+/// An approved task whose pull request is open at the origin, which merges it.
 #[derive(Serialize)]
 pub struct AtOriginView {
-    pub item: TaskId,
+    pub task: TaskId,
     pub title: String,
     #[serde(flatten)]
     pub pull_request: PullRequestView,
@@ -141,7 +141,7 @@ pub enum Flag {
         bundle: BundleId,
         bundle_state: BundleState,
     },
-    /// The review of the item waits for a step no agent that starts by itself can take.
+    /// The review of the task waits for a step no agent that starts by itself can take.
     UnstaffedReview {
         item: TaskId,
         /// The named steps nobody can take.
@@ -205,7 +205,7 @@ pub enum GhProblem {
     },
 }
 
-/// What a flag or an item says the review waits for: the named steps, or just an agent step.
+/// What a flag or a task says the review waits for: the named steps, or just an agent step.
 pub fn unstaffed_steps(steps: &[ReviewStepName]) -> String {
     match steps {
         [] => "an agent step".to_string(),
@@ -397,7 +397,7 @@ impl Flag {
         }
     }
 
-    /// The item it is about, where it is about one.
+    /// The task it is about, where it is about one.
     pub fn item(&self) -> Option<TaskId> {
         match self {
             Flag::Stranded { item, .. }
@@ -715,7 +715,7 @@ pub struct StatusContext<'a> {
     pub gh: Option<GhProblem>,
 }
 
-/// What the commits wait for, as `wf status` and the dashboard say it: the item, the commit, what
+/// What the commits wait for, as `wf status` and the dashboard say it: the task, the commit, what
 /// the log names it for and the device it is to come from, or since when no device had it.
 pub fn awaiting_lines(state: &State, awaited: &[AwaitedCommit]) -> Vec<String> {
     awaited
@@ -752,7 +752,7 @@ pub fn awaiting_lines(state: &State, awaited: &[AwaitedCommit]) -> Vec<String> {
         .collect()
 }
 
-/// `#abc123 "Title"`, as a line of what waits for commits names the item.
+/// `#abc123 "Title"`, as a line of what waits for commits names the task.
 fn item_label(state: &State, item: TaskId) -> String {
     let title = match state.task(item) {
         Some(TaskEntry::Live(live)) => live.title().to_string(),
@@ -814,7 +814,7 @@ impl DevicePresence {
 }
 
 /// Whether a device other than this one has an agent that starts on its own and could take a ready
-/// item.
+/// task.
 #[derive(Debug, PartialEq, Eq)]
 enum StartsElsewhere {
     No,
@@ -824,14 +824,14 @@ enum StartsElsewhere {
     OnlyGone(AgentOnGoneDevices),
 }
 
-/// An agent that could take a ready item if one of its devices were there.
+/// An agent that could take a ready task if one of its devices were there.
 #[derive(Debug, PartialEq, Eq)]
 struct AgentOnGoneDevices {
     agent: FlaggedAgent,
     /// The names of the devices that run it, at least one.
     devices: Vec<String>,
     /// The command that has this device run the agent too; `None` where this device could not take
-    /// the item with it, or the agent is another member's.
+    /// the task with it, or the agent is another member's.
     run_here: Option<String>,
 }
 
@@ -869,7 +869,7 @@ impl StartsElsewhere {
     }
 }
 
-/// The command that adds `agent` to those `device` runs, if it could take a ready item there.
+/// The command that adds `agent` to those `device` runs, if it could take a ready task there.
 /// `wf device edit --agent` replaces the list, so the command names the agents already on it too.
 fn run_here_command(state: &State, device: DeviceKey, agent: &AgentId) -> Option<String> {
     if state.principal_of(&device) != Some(agent.principal)
@@ -927,19 +927,19 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
         inbox,
         gh,
     } = context;
-    let (mut review_items, mut merging_items) = (0, 0);
+    let (mut review_tasks, mut merging_tasks) = (0, 0);
     let mut flagged = Vec::new();
-    let mut archived_items = 0;
+    let mut archived_tasks = 0;
     for view in state.tasks() {
         match view {
-            TaskEntry::Archived(_) => archived_items += 1,
+            TaskEntry::Archived(_) => archived_tasks += 1,
             TaskEntry::Live(item) => {
                 let shown = state
                     .shown_state(item.id())
                     .expect("the task is one of the state");
                 match shown {
-                    ShownState::Review => review_items += 1,
-                    ShownState::Merging => merging_items += 1,
+                    ShownState::Review => review_tasks += 1,
+                    ShownState::Merging => merging_tasks += 1,
                     ShownState::Draft
                     | ShownState::Open
                     | ShownState::Active
@@ -1067,7 +1067,7 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
             | Waiting::Draft => None,
         })
         .collect();
-    let ready_items = state.ready_items().len();
+    let ready_tasks = state.ready_tasks().len();
     let auto_agents = state
         .agents()
         .any(|(_, definition)| definition.autonomy.start == StartMode::Auto);
@@ -1106,24 +1106,24 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
         Some(format!("{waiting_on_you} waiting on you: `wf inbox`"))
     } else if sessions.live + sessions.parked > 0 {
         Some("follow the agents: `wf`".to_string())
-    } else if ready_items == 0 {
-        Some("add an item: `wf task add`".to_string())
+    } else if ready_tasks == 0 {
+        Some("add a task: `wf task add`".to_string())
     } else if !an_agent_starts_here && elsewhere != StartsElsewhere::There {
-        let items = if ready_items == 1 { "item" } else { "items" };
+        let tasks = if ready_tasks == 1 { "task" } else { "tasks" };
         if unknown_harness_stops_some {
             Some(format!(
-                "{ready_items} ready {items}, but the harness of every agent that could take them is unknown: `wf agent edit <name> --harness …`"
+                "{ready_tasks} ready {tasks}, but the harness of every agent that could take them is unknown: `wf agent edit <name> --harness …`"
             ))
         } else if let StartsElsewhere::OnlyGone(gone) = elsewhere {
-            Some(format!("{ready_items} ready {items}, but {gone}"))
+            Some(format!("{ready_tasks} ready {tasks}, but {gone}"))
         } else {
             Some(format!(
-                "{ready_items} ready {items}, but no agent starts on its own: `wf agent edit <name> --start auto`"
+                "{ready_tasks} ready {tasks}, but no agent starts on its own: `wf agent edit <name> --start auto`"
             ))
         }
     } else if unknown_harness_stops_some {
         Some(
-            "some agents that could take ready items have an unknown harness: `wf agent edit <name> --harness …`"
+            "some agents that could take ready tasks have an unknown harness: `wf agent edit <name> --harness …`"
                 .to_string(),
         )
     } else {
@@ -1143,14 +1143,14 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
         events: state.event_count(),
         pending: state.pending_events().count(),
         heads: state.heads().len(),
-        archived_items,
+        archived_tasks,
         forked_from: state.fork_point().map(|(parent, _)| parent.to_string()),
         devices,
         daemon,
         holds: super::hold_views(state),
-        ready_items,
-        review_items,
-        merging_items,
+        ready_tasks,
+        review_tasks,
+        merging_tasks,
         other_targets: other_targets(state),
         live_sessions: sessions.live,
         parked_sessions: sessions.parked,
@@ -1165,7 +1165,7 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
             .into_iter()
             .filter_map(|(item, merging)| match merging {
                 MergingView::AtOrigin(pull_request) => Some(AtOriginView {
-                    item,
+                    task: item,
                     title: state.inbox_title(item.into()),
                     pull_request,
                 }),
@@ -1180,7 +1180,7 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
             .cannot_merge
             .iter()
             .map(|failed| CannotMergeView {
-                item: failed.item,
+                task: failed.item,
                 title: state.inbox_title(failed.item.into()),
                 what: wf_daemon::cannot_merge_what(state, failed, merges),
             })
@@ -1383,7 +1383,7 @@ mod tests {
         assert_eq!(
             next(&fixture, &state).as_deref(),
             Some(
-                "2 ready items, but no agent starts on its own: `wf agent edit <name> --start auto`"
+                "2 ready tasks, but no agent starts on its own: `wf agent edit <name> --start auto`"
             )
         );
 
@@ -1432,7 +1432,7 @@ mod tests {
         assert_eq!(
             next_with_the_other_device(&fixture, &state, true).as_deref(),
             Some(
-                "1 ready item, but coder runs only on vm, which is gone; to run it here too: `wf device edit --agent ada=1 --agent coder=1`"
+                "1 ready task, but coder runs only on vm, which is gone; to run it here too: `wf device edit --agent ada=1 --agent coder=1`"
             )
         );
     }
@@ -1456,7 +1456,7 @@ mod tests {
         );
         assert_eq!(
             next_with_the_other_device(&fixture, &state, true).as_deref(),
-            Some("1 ready item, but coder runs only on vm, which is gone")
+            Some("1 ready task, but coder runs only on vm, which is gone")
         );
     }
 
@@ -1480,7 +1480,7 @@ mod tests {
         assert_eq!(
             next_with_the_other_device(&fixture, &state, true).as_deref(),
             Some(
-                "1 ready item, but no agent starts on its own: `wf agent edit <name> --start auto`"
+                "1 ready task, but no agent starts on its own: `wf agent edit <name> --start auto`"
             )
         );
     }
@@ -1509,7 +1509,7 @@ mod tests {
         assert_eq!(
             next_with(&fixture, &state, &faults).as_deref(),
             Some(
-                "1 ready item, but the harness of every agent that could take them is unknown: `wf agent edit <name> --harness …`"
+                "1 ready task, but the harness of every agent that could take them is unknown: `wf agent edit <name> --harness …`"
             )
         );
     }
@@ -1565,7 +1565,7 @@ mod tests {
         assert_eq!(
             next_with(&fixture, &state, &faults).as_deref(),
             Some(
-                "some agents that could take ready items have an unknown harness: `wf agent edit <name> --harness …`"
+                "some agents that could take ready tasks have an unknown harness: `wf agent edit <name> --harness …`"
             )
         );
     }

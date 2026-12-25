@@ -79,7 +79,7 @@ pub const SCROLL: Hint = Hint::keys("j/k", "scroll");
 pub const MOVE: Hint = Hint::keys("j/k", "move");
 pub const EXTEND: Hint = Hint::keys("j/k", "extend");
 pub const FOLLOW: Hint = Hint::key("G", KeyCode::Char('G'), "follow");
-pub const ITEM: Hint = Hint::key("i", KeyCode::Char('i'), "item");
+pub const TASK: Hint = Hint::key("i", KeyCode::Char('i'), "task");
 pub const NEXT_SESSION: Hint = Hint::key("n", KeyCode::Char('n'), "next session");
 pub const FULL: Hint = Hint::key("f", KeyCode::Char('f'), "full");
 pub const OPEN_DIFF: Hint = Hint::key("l", KeyCode::Char('l'), "diff");
@@ -141,16 +141,16 @@ pub const HELP: &[Section] = &[
         ],
     },
     Section {
-        title: "item list",
+        title: "task list",
         hints: &[
             Hint::keys("o O", "grouping, order"),
             Hint::keys("/ F", "filter by title or id, by readiness"),
             Hint::keys("//", "search title, body and comments"),
             Hint::keys(".", "hide or show done and cancelled"),
             Hint::keys("B", "bundles: titles, ids, hidden"),
-            Hint::keys("space", "mark or unmark an item"),
-            Hint::keys("J/K", "mark the items passed, also shift ↑/↓"),
-            Hint::keys("", "m p E A then change every marked item"),
+            Hint::keys("space", "mark or unmark a task"),
+            Hint::keys("J/K", "mark the tasks passed, also shift ↑/↓"),
+            Hint::keys("", "m p E A then change every marked task"),
             Hint::keys("esc", "unmark them all, else clear the filter"),
         ],
     },
@@ -163,7 +163,7 @@ pub const HELP: &[Section] = &[
         ],
     },
     Section {
-        title: "item view",
+        title: "task view",
         hints: &[
             Hint::keys("enter l", "its session, or its diff without one"),
             Hint::keys("j/k", "scroll"),
@@ -212,9 +212,9 @@ pub const HELP: &[Section] = &[
         title: "transcript",
         hints: &[
             Hint::keys("enter f", "open or close one entry, all"),
-            Hint::keys("i l", "item, diff"),
+            Hint::keys("i l", "task, diff"),
             Hint::keys("x", "stop the session"),
-            Hint::keys("n", "an ended session: its item's next"),
+            Hint::keys("n", "an ended session: its task's next"),
         ],
     },
     Section {
@@ -226,7 +226,7 @@ pub const HELP: &[Section] = &[
             Hint::keys("e d", "edit, drop a comment of the review"),
             Hint::keys("R", "review, as v does elsewhere"),
             Hint::keys("p", "in git's pager, as `wf task diff`"),
-            Hint::keys("i", "the item"),
+            Hint::keys("i", "the task"),
         ],
     },
 ];

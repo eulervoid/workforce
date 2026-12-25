@@ -123,7 +123,7 @@ pub(super) async fn brief(loaded: &Arc<Loaded>, run: &Run) -> Result<Prompt, Str
         })
         .await
         .map_err(|_| "the workforce could not be read".to_string())?
-        .ok_or_else(|| "the item is archived or the session is not known".to_string())
+        .ok_or_else(|| "the task is archived or the session is not known".to_string())
 }
 
 /// The first prompt of a session that goes on in the conversation of the task's previous work

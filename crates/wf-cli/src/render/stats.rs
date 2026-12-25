@@ -1,4 +1,4 @@
-//! What the work took and used: the counts line of an item, and `wf stats`.
+//! What the work took and used: the counts line of a task, and `wf stats`.
 
 use anstyle::Style;
 use comfy_table::{CellAlignment, ContentArrangement, Table};
@@ -10,7 +10,7 @@ use crate::theme;
 use crate::view::*;
 use wf_core::stats::{CheckStats, ProjectStats, TaskStats, TaskTime, TimeStats, UsageStats};
 
-const NOTHING_WORKED_ON: &str = "no items were worked on\n";
+const NOTHING_WORKED_ON: &str = "no tasks were worked on\n";
 
 /// The columns the label of a line of the summary takes, its indent included.
 const LABEL_WIDTH: usize = 14;
@@ -26,7 +26,7 @@ pub fn stats(view: &StatsView) -> String {
 
 /// [`stats`] for a terminal `width` columns wide, or with every line whole.
 fn stats_for(view: &StatsView, width: Option<usize>) -> String {
-    if view.items.is_empty() {
+    if view.tasks.is_empty() {
         return NOTHING_WORKED_ON.to_string();
     }
     let usage = &view.workforce.usage;
@@ -49,7 +49,7 @@ fn stats_for(view: &StatsView, width: Option<usize>) -> String {
     for line in agent_lines(view, width) {
         out.push_str(&format!("{line}\n"));
     }
-    let more = "  wf stats agents · wf stats items for the full tables";
+    let more = "  wf stats agents · wf stats tasks for the full tables";
     let more = paint(theme::text_dimmed(), more);
     out.push_str(&format!("\n{}\n", fill(&more, width, "  ")));
     out.push_str(&footnote(usage, width));
@@ -101,24 +101,24 @@ fn agent_stats_for(view: &StatsView, width: Option<usize>) -> String {
     format!("{table}\n{}", footnote(&view.workforce.usage, width))
 }
 
-/// `wf stats items`: every item that had sessions, in the order of the view.
+/// `wf stats tasks`: every task that had sessions, in the order of the view.
 pub fn task_stats_table(view: &StatsView) -> String {
     task_stats_table_for(view, terminal_width())
 }
 
 fn task_stats_table_for(view: &StatsView, width: Option<usize>) -> String {
-    if view.items.is_empty() {
+    if view.tasks.is_empty() {
         return NOTHING_WORKED_ON.to_string();
     }
     let figures =
-        |figure: fn(&TaskStatsView) -> Figure| column(view.items.iter().map(figure).collect());
+        |figure: fn(&TaskStatsView) -> Figure| column(view.tasks.iter().map(figure).collect());
     let columns = [
-        view.items
+        view.tasks
             .iter()
             .map(|item| {
-                let state = item.item.state;
+                let state = item.task.state;
                 let icon = paint(theme::state(state), state_icon(state));
-                format!("{icon} {}", id_label(item.item.id))
+                format!("{icon} {}", id_label(item.task.id))
             })
             .collect(),
         figures(|item| sessions_figure(item.stats.sessions, &item.stats.usage)),
@@ -131,10 +131,10 @@ fn task_stats_table_for(view: &StatsView, width: Option<usize>) -> String {
         figures(|item| tokens_figure(&item.stats.usage)),
         figures(|item| cost_figure(&item.stats.usage)),
     ];
-    let titles = view.items.iter().map(|item| item.item.title.clone());
+    let titles = view.tasks.iter().map(|item| item.task.title.clone());
     let table = figures_table(
         &[
-            "ITEM",
+            "TASK",
             "SESSIONS",
             "SUBMISSIONS",
             "CHANGE\nREQUESTS",
@@ -154,7 +154,7 @@ fn task_stats_table_for(view: &StatsView, width: Option<usize>) -> String {
 enum TextColumn {
     /// The names of agents, which keep their end: the owner before it is often the same.
     First(Vec<String>),
-    /// The titles of items, which keep their start.
+    /// The titles of tasks, which keep their start.
     Last(Vec<String>),
 }
 
@@ -441,7 +441,7 @@ fn bold(text: impl std::fmt::Display) -> String {
     paint(theme::text_bold(), text)
 }
 
-/// `43 done · 33m start to done · $3.39 an item · 1 done item of unknown cost`.
+/// `43 done · 33m start to done · $3.39 a task · 1 done task of unknown cost`.
 fn week_summary(stats: &ProjectStats) -> String {
     let done = crate::text::count(stats.done_lately as u64);
     let done = match stats.done_lately {
@@ -455,17 +455,17 @@ fn week_summary(stats: &ProjectStats) -> String {
     }
     for (currency, micros) in &stats.median_done_cost {
         let cost = bold(cost(*micros, currency));
-        parts.push(format!("{cost} {}", dimmed("an item")));
+        parts.push(format!("{cost} {}", dimmed("a task")));
     }
     if stats.done_cost_unknown > 0 {
-        let items = count(stats.done_cost_unknown, "done item", "done items");
+        let items = count(stats.done_cost_unknown, "done task", "done tasks");
         parts.push(dimmed(&format!("{items} of unknown cost")));
     }
     parts.join(&dimmed(" · "))
 }
 
-/// `2 of 110 attempts failed · 21 of 98 done items sent back this week`. `None` when no attempt
-/// ended and no item was done in it.
+/// `2 of 110 attempts failed · 21 of 98 done tasks sent back this week`. `None` when no attempt
+/// ended and no task was done in it.
 fn quality_summary(stats: &ProjectStats) -> Option<String> {
     let mut parts = Vec::new();
     if stats.attempts_lately > 0 {
@@ -478,7 +478,7 @@ fn quality_summary(stats: &ProjectStats) -> Option<String> {
     }
     if stats.done_lately > 0 {
         let sent_back = crate::text::count(stats.sent_back_lately as u64);
-        let done = count(stats.done_lately, "done item", "done items");
+        let done = count(stats.done_lately, "done task", "done tasks");
         parts.push(format!(
             "{} {}",
             bold(sent_back),
@@ -711,8 +711,8 @@ fn agent_lines(view: &StatsView, width: Option<usize>) -> Vec<String> {
     lines(&names, AgentBars::None)
 }
 
-/// `this week: 5 done`, `3h05m start to done`, `$3.10 estimated a done item`, `1 done item of
-/// unknown cost`, `2 of 9 attempts failed` and `1 of 5 done items sent back`, leaving out what
+/// `this week: 5 done`, `3h05m start to done`, `$3.10 estimated a done task`, `1 done task of
+/// unknown cost`, `2 of 9 attempts failed` and `1 of 5 done tasks sent back`, leaving out what
 /// there is nothing to say about.
 pub fn this_week(stats: &ProjectStats) -> Vec<String> {
     let mut parts = vec![format!(
@@ -723,12 +723,12 @@ pub fn this_week(stats: &ProjectStats) -> Vec<String> {
         parts.push(format!("{} start to done", crate::text::duration(lead)));
     }
     for (currency, micros) in &stats.median_done_cost {
-        parts.push(format!("{} estimated a done item", cost(*micros, currency)));
+        parts.push(format!("{} estimated a done task", cost(*micros, currency)));
     }
     if stats.done_cost_unknown > 0 {
         parts.push(format!(
             "{} of unknown cost",
-            count(stats.done_cost_unknown, "done item", "done items")
+            count(stats.done_cost_unknown, "done task", "done tasks")
         ));
     }
     if stats.attempts_lately > 0 {
@@ -742,7 +742,7 @@ pub fn this_week(stats: &ProjectStats) -> Vec<String> {
         parts.push(format!(
             "{} of {} sent back",
             crate::text::count(stats.sent_back_lately as u64),
-            count(stats.done_lately, "done item", "done items")
+            count(stats.done_lately, "done task", "done tasks")
         ));
     }
     parts
@@ -841,12 +841,12 @@ pub fn check_runs(checks: &CheckStats) -> Option<String> {
     Some(parts.join(" · "))
 }
 
-/// `item 2h before its first session · 3h in sessions · 1h waiting on a principal · 20m from
+/// `task 2h before its first session · 3h in sessions · 1h waiting on a principal · 20m from
 /// approval to merge`.
 pub fn task_time(time: &TaskTime) -> String {
     let mut parts = vec![
         format!(
-            "item {} before its first session",
+            "task {} before its first session",
             crate::text::duration(time.before_sessions_ms)
         ),
         format!("{} in sessions", crate::text::duration(time.in_sessions_ms)),
@@ -1089,7 +1089,7 @@ mod tests {
         };
         assert_eq!(
             task_time(&time),
-            "item 2h00m before its first session · 3h00m in sessions · 1h00m waiting on a \
+            "task 2h00m before its first session · 3h00m in sessions · 1h00m waiting on a \
              principal · 20m from approval to merge"
         );
     }
@@ -1153,11 +1153,11 @@ mod tests {
         }
     }
 
-    /// The stats of `agents`, whose sessions used `workforce` together, all on one item.
+    /// The stats of `agents`, whose sessions used `workforce` together, all on one task.
     fn view(workforce: UsageStats, agents: Vec<AgentStatsView>) -> StatsView {
         StatsView {
-            items: vec![TaskStatsView {
-                item: TaskRefView {
+            tasks: vec![TaskStatsView {
+                task: TaskRefView {
                     id: wf_core::id::TaskId::from_bytes([7; 32]),
                     title: "Admission checks the author and the shape of every event".into(),
                     state: wf_core::shown::ShownState::Done,
@@ -1214,8 +1214,8 @@ mod tests {
     fn whole_figures_make_a_summary_without_a_footnote() {
         assert_eq!(
             plain(stats_for(&whole_view(), None)),
-            "  this week   43 done · 33m start to done · $3.39 an item · 1 done item of unknown cost
-  quality     2 of 60 attempts failed · 9 of 43 done items sent back this week
+            "  this week   43 done · 33m start to done · $3.39 a task · 1 done task of unknown cost
+  quality     2 of 60 attempts failed · 9 of 43 done tasks sent back this week
   used        $1,068.28 · 1.1B tokens · 1,200 tool calls, 4 failed
   time        4d 13h  ██████████░░░░░░░░░░░░░░  █ model 1d 20h · ░ tools 2d 17h
   commands    cargo test 2d 17h
@@ -1223,7 +1223,7 @@ mod tests {
   @ada/irene  $801.21 ██████████████████████████ 4d 4h █████░░░░░░░  299 sessions  6 failed
   @ada/betty  $267.07 ████████▋                  9h00m █████░░░░░░░    1 session
 
-  wf stats agents · wf stats items for the full tables
+  wf stats agents · wf stats tasks for the full tables
 "
         );
         assert!(!plain(agent_stats_for(&whole_view(), None)).contains('*'));
@@ -1408,14 +1408,14 @@ mod tests {
         let nothing = StatsView {
             workforce: ProjectStats::default(),
             agents: Vec::new(),
-            items: Vec::new(),
+            tasks: Vec::new(),
         };
         for text in [
             stats_for(&nothing, None),
             agent_stats_for(&nothing, None),
             task_stats_table_for(&nothing, None),
         ] {
-            assert_eq!(text, "no items were worked on\n");
+            assert_eq!(text, "no tasks were worked on\n");
         }
     }
 

@@ -1,6 +1,6 @@
 [package]
 name = "wf-core"
-description = "The event log, items, sessions and policy of workforce, pure and without IO"
+description = "The event log, tasks, bundles, sessions and policy of workforce, pure and without IO"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

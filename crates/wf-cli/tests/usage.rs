@@ -116,8 +116,8 @@ fn what_the_sessions_of_an_item_used_is_summed_over_its_devices_and_says_what_is
     );
 
     let stats = sandbox.json(&["stats"]);
-    assert_eq!(stats["items"][0]["id"], shown["id"], "{stats}");
-    assert_eq!(stats["items"][0]["usage"], *usage);
+    assert_eq!(stats["tasks"][0]["id"], shown["id"], "{stats}");
+    assert_eq!(stats["tasks"][0]["usage"], *usage);
     assert_eq!(
         stats["workforce"]["usage"], *usage,
         "the only item's are all"
@@ -135,10 +135,10 @@ fn what_the_sessions_of_an_item_used_is_summed_over_its_devices_and_says_what_is
 
     assert_eq!(sandbox.json(&["stats", "agents"]), stats["agents"]);
     // Without the item's own time, which goes on while it is open.
-    let items = sandbox.json(&["stats", "items"]);
+    let items = sandbox.json(&["stats", "tasks"]);
     assert_eq!(items.as_array().unwrap().len(), 1, "{items}");
     for part in ["id", "title", "sessions", "submissions", "usage"] {
-        assert_eq!(items[0][part], stats["items"][0][part], "{part}");
+        assert_eq!(items[0][part], stats["tasks"][0][part], "{part}");
     }
 
     let footnote = "* leaves out 2 turns without cost, 1 session not counted yet, model and tools \
@@ -149,7 +149,7 @@ fn what_the_sessions_of_an_item_used_is_summed_over_its_devices_and_says_what_is
         "{text}"
     );
     assert!(text.contains(footnote), "{text}");
-    for (table, row) in [("agents", "@ada/coder"), ("items", "Count the cost")] {
+    for (table, row) in [("agents", "@ada/coder"), ("tasks", "Count the cost")] {
         let text = sandbox.run(&["stats", table]);
         let row = text.lines().find(|line| line.contains(row)).unwrap();
         assert!(row.contains(" $6.12* "), "{text}");
@@ -184,7 +184,7 @@ fn the_median_cost_of_a_done_item_leaves_out_items_whose_cost_is_not_known() {
     assert_eq!(workforce["done_cost_unknown"], 1, "{workforce}");
     let text = sandbox.run(&["stats"]);
     assert!(
-        text.contains("$3.00 an item · 1 done item of unknown cost"),
+        text.contains("$3.00 a task · 1 done task of unknown cost"),
         "{text}"
     );
 }
