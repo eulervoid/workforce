@@ -14,6 +14,7 @@ pub mod encoding;
 mod error_chain;
 pub mod event;
 mod fold;
+pub mod fork;
 pub mod graph;
 pub mod history;
 pub mod hlc;

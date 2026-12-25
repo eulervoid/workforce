@@ -1061,10 +1061,10 @@ impl Workspace {
     /// of whoever owns the stores of this machine.
     pub fn create_fork(&mut self, genesis: Event) -> anyhow::Result<()> {
         match &mut self.source {
-            Source::Local(replica, _) => {
+            Source::Local(replica, signer) => {
                 let child = genesis.id().into();
                 let store = RedbStore::open(store_path(&self.data, &child)?)?;
-                Replica::create_fork(store, genesis, &*replica)?;
+                Replica::create_fork(store, genesis, replica, signer, wf_store::now_ms())?;
                 Ok(())
             }
             Source::Daemon { client, .. } => {

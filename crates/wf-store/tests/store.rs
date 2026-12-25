@@ -637,7 +637,14 @@ fn a_fork_is_created_complete_from_the_replica_it_was_made_from() {
     let founder = wf_core::identity::PrincipalSigner::from_bytes(&[1; 32]).unwrap();
     let genesis = fixture.fork(parent.state(), &founder, 90_000);
 
-    let child = Replica::create_fork(open(&child_directory), genesis.clone(), &parent).unwrap();
+    let child = Replica::create_fork(
+        open(&child_directory),
+        genesis.clone(),
+        &parent,
+        &fixture.devices[0],
+        90_001,
+    )
+    .unwrap();
     assert!(!child.state().history_incomplete());
     assert_eq!(
         child.state().event_count(),
@@ -651,6 +658,128 @@ fn a_fork_is_created_complete_from_the_replica_it_was_made_from() {
     assert_eq!(reopened.state().tasks().count(), 20);
 }
 
+/// Where every kind of unfinished work is when its workforce is forked, and what the fork says.
+#[test]
+fn tasks_that_were_worked_on_reviewed_or_merged_go_on_in_a_fork() {
+    use wf_core::id::SessionId;
+    use wf_core::identity::Actor;
+    use wf_core::item::TaskState;
+    use wf_core::review::ReviewStatus;
+    use wf_core::session::{CommitId, Verdict};
+
+    let (parent_directory, child_directory) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let fixture = Fixture::new(1);
+    let mut parent = new_replica(&parent_directory, &fixture);
+    let mut now = 2_000;
+    let mut write = |parent: &mut Replica<RedbStore>, body: EventBody| -> EventId {
+        now += 1;
+        // The daemon moves a task for its sessions.
+        let actor = match &body {
+            EventBody::TaskMoved(_) => Actor::Daemon(fixture.founder.key()),
+            _ => fixture.founder_actor(),
+        };
+        parent
+            .author(&fixture.devices[0], actor, now, body)
+            .unwrap()
+            .id()
+    };
+    let commit = |byte: u8| CommitId::Git(format!("{byte:02x}").repeat(20).parse().unwrap());
+    write(&mut parent, define_agent("coder"));
+
+    // Each at work, then submitted at a commit of its own.
+    let mut submitted = |parent: &mut Replica<RedbStore>, title: &str, byte: u8| -> TaskId {
+        let task: TaskId = write(parent, create_reviewed(title, "manual")).into();
+        let session: SessionId = write(parent, start_session("coder", task)).into();
+        write(parent, moved(task, TaskState::Active));
+        write(parent, moved(task, TaskState::Review));
+        write(parent, submit_session(session, commit(byte)));
+        task
+    };
+    let in_review = submitted(&mut parent, "in review", 1);
+    let approved = submitted(&mut parent, "approved", 2);
+    let landed = submitted(&mut parent, "merged, not moved yet", 3);
+    let sent_back = submitted(&mut parent, "sent back", 4);
+    let again = submitted(&mut parent, "worked on again", 5);
+    write(&mut parent, verdict(approved, commit(2), Verdict::Approve));
+    write(&mut parent, verdict(landed, commit(3), Verdict::Approve));
+    write(&mut parent, merged(landed, commit(3), commit(30)));
+    write(&mut parent, change_request(sent_back, "Add tests"));
+    let changes = verdict(sent_back, commit(4), Verdict::RequestChanges);
+    write(&mut parent, changes);
+    write(&mut parent, change_request(again, "Add tests"));
+    let changes = verdict(again, commit(5), Verdict::RequestChanges);
+    write(&mut parent, changes);
+    write(&mut parent, start_session("coder", again));
+    write(&mut parent, moved(again, TaskState::Active));
+    let started: TaskId = write(&mut parent, create("just started")).into();
+    write(&mut parent, start_session("coder", started));
+    write(&mut parent, moved(started, TaskState::Active));
+    let untouched: TaskId = write(&mut parent, create("not started")).into();
+    let status = parent.state().review_status(approved);
+    assert!(
+        matches!(status, Some(ReviewStatus::Approved { .. })),
+        "{status:?}"
+    );
+
+    let founder = wf_core::identity::PrincipalSigner::from_bytes(&[1; 32]).unwrap();
+    let genesis = fixture.fork(parent.state(), &founder, 90_000);
+    let child = Replica::create_fork(
+        open(&child_directory),
+        genesis,
+        &parent,
+        &fixture.devices[0],
+        90_001,
+    )
+    .unwrap();
+
+    let said = |task: TaskId| -> Vec<String> {
+        let item = child.state().task_including_archived(task).unwrap().item();
+        let comments = item.comments().keys();
+        comments
+            .filter_map(|id| {
+                let event = child.store().event(&EventId::from(*id)).unwrap().unwrap();
+                if event.content.actor == fixture.founder_actor() {
+                    return None;
+                }
+                match event.content.body {
+                    EventBody::Commented(comment) => Some(comment.text),
+                    other => panic!("a comment, not a {}", other.name()),
+                }
+            })
+            .collect()
+    };
+    for (task, to, was, last_commit) in [
+        (in_review, TaskState::Open, "was in review", Some(1)),
+        (approved, TaskState::Open, "was being merged", Some(2)),
+        (landed, TaskState::Done, "was being merged", Some(3)),
+        (sent_back, TaskState::Open, "was open", Some(4)),
+        (again, TaskState::Open, "was being worked on", Some(5)),
+        (started, TaskState::Open, "was being worked on", None),
+    ] {
+        let forked = child.state().task_including_archived(task).unwrap();
+        assert_eq!(forked.state(), to, "{}", forked.title());
+        let said = said(task);
+        let [why] = said.as_slice() else {
+            panic!("one comment says why, not {said:?}");
+        };
+        assert!(why.contains(was), "{why}");
+        match last_commit {
+            Some(byte) => assert!(why.contains(&commit(byte).to_string()), "{why}"),
+            None => assert!(!why.contains("commit"), "{why}"),
+        }
+    }
+    assert!(said(untouched).is_empty(), "nothing happened to it");
+    let ready: Vec<TaskId> = child
+        .state()
+        .ready_items()
+        .iter()
+        .map(|task| task.id())
+        .collect();
+    for task in [in_review, approved, sent_back, again, started, untouched] {
+        assert!(ready.contains(&task), "a session can start on it");
+    }
+}
+
 #[test]
 fn a_fork_cannot_be_created_from_a_replica_that_lacks_its_history() {
     let parent_directory = TempDir::new().unwrap();
@@ -662,7 +791,13 @@ fn a_fork_cannot_be_created_from_a_replica_that_lacks_its_history() {
     let genesis = fixture.fork(parent.state(), &founder, 90_000);
 
     let behind = new_replica(&other_directory, &fixture);
-    let result = Replica::create_fork(open(&child_directory), genesis, &behind);
+    let result = Replica::create_fork(
+        open(&child_directory),
+        genesis,
+        &behind,
+        &fixture.devices[0],
+        90_001,
+    );
     assert!(matches!(
         result,
         Err(wf_store::ForkError::HistoryIncomplete)
@@ -688,7 +823,14 @@ fn forking_a_workforce_with_20k_events_from_a_local_replica_is_fast() {
     let genesis = fixture.fork(parent.state(), &founder, 90_000_000);
 
     let started = std::time::Instant::now();
-    let child = Replica::create_fork(open(&child_directory), genesis, &parent).unwrap();
+    let child = Replica::create_fork(
+        open(&child_directory),
+        genesis,
+        &parent,
+        &fixture.devices[0],
+        90_001,
+    )
+    .unwrap();
     let elapsed = started.elapsed();
     println!(
         "forked {} events in {elapsed:?}",
