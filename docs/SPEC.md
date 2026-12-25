@@ -2487,7 +2487,9 @@ not set up right; it does not prove that the sandbox holds.
   beta features and the shared prompt cache. On macOS a process can read the environment of
   every other process of the principal's but those of Apple's programs. So the script takes the logins
   out of the environment before it starts anything, and hands them to nono in files agents are denied,
-  which are removed before the agent starts. The environment of the daemon stays readable there, and
+  which are removed before the agent starts. They are in one directory in the principal's home, not
+  beside the access file: that of `wf check` is in `/tmp`, which agents may write, and on Linux nono
+  cannot deny a directory in one it allows. The environment of the daemon stays readable there, and
   with it what `[environment] inherit` passes on, so a login belongs under `set`. Every other variable
   the principal passes on is visible to agents.
 * **GPU:** not without `gpu=yes` in the script, which also opens the graphics driver to agents.

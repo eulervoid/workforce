@@ -235,6 +235,9 @@ fn upstream() -> (u16, std::sync::mpsc::Receiver<Vec<String>>) {
     (port, requests)
 }
 
+/// Where the script puts logins for nono, in the home directory.
+const LOGIN_FILES: &str = ".local/state/wf-logins";
+
 fn names_in(directory: &std::path::Path) -> Vec<String> {
     std::fs::read_dir(directory)
         .unwrap()
@@ -306,12 +309,11 @@ fn in_nono_an_agent_sees_a_placeholder_of_its_login_and_the_upstream_gets_the_re
     assert!(nono.contains(hidden), "{nono}");
 
     // It is not left in a file either, in a directory agents cannot read.
-    let (listed, said) = templated.check(
-        "echo \"files: ${WF_SANDBOX_ACCESS%/*}/logins\"; ls \"${WF_SANDBOX_ACCESS%/*}/logins\"",
-    );
-    assert!(!listed, "{said}");
-    let files = said.lines().find_map(|line| line.strip_prefix("files: "));
-    let left = names_in(std::path::Path::new(files.unwrap()));
+    templated.fails(&format!("ls \"$HOME/{LOGIN_FILES}\""));
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+    // Others are of sessions that start on this machine meanwhile.
+    let mut left = names_in(&home.join(LOGIN_FILES));
+    left.retain(|name| name.ends_with(".TEST_LOGIN"));
     assert!(left.is_empty(), "{left:?}");
 
     let answer = templated.passes(
@@ -331,14 +333,15 @@ fn a_login_that_a_killed_nono_left_in_a_file_is_removed_by_the_next_start_and_no
         return;
     };
     let root = templated.wf.root.path().canonicalize().unwrap();
-    let logins = root.join("access/logins");
+    let home = root.join("home");
+    let logins = home.join(LOGIN_FILES);
     std::fs::create_dir_all(&logins).unwrap();
     // No process has this id, and that of the test runs.
     let running = format!("{}.OPENAI_API_KEY", std::process::id());
     for name in ["999999999.OPENAI_API_KEY", &running] {
         std::fs::write(logins.join(name), "real-value").unwrap();
     }
-    let access = root.join("access/session.json");
+    let access = root.join("session.json");
     let told = serde_json::json!({
         "directory": templated.wf.repository.canonicalize().unwrap(),
         "write": [],
@@ -350,6 +353,7 @@ fn a_login_that_a_killed_nono_left_in_a_file_is_removed_by_the_next_start_and_no
     let ran = Command::new(&templated.script)
         .args(["sh", "-c", "echo \"$OPENAI_API_KEY\""])
         .current_dir(&templated.wf.repository)
+        .env("HOME", &home)
         .env("WF_SANDBOX_ACCESS", &access)
         .env("OPENAI_API_KEY", "real-value")
         .output()

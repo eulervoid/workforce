@@ -76,7 +76,10 @@ command -v jq >/dev/null || fail "jq is not installed: https://jqlang.org"
 without_logins() {
   /usr/bin/env -i "PATH=$PATH" "$@"
 }
-login_files="${WF_SANDBOX_ACCESS%/*}/logins"
+# The same for every run, so that each removes what a killed one left. On Linux nono cannot deny a
+# directory in one it allows, such as `/tmp`, where the access file of `wf check` is; nothing that is
+# allowed covers this one. $XDG_STATE_HOME may be a directory agents write.
+login_files="$HOME/.local/state/wf-logins"
 used=
 hosts=
 listed=$(printf '%s' "$logins" | without_logins jq -r '.[] | "\(.host) \(.variable)"') ||

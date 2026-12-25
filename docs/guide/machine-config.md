@@ -287,9 +287,10 @@ They were tried on macOS, with made-up keys and a stand-in for the provider. Wha
   `GOOGLE_GENERATIVE_AI_API_KEY`, for every harness.
 * **Codex starts about 10 seconds later**, as nono refuses its WebSocket and it then goes on over HTTPS.
 
-The script hands nono each login in a file only you can read, in `logins` beside the access file. It is
-gone before the agent starts; if nono is killed in that moment, the next start removes it, and agents
-cannot read it meanwhile.
+The script hands nono each login in a file only you can read, in `~/.local/state/wf-logins`. It is gone
+before the agent starts; if nono is killed in that moment, the next start with a login removes it, and
+agents cannot read it meanwhile. On Linux nono does not start if you allow agents a directory that
+holds this one, such as `~`.
 
 A script written before this keeps giving agents the real value: `wf sandbox init --force` replaces it
 with the new one, so copy what you changed first.
