@@ -230,7 +230,8 @@ impl Daemon {
 
     /// [`Daemon::start_session`] for the principal, who often starts one right after writing the
     /// task: waits for the first fetch of its target from the origin. The dispatcher does not wait,
-    /// as that would hold up other items; it starts the session once the target came.
+    /// as that would hold up other items; it starts the session once the target came. Like the
+    /// dispatcher, it waits until a daemon that just started has caught up with the other devices.
     pub(crate) async fn start_session_by_hand(
         self: &Arc<Self>,
         workforce: WorkforceId,
@@ -239,6 +240,11 @@ impl Daemon {
         item: TaskId,
         role: SessionRole,
     ) -> Result<SessionId, SessionError> {
+        // Else it may start on what another device finished while this daemon was off.
+        tokio::select! {
+            () = loaded.catch_up.until_over() => {}
+            () = self.until_halted() => return Err(SessionError::Halted),
+        }
         match self
             .start_session(workforce, loaded, agent.clone(), item, role.clone())
             .await

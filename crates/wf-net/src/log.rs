@@ -40,6 +40,9 @@ pub trait SyncLog: Send + Sync {
         events: Vec<Event>,
     ) -> impl Future<Output = Result<BatchReceived, LogError>> + Send;
 
+    /// Notes that `device` is there: it is at the other end of a connection just made to sync.
+    fn hear(&self, device: DeviceKey);
+
     /// Whether `device` is bound to a member of this workforce.
     fn is_bound(&self, device: DeviceKey) -> impl Future<Output = Result<bool, LogError>> + Send;
 

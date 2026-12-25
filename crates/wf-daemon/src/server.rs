@@ -387,7 +387,7 @@ async fn call(
                 return reply(Vec::<PeerSync>::new());
             }
             let node = daemon.node().await.map_err(|error| Failure::of(&error))?;
-            let results = sync_all(&node, workforce, peers, Some(daemon.shared_listener())).await;
+            let results = sync_all(&node, workforce, peers).await;
             reply(results)
         }
         Call::Fork(genesis) => {
@@ -415,7 +415,7 @@ async fn call(
                 .map(|device| (device, device.fmt_short()))
                 .collect();
             let node = daemon.node().await.map_err(|error| Failure::of(&error))?;
-            let results = sync_all(&node, workforce, peers, Some(daemon.shared_listener())).await;
+            let results = sync_all(&node, workforce, peers).await;
             reply(results)
         }
         Call::Presence => reply(daemon.presence_now().0),

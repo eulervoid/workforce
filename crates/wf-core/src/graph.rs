@@ -53,6 +53,9 @@ pub enum Blocked {
     },
     #[error("#{} is blocked: a blocker on it is open", .task.short())]
     OpenBlocker { task: TaskId },
+    /// A session does not take up a finished or cancelled task ([`Task::settle_state`]).
+    #[error("#{} is {state}", .task.short())]
+    Finished { task: TaskId, state: TaskState },
     #[error("the {} of #{} was stopped", .role.name(), .task.short())]
     Stopped {
         task: TaskId,
@@ -69,6 +72,10 @@ impl Blocked {
             Self::OpenBlocker { task } => Some(Remedy::run(
                 "answer it",
                 format!("wf comment {} --resolve-blockers", task.short()),
+            )),
+            Self::Finished { task, .. } => Some(Remedy::run(
+                "open it again first",
+                format!("wf task open {}", task.short()),
             )),
             Self::Stopped { task, blocker, .. } => Some(Remedy::run(
                 "let it start again",
@@ -228,10 +235,14 @@ impl State {
             .collect()
     }
 
-    /// Refuses a work session on `task` while a dependency is not done or a blocker on it is open,
+    /// Refuses a work session on `task` once it is done or cancelled, which no session changes, and
+    /// while a dependency is not done or a blocker on it is open,
     /// for a session there would only wait ([`State::session_waits`]). A hold does not refuse it:
     /// a start by hand goes on under a hold, as the principal decides.
     pub fn ensure_unblocked(&self, task: TaskId) -> Result<(), Blocked> {
+        if let Some(state) = self.live_state(task).filter(|state| state.is_terminal()) {
+            return Err(Blocked::Finished { task, state });
+        }
         let unfinished = self.unfinished_dependencies(&self.dependency_graph(), task);
         if !unfinished.is_empty() {
             return Err(Blocked::Dependencies { task, unfinished });

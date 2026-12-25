@@ -731,3 +731,25 @@ fn an_item_needs_a_title_when_created_and_when_edited() {
         Ok(())
     );
 }
+
+#[test]
+fn work_starts_on_a_finished_or_cancelled_task_only_once_it_is_open_again() {
+    let fixture = Fixture::new(1);
+    let mut state = fixture.state();
+    let task: TaskId = fixture
+        .apply(&mut state, 0, 2_000, create("work"))
+        .id()
+        .into();
+    for (at_ms, finished) in [(2_001, TaskState::Done), (2_003, TaskState::Cancelled)] {
+        fixture.apply(&mut state, 0, at_ms, moved(task, finished));
+        assert_eq!(
+            state.ensure_unblocked(task),
+            Err(Blocked::Finished {
+                task,
+                state: finished
+            })
+        );
+        fixture.apply(&mut state, 0, at_ms + 1, moved(task, TaskState::Open));
+        assert_eq!(state.ensure_unblocked(task), Ok(()));
+    }
+}

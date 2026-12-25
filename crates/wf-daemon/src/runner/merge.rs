@@ -908,13 +908,7 @@ impl Daemon {
         };
         let synced = async {
             for _ in 0..2 {
-                sync_all(
-                    &node,
-                    workforce,
-                    devices.clone(),
-                    Some(self.shared_listener()),
-                )
-                .await;
+                sync_all(&node, workforce, devices.clone()).await;
             }
         };
         let _ = tokio::time::timeout(CLAIM_SETTLE, synced).await;

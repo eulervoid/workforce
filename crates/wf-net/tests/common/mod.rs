@@ -68,6 +68,8 @@ impl<S: EventStore + Send> SyncLog for SharedReplica<S> {
         self.lock().receive_batch(events).map_err(LogError::new)
     }
 
+    fn hear(&self, _: DeviceKey) {}
+
     async fn is_bound(&self, device: DeviceKey) -> Result<bool, LogError> {
         Ok(self.lock().state().principal_of(&device).is_some())
     }

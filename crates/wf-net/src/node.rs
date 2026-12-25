@@ -295,6 +295,8 @@ impl<L: SyncLog + Clone + 'static> ProtocolHandler for SyncHandler<L> {
             }
             Err(error) => return Err(close_unreadable(&connection, error)),
         }
+        // Before its events arrive, which may give this device a reason to take its sessions over.
+        log.hear(remote);
         let result = respond(tokio::io::join(&mut recv, &mut send), &log).await;
         match result {
             Ok(_) => {
@@ -828,8 +830,10 @@ impl<L: SyncLog + Clone + 'static> Node<L> {
             .get(&workforce)
             .ok_or(NetError::NotServed(workforce))?;
         let peer: EndpointAddr = peer.into();
-        let name = device_key(peer.id).fmt_short();
+        let device = device_key(peer.id);
+        let name = device.fmt_short();
         let (connection, mut send, mut recv) = self.dial(peer, &name, SYNC_ALPN).await?;
+        log.hear(device);
         let report = initiate(tokio::io::join(&mut recv, &mut send), workforce, &log)
             .await
             .map_err(|source| NetError::Sync {

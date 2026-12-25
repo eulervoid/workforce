@@ -14,7 +14,7 @@ use wf_core::invite::InviteCode;
 use wf_core::name::{AgentName, Handle, Requirement};
 use wf_core::remedy::{Advised, Remedy};
 use wf_core::state::State;
-use wf_daemon::{PeerOutcome, PeerSync, StorageHandle, peers_of, sync_all};
+use wf_daemon::{PeerOutcome, PeerSync, StorageHandle, listen_from_now, peers_of, sync_all};
 use wf_net::{NetError, Network, Node, Route};
 use wf_store::Replica;
 
@@ -30,13 +30,12 @@ pub(crate) async fn sync_devices(
     node: &Arc<Node<StorageHandle>>,
     workforce: wf_core::id::WorkforceId,
     devices: Vec<DeviceKey>,
-    listener: Option<&std::sync::Mutex<wf_core::claims::Listener>>,
 ) -> Vec<PeerSync> {
     let peers = devices
         .into_iter()
         .map(|device| (device, device.fmt_short()))
         .collect();
-    sync_all(node, workforce, peers, listener).await
+    sync_all(node, workforce, peers).await
 }
 
 #[derive(Serialize)]
@@ -155,7 +154,7 @@ pub fn sync(json: bool, workspace: Workspace, args: SyncArgs) -> anyhow::Result<
         .collect();
     // The storage task opens the store again, which only one replica can hold at a time.
     drop(replica);
-    let storage = StorageHandle::open(store, workforce, || None, |_| {})?;
+    let storage = StorageHandle::open(store, workforce, listen_from_now(), || None, |_| {})?;
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -174,7 +173,7 @@ pub fn sync(json: bool, workspace: Workspace, args: SyncArgs) -> anyhow::Result<
                 timestamp_now()
             );
         }
-        let results = sync_all(&node, workforce, peers, None).await;
+        let results = sync_all(&node, workforce, peers).await;
         let events = storage
             .with(|replica| replica.state().event_count())
             .await?;
@@ -473,7 +472,7 @@ fn join_with(
     drop(replica);
     let member_key = member_key(data, code)?;
     let accepted = accept(&member_key, code, device.key())?;
-    let storage = StorageHandle::open(store, code.workforce, || None, |_| {})?;
+    let storage = StorageHandle::open(store, code.workforce, listen_from_now(), || None, |_| {})?;
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
