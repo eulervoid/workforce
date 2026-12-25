@@ -40,6 +40,10 @@ The first release, 0.1. wf runs on macOS and Linux.
   `wf sandbox init nono --force`.
 - Restart the daemon after installing (`wf daemon restart`), and install the same version on all
   machines.
+- `wf --item <id>` is now `wf --open <id>`, `wf log --item <id>` is `wf log <id>`, and `wf stats items`
+  is `wf stats tasks`. In `--json` (schema 18) fields that only ever hold tasks say so: `task` for
+  `item` in sessions and search results, `tasks` for `items` in groups and stats, `ready_tasks` for
+  `ready_items` in the status.
 - Invite codes start with `wfi2`: an open invite from before needs a new code.
 - A log of an older event version has to be signed again:
   [Moving to a new event version](docs/guide/machines.md#moving-to-a-new-event-version).
