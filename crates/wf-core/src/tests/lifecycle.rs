@@ -477,7 +477,7 @@ fn a_stop_leaves_a_blocker_by_the_principal_that_waits_on_them_and_not_on_a_supe
     scene.apply(blocker(task, &note.text));
     let waits_on: Vec<_> = scene
         .state
-        .open_blockers()
+        .standing_blockers()
         .into_iter()
         .map(|blocker| blocker.waits_on)
         .collect();
@@ -499,6 +499,33 @@ fn a_stop_leaves_no_blocker_on_work_that_moved_on() {
         let closing = scene.state.closing(session, &stop(None), None).unwrap();
         assert_eq!(closing.reason, EndReason::Cancelled);
         assert_eq!(closing.note, None, "{state}");
+    }
+}
+
+#[test]
+fn a_stop_of_a_supervisor_leaves_no_blocker_on_a_finished_task() {
+    for (state, leaves_blocker) in [
+        (TaskState::Open, true),
+        (TaskState::Done, false),
+        (TaskState::Cancelled, false),
+    ] {
+        let mut scene = Scene::new();
+        let task = scene.item(create("work"));
+        let started = scene.apply(crate::event::EventBody::SessionStarted(
+            crate::event::SessionStarted {
+                agent: crate::name::AgentName::new("coder").unwrap(),
+                task,
+                role: SessionRole::Supervise,
+            },
+        ));
+        if state != TaskState::Open {
+            scene.apply(moved(task, state));
+        }
+        let closing = scene
+            .state
+            .closing(started.id().into(), &stop(None), None)
+            .unwrap();
+        assert_eq!(closing.note.is_some(), leaves_blocker, "{state}");
     }
 }
 

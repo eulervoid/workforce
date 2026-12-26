@@ -271,7 +271,7 @@ impl State {
                 }
             }
         }
-        for blocker in self.open_blockers() {
+        for blocker in self.standing_blockers() {
             if blocker.waits_on == WaitsOn::Principal(principal) {
                 let Some(crate::item::TaskEntry::Live(item)) = self.task(blocker.item) else {
                     continue;

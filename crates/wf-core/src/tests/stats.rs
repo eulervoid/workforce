@@ -525,3 +525,20 @@ fn the_time_of_sessions_sums_those_whose_count_splits_it() {
     assert_eq!(time.by_kind, tool_time.by_kind);
     assert_eq!(time.by_command, tool_time.by_command);
 }
+
+#[test]
+fn a_blocker_resolved_after_the_task_was_cancelled_waited_until_it_was_cancelled() {
+    let fixture = Fixture::new(1);
+    let mut state = fixture.state();
+    let item = item_id(&fixture.apply(&mut state, 0, 0, create("work")));
+    let question = fixture.apply(&mut state, 0, HOUR, blocker(item, "which crate?"));
+    fixture.apply(&mut state, 0, 2 * HOUR, moved(item, TaskState::Cancelled));
+    fixture.apply(
+        &mut state,
+        0,
+        5 * HOUR,
+        resolving(item, "", &[question.id().into()]),
+    );
+    let time = state.task_stats(item, 9 * HOUR).unwrap().time;
+    assert_eq!(time.waiting_on_principal_ms, HOUR);
+}

@@ -1563,7 +1563,10 @@ mod tests {
         let sent_back = item(&mut state, "Changes requested", TaskState::Review);
         let answered = item(&mut state, "Blocker answered", TaskState::Active);
         let reviewed = item(&mut state, "Changes resolved", TaskState::Review);
+        let cancelled = item(&mut state, "Question dropped", TaskState::Active);
         item(&mut state, "Nothing open", TaskState::Review);
+        apply(&mut state, blocker(cancelled, "Which database?"));
+        apply(&mut state, moved(cancelled, TaskState::Cancelled));
         apply(&mut state, blocker(blocked, "Which database?"));
         apply(&mut state, change_request(sent_back, "Add a test"));
         let question = apply(&mut state, blocker(answered, "Which database?"));
@@ -1600,6 +1603,7 @@ mod tests {
                 ("△", "Changes requested"),
                 ("◎", "Changes resolved"),
                 ("◎", "Nothing open"),
+                ("✗", "Question dropped"),
             ]
         );
     }

@@ -185,7 +185,7 @@ impl State {
                 let crate::item::TaskEntry::Live(live) = self.task(item)? else {
                     return None;
                 };
-                self.open_blockers_of(live)
+                self.standing_blockers_of(live)
                     .into_iter()
                     .filter(|blocker| match blocker.waits_on {
                         WaitsOn::Supervisor | WaitsOn::Agent(_) => true,

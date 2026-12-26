@@ -440,13 +440,6 @@ impl Item {
         open
     }
 
-    /// Whether an open blocker holds up the work on the item.
-    pub fn has_open_blocker(&self) -> bool {
-        self.comments
-            .values()
-            .any(|comment| comment.is_open() && comment.kind == CommentKind::Blocker)
-    }
-
     /// When a principal, any of them, last did something to the item: created, edited, moved,
     /// linked, archived or commented on it, or gave a verdict.
     pub fn principal_touched(&self) -> Option<Hlc> {
@@ -528,6 +521,22 @@ pub struct Task {
 }
 
 impl Task {
+    /// The open blockers that hold the task up, oldest first: none once it is done or cancelled,
+    /// where an answer changes nothing. They stay open, and hold it up again if it is reopened.
+    pub fn standing_blockers(&self) -> Vec<(CommentId, &Comment)> {
+        if self.state().is_terminal() {
+            return Vec::new();
+        }
+        let mut blockers = self.item.open_comments();
+        blockers.retain(|(_, comment)| comment.kind == CommentKind::Blocker);
+        blockers
+    }
+
+    /// Whether a blocker holds up the work on the task ([`Task::standing_blockers`]).
+    pub fn is_held_up(&self) -> bool {
+        !self.standing_blockers().is_empty()
+    }
+
     /// What it shares with every item: title, body, comments, marks.
     pub fn item(&self) -> &Item {
         &self.item

@@ -981,7 +981,8 @@ end counts: while the blocker it names is open, no session starts on the task in
 stopped, for a review in the step of that name, not even by hand (`State::stop_blocker`). `wf comment
 <task> "..." --resolve <blocker>` frees the task, and the next brief has the comment. A stop leaves no
 blocker where nothing would start again: on work that moved on (to draft, review, done or cancelled),
-on a review of a task no longer in review, and on an archived task. Nor does `wf hold --stop`, whose
+on a review of a task no longer in review, on supervision of a done or cancelled task, and on an
+archived task. Nor does `wf hold --stop`, whose
 hold keeps the tasks until `wf resume`.
 
 **Claims.** A session claims what it alone may work on: a work session the task's work, a review
@@ -2183,6 +2184,10 @@ Both stay **open** until a later comment resolves them.
   either answers (a comment resolving the blocker) or escalates (a new blocker mentioning the
   principal that resolves the old one), which ends the session `Supervised`. A blocker that mentions
   an agent gets a supervise session for that agent. Blockers waiting on a principal are in `wf inbox`.
+* A blocker on a task that is done or cancelled waits on no one, as no answer changes anything there: it
+  is not in `wf inbox`, does not mark the task (`⧗`) and gets no supervise session. It stays open all the
+  same (`Task::standing_blockers`): once the task is opened again, the blocker holds it up and waits
+  on whom it did before.
 * Stopping a session leaves a blocker on its task that mentions the principal who stopped it, and
   resolving it lets the task go on (section 9).
 * **Resolving:** any comment can resolve open blockers and change requests of its task, including a

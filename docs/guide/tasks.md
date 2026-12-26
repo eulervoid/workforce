@@ -283,7 +283,8 @@ wf comment k3f7 --resolve-blockers                          # resolve every open
 wf comment k3f7 "Done in 3e8a1c." --resolve-change-requests
 ```
 
-Blockers that wait on you are in `wf inbox` and the dashboard, where `r` answers them.
+Blockers that wait on you are in `wf inbox` and the dashboard, where `r` answers them. Once the task is
+done or cancelled, they wait on no one; open it again, and they are back.
 
 ## Archiving
 

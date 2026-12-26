@@ -40,7 +40,7 @@ fn blockers_and_change_requests_stay_open_until_resolved() {
     let change = comment_id(&fixture.apply(&mut state, 0, 2_002, change_request(task, "empty")));
     fixture.apply(&mut state, 0, 2_003, comment(task, "a remark"));
     assert_eq!(open(&state, task), [question, change]);
-    assert!(live(&state, task).item().has_open_blocker());
+    assert!(live(&state, task).is_held_up());
 
     let answer = comment_id(&fixture.apply(
         &mut state,
@@ -49,7 +49,7 @@ fn blockers_and_change_requests_stay_open_until_resolved() {
         resolving(task, "humantime", &[question]),
     ));
     assert_eq!(open(&state, task), [change]);
-    assert!(!live(&state, task).item().has_open_blocker());
+    assert!(!live(&state, task).is_held_up());
     let note = &live(&state, task).item().comments()[&question];
     assert_eq!(note.resolved().map(|resolved| resolved.by), Some(answer));
 
@@ -220,7 +220,7 @@ mod supervision {
 
     fn waits_on(state: &State, item: TaskId) -> Vec<WaitsOn> {
         state
-            .open_blockers_of(live(state, item))
+            .standing_blockers_of(live(state, item))
             .into_iter()
             .map(|blocker| blocker.waits_on)
             .collect()
@@ -259,6 +259,26 @@ mod supervision {
             waits_on(&state, task),
             [WaitsOn::Agent(agent(&fixture, "coder"))],
         );
+    }
+
+    #[test]
+    fn no_supervisor_takes_a_blocker_on_a_finished_task_until_it_is_opened_again() {
+        for finished in [TaskState::Done, TaskState::Cancelled] {
+            let (fixture, mut state, task) = with_task();
+            fixture.apply(&mut state, 0, 2_001, define_supervisor("boss"));
+            fixture.apply(&mut state, 0, 2_002, blocker(task, "which crate?"));
+            let boss = agent(&fixture, "boss");
+            assert_eq!(state.supervisable(&boss, &BTreeSet::new()), [task]);
+
+            fixture.apply(&mut state, 0, 2_003, moved(task, finished));
+            assert!(
+                state.supervisable(&boss, &BTreeSet::new()).is_empty(),
+                "{finished}"
+            );
+
+            fixture.apply(&mut state, 0, 2_004, moved(task, TaskState::Open));
+            assert_eq!(state.supervisable(&boss, &BTreeSet::new()), [task]);
+        }
     }
 
     #[test]

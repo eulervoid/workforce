@@ -80,7 +80,7 @@ impl TaskSummary {
 
 /// An open blocker comes first: it waits for an answer before anything else goes on.
 fn waiting(item: &Task, shown: ShownState) -> Option<Waiting> {
-    if item.item().has_open_blocker() {
+    if item.is_held_up() {
         return Some(Waiting::Blocker);
     }
     let changes_open = item

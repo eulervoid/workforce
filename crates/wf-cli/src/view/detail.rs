@@ -919,7 +919,7 @@ fn waiting_views(
                     heading: format!("blocker {}", comment.short()),
                     from: by(comment),
                     waits_on: state
-                        .open_blockers_of(item)
+                        .standing_blockers_of(item)
                         .into_iter()
                         .find(|blocker| blocker.comment == comment)
                         .and_then(|blocker| match blocker.waits_on {

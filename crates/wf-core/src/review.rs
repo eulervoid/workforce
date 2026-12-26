@@ -382,7 +382,7 @@ impl State {
         self.live_tasks()
             .filter(|item| item.state() == TaskState::Review)
             // Such as a check that fails on the target too: it waits until that is resolved.
-            .filter(|item| !item.item().has_open_blocker())
+            .filter(|item| !item.is_held_up())
             .filter_map(|item| {
                 let (Some(commit), submitted) = self.submission(item.id())? else {
                     return None;

@@ -248,7 +248,7 @@ impl State {
             return Err(Blocked::Dependencies { task, unfinished });
         }
         let blocker_open = match self.task(task) {
-            Some(TaskEntry::Live(live)) => live.item().has_open_blocker(),
+            Some(TaskEntry::Live(live)) => live.is_held_up(),
             Some(TaskEntry::Archived(_)) | None => false,
         };
         if blocker_open {
@@ -273,7 +273,7 @@ impl State {
                 Readiness::Held(HeldBy::Bundle(bundle))
             } else if self.workforce_held() {
                 Readiness::Held(HeldBy::Workforce)
-            } else if !unfinished.is_empty() || item.item().has_open_blocker() {
+            } else if !unfinished.is_empty() || item.is_held_up() {
                 Readiness::Blocked
             } else if self.holder(item.id(), &SessionRole::Work).is_some() {
                 Readiness::Claimed

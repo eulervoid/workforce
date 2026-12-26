@@ -427,7 +427,8 @@ impl State {
             }
             let resolved = comment
                 .resolved()
-                .map_or(end_ms, |resolved| resolved.stamp.hlc.wall_ms());
+                .map_or(end_ms, |resolved| resolved.stamp.hlc.wall_ms())
+                .min(end_ms);
             waiting.push((comment.at.wall_ms(), resolved));
         }
         // A principal's review waits from what made it the principal's turn: the submission, or

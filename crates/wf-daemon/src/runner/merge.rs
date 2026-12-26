@@ -412,7 +412,7 @@ impl Daemon {
             return Ok(());
         }
         // The submission's checks, or anyone, left a blocker for the principal: it waits for them.
-        if live.item().has_open_blocker() {
+        if live.is_held_up() {
             return Ok(());
         }
         let principal = self.principal_of_device(&state)?;

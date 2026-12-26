@@ -90,5 +90,5 @@ fn main() {
     time("dispatchable", 5, || {
         state.dispatchable(device, &agent, &Default::default())
     });
-    time("open blockers", 5, || state.open_blockers());
+    time("standing blockers", 5, || state.standing_blockers());
 }

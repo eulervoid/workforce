@@ -2,6 +2,7 @@
 //! on them.
 
 use crate::event::{BundleChange, Change, Event, EventBody};
+use crate::graph::Readiness;
 use crate::id::{BundleId, CommentId, HashId, ItemId, SessionId, TaskId};
 use crate::identity::{Actor, PrincipalKey};
 use crate::inbox::{InboxKind, Unread, Waiting};
@@ -512,4 +513,29 @@ fn a_line_of_the_inbox_says_by_itself_what_waits_and_what_to_do() {
             "2 sessions did not finish (last: the last one ended); comment with what to do differently, or `wf session start {item}`"
         )
     );
+}
+
+#[test]
+fn a_blocker_on_a_finished_task_waits_on_no_one_until_the_task_is_opened_again() {
+    for finished in [TaskState::Done, TaskState::Cancelled] {
+        let mut scene = Scene::new();
+        let task = scene.item(create("work"));
+        let question = CommentId::from(scene.by_ada(blocker(task, "which crate?")).id());
+        let waits = [(task, Waiting::Blocker { comment: question })];
+        assert_eq!(scene.waiting(scene.ada()), waits);
+
+        scene.by_ada(moved(task, finished));
+        assert_eq!(scene.waiting(scene.ada()), [], "{finished}");
+
+        scene.by_ada(moved(task, TaskState::Open));
+        assert_eq!(scene.waiting(scene.ada()), waits, "{finished}");
+        let Some(TaskEntry::Live(live)) = scene.state.task(task) else {
+            panic!("the task is live");
+        };
+        assert_eq!(
+            scene.state.readiness(&scene.state.dependency_graph(), live),
+            Some(Readiness::Blocked),
+            "{finished}"
+        );
+    }
 }

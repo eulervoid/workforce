@@ -443,7 +443,8 @@ impl State {
 
     /// Whether another session could start on what `session` claims once it ends, as far as the
     /// state of its item says: not on work that was moved on, such as to done or back to draft,
-    /// nor on a review of an item that is in review no more.
+    /// nor on a review of an item that is in review no more, nor on the blockers of one that is done
+    /// or cancelled.
     fn may_start_again(&self, session: &Session) -> bool {
         match (session.role(), self.live_state(session.task())) {
             (_, None) => false,
@@ -454,7 +455,8 @@ impl State {
                 }
             },
             (SessionRole::Review { .. }, Some(state)) => state == TaskState::Review,
-            (SessionRole::Supervise | SessionRole::Diagnose, Some(_)) => true,
+            (SessionRole::Supervise, Some(state)) => !state.is_terminal(),
+            (SessionRole::Diagnose, Some(_)) => true,
         }
     }
 
@@ -918,12 +920,12 @@ impl State {
         })
     }
 
-    /// Whether `session` is a live work session whose item has an open blocker, so that it
+    /// Whether `session` is a live work session whose item is held up by a blocker, so that it
     /// parks after its turn until the blocker is resolved. Sessions in other roles act on an item all the same.
     pub fn waits_on_blocker(&self, session: SessionId) -> bool {
         self.live_work_of(session)
             .is_some_and(|item| match self.task(item) {
-                Some(TaskEntry::Live(live)) => live.item().has_open_blocker(),
+                Some(TaskEntry::Live(live)) => live.is_held_up(),
                 Some(TaskEntry::Archived(_)) | None => false,
             })
     }
