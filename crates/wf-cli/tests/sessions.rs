@@ -1117,15 +1117,8 @@ sh \"$WF_BIN\" work submit --note done --message \"$(printf 'Count to two\\n\\nO
     assert!(diff.contains("+one") && diff.contains("+two"), "{diff}");
 }
 
-/// Its work waits for its review, so nothing is opened at the origin.
-#[tokio::test(flavor = "multi_thread")]
-async fn work_for_a_pull_request_that_does_not_name_its_task_needs_what_it_says() {
-    let script = "\
-sh echo one > one.txt && git add one.txt && git commit -q -m \"count\"
-sh \"$WF_BIN\" work submit --note done > \"$XDG_DATA_HOME/refused\" 2>&1
-sh \"$WF_BIN\" work submit --note done --message \"Count to one\"
-";
-    let world = World::new(script).await;
+/// Sets merge mode `origin` with keys of `[merge]`, and a bare copy of the repository as the origin.
+fn origin_policy(world: &World, merge: &str) {
     let origin = world.wf.root.path().join("origin.git");
     git_in(
         world.wf.root.path(),
@@ -1140,13 +1133,25 @@ sh \"$WF_BIN\" work submit --note done --message \"Count to one\"
     let source = world.wf.run(&["policy", "show"]).replace(
         "mode = \"local\"\n",
         &format!(
-            "mode = \"origin\"\nrepository = \"{}\"\ntask_reference = \"omitted\"\n",
+            "mode = \"origin\"\nrepository = \"{}\"\n{merge}",
             origin.display()
         ),
     );
     let policy = world.wf.root.path().join("origin-policy.toml");
     std::fs::write(&policy, source).unwrap();
     world.wf.run(&["policy", "apply", policy.to_str().unwrap()]);
+}
+
+/// Its work waits for its review, so nothing is opened at the origin.
+#[tokio::test(flavor = "multi_thread")]
+async fn work_for_a_pull_request_that_does_not_name_its_task_needs_what_it_says() {
+    let script = "\
+sh echo one > one.txt && git add one.txt && git commit -q -m \"count\"
+sh \"$WF_BIN\" work submit --note done > \"$XDG_DATA_HOME/refused\" 2>&1
+sh \"$WF_BIN\" work submit --note done --message \"Count to one\"
+";
+    let world = World::new(script).await;
+    origin_policy(&world, "task_reference = \"omitted\"\n");
     let item = world.wf.add(&["--title", "Counting", "--review", "manual"]);
     start_session(&world, &item);
     assert_eq!(world.ended_session().await["status"], "submitted");
@@ -1162,6 +1167,121 @@ sh \"$WF_BIN\" work submit --note done --message \"Count to one\"
         }),
         "{item}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn commits_that_land_as_they_are_need_the_trailer_of_their_task() {
+    commits_need_the_trailer(MergedBy::Daemon).await;
+}
+
+/// Its work waits for its review, so nothing is opened at the origin.
+#[tokio::test(flavor = "multi_thread")]
+async fn commits_for_a_pull_request_that_land_as_they_are_need_the_trailer_of_their_task() {
+    commits_need_the_trailer(MergedBy::Origin).await;
+}
+
+/// The agent runs the command the refusal names, as it is written there, and submits again.
+async fn commits_need_the_trailer(merged_by: MergedBy) {
+    let script = "\
+sh echo one > one.txt && git add one.txt && git commit -q -m \"add one\" -m \"Fixes: 12\"
+sh echo two > two.txt && git add two.txt && git commit -q -m \"add two\" --trailer \"Task: #{item}\"
+sh git commit -q --allow-empty -m \"say why\"
+sh \"$WF_BIN\" work submit > \"$XDG_DATA_HOME/refused\" 2>&1
+sh eval \"$(tr '`' '\\n' < \"$XDG_DATA_HOME/refused\" | grep '^git -c trailer')\" > \"$XDG_DATA_HOME/rebased\" 2>&1
+wf work submit
+";
+    let world = World::new(script).await;
+    let keys = "landing = \"commits\"\ntask_reference = \"trailer\"\n";
+    let review = match merged_by {
+        MergedBy::Daemon => {
+            history_policy(&world, keys, "agent");
+            "none"
+        }
+        MergedBy::Origin => {
+            origin_policy(&world, keys);
+            "manual"
+        }
+    };
+    let base = main_of(&world);
+    let item = world
+        .wf
+        .add(&["--title", "Count to two", "--review", review]);
+    start_session(&world, &item);
+    let session = world.ended_session().await;
+    assert_eq!(session["status"], "submitted", "{session}");
+
+    let trailer = format!("Task: #{}", short(&item));
+    let refused = std::fs::read_to_string(world.wf.data.join("refused")).unwrap();
+    for told in ["add one: lacks", "say why: lacks", &trailer] {
+        assert!(refused.contains(told), "{told}: {refused}");
+    }
+    assert!(!refused.contains("add two"), "it has it: {refused}");
+
+    let submitted = session["commit"].as_str().unwrap();
+    let range = format!("{base}..{submitted}");
+    let format = "--format=%an|%B%x00";
+    let written = git_in(&world.bare(), &["log", "--reverse", format, &range]);
+    let written: Vec<&str> = written.split('\0').map(str::trim).collect();
+    assert_eq!(
+        written,
+        [
+            format!("@ada/coder|add one\n\nFixes: 12\n{trailer}"),
+            format!("@ada/coder|add two\n\n{trailer}"),
+            format!("@ada/coder|say why\n\n{trailer}"),
+            String::new(),
+        ]
+    );
+    match merged_by {
+        MergedBy::Daemon => {
+            world
+                .wait("the merge", |world| world.item(&item)["state"] == "done")
+                .await;
+            assert_eq!(main_of(&world), submitted, "as they are");
+        }
+        MergedBy::Origin => assert_eq!(world.item(&item)["state"], "review"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_daemon_writes_the_trailer_into_a_merge_and_asks_nothing_of_the_agent() {
+    let landed = landed_with_a_trailer("merge", "").await;
+    assert_eq!(
+        landed,
+        [
+            "@ada/coder|@ada/coder|wip",
+            "Test|Test|Merge: Count to one\n\nTask: #ID"
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_daemon_writes_the_trailer_into_a_squashed_commit_and_asks_nothing_of_the_agent() {
+    let landed = landed_with_a_trailer("squash", " --message \"Count\"").await;
+    assert_eq!(landed, ["@ada/coder|Test|Count\n\nTask: #ID"]);
+}
+
+/// What lands of one commit without a trailer, submitted with `message`, with `ID` for the task.
+async fn landed_with_a_trailer(landing: &str, message: &str) -> Vec<String> {
+    let script = format!(
+        "\
+sh echo one > one.txt && git add one.txt && git commit -q -m wip
+sh \"$WF_BIN\" work submit --note done{message}
+"
+    );
+    let world = World::new(&script).await;
+    let keys = format!("landing = \"{landing}\"\ntask_reference = \"trailer\"\n");
+    history_policy(&world, &keys, "agent");
+    let base = main_of(&world);
+    let item = world.wf.add(&["--title", "Count to one"]);
+    start_session(&world, &item);
+    assert_eq!(world.ended_session().await["status"], "submitted");
+    world
+        .wait("the merge", |world| world.item(&item)["state"] == "done")
+        .await;
+    landed_since(&world, &base)
+        .into_iter()
+        .map(|commit| commit.replace(short(&item), "ID"))
+        .collect()
 }
 
 #[tokio::test(flavor = "multi_thread")]
