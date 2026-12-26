@@ -301,7 +301,7 @@ independent of each other, and the first value is the default:
 |---|---|---|
 | `[commits] attribution` | `"agent"`, `"principal"` | the name on commits: the agent's, or yours from the git config |
 | `[merge] landing` | `"merge"`, `"commits"`, `"squash"` | what `main` gets: a merge commit, the agent's commits as they are, or one commit |
-| `[merge] task_reference` | `"included"`, `"omitted"` | whether the history names the task |
+| `[merge] task_reference` | `"included"`, `"omitted"`, `"trailer"` | whether and where the history names the task |
 
 ```toml
 [merge]
@@ -321,6 +321,15 @@ attribution = "principal"
   the commit ends in the line `Task: #k3f7ab`.
 * With `"omitted"` a merge commit is `Merge: Parse durations`, and references in the title of the task
   are left out.
+* With `"trailer"` the task is always in a trailer at the end of the message, `Task: #k3f7ab`, and
+  never in the subject, so `git log --grep "Task: #k3f7ab"` finds the work however it lands:
+
+  | `landing` | What names the task |
+  |---|---|
+  | `"merge"` | the merge commit, `Merge: Parse durations`, ends in the trailer |
+  | `"squash"` | the one commit ends in the trailer, as with `"included"` |
+  | `"commits"` | every commit ends in the trailer, which the agent writes |
+
 * With `"principal"` merges cannot be signed with the device key, which names a device of the
   workforce: `wf policy apply` refuses the combination with `merge_signing = "device"`, and a machine
   configured so merges nothing until you change it, which `wf inbox` says.
@@ -328,7 +337,9 @@ attribution = "principal"
 The brief tells agents what to leave out of commit messages, code and comments. A submission is
 refused, with the commits, while a commit message still has it: a reference to a task or a comment
 of the workforce, an agent's name, or the `Co-Authored-By` line a harness adds. `#123` of your issue
-tracker is fine. In mode `"origin"` that holds too, and pull requests follow the three keys: see
+tracker is fine. With `task_reference = "trailer"` and `landing = "commits"` the brief gives agents the
+trailer to write, and a submission is refused while a commit lacks it, with the git command that adds
+it. In mode `"origin"` that holds too, and pull requests follow the three keys: see
 [What a pull request shows](origin.md#what-a-pull-request-shows). What landed before you changed the
 policy stays as it is, and so does work that was submitted before. To have others see nothing of wf at
 all, see [Working without a trace](without-a-trace.md).

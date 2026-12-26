@@ -101,6 +101,8 @@ The keys for [what the history shows](policy.md#what-the-history-shows) hold for
   `parse-durations-3fa94c`. The agent writes the title and text when it submits (`wf work submit
   --message "..."`, the first line is the title), and a submission without them is refused. They are a
   comment on the task, so you read them when you review.
+* With `[merge] task_reference = "trailer"` the title is that of the task without its id, and the text
+  ends in the line `Task: #k3f7ab`. The branch is `wf/<task>`, as by default.
 * With `[commits] attribution = "principal"` no agent is named in the title, the body or the line that
   says who approved.
 * With `[merge] landing = "squash"` the branch has one commit, with the message the agent wrote.
