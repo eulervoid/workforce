@@ -104,7 +104,8 @@ fn dependency_list(unfinished: &[UnfinishedDependency]) -> String {
 /// What an open item is waiting for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Readiness {
-    /// Every dependency is done and no session works on the item.
+    /// Every dependency is done, no session works on the item, and some agent meets its
+    /// requirements.
     Ready,
     /// Every dependency is done, and a live session holds the item.
     Claimed,
@@ -114,6 +115,8 @@ pub enum Readiness {
     /// Nothing starts a session on the item until what holds it changes; no dependency was
     /// cancelled.
     Held(HeldBy),
+    /// It would be ready, but no agent meets its requirements ([`State::unmet_requirements`]).
+    Unstaffed,
     /// Some dependency was cancelled, so waiting will not free the item; someone has to act.
     Stranded,
 }
@@ -135,6 +138,7 @@ impl Readiness {
             Readiness::Claimed => "claimed",
             Readiness::Blocked => "blocked",
             Readiness::Held(_) => "held",
+            Readiness::Unstaffed => "unstaffed",
             Readiness::Stranded => "stranded",
         }
     }
@@ -277,6 +281,8 @@ impl State {
                 Readiness::Blocked
             } else if self.holder(item.id(), &SessionRole::Work).is_some() {
                 Readiness::Claimed
+            } else if self.unmet_requirements(item).is_some() {
+                Readiness::Unstaffed
             } else {
                 Readiness::Ready
             },
@@ -284,7 +290,8 @@ impl State {
     }
 
     /// `ready(i) ⇔ cat(i) = open ∧ every dependency is done ∧ no open blocker on i ∧ no live
-    /// session holds i ∧ i's bundle, if any, is open ∧ no workforce hold stands`.
+    /// session holds i ∧ i's bundle, if any, is open ∧ no workforce hold stands ∧ some agent meets
+    /// the requirements of i`.
     pub fn is_ready(&self, graph: &DependencyGraph, item: &Task) -> bool {
         self.readiness(graph, item) == Some(Readiness::Ready)
     }

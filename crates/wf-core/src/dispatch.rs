@@ -3,11 +3,12 @@
 
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
+use std::fmt;
 
 use crate::autonomy::StartMode;
 use crate::crdt::Lww;
 use crate::event::DeviceProfile;
-use crate::graph::DependencyGraph;
+use crate::graph::{DependencyGraph, Readiness};
 use crate::id::SessionId;
 use crate::identity::{AgentId, DeviceKey};
 use crate::item::{Task, TaskState};
@@ -26,6 +27,42 @@ pub enum Progress {
     /// after a merge conflict.
     Started,
     NeverStarted,
+}
+
+/// Why no agent can take a task: what it requires that no agent with the `work` role offers on a
+/// device that hosts it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UnmetRequirements {
+    /// Those no agent offers; at least one.
+    Missing(BTreeSet<Requirement>),
+    /// Everything the task requires: some agent offers each, and none offers all.
+    NeverTogether(BTreeSet<Requirement>),
+}
+
+/// `no agent offers gpu or rust`, `no agent offers gpu and rust together`.
+impl fmt::Display for UnmetRequirements {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Self::Missing(requirements) => {
+                write!(formatter, "no agent offers {}", list(requirements, "or"))
+            }
+            Self::NeverTogether(requirements) => write!(
+                formatter,
+                "no agent offers {} together",
+                list(requirements, "and")
+            ),
+        }
+    }
+}
+
+/// `gpu, os:linux and rust`, with `conjunction` before the last.
+fn list(requirements: &BTreeSet<Requirement>, conjunction: &str) -> String {
+    let mut names: Vec<String> = requirements.iter().map(ToString::to_string).collect();
+    match names.pop() {
+        Some(last) if !names.is_empty() => format!("{} {conjunction} {last}", names.join(", ")),
+        Some(only) => only,
+        None => String::new(),
+    }
 }
 
 impl State {
@@ -90,6 +127,50 @@ impl State {
             offered.extend(profile.hardware_requirements());
         }
         offered
+    }
+
+    /// What each agent `counts` accepts offers on each device that hosts it.
+    pub(crate) fn offers(
+        &self,
+        counts: impl Fn(&AgentDefinition) -> bool,
+    ) -> Vec<BTreeSet<Requirement>> {
+        self.agents()
+            .filter(|(_, definition)| counts(definition))
+            .flat_map(|(id, definition)| {
+                self.devices()
+                    .filter(move |device| {
+                        device.principal == id.principal
+                            && device
+                                .profile
+                                .is_some_and(|profile| profile.agents.contains_key(&id.name))
+                    })
+                    .map(move |device| self.offered(device.device, definition))
+            })
+            .collect()
+    }
+
+    /// What keeps every agent from taking `item`: `None` when one with the `work` role meets all
+    /// its requirements on a device that hosts it, or it has none. Agents the principal starts by
+    /// hand count, and so do busy and offline devices, for those only take waiting.
+    pub fn unmet_requirements(&self, item: &Task) -> Option<UnmetRequirements> {
+        let required: BTreeSet<Requirement> = item.requires().values().cloned().collect();
+        if required.is_empty() {
+            return None;
+        }
+        let offers = self.offers(|definition| definition.roles.contains(AgentRole::Work));
+        if offers.iter().any(|offered| required.is_subset(offered)) {
+            return None;
+        }
+        let missing: BTreeSet<Requirement> = required
+            .iter()
+            .filter(|need| !offers.iter().any(|offered| offered.contains(*need)))
+            .cloned()
+            .collect();
+        Some(if missing.is_empty() {
+            UnmetRequirements::NeverTogether(required)
+        } else {
+            UnmetRequirements::Missing(missing)
+        })
     }
 
     /// How far the work on `item` got.
@@ -163,12 +244,14 @@ impl State {
 
         let graph = self.dependency_graph();
         let mut dispatchable: Vec<&Task> = self
-            .ready_tasks()
-            .into_iter()
-            .chain(
-                self.live_tasks()
-                    .filter(|item| self.ready_to_take_over(&graph, item, expired)),
-            )
+            .live_tasks()
+            .filter(|item| {
+                // An unstaffed task too: `device` may not host `agent` yet, and could if it did.
+                matches!(
+                    self.readiness(&graph, item),
+                    Some(Readiness::Ready | Readiness::Unstaffed)
+                ) || self.ready_to_take_over(&graph, item, expired)
+            })
             .filter(|item| item.requires().values().all(|need| offered.contains(need)))
             .filter(|item| {
                 self.recovery(item.id(), &SessionRole::Work)

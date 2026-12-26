@@ -27,7 +27,7 @@ use wf_core::usage::Usage;
 
 use super::item::{TaskSummary, summary};
 use super::session::session_label;
-use super::status::unstaffed_steps;
+use super::status::{staffing_advice, unstaffed_steps};
 use super::{ActorKind, ActorView, actor_view, mention_view, set_change, timestamp};
 
 #[derive(Serialize)]
@@ -1049,6 +1049,22 @@ pub fn task_detail(
             "stranded: a dependency was cancelled; `wf task link --remove-depends-on` frees it"
                 .to_string(),
         );
+    }
+    if let Some(readiness) = state.readiness(graph, item)
+        && let Some(unmet) = state.unmet_requirements(item)
+    {
+        let unstaffed = match readiness {
+            Readiness::Unstaffed => "unstaffed: ",
+            Readiness::Ready
+            | Readiness::Claimed
+            | Readiness::Blocked
+            | Readiness::Held(_)
+            | Readiness::Stranded => "",
+        };
+        flags.push(format!(
+            "{unstaffed}{unmet}; {}",
+            staffing_advice(item.id())
+        ));
     }
     if let Some((_, steps)) = state
         .unstaffed_reviews()

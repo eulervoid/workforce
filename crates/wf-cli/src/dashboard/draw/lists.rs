@@ -1001,6 +1001,7 @@ fn annotations(app: &App, item: &TaskSummary) -> Vec<Span<'static>> {
     match item.readiness {
         Some(Readiness::Blocked) => annotations.push("blocked".to_owned()),
         Some(Readiness::Held(held_by)) => annotations.push(held(held_by, item)),
+        Some(Readiness::Unstaffed) => annotations.push("unstaffed".to_owned()),
         Some(Readiness::Stranded) => annotations.push("stranded".to_owned()),
         Some(Readiness::Ready | Readiness::Claimed) | None => {}
     }

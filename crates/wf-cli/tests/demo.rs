@@ -3178,3 +3178,57 @@ fn status_says_when_origin_mode_has_no_usable_gh_on_this_machine() {
     std::fs::write(wf.bin.join("gh-token"), "gho_token\n").unwrap();
     assert_eq!(gh_flags(&wf), Vec::<String>::new());
 }
+
+/// The ids `wf task list` with `filter` lists.
+fn listed(wf: &Sandbox, filter: &str) -> Vec<String> {
+    wf.json(&["task", "list", filter])
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|task| task["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn a_task_no_agent_can_take_is_listed_shown_and_flagged_as_unstaffed() {
+    let wf = Sandbox::new();
+    wf.run(&["init", "--name", "demo"]);
+    let plain = wf.add(&["--title", "Plain"]);
+    let task = wf.add(&["--title", "Train", "--requires", "gpu"]);
+
+    assert_eq!(listed(&wf, "--unstaffed"), [task.as_str()]);
+    assert_eq!(listed(&wf, "--ready"), [plain.as_str()]);
+    let rows = wf.run(&["task", "list"]);
+    let row = rows.lines().find(|line| line.contains("Train")).unwrap();
+    assert!(row.contains("(open · unstaffed)"), "{row}");
+    let groups = wf.json(&["task", "list", "--group-by", "readiness"]);
+    assert_eq!(groups[1]["group"], "unstaffed");
+    assert_eq!(groups[1]["tasks"][0]["readiness"], "unstaffed");
+    let status = wf.run(&["status"]);
+    assert!(
+        status.contains("\"Train\" is unstaffed: no agent offers gpu; "),
+        "{status}"
+    );
+
+    let shows = |readiness: &str, flag: &str| {
+        let shown = wf.json(&["task", "show", &task]);
+        assert_eq!(shown["readiness"], readiness);
+        let flags = shown["flags"].as_array().unwrap();
+        assert!(
+            flags
+                .iter()
+                .any(|shown| shown.as_str().unwrap().starts_with(flag)),
+            "{shown}"
+        );
+    };
+    shows("unstaffed", "unstaffed: no agent offers gpu; ");
+    // Blocked, held or stranded, it keeps that readiness and still says what nobody offers.
+    wf.run(&["task", "link", &task, "--depends-on", &plain]);
+    shows("blocked", "no agent offers gpu; ");
+    assert!(listed(&wf, "--unstaffed").is_empty());
+    wf.run(&["hold"]);
+    shows("held", "no agent offers gpu; ");
+    wf.run(&["resume"]);
+    wf.run(&["task", "cancel", &plain]);
+    shows("stranded", "no agent offers gpu; ");
+}

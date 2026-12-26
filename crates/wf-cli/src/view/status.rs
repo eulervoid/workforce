@@ -9,6 +9,7 @@ use wf_core::autonomy::StartMode;
 use wf_core::brief::speaker;
 use wf_core::claims::Presence;
 use wf_core::commits::{AwaitedCommit, Fetching, Naming};
+use wf_core::dispatch::UnmetRequirements;
 use wf_core::graph::{DependencyGraph, Readiness};
 use wf_core::id::{BundleId, HashId, TaskId};
 use wf_core::identity::{Actor, AgentId, DeviceKey};
@@ -133,6 +134,12 @@ pub enum Flag {
         item: TaskId,
         title: String,
     },
+    /// A task that would be ready, but that no agent can take.
+    Unstaffed {
+        item: TaskId,
+        title: String,
+        unmet: UnmetRequirements,
+    },
     /// A task that is not finished, in a bundle that is: nothing starts it.
     InFinishedBundle {
         item: TaskId,
@@ -209,6 +216,32 @@ pub enum GhProblem {
     },
 }
 
+/// The commands that get a task staffed: an agent or this machine offers more, or the task requires
+/// less. What an agent or a machine offers is replaced as a whole, so none of them is filled in.
+fn staffing_commands(task: TaskId) -> Vec<String> {
+    vec![
+        "wf agent edit <name>".to_string(),
+        "wf device edit --hardware …".to_string(),
+        format!("wf task edit {}", task.short()),
+    ]
+}
+
+/// What to do about requirements nobody meets, with [`staffing_commands`].
+pub fn staffing_advice(task: TaskId) -> String {
+    format!(
+        "change what is offered or required with {}",
+        in_backticks(&staffing_commands(task))
+    )
+}
+
+fn in_backticks(commands: &[String]) -> String {
+    commands
+        .iter()
+        .map(|command| format!("`{command}`"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// What a flag or a task says the review waits for: the named steps, or just an agent step.
 pub fn unstaffed_steps(steps: &[ReviewStepName]) -> String {
     match steps {
@@ -270,6 +303,7 @@ impl Flag {
     pub fn heading(&self) -> &'static str {
         match self {
             Flag::Stranded { .. } => "stranded",
+            Flag::Unstaffed { .. } => "unstaffed",
             Flag::InFinishedBundle { .. } => "in a finished bundle",
             Flag::UnstaffedReview { .. } => "review no agent can take",
             Flag::AgentWithoutDevice { .. } => "agent no device hosts",
@@ -293,6 +327,9 @@ impl Flag {
                 "#{} \"{title}\" is stranded: a dependency was cancelled",
                 item.short()
             ),
+            Flag::Unstaffed { item, title, unmet } => {
+                format!("#{} \"{title}\" is unstaffed: {unmet}", item.short())
+            }
             Flag::InFinishedBundle {
                 item,
                 title,
@@ -374,33 +411,36 @@ impl Flag {
         }
     }
 
-    /// The command that fixes it, where there is one.
-    pub fn command(&self) -> Option<String> {
+    /// The commands that fix it, any one of them; none where no command does.
+    pub fn commands(&self) -> Vec<String> {
         match self {
+            Flag::Unstaffed { item, .. } => staffing_commands(*item),
             Flag::AgentWithoutDevice { agent } => agent
                 .own()
-                .map(|name| format!("wf device edit --agent {name}=1")),
+                .map(|name| format!("wf device edit --agent {name}=1"))
+                .into_iter()
+                .collect(),
             Flag::UnreadablePolicy { .. } | Flag::UnknownPolicyKeys { .. } => {
-                Some("wf policy edit".to_string())
+                vec!["wf policy edit".to_string()]
             }
-            Flag::InviteUsedTwice { .. } => Some("wf fork --exclude".to_string()),
-            Flag::Fork { to, .. } => Some(format!("wf fork accept {to}")),
+            Flag::InviteUsedTwice { .. } => vec!["wf fork --exclude".to_string()],
+            Flag::Fork { to, .. } => vec![format!("wf fork accept {to}")],
             Flag::InFinishedBundle { item, .. } => {
-                Some(format!("wf task edit {} --no-bundle", item.short()))
+                vec![format!("wf task edit {} --no-bundle", item.short())]
             }
             Flag::GhUnusable {
                 problem: GhProblem::NotLoggedIn,
-            } => Some("gh auth login".to_string()),
+            } => vec!["gh auth login".to_string()],
             Flag::GhUnusable {
                 problem: GhProblem::Missing | GhProblem::Failed { .. },
-            } => None,
-            Flag::Stranded { .. }
+            }
+            | Flag::Stranded { .. }
             | Flag::UnstaffedReview { .. }
             | Flag::RefusedEvents { .. }
             | Flag::IgnoredDependency { .. }
             | Flag::ForkWithoutYou { .. }
             | Flag::UntestedNono { .. }
-            | Flag::Equivocation { .. } => None,
+            | Flag::Equivocation { .. } => Vec::new(),
         }
     }
 
@@ -408,6 +448,7 @@ impl Flag {
     pub fn item(&self) -> Option<TaskId> {
         match self {
             Flag::Stranded { item, .. }
+            | Flag::Unstaffed { item, .. }
             | Flag::InFinishedBundle { item, .. }
             | Flag::UnstaffedReview { item, .. }
             | Flag::IgnoredDependency { from: item, .. } => Some(*item),
@@ -425,23 +466,28 @@ impl Flag {
     }
 }
 
-/// The line `wf status` prints: what is wrong, then how the command fixes it.
+/// The line `wf status` prints: what is wrong, then how the commands fix it.
 impl fmt::Display for Flag {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         let what = self.what();
-        let Some(command) = self.command() else {
+        let commands = self.commands();
+        if commands.is_empty() {
             return write!(formatter, "{what}");
-        };
+        }
+        let commands = in_backticks(&commands);
         match self {
-            Flag::UnreadablePolicy { .. } => write!(formatter, "{what} with `{command}`"),
+            Flag::UnreadablePolicy { .. } => write!(formatter, "{what} with {commands}"),
             Flag::UnknownPolicyKeys { .. } => write!(
                 formatter,
-                "{what}; update wf if a newer one set the policy, or remove what it does not read with `{command}`"
+                "{what}; update wf if a newer one set the policy, or remove what it does not read with {commands}"
             ),
-            Flag::InviteUsedTwice { .. } => write!(formatter, "{what}; `{command}` removes one"),
-            Flag::Fork { .. } => write!(formatter, "{what}; `{command}` follows it"),
+            Flag::Unstaffed { item, .. } => {
+                write!(formatter, "{what}; {}", staffing_advice(*item))
+            }
+            Flag::InviteUsedTwice { .. } => write!(formatter, "{what}; {commands} removes one"),
+            Flag::Fork { .. } => write!(formatter, "{what}; {commands} follows it"),
             Flag::InFinishedBundle { .. } => {
-                write!(formatter, "{what}; finish or cancel it, or `{command}`")
+                write!(formatter, "{what}; finish or cancel it, or {commands}")
             }
             Flag::AgentWithoutDevice { .. }
             | Flag::Stranded { .. }
@@ -451,7 +497,7 @@ impl fmt::Display for Flag {
             | Flag::ForkWithoutYou { .. }
             | Flag::Equivocation { .. }
             | Flag::UntestedNono { .. }
-            | Flag::GhUnusable { .. } => write!(formatter, "{what}; `{command}`"),
+            | Flag::GhUnusable { .. } => write!(formatter, "{what}; {commands}"),
         }
     }
 }
@@ -959,11 +1005,25 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
                     | ShownState::Done
                     | ShownState::Cancelled => {}
                 }
-                if state.readiness(graph, item) == Some(Readiness::Stranded) {
-                    flagged.push(Flag::Stranded {
+                match state.readiness(graph, item) {
+                    Some(Readiness::Stranded) => flagged.push(Flag::Stranded {
                         item: item.id(),
                         title: item.title().to_string(),
-                    });
+                    }),
+                    Some(Readiness::Unstaffed) => flagged.push(Flag::Unstaffed {
+                        item: item.id(),
+                        title: item.title().to_string(),
+                        unmet: state
+                            .unmet_requirements(item)
+                            .expect("an unstaffed task has requirements nobody meets"),
+                    }),
+                    Some(
+                        Readiness::Ready
+                        | Readiness::Claimed
+                        | Readiness::Blocked
+                        | Readiness::Held(_),
+                    )
+                    | None => {}
                 }
                 if let Some(bundle) = state.bundle_of(item)
                     && bundle.state().is_terminal()
@@ -1343,6 +1403,29 @@ mod tests {
             },
         );
         view.flagged.iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn an_unstaffed_task_is_flagged_with_what_is_missing_and_the_commands_that_help() {
+        let fixture = Fixture::new(1);
+        let mut state = fixture.state();
+        fixture.apply(&mut state, 0, 2_000, agent(StartMode::Manual));
+        fixture.apply(&mut state, 0, 2_001, hosting_coder());
+        let task = TaskId::from(fixture.apply(&mut state, 0, 2_002, create("train")).id());
+        assert_eq!(flagged(&fixture, &state), Vec::<String>::new());
+        let gpu = Requirement::new("gpu").unwrap();
+        let requires = edit(task, Change::Requires(SetChange::Add(gpu)));
+        fixture.apply(&mut state, 0, 2_003, requires);
+        let id = task.short();
+        assert_eq!(
+            flagged(&fixture, &state),
+            [format!(
+                "#{id} \"train\" is unstaffed: no agent offers gpu; change what is offered or \
+                 required with `wf agent edit <name>`, `wf device edit --hardware …`, `wf task edit {id}`"
+            )]
+        );
+        fixture.apply(&mut state, 0, 2_004, hosting("laptop", "gpu", &["coder"]));
+        assert_eq!(flagged(&fixture, &state), Vec::<String>::new());
     }
 
     #[test]

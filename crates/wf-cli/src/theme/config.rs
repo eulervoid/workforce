@@ -130,6 +130,8 @@ pub struct ReadinessThemeConfig {
     #[serde(default, deserialize_with = "optional_style")]
     pub blocked: Option<Style>,
     #[serde(default, deserialize_with = "optional_style")]
+    pub unstaffed: Option<Style>,
+    #[serde(default, deserialize_with = "optional_style")]
     pub stranded: Option<Style>,
 }
 
