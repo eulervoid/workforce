@@ -196,7 +196,7 @@ impl State {
             && claimants.all(|claimant| expired.contains(&claimant.id()));
         item.state() == TaskState::Active
             && held_only_by_expired
-            && !item.item().has_open_blocker()
+            && !item.is_held_up()
             && self.unfinished_dependencies(graph, item.id()).is_empty()
     }
 }

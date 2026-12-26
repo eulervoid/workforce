@@ -918,12 +918,12 @@ impl State {
         })
     }
 
-    /// Whether `session` is a live work session whose item has an open blocker, so that it
+    /// Whether `session` is a live work session whose item is held up by a blocker, so that it
     /// parks after its turn until the blocker is resolved. Sessions in other roles act on an item all the same.
     pub fn waits_on_blocker(&self, session: SessionId) -> bool {
         self.live_work_of(session)
             .is_some_and(|item| match self.task(item) {
-                Some(TaskEntry::Live(live)) => live.item().has_open_blocker(),
+                Some(TaskEntry::Live(live)) => live.is_held_up(),
                 Some(TaskEntry::Archived(_)) | None => false,
             })
     }

@@ -477,7 +477,7 @@ fn a_stop_leaves_a_blocker_by_the_principal_that_waits_on_them_and_not_on_a_supe
     scene.apply(blocker(task, &note.text));
     let waits_on: Vec<_> = scene
         .state
-        .open_blockers()
+        .standing_blockers()
         .into_iter()
         .map(|blocker| blocker.waits_on)
         .collect();

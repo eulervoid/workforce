@@ -21,9 +21,9 @@ pub enum WaitsOn {
     Principal(PrincipalKey),
 }
 
-/// An open blocker of an item and who it waits on.
+/// A blocker that holds up a task ([`Task::standing_blockers`]) and who it waits on.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OpenBlocker {
+pub struct StandingBlocker {
     pub item: TaskId,
     pub comment: CommentId,
     pub waits_on: WaitsOn,
@@ -49,19 +49,19 @@ impl State {
         }
     }
 
-    /// The open blockers of every live item, oldest first within an item.
-    pub fn open_blockers(&self) -> Vec<OpenBlocker> {
+    /// The blockers that hold up the live tasks, oldest first within a task.
+    pub fn standing_blockers(&self) -> Vec<StandingBlocker> {
         self.live_tasks()
-            .flat_map(|item| self.open_blockers_of(item))
+            .flat_map(|item| self.standing_blockers_of(item))
             .collect()
     }
 
-    pub fn open_blockers_of(&self, item: &Task) -> Vec<OpenBlocker> {
-        item.item()
-            .open_comments()
+    /// The blockers that hold up `item`, oldest first, and who each waits on: none once it is done
+    /// or cancelled.
+    pub fn standing_blockers_of(&self, item: &Task) -> Vec<StandingBlocker> {
+        item.standing_blockers()
             .into_iter()
-            .filter(|(_, comment)| comment.kind == crate::event::CommentKind::Blocker)
-            .map(|(id, comment)| OpenBlocker {
+            .map(|(id, comment)| StandingBlocker {
                 item: item.id(),
                 comment: id,
                 waits_on: self.waits_on(comment),
@@ -71,7 +71,7 @@ impl State {
 
     /// Whether `agent` may answer `blocker`: it waits on a supervisor and the agent is one, or on
     /// the agent itself, whatever its roles.
-    pub fn answers(&self, agent: &AgentId, blocker: &OpenBlocker) -> bool {
+    pub fn answers(&self, agent: &AgentId, blocker: &StandingBlocker) -> bool {
         match &blocker.waits_on {
             WaitsOn::Supervisor => self
                 .agent(&agent.name, agent.principal)
@@ -89,7 +89,7 @@ impl State {
         let mut items: Vec<(crate::hlc::Hlc, TaskId)> = Vec::new();
         for item in self.live_tasks() {
             let Some(oldest) = self
-                .open_blockers_of(item)
+                .standing_blockers_of(item)
                 .into_iter()
                 .filter(|blocker| self.answers(agent, blocker))
                 .filter_map(|blocker| item.item().comments().get(&blocker.comment).map(|c| c.at))

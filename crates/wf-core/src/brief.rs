@@ -94,7 +94,7 @@ impl Brief {
             }),
             SessionRole::Supervise => {
                 let blockers = state
-                    .open_blockers_of(item)
+                    .standing_blockers_of(item)
                     .into_iter()
                     .filter(|blocker| state.answers(agent, blocker))
                     .map(|blocker| OpenComment {
