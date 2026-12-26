@@ -34,6 +34,9 @@ The first release, 0.1. wf runs on macOS and Linux.
 - **The task in a commit trailer**: with `[merge] task_reference = "trailer"` the history names the task
   in `Task: #<task>` at the end of the message, never in the subject, however work lands:
   [policy.md](docs/guide/policy.md#what-the-history-shows).
+- **Unstaffed tasks**: an open task that requires what no agent offers reads `unstaffed` instead of
+  `ready`, and `wf task show`, `wf status` and the dashboard say what is missing:
+  [tasks.md](docs/guide/tasks.md#dependencies).
 
 ### If you ran wf before 0.1
 

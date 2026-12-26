@@ -132,6 +132,14 @@ An open task is **ready** when all its dependencies are done and no blocker is o
 **blocked** while some are not, and **stranded** when a dependency was cancelled: then someone has
 to remove the dependency or cancel the task.
 
+A task that would be ready is **unstaffed** when it requires something that no agent offers, such as
+`gpu` in a workforce without such a machine. What counts is one agent with the role `work` that meets all of
+`--requires` on one machine that runs it, with its capabilities and the machine's hardware; an agent
+you start by hand counts, and so does a machine that is busy or offline. `wf task show` says what is
+missing (`no agent offers gpu`), also while the task is blocked, held or stranded. The task is ready again
+once an agent has the capability (`wf agent edit`), a machine the hardware
+(`wf device edit --hardware`), or the task no longer requires it (`wf task edit`).
+
 ## Finding tasks
 
 ```sh
@@ -139,6 +147,7 @@ wf task list                     # the live tasks
 wf task list --ready             # what can be worked on now
 wf task list --ready --for ada   # what agent ada would be given on this machine
 wf task list --blocked           # waiting on dependencies; --stranded: a dependency was cancelled
+wf task list --unstaffed         # ready but for a requirement that no agent offers
 wf task list --held              # kept from starting by a hold on the workforce or their bundle
 wf task list --state draft,open --label parser --group-by priority
 wf task list --state review      # what waits for a verdict; merging: approved, not merged yet
