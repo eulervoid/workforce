@@ -2,9 +2,14 @@ use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
 use crate::autonomy::{Autonomy, StartMode};
-use crate::event::{AgentDefined, DeviceProfile, EventBody, TaskCreated};
+use crate::crdt::SetChange;
+use crate::dispatch::UnmetRequirements;
+use crate::event::{AgentDefined, Change, DeviceProfile, EventBody, TaskCreated};
+use crate::graph::{HeldBy, Readiness};
+use crate::hold::HoldScope;
 use crate::id::TaskId;
 use crate::identity::AgentId;
+use crate::item::TaskState;
 use crate::name::{AgentName, HarnessName, Requirement};
 use crate::recovery::Recovery;
 use crate::session::{AgentRole, EndReason, MachineFault, SessionRole, Verdict};
@@ -99,6 +104,179 @@ impl Scene {
             .map(|item| item.title().to_string())
             .collect()
     }
+
+    fn task(&self, id: TaskId) -> &crate::item::Task {
+        self.state.task_including_archived(id).unwrap()
+    }
+
+    fn readiness(&self, id: TaskId) -> Option<Readiness> {
+        self.state
+            .readiness(&self.state.dependency_graph(), self.task(id))
+    }
+
+    /// What `wf` says nobody meets of the requirements of the task.
+    fn unmet(&self, id: TaskId) -> Option<String> {
+        self.state
+            .unmet_requirements(self.task(id))
+            .as_ref()
+            .map(UnmetRequirements::to_string)
+    }
+}
+
+fn worker(name: &str, capabilities: &[&str]) -> EventBody {
+    agent(name, &[AgentRole::Work], capabilities, StartMode::Auto)
+}
+
+#[test]
+fn a_task_is_unstaffed_until_an_agent_or_a_device_offers_what_it_requires() {
+    let mut scene = Scene::new();
+    let task: TaskId = scene.apply(task_requiring("train", &["gpu"])).id().into();
+    let plain: TaskId = scene.apply(create("plain")).id().into();
+    assert_eq!(scene.readiness(task), Some(Readiness::Unstaffed));
+    assert_eq!(scene.unmet(task).unwrap(), "no agent offers gpu");
+    assert_eq!(
+        scene.readiness(plain),
+        Some(Readiness::Ready),
+        "nothing required, also without agents"
+    );
+    let ready: Vec<TaskId> = scene.state.ready_tasks().iter().map(|t| t.id()).collect();
+    assert_eq!(ready, [plain]);
+
+    // The hardware of the device, only with an agent on it.
+    scene.apply(profile("gpu", &[], 1));
+    assert_eq!(scene.readiness(task), Some(Readiness::Unstaffed));
+    scene.apply(worker("coder", &[]));
+    scene.apply(profile("gpu", &[("coder", 1)], 1));
+    assert_eq!(scene.readiness(task), Some(Readiness::Ready));
+    assert_eq!(scene.unmet(task), None);
+    scene.apply(profile("", &[("coder", 1)], 1));
+    assert_eq!(scene.readiness(task), Some(Readiness::Unstaffed));
+
+    // A capability of the agent.
+    scene.apply(worker("coder", &["gpu"]));
+    assert_eq!(scene.readiness(task), Some(Readiness::Ready));
+    scene.apply(worker("coder", &[]));
+    assert_eq!(scene.readiness(task), Some(Readiness::Unstaffed));
+
+    let gpu = Requirement::new("gpu").unwrap();
+    let removal = scene.task(task).requires().removal(&gpu);
+    scene.apply(edit(task, Change::Requires(removal)));
+    assert_eq!(scene.readiness(task), Some(Readiness::Ready));
+    scene.apply(edit(task, Change::Requires(SetChange::Add(gpu))));
+    assert_eq!(scene.readiness(task), Some(Readiness::Unstaffed));
+}
+
+#[test]
+fn only_hosted_agents_with_the_work_role_staff_a_task_and_manual_or_busy_ones_do_too() {
+    let mut scene = Scene::new();
+    let task: TaskId = scene.apply(task_requiring("port", &["rust"])).id().into();
+    scene.apply(worker("coder", &["rust"]));
+    assert_eq!(
+        scene.readiness(task),
+        Some(Readiness::Unstaffed),
+        "no device hosts it"
+    );
+    // A device that does not host it yet could take the task with it, which `wf status` advises.
+    assert_eq!(scene.offered(), ["port"]);
+
+    scene.apply(profile("", &[("coder", 1)], 1));
+    assert_eq!(scene.readiness(task), Some(Readiness::Ready));
+    scene.apply(agent(
+        "coder",
+        &[AgentRole::Review],
+        &["rust"],
+        StartMode::Auto,
+    ));
+    assert_eq!(
+        scene.readiness(task),
+        Some(Readiness::Unstaffed),
+        "without the work role"
+    );
+    scene.apply(agent(
+        "coder",
+        &[AgentRole::Work],
+        &["rust"],
+        StartMode::Manual,
+    ));
+    assert_eq!(scene.readiness(task), Some(Readiness::Ready), "manual");
+
+    let other: TaskId = scene.apply(create("other")).id().into();
+    scene.apply(start_session("coder", other));
+    assert!(
+        !scene.state.has_free_slot(scene.device(), &scene.coder),
+        "the only slot is taken"
+    );
+    assert_eq!(scene.readiness(task), Some(Readiness::Ready), "busy");
+}
+
+#[test]
+fn requirements_met_only_by_different_agents_or_devices_are_not_met() {
+    let mut scene = Scene::new();
+    scene.fixture = Fixture::new(2);
+    scene.state = scene.fixture.state();
+    let task: TaskId = scene
+        .apply(task_requiring("both", &["rust", "gpu"]))
+        .id()
+        .into();
+    assert_eq!(scene.unmet(task).unwrap(), "no agent offers gpu or rust");
+    scene.apply(worker("coder", &["rust"]));
+    scene.apply(worker("trainer", &["gpu"]));
+    scene.apply(profile("", &[("coder", 1)], 1));
+    assert_eq!(
+        scene.unmet(task).unwrap(),
+        "no agent offers gpu",
+        "only what is missing is named"
+    );
+    scene.apply(profile("", &[("coder", 1), ("trainer", 1)], 2));
+    assert_eq!(scene.readiness(task), Some(Readiness::Unstaffed));
+    assert_eq!(
+        scene.unmet(task).unwrap(),
+        "no agent offers gpu and rust together"
+    );
+
+    // Another device has the gpu, but does not host the agent that has the rest.
+    scene.clock += 1;
+    let gpu_box = |agents| profile("gpu", agents, 1);
+    let (clock, fixture) = (scene.clock, &scene.fixture);
+    fixture.apply(&mut scene.state, 1, clock, gpu_box(&[("trainer", 1)]));
+    assert_eq!(scene.readiness(task), Some(Readiness::Unstaffed));
+    fixture.apply(&mut scene.state, 1, clock + 1, gpu_box(&[("coder", 1)]));
+    assert_eq!(scene.readiness(task), Some(Readiness::Ready));
+}
+
+#[test]
+fn unstaffed_takes_the_place_of_ready_only() {
+    let mut scene = Scene::new();
+    scene.apply(worker("coder", &[]));
+    let task: TaskId = scene.apply(task_requiring("train", &["gpu"])).id().into();
+    let unmet = Some("no agent offers gpu".to_string());
+    assert_eq!(scene.readiness(task), Some(Readiness::Unstaffed));
+
+    // Started by hand, it is claimed.
+    let session = scene.apply(start_session("coder", task)).id().into();
+    assert_eq!(scene.readiness(task), Some(Readiness::Claimed));
+    assert_eq!(scene.unmet(task), unmet);
+    scene.apply(end_session(session, EndReason::Released));
+    assert_eq!(scene.readiness(task), Some(Readiness::Unstaffed));
+
+    let first: TaskId = scene.apply(create("first")).id().into();
+    scene.apply(depends_on(task, first));
+    assert_eq!(scene.readiness(task), Some(Readiness::Blocked));
+    assert_eq!(scene.unmet(task), unmet);
+
+    scene.apply(place_hold(HoldScope::Workforce));
+    assert_eq!(
+        scene.readiness(task),
+        Some(Readiness::Held(HeldBy::Workforce))
+    );
+    assert_eq!(scene.unmet(task), unmet);
+
+    scene.apply(moved(first, TaskState::Cancelled));
+    assert_eq!(scene.readiness(task), Some(Readiness::Stranded));
+    assert_eq!(scene.unmet(task), unmet);
+
+    scene.apply(moved(task, TaskState::Draft));
+    assert_eq!(scene.readiness(task), None, "only open tasks have one");
 }
 
 #[test]

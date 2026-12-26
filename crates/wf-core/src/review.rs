@@ -10,7 +10,7 @@ use crate::id::{HashId, SessionId, TaskId};
 use crate::identity::{Actor, AgentId, DeviceKey};
 use crate::inbox::Stale;
 use crate::item::{Review, Task, TaskEntry, TaskState};
-use crate::name::{Requirement, ReviewStepName};
+use crate::name::ReviewStepName;
 use crate::policy::ReviewStep;
 use crate::remedy::Remedy;
 use crate::session::{AgentRole, CommitId, Outcome, Session, SessionRole, Verdict};
@@ -436,24 +436,10 @@ impl State {
     /// Items that wait for a review step by an agent that no hosted agent the dispatcher starts for
     /// reviews has the capabilities for, with the names of those steps; steps without a name are not listed.
     pub fn unstaffed_reviews(&self) -> Vec<(TaskId, Vec<ReviewStepName>)> {
-        // What each agent that starts by itself offers on each device that hosts it.
-        let staff: Vec<BTreeSet<Requirement>> = self
-            .agents()
-            .filter(|(_, definition)| {
-                definition.autonomy.start == crate::autonomy::StartMode::Auto
-                    && definition.roles.contains(AgentRole::Review)
-            })
-            .flat_map(|(id, definition)| {
-                self.devices()
-                    .filter(move |device| {
-                        device.principal == id.principal
-                            && device
-                                .profile
-                                .is_some_and(|profile| profile.agents.contains_key(&id.name))
-                    })
-                    .map(move |device| self.offered(device.device, definition))
-            })
-            .collect();
+        let staff = self.offers(|definition| {
+            definition.autonomy.start == crate::autonomy::StartMode::Auto
+                && definition.roles.contains(AgentRole::Review)
+        });
         self.live_tasks()
             .filter(|item| item.state() == TaskState::Review)
             .filter_map(|item| {

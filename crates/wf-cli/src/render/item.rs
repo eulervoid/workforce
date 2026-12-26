@@ -35,12 +35,14 @@ fn readiness_icon(readiness: Readiness) -> &'static str {
         Readiness::Claimed => "◐",
         Readiness::Blocked => "⊘",
         Readiness::Held(_) => "⏸",
+        Readiness::Unstaffed => "∅",
         Readiness::Stranded => "⚠",
     }
 }
 
 /// The icon of an item: its state's icon, or one for what it waits on: `⧗` an open blocker, `△`
-/// open change requests in review, `!` a merge that fails, `⚠` a cancelled dependency.
+/// open change requests in review, `!` a merge that fails, `∅` requirements no agent
+/// meets, `⚠` a cancelled dependency.
 pub fn item_icon(
     state: ShownState,
     readiness: Option<Readiness>,
@@ -50,7 +52,9 @@ pub fn item_icon(
         (Some(Waiting::Blocker), _) => "⧗",
         (Some(Waiting::ChangeRequests), _) => "△",
         (Some(Waiting::CannotMerge), _) => "!",
-        (None, Some(Readiness::Stranded)) => "⚠",
+        (None, Some(readiness @ (Readiness::Unstaffed | Readiness::Stranded))) => {
+            readiness_icon(readiness)
+        }
         (
             None,
             Some(Readiness::Ready | Readiness::Claimed | Readiness::Blocked | Readiness::Held(_))
@@ -68,7 +72,9 @@ pub fn item_icon_style(
     match (waiting, readiness) {
         (Some(Waiting::Blocker), _) => theme::attention(),
         (Some(Waiting::ChangeRequests | Waiting::CannotMerge), _) => theme::warning(),
-        (None, Some(Readiness::Stranded)) => theme::readiness(Readiness::Stranded),
+        (None, Some(readiness @ (Readiness::Unstaffed | Readiness::Stranded))) => {
+            theme::readiness(readiness)
+        }
         (
             None,
             Some(Readiness::Ready | Readiness::Claimed | Readiness::Blocked | Readiness::Held(_))
@@ -150,7 +156,13 @@ pub(crate) fn bundle_state_icon(state: BundleState) -> &'static str {
 const ITEM_COLUMNS: [&str; 5] = ["TASK (STATE)", "PRIORITY", "TITLE", "STEPS", "BLOCKING"];
 
 fn item_row(item: &TaskSummary) -> [String; 5] {
-    let suffix = if item.archived { " · archived" } else { "" };
+    let suffix = if item.archived {
+        " · archived"
+    } else if item.readiness == Some(Readiness::Unstaffed) {
+        " · unstaffed"
+    } else {
+        ""
+    };
     let priority = item.priority.map_or_else(
         || paint(theme::text_dimmed(), "-"),
         |priority| paint(theme::priority(priority), priority),
@@ -848,10 +860,10 @@ pub fn machine_notice_for(title: &str, paragraphs: Vec<String>, width: Option<us
 }
 
 /// A flag of `wf status` alone, in the notice box of an item: its heading, what is wrong, and the
-/// command that fixes it on a line of its own.
+/// commands that fix it, each on a line of its own.
 pub fn flag_detail_for(flag: &Flag, width: Option<usize>) -> String {
     let mut paragraphs = vec![flag.what()];
-    paragraphs.extend(flag.command().map(|command| format!("`{command}`")));
+    paragraphs.extend(flag.commands().iter().map(|command| format!("`{command}`")));
     notice_box(
         vec![Notice::plain(flag.heading(), paragraphs)],
         width,

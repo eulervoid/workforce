@@ -10,6 +10,7 @@ use crate::theme;
 use crate::view::{TaskGroup, TaskSummary, Waiting};
 use ratatui::crossterm::event::KeyCode;
 use ratatui::style::{Color, Modifier, Style};
+use wf_core::graph::Readiness;
 use wf_core::id::{HashId, SessionId, TaskId};
 use wf_core::item::{Priority, TaskState};
 use wf_core::name::AgentName;
@@ -25,6 +26,35 @@ fn an_empty_list_says_no_items_match_only_while_it_is_filtered() {
     press(&mut app, KeyCode::Char('F'));
     let shown = screen(&mut app, 60, 14);
     assert!(shown.contains("no tasks match"), "{shown}");
+}
+
+#[test]
+fn an_unstaffed_task_says_so_in_its_row_and_has_a_readiness_filter() {
+    let mut app = app();
+    app.resize(100, 24);
+    press(&mut app, KeyCode::Char('2'));
+    let mut snapshot = with_items();
+    snapshot.items[0].tasks[0].readiness = Some(Readiness::Unstaffed);
+    app.refresh(snapshot);
+    let row = |app: &mut App| {
+        screen(app, 100, 24)
+            .lines()
+            .find(|line| line.contains("Dashboard"))
+            .map(str::to_owned)
+    };
+    let shown = row(&mut app).unwrap();
+    assert!(
+        shown.contains('∅') && shown.contains("unstaffed"),
+        "{shown}"
+    );
+    press(&mut app, KeyCode::Char('F'));
+    assert_eq!(row(&mut app), None, "not among the ready ones");
+    press(&mut app, KeyCode::Char('F'));
+    press(&mut app, KeyCode::Char('F'));
+    assert!(row(&mut app).is_some());
+    let shown = screen(&mut app, 100, 24);
+    assert!(shown.contains("only unstaffed"), "{shown}");
+    assert!(!shown.contains("Session subscription"), "{shown}");
 }
 
 #[test]
@@ -51,6 +81,7 @@ fn the_items_tab_lists_items_by_state_and_filters_them() {
     insta::assert_snapshot!("items", screen(&mut app, 60, 14));
     press(&mut app, KeyCode::Char('F'));
     assert_eq!(app.task_groups().len(), 1, "only the ready item");
+    press(&mut app, KeyCode::Char('F'));
     press(&mut app, KeyCode::Char('F'));
     press(&mut app, KeyCode::Char('F'));
     press(&mut app, KeyCode::Char('F'));
@@ -657,6 +688,7 @@ fn marks_stay_on_their_items_across_a_refresh_and_go_with_an_item_that_leaves_th
     // it is listed again.
     press(&mut app, KeyCode::Char('F'));
     assert_eq!(marked(&app), [dashboard]);
+    press(&mut app, KeyCode::Char('F'));
     press(&mut app, KeyCode::Char('F'));
     press(&mut app, KeyCode::Char('F'));
     press(&mut app, KeyCode::Char('F'));

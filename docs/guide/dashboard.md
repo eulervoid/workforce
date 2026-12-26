@@ -75,7 +75,7 @@ Piped, plain `wf` prints the help instead; `wf log --follow` prints the event st
   browser.
 * **Waiting for commits**: commits the log names that have not arrived from another machine yet; what
   needs them starts once they have.
-* **Needs attention**: the flags of `wf status`, such as stranded tasks.
+* **Needs attention**: the flags of `wf status`, such as stranded and unstaffed tasks.
 * **Devices**: with several machines, when each was last heard from, and `gone` once its lease ran out.
 
 **The Tasks tab** groups the live tasks by state, bundle or priority, and sorts them by priority,
@@ -199,7 +199,7 @@ session that is open.
 | `A` | archive the task, once it is done or cancelled; the footer says that `wf task unarchive` brings it back |
 | `i` | on a session or a diff: open its task |
 | `f` | on a session: the full transcript, without the abridged tool output |
-| `o` / `O` / `F` / `/` | on the Tasks tab: grouping, order, readiness filter (ready, blocked, stranded), search the tasks as you type: every word in the title, or the start of an id (`#` optional); start with `//` to search the full text, the title, body and comments, as `wf task search` does. The footer shows `/` or `//` before the words, and while you type, what is searched; `esc` clears |
+| `o` / `O` / `F` / `/` | on the Tasks tab: grouping, order, readiness filter (ready, blocked, unstaffed, stranded), search the tasks as you type: every word in the title, or the start of an id (`#` optional); start with `//` to search the full text, the title, body and comments, as `wf task search` does. The footer shows `/` or `//` before the words, and while you type, what is searched; `esc` clears |
 | `.` | on the Tasks tab: hide the finished tasks (`done`, `cancelled`), or show them again; the list header says `finished hidden` while they are |
 | `B` | on the Tasks tab: show the bundles of the tasks by title, then by id, then hide them again, as they are at first. A list narrower than 90 columns, as beside a detail, has no room for titles: it shows ids in their place, and `B` shows or hides them. Does nothing while grouped by bundle |
 | `space`, `J` / `K` (or `shift ↑/↓`) | on the Tasks tab: mark the task under the cursor, or every task passed over; see [Changing several tasks](#changing-several-tasks) |
@@ -436,7 +436,8 @@ waiting on you: 2
 next: 2 waiting on you: `wf inbox`
 ```
 
-It also flags what needs someone, such as stranded tasks, unfinished tasks in a finished bundle, review
+It also flags what needs someone, such as stranded tasks, tasks whose
+requirements no agent meets (unstaffed), unfinished tasks in a finished bundle, review
 steps no agent can take, agents that start on their own but that no machine runs, and policy keys this
 version of wf does not know.
 A `held:` line names each hold that stands ([Pausing work](agents.md#pausing-work)), by whom,

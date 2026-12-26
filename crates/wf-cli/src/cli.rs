@@ -1236,7 +1236,8 @@ pub struct TaskFilterArgs {
     /// Include archived tasks.
     #[arg(long)]
     pub archived: bool,
-    /// Only open tasks whose dependencies are all done, so they can be worked on now.
+    /// Only open tasks whose dependencies are all done and whose requirements some agent meets, so
+    /// they can be worked on now.
     #[arg(short, long)]
     pub ready: bool,
     /// Only the tasks this agent of yours would be given on this machine.
@@ -1248,6 +1249,9 @@ pub struct TaskFilterArgs {
     /// Only open tasks with a cancelled dependency; someone has to act to free them.
     #[arg(long)]
     pub stranded: bool,
+    /// Only open tasks that would be ready, but require what no agent offers.
+    #[arg(long)]
+    pub unstaffed: bool,
     /// Only open tasks that a hold on the workforce or their bundle keeps sessions from
     /// starting on.
     #[arg(long)]
@@ -1301,7 +1305,8 @@ pub enum TaskOrder {
 pub enum TaskGrouping {
     /// By state, in the order `draft`, `open`, `active`, `review`, `merging`, `done`, `cancelled`.
     State,
-    /// Open tasks by `ready`, `claimed`, `blocked`, `held` and `stranded`; the rest as `not_open`.
+    /// Open tasks by `ready`, `claimed`, `blocked`, `held`, `unstaffed` and `stranded`; the
+    /// rest as `not_open`.
     Readiness,
     /// By label, alphabetically; a task with several labels appears under each, and tasks
     /// without one under `unlabeled`.
@@ -1313,10 +1318,10 @@ pub enum TaskGrouping {
 }
 
 impl TaskFilterArgs {
-    /// Whether a task passes the `--ready`, `--blocked`, `--held` and `--stranded` filters;
-    /// given together they match any of them.
+    /// Whether a task passes the `--ready`, `--blocked`, `--held`, `--unstaffed` and
+    /// `--stranded` filters; given together they match any of them.
     pub fn accepts(&self, readiness: Option<Readiness>) -> bool {
-        if !(self.ready || self.blocked || self.held || self.stranded) {
+        if !(self.ready || self.blocked || self.held || self.unstaffed || self.stranded) {
             return true;
         }
         match readiness {
@@ -1324,6 +1329,7 @@ impl TaskFilterArgs {
             Some(Readiness::Claimed) => false,
             Some(Readiness::Blocked) => self.blocked,
             Some(Readiness::Held(_)) => self.held,
+            Some(Readiness::Unstaffed) => self.unstaffed,
             Some(Readiness::Stranded) => self.stranded,
             None => false,
         }

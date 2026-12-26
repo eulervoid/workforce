@@ -114,6 +114,7 @@ pub enum ReadinessFilter {
     All,
     Ready,
     Blocked,
+    Unstaffed,
     Stranded,
 }
 
@@ -122,7 +123,8 @@ impl ReadinessFilter {
         match self {
             ReadinessFilter::All => ReadinessFilter::Ready,
             ReadinessFilter::Ready => ReadinessFilter::Blocked,
-            ReadinessFilter::Blocked => ReadinessFilter::Stranded,
+            ReadinessFilter::Blocked => ReadinessFilter::Unstaffed,
+            ReadinessFilter::Unstaffed => ReadinessFilter::Stranded,
             ReadinessFilter::Stranded => ReadinessFilter::All,
         }
     }
@@ -132,6 +134,7 @@ impl ReadinessFilter {
             ReadinessFilter::All => true,
             ReadinessFilter::Ready => readiness == Some(Readiness::Ready),
             ReadinessFilter::Blocked => readiness == Some(Readiness::Blocked),
+            ReadinessFilter::Unstaffed => readiness == Some(Readiness::Unstaffed),
             ReadinessFilter::Stranded => readiness == Some(Readiness::Stranded),
         }
     }
@@ -141,6 +144,7 @@ impl ReadinessFilter {
             ReadinessFilter::All => None,
             ReadinessFilter::Ready => Some("ready"),
             ReadinessFilter::Blocked => Some("blocked"),
+            ReadinessFilter::Unstaffed => Some("unstaffed"),
             ReadinessFilter::Stranded => Some("stranded"),
         }
     }

@@ -701,9 +701,17 @@ ready, and an idle agent takes it.
 | `held` | otherwise, its bundle is not `open`, or a workforce hold stands (section 9, Holds): nothing starts a session on it until that changes |
 | `blocked` | some dependency is not done, or a blocker on the task is open |
 | `claimed` | otherwise, and a live work session holds it |
+| `unstaffed` | otherwise, and it has requirements that no agent with the `work` role meets, all of them on one device that hosts it, with its capabilities and the hardware of that device |
 | `ready` | otherwise |
 
-`wf status` flags stranded tasks.
+Agents with `start = manual` staff a task too, and so do busy and offline devices: those pass by
+starting or waiting. A task without requirements is never `unstaffed`. The readiness says what is shown,
+not what may start: `wf session start` starts a session on an `unstaffed` task as on a `ready` one.
+What is missing is said as `no agent offers gpu`, or, when some agent offers each requirement and none
+offers them all, `no agent offers gpu and rust together`; `wf task show` says it of every open task,
+whatever its readiness.
+
+`wf status` flags stranded and unstaffed tasks.
 
 ### Task config
 
@@ -3050,8 +3058,8 @@ wf fork [--exclude <device|@member|member key>]... [--new-principal] [--name <na
   comment texts read from the log, no index. Matching is case-insensitive; every word must occur
   somewhere in the task (title, body or comment texts together), and a task id or its start,
   however short, with or without `#`, counts as an occurrence. It takes the filters of `task list`
-  (`--state`, `--label`, `--priority`, `--ready`, `--for`, `--blocked`, `--held`, `--stranded`,
-  `--bundle`, `--archived`). Tasks named by an id come first, then those with a word in the title, then in the
+  (`--state`, `--label`, `--priority`, `--ready`, `--for`, `--blocked`, `--held`, `--unstaffed`,
+  `--stranded`, `--bundle`, `--archived`). Tasks named by an id come first, then those with a word in the title, then in the
   body, then only in comments; within each the order of `task list`. The text output is the list row
   with one line under it per field that matched (`body: …`, or the comment's author), the words
   highlighted. `--json` gives, per task, `task` (the list summary) and `matches`: each with `field`
@@ -3129,7 +3137,7 @@ wf fork [--exclude <device|@member|member key>]... [--new-principal] [--name <na
   names one waits on that one (a `blocker` on the principal it waits on, a `mention` on the principal
   it mentions, a `draft` on the principal of the agent that created it), and what a daemon keeps
   waits on the principal of its device. `wf status` summarises the workforce,
-  flags what needs someone (stranded tasks, steps no agent can take, an unreadable
+  flags what needs someone (stranded and unstaffed tasks, steps no agent can take, an unreadable
   policy) and says what to do next; its count of what waits on the principal leaves mentions out,
   since they hold nothing up.
 * **`wf inbox read <id>...`** marks what waits on each item read: a draft with one `DraftRead`, the

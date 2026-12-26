@@ -59,6 +59,7 @@ pub struct Theme {
     state_done: Style,
     state_cancelled: Style,
     readiness_blocked: Style,
+    readiness_unstaffed: Style,
     readiness_stranded: Style,
     priority_p0: Style,
     priority_p1: Style,
@@ -114,6 +115,7 @@ impl Default for Theme {
             state_done: fg(AnsiColor::Magenta),
             state_cancelled: fg(AnsiColor::BrightBlack),
             readiness_blocked: fg(AnsiColor::Red),
+            readiness_unstaffed: warning,
             readiness_stranded: warning,
             priority_p0: warning,
             priority_p1: fg(AnsiColor::Yellow),
@@ -169,6 +171,10 @@ impl Theme {
                 .readiness
                 .blocked
                 .unwrap_or(default.readiness_blocked),
+            readiness_unstaffed: config
+                .readiness
+                .unstaffed
+                .unwrap_or(default.readiness_unstaffed),
             readiness_stranded: config
                 .readiness
                 .stranded
@@ -384,6 +390,7 @@ pub fn readiness(readiness: Readiness) -> Style {
         Readiness::Claimed => state(ShownState::Active),
         Readiness::Held(_) => state(ShownState::Draft),
         Readiness::Blocked => get().readiness_blocked,
+        Readiness::Unstaffed => get().readiness_unstaffed,
         Readiness::Stranded => get().readiness_stranded,
     }
 }
