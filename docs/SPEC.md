@@ -981,7 +981,8 @@ end counts: while the blocker it names is open, no session starts on the task in
 stopped, for a review in the step of that name, not even by hand (`State::stop_blocker`). `wf comment
 <task> "..." --resolve <blocker>` frees the task, and the next brief has the comment. A stop leaves no
 blocker where nothing would start again: on work that moved on (to draft, review, done or cancelled),
-on a review of a task no longer in review, and on an archived task. Nor does `wf hold --stop`, whose
+on a review of a task no longer in review, on supervision of a done or cancelled task, and on an
+archived task. Nor does `wf hold --stop`, whose
 hold keeps the tasks until `wf resume`.
 
 **Claims.** A session claims what it alone may work on: a work session the task's work, a review

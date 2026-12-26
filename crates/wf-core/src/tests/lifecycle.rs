@@ -502,6 +502,33 @@ fn a_stop_leaves_no_blocker_on_work_that_moved_on() {
     }
 }
 
+#[test]
+fn a_stop_of_a_supervisor_leaves_no_blocker_on_a_finished_task() {
+    for (state, leaves_blocker) in [
+        (TaskState::Open, true),
+        (TaskState::Done, false),
+        (TaskState::Cancelled, false),
+    ] {
+        let mut scene = Scene::new();
+        let task = scene.item(create("work"));
+        let started = scene.apply(crate::event::EventBody::SessionStarted(
+            crate::event::SessionStarted {
+                agent: crate::name::AgentName::new("coder").unwrap(),
+                task,
+                role: SessionRole::Supervise,
+            },
+        ));
+        if state != TaskState::Open {
+            scene.apply(moved(task, state));
+        }
+        let closing = scene
+            .state
+            .closing(started.id().into(), &stop(None), None)
+            .unwrap();
+        assert_eq!(closing.note.is_some(), leaves_blocker, "{state}");
+    }
+}
+
 const MACHINE_FAULTS: [MachineFault; 3] = [
     MachineFault::LoginLapsed,
     MachineFault::NoSpace,
