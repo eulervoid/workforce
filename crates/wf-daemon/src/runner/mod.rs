@@ -66,24 +66,31 @@ use crate::machine_config::{MachineConfig, MachineConfigError, SandboxConfig};
 use crate::sandbox::{ProbeOn, Sandbox, SandboxFault};
 use crate::{Daemon, Loaded, StorageClosed};
 
-/// Which commits of a submission have what the policy leaves out of the history, and how the agent
-/// takes it out.
-fn left_out_of_history(
+/// Which commits of a submission the policy does not let into the history, why, and how the agent
+/// changes them.
+fn refused_commits(
     commits: &[RefusedCommit],
     base: CommitId,
     principal: Option<&GitIdentity>,
 ) -> String {
-    let mut text = String::from("these commits have what the policy leaves out of the history:");
+    let mut text =
+        String::from("the policy does not let these commits into the history as they are:");
     for commit in commits {
-        let mut what = commit.in_message.clone();
+        let mut why = Vec::new();
+        if !commit.in_message.is_empty() {
+            why.push(format!("names {}", commit.in_message.join(", ")));
+        }
         if commit.by_agent {
-            what.push("made in the name of an agent".to_string());
+            why.push("made in the name of an agent".to_string());
+        }
+        if let Some(trailer) = &commit.missing_trailer {
+            why.push(format!("lacks the trailer `{trailer}`"));
         }
         text.push_str(&format!(
             "\n- {} {}: {}",
             commit.id.short(),
             commit.subject,
-            what.join(", ")
+            why.join("; ")
         ));
     }
     text.push_str("\nChange them, then submit again.");
@@ -91,6 +98,17 @@ fn left_out_of_history(
         text.push_str(&format!(
             " To reword: `git commit --amend` changes the last one; for earlier ones, `git reset \
              --soft {base}` and commit the work again."
+        ));
+    }
+    if let Some(trailer) = commits
+        .iter()
+        .find_map(|commit| commit.missing_trailer.as_ref())
+    {
+        // An empty commit stays one, and a commit that has the trailer does not get it twice.
+        text.push_str(&format!(
+            " To add the trailer to every commit that lacks it: `git -c \
+             trailer.ifexists=addIfDifferent rebase --exec \"git commit --amend --allow-empty \
+             --no-edit --trailer '{trailer}'\" {base}`."
         ));
     }
     if let Some(principal) = principal {
@@ -166,8 +184,8 @@ pub enum SessionError {
     Forge(#[from] wf_vcs::ForgeError),
     #[error("the branch does not contain the tip of `{target}`, which moved since it was rebased")]
     BehindTarget { target: String },
-    #[error("{}", left_out_of_history(.commits, *.base, .principal.as_ref()))]
-    LeftOutOfHistory {
+    #[error("{}", refused_commits(.commits, *.base, .principal.as_ref()))]
+    RefusedCommits {
         commits: Vec<RefusedCommit>,
         /// Whose name the commits must have, when some have an agent's.
         principal: Option<GitIdentity>,
@@ -273,7 +291,7 @@ impl SessionError {
             Self::BehindTarget { .. } => {
                 Some(Remedy::new("submit again to rebase it onto the new tip"))
             }
-            Self::LeftOutOfHistory { .. } => None,
+            Self::RefusedCommits { .. } => None,
             Self::LeftOutOfMessage { .. } => Some(Remedy::new("reword it, then submit again")),
             Self::NoCommitMessage => Some(Remedy::run(
                 "give the message of that commit",
@@ -380,7 +398,7 @@ impl SessionError {
             | Self::Vcs(_)
             | Self::Forge(_)
             | Self::BehindTarget { .. }
-            | Self::LeftOutOfHistory { .. }
+            | Self::RefusedCommits { .. }
             | Self::LeftOutOfMessage { .. }
             | Self::NoCommitMessage
             | Self::NoPullRequestMessage

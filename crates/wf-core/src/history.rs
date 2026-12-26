@@ -1,7 +1,9 @@
-//! What the policy leaves out of the history: with `[commits] attribution = "principal"` the
-//! agents, with `[merge] task_reference = "omitted"` the tasks. Commit messages that name them are
-//! refused at submission, and what the daemon writes as it lands work, or opens a pull request for
-//! it, leaves them out.
+//! What the policy says about the names in the history. With `[commits] attribution =
+//! "principal"` it leaves out the agents, with `[merge] task_reference = "omitted"` the tasks:
+//! commit messages that name them are refused at submission, and what the daemon writes as it lands
+//! work, or opens a pull request for it, leaves them out. With `task_reference = "trailer"` a
+//! trailer names the task: the daemon writes it into the commits it makes, and the agent into those
+//! that land as they are, which are refused without it.
 
 use std::ops::Range;
 
@@ -60,10 +62,25 @@ impl HistoryConfig {
             | (
                 LandingConfig::Merge | LandingConfig::Commits,
                 LandsThrough::PullRequest,
-                TaskReferenceConfig::Included,
+                TaskReferenceConfig::Included | TaskReferenceConfig::Trailer,
             ) => SubmitMessage::Unused,
         }
     }
+
+    /// Whether the agent ends each of its commit messages with the [`task_trailer`]: where its
+    /// commits land as they are, and the daemon makes none that could have it.
+    pub fn agent_writes_trailer(self) -> bool {
+        match (self.task_reference, self.landing) {
+            (TaskReferenceConfig::Trailer, LandingConfig::Commits) => true,
+            (TaskReferenceConfig::Trailer, LandingConfig::Merge | LandingConfig::Squash)
+            | (TaskReferenceConfig::Included | TaskReferenceConfig::Omitted, _) => false,
+        }
+    }
+}
+
+/// The trailer that names the task with the short id `task`.
+pub fn task_trailer(task: &str) -> String {
+    format!("Task: #{task}")
 }
 
 /// What a pull request says.
@@ -72,6 +89,9 @@ pub struct PullRequestText {
     pub title: String,
     pub body: String,
 }
+
+/// The title of a pull request when what the policy leaves out was all there was of one.
+const UNTITLED: &str = "Change";
 
 /// How much of the title goes into [`unnamed_branch`].
 const MAX_SLUG_LEN: usize = 50;
@@ -121,21 +141,33 @@ pub struct WrittenCommit {
     pub message: String,
 }
 
-/// A commit with something the policy leaves out of the history.
+/// A commit that the policy does not let into the history as it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RefusedCommit {
     pub id: CommitId,
     pub subject: String,
-    /// What its message has, as it is written there.
+    /// What its message has that the policy leaves out, as it is written there.
     pub in_message: Vec<String>,
+    /// The trailer the policy asks for, when its message lacks it.
+    pub missing_trailer: Option<String>,
     /// Whether an agent is its author or committer.
     pub by_agent: bool,
 }
 
 impl State {
-    /// Those of `commits` that have something the policy leaves out of the history. `branch` is
-    /// the branch of the task, which names it in the messages git writes for merges.
-    pub fn refused_commits(&self, commits: &[WrittenCommit], branch: &str) -> Vec<RefusedCommit> {
+    /// Those of `commits`, the work on `task`, that have something the policy leaves out of the
+    /// history, or lack the trailer it asks the agent for. `branch` is the branch of the task,
+    /// which names it in the messages git writes for merges.
+    pub fn refused_commits(
+        &self,
+        task: TaskId,
+        commits: &[WrittenCommit],
+        branch: &str,
+    ) -> Vec<RefusedCommit> {
+        let trailer = self
+            .history_config()
+            .agent_writes_trailer()
+            .then(|| task_trailer(&HashId::short(&task)));
         commits
             .iter()
             .filter_map(|commit| {
@@ -144,7 +176,11 @@ impl State {
                     && [&commit.author, &commit.committer]
                         .into_iter()
                         .any(|name| self.names_agent(name));
-                (by_agent || !in_message.is_empty()).then(|| RefusedCommit {
+                let missing_trailer = trailer
+                    .clone()
+                    .filter(|trailer| !has_trailer(&commit.message, trailer));
+                let refused = by_agent || !in_message.is_empty() || missing_trailer.is_some();
+                refused.then(|| RefusedCommit {
                     id: commit.id,
                     subject: commit
                         .message
@@ -153,6 +189,7 @@ impl State {
                         .unwrap_or_default()
                         .to_string(),
                     in_message,
+                    missing_trailer,
                     by_agent,
                 })
             })
@@ -294,17 +331,22 @@ impl State {
     }
 
     /// The message of the merge commit of `task`, whose branch is `branch`: `Merge #<task>:
-    /// <title>`, or `Merge: <title>` when the history does not name tasks.
+    /// <title>`, or `Merge: <title>` when the subject does not name the task, with the trailer
+    /// where that does.
     pub fn merge_message(&self, task: &Task, branch: &str) -> String {
         let title = self.without_left_out(task.title(), branch);
-        let merge = match self.history_config().task_reference {
-            TaskReferenceConfig::Included => format!("Merge #{}", HashId::short(&task.id())),
-            TaskReferenceConfig::Omitted => "Merge".to_string(),
+        let id = HashId::short(&task.id());
+        let merge = |merge: &str| {
+            if title.is_empty() {
+                merge.to_string()
+            } else {
+                format!("{merge}: {title}")
+            }
         };
-        if title.is_empty() {
-            merge
-        } else {
-            format!("{merge}: {title}")
+        match self.history_config().task_reference {
+            TaskReferenceConfig::Included => merge(&format!("Merge #{id}")),
+            TaskReferenceConfig::Omitted => merge("Merge"),
+            TaskReferenceConfig::Trailer => with_trailer(&merge("Merge"), &task_trailer(&id)),
         }
     }
 
@@ -321,20 +363,15 @@ impl State {
         let message = message.trim();
         match self.history_config().task_reference {
             TaskReferenceConfig::Omitted => message.to_string(),
-            TaskReferenceConfig::Included => {
-                let separator = if ends_with_trailers(message) {
-                    "\n"
-                } else {
-                    "\n\n"
-                };
-                format!("{message}{separator}Task: #{}", HashId::short(&task.id()))
+            TaskReferenceConfig::Included | TaskReferenceConfig::Trailer => {
+                with_trailer(message, &task_trailer(&HashId::short(&task.id())))
             }
         }
     }
 
     /// What the pull request of `task`, reviewed at `reviewed`, says; `branch` is the branch of
-    /// the task. One that names the task has its title and body, and who approved it. One that
-    /// does not has what the agent `written` for it, the first line as its title: the body of a
+    /// the task. One that names the task, in its title or in a trailer, has the title and body of
+    /// the task, and who approved it. One that does not has what the agent `written` for it, the first line as its title: the body of a
     /// task is written for agents. Work submitted before the policy left tasks out has no such
     /// text, and only the title of the task.
     pub fn pull_request_text(
@@ -346,23 +383,28 @@ impl State {
     ) -> PullRequestText {
         let title = self.without_left_out(task.title(), branch);
         match self.history_config().task_reference {
-            TaskReferenceConfig::Included => {
-                let approval = self.approval_line(task, reviewed);
-                let body = self.without_left_out(&task.body().render(), branch);
-                PullRequestText {
-                    title: format!("#{}: {title}", HashId::short(&task.id())),
-                    body: match body.trim() {
-                        "" => approval,
-                        text => format!("{text}\n\n{approval}"),
-                    },
-                }
-            }
+            TaskReferenceConfig::Included => PullRequestText {
+                title: format!("#{}: {title}", HashId::short(&task.id())),
+                body: self.approved_body(task, reviewed, branch),
+            },
+            TaskReferenceConfig::Trailer => PullRequestText {
+                title: match title.trim() {
+                    "" => UNTITLED.to_string(),
+                    title => title.to_string(),
+                },
+                // A paragraph of its own: the origin may make the body the message of the merge.
+                body: format!(
+                    "{}\n\n{}",
+                    self.approved_body(task, reviewed, branch),
+                    task_trailer(&HashId::short(&task.id()))
+                ),
+            },
             TaskReferenceConfig::Omitted => {
                 let written = written
                     .map(|written| self.without_left_out(written, branch))
                     .unwrap_or_default();
                 let (subject, body) = written.trim().split_once('\n').unwrap_or((&written, ""));
-                let title = [subject.trim(), title.trim(), "Change"]
+                let title = [subject.trim(), title.trim(), UNTITLED]
                     .into_iter()
                     .find(|title| !title.is_empty())
                     .unwrap_or_default();
@@ -371,6 +413,16 @@ impl State {
                     body: body.trim().to_string(),
                 }
             }
+        }
+    }
+
+    /// The body of `task`, and the line that names its `reviewed` commit and who approved it.
+    fn approved_body(&self, task: &Task, reviewed: CommitId, branch: &str) -> String {
+        let approval = self.approval_line(task, reviewed);
+        let body = self.without_left_out(&task.body().render(), branch);
+        match body.trim() {
+            "" => approval,
+            text => format!("{text}\n\n{approval}"),
         }
     }
 
@@ -471,18 +523,60 @@ fn without_spans(line: &str, spans: &[Range<usize>]) -> String {
     kept
 }
 
-/// Whether the last paragraph of `message`, not its subject, is made of trailers.
-fn ends_with_trailers(message: &str) -> bool {
-    let Some((_, last)) = message.rsplit_once("\n\n") else {
-        return false;
+/// `message` with `trailer` among the trailers it ends in, once.
+fn with_trailer(message: &str, trailer: &str) -> String {
+    if has_trailer(message, trailer) {
+        return message.to_string();
+    }
+    let separator = match trailers(message) {
+        Some(_) => "\n",
+        None => "\n\n",
     };
-    last.lines().all(|line| {
-        line.split_once(": ").is_some_and(|(key, value)| {
-            !value.trim().is_empty()
-                && !key.is_empty()
-                && key
-                    .chars()
-                    .all(|character| character.is_ascii_alphanumeric() || character == '-')
-        })
+    format!("{message}{separator}{trailer}")
+}
+
+/// Whether `trailer` is among the trailers `message` ends in.
+fn has_trailer(message: &str, trailer: &str) -> bool {
+    trailers(message).is_some_and(|lines| lines.iter().any(|line| line.trim_end() == trailer))
+}
+
+/// The lines of the last paragraph of `message`, unless it is the subject, when git reads trailers
+/// in it: all of it is trailers, or git wrote one of them and at least a quarter of it is. As git
+/// does, or the command that adds a missing trailer would find it where [`has_trailer`] does not.
+fn trailers(message: &str) -> Option<Vec<&str>> {
+    let mut lines: Vec<&str> = message.trim().lines().collect();
+    let blank = lines.iter().rposition(|line| line.trim().is_empty())?;
+    let paragraph = lines.split_off(blank + 1);
+    let (mut trailers, mut others, mut written_by_git) = (0, 0, false);
+    let mut in_trailer = false;
+    for line in &paragraph {
+        if line.starts_with(char::is_whitespace) {
+            // A folded line goes on with the one before it.
+            others += usize::from(!in_trailer);
+            continue;
+        }
+        let by_git =
+            line.starts_with("Signed-off-by: ") || line.starts_with("(cherry picked from commit ");
+        in_trailer = by_git || is_trailer(line);
+        written_by_git |= by_git;
+        if in_trailer {
+            trailers += 1;
+        } else {
+            others += 1;
+        }
+    }
+    let read_by_git = trailers > 0 && (others == 0 || (written_by_git && trailers * 3 >= others));
+    read_by_git.then_some(paragraph)
+}
+
+/// Whether `line` is a key and a value, and not a URL.
+fn is_trailer(line: &str) -> bool {
+    line.split_once(':').is_some_and(|(key, value)| {
+        let key = key.trim_end();
+        !value.starts_with("//")
+            && !key.is_empty()
+            && key
+                .chars()
+                .all(|character| character.is_ascii_alphanumeric() || character == '-')
     })
 }
