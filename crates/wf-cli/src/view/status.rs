@@ -13,7 +13,7 @@ use wf_core::graph::{DependencyGraph, Readiness};
 use wf_core::id::{BundleId, HashId, TaskId};
 use wf_core::identity::{Actor, AgentId, DeviceKey};
 use wf_core::inbox::{InboxEntry, Waiting};
-use wf_core::item::{BundleState, TaskEntry};
+use wf_core::item::{BundleState, TaskEntry, TaskState};
 use wf_core::name::{AgentName, ReviewStepName};
 use wf_core::policy::{BranchName, UnknownKey};
 use wf_core::resolve::MentionTarget;
@@ -1123,7 +1123,14 @@ pub fn status(state: &State, graph: &DependencyGraph, context: StatusContext) ->
     } else if sessions.live + sessions.parked > 0 {
         Some("follow the agents: `wf`".to_string())
     } else if ready_tasks == 0 {
-        Some("add a task: `wf task add`".to_string())
+        let has_draft = state
+            .live_tasks()
+            .any(|task| task.state() == TaskState::Draft);
+        Some(if has_draft {
+            "release a draft: `wf task open`, or add a task: `wf task add`".to_string()
+        } else {
+            "add a task: `wf task add`".to_string()
+        })
     } else if !an_agent_starts_here && elsewhere != StartsElsewhere::There {
         let tasks = if ready_tasks == 1 { "task" } else { "tasks" };
         if unknown_harness_stops_some {

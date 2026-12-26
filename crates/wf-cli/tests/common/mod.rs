@@ -128,9 +128,13 @@ impl Sandbox {
         value["data"].clone()
     }
 
+    /// Adds a task that can be worked on at once, unless `args` say `--draft`.
     pub fn add(&self, args: &[&str]) -> String {
         let mut all = vec!["task", "add"];
         all.extend_from_slice(args);
+        if !args.contains(&"--draft") {
+            all.push("--open");
+        }
         self.json(&all)["id"].as_str().unwrap().to_string()
     }
 

@@ -98,7 +98,7 @@ says what each harness needs.
 Add a task. The `- [ ]` lines are **steps** the agent ticks off and reports on:
 
 ```sh
-wf task add --title "Parse durations in policy" --priority P1 --body "$(cat <<'EOF'
+wf task add --open --title "Parse durations in policy" --priority P1 --body "$(cat <<'EOF'
 Accept `2h`, `30m` and `1h30m` wherever the policy takes a duration.
 
 - [ ] Parse durations with humantime
@@ -113,6 +113,7 @@ created #k3f7ab
  ○ #k3f7ab (open)  P1        Parse durations in policy  0/3
 ```
 
+`--open` releases it at once; without it a new task is a draft, which nothing starts until `wf task open`.
 Within seconds the daemon starts `cecilia` on it. Open the dashboard to follow along:
 
 ```sh
@@ -161,7 +162,8 @@ wf blame src/main.rs:42          # why a line is there: its task, the reports, t
 
 # Tasks
 wf task list --ready             # what can be worked on now
-wf task add --draft --title "…"  # held back until `wf task open`
+wf task add --title "…"          # a draft: held back until `wf task open`
+wf task open k3f7                # release it: an agent can start on it
 wf task link k3f7 --depends-on x7k2      # k3f7 starts once x7k2 is done
 wf comment k3f7 "Use PolicyError." --resolve q4tz    # answer a blocker
 
@@ -183,7 +185,7 @@ out the task or session, and prints machine-readable output with `--json`.
 wf agent add reviewer --harness codex --role review --capability review    # an agent that reviews
 wf harness models claude-code                                # the models a harness offers
 wf device edit --max-sessions 3 --agent cecilia=2            # what this machine runs
-wf task add --title "…" --review light                       # reviewed by an agent, not by you
+wf task add --open --title "…" --review light                # reviewed by an agent, not by you
 wf policy edit                   # task defaults, review and recovery levels, the merge target
 ```
 

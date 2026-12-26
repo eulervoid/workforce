@@ -1395,7 +1395,7 @@ fn add_task(
 /// The draft of a new task `n` opens, in `bundle` if one is given.
 pub(super) fn new_task(bundle: Option<BundleId>) -> NewTaskDraft {
     NewTaskDraft {
-        state: TaskState::Open,
+        state: NewTaskDraft::DEFAULT_STATE,
         depends_on: BTreeSet::new(),
         draft: Draft {
             bundle: bundle.map(|bundle| bundle.short()),

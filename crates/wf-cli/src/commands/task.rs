@@ -225,9 +225,9 @@ pub(super) fn task(
                 ));
             }
             let mut new_item = NewTaskDraft {
-                state: match args.draft {
-                    true => TaskState::Draft,
-                    false => TaskState::Open,
+                state: match args.open {
+                    true => TaskState::Open,
+                    false => NewTaskDraft::DEFAULT_STATE,
                 },
                 depends_on: args.depends_on.into_iter().collect(),
                 draft: Draft {

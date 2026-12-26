@@ -117,7 +117,7 @@ wf agent add coder --harness opencode --capability rust --start auto
 wf agent add reviewer --harness claude-code --role review --capability review --capability strong-model --start auto
 wf agent add supervisor --harness claude-code --role supervise --start auto
 wf device edit --max-sessions 3 --agent coder=1 --agent reviewer=1 --agent supervisor=1
-wf task add --title "Parse durations in policy" --review standard
+wf task add --open --title "Parse durations in policy" --review standard
 ```
 
 * **Workers** are agents with the role `work`. They take tasks whose `requires` their capabilities (and

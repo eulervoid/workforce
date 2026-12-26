@@ -42,6 +42,8 @@ The first release, 0.1. wf runs on macOS and Linux.
   is `wf stats tasks`. In `--json` (schema 18) fields that only ever hold tasks say so: `task` for
   `item` in sessions and search results, `tasks` for `items` in groups and stats, `ready_tasks` for
   `ready_items` in the status.
+- A new task is a draft, also in a bundle: release it with `wf task open`, or add it with
+  `wf task add --open`. `wf bundle open` does not release the drafts in it.
 - Invite codes start with `wfi2`: an open invite from before needs a new code.
 - A log of an older event version has to be signed again:
   [Moving to a new event version](docs/guide/machines.md#moving-to-a-new-event-version).

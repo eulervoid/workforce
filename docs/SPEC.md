@@ -687,8 +687,9 @@ draft, reopen), `draft`, `review` (put submitted work back in review, as after r
 mistake), `done` (finish without a session), `cancel`. Nothing moves a task by hand into `active`:
 an `active` task without a session would never return to `open`. A move by hand into `review` needs
 the latest submission to stand: not merged, no work session holding the task, and no work session
-that named a later head since (`State::ensure_reviewable`); its review goes on where it was. `wf task add --draft` creates a draft in the one `TaskCreated`, so the dispatcher never sees
-it open. What else decides whether a task may start is in that event too: its bundle (`--bundle`) and its
+that named a later head since (`State::ensure_reviewable`); its review goes on where it was. `wf task add` creates a draft, in
+a bundle or not, and `--open` an open task, in the one `TaskCreated`, so the dispatcher never sees a draft
+open. What else decides whether a task may start is in that event too: its bundle (`--bundle`) and its
 dependencies (`--depends-on`). Written in a second event, they would leave a moment in which the task is
 ready, and an idle agent takes it.
 
@@ -708,8 +709,8 @@ ready, and an idle agent takes it.
 
 Tasks have no types. The policy's `[tasks]` table (section 15) gives every task its defaults: the
 `review` level (`manual`) and the `recovery` level (`standard`), which a task can set for itself.
-Every task can have a priority, labels and requirements, uses all six states, starts `open` (or
-`draft` with `--draft`), and depends only on tasks.
+Every task can have a priority, labels and requirements, uses all six states, starts as a `draft` (or
+`open` with `--open`), and depends only on tasks.
 
 *Removed (M2.4):* the policy's `[types]`, the types `task`, `decision` and `distill`, the
 `supersedes` link and the inbox's `proposal`. Decisions can come back as a kind of item of their own
@@ -2996,7 +2997,7 @@ wf [--open <id>]                                    # the dashboard at a termina
 wf init | status [--refold] | stats [agents | tasks] | members | log [--follow] [<id>] | export | import [--resign [--other-devices-stopped]] <file>
 wf rename <name>                                    # owners
 wf policy show | edit | apply <file> | preset <barebones|simple|automated>
-wf task add [--draft] [--bundle <bundle>] [--target <branch>] [--depends-on <task>]... | list [--sort priority|created|merged|state] [--group-by bundle|state|readiness|label|priority] | search <word>... | show | edit | link | check | archive | unarchive | diff | checkout | path
+wf task add [--open | --draft] [--bundle <bundle>] [--target <branch>] [--depends-on <task>]... | list [--sort priority|created|merged|state] [--group-by bundle|state|readiness|label|priority] | search <word>... | show | edit | link | check | archive | unarchive | diff | checkout | path
 wf task edit <task> [--target <branch> | --no-target]       # as wf bundle edit; and the flags of add
 wf task open | draft | review | done | cancel <task>...     # [--note]
 wf bundle add [--draft] [--target <branch>] | list | show | edit | archive | unarchive
@@ -3087,7 +3088,7 @@ wf fork [--exclude <device|@member|member key>]... [--new-principal] [--name <na
   `for_ms`), null otherwise. Without a daemon nothing merges, and there is no line.
 * **`wf task add` and `edit`** without flags open a draft in `$EDITOR`: TOML front matter between
   `+++` fences (`title`, `priority`, `labels`, `requires`, `review`, `recovery`, `bundle`, `target`;
-  and for new tasks `depends_on` and a commented `state = "draft"`), then the body verbatim. Unknown keys are refused. State
+  and for new tasks `depends_on` and a commented `state = "open"`, without which the task is a draft), then the body verbatim. Unknown keys are refused. State
   changes only through the verbs. Only what differs from the draft as it was opened is applied, so what
   was changed elsewhere while it was written stays; the drafts of bundles do the same.
 * **`wf agent add`** without `--harness` and **`wf agent edit`** without flags open such a draft too, at a

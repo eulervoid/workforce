@@ -1197,8 +1197,12 @@ pub struct TaskAddArgs {
     /// `[[recovery]]` list.
     #[arg(long)]
     pub recovery: Option<RecoveryLevelName>,
-    /// Create it as a draft: nothing starts it until `wf task open`.
+    /// Release it at once: an agent can start on it. Without this it is a draft until `wf task
+    /// open`.
     #[arg(long)]
+    pub open: bool,
+    /// Create it as a draft, which is the default: nothing starts it until `wf task open`.
+    #[arg(long, conflicts_with = "open")]
     pub draft: bool,
     /// The bundle to put it in: the start of its id.
     #[arg(long)]

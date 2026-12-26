@@ -56,6 +56,33 @@ fn items_are_listed_by_label_and_priority() {
 }
 
 #[test]
+fn a_new_task_is_a_draft_until_it_is_opened_unless_it_is_added_open() {
+    let wf = Sandbox::new();
+    wf.run(&["init", "--name", "demo"]);
+    wf.run(&["agent", "add", "coder", "--harness", "claude-code"]);
+    let next = || wf.json(&["status"])["next"].as_str().unwrap().to_string();
+    assert!(!next().contains("wf task open"), "{}", next());
+
+    let bundle = wf.json(&["bundle", "add", "--title", "Release"]);
+    let bundle = bundle["id"].as_str().unwrap();
+    let plain = wf.json(&["task", "add", "--title", "Plain"]);
+    let bundled = wf.json(&["task", "add", "--title", "Bundled", "--bundle", bundle]);
+    assert_eq!(plain["state"], "draft");
+    assert_eq!(bundled["state"], "draft", "a bundle makes no difference");
+    assert!(titles(&wf.json(&["task", "list", "--ready"])).is_empty());
+    assert!(next().contains("wf task open"), "{}", next());
+
+    wf.json(&["task", "add", "--title", "At once", "--open"]);
+    assert_eq!(titles(&wf.json(&["task", "list", "--ready"])), ["At once"]);
+    wf.run(&["task", "open", short(plain["id"].as_str().unwrap())]);
+    assert_eq!(
+        titles(&wf.json(&["task", "list", "--state", "draft"])),
+        ["Bundled"]
+    );
+    wf.fail(&["task", "add", "--title", "Both", "--open", "--draft"]);
+}
+
+#[test]
 fn an_agent_is_removed_and_added_again() {
     let wf = Sandbox::new();
     wf.run(&["init", "--name", "demo"]);
@@ -151,9 +178,9 @@ fn items_are_listed_by_state_then_priority_also_within_their_bundle() {
     let in_bundle = ["--bundle", bundle];
     let done = add("Done", "P0", &in_bundle);
     let cancelled = add("Cancelled", "P0", &[]);
-    add("Open later", "P3", &in_bundle);
-    add("Open soon", "P1", &in_bundle);
-    add("Draft", "P3", &["--draft"]);
+    add("Open later", "P3", &["--open", "--bundle", bundle]);
+    add("Open soon", "P1", &["--open", "--bundle", bundle]);
+    add("Draft", "P3", &[]);
     wf.run(&["task", "done", &done]);
     wf.run(&["task", "cancel", &cancelled]);
     assert_eq!(

@@ -280,7 +280,9 @@ async fn a_member_joins_and_their_agent_works_an_item_of_the_owner_into_the_owne
         "--harness-unknown-here",
     ])
     .await;
-    let item = ada.json(&["task", "add", "--title", "Add hello"]).await["id"]
+    let item = ada
+        .json(&["task", "add", "--open", "--title", "Add hello"])
+        .await["id"]
         .as_str()
         .unwrap()
         .to_string();

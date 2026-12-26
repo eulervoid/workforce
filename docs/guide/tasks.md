@@ -20,9 +20,12 @@ EOF
 
 ```
 created #k3f7ab
- TASK (STATE)      PRIORITY  TITLE                      STEPS  BLOCKING
- ○ #k3f7ab (open)  P1        Parse durations in policy  0/3
+ TASK (STATE)       PRIORITY  TITLE                      STEPS  BLOCKING
+ ◌ #k3f7ab (draft)  P1        Parse durations in policy  0/3
 ```
+
+A new task is a **draft**: nothing starts it until you release it with `wf task open k3f7`. To release
+it as you add it, pass `--open`, or write `state = "open"` in the editor.
 
 The body is markdown. Every `- [ ]` line is a **step**: the agent ticks them off as it goes, and
 reports on each. Size a task for one session; split work into several tasks only where the parts
@@ -39,7 +42,8 @@ can run in parallel, need a different review level or different capabilities.
 | `--bundle` | the [bundle](#bundles) it is in |
 | `--target` | the [branch](#a-branch-other-than-main) its work starts from and is merged into, if not `main` |
 | `--depends-on` | a task that has to be done first; repeat for several |
-| `--draft` | hold it back: nothing starts it until `wf task open` |
+| `--open` | release it at once, instead of leaving it a draft until `wf task open` |
+| `--draft` | leave it a draft, which is the default |
 | `--edit` | open the editor, filled in with the flags given |
 
 `wf task edit <task>` changes a task, in the editor or with the same flags (`--add-label`,
@@ -82,7 +86,7 @@ A task shows one of seven states:
 
 | State | Meaning |
 |---|---|
-| `draft` ◌ | held back while it is thought through; nothing starts it |
+| `draft` ◌ | where a new task starts: held back while it is thought through; nothing starts it |
 | `open` ○ | ready to be worked on, once its dependencies are done |
 | `active` ◐ | a session works on it |
 | `review` ◎ | the work is submitted and waits for a verdict |
@@ -122,7 +126,7 @@ wf task link k3f7 --remove-depends-on a8c2
 ```
 
 Name the dependencies of a new task when you add it (in the editor, as `depends_on`): it waits from the
-start. Linked only afterwards, it is ready until then, and an agent that starts by itself may take it.
+start. An open task linked only afterwards is ready until then, and an agent that starts by itself may take it.
 
 An open task is **ready** when all its dependencies are done and no blocker is open. It is
 **blocked** while some are not, and **stranded** when a dependency was cancelled: then someone has
@@ -204,7 +208,8 @@ wf bundle add --draft --title "Several principals" --priority P1   # plan it fir
 wf task add --title "Invite flow" --bundle k3f7                      # a task in the bundle
 wf task edit a8c2 --bundle k3f7                                      # move a task into it
 wf task edit a8c2 --no-bundle                                        # and out again
-wf bundle open k3f7 --note "the plan is written"                     # release its tasks at once
+wf task open a8c2                                                    # release the task: held until the bundle is open
+wf bundle open k3f7 --note "the plan is written"                     # its open tasks can start, all at once
 wf bundle list                                                       # the bundles and their progress
 wf bundle show k3f7                                                  # its tasks, comments and history
 wf bundle edit k3f7 --priority P0                                    # or in the editor, without flags
@@ -220,7 +225,8 @@ read with `wf inbox read`, which keeps it as a draft. Draft tasks in it wait by 
 open the bundle, as opening it does not release them.
 
 A task added with `--bundle`, or with `n` on the bundle in the dashboard, is in it from the start, so
-nothing starts a task you add to a draft bundle.
+nothing starts a task you add to a draft bundle. It is a draft of its own, as every new task is, and
+opening the bundle does not release it: open its tasks too (`wf task open`), or add them with `--open`.
 
 Only the open state of a bundle lets its tasks run: while it is a draft, done or cancelled, its open
 tasks read `held` and nothing starts a session on them, and a task that waits for a verdict stays in review. Moving a

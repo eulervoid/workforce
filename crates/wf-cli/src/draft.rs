@@ -123,7 +123,7 @@ impl Draft {
         let mut front_matter = toml::to_string(&FrontMatter {
             state: new
                 .map(|new| new.state)
-                .filter(|state| *state != TaskState::Open),
+                .filter(|state| *state != NewTaskDraft::DEFAULT_STATE),
             title: self.title.clone(),
             priority: self.priority,
             labels: self.labels.clone(),
@@ -156,9 +156,10 @@ impl Draft {
                 "# depends_on = [\"a8c2d4\"]  # the starts of the ids of tasks to be done first\n",
             );
         }
-        if new.is_some_and(|new| new.state == TaskState::Open) {
-            front_matter
-                .push_str("# state = \"draft\"  # nothing starts a draft until `wf task open`\n");
+        if new.is_some_and(|new| new.state == NewTaskDraft::DEFAULT_STATE) {
+            front_matter.push_str(
+                "# state = \"open\"  # released at once; without it a draft, until `wf task open`\n",
+            );
         }
         Ok(format!(
             "{FENCE}\n{front_matter}{FENCE}\n\n{}\n",
@@ -403,7 +404,7 @@ impl NewBundleDraft {
 /// A draft of an item that does not exist yet, so it also says in what state to create it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewTaskDraft {
-    /// `open`, or `draft` to hold it back.
+    /// `draft`, or `open` to release it at once.
     pub state: TaskState,
     /// The tasks it waits for, as written: the starts of their ids, resolved as
     /// [`Draft::bundle`] is.
@@ -412,6 +413,9 @@ pub struct NewTaskDraft {
 }
 
 impl NewTaskDraft {
+    /// The state of a new task that names none: nothing starts it until its principal releases it.
+    pub const DEFAULT_STATE: TaskState = TaskState::Draft;
+
     pub fn to_markdown(&self) -> anyhow::Result<String> {
         self.draft.render(Some(self))
     }
@@ -423,7 +427,7 @@ impl NewTaskDraft {
             draft,
         } = Draft::parse(text)?;
         Ok(Self {
-            state: state.unwrap_or(TaskState::Open),
+            state: state.unwrap_or(Self::DEFAULT_STATE),
             depends_on: depends_on.unwrap_or_default(),
             draft,
         })
@@ -498,30 +502,30 @@ mod tests {
     #[test]
     fn new_item_drafts_have_no_type() {
         let new = NewTaskDraft {
-            state: TaskState::Open,
+            state: TaskState::Draft,
             depends_on: BTreeSet::new(),
             draft: Draft::default(),
         };
         let text = new.to_markdown().unwrap();
         assert!(
             !text.contains("\nstate ="),
-            "an open task names no state: {text}"
+            "a draft names no state: {text}"
         );
         assert_eq!(NewTaskDraft::from_markdown(&text).unwrap(), new);
-        let drafted = NewTaskDraft {
-            state: TaskState::Draft,
+        let open = NewTaskDraft {
+            state: TaskState::Open,
             ..new
         };
-        let text = drafted.to_markdown().unwrap();
-        assert!(text.contains("\nstate = \"draft\"\n"), "{text}");
-        assert_eq!(NewTaskDraft::from_markdown(&text).unwrap(), drafted);
+        let text = open.to_markdown().unwrap();
+        assert!(text.contains("\nstate = \"open\"\n"), "{text}");
+        assert_eq!(NewTaskDraft::from_markdown(&text).unwrap(), open);
         assert!(NewTaskDraft::from_markdown("+++\ntitle = \"x\"\ntype = \"task\"\n+++\n").is_err());
     }
 
     #[test]
     fn the_dependencies_are_in_the_draft_of_a_new_item_only() {
         let new = NewTaskDraft {
-            state: TaskState::Open,
+            state: NewTaskDraft::DEFAULT_STATE,
             depends_on: BTreeSet::from(["a8c2".to_string(), "k3f7".to_string()]),
             draft: Draft::default(),
         };
@@ -661,22 +665,26 @@ mod tests {
     }
 
     #[test]
-    fn a_new_item_draft_can_hold_the_item_back() {
+    fn a_new_task_is_a_draft_unless_its_front_matter_opens_it() {
         let new = NewTaskDraft {
-            state: TaskState::Open,
+            state: TaskState::Draft,
             depends_on: BTreeSet::new(),
             draft: Draft::from_markdown("+++\ntitle = \"x\"\n+++\n").unwrap(),
         };
         let text = new.to_markdown().unwrap();
-        assert!(text.contains("\n# state = \"draft\""));
-        let held = text.replace("# state = \"draft\"", "state = \"draft\"");
-        let parsed = NewTaskDraft::from_markdown(&held).unwrap();
-        assert_eq!(parsed.state, TaskState::Draft);
+        assert!(text.contains("\n# state = \"open\""));
+        assert_eq!(
+            NewTaskDraft::from_markdown(&text).unwrap().state,
+            TaskState::Draft
+        );
+        let released = text.replace("# state = \"open\"", "state = \"open\"");
+        let parsed = NewTaskDraft::from_markdown(&released).unwrap();
+        assert_eq!(parsed.state, TaskState::Open);
         assert!(
             parsed
                 .to_markdown()
                 .unwrap()
-                .contains("\nstate = \"draft\"\n")
+                .contains("\nstate = \"open\"\n")
         );
         assert!(Draft::from_markdown("+++\ntitle = \"x\"\nstate = \"done\"\n+++\n").is_err());
         assert!(
