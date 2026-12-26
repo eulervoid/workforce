@@ -36,6 +36,8 @@ toml_edit.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
+# The unit tests compile `testing` also without the feature.
+rustix = { version = "1", default-features = false, features = ["std", "net"] }
 
 [[bench]]
 name = "queries"
