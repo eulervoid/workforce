@@ -31,6 +31,9 @@ The first release, 0.1. wf runs on macOS and Linux.
 - **Agents do not see your logins**: nono's proxy puts them into the requests to the provider, and
   agents get a placeholder. `login_proxy = false` turns this off, for those whom it costs too much:
   [machine-config.md](docs/guide/machine-config.md#what-the-login-proxy-does).
+- **The task in a commit trailer**: with `[merge] task_reference = "trailer"` the history names the task
+  in `Task: #<task>` at the end of the message, never in the subject, however work lands:
+  [policy.md](docs/guide/policy.md#what-the-history-shows).
 
 ### If you ran wf before 0.1
 

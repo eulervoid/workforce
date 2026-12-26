@@ -4,7 +4,7 @@
 use std::fmt::Write;
 
 use crate::event::CommentKind;
-use crate::history::{HistoryConfig, SubmitMessage};
+use crate::history::{HistoryConfig, SubmitMessage, task_trailer};
 use crate::id::{CommentId, HashId, SessionId, TaskId};
 use crate::identity::Actor;
 use crate::item::{Task, TaskEntry};
@@ -766,6 +766,15 @@ impl WorkBrief {
                  submit, make each one a change that stands on its own, with a message that says so.\n",
             ),
         }
+        if self.history.agent_writes_trailer() {
+            let _ = writeln!(
+                text,
+                "- End the message of every commit with the line `{trailer}`, after an empty line \
+                 or below other trailers: `git commit --trailer '{trailer}'` does that. A \
+                 submission is refused while a commit lacks it.",
+                trailer = task_trailer(item)
+            );
+        }
         if !self.change_requests.is_empty() {
             let _ = writeln!(
                 text,
@@ -1176,7 +1185,7 @@ fn left_out(history: HistoryConfig) -> String {
         ),
     }
     match history.task_reference {
-        TaskReferenceConfig::Included => {}
+        TaskReferenceConfig::Included | TaskReferenceConfig::Trailer => {}
         TaskReferenceConfig::Omitted => lines.push_str(
             "- The history names no tasks. Leave references to tasks and their comments \
              (`#k3f7ab`) and names of task branches (`wf/...`) out of commit messages, code and \
@@ -1617,8 +1626,42 @@ mod tests {
         };
         let text = through_pull_request(TaskReferenceConfig::Omitted);
         assert!(text.contains("--message \"<pull request>\""), "{text}");
-        let text = through_pull_request(TaskReferenceConfig::Included);
-        assert!(!text.contains("--message"), "{text}");
+        for named in [TaskReferenceConfig::Included, TaskReferenceConfig::Trailer] {
+            let text = through_pull_request(named);
+            assert!(!text.contains("--message"), "{text}");
+        }
+    }
+
+    #[test]
+    fn an_agent_is_told_the_trailer_only_where_it_has_to_write_it() {
+        for lands_through in [LandsThrough::Daemon, LandsThrough::PullRequest] {
+            for landing in [
+                LandingConfig::Merge,
+                LandingConfig::Commits,
+                LandingConfig::Squash,
+            ] {
+                for task_reference in [
+                    TaskReferenceConfig::Included,
+                    TaskReferenceConfig::Omitted,
+                    TaskReferenceConfig::Trailer,
+                ] {
+                    let text = work_brief(HistoryConfig {
+                        landing,
+                        task_reference,
+                        lands_through,
+                        ..HistoryConfig::default()
+                    });
+                    let writes = landing == LandingConfig::Commits
+                        && task_reference == TaskReferenceConfig::Trailer;
+                    assert_eq!(
+                        text.contains("with the line `Task: #k3f9ab`"),
+                        writes,
+                        "{text}"
+                    );
+                    assert_eq!(text.contains("Task: #"), writes, "{text}");
+                }
+            }
+        }
     }
 
     #[test]

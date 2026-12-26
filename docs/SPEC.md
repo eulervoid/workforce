@@ -1619,8 +1619,8 @@ approved work, it shows as `merging` (section 8).
   other therefore never merge the same task at once; only devices cut off from each other can.
 
 * **How work lands** (`[merge] landing`):
-  * `"merge"`: a merge commit, `Merge #<task>: <title>`, with the target's tip and the reviewed
-    commit as its parents.
+  * `"merge"`: a merge commit, `Merge #<task>: <title>` by default (*What the history names*, below),
+    with the target's tip and the reviewed commit as its parents.
   * `"commits"`: the target is fast-forwarded to the agent's commits, and no commit is added. When
     the target moved after the submission, the commits are first replayed on its tip with `git rebase
     --merge` in the worktree `<wf>/replay`, and the checks run on the result; they keep their authors,
@@ -1637,11 +1637,18 @@ approved work, it shows as `merging` (section 8).
   the target: a daemon that stops before it writes `Merged` finds there that the work landed, and as
   what. It is removed once `Merged` is written, which names both. A merge that lost a fork is made
   again from the reviewed commit, whatever `landing` says.
-* **What the history names.** `[merge] task_reference` and `[commits] attribution` each leave
-  something out of it:
+* **What the history names.** `[merge] task_reference` says whether and where it names the task, and
+  `[commits] attribution` whether it names agents:
   * `task_reference = "included"`: the merge commit names the task as above, and a squashed one in the
     trailer `Task: #<task>`. `"omitted"`: `Merge: <title>`, no trailer, and no reference to an item or
-    a comment, also not one the title has.
+    a comment, also not one the title has. `"trailer"`: always in the trailer, never in the subject,
+    so `git log --grep "Task: #<task>"` finds the work however it lands. A merge commit is `Merge:
+    <title>` with the trailer, a squashed one is as with `"included"`, and with `landing =
+    "commits"` the agent ends every commit message with it.
+  * The daemon adds the trailer to those the message ends in, or as a new last paragraph; a message
+    that has it does not get it twice. What counts as trailers is what git reads as such: the last
+    paragraph, unless it is the subject, when all of it is trailers, or a quarter with one that git
+    writes (`Signed-off-by`, `(cherry picked from commit ...)`).
   * `attribution = "agent"`: agents commit under their own name. `"principal"`: under the name and
     email of the git config (*Commit identity and signatures*, below), and no mention of an agent.
   * A submission is refused while a commit it brings, or its `--message`, has what is left out, with
@@ -1651,6 +1658,10 @@ approved work, it shows as `merging` (section 8).
     `noreply@`, or one named like the harness of an agent). `#123` of another tracker is no
     reference and passes. The agent rewords: the daemon never changes a message it was given, as the
     reviewer read it.
+  * With `"trailer"` and `landing = "commits"`, in both merge modes, a submission is also refused while
+    a commit it brings, merges included, lacks the trailer of its task. The refusal names those commits
+    and the `git rebase --exec` that adds it, and the brief tells the agent the line. With the other
+    landings nothing is asked of the agent's own commits.
   * Nothing that landed is rewritten, and commits submitted before the policy changed land with
     the names and messages they have.
 * A **conflict** sends the task back to its open state with a comment naming the files; approved work
@@ -1790,6 +1801,8 @@ reach each other (below). The origin's branches are the truth for the targets, a
     body that of the task with a line naming the reviewed commit and who approved it. With
     `attribution = "principal"`, title and body have no mention of an agent, and the line names only
     the principals who approved.
+  * `"trailer"`: the branch is `wf/<task>`, the title that of the task without its id, and the body as
+    with `"included"`, with the trailer `Task: #<task>` as its last paragraph.
   * `"omitted"`: the title and the body are what the agent wrote for it with `wf work submit
     --message`, the first line and the rest, as the body of a task is written for agents. There is
     no approval line. A submission without the message is refused, whatever `landing` says; it is in
@@ -2967,7 +2980,7 @@ an old owner-signed policy written into a new event is refused and cannot roll t
 | `[[review]]` | `name`, `steps`: `{ name, requires, instructions }`, `"principal"` or a list of them that run at once, `max_rounds` (optional, positive; section 10) |
 | `[[recovery]]` | `name`, `steps`: `"retry"`, `{ agent = { requires = [...] } }` or `"principal"` (section 9) |
 | `[merge]` | `mode`: `"local"` (default) or `"origin"`, `target` (default `main`), `requires`: what the hardware of a device must offer for it to merge (default none: any device; section 10) |
-| `[merge]`, in both modes | `landing`: `"merge"` (default), `"commits"` or `"squash"`, what the target gets; `task_reference`: `"included"` (default) or `"omitted"`, whether the history names the task (section 10) |
+| `[merge]`, in both modes | `landing`: `"merge"` (default), `"commits"` or `"squash"`, what the target gets; `task_reference`: `"included"` (default), `"omitted"` or `"trailer"`, whether and where the history names the task (section 10) |
 | `[commits]` | `attribution`: `"agent"` (default) or `"principal"`, whose name commits have (section 10) |
 | `[merge]`, `mode = "origin"` only | `repository`: the origin's, as git reaches it (a URL or `git@host:owner/repo.git`; required, not empty, no whitespace, no leading `-`), `auto_merge` (default `false`): whether wf turns on the origin's auto-merge for its pull requests |
 | `[[merge.check]]` | `name` (unique), `run` (argv, no shell, not empty), `timeout` (default 30m); in both modes |

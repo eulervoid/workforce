@@ -123,9 +123,14 @@ pub enum LandingConfig {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskReferenceConfig {
+    /// In the subject of a merge commit and the trailer of a squashed one. Commits that land as
+    /// they are name no task.
     #[default]
     Included,
+    /// Not at all.
     Omitted,
+    /// In a trailer, whatever lands, and never in a subject.
+    Trailer,
 }
 
 /// How reviewed work gets into the target branch.
@@ -942,6 +947,7 @@ mod tests {
                 for (reference, referenced) in [
                     ("included", TaskReferenceConfig::Included),
                     ("omitted", TaskReferenceConfig::Omitted),
+                    ("trailer", TaskReferenceConfig::Trailer),
                 ] {
                     let source = DEFAULT_POLICY_TOML.replace(
                         "[merge]\n",

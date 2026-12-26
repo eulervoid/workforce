@@ -144,7 +144,9 @@ impl Daemon {
     }
 
     /// Refuses a submission of `head` with something the policy leaves out of the history in a
-    /// commit or in `message`, and one without that message when the policy has a use for it. Work without commits puts nothing into the history.
+    /// commit or in `message`, one with a commit that lacks the trailer the policy asks for, and one
+    /// without that message when the policy has a use for it. Work without commits puts nothing
+    /// into the history.
     async fn check_history(
         &self,
         workforce: WorkforceId,
@@ -175,9 +177,15 @@ impl Daemon {
         if !names.is_empty() {
             return Err(SessionError::LeftOutOfMessage { names });
         }
-        match (config.attribution, config.task_reference) {
-            (AttributionConfig::Agent, TaskReferenceConfig::Included) => return Ok(()),
-            (AttributionConfig::Principal, _) | (_, TaskReferenceConfig::Omitted) => {}
+        let leaves_out = match (config.attribution, config.task_reference) {
+            (
+                AttributionConfig::Agent,
+                TaskReferenceConfig::Included | TaskReferenceConfig::Trailer,
+            ) => false,
+            (AttributionConfig::Principal, _) | (_, TaskReferenceConfig::Omitted) => true,
+        };
+        if !leaves_out && !config.agent_writes_trailer() {
+            return Ok(());
         }
         let (repository, target) = (self.bare_repository(workforce), target_of(state, item)?);
         let (written, base, principal) = blocking(move || {
@@ -188,12 +196,12 @@ impl Daemon {
             Ok::<_, VcsError>((git.written_commits(&target, head)?, base, principal))
         })
         .await??;
-        let commits = state.refused_commits(&written, &branch);
+        let commits = state.refused_commits(item, &written, &branch);
         if commits.is_empty() {
             return Ok(());
         }
         let by_agent = commits.iter().any(|commit| commit.by_agent);
-        Err(SessionError::LeftOutOfHistory {
+        Err(SessionError::RefusedCommits {
             principal: principal.filter(|_| by_agent),
             commits,
             base,

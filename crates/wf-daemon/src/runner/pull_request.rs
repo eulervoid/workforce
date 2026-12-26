@@ -31,8 +31,8 @@ use crate::{Daemon, Loaded};
 struct OriginBranches {
     /// By the policy as it is now: what a new pull request gets.
     current: String,
-    /// As it would be if the policy said the other of `task_reference`: a pull request opened
-    /// before the policy changed keeps its branch.
+    /// By a policy that says otherwise about naming the task: a pull request opened before the
+    /// policy changed keeps its branch.
     other: String,
 }
 
@@ -487,7 +487,7 @@ impl Daemon {
         };
         let (named, unnamed) = (task_branch(item), unnamed_branch(item, &title));
         let (current, other) = match state.history_config().task_reference {
-            TaskReferenceConfig::Included => (named, unnamed),
+            TaskReferenceConfig::Included | TaskReferenceConfig::Trailer => (named, unnamed),
             TaskReferenceConfig::Omitted => (unnamed, named),
         };
         Ok(OriginBranches { current, other })
@@ -1067,6 +1067,61 @@ mod tests {
         origin.followed(item, &pull_request).await;
         assert_eq!(origin.forge.pull_requests().len(), 1, "no other opens");
         assert_eq!(origin.at_origin(&unnamed_branch(item, "Units")), None);
+    }
+
+    #[tokio::test]
+    async fn a_trailer_names_the_task_of_a_pull_request_however_it_lands() {
+        for landing in ["merge", "commits", "squash"] {
+            let keys = format!("landing = \"{landing}\"\ntask_reference = \"trailer\"\n");
+            let mut origin = AtOrigin::with(&keys, "").await;
+            let (item, reviewed) = origin.written("Units", "work", WRITTEN).await;
+            origin.approve(item, reviewed).await;
+            let opened = origin.opened(1).await.remove(0);
+            let trailer = format!("Task: #{}", HashId::short(&item));
+            assert_eq!(opened.branch, branch_of(item), "{landing}");
+            assert_eq!(opened.title, "Units", "{landing}");
+            let approval = format!("Reviewed commit {reviewed}, approved in wf by ");
+            assert!(opened.body.starts_with(&approval), "{}", opened.body);
+            assert!(
+                opened.body.ends_with(&format!("\n\n{trailer}")),
+                "{}",
+                opened.body
+            );
+            let pushed = origin.at_origin(&opened.branch).unwrap();
+            if landing == "squash" {
+                let message = format!("{WRITTEN}\n\n{trailer}");
+                assert_eq!(origin.shown_at_origin(pushed, "%B"), message);
+            } else {
+                assert_eq!(pushed, reviewed, "{landing}: the agent's own commits");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_pull_request_opened_before_the_policy_asked_for_a_trailer_goes_on() {
+        // Opened with "omitted", and with "included".
+        for named in [false, true] {
+            let mut origin = AtOrigin::with("task_reference = \"trailer\"\n", "").await;
+            let (item, reviewed) = origin.written("Units", "work", WRITTEN).await;
+            let branch = if named {
+                branch_of(item)
+            } else {
+                unnamed_branch(item, "Units")
+            };
+            push_branch(
+                &origin.scene.repository.directory(),
+                &origin.origin,
+                &branch,
+            );
+            let pull_request =
+                wf_vcs::Forge::open(&*origin.forge, &branch, "main", "As before", "").unwrap();
+            origin.approve(item, reviewed).await;
+            origin.followed(item, &pull_request).await;
+            let pull_requests = origin.forge.pull_requests();
+            assert_eq!(pull_requests.len(), 1, "no other opens");
+            assert_eq!(pull_requests[0].title, "As before");
+            assert_eq!(origin.at_origin(&branch), Some(reviewed));
+        }
     }
 
     #[tokio::test]
